@@ -1709,6 +1709,11 @@ describe("shouldConsumePendingCustomBinaryConfirmation", () => {
 });
 
 describe("deriveComposerSendState", () => {
+  it("treats a work-item-only draft as sendable", () => {
+    expect(deriveComposerSendState(sendInput({ workItemCount: 1 })).hasSendableContent).toBe(true);
+    expect(deriveComposerSendState(sendInput({ workItemCount: 0 })).hasSendableContent).toBe(false);
+  });
+
   const expiredTerminalContext = {
     id: "ctx-expired",
     threadId: ThreadId.makeUnsafe("thread-1"),
@@ -2897,6 +2902,7 @@ describe("turn dispatch settings", () => {
     browserAnnotations: [],
     terminalContexts: [],
     pullRequestContexts: [],
+    workItems: [],
     fileComments: [],
     pastedTexts: [],
     skills: [],

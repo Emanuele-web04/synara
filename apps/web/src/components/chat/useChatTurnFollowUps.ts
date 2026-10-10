@@ -572,6 +572,7 @@ export function useChatTurnFollowUps({
       fileComments: [],
       pastedTexts: [],
       pullRequestContexts: [],
+      workItems: [],
       skills: [],
       mentions: [],
       selectedProvider,

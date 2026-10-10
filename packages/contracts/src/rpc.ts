@@ -338,6 +338,12 @@ import {
   GitHubIssueDetailInput,
 } from "./githubInbox";
 import {
+  WorkItemAvailabilityInput,
+  WorkItemSearchInput,
+  WorkItemSearchResult,
+  WorkItemAvailabilityResult,
+} from "./workItems";
+import {
   ClientOrchestrationCommand,
   ORCHESTRATION_WS_METHODS,
   OrchestrationEvent,
@@ -1364,6 +1370,18 @@ export const WsPullRequestsGetAutoFixRpc = Rpc.make(WS_METHODS.pullRequestsGetAu
 export const WsPullRequestsSetAutoFixRpc = Rpc.make(WS_METHODS.pullRequestsSetAutoFix, {
   payload: PullRequestAutoFixSetInput,
   success: PullRequestAutoFixResult,
+  error: WsRpcError,
+});
+
+export const WsWorkItemsSearchRpc = Rpc.make(WS_METHODS.workItemsSearch, {
+  payload: WorkItemSearchInput,
+  success: WorkItemSearchResult,
+  error: WsRpcError,
+});
+
+export const WsWorkItemsAvailabilityRpc = Rpc.make(WS_METHODS.workItemsAvailability, {
+  payload: WorkItemAvailabilityInput,
+  success: WorkItemAvailabilityResult,
   error: WsRpcError,
 });
 
@@ -2857,6 +2875,8 @@ const wsApplicationRpcGroup = RpcGroup.make(
   WsPullRequestsSetPinnedRpc,
   WsPullRequestsGetAutoFixRpc,
   WsPullRequestsSetAutoFixRpc,
+  WsWorkItemsSearchRpc,
+  WsWorkItemsAvailabilityRpc,
   WsGitListBranchesRpc,
   WsGitListRecentCommitsRpc,
   WsGitCreateWorktreeRpc,

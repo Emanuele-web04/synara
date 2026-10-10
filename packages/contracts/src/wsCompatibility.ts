@@ -67,6 +67,7 @@ export const WS_PROJECT_IMPORT_LOOKUP_CAPABILITY = "orchestration.project-import
 export const WS_GIT_ACTION_RECOVERY_CAPABILITY = "git.action-recovery";
 /** Paired devices may read and resolve connector proposals and relay OAuth redirects. */
 export const WS_MCP_CONNECTOR_PAIRED_APPROVAL_CAPABILITY = "mcp-connectors.paired-approval";
+export const WS_WORK_ITEMS_COMPOSER_ATTACH_CAPABILITY = "workItems.composer-attach";
 
 // Capabilities the current client refuses to run without. Kept separate from
 // the advertised server list so a newer client can still negotiate with an
@@ -84,6 +85,7 @@ export const WS_CLIENT_REQUIRED_CAPABILITIES = [
 
 export const WS_SERVER_CAPABILITIES = [
   REMOTE_AGENT_GATEWAY_CAPABILITY,
+  WS_WORK_ITEMS_COMPOSER_ATTACH_CAPABILITY,
   ...WS_CLIENT_REQUIRED_CAPABILITIES,
   // Optional feature capability: older servers may omit it without making the
   // rest of a newer client unusable during a staggered rollout.
