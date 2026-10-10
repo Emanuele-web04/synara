@@ -194,8 +194,13 @@ still install the full workspace and run the audited test suite while unsigned
 preparation and packaging proceed in parallel. Packaging waits only for
 preflight, the macOS icon catalog, portable JavaScript and Cua preparation;
 `quality` and every `server_tests` shard gate GitHub and npm publication directly
-(see [the release guide](../docs/release.md)). Signing, notarization, source
-provenance, publication and production dependency staging are unchanged.
+(see [the release guide](../docs/release.md)). Publication may reuse the latest
+main-push `ci.yml` run only when every required job succeeded for the exact
+source commit, run, and attempt; docs-only runs with skipped lanes fall back to
+running the release gates. Release installs restore the same caches read-only:
+full lanes reuse the modules and Bun archives, filtered lanes only the Bun
+package archive. Signing, notarization, source provenance, publication and
+production dependency staging are unchanged.
 
 ## Cross-platform setup measurements: September 14, 2026
 
