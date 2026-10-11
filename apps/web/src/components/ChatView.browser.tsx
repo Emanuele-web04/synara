@@ -2375,6 +2375,9 @@ async function mountChatView(options: {
     router.loadRouteChunk(router.routesById["/_chat/$threadId"]),
   ]);
 
+  // Load the code-split route before measuring fixture RPC/hydration.
+  await router.load();
+
   const host = createFullscreenTestHost();
   const probeRoute = router.routesById["/_chat/$threadId"];
   const OriginalComponent = probeRoute.options.component;
