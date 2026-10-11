@@ -226,46 +226,4 @@ const HOT_PATH_MODULES: readonly HotPathModule[] = [
   { relativePath: "../hooks/useSidebarThreadActions.ts", allowedBailoutReasons: [] },
 ];
 
-<<<<<<< HEAD
 describeHotPathCompilation(import.meta.dirname, HOT_PATH_MODULES);
-=======
-/**
- * These are among the largest modules in the app — a cold
- * Babel compile of it was measured at 66s while the rest of the workspace suite competed for CPU.
- * The budget only exists to stop a hang, so it is set far above the observed worst case rather
- * than near it; a tight bound here fails the suite for machine load, not for a real regression.
- */
-const COMPILE_TIMEOUT_MS = 240_000;
-
-describe("chat hot-path React Compiler coverage", () => {
-  for (const module of HOT_PATH_MODULES) {
-    it(
-      `compiles ${module.relativePath} without unexpected bailouts`,
-      () => {
-        const events = compileReactModule(join(import.meta.dirname, module.relativePath));
-        const bailoutReasons = events
-          .filter((event) => event.kind === "CompileError")
-          .map((event) => event.detail?.reason ?? event.detail?.description ?? "unknown")
-          .toSorted();
-
-        // Pipeline failures (including stack overflows) do not emit CompileError.
-        // A successful helper must not mask failure to compile the main component.
-        expect(events.filter((event) => event.kind === "PipelineError")).toEqual([]);
-        expect(bailoutReasons).toEqual(module.allowedBailoutReasons.toSorted());
-        if (module.requiredFunction) {
-          expect(
-            events.some(
-              (event) =>
-                event.kind === "CompileSuccess" && event.fnName === module.requiredFunction,
-            ),
-          ).toBe(true);
-        }
-        if (module.requiresCompileSuccess !== false) {
-          expect(events.some((event) => event.kind === "CompileSuccess")).toBe(true);
-        }
-      },
-      COMPILE_TIMEOUT_MS,
-    );
-  }
-});
->>>>>>> b67fe1bc7 (fix(work-items): preserve attachment-only drafts and bound GitHub reads)
