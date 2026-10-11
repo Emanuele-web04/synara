@@ -18,6 +18,9 @@ version, release notes and lockfile are final.
   depend directly on successful `quality`, all `server_tests` shards and native
   artifact jobs. Narrow `native`, `icon`, and `js` validation stages cannot publish
   and omit these full-suite gates.
+- Publication reuses main CI only when every required job passed for the exact
+  release commit and latest run attempt. Skipped, missing, or stale job evidence
+  runs the release gates again.
 - Builds portable JavaScript once, verifies its source/lockfile/settings and
   output checksums on each consumer, and stages native dependencies per platform.
 - Builds five artifacts in parallel:
