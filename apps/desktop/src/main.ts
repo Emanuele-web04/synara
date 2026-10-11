@@ -357,6 +357,7 @@ import {
   resolveVisibleWindowBounds,
   writeDesktopWindowState,
 } from "./windowState";
+import { BETA_IMPORT_STORAGE_FILE_NAME } from "@synara/shared/betaChannel";
 import {
   acknowledgeSynaraStorageSnapshot,
   readSynaraStorageSnapshot,
@@ -5663,7 +5664,12 @@ function requestGracefulAppQuit(reason: string): void {
 }
 
 function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): void {
-  const storageSnapshotPath = resolveSynaraStorageSnapshotPath(app.getPath("userData"));
+  const profileSnapshotPath = resolveSynaraStorageSnapshotPath(app.getPath("userData"));
+  const importedSnapshotPath =
+    desktopFlavor === "beta"
+      ? Path.join(BASE_DIR, "userdata", BETA_IMPORT_STORAGE_FILE_NAME)
+      : null;
+  let storageSnapshotPath = profileSnapshotPath;
 
   attachProductAnalyticsIpc(productAnalytics, () => mainWindow?.webContents ?? null);
 
@@ -5683,7 +5689,16 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
 
   ipcMain.removeAllListeners(IPC.storageMigration.read);
   ipcMain.on(IPC.storageMigration.read, (event: IpcMainEvent) => {
-    event.returnValue = readSynaraStorageSnapshot(storageSnapshotPath);
+    if (importedSnapshotPath) {
+      const importedSnapshot = readSynaraStorageSnapshot(importedSnapshotPath);
+      if (importedSnapshot) {
+        storageSnapshotPath = importedSnapshotPath;
+        event.returnValue = importedSnapshot;
+        return;
+      }
+    }
+    storageSnapshotPath = profileSnapshotPath;
+    event.returnValue = readSynaraStorageSnapshot(profileSnapshotPath);
   });
 
   ipcMain.removeHandler(IPC.storageMigration.acknowledge);
