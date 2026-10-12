@@ -74,6 +74,7 @@ export function ComposerExtrasPanel(props: {
   onInsertGoal: () => void;
   onClose: () => void;
   onAttachWorkItems?: (() => void) | undefined;
+  workItemsDisabledHint?: string | undefined;
   panelId: string;
 }) {
   const { t } = useTranslation();
@@ -135,12 +136,14 @@ export function ComposerExtrasPanel(props: {
                 icon: <PaperclipIcon className={GLYPH} />,
                 title: t("chat:filesAndFolders"),
               },
-              ...(props.onAttachWorkItems
+              ...(props.onAttachWorkItems || props.workItemsDisabledHint
                 ? [
                     {
                       id: "extras:work-items",
                       icon: <ListTodoIcon className={GLYPH} />,
                       title: "Issue or pull request",
+                      disabled: !props.onAttachWorkItems,
+                      hint: props.workItemsDisabledHint,
                     },
                   ]
                 : []),
