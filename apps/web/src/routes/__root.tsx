@@ -145,6 +145,7 @@ import {
 } from "../lib/terminalStateCleanup";
 import { useProjectRunStore } from "../projectRunStore";
 import { dockTerminalThreadId } from "../lib/dockTerminalScope";
+import { useBottomTerminalStore } from "../bottomTerminalStore";
 import { TaskCompletionNotifications } from "../notifications/taskCompletion";
 import { MatesDesktopBridge } from "../components/mates/MatesDesktopBridge";
 import { isMatesPagePath, matesPageThreadIds } from "../mates/matesState.logic";
@@ -2169,6 +2170,7 @@ function EventRouter() {
       }
       removeOrphanedTerminalStates(activeThreadIds);
       removeOrphanedTerminalRuntimes(activeThreadIds);
+      useBottomTerminalStore.getState().pruneThreads(activeThreadIds);
     };
 
     const clearBackgroundDomainEventFlushTimer = () => {
