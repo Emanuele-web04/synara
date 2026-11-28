@@ -1413,6 +1413,65 @@ it.effect("indexes routine hub turns as non-wake and alert settles as wakeable",
   }).pipe(Effect.provide(harness.layer));
 });
 
+it.effect("wakes the coordinator once for a manual Hub member's confirmed Git failure", () => {
+  const harness = makeTestLayer();
+  return Effect.gen(function* () {
+    const service = yield* ProjectAgentService;
+    const repository = yield* ProjectAgentRepository;
+    const turns = yield* ProjectionTurnRepository;
+    yield* configureTestGroup(service, "manual-failure-setup");
+    const turnId = TurnId.makeUnsafe("manual-failure-turn");
+    const checkpointRef = checkpointRefForThreadTurn(groupMemberThreadId, 1);
+    yield* turns.upsertByTurnId({
+      threadId: groupMemberThreadId,
+      turnId,
+      pendingMessageId: null,
+      sourceProposedPlanThreadId: null,
+      sourceProposedPlanId: null,
+      assistantMessageId: null,
+      state: "error",
+      requestedAt: now,
+      startedAt: now,
+      completedAt: now,
+      checkpointTurnCount: 1,
+      checkpointRef,
+      checkpointStatus: "error",
+      checkpointFiles: [],
+    });
+    const failedCheckpoint = {
+      threadId: groupMemberThreadId,
+      turnId,
+      eventType: "thread.turn-diff-completed",
+      checkpointStatus: "error",
+      checkpointRef,
+      createdAt: now,
+    };
+    yield* service.ingestSettledThreadEvent({
+      ...failedCheckpoint,
+      sourceEventId: "manual-file-only-error",
+    });
+    assert.equal(harness.runNowCalls.length, 0);
+    yield* service.ingestSettledThreadEvent({
+      ...failedCheckpoint,
+      sourceEventId: "manual-provider-failure",
+      providerTurnFailedAt: now,
+    });
+    yield* service.ingestSettledThreadEvent({
+      ...failedCheckpoint,
+      sourceEventId: "manual-replayed-provider-failure",
+      providerTurnFailedAt: now,
+    });
+    const inbox = yield* repository.listInboxAfter({ projectId: groupId, limit: 20 });
+    assert.deepEqual(
+      inbox.filter((row) => row.eligibleWake).map((row) => row.eventType),
+      ["worker.error"],
+    );
+    assert.isTrue(Option.isNone(yield* repository.findManagedWorkerByThread(groupMemberThreadId)));
+    assert.equal(activityRows(harness, "synara.worker.settled").length, 0);
+    assert.equal(harness.runNowCalls.length, 1);
+  }).pipe(Effect.provide(harness.layer));
+});
+
 it.effect("resolves linked-repo workers through the task assignment", () => {
   const harness = makeTestLayer();
   return Effect.gen(function* () {
@@ -5650,6 +5709,50 @@ it.effect(
       const dismissed = Option.getOrThrow(yield* repository.findManagedWorkerByThread(threadId));
       assert.isFalse(dismissed.needsYou);
       assert.equal(dismissed.activeTurnCommandId, "newer-ordinary-command");
+      const earlierApproval = yield* events.append({
+        eventId: EventId.makeUnsafe("approval-before-retry"),
+        aggregateKind: "thread",
+        aggregateId: threadId,
+        type: "thread.activity-appended",
+        occurredAt: now,
+        commandId: null,
+        causationEventId: null,
+        correlationId: null,
+        metadata: {},
+        payload: {
+          threadId,
+          activity: {
+            id: EventId.makeUnsafe("old-attempt-approval"),
+            tone: "info",
+            kind: "approval.requested",
+            summary: "Approve the previous attempt",
+            turnId: TurnId.makeUnsafe("pre-retry-turn"),
+            payload: null,
+            createdAt: now,
+          },
+        },
+      });
+      const earlierCheckpoint = yield* events.append({
+        eventId: EventId.makeUnsafe("ready-checkpoint-before-retry"),
+        aggregateKind: "thread",
+        aggregateId: threadId,
+        type: "thread.turn-diff-completed",
+        occurredAt: now,
+        commandId: null,
+        causationEventId: null,
+        correlationId: null,
+        metadata: {},
+        payload: {
+          threadId,
+          turnId: TurnId.makeUnsafe("pre-retry-turn"),
+          checkpointTurnCount: 1,
+          checkpointRef: checkpointRefForThreadTurn(threadId, 1),
+          status: "ready",
+          files: [],
+          assistantMessageId: null,
+          completedAt: now,
+        },
+      });
       const acceptedRetry = yield* appendRetry(
         "thread.turn-start-requested",
         "active-retry-promotion",
@@ -5675,7 +5778,13 @@ it.effect(
       };
       const reactorEngine = {
         subscribeDomainEvents: Effect.succeed(
-          Stream.fromIterable([earlierStart, acceptedRetry, endOfBuffer]),
+          Stream.fromIterable([
+            earlierStart,
+            earlierApproval,
+            earlierCheckpoint,
+            acceptedRetry,
+            endOfBuffer,
+          ]),
         ),
       } as unknown as OrchestrationEngineService["Service"];
       yield* Effect.scoped(
@@ -5694,6 +5803,7 @@ it.effect(
       assert.equal(retrying.activeTurnCommandId, "active-retry-promotion");
       assert.equal(retrying.activeTurnOrigin, "user");
       assert.isNull(retrying.settleOutcome);
+      assert.isNull(retrying.waitingSince);
 
       const clockNow = yield* Clock.currentTimeMillis;
       const oldCreatedAt = new Date(clockNow - 3_600_000).toISOString();

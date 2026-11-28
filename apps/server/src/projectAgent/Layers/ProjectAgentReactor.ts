@@ -66,16 +66,15 @@ const make = Effect.gen(function* () {
         return;
       }
 
+      const payload = event.payload;
+      if (!("threadId" in payload)) return;
+      const threadId = payload.threadId as ThreadId;
+      // Startup recovery may already own a later Retry than this buffered event.
+      if (event.sequence <= (recoveredRetryStarts.get(threadId) ?? -1)) return;
+
       if (TURN_REQUEST_EVENT_TYPES.has(event.type)) {
-        const payload = event.payload;
-        if (!("threadId" in payload)) return;
-        if (
-          event.type === "thread.turn-start-requested" &&
-          event.sequence <= (recoveredRetryStarts.get(event.payload.threadId) ?? -1)
-        )
-          return;
         yield* projectAgent.recordWorkerTurnRequest({
-          threadId: payload.threadId as ThreadId,
+          threadId,
           commandId: event.commandId,
           ...("messageId" in payload && typeof payload.messageId === "string"
             ? { messageId: payload.messageId }
@@ -95,14 +94,12 @@ const make = Effect.gen(function* () {
       }
 
       if (event.type === "thread.activity-appended") {
-        const payload = event.payload;
-        if (!("threadId" in payload) || !("activity" in payload)) return;
-        const activity = payload.activity as { kind?: unknown; id?: unknown };
+        const activity = event.payload.activity;
         if (typeof activity?.kind !== "string" || !REQUEST_ACTIVITY_KINDS.has(activity.kind)) {
           return;
         }
         yield* projectAgent.ingestSettledThreadEvent({
-          threadId: payload.threadId as ThreadId,
+          threadId,
           sourceEventId: `${event.sequence}:${activity.kind}`,
           eventType: activity.kind,
           createdAt: new Date().toISOString(),
@@ -117,11 +114,9 @@ const make = Effect.gen(function* () {
       if (event.commandId !== null && event.commandId.startsWith(WORKER_RECOVERY_COMMAND_PREFIX)) {
         return;
       }
-      const payload = event.payload;
-      if (!("threadId" in payload)) return;
       if (event.type === "thread.turn-diff-completed" && event.payload.preserveLatestTurn) return;
       yield* projectAgent.ingestSettledThreadEvent({
-        threadId: payload.threadId as ThreadId,
+        threadId,
         sourceEventId: `${event.sequence}:${event.type}`,
         eventType: event.type,
         ...(event.type === "thread.session-set" && event.payload.session.status === "interrupted"

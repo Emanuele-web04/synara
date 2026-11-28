@@ -6007,7 +6007,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
           // Use the health poller's identity so both observations deliver one wake.
           sourceEventId = `worker-health:${input.threadId}:interrupted:${confirmedInterruption.updatedAt}`;
           eventType = "worker.interrupted";
-        } else if (providerFailureAt !== undefined && managedWorker) {
+        } else if (providerFailureAt !== undefined) {
           sourceEventId = `worker-health:${input.threadId}:error:${providerFailureAt}`;
           eventType = "worker.error";
         }
