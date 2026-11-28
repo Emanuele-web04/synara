@@ -98,6 +98,7 @@ function makeTestLayer(options?: {
   readonly failFirstImport?: boolean;
   readonly shellLookupError?: boolean;
   readonly failPeerShellLookup?: () => boolean;
+  readonly failProviderSessionLookup?: () => boolean;
   readonly failRollupPost?: () => boolean;
   readonly failCommandTypes?: ReadonlyArray<OrchestrationCommand["type"]>;
   readonly disabledProviders?: ReadonlyArray<ProviderKind>;
@@ -473,7 +474,10 @@ function makeTestLayer(options?: {
       ),
       Layer.provide(
         Layer.succeed(ProviderService, {
-          listSessions: () => Effect.succeed([...providerSessions]),
+          listSessions: () =>
+            options?.failProviderSessionLookup?.()
+              ? Effect.fail(new Error("provider session lookup unavailable"))
+              : Effect.succeed([...providerSessions]),
         } as unknown as ProviderService["Service"]),
       ),
       Layer.provide(
@@ -4204,6 +4208,66 @@ it.effect("recovers an idle Git batch after the peer activity lookup fails", () 
     assert.equal(cursorAfterRetry.processedThroughInboxId, laterWake.event.id);
     assert.equal(activityRows(harness, "synara.worker.settled").length, 2);
     assert.equal(activityRows(harness, "synara.workers.settled").length, 1);
+    assert.deepEqual(yield* repository.listWorkerBatchRollupRetries(groupId), []);
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect("rolls up a confirmed disconnection while preserving live or newer attempts", () => {
+  let liveLookupUnavailable = false;
+  const harness = makeTestLayer({ failProviderSessionLookup: () => liveLookupUnavailable });
+  return Effect.gen(function* () {
+    const service = yield* ProjectAgentService;
+    const repository = yield* ProjectAgentRepository;
+    const overview = yield* configureTestGroup(service, "disconnected-rollup-setup");
+    const first = ThreadId.makeUnsafe("done-peer");
+    const last = ThreadId.makeUnsafe("disconnected-peer");
+    yield* service.recordManagedWorkerThreads({
+      requestId: "record-disconnected-peers",
+      callerThreadId: overview.config!.coordinatorThreadId!,
+      threadIds: [first, last],
+      titles: ["Completed", "Disconnected"],
+    });
+    const oldShell = quietRunningShell("1970-01-01T00:00:00.000Z");
+    harness.threadShells[last] = oldShell;
+    harness.providerSessions.push(liveProviderSession(last, now));
+    yield* service.ingestSettledThreadEvent({
+      threadId: first,
+      sourceEventId: "done-peer-completed",
+      eventType: "thread.turn-diff-completed",
+      checkpointStatus: "ready",
+      createdAt: now,
+    });
+    yield* service.ingestSettledThreadEvent({
+      threadId: last,
+      sourceEventId: `worker-health:${last}:disconnected:${oldShell.session.updatedAt}`,
+      eventType: "worker.disconnected",
+      createdAt: now,
+    });
+    const rollups = () => activityRows(harness, "synara.workers.settled");
+    assert.equal(
+      Option.getOrThrow(yield* repository.findManagedWorkerByThread(last)).settleOutcome,
+      "failed",
+    );
+    assert.equal(rollups().length, 0);
+
+    harness.providerSessions.length = 0;
+    harness.threadShells[last] = quietRunningShell(now);
+    yield* service.inspectWorkerHealth();
+    assert.equal(rollups().length, 0);
+
+    harness.threadShells[last] = oldShell;
+    liveLookupUnavailable = true;
+    yield* service.inspectWorkerHealth();
+    assert.equal(rollups().length, 0);
+    assert.equal((yield* repository.listWorkerBatchRollupRetries(groupId)).length, 1);
+
+    liveLookupUnavailable = false;
+    yield* service.inspectWorkerHealth();
+    assert.equal(rollups().length, 1);
+    const inbox = yield* repository.listInboxAfter({ projectId: groupId, limit: 20 });
+    const rollup = inbox.find((event) => event.eventType === "workers.settled");
+    assert.isTrue(rollup?.eligibleWake);
+    assert.equal((yield* repository.getCursor(groupId)).processedThroughInboxId, rollup?.id);
     assert.deepEqual(yield* repository.listWorkerBatchRollupRetries(groupId), []);
   }).pipe(Effect.provide(harness.layer));
 });

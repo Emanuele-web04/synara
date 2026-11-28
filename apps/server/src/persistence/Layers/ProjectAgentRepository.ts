@@ -1502,6 +1502,17 @@ const makeProjectAgentRepository = Effect.gen(function* () {
             : Effect.succeed(Option.none()),
         ),
       ),
+    hasInboxEventAt: (input) =>
+      sql<{ readonly present: number }>`
+        SELECT 1 AS present FROM project_agent_event_inbox
+        WHERE source_event_id = ${input.sourceEventId}
+          AND project_id = ${input.projectId}
+          AND source_thread_id = ${input.sourceThreadId}
+          AND created_at = ${input.createdAt}
+      `.pipe(
+        Effect.mapError(toPersistenceSqlError("ProjectAgentRepository.hasInboxEventAt")),
+        Effect.map((rows) => rows.length > 0),
+      ),
     getCursor: (projectId) =>
       sql<{
         readonly processedThroughInboxId: string | null;

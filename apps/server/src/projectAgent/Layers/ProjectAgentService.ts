@@ -219,6 +219,12 @@ const fail = (message: string, code?: ProjectAgentServiceError["code"]) =>
 
 const isoNow = () => new Date().toISOString();
 
+const disconnectedWorkerEventId = (threadId: ThreadId, sessionUpdatedAt: string) =>
+  `worker-health:${threadId}:disconnected:${sessionUpdatedAt}`;
+
+const isLiveWorkerSession = (session: ProviderSession) =>
+  session.status !== "error" && session.status !== "closed";
+
 // A wake claim stays fresh long enough to cover crash-vs-slow dispatch; an
 // expired claim means the earlier runNow threw and the range is re-dispatched.
 const WAKE_CLAIM_TTL_MS = 10 * 60_000;
@@ -908,7 +914,40 @@ export const makeProjectAgentService = Effect.gen(function* () {
         const peerShells = yield* snapshotQuery
           .getThreadShellsByIds(peers.map((row) => row.threadId))
           .pipe(Effect.mapError(toServiceError("Failed to check worker batch activity.")));
-        if (peerShells.some(isThreadActivelyWorking)) return false;
+        const activePeers = peerShells.filter(isThreadActivelyWorking);
+        if (activePeers.length > 0) {
+          const peersById = new Map(peers.map((row) => [row.threadId, row]));
+          for (const shell of activePeers) {
+            const settled = peersById.get(shell.id);
+            // A stale running shell is safe only for the exact failed
+            // settlement that recorded that same session as disconnected.
+            if (
+              settled?.settleOutcome !== "failed" ||
+              settled.settledAt === null ||
+              shell.session?.status !== "running" ||
+              !(yield* repository
+                .hasInboxEventAt({
+                  projectId: settled.projectId,
+                  sourceThreadId: settled.threadId,
+                  sourceEventId: disconnectedWorkerEventId(shell.id, shell.session.updatedAt),
+                  createdAt: settled.settledAt,
+                })
+                .pipe(Effect.mapError(toServiceError("Failed to verify worker disconnection."))))
+            ) {
+              return false;
+            }
+          }
+          const activePeerIds = new Set(activePeers.map((shell) => shell.id));
+          const liveSessions = yield* providerService
+            .listSessions()
+            .pipe(Effect.mapError(toServiceError("Failed to check live worker sessions.")));
+          if (
+            liveSessions.some(
+              (session) => activePeerIds.has(session.threadId) && isLiveWorkerSession(session),
+            )
+          )
+            return false;
+        }
         // Settlement replay already owns the source inbox ordering. Moving a
         // legacy non-Git roll-up past that source creates an extra wake.
         const orderedAt =
@@ -1240,7 +1279,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
         nowMs - Date.parse(shell.session?.updatedAt ?? lastActivity) > WORKER_DISCONNECT_GRACE_MS
       ) {
         yield* ingestHealthEvent(
-          `worker-health:${worker.threadId}:disconnected:${shell.session?.updatedAt ?? lastActivity}`,
+          disconnectedWorkerEventId(worker.threadId, shell.session?.updatedAt ?? lastActivity),
           "worker.disconnected",
         );
         return;
@@ -6599,10 +6638,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
             ? null
             : new Set<string>(
                 liveSessions
-                  .filter(
-                    (session: ProviderSession) =>
-                      session.status !== "error" && session.status !== "closed",
-                  )
+                  .filter(isLiveWorkerSession)
                   .map((session: ProviderSession) => session.threadId),
               );
         for (const config of configs) {
