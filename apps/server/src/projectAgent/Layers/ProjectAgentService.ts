@@ -127,6 +127,8 @@ import {
   ProjectAgentRepository,
 } from "../../persistence/Services/ProjectAgentRepository.ts";
 import { ProjectionTurnRepository } from "../../persistence/Services/ProjectionTurns.ts";
+import { ProviderRuntimeEventRepository } from "../../persistence/Services/ProviderRuntimeEvents.ts";
+import { ProviderRuntimeEventRepositoryLive } from "../../persistence/Layers/ProviderRuntimeEvents.ts";
 import { ProjectionThreadMessageRepository } from "../../persistence/Services/ProjectionThreadMessages.ts";
 import { ProjectionThreadMessageRepositoryLive } from "../../persistence/Layers/ProjectionThreadMessages.ts";
 import { ProviderSessionDirectory } from "../../provider/Services/ProviderSessionDirectory.ts";
@@ -351,6 +353,7 @@ const SEED_DOCUMENTS: ReadonlyArray<{ path: string; content: string }> = [
 const WorkerSettlementDelivery = Schema.Struct({
   turnId: Schema.optional(TurnId),
   interrupted: Schema.optional(Schema.Literal(true)),
+  failed: Schema.optional(Schema.Literal(true)),
   completedAt: Schema.String,
   report: Schema.String,
   goalId: Schema.NullOr(ProjectGoalId),
@@ -376,6 +379,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
   const snapshotQuery = yield* ProjectionSnapshotQuery;
   const projectionThreads = yield* ProjectionThreadRepository;
   const projectionTurns = yield* ProjectionTurnRepository;
+  const providerRuntimeEvents = yield* ProviderRuntimeEventRepository;
   const projectionMessages = yield* ProjectionThreadMessageRepository;
   const providerSessionDirectory = yield* ProviderSessionDirectory;
   const orchestrationEngine = yield* OrchestrationEngineService;
@@ -992,13 +996,24 @@ export const makeProjectAgentService = Effect.gen(function* () {
           updated = claimed;
           return true;
         });
-      const ingestHealthEvent = (sourceEventId: string, eventType: string) =>
+      const ingestHealthEvent = (
+        sourceEventId: string,
+        eventType: string,
+        failedTurn?: { turnId: TurnId; occurredAt: string },
+      ) =>
         impl
           .ingestSettledThreadEvent({
             threadId: worker.threadId,
             sourceEventId,
             eventType,
             createdAt: nowIso,
+            ...(failedTurn
+              ? {
+                  turnId: failedTurn.turnId,
+                  providerTurnFailedAt: failedTurn.occurredAt,
+                  expectedWorkerCommandId: worker.activeTurnCommandId,
+                }
+              : {}),
           })
           .pipe(
             Effect.catch((error) =>
@@ -1080,6 +1095,27 @@ export const makeProjectAgentService = Effect.gen(function* () {
       }
       if (isFailedWorkerSessionStatus(sessionStatus)) {
         const updatedAt = shell.session?.updatedAt ?? shell.updatedAt;
+        const turnId = shell.latestTurn?.turnId;
+        if (sessionStatus === "stopped" && turnId) {
+          // A provider may exit after a failed prompt while its canonical Git
+          // capture is still running. The exact terminal runtime event wins.
+          const highWater = yield* providerRuntimeEvents.getHighWaterSequence;
+          const terminal = (yield* providerRuntimeEvents.readThreadEvents({
+            threadId: worker.threadId,
+            turnId,
+            throughSequenceInclusive: highWater,
+            eventTypes: ["turn.completed", "turn.aborted"],
+            limit: 1,
+          }))[0]?.event;
+          if (terminal?.type === "turn.completed" && terminal.payload.state === "failed") {
+            yield* ingestHealthEvent(
+              `worker-health:${worker.threadId}:error:${terminal.createdAt}`,
+              "worker.error",
+              { turnId, occurredAt: terminal.createdAt },
+            );
+            return;
+          }
+        }
         yield* ingestHealthEvent(
           `worker-health:${worker.threadId}:${sessionStatus}:${updatedAt}`,
           `worker.${sessionStatus}`,
@@ -1960,7 +1996,9 @@ export const makeProjectAgentService = Effect.gen(function* () {
           (event.eventType === "worker.completed" &&
             event.sourceEventId.startsWith("worker-non-git-completed:")) ||
           (event.eventType === "worker.interrupted" &&
-            event.sourceEventId.startsWith(`worker-health:${event.sourceThreadId}:interrupted:`))
+            event.sourceEventId.startsWith(`worker-health:${event.sourceThreadId}:interrupted:`)) ||
+          (event.eventType === "worker.error" &&
+            event.sourceEventId.startsWith(`worker-health:${event.sourceThreadId}:error:`))
         )
       )
         return;
@@ -1980,7 +2018,11 @@ export const makeProjectAgentService = Effect.gen(function* () {
         try: () => decodeWorkerSettlementDelivery(pending.value.resultJson),
         catch: toServiceError("Failed to decode worker settlement receipt."),
       });
-      const outcome = delivery.interrupted ? "interrupted" : "completed";
+      const outcome = delivery.failed
+        ? "failed"
+        : delivery.interrupted
+          ? "interrupted"
+          : "completed";
       const sourceTurn = delivery.turnId === undefined ? {} : { turnId: delivery.turnId };
       const current = yield* repository.findManagedWorkerByThread(event.sourceThreadId);
       if (Option.isNone(current)) {
@@ -2029,8 +2071,8 @@ export const makeProjectAgentService = Effect.gen(function* () {
         eventType: event.eventType,
         sourceEventId: event.sourceEventId,
         createdAt: delivery.completedAt,
-        // A replayed interruption may be older than the acknowledged cursor.
-        ...(delivery.interrupted
+        // A replayed terminal problem may be older than the acknowledged cursor.
+        ...(delivery.interrupted || delivery.failed
           ? { rollupCreatedAt: new Date(Date.parse(event.createdAt) + 1).toISOString() }
           : {}),
         coordinatorThreadId: config.coordinatorThreadId,
@@ -5772,18 +5814,26 @@ export const makeProjectAgentService = Effect.gen(function* () {
 
     ingestSettledThreadEvent: (input) =>
       Effect.gen(function* () {
-        // A live provider diff carries no outcome. A canonical missing
-        // checkpoint can still describe a completed Git turn without a baseline.
+        // A live provider diff carries no outcome. Native terminal evidence
+        // can settle an attempt even when its Git diff is unavailable.
         const missingFinalCheckpoint =
-          input.eventType === "thread.turn-diff-completed" && input.checkpointStatus === "missing";
+          input.eventType === "thread.turn-diff-completed" &&
+          input.checkpointStatus === "missing" &&
+          input.providerTurnSucceeded === true;
+        const checkpointFailureAt =
+          input.eventType === "thread.turn-diff-completed" &&
+          (input.checkpointStatus === "error" || input.checkpointStatus === "missing")
+            ? input.providerTurnFailedAt
+            : undefined;
+        const providerFailureAt =
+          input.eventType === "worker.error" ? input.providerTurnFailedAt : checkpointFailureAt;
         if (
           input.eventType === "thread.turn-diff-completed" &&
           input.checkpointStatus !== undefined &&
           input.checkpointStatus !== "ready"
         ) {
           if (
-            !missingFinalCheckpoint ||
-            input.providerTurnSucceeded !== true ||
+            (!missingFinalCheckpoint && checkpointFailureAt === undefined) ||
             !input.checkpointRef ||
             !isManagedCheckpointRefForThread(input.checkpointRef, input.threadId) ||
             input.turnId === undefined
@@ -5794,7 +5844,8 @@ export const makeProjectAgentService = Effect.gen(function* () {
             .pipe(Effect.mapError(toServiceError("Failed to verify final worker checkpoint.")));
           if (
             Option.isNone(turn) ||
-            turn.value.state !== "completed" ||
+            turn.value.state === "interrupted" ||
+            (checkpointFailureAt === undefined && turn.value.state !== "completed") ||
             turn.value.checkpointRef !== input.checkpointRef
           )
             return;
@@ -5826,11 +5877,32 @@ export const makeProjectAgentService = Effect.gen(function* () {
           .pipe(Effect.mapError(toServiceError("Failed to load coordinator for event.")));
         if (Option.isNone(config) || !config.value.enabled) return;
         const managedWorker = Option.isSome(task) || Option.isSome(worker);
+        const activeCommandId = Option.isSome(worker) ? worker.value.activeTurnCommandId : null;
+        if (
+          input.expectedWorkerCommandId !== undefined &&
+          input.expectedWorkerCommandId !== activeCommandId
+        )
+          return;
+        const startedReplacement = (current: OrchestrationThreadShell) => {
+          const latestTurnId = current.latestTurn?.turnId;
+          const sessionTurnId = current.session?.activeTurnId;
+          return (
+            (latestTurnId != null && latestTurnId !== input.turnId) ||
+            (sessionTurnId != null && sessionTurnId !== input.turnId)
+          );
+        };
+        if (
+          providerFailureAt !== undefined &&
+          Option.isNone(worker) &&
+          Option.isSome(shell) &&
+          startedReplacement(shell.value)
+        ) {
+          return;
+        }
         const confirmedInterruption =
           input.eventType === "thread.session-set" && managedWorker
             ? input.confirmedInterruption
             : undefined;
-        const activeCommandId = Option.isSome(worker) ? worker.value.activeTurnCommandId : null;
         if (confirmedInterruption && activeCommandId !== null) {
           // A retry can update the worker row outside the ordered event consumer.
           // Use the durable command order to keep an old stop off a newer attempt.
@@ -5867,6 +5939,9 @@ export const makeProjectAgentService = Effect.gen(function* () {
           // Use the health poller's identity so both observations deliver one wake.
           sourceEventId = `worker-health:${input.threadId}:interrupted:${confirmedInterruption.updatedAt}`;
           eventType = "worker.interrupted";
+        } else if (providerFailureAt !== undefined && managedWorker) {
+          sourceEventId = `worker-health:${input.threadId}:error:${providerFailureAt}`;
+          eventType = "worker.error";
         }
         if (Option.isSome(configByCoordinator)) {
           // Coordinator self-events never wake coordination. Automation
@@ -5937,8 +6012,10 @@ export const makeProjectAgentService = Effect.gen(function* () {
         const interrupted =
           eventType === "worker.interrupted" &&
           sourceEventId.startsWith(`worker-health:${input.threadId}:interrupted:`);
+        const failed = providerFailureAt !== undefined && eventType === "worker.error";
+        const settlementOutcome = failed ? "failed" : interrupted ? "interrupted" : "completed";
         let delivery: typeof WorkerSettlementDelivery.Type | undefined;
-        if ((nonGitTurn || interrupted) && Option.isSome(worker)) {
+        if ((nonGitTurn || interrupted || failed) && Option.isSome(worker)) {
           const newest = nonGitTurn
             ? yield* projectionMessages
                 .getNewestIdByThreadTurnRole({
@@ -5953,12 +6030,19 @@ export const makeProjectAgentService = Effect.gen(function* () {
                 .getByThreadAndMessageId({ threadId: input.threadId, messageId: newest.value })
                 .pipe(Effect.mapError(toServiceError("Failed to read completed worker reply.")))
             : Option.none();
+          const deliveryTurnId =
+            nonGitTurn?.turnId ??
+            (failed && input.turnId !== undefined ? TurnId.makeUnsafe(input.turnId) : undefined);
+          const session = Option.getOrUndefined(shell)?.session;
           delivery = {
-            ...(nonGitTurn ? { turnId: nonGitTurn.turnId } : { interrupted: true }),
+            ...(deliveryTurnId !== undefined ? { turnId: deliveryTurnId } : {}),
+            ...(interrupted ? { interrupted: true } : {}),
+            ...(failed ? { failed: true } : {}),
             completedAt:
               nonGitTurn?.completedAt ??
+              providerFailureAt ??
               confirmedInterruption?.updatedAt ??
-              (Option.isSome(shell) ? shell.value.session?.updatedAt : undefined) ??
+              session?.updatedAt ??
               input.createdAt,
             goalId: Option.isSome(task) ? task.value.goalId : null,
             prUrl: Option.isSome(shell) ? (shell.value.lastKnownPr?.url ?? null) : null,
@@ -5966,14 +6050,12 @@ export const makeProjectAgentService = Effect.gen(function* () {
               title: worker.value.title,
               threadId: input.threadId,
               eventType,
-              status: interrupted ? "interrupted" : "ready",
-              lastError: interrupted
-                ? confirmedInterruption
-                  ? confirmedInterruption.lastError
-                  : Option.isSome(shell)
-                    ? shell.value.session?.lastError
-                    : null
-                : null,
+              status: failed ? "error" : interrupted ? "interrupted" : "ready",
+              lastError: confirmedInterruption
+                ? confirmedInterruption.lastError
+                : settlementOutcome === "completed"
+                  ? null
+                  : session?.lastError,
               lastAssistantText: Option.isSome(message) ? message.value.text.slice(0, 4_000) : null,
             }),
             worker: {
@@ -6007,7 +6089,10 @@ export const makeProjectAgentService = Effect.gen(function* () {
                         freshWorker.value.activeTurnCommandId !== worker.value.activeTurnCommandId
                       )
                         return null;
-                      if (interrupted && freshWorker.value.settleOutcome === "interrupted") {
+                      if (
+                        settlementOutcome !== "completed" &&
+                        freshWorker.value.settleOutcome === settlementOutcome
+                      ) {
                         return { inserted: false, event: inboxEvent };
                       }
                       if (!confirmedInterruption) {
@@ -6015,16 +6100,24 @@ export const makeProjectAgentService = Effect.gen(function* () {
                         const pending = yield* projectionTurns.getPendingTurnStartByThreadId({
                           threadId: input.threadId,
                         });
-                        if (Option.isNone(current) || Option.isSome(pending)) return null;
+                        if (Option.isNone(current)) return null;
                         const session = current.value.session;
-                        if (
-                          nonGitTurn
+                        if (failed) {
+                          if (
+                            startedReplacement(current.value) ||
+                            (Option.isSome(pending) &&
+                              pending.value.requestedAt > delivery.completedAt)
+                          )
+                            return null;
+                        } else if (
+                          Option.isSome(pending) ||
+                          (nonGitTurn
                             ? current.value.latestTurn?.turnId !== nonGitTurn.turnId ||
                               current.value.latestTurn.state !== "completed" ||
                               session?.status !== "ready" ||
                               session.activeTurnId !== null
                             : session?.status !== "interrupted" ||
-                              session.updatedAt !== delivery.completedAt
+                              session.updatedAt !== delivery.completedAt)
                         )
                           return null;
                       }
@@ -6054,7 +6147,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
                       if (!inserted.inserted) return inserted;
                       const saved = yield* persistWorkerSettlement({
                         worker: freshWorker.value,
-                        outcome: interrupted ? "interrupted" : "completed",
+                        outcome: settlementOutcome,
                         taskId: Option.isSome(task) ? task.value.id : null,
                         createdAt: delivery.completedAt,
                         updatedAt: observedAt,
@@ -6101,9 +6194,11 @@ export const makeProjectAgentService = Effect.gen(function* () {
           const session = Option.isSome(shell) ? shell.value.session : null;
           const status = confirmedInterruption
             ? "interrupted"
-            : missingFinalCheckpoint
-              ? "ready"
-              : session?.status;
+            : eventType === "worker.error"
+              ? "error"
+              : missingFinalCheckpoint
+                ? "ready"
+                : session?.status;
           const outcome = classifyWorkerSettlement({
             eventType,
             sessionStatus: status,
@@ -6186,8 +6281,11 @@ export const makeProjectAgentService = Effect.gen(function* () {
             worker: worker.value,
             eventType,
             sourceEventId,
-            ...(nonGitTurn || confirmedInterruption
-              ? { expectedTurnCommandId: worker.value.activeTurnCommandId }
+            ...(nonGitTurn ||
+            confirmedInterruption ||
+            providerFailureAt !== undefined ||
+            input.expectedWorkerCommandId !== undefined
+              ? { expectedTurnCommandId: activeCommandId }
               : {}),
             createdAt: nonGitTurn?.completedAt ?? input.createdAt,
             coordinatorThreadId: config.value.coordinatorThreadId,
@@ -7186,6 +7284,7 @@ export const ProjectAgentServiceLive = Layer.effect(
   Layer.provide(
     Layer.mergeAll(
       ProjectionTurnRepositoryLive,
+      ProviderRuntimeEventRepositoryLive,
       ProjectionThreadMessageRepositoryLive,
       ProviderSessionDirectoryLive.pipe(Layer.provide(ProviderSessionRuntimeRepositoryLive)),
     ),

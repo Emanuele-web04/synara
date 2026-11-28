@@ -5463,10 +5463,56 @@ it.effect("settles a completed Git turn whose final checkpoint has no baseline",
       ...checkpoint,
       sourceEventId: "canonical-missing-unconfirmed",
     });
+    yield* service.ingestSettledThreadEvent({
+      ...checkpoint,
+      sourceEventId: "file-only-checkpoint-error",
+      checkpointStatus: "error",
+    });
+    const replacement = quietRunningShell(now);
+    harness.threadShells[threadId] = {
+      ...replacement,
+      session: { ...replacement.session!, activeTurnId: "replacement-turn" },
+    };
+    yield* service.ingestSettledThreadEvent({
+      ...checkpoint,
+      sourceEventId: "failed-checkpoint-for-old-attempt",
+      providerTurnFailedAt: now,
+    });
+    harness.threadShells[threadId] = {
+      ...replacement,
+      session: { ...replacement.session!, activeTurnId: turnId },
+    };
+    const findWorker = repository.findManagedWorkerByThread;
+    let workerReads = 0;
+    const promoteDuringClaim = vi
+      .spyOn(repository, "findManagedWorkerByThread")
+      .mockImplementation((id) =>
+        Effect.gen(function* () {
+          const worker = yield* findWorker(id);
+          if (id !== threadId || ++workerReads !== 2) return worker;
+          const started = {
+            ...Option.getOrThrow(worker),
+            activeTurnCommandId: "replacement-command",
+          };
+          yield* repository.upsertManagedWorker(started);
+          return Option.some(started);
+        }),
+      );
+    try {
+      yield* service.ingestSettledThreadEvent({
+        ...checkpoint,
+        sourceEventId: "failed-checkpoint-racing-retry",
+        providerTurnFailedAt: now,
+      });
+      assert.equal(workerReads, 2);
+    } finally {
+      promoteDuringClaim.mockRestore();
+    }
     assert.isNull(
       Option.getOrThrow(yield* repository.findManagedWorkerByThread(threadId)).settleOutcome,
     );
     assert.equal(harness.runNowCalls.length, 0);
+    delete harness.threadShells[threadId];
     yield* service.ingestSettledThreadEvent({
       ...checkpoint,
       sourceEventId: "canonical-missing-success",

@@ -792,6 +792,7 @@ const make = Effect.fnUntraced(function* (options?: CheckpointReactorLiveOptions
       ...(checkpointStatus === "missing" && input.turnState === "completed"
         ? { providerTurnSucceeded: true as const }
         : {}),
+      ...(input.turnState === "failed" ? { providerTurnFailed: true as const } : {}),
       createdAt: input.createdAt,
     });
 

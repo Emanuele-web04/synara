@@ -140,6 +140,9 @@ const make = Effect.gen(function* () {
               ...(event.payload.providerTurnSucceeded
                 ? { providerTurnSucceeded: true as const }
                 : {}),
+              ...(event.payload.providerTurnFailed
+                ? { providerTurnFailedAt: event.payload.completedAt }
+                : {}),
             }
           : {}),
         ...("turnId" in payload && typeof payload.turnId === "string"

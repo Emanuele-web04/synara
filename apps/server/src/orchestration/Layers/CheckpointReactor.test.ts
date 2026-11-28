@@ -2426,9 +2426,15 @@ describe("CheckpointReactor", () => {
     payload: { state: "completed" },
   });
 
-  it.each(["completed", "cancelled"] as const)(
-    "distinguishes provider %s from a missing Git baseline before lifecycle ingestion",
-    async (state) => {
+  it.each([
+    ["completed", false, false, "completed", "thread.turn-diff-completed"],
+    ["cancelled", false, false, "interrupted", "worker.interrupted"],
+    ["failed", true, false, "failed", "worker.error"],
+    ["failed", false, false, "failed", "worker.error"],
+    ["failed", true, true, "failed", "worker.error"],
+  ] as const)(
+    "settles provider %s with Git baseline=%s and provider close before capture=%s",
+    async (state, baseline, earlyClose, outcome, wakeEvent) => {
       const workspace = createGitRepository();
       tempDirs.push(workspace);
       const wakes: string[] = [];
@@ -2509,7 +2515,15 @@ describe("CheckpointReactor", () => {
         repository.upsertManagedWorker({ ...(await getWorker()), recoveriesUsed: 2 }),
       );
       const turnId = asTurnId("missing-git-baseline");
-      const setSession = (status: "running" | "interrupted") =>
+      if (baseline) {
+        await runtime!.runPromise(
+          h.checkpointStore.captureCheckpoint({
+            cwd: workspace,
+            checkpointRef: checkpointRefForThreadTurnStart(threadId, turnId),
+          }),
+        );
+      }
+      const setSession = (status: "running" | "interrupted" | "error" | "stopped") =>
         Effect.runPromise(
           h.engine.dispatch({
             type: "thread.session.set",
@@ -2521,37 +2535,66 @@ describe("CheckpointReactor", () => {
               providerName: "codex",
               runtimeMode: "approval-required",
               activeTurnId: status === "running" ? turnId : null,
-              lastError: null,
+              lastError:
+                status === "error" || status === "stopped" ? "Prompt transport failed" : null,
               updatedAt: createdAt,
             },
             createdAt,
           }),
         );
       await setSession("running");
-      await runtime!.runPromise(
-        h.runtimeEvents.append({
-          type: "turn.completed",
-          eventId: EventId.makeUnsafe("terminal-provider-event"),
-          provider: "codex",
-          threadId,
-          turnId,
-          createdAt,
-          payload: { state },
-        }),
-      );
-      await h.drain();
-      const thread = await waitForThread(h.engine, (entry) => entry.checkpoints.length === 1);
-      expect(thread.checkpoints[0]?.status).toBe("missing");
-      if (state === "cancelled") await setSession("interrupted");
-      await expect
-        .poll(async () => (await getWorker()).settleOutcome)
-        .toBe(state === "completed" ? "completed" : "interrupted");
-      expect((await getWorker()).recoveriesUsed).toBe(state === "completed" ? 0 : 2);
-      await expect.poll(() => wakes.length).toBe(1);
-      const inbox = await runtime!.runPromise(repository.listInboxAfter({ projectId, limit: 20 }));
-      expect(inbox.filter((event) => event.eligibleWake).map((event) => event.eventType)).toEqual([
-        state === "completed" ? "thread.turn-diff-completed" : "worker.interrupted",
-      ]);
+      const allowCapture = await Effect.runPromise(Deferred.make<void>());
+      const captureCheckpoint = h.checkpointStore.captureCheckpoint;
+      const capture = earlyClose
+        ? vi
+            .spyOn(h.checkpointStore, "captureCheckpoint")
+            .mockImplementation((input) =>
+              Deferred.await(allowCapture).pipe(Effect.andThen(captureCheckpoint(input))),
+            )
+        : undefined;
+      try {
+        await runtime!.runPromise(
+          h.runtimeEvents.append({
+            type: "turn.completed",
+            eventId: EventId.makeUnsafe("terminal-provider-event"),
+            provider: "codex",
+            threadId,
+            turnId,
+            createdAt,
+            payload: { state },
+          }),
+        );
+        if (earlyClose) {
+          await setSession("error");
+          await setSession("stopped");
+          await runtime!.runPromise(service.inspectWorkerHealth());
+          expect((await getWorker()).settleOutcome).toBe("failed");
+          await Effect.runPromise(Deferred.succeed(allowCapture, undefined));
+        }
+        await h.drain();
+        const thread = await waitForThread(h.engine, (entry) => entry.checkpoints.length === 1);
+        expect(thread.checkpoints[0]?.status).toBe(baseline ? "error" : "missing");
+        if (state === "cancelled") await setSession("interrupted");
+        if (state === "failed" && !earlyClose) {
+          // Failed prompt and immediate provider close reach the projection in
+          // the same window, before the health poller comes back around.
+          await setSession("error");
+          await setSession("stopped");
+        }
+        await expect.poll(async () => (await getWorker()).settleOutcome).toBe(outcome);
+        if (state === "failed") await runtime!.runPromise(service.inspectWorkerHealth());
+        expect((await getWorker()).recoveriesUsed).toBe(state === "completed" ? 0 : 2);
+        await expect.poll(() => wakes.length).toBe(1);
+        const inbox = await runtime!.runPromise(
+          repository.listInboxAfter({ projectId, limit: 20 }),
+        );
+        expect(inbox.filter((event) => event.eligibleWake).map((event) => event.eventType)).toEqual(
+          [wakeEvent],
+        );
+      } finally {
+        await Effect.runPromise(Deferred.succeed(allowCapture, undefined));
+        capture?.mockRestore();
+      }
     },
   );
 

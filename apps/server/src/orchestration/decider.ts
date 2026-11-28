@@ -3595,6 +3595,7 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
           assistantMessageId: command.assistantMessageId ?? null,
           completedAt: command.completedAt,
           ...(command.providerTurnSucceeded ? { providerTurnSucceeded: true as const } : {}),
+          ...(command.providerTurnFailed ? { providerTurnFailed: true as const } : {}),
           ...(command.preserveLatestTurn ? { preserveLatestTurn: true } : {}),
         },
       };

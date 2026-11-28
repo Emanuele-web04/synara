@@ -160,6 +160,7 @@ attempt’s report. A repository worker can publish provisional diffs while edit
 completion when the checkpoint is ready or the checkpoint records a successful provider turn whose
 Git baseline was unavailable. Older missing checkpoints without that confirmation are inconclusive.
 The Hub uses the provider session’s confirmed interruption to report an interrupted worker.
+It preserves a confirmed provider failure even if the session exits before the next health check.
 Repeating the same delegation after a coordinator wake reuses its saved task cards. An interrupted
 creation is reconciled conservatively. A failed creation remains visible instead of silently
 spawning a replacement. If cleanup cannot finish, the task retains its reserved slot until startup
