@@ -248,7 +248,15 @@ export function useCanvasTextEditing(): CanvasTextEditing {
   );
 
   const start = useCallback<CanvasTextEditing["start"]>(
-    (item, { work, caret, created = false, ownFrame = false } = {}) => {
+    (
+      item,
+      {
+        work,
+        caret,
+        created = false,
+        ownFrame = false,
+      }: NonNullable<Parameters<CanvasTextEditing["start"]>[1]> = {},
+    ) => {
       const editor = commands.editor();
       if (editor.readOnly) return false;
       const frame = work?.pages

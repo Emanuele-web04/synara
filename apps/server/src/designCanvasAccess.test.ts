@@ -111,10 +111,10 @@ describe("design canvas access", () => {
     expect(refusal).toBeInstanceOf(WsRpcError);
     expect(refusal).toMatchObject({
       code: DESIGN_CANVAS_PRO_REQUIRED_CODE,
-      message: "Synara Design requires Synara Pro.",
+      message: "Synara Design requires Synara Alto (Pro).",
       retryable: false,
     });
-    expect(DESIGN_CANVAS_PRO_REQUIRED_MESSAGE).toBe("Synara Design requires Synara Pro.");
+    expect(DESIGN_CANVAS_PRO_REQUIRED_MESSAGE).toBe("Synara Design requires Synara Alto (Pro).");
     registerProEntitlement(proSource(true).source);
     expect(() => requireDesignCanvas()).not.toThrow();
   });

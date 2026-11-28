@@ -21,7 +21,7 @@ export const CanvasId = DesignFrameId;
  * (`WsRpcError.code` on the wire, the gateway error's message for agents).
  */
 export const DESIGN_CANVAS_PRO_REQUIRED_CODE = "PRO_REQUIRED";
-export const DESIGN_CANVAS_PRO_REQUIRED_MESSAGE = "Synara Design requires Synara Pro.";
+export const DESIGN_CANVAS_PRO_REQUIRED_MESSAGE = "Synara Design requires Synara Alto (Pro).";
 /** The camera a new page starts with; a page still at it has never been placed. */
 export const CANVAS_DEFAULT_VIEWPORT: DesignViewport = { x: 64, y: 80, zoom: 0.5 };
 export const CANVAS_MAX_PAGES = 32;

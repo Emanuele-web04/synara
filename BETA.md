@@ -406,10 +406,10 @@ trail sound are available in both apps.
 
 Synara Design (the canvas, `design-canvas`) ships in Stable and Beta and is no longer on the
 list. It is not a flavor gate: in both apps the server unlocks it for a signed-in account with
-Synara Pro and refuses every canvas RPC, stream, store write and agent tool otherwise; the web
-keeps the Synara Design entry and shows Upgrade to Pro. Development and non-desktop hosts
+Synara Alto (Pro) and refuses every canvas RPC, stream, store write and agent tool otherwise; the web
+keeps the Synara Design entry and shows Upgrade to Alto (Pro). Development and non-desktop hosts
 may opt in with `SYNARA_DESIGN_CANVAS=1`. Each app keeps its canvases in its own data home. See
-[Synara Design](docs/design-canvas.md#access-synara-pro).
+[Synara Design](docs/design-canvas.md#access-synara-alto-pro).
 
 Hubs became available in Stable 1.0.2. The same shared policy enables the Hub
 APIs, Library, coordinator wakes, monitoring, check-ins, completion evaluations,

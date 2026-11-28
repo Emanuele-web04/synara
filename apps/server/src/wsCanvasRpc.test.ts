@@ -91,7 +91,7 @@ describe("canvas RPCs", () => {
       if (Exit.isFailure(exit))
         expect(Cause.squash(exit.cause), method).toMatchObject({
           code: DESIGN_CANVAS_PRO_REQUIRED_CODE,
-          message: "Synara Design requires Synara Pro.",
+          message: "Synara Design requires Synara Alto (Pro).",
         });
     }
     expect(await readdir(stateDir)).toEqual([]);
