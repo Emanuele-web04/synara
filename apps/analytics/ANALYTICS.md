@@ -28,7 +28,7 @@ increment the crash counter. Expected shutdowns and migration consent blocks are
 excluded. These reports are best-effort. A hard process kill or a failure to persist
 the queue can prevent a crash report. A main-process exception is queued for delivery
 after the next launch. These product events contain no technical crash details.
-Stable continues to disable the separate Beta diagnostics sender.
+Stable never enables the separate release diagnostics sender, which only Synara Remote runs.
 The desktop surface is the sole reporter.
 
 Install the migration and receiver before distributing a desktop build that
@@ -56,9 +56,11 @@ Wrangler remains pinned at 4.135.0 for this workspace because older 4.122.0 cann
 run the Worker's 2026-09-01 compatibility date locally. Other workspace dependency
 versions are retained; the lockfile includes dependency hoisting changes.
 
-This Worker has a separate endpoint and D1 table for product events. Beta
+This Worker has a separate endpoint and D1 table for product events. Remote
 crashes, errors, updates, and usage diagnostics continue through their existing
-routes and schema.
+routes and schema. Synara Beta diagnostics are retired: Beta-flavor `/v1/events`
+uploads get `200` and are discarded, and stored Beta history is retained under the
+existing policy.
 
 ## Consent and payload
 
@@ -299,7 +301,7 @@ to each event's July 2026 timestamp so event-age validation remains exercised.
 
 ## Diagnostics content boundary
 
-Beta and Remote diagnostics keep fixed error/issue categories and numeric source
+Remote diagnostics and retained Beta history keep fixed error/issue categories and numeric source
 positions only. Error prose, log tails and raw crash memory are excluded for all
 flavors. Raw dump routes, including legacy forwarding/downloads, are retired.
 Old queue rows are reconstructed before upload; historical API reads are guarded.
