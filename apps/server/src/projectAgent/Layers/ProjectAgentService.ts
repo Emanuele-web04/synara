@@ -129,6 +129,8 @@ import { ProjectionSnapshotQuery } from "../../orchestration/Services/Projection
 import {
   normalizeDigestError,
   ProjectAgentRepository,
+  WORKER_BATCH_ROLLUP_RETRY_OPERATION,
+  workerBatchRollupRetryPrefix,
 } from "../../persistence/Services/ProjectAgentRepository.ts";
 import { ProjectionTurnRepository } from "../../persistence/Services/ProjectionTurns.ts";
 import { ProjectionThreadMessageRepository } from "../../persistence/Services/ProjectionThreadMessages.ts";
@@ -825,11 +827,11 @@ export const makeProjectAgentService = Effect.gen(function* () {
         readonly state: string;
       }> = [];
       if (worker.batchId.startsWith("hub-work-batch:")) {
-        if (Option.isNone(hubWorkRepository)) return;
+        if (Option.isNone(hubWorkRepository)) return true;
         const anchor = yield* hubWorkRepository.value
           .findByWorker(worker.threadId)
           .pipe(Effect.mapError(toServiceError("Failed to load hub batch scope.")));
-        if (!anchor) return;
+        if (!anchor) return true;
         const workItems = (yield* hubWorkRepository.value
           .list(worker.projectId)
           .pipe(Effect.mapError(toServiceError("Failed to load hub batch work.")))).filter(
@@ -850,22 +852,42 @@ export const makeProjectAgentService = Effect.gen(function* () {
             );
           })
         )
-          return;
+          return false;
       }
+      if (input.suppressRows === true || peers.length + unstartedWork.length <= 1) return true;
+      // Approval/input settles are still waiting for work to finish.
       if (
-        input.suppressRows !== true &&
-        peers.length + unstartedWork.length > 1 &&
-        // Waiting on approval/input records a settle row but is not an end
-        // state — the roll-up waits until every worker has really finished.
         peers.every(
           (row) => row.settledAt !== null && isTerminalWorkerSettleOutcome(row.settleOutcome),
         )
       ) {
-        const peerShells = yield* snapshotQuery
-          .getThreadShellsByIds(peers.map((row) => row.threadId))
-          .pipe(Effect.mapError(toServiceError("Failed to check worker batch activity.")));
-        if (peerShells.some(isThreadActivelyWorking)) return;
-
+        const rollupKey = createHash("sha256")
+          .update(JSON.stringify([worker.projectId, worker.batchId]))
+          .digest("hex");
+        // Once workers are terminal, their original events cannot re-drive
+        // the activity check. Persist the attempt before reading peer state.
+        const retryId = input.replayDelivery
+          ? null
+          : `${workerBatchRollupRetryPrefix(worker.projectId)}${rollupKey}`;
+        let hadPendingRetry = false;
+        if (retryId !== null) {
+          const retry = yield* repository
+            .getReceipt({ projectId: worker.projectId, requestId: retryId })
+            .pipe(Effect.mapError(toServiceError("Failed to load worker batch retry.")));
+          hadPendingRetry = Option.isSome(retry);
+          if (!hadPendingRetry) {
+            yield* storeReceipt(retryId, worker.projectId, WORKER_BATCH_ROLLUP_RETRY_OPERATION, {
+              threadId: worker.threadId,
+              batchId: worker.batchId,
+            });
+          }
+        }
+        const clearRetry =
+          retryId === null
+            ? Effect.void
+            : repository
+                .deleteWorkerBatchRollupRetry({ projectId: worker.projectId, requestId: retryId })
+                .pipe(Effect.mapError(toServiceError("Failed to clear worker batch retry.")));
         // Older rows used outcome/turn-dependent keys. Their payload still
         // identifies the batch even after an upgrade or process restart.
         if (
@@ -875,11 +897,15 @@ export const makeProjectAgentService = Effect.gen(function* () {
               batchId: worker.batchId,
             })
             .pipe(Effect.mapError(toServiceError("Failed to look up the worker batch summary.")))
-        )
-          return;
-        const rollupKey = createHash("sha256")
-          .update(JSON.stringify([worker.projectId, worker.batchId]))
-          .digest("hex");
+        ) {
+          yield* clearRetry;
+          return true;
+        }
+        const peerShells = yield* snapshotQuery
+          .getThreadShellsByIds(peers.map((row) => row.threadId))
+          .pipe(Effect.mapError(toServiceError("Failed to check worker batch activity.")));
+        if (peerShells.some(isThreadActivelyWorking)) return false;
+        const orderedAt = yield* orderWorkerBatchInboxEvent(worker.projectId, input.createdAt);
         const rollupInserted = yield* repository
           .insertInboxEvent({
             id: branded.inbox(),
@@ -889,10 +915,10 @@ export const makeProjectAgentService = Effect.gen(function* () {
             eventType: "workers.settled",
             taskId: input.taskId ?? null,
             eligibleWake: true,
-            createdAt: input.createdAt,
+            createdAt: orderedAt,
           })
           .pipe(Effect.mapError(toServiceError("Failed to record worker batch roll-up.")));
-        if (rollupInserted.inserted || input.replayDelivery) {
+        if (rollupInserted.inserted || input.replayDelivery || hadPendingRetry) {
           const prByThread = new Map(
             peerShells.map((peer) => [peer.id, peer.lastKnownPr?.url ?? null]),
           );
@@ -912,7 +938,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
           yield* postWorkerMonitorRow({
             coordinatorThreadId: input.coordinatorThreadId,
             sourceKey: `rollup:${rollupKey}`,
-            strict: input.replayDelivery,
+            strict: true,
             tone: allFinished ? "info" : "approval",
             kind: "synara.workers.settled",
             summary: [
@@ -923,6 +949,71 @@ export const makeProjectAgentService = Effect.gen(function* () {
             createdAt: input.createdAt,
           });
         }
+        yield* clearRetry;
+        return true;
+      }
+      return false;
+    }).pipe((publishRollup) =>
+      input.replayDelivery ? publishRollup : withProjectLock(input.worker.projectId, publishRollup),
+    );
+
+  // Recovery can outlive the source wake. Order a new batch row after the
+  // acknowledged cursor, the frozen continuation, and the source event.
+  const orderWorkerBatchInboxEvent = (projectId: ProjectId, createdAt: string) =>
+    Effect.gen(function* () {
+      const cursor = yield* repository.getCursor(projectId);
+      const frozen = cursor.frozenToInboxId
+        ? yield* repository.getInboxEvent({
+            projectId,
+            inboxId: cursor.frozenToInboxId,
+          })
+        : Option.none();
+      return new Date(
+        Math.max(
+          Date.parse(createdAt) + 1,
+          cursor.processedThroughCreatedAt ? Date.parse(cursor.processedThroughCreatedAt) + 1 : 0,
+          Option.isSome(frozen) ? Date.parse(frozen.value.createdAt) + 1 : 0,
+        ),
+      ).toISOString();
+    }).pipe(Effect.mapError(toServiceError("Failed to order worker batch wake.")));
+
+  const retryWorkerBatchRollups = (config: ProjectAgentConfig) =>
+    Effect.gen(function* () {
+      const retries = yield* repository.listWorkerBatchRollupRetries(config.projectId);
+      const createdAt = isoNow();
+      for (const { requestId, threadId, batchId } of retries) {
+        yield* Effect.gen(function* () {
+          const original = Option.getOrNull(yield* repository.findManagedWorkerByThread(threadId));
+          const worker =
+            original?.projectId === config.projectId && original.batchId === batchId
+              ? original
+              : (yield* repository.listManagedWorkersByBatch({
+                  projectId: config.projectId,
+                  batchId,
+                }))[0];
+          if (worker) {
+            const complete = yield* postWorkerBatchRollup({
+              worker,
+              coordinatorThreadId: config.coordinatorThreadId,
+              createdAt,
+              taskId: worker.taskId,
+              replayDelivery: true,
+            });
+            if (!complete) return;
+          }
+          yield* repository.deleteWorkerBatchRollupRetry({
+            projectId: config.projectId,
+            requestId,
+          });
+        }).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("failed to retry worker batch roll-up", {
+              projectId: config.projectId,
+              batchId,
+              error: String(error),
+            }),
+          ),
+        );
       }
     });
 
@@ -6167,8 +6258,21 @@ export const makeProjectAgentService = Effect.gen(function* () {
             if (pending.length === 0) break;
             const readyPrefix: ProjectInboxEvent[] = [];
             for (const event of pending) {
-              const delivered = yield* finishNonGitDelivery(event, config).pipe(
-                Effect.as(true),
+              const delivered = yield* Effect.gen(function* () {
+                yield* finishNonGitDelivery(event, config);
+                const rollupKey =
+                  event.eventType === "workers.settled"
+                    ? /^worker-batch:([a-f0-9]{64})$/u.exec(event.sourceEventId)?.[1]
+                    : undefined;
+                if (!rollupKey) return true;
+                // An inbox row written before a failed monitor dispatch may
+                // wake the coordinator only after the durable retry delivers it.
+                const retry = yield* repository.getReceipt({
+                  projectId,
+                  requestId: `${workerBatchRollupRetryPrefix(projectId)}${rollupKey}`,
+                });
+                return Option.isNone(retry);
+              }).pipe(
                 // Keep the durable hole pending and materialize other ready
                 // completions without clearing an unrelated frozen continuation.
                 Effect.catch((error) =>
@@ -6473,6 +6577,16 @@ export const makeProjectAgentService = Effect.gen(function* () {
               );
         for (const config of configs) {
           if (!config.enabled) continue;
+          if (config.pausedAt === null && config.archivedAt === null) {
+            yield* withProjectLock(config.projectId, retryWorkerBatchRollups(config)).pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("failed to load worker batch retries", {
+                  projectId: config.projectId,
+                  error: String(error),
+                }),
+              ),
+            );
+          }
           yield* impl.processPendingWakes(config.projectId).pipe(
             Effect.catch((error) =>
               Effect.logWarning("failed to recover Hub completion", {

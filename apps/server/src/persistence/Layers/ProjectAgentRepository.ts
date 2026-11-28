@@ -36,6 +36,8 @@ import {
 import {
   ProjectAgentReceipt,
   ProjectAgentRepository,
+  WORKER_BATCH_ROLLUP_RETRY_OPERATION,
+  workerBatchRollupRetryPrefix,
   type ProjectAgentConfigSummaryRow,
   type ProjectAgentRepositoryShape,
   normalizeDigestError,
@@ -1579,6 +1581,45 @@ const makeProjectAgentRepository = Effect.gen(function* () {
         ON CONFLICT (request_id) DO NOTHING
       `.pipe(
         Effect.mapError(toPersistenceSqlError("ProjectAgentRepository.saveReceipt")),
+        Effect.asVoid,
+      ),
+    listWorkerBatchRollupRetries: (projectId) =>
+      SqlSchema.findAll({
+        Request: ProjectId,
+        Result: Schema.Struct({
+          requestId: Schema.String,
+          threadId: ThreadId,
+          batchId: Schema.String,
+        }),
+        // Use the request ID prefix index. The project index would visit every
+        // past operation for the project on each health tick.
+        execute: (id) => sql`
+          SELECT request_id AS "requestId",
+            json_extract(result_json, '$.threadId') AS "threadId",
+            json_extract(result_json, '$.batchId') AS "batchId"
+          FROM project_agent_receipts
+          WHERE request_id GLOB ${`${workerBatchRollupRetryPrefix(id)}*`}
+            AND operation = ${WORKER_BATCH_ROLLUP_RETRY_OPERATION}
+            AND +project_id = ${id}
+        `,
+      })(projectId).pipe(
+        Effect.mapError(
+          toPersistenceSqlOrDecodeError(
+            "ProjectAgentRepository.listWorkerBatchRollupRetries",
+            "receipt",
+          ),
+        ),
+      ),
+    deleteWorkerBatchRollupRetry: ({ projectId, requestId }) =>
+      sql`
+        DELETE FROM project_agent_receipts
+        WHERE project_id = ${projectId}
+          AND request_id = ${requestId}
+          AND operation = ${WORKER_BATCH_ROLLUP_RETRY_OPERATION}
+      `.pipe(
+        Effect.mapError(
+          toPersistenceSqlError("ProjectAgentRepository.deleteWorkerBatchRollupRetry"),
+        ),
         Effect.asVoid,
       ),
     countRunningWorkers: (projectId) =>

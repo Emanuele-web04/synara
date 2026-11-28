@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   IsoDateTime,
   ProjectActivity,
@@ -34,6 +35,10 @@ export const ProjectAgentReceipt = Schema.Struct({
   createdAt: Schema.String,
 });
 export type ProjectAgentReceipt = typeof ProjectAgentReceipt.Type;
+
+export const WORKER_BATCH_ROLLUP_RETRY_OPERATION = "worker-batch-rollup-retry";
+export const workerBatchRollupRetryPrefix = (projectId: string) =>
+  `${WORKER_BATCH_ROLLUP_RETRY_OPERATION}:${createHash("sha256").update(projectId).digest("hex")}:`;
 
 export interface ProjectAgentConfigSummaryRow {
   readonly projectId: ProjectId;
@@ -248,6 +253,18 @@ export interface ProjectAgentRepositoryShape {
   readonly saveReceipt: (
     receipt: ProjectAgentReceipt,
   ) => Effect.Effect<void, ProjectAgentRepositoryError>;
+  readonly listWorkerBatchRollupRetries: (projectId: ProjectId) => Effect.Effect<
+    ReadonlyArray<{
+      readonly requestId: string;
+      readonly threadId: ThreadId;
+      readonly batchId: string;
+    }>,
+    ProjectAgentRepositoryError
+  >;
+  readonly deleteWorkerBatchRollupRetry: (input: {
+    readonly projectId: ProjectId;
+    readonly requestId: string;
+  }) => Effect.Effect<void, ProjectAgentRepositoryError>;
   readonly countRunningWorkers: (
     projectId: ProjectId,
   ) => Effect.Effect<number, ProjectAgentRepositoryError>;
