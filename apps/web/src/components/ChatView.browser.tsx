@@ -13726,8 +13726,12 @@ describe("ChatView transcript geometry (full app)", () => {
     },
   );
 
-  it("creates a detached worktree on first send in New worktree mode", async () => {
+  it("creates one detached worktree and one message after repeated first sends", async () => {
     const restoreNativeApi = installDeterministicSendNativeApi();
+    let releaseGitStatus = () => {};
+    const gitStatusGate = new Promise<void>((resolve) => {
+      releaseGitStatus = resolve;
+    });
     const mounted = await mountChatView({
       viewport: DEFAULT_VIEWPORT,
       snapshot: createSnapshotForTargetUser({
@@ -13789,7 +13793,20 @@ describe("ChatView transcript geometry (full app)", () => {
 
       const sendButton = await waitForSendButton();
       expect(sendButton.disabled).toBe(false);
-      await sendButton.click();
+      const gitApi = window.nativeApi!.git;
+      const getStatus = gitApi.status;
+      const status = vi.spyOn(gitApi, "status").mockImplementationOnce(async (input) => {
+        await gitStatusGate;
+        return getStatus(input);
+      });
+      onTestFinished(() => {
+        status.mockRestore();
+      });
+      sendButton.click();
+      await vi.waitFor(() => expect(status).toHaveBeenCalled());
+      sendButton.click();
+      await waitForLayout();
+      releaseGitStatus();
 
       await vi.waitFor(
         () => {
@@ -13840,7 +13857,12 @@ describe("ChatView transcript geometry (full app)", () => {
         },
         { timeout: 8_000, interval: 16 },
       );
+      const sentRows = Array.from(document.querySelectorAll('[data-message-role="user"]')).filter(
+        (row) => row.textContent?.includes("Ship it"),
+      );
+      expect(sentRows).toHaveLength(1);
     } finally {
+      releaseGitStatus();
       await mounted.cleanup();
       restoreNativeApi();
     }

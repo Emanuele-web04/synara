@@ -115,13 +115,16 @@ describe("preparing a new worktree chat", () => {
     await expect(prepare(null, "main", queryClient)).resolves.toBe(false);
   });
 
-  it("proceeds without copying edits when the base is explicit and status is unavailable", async () => {
+  it("waits for checkout status before creating a worktree from an explicit base", async () => {
     const queryClient = new QueryClient();
-    vi.spyOn(queryClient, "fetchQuery").mockRejectedValue(new Error("disconnected"));
+    vi.spyOn(queryClient, "fetchQuery")
+      .mockRejectedValueOnce(new Error("disconnected"))
+      .mockResolvedValue({ branch: "main" });
 
+    await expect(prepare("main", "main", queryClient)).resolves.toBe(false);
     await expect(prepare("main", "main", queryClient)).resolves.toMatchObject({
       baseBranchForWorktree: "main",
-      worktreeCopiesLocalChanges: false,
+      worktreeCopiesLocalChanges: true,
     });
   });
 });
