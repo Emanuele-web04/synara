@@ -7083,7 +7083,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
   return impl satisfies ProjectAgentServiceShape;
 });
 
-// A disabled feature gets the inert face; Stable and Beta currently get the service.
+// A disabled feature gets the inert face; every build currently gets the service.
 export const ProjectAgentServiceLive = Layer.effect(
   ProjectAgentService,
   makeProjectAgentService.pipe(

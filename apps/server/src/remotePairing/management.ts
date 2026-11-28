@@ -92,7 +92,7 @@ export function makeRemoteAccessManagement(
     return { account, local, binding };
   };
   return async (request, signal) => {
-    requireRemoteConnections(options.config.stateDir);
+    requireRemoteConnections();
     const generation = recoveryGeneration;
     const { account, local, binding } = await readContext();
     if (request.operation === "device-info" || request.operation === "redeem-code")
@@ -384,13 +384,7 @@ export function makeRemoteAccessManagement(
         const invitation = await Effect.runPromise(options.control.remotePairing.create(scope));
         const flavor = desktopFlavorFromBundleId(process.env.SYNARA_DESKTOP_BUNDLE_ID);
         const channel: RemotePairingBundle["channel"] =
-          flavor === "beta"
-            ? "beta"
-            : flavor === "canary"
-              ? "canary"
-              : flavor === "production"
-                ? "stable"
-                : "dev";
+          flavor === "canary" ? "canary" : flavor === "production" ? "stable" : "dev";
         const bundle: RemotePairingBundle = {
           v: 2,
           ...anchor,

@@ -1383,7 +1383,7 @@ const makeWsRpcHandlersLayer = () =>
             : undefined;
         },
       });
-      if (!remoteConnectionsUnavailableReason(config.stateDir)) {
+      if (!remoteConnectionsUnavailableReason()) {
         const stopConnections = superviseHostConnections(hostConnections, hostConnectionRegistry);
         yield* Effect.addFinalizer(() => Effect.sync(stopConnections));
       }
@@ -1410,8 +1410,8 @@ const makeWsRpcHandlersLayer = () =>
         });
       const whenTasksEnabled = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         tasksEnabled ? effect : Effect.fail(tasksUnavailableError());
-      // Beta only, like the gateway tool that publishes them: a Stable server
-      // serves no visual documents even if one is somehow on disk.
+      // Gated like the gateway tool that publishes them: a server with the
+      // feature off serves no visual documents even if one is somehow on disk.
       const inlineVisualsEnabled = isServerBetaFeatureEnabled(INLINE_VISUALS_BETA_FEATURE);
 
       const toProjectProvisionRpcError = (cause: unknown) =>
@@ -1523,7 +1523,7 @@ const makeWsRpcHandlersLayer = () =>
       const requireOwner = requireLoopbackOwner(
         "External MCP management is available only on a loopback-only instance.",
       );
-      // Connectors: available in Stable and Beta. Sign-in redirects to this
+      // Connectors: available in all builds. Sign-in redirects to this
       // machine's loopback port, so only a loopback-only instance can finish it.
       const requireConnectorsEnabled = Effect.gen(function* () {
         if (!mcpConnectors.enabled) {

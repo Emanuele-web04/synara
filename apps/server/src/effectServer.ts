@@ -247,7 +247,7 @@ export const createEffectServer = Effect.fn(function* (
     websocketRpcRouteLayer,
     agentGatewayRouteLayer,
     externalMcpRouteLayer,
-    ...(remoteConnectionsUnavailableReason(config.stateDir)
+    ...(remoteConnectionsUnavailableReason()
       ? []
       : [hostRemoteWebSocketRouteLayer, hostConnectionRouteLayer]),
     mcpConnectorsRouteLayer,

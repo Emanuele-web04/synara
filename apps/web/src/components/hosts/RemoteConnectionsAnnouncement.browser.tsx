@@ -121,7 +121,6 @@ describe("RemoteConnectionsAnnouncement", () => {
     useOnboardingDialogStore.setState({
       isOpen: false,
       startupGateSettled: true,
-      betaWelcomePending: false,
     });
     useAnnouncementSheetSlotStore.setState({
       owner: null,

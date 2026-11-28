@@ -25,7 +25,7 @@ export const RAIL_PANEL_ITEM_IDS = ["home", "spaces"] as const;
 export type RailPanelItemId = (typeof RAIL_PANEL_ITEM_IDS)[number];
 /**
  * Rail items that navigate to a route. "New thread" stays in the panel, never the rail;
- * Inbox is available in Stable and Beta (see INBOX_ON).
+ * Inbox is available in all builds (see INBOX_ON).
  */
 export type RailRouteItemId = Exclude<SidebarNavItemId, "newThread"> | "studio" | "settings";
 export type RailItemId = RailPanelItemId | RailRouteItemId;

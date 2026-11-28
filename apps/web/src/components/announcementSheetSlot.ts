@@ -3,7 +3,7 @@
 // Layer: Web UI store
 //
 // Startup announcements wait for the first-run gate and onboarding to finish, even
-// while the onboarding dialog is loading. Beta welcome precedes that gate and opts out.
+// while the onboarding dialog is loading. The onboarding dialog itself opts out.
 // Each announcement decides to open from its own asynchronous probe (desktop bridge,
 // server config), so no fixed order can be relied on. The first surface that wants to
 // open takes the slot; the others wait and open after it is dismissed. Confirming a
@@ -77,7 +77,7 @@ export function useAnnouncementSheetSlot(
     (state) => !state.startupSettled || state.pending.some((other) => other !== id),
   );
   const onboardingBlocking = useOnboardingDialogStore(
-    (state) => !state.startupGateSettled || state.isOpen || state.betaWelcomePending,
+    (state) => !state.startupGateSettled || state.isOpen,
   );
   const ready = wantsOpen && (!waitForOnboarding || !onboardingBlocking);
   const last = order === "last";

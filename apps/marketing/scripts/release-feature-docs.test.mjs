@@ -223,6 +223,6 @@ test("Hubs guide documents Stable availability, human approvals and separate app
   const hubs = read("content/docs/features/hubs.mdx");
   assert.ok(hubs.includes("Synara 1.0.2 Stable"));
   assert.ok(hubs.includes("It never approves a worker's pending request for you"));
-  assert.ok(hubs.includes("Stable and Beta keep separate Hubs and chats"));
-  assert.ok(hubs.includes("Beta data is not copied back to Stable"));
+  assert.ok(hubs.includes("each app keeps separate Hubs and chats"));
+  assert.ok(hubs.includes("retired Synara Beta app is never copied into Stable"));
 });

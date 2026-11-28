@@ -42,14 +42,10 @@ describe("createDesktopPlatformBuildConfig", () => {
       target: "nsis",
       flavor: "remote",
     });
-    const beta = createDesktopPlatformBuildConfig({
-      platform: "win",
-      target: "nsis",
-      flavor: "beta",
-    });
     assert.match(String(remote.nsis?.guid), /^[0-9a-f-]{36}$/);
     assert.notEqual(remote.nsis?.guid, WINDOWS_INSTALLER_GUID);
-    assert.notEqual(remote.nsis?.guid, beta.nsis?.guid);
+    // Reserved by the retired Synara Beta's installed uninstaller.
+    assert.notEqual(remote.nsis?.guid, "a8e63b48-d4f3-4db5-9e12-368107afe65d");
     const linux = createDesktopPlatformBuildConfig({
       platform: "linux",
       target: "AppImage",

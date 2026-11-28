@@ -19,7 +19,7 @@ import { Dialog, DialogPopup, DialogTitle } from "./ui/dialog";
 import { ToastProvider, toastManager } from "./ui/toast";
 
 let installation = "/first/worktrees";
-let flavor: "production" | "beta" = "production";
+let flavor: "production" | "canary" = "production";
 vi.mock("../lib/serverReactQuery", () => ({
   serverConfigQueryOptions: () => ({
     queryKey: ["server", "config", installation],
@@ -53,7 +53,6 @@ beforeEach(async () => {
   useOnboardingDialogStore.setState({
     isOpen: false,
     startupGateSettled: true,
-    betaWelcomePending: false,
   });
   useProjectImportDialogStore.setState({ isOpen: false });
   useAnnouncementSheetSlotStore.setState({ owner: null, handedOff: false });
@@ -162,8 +161,8 @@ it("announces again when the browser connects to a different installation", asyn
   ]);
 });
 
-it("waits for onboarding and other modal flows to close on Beta", async () => {
-  flavor = "beta";
+it("waits for onboarding and other modal flows to close on a pre-release build", async () => {
+  flavor = "canary";
   useOnboardingDialogStore.setState({ startupGateSettled: false });
   function Flow() {
     const [open, setOpen] = useState(true);
