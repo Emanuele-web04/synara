@@ -137,7 +137,8 @@ import {
   resolveThreadMentionForThreadId,
   useComposerCommandMenuItems,
 } from "../hooks/useComposerCommandMenuItems";
-import { DESIGN_CANVAS_ON, MCP_CONNECTORS_ON } from "../betaFeatures";
+import { MCP_CONNECTORS_ON } from "../betaFeatures";
+import { useDesignCanvasAccess } from "./canvas/designCanvasAccess";
 import { mcpConnectorsQueryOptions } from "../lib/mcpConnectorsReactQuery";
 import { providerSupportsMcpConnectors } from "@synara/shared/mcpConnectors";
 import { useComposerThreadMentionDrop } from "../hooks/useComposerThreadMentionDrop";
@@ -685,6 +686,8 @@ export default function ChatView({
   } = useComposerOverlayHeight();
   const composerTranscriptInsetPx = composerTranscriptBottomInsetPx(composerOverlayHeightPx);
   const navigate = useNavigate();
+  // Without Synara Pro the header's Canvas button opens the locked view instead.
+  const designCanvasAccess = useDesignCanvasAccess();
   const { handleNewThread } = useHandleNewThread();
   const { handleNewChat } = useHandleNewChat();
   const { continueThreadHandoff, createThreadHandoff } = useThreadHandoff();
@@ -6838,30 +6841,32 @@ export default function ChatView({
       >
         <ChatHeader
           onOpenDesignCanvas={
-            DESIGN_CANVAS_ON
-              ? () => {
-                  const api = readNativeApi();
-                  if (!api) return;
-                  // The chat's latest canvas opens beside it; with none, pick or create one.
-                  void api.canvas
-                    .list({ threadId: activeThread.id, limit: 1 })
-                    .then(async (linked) => {
-                      const work = linked.works[0];
-                      if (!work) {
-                        await navigate({ to: "/canvas" });
-                        return;
-                      }
-                      const document = await api.canvas.get({ workId: work.id });
-                      const page = document.chats.find(
-                        (chat) => chat.threadId === activeThread.id,
-                      )?.pageId;
-                      openCanvasPane(activeThread.id, work.id, page);
-                    })
-                    .catch(() => {
-                      void navigate({ to: "/canvas" });
-                    });
-                }
-              : undefined
+            designCanvasAccess === "locked"
+              ? () => void navigate({ to: "/canvas" })
+              : designCanvasAccess === "granted"
+                ? () => {
+                    const api = readNativeApi();
+                    if (!api) return;
+                    // The chat's latest canvas opens beside it; with none, pick or create one.
+                    void api.canvas
+                      .list({ threadId: activeThread.id, limit: 1 })
+                      .then(async (linked) => {
+                        const work = linked.works[0];
+                        if (!work) {
+                          await navigate({ to: "/canvas" });
+                          return;
+                        }
+                        const document = await api.canvas.get({ workId: work.id });
+                        const page = document.chats.find(
+                          (chat) => chat.threadId === activeThread.id,
+                        )?.pageId;
+                        openCanvasPane(activeThread.id, work.id, page);
+                      })
+                      .catch(() => {
+                        void navigate({ to: "/canvas" });
+                      });
+                  }
+                : undefined
           }
           activeThreadId={activeThread.id}
           activeThreadTitle={activeThreadDisplayTitle}

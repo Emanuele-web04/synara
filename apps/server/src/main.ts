@@ -118,10 +118,9 @@ import { createAccountInboxReporter } from "./accountInboxReporter";
 import { RecapStatsQuery } from "./recapStats";
 import { canvasTurnEndedThread, endCanvasAgentTurn } from "./agentGateway/canvasLibraryTools";
 import { isServerBetaFeatureEnabled } from "./betaFeatureGate";
-import {
-  ACCOUNT_INBOX_BETA_FEATURE,
-  DESIGN_CANVAS_BETA_FEATURE,
-} from "@synara/shared/betaFeatures";
+import { ACCOUNT_INBOX_BETA_FEATURE } from "@synara/shared/betaFeatures";
+import { accountProBillingSource, createProEntitlementMonitor } from "./proEntitlement";
+import { registerProEntitlement } from "./proEntitlementRegistry";
 import { fetchSynaraServerStatus, formatSynaraServerStatus } from "./serverStatusCli";
 import {
   embeddedMigrationRuntimeSourceDigest,
@@ -517,6 +516,20 @@ const makeServerProgram = (input: CliInput) =>
       );
       yield* Effect.addFinalizer(() => Effect.promise(() => policy.stop()));
     }
+    // Synara Pro (the design canvas): restore the last confirmation for the signed-in account
+    // from disk before serving it, then re-check the subscription in the background.
+    const proEntitlement = createProEntitlementMonitor({
+      stateDir: accountStateDirectory(config.baseDir, config.devUrl),
+      ...accountProBillingSource({ baseDir: config.baseDir, devUrl: config.devUrl }),
+    });
+    yield* Effect.promise(() => proEntitlement.start());
+    registerProEntitlement(proEntitlement);
+    yield* Effect.addFinalizer(() =>
+      Effect.promise(async () => {
+        registerProEntitlement(undefined);
+        await proEntitlement.stop();
+      }),
+    );
     yield* Effect.sync(() => startServerMemoryDiagnostics({ mode: config.mode }));
 
     if (!config.devUrl && !config.staticDir) {
@@ -588,18 +601,16 @@ const makeServerProgram = (input: CliInput) =>
     // Start the retention loop after the server is live so startup can serve
     // existing history first, then hide inactive threads from the app in the background.
     yield* startThreadRetentionJob(orchestrationEngine, projectionSnapshotQuery);
-    // Beta only: when an agent's turn ends, its canvas activity (the "agent working" outline
-    // and layer markers) is cleared.
-    if (isServerBetaFeatureEnabled(DESIGN_CANVAS_BETA_FEATURE)) {
-      yield* Effect.forkChild(
-        Stream.runForEach(orchestrationEngine.streamDomainEvents, (event) => {
-          const threadId = canvasTurnEndedThread(event);
-          return threadId
-            ? Effect.sync(() => endCanvasAgentTurn(config.stateDir, threadId))
-            : Effect.void;
-        }),
-      );
-    }
+    // When an agent's turn ends, its canvas activity (the "agent working" outline and layer
+    // markers) is cleared. Clearing writes nothing, so it runs with or without Synara Pro.
+    yield* Effect.forkChild(
+      Stream.runForEach(orchestrationEngine.streamDomainEvents, (event) => {
+        const threadId = canvasTurnEndedThread(event);
+        return threadId
+          ? Effect.sync(() => endCanvasAgentTurn(config.stateDir, threadId))
+          : Effect.void;
+      }),
+    );
     if (isServerBetaFeatureEnabled(ACCOUNT_INBOX_BETA_FEATURE)) {
       const inboxReporter = createAccountInboxReporter({
         sql: yield* SqlClient.SqlClient,

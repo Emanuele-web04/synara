@@ -12,16 +12,13 @@ import {
   type OrchestrationThreadShell,
 } from "@synara/contracts";
 import { DESIGN_HTML_TAGS } from "@synara/shared/designCanvasLayers";
-import {
-  SYNARA_BETA_BUNDLE_ID,
-  SYNARA_DESKTOP_BUNDLE_ID_ENV,
-} from "@synara/shared/desktopIdentity";
 import { Effect } from "effect";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { setCanvasChatSelection } from "../canvasChatSelection";
 import { makeCanvasLibraryStore } from "../canvasLibraryStore";
 import { registerCanvasRenderClient, submitCanvasRender } from "../canvasRenderRequests";
 import { CANVAS_GUIDE_FIRST, CANVAS_PLACEHOLDER_TITLE } from "../canvasTurnContext";
+import { DESIGN_CANVAS_OPT_IN_ENV } from "../designCanvasAccess";
 import {
   CANVAS_GUIDE,
   CANVAS_GUIDE_ROW_EXAMPLE,
@@ -39,6 +36,10 @@ import { GatewayToolError, type ToolContext } from "./toolRuntime";
 
 const directories: string[] = [];
 const closers: Array<() => void> = [];
+// These tests exercise the canvas itself: the development opt-in stands in for Synara Pro.
+beforeEach(() => {
+  vi.stubEnv(DESIGN_CANVAS_OPT_IN_ENV, "1");
+});
 afterEach(async () => {
   vi.unstubAllEnvs();
   closers.splice(0).forEach((close) => close());
@@ -1067,8 +1068,6 @@ it("tells agents to read the guide first, in tool text and in every linked turn"
   // Short: every turn of a linked chat carries it.
   expect(CANVAS_GUIDE_FIRST.length).toBeLessThanOrEqual(200);
 
-  vi.stubEnv(SYNARA_DESKTOP_BUNDLE_ID_ENV, SYNARA_BETA_BUNDLE_ID);
-  vi.resetModules();
   const directory = await mkdtemp(path.join(tmpdir(), "synara-canvas-first-"));
   directories.push(directory);
   const { makeCanvasLibraryStore: freshStore } = await import("../canvasLibraryStore");

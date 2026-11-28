@@ -324,9 +324,18 @@ describe("listShortcutEditorDefinitions", () => {
         canvas,
       });
     expect(build(false, "MacIntel").some((section) => section.id === "canvas")).toBe(false);
+    // Unless the caller knows the host serves the canvas (Synara Pro), its keys stay out.
+    expect(
+      buildShortcutSheetSections({
+        keybindings: [],
+        projectScripts: [],
+        platform: "MacIntel",
+        context: { terminalFocus: false, terminalOpen: false, terminalWorkspaceOpen: false },
+      }).some((section) => section.id === "canvas"),
+    ).toBe(false);
 
     const mac = build(true, "MacIntel").find((section) => section.id === "canvas");
-    expect(mac).toMatchObject({ title: "Canvas", tone: "muted" });
+    expect(mac).toMatchObject({ title: "Synara Design", tone: "muted" });
     const macLabels = new Map(mac!.entries.map((entry) => [entry.label, entry.shortcutLabel]));
     expect(macLabels.get("Strikethrough")).toBe("⇧⌘X");
     expect(macLabels.get("Deselect")).toBe("⇧Esc");

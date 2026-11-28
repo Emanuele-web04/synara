@@ -62,7 +62,7 @@ import {
   type FastModeNotice,
 } from "./lib/fastModeState";
 import { stripProposedPlanBlocksFromText } from "./proposedPlan";
-import { DESIGN_CANVAS_ON, INLINE_VISUALS_ON } from "./betaFeatures";
+import { INLINE_VISUALS_ON } from "./betaFeatures";
 
 import type { ChatMessage, ProposedPlan } from "./types";
 
@@ -2106,7 +2106,8 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
       entry.inlineVisual = inlineVisual;
     }
   }
-  if (activity.kind === CANVAS_TURN_ACTIVITY_KIND && DESIGN_CANVAS_ON) {
+  // Canvas ships in Stable and Beta; without Synara Pro the card renders locked (CanvasTurnCard).
+  if (activity.kind === CANVAS_TURN_ACTIVITY_KIND) {
     const workId = asTrimmedString(payload?.workId);
     const pageId = asTrimmedString(payload?.pageId);
     if (workId && pageId)

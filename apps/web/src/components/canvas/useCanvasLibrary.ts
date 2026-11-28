@@ -1,7 +1,6 @@
 import { WS_CANVAS_LIBRARY_CAPABILITY, type CanvasStreamEvent } from "@synara/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { DESIGN_CANVAS_ON } from "~/betaFeatures";
 import { answerCanvasRenderRequest } from "~/lib/canvasExport";
 import { ensureNativeApi } from "~/nativeApi";
 import { onWsServerCapabilitiesChange, readWsServerCapabilities } from "~/wsNativeApi";
@@ -9,6 +8,7 @@ import { addWsTransportStateListener, readLatestWsTransportState } from "~/wsTra
 import { loadCanvasAssets } from "./canvasAssets";
 import { useCanvasActivityStore, useCanvasPaneRequestStore } from "./canvasStores";
 import { handleCanvasChanged } from "./canvasWorkCache";
+import { useDesignCanvasAccess } from "./designCanvasAccess";
 
 /** Agents cannot lay out HTML on the server; this window renders (or measures) and answers. */
 async function answerRender(event: Extract<CanvasStreamEvent, { type: "render" }>) {
@@ -30,17 +30,22 @@ async function answerRender(event: Extract<CanvasStreamEvent, { type: "render" }
   }
 }
 
-/** Whether this host serves canvases; subscribing is the event bridge's job alone. */
+/**
+ * Whether this host serves canvases; subscribing is the event bridge's job alone. `locked`:
+ * the host has the canvas but refuses it without Synara Pro (show the locked view).
+ */
 export function useCanvasLibrary() {
+  const access = useDesignCanvasAccess();
   const [capabilities, setCapabilities] = useState(readWsServerCapabilities);
   const [transport, setTransport] = useState(readLatestWsTransportState);
   useEffect(() => onWsServerCapabilitiesChange(setCapabilities, { replayCurrent: true }), []);
   useEffect(() => addWsTransportStateListener(setTransport, { replayCurrent: true }), []);
   const supported =
-    DESIGN_CANVAS_ON && capabilities?.includes(WS_CANVAS_LIBRARY_CAPABILITY) === true;
+    access === "granted" && capabilities?.includes(WS_CANVAS_LIBRARY_CAPABILITY) === true;
   return {
     supported,
-    negotiating: DESIGN_CANVAS_ON && capabilities === null,
+    negotiating: access === "pending" || (access === "granted" && capabilities === null),
+    locked: access === "locked",
     disconnected: transport !== null && transport !== "open",
   };
 }
@@ -53,8 +58,10 @@ export function useCanvasLibrary() {
  */
 export function CanvasEventBridge() {
   const client = useQueryClient();
-  const { supported } = useCanvasLibrary();
+  const { supported, locked } = useCanvasLibrary();
   useEffect(() => {
+    // Without Pro nothing subscribes, and a pane an agent asked for earlier never opens.
+    if (locked) useCanvasPaneRequestStore.getState().take();
     if (!supported) return;
     return ensureNativeApi().canvas.onEvent((event) => {
       if (event.type === "activity") {
@@ -64,6 +71,6 @@ export function CanvasEventBridge() {
       } else if (event.type === "render") void answerRender(event);
       else handleCanvasChanged(client, event);
     });
-  }, [client, supported]);
+  }, [client, locked, supported]);
   return null;
 }

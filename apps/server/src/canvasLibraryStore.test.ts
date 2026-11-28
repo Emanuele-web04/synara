@@ -18,7 +18,7 @@ import {
   type DesignFramePutInput,
 } from "@synara/contracts";
 import { Schema } from "effect";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyDesignLayerEdits, serializeDesignLayers } from "@synara/shared/designCanvasLayers";
 import { canvasPageList } from "@synara/shared/designCanvasPages";
 
@@ -34,12 +34,18 @@ vi.mock("./atomicWrite", async (importOriginal) => {
 
 import { createFileStringExclusively, writeFileStringAtomically } from "./atomicWrite";
 import { makeCanvasLibraryStore } from "./canvasLibraryStore";
+import { DESIGN_CANVAS_OPT_IN_ENV } from "./designCanvasAccess";
 import { putDesignFrame } from "./designCanvasFrames";
 
 type Store = ReturnType<typeof makeCanvasLibraryStore>;
 
 const directories: string[] = [];
+// These tests exercise the library itself: the development opt-in stands in for Synara Pro.
+beforeEach(() => {
+  vi.stubEnv(DESIGN_CANVAS_OPT_IN_ENV, "1");
+});
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await Promise.all(
     directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })),
   );

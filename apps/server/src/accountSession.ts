@@ -101,6 +101,7 @@ import {
   type SsoCallbackListener,
 } from "./accountSsoCallback";
 import { nudgeAccountUsageReporter } from "./accountUsageReporterRegistry";
+import { nudgeProEntitlement } from "./proEntitlementRegistry";
 import { Effect, Path as EffectPath } from "effect";
 import { deriveServerPaths } from "./config";
 import { HostSecretsCoordinator } from "./hostSecrets/coordinator";
@@ -569,6 +570,8 @@ export function createAccountSession(
     // A fresh session means the machine's EXISTING local history can sync:
     // the reporter's first flush has no watermark and backfills everything.
     nudgeAccountUsageReporter();
+    // And the Synara Pro decision (the design canvas) re-reads this account's subscription.
+    nudgeProEntitlement();
 
     // Not redundant on the common path: scoping's probe `/me` ran against the
     // org-less token and was refused, so this is the first `/me` the scoped
@@ -1040,6 +1043,7 @@ export function createAccountSession(
         deviceRegistrationAttempt = undefined;
         hostSecretsCoordinator = undefined;
       });
+      nudgeProEntitlement({ signedOut: true });
     },
 
     async signOut() {
@@ -1051,6 +1055,8 @@ export function createAccountSession(
       });
       deviceRegistrationAttempt = undefined;
       hostSecretsCoordinator = undefined;
+      // Signed out always locks Pro features, before the refresh confirms it.
+      nudgeProEntitlement({ signedOut: true });
     },
 
     isVerificationUrlAllowed(url) {

@@ -95,6 +95,12 @@ describe("rail item order", () => {
       true,
     );
   });
+
+  it("keeps Canvas on the rail and in Customize everywhere; Synara Pro only marks it", () => {
+    for (const studioAvailable of [false, true])
+      for (const inboxAvailable of [false, true])
+        expect(isRailItemAvailable("canvas", { studioAvailable, inboxAvailable })).toBe(true);
+  });
 });
 
 describe("rail shortcuts", () => {

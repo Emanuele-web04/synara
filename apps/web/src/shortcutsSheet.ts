@@ -12,7 +12,7 @@ import {
   type ResolvedKeybindingRule,
   type ResolvedKeybindingsConfig,
 } from "@synara/contracts";
-import { DESIGN_CANVAS_ON, NATIVE_EDITOR_ON } from "./betaFeatures";
+import { NATIVE_EDITOR_ON } from "./betaFeatures";
 import { canvasShortcutSheetRows } from "./components/canvas/editor/canvasShortcuts";
 import { t } from "./i18n";
 import { isMacPlatform } from "./lib/utils";
@@ -49,7 +49,7 @@ interface BuildShortcutSheetSectionsOptions {
   projectScripts: ReadonlyArray<ProjectScript>;
   platform: string;
   context: ShortcutSheetContext;
-  /** List the canvas's own keys (a Beta feature); defaults to whether the canvas is on. */
+  /** List the canvas's own keys: only where the host serves the canvas (Synara Pro). */
   canvas?: boolean;
 }
 
@@ -722,7 +722,7 @@ export function buildShortcutSheetSections(
 
   // The canvas handles these itself while it has focus. They come from the canvas's own key
   // rules, so the sheet cannot drift from what the keys do.
-  if (options.canvas ?? DESIGN_CANVAS_ON) {
+  if (options.canvas === true) {
     sections.push({
       id: "canvas",
       title: t("workspace:canvasShortcutsSection"),

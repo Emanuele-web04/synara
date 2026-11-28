@@ -47,10 +47,7 @@ import {
   type TurnDispatchMode,
 } from "@synara/contracts";
 import { runtimeModeEscalatesPrivilege } from "@synara/shared/runtimeMode";
-import {
-  DESIGN_CANVAS_BETA_FEATURE,
-  INLINE_VISUALS_BETA_FEATURE,
-} from "@synara/shared/betaFeatures";
+import { INLINE_VISUALS_BETA_FEATURE } from "@synara/shared/betaFeatures";
 import { deriveProviderInstances, isProviderKind } from "@synara/shared/providerInstances";
 import { Effect, Layer, Option } from "effect";
 
@@ -1728,8 +1725,8 @@ export const makeAgentGateway = Effect.gen(function* () {
   });
 
   const tools: ReadonlyArray<ToolEntry> = [
-    // Beta only: Stable offers agents no canvas tools.
-    ...(isServerBetaFeatureEnabled(DESIGN_CANVAS_BETA_FEATURE) ? canvasTools : []),
+    // Stable and Beta; each canvas tool withholds itself without Synara Pro (designCanvasToolRefusal).
+    ...canvasTools,
     ...readTools,
     ...diagnosticTools,
     createThreads,

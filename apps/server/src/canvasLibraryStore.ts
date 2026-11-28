@@ -49,6 +49,7 @@ import {
 } from "@synara/shared/designCanvasPages";
 import { createFileStringExclusively, writeFileStringAtomically } from "./atomicWrite";
 import { makeCanvasTurnHistory, type CanvasTurnCaller } from "./canvasTurnHistory";
+import { requireDesignCanvas } from "./designCanvasAccess";
 import { editDesignFrame, putDesignFrame, validateDesignFrame } from "./designCanvasFrames";
 import type { DesignLayerEditOptions } from "./designCanvasLayers";
 import { readAuthorizedFileBytes } from "./workspace/readAuthorizedFileBytes";
@@ -398,6 +399,8 @@ export function makeCanvasLibraryStore(stateDir: string) {
     return decoded;
   };
   const enqueue = async <A>(run: () => Promise<A>): Promise<A> => {
+    // Every write goes through this queue: without Synara Pro the library stays as it is.
+    requireDesignCanvas();
     const pending = (writes.get(directory) ?? Promise.resolve()).catch(() => {}).then(run);
     writes.set(directory, pending);
     try {

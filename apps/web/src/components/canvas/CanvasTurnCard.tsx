@@ -86,9 +86,13 @@ export function CanvasTurnCard({
         : updated
           ? t("workspace:canvasTurnUpdated", { count: updated })
           : null;
-  const summary = activity?.restoredAt
-    ? t("workspace:canvasTurnRestored")
-    : [change, page?.title].filter(Boolean).join(" · ");
+  // Without Synara Pro nothing of the work is read: the card keeps its title, says why, and
+  // Open shows the locked view beside the chat.
+  const summary = connection.locked
+    ? t("workspace:canvasProRequired")
+    : activity?.restoredAt
+      ? t("workspace:canvasTurnRestored")
+      : [change, page?.title].filter(Boolean).join(" · ");
   const restoreDetail =
     changedFrames.length > 0 && changedFrames.length <= MAX_NAMED_FRAMES
       ? t("workspace:canvasRestoreTurnDetail", {

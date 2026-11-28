@@ -10,7 +10,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { DESIGN_CANVAS_ON } from "~/betaFeatures";
 import { useTranslation } from "~/i18n";
 import type { DesignRenderContext } from "~/lib/designCanvas";
 import { CanvasIcon } from "~/lib/icons";
@@ -61,7 +60,7 @@ export function useCanvasSelectionCard(threadId: ThreadId): CanvasSelectionCardD
   const signature = selectionSignature(selection);
   const active = Boolean(selection && selection.items.length > 0 && dismissed !== signature);
   const card = useMemo(() => {
-    if (!DESIGN_CANVAS_ON || !active || !selection || !work) return null;
+    if (!active || !selection || !work) return null;
     const page = work.pages.find((item) => item.id === selection.pageId);
     const first = selection.items[0]!;
     const frame = page?.frames.find((item) => item.id === first.frameId);

@@ -19,7 +19,6 @@ import { normalizeIdOrder, normalizeKnownIds, placeNewIdAfter } from "./lib/orde
 import type { SidebarNavItemId } from "./sidebarNavOrdering";
 import type { Space } from "./types";
 import { t } from "~/i18n";
-import { DESIGN_CANVAS_ON } from "./betaFeatures";
 
 /** Rail items that switch the panel content instead of navigating. */
 export const RAIL_PANEL_ITEM_IDS = ["home", "spaces"] as const;
@@ -81,8 +80,7 @@ export interface RailAvailability {
 /** Whether an item exists on this host at all: the rail and its Customize list agree. */
 export function isRailItemAvailable(id: RailOrderableItemId, availability: RailAvailability) {
   if (id === "studio") return availability.studioAvailable;
-  // Canvas is Beta-only; Stable never lists it, even in Customize.
-  if (id === "canvas") return DESIGN_CANVAS_ON;
+  // Canvas ships in Stable and Beta; without Synara Pro it stays listed, marked "Pro".
   if (id === "inbox") return availability.inboxAvailable;
   return true;
 }

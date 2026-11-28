@@ -601,6 +601,9 @@ design editor (layers, inspector, comments, export) beside the chat. Changing a
 heading does not replace its siblings or reset frame placement. Designs are static and
 isolated from the host.
 
+Synara Design is part of Synara Pro, in Stable and Beta. Without Pro the Synara Design entry
+stays and opens **Upgrade to Pro**; saved works are kept and return with Pro.
+
 The work stays on its execution computer and uses that app's separate Stable or Beta
 state home. Documents from the earlier canvas format are not migrated. See
 [Synara Design](design-canvas.md) for ownership, tools, persistence and verification.
