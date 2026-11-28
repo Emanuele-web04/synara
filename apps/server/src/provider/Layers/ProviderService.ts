@@ -2025,12 +2025,21 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
     const updateSessionBindingFromRuntimeEvent = (
       event: ProviderRuntimeEvent,
     ): Effect.Effect<void> => {
-      // Subagent-scoped events carry the parent thread id with the child
-      // identity in providerRefs. Their turn/session lifecycle belongs to the
-      // child thread and must not touch the parent binding — a stopped
-      // subagent would otherwise clear the parent's active turn and break
-      // main-thread interrupts for the rest of the turn.
+      // Runtime liveness is keyed by thread, and a subagent event is stamped
+      // with the launching thread as its threadId. A background task started
+      // inside a subagent therefore has to count as live work for that runtime,
+      // even though it displays on the subagent's own thread. Without this, the
+      // idle teardown only sees the root's own tasks and stops a runtime that is
+      // still hosting descendant work.
       if (event.providerRefs?.providerParentThreadId !== undefined) {
+        if (
+          event.type === "task.started" ||
+          event.type === "task.progress" ||
+          event.type === "task.updated" ||
+          event.type === "task.completed"
+        ) {
+          reconcileRuntimeIdleTimer(event);
+        }
         return Effect.void;
       }
       switch (event.type) {

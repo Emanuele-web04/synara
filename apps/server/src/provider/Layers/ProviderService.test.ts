@@ -4413,6 +4413,70 @@ routing.layer("ProviderServiceLive routing", (it) => {
       }),
     );
 
+    it.effect("counts a subagent-launched background task as live work for its runtime", () =>
+      Effect.gen(function* () {
+        const provider = yield* ProviderService;
+        const directory = yield* ProviderSessionDirectory;
+        const threadId = asThreadId("thread-subagent-background-task-liveness");
+        yield* staleSettlementRouting.codex.waitForRuntimeSubscribers();
+
+        yield* provider.startSession(threadId, {
+          provider: "codex",
+          threadId,
+          cwd: "/tmp/project",
+          runtimeMode: "full-access",
+        });
+        yield* provider.sendTurn({ threadId, input: "hello", attachments: [] });
+        assert.isFalse(yield* provider.hasLiveRuntimeTasks!({ threadId }));
+
+        // The task belongs to a subagent thread, but the runtime hosting it is
+        // the parent's. The idle teardown must see that work as live, or it
+        // stops a runtime that is still running the descendant task.
+        const childRefs = {
+          providerThreadId: "toolu_child",
+          providerParentThreadId: String(threadId),
+        };
+        staleSettlementRouting.codex.emit({
+          type: "task.started",
+          eventId: asEventId("subagent-background-task-started"),
+          provider: "codex",
+          threadId,
+          createdAt: "2026-07-14T14:00:00.000Z",
+          providerRefs: childRefs,
+          payload: {
+            taskId: RuntimeTaskId.makeUnsafe("subagent-background-task"),
+            taskType: "agent",
+            status: "running",
+          },
+        });
+        yield* waitUntilEffect(
+          () => provider.hasLiveRuntimeTasks!({ threadId }),
+          500,
+          10,
+          "subagent background task ownership to reach the runtime",
+        );
+
+        staleSettlementRouting.codex.emit({
+          type: "task.completed",
+          eventId: asEventId("subagent-background-task-completed"),
+          provider: "codex",
+          threadId,
+          createdAt: "2026-07-14T14:00:01.000Z",
+          providerRefs: childRefs,
+          payload: {
+            taskId: RuntimeTaskId.makeUnsafe("subagent-background-task"),
+            status: "completed",
+          },
+        });
+        yield* waitUntilEffect(
+          () => provider.hasLiveRuntimeTasks!({ threadId }).pipe(Effect.map((live) => !live)),
+          500,
+          10,
+          "subagent background task settlement to release liveness",
+        );
+      }),
+    );
+
     it.effect("settles a stale interaction resolution naming the binding's active turn", () =>
       Effect.gen(function* () {
         const provider = yield* ProviderService;
