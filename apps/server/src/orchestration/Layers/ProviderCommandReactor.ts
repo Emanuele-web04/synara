@@ -5317,11 +5317,13 @@ const make = Effect.gen(function* () {
     );
     if (!thread) return;
 
-    const fallbackTitle = buildPromptThreadTitleFallback(
-      input.messageText.trim() || attachmentTitleSeed(input.attachments?.[0]) || "",
-    );
+    const titleSeed = input.messageText.trim() || attachmentTitleSeed(input.attachments?.[0]) || "";
     const currentTitle = thread.title.trim();
-    if (!isGenericChatThreadTitle(currentTitle) && currentTitle !== fallbackTitle) {
+    // Drafts and older clients use the default cap for the provisional title.
+    if (
+      !isGenericChatThreadTitle(currentTitle) &&
+      currentTitle !== buildPromptThreadTitleFallback(titleSeed)
+    ) {
       return;
     }
     const cwd = yield* resolveProjectedThreadWorkspaceCwd(thread);
@@ -5331,6 +5333,8 @@ const make = Effect.gen(function* () {
       ...(input.providerOptions ? { providerOptions: input.providerOptions } : {}),
       useConfiguredFallback: true,
     });
+    const { threadTitleMaxWords } = yield* serverSettings.getSettings;
+    const fallbackTitle = buildPromptThreadTitleFallback(titleSeed, threadTitleMaxWords);
     if (!textGenerationInput) {
       if (fallbackTitle !== currentTitle) {
         yield* orchestrationEngine
@@ -5361,7 +5365,6 @@ const make = Effect.gen(function* () {
       ...textGenerationLogContext,
       hasProviderOptions: Boolean(textGenerationInput.providerOptions),
     });
-    const { threadTitleMaxWords } = yield* serverSettings.getSettings;
     const titleGenerationInput: ThreadTitleGenerationInput = {
       cwd: cwd ?? process.cwd(),
       message: input.messageText,
