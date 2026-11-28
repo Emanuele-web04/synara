@@ -28,7 +28,7 @@ import {
 import { MEMORY_AUTO_DOCUMENT_PATH, memoryThreadDocumentPath } from "@synara/shared/projectAgent";
 import { vi } from "vitest";
 import { PersistenceSqlError } from "../../persistence/Errors.ts";
-import { Cause, Deferred, Effect, Fiber, Layer, Option, Stream } from "effect";
+import { Cause, Clock, Deferred, Effect, Fiber, Layer, Option, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { AgentGatewayOperationRepository } from "../../agentGateway/Services/AgentGatewayOperationRepository.ts";
@@ -71,6 +71,7 @@ import { ProviderService } from "../../provider/Services/ProviderService.ts";
 import { ProjectionThreadSessionRepository } from "../../persistence/Services/ProjectionThreadSessions.ts";
 import type { ProviderSession } from "@synara/contracts";
 import { ProjectAgentService } from "../Services/ProjectAgentService.ts";
+import { ProjectAgentReactorLive } from "./ProjectAgentReactor.ts";
 import { ProjectAgentServiceLive } from "./ProjectAgentService.ts";
 
 const groupId = ProjectId.makeUnsafe("project-group-1");
@@ -5618,7 +5619,7 @@ it.effect(
       yield* service.reconcilePendingWakes();
       const settled = Option.getOrThrow(yield* repository.findManagedWorkerByThread(threadId));
       assert.equal(settled.settleOutcome, "completed");
-      yield* appendRetry(
+      const earlierStart = yield* appendRetry(
         "thread.turn-start-requested",
         "newer-ordinary-command",
         "ordinary-message",
@@ -5631,6 +5632,91 @@ it.effect(
       const newer = Option.getOrThrow(yield* repository.findManagedWorkerByThread(threadId));
       assert.equal(newer.activeTurnCommandId, "newer-ordinary-command");
       assert.equal(newer.settleOutcome, "completed");
+
+      // The ladder can ask for help while its worker remains nonterminal.
+      // Retry dismisses the alert before its accepted start is handled.
+      yield* repository.upsertManagedWorker({
+        ...newer,
+        activeTurnOrigin: "coordinator",
+        settledAt: null,
+        settleOutcome: null,
+        needsYou: true,
+        needsYouAt: now,
+      });
+      yield* service.resolveWorkerAlert(
+        { requestId: "active-retry", projectId: groupId, threadId, action: "retry" },
+        { kind: "user" },
+      );
+      const dismissed = Option.getOrThrow(yield* repository.findManagedWorkerByThread(threadId));
+      assert.isFalse(dismissed.needsYou);
+      assert.equal(dismissed.activeTurnCommandId, "newer-ordinary-command");
+      const acceptedRetry = yield* appendRetry(
+        "thread.turn-start-requested",
+        "active-retry-promotion",
+        "agent-resolve:active-retry:retry:message",
+      );
+      const handled = yield* Deferred.make<void>();
+      const ownershipRequests: Array<string | null> = [];
+      const observeService: ProjectAgentService["Service"] = {
+        ...service,
+        recordWorkerTurnRequest: (input) =>
+          Effect.sync(() => ownershipRequests.push(input.commandId)).pipe(
+            Effect.andThen(service.recordWorkerTurnRequest(input)),
+          ),
+        onProjectDeleted: () => Deferred.succeed(handled, undefined).pipe(Effect.asVoid),
+      };
+      const endOfBuffer: OrchestrationEvent = {
+        ...acceptedRetry,
+        type: "project.deleted",
+        aggregateKind: "project",
+        aggregateId: groupId,
+        sequence: acceptedRetry.sequence + 1,
+        payload: { projectId: groupId, deletedAt: now },
+      };
+      const reactorEngine = {
+        subscribeDomainEvents: Effect.succeed(
+          Stream.fromIterable([earlierStart, acceptedRetry, endOfBuffer]),
+        ),
+      } as unknown as OrchestrationEngineService["Service"];
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* Layer.build(
+            ProjectAgentReactorLive.pipe(
+              Layer.provide(Layer.succeed(ProjectAgentService, observeService)),
+              Layer.provide(Layer.succeed(OrchestrationEngineService, reactorEngine)),
+            ),
+          );
+          yield* Deferred.await(handled);
+        }),
+      );
+      assert.deepEqual(ownershipRequests, []);
+      const retrying = Option.getOrThrow(yield* repository.findManagedWorkerByThread(threadId));
+      assert.equal(retrying.activeTurnCommandId, "active-retry-promotion");
+      assert.equal(retrying.activeTurnOrigin, "user");
+      assert.isNull(retrying.settleOutcome);
+
+      const clockNow = yield* Clock.currentTimeMillis;
+      const oldCreatedAt = new Date(clockNow - 3_600_000).toISOString();
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        UPDATE project_agent_managed_workers
+        SET created_at = ${oldCreatedAt}, recoveries_used = 0
+        WHERE thread_id = ${threadId}
+      `;
+      harness.threadShells[threadId] = {
+        projectId: groupId,
+        title: "Retrying worker",
+        session: null,
+      };
+      harness.dispatched.length = 0;
+      yield* service.inspectWorkerHealth();
+      const waitingForUserStart = Option.getOrThrow(
+        yield* repository.findManagedWorkerByThread(threadId),
+      );
+      assert.equal(waitingForUserStart.createdAt, oldCreatedAt);
+      assert.equal(waitingForUserStart.recoveriesUsed, 0);
+      assert.isFalse(waitingForUserStart.needsYou);
+      assert.equal(recoveryCommands(harness).length, 0);
     }).pipe(Effect.provide(harness.layer));
   },
 );

@@ -1236,6 +1236,8 @@ export const makeProjectAgentService = Effect.gen(function* () {
       const turnStarted =
         shell.session?.activeTurnId != null || shell.latestTurn?.startedAt != null;
       if (!turnStarted && nowMs - Date.parse(worker.createdAt) > WORKER_NEVER_STARTED_MS) {
+        // An accepted user Retry may still be starting on an old worker.
+        if (updated.activeTurnOrigin === "user") return;
         if (updated.stuckKind !== "never-started") {
           const claimed: ProjectManagedWorker = {
             ...updated,
@@ -2841,16 +2843,16 @@ export const makeProjectAgentService = Effect.gen(function* () {
       return overview;
     });
 
-  const recoverStartedWorkerRetries = (projectId: ProjectId) =>
+  const recoverStartedWorkerRetries = (
+    projectId: ProjectId,
+    recordRecoveredRetry?: (threadId: ThreadId, startSequence: number) => void,
+  ) =>
     Effect.gen(function* () {
       const workers = yield* repository.listManagedWorkers(projectId);
-      const settled = workers.filter((worker) =>
-        isTerminalWorkerSettleOutcome(worker.settleOutcome),
-      );
-      if (settled.length === 0) return;
+      if (workers.length === 0) return;
       const highWater = yield* orchestrationEvents.getHighWaterSequence();
-      for (const worker of settled) {
-        // One indexed event per terminal worker. A queued Retry does not own
+      for (const worker of workers) {
+        // One indexed event per tracked worker. A queued Retry does not own
         // the worker until its durable turn-start request has been committed.
         const [event] = yield* orchestrationEvents.readThreadEvents({
           threadId: worker.threadId,
@@ -2861,21 +2863,25 @@ export const makeProjectAgentService = Effect.gen(function* () {
         if (
           event?.type !== "thread.turn-start-requested" ||
           event.commandId === null ||
-          event.commandId === worker.activeTurnCommandId ||
           event.payload.dispatchOrigin !== "user" ||
           !isWorkerAlertRetry(event.payload.messageId)
         )
           continue;
-        yield* impl.recordWorkerTurnRequest({
-          threadId: worker.threadId,
-          commandId: event.commandId,
-          messageId: event.payload.messageId,
-          expectedWorkerCommandId: worker.activeTurnCommandId,
-          dispatchOrigin: event.payload.dispatchOrigin,
-          turnId: null,
-          eventType: event.type,
-          createdAt: isoNow(),
-        });
+        if (event.commandId !== worker.activeTurnCommandId) {
+          yield* impl.recordWorkerTurnRequest({
+            threadId: worker.threadId,
+            commandId: event.commandId,
+            messageId: event.payload.messageId,
+            expectedWorkerCommandId: worker.activeTurnCommandId,
+            dispatchOrigin: event.payload.dispatchOrigin,
+            turnId: null,
+            eventType: event.type,
+            createdAt: isoNow(),
+          });
+          const owner = yield* repository.findManagedWorkerByThread(worker.threadId);
+          if (Option.isNone(owner) || owner.value.activeTurnCommandId !== event.commandId) continue;
+        }
+        recordRecoveredRetry?.(worker.threadId, event.sequence);
       }
     });
 
@@ -5616,7 +5622,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
         yield* impl.scheduleDigest(principal.projectId);
       }),
 
-    reconcilePendingWakes: () =>
+    reconcilePendingWakes: (recordRecoveredRetry) =>
       Effect.gen(function* () {
         const configs = yield* repository
           .listConfigs()
@@ -5693,7 +5699,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
             continue;
           }
           if (!config.enabled) continue;
-          yield* recoverStartedWorkerRetries(config.projectId).pipe(
+          yield* recoverStartedWorkerRetries(config.projectId, recordRecoveredRetry).pipe(
             Effect.catch((error) =>
               Effect.logWarning("failed to recover Hub worker retry ownership", {
                 projectId: config.projectId,

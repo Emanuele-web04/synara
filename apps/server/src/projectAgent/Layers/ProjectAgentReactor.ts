@@ -40,13 +40,18 @@ const make = Effect.gen(function* () {
   // Attach first so a Retry promoted while startup reconciles stays visible.
   const domainEvents = yield* orchestrationEngine.subscribeDomainEvents;
 
-  yield* projectAgent.reconcilePendingWakes().pipe(
-    Effect.catchCause((cause) =>
-      Effect.logWarning("project agent wake reconciliation failed", {
-        cause: Cause.pretty(cause),
-      }),
-    ),
-  );
+  const recoveredRetryStarts = new Map<ThreadId, number>();
+  yield* projectAgent
+    .reconcilePendingWakes((threadId, sequence) => {
+      recoveredRetryStarts.set(threadId, sequence);
+    })
+    .pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("project agent wake reconciliation failed", {
+          cause: Cause.pretty(cause),
+        }),
+      ),
+    );
 
   const isWatchedEvent = (type: OrchestrationEvent["type"]) =>
     type === "project.deleted" ||
@@ -64,6 +69,11 @@ const make = Effect.gen(function* () {
       if (TURN_REQUEST_EVENT_TYPES.has(event.type)) {
         const payload = event.payload;
         if (!("threadId" in payload)) return;
+        if (
+          event.type === "thread.turn-start-requested" &&
+          event.sequence <= (recoveredRetryStarts.get(event.payload.threadId) ?? -1)
+        )
+          return;
         yield* projectAgent.recordWorkerTurnRequest({
           threadId: payload.threadId as ThreadId,
           commandId: event.commandId,

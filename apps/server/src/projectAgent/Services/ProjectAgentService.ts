@@ -235,7 +235,9 @@ export interface ProjectAgentServiceShape {
      * stall-recovery ladder can re-dispatch it after a restart. */
     readonly prompts?: ReadonlyArray<string | null>;
   }) => Effect.Effect<void, ProjectAgentServiceError>;
-  readonly reconcilePendingWakes: () => Effect.Effect<void, ProjectAgentServiceError>;
+  readonly reconcilePendingWakes: (
+    recordRecoveredRetry?: (threadId: ThreadId, startSequence: number) => void,
+  ) => Effect.Effect<void, ProjectAgentServiceError>;
   readonly inspectWorkerHealth: () => Effect.Effect<void, ProjectAgentServiceError>;
   readonly reportResult: (
     input: ProjectAgentReportResultInput,
