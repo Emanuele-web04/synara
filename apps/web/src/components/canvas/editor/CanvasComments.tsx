@@ -12,13 +12,7 @@ import {
   type RefObject,
 } from "react";
 import { useTranslation } from "~/i18n";
-import {
-  CircleCheckIcon,
-  ComposerSendArrowIcon,
-  MoreHorizontalIcon,
-  RotateCcwIcon,
-  XIcon,
-} from "~/lib/icons";
+import { Cancel01Icon, MoreHorizontalIcon, ResolveIcon, RestoreIcon, SendIcon } from "~/lib/icons";
 import { POPOVER_ENTER_MOTION_CLASS } from "~/lib/disclosureMotion";
 import { cn, isMacNavigatorPlatform } from "~/lib/utils";
 import { ensureNativeApi } from "~/nativeApi";
@@ -450,7 +444,7 @@ function SendButton({
       disabled={disabled}
       onClick={onClick}
     >
-      <ComposerSendArrowIcon aria-hidden="true" className="size-4 shrink-0" />
+      <SendIcon aria-hidden="true" className="size-4 shrink-0" />
     </IconButton>
   );
 }
@@ -628,7 +622,7 @@ function CommentThreadCard({
               })
             }
           >
-            <CircleCheckIcon className="size-3.5" />
+            <ResolveIcon className="size-3.5" />
           </IconButton>
         ) : (
           <IconButton
@@ -636,7 +630,7 @@ function CommentThreadCard({
             tooltip={t("workspace:canvasCommentReopen")}
             onClick={() => void actions.reopen(thread)}
           >
-            <RotateCcwIcon className="size-3.5" />
+            <RestoreIcon className="size-3.5" />
           </IconButton>
         )}
         {writable && (
@@ -678,7 +672,7 @@ function CommentThreadCard({
           tooltip={t("workspace:canvasClose")}
           onClick={close}
         >
-          <XIcon className="size-3.5" />
+          <Cancel01Icon className="size-3.5" />
         </IconButton>
       </div>
       <ol className="flex max-h-64 flex-col gap-3 overflow-y-auto p-3">
@@ -700,11 +694,11 @@ function CommentThreadCard({
                           tooltip={t("workspace:canvasCommentMessageActions")}
                           className="opacity-0 group-hover/message:opacity-100 focus-visible:opacity-100 data-popup-open:opacity-100"
                         >
-                          <MoreHorizontalIcon className="size-3" />
+                          <MoreHorizontalIcon className="size-3" strokeWidth={2} />
                         </IconButton>
                       }
                     >
-                      <MoreHorizontalIcon className="size-3" />
+                      <MoreHorizontalIcon className="size-3" strokeWidth={2} />
                     </MenuTrigger>
                     <ComposerPickerMenuPopup align="end">
                       <MenuItem onClick={() => setEditing({ id: message.id, text: message.text })}>

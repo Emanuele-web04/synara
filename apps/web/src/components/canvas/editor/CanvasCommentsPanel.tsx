@@ -2,7 +2,7 @@ import type { CanvasCommentThread, CanvasWork } from "@synara/contracts";
 import { useState } from "react";
 import { useTranslation } from "~/i18n";
 import { executionStorage } from "~/lib/hosts/executionStorage";
-import { FilterIcon } from "~/lib/icons";
+import { FunnelIcon } from "~/lib/icons";
 import { formatRelativeTime } from "~/lib/relativeTime";
 import { cn } from "~/lib/utils";
 import { ComposerPickerMenuPopup } from "../../chat/ComposerPickerMenuPopup";
@@ -155,11 +155,11 @@ export function CanvasCommentsPanel({ className }: { className?: string }) {
                     label={t("workspace:canvasCommentsFilters")}
                     tooltip={t("workspace:canvasCommentsFilters")}
                   >
-                    <FilterIcon className="size-3.5" />
+                    <FunnelIcon className="size-3.5" />
                   </IconButton>
                 }
               >
-                <FilterIcon className="size-3.5" />
+                <FunnelIcon className="size-3.5" />
               </MenuTrigger>
               <ComposerPickerMenuPopup align="end" className="w-52">
                 <MenuGroup>

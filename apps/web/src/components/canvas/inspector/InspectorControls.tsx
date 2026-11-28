@@ -24,8 +24,13 @@ import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-
 import { CSS } from "@dnd-kit/utilities";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "~/i18n";
-import { CentralIcon } from "~/lib/central-icons";
-import { AddPlusIcon, DragHandleIcon, MinusIcon } from "~/lib/icons";
+import {
+  DragDropVerticalIcon,
+  MinusSignIcon,
+  PlusSignIcon,
+  ScrubCursorIcon,
+  type LucideIcon,
+} from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { SIDEBAR_SECTION_LABEL_TONE_CLASS_NAME } from "~/sidebarRowStyles";
 import { ComposerPickerSelectPopup } from "../../chat/ComposerPickerMenuPopup";
@@ -143,7 +148,7 @@ export function InspectorSection({
             className="-me-1"
             onClick={onAdd}
           >
-            <AddPlusIcon />
+            <PlusSignIcon />
           </IconButton>
         ) : null}
         {!empty && !disabled ? headerAction : null}
@@ -250,7 +255,7 @@ export function InspectorPropertyRow({
       </div>
       {onRemove && removeLabel && !disabled ? (
         <IconButton label={removeLabel} tooltip={removeLabel} className="-mx-1" onClick={onRemove}>
-          <MinusIcon />
+          <MinusSignIcon />
         </IconButton>
       ) : null}
     </div>
@@ -416,7 +421,7 @@ function SortableRow({
           {...attributes}
           {...listeners}
         >
-          <DragHandleIcon className="size-3" />
+          <DragDropVerticalIcon className="size-3" strokeWidth={2} />
         </button>
       ) : null}
       {children}
@@ -632,7 +637,7 @@ function ScrubHandle({ children, lane = false }: { children: ReactNode; lane?: b
     >
       {children}
       <NumberFieldPrimitive.ScrubAreaCursor className="drop-shadow-[0_1px_1px_rgb(0_0_0/0.4)]">
-        <CentralIcon name="arrow-left-right" className="size-4 text-foreground" />
+        <ScrubCursorIcon className="size-4 text-foreground" />
       </NumberFieldPrimitive.ScrubAreaCursor>
     </NumberFieldPrimitive.ScrubArea>
   );
@@ -643,9 +648,25 @@ export function FieldLetter({ children }: { children: ReactNode }) {
   return <span className="text-ui-xs font-medium">{children}</span>;
 }
 
-/** A Central icon used as a field label or toggle glyph. */
-export function InspectorIcon({ name, className }: { name: string; className?: string }) {
-  return <CentralIcon name={name} className={cn("size-3.5", className)} />;
+/**
+ * A Hugeicon used as a field label or toggle glyph: 14px, or 12px with `small` (drawn with a
+ * heavier stroke at that size, as the app's other small Hugeicons are).
+ */
+export function InspectorIcon({
+  icon: Icon,
+  small = false,
+  className,
+}: {
+  icon: LucideIcon;
+  small?: boolean;
+  className?: string;
+}) {
+  return (
+    <Icon
+      className={cn(small ? "size-3" : "size-3.5", className)}
+      {...(small ? { strokeWidth: 2 } : {})}
+    />
+  );
 }
 
 // ── Toggles ──────────────────────────────────────────────────────────────

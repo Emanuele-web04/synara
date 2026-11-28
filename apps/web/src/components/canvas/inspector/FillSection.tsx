@@ -7,7 +7,7 @@
 
 import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "~/i18n";
-import { AddPlusIcon, ChevronDownIcon } from "~/lib/icons";
+import { ChevronDownIcon, PlusSignIcon, RotationIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { Button } from "../../ui/button";
 import { IconButton } from "../../ui/icon-button";
@@ -213,7 +213,7 @@ export function FillSection({ model }: { model: InspectorModel }) {
           size="icon-xs"
           onClick={add}
         >
-          <AddPlusIcon className="size-3.5" />
+          <PlusSignIcon className="size-3.5" />
         </IconButton>
       }
     >
@@ -564,7 +564,7 @@ function GradientEditor({
         />
         {gradient.type === "radial" ? null : (
           <InspectorNumberField
-            label={<InspectorIcon name="arrow-rotate-clockwise" className="size-3" />}
+            label={<InspectorIcon icon={RotationIcon} small />}
             suffix="°"
             ariaLabel={t("workspace:canvasInspectorGradientAngle")}
             value={gradient.angle}

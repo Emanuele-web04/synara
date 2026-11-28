@@ -7,7 +7,13 @@
 
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "~/i18n";
-import { AddPlusIcon, EllipsisIcon, MinusIcon } from "~/lib/icons";
+import {
+  AllSidesIcon,
+  BlurIcon,
+  MinusSignIcon,
+  MoreHorizontalIcon,
+  PlusSignIcon,
+} from "~/lib/icons";
 import { IconButton } from "../../ui/icon-button";
 import { Menu, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../../ui/menu";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../../ui/popover";
@@ -164,7 +170,7 @@ export function ShadowSection({ model }: { model: InspectorModel }) {
                     tooltip={t("workspace:canvasInspectorShadowType")}
                     size="icon-xs"
                   >
-                    <EllipsisIcon className="size-3.5" />
+                    <MoreHorizontalIcon className="size-3.5" />
                   </IconButton>
                 }
               />
@@ -192,7 +198,7 @@ export function ShadowSection({ model }: { model: InspectorModel }) {
             size="icon-xs"
             onClick={add}
           >
-            <AddPlusIcon className="size-3.5" />
+            <PlusSignIcon className="size-3.5" />
           </IconButton>
         </>
       }
@@ -271,7 +277,7 @@ export function InnerShadowSection({ model }: { model: InspectorModel }) {
           size="icon-xs"
           onClick={add}
         >
-          <AddPlusIcon className="size-3.5" />
+          <PlusSignIcon className="size-3.5" />
         </IconButton>
       }
     >
@@ -382,14 +388,14 @@ function ShadowRow({
           <InspectorRow label={t("workspace:canvasInspectorShadowBlur")}>
             {field(
               "blur",
-              <InspectorIcon name="drop" />,
+              <InspectorIcon icon={BlurIcon} />,
               t("workspace:canvasInspectorShadowBlur"),
               0,
             )}
             {spread
               ? field(
                   "spread",
-                  <InspectorIcon name="arrows-all-sides" />,
+                  <InspectorIcon icon={AllSidesIcon} />,
                   t("workspace:canvasInspectorShadowSpread"),
                 )
               : null}
@@ -503,7 +509,7 @@ function FilterGroupRows({
             tooltip={t("workspace:canvasInspectorAdd", { name: title })}
             onClick={add}
           >
-            <AddPlusIcon />
+            <PlusSignIcon />
           </IconButton>
         )}
       </InspectorSubheader>
@@ -562,7 +568,7 @@ function FilterRow({
       size="icon-xs"
       onClick={onRemove}
     >
-      <MinusIcon className="size-3.5" />
+      <MinusSignIcon className="size-3.5" />
     </IconButton>
   );
   if (entry.kind !== "filter")

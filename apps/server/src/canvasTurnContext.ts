@@ -13,7 +13,7 @@ import { makeCanvasLibraryStore } from "./canvasLibraryStore";
 export const CANVAS_PLACEHOLDER_TITLE = /^untitled\b/i;
 
 export const CANVAS_GUIDE_FIRST =
-  "Synara Canvas: call synara_canvas_guide once per chat before any other canvas tool, and post its design brief in chat before the first canvas write.";
+  "Synara Design: call synara_canvas_guide once per chat before any other canvas tool, and post its design brief in chat before the first canvas write.";
 
 /** Trusted routing metadata only; imported design content never becomes system guidance. */
 export async function canvasTurnContext(stateDir: string, threadId: ThreadId): Promise<string> {
@@ -25,7 +25,7 @@ export async function canvasTurnContext(stateDir: string, threadId: ThreadId): P
   const lines = ["<synara_canvas_context>"];
   if (binding) {
     lines.push(
-      `This chat is linked to Synara Canvas workId=${JSON.stringify(binding.workId)}, pageId=${JSON.stringify(binding.pageId)}. ${CANVAS_GUIDE_FIRST} Then read the page with synara_read_canvas, orient in a frame with synara_read_design_layers (a compact layer tree) and change it by layer ID with synara_edit_design_layers, one visual group per write, so layer IDs, user edits and comments survive. The user sees your changes on the canvas beside this chat.`,
+      `This chat is linked to Synara Design workId=${JSON.stringify(binding.workId)}, pageId=${JSON.stringify(binding.pageId)}. ${CANVAS_GUIDE_FIRST} Then read the page with synara_read_canvas, orient in a frame with synara_read_design_layers (a compact layer tree) and change it by layer ID with synara_edit_design_layers, one visual group per write, so layer IDs, user edits and comments survive. The user sees your changes on the canvas beside this chat.`,
     );
     // Only whether the title is a placeholder: the title itself is design content.
     const work = await store.get(binding.workId).catch(() => null);

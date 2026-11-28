@@ -13,7 +13,7 @@ import {
 import { useTranslation } from "~/i18n";
 import { ensureHomeChatProject } from "~/lib/chatProjects";
 import { createDraftThread } from "~/lib/draftThreadCreate";
-import { ChevronDownIcon, PlusIcon } from "~/lib/icons";
+import { ChevronDownIcon, PlusSignIcon } from "~/lib/icons";
 import { ensureNativeApi } from "~/nativeApi";
 import { selectRightDockState, useRightDockStore } from "~/rightDockStore";
 import { canvasDockHostId } from "~/rightDockStore.logic";
@@ -185,7 +185,7 @@ export function CanvasChatPanel({
           tooltip={t("workspace:canvasNewChat")}
           onClick={() => void create()}
         >
-          <PlusIcon />
+          <PlusSignIcon />
         </IconButton>
       </div>
       {error ? (

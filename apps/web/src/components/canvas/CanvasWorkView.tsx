@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { useTranslation } from "~/i18n";
 import { downloadBlob } from "~/lib/browserDownload";
 import { executionStorage } from "~/lib/hosts/executionStorage";
-import { ArrowLeftIcon, Minimize2, MoreHorizontalIcon } from "~/lib/icons";
+import { BackIcon, CollapseToPaneIcon, MoreHorizontalIcon } from "~/lib/icons";
 import { cn, randomUUID } from "~/lib/utils";
 import { ensureNativeApi } from "~/nativeApi";
 import { ChatHeaderButton, ChatHeaderIconButton } from "../chat/chatHeaderControls";
@@ -198,7 +198,7 @@ export default function CanvasWorkView({
             void navigate({ to: "/$threadId", params: { threadId: activeChat } });
           }}
         >
-          <Minimize2 />
+          <CollapseToPaneIcon />
           {t("workspace:canvasCollapseToChat")}
         </ChatHeaderButton>
       )}
@@ -274,7 +274,7 @@ export default function CanvasWorkView({
           tooltipSide="bottom"
           onClick={() => void navigate({ to: "/canvas" })}
         >
-          <ArrowLeftIcon className="size-4" />
+          <BackIcon className="size-4" />
         </IconButton>
         {work ? (
           <CanvasWorkTitle

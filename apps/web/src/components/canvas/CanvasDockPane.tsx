@@ -2,9 +2,8 @@ import type { CanvasWork, ThreadId } from "@synara/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "~/i18n";
-import { createCentralIconComponent } from "~/lib/central-icons";
 import { executionStorage } from "~/lib/hosts/executionStorage";
-import { LayoutAlignRightIcon, LayoutRightIcon } from "~/lib/icons";
+import { LayoutAlignRightIcon, LayoutRightIcon, OpenFullSizeIcon } from "~/lib/icons";
 import { useContainerSize } from "~/lib/pdf/useContainerSize";
 import { cn } from "~/lib/utils";
 import { selectRightDockState, useRightDockStore } from "~/rightDockStore";
@@ -50,9 +49,6 @@ function saveDockInspectorOpen(open: boolean) {
     /* A remembered panel state is a convenience only. */
   }
 }
-
-// Diagonal arrows: opens the full-size canvas route, unlike the dock's own maximize glyph.
-const OpenFullSizeIcon = createCentralIconComponent("expand-45");
 
 /**
  * Opening or closing the side pane's inspector takes width from (or gives it back to) the

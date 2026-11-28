@@ -6,8 +6,7 @@ import {
   type DesignFrameRenderer,
   type DesignRenderContext,
 } from "~/lib/designCanvas";
-import { CentralIcon } from "~/lib/central-icons";
-import { ImageIcon } from "~/lib/icons";
+import { ImageIcon, LockIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { TreeRowRenameInput } from "../../ui/TreeRow";
 import { CanvasAgentRain, rememberRemovedLayers, useFadePresence } from "./CanvasAgentActivity";
@@ -156,7 +155,7 @@ export const CanvasFrameView = memo(function CanvasFrameView({
               data-canvas-cover-marker=""
               className="flex shrink-0"
             >
-              <ImageIcon aria-hidden className="size-3" />
+              <ImageIcon aria-hidden className="size-3" strokeWidth={2} />
             </span>
           )}
           {renaming && onRename ? (
@@ -181,7 +180,7 @@ export const CanvasFrameView = memo(function CanvasFrameView({
               data-canvas-frame-locked=""
               className="flex shrink-0"
             >
-              <CentralIcon name="lock" className="size-3" />
+              <LockIcon className="size-3" strokeWidth={2} />
             </span>
           )}
           {agentName && agentActive && (

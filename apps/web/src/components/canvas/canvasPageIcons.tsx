@@ -1,31 +1,53 @@
 // FILE: canvasPageIcons.tsx
-// Purpose: The page list's icons: each CanvasPageIcon key drawn with one of Synara's Central
-//          icons, its label, and the glyph a page row shows (the default page icon when unset or
-//          when a newer client stored a key this one does not know).
+// Purpose: The page list's icons: each CanvasPageIcon key drawn with one of the app's Hugeicons,
+//          its label, the same glyph as SVG markup for the native page menu, and the glyph a
+//          page row shows (the default page icon when unset or when a newer client stored a key
+//          this one does not know).
 // Layer: Canvas UI
 // Exports: CANVAS_PAGE_ICON_OPTIONS, CanvasPageGlyph
 
 import { CANVAS_PAGE_ICONS, type CanvasPageIcon } from "@synara/contracts";
-import { CentralIcon } from "~/lib/central-icons";
-import { FileIcon } from "~/lib/icons";
+import { renderToStaticMarkup } from "react-dom/server";
+import {
+  ArchiveBoxIcon,
+  BarChartIcon,
+  ComponentsIcon,
+  DashboardIcon,
+  ImageIcon,
+  LineChartIcon,
+  PageIcon,
+  PencilLineIcon,
+  PhoneIcon,
+  PieChartIcon,
+  PlanIcon,
+  SlidesIcon,
+  SparklesIcon,
+  SwatchIcon,
+  TableIcon,
+  VectorIcon,
+  type LucideIcon,
+} from "~/lib/icons";
 
-/** Central icon basenames (`public/central-icons-reversed`) for each page icon key. */
-const CENTRAL_NAMES: Record<CanvasPageIcon, string> = {
-  pen: "pencil-line",
-  bezier: "bezier",
-  image: "images-1",
-  table: "table",
-  slides: "slides-wide",
-  plan: "plan",
-  swatch: "color-swatch",
-  "bar-chart": "chart-2",
-  "line-chart": "line-chart-1",
-  "pie-chart": "pie-chart-1",
-  phone: "phone",
-  dashboard: "layout-dashboard",
-  components: "components",
-  sparkle: "sparkle",
-  archive: "archive",
+/**
+ * The glyph for each stored page icon key. The keys are what pages keep, so they never change;
+ * only the glyph each one draws does.
+ */
+const GLYPHS: Record<CanvasPageIcon, LucideIcon> = {
+  pen: PencilLineIcon,
+  bezier: VectorIcon,
+  image: ImageIcon,
+  table: TableIcon,
+  slides: SlidesIcon,
+  plan: PlanIcon,
+  swatch: SwatchIcon,
+  "bar-chart": BarChartIcon,
+  "line-chart": LineChartIcon,
+  "pie-chart": PieChartIcon,
+  phone: PhoneIcon,
+  dashboard: DashboardIcon,
+  components: ComponentsIcon,
+  sparkle: SparklesIcon,
+  archive: ArchiveBoxIcon,
 };
 
 const LABEL_KEYS: Record<CanvasPageIcon, string> = {
@@ -46,15 +68,17 @@ const LABEL_KEYS: Record<CanvasPageIcon, string> = {
   archive: "workspace:canvasPageIconArchive",
 };
 
-/** The icons the Page icon menu offers, in order, with their Central name and label key. */
-export const CANVAS_PAGE_ICON_OPTIONS = CANVAS_PAGE_ICONS.map((icon) => ({
-  icon,
-  centralName: CENTRAL_NAMES[icon],
-  labelKey: LABEL_KEYS[icon],
-}));
+/**
+ * The icons the Page icon menu offers, in order, with their label key and their glyph as SVG
+ * markup (native menus cannot draw React components; see nativeMenuIcons).
+ */
+export const CANVAS_PAGE_ICON_OPTIONS = CANVAS_PAGE_ICONS.map((icon) => {
+  const Glyph = GLYPHS[icon];
+  return { icon, menuIcon: renderToStaticMarkup(<Glyph />), labelKey: LABEL_KEYS[icon] };
+});
 
-const centralNameOf = (icon: string | undefined) =>
-  icon && Object.hasOwn(CENTRAL_NAMES, icon) ? CENTRAL_NAMES[icon as CanvasPageIcon] : null;
+const glyphOf = (icon: string | undefined) =>
+  icon && Object.hasOwn(GLYPHS, icon) ? GLYPHS[icon as CanvasPageIcon] : null;
 
 /** A page's icon in the page lists. */
 export function CanvasPageGlyph({
@@ -64,10 +88,10 @@ export function CanvasPageGlyph({
   icon: string | undefined;
   className?: string | undefined;
 }) {
-  const name = centralNameOf(icon);
-  return name ? (
-    <CentralIcon name={name} className={className} data-canvas-page-icon={icon} />
+  const Glyph = glyphOf(icon);
+  return Glyph ? (
+    <Glyph className={className} data-canvas-page-icon={icon} />
   ) : (
-    <FileIcon className={className} />
+    <PageIcon className={className} />
   );
 }

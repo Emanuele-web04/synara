@@ -9,7 +9,23 @@
 
 import { useState } from "react";
 import { useTranslation } from "~/i18n";
-import { EllipsisIcon } from "~/lib/icons";
+import {
+  FontSizeIcon,
+  LetterSpacingIcon,
+  LineHeightIcon,
+  MoreHorizontalIcon,
+  StrokeWidthIcon,
+  TextAlignBottomIcon,
+  TextAlignCenterIcon,
+  TextAlignJustifyIcon,
+  TextAlignLeftIcon,
+  TextAlignMiddleIcon,
+  TextAlignRightIcon,
+  TextAlignTopIcon,
+  TextFormattingIcon,
+  UnderlineOffsetIcon,
+  type LucideIcon,
+} from "~/lib/icons";
 import { IconButton } from "../../ui/icon-button";
 import {
   Menu,
@@ -175,7 +191,7 @@ export function TextSection({ model: selected }: { model: InspectorModel }) {
     value: MaybeMixed<UnitValue> | undefined,
     options: {
       property: string;
-      icon: string;
+      icon: LucideIcon;
       ariaLabel: string;
       keywords: Readonly<Record<string, string | null>>;
       step: (unit: string) => number;
@@ -186,7 +202,7 @@ export function TextSection({ model: selected }: { model: InspectorModel }) {
     const unit = resolved?.unit ?? "px";
     return (
       <InspectorNumberField
-        label={<InspectorIcon name={options.icon} />}
+        label={<InspectorIcon icon={options.icon} />}
         ariaLabel={options.ariaLabel}
         value={resolved?.value ?? null}
         text={resolved?.normal ? t("workspace:canvasInspectorNormal") : undefined}
@@ -233,7 +249,7 @@ export function TextSection({ model: selected }: { model: InspectorModel }) {
           }}
         />
         <InspectorNumberField
-          label={<InspectorIcon name="text-size" />}
+          label={<InspectorIcon icon={FontSizeIcon} />}
           ariaLabel={t("workspace:canvasInspectorFontSize")}
           {...size}
           min={1}
@@ -249,7 +265,7 @@ export function TextSection({ model: selected }: { model: InspectorModel }) {
       <InspectorRow>
         {unitField(lineHeight, {
           property: "line-height",
-          icon: "line-height",
+          icon: LineHeightIcon,
           ariaLabel: t("workspace:canvasInspectorLineHeight"),
           keywords: { normal: "normal", auto: "normal", none: null },
           step: (unit) => (unit === "" ? 0.05 : 1),
@@ -257,7 +273,7 @@ export function TextSection({ model: selected }: { model: InspectorModel }) {
         })}
         {unitField(letterSpacing, {
           property: "letter-spacing",
-          icon: "text-indicator",
+          icon: LetterSpacingIcon,
           ariaLabel: t("workspace:canvasInspectorLetterSpacing"),
           keywords: { normal: null, none: null, auto: null },
           step: (unit) => (unit === "em" ? 0.01 : 0.1),
@@ -276,17 +292,17 @@ export function TextSection({ model: selected }: { model: InspectorModel }) {
             {
               value: "left",
               label: t("workspace:canvasInspectorAlignLeft"),
-              icon: <InspectorIcon name="alignment-left" />,
+              icon: <InspectorIcon icon={TextAlignLeftIcon} />,
             },
             {
               value: "center",
               label: t("workspace:canvasInspectorAlignCenter"),
-              icon: <InspectorIcon name="alignment-center" />,
+              icon: <InspectorIcon icon={TextAlignCenterIcon} />,
             },
             {
               value: "right",
               label: t("workspace:canvasInspectorAlignRight"),
-              icon: <InspectorIcon name="alignment-right" />,
+              icon: <InspectorIcon icon={TextAlignRightIcon} />,
             },
           ]}
           onChange={(next) => commit({ "text-align": next })}
@@ -299,17 +315,17 @@ export function TextSection({ model: selected }: { model: InspectorModel }) {
             {
               value: "top",
               label: t("workspace:canvasInspectorAlignTop"),
-              icon: <InspectorIcon name="horizontal-alignment-top" />,
+              icon: <InspectorIcon icon={TextAlignTopIcon} />,
             },
             {
               value: "center",
               label: t("workspace:canvasInspectorAlignMiddle"),
-              icon: <InspectorIcon name="horizontal-alignment-center" />,
+              icon: <InspectorIcon icon={TextAlignMiddleIcon} />,
             },
             {
               value: "bottom",
               label: t("workspace:canvasInspectorAlignBottom"),
-              icon: <InspectorIcon name="horizontal-alignment-bottom" />,
+              icon: <InspectorIcon icon={TextAlignBottomIcon} />,
             },
           ]}
           onChange={(next) =>
@@ -390,7 +406,7 @@ function FormattingPopover({
             tooltip={t("workspace:canvasInspectorFormatting")}
             size="icon-xs"
           >
-            <InspectorIcon name="text-block" />
+            <InspectorIcon icon={TextFormattingIcon} />
           </IconButton>
         }
       />
@@ -407,7 +423,7 @@ function FormattingPopover({
                 {
                   value: "left",
                   label: t("workspace:canvasInspectorAlignLeft"),
-                  icon: <InspectorIcon name="alignment-left" />,
+                  icon: <InspectorIcon icon={TextAlignLeftIcon} />,
                   tooltip: (
                     <ShortcutTooltip
                       label={t("workspace:canvasInspectorAlignLeft")}
@@ -418,7 +434,7 @@ function FormattingPopover({
                 {
                   value: "center",
                   label: t("workspace:canvasInspectorAlignCenter"),
-                  icon: <InspectorIcon name="alignment-center" />,
+                  icon: <InspectorIcon icon={TextAlignCenterIcon} />,
                   tooltip: (
                     <ShortcutTooltip
                       label={t("workspace:canvasInspectorAlignCenter")}
@@ -429,7 +445,7 @@ function FormattingPopover({
                 {
                   value: "right",
                   label: t("workspace:canvasInspectorAlignRight"),
-                  icon: <InspectorIcon name="alignment-right" />,
+                  icon: <InspectorIcon icon={TextAlignRightIcon} />,
                   tooltip: (
                     <ShortcutTooltip
                       label={t("workspace:canvasInspectorAlignRight")}
@@ -440,7 +456,7 @@ function FormattingPopover({
                 {
                   value: "justify",
                   label: t("workspace:canvasInspectorAlignJustify"),
-                  icon: <InspectorIcon name="alignment-justify" />,
+                  icon: <InspectorIcon icon={TextAlignJustifyIcon} />,
                   tooltip: (
                     <ShortcutTooltip
                       label={t("workspace:canvasInspectorAlignJustify")}
@@ -568,7 +584,7 @@ export function UnderlineSection({ model: selected }: { model: InspectorModel })
   const declaresColor = targets.some((target) => target.declared.has("text-decoration-color"));
   const lengthField = (
     property: "text-decoration-thickness" | "text-underline-offset",
-    icon: string,
+    icon: LucideIcon,
     ariaLabel: string,
   ) => {
     const value = merge(
@@ -579,7 +595,7 @@ export function UnderlineSection({ model: selected }: { model: InspectorModel })
     const unit = resolved?.unit ?? "px";
     return (
       <InspectorNumberField
-        label={<InspectorIcon name={icon} />}
+        label={<InspectorIcon icon={icon} />}
         ariaLabel={ariaLabel}
         value={resolved?.value ?? null}
         text={resolved?.normal ? t("workspace:canvasInspectorAuto") : undefined}
@@ -611,7 +627,7 @@ export function UnderlineSection({ model: selected }: { model: InspectorModel })
                   tooltip={t("workspace:canvasInspectorMoreUnderline")}
                   size="icon-xs"
                 >
-                  <EllipsisIcon className="size-3.5" />
+                  <MoreHorizontalIcon className="size-3.5" />
                 </IconButton>
               }
             />
@@ -686,12 +702,12 @@ export function UnderlineSection({ model: selected }: { model: InspectorModel })
           <InspectorRow>
             {lengthField(
               "text-decoration-thickness",
-              "line-thickness",
+              StrokeWidthIcon,
               t("workspace:canvasInspectorUnderlineThickness"),
             )}
             {lengthField(
               "text-underline-offset",
-              "arrow-down",
+              UnderlineOffsetIcon,
               t("workspace:canvasInspectorUnderlineOffset"),
             )}
           </InspectorRow>
@@ -792,7 +808,7 @@ export function TextStrokeSection({ model: selected }: { model: InspectorModel }
       />
       <InspectorRow>
         <InspectorNumberField
-          label={<InspectorIcon name="line-thickness" />}
+          label={<InspectorIcon icon={StrokeWidthIcon} />}
           ariaLabel={t("workspace:canvasInspectorTextStrokeWidth")}
           {...mixedNumber(merge(strokeWidthOf))}
           min={0}

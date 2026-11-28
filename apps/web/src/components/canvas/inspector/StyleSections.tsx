@@ -4,7 +4,14 @@
 
 import { useState } from "react";
 import { useTranslation } from "~/i18n";
-import { XIcon } from "~/lib/icons";
+import {
+  AllSidesIcon,
+  Cancel01Icon,
+  CornerRadiusIcon,
+  IndividualCornersIcon,
+  StrokeWidthIcon,
+  type LucideIcon,
+} from "~/lib/icons";
 import { IconButton } from "../../ui/icon-button";
 import { ColorField } from "./ColorField";
 import {
@@ -84,7 +91,7 @@ export function RadiusSection({ model }: { model: InspectorModel }) {
   const cornerField = (corner: (typeof CORNERS)[number], index: number) => (
     <InspectorNumberField
       key={corner}
-      label={<InspectorIcon name="corner-radius" className={CORNER_ICON_ROTATION[corner]} />}
+      label={<InspectorIcon icon={CornerRadiusIcon} className={CORNER_ICON_ROTATION[corner]} />}
       ariaLabel={cornerLabels[corner]}
       {...mixedNumber(model.value((target) => corners(target)[index]!))}
       min={0}
@@ -105,14 +112,14 @@ export function RadiusSection({ model }: { model: InspectorModel }) {
           pressed={individual}
           onPressedChange={setIndividual}
         >
-          <InspectorIcon name="square-placeholder-dashed" />
+          <InspectorIcon icon={IndividualCornersIcon} />
         </InspectorToggle>
       }
     >
       <div className="flex flex-col">
         <InspectorRow>
           <InspectorNumberField
-            label={<InspectorIcon name="corner-radius" />}
+            label={<InspectorIcon icon={CornerRadiusIcon} />}
             ariaLabel={t("workspace:canvasInspectorRadius")}
             {...mixedNumber(model.value(uniform))}
             min={0}
@@ -331,7 +338,7 @@ export function BorderSection({ model }: { model: InspectorModel }) {
           />
           <InspectorRow>
             <InspectorNumberField
-              label={<InspectorIcon name="minus-large" />}
+              label={<InspectorIcon icon={StrokeWidthIcon} />}
               ariaLabel={t("workspace:canvasInspectorBorderWidth")}
               {...width}
               min={0}
@@ -442,12 +449,12 @@ export function OutlineSection({ model }: { model: InspectorModel }) {
   const color = merge((target) => outlineOf(target)["outline-color"]!);
   const lengthField = (
     property: "outline-width" | "outline-offset",
-    icon: string,
+    icon: LucideIcon,
     label: string,
     min?: number,
   ) => (
     <InspectorNumberField
-      label={<InspectorIcon name={icon} />}
+      label={<InspectorIcon icon={icon} />}
       ariaLabel={label}
       {...mixedNumber(merge((target) => pxOf(target.computed[property])))}
       {...(min === undefined ? {} : { min })}
@@ -504,7 +511,7 @@ export function OutlineSection({ model }: { model: InspectorModel }) {
           <InspectorRow>
             {lengthField(
               "outline-width",
-              "minus-large",
+              StrokeWidthIcon,
               t("workspace:canvasInspectorOutlineWidth"),
               0,
             )}
@@ -524,7 +531,7 @@ export function OutlineSection({ model }: { model: InspectorModel }) {
           <InspectorRow>
             {lengthField(
               "outline-offset",
-              "arrows-all-sides",
+              AllSidesIcon,
               t("workspace:canvasInspectorOutlineOffset"),
             )}
           </InspectorRow>
@@ -571,7 +578,7 @@ export function OtherStylesSection({ model }: { model: InspectorModel }) {
                   className="opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
                   onClick={() => void model.commit({ [property]: null })}
                 >
-                  <XIcon className="size-3" />
+                  <Cancel01Icon className="size-3" strokeWidth={2} />
                 </IconButton>
               )}
             </li>

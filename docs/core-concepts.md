@@ -595,7 +595,7 @@ exist independently of chats and can optionally reference a project. Each work h
 ordered pages, its own saved camera and a native chat panel. Continue an associated
 chat or start another; the normal composer, approvals and provider lifecycle apply.
 
-Ask an agent to **use Synara Canvas** to find or create a work. Agents publish HTML/CSS
+Ask an agent to **use Synara Design** to find or create a work. Agents publish HTML/CSS
 views and update individual child layers by persistent ID. Users edit them with a
 design editor (layers, inspector, comments, export) beside the chat. Changing a
 heading does not replace its siblings or reset frame placement. Designs are static and
@@ -603,7 +603,7 @@ isolated from the host.
 
 The work stays on its execution computer and uses that app's separate Stable or Beta
 state home. Documents from the earlier canvas format are not migrated. See
-[Synara Canvas](design-canvas.md) for ownership, tools, persistence and verification.
+[Synara Design](design-canvas.md) for ownership, tools, persistence and verification.
 
 ## File previews
 

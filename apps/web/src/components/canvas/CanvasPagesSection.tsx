@@ -15,7 +15,7 @@ import {
   createPanelResizeOverlay,
   removePanelResizeOverlay,
 } from "~/lib/panelResize";
-import { AddPlusIcon } from "~/lib/icons";
+import { PlusSignIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { EXPLORER_ROW_PROPS, useExplorerListNavigation } from "../chat/explorerListNavigation";
 import { IconButton } from "../ui/icon-button";
@@ -220,7 +220,7 @@ export function CanvasPagesSection({
               });
             }}
           >
-            <AddPlusIcon />
+            <PlusSignIcon />
           </IconButton>
         )}
       </TreeSectionHeader>

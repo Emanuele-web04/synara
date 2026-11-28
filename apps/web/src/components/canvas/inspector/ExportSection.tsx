@@ -21,7 +21,13 @@ import {
   withExportScale,
   type CanvasExportQuality,
 } from "~/lib/canvasExportSettings";
-import { AddPlusIcon, ChevronDownIcon, CopyIcon, EllipsisIcon, MinusIcon } from "~/lib/icons";
+import {
+  ChevronDownIcon,
+  Copy01Icon,
+  MinusSignIcon,
+  MoreHorizontalIcon,
+  PlusSignIcon,
+} from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { Button } from "../../ui/button";
 import { IconButton } from "../../ui/icon-button";
@@ -103,7 +109,7 @@ export function ExportSection({ model }: { model: InspectorModel }) {
             tooltip={t("workspace:canvasCopyMenu")}
             size="icon-xs"
           >
-            <CopyIcon className="size-3.5" />
+            <Copy01Icon className="size-3.5" />
           </IconButton>
         }
       />
@@ -148,7 +154,7 @@ export function ExportSection({ model }: { model: InspectorModel }) {
           size="icon-xs"
           onClick={add}
         >
-          <AddPlusIcon className="size-3.5" />
+          <PlusSignIcon className="size-3.5" />
         </IconButton>
       }
     >
@@ -192,7 +198,7 @@ export function ExportSection({ model }: { model: InspectorModel }) {
                 disabled={readOnly}
                 onClick={() => save(() => shared.filter((_, at) => at !== index))}
               >
-                <MinusIcon className="size-3.5" />
+                <MinusSignIcon className="size-3.5" />
               </IconButton>
             </div>
           ))
@@ -362,7 +368,7 @@ function ExportRowSettings({
             tooltip={t("workspace:canvasExportRowSettings")}
             size="icon-xs"
           >
-            <EllipsisIcon className="size-3.5" />
+            <MoreHorizontalIcon className="size-3.5" />
           </IconButton>
         }
       />

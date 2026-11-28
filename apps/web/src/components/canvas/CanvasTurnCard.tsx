@@ -2,7 +2,7 @@ import type { ThreadId } from "@synara/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "~/i18n";
-import { RotateCcwIcon } from "~/lib/icons";
+import { RestoreIcon } from "~/lib/icons";
 import { ensureNativeApi } from "~/nativeApi";
 import { hasLiveLatestTurn } from "~/session-logic";
 import { useStore } from "~/store";
@@ -156,7 +156,7 @@ export function CanvasTurnCard({
                   {restoring ? (
                     <Spinner className="size-3.5" />
                   ) : (
-                    <RotateCcwIcon className="size-3.5" />
+                    <RestoreIcon className="size-3.5" />
                   )}
                 </IconButton>
               }

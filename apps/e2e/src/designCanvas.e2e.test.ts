@@ -209,7 +209,7 @@ it.skipIf(!origin)(
       { name: "synara_put_canvas_view", arguments: { workId, pageId, frame: landing } },
       { name: "synara_put_canvas_view", arguments: { workId, pageId, frame: hostile } },
     ]);
-    expect(created[1]!.body.result.content[0]!.text).toContain("Synara Canvas design guide");
+    expect(created[1]!.body.result.content[0]!.text).toContain("Synara Design design guide");
     const put = json(created[3]!);
     expect(put.dropped.join("\n")).toContain(":hover");
     let work = await readWork(workId);

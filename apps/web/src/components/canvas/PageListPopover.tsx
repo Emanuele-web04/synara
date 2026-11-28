@@ -8,7 +8,7 @@
 
 import { useId, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { useTranslation } from "~/i18n";
-import { AddPlusIcon, CheckIcon, ChevronDownIcon, PencilIcon, TrashCanIcon } from "~/lib/icons";
+import { ChevronDownIcon, DeleteIcon, PlusSignIcon, RenameIcon, Tick02Icon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { ComposerPickerMenuPopup } from "../chat/ComposerPickerMenuPopup";
 import { MENU_ICON_CLASS_NAME } from "../chat/composerPickerStyles";
@@ -130,7 +130,7 @@ export function PageListPopover({
                   />
                 }
               >
-                <AddPlusIcon className="size-3" />
+                <PlusSignIcon className="size-3" strokeWidth={2} />
               </TooltipTrigger>
               <TooltipPopup side="top">{t("workspace:canvasAddPage")}</TooltipPopup>
             </Tooltip>
@@ -200,7 +200,7 @@ export function PageListPopover({
                 />
                 <span className="min-w-0 flex-1 truncate">{page.title}</span>
                 {selected ? (
-                  <CheckIcon
+                  <Tick02Icon
                     aria-hidden
                     className="size-3.5 shrink-0 group-hover/page-row:hidden group-data-highlighted/page-row:hidden"
                   />
@@ -213,7 +213,7 @@ export function PageListPopover({
                       tooltip={t("workspace:canvasRenamePage")}
                       {...rowAction(() => startRename(page.id))}
                     >
-                      <PencilIcon className="size-3" />
+                      <RenameIcon className="size-3" strokeWidth={2} />
                     </IconButton>
                     <IconButton
                       size="icon-xs"
@@ -222,7 +222,7 @@ export function PageListPopover({
                       disabled={!canDelete}
                       {...rowAction(() => onDelete(page.id))}
                     >
-                      <TrashCanIcon className="size-3" />
+                      <DeleteIcon className="size-3" strokeWidth={2} />
                     </IconButton>
                   </span>
                 )}

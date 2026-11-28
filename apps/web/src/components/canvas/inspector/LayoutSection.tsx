@@ -15,7 +15,33 @@ import { useState } from "react";
 import { selectionKey } from "../canvasStores";
 import { useCanvasLiveGeometry } from "../editor/canvasLiveGeometry";
 import { useTranslation } from "~/i18n";
-import { EllipsisIcon, MinusIcon } from "~/lib/icons";
+import {
+  AlignBottomIcon,
+  AlignHorizontalCenterIcon,
+  AlignLeftIcon,
+  AlignRightIcon,
+  AlignTopIcon,
+  AlignVerticalCenterIcon,
+  AllSidesIcon,
+  FlexColumnIcon,
+  FlexRowIcon,
+  FlexWrapIcon,
+  GapHorizontalIcon,
+  GapVerticalIcon,
+  MinusSignIcon,
+  MoreHorizontalIcon,
+  PaddingBottomIcon,
+  PaddingHorizontalIcon,
+  PaddingLeftIcon,
+  PaddingRightIcon,
+  PaddingTopIcon,
+  PaddingVerticalIcon,
+  ResizeToFillIcon,
+  ResizeToFitIcon,
+  Rotate90Icon,
+  RotationIcon,
+  type LucideIcon,
+} from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { IconButton } from "../../ui/icon-button";
 import {
@@ -184,7 +210,7 @@ function ResizeActions({ model }: { model: InspectorModel }) {
         size="icon-xs"
         onClick={() => void resizeSelectionTo(model, "fit")}
       >
-        <InspectorIcon name="minimize" />
+        <InspectorIcon icon={ResizeToFitIcon} />
       </IconButton>
       <IconButton
         label={t("workspace:canvasInspectorResizeToFill")}
@@ -197,27 +223,27 @@ function ResizeActions({ model }: { model: InspectorModel }) {
         size="icon-xs"
         onClick={() => void resizeSelectionTo(model, "fill")}
       >
-        <InspectorIcon name="expand" />
+        <InspectorIcon icon={ResizeToFillIcon} />
       </IconButton>
     </>
   );
 }
 
-const ALIGN_BUTTONS: ReadonlyArray<{ mode: AlignMode; icon: string; label: string }> = [
-  { mode: "left", icon: "layout-align-left", label: "workspace:canvasInspectorAlignLeft" },
+const ALIGN_BUTTONS: ReadonlyArray<{ mode: AlignMode; icon: LucideIcon; label: string }> = [
+  { mode: "left", icon: AlignLeftIcon, label: "workspace:canvasInspectorAlignLeft" },
   {
     mode: "center",
-    icon: "align-horizontal-center",
+    icon: AlignHorizontalCenterIcon,
     label: "workspace:canvasInspectorAlignHorizontalCenters",
   },
-  { mode: "right", icon: "layout-align-right", label: "workspace:canvasInspectorAlignRight" },
-  { mode: "top", icon: "layout-align-top", label: "workspace:canvasInspectorAlignTop" },
+  { mode: "right", icon: AlignRightIcon, label: "workspace:canvasInspectorAlignRight" },
+  { mode: "top", icon: AlignTopIcon, label: "workspace:canvasInspectorAlignTop" },
   {
     mode: "middle",
-    icon: "align-vertical-center",
+    icon: AlignVerticalCenterIcon,
     label: "workspace:canvasInspectorAlignVerticalCenters",
   },
-  { mode: "bottom", icon: "layout-align-bottom", label: "workspace:canvasInspectorAlignBottom" },
+  { mode: "bottom", icon: AlignBottomIcon, label: "workspace:canvasInspectorAlignBottom" },
 ];
 
 /** Six align buttons and the Distribute menu, for several freely placed items. */
@@ -238,7 +264,7 @@ function AlignActions({ model }: { model: InspectorModel }) {
           }
           onClick={() => void alignSelection(model, button.mode)}
         >
-          <InspectorIcon name={button.icon} />
+          <InspectorIcon icon={button.icon} />
         </IconButton>
       ))}
       <Menu>
@@ -248,7 +274,7 @@ function AlignActions({ model }: { model: InspectorModel }) {
               label={t("workspace:canvasInspectorMoreAlign")}
               tooltip={t("workspace:canvasInspectorMoreAlign")}
             >
-              <EllipsisIcon className="size-3.5" />
+              <MoreHorizontalIcon className="size-3.5" />
             </IconButton>
           }
         />
@@ -399,7 +425,7 @@ function RotationField({ model }: { model: InspectorModel }) {
   const { t } = useTranslation();
   return (
     <InspectorNumberField
-      label={<InspectorIcon name="arrow-rotate-clockwise" className="size-3" />}
+      label={<InspectorIcon icon={RotationIcon} small />}
       suffix="°"
       ariaLabel={t("workspace:canvasInspectorRotation")}
       {...mixedNumber(model.value(rotationOf))}
@@ -431,7 +457,7 @@ function Rotate90Button({ model }: { model: InspectorModel }) {
         );
       }}
     >
-      <InspectorIcon name="rotate-360-right" />
+      <InspectorIcon icon={Rotate90Icon} />
     </IconButton>
   );
 }
@@ -723,12 +749,12 @@ function FlexGroup({
             {
               value: "row",
               label: t("workspace:canvasInspectorDirectionRow"),
-              icon: <InspectorIcon name="arrow-right" className="size-3" />,
+              icon: <InspectorIcon icon={FlexRowIcon} small />,
             },
             {
               value: "column",
               label: t("workspace:canvasInspectorDirectionColumn"),
-              icon: <InspectorIcon name="arrow-down" className="size-3" />,
+              icon: <InspectorIcon icon={FlexColumnIcon} small />,
             },
           ]}
           onChange={(next) => commit((target) => flowPatch(target, { column: next === "column" }))}
@@ -739,7 +765,7 @@ function FlexGroup({
           disabled={disabled}
           onPressedChange={(pressed) => commit((target) => flowPatch(target, { wrap: pressed }))}
         >
-          <InspectorIcon name="arrow-loop-down-left" className="size-3" />
+          <InspectorIcon icon={FlexWrapIcon} small />
         </InspectorToggle>
         {disabled ? null : (
           <>
@@ -751,7 +777,7 @@ function FlexGroup({
                     tooltip={t("workspace:canvasInspectorMoreFlex")}
                     size="icon-xs"
                   >
-                    <EllipsisIcon className="size-3.5" />
+                    <MoreHorizontalIcon className="size-3.5" />
                   </IconButton>
                 }
               />
@@ -804,7 +830,7 @@ function FlexGroup({
               size="icon-xs"
               onClick={() => commit(FLEX_RESET)}
             >
-              <MinusIcon className="size-3.5" />
+              <MinusSignIcon className="size-3.5" />
             </IconButton>
           </>
         )}
@@ -851,9 +877,7 @@ function FlexBody({
   const gapField = (axis: "main" | "cross") => (
     <InspectorNumberField
       label={
-        <InspectorIcon
-          name={(axis === "main") === column ? "dot-grid-1x3-vertical" : "dot-grid-1x3-horizontal"}
-        />
+        <InspectorIcon icon={(axis === "main") === column ? GapVerticalIcon : GapHorizontalIcon} />
       }
       suffix={t(
         axis === "main" ? "workspace:canvasInspectorGap" : "workspace:canvasInspectorLineGap",
@@ -1021,12 +1045,12 @@ function PaddingRows({
   };
   const field = (
     properties: readonly string[],
-    icon: string,
+    icon: LucideIcon,
     ariaLabel: string,
     number: { value: number | null; mixed: boolean },
   ) => (
     <InspectorNumberField
-      label={<InspectorIcon name={icon} />}
+      label={<InspectorIcon icon={icon} />}
       ariaLabel={ariaLabel}
       {...number}
       min={0}
@@ -1051,19 +1075,19 @@ function PaddingRows({
             pressed={individual}
             onPressedChange={setIndividual}
           >
-            <InspectorIcon name="arrows-all-sides" />
+            <InspectorIcon icon={AllSidesIcon} />
           </InspectorToggle>
         }
       >
         {field(
           ["padding-left", "padding-right"],
-          "arrow-left-right",
+          PaddingHorizontalIcon,
           t("workspace:canvasInspectorPaddingHorizontal"),
           pair("left", "right"),
         )}
         {field(
           ["padding-top", "padding-bottom"],
-          "arrow-top-bottom",
+          PaddingVerticalIcon,
           t("workspace:canvasInspectorPaddingVertical"),
           pair("top", "bottom"),
         )}
@@ -1072,13 +1096,13 @@ function PaddingRows({
         <InspectorRow dense={dense}>
           {field(
             ["padding-left"],
-            "arrow-wall-left",
+            PaddingLeftIcon,
             t("workspace:canvasInspectorPaddingLeft"),
             side("left"),
           )}
           {field(
             ["padding-top"],
-            "arrow-wall-up",
+            PaddingTopIcon,
             t("workspace:canvasInspectorPaddingTop"),
             side("top"),
           )}
@@ -1086,13 +1110,13 @@ function PaddingRows({
         <InspectorRow dense={dense}>
           {field(
             ["padding-right"],
-            "arrow-wall-right",
+            PaddingRightIcon,
             t("workspace:canvasInspectorPaddingRight"),
             side("right"),
           )}
           {field(
             ["padding-bottom"],
-            "arrow-wall-down",
+            PaddingBottomIcon,
             t("workspace:canvasInspectorPaddingBottom"),
             side("bottom"),
           )}

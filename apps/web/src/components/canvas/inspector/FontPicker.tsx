@@ -12,9 +12,8 @@ import * as Schema from "effect/Schema";
 import { useMemo, useState, type SyntheticEvent } from "react";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useTranslation } from "~/i18n";
-import { CentralIcon } from "~/lib/central-icons";
 import { designFontFamily, registeredFontFamily } from "~/lib/designCanvas";
-import { ChevronDownIcon } from "~/lib/icons";
+import { ChevronDownIcon, FavoriteIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { ensureNativeApi } from "~/nativeApi";
 import { PickerPanelShell } from "../../chat/PickerPanelShell";
@@ -176,7 +175,8 @@ export function FontPicker({
           toggleFavorite(family);
         }}
       >
-        <CentralIcon name="star" variant={on ? "fill" : "reversed"} className="size-3" />
+        {/* Filled while the font is a favourite. */}
+        <FavoriteIcon className="size-3" strokeWidth={2} fill={on ? "currentColor" : "none"} />
       </span>
     );
   };

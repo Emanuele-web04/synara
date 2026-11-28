@@ -10,15 +10,15 @@ import { useTranslation } from "~/i18n";
 import { DISCLOSURE_FADE_MOTION_CLASS } from "~/lib/disclosureMotion";
 import {
   ChevronDownIcon,
+  CommentIcon,
   CursorIcon,
   FrameToolIcon,
   HandIcon,
   ImageIcon,
-  MessageCircleIcon,
-  Redo2Icon,
+  RedoIcon,
   RectangleIcon,
   TextToolIcon,
-  Undo2Icon,
+  UndoIcon,
 } from "~/lib/icons";
 import { formatZoomPercent } from "~/lib/pdf/pdfZoom";
 import { cn } from "~/lib/utils";
@@ -68,7 +68,7 @@ const CREATE_TOOLS = [
   tool("rectangle", "r", RectangleIcon, "workspace:canvasToolRectangle"),
   tool("text", "t", TextToolIcon, "workspace:canvasToolText"),
 ];
-const COMMENT_TOOL = tool("comment", "c", MessageCircleIcon, "workspace:canvasToolComment");
+const COMMENT_TOOL = tool("comment", "c", CommentIcon, "workspace:canvasToolComment");
 
 const TOOLBAR_SEPARATOR = <span aria-hidden className="mx-1 h-4 w-px shrink-0 bg-border" />;
 
@@ -230,7 +230,7 @@ export function CanvasFloatingToolbar({
             refocus();
           }}
         >
-          <Undo2Icon />
+          <UndoIcon />
         </ActionButton>
         <ActionButton
           label={t("workspace:canvasRedo")}
@@ -241,7 +241,7 @@ export function CanvasFloatingToolbar({
             refocus();
           }}
         >
-          <Redo2Icon />
+          <RedoIcon />
         </ActionButton>
         {trailing ? (
           <>

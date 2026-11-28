@@ -1,4 +1,4 @@
-# Synara Canvas
+# Synara Design
 
 Canvas is a Beta-only design surface where coding agents create and revise static
 HTML designs that the user edits beside the chat.
@@ -283,6 +283,19 @@ them sit on or point at the user's own frame content, so they keep one colour in
 whatever accent the user picked. Text follows Settings through the
 `text-ui*` tokens; radii follow the app's `--radius` scale.
 
+**Icons.** Every glyph the canvas draws is a Hugeicons stroke-rounded icon from `~/lib/icons`
+(inlined in `lib/hugeicons.tsx`): the Canvas glyph wherever the canvas is named (rail, sidebar,
+chat header, dock tab, library, chat cards), the toolbar's tools, the layer rows and their eye
+and lock flags, the inspector's field labels and actions, comments, the library's grid and list
+views, and the page icons. Concepts the app already draws with a Hugeicon use the same export
+(folder, plus, more, the side-panel toggles). Open full size and Back to chat are diagonal
+arrows, so they never read as the dock's own maximize. Glyphs that belong to a shared component
+stay that component's (select and menu chevrons, the checkbox, the tab close, the search field,
+the spinner), as do provider marks. Inspector glyphs go through `InspectorIcon` (14 px, or 12 px
+with a heavier stroke); other 12 px glyphs pass the same heavier stroke. A page keeps its icon key
+(`CANVAS_PAGE_ICONS`); only the glyph each key draws lives in `canvasPageIcons.tsx`, and the page
+menu hands native menus that glyph as SVG markup.
+
 Shared components gained only additive options, so every other surface renders as before:
 `Input` and `inputControlClassName` a `size="xs"` (24 px), `inputControlClassName` a
 `{ filled: true }` option (borderless on the soft secondary fill), `SelectTrigger` a
@@ -500,7 +513,7 @@ pre-wrap` when the layer would collapse them. An IME composing text keeps every 
   when the work is archived ("Archived", followed by a ghost `xs` **Restore** button that runs
   the work menu's restore, `useCanvasWorkArchiving`; not offered when only the work's folder is
   archived) and while canvas updates are unavailable because the
-  connection is down ("Canvas updates unavailable. Reconnecting…", as the library says), from one
+  connection is down ("Synara Design updates unavailable. Reconnecting…", as the library says), from one
   `CanvasHeaderStatus`. The work's title (`CanvasWorkTitle`) truncates as the chat header's
   does, shows the whole title in the app's tooltip only when it is cut off, and a double-click
   opens the shared rename dialog while the work is editable. The side pane keeps its header

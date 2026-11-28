@@ -62,7 +62,7 @@ export async function showCanvasPageMenu(input: {
             ...CANVAS_PAGE_ICON_OPTIONS.map((option, index) => ({
               id: `icon:${option.icon}` as const,
               label: t(option.labelKey),
-              icon: option.centralName,
+              icon: option.menuIcon,
               separatorBefore: index === 0 && item.page.icon !== undefined,
             })),
           ]),

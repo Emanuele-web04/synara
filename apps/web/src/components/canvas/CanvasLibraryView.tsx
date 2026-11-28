@@ -22,10 +22,16 @@ import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { getFormatLocale, useTranslation } from "~/i18n";
 import { createClientPointMenuAnchor } from "~/lib/clientPointMenuAnchor";
-import { CentralIcon } from "~/lib/central-icons";
 import { executionStorage } from "~/lib/hosts/executionStorage";
 import { formatRelativeTime } from "~/lib/relativeTime";
-import { CanvasIcon, FolderIcon, MoreHorizontalIcon, PlusIcon } from "~/lib/icons";
+import {
+  CanvasIcon,
+  FolderIcon,
+  GridViewIcon,
+  ListViewIcon,
+  MoreHorizontalIcon,
+  PlusSignIcon,
+} from "~/lib/icons";
 import { cn, randomUUID } from "~/lib/utils";
 import { ensureNativeApi } from "~/nativeApi";
 import { useStore } from "~/store";
@@ -536,7 +542,7 @@ export default function CanvasLibraryView() {
                 disabled={!connection.supported || connection.disconnected}
                 onClick={() => setDialog({ kind: "work", id: randomUUID() })}
               >
-                <PlusIcon className="size-4" />
+                <PlusSignIcon className="size-4" />
                 {t("workspace:canvasNew")}
               </Button>
             </div>
@@ -579,12 +585,12 @@ export default function CanvasLibraryView() {
                     {
                       value: "grid",
                       label: t("workspace:canvasGridView"),
-                      icon: <CentralIcon name="layout-grid-1" className="size-3.5" />,
+                      icon: <GridViewIcon className="size-3.5" />,
                     },
                     {
                       value: "list",
                       label: t("workspace:canvasListView"),
-                      icon: <CentralIcon name="list-bullets" className="size-3.5" />,
+                      icon: <ListViewIcon className="size-3.5" />,
                     },
                   ]}
                 />

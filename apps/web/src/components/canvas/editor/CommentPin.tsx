@@ -2,7 +2,7 @@ import type { CanvasCommentAuthor, CanvasCommentThread } from "@synara/contracts
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "~/i18n";
 import { accountInitial } from "~/lib/accountLogic";
-import { BotIcon, CheckIcon, UserIcon } from "~/lib/icons";
+import { AgentBotIcon, PersonIcon, Tick02Icon } from "~/lib/icons";
 import { formatRelativeTime } from "~/lib/relativeTime";
 import { cn } from "~/lib/utils";
 import { useStore } from "~/store";
@@ -35,7 +35,13 @@ export function CommentAgentGlyph({
     <ProviderIcon
       provider={provider}
       className={className}
-      fallback={<BotIcon aria-hidden className={cn("text-muted-foreground", className)} />}
+      fallback={
+        <AgentBotIcon
+          aria-hidden
+          className={cn("text-muted-foreground", className)}
+          strokeWidth={2}
+        />
+      }
     />
   );
 }
@@ -73,13 +79,13 @@ export function CommentAvatar({
       )}
     >
       {resolved ? (
-        <CheckIcon className="size-2.5" strokeWidth={3} />
+        <Tick02Icon className="size-2.5" strokeWidth={3} />
       ) : author.kind === "agent" ? (
         <CommentAgentGlyph author={author} className="size-2.75" />
       ) : userInitial ? (
         userInitial
       ) : (
-        <UserIcon className="size-2.75" />
+        <PersonIcon className="size-2.75" strokeWidth={2} />
       )}
     </span>
   );

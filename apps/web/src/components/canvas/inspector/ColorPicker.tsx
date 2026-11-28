@@ -12,13 +12,14 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useTranslation } from "~/i18n";
-import { CheckIcon, ChevronDownIcon, CopyIcon } from "~/lib/icons";
+import { ChevronDownIcon, Copy01Icon, Tick02Icon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { ComposerPickerMenuPopup } from "../../chat/ComposerPickerMenuPopup";
 import { Button } from "../../ui/button";
 import { IconButton } from "../../ui/icon-button";
 import { Menu, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../../ui/menu";
 import { toastManager } from "../../ui/toast";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
 import { INSPECTOR_FIELD_CLASS_NAME, INSPECTOR_INPUT_CLASS_NAME } from "./InspectorControls";
 import {
   colorChannels,
@@ -353,7 +354,7 @@ function CopyColorButton({ format, text }: { format: string; text: string }) {
       data-copied={isCopied || undefined}
       onClick={() => copyToClipboard(text, undefined)}
     >
-      {isCopied ? <CheckIcon /> : <CopyIcon />}
+      {isCopied ? <Tick02Icon /> : <Copy01Icon />}
     </IconButton>
   );
 }
@@ -387,15 +388,22 @@ function ColorDetails({
         className="flex h-8 overflow-hidden rounded-md shadow-[inset_0_0_0_1px_var(--border)]"
         style={CHECKER_STYLE}
       >
-        <button
-          type="button"
-          aria-label={t("workspace:canvasInspectorPreviousColor")}
-          title={t("workspace:canvasInspectorPreviousColor")}
-          disabled={disabled || !previous}
-          className="h-full flex-1 outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          style={{ background: previous ? cssRgba(previous) : "transparent" }}
-          onClick={() => previous && onCommit(previous)}
-        />
+        {/* Named on hover by the app's tooltip, as the inspector's icon buttons are. */}
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                aria-label={t("workspace:canvasInspectorPreviousColor")}
+                disabled={disabled || !previous}
+                className="h-full flex-1 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                style={{ background: previous ? cssRgba(previous) : "transparent" }}
+                onClick={() => previous && onCommit(previous)}
+              />
+            }
+          />
+          <TooltipPopup>{t("workspace:canvasInspectorPreviousColor")}</TooltipPopup>
+        </Tooltip>
         <span
           aria-label={t("workspace:canvasInspectorNewColor")}
           role="img"

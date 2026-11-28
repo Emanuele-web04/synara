@@ -9,14 +9,16 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslation } from "~/i18n";
-import { CentralIcon } from "~/lib/central-icons";
 import {
-  EyeOpenIcon,
   FrameToolIcon,
+  HiddenIcon,
   ImageIcon,
+  LockIcon,
   RectangleIcon,
   TextToolIcon,
-  type LucideIcon,
+  UnlockIcon,
+  VectorIcon,
+  VisibleIcon,
 } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { ensureNativeApi } from "~/nativeApi";
@@ -81,9 +83,7 @@ type Row = DropRow & {
 type PickModifiers = { shiftKey: boolean; metaKey: boolean; ctrlKey: boolean };
 
 /** An inline SVG's row: one leaf with the vector glyph the page icons also use. */
-export const SvgLayerIcon: LucideIcon = ({ className }) => (
-  <CentralIcon name="bezier" className={className} />
-);
+export const SvgLayerIcon = VectorIcon;
 
 const ROW_ICONS = {
   frame: FrameToolIcon,
@@ -608,7 +608,7 @@ export function CanvasLayersPanel({ className }: { className?: string }) {
                       <>
                         {row.locked ? (
                           <LayerFlagMarker label={t("workspace:canvasFlagLocked")} flag="locked">
-                            <CentralIcon name="lock" className="size-3 opacity-80" />
+                            <LockIcon className="size-3 opacity-80" strokeWidth={2} />
                           </LayerFlagMarker>
                         ) : row.lockedByParent ? (
                           <InheritedLockDot label={t("workspace:canvasLayerInheritedLock")} />
@@ -617,7 +617,7 @@ export function CanvasLayersPanel({ className }: { className?: string }) {
                         )}
                         {row.hidden ? (
                           <LayerFlagMarker label={t("workspace:canvasFlagHidden")} flag="hidden">
-                            <CentralIcon name="eye-closed" className="size-3 opacity-80" />
+                            <HiddenIcon className="size-3 opacity-80" strokeWidth={2} />
                           </LayerFlagMarker>
                         ) : (
                           <span className="size-6" />
@@ -639,7 +639,11 @@ export function CanvasLayersPanel({ className }: { className?: string }) {
                           shortcut={canvasShortcutLabelFor({ id: "toggle-locked" })}
                           onClick={() => void flagRow(row, LAYER_LOCKED_ATTRIBUTE, !row.locked)}
                         >
-                          <CentralIcon name={row.locked ? "lock" : "unlocked"} className="size-3" />
+                          {row.locked ? (
+                            <LockIcon className="size-3" strokeWidth={2} />
+                          ) : (
+                            <UnlockIcon className="size-3" strokeWidth={2} />
+                          )}
                         </LayerFlagButton>
                       )}
                       <LayerFlagButton
@@ -651,9 +655,9 @@ export function CanvasLayersPanel({ className }: { className?: string }) {
                         onClick={() => void flagRow(row, LAYER_HIDDEN_ATTRIBUTE, !row.hidden)}
                       >
                         {row.hidden ? (
-                          <CentralIcon name="eye-closed" className="size-3" />
+                          <HiddenIcon className="size-3" strokeWidth={2} />
                         ) : (
-                          <EyeOpenIcon className="size-3" />
+                          <VisibleIcon className="size-3" strokeWidth={2} />
                         )}
                       </LayerFlagButton>
                     </>

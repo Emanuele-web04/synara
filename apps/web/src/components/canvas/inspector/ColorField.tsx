@@ -8,7 +8,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "~/i18n";
-import { EyedropperIcon, XIcon } from "~/lib/icons";
+import { Cancel01Icon, EyedropperIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { IconButton } from "../../ui/icon-button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../../ui/popover";
@@ -360,7 +360,7 @@ export function ColorField({
                 className="-me-1"
                 onClick={() => handleOpenChange(false)}
               >
-                <XIcon />
+                <Cancel01Icon />
               </IconButton>
             </div>
             <div className="flex flex-col gap-2">
