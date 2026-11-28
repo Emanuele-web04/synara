@@ -6082,24 +6082,51 @@ export const makeProjectAgentService = Effect.gen(function* () {
         const settlementOutcome = failed ? "failed" : interrupted ? "interrupted" : "completed";
         let delivery: typeof WorkerSettlementDelivery.Type | undefined;
         if ((nonGitTurn || interrupted || failed) && Option.isSome(worker)) {
-          const newest = nonGitTurn
-            ? yield* projectionMessages
-                .getNewestIdByThreadTurnRole({
-                  threadId: input.threadId,
-                  turnId: nonGitTurn.turnId,
-                  role: "assistant",
-                })
-                .pipe(Effect.mapError(toServiceError("Failed to read completed worker reply.")))
-            : Option.none();
-          const message = Option.isSome(newest)
-            ? yield* projectionMessages
-                .getByThreadAndMessageId({ threadId: input.threadId, messageId: newest.value })
-                .pipe(Effect.mapError(toServiceError("Failed to read completed worker reply.")))
-            : Option.none();
           const deliveryTurnId =
             nonGitTurn?.turnId ??
             (failed && input.turnId !== undefined ? TurnId.makeUnsafe(input.turnId) : undefined);
-          const session = Option.getOrUndefined(shell)?.session;
+          const threadShell = Option.getOrUndefined(shell);
+          const session = threadShell?.session;
+          const latestTurn = threadShell?.latestTurn;
+          const interruptedAt =
+            confirmedInterruption?.updatedAt ??
+            (session?.status === "interrupted" ? session.updatedAt : undefined);
+          // Stop can clear the session's turn id. Only borrow the projected turn
+          // when it was finalized by this exact interruption.
+          const replyTurnId =
+            deliveryTurnId ??
+            (interrupted &&
+            latestTurn?.state === "interrupted" &&
+            latestTurn.completedAt === interruptedAt
+              ? latestTurn.turnId
+              : undefined);
+          const message =
+            replyTurnId !== undefined
+              ? yield* projectionMessages
+                  .getNewestIdByThreadTurnRole({
+                    threadId: input.threadId,
+                    turnId: replyTurnId,
+                    role: "assistant",
+                  })
+                  .pipe(
+                    Effect.flatMap((newest) =>
+                      Option.isSome(newest)
+                        ? projectionMessages.getByThreadAndMessageId({
+                            threadId: input.threadId,
+                            messageId: newest.value,
+                          })
+                        : Effect.succeed(Option.none()),
+                    ),
+                    // A missing reply must not hide an authoritative stop or failure.
+                    Effect.catch((error) =>
+                      nonGitTurn
+                        ? Effect.fail(
+                            toServiceError("Failed to read completed worker reply.")(error),
+                          )
+                        : Effect.succeed(Option.none()),
+                    ),
+                  )
+              : Option.none();
           delivery = {
             ...(deliveryTurnId !== undefined ? { turnId: deliveryTurnId } : {}),
             ...(interrupted ? { interrupted: true } : {}),

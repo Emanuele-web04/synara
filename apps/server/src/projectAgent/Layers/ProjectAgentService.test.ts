@@ -48,6 +48,8 @@ import { SqlitePersistenceMemory } from "../../persistence/Layers/Sqlite.ts";
 import { ProjectAgentRepository } from "../../persistence/Services/ProjectAgentRepository.ts";
 import { ProjectionTurnRepositoryLive } from "../../persistence/Layers/ProjectionTurns.ts";
 import { ProjectionTurnRepository } from "../../persistence/Services/ProjectionTurns.ts";
+import { ProjectionThreadMessageRepositoryLive } from "../../persistence/Layers/ProjectionThreadMessages.ts";
+import { ProjectionThreadMessageRepository } from "../../persistence/Services/ProjectionThreadMessages.ts";
 import { OrchestrationEventStore } from "../../persistence/Services/OrchestrationEventStore.ts";
 import { OrchestrationEventStoreLive } from "../../persistence/Layers/OrchestrationEventStore.ts";
 import { ProjectionThreadRepository } from "../../persistence/Services/ProjectionThreads.ts";
@@ -127,6 +129,7 @@ function makeTestLayer(options?: {
         lastProgressAt?: string | null;
       } | null;
       latestTurn?: {
+        turnId?: string;
         state: string;
         startedAt?: string;
         completedAt?: string | null;
@@ -502,6 +505,7 @@ function makeTestLayer(options?: {
       Layer.provideMerge(ProjectAgentRepositoryLive),
       Layer.provideMerge(HubWorkRepositoryLive),
       Layer.provideMerge(ProjectionTurnRepositoryLive),
+      Layer.provideMerge(ProjectionThreadMessageRepositoryLive),
       Layer.provideMerge(OrchestrationEventStoreLive),
       Layer.provideMerge(SqlitePersistenceMemory),
       Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "pa-group-" })),
@@ -5876,6 +5880,101 @@ it.effect(
     }).pipe(Effect.provide(harness.layer));
   },
 );
+
+it.effect("retains partial replies from the failed and interrupted worker attempts", () => {
+  const harness = makeTestLayer();
+  return Effect.gen(function* () {
+    const service = yield* ProjectAgentService;
+    const messages = yield* ProjectionThreadMessageRepository;
+    const repository = yield* ProjectAgentRepository;
+    const overview = yield* configureTestGroup(service, "partial-worker-reply-setup");
+    const cases = [
+      { outcome: "interrupted", replyReadFails: false },
+      { outcome: "failed", replyReadFails: false },
+      { outcome: "interrupted", replyReadFails: true },
+    ] as const;
+    for (const [index, { outcome, replyReadFails }] of cases.entries()) {
+      const threadId = ThreadId.makeUnsafe(`thread-partial-reply-${index}`);
+      const turnId = TurnId.makeUnsafe(`turn-partial-reply-${index}`);
+      const text = `Partial findings before ${outcome}`;
+      yield* service.recordManagedWorkerThreads({
+        requestId: `register-partial-reply-${index}`,
+        callerThreadId: overview.config!.coordinatorThreadId,
+        threadIds: [threadId],
+        titles: ["Worker with partial output"],
+      });
+      harness.threadShells[threadId] = {
+        projectId: groupId,
+        title: "Worker with partial output",
+        session: {
+          status: outcome === "failed" ? "error" : outcome,
+          updatedAt: now,
+          lastError: null,
+        },
+        latestTurn: { turnId, state: outcome === "failed" ? "error" : outcome, completedAt: now },
+      };
+      yield* messages.upsert({
+        threadId,
+        turnId,
+        messageId: MessageId.makeUnsafe(`reply-${outcome}`),
+        role: "assistant",
+        text,
+        isStreaming: true,
+        source: "native",
+        createdAt: now,
+        updatedAt: now,
+      });
+      yield* messages.upsert({
+        threadId,
+        turnId: TurnId.makeUnsafe("unrelated-turn"),
+        messageId: MessageId.makeUnsafe(`unrelated-reply-${outcome}`),
+        role: "assistant",
+        text: "Reply from a different attempt",
+        isStreaming: false,
+        source: "native",
+        createdAt: "2026-09-20T00:10:00.000Z",
+        updatedAt: "2026-09-20T00:10:00.000Z",
+      });
+      const lookup = replyReadFails
+        ? vi
+            .spyOn(messages, "getNewestIdByThreadTurnRole")
+            .mockReturnValueOnce(
+              Effect.fail(
+                new PersistenceSqlError({ operation: "read reply", detail: "unavailable" }),
+              ),
+            )
+        : null;
+      try {
+        yield* service.ingestSettledThreadEvent({
+          threadId,
+          sourceEventId: `partial-reply-terminal-${index}`,
+          createdAt: now,
+          ...(outcome === "failed"
+            ? { eventType: "worker.error", turnId, providerTurnFailedAt: now }
+            : {
+                eventType: "thread.session-set",
+                confirmedInterruption: { sequence: 12, updatedAt: now, lastError: null },
+              }),
+        });
+        if (lookup) assert.equal(lookup.mock.calls.length, 1);
+      } finally {
+        lookup?.mockRestore();
+      }
+      const report = Option.getOrThrow(
+        yield* repository.readDocumentRevision({
+          projectId: groupId,
+          logicalPath: `inbox/${threadId}/report.md`,
+        }),
+      );
+      assert.include(report.content, replyReadFails ? "## Last reply\n\n(none)" : text);
+      assert.notInclude(report.content, "Reply from a different attempt");
+      assert.equal(
+        Option.getOrThrow(yield* repository.findManagedWorkerByThread(threadId)).settleOutcome,
+        outcome,
+      );
+    }
+  }).pipe(Effect.provide(harness.layer));
+});
 
 it.effect("replays a confirmed interruption after monitor row delivery fails", () => {
   const failing: Array<OrchestrationCommand["type"]> = [];
