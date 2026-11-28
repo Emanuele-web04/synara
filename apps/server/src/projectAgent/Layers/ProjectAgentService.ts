@@ -29,6 +29,7 @@ import {
   PROVIDER_DISPLAY_NAMES,
   hubWorkItem,
   type OrchestrationCommand,
+  type OrchestrationEvent,
   type ProjectActivity,
   type ProjectActivityKind,
   type ProjectInboxEvent,
@@ -2866,6 +2867,47 @@ export const makeProjectAgentService = Effect.gen(function* () {
       return overview;
     });
 
+  const hasRecordedRetryCompletion = (
+    worker: ProjectManagedWorker,
+    start: Extract<OrchestrationEvent, { type: "thread.turn-start-requested" }>,
+    highWater: number,
+  ) =>
+    Effect.gen(function* () {
+      if (worker.settleOutcome !== "completed" || worker.settledAt === null) return false;
+      const [checkpoint] = yield* orchestrationEvents.readThreadEvents({
+        threadId: worker.threadId,
+        throughSequenceInclusive: highWater,
+        eventTypes: ["thread.turn-diff-completed"],
+        limit: 1,
+      });
+      if (
+        checkpoint?.type !== "thread.turn-diff-completed" ||
+        checkpoint.sequence <= start.sequence ||
+        checkpoint.payload.preserveLatestTurn ||
+        (checkpoint.payload.status !== "ready" &&
+          !(checkpoint.payload.status === "missing" && checkpoint.payload.providerTurnSucceeded)) ||
+        !isManagedCheckpointRefForThread(checkpoint.payload.checkpointRef, worker.threadId)
+      )
+        return false;
+      const turn = yield* projectionTurns.getByTurnId({
+        threadId: worker.threadId,
+        turnId: checkpoint.payload.turnId,
+      });
+      if (
+        Option.isNone(turn) ||
+        turn.value.pendingMessageId !== start.payload.messageId ||
+        turn.value.state !== "completed" ||
+        turn.value.checkpointRef !== checkpoint.payload.checkpointRef
+      )
+        return false;
+      return yield* repository.hasInboxEventAt({
+        projectId: worker.projectId,
+        sourceThreadId: worker.threadId,
+        sourceEventId: `${checkpoint.sequence}:${checkpoint.type}`,
+        createdAt: worker.settledAt,
+      });
+    });
+
   const recoverStartedWorkerRetry = (worker: ProjectManagedWorker, highWater: number) =>
     Effect.gen(function* () {
       // Only the newest accepted start can own the worker. Queued requests
@@ -2884,11 +2926,13 @@ export const makeProjectAgentService = Effect.gen(function* () {
       )
         return { state: "superseded" } as const;
       if (event.commandId !== worker.activeTurnCommandId) {
+        const preserveCompletion = yield* hasRecordedRetryCompletion(worker, event, highWater);
         yield* impl.recordWorkerTurnRequest({
           threadId: worker.threadId,
           commandId: event.commandId,
           messageId: event.payload.messageId,
           expectedWorkerCommandId: worker.activeTurnCommandId,
+          retryRecovery: { worker, preserveCompletion },
           dispatchOrigin: event.payload.dispatchOrigin,
           turnId: null,
           eventType: event.type,
@@ -6874,6 +6918,14 @@ export const makeProjectAgentService = Effect.gen(function* () {
           input.expectedWorkerCommandId !== worker.activeTurnCommandId
         )
           return;
+        const recovery = input.retryRecovery;
+        if (
+          recovery &&
+          (worker.updatedAt !== recovery.worker.updatedAt ||
+            worker.settledAt !== recovery.worker.settledAt ||
+            worker.settleOutcome !== recovery.worker.settleOutcome)
+        )
+          return;
         // Turn ownership: "user" requests belong to the person at the
         // keyboard; ladder-originated commands carry the recovery prefix;
         // everything else (coordinator dispatch, automation wake) monitors
@@ -6896,8 +6948,8 @@ export const makeProjectAgentService = Effect.gen(function* () {
           // A queued Retry belongs to the stopped attempt until promotion.
           ...(origin !== "user" || isAlertRetry
             ? {
-                settledAt: null,
-                settleOutcome: null,
+                settledAt: recovery?.preserveCompletion ? worker.settledAt : null,
+                settleOutcome: recovery?.preserveCompletion ? worker.settleOutcome : null,
                 waitingSince: null,
                 needsYou: false,
                 needsYouAt: null,
@@ -6912,6 +6964,9 @@ export const makeProjectAgentService = Effect.gen(function* () {
           })
           .pipe(Effect.catch(() => Effect.succeed({ applied: false as const })));
         if (!saved.applied) {
+          // A changed recovery snapshot must be checked against its terminal
+          // evidence again, rather than retrying a stale re-arm decision.
+          if (recovery) return;
           if (
             isAlertRetry &&
             input.expectedWorkerCommandId === undefined &&

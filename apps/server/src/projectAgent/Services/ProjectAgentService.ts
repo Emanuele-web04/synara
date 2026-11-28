@@ -53,6 +53,7 @@ import type {
   ProjectDocumentRevision,
   ProjectGoal,
   ProjectId,
+  ProjectManagedWorker,
   ProjectTask,
   ProjectThreadIndexEntry,
   ThreadId,
@@ -283,6 +284,10 @@ export interface ProjectAgentServiceShape {
     readonly commandId: string | null;
     readonly messageId?: string;
     readonly expectedWorkerCommandId?: string | null;
+    readonly retryRecovery?: {
+      readonly worker: Pick<ProjectManagedWorker, "updatedAt" | "settledAt" | "settleOutcome">;
+      readonly preserveCompletion: boolean;
+    };
     readonly dispatchOrigin: string | null;
     readonly turnId: string | null;
     /** Orchestration event type that carried the request

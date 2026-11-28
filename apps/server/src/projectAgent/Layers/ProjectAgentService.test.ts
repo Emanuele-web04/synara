@@ -5997,6 +5997,123 @@ it.effect("recovers a live Retry after both ownership writes fail", () => {
   }).pipe(Effect.provide(harness.layer));
 });
 
+it.effect("preserves admitted Git completion only for the recovered Retry's turn", () => {
+  const harness = makeTestLayer();
+  return Effect.gen(function* () {
+    const service = yield* ProjectAgentService;
+    const events = yield* OrchestrationEventStore;
+    const turns = yield* ProjectionTurnRepository;
+    const repository = yield* ProjectAgentRepository;
+    const overview = yield* configureTestGroup(service, "settled-retry-recovery-setup");
+    for (const completedAttempt of ["retry", "old"] as const) {
+      const threadId = ThreadId.makeUnsafe(`settled-retry:${completedAttempt}`);
+      const commandId = CommandId.makeUnsafe(`agent-resolve:${completedAttempt}:retry`);
+      const messageId = MessageId.makeUnsafe(`${commandId}:message`);
+      const turnId = TurnId.makeUnsafe(`ready-turn:${completedAttempt}`);
+      const checkpointRef = checkpointRefForThreadTurn(threadId, 1);
+      yield* service.recordManagedWorkerThreads({
+        requestId: `register-${threadId}`,
+        callerThreadId: overview.config!.coordinatorThreadId,
+        threadIds: [threadId],
+        titles: ["Git worker"],
+      });
+      harness.threadShells[threadId] = { projectId: groupId, title: "Git worker", session: null };
+      const event = {
+        aggregateKind: "thread" as const,
+        aggregateId: threadId,
+        occurredAt: now,
+        causationEventId: null,
+        correlationId: null,
+        metadata: {},
+      };
+      yield* events.append({
+        ...event,
+        eventId: EventId.makeUnsafe(`start-${threadId}`),
+        type: "thread.turn-start-requested",
+        commandId,
+        payload: {
+          threadId,
+          messageId,
+          dispatchOrigin: "user",
+          dispatchMode: "queue",
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          createdAt: now,
+        },
+      });
+      const failedWrites = vi
+        .spyOn(repository, "saveManagedWorkerMonitor")
+        .mockReturnValueOnce(Effect.succeed({ applied: false }))
+        .mockReturnValueOnce(Effect.succeed({ applied: false }));
+      try {
+        yield* service.recordWorkerTurnRequest({
+          threadId,
+          commandId,
+          messageId,
+          dispatchOrigin: "user",
+          turnId: null,
+          eventType: "thread.turn-start-requested",
+          createdAt: now,
+        });
+        assert.equal(failedWrites.mock.calls.length, 2);
+      } finally {
+        failedWrites.mockRestore();
+      }
+      yield* turns.upsertByTurnId({
+        threadId,
+        turnId,
+        pendingMessageId:
+          completedAttempt === "retry" ? messageId : MessageId.makeUnsafe("old-attempt-message"),
+        sourceProposedPlanThreadId: null,
+        sourceProposedPlanId: null,
+        assistantMessageId: null,
+        state: "completed",
+        requestedAt: now,
+        startedAt: now,
+        completedAt: now,
+        checkpointTurnCount: 1,
+        checkpointRef,
+        checkpointStatus: "ready",
+        checkpointFiles: [],
+      });
+      const checkpoint = yield* events.append({
+        ...event,
+        eventId: EventId.makeUnsafe(`checkpoint-${threadId}`),
+        type: "thread.turn-diff-completed",
+        commandId: null,
+        payload: {
+          threadId,
+          turnId,
+          checkpointTurnCount: 1,
+          checkpointRef,
+          status: "ready",
+          files: [],
+          assistantMessageId: null,
+          completedAt: now,
+        },
+      });
+      yield* service.ingestSettledThreadEvent({
+        threadId,
+        turnId,
+        sourceEventId: `${checkpoint.sequence}:${checkpoint.type}`,
+        eventType: checkpoint.type,
+        checkpointStatus: "ready",
+        checkpointRef,
+        createdAt: now,
+      });
+      const recorded = Option.getOrThrow(yield* repository.findManagedWorkerByThread(threadId));
+      assert.equal(recorded.settleOutcome, "completed");
+      const wakes = harness.runNowCalls.length;
+      yield* service.inspectWorkerHealth();
+      const recovered = Option.getOrThrow(yield* repository.findManagedWorkerByThread(threadId));
+      assert.equal(recovered.activeTurnCommandId, commandId);
+      assert.equal(recovered.settleOutcome, completedAttempt === "retry" ? "completed" : null);
+      assert.equal(recovered.settledAt, completedAttempt === "retry" ? recorded.settledAt : null);
+      assert.equal(harness.runNowCalls.length, wakes);
+    }
+  }).pipe(Effect.provide(harness.layer));
+});
+
 it.effect("recovers a cancelled Git worker after its provider stops before Hub replay", () => {
   const harness = makeTestLayer();
   return Effect.gen(function* () {

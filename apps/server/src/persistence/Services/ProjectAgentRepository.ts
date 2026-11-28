@@ -220,6 +220,12 @@ export interface ProjectAgentRepositoryShape {
     readonly projectId: ProjectId;
     readonly inboxId: string;
   }) => Effect.Effect<Option.Option<ProjectInboxEvent>, ProjectAgentRepositoryError>;
+  readonly hasInboxEventAt: (input: {
+    readonly projectId: ProjectId;
+    readonly sourceThreadId: ThreadId;
+    readonly sourceEventId: string;
+    readonly createdAt: string;
+  }) => Effect.Effect<boolean, ProjectAgentRepositoryError>;
   readonly getCursor: (projectId: ProjectId) => Effect.Effect<
     {
       readonly processedThroughInboxId: string | null;
