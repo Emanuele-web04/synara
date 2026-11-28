@@ -4243,6 +4243,10 @@ it.effect("recognizes an already published legacy batch summary after upgrade", 
       (activity_id, thread_id, tone, kind, summary, payload_json, created_at)
       VALUES ('agent-monitor:rollup:old-outcome-key', ${coordinator}, 'info',
        'synara.workers.settled', 'All done', ${JSON.stringify({ source: "worker_monitor", batchId })}, ${now})`;
+    yield* sql`CREATE TRIGGER reject_redundant_rollup_retry
+      BEFORE INSERT ON project_agent_receipts
+      WHEN NEW.operation = 'worker-batch-rollup-retry'
+      BEGIN SELECT RAISE(ABORT, 'already published batch generated a retry'); END`;
     for (const id of ids)
       yield* service.ingestSettledThreadEvent({
         threadId: id,

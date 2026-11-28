@@ -869,13 +869,24 @@ export const makeProjectAgentService = Effect.gen(function* () {
         const retryId = input.replayDelivery
           ? null
           : `${workerBatchRollupRetryPrefix(worker.projectId)}${rollupKey}`;
+        // Match legacy summaries by payload as well. The common follow-up
+        // path stays read-only once this creation batch already reported.
+        const hasPublished = repository
+          .hasPublishedWorkerBatchRollup({
+            coordinatorThreadId: input.coordinatorThreadId,
+            batchId: worker.batchId,
+          })
+          .pipe(Effect.mapError(toServiceError("Failed to look up the worker batch summary.")));
+        const published = yield* hasPublished.pipe(
+          Effect.catch((error) => (retryId === null ? Effect.fail(error) : Effect.succeed(null))),
+        );
         let hadPendingRetry = false;
         if (retryId !== null) {
           const retry = yield* repository
             .getReceipt({ projectId: worker.projectId, requestId: retryId })
             .pipe(Effect.mapError(toServiceError("Failed to load worker batch retry.")));
           hadPendingRetry = Option.isSome(retry);
-          if (!hadPendingRetry) {
+          if (published !== true && !hadPendingRetry) {
             yield* storeReceipt(retryId, worker.projectId, WORKER_BATCH_ROLLUP_RETRY_OPERATION, {
               threadId: worker.threadId,
               batchId: worker.batchId,
@@ -888,17 +899,9 @@ export const makeProjectAgentService = Effect.gen(function* () {
             : repository
                 .deleteWorkerBatchRollupRetry({ projectId: worker.projectId, requestId: retryId })
                 .pipe(Effect.mapError(toServiceError("Failed to clear worker batch retry.")));
-        // Older rows used outcome/turn-dependent keys. Their payload still
-        // identifies the batch even after an upgrade or process restart.
-        if (
-          yield* repository
-            .hasPublishedWorkerBatchRollup({
-              coordinatorThreadId: input.coordinatorThreadId,
-              batchId: worker.batchId,
-            })
-            .pipe(Effect.mapError(toServiceError("Failed to look up the worker batch summary.")))
-        ) {
-          yield* clearRetry;
+        // If the preflight read failed, repeat it with the retry now durable.
+        if (published === true || (published === null && (yield* hasPublished))) {
+          if (published === null || hadPendingRetry) yield* clearRetry;
           return true;
         }
         const peerShells = yield* snapshotQuery
