@@ -406,6 +406,12 @@ export const makeProjectAgentService = Effect.gen(function* () {
   // refresh that finds the same signature is a no-op, so a coordinator turn
   // that changed nothing never burns a model call.
   const digestInputSignatures = yield* Ref.make(new Map<string, string>());
+  const pendingLiveWorkerRetries = new Map<ThreadId, string>();
+
+  const clearPendingLiveWorkerRetry = (threadId: ThreadId, commandId: string | null) => {
+    if (pendingLiveWorkerRetries.get(threadId) === commandId)
+      pendingLiveWorkerRetries.delete(threadId);
+  };
 
   const publish = (event: ProjectAgentStreamEvent) =>
     notifyAfterCommit(PubSub.publish(events, event).pipe(Effect.asVoid));
@@ -2860,6 +2866,41 @@ export const makeProjectAgentService = Effect.gen(function* () {
       return overview;
     });
 
+  const recoverStartedWorkerRetry = (worker: ProjectManagedWorker, highWater: number) =>
+    Effect.gen(function* () {
+      // Only the newest accepted start can own the worker. Queued requests
+      // and older Retry events cannot override a newer ordinary start.
+      const [event] = yield* orchestrationEvents.readThreadEvents({
+        threadId: worker.threadId,
+        throughSequenceInclusive: highWater,
+        eventTypes: ["thread.turn-start-requested"],
+        limit: 1,
+      });
+      if (
+        event?.type !== "thread.turn-start-requested" ||
+        event.commandId === null ||
+        event.payload.dispatchOrigin !== "user" ||
+        !isWorkerAlertRetry(event.payload.messageId)
+      )
+        return { state: "superseded" } as const;
+      if (event.commandId !== worker.activeTurnCommandId) {
+        yield* impl.recordWorkerTurnRequest({
+          threadId: worker.threadId,
+          commandId: event.commandId,
+          messageId: event.payload.messageId,
+          expectedWorkerCommandId: worker.activeTurnCommandId,
+          dispatchOrigin: event.payload.dispatchOrigin,
+          turnId: null,
+          eventType: event.type,
+          createdAt: isoNow(),
+        });
+        const owner = yield* repository.findManagedWorkerByThread(worker.threadId);
+        if (Option.isNone(owner) || owner.value.activeTurnCommandId !== event.commandId)
+          return { state: "pending" } as const;
+      }
+      return { state: "owned", sequence: event.sequence } as const;
+    });
+
   const recoverStartedWorkerRetries = (
     projectId: ProjectId,
     recordRecoveredRetry?: (threadId: ThreadId, startSequence: number) => void,
@@ -2869,38 +2910,34 @@ export const makeProjectAgentService = Effect.gen(function* () {
       if (workers.length === 0) return;
       const highWater = yield* orchestrationEvents.getHighWaterSequence();
       for (const worker of workers) {
-        // One indexed event per tracked worker. A queued Retry does not own
-        // the worker until its durable turn-start request has been committed.
-        const [event] = yield* orchestrationEvents.readThreadEvents({
-          threadId: worker.threadId,
-          throughSequenceInclusive: highWater,
-          eventTypes: ["thread.turn-start-requested"],
-          limit: 1,
-        });
-        if (
-          event?.type !== "thread.turn-start-requested" ||
-          event.commandId === null ||
-          event.payload.dispatchOrigin !== "user" ||
-          !isWorkerAlertRetry(event.payload.messageId)
-        )
-          continue;
-        if (event.commandId !== worker.activeTurnCommandId) {
-          yield* impl.recordWorkerTurnRequest({
-            threadId: worker.threadId,
-            commandId: event.commandId,
-            messageId: event.payload.messageId,
-            expectedWorkerCommandId: worker.activeTurnCommandId,
-            dispatchOrigin: event.payload.dispatchOrigin,
-            turnId: null,
-            eventType: event.type,
-            createdAt: isoNow(),
-          });
-          const owner = yield* repository.findManagedWorkerByThread(worker.threadId);
-          if (Option.isNone(owner) || owner.value.activeTurnCommandId !== event.commandId) continue;
-        }
-        recordRecoveredRetry?.(worker.threadId, event.sequence);
+        const recovered = yield* recoverStartedWorkerRetry(worker, highWater);
+        if (recovered.state === "owned")
+          recordRecoveredRetry?.(worker.threadId, recovered.sequence);
       }
     });
+
+  const recoverPendingLiveWorkerRetries = Effect.gen(function* () {
+    if (pendingLiveWorkerRetries.size === 0) return;
+    const pending = Array.from(pendingLiveWorkerRetries);
+    const highWater = yield* orchestrationEvents.getHighWaterSequence();
+    for (const [threadId, commandId] of pending) {
+      yield* Effect.gen(function* () {
+        const worker = yield* repository.findManagedWorkerByThread(threadId);
+        if (Option.isSome(worker)) {
+          const result = yield* recoverStartedWorkerRetry(worker.value, highWater);
+          if (result.state === "pending") return;
+        }
+        clearPendingLiveWorkerRetry(threadId, commandId);
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("failed to recover live Hub worker Retry", {
+            threadId,
+            error: String(error),
+          }),
+        ),
+      );
+    }
+  });
 
   const impl: ProjectAgentServiceShape = {
     notifyWorkItemChanged: (input) =>
@@ -6729,6 +6766,13 @@ export const makeProjectAgentService = Effect.gen(function* () {
 
     inspectWorkerHealth: () =>
       Effect.gen(function* () {
+        yield* recoverPendingLiveWorkerRetries.pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("failed to read live Hub Retry recovery journal", {
+              error: String(error),
+            }),
+          ),
+        );
         const configs = yield* repository
           .listConfigs()
           .pipe(Effect.mapError(toServiceError("Failed to list project coordinators.")));
@@ -6779,6 +6823,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
               .pipe(Effect.catch(() => Effect.succeed(Option.none())));
             const worker = workerByThread.get(threadId);
             if (worker !== undefined) {
+              if (pendingLiveWorkerRetries.has(threadId)) continue;
               yield* inspectManagedWorkerHealth({ worker, shell, liveWorkerThreadIds }).pipe(
                 Effect.catch((error) =>
                   Effect.logWarning("failed to inspect Hub worker", {
@@ -6840,7 +6885,10 @@ export const makeProjectAgentService = Effect.gen(function* () {
               ? ("ladder" as const)
               : ("coordinator" as const);
         const isAlertRetry = origin === "user" && isWorkerAlertRetry(input.messageId);
-        if (isAlertRetry && input.commandId === worker.activeTurnCommandId) return;
+        if (isAlertRetry && input.commandId === worker.activeTurnCommandId) {
+          clearPendingLiveWorkerRetry(input.threadId, input.commandId);
+          return;
+        }
         const updated: ProjectManagedWorker = {
           ...worker,
           activeTurnOrigin: origin,
@@ -6864,6 +6912,12 @@ export const makeProjectAgentService = Effect.gen(function* () {
           })
           .pipe(Effect.catch(() => Effect.succeed({ applied: false as const })));
         if (!saved.applied) {
+          if (
+            isAlertRetry &&
+            input.expectedWorkerCommandId === undefined &&
+            input.commandId !== null
+          )
+            pendingLiveWorkerRetries.set(input.threadId, input.commandId);
           // CAS miss — a ladder claim or settle landed in between. Re-read
           // once and apply the ownership facts on top so the mark isn't lost.
           const fresh = yield* repository
@@ -6888,13 +6942,16 @@ export const makeProjectAgentService = Effect.gen(function* () {
               needsYouAt: fresh.value.needsYouAt,
               updatedAt: fresh.value.updatedAt,
             };
-            yield* repository
+            const retrySaved = yield* repository
               .saveManagedWorkerMonitor({
                 worker: retried,
                 expectedUpdatedAt: fresh.value.updatedAt,
               })
-              .pipe(Effect.catch(() => Effect.void));
+              .pipe(Effect.catch(() => Effect.succeed({ applied: false as const })));
+            if (retrySaved.applied) clearPendingLiveWorkerRetry(input.threadId, input.commandId);
           }
+        } else {
+          clearPendingLiveWorkerRetry(input.threadId, input.commandId);
         }
       }),
 

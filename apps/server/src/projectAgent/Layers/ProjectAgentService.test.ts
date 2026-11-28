@@ -5884,6 +5884,119 @@ it.effect(
   },
 );
 
+it.effect("recovers a live Retry after both ownership writes fail", () => {
+  const harness = makeTestLayer();
+  return Effect.gen(function* () {
+    const service = yield* ProjectAgentService;
+    const repository = yield* ProjectAgentRepository;
+    const events = yield* OrchestrationEventStore;
+    const overview = yield* configureTestGroup(service, "live-retry-write-failure");
+    const threadId = ThreadId.makeUnsafe("thread-live-retry-write-failure");
+    const commandId = CommandId.makeUnsafe("accepted-live-retry");
+    const messageId = MessageId.makeUnsafe("agent-resolve:live-retry:retry:message");
+    yield* service.recordManagedWorkerThreads({
+      requestId: "register-live-retry-worker",
+      callerThreadId: overview.config!.coordinatorThreadId,
+      threadIds: [threadId],
+      titles: ["Live Retry worker"],
+      prompts: ["Finish the work"],
+    });
+    const original = Option.getOrThrow(yield* repository.findManagedWorkerByThread(threadId));
+    yield* repository.upsertManagedWorker({
+      ...original,
+      activeTurnOrigin: "coordinator",
+      activeTurnCommandId: "old-run",
+      needsYou: true,
+      needsYouAt: now,
+    });
+    harness.threadShells[threadId] = {
+      projectId: groupId,
+      title: "Live Retry worker",
+      session: null,
+    };
+    yield* service.resolveWorkerAlert(
+      { requestId: "live-retry", projectId: groupId, threadId, action: "retry" },
+      { kind: "user" },
+    );
+    const ownership = {
+      threadId,
+      commandId,
+      dispatchOrigin: "user",
+      messageId,
+      turnId: null,
+      createdAt: now,
+    };
+    const append = (type: "thread.turn-queued" | "thread.turn-start-requested") =>
+      events.append({
+        eventId: EventId.makeUnsafe(`live-retry:${type}`),
+        type,
+        aggregateKind: "thread",
+        aggregateId: threadId,
+        commandId,
+        occurredAt: now,
+        causationEventId: null,
+        correlationId: null,
+        metadata: {},
+        payload: {
+          threadId,
+          messageId,
+          dispatchOrigin: "user",
+          dispatchMode: "queue",
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          createdAt: now,
+        },
+      });
+    const newest = vi.spyOn(events, "readThreadEvents");
+    try {
+      yield* append("thread.turn-queued");
+      yield* service.recordWorkerTurnRequest({ ...ownership, eventType: "thread.turn-queued" });
+      yield* service.inspectWorkerHealth();
+      assert.equal(newest.mock.calls.length, 0);
+      const queued = Option.getOrThrow(yield* repository.findManagedWorkerByThread(threadId));
+      assert.equal(queued.activeTurnCommandId, "old-run");
+
+      yield* append("thread.turn-start-requested");
+      const saveWorker = repository.saveManagedWorkerMonitor;
+      let writesBlocked = true;
+      const failedWrite = vi
+        .spyOn(repository, "saveManagedWorkerMonitor")
+        .mockImplementation((input) =>
+          input.worker.activeTurnCommandId === commandId && writesBlocked
+            ? Effect.succeed({ applied: false })
+            : saveWorker(input),
+        );
+      try {
+        yield* service.recordWorkerTurnRequest({
+          ...ownership,
+          eventType: "thread.turn-start-requested",
+        });
+        assert.equal(failedWrite.mock.calls.length, 2);
+        const clockNow = yield* Clock.currentTimeMillis;
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE project_agent_managed_workers
+          SET created_at = ${new Date(clockNow - 3_600_000).toISOString()} WHERE thread_id = ${threadId}`;
+        harness.dispatched.length = 0;
+        yield* service.inspectWorkerHealth();
+        assert.equal(recoveryCommands(harness).length, 0);
+        writesBlocked = false;
+        yield* service.inspectWorkerHealth();
+      } finally {
+        failedWrite.mockRestore();
+      }
+      const recovered = Option.getOrThrow(yield* repository.findManagedWorkerByThread(threadId));
+      assert.equal(recovered.activeTurnCommandId, commandId);
+      assert.equal(recovered.activeTurnOrigin, "user");
+      assert.isFalse(recovered.needsYou);
+      assert.equal(newest.mock.calls.length, 2);
+      yield* service.inspectWorkerHealth();
+      assert.equal(newest.mock.calls.length, 2);
+    } finally {
+      newest.mockRestore();
+    }
+  }).pipe(Effect.provide(harness.layer));
+});
+
 it.effect("recovers a cancelled Git worker after its provider stops before Hub replay", () => {
   const harness = makeTestLayer();
   return Effect.gen(function* () {
