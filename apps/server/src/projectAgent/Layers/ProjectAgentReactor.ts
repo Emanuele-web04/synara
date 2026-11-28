@@ -37,6 +37,8 @@ const REQUEST_ACTIVITY_KINDS: ReadonlySet<string> = new Set([
 const make = Effect.gen(function* () {
   const orchestrationEngine = yield* OrchestrationEngineService;
   const projectAgent = yield* ProjectAgentService;
+  // Attach first so a Retry promoted while startup reconciles stays visible.
+  const domainEvents = yield* orchestrationEngine.subscribeDomainEvents;
 
   yield* projectAgent.reconcilePendingWakes().pipe(
     Effect.catchCause((cause) =>
@@ -44,18 +46,6 @@ const make = Effect.gen(function* () {
         cause: Cause.pretty(cause),
       }),
     ),
-  );
-
-  const inspectWorkerHealthSafely = projectAgent.inspectWorkerHealth().pipe(
-    Effect.catchCause((cause) =>
-      Effect.logWarning("project agent worker health inspect failed", {
-        cause: Cause.pretty(cause),
-      }),
-    ),
-  );
-  yield* inspectWorkerHealthSafely.pipe(
-    Effect.repeat(Schedule.spaced(Duration.millis(PROJECT_AGENT_WORKER_HEALTH_INTERVAL_MS))),
-    Effect.forkScoped,
   );
 
   const isWatchedEvent = (type: OrchestrationEvent["type"]) =>
@@ -165,10 +155,20 @@ const make = Effect.gen(function* () {
   yield* startDrainableWorkerProducers(
     worker,
     Effect.forkScoped(
-      Stream.runForEach(orchestrationEngine.streamDomainEvents, (event) =>
+      Stream.runForEach(domainEvents, (event) =>
         isWatchedEvent(event.type) ? worker.enqueue(event).pipe(Effect.asVoid) : Effect.void,
       ),
     ).pipe(Effect.asVoid),
+  );
+
+  yield* projectAgent.inspectWorkerHealth().pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("project agent worker health inspect failed", {
+        cause: Cause.pretty(cause),
+      }),
+    ),
+    Effect.repeat(Schedule.spaced(Duration.millis(PROJECT_AGENT_WORKER_HEALTH_INTERVAL_MS))),
+    Effect.forkScoped,
   );
 
   return { ready: true as const };

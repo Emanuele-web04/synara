@@ -161,6 +161,8 @@ completion when the checkpoint is ready or the checkpoint records a successful p
 Git baseline was unavailable. Older missing checkpoints without that confirmation are inconclusive.
 The Hub uses the provider session’s confirmed interruption to report an interrupted worker.
 It preserves a confirmed provider failure even if the session exits before the next health check.
+When a final interruption or failure also creates the batch summary, the same continuation carries
+both results. A Retry takes ownership only when its turn starts, including after a restart.
 Repeating the same delegation after a coordinator wake reuses its saved task cards. An interrupted
 creation is reconciled conservatively. A failed creation remains visible instead of silently
 spawning a replacement. If cleanup cannot finish, the task retains its reserved slot until startup

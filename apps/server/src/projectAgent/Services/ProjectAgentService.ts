@@ -279,6 +279,7 @@ export interface ProjectAgentServiceShape {
     readonly threadId: ThreadId;
     readonly commandId: string | null;
     readonly messageId?: string;
+    readonly expectedWorkerCommandId?: string | null;
     readonly dispatchOrigin: string | null;
     readonly turnId: string | null;
     /** Orchestration event type that carried the request

@@ -2427,14 +2427,15 @@ describe("CheckpointReactor", () => {
   });
 
   it.each([
-    ["completed", false, false, "completed", "thread.turn-diff-completed"],
-    ["cancelled", false, false, "interrupted", "worker.interrupted"],
-    ["failed", true, false, "failed", "worker.error"],
-    ["failed", false, false, "failed", "worker.error"],
-    ["failed", true, true, "failed", "worker.error"],
+    ["completed", false, null, "completed", "thread.turn-diff-completed"],
+    ["cancelled", false, null, "interrupted", "worker.interrupted"],
+    ["failed", true, null, "failed", "worker.error"],
+    ["failed", false, null, "failed", "worker.error"],
+    ["failed", true, "stopped", "failed", "worker.error"],
+    ["failed", true, "error", "failed", "worker.error"],
   ] as const)(
-    "settles provider %s with Git baseline=%s and provider close before capture=%s",
-    async (state, baseline, earlyClose, outcome, wakeEvent) => {
+    "settles provider %s with Git baseline=%s and health polling before capture=%s",
+    async (state, baseline, earlyStatus, outcome, wakeEvent) => {
       const workspace = createGitRepository();
       tempDirs.push(workspace);
       const wakes: string[] = [];
@@ -2545,13 +2546,14 @@ describe("CheckpointReactor", () => {
       await setSession("running");
       const allowCapture = await Effect.runPromise(Deferred.make<void>());
       const captureCheckpoint = h.checkpointStore.captureCheckpoint;
-      const capture = earlyClose
-        ? vi
-            .spyOn(h.checkpointStore, "captureCheckpoint")
-            .mockImplementation((input) =>
-              Deferred.await(allowCapture).pipe(Effect.andThen(captureCheckpoint(input))),
-            )
-        : undefined;
+      const capture =
+        earlyStatus !== null
+          ? vi
+              .spyOn(h.checkpointStore, "captureCheckpoint")
+              .mockImplementation((input) =>
+                Deferred.await(allowCapture).pipe(Effect.andThen(captureCheckpoint(input))),
+              )
+          : undefined;
       try {
         await runtime!.runPromise(
           h.runtimeEvents.append({
@@ -2564,18 +2566,36 @@ describe("CheckpointReactor", () => {
             payload: { state },
           }),
         );
-        if (earlyClose) {
+        if (earlyStatus !== null) {
           await setSession("error");
-          await setSession("stopped");
-          await runtime!.runPromise(service.inspectWorkerHealth());
-          expect((await getWorker()).settleOutcome).toBe("failed");
+          if (earlyStatus === "stopped") {
+            await setSession("stopped");
+            await runtime!.runPromise(service.inspectWorkerHealth());
+            expect((await getWorker()).settleOutcome).toBe("failed");
+          } else {
+            const saveMonitor = vi
+              .spyOn(repository, "saveManagedWorkerMonitor")
+              .mockReturnValueOnce(
+                Effect.fail(new PersistenceSqlError({ operation: "test", detail: "monitor I/O" })),
+              );
+            try {
+              await runtime!.runPromise(service.inspectWorkerHealth());
+            } finally {
+              saveMonitor.mockRestore();
+            }
+            expect((await getWorker()).settleOutcome).toBeNull();
+            const earlyInbox = await runtime!.runPromise(
+              repository.listInboxAfter({ projectId, limit: 20 }),
+            );
+            expect(earlyInbox.filter((event) => event.eligibleWake)).toEqual([]);
+          }
           await Effect.runPromise(Deferred.succeed(allowCapture, undefined));
         }
         await h.drain();
         const thread = await waitForThread(h.engine, (entry) => entry.checkpoints.length === 1);
         expect(thread.checkpoints[0]?.status).toBe(baseline ? "error" : "missing");
         if (state === "cancelled") await setSession("interrupted");
-        if (state === "failed" && !earlyClose) {
+        if (state === "failed" && earlyStatus === null) {
           // Failed prompt and immediate provider close reach the projection in
           // the same window, before the health poller comes back around.
           await setSession("error");

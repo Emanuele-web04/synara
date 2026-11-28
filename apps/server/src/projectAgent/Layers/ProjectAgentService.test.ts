@@ -6,6 +6,8 @@ import { assert, it } from "@effect/vitest";
 import {
   AutomationId,
   CommandId,
+  EventId,
+  MessageId,
   DEFAULT_SERVER_SETTINGS,
   ProjectActivityId,
   ProjectDocumentRevisionId,
@@ -46,6 +48,8 @@ import { SqlitePersistenceMemory } from "../../persistence/Layers/Sqlite.ts";
 import { ProjectAgentRepository } from "../../persistence/Services/ProjectAgentRepository.ts";
 import { ProjectionTurnRepositoryLive } from "../../persistence/Layers/ProjectionTurns.ts";
 import { ProjectionTurnRepository } from "../../persistence/Services/ProjectionTurns.ts";
+import { OrchestrationEventStore } from "../../persistence/Services/OrchestrationEventStore.ts";
+import { OrchestrationEventStoreLive } from "../../persistence/Layers/OrchestrationEventStore.ts";
 import { ProjectionThreadRepository } from "../../persistence/Services/ProjectionThreads.ts";
 import { coordinatorWelcomeMessageId } from "../groupCoordinatorHost.ts";
 import {
@@ -497,6 +501,7 @@ function makeTestLayer(options?: {
       Layer.provideMerge(ProjectAgentRepositoryLive),
       Layer.provideMerge(HubWorkRepositoryLive),
       Layer.provideMerge(ProjectionTurnRepositoryLive),
+      Layer.provideMerge(OrchestrationEventStoreLive),
       Layer.provideMerge(SqlitePersistenceMemory),
       Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "pa-group-" })),
       Layer.provideMerge(NodeServices.layer),
@@ -5525,60 +5530,110 @@ it.effect("settles a completed Git turn whose final checkpoint has no baseline",
   }).pipe(Effect.provide(harness.layer));
 });
 
-it.effect("keeps an accepted Retry queued until the interrupted attempt settles", () => {
-  const harness = makeTestLayer();
-  return Effect.gen(function* () {
-    const service = yield* ProjectAgentService;
-    const repository = yield* ProjectAgentRepository;
-    const overview = yield* configureTestGroup(service, "queued-retry-setup");
-    const threadId = ThreadId.makeUnsafe("thread-queued-retry");
-    yield* service.recordManagedWorkerThreads({
-      requestId: "register-queued-retry",
-      callerThreadId: overview.config!.coordinatorThreadId,
-      threadIds: [threadId],
-      titles: ["Retrying worker"],
-      prompts: ["Finish the review"],
-    });
-    yield* service.recordWorkerTurnRequest({
-      threadId,
-      commandId: "original-attempt",
-      dispatchOrigin: "agent",
-      turnId: "original-turn",
-      eventType: "thread.turn-start-requested",
-      createdAt: now,
-    });
-    harness.threadShells[threadId] = quietRunningShell(now);
-    yield* service.resolveWorkerAlert(
-      { requestId: "queued-retry", projectId: groupId, threadId, action: "retry" },
-      { kind: "user" },
-    );
-    const queued = Option.getOrThrow(yield* repository.findManagedWorkerByThread(threadId));
-    assert.equal(queued.activeTurnCommandId, "original-attempt");
-    yield* service.ingestSettledThreadEvent({
-      threadId,
-      sourceEventId: "stop-after-retry-queued",
-      eventType: "thread.session-set",
-      confirmedInterruption: { sequence: 13, updatedAt: now, lastError: null },
-      createdAt: now,
-    });
-    const stopped = Option.getOrThrow(yield* repository.findManagedWorkerByThread(threadId));
-    assert.equal(stopped.activeTurnCommandId, "original-attempt");
-    assert.equal(stopped.settleOutcome, "interrupted");
-    yield* service.recordWorkerTurnRequest({
-      threadId,
-      commandId: "server:dispatch-queued-turn:12",
-      messageId: "agent-resolve:queued-retry:retry:message",
-      dispatchOrigin: "user",
-      turnId: null,
-      eventType: "thread.turn-start-requested",
-      createdAt: "2026-09-20T00:00:01.000Z",
-    });
-    const promoted = Option.getOrThrow(yield* repository.findManagedWorkerByThread(threadId));
-    assert.equal(promoted.activeTurnOrigin, "user");
-    assert.equal(promoted.activeTurnCommandId, "server:dispatch-queued-turn:12");
-    assert.equal(promoted.settleOutcome, null);
-  }).pipe(Effect.provide(harness.layer));
-});
+it.effect(
+  "recovers a promoted Retry after restart without rearming queued or observed attempts",
+  () => {
+    const harness = makeTestLayer();
+    return Effect.gen(function* () {
+      const service = yield* ProjectAgentService;
+      const repository = yield* ProjectAgentRepository;
+      const events = yield* OrchestrationEventStore;
+      const overview = yield* configureTestGroup(service, "queued-retry-setup");
+      const threadId = ThreadId.makeUnsafe("thread-queued-retry");
+      yield* service.recordManagedWorkerThreads({
+        requestId: "register-queued-retry",
+        callerThreadId: overview.config!.coordinatorThreadId,
+        threadIds: [threadId],
+        titles: ["Retrying worker"],
+        prompts: ["Finish the review"],
+      });
+      yield* service.recordWorkerTurnRequest({
+        threadId,
+        commandId: "original-attempt",
+        dispatchOrigin: "agent",
+        turnId: "original-turn",
+        eventType: "thread.turn-start-requested",
+        createdAt: now,
+      });
+      harness.threadShells[threadId] = quietRunningShell(now);
+      yield* service.resolveWorkerAlert(
+        { requestId: "queued-retry", projectId: groupId, threadId, action: "retry" },
+        { kind: "user" },
+      );
+      const appendRetry = (
+        type: "thread.turn-queued" | "thread.turn-start-requested",
+        commandId: string,
+        messageId = "agent-resolve:queued-retry:retry:message",
+      ) =>
+        events.append({
+          eventId: EventId.makeUnsafe(`retry-event:${commandId}`),
+          aggregateKind: "thread",
+          aggregateId: threadId,
+          type,
+          occurredAt: now,
+          commandId: CommandId.makeUnsafe(commandId),
+          causationEventId: null,
+          correlationId: null,
+          metadata: {},
+          payload: {
+            threadId,
+            dispatchOrigin: "user",
+            dispatchMode: "queue",
+            messageId: MessageId.makeUnsafe(messageId),
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            createdAt: now,
+          },
+        });
+      yield* appendRetry("thread.turn-queued", "agent-resolve:queued-retry:retry");
+      const queued = Option.getOrThrow(yield* repository.findManagedWorkerByThread(threadId));
+      assert.equal(queued.activeTurnCommandId, "original-attempt");
+      yield* service.ingestSettledThreadEvent({
+        threadId,
+        sourceEventId: "stop-after-retry-queued",
+        eventType: "thread.session-set",
+        confirmedInterruption: { sequence: 13, updatedAt: now, lastError: null },
+        createdAt: now,
+      });
+      const stopped = Option.getOrThrow(yield* repository.findManagedWorkerByThread(threadId));
+      assert.equal(stopped.activeTurnCommandId, "original-attempt");
+      assert.equal(stopped.settleOutcome, "interrupted");
+      yield* service.reconcilePendingWakes();
+      const notPromoted = Option.getOrThrow(yield* repository.findManagedWorkerByThread(threadId));
+      assert.equal(notPromoted.activeTurnCommandId, "original-attempt");
+      assert.equal(notPromoted.settleOutcome, "interrupted");
+      // The provider command commits the promotion just before the process dies.
+      // The live ProjectAgentReactor never gets to transfer ownership.
+      yield* appendRetry("thread.turn-start-requested", "server:dispatch-queued-turn:12");
+      yield* service.reconcilePendingWakes();
+      const promoted = Option.getOrThrow(yield* repository.findManagedWorkerByThread(threadId));
+      assert.equal(promoted.activeTurnOrigin, "user");
+      assert.equal(promoted.activeTurnCommandId, "server:dispatch-queued-turn:12");
+      assert.equal(promoted.settleOutcome, null);
+      yield* repository.upsertManagedWorker({
+        ...promoted,
+        settledAt: now,
+        settleOutcome: "completed",
+      });
+      yield* service.reconcilePendingWakes();
+      const settled = Option.getOrThrow(yield* repository.findManagedWorkerByThread(threadId));
+      assert.equal(settled.settleOutcome, "completed");
+      yield* appendRetry(
+        "thread.turn-start-requested",
+        "newer-ordinary-command",
+        "ordinary-message",
+      );
+      yield* repository.upsertManagedWorker({
+        ...settled,
+        activeTurnCommandId: "newer-ordinary-command",
+      });
+      yield* service.reconcilePendingWakes();
+      const newer = Option.getOrThrow(yield* repository.findManagedWorkerByThread(threadId));
+      assert.equal(newer.activeTurnCommandId, "newer-ordinary-command");
+      assert.equal(newer.settleOutcome, "completed");
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
 
 it.effect("replays a confirmed interruption after monitor row delivery fails", () => {
   const failing: Array<OrchestrationCommand["type"]> = [];
@@ -5638,6 +5693,8 @@ it.effect("replays a confirmed interruption after monitor row delivery fails", (
     const inbox = yield* repository.listInboxAfter({ projectId: groupId, limit: 20 });
     const rollup = inbox.find((row) => row.eventType === "workers.settled");
     assert.isDefined(rollup);
+    assert.isFalse(rollup?.eligibleWake);
+    assert.equal(harness.runNowCalls.length, initialWakeCount + 1);
     assert.equal((yield* repository.getCursor(groupId)).processedThroughInboxId, rollup?.id);
   }).pipe(Effect.provide(harness.layer));
 });

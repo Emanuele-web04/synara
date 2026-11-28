@@ -129,6 +129,8 @@ import {
 import { ProjectionTurnRepository } from "../../persistence/Services/ProjectionTurns.ts";
 import { ProviderRuntimeEventRepository } from "../../persistence/Services/ProviderRuntimeEvents.ts";
 import { ProviderRuntimeEventRepositoryLive } from "../../persistence/Layers/ProviderRuntimeEvents.ts";
+import { OrchestrationEventStore } from "../../persistence/Services/OrchestrationEventStore.ts";
+import { OrchestrationEventStoreLive } from "../../persistence/Layers/OrchestrationEventStore.ts";
 import { ProjectionThreadMessageRepository } from "../../persistence/Services/ProjectionThreadMessages.ts";
 import { ProjectionThreadMessageRepositoryLive } from "../../persistence/Layers/ProjectionThreadMessages.ts";
 import { ProviderSessionDirectory } from "../../provider/Services/ProviderSessionDirectory.ts";
@@ -372,6 +374,9 @@ const decodeWorkerSettlementDelivery = Schema.decodeUnknownSync(
   Schema.fromJsonString(WorkerSettlementDelivery),
 );
 
+const isWorkerAlertRetry = (messageId: string | undefined) =>
+  messageId?.startsWith("agent-resolve:") === true && messageId.endsWith(":retry:message");
+
 export const makeProjectAgentService = Effect.gen(function* () {
   const repository = yield* ProjectAgentRepository;
   const sql = yield* SqlClient.SqlClient;
@@ -380,6 +385,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
   const projectionThreads = yield* ProjectionThreadRepository;
   const projectionTurns = yield* ProjectionTurnRepository;
   const providerRuntimeEvents = yield* ProviderRuntimeEventRepository;
+  const orchestrationEvents = yield* OrchestrationEventStore;
   const projectionMessages = yield* ProjectionThreadMessageRepository;
   const providerSessionDirectory = yield* ProviderSessionDirectory;
   const orchestrationEngine = yield* OrchestrationEngineService;
@@ -674,6 +680,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
     readonly sourceEventId: string;
     readonly createdAt: string;
     readonly rollupCreatedAt?: string;
+    readonly batchWakeCovered?: boolean | undefined;
     readonly coordinatorThreadId: ThreadId;
     readonly taskId: ProjectTaskId | null;
     /** Paused/archived groups keep recording worker state but post no rows. */
@@ -788,6 +795,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
         worker: persistedWorker,
         coordinatorThreadId: input.coordinatorThreadId,
         createdAt: input.rollupCreatedAt ?? input.createdAt,
+        batchWakeCovered: input.batchWakeCovered,
         suppressRows: input.suppressRows,
         taskId: input.taskId,
         prUrl,
@@ -799,6 +807,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
     readonly worker: ProjectManagedWorker;
     readonly coordinatorThreadId: ThreadId;
     readonly createdAt: string;
+    readonly batchWakeCovered?: boolean | undefined;
     readonly suppressRows?: boolean | undefined;
     readonly taskId?: ProjectTaskId | null;
     readonly prUrl?: string | null;
@@ -861,7 +870,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
             sourceEventId: `worker-batch:${rollupKey}`,
             eventType: "workers.settled",
             taskId: input.taskId ?? null,
-            eligibleWake: true,
+            eligibleWake: input.batchWakeCovered !== true,
             createdAt: input.createdAt,
           })
           .pipe(Effect.mapError(toServiceError("Failed to record worker batch roll-up.")));
@@ -1096,7 +1105,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
       if (isFailedWorkerSessionStatus(sessionStatus)) {
         const updatedAt = shell.session?.updatedAt ?? shell.updatedAt;
         const turnId = shell.latestTurn?.turnId;
-        if (sessionStatus === "stopped" && turnId) {
+        if ((sessionStatus === "error" || sessionStatus === "stopped") && turnId) {
           // A provider may exit after a failed prompt while its canonical Git
           // capture is still running. The exact terminal runtime event wins.
           const highWater = yield* providerRuntimeEvents.getHighWaterSequence;
@@ -1107,7 +1116,11 @@ export const makeProjectAgentService = Effect.gen(function* () {
             eventTypes: ["turn.completed", "turn.aborted"],
             limit: 1,
           }))[0]?.event;
-          if (terminal?.type === "turn.completed" && terminal.payload.state === "failed") {
+          if (
+            terminal?.type === "turn.completed" &&
+            terminal.payload.state === "failed" &&
+            (sessionStatus === "stopped" || terminal.createdAt === updatedAt)
+          ) {
             yield* ingestHealthEvent(
               `worker-health:${worker.threadId}:error:${terminal.createdAt}`,
               "worker.error",
@@ -2073,7 +2086,10 @@ export const makeProjectAgentService = Effect.gen(function* () {
         createdAt: delivery.completedAt,
         // A replayed terminal problem may be older than the acknowledged cursor.
         ...(delivery.interrupted || delivery.failed
-          ? { rollupCreatedAt: new Date(Date.parse(event.createdAt) + 1).toISOString() }
+          ? {
+              rollupCreatedAt: new Date(Date.parse(event.createdAt) + 1).toISOString(),
+              batchWakeCovered: event.eligibleWake,
+            }
           : {}),
         coordinatorThreadId: config.coordinatorThreadId,
         taskId: delivery.worker.taskId,
@@ -2823,6 +2839,44 @@ export const makeProjectAgentService = Effect.gen(function* () {
       const overview = yield* buildOverview(input.projectId);
       yield* storeReceipt(input.requestId, input.projectId, "linkProject", overview);
       return overview;
+    });
+
+  const recoverStartedWorkerRetries = (projectId: ProjectId) =>
+    Effect.gen(function* () {
+      const workers = yield* repository.listManagedWorkers(projectId);
+      const settled = workers.filter((worker) =>
+        isTerminalWorkerSettleOutcome(worker.settleOutcome),
+      );
+      if (settled.length === 0) return;
+      const highWater = yield* orchestrationEvents.getHighWaterSequence();
+      for (const worker of settled) {
+        // One indexed event per terminal worker. A queued Retry does not own
+        // the worker until its durable turn-start request has been committed.
+        const [event] = yield* orchestrationEvents.readThreadEvents({
+          threadId: worker.threadId,
+          throughSequenceInclusive: highWater,
+          eventTypes: ["thread.turn-start-requested"],
+          limit: 1,
+        });
+        if (
+          event?.type !== "thread.turn-start-requested" ||
+          event.commandId === null ||
+          event.commandId === worker.activeTurnCommandId ||
+          event.payload.dispatchOrigin !== "user" ||
+          !isWorkerAlertRetry(event.payload.messageId)
+        )
+          continue;
+        yield* impl.recordWorkerTurnRequest({
+          threadId: worker.threadId,
+          commandId: event.commandId,
+          messageId: event.payload.messageId,
+          expectedWorkerCommandId: worker.activeTurnCommandId,
+          dispatchOrigin: event.payload.dispatchOrigin,
+          turnId: null,
+          eventType: event.type,
+          createdAt: isoNow(),
+        });
+      }
     });
 
   const impl: ProjectAgentServiceShape = {
@@ -5639,6 +5693,14 @@ export const makeProjectAgentService = Effect.gen(function* () {
             continue;
           }
           if (!config.enabled) continue;
+          yield* recoverStartedWorkerRetries(config.projectId).pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("failed to recover Hub worker retry ownership", {
+                projectId: config.projectId,
+                error: String(error),
+              }),
+            ),
+          );
           // A crash can leave a fresh inbox event before any wake range was
           // frozen. The existing receipt/cursor path also resumes that idle gap.
           yield* impl.processPendingWakes(config.projectId).pipe(
@@ -6709,6 +6771,11 @@ export const makeProjectAgentService = Effect.gen(function* () {
           .pipe(Effect.mapError(toServiceError("Failed to load managed worker.")));
         if (Option.isNone(existing)) return;
         const worker = existing.value;
+        if (
+          input.expectedWorkerCommandId !== undefined &&
+          input.expectedWorkerCommandId !== worker.activeTurnCommandId
+        )
+          return;
         // Turn ownership: "user" requests belong to the person at the
         // keyboard; ladder-originated commands carry the recovery prefix;
         // everything else (coordinator dispatch, automation wake) monitors
@@ -6719,10 +6786,8 @@ export const makeProjectAgentService = Effect.gen(function* () {
             : input.commandId !== null && input.commandId.startsWith(WORKER_RECOVERY_COMMAND_PREFIX)
               ? ("ladder" as const)
               : ("coordinator" as const);
-        const isAlertRetry =
-          origin === "user" &&
-          input.messageId?.startsWith("agent-resolve:") === true &&
-          input.messageId.endsWith(":retry:message");
+        const isAlertRetry = origin === "user" && isWorkerAlertRetry(input.messageId);
+        if (isAlertRetry && input.commandId === worker.activeTurnCommandId) return;
         const updated: ProjectManagedWorker = {
           ...worker,
           activeTurnOrigin: origin,
@@ -6751,7 +6816,11 @@ export const makeProjectAgentService = Effect.gen(function* () {
           const fresh = yield* repository
             .findManagedWorkerByThread(input.threadId)
             .pipe(Effect.catch(() => Effect.succeed(Option.none())));
-          if (Option.isSome(fresh)) {
+          if (
+            Option.isSome(fresh) &&
+            (input.expectedWorkerCommandId === undefined ||
+              fresh.value.activeTurnCommandId === input.expectedWorkerCommandId)
+          ) {
             const retried: ProjectManagedWorker = {
               ...updated,
               // Keep the ladder/monitor state the winner wrote; only the
@@ -7285,6 +7354,7 @@ export const ProjectAgentServiceLive = Layer.effect(
     Layer.mergeAll(
       ProjectionTurnRepositoryLive,
       ProviderRuntimeEventRepositoryLive,
+      OrchestrationEventStoreLive,
       ProjectionThreadMessageRepositoryLive,
       ProviderSessionDirectoryLive.pipe(Layer.provide(ProviderSessionRuntimeRepositoryLive)),
     ),
