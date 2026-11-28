@@ -31,7 +31,7 @@ import {
   type HostSecretsCoordinatorApi,
 } from "../../../server/src/hostSecrets/coordinator";
 import { hostSecretsSyncKeyPath } from "../../../server/src/hostSecrets/syncKeyStore";
-import { bindEphemeralHttpServer, type EphemeralHttpServer } from "./network";
+import { bindEphemeralHttpServer } from "./network";
 import { startRealHost, type RunningHost } from "./host";
 
 export type TestSession = {
@@ -415,6 +415,7 @@ export async function createE2eFixture(databaseUrl: string): Promise<E2eFixture>
           userId: activeOwner.userId,
           deviceId,
           syncKeyFilePath,
+          persistForAccount: (write) => write(),
           api: hostSecretsApi,
         }),
         syncKeyFilePath,

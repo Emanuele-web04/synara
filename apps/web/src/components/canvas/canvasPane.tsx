@@ -351,9 +351,9 @@ export function CanvasWorkTitle({
           setTooltipOpen(open && node !== null && node.scrollWidth > node.clientWidth);
         }}
       >
-        <TooltipTrigger render={heading ? <h1 {...props} /> : <span {...props} />}>
-          {title}
-        </TooltipTrigger>
+        <TooltipTrigger
+          render={heading ? <h1 {...props}>{title}</h1> : <span {...props}>{title}</span>}
+        />
         <TooltipPopup side="bottom" className="max-w-96 break-words">
           {title}
         </TooltipPopup>

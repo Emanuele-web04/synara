@@ -92,6 +92,7 @@ import { PanelStateMessage } from "./PanelStateMessage";
 import { RightDock } from "./RightDock";
 import { SidechatDockPane, useSidechatDockPanePruning } from "./SidechatDockPane";
 import { SubagentsDockPane } from "./SubagentsDockPane";
+import { BackgroundTasksDockPane } from "./BackgroundTasksDockPane";
 import {
   buildRightDockPaneLabelOverrides,
   getRightDockPaneMeta,
@@ -115,10 +116,7 @@ import {
   selectFloatingBrowserRequested,
   useFloatingBrowserRequestStore,
 } from "./floatingBrowserRequestStore";
-import {
-  pullRequestDetailInputFromPane,
-  pullRequestPaneTabLabel,
-} from "../pullRequest/pullRequestDetail.logic";
+import { pullRequestDetailInputFromPane } from "../pullRequest/pullRequestDetail.logic";
 import { usePullRequestPaneStateIcon } from "../pullRequest/usePullRequestPaneStateIcon";
 import { ChatPaneBody, KeptChatPane } from "./ChatPaneKeepAlive";
 import { SidebarInset } from "../ui/sidebar";
@@ -1062,6 +1060,8 @@ export function SingleChatSurface(props: {
         ) : (
           <RightDockPanePlaceholder kind={pane.kind} />
         );
+      case "backgroundTasks":
+        return <BackgroundTasksDockPane hostThreadId={props.threadId} />;
       case "sidechat":
         return (
           <SidechatDockPane

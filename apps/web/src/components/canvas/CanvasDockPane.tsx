@@ -4,7 +4,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "~/i18n";
 import { executionStorage } from "~/lib/hosts/executionStorage";
 import { LayoutAlignRightIcon, LayoutRightIcon, OpenFullSizeIcon } from "~/lib/icons";
-import { useContainerSize } from "~/lib/pdf/useContainerSize";
+import { useContainerSize } from "~/hooks/useContainerSize";
 import { cn } from "~/lib/utils";
 import { selectRightDockState, useRightDockStore } from "~/rightDockStore";
 import {

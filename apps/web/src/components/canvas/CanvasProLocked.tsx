@@ -1,12 +1,11 @@
 // FILE: CanvasProLocked.tsx
 // Purpose: What every canvas entry point shows while the host refuses the canvas without
-//          Synara Pro: a short explanation and Upgrade to Pro (Settings › Profile, where the
-//          Subscription panel lives). No canvas data is read; it reappears once Pro is back.
+//          Synara Pro: a short explanation and Upgrade to Pro (the plan section of Settings ›
+//          Usage & limits). No canvas data is read; it reappears once Pro is back.
 // Layer: Canvas UI
 // Exports: CanvasProLockedState, CanvasRouteGate, CanvasDockPaneLocked
 
 import type { ThreadId } from "@synara/contracts";
-import { useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useTranslation } from "~/i18n";
 import { CanvasIcon } from "~/lib/icons";
@@ -16,6 +15,7 @@ import { PanelStateMessage } from "../chat/PanelStateMessage";
 import { WorkspaceSurfaceComputerPicker } from "../hosts/ComputerPicker";
 import { RouteInsetSurface } from "../RouteInsetSurface";
 import { RouteSurface, RouteSurfaceHeader } from "../RouteSurface";
+import { useOpenSynaraPlan } from "../settings/BillingSettingsPanel";
 import { Button } from "../ui/button";
 import {
   Empty,
@@ -27,10 +27,10 @@ import {
 } from "../ui/empty";
 import { useDesignCanvasAccess } from "./designCanvasAccess";
 
-/** The explanation and the way to Settings › Profile › Subscription. */
+/** The explanation and the way to the plan in Settings › Usage & limits. */
 export function CanvasProLockedState() {
   const { t } = useTranslation();
-  const navigate = useNavigate();
+  const openPlan = useOpenSynaraPlan();
   return (
     <Empty data-canvas-pro-locked="">
       <EmptyHeader>
@@ -41,10 +41,7 @@ export function CanvasProLockedState() {
         <EmptyDescription>{t("workspace:canvasProLockedDescription")}</EmptyDescription>
       </EmptyHeader>
       <EmptyContent>
-        <Button
-          size="sm"
-          onClick={() => void navigate({ to: "/settings", search: { section: "profile" } })}
-        >
+        <Button size="sm" onClick={openPlan}>
           {t("workspace:canvasUpgradeToPro")}
         </Button>
       </EmptyContent>

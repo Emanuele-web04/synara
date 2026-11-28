@@ -303,12 +303,13 @@ function reconcileChildren(parent: Node, desired: readonly Node[]): boolean {
       cursor = cursor.nextSibling;
       continue;
     }
-    parent.insertBefore(node, cursor);
+    if (cursor) cursor.before(node);
+    else parent.appendChild(node);
     changed = true;
   }
   while (cursor) {
     const next = cursor.nextSibling;
-    parent.removeChild(cursor);
+    cursor.remove();
     cursor = next;
     changed = true;
   }

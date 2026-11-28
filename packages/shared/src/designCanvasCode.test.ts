@@ -187,7 +187,8 @@ describe("canvasNodeToReact", () => {
   });
 
   it("keeps hostile text and attribute values literal while staying valid TSX", () => {
-    const hostile = "  {props.secret} </p>\n<script>alert('x')</script> \\ back \ud800 // */  ";
+    const hostile =
+      "  {props.secret} </p>\n<script>alert('x')</script> \\ back\u2028\ud800 // */  ";
     const frame = frameOf(
       ["note"],
       [
@@ -216,7 +217,7 @@ describe("canvasNodeToReact", () => {
       expect(Object.keys(root.props)).not.toContain("data-x.y");
       expect(root.props.style).toMatchObject({ fontFamily: '"A\'B", serif', content: "'*/'" });
       expect(root.children).toEqual([
-        "{props.secret} </p> <script>alert('x')</script> \\ back \ud800 // */",
+        "{props.secret} </p> <script>alert('x')</script> \\ back\u2028\ud800 // */",
       ]);
     }
   });

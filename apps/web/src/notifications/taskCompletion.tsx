@@ -17,7 +17,7 @@ import { selectRightDockState, useRightDockStore } from "../rightDockStore";
 import { useStore } from "../store";
 import {
   collectSnoozedThreadIds,
-  createAllThreadsSelector,
+  createNotificationThreadsSelector,
   createSidebarThreadSummariesSelector,
 } from "../storeSelectors";
 import { useTerminalStateStore } from "../terminalStateStore";
@@ -176,8 +176,8 @@ export function TaskCompletionNotifications() {
       [activeThreadId, canvasWorkId],
     ),
   );
-  const [allThreadsSelector] = useState(() => createAllThreadsSelector());
-  const threads = useStore(allThreadsSelector);
+  const [notificationThreadsSelector] = useState(() => createNotificationThreadsSelector());
+  const threads = useStore(notificationThreadsSelector);
   const [sidebarSummariesSelector] = useState(() => createSidebarThreadSummariesSelector());
   const sidebarSummaries = useStore(sidebarSummariesSelector);
   const snoozedThreadIds = useMemo(

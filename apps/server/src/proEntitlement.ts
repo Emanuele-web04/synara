@@ -348,7 +348,7 @@ export function createProEntitlementMonitor(
 
 /**
  * The production source: the signed-in identity from the credential file and the
- * same billing read the Subscription panel makes, through the account session.
+ * same billing read Settings › Usage & limits › Billing makes, through the account session.
  */
 export function accountProBillingSource(options: {
   readonly baseDir: string;

@@ -1347,7 +1347,8 @@ describe("single-layer updates", () => {
     unsubscribe();
 
     // One document write, a few KiB, and nothing in the asset store.
-    const writes = vi.mocked(writeFileStringAtomically).mock.calls.map(([input]) => input);
+    const { calls } = vi.mocked(writeFileStringAtomically).mock;
+    const writes = calls.map(([input]) => input);
     expect(writes.map((input) => input.filePath)).toEqual([fileFor(directory, "work")]);
     expect(Buffer.byteLength(writes[0]!.contents)).toBeLessThan(16 * 1024);
     expect(vi.mocked(createFileStringExclusively)).not.toHaveBeenCalled();

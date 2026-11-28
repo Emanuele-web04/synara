@@ -23,7 +23,13 @@ import {
 } from "~/components/ui/input-group";
 import { Switch } from "~/components/ui/switch";
 import { CentralIcon } from "~/lib/central-icons";
-import { accountErrorMessage, publicProfileDisplayUrl } from "~/lib/accountLogic";
+import {
+  accountErrorMessage,
+  publicProfileDisplayUrl,
+  readAccountErrorCode,
+} from "~/lib/accountLogic";
+import { ACCOUNT_BILLING_ENABLED } from "~/lib/accountBillingFlag";
+import { useOpenSynaraPlan } from "../settings/BillingSettingsPanel";
 import { cn } from "~/lib/utils";
 import { normalizeHandle } from "@synara/profile-ui/formatting";
 import { PROFILE_AVATAR_COLORS } from "./useProfileAvatarColor";
@@ -168,6 +174,11 @@ function EditProfileDialogContent({
   const [invalidLinks, setInvalidLinks] = useState<readonly SocialLinkPlatform[]>([]);
   const [showEditor, setShowEditor] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The exact error the server gave when it refused to make the profile public
+  // without Alto. "See plans" shows only while that error is the one on screen, so
+  // any later message (a bad link, an upload failure) never inherits it.
+  const [planError, setPlanError] = useState<string | null>(null);
+  const openPlan = useOpenSynaraPlan();
   const [processing, setProcessing] = useState(false);
   const [saving, setSaving] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -263,7 +274,7 @@ function EditProfileDialogContent({
     setError(null);
     return onSave({
       name: draftName.trim(),
-      handle: normalizeHandle(draftHandle),
+      handle: accountProfile ? `@${draftHandle.toLowerCase()}` : normalizeHandle(draftHandle),
       avatarColor: draftColor,
       avatarImage: draftImage,
       ...(accountProfile
@@ -278,7 +289,13 @@ function EditProfileDialogContent({
         onOpenChange(false);
       })
       .catch((cause: unknown) => {
-        setError(accountErrorMessage(cause, "Could not save your profile. Try again."));
+        const message = accountErrorMessage(cause, "Could not save your profile. Try again.");
+        setPlanError(
+          ACCOUNT_BILLING_ENABLED && readAccountErrorCode(cause) === "subscription_required"
+            ? message
+            : null,
+        );
+        setError(message);
       })
       .finally(() => {
         setSaving(false);
@@ -358,11 +375,30 @@ function EditProfileDialogContent({
               />
             ))}
 
-          {error && <p className="text-center text-ui leading-snug text-destructive">{error}</p>}
+          {error && (
+            <p className="text-center text-ui leading-snug text-destructive">
+              {error}
+              {planError !== null && planError === error ? (
+                <>
+                  {" "}
+                  <button
+                    type="button"
+                    className="text-foreground underline underline-offset-2"
+                    onClick={() => {
+                      onOpenChange(false);
+                      openPlan();
+                    }}
+                  >
+                    See plans
+                  </button>
+                </>
+              ) : null}
+            </p>
+          )}
         </div>
 
         {/* Fields */}
-        <div className="divide-y divide-border/60 overflow-hidden rounded-xl border border-border/60">
+        <div className="divide-y divide-[color:var(--color-border)] overflow-hidden rounded-xl border border-[color:var(--color-border)]">
           <Field label={t("common:edit_displayName")}>
             <InputGroup className={fieldControlClassName}>
               <InputGroupInput
@@ -445,11 +481,11 @@ function EditProfileDialogContent({
           <div className="flex flex-col gap-1.5">
             <div className="flex items-baseline justify-between gap-3 px-1">
               <span className="text-ui-sm text-muted-foreground">Links</span>
-              <span className="text-ui-xs text-muted-foreground/80">
+              <span className="text-ui-xs text-muted-foreground">
                 Optional · shown on your public profile
               </span>
             </div>
-            <div className="divide-y divide-border/60 overflow-hidden rounded-xl border border-border/60">
+            <div className="divide-y divide-[color:var(--color-border)] overflow-hidden rounded-xl border border-[color:var(--color-border)]">
               {SOCIAL_LINK_PLATFORMS.map((platform) => (
                 <SocialLinkField
                   key={platform}
@@ -712,7 +748,7 @@ function Field({
         <span className="shrink-0 text-ui-sm text-muted-foreground">{label}</span>
         <div className="w-56 shrink-0">{children}</div>
       </div>
-      {hint && <p className="text-ui-xs leading-snug text-muted-foreground/80">{hint}</p>}
+      {hint && <p className="text-ui-xs leading-snug text-muted-foreground">{hint}</p>}
     </div>
   );
 }

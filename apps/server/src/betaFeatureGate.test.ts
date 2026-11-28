@@ -1,6 +1,6 @@
 // FILE: betaFeatureGate.test.ts
-// Purpose: Verify the server host's shared feature policy: UI locale has no server mutation RPC,
-//          and Canvas follows Synara Pro on every flavor, adding no turn context without it.
+// Purpose: Verify the server host's shared feature policy: saved Inbox recaps ship on every
+//          flavor, and Canvas follows Synara Pro on every flavor, adding no turn context without it.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -11,7 +11,10 @@ import {
   SYNARA_DESKTOP_BUNDLE_ID_ENV,
   SYNARA_PRODUCTION_BUNDLE_ID,
 } from "@synara/shared/desktopIdentity";
-import { CHINESE_UI_BETA_FEATURE, DESIGN_CANVAS_BETA_FEATURE } from "@synara/shared/betaFeatures";
+import {
+  ACCOUNT_INBOX_BETA_FEATURE,
+  DESIGN_CANVAS_BETA_FEATURE,
+} from "@synara/shared/betaFeatures";
 import { DESIGN_CANVAS_OPT_IN_ENV } from "./designCanvasAccess";
 import { registerProEntitlement, type ProEntitlementSource } from "./proEntitlementRegistry";
 
@@ -26,17 +29,14 @@ afterEach(async () => {
 });
 
 it.each([
-  [SYNARA_PRODUCTION_BUNDLE_ID, false],
+  [SYNARA_PRODUCTION_BUNDLE_ID, true],
   [SYNARA_BETA_BUNDLE_ID, true],
-] as const)(
-  "uses the host bundle identity for Chinese UI feature availability (%s)",
-  async (bundleId, enabled) => {
-    vi.stubEnv(SYNARA_DESKTOP_BUNDLE_ID_ENV, bundleId);
-    vi.resetModules();
-    const { isServerBetaFeatureEnabled } = await import("./betaFeatureGate");
-    expect(isServerBetaFeatureEnabled(CHINESE_UI_BETA_FEATURE)).toBe(enabled);
-  },
-);
+] as const)("allows saved Inbox recaps on the host bundle (%s)", async (bundleId, enabled) => {
+  vi.stubEnv(SYNARA_DESKTOP_BUNDLE_ID_ENV, bundleId);
+  vi.resetModules();
+  const { isServerBetaFeatureEnabled } = await import("./betaFeatureGate");
+  expect(isServerBetaFeatureEnabled(ACCOUNT_INBOX_BETA_FEATURE)).toBe(enabled);
+});
 
 const proSource = (pro: boolean): ProEntitlementSource => ({
   current: () =>

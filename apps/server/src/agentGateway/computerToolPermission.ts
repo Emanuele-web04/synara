@@ -219,6 +219,8 @@ const SYNARA_GATEWAY_OWNED_TOOL_NAMES = [
   "synara_import_canvas_asset",
   "synara_list_canvas_comments",
   "synara_reply_canvas_comment",
+  // Turn plan (turnPlanTools.ts; Claude sessions only)
+  "synara_update_plan",
   // Thread write tools (Layers/AgentGateway.ts)
   "synara_create_threads",
   "synara_create_thread",
@@ -226,6 +228,7 @@ const SYNARA_GATEWAY_OWNED_TOOL_NAMES = [
   "synara_interrupt_thread",
   "synara_set_thread_title",
   "synara_set_thread_pull_request",
+  "synara_unlink_thread_pull_request",
   "synara_set_thread_archived",
   "synara_set_thread_goal",
   // Thread diagnostics (threadDiagnosticTools.ts)

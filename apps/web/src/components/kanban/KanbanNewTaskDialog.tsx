@@ -48,6 +48,7 @@ import {
 } from "~/components/ui/dialog";
 import { Switch } from "~/components/ui/switch";
 import { useRefreshProviderStatusesNow } from "~/hooks/useProviderStatusRefresh";
+import { useNewChatDefault } from "~/hooks/useNewChatDefault";
 import { useProviderStatusesForLocalConfig } from "~/hooks/useProviderStatusesForLocalConfig";
 import { useScratchModelCatalog } from "~/hooks/useScratchModelCatalog";
 import { useComposerDropzone } from "~/hooks/useComposerDropzone";
@@ -122,7 +123,8 @@ export function KanbanNewTaskDialog({
   const [selectedProjectId, setSelectedProjectId] = useState<ProjectId | null>(
     () => initialProjectId ?? projectOptions[0]?.id ?? null,
   );
-  const draft = useKanbanTaskScratchDraft({ defaultProvider: settings.defaultProvider, settings });
+  const newChatDefault = useNewChatDefault(settings);
+  const draft = useKanbanTaskScratchDraft({ newChatDefault, settings });
   const {
     scratchThreadId,
     prompt,
@@ -230,7 +232,7 @@ export function KanbanNewTaskDialog({
     envMode,
     sendAsDraft,
     sendAsGoal,
-    defaultProvider: settings.defaultProvider,
+    newChatDefault,
     assistantDeliveryMode,
     providerOptionsForDispatch,
     providerInstances,
@@ -383,7 +385,7 @@ export function KanbanNewTaskDialog({
               selectedProjectId={selectedProjectId}
               onProjectIdChange={setSelectedProjectId}
             />
-            <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground/50" aria-hidden />
+            <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
             <DialogTitle className="font-system-ui truncate font-medium text-ui leading-none">
               {t("common:kanban_newTask")}
             </DialogTitle>
@@ -530,7 +532,7 @@ export function KanbanNewTaskDialog({
                   type="button"
                   size="icon-sm"
                   variant="ghost"
-                  className="mr-1 shrink-0 text-muted-foreground/70 hover:text-foreground"
+                  className="mr-1 shrink-0 text-muted-foreground hover:text-foreground"
                   aria-label={t("common:kanban_attachImages")}
                   title={t("common:kanban_attachImages")}
                   onClick={() => fileInputRef.current?.click()}

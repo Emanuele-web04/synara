@@ -26,9 +26,8 @@ export const GROUPS_BETA_FEATURE = "groups";
 export const INBOX_BETA_FEATURE = "inbox";
 
 /**
- * Account-saved Inbox history (Beta only): automatic private recap upload to
- * the account and the saved-recap RPCs. Separate from the local Inbox so its
- * Stable promotion stays an explicit decision.
+ * Account-saved Inbox history (Stable and Beta): automatic private recap upload
+ * to the account and the saved-recap RPCs.
  */
 export const ACCOUNT_INBOX_BETA_FEATURE = "accountInbox";
 
@@ -59,9 +58,6 @@ export const MCP_CONNECTORS_BETA_FEATURE = "mcp-connectors";
  */
 export const NATIVE_EDITOR_BETA_FEATURE = "native-editor";
 
-/** Simplified Chinese interface, native menus and app-authored permission explanations. */
-export const CHINESE_UI_BETA_FEATURE = "chinese-ui";
-
 /**
  * Canvas (Stable and Beta): the design canvas destination, its chat cards and side pane, the
  * `canvas.*` RPCs, the `synara_*canvas*` agent tools and the per-turn canvas context. Not a
@@ -70,11 +66,7 @@ export const CHINESE_UI_BETA_FEATURE = "chinese-ui";
  */
 export const DESIGN_CANVAS_BETA_FEATURE = "design-canvas";
 
-export const BETA_ONLY_FEATURES: readonly BetaOnlyFeature[] = [
-  "accountProfileSync",
-  ACCOUNT_INBOX_BETA_FEATURE,
-  CHINESE_UI_BETA_FEATURE,
-];
+export const BETA_ONLY_FEATURES: readonly BetaOnlyFeature[] = [];
 
 /**
  * Whether a Beta-only feature is on for this host. Only the Stable

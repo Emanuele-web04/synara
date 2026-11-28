@@ -11,7 +11,7 @@ The server decides, per execution host, from the account signed in on that host
 (`apps/server/src/designCanvasAccess.ts`). Synara Design is unlocked when either:
 
 - the account has Synara Pro: its billing status (the same `/api/v1/billing/status` read as
-  Settings › Profile › Subscription) answers `available: true` and `access: "granted"`, or
+  the plan in Settings › Usage & limits › Billing) answers `available: true` and `access: "granted"`, or
 - the host is a development or non-desktop ("unknown" flavor) build started with
   `SYNARA_DESIGN_CANVAS=1`. Stable, Beta, Canary, Remote and Cua builds ignore the variable.
   Test suites use it to stand in for Pro.
@@ -50,11 +50,11 @@ reappear when Pro is confirmed again:
 The web reads `designCanvas.access` from `server.getConfig` (additive; a server without it reads
 as locked) and refetches it when the server pushes a `configUpdated` on an access change. While
 locked: the Synara Design rail entry stays, unmarked; `/canvas`, a deep link and a canvas dock pane show the
-explanation ("Synara Design is part of Synara Pro") and **Upgrade to Pro** (Settings ›
-Profile, where the Subscription panel lives);
+explanation ("Synara Design is part of Synara Pro") and **Upgrade to Pro** (the plan section of
+Settings › Usage & limits, through the same `useOpenSynaraPlan` link the rest of Settings uses);
 the chat header's Canvas button opens that view; a chat card keeps its title, says "Requires
 Synara Pro", and its Open shows the locked pane; nothing subscribes, the side pane never opens
-on its own and the shortcuts sheet leaves out the canvas keys. The Subscription panel shows
+on its own and the shortcuts sheet leaves out the canvas keys. The Billing tab shows
 only in builds with `VITE_SYNARA_BILLING_ENABLED=1` (or the sandbox flag).
 
 ## How the user meets it

@@ -79,7 +79,7 @@ describe("design canvas without Synara Pro", () => {
     useRightDockStore.getState().clearThreadDockState(thread);
   });
 
-  it("shows the locked view on /canvas and deep links, with Upgrade to Pro opening Settings", async () => {
+  it("shows the locked view on /canvas and deep links, with Upgrade to Pro opening the plan in Settings", async () => {
     const library = vi.fn(() => <p>library</p>);
     const { screen } = await renderWith(
       "locked",
@@ -94,7 +94,10 @@ describe("design canvas without Synara Pro", () => {
       expect(library).not.toHaveBeenCalled();
       expect(native.canvas.list).not.toHaveBeenCalled();
       await userEvent.click(page.getByRole("button", { name: "Upgrade to Pro" }));
-      expect(navigate).toHaveBeenCalledWith({ to: "/settings", search: { section: "profile" } });
+      expect(navigate).toHaveBeenCalledWith({
+        to: "/settings",
+        search: { section: "usage", target: "settings-synara-plan" },
+      });
     } finally {
       await screen.unmount();
     }

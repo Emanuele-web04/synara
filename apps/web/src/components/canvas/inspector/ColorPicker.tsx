@@ -231,6 +231,10 @@ function ColorArea({
       role="slider"
       tabIndex={disabled ? -1 : 0}
       aria-label={label}
+      // Two axes in one slider: the number is the saturation; the text reads both.
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(hsv.s * 100)}
       aria-valuetext={`${Math.round(hsv.s * 100)}%, ${Math.round(hsv.v * 100)}%`}
       aria-disabled={disabled || undefined}
       data-space={space}

@@ -4,7 +4,7 @@ import {
   type ThreadId,
 } from "@synara/contracts";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { getProviderInstanceOptions, useAppSettings } from "~/appSettings";
+import { getProviderInstanceOptions, resolveNewChatDefault, useAppSettings } from "~/appSettings";
 import {
   resolveNewThreadRuntimeMode,
   resolvePreferredComposerModelSelection,
@@ -96,7 +96,7 @@ export function CanvasChatPanel({
         },
         threadModelSelection: null,
         projectModelSelection: associated?.defaultModelSelection ?? null,
-        defaultProvider: settings.defaultProvider,
+        newChatDefault: resolveNewChatDefault(settings),
         resolveProviderForInstanceId: (id) =>
           getProviderInstanceOptions(settings).find((instance) => instance.instanceId === id)
             ?.provider,
