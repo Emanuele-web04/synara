@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  SYNARA_BETA_BUNDLE_ID,
+  SYNARA_CANARY_BUNDLE_ID,
   SYNARA_PRODUCTION_BUNDLE_ID,
   SYNARA_REMOTE_BUNDLE_ID,
 } from "@synara/shared/desktopIdentity";
@@ -67,8 +67,8 @@ describe("account profile activation", () => {
       expect(requireAccountProfileSync).toThrow("profile sync is unavailable");
     },
   );
-  it("requires an explicit opt-in, including on Beta", () => {
-    vi.stubEnv("SYNARA_DESKTOP_BUNDLE_ID", SYNARA_BETA_BUNDLE_ID);
+  it("requires an explicit opt-in on other desktop builds", () => {
+    vi.stubEnv("SYNARA_DESKTOP_BUNDLE_ID", SYNARA_CANARY_BUNDLE_ID);
     vi.stubEnv("SYNARA_ACCOUNT_PROFILE_SYNC", undefined);
     expect(accountProfileSyncUnavailableReason()).toContain("SYNARA_ACCOUNT_PROFILE_SYNC=1");
     expect(requireAccountProfileSync).toThrow("profile sync is unavailable");

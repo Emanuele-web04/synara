@@ -1,5 +1,5 @@
 // FILE: InboxView.tsx
-// Purpose: The Inbox page (Stable and Beta): a task column (what needs the user, what is running,
+// Purpose: The Inbox page (all builds): a task column (what needs the user, what is running,
 //          what finished, and today's to-dos) beside the day told as short written cards ("Your best model
 //          was ..."). Cards and groups exist only when the user's data does, and the grid
 //          closes the gaps they leave. Colors come from the theme.

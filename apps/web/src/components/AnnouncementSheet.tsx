@@ -180,7 +180,7 @@ export function AnnouncementSheet(
     presentation?: "sheet" | "feature";
     handOffOnConfirm?: boolean;
     allowAfterHandOff?: boolean;
-    // Beta welcome runs before the first-run gate; ordinary announcements wait for it.
+    // Ordinary announcements wait for the first-run gate; false opts out.
     waitForOnboarding?: boolean;
     // "last" waits until startup settles and every other queued sheet or hint is done.
     order?: "any" | "last";

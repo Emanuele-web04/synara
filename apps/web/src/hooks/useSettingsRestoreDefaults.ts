@@ -21,7 +21,6 @@ import { getNavigatorPlatform, isMacPlatform } from "~/lib/utils";
 import { ensureNativeApi, readNativeApi } from "~/nativeApi";
 import { sameProviderOrder } from "~/providerOrdering";
 import { useCustomTitleBarPreference } from "./useCustomTitleBarPreference";
-import { useDefaultDesktopAppIcon } from "./useDefaultDesktopAppIcon";
 import { useLocalStorage } from "./useLocalStorage";
 import { useTheme } from "./useTheme";
 
@@ -39,7 +38,6 @@ export function useSettingsRestoreDefaults({
   const { t } = useTranslation();
   const { isDefaultThemePack, resetAllThemes, theme, setTheme, systemUiFont } = useTheme();
   const customTitleBar = useCustomTitleBarPreference({ settings, defaults, updateSettings });
-  const defaultDesktopAppIcon = useDefaultDesktopAppIcon();
   const shouldShowFontSmoothing = isMacPlatform(getNavigatorPlatform());
   const [defaultDiffRenderMode, setDefaultDiffRenderMode] = useLocalStorage(
     DIFF_RENDER_MODE_STORAGE_KEY,
@@ -105,7 +103,7 @@ export function useSettingsRestoreDefaults({
       : []),
     ...(settings.uiDensity !== defaults.uiDensity ? ["settings:changed_uiDensity"] : []),
     ...(settings.chatWidth !== defaults.chatWidth ? ["settings:chatWidth"] : []),
-    ...(settings.desktopAppIcon !== defaultDesktopAppIcon ? ["settings:appIcon"] : []),
+    ...(settings.desktopAppIcon !== defaults.desktopAppIcon ? ["settings:appIcon"] : []),
     ...(customTitleBar.preferenceDirty ? ["settings:customTitleBar"] : []),
     ...(settings.chatFontSizePx !== defaults.chatFontSizePx
       ? ["settings:changed_baseFontSize"]

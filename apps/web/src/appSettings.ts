@@ -43,7 +43,6 @@ import {
   APP_SNAP_SHORTCUT_MODIFIERS,
   DEFAULT_APP_SNAP_SHORTCUT,
 } from "@synara/shared/appSnapShortcut";
-import type { SynaraDesktopFlavor } from "@synara/shared/desktopIdentity";
 import { codexAccountInstanceId } from "@synara/shared/providerInstances";
 import { useLocalStorage } from "./hooks/useLocalStorage";
 import { APP_SETTINGS_STORAGE_KEY } from "./appSettingsStorage";
@@ -372,6 +371,28 @@ const PersistedHiddenModels = Schema.Array(
   ),
 );
 
+/** App icons this renderer offers; every build starts on "default". */
+export type RendererDesktopAppIcon = Exclude<DesktopAppIcon, "beta">;
+
+/**
+ * The retired Synara Beta app had its own "beta" icon. Settings saved there, or a
+ * native shell still reporting it, resolve to the default icon so "beta" is never
+ * sent back to the desktop.
+ */
+export function toRendererDesktopAppIcon(icon: DesktopAppIcon): RendererDesktopAppIcon {
+  return icon === "beta" ? "default" : icon;
+}
+
+const PersistedDesktopAppIcon = DesktopAppIcon.pipe(
+  Schema.decodeTo(
+    Schema.Literals(["default", "icon", "dark"]),
+    SchemaTransformation.transform<RendererDesktopAppIcon, DesktopAppIcon>({
+      decode: toRendererDesktopAppIcon,
+      encode: (icon) => icon,
+    }),
+  ),
+);
+
 export const AppSettingsSchema = Schema.Struct({
   claudeBinaryPath: Schema.String.check(Schema.isMaxLength(4096)).pipe(withDefaults(() => "")),
   claudeEnableArtifacts: Schema.Boolean.pipe(withDefaults(() => false)),
@@ -553,7 +574,7 @@ export const AppSettingsSchema = Schema.Struct({
   keepAwakeMode: KeepAwakeMode.pipe(withDefaults(() => "off" as const satisfies KeepAwakeMode)),
   lowerProviderProcessPriority: Schema.Boolean.pipe(withDefaults(() => true)),
   enableNativeFontSmoothing: Schema.Boolean.pipe(withDefaults(getDefaultNativeFontSmoothing)),
-  desktopAppIcon: DesktopAppIcon.pipe(withDefaults(() => "default" as const)),
+  desktopAppIcon: PersistedDesktopAppIcon.pipe(withDefaults(() => "default" as const)),
   // Local desktop preference: frameless custom title bar on Windows/Linux.
   // Electron `frame` is fixed at window creation, so the desktop main process also
   // persists this value and a relaunch is required for the live window to match.
@@ -646,17 +667,6 @@ export const AppSettingsSchema = Schema.Struct({
   hiddenModels: PersistedHiddenModels.pipe(withDefaults(() => [])),
 });
 export type AppSettings = typeof AppSettingsSchema.Type;
-
-/**
- * First-launch icon default per desktop flavor. The schema keeps "default" so
- * persisted renderer state stays stable; the native side owns first-launch
- * defaulting via getAppIcon, and the Appearance reset uses this for its target.
- */
-export function defaultDesktopAppIconForFlavor(
-  flavor: SynaraDesktopFlavor | "unknown",
-): DesktopAppIcon {
-  return flavor === "beta" ? "beta" : "default";
-}
 
 /** The settings values and mutation used by a mounted settings panel.
  * The route owns the subscription so extracted workflow panels do not create

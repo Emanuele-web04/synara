@@ -192,8 +192,6 @@ import {
 import { QueuedTurnPromotionRepository } from "../../persistence/Services/QueuedTurnPromotions.ts";
 import { ManagedAttachmentRepository } from "../../persistence/Services/ManagedAttachments.ts";
 import { ServerConfig } from "../../config.ts";
-import { diagnosticIssueReason } from "@synara/shared/diagnosticIssue";
-import { reportBetaOperationalIssue } from "../../betaOperationalIssue.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { providerUsageRecoveryBindingKey } from "../../providerUsage/index.ts";
 import {
@@ -2811,7 +2809,7 @@ const make = Effect.gen(function* () {
         operation: "thread.turn.start",
         issue:
           desiredProviderInstance.instanceId === desiredProviderInstance.driver
-            ? // A Beta-only provider can never be re-enabled on this build, so the
+            ? // A gated pre-release provider can never be re-enabled on this build, so the
               // re-enable hint only makes sense for an ordinary settings disable.
               isServerBetaFeatureEnabled(preferredProvider)
               ? `${providerDisabledSettingsMessage(preferredProvider)} Re-enable it to continue this thread.`
@@ -3473,16 +3471,6 @@ const make = Effect.gen(function* () {
         createdAt: new Date().toISOString(),
       })
       .pipe(
-        Effect.tap(() =>
-          Effect.sync(() => {
-            if (review?.status === "failed" || review?.status === "uncertain") {
-              reportBetaOperationalIssue({
-                code: review.status === "failed" ? "claude.cache.failed" : "claude.cache.uncertain",
-                reason: diagnosticIssueReason(review.error),
-              });
-            }
-          }),
-        ),
         Effect.catchTag("OrchestrationCommandInvariantError", (error) =>
           error.detail === COMMAND_PRODUCED_NO_EVENTS ? Effect.void : Effect.fail(error),
         ),

@@ -65,8 +65,8 @@ it("defaults off, reconstructs allowlisted events, and clears queued data on opt
   );
   const analytics = createPrimaryAnalytics({
     homeDir,
-    channel: "beta",
-    appVersion: "1.2.3-beta.1",
+    channel: "remote",
+    appVersion: "1.2.3-remote.1",
     platform: "darwin",
     fetcher,
   });
@@ -119,8 +119,8 @@ it("defaults off, reconstructs allowlisted events, and clears queued data on opt
   writeFileSync(currentOrphan, "private interrupted write");
   const restored = createPrimaryAnalytics({
     homeDir,
-    channel: "beta",
-    appVersion: "1.2.3-beta.1",
+    channel: "remote",
+    appVersion: "1.2.3-remote.1",
     platform: "darwin",
     fetcher,
   });
@@ -133,10 +133,10 @@ it("defaults off, reconstructs allowlisted events, and clears queued data on opt
   expect(body.events[0]).toMatchObject({
     v: 1,
     installId: secondInstallId,
-    channel: "beta",
+    channel: "remote",
     surface: "desktop",
     platform: "darwin",
-    appVersion: "1.2.3-beta.1",
+    appVersion: "1.2.3-remote.1",
     event: "turn.completed",
     outcome: "succeeded",
     inputTokens: 120,
@@ -428,8 +428,8 @@ it("drops malformed persisted event UUIDs before they can poison a send batch", 
   );
   const analytics = createPrimaryAnalytics({
     homeDir,
-    channel: "beta",
-    appVersion: "1.0.0-beta.1",
+    channel: "remote",
+    appVersion: "1.0.0-remote.1",
     platform: "darwin",
     fetcher,
   });
@@ -443,8 +443,8 @@ it("drops malformed persisted event UUIDs before they can poison a send batch", 
 
   const restored = createPrimaryAnalytics({
     homeDir,
-    channel: "beta",
-    appVersion: "1.0.0-beta.1",
+    channel: "remote",
+    appVersion: "1.0.0-remote.1",
     platform: "darwin",
     fetcher,
   });

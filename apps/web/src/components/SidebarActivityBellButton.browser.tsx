@@ -42,7 +42,6 @@ beforeEach(() => {
   useOnboardingDialogStore.setState({
     isOpen: false,
     startupGateSettled: true,
-    betaWelcomePending: false,
   });
   useAnnouncementSheetSlotStore.setState({ owner: null, handedOff: false, startupSettled: false });
   useFeatureTourStore.setState({ replay: false });

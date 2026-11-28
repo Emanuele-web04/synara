@@ -1935,7 +1935,7 @@ export default function Sidebar() {
         ),
       [displaySidebarTreeThreads, groupProjectIdSet, summariesByProjectId],
     );
-  // Inbox is available in both Stable and Beta.
+  // Inbox is available in every build.
   const inboxAvailable = INBOX_ON;
   const inboxBadge = useMemo(() => {
     if (!inboxAvailable) return null;
@@ -7567,7 +7567,6 @@ export default function Sidebar() {
   }, [desktopUpdateState?.status, desktopUpdateState?.errorContext]);
 
   const showDesktopUpdateButton = isElectron && shouldShowDesktopUpdateButton(desktopUpdateState);
-  const isBetaDesktopFlavor = desktopUpdateState?.flavor === "beta";
 
   const desktopUpdateButtonDisabled =
     isDesktopUpdateButtonDisabled(desktopUpdateState) || installingDesktopUpdate;
@@ -7945,15 +7944,6 @@ export default function Sidebar() {
     remoteProjects,
     setCollapsedWorkspaceProjects,
   ]);
-
-  const betaBadge = isBetaDesktopFlavor ? (
-    <span
-      aria-label="Synara Beta"
-      className="inline-flex shrink-0 items-center rounded-full bg-[var(--beta-pill)] px-1.5 py-0.5 text-ui-xs font-semibold leading-none text-[var(--beta-pill-ink)]"
-    >
-      {t("workspace:beta")}
-    </span>
-  ) : null;
 
   // Home and Spaces switch the panel; route items navigate (prewarm included). The store's
   // active item keeps one item selected.
@@ -8401,7 +8391,6 @@ export default function Sidebar() {
                         onClick={() => setActivityViewEnabledSmoothly(!activityViewEnabled)}
                       />
                     ) : null}
-                    {betaBadge}
                   </div>
                 </div>
                 {/* The keyed content remounts with a short enter animation while the picker

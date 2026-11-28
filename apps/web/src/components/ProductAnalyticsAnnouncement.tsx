@@ -6,8 +6,8 @@
 //
 // Shown only while this installation is actually sharing. An installation first seen with
 // sharing off is acknowledged silently: that user already chose in Settings, and turning
-// sharing back on there must not pop this sheet over the page. Remote and Beta are skipped: Remote also sends technical diagnostics under the
-// same switch, and Beta welcomes users with its own diagnostics disclosure. The sheet
+// sharing back on there must not pop this sheet over the page. Remote is skipped: it also
+// sends technical diagnostics under the same switch. The sheet
 // waits for the first-run tour like every startup announcement, and for the team sharing
 // consent, which opens outside the announcement slot; then it takes the shared slot ahead
 // of the "last" launch sheets.
@@ -17,7 +17,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { Schema } from "effect";
 import { useEffect, type ReactNode } from "react";
 
-import { IS_BETA_DESKTOP, IS_REMOTE_DESKTOP } from "~/branding";
+import { IS_REMOTE_DESKTOP } from "~/branding";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useTranslation } from "~/i18n";
 import { CentralIcon } from "~/lib/central-icons";
@@ -58,7 +58,7 @@ export function ProductAnalyticsAnnouncement() {
     StorageSchema,
   );
   const bridge = productAnalyticsBridge();
-  const unseen = !!bridge && !IS_REMOTE_DESKTOP && !IS_BETA_DESKTOP && !storage.acknowledged;
+  const unseen = !!bridge && !IS_REMOTE_DESKTOP && !storage.acknowledged;
   const consent = useQuery({
     ...productAnalyticsConsentQueryOptions(bridge),
     enabled: unseen,

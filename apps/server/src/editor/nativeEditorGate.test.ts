@@ -6,7 +6,7 @@ describe("nativeEditorUnavailableError", () => {
   it("allows editor RPCs on Stable and all other flavors", () => {
     for (const flavor of [
       "production",
-      "beta",
+      "remote",
       "canary",
       "cua",
       "development",

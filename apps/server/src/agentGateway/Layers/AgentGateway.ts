@@ -1800,7 +1800,7 @@ export const makeAgentGateway = Effect.gen(function* () {
     ...kanbanTools,
     // Same switch as the todo.* RPCs: a build without Tasks offers agents no to-do tools.
     ...(isServerBetaFeatureEnabled("tasks") ? todoTools : []),
-    // Shared policy enables inline visuals in both Stable and Beta.
+    // Shared policy enables inline visuals in all builds.
     ...(isServerBetaFeatureEnabled(INLINE_VISUALS_BETA_FEATURE) ? inlineVisualTools : []),
     // Advertised only to sessions holding `turn:plan` (Claude; see sessionLease.ts).
     ...makeAgentGatewayTurnPlanTools(),
