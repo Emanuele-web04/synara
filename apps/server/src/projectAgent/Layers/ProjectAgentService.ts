@@ -809,6 +809,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
     readonly taskId?: ProjectTaskId | null;
     readonly prUrl?: string | null;
     readonly replayDelivery?: boolean | undefined;
+    readonly retryWakeOrder?: true;
   }) =>
     Effect.gen(function* () {
       const worker = input.worker;
@@ -908,7 +909,12 @@ export const makeProjectAgentService = Effect.gen(function* () {
           .getThreadShellsByIds(peers.map((row) => row.threadId))
           .pipe(Effect.mapError(toServiceError("Failed to check worker batch activity.")));
         if (peerShells.some(isThreadActivelyWorking)) return false;
-        const orderedAt = yield* orderWorkerBatchInboxEvent(worker.projectId, input.createdAt);
+        // Settlement replay already owns the source inbox ordering. Moving a
+        // legacy non-Git roll-up past that source creates an extra wake.
+        const orderedAt =
+          input.replayDelivery && input.retryWakeOrder !== true
+            ? input.createdAt
+            : yield* orderWorkerBatchInboxEvent(worker.projectId, input.createdAt);
         const rollupInserted = yield* repository
           .insertInboxEvent({
             id: branded.inbox(),
@@ -1001,6 +1007,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
               createdAt,
               taskId: worker.taskId,
               replayDelivery: true,
+              retryWakeOrder: true,
             });
             if (!complete) return;
           }
