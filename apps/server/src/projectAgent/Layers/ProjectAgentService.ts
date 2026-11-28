@@ -6268,21 +6268,8 @@ export const makeProjectAgentService = Effect.gen(function* () {
             if (pending.length === 0) break;
             const readyPrefix: ProjectInboxEvent[] = [];
             for (const event of pending) {
-              const delivered = yield* Effect.gen(function* () {
-                yield* finishNonGitDelivery(event, config);
-                const rollupKey =
-                  event.eventType === "workers.settled"
-                    ? /^worker-batch:([a-f0-9]{64})$/u.exec(event.sourceEventId)?.[1]
-                    : undefined;
-                if (!rollupKey) return true;
-                // An inbox row written before a failed monitor dispatch may
-                // wake the coordinator only after the durable retry delivers it.
-                const retry = yield* repository.getReceipt({
-                  projectId,
-                  requestId: `${workerBatchRollupRetryPrefix(projectId)}${rollupKey}`,
-                });
-                return Option.isNone(retry);
-              }).pipe(
+              const delivered = yield* finishNonGitDelivery(event, config).pipe(
+                Effect.as(true),
                 // Keep the durable hole pending and materialize other ready
                 // completions without clearing an unrelated frozen continuation.
                 Effect.catch((error) =>
@@ -6294,6 +6281,28 @@ export const makeProjectAgentService = Effect.gen(function* () {
                 ),
               );
               if (!delivered) deliveryBlocked = true;
+              if (delivered && event.eventType === "workers.settled") {
+                const rollupKey = /^worker-batch:([a-f0-9]{64})$/u.exec(event.sourceEventId)?.[1];
+                if (rollupKey) {
+                  // A stored roll-up row must wait for its monitor dispatch.
+                  const ready = yield* repository
+                    .getReceipt({
+                      projectId,
+                      requestId: `${workerBatchRollupRetryPrefix(projectId)}${rollupKey}`,
+                    })
+                    .pipe(
+                      Effect.map(Option.isNone),
+                      Effect.catch((error) =>
+                        Effect.logWarning("failed to check Hub batch delivery", {
+                          projectId,
+                          inboxId: event.id,
+                          error: String(error),
+                        }).pipe(Effect.as(false)),
+                      ),
+                    );
+                  if (!ready) deliveryBlocked = true;
+                }
+              }
               if (!deliveryBlocked) readyPrefix.push(event);
             }
             const found = readyPrefix.filter((event) => event.eligibleWake);
