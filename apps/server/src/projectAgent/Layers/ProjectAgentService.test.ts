@@ -50,6 +50,8 @@ import { ProjectionTurnRepositoryLive } from "../../persistence/Layers/Projectio
 import { ProjectionTurnRepository } from "../../persistence/Services/ProjectionTurns.ts";
 import { ProjectionThreadMessageRepositoryLive } from "../../persistence/Layers/ProjectionThreadMessages.ts";
 import { ProjectionThreadMessageRepository } from "../../persistence/Services/ProjectionThreadMessages.ts";
+import { ProviderRuntimeEventRepositoryLive } from "../../persistence/Layers/ProviderRuntimeEvents.ts";
+import { ProviderRuntimeEventRepository } from "../../persistence/Services/ProviderRuntimeEvents.ts";
 import { OrchestrationEventStore } from "../../persistence/Services/OrchestrationEventStore.ts";
 import { OrchestrationEventStoreLive } from "../../persistence/Layers/OrchestrationEventStore.ts";
 import { ProjectionThreadRepository } from "../../persistence/Services/ProjectionThreads.ts";
@@ -506,6 +508,7 @@ function makeTestLayer(options?: {
       Layer.provideMerge(HubWorkRepositoryLive),
       Layer.provideMerge(ProjectionTurnRepositoryLive),
       Layer.provideMerge(ProjectionThreadMessageRepositoryLive),
+      Layer.provideMerge(ProviderRuntimeEventRepositoryLive),
       Layer.provideMerge(OrchestrationEventStoreLive),
       Layer.provideMerge(SqlitePersistenceMemory),
       Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "pa-group-" })),
@@ -5880,6 +5883,60 @@ it.effect(
     }).pipe(Effect.provide(harness.layer));
   },
 );
+
+it.effect("recovers a cancelled Git worker after its provider stops before Hub replay", () => {
+  const harness = makeTestLayer();
+  return Effect.gen(function* () {
+    const service = yield* ProjectAgentService;
+    const events = yield* ProviderRuntimeEventRepository;
+    const repository = yield* ProjectAgentRepository;
+    const overview = yield* configureTestGroup(service, "restart-cancelled-worker-setup");
+    const threadId = ThreadId.makeUnsafe("restart-cancelled-worker");
+    const turnId = TurnId.makeUnsafe("restart-cancelled-turn");
+    yield* service.recordManagedWorkerThreads({
+      requestId: "register-restart-cancelled-worker",
+      callerThreadId: overview.config!.coordinatorThreadId,
+      threadIds: [threadId],
+      titles: ["Cancelled worker"],
+    });
+    yield* events.append({
+      type: "turn.completed",
+      eventId: EventId.makeUnsafe("cancelled-before-provider-exit"),
+      provider: "codex",
+      threadId,
+      turnId,
+      createdAt: now,
+      payload: { state: "cancelled" },
+    });
+    harness.threadShells[threadId] = {
+      projectId: groupId,
+      title: "Cancelled worker",
+      session: { status: "stopped", updatedAt: "2026-09-20T00:00:02.000Z", lastError: null },
+      latestTurn: { turnId, state: "interrupted", startedAt: now, completedAt: now },
+    };
+    // Startup sees the durable provider terminal and stopped projection, with
+    // no original domain interruption delivered to the Hub subscription.
+    yield* service.reconcilePendingWakes();
+    yield* service.inspectWorkerHealth();
+    yield* service.inspectWorkerHealth();
+    const worker = Option.getOrThrow(yield* repository.findManagedWorkerByThread(threadId));
+    assert.equal(worker.settleOutcome, "interrupted");
+    assert.equal(worker.settledAt, now);
+    const report = Option.getOrThrow(
+      yield* repository.readDocumentRevision({
+        projectId: groupId,
+        logicalPath: `inbox/${threadId}/report.md`,
+      }),
+    );
+    assert.include(report.content, "- Outcome: interrupted");
+    const inbox = yield* repository.listInboxAfter({ projectId: groupId, limit: 20 });
+    assert.deepEqual(
+      inbox.filter((row) => row.eligibleWake).map((row) => row.eventType),
+      ["worker.interrupted"],
+    );
+    assert.equal(harness.runNowCalls.length, 1);
+  }).pipe(Effect.provide(harness.layer));
+});
 
 it.effect("retains partial replies from the failed and interrupted worker attempts", () => {
   const harness = makeTestLayer();

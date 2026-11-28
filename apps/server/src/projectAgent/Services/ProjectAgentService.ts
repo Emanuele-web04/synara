@@ -256,6 +256,7 @@ export interface ProjectAgentServiceShape {
     readonly checkpointRef?: string;
     readonly providerTurnSucceeded?: true;
     readonly providerTurnFailedAt?: string;
+    readonly providerTurnInterruptedAt?: string;
     readonly expectedWorkerCommandId?: string | null;
     /** Confirmed status from the event, even if the projection has already advanced. */
     readonly confirmedInterruption?: {

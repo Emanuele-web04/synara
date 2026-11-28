@@ -1008,7 +1008,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
       const ingestHealthEvent = (
         sourceEventId: string,
         eventType: string,
-        failedTurn?: { turnId: TurnId; occurredAt: string },
+        terminalTurn?: { turnId: TurnId; occurredAt: string; outcome: "failed" | "interrupted" },
       ) =>
         impl
           .ingestSettledThreadEvent({
@@ -1016,10 +1016,12 @@ export const makeProjectAgentService = Effect.gen(function* () {
             sourceEventId,
             eventType,
             createdAt: nowIso,
-            ...(failedTurn
+            ...(terminalTurn
               ? {
-                  turnId: failedTurn.turnId,
-                  providerTurnFailedAt: failedTurn.occurredAt,
+                  turnId: terminalTurn.turnId,
+                  ...(terminalTurn.outcome === "failed"
+                    ? { providerTurnFailedAt: terminalTurn.occurredAt }
+                    : { providerTurnInterruptedAt: terminalTurn.occurredAt }),
                   expectedWorkerCommandId: worker.activeTurnCommandId,
                 }
               : {}),
@@ -1106,8 +1108,8 @@ export const makeProjectAgentService = Effect.gen(function* () {
         const updatedAt = shell.session?.updatedAt ?? shell.updatedAt;
         const turnId = shell.latestTurn?.turnId;
         if ((sessionStatus === "error" || sessionStatus === "stopped") && turnId) {
-          // A provider may exit after a failed prompt while its canonical Git
-          // capture is still running. The exact terminal runtime event wins.
+          // A provider may exit after failure or cancellation while Git capture
+          // or Hub delivery is still pending. The exact runtime terminal wins.
           const highWater = yield* providerRuntimeEvents.getHighWaterSequence;
           const terminal = (yield* providerRuntimeEvents.readThreadEvents({
             threadId: worker.threadId,
@@ -1124,7 +1126,22 @@ export const makeProjectAgentService = Effect.gen(function* () {
             yield* ingestHealthEvent(
               `worker-health:${worker.threadId}:error:${terminal.createdAt}`,
               "worker.error",
-              { turnId, occurredAt: terminal.createdAt },
+              { turnId, occurredAt: terminal.createdAt, outcome: "failed" },
+            );
+            return;
+          }
+          if (
+            sessionStatus === "stopped" &&
+            terminal !== undefined &&
+            (terminal.type === "turn.aborted" ||
+              (terminal.type === "turn.completed" &&
+                (terminal.payload.state === "cancelled" ||
+                  terminal.payload.state === "interrupted")))
+          ) {
+            yield* ingestHealthEvent(
+              `worker-health:${worker.threadId}:interrupted:${terminal.createdAt}`,
+              "worker.interrupted",
+              { turnId, occurredAt: terminal.createdAt, outcome: "interrupted" },
             );
             return;
           }
@@ -5895,6 +5912,9 @@ export const makeProjectAgentService = Effect.gen(function* () {
             : undefined;
         const providerFailureAt =
           input.eventType === "worker.error" ? input.providerTurnFailedAt : checkpointFailureAt;
+        const runtimeTerminalAt =
+          providerFailureAt ??
+          (input.eventType === "worker.interrupted" ? input.providerTurnInterruptedAt : undefined);
         if (
           input.eventType === "thread.turn-diff-completed" &&
           input.checkpointStatus !== undefined &&
@@ -5960,7 +5980,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
           );
         };
         if (
-          providerFailureAt !== undefined &&
+          runtimeTerminalAt !== undefined &&
           Option.isNone(worker) &&
           Option.isSome(shell) &&
           startedReplacement(shell.value)
@@ -6084,7 +6104,9 @@ export const makeProjectAgentService = Effect.gen(function* () {
         if ((nonGitTurn || interrupted || failed) && Option.isSome(worker)) {
           const deliveryTurnId =
             nonGitTurn?.turnId ??
-            (failed && input.turnId !== undefined ? TurnId.makeUnsafe(input.turnId) : undefined);
+            (runtimeTerminalAt !== undefined && input.turnId !== undefined
+              ? TurnId.makeUnsafe(input.turnId)
+              : undefined);
           const threadShell = Option.getOrUndefined(shell);
           const session = threadShell?.session;
           const latestTurn = threadShell?.latestTurn;
@@ -6133,7 +6155,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
             ...(failed ? { failed: true } : {}),
             completedAt:
               nonGitTurn?.completedAt ??
-              providerFailureAt ??
+              runtimeTerminalAt ??
               confirmedInterruption?.updatedAt ??
               session?.updatedAt ??
               input.createdAt,
@@ -6195,7 +6217,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
                         });
                         if (Option.isNone(current)) return null;
                         const session = current.value.session;
-                        if (failed) {
+                        if (runtimeTerminalAt !== undefined) {
                           if (
                             startedReplacement(current.value) ||
                             (Option.isSome(pending) &&
@@ -6376,7 +6398,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
             sourceEventId,
             ...(nonGitTurn ||
             confirmedInterruption ||
-            providerFailureAt !== undefined ||
+            runtimeTerminalAt !== undefined ||
             input.expectedWorkerCommandId !== undefined
               ? { expectedTurnCommandId: activeCommandId }
               : {}),
