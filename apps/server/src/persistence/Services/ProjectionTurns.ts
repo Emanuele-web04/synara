@@ -173,6 +173,11 @@ export interface ProjectionTurnRepositoryShape {
   readonly getByTurnId: (
     input: GetProjectionTurnByTurnIdInput,
   ) => Effect.Effect<Option.Option<ProjectionTurnById>, ProjectionRepositoryError>;
+  readonly findCompletedNonGitTurnId: (input: {
+    readonly threadId: ThreadId;
+    readonly messageId: MessageId;
+    readonly completedAt: IsoDateTime;
+  }) => Effect.Effect<Option.Option<TurnId>, ProjectionRepositoryError>;
 
   /** Batch lookup used by long-poll status readers to avoid one query per turn. */
   readonly getManyByTurnId: (

@@ -529,6 +529,22 @@ const makeProjectionTurnRepository = Effect.gen(function* () {
     deletePendingTurnStartByThreadId,
     listByThreadId,
     getByTurnId,
+    findCompletedNonGitTurnId: ({ threadId, messageId, completedAt }) =>
+      sql<{ readonly turnId: TurnId }>`
+        SELECT turn_id AS "turnId" FROM projection_turns
+        WHERE thread_id = ${threadId}
+          AND pending_message_id = ${messageId}
+          AND completed_at = ${completedAt}
+          AND state = 'completed'
+          AND started_without_git_workspace = 1
+          AND turn_id IS NOT NULL
+        LIMIT 2
+      `.pipe(
+        Effect.mapError(
+          toPersistenceSqlError("ProjectionTurnRepository.findCompletedNonGitTurnId"),
+        ),
+        Effect.map(([turn, other]) => (turn && !other ? Option.some(turn.turnId) : Option.none())),
+      ),
     getManyByTurnId,
     getManyWaitSnapshot,
     clearCheckpointTurnConflict,

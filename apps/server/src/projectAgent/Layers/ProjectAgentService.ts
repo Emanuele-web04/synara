@@ -218,6 +218,8 @@ const fail = (message: string, code?: ProjectAgentServiceError["code"]) =>
   new ProjectAgentServiceError({ message, ...(code ? { code } : {}) });
 
 const isoNow = () => new Date().toISOString();
+const nonGitWorkerCompletionSourceId = (threadId: ThreadId, turnId: TurnId) =>
+  `worker-non-git-completed:${threadId}:${turnId}`;
 
 // A wake claim stays fresh long enough to cover crash-vs-slow dispatch; an
 // expired claim means the earlier runNow threw and the range is re-dispatched.
@@ -1103,7 +1105,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
       if (completedTurn) {
         yield* impl.ingestSettledThreadEvent({
           threadId: worker.threadId,
-          sourceEventId: `worker-non-git-completed:${worker.threadId}:${completedTurn.turnId}`,
+          sourceEventId: nonGitWorkerCompletionSourceId(worker.threadId, completedTurn.turnId),
           eventType: "worker.completed",
           turnId: completedTurn.turnId,
           // Inbox ordering follows admission, not the old turn's completion time.
@@ -2874,6 +2876,32 @@ export const makeProjectAgentService = Effect.gen(function* () {
   ) =>
     Effect.gen(function* () {
       if (worker.settleOutcome !== "completed" || worker.settledAt === null) return false;
+      const nonGitTurnId = yield* projectionTurns.findCompletedNonGitTurnId({
+        threadId: worker.threadId,
+        messageId: start.payload.messageId,
+        completedAt: worker.settledAt,
+      });
+      if (Option.isSome(nonGitTurnId)) {
+        const receipt = yield* repository.getReceipt({
+          projectId: worker.projectId,
+          requestId: nonGitWorkerCompletionSourceId(worker.threadId, nonGitTurnId.value),
+        });
+        if (Option.isSome(receipt) && receipt.value.operation === "worker-completion-pending") {
+          const completion = yield* Effect.try({
+            try: () => decodeWorkerSettlementDelivery(receipt.value.resultJson),
+            catch: toServiceError("Failed to decode worker settlement receipt."),
+          });
+          if (
+            completion.turnId === nonGitTurnId.value &&
+            completion.completedAt === worker.settledAt &&
+            completion.worker.threadId === worker.threadId &&
+            completion.worker.activeTurnCommandId === worker.activeTurnCommandId &&
+            !completion.failed &&
+            !completion.interrupted
+          )
+            return true;
+        }
+      }
       const [checkpoint] = yield* orchestrationEvents.readThreadEvents({
         threadId: worker.threadId,
         throughSequenceInclusive: highWater,
@@ -6100,7 +6128,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
         let sourceEventId = input.sourceEventId;
         let eventType = input.eventType;
         if (nonGitTurn) {
-          sourceEventId = `worker-non-git-completed:${input.threadId}:${nonGitTurn.turnId}`;
+          sourceEventId = nonGitWorkerCompletionSourceId(input.threadId, nonGitTurn.turnId);
           eventType = "worker.completed";
         } else if (confirmedInterruption) {
           // Use the health poller's identity so both observations deliver one wake.

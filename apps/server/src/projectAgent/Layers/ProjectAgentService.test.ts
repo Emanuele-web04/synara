@@ -5997,15 +5997,22 @@ it.effect("recovers a live Retry after both ownership writes fail", () => {
   }).pipe(Effect.provide(harness.layer));
 });
 
-it.effect("preserves admitted Git completion only for the recovered Retry's turn", () => {
+it.effect("preserves admitted completion only for the recovered Retry's turn", () => {
   const harness = makeTestLayer();
   return Effect.gen(function* () {
     const service = yield* ProjectAgentService;
     const events = yield* OrchestrationEventStore;
     const turns = yield* ProjectionTurnRepository;
     const repository = yield* ProjectAgentRepository;
+    const config = yield* ServerConfig;
     const overview = yield* configureTestGroup(service, "settled-retry-recovery-setup");
-    for (const completedAttempt of ["retry", "old"] as const) {
+    for (const completedAttempt of [
+      "git-retry",
+      "old",
+      "non-git-retry",
+      "initialized-git-retry",
+    ] as const) {
+      const nonGit = completedAttempt === "non-git-retry";
       const threadId = ThreadId.makeUnsafe(`settled-retry:${completedAttempt}`);
       const commandId = CommandId.makeUnsafe(`agent-resolve:${completedAttempt}:retry`);
       const messageId = MessageId.makeUnsafe(`${commandId}:message`);
@@ -6017,7 +6024,19 @@ it.effect("preserves admitted Git completion only for the recovered Retry's turn
         threadIds: [threadId],
         titles: ["Git worker"],
       });
-      harness.threadShells[threadId] = { projectId: groupId, title: "Git worker", session: null };
+      if (nonGit) {
+        const workingDirectory = path.join(config.stateDir, "retry-non-git");
+        yield* Effect.promise(() => fs.mkdir(workingDirectory, { recursive: true }));
+        harness.threadShells[threadId] = {
+          projectId: groupId,
+          title: "Non-Git worker",
+          workingDirectory,
+          session: { status: "ready", updatedAt: now, lastError: null, activeTurnId: null },
+          latestTurn: { turnId, state: "completed", startedAt: now, completedAt: now },
+        };
+      } else {
+        harness.threadShells[threadId] = { projectId: groupId, title: "Git worker", session: null };
+      }
       const event = {
         aggregateKind: "thread" as const,
         aggregateId: threadId,
@@ -6063,7 +6082,7 @@ it.effect("preserves admitted Git completion only for the recovered Retry's turn
         threadId,
         turnId,
         pendingMessageId:
-          completedAttempt === "retry" ? messageId : MessageId.makeUnsafe("old-attempt-message"),
+          completedAttempt !== "old" ? messageId : MessageId.makeUnsafe("old-attempt-message"),
         sourceProposedPlanThreadId: null,
         sourceProposedPlanId: null,
         assistantMessageId: null,
@@ -6071,44 +6090,54 @@ it.effect("preserves admitted Git completion only for the recovered Retry's turn
         requestedAt: now,
         startedAt: now,
         completedAt: now,
-        checkpointTurnCount: 1,
-        checkpointRef,
-        checkpointStatus: "ready",
+        checkpointTurnCount: nonGit ? null : 1,
+        checkpointRef: nonGit ? null : checkpointRef,
+        checkpointStatus: nonGit ? null : "ready",
         checkpointFiles: [],
+        startedWithoutGitWorkspace: nonGit || completedAttempt === "initialized-git-retry",
       });
-      const checkpoint = yield* events.append({
-        ...event,
-        eventId: EventId.makeUnsafe(`checkpoint-${threadId}`),
-        type: "thread.turn-diff-completed",
-        commandId: null,
-        payload: {
+      if (nonGit) {
+        yield* service.ingestSettledThreadEvent({
+          threadId,
+          sourceEventId: "non-git-session-ready-before-retry-ownership",
+          eventType: "thread.session-set",
+          createdAt: now,
+        });
+      } else {
+        const checkpoint = yield* events.append({
+          ...event,
+          eventId: EventId.makeUnsafe(`checkpoint-${threadId}`),
+          type: "thread.turn-diff-completed",
+          commandId: null,
+          payload: {
+            threadId,
+            turnId,
+            checkpointTurnCount: 1,
+            checkpointRef,
+            status: "ready",
+            files: [],
+            assistantMessageId: null,
+            completedAt: now,
+          },
+        });
+        yield* service.ingestSettledThreadEvent({
           threadId,
           turnId,
-          checkpointTurnCount: 1,
+          sourceEventId: `${checkpoint.sequence}:${checkpoint.type}`,
+          eventType: checkpoint.type,
+          checkpointStatus: "ready",
           checkpointRef,
-          status: "ready",
-          files: [],
-          assistantMessageId: null,
-          completedAt: now,
-        },
-      });
-      yield* service.ingestSettledThreadEvent({
-        threadId,
-        turnId,
-        sourceEventId: `${checkpoint.sequence}:${checkpoint.type}`,
-        eventType: checkpoint.type,
-        checkpointStatus: "ready",
-        checkpointRef,
-        createdAt: now,
-      });
+          createdAt: now,
+        });
+      }
       const recorded = Option.getOrThrow(yield* repository.findManagedWorkerByThread(threadId));
       assert.equal(recorded.settleOutcome, "completed");
       const wakes = harness.runNowCalls.length;
       yield* service.inspectWorkerHealth();
       const recovered = Option.getOrThrow(yield* repository.findManagedWorkerByThread(threadId));
       assert.equal(recovered.activeTurnCommandId, commandId);
-      assert.equal(recovered.settleOutcome, completedAttempt === "retry" ? "completed" : null);
-      assert.equal(recovered.settledAt, completedAttempt === "retry" ? recorded.settledAt : null);
+      assert.equal(recovered.settleOutcome, completedAttempt !== "old" ? "completed" : null);
+      assert.equal(recovered.settledAt, completedAttempt !== "old" ? recorded.settledAt : null);
       assert.equal(harness.runNowCalls.length, wakes);
     }
   }).pipe(Effect.provide(harness.layer));
