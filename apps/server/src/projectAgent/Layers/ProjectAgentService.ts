@@ -5968,9 +5968,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
           return;
         }
         const confirmedInterruption =
-          input.eventType === "thread.session-set" && managedWorker
-            ? input.confirmedInterruption
-            : undefined;
+          input.eventType === "thread.session-set" ? input.confirmedInterruption : undefined;
         if (confirmedInterruption && activeCommandId !== null) {
           // A retry can update the worker row outside the ordered event consumer.
           // Use the durable command order to keep an old stop off a newer attempt.

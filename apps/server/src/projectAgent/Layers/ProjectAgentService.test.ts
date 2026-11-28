@@ -1472,6 +1472,52 @@ it.effect("wakes the coordinator once for a manual Hub member's confirmed Git fa
   }).pipe(Effect.provide(harness.layer));
 });
 
+it.effect("wakes the coordinator once for a manual Hub member's confirmed interruption", () => {
+  const harness = makeTestLayer();
+  return Effect.gen(function* () {
+    const service = yield* ProjectAgentService;
+    const repository = yield* ProjectAgentRepository;
+    const overview = yield* configureTestGroup(service, "manual-interruption-setup");
+    yield* service.ingestSettledThreadEvent({
+      threadId: groupMemberThreadId,
+      sourceEventId: "manual-interrupted-checkpoint",
+      eventType: "thread.turn-diff-completed",
+      checkpointStatus: "missing",
+      checkpointRef: checkpointRefForThreadTurn(groupMemberThreadId, 1),
+      turnId: TurnId.makeUnsafe("manual-interrupted-turn"),
+      createdAt: now,
+    });
+    assert.equal(harness.runNowCalls.length, 0);
+    const stop = {
+      eventType: "thread.session-set",
+      confirmedInterruption: { sequence: 12, updatedAt: now, lastError: null },
+      createdAt: now,
+    };
+    yield* service.ingestSettledThreadEvent({
+      ...stop,
+      threadId: overview.config!.coordinatorThreadId,
+      sourceEventId: "coordinator-own-interruption",
+    });
+    assert.equal(harness.runNowCalls.length, 0);
+    for (const sourceEventId of ["manual-confirmed-interruption", "manual-replayed-interruption"]) {
+      yield* service.ingestSettledThreadEvent({
+        ...stop,
+        threadId: groupMemberThreadId,
+        sourceEventId,
+      });
+    }
+    const inbox = yield* repository.listInboxAfter({ projectId: groupId, limit: 20 });
+    const wakeEvents = inbox.filter((row) => row.eligibleWake);
+    assert.deepEqual(
+      wakeEvents.map((row) => row.eventType),
+      ["worker.interrupted"],
+    );
+    assert.equal(wakeEvents[0]?.sourceThreadId, groupMemberThreadId);
+    assert.equal(activityRows(harness, "synara.worker.settled").length, 0);
+    assert.equal(harness.runNowCalls.length, 1);
+  }).pipe(Effect.provide(harness.layer));
+});
+
 it.effect("resolves linked-repo workers through the task assignment", () => {
   const harness = makeTestLayer();
   return Effect.gen(function* () {
