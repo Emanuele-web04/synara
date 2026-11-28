@@ -4156,6 +4156,44 @@ it.effect("recovers an idle Git batch after the peer activity lookup fails", () 
     assert.equal(activityRows(harness, "synara.workers.settled").length, 0);
 
     rollupPostingUnavailable = false;
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TRIGGER fail_rollup_retry_delete
+      BEFORE DELETE ON project_agent_receipts
+      WHEN OLD.operation = 'worker-batch-rollup-retry'
+      BEGIN SELECT RAISE(ABORT, 'retry receipt cleanup unavailable'); END`;
+    yield* service.inspectWorkerHealth();
+    assert.equal((yield* repository.listWorkerBatchRollupRetries(groupId)).length, 1);
+    const posted = activityRows(harness, "synara.workers.settled");
+    assert.equal(posted.length, 1);
+    const publication = posted[0];
+    assert.isTrue(publication?.type === "thread.activity.append");
+    if (publication?.type !== "thread.activity.append") return;
+    yield* sql`INSERT INTO projection_thread_activities
+      (activity_id, thread_id, tone, kind, summary, payload_json, created_at)
+      VALUES (${publication.activity.id}, ${coordinator}, ${publication.activity.tone},
+        ${publication.activity.kind}, ${publication.activity.summary},
+        ${JSON.stringify(publication.activity.payload)}, ${publication.activity.createdAt})`;
+
+    // A published roll-up can clear its receipt while the worker is busy
+    // again, so it cannot hold up an unrelated eligible wake in the inbox.
+    yield* service.recordWorkerTurnRequest({
+      threadId: last,
+      commandId: "rollup-follow-up",
+      dispatchOrigin: "agent",
+      turnId: "rollup-follow-up-turn",
+      eventType: "thread.turn-start-requested",
+      createdAt: lastSettledAt,
+    });
+    harness.threadShells[last] = quietRunningShell(lastSettledAt);
+    const pendingRollup = beforeDelivery.find((event) => event.eventType === "workers.settled")!;
+    const laterWake = yield* seedInbox(
+      repository,
+      "later-worker-wake",
+      "later-unrelated-worker-error",
+      new Date(Date.parse(pendingRollup.createdAt) + 1_000).toISOString(),
+    );
+    assert.isNull(Option.getOrThrow(yield* repository.findManagedWorkerByThread(last)).settledAt);
+    yield* sql`DROP TRIGGER fail_rollup_retry_delete`;
     yield* service.inspectWorkerHealth();
     yield* service.inspectWorkerHealth();
     const inbox = yield* repository.listInboxAfter({ projectId: groupId, limit: 20 });
@@ -4163,7 +4201,7 @@ it.effect("recovers an idle Git batch after the peer activity lookup fails", () 
     assert.equal(rollupEvents.length, 1);
     assert.isTrue(rollupEvents[0]!.eligibleWake);
     const cursorAfterRetry = yield* repository.getCursor(groupId);
-    assert.equal(cursorAfterRetry.processedThroughInboxId, rollupEvents[0]!.id);
+    assert.equal(cursorAfterRetry.processedThroughInboxId, laterWake.event.id);
     assert.equal(activityRows(harness, "synara.worker.settled").length, 2);
     assert.equal(activityRows(harness, "synara.workers.settled").length, 1);
     assert.deepEqual(yield* repository.listWorkerBatchRollupRetries(groupId), []);

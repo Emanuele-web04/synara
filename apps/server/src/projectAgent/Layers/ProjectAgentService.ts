@@ -992,6 +992,20 @@ export const makeProjectAgentService = Effect.gen(function* () {
       const createdAt = isoNow();
       for (const { requestId, threadId, batchId } of retries) {
         yield* Effect.gen(function* () {
+          const clearRetry = repository.deleteWorkerBatchRollupRetry({
+            projectId: config.projectId,
+            requestId,
+          });
+          // A dispatch may have succeeded before receipt cleanup failed.
+          // Follow-up work must not block acknowledging that published row.
+          const published = yield* repository.hasPublishedWorkerBatchRollup({
+            coordinatorThreadId: config.coordinatorThreadId,
+            batchId,
+          });
+          if (published) {
+            yield* clearRetry;
+            return;
+          }
           const original = Option.getOrNull(yield* repository.findManagedWorkerByThread(threadId));
           const worker =
             original?.projectId === config.projectId && original.batchId === batchId
@@ -1011,10 +1025,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
             });
             if (!complete) return;
           }
-          yield* repository.deleteWorkerBatchRollupRetry({
-            projectId: config.projectId,
-            requestId,
-          });
+          yield* clearRetry;
         }).pipe(
           Effect.catch((error) =>
             Effect.logWarning("failed to retry worker batch roll-up", {
