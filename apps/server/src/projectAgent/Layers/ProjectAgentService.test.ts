@@ -112,6 +112,9 @@ const foreignThreadId = ThreadId.makeUnsafe("thread-foreign-project");
 function makeTestLayer(options?: {
   readonly failFirstImport?: boolean;
   readonly shellLookupError?: boolean;
+  readonly failPeerShellLookup?: () => boolean;
+  readonly failProviderSessionLookup?: () => boolean;
+  readonly failRollupPost?: () => boolean;
   readonly failCommandTypes?: ReadonlyArray<OrchestrationCommand["type"]>;
   readonly disabledProviders?: ReadonlyArray<ProviderKind>;
   readonly unavailableProviders?: ReadonlyArray<ProviderKind>;
@@ -351,8 +354,12 @@ function makeTestLayer(options?: {
           ),
         getThreadShellById,
         getThreadShellsByIds: (threadIds: ReadonlyArray<ThreadId>) =>
-          Effect.forEach(threadIds, getThreadShellById).pipe(
-            Effect.map((options) => options.filter(Option.isSome).map((o) => o.value)),
+          Effect.suspend(() =>
+            options?.failPeerShellLookup?.()
+              ? Effect.fail(new Error("peer shell lookup unavailable"))
+              : Effect.forEach(threadIds, getThreadShellById).pipe(
+                  Effect.map((options) => options.filter(Option.isSome).map((o) => o.value)),
+                ),
           ),
       } as unknown as ProjectionSnapshotQuery["Service"];
     }),
@@ -372,6 +379,13 @@ function makeTestLayer(options?: {
       ),
     dispatch: (command: OrchestrationCommand) =>
       Effect.gen(function* () {
+        if (
+          command.type === "thread.activity.append" &&
+          command.activity.kind === "synara.workers.settled" &&
+          options?.failRollupPost?.()
+        ) {
+          return yield* Effect.fail(new Error("roll-up posting unavailable"));
+        }
         dispatched.push(command);
         if (command.type === "thread.messages.import" && failFirstImport) {
           failFirstImport = false;
@@ -489,7 +503,10 @@ function makeTestLayer(options?: {
       ),
       Layer.provide(
         Layer.succeed(ProviderService, {
-          listSessions: () => Effect.succeed([...providerSessions]),
+          listSessions: () =>
+            options?.failProviderSessionLookup?.()
+              ? Effect.fail(new Error("provider session lookup unavailable"))
+              : Effect.succeed([...providerSessions]),
         } as unknown as ProviderService["Service"]),
       ),
       Layer.provide(
@@ -4126,6 +4143,7 @@ it.effect("posts a settle row into the coordinator thread and wakes it", () => {
 });
 
 it.effect("posts one roll-up when every worker in the creation batch settles", () => {
+  const now = "2026-09-20T00:08:01.000Z";
   const harness = makeTestLayer();
   return Effect.gen(function* () {
     const service = yield* ProjectAgentService;
@@ -4171,11 +4189,24 @@ it.effect("posts one roll-up when every worker in the creation batch settles", (
     // Waiting on approval is not an end state: no roll-up yet.
     assert.equal(rollups().length, 0);
 
+    harness.threadShells[threadC] = quietRunningShell("2026-09-20T00:08:00.000Z");
     yield* service.ingestSettledThreadEvent({
       threadId: threadC,
       sourceEventId: "roll-c-done",
       eventType: "thread.turn-diff-completed",
       createdAt: "2026-09-20T00:08:00.000Z",
+    });
+    assert.equal(rollups().length, 0);
+    harness.threadShells[threadC] = {
+      projectId: groupId,
+      title: "Gamma page",
+      session: { status: "ready", updatedAt: now, lastError: null },
+    };
+    yield* service.ingestSettledThreadEvent({
+      threadId: threadC,
+      sourceEventId: "roll-c-idle",
+      eventType: "thread.session-set",
+      createdAt: now,
     });
     assert.equal(rollups().length, 1);
     const rollup = rollups()[0]!;
@@ -4202,6 +4233,270 @@ it.effect("posts one roll-up when every worker in the creation batch settles", (
     const settledRows = activityRows(harness, "synara.worker.settled");
     // Alpha done, Beta done, Gamma waiting, Gamma done.
     assert.equal(settledRows.length, 4);
+    // Correcting a terminal classification changes the worker row, not the wave.
+    yield* service.ingestSettledThreadEvent({
+      threadId: threadC,
+      sourceEventId: "roll-c-corrected",
+      eventType: "worker.interrupted",
+      createdAt: now,
+    });
+    assert.equal(rollups().length, 1);
+    assert.match(batchEvent!.sourceEventId, /^worker-batch:[0-9a-f]{64}$/u);
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect("recovers an idle Git batch after the peer activity lookup fails", () => {
+  let peerLookupUnavailable = false;
+  let rollupPostingUnavailable = false;
+  const harness = makeTestLayer({
+    failPeerShellLookup: () => peerLookupUnavailable,
+    failRollupPost: () => rollupPostingUnavailable,
+  });
+  return Effect.gen(function* () {
+    const service = yield* ProjectAgentService;
+    const repository = yield* ProjectAgentRepository;
+    const overview = yield* configureTestGroup(service, "retry-rollup-setup");
+    const coordinator = overview.config!.coordinatorThreadId!;
+    const first = ThreadId.makeUnsafe("retry-worker-first");
+    const last = ThreadId.makeUnsafe("retry-worker-last");
+    yield* service.recordManagedWorkerThreads({
+      requestId: "record-retry-workers",
+      callerThreadId: coordinator,
+      threadIds: [first, last],
+      titles: ["First worker", "Last worker"],
+    });
+    const settle = (threadId: ThreadId, createdAt: string) =>
+      service.ingestSettledThreadEvent({
+        threadId,
+        sourceEventId: `done-${threadId}`,
+        eventType: "thread.turn-diff-completed",
+        checkpointStatus: "ready",
+        createdAt,
+      });
+    yield* settle(first, "2026-09-20T00:08:00.000Z");
+    peerLookupUnavailable = true;
+    const lastSettledAt = "2026-09-20T00:08:01.000Z";
+    yield* Effect.flip(settle(last, lastSettledAt));
+    const worker = yield* repository.findManagedWorkerByThread(last);
+    assert.equal(Option.getOrThrow(worker).settleOutcome, "completed");
+    assert.equal(activityRows(harness, "synara.worker.settled").length, 2);
+    assert.equal(activityRows(harness, "synara.workers.settled").length, 0);
+    assert.equal((yield* repository.listWorkerBatchRollupRetries(groupId)).length, 1);
+
+    // Consume the individual wake first. The persisted retry survives it and
+    // must enqueue a new wake without another event from the idle workers.
+    yield* service.processPendingWakes(groupId);
+    const cursorBeforeRetry = yield* repository.getCursor(groupId);
+    assert.equal(cursorBeforeRetry.processedThroughCreatedAt, lastSettledAt);
+    peerLookupUnavailable = false;
+    rollupPostingUnavailable = true;
+    yield* service.inspectWorkerHealth();
+    assert.equal((yield* repository.listWorkerBatchRollupRetries(groupId)).length, 1);
+    assert.deepEqual(yield* repository.getCursor(groupId), cursorBeforeRetry);
+    const beforeDelivery = yield* repository.listInboxAfter({ projectId: groupId, limit: 20 });
+    assert.equal(beforeDelivery.filter((event) => event.eventType === "workers.settled").length, 1);
+    assert.equal(activityRows(harness, "synara.workers.settled").length, 0);
+
+    rollupPostingUnavailable = false;
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TRIGGER fail_rollup_retry_delete
+      BEFORE DELETE ON project_agent_receipts
+      WHEN OLD.operation = 'worker-batch-rollup-retry'
+      BEGIN SELECT RAISE(ABORT, 'retry receipt cleanup unavailable'); END`;
+    yield* service.inspectWorkerHealth();
+    assert.equal((yield* repository.listWorkerBatchRollupRetries(groupId)).length, 1);
+    const posted = activityRows(harness, "synara.workers.settled");
+    assert.equal(posted.length, 1);
+    const publication = posted[0];
+    assert.isTrue(publication?.type === "thread.activity.append");
+    if (publication?.type !== "thread.activity.append") return;
+    yield* sql`INSERT INTO projection_thread_activities
+      (activity_id, thread_id, tone, kind, summary, payload_json, created_at)
+      VALUES (${publication.activity.id}, ${coordinator}, ${publication.activity.tone},
+        ${publication.activity.kind}, ${publication.activity.summary},
+        ${JSON.stringify(publication.activity.payload)}, ${publication.activity.createdAt})`;
+
+    // A published roll-up can clear its receipt while the worker is busy
+    // again, so it cannot hold up an unrelated eligible wake in the inbox.
+    yield* service.recordWorkerTurnRequest({
+      threadId: last,
+      commandId: "rollup-follow-up",
+      dispatchOrigin: "agent",
+      turnId: "rollup-follow-up-turn",
+      eventType: "thread.turn-start-requested",
+      createdAt: lastSettledAt,
+    });
+    harness.threadShells[last] = quietRunningShell(lastSettledAt);
+    const pendingRollup = beforeDelivery.find((event) => event.eventType === "workers.settled")!;
+    const laterWake = yield* seedInbox(
+      repository,
+      "later-worker-wake",
+      "later-unrelated-worker-error",
+      new Date(Date.parse(pendingRollup.createdAt) + 1_000).toISOString(),
+    );
+    assert.isNull(Option.getOrThrow(yield* repository.findManagedWorkerByThread(last)).settledAt);
+    yield* sql`DROP TRIGGER fail_rollup_retry_delete`;
+    yield* service.inspectWorkerHealth();
+    yield* service.inspectWorkerHealth();
+    const inbox = yield* repository.listInboxAfter({ projectId: groupId, limit: 20 });
+    const rollupEvents = inbox.filter((event) => event.eventType === "workers.settled");
+    assert.equal(rollupEvents.length, 1);
+    assert.isTrue(rollupEvents[0]!.eligibleWake);
+    const cursorAfterRetry = yield* repository.getCursor(groupId);
+    assert.equal(cursorAfterRetry.processedThroughInboxId, laterWake.event.id);
+    assert.equal(activityRows(harness, "synara.worker.settled").length, 2);
+    assert.equal(activityRows(harness, "synara.workers.settled").length, 1);
+    assert.deepEqual(yield* repository.listWorkerBatchRollupRetries(groupId), []);
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect("rolls up a confirmed disconnection while preserving live or newer attempts", () => {
+  let liveLookupUnavailable = false;
+  const harness = makeTestLayer({ failProviderSessionLookup: () => liveLookupUnavailable });
+  return Effect.gen(function* () {
+    const service = yield* ProjectAgentService;
+    const repository = yield* ProjectAgentRepository;
+    const overview = yield* configureTestGroup(service, "disconnected-rollup-setup");
+    const first = ThreadId.makeUnsafe("done-peer");
+    const last = ThreadId.makeUnsafe("disconnected-peer");
+    yield* service.recordManagedWorkerThreads({
+      requestId: "record-disconnected-peers",
+      callerThreadId: overview.config!.coordinatorThreadId!,
+      threadIds: [first, last],
+      titles: ["Completed", "Disconnected"],
+    });
+    const oldShell = quietRunningShell("1970-01-01T00:00:00.000Z");
+    harness.threadShells[last] = oldShell;
+    harness.providerSessions.push(liveProviderSession(last, now));
+    yield* service.ingestSettledThreadEvent({
+      threadId: first,
+      sourceEventId: "done-peer-completed",
+      eventType: "thread.turn-diff-completed",
+      checkpointStatus: "ready",
+      createdAt: now,
+    });
+    yield* service.ingestSettledThreadEvent({
+      threadId: last,
+      sourceEventId: `worker-health:${last}:disconnected:${oldShell.session.updatedAt}`,
+      eventType: "worker.disconnected",
+      createdAt: now,
+    });
+    const rollups = () => activityRows(harness, "synara.workers.settled");
+    assert.equal(
+      Option.getOrThrow(yield* repository.findManagedWorkerByThread(last)).settleOutcome,
+      "failed",
+    );
+    assert.equal(rollups().length, 0);
+
+    harness.providerSessions.length = 0;
+    harness.threadShells[last] = quietRunningShell(now);
+    yield* service.inspectWorkerHealth();
+    assert.equal(rollups().length, 0);
+
+    harness.threadShells[last] = oldShell;
+    liveLookupUnavailable = true;
+    yield* service.inspectWorkerHealth();
+    assert.equal(rollups().length, 0);
+    assert.equal((yield* repository.listWorkerBatchRollupRetries(groupId)).length, 1);
+
+    liveLookupUnavailable = false;
+    yield* service.inspectWorkerHealth();
+    assert.equal(rollups().length, 1);
+    const inbox = yield* repository.listInboxAfter({ projectId: groupId, limit: 20 });
+    const rollup = inbox.find((event) => event.eventType === "workers.settled");
+    assert.isTrue(rollup?.eligibleWake);
+    assert.equal((yield* repository.getCursor(groupId)).processedThroughInboxId, rollup?.id);
+    assert.deepEqual(yield* repository.listWorkerBatchRollupRetries(groupId), []);
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect("reports follow-ups individually after a 23-worker batch has rolled up", () => {
+  const harness = makeTestLayer();
+  return Effect.gen(function* () {
+    const service = yield* ProjectAgentService;
+    const repo = yield* ProjectAgentRepository;
+    const overview = yield* configureTestGroup(service, "rework-setup");
+    const coordinator = overview.config!.coordinatorThreadId!;
+    const threads = Array.from({ length: 23 }, (_, i) => ThreadId.makeUnsafe(`rework-worker-${i}`));
+    const batchId = "rework-batch";
+    const record = (batch: string, ids: ThreadId[]) =>
+      service.recordManagedWorkerThreads({
+        requestId: batch,
+        batchId: batch,
+        callerThreadId: coordinator,
+        threadIds: ids,
+        titles: ids.map(String),
+      });
+    const settle = (threadId: ThreadId, sourceEventId: string) =>
+      service.ingestSettledThreadEvent({
+        threadId,
+        sourceEventId,
+        eventType: "thread.turn-diff-completed",
+        checkpointStatus: "ready",
+        createdAt: now,
+      });
+    yield* record(batchId, threads);
+    for (const id of threads) yield* settle(id, `initial-${id}`);
+    const rollups = () => activityRows(harness, "synara.workers.settled");
+    assert.equal(rollups().length, 1);
+    const d = threads[22]!;
+    for (const round of [5, 6]) {
+      yield* service.recordWorkerTurnRequest({
+        threadId: d,
+        commandId: `review-${round}`,
+        dispatchOrigin: "agent",
+        turnId: `turn-${round}`,
+        eventType: "thread.turn-start-requested",
+        createdAt: now,
+      });
+      yield* settle(d, `handback-${round}`);
+      yield* settle(d, `handback-${round}`);
+    }
+    assert.equal(rollups().length, 1);
+    assert.equal(activityRows(harness, "synara.worker.settled").length, 25);
+    const inbox = yield* repo.listInboxAfter({ projectId: groupId, limit: 100 });
+    assert.equal(inbox.filter((event) => event.eventType === "workers.settled").length, 1);
+    const other = [ThreadId.makeUnsafe("other-a"), ThreadId.makeUnsafe("other-b")];
+    yield* record("other-batch", other);
+    for (const id of other) yield* settle(id, `initial-${id}`);
+    assert.equal(rollups().length, 2);
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect("recognizes an already published legacy batch summary after upgrade", () => {
+  const harness = makeTestLayer();
+  return Effect.gen(function* () {
+    const service = yield* ProjectAgentService;
+    const overview = yield* configureTestGroup(service, "legacy-rollup-setup");
+    const coordinator = overview.config!.coordinatorThreadId!;
+    const ids = [ThreadId.makeUnsafe("legacy-a"), ThreadId.makeUnsafe("legacy-b")];
+    const batchId = "legacy-batch";
+    yield* service.recordManagedWorkerThreads({
+      requestId: "record-legacy",
+      batchId,
+      callerThreadId: coordinator,
+      threadIds: ids,
+      titles: ids.map(String),
+    });
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO projection_thread_activities
+      (activity_id, thread_id, tone, kind, summary, payload_json, created_at)
+      VALUES ('agent-monitor:rollup:old-outcome-key', ${coordinator}, 'info',
+       'synara.workers.settled', 'All done', ${JSON.stringify({ source: "worker_monitor", batchId })}, ${now})`;
+    yield* sql`CREATE TRIGGER reject_redundant_rollup_retry
+      BEFORE INSERT ON project_agent_receipts
+      WHEN NEW.operation = 'worker-batch-rollup-retry'
+      BEGIN SELECT RAISE(ABORT, 'already published batch generated a retry'); END`;
+    for (const id of ids)
+      yield* service.ingestSettledThreadEvent({
+        threadId: id,
+        sourceEventId: `legacy-followup-${id}`,
+        eventType: "thread.turn-diff-completed",
+        checkpointStatus: "ready",
+        createdAt: now,
+      });
+    assert.equal(activityRows(harness, "synara.worker.settled").length, 2);
+    assert.equal(activityRows(harness, "synara.workers.settled").length, 0);
   }).pipe(Effect.provide(harness.layer));
 });
 
@@ -4307,6 +4602,15 @@ it.effect("rolls up one created worker only after its unstarted Hub peers fail o
       expectedRevision: 0,
     });
     yield* service.notifyWorkItemChanged!({ projectId: groupId, workItemId: cancelled!.id });
+    // The worker has a previous settlement and no live shell yet. Its
+    // reservation alone must hold back the roll-up until work is released.
+    assert.equal(rollups().length, 0);
+    const running = yield* workRepository.get("hub-roll-a");
+    yield* workRepository.save({
+      record: { ...running!, state: "idle", slotHeld: false, revision: 1 },
+      expectedRevision: 0,
+    });
+    yield* service.notifyWorkItemChanged!({ projectId: groupId, workItemId: running!.id });
     assert.equal(rollups().length, 1);
     const rollup = rollups()[0]!;
     if (rollup.type === "thread.activity.append")

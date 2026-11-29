@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   AutomationId,
   IsoDateTime,
@@ -35,10 +36,30 @@ import {
 import {
   ProjectAgentReceipt,
   ProjectAgentRepository,
+  WORKER_BATCH_ROLLUP_RETRY_OPERATION,
+  workerBatchRollupRetryPrefix,
   type ProjectAgentConfigSummaryRow,
   type ProjectAgentRepositoryShape,
   normalizeDigestError,
 } from "../Services/ProjectAgentRepository.ts";
+
+// Previous versions stored one outcome per worker in this key. Adapt oversized
+// roll-ups on read so their durable inbox IDs, dedupe keys and cursor order survive.
+function decodeInboxRow(row: Record<string, unknown>) {
+  const source = row.sourceEventId;
+  const legacyRollup =
+    row.eventType === "workers.settled" &&
+    typeof source === "string" &&
+    source.length > 256 &&
+    source.startsWith("worker-batch:");
+  return Schema.decodeUnknownEffect(ProjectInboxEvent)({
+    ...row,
+    sourceEventId: legacyRollup
+      ? `worker-batch:legacy:${createHash("sha256").update(source).digest("hex")}`
+      : source,
+    eligibleWake: row.eligibleWake === 1 || row.eligibleWake === true,
+  });
+}
 
 const ConfigRow = Schema.Struct({
   projectId: ProjectId,
@@ -1455,10 +1476,7 @@ const makeProjectAgentRepository = Effect.gen(function* () {
         Effect.mapError(toPersistenceSqlError("ProjectAgentRepository.listInboxAfter")),
         Effect.flatMap((rows) =>
           Effect.forEach(rows, (row) =>
-            Schema.decodeUnknownEffect(ProjectInboxEvent)({
-              ...row,
-              eligibleWake: row.eligibleWake === 1 || row.eligibleWake === true,
-            }).pipe(
+            decodeInboxRow(row).pipe(
               Effect.mapError(toPersistenceDecodeError("ProjectAgentRepository.listInboxAfter")),
             ),
           ),
@@ -1477,10 +1495,7 @@ const makeProjectAgentRepository = Effect.gen(function* () {
         Effect.mapError(toPersistenceSqlError("ProjectAgentRepository.getInboxEvent")),
         Effect.flatMap((rows) =>
           rows[0]
-            ? Schema.decodeUnknownEffect(ProjectInboxEvent)({
-                ...rows[0],
-                eligibleWake: rows[0].eligibleWake === 1 || rows[0].eligibleWake === true,
-              }).pipe(
+            ? decodeInboxRow(rows[0]).pipe(
                 Effect.map(Option.some),
                 Effect.mapError(toPersistenceDecodeError("ProjectAgentRepository.getInboxEvent")),
               )
@@ -1577,6 +1592,45 @@ const makeProjectAgentRepository = Effect.gen(function* () {
         ON CONFLICT (request_id) DO NOTHING
       `.pipe(
         Effect.mapError(toPersistenceSqlError("ProjectAgentRepository.saveReceipt")),
+        Effect.asVoid,
+      ),
+    listWorkerBatchRollupRetries: (projectId) =>
+      SqlSchema.findAll({
+        Request: ProjectId,
+        Result: Schema.Struct({
+          requestId: Schema.String,
+          threadId: ThreadId,
+          batchId: Schema.String,
+        }),
+        // Use the request ID prefix index. The project index would visit every
+        // past operation for the project on each health tick.
+        execute: (id) => sql`
+          SELECT request_id AS "requestId",
+            json_extract(result_json, '$.threadId') AS "threadId",
+            json_extract(result_json, '$.batchId') AS "batchId"
+          FROM project_agent_receipts
+          WHERE request_id GLOB ${`${workerBatchRollupRetryPrefix(id)}*`}
+            AND operation = ${WORKER_BATCH_ROLLUP_RETRY_OPERATION}
+            AND +project_id = ${id}
+        `,
+      })(projectId).pipe(
+        Effect.mapError(
+          toPersistenceSqlOrDecodeError(
+            "ProjectAgentRepository.listWorkerBatchRollupRetries",
+            "receipt",
+          ),
+        ),
+      ),
+    deleteWorkerBatchRollupRetry: ({ projectId, requestId }) =>
+      sql`
+        DELETE FROM project_agent_receipts
+        WHERE project_id = ${projectId}
+          AND request_id = ${requestId}
+          AND operation = ${WORKER_BATCH_ROLLUP_RETRY_OPERATION}
+      `.pipe(
+        Effect.mapError(
+          toPersistenceSqlError("ProjectAgentRepository.deleteWorkerBatchRollupRetry"),
+        ),
         Effect.asVoid,
       ),
     countRunningWorkers: (projectId) =>
@@ -1751,6 +1805,19 @@ const makeProjectAgentRepository = Effect.gen(function* () {
         Effect.mapError(
           toPersistenceSqlOrDecodeError("ProjectAgentRepository.listManagedWorkers", "worker"),
         ),
+      ),
+    hasPublishedWorkerBatchRollup: ({ coordinatorThreadId, batchId }) =>
+      sql<{ found: number }>`
+        SELECT 1 AS found FROM projection_thread_activities
+        WHERE activity_id GLOB 'agent-monitor:rollup:*'
+          AND thread_id = ${coordinatorThreadId} AND kind = 'synara.workers.settled'
+          AND json_extract(payload_json, '$.batchId') = ${batchId}
+        LIMIT 1
+      `.pipe(
+        Effect.mapError(
+          toPersistenceSqlError("ProjectAgentRepository.hasPublishedWorkerBatchRollup"),
+        ),
+        Effect.map((rows) => rows.length > 0),
       ),
     listManagedWorkersByBatch: (input) =>
       SqlSchema.findAll({
