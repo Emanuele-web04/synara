@@ -6,11 +6,11 @@
  * process runner so a broken capability can be simulated without an Xcode that
  * actually broke.
  */
-import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { ProcessRunResult } from "../processRunner.ts";
 import {
@@ -124,6 +124,13 @@ async function capabilityCacheKey(): Promise<string> {
  * A backend wired to a cache directory containing a fake helper binary, so
  * `cachedHelperPath()` resolves and the probe runs.
  */
+/** Cache directories made by `makeBackend`, removed after each test. */
+const cacheRoots: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(cacheRoots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+});
+
 async function makeBackend(
   capabilities: Record<string, unknown>,
   options: {
@@ -132,6 +139,7 @@ async function makeBackend(
   } = {},
 ) {
   const cacheRoot = await mkdtemp(path.join(tmpdir(), "synara-capability-"));
+  cacheRoots.push(cacheRoot);
   // The directory name must match the key the backend derives, or the cache
   // lookup misses and no probe runs. That key is the stubbed `xcodebuild
   // -version` output plus a digest of the helper sources, so it is derived here
