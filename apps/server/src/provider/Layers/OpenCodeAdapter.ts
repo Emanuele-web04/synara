@@ -1730,14 +1730,11 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
             ...(input.summary !== undefined ? { summary: input.summary } : {}),
           },
         });
-        // A background task launched inside a native subagent belongs to that
-        // child's own thread: the launching context carries the child refs, so its
-        // turn is the one that represents the work. If the child already reported
-        // success before the provider's authoritative failure arrived, correct the
-        // child outcome so its transcript does not keep successful failed work.
+        // A late failure belongs to the child turn that launched the task, even
+        // if the same child session has since started another turn.
         const childContext = task.launchContext;
         if (input.status === "failed" && childContext.subagentRefs !== undefined) {
-          const childTurnId = childContext.activeTurnId ?? task.childTurnId;
+          const childTurnId = task.childTurnId;
           const errorMessage = input.summary ?? "Background task failed.";
           if (childTurnId !== undefined && childContext.activeTurnId === childTurnId) {
             yield* completeOpenCodeTurn(childContext, {
@@ -1746,11 +1743,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
               errorMessage,
             });
           } else if (childTurnId !== undefined) {
-            // The child already reported success, so no active turn is left to
-            // complete. Re-send that same turn's failure so its recorded outcome
-            // is corrected, and surface it as an error row on the child thread:
-            // a silent terminal flip would leave a finished turn that shows only
-            // successful work with no explanation.
+            // Correct the settled turn and explain why its outcome changed.
             yield* emit(childContext, {
               ...buildEventBase({
                 threadId: childContext.session.threadId,

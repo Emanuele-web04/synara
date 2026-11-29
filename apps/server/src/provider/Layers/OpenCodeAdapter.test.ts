@@ -6784,7 +6784,7 @@ describe("OpenCode background subagent tasks", () => {
     expect(childEvents[1]).toMatchObject({ state: "interrupted" });
   });
 
-  it("corrects the child turn outcome when its background task fails late", async () => {
+  it("corrects a late background failure on its launching child turn without ending a newer turn", async () => {
     const eventQueue = createSubscribedEventQueue();
     const runtime = createMockOpenCodeRuntime();
     const childSessionId = "child-session-1";
@@ -6860,7 +6860,11 @@ describe("OpenCode background subagent tasks", () => {
           properties: { sessionID: childSessionId, status: { type: "idle" } },
         });
         yield* Deferred.await(childCompleted);
-        // Only now does the provider report that the grandchild task failed.
+        eventQueue.push({
+          type: "session.next.prompted",
+          properties: { sessionID: childSessionId },
+        });
+        // The previous turn's background task fails during the newer turn.
         pushOpenCodePart(
           eventQueue,
           {
@@ -6874,7 +6878,6 @@ describe("OpenCode background subagent tasks", () => {
           } as Part,
           childSessionId,
         );
-        yield* Effect.sleep(200);
         pushOpenCodePart(
           eventQueue,
           {
@@ -6901,18 +6904,30 @@ describe("OpenCode background subagent tasks", () => {
       }),
     );
     const childEvents = events.filter(
-      (event) =>
-        event.providerRefs?.providerThreadId === childSessionId &&
-        (event.type === "turn.completed" || event.type === "runtime.error"),
+      (event) => event.providerRefs?.providerThreadId === childSessionId,
     );
-    expect(childEvents).toMatchObject([
-      { type: "turn.completed", payload: { state: "completed" } },
+    const turnStarts = childEvents.filter((event) => event.type === "turn.started");
+    expect(turnStarts).toHaveLength(2);
+    const [launchTurn, nextTurn] = turnStarts;
+    expect(launchTurn?.turnId).not.toBe(nextTurn?.turnId);
+    expect(
+      childEvents.filter(
+        (event) => event.type === "turn.completed" || event.type === "runtime.error",
+      ),
+    ).toMatchObject([
+      { type: "turn.completed", turnId: launchTurn?.turnId, payload: { state: "completed" } },
       {
         type: "runtime.error",
+        turnId: launchTurn?.turnId,
         payload: { message: "Background task failed: tool error", class: "provider_error" },
       },
-      { type: "turn.completed", payload: { state: "failed" } },
+      { type: "turn.completed", turnId: launchTurn?.turnId, payload: { state: "failed" } },
     ]);
+    expect(childEvents.at(-1)).toMatchObject({
+      type: "item.completed",
+      itemId: "call-late-child-marker",
+      turnId: nextTurn?.turnId,
+    });
     expect(
       events.find((event) => event.type === "task.completed" && event.providerRefs === undefined),
     ).toMatchObject({ payload: { taskId: childSessionId, status: "completed" } });
