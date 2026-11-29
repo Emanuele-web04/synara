@@ -1,3 +1,7 @@
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { Effect, Layer, Schedule, Stream } from "effect";
 import * as AcpErrors from "./AcpErrors.ts";
 import * as OfficialAcp from "@agentclientprotocol/sdk";
@@ -7,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   AcpSessionRuntime,
+  buildAcpSpawnProcessEnv,
   normalizeAcpIncomingJsonMessages,
   runAcpChildStderrTap,
   type AcpSessionRuntimeOptions,
@@ -28,6 +33,39 @@ import {
 const textEncoder = new TextEncoder();
 
 describe("resolveDevinBinaryPath", () => {
+  it("discovers the official curl-installed Devin binary outside PATH on posix", () => {
+    const installedPath = "/home/me/.local/bin/devin";
+    expect(
+      resolveDevinBinaryPath(undefined, {
+        platform: "linux",
+        env: { HOME: "/home/me", PATH: "/usr/bin:/bin" },
+        pathExists: (path) => path === installedPath,
+      }),
+    ).toBe(installedPath);
+  });
+
+  it("discovers the Homebrew Devin binary outside PATH on posix", () => {
+    const installedPath = "/opt/homebrew/bin/devin";
+    expect(
+      resolveDevinBinaryPath(undefined, {
+        platform: "darwin",
+        env: { HOME: "/Users/me", PATH: "/usr/bin:/bin" },
+        pathExists: (path) => path === installedPath,
+      }),
+    ).toBe(installedPath);
+  });
+
+  it("keeps PATH-resolved Devin ahead of the posix install fallback", () => {
+    expect(
+      resolveDevinBinaryPath(undefined, {
+        platform: "linux",
+        env: { HOME: "/home/me", PATH: "/opt/devin/bin" },
+        pathExists: (path) =>
+          path === "/opt/devin/bin/devin" || path === "/home/me/.local/bin/devin",
+      }),
+    ).toBe("devin");
+  });
+
   it("discovers native Windows Devin installs outside PATH", () => {
     const installedPath = "C:\\Users\\me\\AppData\\Local\\devin\\cli\\bin\\devin.exe";
     expect(
@@ -403,11 +441,26 @@ function initializeWithAuthMethods(ids: ReadonlyArray<string>): Acp.InitializeRe
 
 describe("buildDevinAcpSpawnInput", () => {
   it("builds the default Devin ACP command", () => {
-    expect(buildDevinAcpSpawnInput(undefined, "/tmp/project", "approval-required")).toMatchObject({
-      command: "devin",
-      args: ["acp"],
-      cwd: "/tmp/project",
-    });
+    const pathDirectory = mkdtempSync(join(tmpdir(), "synara-devin-path-"));
+    try {
+      const executableName = process.platform === "win32" ? "devin.EXE" : "devin";
+      const executablePath = join(pathDirectory, executableName);
+      writeFileSync(executablePath, "");
+      chmodSync(executablePath, 0o755);
+
+      expect(
+        buildDevinAcpSpawnInput(undefined, "/tmp/project", "approval-required", {
+          PATH: pathDirectory,
+          HOME: join(pathDirectory, "missing-home"),
+        }),
+      ).toMatchObject({
+        command: "devin",
+        args: ["acp"],
+        cwd: "/tmp/project",
+      });
+    } finally {
+      rmSync(pathDirectory, { recursive: true, force: true });
+    }
   });
 
   it("passes the model as a process-start flag", () => {
@@ -443,7 +496,8 @@ describe("buildDevinAcpSpawnInput", () => {
 });
 
 describe("makeDevinAcpRuntime", () => {
-  it("selects on-demand authentication for the production runtime path", async () => {
+  const authProfiles = [{ endpoint: "https://devin.example.test" }, { endpoint: undefined }];
+  it.each(authProfiles)("uses profile endpoint $endpoint", async ({ endpoint }) => {
     const fakeRuntime = {} as AcpSessionRuntimeShape;
     let capturedOptions: AcpSessionRuntimeOptions | undefined;
     const layerSpy = vi.spyOn(AcpSessionRuntime, "layer").mockImplementation((options) => {
@@ -453,17 +507,22 @@ describe("makeDevinAcpRuntime", () => {
     vi.stubEnv("HOME", "/tmp/synara-devin-acp-runtime-options-test");
     vi.stubEnv("XDG_DATA_HOME", "/tmp/synara-devin-acp-runtime-options-test");
     vi.stubEnv("APPDATA", "/tmp/synara-devin-acp-runtime-options-test");
-    vi.stubEnv("WINDSURF_API_KEY", "");
+    vi.stubEnv("WINDSURF_API_KEY", "ambient-key");
     vi.stubEnv("DEVIN_API_KEY", "");
-    vi.stubEnv("windsurf_api_key", "");
-    vi.stubEnv("WINDSURF_API_SERVER_URL", "");
+    vi.stubEnv("WINDSURF_API_SERVER_URL", "https://ambient.example.test");
     vi.stubEnv("DEVIN_API_SERVER_URL", "");
 
     try {
       const runtime = await Effect.runPromise(
         makeDevinAcpRuntime({
           childProcessSpawner: {} as ChildProcessSpawner.ChildProcessSpawner["Service"],
-          devinSettings: undefined,
+          devinSettings: {
+            environment: {
+              APPDATA: "/native-profile/roaming",
+              DEVIN_API_KEY: "profile-key",
+              ...(endpoint ? { DEVIN_API_SERVER_URL: endpoint } : {}),
+            },
+          },
           runtimeMode: "approval-required",
           cwd: "/tmp/project",
           clientInfo: { name: "Synara", version: "0.0.0" },
@@ -472,16 +531,42 @@ describe("makeDevinAcpRuntime", () => {
 
       expect(runtime).toBe(fakeRuntime);
       expect(capturedOptions?.authPolicy).toBe("on-demand");
-      expect(capturedOptions?.validateInitializeResult).toBeTypeOf("function");
       expect(capturedOptions?.normalizeIncomingMessage).toBe(normalizeDevinGetOutputToolCall);
+      expect(buildAcpSpawnProcessEnv(capturedOptions!.spawn)).toMatchObject({
+        APPDATA: "/native-profile/roaming",
+        WINDSURF_API_KEY: "profile-key",
+        WINDSURF_API_SERVER_URL: endpoint ?? "",
+      });
+      expect(capturedOptions?.authenticateMeta).toEqual({
+        headless: true,
+        api_key: "profile-key",
+        ...(endpoint ? { api_server_url: endpoint } : {}),
+      });
 
+      const initialize = initializeWithAuthMethods(["devin-browser"]);
+      const model: Acp.SessionConfigOption = {
+        id: "model",
+        category: "model",
+        type: "select",
+        name: "Model",
+        currentValue: "swe-2",
+        options: [],
+      };
+      expect(
+        capturedOptions?.authSetupHeuristic?.(initialize, {
+          sessionId: "unauthenticated",
+          configOptions: [model],
+        }),
+      ).toBe(true);
+      expect(
+        capturedOptions?.authSetupHeuristic?.(initialize, {
+          sessionId: "authenticated",
+          configOptions: [{ ...model, options: [{ value: "swe-2", name: "SWE-2" }] }],
+        }),
+      ).toBe(false);
       await expect(
-        Effect.runPromise(
-          capturedOptions!.validateInitializeResult!(
-            initializeWithAuthMethods(["cached_token", "api_key"]),
-          ),
-        ),
-      ).resolves.toBeUndefined();
+        Effect.runPromise(capturedOptions!.resolveAuthMethodId!(initialize)),
+      ).resolves.toBe("windsurf-api-key");
     } finally {
       layerSpy.mockRestore();
       vi.unstubAllEnvs();
@@ -577,7 +662,7 @@ describe("resolveDevinAcpAuthMethodId", () => {
     expect(error.message).toContain("devin-browser");
   });
 
-  it("fails the production validator early with interactive-only login guidance", async () => {
+  it("allows session setup with a saved login even when Devin advertises only browser auth", async () => {
     const fakeRuntime = {} as AcpSessionRuntimeShape;
     let capturedOptions: AcpSessionRuntimeOptions | undefined;
     const layerSpy = vi.spyOn(AcpSessionRuntime, "layer").mockImplementation((options) => {
@@ -602,15 +687,14 @@ describe("resolveDevinAcpAuthMethodId", () => {
         }).pipe(Effect.scoped),
       );
 
-      const error = await Effect.runPromise(
-        capturedOptions!.validateInitializeResult!(
-          initializeWithAuthMethods(["devin-browser"]),
-        ).pipe(Effect.flip),
-      );
-
-      expect(error).toBeInstanceOf(AcpErrors.AcpRequestError);
-      expect(error.message).toContain("will not open a browser during a message send");
-      expect(error.message).toContain("Set WINDSURF_API_KEY or log in with Devin CLI");
+      expect(capturedOptions?.authPolicy).toBe("on-demand");
+      await expect(
+        Effect.runPromise(
+          capturedOptions?.validateInitializeResult?.(
+            initializeWithAuthMethods(["devin-browser"]),
+          ) ?? Effect.void,
+        ),
+      ).resolves.toBeUndefined();
     } finally {
       layerSpy.mockRestore();
       vi.unstubAllEnvs();

@@ -1027,20 +1027,22 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       timelineRootRef.current?.setAttribute("data-anchored-end-space", String(Math.round(size)));
     });
   }, [resolvedListRef]);
-  // Every run of tool calls folds into a "Ran N commands..." summary row, except
-  // the live run the working row claims: it leaves its group until it settles.
-  // Only "Thinking" claims it: under any other label the run stays in history,
-  // so a call is never hidden. Rows read just the two ids, stable while the run
-  // grows; the call itself rides on the working row, which alone re-renders.
+  // Only the Thinking indicator claims tool work. The group reads the claim's
+  // IDs and scope, and the working row alone renders the live entry.
   const liveTailClaim = resolveLiveTailClaim(rows, workingIsThinking);
   const liveToolCallGroupId = liveTailClaim?.groupId ?? null;
   const liveToolCallChunkId = liveTailClaim?.chunkId ?? null;
+  const liveToolCallEntryOnly = liveTailClaim?.entryOnly;
   const liveToolCallClaim = useMemo(
     () =>
       liveToolCallGroupId !== null && liveToolCallChunkId !== null
-        ? { groupId: liveToolCallGroupId, chunkId: liveToolCallChunkId }
+        ? {
+            groupId: liveToolCallGroupId,
+            chunkId: liveToolCallChunkId,
+            entryOnly: liveToolCallEntryOnly,
+          }
         : null,
-    [liveToolCallGroupId, liveToolCallChunkId],
+    [liveToolCallGroupId, liveToolCallChunkId, liveToolCallEntryOnly],
   );
   const firstUserMessageId = useMemo(() => {
     for (const row of rows) {
@@ -1828,10 +1830,12 @@ export const MessagesTimeline = memo(function MessagesTimeline({
           // Creation milestones are reserved for the end-of-turn recap card.
           // The provider's actual Synara MCP tool rows remain visible here.
           // Handoff boundaries render as the divider above, not as work rows.
-          // The run the working indicator wears is left to it until it settles.
+          // The call the working indicator wears is left to it; the rest of its
+          // run stays here, folded into a summary the reader can open.
           const groupedEntries = withoutLiveToolCallRun(
             standaloneWorkGroupListEntries(row.groupedEntries),
             groupId === liveToolCallGroupId ? liveToolCallChunkId : null,
+            liveToolCallEntryOnly,
           );
           if (groupedEntries.length === 0) {
             return null;
@@ -2323,12 +2327,14 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         (() => {
           const messageText = resolveAssistantMessageDisplayText(row);
           const buildWorkDisplay = (allWorkEntries: WorkLogEntry[], workGroupId: string | null) => {
-            // The run the working indicator wears is left to it until it settles.
+            // The call the working indicator wears is left to it; the rest of its
+            // run stays here, folded into a summary the reader can open.
             const workEntries = withoutLiveToolCallRun(
               allWorkEntries,
               workGroupId !== null && workGroupId === liveToolCallGroupId
                 ? liveToolCallChunkId
                 : null,
+              liveToolCallEntryOnly,
             );
             const displayEntries = workEntries.filter((entry) => !entry.synaraThreadCreation);
             const toolEntries = displayEntries.filter((entry) => entry.tone === "tool");
@@ -3194,6 +3200,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       firstUserMessageId,
       highlightedMessageId,
       liveToolCallChunkId,
+      liveToolCallEntryOnly,
       liveToolCallGroupId,
       pinnedMessageIds,
       settledTurnCollapseTransitions,
@@ -3217,6 +3224,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       firstUserMessageId,
       highlightedMessageId,
       liveToolCallChunkId,
+      liveToolCallEntryOnly,
       liveToolCallGroupId,
       pinnedMessageIds,
       settledTurnCollapseTransitions,
@@ -3833,6 +3841,8 @@ const UserImageAttachmentThumbnail = memo(function UserImageAttachmentThumbnail(
           ref={imageRef}
           src={imageSrc}
           alt={props.image.name}
+          loading="lazy"
+          decoding="async"
           className="size-full object-cover"
           onLoad={(event) => {
             if (onImageLoad(event)) props.onTimelineImageLoad();
@@ -4229,8 +4239,7 @@ const UserMessageBody = memo(function UserMessageBody(props: {
   );
 });
 
-// An answered agent question: the question as a left bubble and the submitted
-// answer as a right bubble, both dashed so they read as part of the agent's run.
+// Show answered agent questions inline with the run that requested them.
 function UserInputExchange(props: {
   items: ReadonlyArray<WorkLogUserInputExchangeItem>;
   chatTypographyStyle: CSSProperties;
@@ -4241,31 +4250,47 @@ function UserInputExchange(props: {
 
   return (
     <div className="flex min-w-0 flex-col gap-2 py-0.5">
-      {props.items.map((item) => (
-        <div key={item.id} className="flex min-w-0 flex-col gap-2">
-          <div className={cn(USER_INPUT_EXCHANGE_BUBBLE_CLASS_NAME, "self-start")}>
-            <p className={MUTED_LABEL_TEXT_CLASS_NAME} style={props.labelStyle}>
-              {item.header}
-            </p>
-            <p className="whitespace-pre-wrap break-words" style={props.chatTypographyStyle}>
-              {item.question}
-            </p>
-            {item.options.length > 0 ? (
-              <p className="text-muted-foreground" style={props.labelStyle}>
-                {item.options.join(" · ")}
+      {props.items.map((item) => {
+        // Antigravity choice activities can store the question as both title and body.
+        const compact =
+          item.answer !== null &&
+          item.options.length > 0 &&
+          item.header.trim() === item.question.trim();
+        const answer = (
+          <p className="whitespace-pre-wrap break-words" style={props.answerTypographyStyle}>
+            {item.answer ?? t("chat:noAnswer")}
+          </p>
+        );
+        return (
+          <div key={item.id} className="flex min-w-0 flex-col gap-2">
+            <div className={cn(USER_INPUT_EXCHANGE_BUBBLE_CLASS_NAME, "self-start")}>
+              {!compact && (
+                <p className={MUTED_LABEL_TEXT_CLASS_NAME} style={props.labelStyle}>
+                  {item.header}
+                </p>
+              )}
+              <p className="whitespace-pre-wrap break-words" style={props.chatTypographyStyle}>
+                {item.question}
               </p>
-            ) : null}
+              {compact
+                ? answer
+                : item.options.length > 0 && (
+                    <p className="text-muted-foreground" style={props.labelStyle}>
+                      {item.options.join(" · ")}
+                    </p>
+                  )}
+            </div>
+            {!compact && (
+              <div className={cn(USER_INPUT_EXCHANGE_BUBBLE_CLASS_NAME, "self-end")}>
+                <p className={MUTED_LABEL_TEXT_CLASS_NAME} style={props.labelStyle}>
+                  {t("chat:answer")}
+                </p>
+                {answer}
+              </div>
+            )}
           </div>
-          <div className={cn(USER_INPUT_EXCHANGE_BUBBLE_CLASS_NAME, "self-end")}>
-            <p className={MUTED_LABEL_TEXT_CLASS_NAME} style={props.labelStyle}>
-              {t("chat:answer")}
-            </p>
-            <p className="whitespace-pre-wrap break-words" style={props.answerTypographyStyle}>
-              {item.answer ?? t("chat:noAnswer")}
-            </p>
-          </div>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }

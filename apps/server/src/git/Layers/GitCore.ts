@@ -41,10 +41,6 @@ import { decodeJsonResult } from "@synara/shared/schemaJson";
 import { GitCheckoutDirtyWorktreeError, GitCommandError } from "../Errors.ts";
 import { parseGitBlamePorcelain } from "../gitBlameParsing.ts";
 import {
-  cloneWorktreeDependencies,
-  DEPENDENCY_CLONE_PATHSPECS,
-} from "../worktreeDependencyClone.ts";
-import {
   countTextFileLines,
   normalizeConfiguredMergeBranch,
   parseGitStatusPorcelain,
@@ -1668,8 +1664,13 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         return branchLastCommit;
       });
 
-    const readStatusDetails = (cwd: string, refreshUpstream: boolean) =>
+    const readStatusDetails = (
+      cwd: string,
+      refreshUpstream: boolean,
+      options: { readonly includeRepoMetadata?: boolean } = {},
+    ) =>
       Effect.gen(function* () {
+        const includeRepoMetadata = options.includeRepoMetadata ?? true;
         const operation = "GitCore.statusDetails.isInsideWorkTree";
         const args = ["rev-parse", "--is-inside-work-tree"] as const;
         const isInsideWorkTree = yield* executeGit(operation, cwd, args, {
@@ -1718,9 +1719,6 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         const parsedStatus = parseGitStatusPorcelain(statusStdout);
         const branch = parsedStatus.branch;
         const upstreamRef = parsedStatus.upstreamRef;
-        let upstreamBranch: string | null = null;
-        let aheadCount = parsedStatus.aheadCount;
-        let behindCount = parsedStatus.behindCount;
         const {
           hasWorkingTreeChanges,
           hasTrackedDeletion,
@@ -1729,52 +1727,102 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           untrackedFilesWithoutNumstat,
         } = parsedStatus;
 
-        if (branch && upstreamRef) {
-          upstreamBranch = yield* runGitStdout(
-            "GitCore.statusDetails.upstreamMergeBranch",
-            cwd,
-            ["config", "--get", `branch.${branch}.merge`],
-            true,
-          ).pipe(
-            Effect.map(normalizeConfiguredMergeBranch),
-            Effect.catch(() => Effect.succeed(null)),
-          );
-        }
+        const needsMoveAwareCheck =
+          hasWorkingTreeChanges &&
+          untrackedFilesWithoutNumstat.size > 0 &&
+          (hasTrackedDeletion || hasUntrackedDirectory);
 
-        const configuredPrBaseBranch = branch
-          ? yield* runGitStdout(
-              "GitCore.statusDetails.configuredPrBaseBranch",
-              cwd,
-              ["config", "--get", `branch.${branch}.gh-merge-base`],
-              true,
-            ).pipe(
-              Effect.map((stdout) => stdout.trim()),
-              Effect.map((trimmed) => (trimmed.length > 0 ? trimmed : null)),
-              Effect.catch(() => Effect.succeed(null)),
-            )
-          : null;
-
-        if (!upstreamRef && branch) {
-          aheadCount = yield* computeAheadCountAgainstBase(cwd, branch).pipe(
-            Effect.catch(() => Effect.succeed(0)),
-          );
-          behindCount = 0;
-        }
-
-        // Repo-level metadata for the status panel: whether an `origin` remote is configured
-        // and whether the current branch is the repo's default branch. Resolved from the same
-        // helpers `listGitBranches` uses so the two stay consistent; each lookup degrades to a
-        // safe default on failure so it never breaks the status read. `resolvePrimaryRemoteName`
-        // returns "origin" only when that remote exists, so it doubles as the origin check.
-        const primaryRemoteName = yield* resolvePrimaryRemoteName(cwd).pipe(
-          Effect.catch(() => Effect.succeed(null)),
+        // Run branch config, ahead-count, remote metadata, and working-tree diff
+        // stats concurrently instead of serially to minimize git subprocess latency.
+        // Skip remote/PR-base queries when `status()` does not consume them.
+        const [
+          upstreamBranch,
+          configuredPrBaseBranch,
+          aheadBehind,
+          remoteMeta,
+          moveAwareWorkingTree,
+          preloadedNumstatOutputs,
+        ] = yield* Effect.all(
+          [
+            branch && upstreamRef
+              ? runGitStdout(
+                  "GitCore.statusDetails.upstreamMergeBranch",
+                  cwd,
+                  ["config", "--get", `branch.${branch}.merge`],
+                  true,
+                ).pipe(
+                  Effect.map(normalizeConfiguredMergeBranch),
+                  Effect.catch(() => Effect.succeed(null)),
+                )
+              : Effect.succeed(null),
+            includeRepoMetadata && branch
+              ? runGitStdout(
+                  "GitCore.statusDetails.configuredPrBaseBranch",
+                  cwd,
+                  ["config", "--get", `branch.${branch}.gh-merge-base`],
+                  true,
+                ).pipe(
+                  Effect.map((stdout) => stdout.trim()),
+                  Effect.map((trimmed) => (trimmed.length > 0 ? trimmed : null)),
+                  Effect.catch(() => Effect.succeed(null)),
+                )
+              : Effect.succeed(null),
+            !upstreamRef && branch
+              ? computeAheadCountAgainstBase(cwd, branch).pipe(
+                  Effect.map((aheadCount) => ({ aheadCount, behindCount: 0 })),
+                  Effect.catch(() => Effect.succeed({ aheadCount: 0, behindCount: 0 })),
+                )
+              : Effect.succeed({
+                  aheadCount: parsedStatus.aheadCount,
+                  behindCount: parsedStatus.behindCount,
+                }),
+            includeRepoMetadata
+              ? resolvePrimaryRemoteName(cwd).pipe(
+                  Effect.catch(() => Effect.succeed(null)),
+                  Effect.flatMap(
+                    (
+                      primaryRemoteName,
+                    ): Effect.Effect<{
+                      readonly primaryRemoteName: string | null;
+                      readonly defaultBranchName: string | null;
+                    }> =>
+                      primaryRemoteName === null
+                        ? Effect.succeed({ primaryRemoteName: null, defaultBranchName: null })
+                        : resolveDefaultBranchName(cwd, primaryRemoteName).pipe(
+                            Effect.catch(() => Effect.succeed(null)),
+                            Effect.map((defaultBranchName) => ({
+                              primaryRemoteName,
+                              defaultBranchName,
+                            })),
+                          ),
+                  ),
+                )
+              : Effect.succeed({ primaryRemoteName: null, defaultBranchName: null }),
+            needsMoveAwareCheck ? readMoveAwareWorkingTreeSummary(cwd) : Effect.succeed(null),
+            hasWorkingTreeChanges && !needsMoveAwareCheck
+              ? Effect.all(
+                  [
+                    runGitNulMetadata("GitCore.statusDetails.unstagedNumstat", cwd, [
+                      "diff",
+                      "--numstat",
+                      "-z",
+                    ]),
+                    runGitNulMetadata("GitCore.statusDetails.stagedNumstat", cwd, [
+                      "diff",
+                      "--cached",
+                      "--numstat",
+                      "-z",
+                    ]),
+                  ],
+                  { concurrency: "unbounded" },
+                ).pipe(Effect.catchIf(isMissingGitCwdError, () => Effect.succeed(null)))
+              : Effect.succeed(undefined),
+          ],
+          { concurrency: "unbounded" },
         );
-        const defaultBranchName =
-          primaryRemoteName === null
-            ? null
-            : yield* resolveDefaultBranchName(cwd, primaryRemoteName).pipe(
-                Effect.catch(() => Effect.succeed(null)),
-              );
+
+        const { aheadCount, behindCount } = aheadBehind;
+        const { primaryRemoteName, defaultBranchName } = remoteMeta;
         const repoMetadata = {
           isRepo: true,
           hasOriginRemote: primaryRemoteName === "origin",
@@ -1782,12 +1830,6 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             branch !== null && defaultBranchName !== null && branch === defaultBranchName,
         } as const;
 
-        const moveAwareWorkingTree =
-          hasWorkingTreeChanges &&
-          untrackedFilesWithoutNumstat.size > 0 &&
-          (hasTrackedDeletion || hasUntrackedDirectory)
-            ? yield* readMoveAwareWorkingTreeSummary(cwd)
-            : null;
         if (moveAwareWorkingTree) {
           return {
             ...repoMetadata,
@@ -1803,22 +1845,44 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           };
         }
 
-        const numstatOutputs = yield* Effect.all(
-          [
-            runGitNulMetadata("GitCore.statusDetails.unstagedNumstat", cwd, [
-              "diff",
-              "--numstat",
-              "-z",
-            ]),
-            runGitNulMetadata("GitCore.statusDetails.stagedNumstat", cwd, [
-              "diff",
-              "--cached",
-              "--numstat",
-              "-z",
-            ]),
-          ],
-          { concurrency: "unbounded" },
-        ).pipe(Effect.catchIf(isMissingGitCwdError, () => Effect.succeed(null)));
+        if (!hasWorkingTreeChanges) {
+          return {
+            ...repoMetadata,
+            branch,
+            upstreamRef,
+            upstreamBranch,
+            configuredPrBaseBranch,
+            hasWorkingTreeChanges: false,
+            workingTree: {
+              files: [],
+              insertions: 0,
+              deletions: 0,
+            },
+            hasUpstream: upstreamRef !== null,
+            aheadCount,
+            behindCount,
+          };
+        }
+
+        const numstatOutputs =
+          preloadedNumstatOutputs !== undefined
+            ? preloadedNumstatOutputs
+            : yield* Effect.all(
+                [
+                  runGitNulMetadata("GitCore.statusDetails.unstagedNumstat", cwd, [
+                    "diff",
+                    "--numstat",
+                    "-z",
+                  ]),
+                  runGitNulMetadata("GitCore.statusDetails.stagedNumstat", cwd, [
+                    "diff",
+                    "--cached",
+                    "--numstat",
+                    "-z",
+                  ]),
+                ],
+                { concurrency: "unbounded" },
+              ).pipe(Effect.catchIf(isMissingGitCwdError, () => Effect.succeed(null)));
         if (numstatOutputs === null) {
           return NON_REPOSITORY_STATUS_DETAILS;
         }
@@ -1958,7 +2022,9 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
 
     const status: GitCoreShape["status"] = (input) =>
       Effect.gen(function* () {
-        const details = yield* readStatusDetails(input.cwd, false);
+        const details = yield* readStatusDetails(input.cwd, false, {
+          includeRepoMetadata: false,
+        });
         if (details.hasUpstream) {
           yield* scheduleStatusUpstreamRefresh(input.cwd);
         }
@@ -3424,7 +3490,6 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           ...GIT_MUTATION_OPTIONS,
           fallbackErrorMessage: "git worktree add failed",
         });
-        yield* seedWorktreeDependencies(input.cwd, worktreePath);
 
         return {
           worktree: {
@@ -3445,46 +3510,6 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             !entry.startsWith(`..${nodePath.sep}`) &&
             !entry.split(/[\\/]/u).includes(".."),
         );
-
-    // Best effort: a new worktree starts without ignored dependency trees, so
-    // seed them from the checkout it came from (see worktreeDependencyClone).
-    // Failures only cost the speedup; worktree creation never fails here.
-    const seedWorktreeDependencies = (sourceCwd: string, worktreePath: string) =>
-      process.platform !== "darwin"
-        ? Effect.void
-        : Effect.gen(function* () {
-            const trackedPaths = yield* executeGit(
-              "GitCore.seedWorktreeDependencies.list",
-              worktreePath,
-              ["ls-files", "-z", "--", ...DEPENDENCY_CLONE_PATHSPECS],
-              { maxOutputBytes: WORKTREE_TRANSFER_MAX_OUTPUT_BYTES },
-            ).pipe(Effect.map((result) => parseNullSeparatedPaths(result.stdout)));
-            const startedAt = Date.now();
-            const result = yield* Effect.tryPromise({
-              try: (signal) =>
-                cloneWorktreeDependencies({
-                  sourceRoot: sourceCwd,
-                  worktreeRoot: worktreePath,
-                  trackedPaths,
-                  signal,
-                }),
-              catch: (cause) => cause,
-            });
-            yield* Effect.logDebug(
-              `GitCore.seedWorktreeDependencies: ${
-                result.kind === "cloned"
-                  ? `cloned ${result.cloned}, failed ${result.failed}`
-                  : `skipped (${result.reason})`
-              } in ${Date.now() - startedAt}ms for ${worktreePath}`,
-            );
-          }).pipe(
-            Effect.catch((cause) =>
-              Effect.logWarning(
-                `GitCore.seedWorktreeDependencies: could not seed dependencies for ${worktreePath}`,
-                cause,
-              ),
-            ),
-          );
 
     const updateHashFromFile = async (
       hash: ReturnType<typeof createHash>,
@@ -4063,9 +4088,6 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             ),
           );
         }
-        // After copy-changes, so an uncommitted lockfile edit copied from the
-        // source checkout still matches the tree being cloned.
-        yield* seedWorktreeDependencies(input.copyChangesFrom ?? input.cwd, worktreePath);
 
         return {
           worktree: {

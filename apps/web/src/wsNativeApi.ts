@@ -30,8 +30,6 @@ import {
   type AuthSessionState,
   type AuthWebSocketTokenResult,
   type ExternalMcpCreateIntegrationInput,
-  type ExternalMcpCreateIntegrationResult,
-  type ExternalMcpIntegration,
   type ExternalMcpRefreshPairingInput,
   type ExternalMcpRevokeIntegrationInput,
   type McpConnectorConnectInput,
@@ -52,6 +50,7 @@ import {
   ServerVoiceTranscriptionResult,
   type TerminalEvent,
   ORCHESTRATION_WS_CHANNELS,
+  WS_FILESYSTEM_CREATE_FOLDER_CAPABILITY,
   ORCHESTRATION_WS_METHODS,
   type ContextMenuItem,
   type NativeApi,
@@ -70,7 +69,6 @@ import {
   COMPUTER_WS_METHODS,
   type ComputerEvent,
 } from "@synara/contracts";
-import { VOICE_TRANSCRIPTION_UPLOAD_ROUTE_PATH } from "@synara/shared/binaryTransfer";
 import { Schema } from "effect";
 
 import { showConfirmDialogFallback } from "./confirmDialogFallback";
@@ -405,6 +403,22 @@ export function onServerWelcome(listener: (payload: WsWelcomePayload) => void): 
  * Subscribe to server config update events. Replays the latest update for
  * late subscribers to avoid missing config validation feedback.
  */
+export function readLatestServerConfigSnapshot() {
+  return instance?.transport.getLatestServerConfigSnapshot() ?? null;
+}
+
+export function waitForInitialServerConfigSnapshot(timeoutMs?: number) {
+  return instance?.transport.waitForInitialServerConfigSnapshot(timeoutMs) ?? null;
+}
+
+export function readLatestServerSettingsSnapshot() {
+  return instance?.transport.getLatestServerSettingsSnapshot() ?? null;
+}
+
+export function waitForInitialServerSettingsSnapshot(timeoutMs?: number) {
+  return instance?.transport.waitForInitialServerSettingsSnapshot(timeoutMs) ?? null;
+}
+
 export function onServerConfigUpdated(
   listener: (payload: ServerConfigUpdatedPayload) => void,
 ): () => void {
@@ -591,6 +605,12 @@ export function createWsNativeApi(): NativeApi {
           return showExecutionFolderPicker({
             label: context?.execution.label ?? "this computer",
             browse: (input) => executionRequest(WS_METHODS.filesystemBrowse, input),
+            ...(readWsServerCapabilities()?.includes(WS_FILESYSTEM_CREATE_FOLDER_CAPABILITY)
+              ? {
+                  createFolder: (input) =>
+                    executionRequest(WS_METHODS.filesystemCreateFolder, input),
+                }
+              : {}),
           });
         }
         if (!window.desktopBridge) return null;
@@ -669,6 +689,7 @@ export function createWsNativeApi(): NativeApi {
       onProvisionProgress: projectProvisionProgressListeners.subscribe,
     },
     filesystem: {
+      createFolder: (input) => executionRequest(WS_METHODS.filesystemCreateFolder, input),
       browse: (input) => executionRequest(WS_METHODS.filesystemBrowse, input),
     },
     studio: {

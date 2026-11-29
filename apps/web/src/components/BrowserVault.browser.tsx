@@ -133,9 +133,8 @@ describe("browser saved logins", () => {
     await render(<BrowserCookieImport api={api} destination={destination} />);
     await page.getByRole("button", { name: "Import browser cookies" }).click();
     await expect.element(page.getByRole("button", { name: "Import for this site" })).toBeEnabled();
-    const scope = document.querySelector<HTMLSelectElement>('[aria-label="Cookie import scope"]')!;
-    scope.value = "profile";
-    scope.dispatchEvent(new Event("change", { bubbles: true }));
+    await page.getByRole("combobox", { name: "Cookie import scope" }).click();
+    await page.getByRole("option", { name: "All sites in this profile" }).click();
     await expect.element(page.getByRole("button", { name: "Import all sites" })).toBeDisabled();
     await page.getByRole("checkbox").click();
     await page.getByRole("button", { name: "Import all sites" }).click();
@@ -198,6 +197,29 @@ describe("browser saved logins", () => {
     await expect.element(page.getByRole("status")).toHaveTextContent(message);
     await expect.element(page.getByRole("status")).not.toHaveTextContent("Windows");
   });
+  it("keeps Saved logins available when browser cookie import is disabled", async () => {
+    state = { ...state, cookieImportAvailable: false };
+    await render(
+      <>
+        <BrowserVaultButton
+          destination={{
+            threadId: ThreadId.makeUnsafe("thread"),
+            tabId: "tab",
+            origin: "https://example.test",
+          }}
+        />
+        <BrowserVaultDialog />
+      </>,
+    );
+    await page.getByRole("button", { name: "Saved logins", exact: true }).click();
+    await expect
+      .element(page.getByRole("switch", { name: "Offer to save passwords" }))
+      .toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Import browser cookies" }))
+      .not.toBeInTheDocument();
+  });
+
   it("requires the master password for reveal and hides the secret on blur", async () => {
     state = {
       ...state,

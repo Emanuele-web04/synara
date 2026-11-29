@@ -37,7 +37,7 @@ function commandEntry(
   id: string,
   command: string,
   toolStatus: "running" | "completed" | "failed" = "completed",
-): TimelineEntry {
+): Extract<TimelineEntry, { kind: "work" }> {
   return {
     id: `entry-${id}`,
     kind: "work",
@@ -150,14 +150,15 @@ function workingToolCallText(): string | null | undefined {
   return workingIndicator()?.querySelector("[data-working-tool-call='true']")?.textContent;
 }
 
-// With the indicator showing, the live run leaves the transcript: the indicator
-// wears its running call, and the earlier calls wait until the run settles.
+// With the indicator showing, only its own call leaves the transcript. The rest
+// of the run stays reachable: the earlier call renders as its row (or sits behind
+// the run's summary), so work stays inspectable while it runs.
 async function expectIndicatorWearingNewestCall(): Promise<void> {
   const [earlierCommand, newestCommand] = LIVE_COMMANDS as [string, string];
   await expect.poll(workingToolCallText).toContain(newestCommand);
   expect(workingIndicator()?.dataset.workingState).toBe("tool-call");
   expect(document.body.textContent?.split(newestCommand)).toHaveLength(2);
-  expect(document.body.textContent ?? "").not.toContain(earlierCommand);
+  expect(isVisibleOutsideClosedDisclosure(earlierCommand)).toBe(true);
 }
 
 // Without a working row nothing is live: the tail run folds to its summary like
@@ -175,6 +176,57 @@ async function expectTailRunSettled(label = "Ran 2 commands"): Promise<HTMLButto
 describe("MessagesTimeline tool group collapse", () => {
   afterEach(() => {
     document.body.innerHTML = "";
+  });
+
+  it("keeps one Codex tool summary across reasoning updates while a command runs", async () => {
+    const reasoning = (id: string): Extract<TimelineEntry, { kind: "work" }>["entry"] => ({
+      id,
+      createdAt: "2026-03-17T19:12:28.000Z",
+      activityKind: "task.progress",
+      label: "Reasoning trace",
+      detail: "Checking the provider boundary.",
+      tone: "tool",
+      toolCallId: id,
+    });
+    const workEntries = deriveAgentActivityTimelineState(
+      [
+        commandEntry("first", "bun run lint").entry,
+        commandEntry("second", "bun run typecheck").entry,
+        reasoning("reasoned"),
+        commandEntry("third", "node scripts/check.mjs").entry,
+        commandEntry("fourth", "node scripts/tail.mjs", "running").entry,
+        reasoning("latest-reasoning"),
+      ],
+      "codex",
+    ).timelineWorkEntries;
+    const screen = await render(
+      <ToolGroupCollapseTimeline
+        isWorking
+        timelineEntries={[
+          assistantEntry("preamble", "I’ll check the provider boundary.", false),
+          ...workEntries.map((entry) => ({
+            kind: "work" as const,
+            id: entry.id,
+            createdAt: entry.createdAt,
+            entry,
+          })),
+        ]}
+      />,
+      { container: createTimelineHost() },
+    );
+    try {
+      const summary = screen.getByRole("button", { name: "Ran 3 commands", exact: true });
+      await expect.element(summary).toBeVisible();
+      await expect.poll(workingToolCallText).toContain("node scripts/tail.mjs");
+      await summary.click();
+      await expect.element(screen.getByText("bun run lint", { exact: true })).toBeVisible();
+      await expect
+        .element(screen.getByText("node scripts/check.mjs", { exact: true }))
+        .toBeVisible();
+      expect(document.body.textContent?.split("node scripts/tail.mjs")).toHaveLength(2);
+    } finally {
+      await screen.unmount();
+    }
   });
 
   it("folds background work with its turn, preserves both answers and reveals the command on demand", async () => {
@@ -394,6 +446,64 @@ describe("MessagesTimeline tool group collapse", () => {
     await expect.element(screen.getByText("Amber · Blue", { exact: true })).toBeVisible();
     expect(isVisibleOutsideClosedDisclosure("Which accent color?")).toBe(true);
     expect(isVisibleOutsideClosedDisclosure("Amber")).toBe(true);
+  });
+
+  it("shows an answered Antigravity choice with the question only once", async () => {
+    const turnId = TurnId.makeUnsafe("antigravity-choice");
+    const question = "Which fruit should I use?";
+    const activities: OrchestrationThreadActivity[] = [
+      {
+        id: EventId.makeUnsafe("fruit-question"),
+        turnId,
+        createdAt: "2026-03-17T19:12:21.000Z",
+        sequence: 1,
+        kind: "user-input.requested",
+        tone: "info",
+        summary: "User input requested",
+        payload: {
+          requestId: "fruit",
+          questions: [
+            {
+              id: "q1",
+              customAnswerId: "q1_other",
+              header: question,
+              question,
+              options: [
+                { value: "1", label: "Apple", description: "Apple" },
+                { value: "2", label: "Pear", description: "Pear" },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        id: EventId.makeUnsafe("fruit-answer"),
+        turnId,
+        createdAt: "2026-03-17T19:12:22.000Z",
+        sequence: 2,
+        kind: "user-input.resolved",
+        tone: "info",
+        summary: "User input submitted",
+        payload: { requestId: "fruit", answers: { q1: "2" } },
+      },
+    ];
+    const host = createTimelineHost();
+    const screen = await render(
+      <ToolGroupCollapseTimeline
+        timelineEntries={deriveTimelineEntries([], [], deriveWorkLogEntries(activities, turnId))}
+        settled
+      />,
+      { container: host },
+    );
+    try {
+      await expect.element(screen.getByText("Pear", { exact: true })).toBeVisible();
+      expect(screen.getByText(question, { exact: true }).elements()).toHaveLength(1);
+      expect(screen.getByText("Apple · Pear", { exact: true }).elements()).toHaveLength(0);
+      expect(screen.getByText("Answer", { exact: true }).elements()).toHaveLength(0);
+    } finally {
+      await screen.unmount();
+      host.remove();
+    }
   });
 
   it("keeps the original updates reachable from a compacted legacy reasoning row", async () => {
@@ -698,7 +808,8 @@ describe("MessagesTimeline tool group collapse", () => {
         expect(document.body.textContent ?? "").not.toContain(command);
       }
 
-      // The run after the thinking boundary is the live tail the indicator claims.
+      // The run after the thinking boundary stays in the transcript while the
+      // indicator wears only its newest running call.
       await expectIndicatorWearingNewestCall();
     } finally {
       await screen.unmount();
@@ -723,15 +834,18 @@ describe("MessagesTimeline tool group collapse", () => {
       await expectIndicatorWearingNewestCall();
       const toolLineHeight = workingIndicator()!.getBoundingClientRect().height;
 
-      // Finished calls stay claimed: no row pops into history between calls.
+      // Every call finished: the run folds into its closed summary while the
+      // indicator reads a plain "Thinking". The work never pops in and out of
+      // history between calls.
       await screen.rerender(
         <ToolGroupCollapseTimeline timelineEntries={entries("completed")} isWorking />,
       );
       await expect.poll(() => workingIndicator()?.textContent).toBe("Thinking");
-      expect(findSummaryTrigger("Ran 2 commands")).toBeNull();
+      await expect.poll(() => findSummaryTrigger("Ran 2 commands") !== null).toBe(true);
+      expect(findSummaryTrigger("Ran 2 commands")!.getAttribute("aria-expanded")).toBe("false");
 
-      // New text settles the run behind its summary; the indicator keeps reading
-      // a plain "Thinking", without an icon.
+      // New text keeps the run behind the same summary; the indicator keeps
+      // reading a plain "Thinking", without an icon.
       await screen.rerender(
         <ToolGroupCollapseTimeline
           timelineEntries={[
@@ -742,6 +856,7 @@ describe("MessagesTimeline tool group collapse", () => {
         />,
       );
       await expect.poll(() => findSummaryTrigger("Ran 2 commands") !== null).toBe(true);
+      expect(findSummaryTrigger("Ran 2 commands")!.getAttribute("aria-expanded")).toBe("false");
       await expect.poll(() => workingIndicator()?.textContent).toBe("Thinking");
       expect(workingIndicator()!.querySelector("svg")).toBeNull();
       expect(workingIndicator()!.getBoundingClientRect().height).toBe(toolLineHeight);

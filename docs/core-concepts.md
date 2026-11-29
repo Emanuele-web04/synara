@@ -180,6 +180,18 @@ Git repositories unlock the complete delivery workflow:
 Non-Git folders can still be useful for simpler work, but they do not provide the same isolation and
 review guarantees.
 
+When adding a project, type a source path, a **Clone into** destination, or an additional
+folder path on the selected computer to see matching folders. Tab completes a unique folder
+or the shared prefix; Shift+Tab moves focus back.
+In the host folder picker, Tab and **Go** resolve relative paths from the displayed folder.
+When available, **New folder** creates a child there. Creating that folder does not add a
+project until you confirm the project dialog. Paths that start or end with whitespace cannot
+be registered as project folders.
+The **GitHub** source clones and registers a project on the selected computer, using
+GitHub access configured there. An unavailable computer or a server without clone
+support shows an explanation instead of silently cloning on another computer.
+Cancellation recovery keeps an already registered project available; it does not open a chat.
+
 A project can also span several folders, such as a frontend, an API, and a shared package that
 change together. Add them under **Source folders** when you create the project, or later from
 **Edit project**. One folder is the primary folder: it is the project's working directory and keeps
@@ -189,7 +201,7 @@ Multi-folder projects have these limits for now:
 
 - Worktree mode isolates only the primary folder. The chat works in a worktree of the primary
   folder, while the other folders are edited directly.
-- Only Codex and Claude can be granted the extra folders. Other providers refuse the chat instead
+- Codex, Claude and Antigravity can be granted the extra folders. Other providers refuse the chat instead
   of silently working without them.
 - **Edit project** adds and removes the other folders; the primary folder moves only with
   **Change project path**. A running chat picks up the new folder set on its next turn.
@@ -214,7 +226,9 @@ task when the work needs a different owner, branch, or review boundary.
 
 Finished work folds into a compact **Worked for** disclosure above the final answer. Expand it
 to read the tools and full narration; turning off finished-turn folding keeps the work visible.
-Active turns show **Working for** with a live duration. These labels use the chat font size and
+Active turns show **Working for** with a live duration. The running call sits in the working
+indicator, while the rest of the current run stays in the transcript as a summary you can expand
+to read its commands, reasoning, and details. These labels use the chat font size and
 keep the divider below the label, without model badges or completion icons.
 **Stopped by you** requires a request explicitly marked as user Stop, followed by an interrupted
 outcome for that turn. Agent, automatic, steering, and historical interruptions without that actor
@@ -269,7 +283,10 @@ pages, your session, or your files, or open windows or dialogs, and the page's f
 scripts, fonts, and images are blocked. WebRTC entry points are removed before page scripts.
 A visual that tries to navigate
 stops and offers **Reload**: the desktop app refuses the navigation before the request. HTML
-execution is disabled in plain browsers; use native component specs there instead. HTML pages
+execution also works in connected-computer chats inside the desktop app: the owning computer
+supplies the document, and the desktop controller's navigation guard protects its frame.
+Execution is disabled in plain browsers, including browser-hosted connected-computer chats;
+use native component specs there instead. HTML pages
 cannot open external links through the host. Hover
 a page to copy its source or reload it. Each page is limited to 256 KiB and each component spec to
 64 KiB, and a turn can show at most six visuals. A turn you stop after it showed a visual ends with the stop line below that
@@ -506,6 +523,10 @@ The intended loop is:
 Create PR can include uncommitted changes and create a feature branch from the default branch.
 When you supply a PR title, Synara also uses it as the commit message unless a separate commit
 message was supplied. Providing both the title and description skips text generation for this flow.
+
+By default, the description of a pull request Synara creates ends with a "Created with Synara"
+link. Turn this off with **Add Synara attribution** in Settings. Synara never adds it twice and
+never edits an existing pull request; commits and branch names are not changed.
 
 Failed commit, push, and PR actions show the failed step and a copyable error until dismissed.
 Each action keeps its own error details when you switch workspaces and start another action.
