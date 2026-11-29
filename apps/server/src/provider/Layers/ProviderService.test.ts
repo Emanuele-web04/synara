@@ -11759,3 +11759,171 @@ claudeIdleStopFence.layer("ProviderServiceLive conditional Claude idle Stop fenc
     }),
   );
 });
+
+const idleLruCap = makeProviderServiceLayer({
+  runtimeIdleStopMs: 60_000,
+  maxIdleRuntimes: 2,
+});
+idleLruCap.layer("ProviderServiceLive idle LRU runtime cap", (it) => {
+  it.effect(
+    "hibernates oldest idle resumable provider runtimes beyond cap and seamlessly resumes on next turn",
+    () =>
+      Effect.gen(function* () {
+        const provider = yield* ProviderService;
+        const oldestThread = asThreadId("thread-lru-1");
+        const middleThread = asThreadId("thread-lru-2");
+        const newestThread = asThreadId("thread-lru-3");
+
+        for (const threadId of [oldestThread, middleThread, newestThread]) {
+          yield* provider.startSession(threadId, {
+            provider: "codex",
+            threadId,
+            runtimeMode: "full-access",
+          });
+          yield* idleLruCap.codex.waitForRuntimeSubscribers();
+          idleLruCap.codex.updateSession(threadId, (session) => ({
+            ...session,
+            resumeCursor: { resume: `cursor-${threadId}` },
+          }));
+          idleLruCap.codex.emit({
+            type: "turn.completed",
+            eventId: asEventId(`lru-complete-${threadId}`),
+            provider: "codex",
+            createdAt: new Date().toISOString(),
+            threadId,
+            turnId: asTurnId(`turn-${threadId}`),
+            payload: { state: "completed" },
+          });
+        }
+
+        // Stop the oldest idle session promptly and leave the two newer sessions warm.
+        yield* waitUntilEffect(
+          () => idleLruCap.codex.adapter.hasSession(oldestThread).pipe(Effect.map((has) => !has)),
+          1_000,
+          10,
+          "oldest idle provider runtime hibernated",
+        );
+        assert.isTrue(yield* idleLruCap.codex.adapter.hasSession(middleThread));
+        assert.isTrue(yield* idleLruCap.codex.adapter.hasSession(newestThread));
+
+        // Sending a turn to the hibernated thread transparently recovers it.
+        const resumed = yield* provider.sendTurn({
+          threadId: oldestThread,
+          input: "resume after hibernate",
+          attachments: [],
+        });
+        assert.isDefined(resumed.turnId);
+        assert.isTrue(yield* idleLruCap.codex.adapter.hasSession(oldestThread));
+
+        for (const threadId of [oldestThread, middleThread, newestThread]) {
+          yield* provider.stopSession({ threadId }).pipe(Effect.ignore);
+        }
+      }),
+  );
+
+  it.effect("never evicts a running background thread when other threads become idle", () =>
+    Effect.gen(function* () {
+      const provider = yield* ProviderService;
+      const runningThread = asThreadId("thread-lru-running");
+      const idleA = asThreadId("thread-lru-idle-a");
+      const idleB = asThreadId("thread-lru-idle-b");
+      const idleC = asThreadId("thread-lru-idle-c");
+
+      yield* provider.startSession(runningThread, {
+        provider: "codex",
+        threadId: runningThread,
+        runtimeMode: "full-access",
+      });
+      yield* idleLruCap.codex.waitForRuntimeSubscribers();
+      const activeTurn = yield* provider.sendTurn({
+        threadId: runningThread,
+        input: "keep running",
+        attachments: [],
+      });
+      idleLruCap.codex.emit({
+        type: "turn.started",
+        eventId: asEventId("lru-running-started"),
+        provider: "codex",
+        createdAt: new Date().toISOString(),
+        threadId: runningThread,
+        turnId: activeTurn.turnId,
+        payload: {},
+      });
+
+      for (const threadId of [idleA, idleB, idleC]) {
+        yield* provider.startSession(threadId, {
+          provider: "codex",
+          threadId,
+          runtimeMode: "full-access",
+        });
+        idleLruCap.codex.updateSession(threadId, (session) => ({
+          ...session,
+          resumeCursor: { resume: `cursor-${threadId}` },
+        }));
+        idleLruCap.codex.emit({
+          type: "turn.completed",
+          eventId: asEventId(`lru-bg-complete-${threadId}`),
+          provider: "codex",
+          createdAt: new Date().toISOString(),
+          threadId,
+          turnId: asTurnId(`turn-${threadId}`),
+          payload: { state: "completed" },
+        });
+      }
+
+      // idleA is hibernated by LRU, while the running background thread stays live.
+      yield* waitUntilEffect(
+        () => idleLruCap.codex.adapter.hasSession(idleA).pipe(Effect.map((has) => !has)),
+        1_000,
+        10,
+        "idleA hibernated while running thread untouched",
+      );
+      assert.isTrue(yield* idleLruCap.codex.adapter.hasSession(runningThread));
+
+      for (const threadId of [runningThread, idleA, idleB, idleC]) {
+        yield* provider.stopSession({ threadId }).pipe(Effect.ignore);
+      }
+    }),
+  );
+});
+
+const idleLruZero = makeProviderServiceLayer({
+  runtimeIdleStopMs: 60_000,
+  maxIdleRuntimes: 0,
+});
+idleLruZero.layer("ProviderServiceLive idle LRU cap zero", (it) => {
+  it.effect("immediately hibernates a newly idle resumable runtime when maxIdleRuntimes is 0", () =>
+    Effect.gen(function* () {
+      const provider = yield* ProviderService;
+      const threadId = asThreadId("thread-lru-zero");
+
+      yield* provider.startSession(threadId, {
+        provider: "codex",
+        threadId,
+        runtimeMode: "full-access",
+      });
+      yield* idleLruZero.codex.waitForRuntimeSubscribers();
+      idleLruZero.codex.updateSession(threadId, (session) => ({
+        ...session,
+        resumeCursor: { resume: "cursor-zero" },
+      }));
+      idleLruZero.codex.emit({
+        type: "turn.completed",
+        eventId: asEventId("lru-zero-complete"),
+        provider: "codex",
+        createdAt: new Date().toISOString(),
+        threadId,
+        turnId: asTurnId("turn-zero"),
+        payload: { state: "completed" },
+      });
+
+      yield* waitUntilEffect(
+        () => idleLruZero.codex.adapter.hasSession(threadId).pipe(Effect.map((has) => !has)),
+        1_000,
+        10,
+        "newly idle runtime hibernated when maxIdleRuntimes is 0",
+      );
+      yield* provider.stopSession({ threadId }).pipe(Effect.ignore);
+    }),
+  );
+});
