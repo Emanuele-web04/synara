@@ -22,6 +22,52 @@ import type { WhatsNewEntry } from "./logic";
 
 export const WHATS_NEW_ENTRIES: readonly WhatsNewEntry[] = [
   {
+    version: "1.7.0",
+    date: "Nov 29",
+    features: [
+      {
+        id: "lighter-multitasking",
+        title: "Less memory with multiple active chats",
+        description:
+          "In an Apple Silicon benchmark with 10 chats and 4 streaming, total resident memory fell from 2.31 GB to 1.78 GB (23%). With 5 chats and 3 streaming it fell from 1.93 GB to 1.66 GB (14%).",
+        details:
+          "Synara does less rendering for hidden terminals and chats, reuses diff workers, and parks older idle provider sessions. These measurements used a scripted provider fixture and report RAM use during streaming.",
+      },
+      {
+        id: "synara-design",
+        title: "Design alongside your agent with Synara Alto (Pro)",
+        description:
+          "Ask an agent to create or edit a design, then work on the same canvas beside your chat or in the full editor. Organize designs into pages and frames, edit layers, leave comments, and export to PNG or PDF.",
+      },
+      {
+        id: "responsive-ios-simulator",
+        title: "More responsive iOS Simulator controls",
+        description:
+          "Drags follow your pointer in the live Simulator pane, and the video stream can recover without restarting the encoder. Device actions that leave the screen unchanged avoid a redundant settle wait.",
+      },
+      {
+        id: "open-code-and-hub-subagents",
+        title: "OpenCode subagent threads and more reliable Hub updates",
+        description:
+          "OpenCode tasks open as child threads in Subagents. Hubs avoid premature interruption notices and duplicate batch summaries, and coordinators can pick up late Git worker reports from the Library.",
+      },
+      {
+        id: "projects-and-chat-controls",
+        title: "Easier project setup and more control over chats",
+        description:
+          "Create a folder in the project picker or clone from GitHub onto a connected computer. Assign shortcuts to jump to open chat tabs 1–9, cap generated titles at 3–8 words, and choose square window corners with the custom title bar.",
+        details:
+          "New chat tabs use the project's defaults. The terminal opens directly and the split-view chat picker can filter by chat title or project.",
+      },
+      {
+        id: "browser-and-provider-reliability",
+        title: "Better browser and provider recovery",
+        description:
+          "Compatible browser sign-ins survive a clean desktop quit, and HTML visuals work in connected-computer chats inside the desktop app. This release also fixes stuck Claude background indicators, duplicate Antigravity answers, and Devin CLI detection in packaged builds.",
+      },
+    ],
+  },
+  {
     version: "1.6.8",
     date: "Nov 25",
     features: [
