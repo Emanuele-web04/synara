@@ -236,11 +236,10 @@ interface OpenCodeSessionContext extends OpenCodeMessageState<Part> {
   /** Human replies settled from permission.list while their permission.replied echo is pending. */
   readonly locallyResolvedPermissionIds: Set<string>;
   readonly pendingQuestions: Map<string, QuestionRequest>;
-  // The context that projected each pending permission to the UI. A child
-  // request discovered through session.children is projected on the root before
-  // its task metadata registers the child; teardown must settle it on that same
-  // context, where the durable interaction row lives.
+  // An early child request can be shown on the root before child registration.
+  // Its resolution must follow the context that originally projected it.
   readonly pendingPermissionOwners: Map<string, OpenCodeSessionContext>;
+  readonly pendingQuestionOwners: Map<string, OpenCodeSessionContext>;
   readonly relatedSessionIds: Set<string>;
   // Background subagent tasks launched via OpenCode's task tool (or the retired
   // delegate plugin). Unlike relatedSessionIds these outlive the owning turn so
@@ -1657,6 +1656,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
             context.pendingPermissions.clear();
             context.pendingQuestions.clear();
             context.pendingPermissionOwners.clear();
+            context.pendingQuestionOwners.clear();
           });
         });
       };
@@ -2489,8 +2489,8 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
         context: OpenCodeSessionContext,
         input: {
           readonly requestId: string;
-          readonly reply: "once" | "always" | "reject";
-          readonly raw: unknown;
+          readonly decision: string;
+          readonly raw?: unknown;
           readonly suppressLateRuntimeEvents: boolean;
         },
       ) {
@@ -2522,18 +2522,20 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
 
           return yield* Effect.uninterruptibleMask((restore) =>
             Effect.gen(function* () {
+              // Child registration can change native event routing after an approval is shown.
+              const owner = context.pendingPermissionOwners.get(input.requestId) ?? context;
               const emitted = yield* restore(
-                emit(context, {
+                emit(owner, {
                   ...buildEventBase({
-                    threadId: context.session.threadId,
-                    turnId: context.activeTurnId,
+                    threadId: owner.session.threadId,
+                    turnId: owner.activeTurnId,
                     requestId: input.requestId,
                     raw: input.raw,
                   }),
                   type: "request.resolved",
                   payload: {
                     requestType: mapPermissionToRequestType(claim.request.permission),
-                    decision: mapPermissionDecision(input.reply),
+                    decision: input.decision,
                   },
                 }),
               ).pipe(Effect.exit);
@@ -2563,6 +2565,27 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
             }),
           );
         }
+      });
+
+      const settlePendingQuestion = Effect.fn("settlePendingQuestion")(function* (
+        context: OpenCodeSessionContext,
+        requestId: string,
+        answers: Readonly<Record<string, string>>,
+        raw?: unknown,
+      ) {
+        const owner = context.pendingQuestionOwners.get(requestId) ?? context;
+        context.pendingQuestions.delete(requestId);
+        context.pendingQuestionOwners.delete(requestId);
+        yield* emit(owner, {
+          ...buildEventBase({
+            threadId: owner.session.threadId,
+            turnId: owner.activeTurnId,
+            requestId,
+            raw,
+          }),
+          type: "user-input.resolved",
+          payload: { answers },
+        });
       });
 
       // Registers (or returns) the child context for a native subagent session.
@@ -3281,7 +3304,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
             }
             yield* settlePendingHumanPermission(context, {
               requestId: event.properties.requestID,
-              reply: event.properties.reply,
+              decision: mapPermissionDecision(event.properties.reply),
               raw: event,
               suppressLateRuntimeEvents: false,
             });
@@ -3293,6 +3316,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
               break;
             }
             context.pendingQuestions.set(event.properties.id, event.properties);
+            context.pendingQuestionOwners.set(event.properties.id, context);
             yield* emit(context, {
               ...buildEventBase({
                 threadId: context.session.threadId,
@@ -3308,40 +3332,20 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
             break;
           }
 
-          case "question.replied": {
-            const request = context.pendingQuestions.get(event.properties.requestID);
-            context.pendingQuestions.delete(event.properties.requestID);
-            const answers = Object.fromEntries(
-              (request?.questions ?? []).map((question, index) => [
-                openCodeQuestionId(index, question),
-                event.properties.answers[index]?.join(", ") ?? "",
-              ]),
-            );
-            yield* emit(context, {
-              ...buildEventBase({
-                threadId: context.session.threadId,
-                turnId,
-                requestId: event.properties.requestID,
-                raw: event,
-              }),
-              type: "user-input.resolved",
-              payload: { answers },
-            });
-            break;
-          }
-
+          case "question.replied":
           case "question.rejected": {
-            context.pendingQuestions.delete(event.properties.requestID);
-            yield* emit(context, {
-              ...buildEventBase({
-                threadId: context.session.threadId,
-                turnId,
-                requestId: event.properties.requestID,
-                raw: event,
-              }),
-              type: "user-input.resolved",
-              payload: { answers: {} },
-            });
+            const request = context.pendingQuestions.get(event.properties.requestID);
+            const replies = event.type === "question.replied" ? event.properties.answers : [];
+            const answers =
+              event.type === "question.replied"
+                ? Object.fromEntries(
+                    (request?.questions ?? []).map((question, index) => [
+                      openCodeQuestionId(index, question),
+                      replies[index]?.join(", ") ?? "",
+                    ]),
+                  )
+                : {};
+            yield* settlePendingQuestion(context, event.properties.requestID, answers, event);
             break;
           }
 
@@ -4620,6 +4624,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                   policyResolvedPermissionIds: new Set(),
                   locallyResolvedPermissionIds: new Set(),
                   pendingQuestions: new Map(),
+                  pendingQuestionOwners: new Map(),
                   pendingTextDeltasByPartId: new Map(),
                   partById: new OpenCodePartIndex(),
                   partSnapshotKeyById: new Map(),
@@ -4946,24 +4951,25 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                 if (taskId !== undefined) {
                   yield* settleOpenCodeBackgroundTask(rootContext, { taskId, status: "stopped" });
                 }
-                // Ingestion does not clean up interactions on a child-scoped
-                // terminal turn, so retire the child's own pending prompts here
-                // instead of leaving its thread "Awaiting input" after a stop.
-                if (context.pendingPermissions.size > 0 || context.pendingQuestions.size > 0) {
-                  yield* emit(context, {
-                    ...buildEventBase({ threadId: context.session.threadId }),
-                    type: "session.exited",
-                    payload: {
-                      reason: "Subagent stopped.",
-                      recoverable: false,
-                      exitKind: "error",
-                    },
+                // These maps are shared by the whole tree. Cancel only requests
+                // from the session stopped here, on their original UI threads.
+                const permissions = [...context.pendingPermissions.values()].filter(
+                  (request) => request.sessionID === providerThreadId,
+                );
+                const questions = [...context.pendingQuestions.values()].filter(
+                  (request) => request.sessionID === providerThreadId,
+                );
+                for (const request of permissions) {
+                  yield* settlePendingHumanPermission(context, {
+                    requestId: request.id,
+                    decision: "cancel",
+                    suppressLateRuntimeEvents: true,
                   });
-                  yield* Effect.sync(() => {
-                    context.pendingPermissions.clear();
-                    context.pendingQuestions.clear();
-                    context.pendingPermissionOwners.clear();
-                  });
+                }
+                for (const request of questions) {
+                  if (context.pendingQuestions.has(request.id)) {
+                    yield* settlePendingQuestion(context, request.id, {});
+                  }
                 }
               }
               return true;
@@ -5027,7 +5033,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
 
             yield* settlePendingHumanPermission(context, {
               requestId: input.requestId,
-              reply: input.reply,
+              decision: mapPermissionDecision(input.reply),
               raw: {
                 type: "permission.reply.acknowledged",
                 properties: {
@@ -5079,13 +5085,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
           });
         }
         context.replyingPermissions.set(requestId, reply);
-        const ownerContext = context.subagentSessions.get(request.sessionID) ?? context;
-        // The owner can differ from where the request was projected (a child row
-        // discovered before its task metadata lands). The reply is acknowledged
-        // on the context that holds the request, so its pending row is cleared.
-        const acknowledgementContext = ownerContext.pendingPermissions.has(requestId)
-          ? ownerContext
-          : context;
+        const acknowledgementContext = context.subagentSessions.get(request.sessionID) ?? context;
 
         yield* Effect.gen(function* () {
           yield* runOpenCodeSdk("permission.reply", () =>

@@ -6563,28 +6563,177 @@ describe("OpenCode background subagent tasks", () => {
     expect(childTurnStarts[0]?.turnId).not.toBe(childTurnStarts[1]?.turnId);
   });
 
-  it("settles a child permission projected on the root when the child is registered later", async () => {
+  it.each(["permission.list", "permission.replied"] as const)(
+    "settles a child permission on the thread that displayed it via %s",
+    async (confirmation) => {
+      const eventQueue = createSubscribedEventQueue();
+      const childSessionId = "child-session-1";
+      const requestId = ApprovalRequestId.makeUnsafe("child-permission-early");
+      const permission = {
+        id: requestId,
+        sessionID: childSessionId,
+        permission: "bash",
+        patterns: ["git status"],
+        metadata: {},
+        always: [],
+      } satisfies PermissionRequest;
+      const runtime = createMockOpenCodeRuntime({
+        childrenBySessionId: { "opencode-session-1": [{ id: childSessionId }] },
+        permissionList: async () => ({
+          data: confirmation === "permission.list" ? [] : [permission],
+        }),
+        permissionReply: async (input) => {
+          if (confirmation === "permission.replied") {
+            eventQueue.push({
+              type: "permission.replied",
+              properties: { sessionID: childSessionId, requestID: requestId, reply: "once" },
+            });
+          }
+          return { data: input };
+        },
+      });
+      const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+        Effect.gen(function* () {
+          const opened = yield* Deferred.make<void>();
+          const childStarted = yield* Deferred.make<void>();
+          const eventsFiber = yield* adapter.streamEvents.pipe(
+            Stream.tap((event) => {
+              if (event.type === "request.opened") return Deferred.succeed(opened, undefined);
+              if (
+                event.type === "turn.started" &&
+                event.providerRefs?.providerThreadId === childSessionId
+              ) {
+                return Deferred.succeed(childStarted, undefined);
+              }
+              return Effect.void;
+            }),
+            Stream.takeUntil((event) => event.type === "request.resolved"),
+            Stream.runCollect,
+            Effect.forkChild,
+          );
+          yield* adapter.startSession({
+            provider: "opencode",
+            threadId,
+            runtimeMode: "approval-required",
+          });
+          yield* sendTestTurn(adapter, threadId, "delegate this");
+          // The child asks before the parent reports the task metadata, so the
+          // request is discovered through session.children and projected on root.
+          eventQueue.push({ type: "permission.asked", properties: permission });
+          yield* Deferred.await(opened);
+          // The child is registered as a native subagent after the fact.
+          pushOpenCodePart(eventQueue, backgroundTaskToolPart(childSessionId));
+          yield* Deferred.await(childStarted);
+
+          yield* adapter
+            .respondToRequest(threadId, requestId, "accept")
+            .pipe(Effect.timeout("5 seconds"));
+          const collected = Array.from(yield* Fiber.join(eventsFiber));
+          eventQueue.close();
+          return collected;
+        }),
+      );
+      const opened = events.find((event) => event.type === "request.opened");
+      const resolved = events.find((event) => event.type === "request.resolved");
+      expect(opened).toMatchObject({ requestId });
+      expect(opened?.providerRefs).toBeUndefined();
+      expect(resolved?.providerRefs).toBeUndefined();
+      expect(resolved).toMatchObject({
+        requestId,
+        threadId: opened?.threadId,
+        turnId: opened?.turnId,
+        payload: { decision: "accept" },
+      });
+    },
+  );
+
+  it.each(["question.replied", "question.rejected"] as const)(
+    "settles a child question on the thread that displayed it via %s",
+    async (type) => {
+      const eventQueue = createSubscribedEventQueue();
+      const childSessionId = "child-session-1";
+      const requestId = "early-child-question";
+      const runtime = createMockOpenCodeRuntime({
+        childrenBySessionId: { "opencode-session-1": [{ id: childSessionId }] },
+      });
+      const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+        Effect.gen(function* () {
+          const eventsFiber = yield* adapter.streamEvents.pipe(
+            Stream.takeUntil((event) => event.type === "user-input.resolved"),
+            Stream.runCollect,
+            Effect.forkChild,
+          );
+          yield* startFullAccess(adapter, threadId);
+          yield* sendTestTurn(adapter, threadId, "delegate this");
+          eventQueue.push({
+            type: "question.asked",
+            properties: {
+              id: requestId,
+              sessionID: childSessionId,
+              questions: [
+                {
+                  question: "Proceed?",
+                  header: "Confirm",
+                  options: [{ label: "Yes", description: "" }],
+                },
+              ],
+            },
+          });
+          pushOpenCodePart(eventQueue, backgroundTaskToolPart(childSessionId));
+          eventQueue.push({
+            type,
+            properties: {
+              sessionID: childSessionId,
+              requestID: requestId,
+              ...(type === "question.replied" ? { answers: [["Yes"]] } : {}),
+            },
+          });
+          const result = Array.from(yield* Fiber.join(eventsFiber));
+          eventQueue.close();
+          return result;
+        }),
+      );
+      const opened = events.find((event) => event.type === "user-input.requested");
+      const resolved = events.at(-1);
+      expect(opened).toMatchObject({ requestId });
+      expect(opened?.providerRefs).toBeUndefined();
+      expect(resolved?.providerRefs).toBeUndefined();
+      expect(resolved).toMatchObject({
+        requestId,
+        threadId: opened?.threadId,
+        turnId: opened?.turnId,
+        payload: { answers: type === "question.replied" ? { "question-0-confirm": "Yes" } : {} },
+      });
+    },
+  );
+
+  it("stops the child's approvals without dropping the root's pending approval", async () => {
     const eventQueue = createSubscribedEventQueue();
-    const runtime = createMockOpenCodeRuntime({
-      childrenBySessionId: { "opencode-session-1": [{ id: "child-session-1" }] },
-      permissionList: async () => ({ data: [] }),
-      permissionReply: async (input) => ({ data: input }),
-    });
     const childSessionId = "child-session-1";
-    const requestId = ApprovalRequestId.makeUnsafe("child-permission-early");
+    const childRequestId = "child-approval";
+    const rootRequestId = "root-approval";
+    const runtime = createMockOpenCodeRuntime({ permissionList: async () => ({ data: [] }) });
     const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
       Effect.gen(function* () {
-        const opened = yield* Deferred.make<void>();
-        const settled = yield* Deferred.make<void>();
+        const childTurn = yield* Deferred.make<TurnId>();
+        const childApprovalOpened = yield* Deferred.make<void>();
         const eventsFiber = yield* adapter.streamEvents.pipe(
-          Stream.tap((event) =>
-            event.type === "request.opened"
-              ? Deferred.succeed(opened, undefined)
-              : event.type === "session.exited"
-                ? Deferred.succeed(settled, undefined)
-                : Effect.void,
+          Stream.tap((event) => {
+            if (
+              event.type === "turn.started" &&
+              event.providerRefs?.providerThreadId === childSessionId &&
+              event.turnId
+            ) {
+              return Deferred.succeed(childTurn, TurnId.makeUnsafe(event.turnId));
+            }
+            if (event.type === "request.opened" && event.requestId === childRequestId) {
+              return Deferred.succeed(childApprovalOpened, undefined);
+            }
+            return Effect.void;
+          }),
+          Stream.takeUntil(
+            (event) => event.type === "request.resolved" && event.requestId === rootRequestId,
           ),
-          Stream.takeUntil((event) => event.type === "session.exited"),
           Stream.runCollect,
           Effect.forkChild,
         );
@@ -6594,41 +6743,49 @@ describe("OpenCode background subagent tasks", () => {
           runtimeMode: "approval-required",
         });
         yield* sendTestTurn(adapter, threadId, "delegate this");
-        // The child asks before the parent reports the task metadata, so the
-        // request is discovered through session.children and projected on root.
-        eventQueue.push({
-          type: "permission.asked",
-          properties: {
-            id: requestId,
-            sessionID: childSessionId,
-            permission: "bash",
-            patterns: ["git status"],
-            metadata: {},
-            always: [],
-          },
-        });
-        yield* Deferred.await(opened);
-        // The child is registered as a native subagent after the fact.
         pushOpenCodePart(eventQueue, backgroundTaskToolPart(childSessionId));
-
-        // A reply must not hang on the child's unacknowledgeable map.
-        const replyExit = yield* adapter
-          .respondToRequest(threadId, requestId, "accept")
-          .pipe(Effect.timeout("5 seconds"), Effect.exit);
-        expect(replyExit._tag).not.toBe("None");
-
-        // Stopping the session retires the root-projected request.
-        yield* adapter.stopSession(threadId);
-        yield* Deferred.await(settled);
-        const collected = Array.from(yield* Fiber.join(eventsFiber));
+        for (const [sessionID, id] of [
+          ["opencode-session-1", rootRequestId],
+          [childSessionId, childRequestId],
+        ]) {
+          eventQueue.push({
+            type: "permission.asked",
+            properties: {
+              id,
+              sessionID,
+              permission: "bash",
+              patterns: ["git status"],
+              metadata: {},
+              always: [],
+            },
+          });
+        }
+        const childTurnId = yield* Deferred.await(childTurn);
+        yield* Deferred.await(childApprovalOpened);
+        yield* adapter.interruptTurn(threadId, childTurnId, childSessionId);
+        yield* adapter.respondToRequest(
+          threadId,
+          ApprovalRequestId.makeUnsafe(rootRequestId),
+          "accept",
+        );
+        const result = Array.from(yield* Fiber.join(eventsFiber));
         eventQueue.close();
-        return collected;
+        return result;
       }),
     );
-    expect(events.find((event) => event.type === "request.opened")).toMatchObject({ requestId });
-    expect(events.find((event) => event.type === "session.exited")).toMatchObject({
-      payload: { reason: "Session stopped." },
+    expect(
+      events.find(
+        (event) => event.type === "request.resolved" && event.requestId === childRequestId,
+      ),
+    ).toMatchObject({
+      providerRefs: { providerThreadId: childSessionId },
+      payload: { decision: "cancel" },
     });
+    expect(events.at(-1)).toMatchObject({
+      requestId: rootRequestId,
+      payload: { decision: "accept" },
+    });
+    expect(events.at(-1)?.providerRefs).toBeUndefined();
   });
 
   it("loads child history produced before its task metadata registered it", async () => {
