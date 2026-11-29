@@ -5,6 +5,10 @@
 
 import { WS_STREAM_LIMITS, type ThreadId } from "@synara/contracts";
 import { useSyncExternalStore } from "react";
+import {
+  isSessionOpenOrLatestTurnRunning,
+  isSessionOrLatestTurnStartingOrRunning,
+} from "./session-logic";
 import { useStore } from "./store";
 import type { AppState } from "./storeState";
 
@@ -12,9 +16,10 @@ const THREAD_DETAIL_RETENTION_EVICTION_MS = 15 * 60 * 1000;
 // This is a client-side memory cache, not a stream budget: concurrent server
 // subscriptions stay capped at `WS_STREAM_LIMITS.threadPerClient` by
 // `resolveThreadDetailSubscriptionLeaseIds`, so a larger cache never widens
-// admission. Keep it large enough for sidebar prewarm + split-view + active
-// subagents while bounding idle background thread detail retention.
-export const MAX_CACHED_THREAD_DETAIL_SUBSCRIPTIONS = 12;
+// admission. It must exceed everything that retains at once (sidebar prewarm
+// window + split-view threads + a parent's live subagent children), otherwise the
+// map sits permanently over capacity and evicts warm detail on every store write.
+export const MAX_CACHED_THREAD_DETAIL_SUBSCRIPTIONS = 32;
 
 type RetainedThreadEntry = {
   refCount: number;
@@ -25,30 +30,8 @@ type RetainedThreadEntry = {
 const retainedThreadEntries = new Map<ThreadId, RetainedThreadEntry>();
 const listeners = new Set<() => void>();
 const evictionListeners = new Set<(threadId: ThreadId) => void>();
-const visibleThreadListeners = new Set<() => void>();
 let cachedSnapshot: readonly ThreadId[] = [];
 let visibleThreadIds: ReadonlySet<ThreadId> = new Set();
-
-function isThreadArchivedInStore(threadId: ThreadId): boolean {
-  const state = useStore.getState();
-  const sidebarThread = state.sidebarThreadSummaryById[threadId];
-  if (sidebarThread && sidebarThread.archivedAt != null) {
-    return true;
-  }
-  const threadShell = state.threadShellById?.[threadId];
-  return threadShell?.archivedAt != null;
-}
-
-export function isThreadDetailVisible(threadId: ThreadId): boolean {
-  return visibleThreadIds.has(threadId);
-}
-
-export function subscribeVisibleThreadDetailIds(listener: () => void): () => void {
-  visibleThreadListeners.add(listener);
-  return () => {
-    visibleThreadListeners.delete(listener);
-  };
-}
 
 function emitChange(): void {
   cachedSnapshot = [...retainedThreadEntries.keys()];
@@ -86,16 +69,12 @@ function isThreadDetailEvictionUnsafe(threadId: ThreadId): boolean {
       return true;
     }
 
-    const orchestrationStatus = sidebarThread.session?.orchestrationStatus;
     if (
-      orchestrationStatus &&
-      orchestrationStatus !== "idle" &&
-      orchestrationStatus !== "stopped"
+      isSessionOpenOrLatestTurnRunning(
+        sidebarThread.session?.orchestrationStatus,
+        sidebarThread.latestTurn?.state,
+      )
     ) {
-      return true;
-    }
-
-    if (sidebarThread.latestTurn?.state === "running") {
       return true;
     }
   }
@@ -109,22 +88,40 @@ function isThreadDetailEvictionUnsafe(threadId: ThreadId): boolean {
     const hiddenSession = state.threadSessionById?.[threadId];
     const hiddenTurnState = state.threadTurnStateById?.[threadId];
     return (
-      hiddenSession?.orchestrationStatus === "starting" ||
-      hiddenSession?.orchestrationStatus === "running" ||
-      hiddenTurnState?.latestTurn?.state === "running" ||
-      hiddenTurnState?.pendingSourceProposedPlan !== undefined
+      isSessionOrLatestTurnStartingOrRunning(
+        hiddenSession?.orchestrationStatus,
+        hiddenTurnState?.latestTurn?.state,
+      ) || hiddenTurnState?.pendingSourceProposedPlan !== undefined
     );
   }
 
   const session = state.threadSessionById?.[threadId];
   const turnState = state.threadTurnStateById?.[threadId];
-  const orchestrationStatus = session?.orchestrationStatus;
   return (
-    Boolean(
-      orchestrationStatus && orchestrationStatus !== "idle" && orchestrationStatus !== "stopped",
-    ) ||
-    turnState?.latestTurn?.state === "running" ||
+    isSessionOpenOrLatestTurnRunning(session?.orchestrationStatus, turnState?.latestTurn?.state) ||
     turnState?.pendingSourceProposedPlan !== undefined
+  );
+}
+
+/**
+ * Narrower than the eviction predicate: work that is still producing thread
+ * events. An idle "ready" session emits nothing, but a running turn or the
+ * background tasks behind an "In Background" row will. A thread here that loses
+ * its lease keeps deriving that status from frozen detail and never sees the
+ * tasks end, so it leases ahead of threads that are merely alive.
+ */
+function isThreadWorkInFlight(threadId: ThreadId): boolean {
+  const state = useStore.getState();
+  const sidebarThread = state.sidebarThreadSummaryById[threadId];
+  if ((sidebarThread?.pendingBackgroundWorkCount ?? 0) > 0) {
+    return true;
+  }
+  const orchestrationStatus = state.threadSessionById?.[threadId]?.orchestrationStatus;
+  return (
+    orchestrationStatus === "starting" ||
+    orchestrationStatus === "running" ||
+    sidebarThread?.latestTurn?.state === "running" ||
+    state.threadTurnStateById?.[threadId]?.latestTurn?.state === "running"
   );
 }
 
@@ -161,13 +158,6 @@ export function setVisibleThreadDetailIds(threadIds: readonly ThreadId[]): void 
     return;
   }
   visibleThreadIds = new Set(threadIds);
-  for (const listener of visibleThreadListeners) {
-    try {
-      listener();
-    } catch {
-      // Visibility listeners must not break retention bookkeeping.
-    }
-  }
   reconcileRetentionEntries();
 }
 
@@ -247,23 +237,14 @@ function evictIdleEntriesToCapacity(): void {
 }
 
 function reconcileRetentionEntries(): void {
-  let evictedAny = false;
-  for (const [threadId, entry] of [...retainedThreadEntries.entries()]) {
+  for (const [threadId, entry] of retainedThreadEntries) {
     if (shouldEvictEntry(threadId, entry)) {
-      if (isThreadArchivedInStore(threadId)) {
-        evictEntry(threadId, entry, { notify: false });
-        evictedAny = true;
-        continue;
-      }
       if (entry.evictionTimeout === null) {
         scheduleEviction(threadId, entry);
       }
     } else {
       clearEvictionTimeout(entry);
     }
-  }
-  if (evictedAny) {
-    emitChange();
   }
   evictIdleEntriesToCapacity();
 }
@@ -379,8 +360,10 @@ export function resolveThreadDetailSubscriptionLeaseIds(input: {
     (threadId) =>
       !input.retentionExcludedThreadIds?.has(threadId) && input.serverThreadIds.has(threadId),
   );
-  // Same predicate that shields detail from eviction: live or actionable work.
+  // Work still producing events first, then the predicate that shields detail
+  // from eviction (live or actionable work), then the rest.
   for (const threadId of [
+    ...leasableRetainedThreadIds.filter((threadId) => isThreadWorkInFlight(threadId)),
     ...leasableRetainedThreadIds.filter((threadId) => isThreadDetailEvictionUnsafe(threadId)),
     ...leasableRetainedThreadIds,
   ]) {

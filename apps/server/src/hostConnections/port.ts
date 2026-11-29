@@ -66,6 +66,8 @@ export function makeHostConnectionsPort(deps: HostConnectionsPortDeps): HostConn
   const pending = new Map<string, Promise<HostConnection>>();
   const revisions = new Map<string, number>();
   const writes = new Map<string, Promise<void>>();
+  // The host row connect() just read; the dial it starts uses it instead of reading the list again.
+  const listedForDial = new Map<string, AccountHost>();
   const setDesired = (hostId: string, desired: boolean) => {
     const previous = writes.get(hostId) ?? Promise.resolve();
     const next = previous.catch(() => {}).then(() => deps.setDesired(hostId, desired));
@@ -117,26 +119,35 @@ export function makeHostConnectionsPort(deps: HostConnectionsPortDeps): HostConn
     deps.registry.setConnector(
       hostId,
       host.name,
-      async (client, signal) => {
-        const fresh = (await deps.accountSession.listHosts()).hosts.find(
-          (candidate) => candidate.id === hostId,
-        );
+      async (client, signal, dialOptions) => {
+        const listed = listedForDial.get(hostId);
+        listedForDial.delete(hostId);
+        const fresh =
+          listed ??
+          (await deps.accountSession.listHosts()).hosts.find(
+            (candidate) => candidate.id === hostId,
+          );
         if (!fresh?.linked || fresh.environmentId !== host.environmentId)
           throw new RemoteHostTrustError("Remote host identity changed");
-        const currentAnchor = await deps.readTrust(fresh);
+        const [currentAnchor, identity] = await Promise.all([
+          deps.readTrust(fresh),
+          deps.accountSession.dialIdentity(),
+        ]);
         if (
           !currentAnchor ||
           currentAnchor.rootFingerprint !== anchor.rootFingerprint ||
           JSON.stringify(currentAnchor.executionScope) !== JSON.stringify(anchor.executionScope)
         )
           throw new RemoteHostTrustError("Remote trust changed. Pair this host again.");
-        const identity = await deps.accountSession.dialIdentity();
         return dialHost({
           host: fresh,
           anchor: currentAnchor,
           identity,
           client,
           signal,
+          ...(dialOptions?.cachedCredential
+            ? { cachedCredential: dialOptions.cachedCredential }
+            : {}),
           requestGrant: async () => (await deps.accountSession.requestGrant({ hostId })).grant,
         });
       },
@@ -164,11 +175,14 @@ export function makeHostConnectionsPort(deps: HostConnectionsPortDeps): HostConn
         requestGrant: async () => (await deps.accountSession.requestGrant({ hostId })).grant,
       });
     });
+    listedForDial.set(hostId, host);
     try {
       await deps.registry.probe(hostId, controllerProtocol);
       checkCurrent();
     } catch (error) {
       throw new Error(describeDialFailure(error), { cause: error });
+    } finally {
+      listedForDial.delete(hostId);
     }
     const connection = deps.registry.get(hostId);
     if (!connection) throw new Error("Remote connection closed during startup");

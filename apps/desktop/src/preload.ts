@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type {
   BrowserAnnotationEvent,
   BrowserUseOpenPanelRequest,
@@ -132,7 +132,6 @@ const productAnalyticsBridge: DesktopBridge["productAnalytics"] = {
   getState: () => ipcRenderer.invoke(IPC.productAnalytics.getState),
   setEnabled: (enabled) => ipcRenderer.invoke(IPC.productAnalytics.setEnabled, enabled),
   track: (input: ProductAnalyticsInput) => ipcRenderer.send(IPC.productAnalytics.track, input),
-  setAccount: (userId) => ipcRenderer.send(IPC.productAnalytics.setAccount, userId),
 };
 let lastBrowserResize = -Infinity;
 function recordBrowserActivity(activity: DesktopDiagnosticActivity): void {
@@ -153,9 +152,9 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   productAnalytics: productAnalyticsBridge,
   ...(betaDiagnosticsBridge ? { betaDiagnostics: betaDiagnosticsBridge } : {}),
   getWsUrl: getDesktopWsUrl,
+  whenBackendReady: () => ipcRenderer.invoke(IPC.backendReady),
   remoteResourceUrl: (hostId, reference) =>
     ipcRenderer.sendSync(IPC.remoteResourceUrl, hostId, reference),
-  getSystemLanguages: () => ipcRenderer.sendSync(IPC.getSystemLanguages),
   // Absolute path for OS-dropped File objects (folders with spaces/parens, etc.).
   getPathForFile: (file: File) => {
     try {
@@ -169,7 +168,6 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   saveFile: (input) => ipcRenderer.invoke(IPC.saveFile, input),
   confirm: (message) => ipcRenderer.invoke(IPC.confirm, message),
   setTheme: (theme) => ipcRenderer.invoke(IPC.setTheme, theme),
-  setLanguagePreference: (preference) => ipcRenderer.invoke(IPC.setLanguagePreference, preference),
   setWindowMaterial: (input) => ipcRenderer.invoke(IPC.setWindowMaterial, input),
   ...(windowTranslucency ? { windowTranslucency } : {}),
   getAppIcon: () => ipcRenderer.invoke(IPC.getAppIcon),
@@ -487,24 +485,3 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     },
   },
 } satisfies DesktopBridge);
-
-// Release decoded Blink WebCache memory after the window stays hidden,
-// keeping foreground switching fast while trimming long-running background RSS.
-const HIDDEN_WEB_CACHE_CLEAR_DELAY_MS = 30_000;
-if (typeof document !== "undefined") {
-  let hiddenCacheClearTimer: ReturnType<typeof setTimeout> | null = null;
-  document.addEventListener("visibilitychange", () => {
-    if (hiddenCacheClearTimer !== null) {
-      clearTimeout(hiddenCacheClearTimer);
-      hiddenCacheClearTimer = null;
-    }
-    if (document.visibilityState === "hidden") {
-      hiddenCacheClearTimer = setTimeout(() => {
-        hiddenCacheClearTimer = null;
-        if (document.visibilityState === "hidden") {
-          webFrame.clearCache();
-        }
-      }, HIDDEN_WEB_CACHE_CLEAR_DELAY_MS);
-    }
-  });
-}

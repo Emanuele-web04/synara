@@ -5,14 +5,12 @@ import {
   MAX_CACHED_THREAD_DETAIL_SUBSCRIPTIONS,
   getRetainedThreadDetailIdsSnapshot,
   isThreadDetailRetained,
-  isThreadDetailVisible,
   resetRetainedThreadDetailSubscriptionsForTests,
   resolveThreadDetailSubscriptionLeaseIds,
   retainThreadDetailSubscription,
   setVisibleThreadDetailIds,
   shouldReconcileThreadDetailRetention,
   subscribeThreadDetailEvictions,
-  subscribeVisibleThreadDetailIds,
 } from "./threadDetailSubscriptionRetention";
 
 describe("threadDetailSubscriptionRetention", () => {
@@ -384,6 +382,48 @@ describe("threadDetailSubscriptionRetention", () => {
     ]);
   });
 
+  it("leases background work ahead of sessions that are only alive", () => {
+    // Every live session reads as eviction-unsafe, so without a narrower tier a
+    // thread whose tasks still run competes with idle ready sessions on
+    // insertion order and freezes its "In Background" status.
+    const ready = Array.from({ length: WS_STREAM_LIMITS.threadPerClient }, (_, index) =>
+      ThreadId.makeUnsafe(`ready-${index}`),
+    );
+    const backgrounded = ThreadId.makeUnsafe("backgrounded");
+    for (const threadId of [...ready, backgrounded]) {
+      registerIdleSidebarThread(threadId);
+    }
+    const summaries = useStore.getState().sidebarThreadSummaryById;
+    const readySession = {
+      provider: "claudeAgent" as const,
+      status: "ready" as const,
+      orchestrationStatus: "ready" as const,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+    useStore.setState({
+      sidebarThreadSummaryById: Object.fromEntries(
+        [...ready, backgrounded].map((threadId) => [
+          threadId,
+          {
+            ...summaries[threadId]!,
+            session: readySession,
+            pendingBackgroundWorkCount: threadId === backgrounded ? 1 : 0,
+          },
+        ]),
+      ),
+    });
+    const retained = [...ready, backgrounded];
+
+    expect(
+      resolveThreadDetailSubscriptionLeaseIds({
+        visibleThreadIds: [],
+        retainedThreadIds: retained,
+        serverThreadIds: new Set(retained),
+      }),
+    ).toEqual([backgrounded, ...ready.slice(0, WS_STREAM_LIMITS.threadPerClient - 1)]);
+  });
+
   it("does not keep hidden side chats subscribed through cache retention", () => {
     const visibleSidechat = ThreadId.makeUnsafe("sidechat-visible");
     const hiddenSidechat = ThreadId.makeUnsafe("sidechat-hidden");
@@ -481,52 +521,5 @@ describe("threadDetailSubscriptionRetention", () => {
     // The lease owner evicts on lease drop precisely because retention disclaims it.
     useStore.getState().evictThreadDetail(threadId);
     expect(useStore.getState().messageByThreadId?.[threadId]).toBeUndefined();
-  });
-
-  it("immediately evicts archived threads instead of keeping detail hydrated for 15 minutes", () => {
-    vi.useFakeTimers();
-    const threadId = ThreadId.makeUnsafe("thread-archived-evict");
-    registerIdleSidebarThread(threadId);
-    useStore.setState({
-      messageIdsByThreadId: { [threadId]: [] },
-      messageByThreadId: { [threadId]: {} },
-    });
-
-    const release = retainThreadDetailSubscription(threadId);
-    release();
-    expect(getRetainedThreadDetailIdsSnapshot()).toEqual([threadId]);
-
-    // Archiving the thread triggers immediate eviction on store reconciliation.
-    const existingSummary = useStore.getState().sidebarThreadSummaryById[threadId]!;
-    useStore.setState({
-      sidebarThreadSummaryById: {
-        ...useStore.getState().sidebarThreadSummaryById,
-        [threadId]: {
-          ...existingSummary,
-          archivedAt: "2026-01-02T00:00:00.000Z",
-        },
-      },
-    });
-
-    expect(getRetainedThreadDetailIdsSnapshot()).toEqual([]);
-    expect(useStore.getState().messageByThreadId?.[threadId]).toBeUndefined();
-  });
-
-  it("notifies visibility subscribers synchronously when switching back to a background thread", () => {
-    const threadA = ThreadId.makeUnsafe("thread-vis-a");
-    const threadB = ThreadId.makeUnsafe("thread-vis-b");
-    const observed: boolean[] = [];
-
-    setVisibleThreadDetailIds([threadA]);
-    const unsubscribe = subscribeVisibleThreadDetailIds(() => {
-      observed.push(isThreadDetailVisible(threadB));
-    });
-
-    setVisibleThreadDetailIds([threadB]);
-    expect(observed).toEqual([true]);
-
-    unsubscribe();
-    setVisibleThreadDetailIds([threadA]);
-    expect(observed).toEqual([true]);
   });
 });

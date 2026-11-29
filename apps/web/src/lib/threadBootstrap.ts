@@ -16,6 +16,7 @@ import {
   type ThreadId,
 } from "@synara/contracts";
 import { resolveThreadEnvironmentMode } from "@synara/shared/threadEnvironment";
+import type { NewChatDefault } from "../appSettings";
 import {
   type ComposerThreadDraftState,
   type DraftThreadEnvMode,
@@ -45,6 +46,9 @@ export interface InheritedThreadContext {
 // Carry the active surface's branch/worktree/env into a new thread bootstrap.
 // A pending draft wins outright; otherwise we derive the env mode from the
 // active thread's worktree so a fresh thread inherits the same workspace shape.
+//
+// This is the terminal rule, not the chat rule: a shell means the workspace on
+// screen. A chat takes its workspace from the project, never from the open chat.
 export function resolveInheritedThreadContext(input: {
   activeThread:
     | Pick<Thread, "branch" | "worktreePath" | "workingDirectory" | "envMode">
@@ -105,7 +109,8 @@ export type ThreadBootstrapPlan = DraftReusePlanStored | DraftReusePlanRoute | D
 interface ResolveTerminalThreadCreationStateInput {
   activeDraftThread: DraftThreadState | null;
   activeThread: ActiveThreadSnapshot | null;
-  defaultProvider?: ProviderKind | null | undefined;
+  /** Null falls back to codex on its default account. */
+  newChatDefault: NewChatDefault | null;
   draftComposerState: ComposerThreadDraftState | null;
   draftThread: DraftThreadState | null;
   options: NewThreadOptions | undefined;
@@ -319,7 +324,7 @@ export function resolveTerminalThreadCreationState(
           ? input.activeThread.modelSelection
           : null,
       projectModelSelection: input.projectDefaultModelSelection,
-      defaultProvider: input.defaultProvider,
+      newChatDefault: input.newChatDefault,
       ...(input.resolveProviderForInstanceId
         ? { resolveProviderForInstanceId: input.resolveProviderForInstanceId }
         : {}),

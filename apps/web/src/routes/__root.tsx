@@ -47,22 +47,31 @@ import { AppSnapWelcomeDialog } from "../components/AppSnapWelcomeDialog";
 import { BetaWelcomeDialog } from "../components/BetaWelcomeDialog";
 import { useOnboarding } from "../onboarding/useOnboarding";
 import { ProjectImportAnnouncementDialog } from "../projectImport/ProjectImportAnnouncementDialog";
+import { ConnectionLaunchAnnouncements } from "../components/hosts/IosBetaAnnouncement";
+import { ProductAnalyticsAnnouncement } from "../components/ProductAnalyticsAnnouncement";
 import { useProjectImportDialogStore } from "../projectImport/projectImportDialogStore";
 import { FeatureTourDialog } from "../components/FeatureTourDialog";
 import { SafariAccessOnboarding } from "../components/SafariAccessOnboarding";
 import { NewThreadDefaultsSyncCoordinator } from "../components/NewThreadDefaultsSyncCoordinator";
 import { settingsChangedBeyondNewThreadDefaults } from "@synara/shared/serverSettings";
 import { QueuedComposerDrainCoordinator } from "../components/QueuedComposerDrainCoordinator";
+import {
+  isSessionOrLatestTurnRunning,
+  isSessionOrLatestTurnStartingOrRunning,
+} from "../session-logic";
 import { GlobalAccountDialogs } from "../components/account/GlobalAccountDialogs";
 import { HostDiscoverabilityPrompt } from "../components/hosts/HostDiscoverabilityPrompt";
-import { FeedbackDialog } from "../components/FeedbackDialog";
+const FeedbackDialog = lazy(() =>
+  import("../components/FeedbackDialog").then((module) => ({
+    default: module.FeedbackDialog,
+  })),
+);
 import { SETTINGS_TARGETS } from "../settingsNavigation";
-import ShortcutsDialog from "../components/ShortcutsDialog";
+const ShortcutsDialog = lazy(() => import("../components/ShortcutsDialog"));
 import WhatsNewDialog from "../components/WhatsNewDialog";
 import { useWhatsNew } from "../whatsNew/useWhatsNew";
 import { WhatsNewPopoutCard } from "../whatsNew/WhatsNewPopoutCard";
 import { shouldRenderTerminalWorkspace } from "../components/ChatView.logic";
-import { terminalEventDispatcher } from "../components/terminal/terminalEventDispatcher";
 import { Button, dialogActionButtonClassName } from "../components/ui/button";
 import { AnchoredToastProvider, ToastProvider, toastManager } from "../components/ui/toast";
 import { useGitProgressToastPreview } from "../components/useGitProgressToastPreview";
@@ -88,11 +97,12 @@ import {
   markPromotedDraftThreads,
   useComposerDraftStore,
 } from "../composerDraftStore";
-import { useStore } from "../store";
+import { useStore, type AppState } from "../store";
 import { EMPTY_THREAD_IDS } from "../storeState";
-import { createAllThreadsSelector, createThreadSelector } from "../storeSelectors";
+import { createThreadSelector } from "../storeSelectors";
 import { selectThreadTerminalState, useTerminalStateStore } from "../terminalStateStore";
 import { terminalActivityFromEvent } from "../terminalActivity";
+import { withWorkspaceKeybindings } from "../lib/hosts/workspaceKeybindings";
 import {
   onServerConfigUpdated,
   onServerProviderStatusesUpdated,
@@ -100,6 +110,7 @@ import {
   onServerWelcome,
   onThreadStreamFailure,
   onShellStreamFailure,
+  readLatestServerConfigSnapshot,
 } from "../wsNativeApi";
 import {
   addWsCompatibilityIssueListener,
@@ -121,11 +132,9 @@ import { TaskCompletionNotifications } from "../notifications/taskCompletion";
 import { useWorkspacePathsStore } from "../workspacePathsStore";
 import {
   isThreadDetailRetained,
-  isThreadDetailVisible,
   resolveThreadDetailSubscriptionLeaseIds,
   setVisibleThreadDetailIds,
   subscribeThreadDetailEvictions,
-  subscribeVisibleThreadDetailIds,
   useRetainedThreadDetailIds,
 } from "../threadDetailSubscriptionRetention";
 import {
@@ -150,10 +159,7 @@ import {
   isTerminalThreadSessionStatus,
 } from "./-threadTerminalFence";
 import { getThreadFromState, getThreadsFromState } from "../threadDerivation";
-import {
-  coalesceOrchestrationUiEvents,
-  isDeferrableBackgroundDomainEvent,
-} from "../orchestrationEventCoalescing";
+import { coalesceOrchestrationUiEvents } from "../orchestrationEventCoalescing";
 import {
   isLiveThreadStreamDelivering,
   isThreadDetailVerifiedInSync,
@@ -182,7 +188,6 @@ import {
 import { useDiffRouteSearch } from "../hooks/useDiffRouteSearch";
 import { useComputerEventBridge } from "../hooks/useComputerEventBridge";
 import { useDeviceEventBridge } from "../hooks/useDeviceEventBridge";
-import { useProductAnalyticsAccount } from "../hooks/useProductAnalyticsAccount";
 import {
   PROVIDER_AUTH_REFRESH_MIN_INTERVAL_MS,
   useProviderAuthRefreshOnFocus,
@@ -411,6 +416,8 @@ function RootRouteView() {
               </SafariAccessOnboarding>
               <GlobalOnboardingDialog />
               <ProjectImportAnnouncementDialog />
+              <ProductAnalyticsAnnouncement />
+              <ConnectionLaunchAnnouncements />
             </>
           )}
           <GlobalProjectImportDialog />
@@ -716,6 +723,7 @@ async function runProviderUpdateAll(params: {
         manualCommands.length > 0
           ? t("common:copyTheCommandsBelowToUpdateManuallyInA", {
               failures: failureLines,
+              count: manualCommands.length,
             })
           : failureLines,
       data: {
@@ -904,19 +912,28 @@ function GlobalShortcutsDialog() {
     };
   }, []);
 
+  const [hasOpened, setHasOpened] = useState(false);
+  useEffect(() => {
+    if (open) setHasOpened(true);
+  }, [open]);
+
+  if (!hasOpened) return null;
+
   return (
-    <ShortcutsDialog
-      open={open}
-      onOpenChange={setOpen}
-      keybindings={keybindings}
-      projectScripts={activeProject?.kind === "project" ? activeProject.scripts : []}
-      platform={platform}
-      context={{
-        terminalFocus: isTerminalFocused(),
-        terminalOpen,
-        terminalWorkspaceOpen,
-      }}
-    />
+    <Suspense fallback={null}>
+      <ShortcutsDialog
+        open={open}
+        onOpenChange={setOpen}
+        keybindings={keybindings}
+        projectScripts={activeProject?.kind === "project" ? activeProject.scripts : []}
+        platform={platform}
+        context={{
+          terminalFocus: isTerminalFocused(),
+          terminalOpen,
+          terminalWorkspaceOpen,
+        }}
+      />
+    </Suspense>
   );
 }
 
@@ -946,7 +963,18 @@ function GlobalFeedbackDialog() {
     hasThreadError: Boolean(activeThread?.error),
   };
 
-  return <FeedbackDialog open={isOpen} context={context} onOpenChange={setOpen} />;
+  const [hasOpened, setHasOpened] = useState(false);
+  useEffect(() => {
+    if (isOpen) setHasOpened(true);
+  }, [isOpen]);
+
+  if (!hasOpened) return null;
+
+  return (
+    <Suspense fallback={null}>
+      <FeedbackDialog open={isOpen} context={context} onOpenChange={setOpen} />
+    </Suspense>
+  );
 }
 
 // The dialog pulls in the provider sign-in terminal (xterm and addons), so it stays out
@@ -1179,8 +1207,7 @@ function isThreadDetailEventForThread(event: OrchestrationEvent, threadId: Threa
 function shouldPollThreadDetailCatchup(threadId: ThreadId): boolean {
   const thread = getThreadFromState(useStore.getState(), threadId);
   return (
-    thread?.session?.orchestrationStatus === "running" ||
-    thread?.latestTurn?.state === "running" ||
+    isSessionOrLatestTurnRunning(thread?.session?.orchestrationStatus, thread?.latestTurn?.state) ||
     hasPendingTurnDispatch(threadId)
   );
 }
@@ -1256,9 +1283,10 @@ function isPendingInteractionDetailMissing(threadId: ThreadId): boolean {
 function shouldReconcileThreadProjection(threadId: ThreadId): boolean {
   const thread = getThreadFromState(useStore.getState(), threadId);
   return (
-    thread?.session?.orchestrationStatus === "starting" ||
-    thread?.session?.orchestrationStatus === "running" ||
-    thread?.latestTurn?.state === "running" ||
+    isSessionOrLatestTurnStartingOrRunning(
+      thread?.session?.orchestrationStatus,
+      thread?.latestTurn?.state,
+    ) ||
     thread?.messages.some((message) => message.role === "assistant" && message.streaming) ===
       true ||
     isPendingInteractionDetailMissing(threadId) ||
@@ -1293,7 +1321,6 @@ function EventRouter() {
 
   useDeviceEventBridge();
   useComputerEventBridge();
-  useProductAnalyticsAccount();
   const syncServerShellSnapshot = useStore((store) => store.syncServerShellSnapshot);
   const syncServerThreadDetailHotPath = useStore((store) => store.syncServerThreadDetailHotPath);
   const applyShellEvent = useStore((store) => store.applyShellEvent);
@@ -1406,14 +1433,6 @@ function EventRouter() {
     let pendingTurnDiffInvalidationThreadIds = new Set<ThreadId>();
     let pendingStudioOutputInvalidationThreadIds = new Set<ThreadId>();
     let pendingDomainEvents: OrchestrationEvent[] = [];
-    // Background threads' streaming deltas/activities coalesce at a lower cadence
-    // so offscreen agents keep running on the server without forcing 10Hz store
-    // commits in the renderer. Drained synchronously whenever a thread becomes
-    // visible or receives a non-deferrable lifecycle event.
-    const pendingBackgroundDomainEventsByThread = new Map<ThreadId, OrchestrationEvent[]>();
-    let backgroundDomainEventFlushTimer: number | null = null;
-    const BACKGROUND_DOMAIN_EVENT_FLUSH_VISIBLE_MS = 1_000;
-    const BACKGROUND_DOMAIN_EVENT_FLUSH_HIDDEN_MS = 2_500;
     const immediatelyFlushedAssistantMessageIds = new Set<string>();
     // Set while a batched cursor-resume replay is being queued: the batch ends
     // with one synchronous flush, so no event inside it may flush on its own.
@@ -1844,10 +1863,17 @@ function EventRouter() {
     };
 
     const applyQueriedShellSnapshot = (snapshot: OrchestrationShellSnapshot) => {
-      if (!shouldApplyBootstrapShellSnapshot(snapshot)) {
-        return false;
+      if (shouldApplyBootstrapShellSnapshot(snapshot)) {
+        return applyAuthoritativeShellSnapshot(snapshot);
       }
-      return applyAuthoritativeShellSnapshot(snapshot);
+      // A fresh empty-shell proof can settle route recovery without replacing hydrated state.
+      return (
+        !disposed &&
+        shellSnapshotSequence >= 0 &&
+        snapshot.snapshotSequence >= shellSnapshotSequence &&
+        snapshot.emptyThreadShellVerified === true &&
+        snapshot.threads.length === 0
+      );
     };
 
     // The live shell stream normally delivers the bootstrap snapshot. Only
@@ -1915,7 +1941,14 @@ function EventRouter() {
     let transportOpen = false;
     const unsubTransportOpenCount = addWsTransportStateListener(
       (state) => {
-        if (state === "open" && !transportOpen) transportOpenCount += 1;
+        if (state === "open" && !transportOpen) {
+          transportOpenCount += 1;
+          // Boot hydrates from subscribeConfig. A reconnect must replace any
+          // config left in React Query from the previous socket.
+          if (transportOpenCount > 1) {
+            void refreshServerConfigAfterTransportOpen(queryClient).catch(() => undefined);
+          }
+        }
         transportOpen = state === "open";
       },
       { replayCurrent: true },
@@ -2007,81 +2040,7 @@ function EventRouter() {
       removeOrphanedTerminalRuntimes(activeThreadIds);
     };
 
-    const clearBackgroundDomainEventFlushTimer = () => {
-      if (backgroundDomainEventFlushTimer !== null) {
-        window.clearTimeout(backgroundDomainEventFlushTimer);
-        backgroundDomainEventFlushTimer = null;
-      }
-    };
-
-    const drainAllBackgroundDomainEvents = (): OrchestrationEvent[] => {
-      clearBackgroundDomainEventFlushTimer();
-      if (pendingBackgroundDomainEventsByThread.size === 0) {
-        return [];
-      }
-      const drained: OrchestrationEvent[] = [];
-      for (const events of pendingBackgroundDomainEventsByThread.values()) {
-        for (const event of events) {
-          drained.push(event);
-        }
-      }
-      pendingBackgroundDomainEventsByThread.clear();
-      return drained;
-    };
-
-    const flushPendingBackgroundDomainEvents = (onlyVisible = false) => {
-      if (pendingBackgroundDomainEventsByThread.size === 0) {
-        clearBackgroundDomainEventFlushTimer();
-        return;
-      }
-      if (!onlyVisible) {
-        const drained = drainAllBackgroundDomainEvents();
-        if (drained.length > 0) {
-          applyOrchestrationEventsHotPath(coalesceOrchestrationUiEvents(drained));
-        }
-        return;
-      }
-      const drained: OrchestrationEvent[] = [];
-      for (const [threadId, events] of [...pendingBackgroundDomainEventsByThread.entries()]) {
-        if (!isThreadDetailVisible(threadId)) continue;
-        pendingBackgroundDomainEventsByThread.delete(threadId);
-        for (const event of events) {
-          drained.push(event);
-        }
-      }
-      if (pendingBackgroundDomainEventsByThread.size === 0) {
-        clearBackgroundDomainEventFlushTimer();
-      }
-      if (drained.length > 0) {
-        applyOrchestrationEventsHotPath(coalesceOrchestrationUiEvents(drained));
-      }
-    };
-
-    const scheduleBackgroundDomainEventFlush = () => {
-      if (backgroundDomainEventFlushTimer !== null || disposed) {
-        return;
-      }
-      const delayMs =
-        typeof document !== "undefined" && document.visibilityState === "hidden"
-          ? BACKGROUND_DOMAIN_EVENT_FLUSH_HIDDEN_MS
-          : BACKGROUND_DOMAIN_EVENT_FLUSH_VISIBLE_MS;
-      backgroundDomainEventFlushTimer = window.setTimeout(() => {
-        backgroundDomainEventFlushTimer = null;
-        if (disposed) return;
-        flushPendingBackgroundDomainEvents(false);
-      }, delayMs);
-    };
-
-    const flushPendingDomainEvents = (options?: { readonly includeBackground?: boolean }) => {
-      if (options?.includeBackground) {
-        const backgroundEvents = drainAllBackgroundDomainEvents();
-        if (backgroundEvents.length > 0) {
-          pendingDomainEvents =
-            pendingDomainEvents.length > 0
-              ? [...backgroundEvents, ...pendingDomainEvents]
-              : backgroundEvents;
-        }
-      }
+    const flushPendingDomainEvents = () => {
       if (pendingDomainEvents.length > 0) {
         applyOrchestrationEventsHotPath(coalesceOrchestrationUiEvents(pendingDomainEvents));
         pendingDomainEvents = [];
@@ -2181,43 +2140,11 @@ function EventRouter() {
     // regress newer session state.
     const flushQueuedDomainEventsBeforeSnapshot = () => {
       domainEventFlushThrottler.cancel();
-      flushPendingDomainEvents({ includeBackground: true });
+      flushPendingDomainEvents();
     };
 
     const queueDomainEvent = (event: OrchestrationEvent) => {
-      const eventThreadId =
-        "threadId" in event.payload ? ThreadId.makeUnsafe(String(event.payload.threadId)) : null;
-      const isVisible = eventThreadId === null ? true : isThreadDetailVisible(eventThreadId);
-      const deferBackground =
-        !queueingThreadReplayBatch &&
-        eventThreadId !== null &&
-        isDeferrableBackgroundDomainEvent(event, isVisible);
-
-      if (deferBackground) {
-        const existing = pendingBackgroundDomainEventsByThread.get(eventThreadId);
-        if (existing) {
-          existing.push(event);
-        } else {
-          pendingBackgroundDomainEventsByThread.set(eventThreadId, [event]);
-        }
-      } else {
-        // Preserve per-thread event order: drain any buffered background deltas
-        // for this thread ahead of a non-deferrable lifecycle/settled event.
-        if (eventThreadId !== null) {
-          const buffered = pendingBackgroundDomainEventsByThread.get(eventThreadId);
-          if (buffered && buffered.length > 0) {
-            pendingBackgroundDomainEventsByThread.delete(eventThreadId);
-            for (const bufferedEvent of buffered) {
-              pendingDomainEvents.push(bufferedEvent);
-            }
-          }
-          if (pendingBackgroundDomainEventsByThread.size === 0) {
-            clearBackgroundDomainEventFlushTimer();
-          }
-        }
-        pendingDomainEvents.push(event);
-      }
-
+      pendingDomainEvents.push(event);
       if (shouldInvalidateProviderQueriesForEvent(event)) {
         needsProviderInvalidation = true;
       }
@@ -2242,21 +2169,6 @@ function EventRouter() {
         } else {
           needsBroadGitInvalidation = true;
         }
-      }
-      if (deferBackground) {
-        scheduleBackgroundDomainEventFlush();
-        if (
-          needsProviderInvalidation ||
-          needsBroadGitInvalidation ||
-          pendingTurnDiffInvalidationThreadIds.size > 0 ||
-          pendingProjectFileInvalidationThreadIds.size > 0 ||
-          pendingStudioOutputInvalidationThreadIds.size > 0 ||
-          pendingGitInvalidationThreadIds.size > 0 ||
-          pendingLocalGitInvalidationThreadIds.size > 0
-        ) {
-          domainEventFlushThrottler.maybeExecute();
-        }
-        return;
       }
       if (
         shouldFlushDomainEventImmediately(event, immediatelyFlushedAssistantMessageIds) &&
@@ -2437,30 +2349,30 @@ function EventRouter() {
           if (threadProjectionReconcilePendingById.get(threadId) === subscriptionGeneration) {
             threadProjectionReconcilePendingById.delete(threadId);
             void reconcileThreadProjection(threadId).catch(() => undefined);
-            return;
-          }
-          if (projectionAttemptFailed) {
-            // A failed reconcile is not evidence of a quiet healthy stream.
-            // Retry it at the base cadence, while preserving backoff when the
-            // snapshot was merely superseded by newer live events.
-            resolveThreadCatchupBackoff(threadId).reconcileNoopStreak = 0;
-          }
-          // Never retire the fence on a still-running snapshot or one taken at
-          // the exact session-set sequence before buffered assistant finals land.
-          if (projectionConfirmed && projectionSatisfiesTerminalFence) {
-            clearThreadProjectionTerminalFence(threadId);
-          }
-          if (
-            threadProjectionTerminalFencePending.has(threadId) ||
-            shouldReconcileThreadProjection(threadId) ||
-            isDraftThreadAwaitingProjection(threadId)
-          ) {
-            nextThreadProjectionReconcileAtById.set(
-              threadId,
-              Date.now() + nextThreadProjectionReconcileDelayMs(threadId),
-            );
           } else {
-            nextThreadProjectionReconcileAtById.delete(threadId);
+            if (projectionAttemptFailed) {
+              // A failed reconcile is not evidence of a quiet healthy stream.
+              // Retry it at the base cadence, while preserving backoff when the
+              // snapshot was merely superseded by newer live events.
+              resolveThreadCatchupBackoff(threadId).reconcileNoopStreak = 0;
+            }
+            // Never retire the fence on a still-running snapshot or one taken at
+            // the exact session-set sequence before buffered assistant finals land.
+            if (projectionConfirmed && projectionSatisfiesTerminalFence) {
+              clearThreadProjectionTerminalFence(threadId);
+            }
+            if (
+              threadProjectionTerminalFencePending.has(threadId) ||
+              shouldReconcileThreadProjection(threadId) ||
+              isDraftThreadAwaitingProjection(threadId)
+            ) {
+              nextThreadProjectionReconcileAtById.set(
+                threadId,
+                Date.now() + nextThreadProjectionReconcileDelayMs(threadId),
+              );
+            } else {
+              nextThreadProjectionReconcileAtById.delete(threadId);
+            }
           }
         }
       }
@@ -2503,6 +2415,10 @@ function EventRouter() {
       }
       shellSnapshotSequence = item.sequence;
       toastManager.close("stream-overflow:shell");
+      const previousSessionStatus =
+        item.kind === "thread-upserted"
+          ? (useStore.getState().threadSessionById?.[item.thread.id]?.status ?? null)
+          : null;
       applyShellEvent(item);
       if (item.kind === "thread-upserted") {
         reconcilePromotedDraftsFromShellThreads([item.thread]);
@@ -2520,7 +2436,12 @@ function EventRouter() {
         item.thread.session !== null &&
         isTerminalThreadSessionStatus(item.thread.session.status)
       ) {
-        armThreadProjectionTerminalFence(item.thread.id, item.sequence);
+        if (
+          previousSessionStatus === null ||
+          !isTerminalThreadSessionStatus(previousSessionStatus)
+        ) {
+          armThreadProjectionTerminalFence(item.thread.id, item.sequence);
+        }
       } else if (
         item.kind === "thread-upserted" &&
         subscribedThreadIds.has(item.thread.id) &&
@@ -2676,7 +2597,7 @@ function EventRouter() {
           queueingThreadReplayBatch = false;
         }
         domainEventFlushThrottler.cancel();
-        flushPendingDomainEvents({ includeBackground: true });
+        flushPendingDomainEvents();
         return;
       }
       applyThreadStreamEvent(item.event);
@@ -2774,53 +2695,7 @@ function EventRouter() {
       pendingThreadEventsById.set(threadId, createPreSnapshotThreadEventBuffer());
       void refreshThreadSnapshot(threadId);
     });
-    const pendingHibernatedTerminalAckBytes = new Map<
-      string,
-      { threadId: string; terminalId: string; bytes: number }
-    >();
-    let hibernatedTerminalAckTimer: number | null = null;
-    const flushHibernatedTerminalAcks = () => {
-      if (hibernatedTerminalAckTimer !== null) {
-        window.clearTimeout(hibernatedTerminalAckTimer);
-        hibernatedTerminalAckTimer = null;
-      }
-      if (pendingHibernatedTerminalAckBytes.size === 0) return;
-      const entries = [...pendingHibernatedTerminalAckBytes.values()];
-      pendingHibernatedTerminalAckBytes.clear();
-      const ackOutput = api.terminal.ackOutput;
-      if (typeof ackOutput !== "function") return;
-      for (const entry of entries) {
-        void ackOutput(entry).catch(() => undefined);
-      }
-    };
     const unsubTerminalEvent = api.terminal.onEvent((event) => {
-      if (
-        event.type === "output" &&
-        !terminalEventDispatcher.hasListeners(event.threadId, event.terminalId)
-      ) {
-        // Keep backend PTY flow control moving when a background thread's xterm
-        // runtime is hibernated/disposed so background commands never stall.
-        const bytes = event.byteLength ?? event.data.length;
-        if (bytes > 0) {
-          const key = `${event.threadId}::${event.terminalId}`;
-          const existing = pendingHibernatedTerminalAckBytes.get(key);
-          if (existing) {
-            existing.bytes += bytes;
-          } else {
-            pendingHibernatedTerminalAckBytes.set(key, {
-              threadId: event.threadId,
-              terminalId: event.terminalId,
-              bytes,
-            });
-          }
-          if ((existing?.bytes ?? bytes) >= 32_768) {
-            flushHibernatedTerminalAcks();
-          } else if (hibernatedTerminalAckTimer === null) {
-            hibernatedTerminalAckTimer = window.setTimeout(flushHibernatedTerminalAcks, 200);
-          }
-        }
-        return;
-      }
       const terminalThreadId = ThreadId.makeUnsafe(event.threadId);
       if (event.type === "activity") {
         const terminalStore = useTerminalStateStore.getState();
@@ -2925,7 +2800,15 @@ function EventRouter() {
     );
     let subscribed = false;
     const unsubServerConfigUpdated = onServerConfigUpdated((payload) => {
-      void queryClient.invalidateQueries({ queryKey: serverQueryKeys.config() });
+      const streamSnapshot = readLatestServerConfigSnapshot();
+      if (streamSnapshot !== null) {
+        queryClient.setQueryData<ServerConfig>(serverQueryKeys.config(), (current) => {
+          const hydrated = withWorkspaceKeybindings(streamSnapshot);
+          return current ? { ...hydrated, providers: current.providers } : hydrated;
+        });
+      } else {
+        void queryClient.invalidateQueries({ queryKey: serverQueryKeys.config() });
+      }
       if (!subscribed) return;
       const issue = payload.issues.find((entry) => entry.kind.startsWith("keybindings."));
       if (!issue) {
@@ -2998,15 +2881,6 @@ function EventRouter() {
     const unsubControllerState = onControllerStateChange((state) => {
       if (state === "open") void invalidateAccountStatus(queryClient).catch(() => undefined);
     });
-    const unsubWsTransportState = addWsTransportStateListener(
-      (state) => {
-        if (state !== "open") return;
-        // Reopening the socket is a projection boundary. React Query otherwise
-        // keeps the previous infinite-stale config and can strand "Checking".
-        void refreshServerConfigAfterTransportOpen(queryClient).catch(() => undefined);
-      },
-      { replayCurrent: true },
-    );
     const unsubServerSettingsUpdated = onServerSettingsUpdated((payload) => {
       const previousSettings = queryClient.getQueryData<ServerSettingsView>(
         serverQueryKeys.settings(),
@@ -3021,8 +2895,10 @@ function EventRouter() {
       }
       // A composer pick only moves the shared new-chat defaults, which the push
       // already carries whole; refetching on each one would only add load.
+      // Likewise, initial hydration (`previousSettings === undefined`) already
+      // placed the authoritative server snapshot in cache via `setQueryData`.
       if (
-        previousSettings === undefined ||
+        previousSettings !== undefined &&
         settingsChangedBeyondNewThreadDefaults(previousSettings, payload.settings)
       ) {
         void queryClient.invalidateQueries({
@@ -3032,38 +2908,7 @@ function EventRouter() {
     });
     subscribed = true;
     void ensureScopedSubscriptions();
-    const unsubscribeVisibleThreads = subscribeVisibleThreadDetailIds(() => {
-      if (disposed) return;
-      flushPendingBackgroundDomainEvents(true);
-    });
-    let hiddenCatchupTickCount = 0;
-    const handleDocumentVisibilityChange = () => {
-      if (disposed || document.visibilityState !== "visible") return;
-      hiddenCatchupTickCount = 0;
-      flushPendingBackgroundDomainEvents(true);
-    };
-    if (typeof document !== "undefined") {
-      document.addEventListener("visibilitychange", handleDocumentVisibilityChange);
-    }
     const threadDetailCatchupInterval = window.setInterval(() => {
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
-        hiddenCatchupTickCount += 1;
-        let hasUrgentPendingDispatch = false;
-        for (const threadId of subscribedThreadIds) {
-          if (hasPendingTurnDispatch(threadId)) {
-            hasUrgentPendingDispatch = true;
-            break;
-          }
-        }
-        // When the window is hidden/unfocused, throttle non-urgent catchup ticks
-        // to every 5th tick (~7.5s instead of 1.5s). Agent work runs server-side
-        // and Remote/iOS clients connect directly to the server.
-        if (!hasUrgentPendingDispatch && hiddenCatchupTickCount % 5 !== 0) {
-          return;
-        }
-      } else {
-        hiddenCatchupTickCount = 0;
-      }
       const now = Date.now();
       let availableProjectionReconcileSlots = Math.max(
         0,
@@ -3153,14 +2998,8 @@ function EventRouter() {
     }, THREAD_DETAIL_CATCHUP_INTERVAL_MS);
 
     return () => {
-      flushPendingDomainEvents({ includeBackground: true });
+      flushPendingDomainEvents();
       disposed = true;
-      clearBackgroundDomainEventFlushTimer();
-      flushHibernatedTerminalAcks();
-      unsubscribeVisibleThreads();
-      if (typeof document !== "undefined") {
-        document.removeEventListener("visibilitychange", handleDocumentVisibilityChange);
-      }
       if (shellSnapshotFallbackTimer !== null) {
         window.clearTimeout(shellSnapshotFallbackTimer);
         shellSnapshotFallbackTimer = null;
@@ -3209,7 +3048,6 @@ function EventRouter() {
       unsubServerConfigUpdated();
       unsubWorkspaceKeybindings?.();
       unsubProviderStatusesUpdated();
-      unsubWsTransportState();
       unsubControllerState();
       unsubTransportOpenCount();
       unsubServerSettingsUpdated();
@@ -3237,11 +3075,32 @@ function EventRouter() {
   return null;
 }
 
+function selectNeedsDesktopProjectRecovery(state: AppState): boolean {
+  if (!state.threadsHydrated) return false;
+  if (state.projects.length === 0) return true;
+  const projectIds = new Set<string>();
+  for (let i = 0; i < state.projects.length; i += 1) {
+    projectIds.add(state.projects[i]!.id);
+  }
+  const threadIds = state.threadIds ?? [];
+  const threadShellById = state.threadShellById;
+  if (!threadShellById) return false;
+  for (let i = 0; i < threadIds.length; i += 1) {
+    const shell = threadShellById[threadIds[i]!];
+    if (shell && !projectIds.has(shell.projectId)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function DesktopProjectBootstrap() {
   const syncServerReadModel = useStore((store) => store.syncServerReadModel);
-  const projects = useStore((store) => store.projects);
-  const threads = useStore(selectAllThreads);
-  const threadsHydrated = useStore((store) => store.threadsHydrated);
+  const needsRecovery = useStore(selectNeedsDesktopProjectRecovery);
+  // Project inventory and thread membership can unblock a previously failed
+  // recovery without changing the missing-project predicate or rerunning for deltas.
+  const projects = useStore((store) => (needsRecovery ? store.projects : null));
+  const threadIds = useStore((store) => (needsRecovery ? store.threadIds : null));
   const recoveryAttemptGateRef = useRef<ReturnType<
     typeof createDesktopProjectRecoveryAttemptGate
   > | null>(null);
@@ -3253,13 +3112,7 @@ function DesktopProjectBootstrap() {
   useEffect(() => {
     let disposed = false;
     const api = readNativeApi();
-    if (!api || !threadsHydrated) {
-      return;
-    }
-
-    const projectIds = new Set(projects.map((project) => project.id));
-    const hasThreadWithoutProject = threads.some((thread) => !projectIds.has(thread.projectId));
-    if (projects.length > 0 && !hasThreadWithoutProject) {
+    if (!api || !needsRecovery) {
       return;
     }
 
@@ -3292,9 +3145,8 @@ function DesktopProjectBootstrap() {
       disposed = true;
       attempt.release();
     };
-  }, [projects, recoveryAttemptGate, syncServerReadModel, threads, threadsHydrated]);
+  }, [needsRecovery, projects, recoveryAttemptGate, syncServerReadModel, threadIds]);
 
   // Desktop hydration normally runs through EventRouter project + orchestration sync.
   return null;
 }
-const selectAllThreads = createAllThreadsSelector();
