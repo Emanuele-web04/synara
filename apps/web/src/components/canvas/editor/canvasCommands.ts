@@ -378,7 +378,7 @@ export function makeCanvasCommands(
   /** ⌘⌥G (and ⇧A with several layers): wrap siblings in a new flex frame. */
   const wrap = (style = "display:flex;flex-direction:column") => {
     const editor = getEditor();
-    const { selection } = editor;
+    const selection = editor.selection.filter((item) => !isLocked(item));
     return editor.batch(async () => {
       if (editor.readOnly) return;
       const layers = selection.filter(isLayerItem);
@@ -456,6 +456,7 @@ export function makeCanvasCommands(
   const removeFlex = () => {
     const editor = getEditor();
     const flexed = editor.selection.filter((item) => {
+      if (isLocked(item)) return false;
       const element = editor.elementFor(item);
       return element !== null && getComputedStyle(element).display.includes("flex");
     });
@@ -674,8 +675,9 @@ export function makeCanvasCommands(
   /** ⇧A: flex on one container, a flex wrapper around several layers. */
   const addFlex = () => {
     const editor = getEditor();
-    if (editor.selection.filter(isLayerItem).length > 1) return wrap();
-    return editor.commitStyles(editor.selection, { display: "flex", "flex-direction": "column" });
+    const editable = editor.selection.filter((item) => !isLocked(item));
+    if (editable.filter(isLayerItem).length > 1) return wrap();
+    return editor.commitStyles(editable, { display: "flex", "flex-direction": "column" });
   };
 
   const styleOf = (item: CanvasSelectionItem) => {
