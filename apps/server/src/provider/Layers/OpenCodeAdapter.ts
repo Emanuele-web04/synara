@@ -5587,12 +5587,26 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
               models: inventoryModels,
               cliModels,
             });
-            // A catalog built without any server inventory is incomplete: the CLI
-            // cannot report model variants, so effort/variant controls would be
-            // silently missing. Mark it degraded so the discovery cache keeps the
-            // last complete catalog instead of persisting this one as healthy.
+            // The CLI cannot report model variants, so a catalog built on it alone
+            // leaves effort/variant controls silently missing. Mark it degraded so
+            // the discovery cache keeps the last complete catalog instead of
+            // persisting this one as healthy.
+            //
+            // "No inventory at all" is only the first wave. A server that has
+            // published ambient providers but not the account's configured ones
+            // also answers with a non-empty list, and reading that middle wave as
+            // settled is the bug this guard exists for. A provider we hold
+            // credentials for but that the inventory does not list at all is the
+            // direct signal that its wave has not arrived yet.
+            const inventoryProviderIDs = new Set(
+              inventory.providerList.all.map((provider) => provider.id),
+            );
+            const missingConfiguredProviders = credentialProviderIDs.filter(
+              (providerID) => !inventoryProviderIDs.has(providerID),
+            );
             const inventoryMissing =
-              inventory.providerList.all.length === 0 && cliModels.length > 0;
+              (inventory.providerList.all.length === 0 || missingConfiguredProviders.length > 0) &&
+              cliModels.length > 0;
             yield* Effect.logDebug(`${adapterConfig.displayName} model discovery resolved`, {
               binaryPath,
               connectedProviders: inventory.providerList.connected,
@@ -5600,6 +5614,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
               cliModelCount: cliModels.length,
               modelCount: models.length,
               inventoryMissing,
+              ...(missingConfiguredProviders.length > 0 ? { missingConfiguredProviders } : {}),
               sampleModels: models.slice(0, 12).map((model) => model.slug),
             });
             return {

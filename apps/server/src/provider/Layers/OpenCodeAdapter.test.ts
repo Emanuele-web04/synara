@@ -162,6 +162,7 @@ function createMockOpenCodeRuntime(options?: {
   readonly connectError?: OpenCodeRuntimeError;
   readonly cliModelsError?: OpenCodeRuntimeError;
   readonly cliModels?: ReadonlyArray<OpenCodeCliModelDescriptor>;
+  readonly credentialProviderIDs?: ReadonlyArray<string>;
   readonly events?: AsyncIterable<unknown>;
   readonly eventSubscriptions?: ReadonlyArray<AsyncIterable<unknown>>;
   readonly prompt?: (input: Record<string, unknown>) => Promise<unknown>;
@@ -380,7 +381,7 @@ function createMockOpenCodeRuntime(options?: {
         }
         return options?.cliModels ?? [];
       }),
-    loadOpenCodeCredentialProviderIDs: () => Effect.succeed([]),
+    loadOpenCodeCredentialProviderIDs: () => Effect.succeed(options?.credentialProviderIDs ?? []),
   };
 
   return {
@@ -1569,6 +1570,35 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
 
     expect(result).toMatchObject({ source: "opencode-cli", cached: false, degraded: true });
     expect(result.models.map((model) => model.slug)).toEqual(["acme/chat-large"]);
+  });
+
+  it("marks a middle-wave catalog degraded when a configured provider is missing from inventory", async () => {
+    // The account's provider has credentials but the server has only published its
+    // ambient providers so far. The inventory is non-empty, so the "no inventory at
+    // all" guard alone would accept this as a complete catalog and cache it.
+    const runtime = createMockOpenCodeRuntime({
+      cliModels: [
+        {
+          slug: "acme/chat-large",
+          providerID: "acme",
+          modelID: "chat-large",
+          name: "chat-large",
+          variants: [],
+          supportedReasoningEfforts: [],
+        },
+      ],
+      credentialProviderIDs: ["acme"],
+      inventory: makeInventoryWithContextLimit({ providerId: "ambient", modelId: "warm-up" }),
+    });
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        return yield* adapter.listModels!({ provider: "opencode", cwd: "/repo/middle-wave" });
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+    );
+
+    expect(result).toMatchObject({ source: "opencode-cli", cached: false, degraded: true });
   });
 
   it("retains custom CLI models like OmniRoute when connected providers are in server inventory", async () => {
