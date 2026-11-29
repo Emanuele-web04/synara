@@ -47,7 +47,9 @@ const frameChanged = (before: DesignFrame, after: DesignFrame) =>
   before.y !== after.y ||
   before.width !== after.width ||
   before.height !== after.height ||
-  before.title !== after.title;
+  before.title !== after.title ||
+  (before.hidden === true) !== (after.hidden === true) ||
+  (before.locked === true) !== (after.locked === true);
 
 const toActivity = (entry: HistoryEntry): CanvasTurnActivity => ({
   threadId: entry.threadId,

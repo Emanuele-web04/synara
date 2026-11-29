@@ -1237,6 +1237,73 @@ describe("comments", () => {
 });
 
 describe("agent turns and events", () => {
+  it("preserves hidden and locked flags when replacing frame content", async () => {
+    const { store } = await setup();
+    await workWithFrames(store, "existing");
+    await store.layout({
+      workId: "work",
+      pageId: "page-main",
+      frames: [{ id: "existing", hidden: true, locked: true }],
+    });
+    await store.putFrame({
+      workId: "work",
+      pageId: "page-main",
+      frame: frameInput("existing", { expectedRevision: 1, html: "<p>Replacement</p>" }),
+    });
+    expect(frameOf(await store.get("work"), "existing")).toMatchObject({
+      hidden: true,
+      locked: true,
+      revision: 2,
+    });
+  });
+
+  it("restores frame flags changed without a content revision", async () => {
+    const { store } = await setup();
+    const caller = { threadId: ThreadId.makeUnsafe("agent-flags"), turnId: "turn-flags" };
+    await workWithFrames(store, "existing");
+    await store.layout(
+      {
+        workId: "work",
+        pageId: "page-main",
+        frames: [{ id: "existing", hidden: true, locked: true }],
+      },
+      undefined,
+      caller,
+    );
+    expect((await store.turnActivity(caller.threadId))[0]?.updatedFrameIds).toEqual(["existing"]);
+    const work = await store.restoreTurn({ workId: "work", ...caller });
+    expect(frameOf(work, "existing").hidden).toBeUndefined();
+    expect(frameOf(work, "existing").locked).toBeUndefined();
+  });
+
+  it("includes an already queued agent write when restoring the same turn", async () => {
+    const { store } = await setup();
+    const caller = { threadId: ThreadId.makeUnsafe("agent-queue"), turnId: "turn-queue" };
+    const before = await workWithFrames(store, "first", "second");
+    const layout = (id: string, authorize?: () => Promise<void>) =>
+      store.layout(
+        { workId: "work", pageId: "page-main", frames: [{ id, x: 1000 }] },
+        authorize,
+        caller,
+      );
+    await layout("first");
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const writing = layout("second", async () => {
+      entered.resolve();
+      await release.promise;
+    });
+    await entered.promise;
+    const restoring = store.restoreTurn({ workId: "work", ...caller });
+    // Allow a history read performed outside the write queue to observe the paused write.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    release.resolve();
+    await writing;
+    const work = await restoring;
+    expect(pageOf(work).frames.map(({ x }) => x)).toEqual(pageOf(before).frames.map(({ x }) => x));
+    expect((await store.turnActivity(caller.threadId))[0]?.restoredAt).toEqual(expect.any(String));
+  });
+
   it("records an agent turn and restores created and updated frames", async () => {
     const { store } = await setup();
     const caller = { threadId: ThreadId.makeUnsafe("agent-chat"), turnId: "turn-1" };

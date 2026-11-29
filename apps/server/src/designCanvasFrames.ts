@@ -125,6 +125,8 @@ export function putDesignFrame(
       source.x ??
       frames.reduce((right, item) => Math.max(right, item.x + item.width + FRAME_GAP), 0),
     y: previous?.y ?? source.y ?? 0,
+    ...(previous?.hidden ? { hidden: true } : {}),
+    ...(previous?.locked ? { locked: true } : {}),
     ...(imported.style ? { style: imported.style } : {}),
     layers: imported.layers,
     lastLayerEdit: { mutationId: `put_${revision}`, fingerprint, createdNodeIds: [] },

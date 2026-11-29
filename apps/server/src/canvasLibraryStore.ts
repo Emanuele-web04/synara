@@ -411,7 +411,7 @@ export function makeCanvasLibraryStore(stateDir: string) {
     }
   };
   /** Agent writes with a turn also record that turn's restore point for each touched page. */
-  const mutate = <A>(
+  const mutateInQueue = async <A>(
     workId: string,
     change: (work: CanvasWork) => {
       work: CanvasWork;
@@ -425,31 +425,32 @@ export function makeCanvasLibraryStore(stateDir: string) {
     },
     authorize?: () => Promise<void>,
     caller?: CanvasTurnCaller,
-  ) =>
-    enqueue(async () => {
-      const index = await loadIndex();
-      if (isArchived(workId, index))
-        throw new Error("Restore this canvas from Archive before editing.");
-      const { work: current, assets } = await load(workId);
-      const changed = change(current);
-      const work = (await commit(
-        { ...changed.work, updatedAt: now() },
-        {
-          authorize,
-          assets: changed.assets ? new Map([...assets, ...changed.assets]) : assets,
-          event: (committed) =>
-            workEvent(committed, current.updatedAt, {
-              ...(changed.pageId ? { pageId: changed.pageId } : {}),
-              ...changed.detail,
-            }),
-        },
-      )) as CanvasWork;
-      if (caller && changed.pageId)
-        await history.record(caller, current, work, changed.pageId).catch(() => {
-          /* A missing restore point must not undo a committed agent edit. */
-        });
-      return { work, result: changed.result };
-    });
+  ) => {
+    const index = await loadIndex();
+    if (isArchived(workId, index))
+      throw new Error("Restore this canvas from Archive before editing.");
+    const { work: current, assets } = await load(workId);
+    const changed = change(current);
+    const work = (await commit(
+      { ...changed.work, updatedAt: now() },
+      {
+        authorize,
+        assets: changed.assets ? new Map([...assets, ...changed.assets]) : assets,
+        event: (committed) =>
+          workEvent(committed, current.updatedAt, {
+            ...(changed.pageId ? { pageId: changed.pageId } : {}),
+            ...changed.detail,
+          }),
+      },
+    )) as CanvasWork;
+    if (caller && changed.pageId)
+      await history.record(caller, current, work, changed.pageId).catch(() => {
+        /* A missing restore point must not undo a committed agent edit. */
+      });
+    return { work, result: changed.result };
+  };
+  const mutate = <A>(...args: Parameters<typeof mutateInQueue<A>>) =>
+    enqueue(() => mutateInQueue(...args));
   const requirePage = (work: CanvasWork, pageId: string) => {
     const page = work.pages.find((item) => item.id === pageId);
     if (!page) throw new Error("Canvas page not found.");
@@ -1282,43 +1283,43 @@ export function makeCanvasLibraryStore(stateDir: string) {
       ).work,
     turnActivity: (threadId: ThreadId) => history.list(threadId),
     /** Put every frame the turn touched back to its state before that turn's first write. */
-    restoreTurn: async (input: CanvasRestoreTurnInput) => {
-      const entries = await history.entries(input.threadId, input.turnId, input.workId);
-      const { work } = await mutate(input.workId, (current) => {
-        let next = current;
-        for (const entry of entries) {
-          if (!next.pages.some((page) => page.id === entry.pageId)) continue;
-          next = withPage(next, entry.pageId, (page) => {
-            let frames = [...page.frames];
-            for (const [id, before] of Object.entries(entry.before)) {
-              const existing = frames.find((frame) => frame.id === id);
-              if (before === null) {
-                frames = frames.filter((frame) => frame.id !== id);
-                continue;
+    restoreTurn: (input: CanvasRestoreTurnInput) =>
+      enqueue(async () => {
+        const entries = await history.entries(input.threadId, input.turnId, input.workId);
+        const { work } = await mutateInQueue(input.workId, (current) => {
+          let next = current;
+          for (const entry of entries) {
+            if (!next.pages.some((page) => page.id === entry.pageId)) continue;
+            next = withPage(next, entry.pageId, (page) => {
+              let frames = [...page.frames];
+              for (const [id, before] of Object.entries(entry.before)) {
+                const existing = frames.find((frame) => frame.id === id);
+                if (before === null) {
+                  frames = frames.filter((frame) => frame.id !== id);
+                  continue;
+                }
+                const restored = {
+                  ...before,
+                  revision: Math.max(before.revision, existing?.revision ?? 0) + 1,
+                };
+                frames = existing
+                  ? frames.map((frame) => (frame.id === id ? restored : frame))
+                  : [...frames, restored];
               }
-              const restored = {
-                ...before,
-                revision: Math.max(before.revision, existing?.revision ?? 0) + 1,
+              const kept = new Set(frames.map((frame) => frame.id));
+              return {
+                ...page,
+                frames,
+                comments: page.comments.filter((thread) => kept.has(thread.frameId)),
               };
-              frames = existing
-                ? frames.map((frame) => (frame.id === id ? restored : frame))
-                : [...frames, restored];
-            }
-            const kept = new Set(frames.map((frame) => frame.id));
-            return {
-              ...page,
-              frames,
-              comments: page.comments.filter((thread) => kept.has(thread.frameId)),
-            };
-          });
-        }
-        return { work: next, result: undefined };
-      });
-      // History files share the library queue so agent writes never interleave with this one.
-      await enqueue(() => history.markRestored(input.threadId, input.turnId, input.workId));
-      // The work is unchanged since its commit event; this one refreshes the turn cards.
-      publish(workEvent(work));
-      return work;
-    },
+            });
+          }
+          return { work: next, result: undefined };
+        });
+        await history.markRestored(input.threadId, input.turnId, input.workId);
+        // The work is unchanged since its commit event; this one refreshes the turn cards.
+        publish(workEvent(work));
+        return work;
+      }),
   };
 }
