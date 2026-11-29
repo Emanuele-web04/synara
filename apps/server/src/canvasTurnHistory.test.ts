@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { copyFile, mkdtemp, rm, stat } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ThreadId, type CanvasWork, type DesignFrame } from "@synara/contracts";
@@ -194,6 +194,68 @@ it("keeps the 40 most recent entries per chat", async () => {
   expect(activities).toHaveLength(40);
   expect(activities[0]!.turnId).toBe("turn-1");
   await expect(history.entries(thread, "turn-0", "work")).rejects.toThrow("no longer in history");
+});
+
+it("cannot restore an incomplete turn after the page-entry limit drops one of its pages", async () => {
+  const { directory, history } = await setup();
+  const before = work({ one: [frame("x")], two: [frame("y")] });
+  const after = work({ one: [frame("x", 2)], two: [frame("y", 2)] });
+  await history.record(caller("target"), before, after, "one");
+  for (let turn = 0; turn < 39; turn++)
+    await history.record(caller(`other-${turn}`), before, after, "one");
+  await history.record(caller("target"), before, after, "two");
+  const reopened = makeCanvasTurnHistory(directory);
+  expect((await reopened.list(thread)).find((item) => item.turnId === "target")?.restorable).toBe(
+    false,
+  );
+  await expect(reopened.entries(thread, "target", "work")).rejects.toThrow("too old");
+});
+
+it("does not recreate a restore point when an ongoing turn revisits a fully evicted work", async () => {
+  const { directory, history } = await setup();
+  const turn = caller("active");
+  await history.record(turn, work({ main: [] }), work({ main: [frame("first")] }), "main");
+  for (let index = 0; index < 40; index++) {
+    const id = `other-${index}`;
+    await history.record(turn, work({ main: [] }, id), work({ main: [frame("new")] }, id), "main");
+  }
+  const reopened = makeCanvasTurnHistory(directory);
+  await reopened.record(turn, work({ side: [] }), work({ side: [frame("next")] }), "side");
+  await expect(reopened.entries(thread, "active", "work")).rejects.toThrow("too old");
+  await expect(reopened.entries(thread, "active", "other-1")).resolves.toHaveLength(1);
+});
+
+it("reads v1 restore points written before order tracking", async () => {
+  const { directory, history } = await setup();
+  const file = historyFile(directory, thread);
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(
+    file,
+    JSON.stringify({
+      version: 1,
+      threadId: thread,
+      entries: [
+        {
+          threadId: thread,
+          turnId: "legacy",
+          workId: "work",
+          workTitle: "Work",
+          pageId: "main",
+          pageTitle: "Main",
+          createdAt: "2026-11-07T00:00:00.000Z",
+          updatedAt: "2026-11-07T00:00:00.000Z",
+          createdFrameIds: [],
+          updatedFrameIds: ["old"],
+          before: { old: frame("old") },
+          restorable: true,
+          restoredAt: null,
+        },
+      ],
+    }),
+  );
+  const [entry] = await history.entries(thread, "legacy", "work");
+  expect(entry?.before.old).toEqual(frame("old"));
+  expect(entry?.frameOrder).toBeUndefined();
 });
 
 it("refuses a history file that belongs to another chat", async () => {

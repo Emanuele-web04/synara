@@ -101,6 +101,44 @@ const emptyPage = (id: string, title: string): CanvasPage => ({
 });
 const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 
+/** Restore only the turn's reordered or missing frames, retaining later frames and their order. */
+function restoreTurnFrameOrder(
+  frames: DesignFrame[],
+  savedOrder: readonly string[],
+  reorderedIds: readonly string[],
+  returned: ReadonlySet<string>,
+): DesignFrame[] {
+  const byId = new Map(frames.map((frame) => [frame.id, frame]));
+  const original = new Set(savedOrder);
+  const before = [...original];
+  const reordered = new Set(reorderedIds);
+  const targets = before.flatMap((id) => {
+    const frame = byId.get(id);
+    return frame && reordered.has(id) && !returned.has(id) ? [frame] : [];
+  });
+  let slot = 0;
+  const ordered = frames
+    .filter((frame) => !original.has(frame.id) || !returned.has(frame.id))
+    .map((frame) => (original.has(frame.id) && reordered.has(frame.id) ? targets[slot++]! : frame));
+  for (const [index, id] of before.entries()) {
+    const frame = byId.get(id);
+    if (!frame || !returned.has(id)) continue;
+    const following = before
+      .slice(index + 1)
+      .find((candidate) => ordered.some((item) => item.id === candidate));
+    const previous = before
+      .slice(0, index)
+      .findLast((candidate) => ordered.some((item) => item.id === candidate));
+    const at = following
+      ? ordered.findIndex((item) => item.id === following)
+      : previous
+        ? ordered.findIndex((item) => item.id === previous) + 1
+        : ordered.length;
+    ordered.splice(at, 0, frame);
+  }
+  return ordered;
+}
+
 /** Version 2 kept bytes inline; the next commit moves them to files and writes version 3. */
 function upgradeWork(
   legacy: typeof CanvasWorkV2.Type,
@@ -1287,11 +1325,13 @@ export function makeCanvasLibraryStore(stateDir: string) {
       enqueue(async () => {
         const entries = await history.entries(input.threadId, input.turnId, input.workId);
         const { work } = await mutateInQueue(input.workId, (current) => {
+          if (entries.some((entry) => !current.pages.some((page) => page.id === entry.pageId)))
+            throw new Error("Cannot restore this canvas change because a page was deleted.");
           let next = current;
           for (const entry of entries) {
-            if (!next.pages.some((page) => page.id === entry.pageId)) continue;
             next = withPage(next, entry.pageId, (page) => {
               let frames = [...page.frames];
+              const returned = new Set<string>();
               for (const [id, before] of Object.entries(entry.before)) {
                 const existing = frames.find((frame) => frame.id === id);
                 if (before === null) {
@@ -1302,15 +1342,49 @@ export function makeCanvasLibraryStore(stateDir: string) {
                   ...before,
                   revision: Math.max(before.revision, existing?.revision ?? 0) + 1,
                 };
+                if (!existing) returned.add(id);
                 frames = existing
                   ? frames.map((frame) => (frame.id === id ? restored : frame))
                   : [...frames, restored];
               }
-              const kept = new Set(frames.map((frame) => frame.id));
+              if (entry.frameOrder)
+                frames = restoreTurnFrameOrder(
+                  frames,
+                  entry.frameOrder,
+                  entry.reorderedFrameIds ?? [],
+                  returned,
+                );
+              const kept = new Map(frames.map((frame) => [frame.id, frame]));
+              const comments = new Map(
+                page.comments
+                  .filter((thread) => kept.has(thread.frameId))
+                  .map((thread) => [thread.id, thread]),
+              );
+              const exportSettings: Record<string, readonly CanvasExportEntry[]> = {
+                ...page.exportSettings,
+              };
+              for (const [id, metadata] of Object.entries(entry.deletedFrameMetadata ?? {})) {
+                if (!kept.has(id)) continue;
+                for (const comment of metadata.comments)
+                  if (!comments.has(comment.id)) comments.set(comment.id, comment);
+                for (const [key, rows] of Object.entries(metadata.exportSettings ?? {}))
+                  if (!Object.hasOwn(exportSettings, key)) exportSettings[key] = rows;
+              }
+              for (const key of Object.keys(exportSettings)) {
+                const [, frameId, layerId] = key.split(":");
+                if (!frameId || !Object.hasOwn(entry.before, frameId)) continue;
+                const frame = kept.get(frameId);
+                if (!frame || (layerId && !frame.layers.nodes.some((node) => node.id === layerId)))
+                  delete exportSettings[key];
+              }
+              if (Object.keys(exportSettings).length > 500)
+                throw new Error("A canvas page keeps export settings for at most 500 layers.");
+              const { exportSettings: _previous, ...rest } = page;
               return {
-                ...page,
+                ...rest,
                 frames,
-                comments: page.comments.filter((thread) => kept.has(thread.frameId)),
+                comments: [...comments.values()],
+                ...(Object.keys(exportSettings).length ? { exportSettings } : {}),
               };
             });
           }

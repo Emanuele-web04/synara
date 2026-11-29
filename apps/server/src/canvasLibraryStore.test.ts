@@ -1237,6 +1237,83 @@ describe("comments", () => {
 });
 
 describe("agent turns and events", () => {
+  it("restores an order-only turn while keeping a later frame in place", async () => {
+    const { store } = await setup();
+    const caller = { threadId: ThreadId.makeUnsafe("agent-order"), turnId: "turn-order" };
+    await workWithFrames(store, "first", "second", "third");
+    const options = { workId: "work", pageId: "page-main" };
+    await store.layout({ ...options, order: ["third", "second", "first"] }, undefined, caller);
+    await store.putFrame({ ...options, frame: frameInput("later") });
+    await store.layout({ ...options, order: ["later"] });
+    const restored = pageOf(await store.restoreTurn({ workId: "work", ...caller }));
+    expect(restored.frames.map(({ id }) => id)).toEqual(["later", "first", "second", "third"]);
+  });
+
+  it("restores deleted frames with their order, comments and export rows without replacing unrelated changes", async () => {
+    const { store } = await setup();
+    const caller = { threadId: ThreadId.makeUnsafe("agent-removed"), turnId: "turn-removed" };
+    await workWithFrames(store, "first", "second", "third");
+    const options = { workId: "work", pageId: "page-main" };
+    const row = [{ format: "png" as const, scale: "1x", suffix: "" }];
+    const addComment = (frameId: string) =>
+      store.changeComments(
+        {
+          ...options,
+          operation: {
+            type: "create",
+            threadId: `on-${frameId}`,
+            messageId: `msg-${frameId}`,
+            frameId,
+            layerId: null,
+            x: 0,
+            y: 0,
+            text: frameId,
+          },
+        },
+        { kind: "user" },
+      );
+    await addComment("first");
+    await store.layout({ ...options, exportSettings: [{ key: "frame:first", entries: row }] });
+    await store.layout({ ...options, frames: [{ id: "first", x: 99 }] }, undefined, caller);
+    await store.layout({ ...options, frames: [{ id: "first", remove: true }] }, undefined, caller);
+    await store.putFrame({ ...options, frame: frameInput("later") });
+    await addComment("later");
+    await store.layout({
+      ...options,
+      order: ["third", "second"],
+      exportSettings: [{ key: "frame:later", entries: row }],
+    });
+    const restored = pageOf(await store.restoreTurn({ workId: "work", ...caller }));
+    expect(restored.frames.map(({ id }) => id)).toEqual(["third", "first", "second", "later"]);
+    expect(restored.frames.find(({ id }) => id === "first")?.x).toBe(0);
+    expect(restored.comments.map(({ id }) => id)).toEqual(["on-later", "on-first"]);
+    expect(restored.exportSettings).toEqual({ "frame:first": row, "frame:later": row });
+  });
+
+  it("rejects restoring a multi-page turn after one of its pages was deleted", async () => {
+    const { store } = await setup();
+    const caller = { threadId: ThreadId.makeUnsafe("agent-page"), turnId: "turn-page" };
+    await workWithFrames(store, "first");
+    await store.changePages({
+      workId: "work",
+      operation: { type: "create", id: "other", title: "Other" },
+    });
+    await store.layout(
+      { workId: "work", pageId: "page-main", frames: [{ id: "first", x: 200 }] },
+      undefined,
+      caller,
+    );
+    await store.putFrame(
+      { workId: "work", pageId: "other", frame: frameInput("second") },
+      undefined,
+      caller,
+    );
+    await store.changePages({ workId: "work", operation: { type: "delete", id: "other" } });
+    await expect(store.restoreTurn({ workId: "work", ...caller })).rejects.toThrow("page");
+    expect(frameOf(await store.get("work"), "first").x).toBe(200);
+    expect((await store.turnActivity(caller.threadId))[0]?.restoredAt).toBeNull();
+  });
+
   it("preserves hidden and locked flags when replacing frame content", async () => {
     const { store } = await setup();
     await workWithFrames(store, "existing");

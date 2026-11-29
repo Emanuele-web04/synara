@@ -4,6 +4,7 @@ import path from "node:path";
 import { Effect, Schema } from "effect";
 import {
   CanvasId,
+  CanvasPage,
   DesignFrame,
   ThreadId,
   type CanvasTurnActivity,
@@ -28,6 +29,18 @@ const HistoryEntry = Schema.Struct({
   updatedFrameIds: Schema.Array(Schema.String),
   /** Frame ID to its state before the turn; null means the turn created it. */
   before: Schema.Record(Schema.String, Schema.NullOr(DesignFrame)),
+  /** Page paint order before this turn's first frame edit. Legacy entries have no order. */
+  frameOrder: Schema.optional(Schema.Array(CanvasId)),
+  reorderedFrameIds: Schema.optional(Schema.Array(CanvasId)),
+  deletedFrameMetadata: Schema.optional(
+    Schema.Record(
+      CanvasId,
+      Schema.Struct({
+        comments: CanvasPage.fields.comments,
+        exportSettings: CanvasPage.fields.exportSettings,
+      }),
+    ),
+  ),
   restorable: Schema.Boolean,
   restoredAt: Schema.NullOr(Schema.String),
 });
@@ -36,10 +49,32 @@ const HistoryFile = Schema.Struct({
   version: Schema.Literal(1),
   threadId: ThreadId,
   entries: Schema.Array(HistoryEntry),
+  /** A continuing turn cannot recreate a complete snapshot after one of its works is evicted. */
+  capture: Schema.optional(
+    Schema.Struct({
+      turnId: Schema.String,
+      omittedWorkIds: Schema.Array(CanvasId).check(Schema.isMaxLength(MAX_ENTRIES)),
+      overflowed: Schema.Boolean,
+    }),
+  ),
 });
 type HistoryFile = typeof HistoryFile.Type;
 
 export type CanvasTurnCaller = { threadId: ThreadId; turnId: string };
+
+const groupKey = (entry: Pick<HistoryEntry, "turnId" | "workId">) =>
+  `${entry.turnId}\0${entry.workId}`;
+
+/** Keep the activity card after discarding its complete restore point. */
+function withoutSnapshot(entry: HistoryEntry): HistoryEntry {
+  const {
+    frameOrder: _order,
+    reorderedFrameIds: _reordered,
+    deletedFrameMetadata: _deleted,
+    ...activity
+  } = entry;
+  return { ...activity, before: {}, restorable: false };
+}
 
 const frameChanged = (before: DesignFrame, after: DesignFrame) =>
   before.revision !== after.revision ||
@@ -89,24 +124,37 @@ export function makeCanvasTurnHistory(stateDir: string) {
     }
   };
   const write = async (file: HistoryFile) => {
-    const entries = file.entries.slice(-MAX_ENTRIES).map((entry) => ({ ...entry }));
-    let source = JSON.stringify({ ...file, entries });
-    // Drop the oldest snapshots until the file fits; their cards stay, without Restore.
+    const evicted = file.entries.slice(0, Math.max(0, file.entries.length - MAX_ENTRIES));
+    const incomplete = new Set(
+      [...evicted, ...file.entries.filter((entry) => !entry.restorable)].map(groupKey),
+    );
+    let capture = file.capture;
+    if (capture && !capture.overflowed) {
+      const omitted = new Set(capture.omittedWorkIds);
+      for (const entry of evicted) if (entry.turnId === capture.turnId) omitted.add(entry.workId);
+      capture = {
+        ...capture,
+        omittedWorkIds: [...omitted].slice(0, MAX_ENTRIES),
+        overflowed: omitted.size > MAX_ENTRIES,
+      };
+    }
+    const isIncomplete = (entry: HistoryEntry) =>
+      incomplete.has(groupKey(entry)) ||
+      (capture?.turnId === entry.turnId &&
+        (capture.overflowed || capture.omittedWorkIds.includes(entry.workId)));
+    let entries = file.entries
+      .slice(-MAX_ENTRIES)
+      .map((entry) => (isIncomplete(entry) ? withoutSnapshot(entry) : entry));
+    const encode = () => JSON.stringify({ ...file, ...(capture ? { capture } : {}), entries });
+    let source = encode();
+    // Keep or discard every page of a restore point together.
     for (const entry of entries) {
       if (Buffer.byteLength(source) <= MAX_FILE_BYTES) break;
-      if (!entry.restorable) continue;
-      entry.before = {};
-      entry.restorable = false;
-      source = JSON.stringify({ ...file, entries });
-    }
-    if (Buffer.byteLength(source) > MAX_FILE_BYTES) {
-      // A single enormous turn: keep the card, give up its snapshot.
-      const last = entries.at(-1);
-      if (last) {
-        last.before = {};
-        last.restorable = false;
-      }
-      source = JSON.stringify({ ...file, entries });
+      const key = groupKey(entry);
+      if (!entry.restorable || incomplete.has(key)) continue;
+      incomplete.add(key);
+      entries = entries.map((part) => (groupKey(part) === key ? withoutSnapshot(part) : part));
+      source = encode();
     }
     await Effect.runPromise(
       writeFileStringAtomically({ filePath: fileFor(file.threadId), contents: source }),
@@ -117,7 +165,7 @@ export function makeCanvasTurnHistory(stateDir: string) {
     async list(threadId: ThreadId): Promise<CanvasTurnActivity[]> {
       const merged = new Map<string, CanvasTurnActivity>();
       for (const entry of (await read(threadId)).entries) {
-        const key = `${entry.turnId}\0${entry.workId}`;
+        const key = groupKey(entry);
         const activity = toActivity(entry);
         const previous = merged.get(key);
         merged.set(
@@ -146,6 +194,9 @@ export function makeCanvasTurnHistory(stateDir: string) {
         (previousPage?.frames ?? []).map((frame) => [frame.id, frame]),
       );
       const nextFrames = new Map(nextPage.frames.map((frame) => [frame.id, frame]));
+      const oldSurvivors = [...previousFrames.keys()].filter((id) => nextFrames.has(id));
+      const nextSurvivors = [...nextFrames.keys()].filter((id) => previousFrames.has(id));
+      const reordered = oldSurvivors.filter((id, index) => id !== nextSurvivors[index]);
       const touched = new Map<string, DesignFrame | null>();
       for (const [id, frame] of nextFrames) {
         const old = previousFrames.get(id);
@@ -153,7 +204,7 @@ export function makeCanvasTurnHistory(stateDir: string) {
         else if (frameChanged(old, frame)) touched.set(id, old);
       }
       for (const [id, frame] of previousFrames) if (!nextFrames.has(id)) touched.set(id, frame);
-      if (touched.size === 0) return;
+      if (touched.size === 0 && reordered.length === 0) return;
       const file = await read(caller.threadId);
       const timestamp = new Date().toISOString();
       const index = file.entries.findIndex(
@@ -161,8 +212,26 @@ export function makeCanvasTurnHistory(stateDir: string) {
           entry.turnId === caller.turnId && entry.workId === after.id && entry.pageId === pageId,
       );
       const existing = index >= 0 ? file.entries[index]! : null;
+      const frameOrder = existing ? existing.frameOrder : [...previousFrames.keys()];
       const snapshot: Record<string, DesignFrame | null> = { ...existing?.before };
-      for (const [id, frame] of touched) if (!(id in snapshot)) snapshot[id] = frame;
+      for (const [id, frame] of touched) if (!Object.hasOwn(snapshot, id)) snapshot[id] = frame;
+      const reorderedFrameIds = [
+        ...new Set([...(existing?.reorderedFrameIds ?? []), ...reordered]),
+      ];
+      const deletedFrameMetadata = { ...existing?.deletedFrameMetadata };
+      for (const id of previousFrames.keys()) {
+        if (nextFrames.has(id) || snapshot[id] === null || Object.hasOwn(deletedFrameMetadata, id))
+          continue;
+        const exportSettings = Object.fromEntries(
+          Object.entries(previousPage?.exportSettings ?? {}).filter(
+            ([key]) => key.split(":")[1] === id,
+          ),
+        );
+        deletedFrameMetadata[id] = {
+          comments: previousPage?.comments.filter((comment) => comment.frameId === id) ?? [],
+          ...(Object.keys(exportSettings).length > 0 ? { exportSettings } : {}),
+        };
+      }
       const created = Object.entries(snapshot)
         .filter(([id, frame]) => frame === null && nextFrames.has(id))
         .map(([id]) => id);
@@ -179,15 +248,22 @@ export function makeCanvasTurnHistory(stateDir: string) {
         createdAt: existing?.createdAt ?? timestamp,
         updatedAt: timestamp,
         createdFrameIds: created,
-        updatedFrameIds: updated,
+        updatedFrameIds: [...new Set([...updated, ...reorderedFrameIds])],
         before: snapshot,
+        ...(frameOrder ? { frameOrder } : {}),
+        ...(reorderedFrameIds.length ? { reorderedFrameIds } : {}),
+        ...(Object.keys(deletedFrameMetadata).length ? { deletedFrameMetadata } : {}),
         restorable: existing ? existing.restorable : true,
         restoredAt: null,
       };
       const entries = [...file.entries];
       if (index >= 0) entries.splice(index, 1);
       entries.push(entry);
-      await write({ ...file, entries });
+      const capture =
+        file.capture?.turnId === caller.turnId
+          ? file.capture
+          : { turnId: caller.turnId, omittedWorkIds: [], overflowed: false };
+      await write({ ...file, entries, capture });
     },
     async entries(threadId: ThreadId, turnId: string, workId: string) {
       const entries = (await read(threadId)).entries.filter(
