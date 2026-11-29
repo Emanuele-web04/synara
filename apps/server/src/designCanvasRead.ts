@@ -221,12 +221,23 @@ export type DesignLayerQuery = {
 function matcher(pattern: string): (value: string) => boolean {
   const needle = pattern.trim().toLocaleLowerCase();
   if (!needle.includes("*")) return (value) => value.toLocaleLowerCase().includes(needle);
-  const source = needle
-    .split("*")
-    .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
-    .join(".*");
-  const expression = new RegExp(`^${source}$`, "su");
-  return (value) => expression.test(value.toLocaleLowerCase().trim());
+  const parts = needle.split("*");
+  const prefix = parts[0]!;
+  const suffix = parts.at(-1)!;
+  const middle = parts.slice(1, -1).filter(Boolean);
+  return (value) => {
+    const text = value.toLocaleLowerCase().trim();
+    if (!text.startsWith(prefix) || !text.endsWith(suffix)) return false;
+    const end = text.length - suffix.length;
+    let offset = prefix.length;
+    // Each literal's earliest match leaves the most space for those that follow.
+    for (const literal of middle) {
+      const index = text.indexOf(literal, offset);
+      if (index === -1 || index + literal.length > end) return false;
+      offset = index + literal.length;
+    }
+    return offset <= end;
+  };
 }
 
 export type DesignLayerMatch = {

@@ -487,9 +487,9 @@ describe("rich text blocks", () => {
         type: "element",
         tag: "span",
         attributes: { style: "font-weight:700" },
-        children: ["t3"],
+        children: ["text-three"],
       },
-      { id: "t3", type: "text", text: "faster" },
+      { id: "text-three", type: "text", text: "faster" },
       { id: "t2", type: "text", text: " today" },
       { id: "button", type: "element", tag: "button", attributes: {}, children: ["label"] },
       { id: "label", type: "element", tag: "span", attributes: {}, children: ["t4"] },
@@ -499,8 +499,8 @@ describe("rich text blocks", () => {
 
   it("indexes a rich block as one text layer with all of its text, its spans left out", () => {
     expect(rich.nodes.has("s")).toBe(false);
-    expect(rich.nodes.get("p")).toMatchObject({ children: ["t1", "t3", "t2"] });
-    expect(rich.parent.get("t3")).toBe("p");
+    expect(rich.nodes.get("p")).toMatchObject({ children: ["t1", "text-three", "t2"] });
+    expect(rich.parent.get("text-three")).toBe("p");
     expect(rich.richText.has("p")).toBe(true);
     expect(isTextOnly(rich, "p")).toBe(true);
     expect(holdsLayers(rich, "p")).toBe(false);

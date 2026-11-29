@@ -77,6 +77,16 @@ async function pixels(png: string) {
 const near = (actual: number[], expected: number[]) =>
   actual.every((value, index) => Math.abs(value - expected[index]!) <= 3);
 
+it("excludes hidden frames from whole-page screenshots and their bounds", async () => {
+  const visible = page.frames[0]!;
+  const result = await answerCanvasRenderRequest(
+    request({ frameId: null }),
+    { ...page, frames: [visible, { ...visible, id: "draft", hidden: true, x: 800 }] },
+    [],
+  );
+  expect(result).toMatchObject({ width: visible.width + 64, height: visible.height + 64 });
+});
+
 it("measures layer boxes in frame pixels, off screen, skipping text and hidden layers", async () => {
   const result = await answerCanvasRenderRequest(
     request({ maxSide: 64, measure: { layerIds: ["button", "label", "hidden", "missing"] } }),

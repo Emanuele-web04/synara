@@ -651,6 +651,9 @@ it("finds layers by text, name and tag, bounded and in document order", async ()
     matches: [{ tag: "span", text: "Upgrade", textLayerId: expect.any(String) }],
   });
   expect((await find({ text: "Every*" })).matches).toMatchObject([{ tag: "p" }]);
+  expect((await find({ text: "EVERY**plus*projects." })).matches).toMatchObject([{ tag: "p" }]);
+  expect((await find({ text: "Every*in Basic*Basic*projects." })).total).toBe(0);
+  expect((await find({ name: "Primar*ary" })).total).toBe(0);
   expect((await find({ text: "plus*" })).total).toBe(0);
   expect(await find({ tag: "span", limit: 1 })).toMatchObject({ total: 2, truncated: true });
   expect((await find({ tag: "span", text: "Later" })).matches).toHaveLength(1);

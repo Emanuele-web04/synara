@@ -8,8 +8,8 @@ const index = indexLayers({
     { id: "p", type: "element", tag: "p", attributes: {}, children: ["t1", "t2"] },
     { id: "t1", type: "text", text: "Hello " },
     { id: "t2", type: "text", text: "world" },
-    { id: "q", type: "element", tag: "p", attributes: {}, children: ["t3"] },
-    { id: "t3", type: "text", text: "Same" },
+    { id: "q", type: "element", tag: "p", attributes: {}, children: ["text-three"] },
+    { id: "text-three", type: "text", text: "Same" },
     { id: "empty", type: "element", tag: "span", attributes: {}, children: [] },
   ],
 });
@@ -40,11 +40,11 @@ describe("text editing rules", () => {
   it("deletes a layer left empty and keeps line breaks with pre-wrap", () => {
     expect(textEditOperations(index, "q", "  ")).toEqual([{ type: "delete", nodeId: "q" }]);
     expect(textEditOperations(index, "q", "a\nb", { collapsesNewlines: true })).toEqual([
-      { type: "set_text", nodeId: "t3", text: "a\nb" },
+      { type: "set_text", nodeId: "text-three", text: "a\nb" },
       { type: "set_styles", nodeId: "q", styles: { "white-space": "pre-wrap" } },
     ]);
     expect(textEditOperations(index, "q", "a\nb", { collapsesNewlines: false })).toEqual([
-      { type: "set_text", nodeId: "t3", text: "a\nb" },
+      { type: "set_text", nodeId: "text-three", text: "a\nb" },
     ]);
   });
 

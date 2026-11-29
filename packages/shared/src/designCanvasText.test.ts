@@ -37,8 +37,8 @@ const block = (): DesignLayerTree => ({
   nodes: [
     element("p", "p", ["t1", "s1", "t2"], { style: "font-size:24px" }),
     text("t1", "Build "),
-    element("s1", "span", ["t3"], { style: "font-weight:700" }),
-    text("t3", "faster"),
+    element("s1", "span", ["text-three"], { style: "font-weight:700" }),
+    text("text-three", "faster"),
     text("t2", " today"),
   ],
 });
@@ -252,7 +252,7 @@ describe("commit operations", () => {
     const runs = designTextRuns(mapOf(tree.nodes), "p");
     // Typing inside the bold range keeps the span and only retexts it.
     const typed = commit(tree, [runs[0]!, { ...runs[1]!, text: "fastest" }, runs[2]!]);
-    expect(typed.operations).toEqual([{ type: "set_text", nodeId: "t3", text: "fastest" }]);
+    expect(typed.operations).toEqual([{ type: "set_text", nodeId: "text-three", text: "fastest" }]);
     // Bolding "today" too keeps "faster" (s1) as it is and adds one span after it.
     const more = commit(tree, styleDesignTextRange(runs, 13, 18, { "font-weight": "700" }));
     expect(more.operations).toEqual([
@@ -265,7 +265,7 @@ describe("commit operations", () => {
     const head = commit(tree, styleDesignTextRange(runs, 6, 8, { "font-weight": null }));
     expect(head.operations).toEqual([
       { type: "set_text", nodeId: "t1", text: "Build fa" },
-      { type: "set_text", nodeId: "t3", text: "ster" },
+      { type: "set_text", nodeId: "text-three", text: "ster" },
     ]);
   });
 

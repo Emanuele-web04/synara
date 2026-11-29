@@ -57,6 +57,42 @@ describe("invertEdit", () => {
     ).toEqual([{ type: "set_styles", nodeId: "a", styles: { padding: "4px 8px", margin: null } }]);
   });
 
+  it("restores original shorthand precedence when undoing frame and layer styles", () => {
+    const style = "border-radius:8px;border-top-left-radius:0";
+    const styled: DesignFrame = {
+      ...frame,
+      style,
+      layers: {
+        ...frame.layers,
+        nodes: frame.layers.nodes.map((node) =>
+          node.id === "a" && node.type === "element"
+            ? { ...node, attributes: { ...node.attributes, style } }
+            : node,
+        ),
+      },
+    };
+    const styles = { "border-top-left-radius": null, "border-radius": "12px" };
+    const edits = invertEdit(
+      styled,
+      [
+        { type: "set_frame_styles", styles },
+        { type: "set_styles", nodeId: "a", styles },
+      ],
+      [],
+      styled,
+    );
+    expect(edits.map((edit) => ("styles" in edit ? Object.entries(edit.styles) : []))).toEqual([
+      [
+        ["border-radius", "8px"],
+        ["border-top-left-radius", "0"],
+      ],
+      [
+        ["border-radius", "8px"],
+        ["border-top-left-radius", "0"],
+      ],
+    ]);
+  });
+
   it("puts text back and re-inserts deleted subtrees with their IDs and position", () => {
     expect(invertEdit(frame, [{ type: "set_text", nodeId: "t", text: "Hi" }], [], frame)).toEqual([
       { type: "set_text", nodeId: "t", text: "Hello" },
@@ -115,10 +151,43 @@ describe("invertEdit", () => {
       {
         type: "insert_layers",
         parentId: null,
-        beforeId: "k",
         layers: subtreeOf(after.layers, "n"),
       },
       operations[1],
+    ]);
+  });
+
+  it("recreates siblings before using them as a redo anchor", () => {
+    const after: DesignFrame = {
+      ...frame,
+      layers: {
+        roots: ["a", "n", "k", "b"],
+        nodes: [
+          ...frame.layers.nodes,
+          { id: "n", type: "element", tag: "div", attributes: {}, children: [] },
+          { id: "k", type: "element", tag: "div", attributes: {}, children: [] },
+        ],
+      },
+    };
+    const edit = {
+      type: "insert_html" as const,
+      parentId: null,
+      beforeId: "b",
+      html: "<div></div><div></div>",
+    };
+    expect(replayableEdit([edit], ["n", "k"], after)).toEqual([
+      {
+        type: "insert_layers",
+        parentId: null,
+        beforeId: "b",
+        layers: subtreeOf(after.layers, "k"),
+      },
+      {
+        type: "insert_layers",
+        parentId: null,
+        beforeId: "k",
+        layers: subtreeOf(after.layers, "n"),
+      },
     ]);
   });
 });

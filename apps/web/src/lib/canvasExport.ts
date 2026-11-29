@@ -39,13 +39,12 @@ interface PageBounds {
   height: number;
 }
 
-function pageBounds(page: CanvasPage): PageBounds {
-  const objects = page.frames;
-  if (objects.length === 0) return { x: 0, y: 0, width: 800, height: 600 };
-  const x = Math.min(...objects.map((object) => object.x)) - PAGE_PADDING;
-  const y = Math.min(...objects.map((object) => object.y)) - PAGE_PADDING;
-  const right = Math.max(...objects.map((object) => object.x + object.width)) + PAGE_PADDING;
-  const bottom = Math.max(...objects.map((object) => object.y + object.height)) + PAGE_PADDING;
+function pageBounds(frames: CanvasPage["frames"]): PageBounds {
+  if (frames.length === 0) return { x: 0, y: 0, width: 800, height: 600 };
+  const x = Math.min(...frames.map((frame) => frame.x)) - PAGE_PADDING;
+  const y = Math.min(...frames.map((frame) => frame.y)) - PAGE_PADDING;
+  const right = Math.max(...frames.map((frame) => frame.x + frame.width)) + PAGE_PADDING;
+  const bottom = Math.max(...frames.map((frame) => frame.y + frame.height)) + PAGE_PADDING;
   return { x, y, width: right - x, height: bottom - y };
 }
 
@@ -136,8 +135,9 @@ async function pagePng(
   page: CanvasPage,
   assets: readonly LoadedCanvasAsset[],
   maxPixels: number,
-): Promise<Blob> {
-  const bounds = pageBounds(page);
+): Promise<{ png: Blob; bounds: PageBounds }> {
+  const frames = page.frames.filter((frame) => frame.hidden !== true);
+  const bounds = pageBounds(frames);
   const scale = Math.min(
     1,
     MAX_PAGE_SIDE / bounds.width,
@@ -153,7 +153,7 @@ async function pagePng(
     context.fillStyle = "#f5f5f4";
     context.fillRect(0, 0, canvas.width, canvas.height);
     context.setTransform(scale, 0, 0, scale, -bounds.x * scale, -bounds.y * scale);
-    for (const frame of page.frames) {
+    for (const frame of frames) {
       const image = await renderFrameImage(frame, assets);
       try {
         context.fillStyle = "#ffffff";
@@ -163,19 +163,19 @@ async function pagePng(
         image.removeAttribute("src");
       }
     }
-    return await encodePng(canvas);
+    return { png: await encodePng(canvas), bounds };
   } finally {
     canvas.width = 0;
     canvas.height = 0;
   }
 }
 
-export function exportCanvasPagePng(
+export async function exportCanvasPagePng(
   page: CanvasPage,
   assets: readonly LoadedCanvasAsset[] = [],
   maxPixels = MAX_PAGE_PIXELS,
 ): Promise<Blob> {
-  return pagePng(page, assets, maxPixels);
+  return (await pagePng(page, assets, maxPixels)).png;
 }
 
 /** PDF pages contain the same raster composition as PNG, in saved page order. */
@@ -189,9 +189,8 @@ export async function exportCanvasWorkPdf(
   pdf.setTitle(work.title);
   const maxPixels = Math.min(MAX_PAGE_PIXELS, Math.floor(MAX_PDF_PIXELS / pages.length));
   for (const page of pages) {
-    const png = await pagePng(page, assets, maxPixels);
+    const { png, bounds } = await pagePng(page, assets, maxPixels);
     const image = await pdf.embedPng(await png.arrayBuffer());
-    const bounds = pageBounds(page);
     const pointsPerPixel = Math.min(
       0.75,
       MAX_PDF_SIDE_POINTS / bounds.width,

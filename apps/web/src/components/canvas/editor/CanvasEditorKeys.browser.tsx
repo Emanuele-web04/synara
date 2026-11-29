@@ -698,6 +698,8 @@ describe("comments tool, agent activity, camera and live inspector", () => {
       await nextFrame();
       mounted.commits = 0;
       key(root, { key: "=", code: "Equal", ...mod });
+      // The synthetic shortcut does not release Ctrl on Windows/Linux the way a user does.
+      window.dispatchEvent(new KeyboardEvent("keyup", { key: isMac ? "Meta" : "Control" }));
       await nextFrame();
       // Mid-animation: the world moves, nothing renders, nothing is saved yet.
       const world = root.firstElementChild as HTMLElement;

@@ -249,14 +249,14 @@ describe("canvasNodeToReact", () => {
     const frame = frameOf(
       ["p"],
       [
-        element("p", "p", { style: "font-size:16px" }, ["t1", "s1", "t2", "s2", "t3"]),
+        element("p", "p", { style: "font-size:16px" }, ["t1", "s1", "t2", "s2", "text-three"]),
         text("t1", "  Ship "),
         element("s1", "span", { style: "font-weight:700;color:#2f6f4e" }, ["u1"]),
         text("u1", "twice  as fast"),
         text("t2", " & "),
         element("s2", "span", { style: "font-style:italic" }, ["u2"]),
         text("u2", "{safely}"),
-        text("t3", " today "),
+        text("text-three", " today "),
       ],
     );
     const code = exportCode(frame, "p");

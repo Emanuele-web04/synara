@@ -74,11 +74,20 @@ export const subtreeOf = designLayerSubtree;
 
 const layerOf = (tree: DesignLayerTree, id: string) => tree.nodes.find((node) => node.id === id);
 
-const styleKey = designStyleKey;
+/** Reapply the touched declarations in cascade order, preserving unrelated style edits. */
+function invertStylePatch(source: string, patch: Readonly<Record<string, string | null>>) {
+  const declared = declaredStyles(source);
+  const order = new Map([...declared.keys()].map((key, index) => [key, index]));
+  const keys = Object.keys(patch).sort(
+    (left, right) =>
+      (order.get(designStyleKey(left)) ?? order.size) -
+      (order.get(designStyleKey(right)) ?? order.size),
+  );
+  return Object.fromEntries(keys.map((key) => [key, declared.get(designStyleKey(key)) ?? null]));
+}
 
 /**
- * Inverse operations computed from the frame as it was before `operations` ran. Style edits
- * restore the whole previous style attribute, which is exact even for shorthand properties.
+ * Inverse operations computed from the frame as it was before `operations` ran.
  */
 export function invertEdit(
   frame: DesignFrame,
@@ -101,13 +110,10 @@ export function invertEdit(
         const node = layerOf(frame.layers, operation.nodeId);
         if (node?.type !== "element") break;
         // Per property, so undo never discards what an agent changed on the same layer since.
-        const declared = declaredStyles(node.attributes.style ?? "");
         inverse.unshift({
           type: "set_styles",
           nodeId: node.id,
-          styles: Object.fromEntries(
-            Object.keys(operation.styles).map((key) => [key, declared.get(styleKey(key)) ?? null]),
-          ),
+          styles: invertStylePatch(node.attributes.style ?? "", operation.styles),
         });
         break;
       }
@@ -124,12 +130,9 @@ export function invertEdit(
         break;
       }
       case "set_frame_styles": {
-        const declared = declaredStyles(frame.style ?? "");
         inverse.unshift({
           type: "set_frame_styles",
-          styles: Object.fromEntries(
-            Object.keys(operation.styles).map((key) => [key, declared.get(styleKey(key)) ?? null]),
-          ),
+          styles: invertStylePatch(frame.style ?? "", operation.styles),
         });
         break;
       }
@@ -185,21 +188,39 @@ export function replayableEdit(
     ),
   );
   const created = new Set(createdNodeIds.filter((id) => !withIds.has(id)));
+  const explicitReplayed = new Set<string>();
   let replayed = false;
   return operations.flatMap((operation): DesignLayerEdit[] => {
+    if (operation.type === "insert_layers") {
+      for (const node of operation.layers.nodes) explicitReplayed.add(node.id);
+    }
     if (operation.type !== "insert_html") return [operation];
     if (replayed) return [];
     replayed = true;
-    return [...created]
-      .filter((id) => {
-        const parent = parentOf(after.layers, id);
-        return !parent || !created.has(parent.id);
-      })
-      .map((id) => ({
-        type: "insert_layers",
-        ...placementOf(after.layers, id),
-        layers: subtreeOf(after.layers, id),
-      }));
+    const parents = new Set<string | null>();
+    for (const id of created) {
+      const parentId = parentOf(after.layers, id)?.id ?? null;
+      if (!parentId || !created.has(parentId)) parents.add(parentId);
+    }
+    const inserts: DesignLayerEdit[] = [];
+    // Recreate the last sibling first and skip anchors from explicit inserts that have yet to run.
+    for (const parentId of parents) {
+      const parent = parentId ? layerOf(after.layers, parentId) : null;
+      const siblings = parent?.type === "element" ? parent.children : after.layers.roots;
+      let beforeId: string | undefined;
+      for (const id of [...siblings].reverse()) {
+        if (created.has(id)) {
+          inserts.push({
+            type: "insert_layers",
+            parentId,
+            ...(beforeId ? { beforeId } : {}),
+            layers: subtreeOf(after.layers, id),
+          });
+        }
+        if (!withIds.has(id) || explicitReplayed.has(id)) beforeId = id;
+      }
+    }
+    return inserts;
   });
 }
 
