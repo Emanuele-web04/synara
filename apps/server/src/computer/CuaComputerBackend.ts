@@ -358,6 +358,8 @@ export class CuaComputerBackend implements ComputerBackend {
   private readonly observedGeometry = new Map<string, ComputerRect>();
   private readonly stills: StillFramePublisher;
   private desktopEpoch: number | undefined;
+  // Distinguishes delayed replies from a host whose epoch already reset.
+  private desktopHostGeneration = 0;
   /**
    * The host's interruption count as of the newest reply observed. Unlike
    * {@link desktopEpoch} it moves only on real OS interruptions (lock,
@@ -493,6 +495,7 @@ export class CuaComputerBackend implements ComputerBackend {
     // interruption (lock/resume) — even when the reply itself carries the new
     // generation — so it is rejected rather than trusted as current.
     const sendBaseline = this.desktopEpoch;
+    const sendHostGeneration = this.desktopHostGeneration;
     const endpoint = this.endpoint;
     try {
       // The socket round trip, counted and timed on the active call's timing
@@ -524,39 +527,45 @@ export class CuaComputerBackend implements ComputerBackend {
           },
         ),
       );
-      this.observeDesktopInterruption(reply);
-      if (
-        typeof reply.driverNativeRevision === "number" &&
-        Number.isSafeInteger(reply.driverNativeRevision) &&
-        reply.driverNativeRevision >= 0
-      )
-        this.driverNativeRevision = reply.driverNativeRevision;
-      if (typeof reply.hostPlatform === "string" && reply.hostPlatform.length > 0)
-        this.hostPlatform = reply.hostPlatform;
       const epoch = reply.desktopEpoch;
-      if (epoch !== undefined && Number.isSafeInteger(epoch) && epoch >= 0) {
-        if (
-          sendBaseline !== undefined &&
-          this.desktopEpoch !== undefined &&
-          this.desktopEpoch !== sendBaseline
-        )
-          throw new CuaActionError(
-            "The desktop changed while this operation was in flight. Observe again before continuing.",
-            mutation ? "dispatched-unknown" : "not-dispatched",
-            "stale_desktop_epoch",
-          );
-        if (sendBaseline !== undefined && epoch < sendBaseline)
-          throw new CuaActionError(
-            "The desktop changed while this operation was in flight. Observe again before continuing.",
-            mutation ? "dispatched-unknown" : "not-dispatched",
-            "stale_desktop_epoch",
-          );
-        if (epoch !== this.desktopEpoch) {
+      const validEpoch = epoch !== undefined && Number.isSafeInteger(epoch) && epoch >= 0;
+      const retiredHost = sendHostGeneration !== this.desktopHostGeneration;
+      const epochChangedWhileWaiting =
+        validEpoch &&
+        sendBaseline !== undefined &&
+        this.desktopEpoch !== undefined &&
+        this.desktopEpoch !== sendBaseline;
+      const hostRestarted =
+        !retiredHost &&
+        !epochChangedWhileWaiting &&
+        validEpoch &&
+        sendBaseline !== undefined &&
+        epoch < sendBaseline;
+
+      if (!retiredHost) {
+        // Rebase on a confirmed reset, even though this call straddled the restart.
+        if (validEpoch && !epochChangedWhileWaiting && epoch !== this.desktopEpoch) {
           this.desktopEpoch = epoch;
           this.observedGeometry.clear();
           this.snapshotAt = 0;
         }
+        if (hostRestarted) this.desktopHostGeneration += 1;
+        this.observeDesktopInterruption(reply, this.desktopHostGeneration, hostRestarted);
+        if (
+          typeof reply.driverNativeRevision === "number" &&
+          Number.isSafeInteger(reply.driverNativeRevision) &&
+          reply.driverNativeRevision >= 0
+        )
+          this.driverNativeRevision = reply.driverNativeRevision;
+        if (typeof reply.hostPlatform === "string" && reply.hostPlatform.length > 0)
+          this.hostPlatform = reply.hostPlatform;
       }
+      if (retiredHost || epochChangedWhileWaiting || hostRestarted)
+        throw new CuaActionError(
+          "The desktop changed while this operation was in flight. Observe again before continuing.",
+          mutation ? "dispatched-unknown" : "not-dispatched",
+          "stale_desktop_epoch",
+        );
       if (!reply.ok)
         throw new CuaActionError(
           reply.error ?? "Cua host failed.",
@@ -569,30 +578,29 @@ export class CuaComputerBackend implements ComputerBackend {
     }
   }
   /**
-   * Adopt the host's interruption count from a reply and announce a real
-   * change once. The first observed count only sets the baseline — consent
-   * cannot predate first contact — while every later difference (an advance,
-   * or a reset from a host that restarted) proves the desktop went through
-   * an interruption boundary consent must not silently cross. Called before
-   * the epoch staleness checks so a reply that is about to be rejected still
-   * reports the interruption it observed. Replies missing the field (an
-   * older host) degrade to no tracking rather than false interruptions.
+   * Report a new OS interruption or a confirmed host restart before accepting more input.
+   * An older host with no interruption counter can still prove a restart via its epoch.
    */
-  private observeDesktopInterruption(reply: CuaReply): void {
+  private observeDesktopInterruption(
+    reply: CuaReply,
+    sendHostGeneration: number,
+    hostRestarted = false,
+  ): void {
+    if (sendHostGeneration !== this.desktopHostGeneration) return;
     const interruptions = reply.desktopInterruptions;
-    if (
-      typeof interruptions !== "number" ||
-      !Number.isSafeInteger(interruptions) ||
-      interruptions < 0
-    )
-      return;
-    if (this.desktopInterruptions !== undefined && interruptions !== this.desktopInterruptions) {
+    const validCount =
+      typeof interruptions === "number" &&
+      Number.isSafeInteger(interruptions) &&
+      interruptions >= 0;
+    if (!validCount && !hostRestarted) return;
+    const previous = this.desktopInterruptions;
+    this.desktopInterruptions = validCount ? interruptions : undefined;
+    if (hostRestarted || (previous !== undefined && previous !== interruptions)) {
       const pauses = Array.isArray(reply.desktopPauses)
         ? reply.desktopPauses.filter((reason): reason is string => typeof reason === "string")
         : [];
       for (const listener of this.listeners) listener({ type: "desktop-interrupted", pauses });
     }
-    this.desktopInterruptions = interruptions;
   }
   private async call(
     name: string,
@@ -2915,12 +2923,13 @@ export class CuaComputerBackend implements ComputerBackend {
       this.stillTarget = undefined;
     }
     if (this.endpoint) {
+      const sendHostGeneration = this.desktopHostGeneration;
       const result = await this.request<CuaReply>(this.endpoint, {
         method: "stop",
         ...(task ? { task } : {}),
         capability: this.capability,
       });
-      this.observeDesktopInterruption(result);
+      this.observeDesktopInterruption(result, sendHostGeneration);
       if (!result.ok)
         throw new CuaActionError(
           result.error ?? "Computer stop was not acknowledged.",
@@ -2937,12 +2946,13 @@ export class CuaComputerBackend implements ComputerBackend {
     if (owner && matchesPreviewTask(owner, task)) this.stillTarget = undefined;
     const matches = [...this.previewTasks].filter(([, owned]) => matchesPreviewTask(owned, task));
     if (matches.length === 0) return;
+    const sendHostGeneration = this.desktopHostGeneration;
     const reply = await this.request<CuaReply>(this.endpoint, {
       method: "end_task",
       task,
       capability: this.capability,
     });
-    this.observeDesktopInterruption(reply);
+    this.observeDesktopInterruption(reply, sendHostGeneration);
     if (!reply.ok) throw new Error(reply.error ?? "Computer preview did not stop.");
     for (const [key] of matches) {
       this.previewTasks.delete(key);
@@ -3092,6 +3102,7 @@ export class CuaComputerBackend implements ComputerBackend {
     // the host (frame tap, shields), and a bind call carrying the bound
     // window's pid/window_id is what points the frame tap at it.
     this.trackPreviewTask(task);
+    const sendHostGeneration = this.desktopHostGeneration;
     try {
       const reply = await timedComputerLeg("host", () =>
         this.request<CuaReply>(
@@ -3113,7 +3124,7 @@ export class CuaComputerBackend implements ComputerBackend {
       // Desktop-epoch bookkeeping stays skipped on the CDP surface, but the
       // interruption count is host state, not reply semantics: a browser
       // reply proving a lock ran still invalidates pre-interruption consent.
-      this.observeDesktopInterruption(reply);
+      this.observeDesktopInterruption(reply, sendHostGeneration);
       if (!reply.ok)
         throw new CuaActionError(
           reply.error ?? "Cua host failed.",
@@ -3135,12 +3146,13 @@ export class CuaComputerBackend implements ComputerBackend {
    */
   private async endBrowserThread(threadId: string): Promise<void> {
     if (!this.endpoint || this.disposed) return;
+    const sendHostGeneration = this.desktopHostGeneration;
     const reply = await this.request<CuaReply>(this.endpoint, {
       method: "end_browser_thread",
       task: { threadId },
       capability: this.capability,
     });
-    this.observeDesktopInterruption(reply);
+    this.observeDesktopInterruption(reply, sendHostGeneration);
     if (!reply.ok) throw new Error(reply.error ?? "Browser session teardown was not acknowledged.");
   }
   async dispose() {
