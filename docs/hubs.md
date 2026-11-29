@@ -204,6 +204,10 @@ remembering to check.
   "… needs your input", or "… was interrupted". A finished thread shows the first line of the
   result it filed, plus its pull request link when it has one. If it filed no result, the line says
   "finished — no result filed".
+- **Late Library handbacks.** A managed Git worker can deliver a report in a later provider turn
+  after the Hub has already reported an earlier settlement. If the later turn finishes successfully
+  without a ready checkpoint, the health scan can wake the coordinator for that report. Files
+  delivered in the same turn share one wake. The coordinator still decides what the evidence supports.
 - **One summary per request.** When a request started more than one thread and all of them are
   done, one summary appears: "All 3 threads finished: …" (or "All 3 threads are done: …" when
   some failed or were interrupted). It lists each thread with its result or outcome and a **PR**
