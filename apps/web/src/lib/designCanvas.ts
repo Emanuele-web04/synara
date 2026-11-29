@@ -193,21 +193,22 @@ const DESIGN_CONTROL_TAGS = new Set(["input", "textarea", "select", "button"]);
  */
 export const DESIGN_INERT_CONTROL_ATTRIBUTE = "data-synara-inert";
 /**
- * Inputs the browser paints itself (a check, a radio dot, a slider, a colour well): disabled,
+ * Native selects and inputs the browser paints itself (a check, a radio dot, a slider, a colour well): disabled,
  * they would keep the greyed look whatever the stylesheet says. They stay enabled and are made
  * inert by the frame instead (see `guardInertControls`).
  */
 const NATIVE_PAINTED_INPUT_TYPES = new Set(["checkbox", "radio", "range", "color"]);
-const isNativePaintedInput = (node: ElementLayer) =>
-  node.tag === "input" &&
-  NATIVE_PAINTED_INPUT_TYPES.has((node.attributes.type ?? "").trim().toLowerCase());
+const isNativePaintedControl = (node: ElementLayer) =>
+  node.tag === "select" ||
+  (node.tag === "input" &&
+    NATIVE_PAINTED_INPUT_TYPES.has((node.attributes.type ?? "").trim().toLowerCase()));
 
-/** The frame's natively painted inputs, which `guardInertControls` keeps from taking input. */
-const GUARDED_CONTROL_SELECTOR = `input[${DESIGN_INERT_CONTROL_ATTRIBUTE}]:not(:disabled)`;
+/** Native controls keep their platform paint while this guard prevents their default actions. */
+const GUARDED_CONTROL_SELECTOR = `:is(input,select)[${DESIGN_INERT_CONTROL_ATTRIBUTE}]:not(:disabled)`;
 
 /**
- * Keeps a frame's enabled-looking inputs inert: a press never focuses or drags them, a click
- * never checks them, and focus that reaches them anyway is dropped. Capture listeners on the
+ * Keeps a frame's native controls inert: a press never focuses or drags them, a click never
+ * opens or changes them, and focus that reaches them anyway is dropped. Capture listeners on the
  * frame root run before the control's own default action; the canvas's gestures still see
  * the press (the event is not stopped).
  */
@@ -267,10 +268,12 @@ function writeElementLayer(
     const designDisabled = attributes.has("disabled");
     if (!designDisabled) attributes.set(DESIGN_INERT_CONTROL_ATTRIBUTE, "");
     else attributes.delete(DESIGN_INERT_CONTROL_ATTRIBUTE);
-    // A natively painted input the design left enabled stays enabled (the frame keeps it
-    // inert); every other control is disabled.
-    if (designDisabled || !isNativePaintedInput(node)) attributes.set("disabled", "");
-    else attributes.set("tabindex", "-1");
+    // Preserve platform Chrome styling for native controls the design left enabled.
+    if (designDisabled || !isNativePaintedControl(node)) attributes.set("disabled", "");
+    else {
+      attributes.set("tabindex", "-1");
+      if (node.tag === "select") attributes.set("aria-disabled", "true");
+    }
   }
   if (["summary", "a", "label", "details"].includes(node.tag)) attributes.set("tabindex", "-1");
   if (node.tag === "img") {
@@ -527,7 +530,7 @@ export const DESIGN_FRAME_BASE_CSS = [
   ":where(button,input,select,textarea,optgroup,option){font:inherit;font-feature-settings:inherit;font-variation-settings:inherit;letter-spacing:inherit;}",
   `:where([${DESIGN_INERT_CONTROL_ATTRIBUTE}]):disabled{opacity:1;cursor:default;}`,
   `:where(button,input:is([type=button],[type=submit],[type=reset]))[${DESIGN_INERT_CONTROL_ATTRIBUTE}]:disabled{color:buttontext;background-color:buttonface;border-color:buttonborder;}`,
-  `:where(input:not([type=button],[type=submit],[type=reset]),textarea,select)[${DESIGN_INERT_CONTROL_ATTRIBUTE}]:disabled{color:fieldtext;background-color:field;border-color:light-dark(#767676,#858585);}`,
+  `:where(input:not([type=button],[type=submit],[type=reset]),textarea)[${DESIGN_INERT_CONTROL_ATTRIBUTE}]:disabled{color:fieldtext;background-color:field;border-color:light-dark(#767676,#858585);}`,
   ":host>div *{-webkit-user-select:none;user-select:none;}",
   "[data-synara-editing],[data-synara-editing] *{-webkit-user-select:text!important;user-select:text!important;cursor:text;}",
   "[data-synara-editing]{outline:none;caret-color:currentColor;}",

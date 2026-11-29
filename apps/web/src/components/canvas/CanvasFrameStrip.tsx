@@ -184,14 +184,14 @@ function StripFrame({
     <button
       type="button"
       className={cn(shell, "cursor-pointer outline-none")}
-      style={{ minWidth: width }}
+      style={{ width }}
       aria-label={label}
       onClick={onOpen}
     >
       {content}
     </button>
   ) : (
-    <div className={shell} style={{ minWidth: width }}>
+    <div className={shell} style={{ width }}>
       {content}
     </div>
   );

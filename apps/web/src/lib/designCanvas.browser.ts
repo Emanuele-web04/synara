@@ -152,9 +152,11 @@ it("draws inert form controls enabled in the frame's font, and they still take n
           { id: "label", type: "text", text: "Upgrade" },
           control("input", "input", { value: "Name" }),
           control("area", "textarea"),
-          { ...control("select", "select"), children: ["option"] },
+          { ...control("select", "select"), children: ["option", "alt-option"] },
           { ...control("option", "option"), children: ["optionText"] },
           { id: "optionText", type: "text", text: "Team plan" },
+          { ...control("alt-option", "option"), children: ["altOptionText"] },
+          { id: "altOptionText", type: "text", text: "Personal plan" },
           { ...control("authored", "button", { disabled: "" }), children: ["off"] },
           { id: "off", type: "text", text: "Off" },
         ],
@@ -193,13 +195,19 @@ it("draws inert form controls enabled in the frame's font, and they still take n
       ["select", "select"],
     ] as const) {
       const element = renderer.element(id)!;
-      expect(element.hasAttribute("disabled")).toBe(true);
+      if (tag === "select") {
+        expect(element.hasAttribute("disabled")).toBe(false);
+        expect(element.getAttribute("aria-disabled")).toBe("true");
+      } else {
+        expect(element.hasAttribute("disabled")).toBe(true);
+      }
       expect(drawn(id)).toEqual(reference(tag));
       expect(getComputedStyle(element).fontFamily).toBe(getComputedStyle(renderer.root).fontFamily);
       expect(getComputedStyle(element).fontSize).toBe("18px");
     }
     // The select shows its option: options are not disabled themselves.
-    expect((renderer.element("select") as HTMLSelectElement).value).toBe("Team plan");
+    const select = renderer.element("select") as HTMLSelectElement;
+    expect(select.value).toBe("Team plan");
     expect(renderer.element("option")!.hasAttribute("disabled")).toBe(false);
     // A control the design disabled itself keeps the browser's disabled look.
     expect(renderer.element("authored")!.hasAttribute("data-synara-inert")).toBe(false);
@@ -220,6 +228,11 @@ it("draws inert form controls enabled in the frame's font, and they still take n
     expect(shadow.activeElement).toBeNull();
     expect(input.value).toBe("Name");
     expect(button.form).toBeNull();
+    select.focus();
+    await userEvent.click(select, { force: true });
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    expect(shadow.activeElement).toBeNull();
+    expect(select.value).toBe("Team plan");
   } finally {
     host.remove();
   }

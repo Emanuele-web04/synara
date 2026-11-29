@@ -99,7 +99,7 @@ describe("canvas frame strip", () => {
     const many = Array.from({ length: 6 }, (_, index) => ({
       ...frame,
       id: `f${index}`,
-      title: `Frame ${index}`,
+      title: `Longer localized frame title ${index}`,
       x: index * 400,
     }));
     const opened = vi.fn();
@@ -121,6 +121,9 @@ describe("canvas frame strip", () => {
       // The tile is the frames' height and stays inside the strip.
       const thumb = strip.querySelector("button span.rounded-sm")!.getBoundingClientRect();
       const tile = more.querySelector("span.rounded-sm")!.getBoundingClientRect();
+      const frameButton = strip.querySelector("button")!;
+      expect(frameButton.getBoundingClientRect().width).toBeCloseTo(thumb.width, 1);
+      expect(frameButton.getAttribute("aria-label")).toBe(many[0]!.title);
       expect(Math.round(tile.height)).toBe(Math.round(thumb.height));
       expect(tile.top).toBeCloseTo(thumb.top, 0);
       expect(tile.right).toBeLessThanOrEqual(strip.getBoundingClientRect().right);
