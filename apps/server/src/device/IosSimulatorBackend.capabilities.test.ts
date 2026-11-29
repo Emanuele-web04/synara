@@ -87,8 +87,11 @@ class StubHelper {
     [];
   /** Errors the next requests throw, in order. */
   static failures: Error[] = [];
+  /** When set, `describe-ui` waits on it, standing in for a slow AX walk. */
+  static describeGate: Promise<void> | null = null;
   async request(method: string, params: Record<string, unknown> = {}) {
     StubHelper.requests.push({ method, params });
+    if (method === "describe-ui" && StubHelper.describeGate) await StubHelper.describeGate;
     const failure = StubHelper.failures.shift();
     if (failure) throw failure;
     if (method === "text") return { ok: true, skipped: 0 };
@@ -273,6 +276,35 @@ describe("live touch coalescing", () => {
     const moves = touches.filter((entry) => entry.phase === "move");
     expect(moves.length).toBeLessThanOrEqual(2);
     expect(moves.at(-1)).toEqual({ phase: "move", x: 50, y: 60 });
+  });
+});
+
+describe("live touch lane", () => {
+  it("delivers pane touches while an accessibility read is still running", async () => {
+    const { backend } = await makeBackend(ALL_OK);
+    // Attach first, the way an open pane already has.
+    await backend.touch(DEVICE, "down", 1, 1);
+    await backend.touch(DEVICE, "up", 1, 1);
+    StubHelper.requests = [];
+
+    const gate = Promise.withResolvers<void>();
+    StubHelper.describeGate = gate.promise;
+    try {
+      const read = backend.describeUi(DEVICE);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      await backend.touch(DEVICE, "down", 10, 20);
+      await backend.touch(DEVICE, "move", 30, 40);
+      await backend.touch(DEVICE, "up", 30, 40);
+
+      const touches = StubHelper.requests.filter((request) => request.method === "touch");
+      expect(touches.map((request) => request.params.phase)).toEqual(["down", "move", "up"]);
+      gate.resolve();
+      await read;
+    } finally {
+      StubHelper.describeGate = null;
+      gate.resolve();
+    }
   });
 });
 

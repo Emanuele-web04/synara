@@ -46,6 +46,18 @@ struct RPCError: Error {
 let stdoutHandle = FileHandle.standardOutput
 let stdoutLock = NSLock()
 
+/// HID injection runs on its own serial queue so live-pane touches never wait
+/// behind a slow accessibility read or screenshot on the request queue. The
+/// HID bridge is only ever used from this queue; `attach` hops onto it so a
+/// rebind cannot replace the client mid-gesture.
+let inputQueue = DispatchQueue(label: "dev.synara.device-helper.input", qos: .userInteractive)
+let inputQueueKey = DispatchSpecificKey<Bool>()
+
+func onInputQueue<T>(_ body: () throws -> T) rethrows -> T {
+  if DispatchQueue.getSpecific(key: inputQueueKey) == true { return try body() }
+  return try inputQueue.sync(execute: body)
+}
+
 func logDiagnostic(_ message: String) {
   FileHandle.standardError.write(Data("[device-helper] \(message)\n".utf8))
 }
@@ -168,6 +180,17 @@ final class HelperSession {
   /// (simctl, Simulator.app, an agent's shell) cannot silently swallow HID
   /// events on a client bound to the previous boot.
   private var attachedBootSession: String?
+  /// Guards the attachment state above. The request and input queues read it
+  /// concurrently; only `attach` (on the input queue) and the stream methods
+  /// write it. Recursive because a stale boot re-attaches from inside
+  /// `requireHID`.
+  private let stateLock = NSRecursiveLock()
+
+  private func locked<T>(_ body: () throws -> T) rethrows -> T {
+    stateLock.lock()
+    defer { stateLock.unlock() }
+    return try body()
+  }
 
   init(developerDirectory: String, deviceSet: SimulatorDeviceSet) {
     self.developerDirectory = developerDirectory
@@ -175,6 +198,12 @@ final class HelperSession {
   }
 
   func attach(udid: String) throws -> [String: Any] {
+    // Lock order is always input queue, then state lock: nothing holds the
+    // lock while waiting for the input queue.
+    try onInputQueue { try locked { try attachLocked(udid: udid) } }
+  }
+
+  private func attachLocked(udid: String) throws -> [String: Any] {
     let device = try deviceSet.device(udid: udid)
     guard device.isBooted else {
       throw RPCError(.simulatorFailure, "simulator \(udid) is not booted (state \(device.state))")
@@ -244,13 +273,20 @@ final class HelperSession {
   }
 
   func requireDevice() throws -> SimulatorDevice {
-    guard let device else {
-      throw RPCError(.notAttached, "not attached to a simulator; call 'attach' first")
+    try locked {
+      guard let device else {
+        throw RPCError(.notAttached, "not attached to a simulator; call 'attach' first")
+      }
+      return device
     }
-    return device
   }
 
   func requireHID(verifySession: Bool = true) throws -> SynaraHIDBridge {
+    dispatchPrecondition(condition: .onQueue(inputQueue))
+    return try locked { try requireHIDLocked(verifySession: verifySession) }
+  }
+
+  private func requireHIDLocked(verifySession: Bool) throws -> SynaraHIDBridge {
     // Verify first: a stale boot session re-attaches and replaces `hid`, so
     // the guard must read the post-verification client, not the old one.
     if verifySession {
@@ -294,13 +330,19 @@ final class HelperSession {
   }
 
   func requireAccessibility() throws -> SynaraAXBridge {
-    guard let accessibility else {
-      throw RPCError(.notAttached, "accessibility translation is unavailable for this simulator")
+    try locked {
+      guard let accessibility else {
+        throw RPCError(.notAttached, "accessibility translation is unavailable for this simulator")
+      }
+      return accessibility
     }
-    return accessibility
   }
 
   func currentSurface() throws -> IOSurfaceRef {
+    try locked { try currentSurfaceLocked() }
+  }
+
+  private func currentSurfaceLocked() throws -> IOSurfaceRef {
     guard let displayDescriptor else {
       throw RPCError(.notAttached, "not attached to a simulator; call 'attach' first")
     }
@@ -311,6 +353,19 @@ final class HelperSession {
   }
 
   func startStream(
+    socketPath: String,
+    keyframeIntervalSeconds: Double,
+    maxDimension: Int
+  ) throws -> [String: Any] {
+    try locked {
+      try startStreamLocked(
+        socketPath: socketPath,
+        keyframeIntervalSeconds: keyframeIntervalSeconds,
+        maxDimension: maxDimension)
+    }
+  }
+
+  private func startStreamLocked(
     socketPath: String,
     keyframeIntervalSeconds: Double,
     maxDimension: Int
@@ -349,6 +404,10 @@ final class HelperSession {
   }
 
   func requestKeyframe() throws -> [String: Any] {
+    try locked { try requestKeyframeLocked() }
+  }
+
+  private func requestKeyframeLocked() throws -> [String: Any] {
     guard let stream else {
       throw RPCError(.invalidRequest, "no stream is running")
     }
@@ -357,6 +416,10 @@ final class HelperSession {
   }
 
   func stopStream() -> [String: Any] {
+    locked { stopStreamLocked() }
+  }
+
+  private func stopStreamLocked() -> [String: Any] {
     guard let stream else {
       return ["running": false]
     }
@@ -373,6 +436,10 @@ final class HelperSession {
   }
 
   func streamStats() -> [String: Any] {
+    locked { streamStatsLocked() }
+  }
+
+  private func streamStatsLocked() -> [String: Any] {
     guard let stream else { return ["running": false] }
     return [
       "running": true,
@@ -699,7 +766,22 @@ func handleLine(_ line: Data) {
   }
 }
 
-requestQueue.async {
+/// Methods that inject HID input. They run on `inputQueue`, everything else on
+/// `requestQueue`, so a drag is never stuck behind an accessibility walk.
+let inputMethods: Set<String> = ["tap", "touch", "swipe", "drag", "key", "text", "button"]
+
+func method(ofLine line: Data) -> String? {
+  guard let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else {
+    return nil
+  }
+  return object["method"] as? String
+}
+
+inputQueue.setSpecific(key: inputQueueKey, value: true)
+
+// stdin is read on its own thread and each request is handed to its lane.
+// Responses carry the request id, so answers from the two lanes may interleave.
+Thread.detachNewThread {
   let input = FileHandle.standardInput
   var buffer = Data()
   while true {
@@ -709,9 +791,13 @@ requestQueue.async {
     while let newline = buffer.firstIndex(of: 0x0a) {
       let line = buffer.subdata(in: buffer.startIndex..<newline)
       buffer.removeSubrange(buffer.startIndex...newline)
-      handleLine(line)
+      let lane = method(ofLine: line).map(inputMethods.contains) == true ? inputQueue : requestQueue
+      lane.async { handleLine(line) }
     }
   }
+  // Drain both lanes before tearing down, so in-flight requests still answer.
+  requestQueue.sync {}
+  inputQueue.sync {}
   session.shutdown()
   exit(0)
 }
