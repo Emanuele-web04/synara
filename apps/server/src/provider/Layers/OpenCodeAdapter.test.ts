@@ -28,6 +28,7 @@ import {
   type OpenCodeInventory,
   type OpenCodeRuntimeShape,
 } from "../opencodeRuntime.ts";
+import { createOpenCodeV2EventMapper } from "../openCodeV2Messages.ts";
 import { OpenCodeAdapter, type OpenCodeAdapterShape } from "../Services/OpenCodeAdapter.ts";
 import {
   appendOpenCodeAssistantTextDelta,
@@ -169,8 +170,11 @@ function createMockOpenCodeRuntime(options?: {
     data?: ReadonlyArray<{ name: string; description?: string }>;
   }>;
   readonly commandLists?: ReadonlyArray<ReadonlyArray<{ name: string; description?: string }>>;
-  readonly messages?: () => Promise<{
+  readonly messages?: (input: { sessionID: string }) => Promise<{
     data: Array<{ info: Record<string, unknown>; parts: Part[] }>;
+  }>;
+  readonly status?: (input: { directory?: string }) => Promise<{
+    data?: Record<string, { type: string }>;
   }>;
   readonly session?: Record<string, unknown>;
   readonly childrenBySessionId?: Readonly<Record<string, ReadonlyArray<{ id: string }>>>;
@@ -260,6 +264,7 @@ function createMockOpenCodeRuntime(options?: {
         return { data: null };
       },
       messages: options?.messages ?? (async () => ({ data: [] })),
+      status: options?.status ?? (async () => ({ data: {} })),
       children: async (input: { sessionID: string }) =>
         options?.children
           ? options.children(input)
@@ -4420,7 +4425,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     const result = await Effect.runPromise(
       Effect.gen(function* () {
         const adapter = yield* OpenCodeAdapter;
-        const eventsFiber = yield* Stream.runCollect(Stream.take(adapter.streamEvents, 5)).pipe(
+        const eventsFiber = yield* Stream.runCollect(Stream.take(adapter.streamEvents, 7)).pipe(
           Effect.forkChild,
         );
 
@@ -4487,15 +4492,19 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
       }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
 
+    // Ingestion sees the launch turn before the child starts its own turn.
     expect(result.map((event) => event.type)).toEqual([
       "session.started",
       "thread.started",
       "turn.started",
       "item.updated",
+      "turn.started",
+      "item.completed",
       "item.completed",
     ]);
     expect(result[3]).toMatchObject({
       type: "item.updated",
+      turnId: result[2]?.turnId,
       payload: {
         itemType: "collab_agent_tool_call",
         status: "inProgress",
@@ -4503,8 +4512,22 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
       },
     });
     expect(result[4]).toMatchObject({
+      type: "turn.started",
+      providerRefs: {
+        providerThreadId: "child-session-1",
+        providerParentThreadId: "thread-child-session-tools",
+      },
+    });
+    expect(result[5]).toMatchObject({
       type: "item.completed",
-      turnId: result[2]?.turnId,
+      payload: {
+        itemType: "user_message",
+        status: "completed",
+        detail: "Explore changelog files.",
+      },
+    });
+    expect(result[6]).toMatchObject({
+      type: "item.completed",
       payload: {
         itemType: "dynamic_tool_call",
         status: "completed",
@@ -5472,10 +5495,10 @@ describe("OpenCode background subagent tasks", () => {
 
   async function runWithAdapter<A, E>(
     runtime: ReturnType<typeof createMockOpenCodeRuntime>,
-    eventQueue: ReturnType<typeof createSubscribedEventQueue>,
+    eventQueue: ReturnType<typeof createSubscribedEventQueue> | undefined,
     program: (adapter: OpenCodeAdapterShape, threadId: ThreadId) => Effect.Effect<A, E>,
   ): Promise<A> {
-    routeEventsTo(runtime, eventQueue);
+    if (eventQueue !== undefined) routeEventsTo(runtime, eventQueue);
     return await Effect.runPromise(
       Effect.gen(function* () {
         const adapter = yield* OpenCodeAdapter;
@@ -5554,7 +5577,7 @@ describe("OpenCode background subagent tasks", () => {
       payload: {
         taskId: "child-session-1",
         description: "Explore the codebase",
-        taskType: "subagent",
+        taskType: "local_agent",
         subagentType: "explore",
         toolUseId: "call-child-session-1",
       },
@@ -5648,8 +5671,64 @@ describe("OpenCode background subagent tasks", () => {
     expect(events[0]).toMatchObject({
       payload: { taskId: "child-session-1", status: "completed" },
     });
+    expect(events[0]?.providerRefs).toBeUndefined();
     expect(events[1]).toMatchObject({ payload: { state: "completed" } });
   });
+
+  it.each([
+    ["succeeded", "completed", "completed"],
+    ["failed", "failed", "failed"],
+    ["interrupted", "stopped", "interrupted"],
+  ] as const)(
+    "settles the launcher task and child turn after a V2 execution %s",
+    async (outcome, taskStatus, turnState) => {
+      const eventQueue = createSubscribedEventQueue();
+      const runtime = createMockOpenCodeRuntime();
+      const childSessionId = "child-session-1";
+      const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+        Effect.gen(function* () {
+          const collected = yield* adapter.streamEvents.pipe(
+            Stream.takeUntil(
+              (event) =>
+                event.type === "turn.completed" &&
+                event.providerRefs?.providerThreadId === childSessionId,
+            ),
+            Stream.runCollect,
+            Effect.forkChild,
+          );
+          yield* startFullAccess(adapter, threadId);
+          yield* sendTestTurn(adapter, threadId, "delegate this");
+          pushOpenCodePart(eventQueue, backgroundTaskToolPart(childSessionId));
+          eventQueue.push({
+            type: "synara.opencode.execution",
+            properties: { sessionID: childSessionId, outcome },
+          });
+          eventQueue.push({
+            type: "session.compacted",
+            properties: { sessionID: "opencode-session-1" },
+          });
+
+          const result = Array.from(yield* Fiber.join(collected));
+          eventQueue.close();
+          return result;
+        }),
+      );
+
+      expect(events.filter((event) => event.type === "turn.completed")).toEqual([
+        expect.objectContaining({
+          providerRefs: expect.objectContaining({ providerThreadId: childSessionId }),
+          payload: expect.objectContaining({ state: turnState }),
+        }),
+      ]);
+      const taskStarted = events.find((event) => event.type === "task.started");
+      const taskCompleted = events.find((event) => event.type === "task.completed");
+      expect(taskCompleted).toMatchObject({
+        turnId: taskStarted?.turnId,
+        payload: { taskId: childSessionId, status: taskStatus },
+      });
+      expect(taskCompleted?.providerRefs).toBeUndefined();
+    },
+  );
 
   it("tracks a resumed background child after its previous task settled", async () => {
     const eventQueue = createSubscribedEventQueue();
@@ -5843,5 +5922,1287 @@ describe("OpenCode background subagent tasks", () => {
     expect(events[0]).toMatchObject({
       payload: { taskId: "child-session-1", status: "stopped" },
     });
+  });
+
+  it("routes a task child session to its own child thread turn and brief", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime();
+
+    const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+      Effect.gen(function* () {
+        const eventsFiber = yield* Stream.runCollect(
+          Stream.takeUntil(
+            adapter.streamEvents,
+            (event) =>
+              event.type === "turn.completed" &&
+              event.providerRefs?.providerThreadId === "child-session-1",
+          ),
+        ).pipe(Effect.forkChild);
+
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "delegate this");
+
+        pushOpenCodePart(eventQueue, {
+          id: "parent-task-part",
+          messageID: "assistant-message-1",
+          sessionID: "opencode-session-1",
+          type: "tool",
+          tool: "task",
+          callID: "task-call-1",
+          state: {
+            status: "running",
+            title: "Audit storage",
+            input: {
+              description: "Audit storage",
+              prompt: "Find where sessions are stored",
+              subagent_type: "explore",
+            },
+            metadata: { sessionId: "child-session-1", parentSessionId: "opencode-session-1" },
+            time: { start: 1 },
+          },
+        } as unknown as Part);
+
+        eventQueue.push({
+          type: "message.updated",
+          properties: {
+            sessionID: "child-session-1",
+            info: { id: "child-message-1", role: "assistant" },
+          },
+        });
+        pushOpenCodePart(
+          eventQueue,
+          {
+            id: "child-text-part",
+            messageID: "child-message-1",
+            sessionID: "child-session-1",
+            type: "text",
+            text: "Found it.",
+            time: { start: 2, end: 3 },
+          } as unknown as Part,
+          "child-session-1",
+        );
+
+        eventQueue.push({
+          type: "session.idle",
+          properties: { sessionID: "child-session-1" },
+        });
+
+        const collected = Array.from(yield* Fiber.join(eventsFiber));
+        eventQueue.close();
+        return collected;
+      }),
+    );
+
+    const childRefs = {
+      providerThreadId: "child-session-1",
+      providerParentThreadId: "thread-background-tasks",
+    };
+    const childTurnStarted = events.find(
+      (event) =>
+        event.type === "turn.started" && event.providerRefs?.providerThreadId === "child-session-1",
+    );
+    expect(childTurnStarted?.providerRefs).toMatchObject(childRefs);
+
+    const brief = events.find(
+      (event) =>
+        event.type === "item.completed" &&
+        (event.payload as { itemType?: string }).itemType === "user_message",
+    );
+    expect(brief?.providerRefs).toMatchObject(childRefs);
+    expect((brief?.payload as { detail?: string }).detail).toBe("Find where sessions are stored");
+
+    const childText = events.find(
+      (event) =>
+        event.type === "content.delta" &&
+        event.providerRefs?.providerThreadId === "child-session-1",
+    );
+    expect((childText?.payload as { delta?: string }).delta).toBe("Found it.");
+
+    const childTurnCompleted = events.find(
+      (event) =>
+        event.type === "turn.completed" &&
+        event.providerRefs?.providerThreadId === "child-session-1",
+    );
+    expect(childTurnCompleted?.payload).toMatchObject({ state: "completed" });
+
+    // The launching thread's collab entry names the child session so the web
+    // creates and lists the child thread.
+    const collabItem = events.find(
+      (event) =>
+        event.type === "item.updated" &&
+        (event.payload as { itemType?: string }).itemType === "collab_agent_tool_call",
+    );
+    const data = (collabItem?.payload as { data?: Record<string, unknown> }).data;
+    expect(data).toMatchObject({ receiverThreadId: "child-session-1" });
+
+    // The child's idle never completes the launching turn.
+    const parentTurnCompleted = events.find(
+      (event) =>
+        event.type === "turn.completed" && event.providerRefs?.providerThreadId === undefined,
+    );
+    expect(parentTurnCompleted).toBeUndefined();
+  });
+
+  it("keeps a child settled through late compaction and opens a turn when work resumes", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime();
+    const childSessionId = "child-session-1";
+
+    const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+      Effect.gen(function* () {
+        const eventsFiber = yield* adapter.streamEvents.pipe(
+          Stream.filter((event) => event.providerRefs?.providerThreadId === childSessionId),
+          Stream.takeUntil((event) => event.type === "content.delta"),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "delegate this");
+        pushOpenCodePart(eventQueue, backgroundTaskToolPart(childSessionId));
+        eventQueue.push({ type: "session.idle", properties: { sessionID: childSessionId } });
+        eventQueue.push({ type: "session.compacted", properties: { sessionID: childSessionId } });
+        eventQueue.push({
+          type: "session.status",
+          properties: { sessionID: childSessionId, status: { type: "busy" } },
+        });
+        eventQueue.push({
+          type: "session.next.text.delta",
+          properties: { timestamp: 1, sessionID: childSessionId, delta: "Resuming work" },
+        });
+
+        const collected = Array.from(yield* Fiber.join(eventsFiber));
+        eventQueue.close();
+        return collected;
+      }),
+    );
+
+    const started = events.filter((event) => event.type === "turn.started");
+    expect(started).toHaveLength(2);
+    expect(events.find((event) => event.type === "turn.completed")?.turnId).toBe(
+      started[0]?.turnId,
+    );
+    const compacted = events.find((event) => event.type === "thread.state.changed");
+    expect(compacted?.payload).toMatchObject({ state: "compacted" });
+    expect(compacted?.turnId).toBeUndefined();
+    expect(events.at(-1)).toMatchObject({
+      turnId: started[1]?.turnId,
+      payload: { delta: "Resuming work" },
+    });
+  });
+
+  it("confirms a child permission on its own turn when permission.list acknowledges the reply", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime({ permissionList: async () => ({ data: [] }) });
+    const childSessionId = "child-session-1";
+    const requestId = ApprovalRequestId.makeUnsafe("child-permission-1");
+
+    const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+      Effect.gen(function* () {
+        const opened = yield* Deferred.make<void>();
+        const eventsFiber = yield* adapter.streamEvents.pipe(
+          Stream.filter(
+            (event) => event.type === "request.opened" || event.type === "request.resolved",
+          ),
+          Stream.tap((event) =>
+            event.type === "request.opened" ? Deferred.succeed(opened, undefined) : Effect.void,
+          ),
+          Stream.takeUntil((event) => event.type === "request.resolved"),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+
+        yield* adapter.startSession({
+          provider: "opencode",
+          threadId,
+          runtimeMode: "approval-required",
+        });
+        yield* sendTestTurn(adapter, threadId, "delegate this");
+        pushOpenCodePart(eventQueue, backgroundTaskToolPart(childSessionId));
+        eventQueue.push({
+          type: "permission.asked",
+          properties: {
+            id: requestId,
+            sessionID: childSessionId,
+            permission: "bash",
+            patterns: ["git status"],
+            metadata: {},
+            always: [],
+          },
+        });
+        yield* Deferred.await(opened);
+        yield* adapter.respondToRequest(threadId, requestId, "accept");
+
+        const collected = Array.from(yield* Fiber.join(eventsFiber));
+        eventQueue.close();
+        return collected;
+      }),
+    );
+
+    expect(events[0]).toMatchObject({
+      type: "request.opened",
+      providerRefs: { providerThreadId: childSessionId },
+      requestId,
+    });
+    expect(events[1]).toMatchObject({
+      type: "request.resolved",
+      providerRefs: { providerThreadId: childSessionId },
+      turnId: events[0]?.turnId,
+      requestId,
+    });
+  });
+
+  it("fails the child thread's turn when its session errors", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime();
+
+    const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+      Effect.gen(function* () {
+        const eventsFiber = yield* Stream.runCollect(
+          Stream.takeUntil(
+            adapter.streamEvents,
+            (event) =>
+              event.type === "turn.completed" &&
+              event.providerRefs?.providerThreadId === "child-session-1",
+          ),
+        ).pipe(Effect.forkChild);
+
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "delegate this");
+        pushOpenCodePart(eventQueue, backgroundTaskToolPart("child-session-1"));
+
+        eventQueue.push({
+          type: "session.error",
+          properties: {
+            sessionID: "child-session-1",
+            error: { name: "UnknownError", data: { message: "child tool crashed" } },
+          },
+        } as never);
+
+        const collected = Array.from(yield* Fiber.join(eventsFiber));
+        eventQueue.close();
+        return collected;
+      }),
+    );
+
+    const childFailedTurn = events.find(
+      (event) =>
+        event.type === "turn.completed" &&
+        event.providerRefs?.providerThreadId === "child-session-1",
+    );
+    expect(childFailedTurn?.payload).toMatchObject({
+      state: "failed",
+      errorMessage: "child tool crashed",
+    });
+    // The error settles the background task too.
+    expect(
+      events.some(
+        (event) =>
+          event.type === "task.completed" &&
+          (event.payload as { status?: string }).status === "failed",
+      ),
+    ).toBe(true);
+    // The launching turn stays untouched.
+    expect(
+      events.some(
+        (event) =>
+          event.type === "turn.completed" && event.providerRefs?.providerThreadId === undefined,
+      ),
+    ).toBe(false);
+  });
+
+  it("completes a running child's turn when the root session stops", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime();
+
+    const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+      Effect.gen(function* () {
+        const childTurnStarted = yield* Deferred.make<void>();
+        const eventsFiber = yield* Stream.runCollect(
+          adapter.streamEvents.pipe(
+            Stream.tap((event) =>
+              event.type === "turn.started" &&
+              event.providerRefs?.providerThreadId === "child-session-1"
+                ? Deferred.succeed(childTurnStarted, undefined)
+                : Effect.void,
+            ),
+            Stream.takeUntil(
+              (event) =>
+                event.type === "turn.completed" &&
+                event.providerRefs?.providerThreadId === "child-session-1",
+            ),
+          ),
+        ).pipe(Effect.forkChild);
+
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "delegate this");
+        pushOpenCodePart(eventQueue, backgroundTaskToolPart("child-session-1"));
+        // The child must be at work before the user stops the launching thread.
+        yield* Deferred.await(childTurnStarted);
+
+        yield* adapter.stopSession(threadId);
+
+        const collected = Array.from(yield* Fiber.join(eventsFiber));
+        eventQueue.close();
+        return collected;
+      }),
+    );
+
+    const childStoppedTurn = events.find(
+      (event) =>
+        event.type === "turn.completed" &&
+        event.providerRefs?.providerThreadId === "child-session-1",
+    );
+    expect(childStoppedTurn?.payload).toMatchObject({ state: "interrupted" });
+  });
+
+  it("releases the root session when a background child abort is interrupted", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const abortStarted = Deferred.makeUnsafe<void>();
+    const finishAbort = Deferred.makeUnsafe<void>();
+    const closeScope = vi.fn();
+    const runtime = createMockOpenCodeRuntime({
+      onScopeClose: closeScope,
+      abortBarrier: async () => {
+        Deferred.doneUnsafe(abortStarted, Effect.void);
+        await Effect.runPromise(Deferred.await(finishAbort));
+      },
+    });
+
+    await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+      Effect.gen(function* () {
+        const childStarted = yield* Stream.runHead(
+          Stream.filter(
+            adapter.streamEvents,
+            (event) => event.type === "turn.started" && event.providerRefs !== undefined,
+          ),
+        ).pipe(Effect.forkChild);
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "delegate this");
+        pushOpenCodePart(eventQueue, backgroundTaskToolPart("child-session-1"));
+        yield* Fiber.join(childStarted);
+
+        const stop = yield* adapter.stopSession(threadId).pipe(Effect.forkChild);
+        yield* Deferred.await(abortStarted);
+        yield* Fiber.interrupt(stop);
+        expect(runtime.abortCalls).toEqual([{ sessionID: "child-session-1" }]);
+        expect(closeScope).toHaveBeenCalledTimes(1);
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            eventQueue.close();
+            Deferred.doneUnsafe(finishAbort, Effect.void);
+          }),
+        ),
+      ),
+    );
+  });
+
+  it("interrupts only the requested child's active turn", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime();
+    const childSessionId = "child-session-1";
+    const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+      Effect.gen(function* () {
+        const childStarted = yield* Deferred.make<TurnId>();
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.tap((event) =>
+            event.type === "turn.started" &&
+            event.providerRefs?.providerThreadId === childSessionId &&
+            event.turnId
+              ? Deferred.succeed(childStarted, TurnId.makeUnsafe(event.turnId))
+              : Effect.void,
+          ),
+          Stream.takeUntil((event) => event.type === "turn.aborted"),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "delegate this");
+        pushOpenCodePart(eventQueue, backgroundTaskToolPart(childSessionId));
+        const childTurnId = yield* Deferred.await(childStarted);
+
+        const stale = yield* adapter
+          .interruptTurn(threadId, TurnId.makeUnsafe("old-child-turn"), childSessionId)
+          .pipe(Effect.exit);
+        expect(Exit.isFailure(stale)).toBe(true);
+        expect(runtime.abortCalls).toEqual([]);
+        yield* adapter.interruptTurn(threadId, childTurnId, childSessionId);
+
+        const result = Array.from(yield* Fiber.join(collected));
+        expect(runtime.abortCalls).toEqual([{ sessionID: childSessionId }]);
+        expect(yield* adapter.hasSession(threadId)).toBe(true);
+        eventQueue.close();
+        return result;
+      }),
+    );
+    const aborted = events.at(-1);
+    expect(aborted).toMatchObject({
+      type: "turn.aborted",
+      turnId: events.find((event) => event.providerRefs?.providerThreadId === childSessionId)
+        ?.turnId,
+      providerRefs: { providerThreadId: childSessionId },
+    });
+    expect(events.find((event) => event.type === "task.completed")?.payload).toMatchObject({
+      taskId: childSessionId,
+      status: "stopped",
+    });
+  });
+
+  it("recovers missing child transcript before completing its V2 turn after reconnect", async () => {
+    const disconnected = createSubscribedEventQueue();
+    const reconnected = createSubscribedEventQueue();
+    const childSessionId = "child-session-1";
+    let childSnapshotAttempts = 0;
+    const runtime = createMockOpenCodeRuntime({
+      eventSubscriptions: [disconnected.stream, reconnected.stream],
+      messages: async ({ sessionID }) => {
+        if (sessionID !== childSessionId) return { data: [] };
+        childSnapshotAttempts += 1;
+        if (childSnapshotAttempts === 1) throw new Error("snapshot temporarily unavailable");
+        return {
+          data: [
+            {
+              info: { id: "missed-message", role: "assistant" },
+              parts: [
+                {
+                  id: "missed-part",
+                  messageID: "missed-message",
+                  sessionID: childSessionId,
+                  type: "text",
+                  text: "Recovered child output.",
+                  time: { start: 1, end: 2 },
+                },
+              ],
+            },
+          ],
+        };
+      },
+    });
+    const events = await runWithAdapter(runtime, undefined, (adapter, threadId) =>
+      Effect.gen(function* () {
+        const childStarted = yield* Deferred.make<void>();
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.filter((event) => event.providerRefs?.providerThreadId === childSessionId),
+          Stream.tap((event) =>
+            event.type === "turn.started" ? Deferred.succeed(childStarted, undefined) : Effect.void,
+          ),
+          Stream.takeUntil((event) => event.type === "turn.completed"),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "delegate this");
+        pushOpenCodePart(disconnected, backgroundTaskToolPart(childSessionId));
+        yield* Deferred.await(childStarted);
+        disconnected.close();
+        reconnected.push({
+          type: "synara.opencode.execution",
+          properties: { sessionID: childSessionId, outcome: "succeeded" },
+        });
+        const result = Array.from(yield* Fiber.join(collected));
+        reconnected.close();
+        return result;
+      }),
+    );
+    expect(
+      events.filter((event) => event.type === "content.delta" || event.type === "turn.completed"),
+    ).toMatchObject([
+      { type: "content.delta", payload: { delta: "Recovered child output." } },
+      { type: "turn.completed", payload: { state: "completed" } },
+    ]);
+    expect(childSnapshotAttempts).toBe(2);
+  });
+
+  it("fails a running child turn when the managed server exits", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const serverExit = Deferred.makeUnsafe<number>();
+    const runtime = createMockOpenCodeRuntime({ serverExit: Deferred.await(serverExit) });
+    const childSessionId = "child-session-1";
+    const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+      Effect.gen(function* () {
+        const childStarted = yield* Deferred.make<void>();
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.tap((event) =>
+            event.type === "turn.started" && event.providerRefs?.providerThreadId === childSessionId
+              ? Deferred.succeed(childStarted, undefined)
+              : Effect.void,
+          ),
+          Stream.takeUntil(
+            (event) => event.type === "session.exited" && event.providerRefs === undefined,
+          ),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "delegate this");
+        pushOpenCodePart(eventQueue, backgroundTaskToolPart("finished-child"));
+        eventQueue.push({ type: "session.idle", properties: { sessionID: "finished-child" } });
+        pushOpenCodePart(eventQueue, backgroundTaskToolPart(childSessionId));
+        yield* Deferred.await(childStarted);
+        yield* Deferred.succeed(serverExit, 17);
+        const result = Array.from(yield* Fiber.join(collected));
+        eventQueue.close();
+        return result;
+      }),
+    );
+    expect(events.filter((event) => event.type === "turn.completed")).toMatchObject([
+      { providerRefs: { providerThreadId: "finished-child" }, payload: { state: "completed" } },
+      {
+        providerRefs: { providerThreadId: childSessionId },
+        payload: { state: "failed", errorMessage: "OpenCode server exited unexpectedly (17)." },
+      },
+    ]);
+    expect(events.filter((event) => event.type === "session.exited")).toMatchObject([
+      { providerRefs: { providerThreadId: childSessionId }, payload: { exitKind: "error" } },
+      { payload: { exitKind: "error" } },
+    ]);
+  });
+
+  it("does not reopen a stopped child when a late execution start arrives", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime();
+    const childSessionId = "child-session-1";
+    const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+      Effect.gen(function* () {
+        const childStarted = yield* Deferred.make<TurnId>();
+        const childStopped = yield* Deferred.make<void>();
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.tap((event) =>
+            event.type === "turn.started" &&
+            event.providerRefs?.providerThreadId === childSessionId &&
+            event.turnId
+              ? Deferred.succeed(childStarted, TurnId.makeUnsafe(event.turnId))
+              : event.type === "turn.aborted"
+                ? Deferred.succeed(childStopped, undefined)
+                : Effect.void,
+          ),
+          Stream.takeUntil((event) => event.type === "turn.aborted"),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "delegate this");
+        pushOpenCodePart(eventQueue, backgroundTaskToolPart(childSessionId));
+        const childTurnId = yield* Deferred.await(childStarted);
+        yield* adapter.interruptTurn(threadId, childTurnId, childSessionId);
+        yield* Deferred.await(childStopped);
+        const abortsAfterStop = runtime.abortCalls.length;
+
+        // A continuation the provider had already queued: it must be aborted,
+        // never converted into a fresh child turn.
+        eventQueue.push({
+          type: "synara.opencode.execution.started",
+          properties: { sessionID: childSessionId },
+        });
+        yield* Effect.promise(() =>
+          vi.waitFor(() => expect(runtime.abortCalls.length).toBe(abortsAfterStop + 1)),
+        );
+        eventQueue.push({
+          type: "session.status",
+          properties: { sessionID: childSessionId, status: { type: "busy" } },
+        });
+        yield* Effect.promise(() =>
+          vi.waitFor(() => expect(runtime.abortCalls.length).toBe(abortsAfterStop + 2)),
+        );
+
+        const result = Array.from(yield* Fiber.join(collected));
+        eventQueue.close();
+        return result;
+      }),
+    );
+    const childTurnStarts = events.filter(
+      (event) =>
+        event.type === "turn.started" && event.providerRefs?.providerThreadId === childSessionId,
+    );
+    expect(childTurnStarts).toHaveLength(1);
+    expect(events.filter((event) => event.type === "turn.aborted")).toHaveLength(1);
+    expect(
+      runtime.abortCalls.filter((call) => call.sessionID === childSessionId).length,
+    ).toBeGreaterThanOrEqual(3);
+  });
+
+  it("recovers a child resumed by an explicit OpenCode V2 follow-up after Stop", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const childSessionId = "child-session-1";
+    let resumed = false;
+    const runtime = createMockOpenCodeRuntime({
+      messages: async ({ sessionID }) => ({
+        data:
+          sessionID === childSessionId && resumed
+            ? [
+                {
+                  info: { id: "resumed-result", role: "assistant", time: { completed: 2 } },
+                  parts: [],
+                },
+              ]
+            : [],
+      }),
+    });
+    const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+      Effect.gen(function* () {
+        const childStarted = yield* Deferred.make<TurnId>();
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.filter((event) => event.providerRefs?.providerThreadId === childSessionId),
+          Stream.tap((event) =>
+            event.type === "turn.started" &&
+            event.providerRefs?.providerThreadId === childSessionId &&
+            event.turnId
+              ? Deferred.succeed(childStarted, TurnId.makeUnsafe(event.turnId))
+              : Effect.void,
+          ),
+          Stream.takeUntil((event) => event.type === "turn.completed"),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "delegate this");
+        pushOpenCodePart(eventQueue, backgroundTaskToolPart(childSessionId));
+        const childTurnId = yield* Deferred.await(childStarted);
+        yield* adapter.interruptTurn(threadId, childTurnId, childSessionId);
+
+        resumed = true;
+        // Native V2 admits a follow-up before starting execution in the existing session.
+        const mapEvent = createOpenCodeV2EventMapper(process.cwd());
+        const durable = { aggregateID: childSessionId, seq: 1, version: 1 } as const;
+        for (const event of [
+          ...mapEvent({
+            id: "resume-enqueued",
+            created: 1,
+            type: "session.inbox.enqueued",
+            durable,
+            data: {
+              sessionID: childSessionId,
+              inboxID: "resume-prompt",
+              item: { type: "user", delivery: "steer", payload: { text: "Continue" } },
+            },
+          }),
+          ...mapEvent({
+            id: "resume-started",
+            created: 2,
+            type: "session.execution.started",
+            durable: { ...durable, seq: 2 },
+            data: { sessionID: childSessionId },
+          }),
+        ]) {
+          eventQueue.push(event);
+        }
+        const result = Array.from(yield* Fiber.join(collected).pipe(Effect.timeout("3 seconds")));
+        expect(runtime.abortCalls).toEqual([{ sessionID: childSessionId }]);
+        eventQueue.close();
+        return result;
+      }),
+    );
+    const childTurnStarts = events.filter((event) => event.type === "turn.started");
+    expect(childTurnStarts).toHaveLength(2);
+    expect(childTurnStarts[0]?.turnId).not.toBe(childTurnStarts[1]?.turnId);
+    expect(events.at(-1)).toMatchObject({
+      type: "turn.completed",
+      turnId: childTurnStarts[1]?.turnId,
+      payload: { state: "completed" },
+    });
+  });
+
+  it.each(["permission.list", "permission.replied"] as const)(
+    "settles a child permission on the thread that displayed it via %s",
+    async (confirmation) => {
+      const eventQueue = createSubscribedEventQueue();
+      const childSessionId = "child-session-1";
+      const requestId = ApprovalRequestId.makeUnsafe("child-permission-early");
+      const permission = {
+        id: requestId,
+        sessionID: childSessionId,
+        permission: "bash",
+        patterns: ["git status"],
+        metadata: {},
+        always: [],
+      } satisfies PermissionRequest;
+      const runtime = createMockOpenCodeRuntime({
+        childrenBySessionId: { "opencode-session-1": [{ id: childSessionId }] },
+        permissionList: async () => ({
+          data: confirmation === "permission.list" ? [] : [permission],
+        }),
+        permissionReply: async (input) => {
+          if (confirmation === "permission.replied") {
+            eventQueue.push({
+              type: "permission.replied",
+              properties: { sessionID: childSessionId, requestID: requestId, reply: "once" },
+            });
+          }
+          return { data: input };
+        },
+      });
+      const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+        Effect.gen(function* () {
+          const opened = yield* Deferred.make<void>();
+          const childStarted = yield* Deferred.make<void>();
+          const eventsFiber = yield* adapter.streamEvents.pipe(
+            Stream.tap((event) => {
+              if (event.type === "request.opened") return Deferred.succeed(opened, undefined);
+              if (
+                event.type === "turn.started" &&
+                event.providerRefs?.providerThreadId === childSessionId
+              ) {
+                return Deferred.succeed(childStarted, undefined);
+              }
+              return Effect.void;
+            }),
+            Stream.takeUntil((event) => event.type === "request.resolved"),
+            Stream.runCollect,
+            Effect.forkChild,
+          );
+          yield* adapter.startSession({
+            provider: "opencode",
+            threadId,
+            runtimeMode: "approval-required",
+          });
+          yield* sendTestTurn(adapter, threadId, "delegate this");
+          // The child asks before the parent reports the task metadata, so the
+          // request is discovered through session.children and projected on root.
+          eventQueue.push({ type: "permission.asked", properties: permission });
+          yield* Deferred.await(opened);
+          // The child is registered as a native subagent after the fact.
+          pushOpenCodePart(eventQueue, backgroundTaskToolPart(childSessionId));
+          yield* Deferred.await(childStarted);
+
+          yield* adapter
+            .respondToRequest(threadId, requestId, "accept")
+            .pipe(Effect.timeout("5 seconds"));
+          const collected = Array.from(yield* Fiber.join(eventsFiber));
+          eventQueue.close();
+          return collected;
+        }),
+      );
+      const opened = events.find((event) => event.type === "request.opened");
+      const resolved = events.find((event) => event.type === "request.resolved");
+      expect(opened).toMatchObject({ requestId });
+      expect(opened?.providerRefs).toBeUndefined();
+      expect(resolved?.providerRefs).toBeUndefined();
+      expect(resolved).toMatchObject({
+        requestId,
+        threadId: opened?.threadId,
+        turnId: opened?.turnId,
+        payload: { decision: "accept" },
+      });
+    },
+  );
+
+  it.each(["question.replied", "question.rejected"] as const)(
+    "settles a child question on the thread that displayed it via %s",
+    async (type) => {
+      const eventQueue = createSubscribedEventQueue();
+      const childSessionId = "child-session-1";
+      const requestId = "early-child-question";
+      const runtime = createMockOpenCodeRuntime({
+        childrenBySessionId: { "opencode-session-1": [{ id: childSessionId }] },
+      });
+      const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+        Effect.gen(function* () {
+          const eventsFiber = yield* adapter.streamEvents.pipe(
+            Stream.takeUntil((event) => event.type === "user-input.resolved"),
+            Stream.runCollect,
+            Effect.forkChild,
+          );
+          yield* startFullAccess(adapter, threadId);
+          yield* sendTestTurn(adapter, threadId, "delegate this");
+          eventQueue.push({
+            type: "question.asked",
+            properties: {
+              id: requestId,
+              sessionID: childSessionId,
+              questions: [
+                {
+                  question: "Proceed?",
+                  header: "Confirm",
+                  options: [{ label: "Yes", description: "" }],
+                },
+              ],
+            },
+          });
+          pushOpenCodePart(eventQueue, backgroundTaskToolPart(childSessionId));
+          eventQueue.push({
+            type,
+            properties: {
+              sessionID: childSessionId,
+              requestID: requestId,
+              ...(type === "question.replied" ? { answers: [["Yes"]] } : {}),
+            },
+          });
+          const result = Array.from(yield* Fiber.join(eventsFiber));
+          eventQueue.close();
+          return result;
+        }),
+      );
+      const opened = events.find((event) => event.type === "user-input.requested");
+      const resolved = events.at(-1);
+      expect(opened).toMatchObject({ requestId });
+      expect(opened?.providerRefs).toBeUndefined();
+      expect(resolved?.providerRefs).toBeUndefined();
+      expect(resolved).toMatchObject({
+        requestId,
+        threadId: opened?.threadId,
+        turnId: opened?.turnId,
+        payload: { answers: type === "question.replied" ? { "question-0-confirm": "Yes" } : {} },
+      });
+    },
+  );
+
+  it.each([false, true])(
+    "stops the child's approvals and preserves the root's approval (terminal before abort returns: %s)",
+    async (terminalBeforeAbortReturns) => {
+      const eventQueue = createSubscribedEventQueue();
+      const childSessionId = "child-session-1";
+      const childRequestId = "child-approval";
+      const rootRequestId = "root-approval";
+      const childCompleted = Deferred.makeUnsafe<void>();
+      const runtime = createMockOpenCodeRuntime({
+        permissionList: async () => ({ data: [] }),
+        abortBarrier: async () => {
+          if (!terminalBeforeAbortReturns) return;
+          eventQueue.push({
+            type: "synara.opencode.execution",
+            properties: { sessionID: childSessionId, outcome: "interrupted" },
+          });
+          await Effect.runPromise(Deferred.await(childCompleted).pipe(Effect.timeout("3 seconds")));
+        },
+      });
+      const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+        Effect.gen(function* () {
+          const childTurn = yield* Deferred.make<TurnId>();
+          const childApprovalOpened = yield* Deferred.make<void>();
+          const eventsFiber = yield* adapter.streamEvents.pipe(
+            Stream.tap((event) => {
+              if (
+                event.type === "turn.started" &&
+                event.providerRefs?.providerThreadId === childSessionId &&
+                event.turnId
+              ) {
+                return Deferred.succeed(childTurn, TurnId.makeUnsafe(event.turnId));
+              }
+              if (
+                event.type === "turn.completed" &&
+                event.providerRefs?.providerThreadId === childSessionId
+              ) {
+                return Deferred.succeed(childCompleted, undefined);
+              }
+              if (event.type === "request.opened" && event.requestId === childRequestId) {
+                return Deferred.succeed(childApprovalOpened, undefined);
+              }
+              return Effect.void;
+            }),
+            Stream.takeUntil(
+              (event) => event.type === "request.resolved" && event.requestId === rootRequestId,
+            ),
+            Stream.runCollect,
+            Effect.forkChild,
+          );
+          yield* adapter.startSession({
+            provider: "opencode",
+            threadId,
+            runtimeMode: "approval-required",
+          });
+          yield* sendTestTurn(adapter, threadId, "delegate this");
+          pushOpenCodePart(eventQueue, backgroundTaskToolPart(childSessionId));
+          for (const [sessionID, id] of [
+            ["opencode-session-1", rootRequestId],
+            [childSessionId, childRequestId],
+          ]) {
+            eventQueue.push({
+              type: "permission.asked",
+              properties: {
+                id,
+                sessionID,
+                permission: "bash",
+                patterns: ["git status"],
+                metadata: {},
+                always: [],
+              },
+            });
+          }
+          const childTurnId = yield* Deferred.await(childTurn);
+          yield* Deferred.await(childApprovalOpened);
+          yield* adapter.interruptTurn(threadId, childTurnId, childSessionId);
+          yield* adapter.respondToRequest(
+            threadId,
+            ApprovalRequestId.makeUnsafe(rootRequestId),
+            "accept",
+          );
+          const result = Array.from(yield* Fiber.join(eventsFiber));
+          eventQueue.close();
+          return result;
+        }),
+      );
+      expect(
+        events.find(
+          (event) => event.type === "request.resolved" && event.requestId === childRequestId,
+        ),
+      ).toMatchObject({
+        providerRefs: { providerThreadId: childSessionId },
+        payload: { decision: "cancel" },
+      });
+      expect(events.at(-1)).toMatchObject({
+        requestId: rootRequestId,
+        payload: { decision: "accept" },
+      });
+      expect(events.at(-1)?.providerRefs).toBeUndefined();
+    },
+  );
+
+  it("loads child history produced before its task metadata registered it", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const childSessionId = "child-session-1";
+    const runtime = createMockOpenCodeRuntime({
+      childrenBySessionId: { "opencode-session-1": [{ id: childSessionId }] },
+      messages: async ({ sessionID }) =>
+        sessionID === childSessionId
+          ? {
+              data: [
+                {
+                  info: { id: "early-message", role: "assistant" },
+                  parts: [
+                    {
+                      id: "early-part",
+                      messageID: "early-message",
+                      sessionID: childSessionId,
+                      type: "text",
+                      text: "Recovered early child output.",
+                      time: { start: 1, end: 2 },
+                    },
+                  ],
+                },
+              ],
+            }
+          : { data: [] },
+    });
+    const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+      Effect.gen(function* () {
+        const childStarted = yield* Deferred.make<void>();
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.filter((event) => event.providerRefs?.providerThreadId === childSessionId),
+          Stream.tap((event) =>
+            event.type === "turn.started" ? Deferred.succeed(childStarted, undefined) : Effect.void,
+          ),
+          Stream.takeUntil((event) => event.type === "turn.completed"),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "delegate this");
+        // The child reports a permission before task metadata exists, so its
+        // earlier transcript events are dropped as an unknown session.
+        eventQueue.push({
+          type: "permission.asked",
+          properties: {
+            id: "early-child-permission",
+            sessionID: childSessionId,
+            permission: "bash",
+            patterns: ["git status"],
+            metadata: {},
+            always: [],
+          },
+        });
+        yield* Effect.sleep(50);
+        pushOpenCodePart(eventQueue, backgroundTaskToolPart(childSessionId));
+        yield* Deferred.await(childStarted);
+        eventQueue.push({
+          type: "synara.opencode.execution",
+          properties: { sessionID: childSessionId, outcome: "succeeded" },
+        });
+        const result = Array.from(yield* Fiber.join(collected));
+        eventQueue.close();
+        return result;
+      }),
+    );
+    expect(
+      events.filter((event) => event.type === "content.delta" || event.type === "turn.completed"),
+    ).toMatchObject([
+      { type: "content.delta", payload: { delta: "Recovered early child output." } },
+      { type: "turn.completed", payload: { state: "completed" } },
+    ]);
+  });
+
+  it("keeps a settled parent from ending a child that is still working", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const childSessionId = "child-session-1";
+    const runtime = createMockOpenCodeRuntime();
+    const childStarted = Deferred.makeUnsafe<void>();
+    const parentCompleted = Deferred.makeUnsafe<void>();
+    const streamed: Array<{ type: string; providerThreadId?: string; state?: string }> = [];
+    await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+      Effect.gen(function* () {
+        yield* adapter.streamEvents.pipe(
+          Stream.tap((event) =>
+            Effect.sync(() => {
+              streamed.push({
+                type: event.type,
+                ...(event.providerRefs?.providerThreadId !== undefined
+                  ? { providerThreadId: event.providerRefs.providerThreadId }
+                  : {}),
+                ...(event.type === "turn.completed"
+                  ? { state: String((event.payload as { state?: string }).state) }
+                  : {}),
+              });
+              if (event.type === "turn.completed" && event.providerRefs === undefined) {
+                Deferred.doneUnsafe(parentCompleted, Exit.void);
+              }
+              if (
+                event.type === "turn.started" &&
+                event.providerRefs?.providerThreadId === childSessionId
+              ) {
+                Deferred.doneUnsafe(childStarted, Exit.void);
+              }
+            }),
+          ),
+          Stream.takeUntil((event) => event.type === "thread.state.changed"),
+          Stream.runDrain,
+          Effect.forkChild,
+        );
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "delegate this");
+        pushOpenCodePart(eventQueue, backgroundTaskToolPart(childSessionId));
+        yield* Deferred.await(childStarted);
+        // The parent finishes while the child is still working. A parent idle
+        // must never settle the child's own turn.
+        pushOpenCodePart(eventQueue, {
+          id: "part-parent-reply",
+          messageID: "assistant-parent-reply",
+          sessionID: "opencode-session-1",
+          type: "text",
+          text: "Delegated it.",
+          time: { start: 1 },
+        } as Part);
+        eventQueue.push({
+          type: "message.updated",
+          properties: {
+            sessionID: "opencode-session-1",
+            info: { id: "assistant-parent-reply", role: "assistant" },
+          },
+        });
+        eventQueue.push({
+          type: "session.status",
+          properties: { sessionID: "opencode-session-1", status: { type: "idle" } },
+        });
+        yield* Deferred.await(parentCompleted);
+        yield* Effect.sleep(200);
+        yield* adapter.stopSession(threadId);
+        yield* Effect.sleep(100);
+        eventQueue.close();
+        return undefined;
+      }),
+    );
+    const childEvents = streamed.filter(
+      (event) =>
+        event.providerThreadId === childSessionId &&
+        (event.type === "turn.started" ||
+          event.type === "turn.completed" ||
+          event.type === "session.exited"),
+    );
+    expect(childEvents.map((event) => event.type)).toEqual(["turn.started", "turn.completed"]);
+    expect(childEvents[1]).toMatchObject({ state: "interrupted" });
+  });
+
+  it("corrects a late background failure on its launching child turn without ending a newer turn", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime();
+    const childSessionId = "child-session-1";
+    const grandchildSessionId = "grandchild-session-1";
+    const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+      Effect.gen(function* () {
+        const parentReady = yield* Deferred.make<void>();
+        const childCompleted = yield* Deferred.make<void>();
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.tap((event) =>
+            event.type === "turn.completed" && event.providerRefs === undefined
+              ? Deferred.succeed(parentReady, undefined)
+              : event.type === "turn.completed" &&
+                  event.providerRefs?.providerThreadId === childSessionId
+                ? Deferred.succeed(childCompleted, undefined)
+                : Effect.void,
+          ),
+          Stream.takeUntil(
+            (event) => event.type === "item.completed" && event.itemId === "call-late-child-marker",
+          ),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        const parentPart = backgroundTaskToolPart(childSessionId);
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "delegate this");
+        pushOpenCodePart(eventQueue, parentPart);
+        pushOpenCodePart(eventQueue, {
+          id: "part-parent-reply",
+          messageID: "assistant-parent-reply",
+          sessionID: "opencode-session-1",
+          type: "text",
+          text: "Delegated it.",
+          time: { start: 1 },
+        } as Part);
+        eventQueue.push({
+          type: "message.updated",
+          properties: {
+            sessionID: "opencode-session-1",
+            info: { id: "assistant-parent-reply", role: "assistant" },
+          },
+        });
+        eventQueue.push({
+          type: "session.status",
+          properties: { sessionID: "opencode-session-1", status: { type: "idle" } },
+        });
+        yield* Deferred.await(parentReady);
+
+        // The subagent launches its own background task and finishes while that
+        // task is still running, so its turn records success first.
+        pushOpenCodePart(eventQueue, backgroundTaskToolPart(grandchildSessionId), childSessionId);
+        pushOpenCodePart(
+          eventQueue,
+          {
+            id: "part-child-reply",
+            messageID: "assistant-child-reply",
+            sessionID: childSessionId,
+            type: "text",
+            text: "Started the search.",
+            time: { start: 1 },
+          } as Part,
+          childSessionId,
+        );
+        eventQueue.push({
+          type: "message.updated",
+          properties: {
+            sessionID: childSessionId,
+            info: { id: "assistant-child-reply", role: "assistant" },
+          },
+        });
+        eventQueue.push({
+          type: "session.status",
+          properties: { sessionID: childSessionId, status: { type: "idle" } },
+        });
+        yield* Deferred.await(childCompleted);
+        eventQueue.push({
+          type: "session.next.prompted",
+          properties: { sessionID: childSessionId },
+        });
+        // The previous turn's background task fails during the newer turn.
+        pushOpenCodePart(
+          eventQueue,
+          {
+            id: "part-late-child-error",
+            messageID: "user-late-child-error",
+            sessionID: childSessionId,
+            type: "text",
+            synthetic: true,
+            text: `<task id="${grandchildSessionId}" state="error"><summary>Background task failed: tool error</summary></task>`,
+            time: { start: 1 },
+          } as Part,
+          childSessionId,
+        );
+        pushOpenCodePart(
+          eventQueue,
+          {
+            id: "part-late-child-marker",
+            messageID: "user-late-child-marker",
+            sessionID: childSessionId,
+            type: "tool",
+            tool: "read",
+            callID: "call-late-child-marker",
+            state: {
+              status: "completed",
+              input: { filePath: "README.md" },
+              output: "ok",
+              title: "read",
+              metadata: {},
+              time: { start: 1, end: 2 },
+            },
+          } as Part,
+          childSessionId,
+        );
+        const result = Array.from(yield* Fiber.join(collected));
+        eventQueue.close();
+        return result;
+      }),
+    );
+    const childEvents = events.filter(
+      (event) => event.providerRefs?.providerThreadId === childSessionId,
+    );
+    const turnStarts = childEvents.filter((event) => event.type === "turn.started");
+    expect(turnStarts).toHaveLength(2);
+    const [launchTurn, nextTurn] = turnStarts;
+    expect(launchTurn?.turnId).not.toBe(nextTurn?.turnId);
+    expect(
+      childEvents.filter(
+        (event) => event.type === "turn.completed" || event.type === "runtime.error",
+      ),
+    ).toMatchObject([
+      { type: "turn.completed", turnId: launchTurn?.turnId, payload: { state: "completed" } },
+      {
+        type: "runtime.error",
+        turnId: launchTurn?.turnId,
+        payload: { message: "Background task failed: tool error", class: "provider_error" },
+      },
+      { type: "turn.completed", turnId: launchTurn?.turnId, payload: { state: "failed" } },
+    ]);
+    expect(childEvents.at(-1)).toMatchObject({
+      type: "item.completed",
+      itemId: "call-late-child-marker",
+      turnId: nextTurn?.turnId,
+    });
+    expect(
+      events.find((event) => event.type === "task.completed" && event.providerRefs === undefined),
+    ).toMatchObject({ payload: { taskId: childSessionId, status: "completed" } });
+    expect(
+      events.find(
+        (event) =>
+          event.type === "task.completed" &&
+          event.providerRefs?.providerThreadId === childSessionId,
+      ),
+    ).toMatchObject({ payload: { taskId: grandchildSessionId, status: "failed" } });
+  });
+
+  it("aborts a child that still owns an interaction when the session stops", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime();
+    const childSessionId = "child-session-1";
+    const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+      Effect.gen(function* () {
+        const opened = yield* Deferred.make<void>();
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.filter((event) => event.providerRefs?.providerThreadId === childSessionId),
+          Stream.tap((event) =>
+            event.type === "request.opened" ? Deferred.succeed(opened, undefined) : Effect.void,
+          ),
+          Stream.takeUntil((event) => event.type === "session.exited"),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* adapter.startSession({
+          provider: "opencode",
+          threadId,
+          runtimeMode: "approval-required",
+        });
+        yield* sendTestTurn(adapter, threadId, "delegate this");
+        pushOpenCodePart(eventQueue, backgroundTaskToolPart(childSessionId));
+        eventQueue.push({
+          type: "permission.asked",
+          properties: {
+            id: "child-approval",
+            sessionID: childSessionId,
+            permission: "bash",
+            patterns: ["git status"],
+            metadata: {},
+            always: [],
+          },
+        });
+        yield* Deferred.await(opened);
+        yield* adapter.stopSession(threadId);
+        const result = Array.from(yield* Fiber.join(collected));
+        eventQueue.close();
+        return result;
+      }),
+    );
+    expect(events.at(-1)).toMatchObject({
+      type: "session.exited",
+      providerRefs: { providerThreadId: childSessionId },
+      payload: { exitKind: "error" },
+    });
+    expect(runtime.abortCalls).toContainEqual({ sessionID: childSessionId });
   });
 });
