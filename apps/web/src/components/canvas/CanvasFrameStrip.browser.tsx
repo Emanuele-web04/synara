@@ -201,13 +201,31 @@ describe("canvas frame strip", () => {
         <ComposerChip threadId={threadId} />
       </QueryClientProvider>,
     );
+    let other: typeof screen | undefined;
     try {
       await vi.waitFor(() => expect(document.querySelector("[inert]")).toBeTruthy());
       expect(getComputedStyle(preview().querySelector("h2")!).fontFamily).toContain(
         "SynaraCanvas ",
       );
       // (The face itself loads once per document; the first test already registered it.)
+      const clear = { threadId, workId: "work1", pageId: "page1", items: [] };
+      await vi.waitFor(() =>
+        expect(native.canvas.setChatSelection).toHaveBeenCalledWith({
+          ...clear,
+          items: [{ frameId: "f1", layerId: null }],
+        }),
+      );
+      other = await render(
+        <QueryClientProvider client={client}>
+          <ComposerChip threadId={threadId} />
+        </QueryClientProvider>,
+      );
+      await screen.unmount();
+      expect(native.canvas.setChatSelection).not.toHaveBeenCalledWith(clear);
+      await other.unmount();
+      await vi.waitFor(() => expect(native.canvas.setChatSelection).toHaveBeenCalledWith(clear));
     } finally {
+      await other?.unmount();
       await screen.unmount();
       release();
       useCanvasEditorStore.getState().setSelection("work1", "page1", []);

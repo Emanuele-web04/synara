@@ -27,7 +27,7 @@ import { CanvasPagesSection } from "../CanvasPagesSection";
 import { useCanvasActivityStore, useCanvasEditorStore } from "../canvasStores";
 import { canvasWorkQueryKey } from "../canvasWorkCache";
 import { flushCanvasCameras } from "./canvasCamera";
-import { canvasClipboardHtml, copyLayers } from "./canvasClipboard";
+import { canvasClipboardHtml, copyLayers, readEmbeddedTree } from "./canvasClipboard";
 import {
   at,
   element,
@@ -223,6 +223,32 @@ describe("canvas clipboard", () => {
     vi.restoreAllMocks();
   });
 
+  it("cuts layers from both selected frames into one clipboard fragment", async () => {
+    const write = vi.fn(async (_items: ClipboardItem[]) => {});
+    vi.spyOn(navigator.clipboard, "write").mockImplementation(write);
+    const two = frameOf("f2", [element("second", "width:40px")], ["second"]);
+    const selectedWork = workOf([f1, two]);
+    serveCanvas(native, selectedWork);
+    const { screen, root } = await mountCanvas(selectedWork);
+    try {
+      root.focus();
+      select([
+        { kind: "layer", frameId: "f1", layerId: "badge" },
+        { kind: "layer", frameId: "f2", layerId: "second" },
+      ]);
+      await nextFrame();
+      key(root, { key: "x", code: "KeyX", ...mod });
+      await vi.waitFor(() => expect(native.canvas.editLayers).toHaveBeenCalledTimes(2));
+      const html = await (await write.mock.calls[0]![0][0]!.getType("text/html")).text();
+      expect(readEmbeddedTree(html)?.layers.map((tree) => tree.roots)).toEqual([
+        ["badge"],
+        ["second"],
+      ]);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
   it("writes the tree into the HTML flavour and pastes it in another window, sanitized", async () => {
     const write = vi.fn(async () => {});
     vi.spyOn(navigator.clipboard, "write").mockImplementation(write);
@@ -281,7 +307,10 @@ describe("canvas clipboard", () => {
       },
     };
     const source = { id: "source-work", assets: [photo, font, { ...photo, id: "unrelated" }] };
-    const copy = copyLayers(frameOf("copy-frame", [image], ["image"]), ["image"], source);
+    const copy = copyLayers(
+      [{ frame: frameOf("copy-frame", [image], ["image"]), layerIds: ["image"] }],
+      source,
+    );
     const dest = work();
     const movedPhoto = { ...photo, id: "copied-photo" };
     const movedFont = { ...font, id: "copied-font", font: { ...font.font, family: "Copied Demo" } };

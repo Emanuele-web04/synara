@@ -37,6 +37,8 @@ export type CanvasSelectionCardData = {
 };
 
 const MAX_TILE_PREVIEWS = 3;
+type SelectionPublication = { surfaces: number; clear?: () => void };
+const selectionPublications = new Map<ThreadId, SelectionPublication>();
 
 /**
  * What is selected on the canvas open beside this chat, as a composer attachment. The
@@ -87,37 +89,50 @@ export function useCanvasSelectionCard(threadId: ThreadId): CanvasSelectionCardD
           : t("workspace:canvasSelectionLayerSubtitle", { frame: frame.title }),
     };
   }, [active, dismiss, previewContext, selection, signature, t, threadId, work]);
-  // Keep the server's copy in step so the next turn carries exactly what the chip shows.
-  const lastWork = useRef<{ workId: string; pageId: string } | null>(null);
+  // The embedded and regular composers can both show this chat. Only the last one clears on unmount.
   useEffect(() => {
+    const publication = selectionPublications.get(threadId) ?? { surfaces: 0 };
+    publication.surfaces++;
+    selectionPublications.set(threadId, publication);
+    return () => {
+      publication.surfaces--;
+      // A replacement composer can mount in the same React commit.
+      queueMicrotask(() => {
+        if (publication.surfaces > 0 || selectionPublications.get(threadId) !== publication) return;
+        selectionPublications.delete(threadId);
+        publication.clear?.();
+      });
+    };
+  }, [threadId]);
+
+  // Keep the server's copy in step so the next turn carries exactly what the chip shows.
+  useEffect(() => {
+    const publication = selectionPublications.get(threadId)!;
     if (!beside) {
-      const last = lastWork.current;
-      lastWork.current = null;
-      if (last)
-        void ensureNativeApi()
-          .canvas.setChatSelection({ threadId, ...last, items: [] })
-          .catch(() => {});
+      publication.clear?.();
+      delete publication.clear;
       return;
     }
-    lastWork.current = {
+    const target = {
+      threadId,
       workId: beside.workId,
       pageId: selection?.pageId ?? work?.pages[0]?.id ?? "page-main",
     };
     const timer = setTimeout(() => {
-      void ensureNativeApi()
-        .canvas.setChatSelection({
-          threadId,
-          workId: beside.workId,
-          pageId: selection?.pageId ?? work?.pages[0]?.id ?? "page-main",
-          items:
-            active && selection
-              ? selection.items.slice(0, 50).map((item) => ({
-                  frameId: item.frameId,
-                  layerId: item.kind === "layer" ? item.layerId : null,
-                }))
-              : [],
-        })
-        .catch(() => {});
+      const canvas = ensureNativeApi().canvas;
+      const items =
+        active && selection
+          ? selection.items.slice(0, 50).map((item) => ({
+              frameId: item.frameId,
+              layerId: item.kind === "layer" ? item.layerId : null,
+            }))
+          : [];
+      if (items.length)
+        publication.clear = () => {
+          void canvas.setChatSelection({ ...target, items: [] }).catch(() => {});
+        };
+      else delete publication.clear;
+      void canvas.setChatSelection({ ...target, items }).catch(() => {});
     }, 40);
     return () => clearTimeout(timer);
   }, [active, beside, selection, threadId, work]);

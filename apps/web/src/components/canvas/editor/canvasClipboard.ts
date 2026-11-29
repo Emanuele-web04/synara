@@ -247,11 +247,12 @@ function copyTree(
 
 /** Copies layers: their HTML source, with the trees embedded for a paste anywhere. */
 export function copyLayers(
-  frame: DesignFrame,
-  layerIds: readonly string[],
+  groups: readonly { frame: DesignFrame; layerIds: readonly string[] }[],
   work?: Pick<CanvasWork, "id" | "assets">,
 ): CanvasCopy {
-  const layers = layerIds.map((id) => subtreeOf(frame.layers, id));
+  const layers = groups.flatMap(({ frame, layerIds }) =>
+    layerIds.map((id) => subtreeOf(frame.layers, id)),
+  );
   const text = layers.map((tree) => serializeDesignLayers(tree, false)).join("\n");
   return copyTree({ frames: [], layers }, text, work);
 }
@@ -266,15 +267,21 @@ export function copyFrames(
 }
 
 export async function writeClipboard(copy: CanvasCopy) {
+  const clipboard = navigator.clipboard;
+  if (!clipboard) return false;
   try {
-    await navigator.clipboard.write([
+    await clipboard.write([
       new ClipboardItem({
         "text/plain": new Blob([copy.text], { type: "text/plain" }),
         "text/html": new Blob([copy.html], { type: "text/html" }),
       }),
     ]);
+    return true;
   } catch {
-    await navigator.clipboard.writeText(copy.text).catch(() => {});
+    return clipboard.writeText(copy.text).then(
+      () => true,
+      () => false,
+    );
   }
 }
 

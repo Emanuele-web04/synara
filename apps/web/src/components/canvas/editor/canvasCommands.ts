@@ -180,10 +180,10 @@ export function makeCanvasCommands(
     );
   };
 
-  const remove = () => {
+  const remove = (items = getEditor().selection) => {
     const editor = getEditor();
     // Locked items stay, however they were selected (a lock set while selected, say).
-    const selection = editor.selection.filter((item) => !isLocked(item));
+    const selection = items.filter((item) => !isLocked(item));
     return editor.batch(async () => {
       if (editor.readOnly || selection.length === 0) return;
       const frameIds = selection
@@ -251,21 +251,26 @@ export function makeCanvasCommands(
     });
   };
 
-  const copy = async () => {
-    const editor = getEditor();
+  const copy = async (editor = getEditor()): Promise<readonly CanvasSelectionItem[]> => {
     const { selection } = editor;
     const frames = selection
       .filter((item) => item.kind === "frame")
       .map((item) => editor.frame(item.frameId))
       .filter((frame): frame is DesignFrame => frame !== undefined);
-    if (frames.length) return writeClipboard(copyFrames(frames, editor.work));
-    const first = selection.find(isLayerItem);
-    const frame = first ? editor.frame(first.frameId) : undefined;
-    if (!first || !frame) return;
-    const ids = selection
-      .filter((item): item is LayerItem => isLayerItem(item) && item.frameId === frame.id)
-      .map((item) => item.layerId);
-    await writeClipboard(copyLayers(frame, topLayers(editor.layers(frame.id), ids), editor.work));
+    // The clipboard's frame mode first preserves whole frames. Return only the serialized selection.
+    if (frames.length) {
+      if (!(await writeClipboard(copyFrames(frames, editor.work)))) return [];
+      return frames.map((frame) => ({ kind: "frame", frameId: frame.id }));
+    }
+    const groups = [...layersByFrame(selection)].flatMap(([frameId, ids]) => {
+      const frame = editor.frame(frameId);
+      const layerIds = topLayers(editor.layers(frameId), ids);
+      return frame && layerIds.length ? [{ frame, layerIds }] : [];
+    });
+    if (!groups.length || !(await writeClipboard(copyLayers(groups, editor.work)))) return [];
+    return groups.flatMap(({ frame, layerIds }) =>
+      layerIds.map((layerId) => ({ kind: "layer", frameId: frame.id, layerId })),
+    );
   };
 
   /** Moves layers within their parents; one step per move, so each inverts on its own. */
@@ -973,7 +978,13 @@ export function makeCanvasCommands(
     duplicate,
     copy,
     /** Copies, then deletes what was copied. */
-    cut: () => copy().then(remove),
+    cut: async () => {
+      const editor = getEditor();
+      const copied = await copy(editor);
+      const current = getEditor();
+      if (copied.length && current.work.id === editor.work.id && current.page.id === editor.page.id)
+        await remove(copied);
+    },
     arrange,
     nudge,
     wrap,
