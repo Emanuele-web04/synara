@@ -579,6 +579,7 @@ const AUTO_UPDATE_DIAGNOSTICS_TIMEOUT_MS = 2_800;
 // keychain, signature change, wedged SecurityAgent). Startup must not wait on
 // it: session cookies are disposable, a bricked launch is not.
 const BROWSER_SESSION_RESTORE_TIMEOUT_MS = 5_000;
+const BROWSER_SESSION_CHECKPOINT_TIMEOUT_MS = 2_000;
 // User-driven like the menu and renderer reasons, so it must not be filtered
 // out by the automatic-activity suppression a previous install failure arms.
 const UPDATE_CHECK_REASON_MIGRATION_RECOVERY = "migration recovery";
@@ -5230,7 +5231,13 @@ async function shutdownDesktopRuntime(reason: string): Promise<void> {
           session.fromPartition(BROWSER_SESSION_PARTITION),
         ).dispose();
       }
-      await browserSessionRestore?.shutdown();
+      if (browserSessionRestore) {
+        await runBrowserSessionOperation(
+          browserSessionRestore,
+          "shutdown",
+          BROWSER_SESSION_CHECKPOINT_TIMEOUT_MS,
+        );
+      }
       restoreStdIoCapture?.();
       if (betaDiagnostics) {
         trackBetaDiagnostics("app.exit", { kind: "lifecycle" });
@@ -6523,28 +6530,32 @@ if (!hasSingleInstanceLock) {
   });
 }
 
-// Restores the imported browser session's cookies. Never rejects: a failure or timeout
-// leaves the browser without saved cookies, as before.
-async function restoreBrowserSession(restore: BrowserSessionRestore): Promise<void> {
+// An unavailable key store or cookie target must not block desktop startup or quit.
+async function runBrowserSessionOperation(
+  restore: BrowserSessionRestore,
+  operation: "initialize" | "shutdown",
+  timeoutMs: number,
+): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
   try {
-    let restoreTimer: NodeJS.Timeout | undefined;
-    try {
-      await Promise.race([
-        restore.initialize().finally(() => clearTimeout(restoreTimer)),
-        new Promise<never>((_, reject) => {
-          restoreTimer = setTimeout(
-            () => reject(new Error("Browser session restoration timed out.")),
-            BROWSER_SESSION_RESTORE_TIMEOUT_MS,
-          );
-        }),
-      ]);
-    } finally {
-      clearTimeout(restoreTimer);
-    }
+    await Promise.race([
+      restore[operation](),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          // A late operation must not replay cookies or certify a clean quit.
+          restore.dispose();
+          reject(new Error("Browser session operation timed out."));
+        }, timeoutMs);
+      }),
+    ]);
   } catch {
     console.warn(
-      "[Synara browser] Secure session restoration is unavailable; no saved session cookies were restored.",
+      operation === "initialize"
+        ? "[Synara browser] Secure session restoration did not complete."
+        : "[Synara browser] Could not save session cookies for the next launch.",
     );
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -6573,10 +6584,15 @@ async function bootstrap(browserNetworkGuardReady: Promise<void>): Promise<void>
     createCookieSessionBackend(BROWSER_SESSION_PARTITION),
     browserOsKeyStore,
   );
+  app.once("will-quit", () => browserSessionRestore?.dispose());
   // Saved cookies feed neither the backend nor the window, so they are restored while the
   // backend starts. Browser tools and the first window wait for them below, so no page in
   // the browser partition loads before they are back.
-  const browserSessionRestored = restoreBrowserSession(browserSessionRestore);
+  const browserSessionRestored = runBrowserSessionOperation(
+    browserSessionRestore,
+    "initialize",
+    BROWSER_SESSION_RESTORE_TIMEOUT_MS,
+  );
 
   registerIpcHandlers();
   // Apply the saved keep-awake preference at launch, before any window reports.
