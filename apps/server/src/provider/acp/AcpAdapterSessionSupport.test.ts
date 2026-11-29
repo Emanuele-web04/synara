@@ -1,6 +1,6 @@
 import { ThreadId, TurnId, type ProviderSession } from "@synara/contracts";
 import { Deferred, Effect, Exit, Scope } from "effect";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   clearAcpActiveTurn,
@@ -217,9 +217,11 @@ describe("ACP adapter session support", () => {
   });
 
   it("runs the shared turn watchdog from adapter lifecycle state", async () => {
-    const result = await Effect.runPromise(
+    const idleMs = await Effect.runPromise(
       Effect.gen(function* () {
-        const scope = yield* Scope.make();
+        const scope = yield* Effect.acquireRelease(Scope.make(), (scope) =>
+          Scope.close(scope, Exit.void),
+        );
         const timedOut = yield* Deferred.make<number>();
         const turnId = TurnId.makeUnsafe("turn-watchdog");
         const pendingApprovals = new Map<string, unknown>([["approval", {}]]);
@@ -239,18 +241,16 @@ describe("ACP adapter session support", () => {
           checkIntervalMs: 1,
           onIdleTimeout: (idleMs) => Deferred.succeed(timedOut, idleMs).pipe(Effect.asVoid),
         });
-        yield* Effect.sleep(5);
-        const touchedWhileAwaitingHuman = (context.lastTurnActivityAt ?? 0) > 0;
+        yield* Effect.promise(() =>
+          vi.waitFor(() => expect(context.lastTurnActivityAt).toBeGreaterThan(0)),
+        );
         pendingApprovals.clear();
         context.lastTurnActivityAt = 0;
-        const idleMs = yield* Deferred.await(timedOut).pipe(Effect.timeout(1_000));
-        yield* Scope.close(scope, Exit.void);
-        return { idleMs, touchedWhileAwaitingHuman };
-      }),
+        return yield* Deferred.await(timedOut).pipe(Effect.timeout(1_000));
+      }).pipe(Effect.scoped),
     );
 
-    expect(result.touchedWhileAwaitingHuman).toBe(true);
-    expect(result.idleMs).toBeGreaterThanOrEqual(1);
+    expect(idleMs).toBeGreaterThanOrEqual(1);
   });
 
   it("waits until the consumer catches up with enqueued session updates", async () => {
