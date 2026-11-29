@@ -26,9 +26,29 @@ import {
 
 const result = <T>(data: T) => ({ data });
 
+// Orders and joins provider IDs so two reads can be compared for equality.
+const modelListProviderSignature = (
+  models: ReadonlyArray<{ readonly providerID: string }>,
+): string =>
+  models.length === 0
+    ? ""
+    : [...new Set(models.map((model) => model.providerID))].toSorted().join("\u0000");
+
 type RequestOptions = { readonly signal?: AbortSignal | null | undefined };
 const requestOptions = (options?: RequestOptions) =>
   options?.signal ? { signal: options.signal } : {};
+
+// A freshly started OpenCode server assembles its provider registry in waves:
+// the first model lookup can answer with an empty list, then with the ambient
+// built-in providers, and only then with the providers configured for the
+// selected account. Reading during an intermediate wave looks like a valid
+// catalog while silently dropping the configured providers (and their
+// variants). Poll through a minimum settle window and stop once the observed
+// provider set has been stable for two consecutive reads.
+const MODEL_LIST_SETTLE_ATTEMPTS = 10;
+const MODEL_LIST_SETTLE_DELAY_MS = 250;
+const MODEL_LIST_SETTLE_MIN_WINDOW_MS = 1_500;
+const MODEL_LIST_SETTLE_STABLE_READS = 2;
 type PromptInput = NonNullable<Parameters<OpencodeClient["session"]["promptAsync"]>[0]>;
 const nativeClients = new WeakMap<
   OpencodeClient,
@@ -216,8 +236,28 @@ export function withOpenCodeV2Client(
   legacy.provider.list = route(
     legacy.provider.list.bind(legacy.provider),
     async (_params, options) => {
-      // Console providers are populated during the first model lookup on a cold server.
-      const models = await native.model.list({ location }, requestOptions(options));
+      // OpenCode populates its provider registry in waves right after startup,
+      // so read the model list until the provider set stops changing. An empty
+      // read, an ambient-only read, and a partially-populated read are all
+      // startup races, not a settled catalog.
+      let models = await native.model.list({ location }, requestOptions(options));
+      let signature = modelListProviderSignature(models.data);
+      let stableReads = models.data.length > 0 ? 1 : 0;
+      const settleStartedAt = Date.now();
+      for (let attempt = 1; attempt < MODEL_LIST_SETTLE_ATTEMPTS; attempt += 1) {
+        const settledLongEnough = Date.now() - settleStartedAt >= MODEL_LIST_SETTLE_MIN_WINDOW_MS;
+        if (stableReads >= MODEL_LIST_SETTLE_STABLE_READS && settledLongEnough) {
+          break;
+        }
+        await delay(MODEL_LIST_SETTLE_DELAY_MS, undefined, {
+          ...(options?.signal ? { signal: options.signal } : {}),
+        });
+        const next = await native.model.list({ location }, requestOptions(options));
+        const nextSignature = modelListProviderSignature(next.data);
+        stableReads = next.data.length > 0 && nextSignature === signature ? stableReads + 1 : 0;
+        models = next;
+        signature = nextSignature;
+      }
       const providers = await native.provider.list({ location }, requestOptions(options));
       return result(openCodeV2Inventory(providers.data, models.data));
     },

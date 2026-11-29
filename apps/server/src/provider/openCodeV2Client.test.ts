@@ -40,9 +40,25 @@ const permission = {
   source: { type: "tool", messageID: "msg_step", id: "call_shell" },
 };
 
-function fixture(options?: { coldProviders?: boolean }) {
+function fixture(options?: {
+  coldProviders?: boolean;
+  emptyModelsUntil?: number;
+  modelWaves?: ReadonlyArray<
+    ReadonlyArray<{
+      readonly providerID: string;
+      readonly variants: ReadonlyArray<string>;
+      readonly id?: string;
+    }>
+  >;
+}) {
   const calls: Array<{ path: string; method: string; body: Record<string, unknown>; url: URL }> =
     [];
+  const activeProviderIds = () =>
+    (
+      options?.modelWaves?.[Math.min(modelListCalls, options.modelWaves.length) - 1] ?? [
+        { providerID: "local" },
+      ]
+    ).map((entry) => entry.providerID);
   let events: ReadableStreamDefaultController<Uint8Array> | undefined;
   let streamClosed = false;
   let outcome: "succeeded" | "failed" | "interrupted" | undefined;
@@ -55,6 +71,7 @@ function fixture(options?: { coldProviders?: boolean }) {
   let pendingMcp = false;
   let mcpReads = 0;
   let modelsLoaded = false;
+  let modelListCalls = 0;
   const emit = (type: string, data: unknown = {}) =>
     events!.enqueue(
       new TextEncoder().encode(
@@ -166,35 +183,44 @@ function fixture(options?: { coldProviders?: boolean }) {
             },
           ],
         });
-      if (url.pathname === "/api/provider")
+      if (url.pathname === "/api/provider") {
         return json({
           location: { directory },
-          data:
-            options?.coldProviders && !modelsLoaded
-              ? []
-              : [{ id: "local", name: "Local", activation: "enabled", package: "test" }],
+          data: (options?.coldProviders && !modelsLoaded ? [] : activeProviderIds()).map((id) => ({
+            id,
+            name: id,
+            activation: "enabled",
+            package: "test",
+          })),
         });
+      }
       if (url.pathname === "/api/command")
         return json({
           location: { directory },
           data: [{ name: "review", template: "Review $ARGUMENTS" }],
         });
       if (url.pathname === "/api/model") {
+        modelListCalls += 1;
+        if (modelListCalls <= (options?.emptyModelsUntil ?? 0)) {
+          return json({ location: { directory }, data: [] });
+        }
         modelsLoaded = true;
+        const waveIndex = Math.min(modelListCalls, options?.modelWaves?.length ?? 1) - 1;
+        const wave = options?.modelWaves?.[waveIndex] ?? [
+          { providerID: "local", variants: ["high"] },
+        ];
         return json({
           location: { directory },
-          data: [
-            {
-              id: "model",
-              modelID: "api-model",
-              providerID: "local",
-              name: "Model",
-              enabled: true,
-              capabilities: { tools: true, input: ["text"], output: ["text"] },
-              variants: [{ id: "high", settings: { reasoningEffort: "high" } }],
-              limit: { context: 1000, output: 100 },
-            },
-          ],
+          data: wave.map((entry) => ({
+            id: entry.id ?? "model",
+            modelID: `api-model-${entry.providerID}`,
+            providerID: entry.providerID,
+            name: entry.providerID,
+            enabled: true,
+            capabilities: { tools: true, input: ["text"], output: ["text"] },
+            variants: entry.variants.map((id) => ({ id, settings: { reasoningEffort: id } })),
+            limit: { context: 1000, output: 100 },
+          })),
         });
       }
       if (url.pathname === "/api/event")
@@ -271,6 +297,37 @@ describe("OpenCode V2 client boundary", () => {
 
     expect(inventory.connected).toEqual(["local"]);
     expect(Object.keys(inventory.all[0]!.models)).toEqual(["model"]);
+  });
+
+  it("retries a cold model list so variants survive a fresh server", async () => {
+    const server = fixture({ emptyModelsUntil: 2 });
+    const inventory = (await server.client.provider.list()).data!;
+
+    expect(inventory.connected).toEqual(["local"]);
+    expect(inventory.all[0]!.models.model?.variants).toEqual({ high: {} });
+    expect(server.calls.filter((call) => call.path === "/api/model").length).toBeGreaterThanOrEqual(
+      3,
+    );
+  });
+
+  it("waits out the intermediate ambient provider wave before settling the catalog", async () => {
+    // Mirrors a real cold OpenCode 2.4.2 server: empty, then ambient built-ins,
+    // then the configured account providers. Reading the middle wave would drop
+    // the configured providers and their variants.
+    const server = fixture({
+      modelWaves: [
+        [{ providerID: "cloud", variants: ["high"], id: "ambient" }],
+        [{ providerID: "cloud", variants: ["high"], id: "ambient" }],
+        [{ providerID: "cloud", variants: ["high"], id: "ambient" }],
+        [{ providerID: "cloud", variants: ["high"], id: "ambient" }],
+        [{ providerID: "acme", variants: ["none", "low"], id: "configured" }],
+      ],
+    });
+    const inventory = (await server.client.provider.list()).data!;
+
+    expect(inventory.connected).toEqual(["acme"]);
+    expect(inventory.all.map((provider) => provider.id)).toEqual(["acme"]);
+    expect(inventory.all[0]!.models.configured?.variants).toEqual({ none: {}, low: {} });
   });
 
   it("keeps child session pagination scoped to its parent", async () => {

@@ -1541,6 +1541,36 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     expect(rebound?.providerInstanceId).toBe("opencode_account_b");
   });
 
+  it("marks a CLI-only catalog degraded when the server inventory is empty", async () => {
+    const runtime = createMockOpenCodeRuntime({
+      cliModels: [
+        {
+          slug: "acme/chat-large",
+          providerID: "acme",
+          modelID: "chat-large",
+          name: "chat-large",
+          variants: [],
+          supportedReasoningEfforts: [],
+        },
+      ],
+      inventory: {
+        providerList: { connected: [], all: [], default: {} },
+        agents: [],
+        consoleState: null,
+      },
+    });
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        return yield* adapter.listModels!({ provider: "opencode", cwd: "/repo/cold-start" });
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+    );
+
+    expect(result).toMatchObject({ source: "opencode-cli", cached: false, degraded: true });
+    expect(result.models.map((model) => model.slug)).toEqual(["acme/chat-large"]);
+  });
+
   it("retains custom CLI models like OmniRoute when connected providers are in server inventory", async () => {
     const runtime = createMockOpenCodeRuntime({
       cliModels: [

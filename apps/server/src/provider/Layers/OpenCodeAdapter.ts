@@ -5587,12 +5587,19 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
               models: inventoryModels,
               cliModels,
             });
+            // A catalog built without any server inventory is incomplete: the CLI
+            // cannot report model variants, so effort/variant controls would be
+            // silently missing. Mark it degraded so the discovery cache keeps the
+            // last complete catalog instead of persisting this one as healthy.
+            const inventoryMissing =
+              inventory.providerList.all.length === 0 && cliModels.length > 0;
             yield* Effect.logDebug(`${adapterConfig.displayName} model discovery resolved`, {
               binaryPath,
               connectedProviders: inventory.providerList.connected,
               inventoryModelCount: inventoryModels.length,
               cliModelCount: cliModels.length,
               modelCount: models.length,
+              inventoryMissing,
               sampleModels: models.slice(0, 12).map((model) => model.slug),
             });
             return {
@@ -5602,7 +5609,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                   ? adapterConfig.cliModelSource
                   : adapterConfig.fallbackModelSource,
               cached: false,
-              degraded: cliDiscoveryFailed,
+              degraded: cliDiscoveryFailed || inventoryMissing,
             };
           }
 
