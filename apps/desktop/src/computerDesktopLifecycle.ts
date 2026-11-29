@@ -14,6 +14,7 @@ export function registerComputerDesktopLifecycle(
   monitor: DesktopPowerMonitor,
   host: ComputerDesktopLifecycleHost,
   onError: (error: unknown) => void,
+  readSessionLocked?: () => boolean | null,
 ): () => void {
   const registrations: Array<readonly [string, () => void]> = [];
   const register = (event: string, listener: () => void) => {
@@ -31,8 +32,14 @@ export function registerComputerDesktopLifecycle(
     register(pauseEvent, () => pause(reason));
     register(resumeEvent, () => host.resumeDesktop(reason));
   }
-  // Events alone miss an app launched while the screen is already locked.
-  if (monitor.getSystemIdleState(1) === "locked") pause("screen-lock");
+  // Electron can report idle on a locked Mac. Sample the native session
+  // synchronously after subscribing, so later lock/unlock events take precedence.
+  if (
+    monitor.getSystemIdleState(1) === "locked" ||
+    (readSessionLocked && readSessionLocked() !== false)
+  ) {
+    pause("screen-lock");
+  }
   return () => {
     for (const [event, listener] of registrations) monitor.removeListener(event, listener);
   };

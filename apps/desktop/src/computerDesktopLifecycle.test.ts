@@ -33,6 +33,42 @@ it("keeps lock, sleep and user-session gates independent and removes handlers", 
 });
 
 describe("desktop startup", () => {
+  it.each([
+    { nativeLocked: true, paused: true },
+    { nativeLocked: null, paused: true },
+    { nativeLocked: false, paused: false },
+  ])(
+    "starts with native lock state $nativeLocked when Electron reports idle",
+    ({ nativeLocked, paused }) => {
+      const monitor = Object.assign(new EventEmitter(), { getSystemIdleState: () => "idle" });
+      const reasons = new Set<string>();
+      const dispose = registerComputerDesktopLifecycle(
+        monitor,
+        {
+          pauseDesktop: async (reason) => {
+            reasons.add(reason);
+          },
+          resumeDesktop: (reason) => {
+            reasons.delete(reason);
+          },
+        },
+        (error) => {
+          throw error;
+        },
+        () => nativeLocked,
+      );
+      try {
+        expect(reasons.has("screen-lock")).toBe(paused);
+        monitor.emit("unlock-screen");
+        expect(reasons.has("screen-lock")).toBe(false);
+        monitor.emit("lock-screen");
+        expect(reasons.has("screen-lock")).toBe(true);
+      } finally {
+        dispose();
+      }
+    },
+  );
+
   it("blocks an already locked desktop and reports failed native cleanup", async () => {
     const monitor = Object.assign(new EventEmitter(), { getSystemIdleState: () => "locked" });
     const errors: unknown[] = [];
