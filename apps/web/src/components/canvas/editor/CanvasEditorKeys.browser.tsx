@@ -23,6 +23,7 @@ vi.mock("../../../nativeApi", async (importOriginal) => ({
 
 import { QueryClientProvider } from "@tanstack/react-query";
 import { render } from "vitest-browser-react";
+import { deferred } from "~/lib/pullRequestReactQuery.testUtils";
 import { CanvasPagesSection } from "../CanvasPagesSection";
 import { useCanvasActivityStore, useCanvasEditorStore } from "../canvasStores";
 import { canvasWorkQueryKey } from "../canvasWorkCache";
@@ -443,24 +444,40 @@ describe("canvas clipboard", () => {
     }
   });
 
-  it("keeps the original frame when the copied frame content cannot be saved", async () => {
+  it("keeps the original and unrelated undo when replacement fails", async () => {
     const server = serveCanvas(native, work());
     const { screen } = await mountCanvas(work());
     try {
       select([{ kind: "frame", frameId: "f2" }]);
       await nextFrame();
-      server.failCall("editLayers", 1);
+      const started = deferred<void>();
+      const release = deferred<void>();
+      native.canvas.editLayers.mockImplementationOnce(async () => {
+        started.resolve();
+        await release.promise;
+        throw new Error("edit refused");
+      });
       const editor = mounted.editor!;
-      await pasteIntoCanvas(
+      const replacing = pasteIntoCanvas(
         editor,
         editor.commands,
         { kind: "tree", tree: { frames: [f1], layers: [] } },
         { x: 0, y: 0 },
         "replace",
       );
-      expect(native.canvas.editLayers).toHaveBeenCalledTimes(1);
-      expect(server.work.pages[0]!.frames).toEqual([f1, f2]);
+      await started.promise;
+      const editing = editor.run({
+        kind: "edit",
+        frameId: "f1",
+        operations: [{ type: "set_frame_styles", styles: { opacity: "0.5" } }],
+      });
+      release.resolve();
+      await Promise.all([replacing, editing]);
+      expect(server.frame("f1").style).toContain("opacity:0.5");
+      expect(server.frame("f2")).toEqual(f2);
+      expect(server.work.pages[0]!.frames).toHaveLength(2);
       await editor.undo();
+      expect(server.frame("f1").style).toBe(f1.style);
       expect(native.canvas.restoreFrames).toHaveBeenCalledTimes(2);
     } finally {
       await screen.unmount();

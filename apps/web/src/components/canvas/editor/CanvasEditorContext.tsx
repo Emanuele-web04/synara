@@ -49,6 +49,7 @@ import {
   replayableEdit,
   replayCanvasHistory,
   type CanvasChange,
+  type CanvasHistoryStep,
 } from "./canvasHistory";
 import { indexLayers, type LayerIndex } from "./canvasSelection";
 import { runCanvasJob, showHiddenCanvasComments } from "./canvasToasts";
@@ -107,8 +108,8 @@ export type CanvasEditorApi = {
   run: (change: CanvasChange, options?: { record?: boolean }) => Promise<CanvasChangeResult | null>;
   /** Groups every `run` inside `task` into one undo step. */
   batch: <A>(task: () => Promise<A>) => Promise<A>;
-  /** Drops the steps the open `batch` collected (an action that came to nothing). */
-  discardBatch: () => void;
+  /** Drops cancelled writes from the open batch. Omit the predicate to discard the whole batch. */
+  discardBatch: (matches?: (step: CanvasHistoryStep) => boolean) => void;
   undo: () => Promise<void>;
   redo: () => Promise<void>;
   /** The shared editor commands (keyboard, menus, layers panel, tools). */
@@ -608,7 +609,7 @@ export function CanvasEditorProvider({
       commitStyles,
       run,
       batch,
-      discardBatch: () => recorder.discard(),
+      discardBatch: (matches) => recorder.discard(matches),
       undo: () => replay("undo"),
       redo: () => replay("redo"),
       commands,

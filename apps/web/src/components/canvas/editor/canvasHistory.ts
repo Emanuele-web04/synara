@@ -472,9 +472,9 @@ export class CanvasHistoryRecorder {
   open() {
     this.depth++;
   }
-  /** Drops what the open group collected: the action it was recording came to nothing. */
-  discard() {
-    if (this.group) this.group.steps = [];
+  /** Drops cancelled writes from the open group, keeping steps for other edits. */
+  discard(matches: (step: CanvasHistoryStep) => boolean = () => true) {
+    if (this.group) this.group.steps = this.group.steps.filter((step) => !matches(step));
   }
   close() {
     if (this.depth === 0 || --this.depth > 0) return;
