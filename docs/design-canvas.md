@@ -374,12 +374,12 @@ sheet (⌘/) has a Canvas section built from the same rules (`CANVAS_SHORTCUT_GU
 the sheet and the tooltips cannot drift from what the keys do.
 
 **Form controls in frames** stay inert (no focus, input, activation or submission) but look
-enabled unless the design disabled them, and every control takes the frame's font. Text fields,
-selects and buttons are disabled and marked `data-synara-inert`, which the frame stylesheet
-draws with the browser's enabled colours; options are not disabled, so a select shows its value.
-Checkboxes, radios, sliders and colour wells, which the browser paints itself, stay enabled and
-out of the tab order, and the frame root cancels a press, click or key on them and drops any
-focus they get. A control the design disabled keeps the disabled look. Frames have no shadow or
+enabled unless the design disabled them, and every control takes the frame's font. Text fields
+and buttons are disabled and marked `data-synara-inert`, which the frame stylesheet draws
+with the browser's enabled colours. Selects, checkboxes, radios, sliders and colour wells
+retain their native styling and stay out of the tab order. The frame root cancels presses,
+clicks and keys on them and drops focus if they receive it. Selects also expose their inert
+state to assistive technology. A control the design disabled keeps the disabled look. Frames have no shadow or
 outline of their own on the canvas. Chat turn-card thumbnails, library thumbnails and the
 composer's selection chip load the work's fonts and images (`useCanvasPreviewContext`), so they
 draw as the frames do.
