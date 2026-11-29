@@ -29,7 +29,7 @@ export const WHATS_NEW_ENTRIES: readonly WhatsNewEntry[] = [
         id: "lighter-multitasking",
         title: "Less memory with multiple active chats",
         description:
-          "In an Apple Silicon benchmark with 10 chats and 4 streaming, total resident memory fell from 2.31 GB to 1.78 GB (23%). With 5 chats and 3 streaming it fell from 1.93 GB to 1.66 GB (14%).",
+          "In an Apple Silicon benchmark with 10 chats and 4 streaming, total resident memory fell from 2.25 GiB to 1.74 GiB (23%). With 5 chats and 3 streaming it fell from 1.89 GiB to 1.62 GiB (14%).",
         details:
           "Synara does less rendering for hidden terminals and chats, reuses diff workers, and parks older idle provider sessions. These measurements used a scripted provider fixture and report RAM use during streaming.",
       },
@@ -49,13 +49,13 @@ export const WHATS_NEW_ENTRIES: readonly WhatsNewEntry[] = [
         id: "open-code-and-hub-subagents",
         title: "OpenCode subagent threads and more reliable Hub updates",
         description:
-          "OpenCode tasks open as child threads in Subagents. Hubs avoid premature interruption notices and duplicate batch summaries, and coordinators can pick up late Git worker reports from the Library.",
+          "OpenCode subagents open as child threads in Subagents. Hubs avoid premature interruption notices and duplicate batch summaries, and coordinators can pick up late Git worker reports from the Library.",
       },
       {
         id: "projects-and-chat-controls",
         title: "Easier project setup and more control over chats",
         description:
-          "Create a folder in the project picker or clone from GitHub onto a connected computer. Assign shortcuts to jump to open chat tabs 1–9, cap generated titles at 3–8 words, and choose square window corners with the custom title bar.",
+          "Create a folder in the project picker or clone from GitHub onto a connected computer. Assign shortcuts to jump to open chat tabs 1–9, cap generated titles at 3–8 words, and choose square corners with the custom title bar on Linux and Windows 11.",
         details:
           "New chat tabs use the project's defaults. The terminal opens directly and the split-view chat picker can filter by chat title or project.",
       },
