@@ -460,6 +460,8 @@ describe("canvas clipboard", () => {
       );
       expect(native.canvas.editLayers).toHaveBeenCalledTimes(1);
       expect(server.work.pages[0]!.frames).toEqual([f1, f2]);
+      await editor.undo();
+      expect(native.canvas.restoreFrames).toHaveBeenCalledTimes(2);
     } finally {
       await screen.unmount();
     }

@@ -435,11 +435,12 @@ async function pasteFrames(
       const saved = await editor.run({ kind: "edit", frameId: frame.id, operations });
       if (replacing && !saved) {
         // The originals have not been touched. Discard the staged replacement frames.
-        await editor.run({
+        const discarded = await editor.run({
           kind: "restore",
           frames: [],
           removeFrameIds: placed.map(({ id }) => id),
         });
+        if (discarded) editor.discardBatch();
         return [];
       }
     }
