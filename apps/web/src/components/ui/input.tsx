@@ -7,8 +7,11 @@ import { cn } from "~/lib/utils";
 import { SOFT_SURFACE_FILL_CLASS_NAME, GLASS_RAISED_SURFACE_CLASS_NAME } from "~/surfaceStyles";
 import { BUTTON_GROUP_SURFACE_CLASS_NAME } from "./button-group";
 
+type InputControlSize = "xs" | "sm" | "default" | "lg";
+
 type InputProps = Omit<ComponentPropsWithoutRef<typeof InputPrimitive>, "size"> & {
-  size?: "sm" | "default" | "lg" | number;
+  // "xs" is the dense 24px field of tool panels (the canvas inspector), on the xs buttons' radius.
+  size?: InputControlSize | number;
   // "soft" gives the field a faint filled background instead of the default
   // surface-matching fill, so it reads as an input even on a flush card.
   variant?: "default" | "soft";
@@ -17,6 +20,41 @@ type InputProps = Omit<ComponentPropsWithoutRef<typeof InputPrimitive>, "size"> 
   unstyled?: boolean;
   nativeInput?: boolean;
 };
+
+const INPUT_CONTROL_BASE_CLASS_NAME =
+  "relative inline-flex w-full min-h-9 items-center rounded-lg border border-border bg-background text-ui text-foreground has-aria-invalid:border-destructive/30 has-focus-visible:has-aria-invalid:border-destructive/50 has-focus-visible:border-foreground/30 has-autofill:bg-foreground/4 has-disabled:opacity-64 sm:min-h-8 sm:text-ui dark:bg-input/32 dark:has-autofill:bg-foreground/8";
+
+const INPUT_CONTROL_SIZE_CLASS_NAMES: Record<InputControlSize, string> = {
+  xs: "min-h-7 rounded-sm text-ui-sm sm:min-h-6 sm:text-ui-sm",
+  sm: "min-h-8 sm:min-h-7",
+  default: "",
+  lg: "min-h-10 sm:min-h-9",
+};
+
+/**
+ * `filled`: no border at rest, the soft secondary fill of the app's `subtle` buttons instead
+ * (the canvas inspector's dense fields). Focus still draws the control's focus border.
+ */
+const INPUT_CONTROL_FILLED_CLASS_NAME =
+  "border-transparent bg-[var(--color-background-button-secondary)] transition-colors hover:bg-[var(--color-background-button-secondary-hover)] dark:bg-[var(--color-background-button-secondary)]";
+
+/**
+ * The input control's chrome (border, fill, focus and disabled states) at one of its sizes, for
+ * a composite field that holds an input among other parts (a number field with a scrub handle,
+ * a colour value beside its swatch) and so cannot render `<Input>` itself. `filled` is the
+ * borderless soft-fill look.
+ */
+export function inputControlClassName(
+  size: InputControlSize = "default",
+  { filled = false }: { filled?: boolean } = {},
+): string {
+  return cn(
+    GLASS_RAISED_SURFACE_CLASS_NAME,
+    INPUT_CONTROL_BASE_CLASS_NAME,
+    INPUT_CONTROL_SIZE_CLASS_NAMES[size],
+    filled && INPUT_CONTROL_FILLED_CLASS_NAME,
+  );
+}
 
 // Forward refs so the browser address bar can autofocus and select reliably.
 const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
@@ -42,6 +80,7 @@ const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
     // The ring sits on the field itself: the wrapper's border tint alone reads under 3:1.
     !unstyled &&
       "focus-visible:ring-2 focus-visible:ring-[color:var(--color-border-focus)] focus-visible:ring-inset",
+    size === "xs" && "px-2 py-0.5 text-ui-sm sm:text-ui-sm",
     size === "sm" && "px-2.5 py-1 text-ui-sm sm:text-ui-sm",
     size === "lg" && "px-3.5 py-2",
     shape === "capsule" && "px-4",
@@ -56,9 +95,8 @@ const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
   const capsule = shape === "capsule";
   const controlClassName = cn(
     !unstyled &&
-      `${capsule ? "" : GLASS_RAISED_SURFACE_CLASS_NAME} relative inline-flex w-full min-h-9 items-center rounded-lg border border-border bg-background text-ui text-foreground has-aria-invalid:border-destructive/30 has-focus-visible:has-aria-invalid:border-destructive/50 has-focus-visible:border-foreground/30 has-autofill:bg-foreground/4 has-disabled:opacity-64 sm:min-h-8 sm:text-ui dark:bg-input/32 dark:has-autofill:bg-foreground/8`,
-    size === "sm" && "min-h-8 sm:min-h-7",
-    size === "lg" && "min-h-10 sm:min-h-9",
+      `${capsule ? "" : GLASS_RAISED_SURFACE_CLASS_NAME} ${INPUT_CONTROL_BASE_CLASS_NAME}`,
+    typeof size === "string" && INPUT_CONTROL_SIZE_CLASS_NAMES[size],
     variant === "soft" && SOFT_SURFACE_FILL_CLASS_NAME,
     className,
     // Last, so a caller's own radius or fill (the browser chrome's rounded-lg) cannot square the

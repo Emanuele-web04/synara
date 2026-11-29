@@ -306,11 +306,56 @@ describe("listShortcutEditorDefinitions", () => {
   it("gives each numbered family one member per number key", () => {
     const families = listShortcutEditorDefinitions().filter((definition) => definition.members);
 
-    expect(families.map((family) => family.id)).toEqual(["thread.jump", "space.jump"]);
+    expect(families.map((family) => family.id)).toEqual([
+      "thread.jump",
+      "space.jump",
+      "threadTab.jump",
+    ]);
     for (const family of families) {
       expect(family.members?.map((member) => member.commands)).toEqual(
         family.commands.map((command) => [command]),
       );
     }
+  });
+
+  it("adds a Canvas section built from the canvas key rules, only when the canvas is on", () => {
+    const build = (canvas: boolean, platform: string) =>
+      buildShortcutSheetSections({
+        keybindings: [],
+        projectScripts: [],
+        platform,
+        context: { terminalFocus: false, terminalOpen: false, terminalWorkspaceOpen: false },
+        canvas,
+      });
+    expect(build(false, "MacIntel").some((section) => section.id === "canvas")).toBe(false);
+    // Unless the caller knows the host serves the canvas (Synara Pro), its keys stay out.
+    expect(
+      buildShortcutSheetSections({
+        keybindings: [],
+        projectScripts: [],
+        platform: "MacIntel",
+        context: { terminalFocus: false, terminalOpen: false, terminalWorkspaceOpen: false },
+      }).some((section) => section.id === "canvas"),
+    ).toBe(false);
+
+    const mac = build(true, "MacIntel").find((section) => section.id === "canvas");
+    expect(mac).toMatchObject({ title: "Synara Design", tone: "muted" });
+    const macLabels = new Map(mac!.entries.map((entry) => [entry.label, entry.shortcutLabel]));
+    expect(macLabels.get("Strikethrough")).toBe("⇧⌘X");
+    expect(macLabels.get("Deselect")).toBe("⇧Esc");
+    expect(macLabels.get("Hug the content")).toBe("⌥⇧⌘R");
+    expect(macLabels.get("Distribute horizontally")).toBe("⌃⌥H");
+    expect(macLabels.get("Resize the selection")).toBe("⌘Right");
+    // Every row is translated and the ids are unique.
+    expect(mac!.entries.every((entry) => !entry.label.startsWith("workspace:"))).toBe(true);
+    expect(new Set(mac!.entries.map((entry) => entry.id)).size).toBe(mac!.entries.length);
+
+    // Elsewhere Ctrl is the command key, so the ⌃⌥ distribute keys do not exist there.
+    const windows = build(true, "Win32").find((section) => section.id === "canvas")!;
+    const windowsLabels = new Map(
+      windows.entries.map((entry) => [entry.label, entry.shortcutLabel]),
+    );
+    expect(windowsLabels.get("Strikethrough")).toBe("Ctrl+Shift+X");
+    expect(windowsLabels.has("Distribute horizontally")).toBe(false);
   });
 });

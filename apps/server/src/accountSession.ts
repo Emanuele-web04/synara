@@ -100,6 +100,7 @@ import {
 import { createServerAccountClient } from "./accountHttp";
 import { createSignInTiming, type SignInTiming } from "./accountSignInTiming";
 import { nudgeAccountUsageReporter } from "./accountUsageReporterRegistry";
+import { nudgeProEntitlement } from "./proEntitlementRegistry";
 import { isAccountRefusal } from "./accountRefusal";
 import { exponentialBackoffMs, jitterMs } from "./backoff";
 import { noteRemoteAccessGranted, nudgeHostAuthorization } from "./hostConnectivitySignals";
@@ -892,6 +893,8 @@ export function createAccountSession(
       // the reporter's first flush has no watermark and backfills everything.
       // Deferred so its synchronous SQLite cannot delay this sign-in's answer.
       setTimeout(nudgeAccountUsageReporter, SIGN_IN_USAGE_NUDGE_DELAY_MS).unref?.();
+      // And the Synara Pro decision (the design canvas) re-reads this account's subscription.
+      nudgeProEntitlement();
     }
   }
 
@@ -1408,6 +1411,7 @@ export function createAccountSession(
         registrationRefusal = undefined;
         hostSecretsCoordinator = undefined;
       });
+      nudgeProEntitlement({ signedOut: true });
     },
 
     async signOut() {
@@ -1420,6 +1424,8 @@ export function createAccountSession(
       deviceRegistrationAttempt = undefined;
       registrationRefusal = undefined;
       hostSecretsCoordinator = undefined;
+      // Signed out always locks Pro features, before the refresh confirms it.
+      nudgeProEntitlement({ signedOut: true });
     },
 
     isVerificationUrlAllowed(url) {

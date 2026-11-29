@@ -38,6 +38,7 @@ import { assertFailure } from "@effect/vitest/utils";
 
 import {
   Cause,
+  Clock,
   Deferred,
   Effect,
   Exit,
@@ -362,6 +363,7 @@ function makeFakeCodexAdapter(
   options?: {
     readonly conversationRollback?: "native" | "restart-session";
     readonly runtimeEventDelivery?: "fresh-ids-once";
+    readonly runtimeEventCapacity?: number;
     readonly didResumeSession?: NonNullable<
       ProviderAdapterShape<ProviderAdapterError>["didResumeSession"]
     >;
@@ -372,7 +374,11 @@ function makeFakeCodexAdapter(
   // production state where an interrupted stop marked the context stopped but
   // never reached the map deletion.
   const stoppedSessions = new Set<ThreadId>();
-  const runtimeEventPubSub = Effect.runSync(PubSub.unbounded<ProviderRuntimeEvent>());
+  const runtimeEventPubSub = Effect.runSync(
+    options?.runtimeEventCapacity === undefined
+      ? PubSub.unbounded<ProviderRuntimeEvent>()
+      : PubSub.bounded<ProviderRuntimeEvent>(options.runtimeEventCapacity),
+  );
 
   const startSession = vi.fn(
     (
@@ -573,8 +579,10 @@ function makeFakeCodexAdapter(
     streamEvents: Stream.fromPubSub(runtimeEventPubSub),
   };
 
+  const publish = (event: LegacyProviderRuntimeEvent) =>
+    PubSub.publish(runtimeEventPubSub, event as unknown as ProviderRuntimeEvent);
   const emit = (event: LegacyProviderRuntimeEvent): void => {
-    Effect.runSync(PubSub.publish(runtimeEventPubSub, event as unknown as ProviderRuntimeEvent));
+    Effect.runSync(publish(event));
   };
 
   const waitForRuntimeSubscribers = (count = 1): Effect.Effect<void> =>
@@ -600,6 +608,7 @@ function makeFakeCodexAdapter(
     adapter,
     prepareSessionReplacement,
     emit,
+    publish,
     waitForRuntimeSubscribers,
     updateSession,
     startSession,
@@ -668,6 +677,7 @@ function makeProviderServiceLayer(
   options?: Parameters<typeof makeProviderServiceLive>[0],
   providers?: {
     readonly freshRuntimeEventDelivery?: boolean;
+    readonly antigravityEventCapacity?: number;
     readonly includeRestartRollbackDroid?: boolean;
     readonly includeOpenCode?: boolean;
     readonly codexDidResumeSession?: NonNullable<
@@ -691,7 +701,12 @@ function makeProviderServiceLayer(
       : {}),
   });
   const claude = makeFakeCodexAdapter("claudeAgent");
-  const antigravity = makeFakeCodexAdapter("antigravity");
+  const antigravity = makeFakeCodexAdapter(
+    "antigravity",
+    providers?.antigravityEventCapacity === undefined
+      ? undefined
+      : { runtimeEventCapacity: providers.antigravityEventCapacity },
+  );
   const droid = makeFakeCodexAdapter("droid", { conversationRollback: "restart-session" });
   const openCode = makeFakeCodexAdapter("opencode");
   const registry: typeof ProviderAdapterRegistry.Service = {
@@ -4148,6 +4163,64 @@ routing.layer("ProviderServiceLive routing", (it) => {
           }),
       );
     }
+
+    it.effect(
+      "accepts stale-generation task.completed after lifecycle rotation without clobbering the newer binding",
+      () =>
+        Effect.gen(function* () {
+          const provider = yield* ProviderService;
+          const directory = yield* ProviderSessionDirectory;
+          const threadId = asThreadId("thread-stale-task-completed-after-rotation");
+          yield* staleSettlementRouting.codex.waitForRuntimeSubscribers();
+
+          yield* provider.startSession(threadId, {
+            provider: "codex",
+            threadId,
+            cwd: "/tmp/project",
+            runtimeMode: "full-access",
+          });
+          const binding = Option.getOrUndefined(yield* directory.getBinding(threadId));
+          assert.ok(binding?.lifecycleGeneration);
+          const currentGeneration = binding.lifecycleGeneration;
+          const currentStatus = binding.status;
+
+          staleSettlementRouting.codex.emit({
+            type: "task.completed",
+            eventId: asEventId("stale-task-completed-after-rotation"),
+            provider: "codex",
+            threadId,
+            createdAt: "2026-07-14T14:00:01.000Z",
+            lifecycleGeneration: "retired-generation-before-rotation",
+            payload: {
+              taskId: RuntimeTaskId.makeUnsafe("retired-bg-task"),
+              status: "stopped",
+            },
+          });
+          staleSettlementRouting.codex.emit({
+            type: "content.delta",
+            eventId: asEventId("current-marker-after-task-completed"),
+            provider: "codex",
+            threadId,
+            createdAt: "2026-07-14T14:00:02.000Z",
+            lifecycleGeneration: currentGeneration,
+            payload: { streamKind: "assistant_text", delta: "current" },
+          });
+          yield* waitUntil(
+            () => staleSettlementPersistedEvents.has("current-marker-after-task-completed"),
+            1_000,
+            10,
+            "current marker after stale task.completed",
+          );
+
+          assert.equal(
+            staleSettlementPersistedEvents.get("stale-task-completed-after-rotation")?.type,
+            "task.completed",
+          );
+          const afterBinding = Option.getOrUndefined(yield* directory.getBinding(threadId));
+          assert.equal(afterBinding?.lifecycleGeneration, currentGeneration);
+          assert.equal(afterBinding?.status, currentStatus);
+        }),
+    );
 
     it.effect("ignores stale terminal events for a newer idle binding", () =>
       Effect.gen(function* () {
@@ -10993,6 +11066,83 @@ it.effect.each(["matching exit", "missing parent exit"] as const)(
     }),
 );
 
+it.effect("ProviderServiceLive releases Antigravity teardown when the journal stays full", () =>
+  Effect.gen(function* () {
+    const scope = yield* Scope.make("sequential");
+    const journalFailure = yield* Deferred.make<void>();
+    const threadId = asThreadId("thread-agy-shutdown-disk-full");
+    const diskFull = new PersistenceSqlError({
+      operation: "append provider event",
+      detail: "database or disk is full",
+    });
+    let writable = false;
+    const shutdown = makeProviderServiceLayer(
+      {
+        persistRuntimeEvent: (event) =>
+          Deferred.succeed(journalFailure, undefined).pipe(
+            Effect.andThen(
+              Effect.suspend(() =>
+                writable ? Effect.succeed({ sequence: 1, event }) : Effect.fail(diskFull),
+              ),
+            ),
+          ),
+        runtimeEventRetryBaseDelayMs: 25,
+        runtimeEventRetryMaxDelayMs: 25,
+      },
+      { antigravityEventCapacity: 1 },
+    );
+
+    yield* Effect.gen(function* () {
+      const services = yield* Layer.buildWithScope(shutdown.rawLayer, scope);
+      const provider = yield* Effect.service(ProviderService).pipe(Effect.provide(services));
+      const agy = shutdown.antigravity;
+      yield* provider.startSession(threadId, {
+        provider: "antigravity",
+        threadId,
+        runtimeMode: "full-access",
+      });
+      yield* agy.waitForRuntimeSubscribers();
+      const event = {
+        provider: "antigravity" as const,
+        threadId,
+        createdAt: new Date().toISOString(),
+      };
+      const ready = {
+        ...event,
+        type: "session.state.changed" as const,
+        payload: { state: "ready" as const },
+      };
+      yield* agy.publish({ ...ready, eventId: asEventId("agy-disk-full") });
+      yield* Deferred.await(journalFailure);
+      yield* agy.publish({ ...ready, eventId: asEventId("agy-buffer-full") });
+      // Like the real adapter, teardown publishes its terminal event to the bounded queue.
+      agy.stopAll.mockImplementationOnce(() =>
+        agy.stopSession(threadId).pipe(
+          Effect.andThen(
+            agy.publish({
+              ...event,
+              eventId: asEventId("agy-exit-after-disk-full"),
+              type: "session.exited",
+              payload: { exitKind: "graceful" },
+            }),
+          ),
+          Effect.asVoid,
+        ),
+      );
+      const closing = yield* provider.closeRuntimeEvents.pipe(Effect.forkChild);
+      const closed = yield* Effect.raceFirst(
+        Fiber.join(closing).pipe(Effect.as(true)),
+        sleep(3_500).pipe(Effect.as(false)),
+      );
+      // Unblock the baseline after observing the timeout so its finalizers can finish.
+      writable = true;
+      yield* Fiber.join(closing);
+      assert.isTrue(closed, "shutdown must finish while the SQLite journal is still full");
+      assert.isFalse(yield* agy.adapter.hasSession(threadId));
+    }).pipe(Effect.ensuring(Scope.close(scope, Exit.void)));
+  }).pipe(Effect.provideService(Clock.Clock, Clock.Clock.defaultValue())),
+);
+
 it.effect("ProviderServiceLive starts independent provider teardown concurrently", () =>
   Effect.gen(function* () {
     const shutdown = makeProviderServiceLayer();
@@ -11606,6 +11756,174 @@ claudeIdleStopFence.layer("ProviderServiceLive conditional Claude idle Stop fenc
         );
       }).pipe(Effect.ensuring(Deferred.succeed(releaseDispatch, undefined)));
       yield* provider.stopSession({ threadId });
+    }),
+  );
+});
+
+const idleLruCap = makeProviderServiceLayer({
+  runtimeIdleStopMs: 60_000,
+  maxIdleRuntimes: 2,
+});
+idleLruCap.layer("ProviderServiceLive idle LRU runtime cap", (it) => {
+  it.effect(
+    "hibernates oldest idle resumable provider runtimes beyond cap and seamlessly resumes on next turn",
+    () =>
+      Effect.gen(function* () {
+        const provider = yield* ProviderService;
+        const oldestThread = asThreadId("thread-lru-1");
+        const middleThread = asThreadId("thread-lru-2");
+        const newestThread = asThreadId("thread-lru-3");
+
+        for (const threadId of [oldestThread, middleThread, newestThread]) {
+          yield* provider.startSession(threadId, {
+            provider: "codex",
+            threadId,
+            runtimeMode: "full-access",
+          });
+          yield* idleLruCap.codex.waitForRuntimeSubscribers();
+          idleLruCap.codex.updateSession(threadId, (session) => ({
+            ...session,
+            resumeCursor: { resume: `cursor-${threadId}` },
+          }));
+          idleLruCap.codex.emit({
+            type: "turn.completed",
+            eventId: asEventId(`lru-complete-${threadId}`),
+            provider: "codex",
+            createdAt: new Date().toISOString(),
+            threadId,
+            turnId: asTurnId(`turn-${threadId}`),
+            payload: { state: "completed" },
+          });
+        }
+
+        // Stop the oldest idle session promptly and leave the two newer sessions warm.
+        yield* waitUntilEffect(
+          () => idleLruCap.codex.adapter.hasSession(oldestThread).pipe(Effect.map((has) => !has)),
+          1_000,
+          10,
+          "oldest idle provider runtime hibernated",
+        );
+        assert.isTrue(yield* idleLruCap.codex.adapter.hasSession(middleThread));
+        assert.isTrue(yield* idleLruCap.codex.adapter.hasSession(newestThread));
+
+        // Sending a turn to the hibernated thread transparently recovers it.
+        const resumed = yield* provider.sendTurn({
+          threadId: oldestThread,
+          input: "resume after hibernate",
+          attachments: [],
+        });
+        assert.isDefined(resumed.turnId);
+        assert.isTrue(yield* idleLruCap.codex.adapter.hasSession(oldestThread));
+
+        for (const threadId of [oldestThread, middleThread, newestThread]) {
+          yield* provider.stopSession({ threadId }).pipe(Effect.ignore);
+        }
+      }),
+  );
+
+  it.effect("never evicts a running background thread when other threads become idle", () =>
+    Effect.gen(function* () {
+      const provider = yield* ProviderService;
+      const runningThread = asThreadId("thread-lru-running");
+      const idleA = asThreadId("thread-lru-idle-a");
+      const idleB = asThreadId("thread-lru-idle-b");
+      const idleC = asThreadId("thread-lru-idle-c");
+
+      yield* provider.startSession(runningThread, {
+        provider: "codex",
+        threadId: runningThread,
+        runtimeMode: "full-access",
+      });
+      yield* idleLruCap.codex.waitForRuntimeSubscribers();
+      const activeTurn = yield* provider.sendTurn({
+        threadId: runningThread,
+        input: "keep running",
+        attachments: [],
+      });
+      idleLruCap.codex.emit({
+        type: "turn.started",
+        eventId: asEventId("lru-running-started"),
+        provider: "codex",
+        createdAt: new Date().toISOString(),
+        threadId: runningThread,
+        turnId: activeTurn.turnId,
+        payload: {},
+      });
+
+      for (const threadId of [idleA, idleB, idleC]) {
+        yield* provider.startSession(threadId, {
+          provider: "codex",
+          threadId,
+          runtimeMode: "full-access",
+        });
+        idleLruCap.codex.updateSession(threadId, (session) => ({
+          ...session,
+          resumeCursor: { resume: `cursor-${threadId}` },
+        }));
+        idleLruCap.codex.emit({
+          type: "turn.completed",
+          eventId: asEventId(`lru-bg-complete-${threadId}`),
+          provider: "codex",
+          createdAt: new Date().toISOString(),
+          threadId,
+          turnId: asTurnId(`turn-${threadId}`),
+          payload: { state: "completed" },
+        });
+      }
+
+      // idleA is hibernated by LRU, while the running background thread stays live.
+      yield* waitUntilEffect(
+        () => idleLruCap.codex.adapter.hasSession(idleA).pipe(Effect.map((has) => !has)),
+        1_000,
+        10,
+        "idleA hibernated while running thread untouched",
+      );
+      assert.isTrue(yield* idleLruCap.codex.adapter.hasSession(runningThread));
+
+      for (const threadId of [runningThread, idleA, idleB, idleC]) {
+        yield* provider.stopSession({ threadId }).pipe(Effect.ignore);
+      }
+    }),
+  );
+});
+
+const idleLruZero = makeProviderServiceLayer({
+  runtimeIdleStopMs: 60_000,
+  maxIdleRuntimes: 0,
+});
+idleLruZero.layer("ProviderServiceLive idle LRU cap zero", (it) => {
+  it.effect("immediately hibernates a newly idle resumable runtime when maxIdleRuntimes is 0", () =>
+    Effect.gen(function* () {
+      const provider = yield* ProviderService;
+      const threadId = asThreadId("thread-lru-zero");
+
+      yield* provider.startSession(threadId, {
+        provider: "codex",
+        threadId,
+        runtimeMode: "full-access",
+      });
+      yield* idleLruZero.codex.waitForRuntimeSubscribers();
+      idleLruZero.codex.updateSession(threadId, (session) => ({
+        ...session,
+        resumeCursor: { resume: "cursor-zero" },
+      }));
+      idleLruZero.codex.emit({
+        type: "turn.completed",
+        eventId: asEventId("lru-zero-complete"),
+        provider: "codex",
+        createdAt: new Date().toISOString(),
+        threadId,
+        turnId: asTurnId("turn-zero"),
+        payload: { state: "completed" },
+      });
+
+      yield* waitUntilEffect(
+        () => idleLruZero.codex.adapter.hasSession(threadId).pipe(Effect.map((has) => !has)),
+        1_000,
+        10,
+        "newly idle runtime hibernated when maxIdleRuntimes is 0",
+      );
+      yield* provider.stopSession({ threadId }).pipe(Effect.ignore);
     }),
   );
 });

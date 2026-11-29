@@ -1,6 +1,21 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
 import { assert, describe, it } from "@effect/vitest";
-import { ProjectId, ThreadId, TurnId, type OrchestrationThreadShell } from "@synara/contracts";
+import {
+  DESIGN_CANVAS_PRO_REQUIRED_MESSAGE,
+  ProjectId,
+  ThreadId,
+  TurnId,
+  type OrchestrationThreadShell,
+} from "@synara/contracts";
+import {
+  SYNARA_DESKTOP_BUNDLE_ID_ENV,
+  SYNARA_PRODUCTION_BUNDLE_ID,
+} from "@synara/shared/desktopIdentity";
 import { Deferred, Effect, Fiber, Option } from "effect";
+import { vi } from "vitest";
 
 import type { ProjectionSnapshotQueryShape } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
 import { makeAgentGatewayBrowserTools } from "./browserTools.ts";
@@ -19,7 +34,10 @@ import {
   type AgentGatewaySessionLease,
   type AgentGatewaySessionLeaseOptions,
 } from "./sessionLease.ts";
-import type { ToolEntry } from "./toolRuntime.ts";
+import { GatewayToolError, type ToolEntry } from "./toolRuntime.ts";
+import { makeCanvasLibraryTools } from "./canvasLibraryTools.ts";
+import { DESIGN_CANVAS_OPT_IN_ENV } from "../designCanvasAccess.ts";
+import { registerProEntitlement } from "../proEntitlementRegistry.ts";
 
 const NOW = "2026-07-22T03:00:00.000Z";
 
@@ -899,5 +917,99 @@ describe("makeAgentGatewayMcpTransport capability truth", () => {
       assert.include(rpcErrorOf(mismatch).message, "Do not retry with this token");
       assert.deepEqual(denials, []);
     }),
+  );
+});
+
+describe("makeAgentGatewayMcpTransport runtime availability", () => {
+  const ok = () => Effect.succeed({ content: [{ type: "text" as const, text: "ok" }] });
+
+  it.effect("withholds an unavailable tool from tools/list and refuses it by name", () =>
+    Effect.gen(function* () {
+      let available = false;
+      let handlerCalls = 0;
+      const transport = makeTransport({
+        threads: [makeThread("thread-availability")],
+        tools: [
+          {
+            definition: {
+              name: "synara_paid",
+              description: "paid",
+              inputSchema: { type: "object" },
+            },
+            requiredCapability: "thread:read",
+            unavailable: () =>
+              available ? null : new GatewayToolError("pro_required", "Requires a plan."),
+            handler: () => {
+              handlerCalls += 1;
+              return ok();
+            },
+          },
+        ],
+      });
+      const list = { jsonrpc: "2.0", id: "list", method: "tools/list" };
+      assert.deepEqual(listedTools((yield* post(transport, "token-1", list)).body), []);
+      const refused = yield* post(transport, "token-1", toolCallBody("synara_paid"));
+      assert.deepEqual(toolResultErrorOf(refused), {
+        error: { code: "pro_required", message: "Requires a plan." },
+      });
+      assert.equal(handlerCalls, 0);
+
+      available = true;
+      assert.deepEqual(
+        listedTools((yield* post(transport, "token-1", list)).body).map((tool) => tool.name),
+        ["synara_paid"],
+      );
+      yield* post(transport, "token-1", toolCallBody("synara_paid"));
+      assert.equal(handlerCalls, 1);
+    }),
+  );
+
+  it.effect("offers agents the canvas tools only with Synara Pro or the development opt-in", () =>
+    Effect.gen(function* () {
+      const stateDir = yield* Effect.promise(() =>
+        mkdtemp(path.join(tmpdir(), "synara-canvas-tools-")),
+      );
+      yield* Effect.addFinalizer(() =>
+        Effect.promise(async () => {
+          vi.unstubAllEnvs();
+          registerProEntitlement(undefined);
+          await rm(stateDir, { recursive: true, force: true });
+        }),
+      );
+      const thread = makeThread("thread-canvas");
+      const tools = makeCanvasLibraryTools({
+        stateDir,
+        requireThreadShell: () => Effect.succeed(thread),
+        resolveWorkspaceRoot: () => Effect.succeed(null),
+      });
+      const canvasNames = tools.map((tool) => tool.definition.name);
+      assert.isAbove(canvasNames.length, 10);
+      const transport = makeTransport({ threads: [thread], tools });
+      const list = { jsonrpc: "2.0", id: "list", method: "tools/list" };
+
+      vi.stubEnv(DESIGN_CANVAS_OPT_IN_ENV, "");
+      assert.deepEqual(listedTools((yield* post(transport, "token-1", list)).body), []);
+      const refused = yield* post(transport, "token-1", toolCallBody("synara_list_canvases"));
+      assert.deepEqual(toolResultErrorOf(refused), {
+        error: { code: "pro_required", message: DESIGN_CANVAS_PRO_REQUIRED_MESSAGE },
+      });
+
+      // A confirmed subscription offers them on a Stable host, where the opt-in is ignored.
+      vi.stubEnv(SYNARA_DESKTOP_BUNDLE_ID_ENV, SYNARA_PRODUCTION_BUNDLE_ID);
+      vi.stubEnv(DESIGN_CANVAS_OPT_IN_ENV, "1");
+      assert.deepEqual(listedTools((yield* post(transport, "token-1", list)).body), []);
+      registerProEntitlement({
+        current: () => ({ pro: true, reason: "pro", validUntil: null }),
+        refresh: async () => {},
+        signedOut: () => {},
+        observe: () => {},
+      });
+      assert.sameMembers(
+        listedTools((yield* post(transport, "token-1", list)).body).map((tool) => tool.name),
+        canvasNames,
+      );
+      const listed = yield* post(transport, "token-1", toolCallBody("synara_list_canvases"));
+      assert.notProperty(toolResultErrorOf(listed), "error");
+    }).pipe(Effect.scoped),
   );
 });
