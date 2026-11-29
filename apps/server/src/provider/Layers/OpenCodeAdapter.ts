@@ -1555,10 +1555,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
         options?.runtimeEventBufferCapacity ?? PROVIDER_ADAPTER_RUNTIME_EVENT_BUFFER_CAPACITY,
       );
       const sessions = new Map<ThreadId, OpenCodeSessionContext>();
-      // A child watchdog polls V2 execution outcomes while the child is idle.
-      // A terminal that already settled that turn records its session here so
-      // the poller stops instead of re-polling a result it cannot use.
-      const childWatchdogPollStopRequested = new Set<string>();
 
       yield* Effect.addFinalizer(() =>
         Effect.gen(function* () {
@@ -2644,9 +2640,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
       const ensureSubagentTurn = Effect.fn("ensureSubagentTurn")(function* (
         context: OpenCodeSessionContext,
       ) {
-        if (context.activeTurnId !== undefined) {
-          return context.activeTurnId;
-        }
+        if (context.activeTurnId !== undefined) return;
         const turnId = TurnId.makeUnsafe(`${adapterConfig.turnIdPrefix}-${randomUUID()}`);
         context.activeTurnId = turnId;
         context.activeInteractionMode = context.appliedPermissionInteractionMode;
@@ -2655,7 +2649,8 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
           type: "turn.started",
           payload: { model: context.session.model },
         });
-        return turnId;
+        // Native child turns also need snapshot recovery after they resume.
+        yield* startTurnSnapshotWatchdog(context, turnId, new Set(context.messageRoleById.keys()));
       });
 
       // A native child whose continuation the user stopped must stay stopped
@@ -2683,6 +2678,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
       const handleSubscribedEvent = Effect.fn("handleSubscribedEvent")(function* (
         rootContext: OpenCodeSessionContext,
         event: OpenCodeSubscribedEvent,
+        snapshotTurnId?: TurnId,
       ) {
         const eventSessionId = subscribedEventSessionId(event);
         if (!shouldHandleSubscribedEvent(rootContext, event)) {
@@ -2753,6 +2749,9 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
             payload: event,
           },
         });
+
+        // Logging can yield while the live stream completes or replaces this turn.
+        if (snapshotTurnId !== undefined && context.activeTurnId !== snapshotTurnId) return;
 
         switch (event.type) {
           case "synara.opencode.execution.started": {
@@ -2835,11 +2834,6 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                   : {}),
                 interrupted: outcome === "interrupted",
               });
-              if (context.subagentRefs !== undefined && context.activeTurnId !== turnId) {
-                // A child watchdog polls V2 outcomes while idle; it must stop
-                // once this terminal settled the turn, or it polls forever.
-                childWatchdogPollStopRequested.add(context.openCodeSessionId);
-              }
             }
             break;
           }
@@ -3164,14 +3158,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                 // An explicit launch clears any stop fence left by an earlier
                 // targeted interrupt of the same child.
                 childContext.allowNativeContinuation = true;
-                const childTurnId = yield* ensureSubagentTurn(childContext);
-                // A child turn has no root turn polling for it: recover it when
-                // the terminal event is lost during an outage.
-                yield* startTurnSnapshotWatchdog(
-                  childContext,
-                  childTurnId,
-                  new Set(childContext.messageRoleById.keys()),
-                );
+                yield* ensureSubagentTurn(childContext);
                 if (subagentSpawn.prompt !== undefined) {
                   yield* emit(childContext, {
                     ...buildEventBase({
@@ -4090,13 +4077,12 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
         turnId: TurnId,
         baselineMessageIds: ReadonlySet<string>,
       ) {
-        const isSubagentWatchdog = context.subagentRefs !== undefined;
-        if (isSubagentWatchdog) childWatchdogPollStopRequested.delete(context.openCodeSessionId);
         yield* Effect.gen(function* () {
           let idlePollsWithFinalMessage = 0;
 
           while (!(yield* Ref.get(context.stopped)) && context.activeTurnId === turnId) {
             yield* Effect.sleep(500);
+            if (context.activeTurnId !== turnId) return;
 
             const statusExit = yield* Effect.exit(
               runOpenCodeSdk("session.status", () =>
@@ -4106,6 +4092,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
               ),
             );
 
+            if (context.activeTurnId !== turnId) return;
             const statusKnown = Exit.isSuccess(statusExit);
             const status = statusKnown
               ? statusExit.value.data?.[context.openCodeSessionId]
@@ -4131,26 +4118,12 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
             }
 
             if (isOpenCodeV2Client(context.client)) {
-              // A child poll re-asks for a terminal it may already have handled.
-              // Stop as soon as one settled this turn, or its own stop fence wins.
-              if (
-                isSubagentWatchdog &&
-                childWatchdogPollStopRequested.has(context.openCodeSessionId)
-              ) {
-                break;
-              }
+              if (context.activeTurnId !== turnId) return;
               const outcome = yield* runOpenCodeSdk("session.outcome", (signal) =>
                 openCodeV2ExecutionOutcome(context.client, context.openCodeSessionId, signal),
               ).pipe(Effect.catch(() => Effect.succeed(undefined)));
-              if (outcome) yield* handleSubscribedEvent(context, outcome);
-              if (
-                isSubagentWatchdog &&
-                (context.activeTurnId !== turnId ||
-                  !context.allowNativeContinuation ||
-                  childWatchdogPollStopRequested.has(context.openCodeSessionId))
-              ) {
-                break;
-              }
+              if (context.activeTurnId !== turnId) return;
+              if (outcome) yield* handleSubscribedEvent(context, outcome, turnId);
               continue;
             }
 
@@ -4161,30 +4134,20 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
               continue;
             }
 
-            yield* handleSubscribedEvent(context, {
-              type: "session.status",
-              properties: {
-                sessionID: context.openCodeSessionId,
-                status: {
-                  type: "idle",
+            yield* handleSubscribedEvent(
+              context,
+              {
+                type: "session.status",
+                properties: {
+                  sessionID: context.openCodeSessionId,
+                  status: { type: "idle" },
                 },
-              },
-            } as OpenCodeSubscribedEvent);
-            if (isSubagentWatchdog)
-              childWatchdogPollStopRequested.delete(context.openCodeSessionId);
+              } as OpenCodeSubscribedEvent,
+              turnId,
+            );
             return;
           }
-          // Settled turns without a final assistant message (a V2 execution
-          // terminal, or a stop) end the loop here instead.
-          if (isSubagentWatchdog) childWatchdogPollStopRequested.delete(context.openCodeSessionId);
         }).pipe(
-          Effect.onInterrupt(() =>
-            Effect.sync(() => {
-              if (isSubagentWatchdog) {
-                childWatchdogPollStopRequested.delete(context.openCodeSessionId);
-              }
-            }),
-          ),
           Effect.catchCause((cause) =>
             writeNativeEventBestEffort(context.session.threadId, {
               observedAt: nowIso(),
@@ -4932,6 +4895,20 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
             return;
           }
           const activeTurnId = turnId ?? context.activeTurnId;
+          // Abort can emit a terminal before acknowledging. Keep the requests
+          // this stop owns even if that terminal clears the active child turn.
+          const permissions =
+            providerThreadId === undefined
+              ? []
+              : [...context.pendingPermissions.values()].filter(
+                  (request) => request.sessionID === providerThreadId,
+                );
+          const questions =
+            providerThreadId === undefined
+              ? []
+              : [...context.pendingQuestions.values()].filter(
+                  (request) => request.sessionID === providerThreadId,
+                );
           context.allowNativeContinuation = false;
           // Child work shares the parent's MCP lease and gateway turn.
           const interrupted = yield* withAgentGatewayTurnCancellation(
@@ -4941,38 +4918,31 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
               yield* runOpenCodeSdk("session.abort", (signal) =>
                 context.client.session.abort({ sessionID: context.openCodeSessionId }, { signal }),
               ).pipe(Effect.mapError(toAdapterRequestError));
-              if (providerThreadId !== undefined && context.activeTurnId !== activeTurnId) {
-                return false;
-              }
-              yield* clearActiveTurnState(context, { cancelGatewayTurn: false });
-              updateProviderSession(context, { status: "ready" }, { clearActiveTurnId: true });
-              if (providerThreadId !== undefined) {
-                const taskId = rootContext.backgroundTaskIdBySessionId.get(providerThreadId);
-                if (taskId !== undefined) {
-                  yield* settleOpenCodeBackgroundTask(rootContext, { taskId, status: "stopped" });
-                }
-                // These maps are shared by the whole tree. Cancel only requests
-                // from the session stopped here, on their original UI threads.
-                const permissions = [...context.pendingPermissions.values()].filter(
-                  (request) => request.sessionID === providerThreadId,
-                );
-                const questions = [...context.pendingQuestions.values()].filter(
-                  (request) => request.sessionID === providerThreadId,
-                );
-                for (const request of permissions) {
-                  yield* settlePendingHumanPermission(context, {
-                    requestId: request.id,
-                    decision: "cancel",
-                    suppressLateRuntimeEvents: true,
-                  });
-                }
-                for (const request of questions) {
-                  if (context.pendingQuestions.has(request.id)) {
-                    yield* settlePendingQuestion(context, request.id, {});
+              const turnStillActive =
+                providerThreadId === undefined || context.activeTurnId === activeTurnId;
+              if (turnStillActive) {
+                yield* clearActiveTurnState(context, { cancelGatewayTurn: false });
+                updateProviderSession(context, { status: "ready" }, { clearActiveTurnId: true });
+                if (providerThreadId !== undefined) {
+                  const taskId = rootContext.backgroundTaskIdBySessionId.get(providerThreadId);
+                  if (taskId !== undefined) {
+                    yield* settleOpenCodeBackgroundTask(rootContext, { taskId, status: "stopped" });
                   }
                 }
               }
-              return true;
+              for (const request of permissions) {
+                yield* settlePendingHumanPermission(context, {
+                  requestId: request.id,
+                  decision: "cancel",
+                  suppressLateRuntimeEvents: true,
+                });
+              }
+              for (const request of questions) {
+                if (context.pendingQuestions.has(request.id)) {
+                  yield* settlePendingQuestion(context, request.id, {});
+                }
+              }
+              return turnStillActive;
             }),
           );
           if (interrupted && activeTurnId) {
