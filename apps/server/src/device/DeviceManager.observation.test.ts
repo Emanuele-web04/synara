@@ -305,6 +305,16 @@ describe("DeviceManager observing a late transition", () => {
     expect(elapsed() - started).toBeLessThan(1_000 + 120);
   });
 
+  it("respects a requested quiet window longer than the change grace", async () => {
+    const { manager } = await makeManager();
+
+    const observation = await manager.observe(DEVICE, async () => {}, { quietMs: 1_500 });
+
+    expect(observation.settled).toBe(true);
+    expect(observation.changed).toBe(false);
+    expect(observation.waitedMs).toBeGreaterThanOrEqual(1_500);
+  });
+
   it("settles from the read that saw the change instead of waiting the start delay again", async () => {
     const { backend, manager } = await makeManager();
 

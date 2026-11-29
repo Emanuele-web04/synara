@@ -1150,10 +1150,12 @@ export class DeviceManager {
             changed: false,
           };
         }
-        // The screen read identical to the baseline for the whole grace window,
-        // which is already a longer quiet period than a settle would demand.
-        // Settling again would only re-read the same tree for another ~half second.
-        if (change.lastRoot !== null) {
+        // The unchanged grace window can replace settling when it covers the quiet period.
+        if (
+          change.lastRoot !== null &&
+          (options.quietMs ?? DEVICE_SETTLE_DEFAULTS.quietMs) <=
+            DEVICE_SETTLE_DEFAULTS.changeGraceMs
+        ) {
           return {
             settled: true,
             waitedMs: this.now() - acted,
