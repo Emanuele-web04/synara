@@ -1572,6 +1572,34 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     expect(result.models.map((model) => model.slug)).toEqual(["acme/chat-large"]);
   });
 
+  it("keeps a settled catalog healthy when every configured provider is present", async () => {
+    // Control case: credentials for a provider that IS in the inventory must not
+    // mark a complete catalog degraded.
+    const runtime = createMockOpenCodeRuntime({
+      cliModels: [
+        {
+          slug: "acme/chat-large",
+          providerID: "acme",
+          modelID: "chat-large",
+          name: "chat-large",
+          variants: [],
+          supportedReasoningEfforts: [],
+        },
+      ],
+      credentialProviderIDs: ["ambient"],
+      inventory: makeInventoryWithContextLimit({ providerId: "ambient", modelId: "warm-up" }),
+    });
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        return yield* adapter.listModels!({ provider: "opencode", cwd: "/repo/settled" });
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+    );
+
+    expect(result).toMatchObject({ source: "opencode-cli", cached: false, degraded: false });
+  });
+
   it("marks a middle-wave catalog degraded when a configured provider is missing from inventory", async () => {
     // The account's provider has credentials but the server has only published its
     // ambient providers so far. The inventory is non-empty, so the "no inventory at
