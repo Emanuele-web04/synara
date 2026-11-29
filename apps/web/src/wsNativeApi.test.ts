@@ -437,8 +437,10 @@ describe("wsNativeApi", () => {
         addProjectBaseDirectory: "",
         githubInboxIncludeUpstreams: false,
         sidechatExpiry: "1h",
+        threadTitleMaxWords: 6,
         sourceControlWritingStyle: "repository",
         sourceControlCustomInstructions: "",
+        gitAttributionEnabled: true,
         textGenerationModelSelection: { provider: "codex", model: "gpt-5.4-mini" },
         providers: {
           codex: {

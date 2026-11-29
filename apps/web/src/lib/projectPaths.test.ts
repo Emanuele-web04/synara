@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { expandProjectHomePath, isFilesystemBrowseQuery, joinProjectPath } from "./projectPaths";
+import {
+  expandProjectHomePath,
+  folderBrowseInput,
+  isFilesystemBrowseQuery,
+  joinProjectPath,
+} from "./projectPaths";
 
 describe("joinProjectPath", () => {
   it.each([
@@ -32,5 +37,33 @@ describe("isFilesystemBrowseQuery", () => {
 
   it("does not treat a Windows-style home path as a browse query on macOS", () => {
     expect(isFilesystemBrowseQuery("~\\Developer", "MacIntel")).toBe(false);
+  });
+});
+
+describe("folder browsing path modes", () => {
+  it.each([
+    ["/absolute/path", "/workspace"],
+    ["./child", "/workspace"],
+    ["../sibling", "/workspace"],
+    ["~/Documents", "/workspace"],
+    ["~\\Documents", "C:\\workspace"],
+    ["D:\\absolute\\path", "C:\\workspace"],
+    ["D:drive-relative", "C:\\workspace"],
+    ["\\drive-rooted", "C:\\workspace"],
+    ["\\\\server\\share", "C:\\workspace"],
+    [`${"a".repeat(255)}/${"b".repeat(255)}`, "/workspace"],
+  ])("preserves %s when browsing from %s", (partialPath, cwd) => {
+    expect(folderBrowseInput(partialPath, cwd)).toEqual({ partialPath, cwd });
+  });
+
+  it("keeps backslashes literal for a Unix host", () => {
+    expect(folderBrowseInput("\\child", "/workspace")).toEqual({
+      partialPath: "./\\child",
+      cwd: "/workspace",
+    });
+  });
+
+  it("preserves the host default when there is no displayed folder", () => {
+    expect(folderBrowseInput("child")).toEqual({ partialPath: "child" });
   });
 });

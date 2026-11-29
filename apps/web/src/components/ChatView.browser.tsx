@@ -17,6 +17,7 @@ import {
   DEFAULT_MODEL_BY_PROVIDER,
   EventId,
   type ExecutionEnvironmentDescriptor,
+  type FilesystemBrowseResult,
   MessageId,
   type McpConnectorProposal,
   DEVICE_WS_METHODS,
@@ -41,6 +42,7 @@ import {
   ATTACHMENT_UPLOAD_ROUTE_PATH,
 } from "@synara/shared/binaryTransfer";
 import { RouterProvider, createMemoryHistory } from "@tanstack/react-router";
+import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { HttpResponse, http, ws } from "msw";
 import { setupWorker } from "msw/browser";
 import { page, userEvent } from "vitest/browser";
@@ -1331,6 +1333,10 @@ function resolveWsRpc(body: WsRequestEnvelope["body"]): unknown {
   if (tag === ORCHESTRATION_WS_METHODS.getSnapshot) {
     return fixture.snapshot;
   }
+  if (tag === WS_METHODS.filesystemBrowse) {
+    // The project dialog now browses typed paths. These fixtures have no matching folders.
+    return { parentPath: "/repo", entries: [] } satisfies FilesystemBrowseResult;
+  }
   if (tag === ORCHESTRATION_WS_METHODS.dispatchCommand) {
     if (recordProjectCreateCommand(body.command)) {
       return { sequence: fixture.snapshot.snapshotSequence };
@@ -2030,10 +2036,20 @@ async function waitForWorktreeCheckbox(): Promise<HTMLElement> {
   );
 }
 
+// The config subscription opens with a full snapshot that seeds the client
+// cache at boot, so a separate `server.getConfig` request is not guaranteed.
+function hasRequestedServerConfig(): boolean {
+  return wsRequests.some(
+    (request) =>
+      request._tag === WS_METHODS.serverGetConfig ||
+      request._tag === WS_METHODS.subscribeServerConfig,
+  );
+}
+
 async function waitForServerConfigToApply(): Promise<void> {
   await vi.waitFor(
     () => {
-      expect(wsRequests.some((request) => request._tag === WS_METHODS.serverGetConfig)).toBe(true);
+      expect(hasRequestedServerConfig()).toBe(true);
     },
     { timeout: 8_000, interval: 16 },
   );
@@ -2316,10 +2332,7 @@ async function waitForMountedChatReady(options: {
         options.host.querySelector("[data-chat-composer-form='true']"),
         "Chat composer did not mount.",
       ).toBeTruthy();
-      expect(
-        wsRequests.some((request) => request._tag === WS_METHODS.serverGetConfig),
-        "Browser RPC configuration did not load.",
-      ).toBe(true);
+      expect(hasRequestedServerConfig(), "Browser RPC configuration did not load.").toBe(true);
 
       if (!expectedThread) return;
       const state = useStore.getState();
@@ -2342,6 +2355,7 @@ async function mountChatView(options: {
   initialEntry?: string;
   onRender?: ProfilerOnRenderCallback;
   strictMode?: boolean;
+  probe?: React.ReactNode;
 }): Promise<MountedChatView> {
   fixture = buildFixture(options.snapshot);
   options.configureFixture?.(fixture);
@@ -2362,6 +2376,21 @@ async function mountChatView(options: {
   ]);
 
   const host = createFullscreenTestHost();
+  const probeRoute = router.routesById["/_chat/$threadId"];
+  const OriginalComponent = probeRoute.options.component;
+  if (options.probe && OriginalComponent) {
+    probeRoute.update({
+      component: () => (
+        <>
+          <OriginalComponent />
+          {options.probe}
+        </>
+      ),
+    });
+  }
+  const restoreProbe = () => {
+    if (options.probe && OriginalComponent) probeRoute.update({ component: OriginalComponent });
+  };
   const content = options.onRender ? (
     <Profiler id="issue-550-root" onRender={options.onRender}>
       <RouterProvider router={router} />
@@ -2384,6 +2413,7 @@ async function mountChatView(options: {
     });
   } catch (cause) {
     await screen.unmount();
+    restoreProbe();
     if (host.isConnected) host.remove();
     throw cause;
   }
@@ -2393,6 +2423,7 @@ async function mountChatView(options: {
     if (cleanedUp) return;
     cleanedUp = true;
     await screen.unmount();
+    restoreProbe();
     if (host.isConnected) host.remove();
     // React Query retries and background refetches outlive the unmounted tree.
     // A leftover provider-discovery retry can recreate the websocket API inside
@@ -2469,6 +2500,53 @@ const HEARTBEAT_AUTOMATION_REQUEST = {
 };
 
 describe("ChatView transcript geometry (full app)", () => {
+  it("prepares a connected-project draft without navigating and cancels before staging another", async () => {
+    let createThread!: ReturnType<typeof useHandleNewThread>["handleNewThread"];
+    function Probe() {
+      createThread = useHandleNewThread().handleNewThread;
+      return null;
+    }
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createSnapshotForTargetUser({
+        targetMessageId: MessageId.makeUnsafe("navigation-owner"),
+        targetText: "Existing conversation",
+      }),
+      probe: <Probe />,
+    });
+    const navigate = vi.spyOn(mounted.router, "navigate");
+    try {
+      const originalRoute = mounted.router.state.location.pathname;
+      const first = new AbortController();
+      const threadId = await createThread(
+        PROJECT_ID,
+        { fresh: true },
+        { signal: first.signal, deferNavigation: true },
+      );
+      if (!threadId) throw new Error("The project draft was not prepared.");
+      expect(useComposerDraftStore.getState().getDraftThread(threadId)).toMatchObject({
+        projectId: PROJECT_ID,
+      });
+      expect(mounted.router.state.location.pathname).toBe(originalRoute);
+      expect(navigate).not.toHaveBeenCalled();
+      const second = new AbortController();
+      const pending = createThread(
+        PROJECT_ID,
+        { fresh: true },
+        { signal: second.signal, deferNavigation: true },
+      );
+      second.abort();
+      expect(await pending).toBeNull();
+      expect(useComposerDraftStore.getState().projectDraftThreadIdByProjectId[PROJECT_ID]).toBe(
+        threadId,
+      );
+      expect(mounted.router.state.location.pathname).toBe(originalRoute);
+      expect(navigate).not.toHaveBeenCalled();
+    } finally {
+      navigate.mockRestore();
+      await mounted.cleanup();
+    }
+  });
   it("keeps the active chat explicitly unread until the next visit", async () => {
     const snapshot = createSnapshotWithInlineToolOverflow({ active: false });
     const mounted = await mountChatView({ viewport: DEFAULT_VIEWPORT, snapshot });
@@ -2673,18 +2751,19 @@ describe("ChatView transcript geometry (full app)", () => {
           },
         ],
       };
+      // This case exercises the editor's quota UI, so mount that surface and
+      // let the existing chat fixture wait for its lazy route and composer.
+      if (editor) await import("./EditorWorkspaceView");
       const mounted = await mountChatView({
         viewport: { ...DEFAULT_VIEWPORT, width: 1_400 },
         snapshot,
+        ...(editor ? { initialEntry: `/${THREAD_ID}?view=editor` } : {}),
       });
       try {
         await waitForComposerEditor();
         if (editor) {
-          await mounted.router.navigate({
-            to: "/$threadId",
-            params: { threadId: THREAD_ID },
-            search: { view: "editor" },
-          });
+          await expect.element(page.getByTitle("Switch to chat view")).toBeVisible();
+          await expect.element(page.getByTestId("composer-editor")).toBeVisible();
           await expect
             .element(page.getByRole("button", { name: /Toggle environment panel/ }))
             .not.toBeInTheDocument();
@@ -6239,6 +6318,83 @@ describe("ChatView transcript geometry (full app)", () => {
     }
   });
 
+  it.each([false, true])(
+    "[geometry:linux] keeps Environment open when the chat narrows with default open set to %s",
+    async (environmentPanelDefaultOpen) => {
+      localStorage.setItem(
+        "synara:app-settings:v1",
+        JSON.stringify({ environmentPanelDefaultOpen }),
+      );
+      const wide = { ...DEFAULT_VIEWPORT, width: 1_400 };
+      const narrow = { ...DEFAULT_VIEWPORT, width: 800 };
+      const mounted = await mountChatView({
+        viewport: wide,
+        snapshot: createSnapshotForTargetUser({
+          targetMessageId: MessageId.makeUnsafe("environment-layout"),
+          targetText: "Keep the chat readable",
+        }),
+      });
+
+      const openPanel = () =>
+        document.querySelector('[data-environment-panel-variant][aria-hidden="false"]');
+
+      try {
+        if (!environmentPanelDefaultOpen) {
+          await page.getByRole("button", { name: "Toggle environment panel" }).click();
+        }
+        await expect
+          .poll(() => openPanel()?.getAttribute("data-environment-panel-variant"))
+          .toBe("docked");
+        await mounted.setViewport(narrow);
+        await expect
+          .poll(() => openPanel()?.getAttribute("data-environment-panel-variant"))
+          .toBe("floating");
+        await mounted.setViewport(wide);
+        await expect
+          .poll(() => openPanel()?.getAttribute("data-environment-panel-variant"))
+          .toBe("docked");
+      } finally {
+        await mounted.cleanup();
+      }
+    },
+  );
+
+  it("[geometry:linux] keeps part of a long model name visible in a narrow composer", async () => {
+    const model = "fixture-model-with-a-deliberately-long-name-".repeat(4) + "v1";
+    const modelName = "Fixture Model With A Deliberately Long Name ".repeat(4) + "V1";
+    const modelSelection = { provider: "codex", model } as const;
+    useComposerDraftStore.getState().setModelSelection(THREAD_ID, modelSelection);
+    const mounted = await mountChatView({
+      viewport: { ...DEFAULT_VIEWPORT, width: 800 },
+      snapshot: createSnapshotForTargetUser({
+        modelSelection,
+        targetMessageId: MessageId.makeUnsafe("long-model-label"),
+        targetText: "Keep the selected model legible",
+      }),
+    });
+
+    try {
+      const trigger = page.getByRole("button", { name: "Change model and reasoning" });
+      await expect.element(trigger).toBeVisible();
+      await expect
+        .poll(() => {
+          const label = Array.from(trigger.element().querySelectorAll("span")).find(
+            (span) => span.textContent === modelName && span.children.length === 0,
+          );
+          return {
+            text: label?.textContent ?? trigger.element().textContent,
+            legible: (label?.clientWidth ?? 0) > 50,
+            truncated: label !== undefined && label.scrollWidth > label.clientWidth,
+            width: label?.clientWidth,
+            renderedWidth: trigger.element().getBoundingClientRect().width,
+          };
+        })
+        .toMatchObject({ text: modelName, legible: true, truncated: true });
+    } finally {
+      await mounted.cleanup();
+    }
+  });
+
   it("shows transport recovery without auto-following a detached transcript", async () => {
     const mounted = await mountChatView({
       viewport: DEFAULT_VIEWPORT,
@@ -8022,13 +8178,15 @@ describe("ChatView transcript geometry (full app)", () => {
       }));
       await waitForTranscriptLayoutToSettle(container);
       expect(getScrollContainerDistanceFromBottom(container)).toBeLessThanOrEqual(4);
-      const beforeWorkHeight = container.scrollHeight;
       for (let index = 0; index < 4; index += 1) {
         appendWork(index);
         await waitForLayout();
       }
       await waitForTranscriptLayoutToSettle(container);
-      expect(container.scrollHeight).toBeGreaterThan(beforeWorkHeight + 20);
+      // The run of the moment rides in the working indicator, not the history.
+      expect(
+        document.querySelector("[data-working-tool-call='true']")?.textContent ?? "",
+      ).toContain("transcript-layout-3");
       expect(getScrollContainerDistanceFromBottom(container)).toBeLessThanOrEqual(4);
 
       // Reading earlier output releases follow even between text messages.
@@ -8595,6 +8753,60 @@ describe("ChatView transcript geometry (full app)", () => {
       );
       expect(resetSearch.value).toBe("");
     } finally {
+      await mounted.cleanup();
+    }
+  });
+
+  it("creates a branch without sending the draft from the composer tray", async () => {
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      initialEntry: `/${THREAD_ID}?view=editor`,
+      snapshot: createSnapshotForTargetUser({
+        targetMessageId: "msg-user-create-branch-with-draft" as MessageId,
+        targetText: "existing message",
+      }),
+    });
+    const git = readNativeApi()!.git;
+    const createBranch = vi.spyOn(git, "createBranch").mockResolvedValue(undefined);
+    const checkout = vi.spyOn(git, "checkout").mockResolvedValue(undefined);
+
+    try {
+      const editor = page.getByTestId("composer-editor");
+      const draft = "keep this draft unsent";
+      await userEvent.fill(editor, draft);
+      await expect.element(page.getByRole("button", { name: "Send message" })).toBeEnabled();
+      const trigger = await waitForElement(
+        () =>
+          document.querySelector<HTMLButtonElement>(
+            '[data-chat-composer-status-row] button[data-slot="combobox-trigger"]',
+          ),
+        "Unable to find the composer branch selector.",
+      );
+      await vi.waitFor(() => expect(trigger.disabled).toBe(false));
+      trigger.click();
+      await page
+        .getByRole("button", { name: "Create and checkout new branch", exact: false })
+        .click();
+      await page.getByLabelText("Branch name").fill("feature/keep-draft");
+      const escapedSubmit = vi.fn();
+      // Observe the submit before any asynchronous composer dispatch can hide a leak.
+      window.addEventListener("submit", escapedSubmit);
+      try {
+        await page.getByRole("button", { name: "Create and switch", exact: true }).click();
+      } finally {
+        window.removeEventListener("submit", escapedSubmit);
+      }
+
+      expect(escapedSubmit).not.toHaveBeenCalled();
+      await expect.poll(() => checkout.mock.calls.length).toBe(1);
+      expect(createBranch).toHaveBeenCalledWith(
+        expect.objectContaining({ branch: "feature/keep-draft" }),
+      );
+      expect(hasDispatchedCommandType("thread.turn.start")).toBe(false);
+      expect(editor.element().textContent).toContain(draft);
+    } finally {
+      createBranch.mockRestore();
+      checkout.mockRestore();
       await mounted.cleanup();
     }
   });
@@ -12479,6 +12691,58 @@ describe("ChatView transcript geometry (full app)", () => {
     }
   });
 
+  it("opens a new chat on the project's branch instead of the worktree chat on screen", async () => {
+    useProjectEnvironmentStore.setState({ envModeByProjectId: { [PROJECT_ID]: "worktree" } });
+    const snapshot = createSnapshotForTargetUser({
+      targetMessageId: "msg-user-worktree-chat-default" as MessageId,
+      targetText: "worktree chat",
+    });
+    const worktreeThread = {
+      ...snapshot.threads[0]!,
+      envMode: "worktree" as const,
+      branch: "synara/feature-work",
+      worktreePath: "/repo/project/.worktrees/feature-work",
+    };
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: { ...snapshot, threads: [worktreeThread] },
+      configureFixture: (nextFixture) => {
+        nextFixture.gitBranchByCwd["/repo/project"] = "main";
+      },
+    });
+
+    try {
+      await page.getByRole("button", { name: "New thread in this workspace" }).click();
+      const path = await waitForURL(
+        mounted.router,
+        (value) => UUID_ROUTE_RE.test(value),
+        "The tab strip should open a chat draft.",
+      );
+      const draftId = ThreadId.makeUnsafe(path.slice(1));
+      await vi.waitFor(() => {
+        expect(useComposerDraftStore.getState().getDraftThread(draftId)).toMatchObject({
+          projectId: PROJECT_ID,
+          envMode: "worktree",
+          branch: "main",
+          worktreePath: null,
+        });
+      });
+      await expect.element(await waitForWorktreeCheckbox()).toHaveAttribute("aria-checked", "true");
+      // The picker shows the same branch the draft will use.
+      const trayPickerLabels = () =>
+        Array.from(
+          document.querySelectorAll<HTMLElement>(
+            '[data-empty-landing-controls] [data-slot="combobox-trigger"]',
+          ),
+        ).map((trigger) => trigger.textContent ?? "");
+      await vi.waitFor(() =>
+        expect(trayPickerLabels().some((label) => label.includes("main"))).toBe(true),
+      );
+    } finally {
+      await mounted.cleanup();
+    }
+  });
+
   it("remembers the Worktree checkbox choice for subsequent project chats", async () => {
     const mounted = await mountChatView({
       viewport: DEFAULT_VIEWPORT,
@@ -12945,9 +13209,10 @@ describe("ChatView transcript geometry (full app)", () => {
     "active project",
     "temporary project draft",
     "sending project draft",
-  ] as const)("respects the %s when the thread-strip + opens a chat", async (workspaceSource) => {
+  ] as const)("opens a chat in the project environment alongside a %s", async (workspaceSource) => {
     const activeWorkspace = "/repo/worktrees/header-active";
     const draftWorkspace = "/repo/worktrees/header-draft";
+    useProjectEnvironmentStore.setState({ envModeByProjectId: { [PROJECT_ID]: "worktree" } });
     const snapshot = createSnapshotForTargetUser({
       targetMessageId: MessageId.makeUnsafe("header-new-thread-workspace"),
       targetText: "Saved chat in the active workspace",
@@ -12996,13 +13261,17 @@ describe("ChatView transcript geometry (full app)", () => {
       const targetId = ThreadId.makeUnsafe(mounted.router.state.location.pathname.slice(1));
       if (reusesDraft) expect(targetId).toBe(OTHER_THREAD_ID);
       else expect(targetId).not.toBe(OTHER_THREAD_ID);
-      const draft = useComposerDraftStore.getState().getDraftThread(targetId);
-      expect(draft).toMatchObject({
-        projectId: PROJECT_ID,
-        branch: reusesDraft ? "feature/draft" : "feature/active",
-        worktreePath: reusesDraft ? draftWorkspace : activeWorkspace,
-        envMode: "worktree",
-      });
+      // A reopened draft keeps the workspace it already had. A new chat takes the project's
+      // environment — its saved local/worktree choice and the branch its checkout is on —
+      // and never the worktree of the chat on screen.
+      await vi.waitFor(() =>
+        expect(useComposerDraftStore.getState().getDraftThread(targetId)).toMatchObject({
+          projectId: PROJECT_ID,
+          ...(reusesDraft
+            ? { branch: "feature/draft", worktreePath: draftWorkspace, envMode: "worktree" }
+            : { branch: "main", worktreePath: null, envMode: "worktree" }),
+        }),
+      );
       if (reusesDraft) {
         expect(useComposerDraftStore.getState().draftsByThreadId[targetId]?.prompt).toBe(
           "Keep this unsent work",
@@ -13195,34 +13464,46 @@ describe("ChatView transcript geometry (full app)", () => {
     }
   });
 
-  it("disables the ASCII landing decoration from Appearance and releases it on the terminal tab", async () => {
+  it("switches the empty chat backdrop style from Appearance and releases it on the terminal tab", async () => {
     const snapshot = addThreadToSnapshot(createDraftOnlySnapshot(), THREAD_ID);
     const mounted = await mountChatView({
       viewport: DEFAULT_VIEWPORT,
       snapshot: { ...snapshot, threads: [{ ...snapshot.threads[0]!, session: null }] },
     });
-    const background = () => document.querySelector("canvas.font-mono");
+    const background = () => document.querySelector("[data-empty-chat-backdrop]");
+    const styleOf = () => background()?.getAttribute("data-empty-chat-backdrop") ?? null;
+    const storedSettings = () => JSON.parse(localStorage.getItem("synara:app-settings:v1") ?? "{}");
+    const option = (name: string) => page.getByRole("radio", { name, exact: true });
+    const goToSettings = () =>
+      mounted.router.navigate({ to: "/settings", search: { section: "appearance" } });
+    const goToChat = () =>
+      mounted.router.navigate({ to: "/$threadId", params: { threadId: THREAD_ID } });
     try {
-      await expect.poll(background).not.toBeNull();
-      await mounted.router.navigate({ to: "/settings", search: { section: "appearance" } });
-      const toggle = page.getByRole("switch", { name: "ASCII background", exact: true });
-      await expect.element(toggle).toBeChecked();
-      await toggle.click();
-      await expect
-        .poll(
-          () =>
-            JSON.parse(localStorage.getItem("synara:app-settings:v1") ?? "{}").showAsciiBackground,
-        )
-        .toBe(false);
-      await mounted.router.navigate({ to: "/$threadId", params: { threadId: THREAD_ID } });
+      await expect.poll(styleOf).toBe("temple");
+      const trayControls = () =>
+        document.querySelector(
+          "[data-empty-chat-backdrop-host] [data-composer-tray-host] [data-empty-landing-controls]",
+        );
+      await expect.poll(trayControls, { timeout: 3_000 }).not.toBeNull();
+      expect(getComputedStyle(trayControls()!).textShadow).toBe("none");
+      await goToSettings();
+      await expect.element(option("Temple")).toHaveAttribute("aria-checked", "true");
+      await option("Gradient").click();
+      await expect.poll(() => storedSettings().emptyChatBackdropStyle).toBe("gradient");
+      await goToChat();
+      await expect.poll(styleOf).toBe("gradient");
+      await goToSettings();
+      await option("Off").click();
+      await expect.poll(() => storedSettings().showAsciiBackground).toBe(false);
+      await goToChat();
       await expect.element(page.getByTestId("empty-landing-heading")).toBeVisible();
       expect(background()).toBeNull();
-      await mounted.router.navigate({ to: "/settings", search: { section: "appearance" } });
-      await expect.element(toggle).not.toBeChecked();
-      await page.getByRole("button", { name: "Reset ASCII background to default" }).click();
-      await expect.element(toggle).toBeChecked();
-      await mounted.router.navigate({ to: "/$threadId", params: { threadId: THREAD_ID } });
-      await expect.poll(background).not.toBeNull();
+      await goToSettings();
+      await expect.element(option("Off")).toHaveAttribute("aria-checked", "true");
+      await page.getByRole("button", { name: "Reset Empty chat background to default" }).click();
+      await expect.element(option("Temple")).toHaveAttribute("aria-checked", "true");
+      await goToChat();
+      await expect.poll(styleOf).toBe("temple");
       useTerminalStateStore.getState().openTerminalThreadPage(THREAD_ID, { terminalOnly: false });
       await expect.poll(background).toBeNull();
       useTerminalStateStore.getState().setTerminalWorkspaceTab(THREAD_ID, "chat");
@@ -13516,8 +13797,12 @@ describe("ChatView transcript geometry (full app)", () => {
     },
   );
 
-  it("creates a detached worktree on first send in New worktree mode", async () => {
+  it("creates one detached worktree and one message after repeated first sends", async () => {
     const restoreNativeApi = installDeterministicSendNativeApi();
+    let releaseGitStatus = () => {};
+    const gitStatusGate = new Promise<void>((resolve) => {
+      releaseGitStatus = resolve;
+    });
     const mounted = await mountChatView({
       viewport: DEFAULT_VIEWPORT,
       snapshot: createSnapshotForTargetUser({
@@ -13579,7 +13864,20 @@ describe("ChatView transcript geometry (full app)", () => {
 
       const sendButton = await waitForSendButton();
       expect(sendButton.disabled).toBe(false);
-      await sendButton.click();
+      const gitApi = window.nativeApi!.git;
+      const getStatus = gitApi.status;
+      const status = vi.spyOn(gitApi, "status").mockImplementationOnce(async (input) => {
+        await gitStatusGate;
+        return getStatus(input);
+      });
+      onTestFinished(() => {
+        status.mockRestore();
+      });
+      sendButton.click();
+      await vi.waitFor(() => expect(status).toHaveBeenCalled());
+      sendButton.click();
+      await waitForLayout();
+      releaseGitStatus();
 
       await vi.waitFor(
         () => {
@@ -13630,7 +13928,12 @@ describe("ChatView transcript geometry (full app)", () => {
         },
         { timeout: 8_000, interval: 16 },
       );
+      const sentRows = Array.from(document.querySelectorAll('[data-message-role="user"]')).filter(
+        (row) => row.textContent?.includes("Ship it"),
+      );
+      expect(sentRows).toHaveLength(1);
     } finally {
+      releaseGitStatus();
       await mounted.cleanup();
       restoreNativeApi();
     }
@@ -15664,6 +15967,61 @@ describe("ChatView transcript geometry (full app)", () => {
     } finally {
       await mounted.cleanup();
     }
+  });
+
+  it("reopens the terminal with its shortcut after returning to chat", async () => {
+    await using mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: addThreadToSnapshot(
+        createSnapshotForTargetUser({
+          targetMessageId: MessageId.makeUnsafe("terminal-toggle-navigated-chat"),
+          targetText: "Terminal shortcut",
+        }),
+        OTHER_THREAD_ID,
+      ),
+      configureFixture: (nextFixture) => {
+        nextFixture.serverConfig = {
+          ...nextFixture.serverConfig,
+          keybindings: [
+            {
+              command: "terminal.toggle",
+              shortcut: {
+                key: "j",
+                metaKey: false,
+                ctrlKey: false,
+                shiftKey: false,
+                altKey: false,
+                modKey: true,
+              },
+            },
+          ],
+        };
+      },
+    });
+
+    const renderedTerminal = () => document.querySelector('aside[aria-label="Terminal"]');
+    await waitForServerConfigToApply();
+    await dispatchConfiguredShortcutWhenReady(window, { key: "j" });
+    await vi.waitFor(() => expect(renderedTerminal()?.closest("[inert]")).toBeNull());
+
+    await page.getByLabelText("Open New thread", { exact: true }).click();
+    await waitForURL(
+      mounted.router,
+      (path) => path === `/${OTHER_THREAD_ID}`,
+      "Opening the other chat should navigate away from the terminal.",
+    );
+    await page.getByLabelText(`Open ${THREAD_TITLE}`, { exact: true }).click();
+    await waitForURL(
+      mounted.router,
+      (path) => path === `/${THREAD_ID}`,
+      "Opening the original chat should return to its transcript.",
+    );
+    await vi.waitFor(() => expect(renderedTerminal()?.closest("[inert]")).toBeTruthy());
+
+    await dispatchConfiguredShortcutWhenReady(window, { key: "j" });
+    await vi.waitFor(() => expect(renderedTerminal()?.closest("[inert]")).toBeNull());
+    await dispatchConfiguredShortcutWhenReady(window, { key: "j" });
+    await vi.waitFor(() => expect(renderedTerminal()).toBeNull());
   });
 
   it("promotes terminal-first shortcut threads so they render as terminal rows", async () => {

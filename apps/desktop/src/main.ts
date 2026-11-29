@@ -116,6 +116,7 @@ import {
   retainLiveBackendAfterShutdownFailure,
   requireWindowsBackendExit,
   runAfterDesktopShutdown,
+  shutdownDesktopServices,
   shouldDeferDesktopWindowClose,
   stopPosixBackendAndWait,
   stopWindowsBackendAndWait,
@@ -481,14 +482,14 @@ const userDataPath = resolveUserDataPath();
 app.setPath("userData", userDataPath);
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 
-// Remote shares usage and diagnostics by default; Settings turns both off.
-// Stable stays opt-in for product events and never runs diagnostics.
+// Stable and Remote share product events by default. Saved choices take precedence.
+// Stable never runs the release diagnostics sender.
 const productAnalytics = new ProductAnalytics({
   homeDir: BASE_DIR,
   channel: desktopFlavor === "beta" ? "beta" : desktopFlavor === "remote" ? "remote" : "stable",
   appVersion: app.getVersion(),
   platform: process.platform,
-  defaultEnabled: desktopFlavor === "remote",
+  defaultEnabled: desktopFlavor === "production" || desktopFlavor === "remote",
 });
 if (hasSingleInstanceLock) productAnalytics.initialize();
 
@@ -578,12 +579,14 @@ const AUTO_UPDATE_DIAGNOSTICS_TIMEOUT_MS = 2_800;
 // keychain, signature change, wedged SecurityAgent). Startup must not wait on
 // it: session cookies are disposable, a bricked launch is not.
 const BROWSER_SESSION_RESTORE_TIMEOUT_MS = 5_000;
+const BROWSER_SESSION_CHECKPOINT_TIMEOUT_MS = 2_000;
 // User-driven like the menu and renderer reasons, so it must not be filtered
 // out by the automatic-activity suppression a previous install failure arms.
 const UPDATE_CHECK_REASON_MIGRATION_RECOVERY = "migration recovery";
 const UPDATE_INSTALL_MARKER_FILE_NAME = "pending-update-install.json";
 const BACKEND_FORCE_KILL_DELAY_MS = 8_000;
 const BACKEND_SHUTDOWN_TIMEOUT_MS = 10_000;
+const DESKTOP_AUXILIARY_SHUTDOWN_TIMEOUT_MS = 5_000;
 // Provider finalizers stop every owned runtime concurrently, but POSIX leaves
 // extra headroom for the rest of the Effect scope to close cleanly.
 const POSIX_BACKEND_TERMINATE_DELAY_MS = 15_000;
@@ -3719,6 +3722,7 @@ async function stopBackendForUpdateInstall(
     updaterWindowToRestore = mainWindow;
     hideDesktopWindowForImmediateQuit();
   }
+  await cuaDriverHost?.suspend();
   await stopBackendAndWaitForExit();
   updateInstallPreparation.requireActive(attempt);
 }
@@ -5116,7 +5120,6 @@ function takeBackendProcessForShutdown(): ChildProcess.ChildProcess | null {
 }
 
 async function stopBackendAndWaitForExit(): Promise<void> {
-  await cuaDriverHost?.suspend();
   const child = takeBackendProcessForShutdown();
   if (!child) return;
   const backendChild = child;
@@ -5205,9 +5208,11 @@ async function shutdownDesktopRuntime(reason: string): Promise<void> {
   isQuitting = true;
   hideDesktopWindowForImmediateQuit();
   writeDesktopLogHeader(`${reason} shutdown start`);
-  const shutdown = runAfterDesktopShutdown(
-    stopBackendAndWaitForExit(),
-    async () => {
+  const shutdown = shutdownDesktopServices({
+    suspendNativeInput: () => cuaDriverHost?.suspend(),
+    stopBackend: stopBackendAndWaitForExit,
+    auxiliaryTimeoutMs: DESKTOP_AUXILIARY_SHUTDOWN_TIMEOUT_MS,
+    disposeDesktop: async () => {
       clearUpdateBackgroundBlurTimer();
       clearUpdateCheckTimeoutTimer();
       clearUpdatePollTimer();
@@ -5226,7 +5231,13 @@ async function shutdownDesktopRuntime(reason: string): Promise<void> {
           session.fromPartition(BROWSER_SESSION_PARTITION),
         ).dispose();
       }
-      await browserSessionRestore?.shutdown();
+      if (browserSessionRestore) {
+        await runBrowserSessionOperation(
+          browserSessionRestore,
+          "shutdown",
+          BROWSER_SESSION_CHECKPOINT_TIMEOUT_MS,
+        );
+      }
       restoreStdIoCapture?.();
       if (betaDiagnostics) {
         trackBetaDiagnostics("app.exit", { kind: "lifecycle" });
@@ -5240,8 +5251,7 @@ async function shutdownDesktopRuntime(reason: string): Promise<void> {
       backendLogSink?.close();
       desktopLogSink?.close();
     },
-    { runAfterShutdownFailure: true },
-  );
+  });
   desktopShutdownPromise = shutdown;
 
   try {
@@ -6520,28 +6530,32 @@ if (!hasSingleInstanceLock) {
   });
 }
 
-// Restores the imported browser session's cookies. Never rejects: a failure or timeout
-// leaves the browser without saved cookies, as before.
-async function restoreBrowserSession(restore: BrowserSessionRestore): Promise<void> {
+// An unavailable key store or cookie target must not block desktop startup or quit.
+async function runBrowserSessionOperation(
+  restore: BrowserSessionRestore,
+  operation: "initialize" | "shutdown",
+  timeoutMs: number,
+): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
   try {
-    let restoreTimer: NodeJS.Timeout | undefined;
-    try {
-      await Promise.race([
-        restore.initialize().finally(() => clearTimeout(restoreTimer)),
-        new Promise<never>((_, reject) => {
-          restoreTimer = setTimeout(
-            () => reject(new Error("Browser session restoration timed out.")),
-            BROWSER_SESSION_RESTORE_TIMEOUT_MS,
-          );
-        }),
-      ]);
-    } finally {
-      clearTimeout(restoreTimer);
-    }
+    await Promise.race([
+      restore[operation](),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          // A late operation must not replay cookies or certify a clean quit.
+          restore.dispose();
+          reject(new Error("Browser session operation timed out."));
+        }, timeoutMs);
+      }),
+    ]);
   } catch {
     console.warn(
-      "[Synara browser] Secure session restoration is unavailable; no saved session cookies were restored.",
+      operation === "initialize"
+        ? "[Synara browser] Secure session restoration did not complete."
+        : "[Synara browser] Could not save session cookies for the next launch.",
     );
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -6570,10 +6584,15 @@ async function bootstrap(browserNetworkGuardReady: Promise<void>): Promise<void>
     createCookieSessionBackend(BROWSER_SESSION_PARTITION),
     browserOsKeyStore,
   );
+  app.once("will-quit", () => browserSessionRestore?.dispose());
   // Saved cookies feed neither the backend nor the window, so they are restored while the
   // backend starts. Browser tools and the first window wait for them below, so no page in
   // the browser partition loads before they are back.
-  const browserSessionRestored = restoreBrowserSession(browserSessionRestore);
+  const browserSessionRestored = runBrowserSessionOperation(
+    browserSessionRestore,
+    "initialize",
+    BROWSER_SESSION_RESTORE_TIMEOUT_MS,
+  );
 
   registerIpcHandlers();
   // Apply the saved keep-awake preference at launch, before any window reports.

@@ -3082,22 +3082,22 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
   });
 
   describe("checkAntigravityProviderStatus", () => {
-    it.effect("rejects versions that predate --new-project support", () =>
+    it.effect("rejects versions that predate agy acp", () =>
       Effect.gen(function* () {
         const status = yield* checkAntigravityProviderStatus();
         assert.strictEqual(status.status, "error");
         assert.strictEqual(status.available, false);
-        assert.strictEqual(status.version, "1.0.11");
+        assert.strictEqual(status.version, "1.4.12");
         assert.strictEqual(
           status.message,
-          "Antigravity CLI 1.0.11 is too old for Synara. Upgrade to 1.0.12 or newer.",
+          "Antigravity CLI 1.4.12 is too old for Synara. Upgrade to 1.5.0 or newer.",
         );
       }).pipe(
         Effect.provide(
           mockSpawnerLayer((args) => {
             const joined = args.join(" ");
             if (joined === "--version") {
-              return { stdout: "Antigravity CLI 1.0.11\n", stderr: "", code: 0 };
+              return { stdout: "Antigravity CLI 1.4.12\n", stderr: "", code: 0 };
             }
             throw new Error(`Unexpected args: ${joined}`);
           }),
@@ -3112,7 +3112,7 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
         assert.strictEqual(status.status, "ready");
         assert.strictEqual(status.available, true);
         assert.strictEqual(status.authStatus, "authenticated");
-        assert.strictEqual(status.version, "1.1.2");
+        assert.strictEqual(status.version, "1.5.13");
       }).pipe(
         Effect.provide(
           mockSpawnerLayer((args, command, env) => {
@@ -3120,7 +3120,7 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
             assert.strictEqual(env?.AGY_CLI_DISABLE_AUTO_UPDATE, "true");
             const joined = args.join(" ");
             if (joined === "--version") {
-              return { stdout: "Antigravity CLI 1.1.2\n", stderr: "", code: 0 };
+              return { stdout: "Antigravity CLI 1.5.13\n", stderr: "", code: 0 };
             }
             if (joined === "models") {
               return {
@@ -3377,6 +3377,111 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
   });
 
   describe("checkDevinProviderStatus", () => {
+    it.effect("probes the curl-installed Devin CLI when Electron PATH is sparse", () =>
+      Effect.acquireUseRelease(
+        Effect.sync(() => {
+          const home = mkdtempSync(join(OS.tmpdir(), "synara-devin-health-"));
+          const localBin = join(home, ".local", "bin");
+          mkdirSync(localBin, { recursive: true });
+          const executable = join(localBin, "devin");
+          writeFileSync(executable, "#!/bin/sh\nexit 0\n");
+          chmodSync(executable, 0o755);
+          return { home, executable };
+        }),
+        ({ home, executable }) =>
+          Effect.gen(function* () {
+            if (process.platform === "win32") return;
+            yield* scopedEnv({
+              HOME: home,
+              PATH: "/usr/bin:/bin",
+              WINDSURF_API_KEY: undefined,
+              DEVIN_API_KEY: undefined,
+            });
+            let spawnedCommand: string | undefined;
+            const status = yield* makeCheckDevinProviderStatus(
+              undefined,
+              async () => undefined,
+            ).pipe(
+              Effect.provide(
+                Layer.succeed(
+                  ChildProcessSpawner.ChildProcessSpawner,
+                  ChildProcessSpawner.make((command) => {
+                    spawnedCommand = (command as unknown as { command: string }).command;
+                    return Effect.succeed(
+                      mockHandle({ stdout: "devin 3000.15.14\n", stderr: "", code: 0 }),
+                    );
+                  }),
+                ),
+              ),
+            );
+            assert.strictEqual(spawnedCommand, executable);
+            assert.strictEqual(status.status, "ready");
+            assert.strictEqual(status.available, true);
+            assert.strictEqual(status.version, "3000.15.14");
+          }),
+        ({ home }) => Effect.sync(() => rmSync(home, { recursive: true, force: true })),
+      ),
+    );
+
+    it.effect("allows a cold Devin CLI to finish its first version probe", () =>
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        const probe = yield* makeCheckDevinProviderStatus(undefined, async () => undefined).pipe(
+          Effect.provide(
+            Layer.succeed(
+              ChildProcessSpawner.ChildProcessSpawner,
+              ChildProcessSpawner.make(() =>
+                Deferred.succeed(started, undefined).pipe(
+                  Effect.andThen(
+                    Effect.succeed(
+                      mockHandle(
+                        { stdout: "devin 3000.14.30821\n", stderr: "", code: 0 },
+                        {
+                          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)).pipe(
+                            Effect.delay(Duration.seconds(12)),
+                          ),
+                        },
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Effect.forkChild,
+        );
+        yield* Deferred.await(started);
+        yield* TestClock.adjust(Duration.seconds(12));
+        const status = yield* Fiber.join(probe);
+        assert.strictEqual(status.status, "ready");
+        assert.strictEqual(status.available, true);
+        assert.strictEqual(status.version, "3000.14.30821");
+      }),
+    );
+
+    it.effect("keeps the first Devin CLI probe bounded when it never finishes", () =>
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        const probe = yield* makeCheckDevinProviderStatus(undefined, async () => undefined).pipe(
+          Effect.provide(
+            Layer.succeed(
+              ChildProcessSpawner.ChildProcessSpawner,
+              ChildProcessSpawner.make(() =>
+                Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
+              ),
+            ),
+          ),
+          Effect.forkChild,
+        );
+        yield* Deferred.await(started);
+        yield* TestClock.adjust(Duration.seconds(20));
+        const status = yield* Fiber.join(probe);
+        assert.strictEqual(status.status, "error");
+        assert.strictEqual(status.available, false);
+        assert.match(status.message ?? "", /Timed out while running command/);
+      }),
+    );
+
     it.effect("returns ready and authenticated when WINDSURF_API_KEY is present", () =>
       Effect.gen(function* () {
         yield* scopedEnv({ WINDSURF_API_KEY: "windsurf-test-key", DEVIN_API_KEY: undefined });
