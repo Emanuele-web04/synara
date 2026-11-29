@@ -580,13 +580,16 @@ pre-wrap` when the layer would collapse them. An IME composing text keeps every 
   else text. An SVG document (an optional XML prolog, comments and DOCTYPE, then one `<svg>`),
   tried after the embedded tree, is inserted as an SVG layer through the same sanitizing
   `insert_html`; a part outside the subset refuses the paste with the reason. The embedded tree
-  is untrusted: it must decode as canvas frames or layer trees, and reaches the server only
+  is untrusted: it must decode as canvas frames or layer trees, then the design content goes
   through `insert_html` and `set_frame_styles` (a pasted frame's shell is restored empty, then
   filled), the same sanitizing path as any insert. Pastes go inside the selected container
   (beside a selected text layer), with ⌘⇧V on top of the selection (and at its position when
   both are free) or with ⌘⇧R in its place; pasted frames land 40 px further each time, or on
   the selected frame with ⌘⇧V/⌘⇧R; with nothing selected a new frame holds the paste. Each
-  paste is one undo step. Assets do not travel between works.
+  paste is one undo step. When two works use the same Synara host, the clipboard identifies
+  referenced images and installed fonts by their source work and content hashes. The host
+  copies those assets before adding the design, remapping collisions in the destination.
+  The clipboard carries references only, and an unavailable source asset stops the paste.
 - **Commands:** the right-click menu on the canvas and in the layers panel: Select layer…
   (canvas: every unlocked layer under the pointer, deepest first), Rename, Copy, Paste (with
   Paste on top and Paste to replace in its submenu), Duplicate, Copy as, styles, select
