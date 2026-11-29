@@ -1,20 +1,23 @@
 import {
   SYNARA_GATEWAY_MAX_THREADS_PER_OPERATION,
+  SYNARA_GATEWAY_MAX_WAIT_MS,
   SYNARA_GATEWAY_MAX_THREADS_PER_TURN,
   ThreadId,
   ProjectId,
-  TurnId,
   type OrchestrationThreadShell,
   type ProviderKind,
 } from "@synara/contracts";
-import { Effect, Option } from "effect";
+import { Clock, Effect, Option } from "effect";
 
 import {
   isOrdinaryProjectRow,
   type SpaceAssignmentWorkspacePaths,
 } from "../orchestration/commandInvariants.ts";
 import type { ProjectionSnapshotQueryShape } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
-import type { ProjectionTurnRepositoryShape } from "../persistence/Services/ProjectionTurns.ts";
+import type {
+  ProjectionAgentWaitTarget,
+  ProjectionTurnRepositoryShape,
+} from "../persistence/Services/ProjectionTurns.ts";
 import type { ProviderDiscoveryServiceShape } from "../provider/Services/ProviderDiscoveryService.ts";
 import { SYNARA_HARNESS_POLICY_VERSION } from "./harnessPolicy.ts";
 import { mcpToolResultError, mcpToolResultJson } from "./protocol.ts";
@@ -52,6 +55,9 @@ import {
 
 const LIST_THREADS_DEFAULT_LIMIT = 50;
 const LIST_THREADS_MAX_LIMIT = 200;
+// Leave time for the progress response before the caller's 60-second tool deadline.
+const WAIT_PROGRESS_INTERVAL_MS = 30_000;
+const WAIT_SUMMARY_BUDGET_MS = 2_000;
 
 export interface ThreadReadToolsInput {
   readonly snapshotQuery: ProjectionSnapshotQueryShape;
@@ -204,7 +210,7 @@ export function makeThreadReadTools(input: ThreadReadToolsInput): ReadonlyArray<
           providers,
           limits: {
             maxThreadsPerOperation: SYNARA_GATEWAY_MAX_THREADS_PER_OPERATION,
-            maxWaitMs: 60_000,
+            maxWaitMs: SYNARA_GATEWAY_MAX_WAIT_MS,
             oneCreationPlanPerActiveTurn: false,
             maxThreadsPerActiveTurn: SYNARA_GATEWAY_MAX_THREADS_PER_TURN,
           },
@@ -411,7 +417,7 @@ export function makeThreadReadTools(input: ThreadReadToolsInput): ReadonlyArray<
     requiredCapability: "thread:read",
     definition: {
       name: "synara_wait_for_threads",
-      description: `Wait for the pinned turns of 1–20 Synara threads and return every outcome in input order. When results are required, keep calling until allTerminal is true, passing the returned runIds to each subsequent call. A timedOut response is progress, not completion; do not finish or ask the user to check again while required work is pending. Assistant summaries are capped at ${WAIT_THREAD_SUMMARY_MAX_CHARS} characters; use each result's readThread call to page the full transcript. Timeouts never retry, replace, cancel, or create work.`,
+      description: `Wait for the pinned turns of 1–20 Synara threads and return every outcome in input order. When results are required, keep calling until allTerminal is true, passing the returned runIds to each subsequent call. A timedOut response is progress, not completion; do not finish or ask the user to check again while required work is pending. Assistant summaries are capped at ${WAIT_THREAD_SUMMARY_MAX_CHARS} characters and can be omitted if collecting them takes too long. Use each result's readThread call to page the full transcript. Timeouts never retry, replace, cancel, or create work.`,
       inputSchema: {
         type: "object",
         properties: {
@@ -425,13 +431,14 @@ export function makeThreadReadTools(input: ThreadReadToolsInput): ReadonlyArray<
             type: "array",
             maxItems: SYNARA_GATEWAY_MAX_THREADS_PER_OPERATION,
             items: { type: ["string", "null"] },
-            description: "Optional pinned turn ids from a prior wait. Must match threadIds length.",
+            description:
+              "Optional pinned turn IDs from a prior wait. Keep null for a child with no provider turn ID yet. Must match threadIds length.",
           },
           timeoutMs: {
             type: "integer",
             minimum: 0,
-            maximum: 60_000,
-            description: "Long-poll duration; defaults to 30000ms.",
+            maximum: SYNARA_GATEWAY_MAX_WAIT_MS,
+            description: `Upper bound for this wait. Pending work returns progress after at most ${WAIT_PROGRESS_INTERVAL_MS}ms of polling.`,
           },
         },
         required: ["threadIds"],
@@ -451,110 +458,75 @@ export function makeThreadReadTools(input: ThreadReadToolsInput): ReadonlyArray<
         if (waitInput.runIds && waitInput.runIds.length !== waitInput.threadIds.length) {
           throw new ToolInputError('Argument "runIds" must have the same length as "threadIds".');
         }
-        const timeoutMs = waitInput.timeoutMs ?? 30_000;
-        const deadline = Date.now() + timeoutMs;
-        const pinned = yield* Effect.forEach(waitInput.threadIds, (threadId, index) =>
-          snapshotQuery.getThreadShellById(threadId).pipe(
-            Effect.mapError((error) => new ToolInputError(errorText(error))),
-            Effect.flatMap(
-              Option.match({
-                onNone: () =>
-                  Effect.fail(
-                    new GatewayToolError("thread_not_found", `Thread "${threadId}" was not found.`),
-                  ),
-                onSome: (thread) =>
-                  Effect.succeed({
-                    threadId,
-                    runId: waitInput.runIds?.[index] ?? thread.latestTurn?.turnId ?? null,
-                    shell: thread,
-                  }),
-              }),
-            ),
-          ),
+        const timeoutMs = Math.min(
+          waitInput.timeoutMs ?? WAIT_PROGRESS_INTERVAL_MS,
+          WAIT_PROGRESS_INTERVAL_MS,
         );
-
-        const initialStateByKey = new Map(
-          pinned.map((pin) => {
-            const shell = pin.shell;
-            return [
-              `${pin.threadId}\u0000${pin.runId ?? ""}`,
-              shell.latestTurn?.turnId === pin.runId ? shell.latestTurn.state : "pending",
-            ] as const;
-          }),
-        );
-        const readPinnedStates = () =>
-          projectionTurns
-            .getManyWaitSnapshot({
-              threadIds: pinned.map((pin) => ThreadId.makeUnsafe(pin.threadId)),
-              turns: pinned.flatMap((pin) =>
-                pin.runId === null
-                  ? []
-                  : [{ threadId: pin.threadId, turnId: TurnId.makeUnsafe(pin.runId) }],
-              ),
-            })
-            .pipe(
-              Effect.mapError((error) => new ToolInputError(errorText(error))),
-              Effect.flatMap((snapshot) => {
-                const existingThreadIds = new Set(snapshot.existingThreadIds);
-                const missing = pinned.find((pin) => !existingThreadIds.has(pin.threadId));
-                if (missing) {
-                  return Effect.fail(
-                    new GatewayToolError(
-                      "thread_not_found",
-                      `Thread "${missing.threadId}" was not found.`,
-                    ),
-                  );
-                }
-                const turnsByKey = new Map(
-                  snapshot.turns.map(
-                    (turn) => [`${turn.threadId}\u0000${turn.turnId}`, turn] as const,
+        const deadline = (yield* Clock.currentTimeMillis) + timeoutMs;
+        const targets: ProjectionAgentWaitTarget[] = waitInput.threadIds.map((threadId, index) => ({
+          threadId,
+          turnId: waitInput.runIds?.[index] ?? null,
+          pendingMessageId: null,
+        }));
+        const readPinnedStates = (resolveUnpinned: boolean) =>
+          Effect.gen(function* () {
+            const snapshots = yield* projectionTurns
+              .getManyAgentWaitSnapshots({ targets, resolveUnpinned })
+              .pipe(Effect.mapError((error) => new ToolInputError(errorText(error))));
+            return yield* Effect.forEach(targets, (target, index) => {
+              const snapshot = snapshots[index];
+              if (!snapshot) {
+                return Effect.fail(
+                  new GatewayToolError(
+                    "thread_not_found",
+                    `Thread "${target.threadId}" was not found.`,
                   ),
                 );
-                return Effect.succeed(
-                  pinned.map((pin) => {
-                    const state =
-                      pin.runId === null
-                        ? ("idle" as const)
-                        : (turnsByKey.get(`${pin.threadId}\u0000${pin.runId}`)?.state ??
-                          initialStateByKey.get(`${pin.threadId}\u0000${pin.runId}`) ??
-                          "pending");
-                    const terminal =
-                      state === "idle" ||
-                      state === "completed" ||
-                      state === "error" ||
-                      state === "interrupted";
-                    return {
-                      threadId: pin.threadId,
-                      runId: pin.runId,
-                      state,
-                      terminal,
-                      timedOut: false,
-                      summary: null as string | null,
-                      summaryTruncated: false,
-                      error: null as string | null,
-                      readThread: {
-                        tool: "synara_read_thread" as const,
-                        arguments: { threadId: pin.threadId },
-                      },
-                    };
-                  }),
-                );
-              }),
-            );
+              }
+              const runId = target.turnId ?? snapshot.turnId;
+              const pendingMessageId =
+                runId === null ? (target.pendingMessageId ?? snapshot.pendingMessageId) : null;
+              targets[index] = { ...target, turnId: runId, pendingMessageId };
+              // A pending request that disappeared without creating its own turn
+              // was cancelled or superseded. Do not switch to unrelated work.
+              const unresolvedState =
+                runId !== null ? "pending" : pendingMessageId !== null ? "interrupted" : "idle";
+              const state = snapshot.state ?? unresolvedState;
+              return Effect.succeed({
+                threadId: target.threadId,
+                runId,
+                state,
+                terminal: state !== "pending" && state !== "running",
+                timedOut: false,
+                summary: null as string | null,
+                summaryTruncated: false,
+                error: state === "error" ? (snapshot.error ?? "Turn failed.") : null,
+                readThread: {
+                  tool: "synara_read_thread" as const,
+                  arguments: { threadId: target.threadId },
+                },
+              });
+            });
+          });
 
-        let results = yield* readPinnedStates();
+        let results = yield* readPinnedStates(true);
         let pollDelayMs = 200;
-        while (results.some((result) => !result.terminal) && Date.now() < deadline) {
-          yield* Effect.sleep(Math.min(pollDelayMs, Math.max(1, deadline - Date.now())));
-          results = yield* readPinnedStates();
+        while (results.some((result) => !result.terminal)) {
+          const remainingMs = deadline - (yield* Clock.currentTimeMillis);
+          if (remainingMs <= 0) break;
+          yield* Effect.sleep(Math.min(pollDelayMs, remainingMs));
+          results = yield* readPinnedStates(false);
           pollDelayMs = Math.min(1_000, Math.ceil(pollDelayMs * 1.5));
         }
         const timedOut = results.some((result) => !result.terminal);
+        const summaryDeadline = (yield* Clock.currentTimeMillis) + WAIT_SUMMARY_BUDGET_MS;
         const finalResults = yield* Effect.forEach(results, (result) =>
           Effect.gen(function* () {
             if (!result.terminal || result.runId === null) {
               return { ...result, timedOut: !result.terminal && timedOut };
             }
+            const remainingMs = summaryDeadline - (yield* Clock.currentTimeMillis);
+            if (remainingMs <= 0) return result;
             const detail = yield* snapshotQuery.getThreadDetailById(result.threadId).pipe(
               Effect.mapError((error) => new ToolInputError(errorText(error))),
               Effect.flatMap(
@@ -569,24 +541,27 @@ export function makeThreadReadTools(input: ThreadReadToolsInput): ReadonlyArray<
                   onSome: Effect.succeed,
                 }),
               ),
+              Effect.timeoutOrElse({
+                duration: remainingMs,
+                onTimeout: () => Effect.succeed(null),
+              }),
             );
+            if (detail === null) return result;
             const assistantMessage = detail.messages.findLast(
               (message) => message.role === "assistant" && message.turnId === result.runId,
             );
             const summary = summarizeWaitThreadText(assistantMessage?.text);
             return {
               ...result,
-              timedOut: false,
               summary: summary.summary,
               summaryTruncated: summary.truncated,
-              error:
-                result.state === "error" ? (detail.session?.lastError ?? "Turn failed.") : null,
+              error: result.state === "error" ? (detail.session?.lastError ?? result.error) : null,
             };
           }),
         );
         return mcpToolResultJson({
           callerThreadId: context.callerThreadId,
-          runIds: pinned.map((pin) => pin.runId),
+          runIds: finalResults.map((result) => result.runId),
           allTerminal: finalResults.every((result) => result.terminal),
           timedOut,
           threads: finalResults,

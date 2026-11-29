@@ -33,7 +33,8 @@ export function DiffWorkerPoolProvider({ children }: { children?: ReactNode }) {
   const diffThemeName = resolveDiffThemeName(resolvedTheme);
   const cores =
     typeof navigator === "undefined" ? 4 : Math.max(1, navigator.hardwareConcurrency || 4);
-  const workerPoolSize = Math.max(2, Math.min(6, Math.floor(cores / 2)));
+  // Cap per-worker highlighter memory while preserving the smaller pools.
+  const workerPoolSize = Math.max(2, Math.min(4, Math.floor(cores / 2)));
 
   return (
     <WorkerPoolContextProvider
