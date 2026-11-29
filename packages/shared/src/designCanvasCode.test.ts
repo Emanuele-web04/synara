@@ -73,6 +73,20 @@ const at = (node: Rendered, ...path: number[]): Rendered =>
 const childCount = (node: Rendered) => (typeof node === "string" ? 0 : node.children.length);
 
 describe("canvasNodeToReact", () => {
+  it("keeps Canvas box sizing on descendants without a global CSS reset", () => {
+    const frame = frameOf(
+      ["outer"],
+      [
+        element("outer", "div", {}, ["implicit", "explicit"]),
+        element("implicit", "div", { style: "width:100px;padding:20px" }),
+        element("explicit", "div", { style: "width:100px;padding:20px;box-sizing:content-box" }),
+      ],
+    );
+    const exported = render(exportCode(frame, null));
+    expect(at(exported, 0, 0)).toMatchObject({ props: { style: { boxSizing: "border-box" } } });
+    expect(at(exported, 0, 1)).toMatchObject({ props: { style: { boxSizing: "content-box" } } });
+  });
+
   it("wraps the JSX in a default-exported component with a dated header", () => {
     expect(exportCode(frameOf(["box"], [element("box", "div")]), "box")).toBe(
       [
@@ -104,7 +118,7 @@ describe("canvasNodeToReact", () => {
       "box",
     );
     expect(code).toContain(
-      "<span style={{ '--accent': '#f00', backgroundColor: '#fff', fontWeight: 600, lineHeight: 1.4, margin: '0 auto', opacity: 0.5, WebkitLineClamp: 2, zIndex: 2 }} />",
+      "<span style={{ '--accent': '#f00', backgroundColor: '#fff', boxSizing: 'border-box', fontWeight: 600, lineHeight: 1.4, margin: '0 auto', opacity: 0.5, WebkitLineClamp: 2, zIndex: 2 }} />",
     );
   });
 
@@ -120,7 +134,9 @@ describe("canvasNodeToReact", () => {
       "box",
     );
     // React applies keys in order, so `inset` must come before the `bottom` that overrides it.
-    expect(code).toContain("<div style={{ inset: '0', bottom: 'auto', padding: '8px' }} />");
+    expect(code).toContain(
+      "<div style={{ inset: '0', bottom: 'auto', boxSizing: 'border-box', padding: '8px' }} />",
+    );
   });
 
   it("makes a copied layer the root: positioning dropped, inherited text styles carried", () => {
@@ -152,7 +168,7 @@ describe("canvasNodeToReact", () => {
     expect(exportCode(frame, null)).toContain(
       [
         "    <div style={{ background: '#0a0a0a', boxSizing: 'border-box', display: 'flex', gap: '12px', height: '300px', overflow: 'hidden', position: 'relative', width: '400px' }}>",
-        "      <div />",
+        "      <div style={{ boxSizing: 'border-box' }} />",
         "    </div>",
       ].join("\n"),
     );
@@ -180,9 +196,15 @@ describe("canvasNodeToReact", () => {
       ],
     );
     const code = exportCode(frame, null);
-    expect(code).toContain('<img className="logo" src="synara-asset:logo" alt="" />');
-    expect(code).toContain('<label htmlFor="email" tabIndex="0" aria-label="Email">');
-    expect(code).toContain('<input type="checkbox" defaultChecked defaultValue="yes" />');
+    expect(code).toContain(
+      '<img className="logo" src="synara-asset:logo" alt="" style={{ boxSizing: \'border-box\' }} />',
+    );
+    expect(code).toContain(
+      '<label htmlFor="email" tabIndex="0" aria-label="Email" style={{ boxSizing: \'border-box\' }}>',
+    );
+    expect(code).toContain(
+      '<input type="checkbox" defaultChecked defaultValue="yes" style={{ boxSizing: \'border-box\' }} />',
+    );
     expect(code).not.toMatch(/data-name|data-locked|data-hidden|Hidden copy/);
   });
 
@@ -262,7 +284,7 @@ describe("canvasNodeToReact", () => {
     const code = exportCode(frame, "p");
     expect(parseErrors(code)).toEqual([]);
     expect(code).toContain(
-      `Ship <span style={{ color: '#2f6f4e', fontWeight: 700 }}>twice as fast</span>{" & "}<span style={{ fontStyle: 'italic' }}>{"{safely}"}</span> today`,
+      `Ship <span style={{ boxSizing: 'border-box', color: '#2f6f4e', fontWeight: 700 }}>twice as fast</span>{" & "}<span style={{ boxSizing: 'border-box', fontStyle: 'italic' }}>{"{safely}"}</span> today`,
     );
     const rendered = render(code);
     expect(rendered).toMatchObject({ tag: "p" });
@@ -290,7 +312,7 @@ describe("canvasNodeToReact", () => {
     const code = exportCode(frame, null, "tailwind");
     expect(parseErrors(code)).toEqual([]);
     expect(code).toContain(
-      `<div className="card flex flex-col items-center justify-between gap-[8px] py-[12px] px-[16px] my-0 mx-auto w-full h-[24px] rounded-[8px] bg-[#fff] text-[#111] text-[14px] font-semibold leading-[20px] tracking-[0.02em] font-['Inter',sans-serif] shadow-[0_1px_2px_rgba(0,0,0,0.1)] border-[1px] border-solid border-[#e5e5e5] opacity-[0.5]" style={{ transform: 'rotate(4deg)' }} />`,
+      `<div className="card flex flex-col items-center justify-between gap-[8px] py-[12px] px-[16px] my-0 mx-auto w-full h-[24px] rounded-[8px] bg-[#fff] text-[#111] text-[14px] font-semibold leading-[20px] tracking-[0.02em] font-['Inter',sans-serif] shadow-[0_1px_2px_rgba(0,0,0,0.1)] border-[1px] border-solid border-[#e5e5e5] opacity-[0.5] box-border" style={{ transform: 'rotate(4deg)' }} />`,
     );
     expect(code).toContain(
       `<div className="w-[400px] h-[300px] relative overflow-hidden bg-[#fff] box-border">`,
@@ -309,7 +331,7 @@ describe("canvasNodeToReact", () => {
       ],
     );
     expect(exportCode(frame, "box", "tailwind")).toContain(
-      `<div className="w-[24px]" style={{ background: 'linear-gradient(red, blue)', backgroundColor: '#fff', fontFamily: '"Odd_Name"' }} />`,
+      `<div className="w-[24px] box-border" style={{ background: 'linear-gradient(red, blue)', backgroundColor: '#fff', fontFamily: '"Odd_Name"' }} />`,
     );
   });
   it("exports inline SVG with React's attribute names, its title and per-SVG gradient IDs", () => {

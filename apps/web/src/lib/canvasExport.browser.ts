@@ -87,6 +87,16 @@ it("excludes hidden frames from whole-page screenshots and their bounds", async 
   expect(result).toMatchObject({ width: visible.width + 64, height: visible.height + 64 });
 });
 
+it("caps a wide whole-page screenshot by its longest side", async () => {
+  const wide = { ...page, frames: [{ ...page.frames[0]!, width: 4096, height: 100 }] };
+  const result = await answerCanvasRenderRequest(
+    request({ frameId: null, maxSide: 1600 }),
+    wide,
+    [],
+  );
+  expect(result).toMatchObject({ width: 1600, height: 63 });
+});
+
 it("measures layer boxes in frame pixels, off screen, skipping text and hidden layers", async () => {
   const result = await answerCanvasRenderRequest(
     request({ maxSide: 64, measure: { layerIds: ["button", "label", "hidden", "missing"] } }),

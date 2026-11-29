@@ -692,7 +692,7 @@ function preserves(tag: string, styles: ReadonlyMap<string, string>, inherited: 
 }
 
 function rootExtras(styles: Styles, hasText: boolean): void {
-  const extras: [string, string][] = [["box-sizing", "border-box"]];
+  const extras: [string, string][] = [];
   if (hasText)
     extras.push(
       ["-webkit-font-smoothing", "antialiased"],
@@ -763,6 +763,7 @@ export function canvasNodeToReact(input: {
     styles: Styles,
     svg: ((id: string) => string) | null = null,
   ): string => {
+    if (!styles.has("box-sizing")) styles.set("box-sizing", "border-box");
     const { classes, inline } =
       flavor === "tailwind" ? tailwind(styles) : { classes: [], inline: styles };
     const className = [...(attributes.class?.split(/\s+/) ?? []), ...classes].filter(Boolean);

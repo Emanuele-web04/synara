@@ -137,13 +137,13 @@ async function pagePng(
   page: CanvasPage,
   assets: readonly LoadedCanvasAsset[],
   maxPixels: number,
+  maxSide = MAX_PAGE_SIDE,
 ): Promise<{ png: Blob; bounds: PageBounds }> {
   const frames = page.frames.filter((frame) => frame.hidden !== true);
   const bounds = pageBounds(frames);
   const scale = Math.min(
     1,
-    MAX_PAGE_SIDE / bounds.width,
-    MAX_PAGE_SIDE / bounds.height,
+    Math.min(MAX_PAGE_SIDE, maxSide) / Math.max(bounds.width, bounds.height),
     Math.sqrt(maxPixels / (bounds.width * bounds.height)),
   );
   const canvas = document.createElement("canvas");
@@ -563,7 +563,7 @@ export async function answerCanvasRenderRequest(
     const factor = Math.min(event.scale ?? 2, event.maxSide / Math.max(box.width, box.height));
     blob = await exportCanvasRegionPng(frame, assets, box, factor);
   } else if (frame) blob = await exportCanvasFramePng(frame, assets, event.maxSide, event.scale);
-  else blob = await exportCanvasPagePng(page, assets, event.maxSide * event.maxSide);
+  else blob = (await pagePng(page, assets, event.maxSide * event.maxSide, event.maxSide)).png;
   const png = await blobToBase64(blob);
   const bitmap = await createImageBitmap(blob);
   const size = { width: bitmap.width, height: bitmap.height };

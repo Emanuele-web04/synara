@@ -1495,7 +1495,7 @@ it("writes, reads, finds, exports and retexts styled spans as one text block", a
     await invoke("synara_read_design_code", { ...page, frameId: "card", layerId: block.id }),
   );
   expect(code).toContain(
-    "Ship <span style={{ color: '#2f6f4e', fontWeight: 700 }}>twice as fast</span> today",
+    "Ship <span style={{ boxSizing: 'border-box', color: '#2f6f4e', fontWeight: 700 }}>twice as fast</span> today",
   );
 
   // Editing one range's text keeps the block and its span; the activity names the block.
