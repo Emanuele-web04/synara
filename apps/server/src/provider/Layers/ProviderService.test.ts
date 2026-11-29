@@ -11770,11 +11770,11 @@ idleLruCap.layer("ProviderServiceLive idle LRU runtime cap", (it) => {
     () =>
       Effect.gen(function* () {
         const provider = yield* ProviderService;
-        const t1 = asThreadId("thread-lru-1");
-        const t2 = asThreadId("thread-lru-2");
-        const t3 = asThreadId("thread-lru-3");
+        const oldestThread = asThreadId("thread-lru-1");
+        const middleThread = asThreadId("thread-lru-2");
+        const newestThread = asThreadId("thread-lru-3");
 
-        for (const threadId of [t1, t2, t3]) {
+        for (const threadId of [oldestThread, middleThread, newestThread]) {
           yield* provider.startSession(threadId, {
             provider: "codex",
             threadId,
@@ -11796,26 +11796,26 @@ idleLruCap.layer("ProviderServiceLive idle LRU runtime cap", (it) => {
           });
         }
 
-        // t1 (oldest idle) must be stopped promptly while t2 and t3 remain warm.
+        // Stop the oldest idle session promptly and leave the two newer sessions warm.
         yield* waitUntilEffect(
-          () => idleLruCap.codex.adapter.hasSession(t1).pipe(Effect.map((has) => !has)),
+          () => idleLruCap.codex.adapter.hasSession(oldestThread).pipe(Effect.map((has) => !has)),
           1_000,
           10,
           "oldest idle provider runtime hibernated",
         );
-        assert.isTrue(yield* idleLruCap.codex.adapter.hasSession(t2));
-        assert.isTrue(yield* idleLruCap.codex.adapter.hasSession(t3));
+        assert.isTrue(yield* idleLruCap.codex.adapter.hasSession(middleThread));
+        assert.isTrue(yield* idleLruCap.codex.adapter.hasSession(newestThread));
 
-        // Sending a new turn to hibernated t1 transparently recovers it.
+        // Sending a turn to the hibernated thread transparently recovers it.
         const resumed = yield* provider.sendTurn({
-          threadId: t1,
+          threadId: oldestThread,
           input: "resume after hibernate",
           attachments: [],
         });
         assert.isDefined(resumed.turnId);
-        assert.isTrue(yield* idleLruCap.codex.adapter.hasSession(t1));
+        assert.isTrue(yield* idleLruCap.codex.adapter.hasSession(oldestThread));
 
-        for (const threadId of [t1, t2, t3]) {
+        for (const threadId of [oldestThread, middleThread, newestThread]) {
           yield* provider.stopSession({ threadId }).pipe(Effect.ignore);
         }
       }),

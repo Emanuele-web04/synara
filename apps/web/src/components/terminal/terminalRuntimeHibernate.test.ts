@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { TerminalEvent } from "@synara/contracts";
+import type { TerminalEvent, TerminalSessionSnapshot } from "@synara/contracts";
 
 const hoisted = vi.hoisted(() => {
   const terminals: Array<{
@@ -425,8 +425,8 @@ describe("terminalRuntime hibernate and resume", () => {
 
   it("retains snapshot recovery across failed RPCs and retries when concurrent output invalidates an in-flight snapshot", async () => {
     const entry = createRuntimeEntry({
-      runtimeKey: "t3::default",
-      threadId: "t3",
+      runtimeKey: "thread-three::default",
+      threadId: "thread-three",
       terminalId: "default",
       terminalLabel: "Terminal",
       cwd: "/tmp",
@@ -448,7 +448,7 @@ describe("terminalRuntime hibernate and resume", () => {
 
     // Overflow while hidden
     updateRuntimeViewState(entry, { autoFocus: false, isVisible: false });
-    emitOutput("t3", "default", "y".repeat(150_000));
+    emitOutput("thread-three", "default", "y".repeat(150_000));
     expect(entry.needsSnapshotReconcileOnShow).toBe(true);
 
     // First show fails RPC -> recovery flag must stay armed
@@ -473,9 +473,9 @@ describe("terminalRuntime hibernate and resume", () => {
     expect(hoisted.openApi).toHaveBeenCalledTimes(2);
 
     // Concurrent output bumps outputEventVersion mid-flight
-    emitOutput("t3", "default", "concurrent-live-chunk\r\n");
+    emitOutput("thread-three", "default", "concurrent-live-chunk\r\n");
     resolveFirst({
-      threadId: "t3",
+      threadId: "thread-three",
       terminalId: "default",
       cwd: "/tmp",
       status: "running",
@@ -494,5 +494,68 @@ describe("terminalRuntime hibernate and resume", () => {
     expect(entry.needsSnapshotReconcileOnShow).toBe(false);
 
     disposeRuntimeEntry(entry);
+  });
+  it("never replaces live output with an invalidated snapshot after repeated recovery attempts", async () => {
+    vi.useFakeTimers();
+    window.setTimeout = globalThis.setTimeout.bind(globalThis);
+    window.clearTimeout = globalThis.clearTimeout.bind(globalThis);
+    const entry = createRuntimeEntry({
+      runtimeKey: "t4::default",
+      threadId: "t4",
+      terminalId: "default",
+      terminalLabel: "Terminal",
+      cwd: "/tmp",
+      callbacks: {
+        onSessionExited: vi.fn(),
+        onTerminalMetadataChange: vi.fn(),
+        onTerminalActivityChange: vi.fn(),
+      },
+    });
+    try {
+      const container = makeFakeElement();
+      body.append(container);
+      attachRuntimeToContainer(
+        entry,
+        { autoFocus: false, isVisible: true },
+        container as unknown as HTMLDivElement,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      const initial: TerminalSessionSnapshot = await hoisted.openApi.mock.results[0]!.value;
+      const terminal = hoisted.terminals[0]!;
+      terminal.write.mockClear();
+      hoisted.openApi.mockClear();
+
+      const obsoleteHistory = "stale history without the latest output\r\n";
+      const liveOutput = ["1", "2", "3", "4"].map((n) => `new-live-chunk-${n}\r\n`);
+      const fullHistory = "resumed hidden history\r\n" + liveOutput.join("");
+      const attempts = liveOutput.map(() => {
+        let resolve!: (snapshot: TerminalSessionSnapshot) => void;
+        const promise = new Promise<TerminalSessionSnapshot>((complete) => {
+          resolve = complete;
+        });
+        return { promise, resolve };
+      });
+      for (const attempt of attempts) hoisted.openApi.mockReturnValueOnce(attempt.promise);
+      hoisted.openApi.mockResolvedValueOnce({ ...initial, history: fullHistory });
+
+      updateRuntimeViewState(entry, { autoFocus: false, isVisible: false });
+      emitOutput("t4", "default", "x".repeat(150_000));
+      updateRuntimeViewState(entry, { autoFocus: false, isVisible: true });
+
+      for (const [i, attempt] of attempts.entries()) {
+        expect(hoisted.openApi).toHaveBeenCalledTimes(i + 1);
+        emitOutput("t4", "default", liveOutput[i]!);
+        attempt.resolve({ ...initial, history: obsoleteHistory });
+        await vi.advanceTimersByTimeAsync(0);
+      }
+
+      expect(terminal.write).not.toHaveBeenCalledWith(obsoleteHistory, expect.any(Function));
+      await vi.advanceTimersByTimeAsync(500);
+      expect(terminal.write).toHaveBeenCalledWith(fullHistory, expect.any(Function));
+      expect(hoisted.openApi).toHaveBeenCalledTimes(5);
+    } finally {
+      disposeRuntimeEntry(entry);
+      vi.useRealTimers();
+    }
   });
 });

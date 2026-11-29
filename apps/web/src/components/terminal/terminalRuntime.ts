@@ -65,6 +65,7 @@ const WRITE_BATCH_MAX_LATENCY_MS = 50;
 const HIDDEN_OUTPUT_BUFFER_MAX_BYTES = 131_072;
 const LINK_MATCH_CACHE_LIMIT = 512;
 const OPEN_SNAPSHOT_RECONCILE_DELAY_MS = 250;
+const MAX_IMMEDIATE_SNAPSHOT_RECOVERY_RETRIES = 3;
 const TERMINAL_TEXT_ENCODER = new TextEncoder();
 const TERMINAL_PARKING_CONTAINER_ID = "synara-terminal-parking";
 
@@ -805,21 +806,27 @@ function reconcileTerminalSnapshot(
       }
 
       if (entry.outputEventVersion !== outputEventVersionAtRequest) {
-        // When recovering from a discarded hidden output gap, concurrent output
-        // must not silently drop recovery: retry while the terminal stays visible
-        // (or keep `needsSnapshotReconcileOnShow` armed if hidden again).
-        if (recoverHiddenGap && entry.needsSnapshotReconcileOnShow) {
-          if (isEntryActivelyVisible(entry) && attempt < 3) {
+        // Replaying a superseded snapshot would erase live output received after it.
+        if (
+          recoverHiddenGap &&
+          entry.needsSnapshotReconcileOnShow &&
+          isEntryActivelyVisible(entry)
+        ) {
+          if (attempt < MAX_IMMEDIATE_SNAPSHOT_RECOVERY_RETRIES) {
             reconcileTerminalSnapshot(entry, { recoverHiddenGap: true, attempt: attempt + 1 });
+          } else {
+            window.setTimeout(() => {
+              if (
+                entry.snapshotReconcileRequestId === requestId &&
+                entry.needsSnapshotReconcileOnShow &&
+                isEntryActivelyVisible(entry)
+              ) {
+                reconcileTerminalSnapshot(entry, { recoverHiddenGap: true, attempt });
+              }
+            }, OPEN_SNAPSHOT_RECONCILE_DELAY_MS);
           }
-          // After bounded retries under continuous live output, still replay the
-          // authoritative snapshot below so discarded hidden history is restored.
-          if (attempt < 3) {
-            return;
-          }
-        } else {
-          return;
         }
+        return;
       }
       if (snapshot.status === "error" || snapshot.status === "exited") {
         replaySnapshot(entry, snapshot, () => {
