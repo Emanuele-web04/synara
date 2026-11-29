@@ -130,6 +130,7 @@ import {
 import { useProjectRunStore } from "../projectRunStore";
 import { dockTerminalThreadId } from "../lib/dockTerminalScope";
 import { TaskCompletionNotifications } from "../notifications/taskCompletion";
+import { CanvasEventBridge } from "../components/canvas/useCanvasLibrary";
 import { useWorkspacePathsStore } from "../workspacePathsStore";
 import {
   isThreadDetailRetained,
@@ -202,6 +203,7 @@ import { useProviderStatusRefresh } from "../hooks/useProviderStatusRefresh";
 import { resolveSplitViewThreadIds, selectSplitView, useSplitViewStore } from "../splitViewStore";
 import { useRightDockStore } from "../rightDockStore";
 import {
+  canvasDockHostId,
   GITHUB_INBOX_DOCK_HOST_ID,
   resolveVisibleDockSidechatThreadIds,
 } from "../rightDockStore.logic";
@@ -409,6 +411,8 @@ function RootRouteView() {
           {!readWorkspaceFrame() && <HostDiscoverabilityPrompt />}
           {!readWorkspaceFrame() && <GlobalWhatsNewSurface />}
           <TaskCompletionNotifications />
+          {/* Subscribes only while the host serves the canvas (Synara Pro). */}
+          <CanvasEventBridge />
           <QueuedComposerDrainCoordinator />
           <NewThreadDefaultsSyncCoordinator />
           {!readWorkspaceFrame() && (
@@ -1342,6 +1346,7 @@ function EventRouter() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const pathname = useCommittedPathname();
+  const canvasWorkId = useParams({ strict: false, select: (params) => params.workId ?? null });
   const routeThreadId = useParams({
     strict: false,
     select: (params) => (params.threadId ? ThreadId.makeUnsafe(params.threadId) : null),
@@ -1373,10 +1378,12 @@ function EventRouter() {
         dockStateByThreadId,
         hostThreadIds: isGitHubInboxRoute
           ? [...hostThreadIds, GITHUB_INBOX_DOCK_HOST_ID]
-          : hostThreadIds,
+          : canvasWorkId
+            ? [...hostThreadIds, canvasDockHostId(canvasWorkId)]
+            : hostThreadIds,
       }),
     ],
-    [dockStateByThreadId, hostThreadIds, isGitHubInboxRoute, routeSearch.view],
+    [canvasWorkId, dockStateByThreadId, hostThreadIds, isGitHubInboxRoute, routeSearch.view],
   );
   const retainedThreadIds = useRetainedThreadDetailIds();
   const serverThreadIdSet = useMemo(() => new Set(serverThreadIds), [serverThreadIds]);

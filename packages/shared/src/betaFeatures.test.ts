@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  BETA_ONLY_FEATURES,
+  DESIGN_CANVAS_BETA_FEATURE,
   desktopFlavorFromBundleId,
   desktopFlavorFromProtocol,
   GROUPS_BETA_FEATURE,
@@ -50,6 +52,21 @@ describe("isBetaFeatureEnabled", () => {
       "unknown",
     ] as const) {
       expect(isBetaFeatureEnabled(GROUPS_BETA_FEATURE, flavor)).toBe(true);
+    }
+  });
+
+  it("ships Canvas in Stable and every other flavor (Synara Pro gates it, not the flavor)", () => {
+    expect(BETA_ONLY_FEATURES).not.toContain(DESIGN_CANVAS_BETA_FEATURE);
+    for (const flavor of [
+      "production",
+      "beta",
+      "remote",
+      "development",
+      "canary",
+      "cua",
+      "unknown",
+    ] as const) {
+      expect(isBetaFeatureEnabled(DESIGN_CANVAS_BETA_FEATURE, flavor)).toBe(true);
     }
   });
 

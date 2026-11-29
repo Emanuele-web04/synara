@@ -169,6 +169,7 @@ export const BELL_ICON_NAME = "notes";
 export const BellIcon: LucideIcon = centralIconWrapper(BELL_ICON_NAME);
 export const EllipsisIcon = adaptIcon(IconDots);
 export const EyeIcon = adaptIcon(IconEye);
+export const LayersIcon: LucideIcon = centralIconWrapper("layers-three");
 // Markdown Source/Preview toggle glyphs, sourced from the Central set so the
 // file-preview header controls share one visual language with the rest of the
 // chrome (raw source = code brackets, rendered preview = open eye).
@@ -408,4 +409,106 @@ export {
   SquareTerminalIcon as TerminalIcon,
   // Merged pull requests (the PR-state glyph); merge *actions* keep GitMergeIcon.
   WorkflowCircle06Icon as GitMergedSimpleIcon,
+} from "./hugeicons";
+
+// The design canvas: its glyph wherever the canvas is named (rail, sidebar, chat header, dock tab,
+// library, chat cards), the toolbar's tools, the layers panel's rows and flags, the inspector's
+// field labels and actions, comments, the library's views, and the page icons. Concepts the app
+// already draws with a Hugeicon (folder, plus, more, expand/collapse, the side-panel toggles) use
+// those exports above (Hugeicons, inlined).
+export {
+  PaintBoardIcon as CanvasIcon,
+  Cursor01Icon as CursorIcon,
+  HandIcon,
+  FrameIcon as FrameToolIcon,
+  RectangularIcon as RectangleIcon,
+  TextIcon as TextToolIcon,
+  Image01Icon as ImageIcon,
+  Comment01Icon as CommentIcon,
+  Undo03Icon as UndoIcon,
+  Redo03Icon as RedoIcon,
+  // Inline SVG layers and the Vector page icon.
+  PenTool03Icon as VectorIcon,
+  ViewIcon as VisibleIcon,
+  ViewOffSlashIcon as HiddenIcon,
+  SquareLock02Icon as LockIcon,
+  SquareUnlock02Icon as UnlockIcon,
+  ArrowShrinkIcon as ResizeToFitIcon,
+  ArrowExpandIcon as ResizeToFillIcon,
+  AlignLeftIcon,
+  AlignHorizontalCenterIcon,
+  AlignRightIcon,
+  AlignTopIcon,
+  AlignVerticalCenterIcon,
+  AlignBottomIcon,
+  Rotate01Icon as RotationIcon,
+  Rotate360Icon as Rotate90Icon,
+  ArrowRight02Icon as FlexRowIcon,
+  ArrowDown02Icon as FlexColumnIcon,
+  ArrowDown02Icon as UnderlineOffsetIcon,
+  CornerDownLeftIcon as FlexWrapIcon,
+  SeparatorVerticalIcon as GapHorizontalIcon,
+  SeparatorHorizontalIcon as GapVerticalIcon,
+  ArrowHorizontalIcon as PaddingHorizontalIcon,
+  // The cursor while a number field's label is dragged to scrub its value.
+  ArrowHorizontalIcon as ScrubCursorIcon,
+  ArrowVerticalIcon as PaddingVerticalIcon,
+  ArrowLeftToLineIcon as PaddingLeftIcon,
+  ArrowUpToLineIcon as PaddingTopIcon,
+  ArrowRightToLineIcon as PaddingRightIcon,
+  ArrowDownToLineIcon as PaddingBottomIcon,
+  // Per-side padding, shadow spread and outline offset.
+  ArrowAllDirectionIcon as AllSidesIcon,
+  SquareRoundCornerIcon as CornerRadiusIcon,
+  BorderNone02Icon as IndividualCornersIcon,
+  SolidLine01Icon as StrokeWidthIcon,
+  TextFontIcon as FontSizeIcon,
+  ParagraphSpacingIcon as LineHeightIcon,
+  LetterSpacingIcon,
+  TextAlignLeftIcon,
+  TextAlignCenterIcon,
+  TextAlignRightIcon,
+  TextAlignJustifyCenterIcon as TextAlignJustifyIcon,
+  AlignBoxTopCenterIcon as TextAlignTopIcon,
+  AlignBoxMiddleCenterIcon as TextAlignMiddleIcon,
+  AlignBoxBottomCenterIcon as TextAlignBottomIcon,
+  ParagraphIcon as TextFormattingIcon,
+  BlurIcon,
+  ColorPickerIcon as EyedropperIcon,
+  Cancel01Icon,
+  Copy01Icon,
+  Tick02Icon,
+  CheckmarkCircle02Icon as ResolveIcon,
+  // Restore a turn's changes, reopen a resolved comment.
+  UndoIcon as RestoreIcon,
+  MinusSignIcon,
+  DragDropVerticalIcon,
+  StarIcon as FavoriteIcon,
+  ArrowUp02Icon as SendIcon,
+  ArrowLeft02Icon as BackIcon,
+  FilterIcon as FunnelIcon,
+  UserIcon as PersonIcon,
+  BotIcon as AgentBotIcon,
+  GridViewIcon,
+  LeftToRightListBulletIcon as ListViewIcon,
+  PencilLineIcon,
+  TableIcon,
+  Presentation01Icon as SlidesIcon,
+  Route01Icon as PlanIcon,
+  ColorsIcon as SwatchIcon,
+  ChartColumnIcon as BarChartIcon,
+  ChartLineData01Icon as LineChartIcon,
+  PieChartIcon,
+  SmartPhone01Icon as PhoneIcon,
+  DashboardSquare01Icon as DashboardIcon,
+  ComponentIcon as ComponentsIcon,
+  SparklesIcon,
+  Archive02Icon as ArchiveBoxIcon,
+  File02Icon as PageIcon,
+  Delete02Icon as DeleteIcon,
+  PencilEdit02Icon as RenameIcon,
+  // Open the docked canvas at full size, and back to the chat's pane: diagonal arrows, unlike
+  // the dock's own maximize (PanelExpandIcon).
+  ArrowExpand01Icon as OpenFullSizeIcon,
+  ArrowShrink02Icon as CollapseToPaneIcon,
 } from "./hugeicons";

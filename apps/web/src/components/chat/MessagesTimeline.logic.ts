@@ -209,13 +209,17 @@ export function capOpenWorkEntryRenderChunks(
   };
 }
 
-// Entries a standalone work row lists. Thread-creation milestones belong to the
+// Entries a standalone work row lists. Thread-creation and canvas milestones belong to the
 // end-of-turn recap; handoff dividers and turn failures render on their own.
 export function standaloneWorkGroupListEntries(
   entries: ReadonlyArray<WorkLogEntry>,
 ): WorkLogEntry[] {
   return entries.filter(
-    (entry) => !entry.synaraThreadCreation && !entry.providerHandoff && !entry.turnFailure,
+    (entry) =>
+      !entry.synaraThreadCreation &&
+      !entry.canvasTurn &&
+      !entry.providerHandoff &&
+      !entry.turnFailure,
   );
 }
 
@@ -227,7 +231,9 @@ function isGenericFileChangeEntry(entry: WorkLogEntry): boolean {
 // A file change without file names is dropped once the group holds one: the
 // turn's edited-files list names those files instead.
 export function inlineWorkGroupListEntries(entries: ReadonlyArray<WorkLogEntry>): WorkLogEntry[] {
-  const displayEntries = entries.filter((entry) => !entry.synaraThreadCreation);
+  const displayEntries = entries.filter(
+    (entry) => !entry.synaraThreadCreation && !entry.canvasTurn,
+  );
   const hasGenericFileChangeEntry = displayEntries.some(
     (entry) => entry.tone === "tool" && isGenericFileChangeEntry(entry),
   );
