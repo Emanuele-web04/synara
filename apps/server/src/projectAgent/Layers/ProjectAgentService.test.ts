@@ -4142,6 +4142,111 @@ it.effect("posts a settle row into the coordinator thread and wakes it", () => {
   }).pipe(Effect.provide(harness.layer));
 });
 
+it.effect("wakes once for a late Library report after a follow-up turn", () => {
+  const harness = makeTestLayer();
+  return Effect.gen(function* () {
+    const service = yield* ProjectAgentService;
+    const repo = yield* ProjectAgentRepository;
+    const sql = yield* SqlClient.SqlClient;
+    const overview = yield* configureTestGroup(service, "late-library");
+    const worker = ThreadId.makeUnsafe("library-worker");
+    yield* service.recordManagedWorkerThreads({
+      callerThreadId: overview.config!.coordinatorThreadId!,
+      requestId: "dispatch-late",
+      threadIds: [worker],
+      titles: ["Refund review"],
+    });
+    yield* sql`UPDATE project_agent_managed_workers SET settled_at=${now}, settle_outcome='completed' WHERE thread_id=${worker}`;
+    const started = "2026-09-20T00:10:00.000Z";
+    const published = "2026-09-20T00:12:00.000Z";
+    const finished = "2026-09-20T00:13:00.000Z";
+    yield* sql`INSERT INTO projection_threads (thread_id,project_id,title,latest_turn_id,created_at,updated_at)
+      VALUES (${worker},${groupId},'review','late-turn',${now},${now})`;
+    yield* sql`INSERT INTO projection_turns (thread_id,turn_id,state,requested_at,started_at,completed_at,checkpoint_status,checkpoint_files_json)
+      VALUES (${worker},'late-turn','completed',${started},${started},${finished},'missing','[]')`;
+    yield* sql`INSERT INTO projection_thread_sessions (thread_id,status,updated_at,active_turn_id)
+      VALUES (${worker},'running',${started},'late-turn')`;
+    for (const [sequence, file] of [
+      [1, "report.md"],
+      [2, "evidence/"],
+    ] as const) {
+      yield* repo.appendActivity({
+        id: ProjectActivityId.makeUnsafe(`publication-${sequence}`),
+        projectId: groupId,
+        kind: "document-written",
+        actorKind: "worker",
+        actorThreadId: worker,
+        goalId: null,
+        taskId: null,
+        source: null,
+        summary: `Added ${file} to the library from Refund review`,
+        createdAt: published,
+      });
+    }
+    const scan = (asOf = finished) => repo.enqueueLateLibraryHandbacks(groupId, asOf);
+    const wakes = () => repo.listInboxAfter({ projectId: groupId, limit: 10 });
+    yield* scan();
+    assert.equal((yield* wakes()).length, 0);
+    yield* sql`UPDATE projection_thread_sessions SET status='ready',active_turn_id=NULL WHERE thread_id=${worker}`;
+    yield* scan(); // A checkpoint or a projected state alone cannot confirm a final provider response.
+    assert.equal((yield* wakes()).length, 0);
+    yield* sql`INSERT INTO projection_thread_activities (activity_id,thread_id,turn_id,tone,kind,summary,payload_json,created_at)
+      VALUES ('terminal',${worker},'late-turn','info','turn.completed','Turn completed','{"state":"completed"}',${finished})`;
+    yield* sql`INSERT INTO projection_turns (thread_id,state,requested_at,pending_message_id,checkpoint_files_json)
+      VALUES (${worker},'pending',${finished},'follow-up','[]')`;
+    yield* scan();
+    assert.equal((yield* wakes()).length, 0);
+    yield* sql`DELETE FROM projection_turns WHERE pending_message_id='follow-up'`;
+    yield* sql`UPDATE projection_turns SET checkpoint_status='ready' WHERE thread_id=${worker}`;
+    yield* scan();
+    assert.equal((yield* wakes()).length, 0);
+    yield* sql`UPDATE projection_turns SET checkpoint_status='missing' WHERE thread_id=${worker}`;
+    const followUpStarted = "2026-09-20T00:13:01.000Z";
+    const followUpFinished = "2026-09-20T00:14:00.000Z";
+    yield* sql`INSERT INTO projection_turns (thread_id,turn_id,state,requested_at,started_at,completed_at,checkpoint_status,checkpoint_files_json)
+      VALUES (${worker},'follow-up-turn','completed',${followUpStarted},${followUpStarted},${followUpFinished},'missing','[]')`;
+    yield* sql`INSERT INTO projection_thread_activities (activity_id,thread_id,turn_id,tone,kind,summary,payload_json,created_at)
+      VALUES ('follow-up-terminal',${worker},'follow-up-turn','info','turn.completed','Turn completed','{"state":"completed"}',${followUpFinished})`;
+    yield* sql`UPDATE projection_threads SET latest_turn_id='follow-up-turn' WHERE thread_id=${worker}`;
+    yield* sql`UPDATE projection_thread_sessions SET updated_at=${followUpFinished} WHERE thread_id=${worker}`;
+    yield* scan(followUpFinished);
+    yield* scan(followUpFinished);
+    const events = yield* wakes();
+    assert.equal(events.length, 1);
+    assert.equal(events[0]?.eventType, "worker.library-handback");
+    assert.equal(events[0]?.eligibleWake, true);
+    assert.equal(events[0]?.sourceThreadId, worker);
+    assert.equal(Option.getOrThrow(yield* repo.findManagedWorkerByThread(worker)).resultAt, null);
+    harness.runNowCalls.length = 0;
+    const rule = {
+      id: overview.config!.automationId!,
+      enabled: false,
+      archivedAt: null,
+      prompt: "",
+    };
+    harness.automationDefinitions.push(rule);
+    yield* service.processPendingWakes(groupId);
+    assert.equal(harness.runNowCalls.length, 0);
+    harness.automationDefinitions.splice(0, 1, { ...rule, enabled: true });
+    yield* service.processPendingWakes(groupId);
+    yield* service.processPendingWakes(groupId);
+    assert.equal(harness.runNowCalls.length, 1);
+    yield* service.ingestSettledThreadEvent({
+      threadId: worker,
+      turnId: "late-turn",
+      sourceEventId: "delayed-ready",
+      eventType: "thread.turn-diff-completed",
+      checkpointStatus: "ready",
+      createdAt: "2026-09-20T00:15:00.000Z",
+    });
+    assert.equal(
+      (yield* wakes()).find((event) => event.sourceEventId === "delayed-ready")?.eligibleWake,
+      false,
+    );
+    assert.equal(harness.runNowCalls.length, 1);
+  }).pipe(Effect.provide(harness.layer));
+});
+
 it.effect("posts one roll-up when every worker in the creation batch settles", () => {
   const now = "2026-09-20T00:08:01.000Z";
   const harness = makeTestLayer();

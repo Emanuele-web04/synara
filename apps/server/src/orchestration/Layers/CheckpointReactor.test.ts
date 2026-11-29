@@ -645,6 +645,7 @@ describe("CheckpointReactor", () => {
         : { liveTurnDiffThrottleWindowMs: options.liveTurnDiffThrottleWindowMs },
     );
     const hubAutomation = {
+      list: () => Effect.succeed({ definitions: [], runs: [] }),
       runNow: (input: { automationId: string }) =>
         Effect.sync(() => {
           options?.hubWakes?.push(input.automationId);

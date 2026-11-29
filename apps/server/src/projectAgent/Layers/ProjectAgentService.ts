@@ -4001,7 +4001,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
               actorThreadId: principal.kind === "user" ? null : principal.threadId,
               goalId: null,
               taskId: principal.kind === "worker" ? principal.taskId : null,
-              source: null,
+              source: result.path.length <= 504 ? { path: `library/${result.path}` } : null,
               summary: `Added ${result.path} to the library from ${threadTitle}`,
               createdAt: isoNow(),
             });
@@ -6474,7 +6474,10 @@ export const makeProjectAgentService = Effect.gen(function* () {
           };
         }
         const insert = repository
-          .insertInboxEvent(inboxEvent)
+          .insertInboxEvent(
+            inboxEvent,
+            eventType === "thread.turn-diff-completed" ? input.turnId : undefined,
+          )
           .pipe(Effect.mapError(toServiceError("Failed to record project inbox event.")));
         const admitted =
           delivery && Option.isSome(worker)
@@ -6699,7 +6702,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
           });
         }
         yield* impl.scheduleDigest(projectId);
-        if (eligibleWake) {
+        if (inserted.event.eligibleWake) {
           yield* impl.processPendingWakes(projectId);
         }
       }),
@@ -6795,6 +6798,18 @@ export const makeProjectAgentService = Effect.gen(function* () {
           // Paused/archived groups refuse coordinator wakes. The inbox rows
           // stay recorded, so resume/unarchive re-drives the backlog.
           if (config.pausedAt !== null || config.archivedAt !== null) return;
+          if (eligible.length > 0 && config.automationId) {
+            // Manual runs can start a disabled rule. Automatic handbacks must wait.
+            const { definitions } = yield* automationService
+              .list({ projectId })
+              .pipe(Effect.mapError(toServiceError("Failed to check the coordinator automation.")));
+            if (
+              definitions.some(
+                (definition) => definition.id === config.automationId && !definition.enabled,
+              )
+            )
+              return;
+          }
           const goal = yield* repository
             .getActiveGoal(projectId)
             .pipe(Effect.mapError(toServiceError("Failed to load goal for wake.")));
@@ -7077,6 +7092,14 @@ export const makeProjectAgentService = Effect.gen(function* () {
               ),
             );
           }
+          yield* repository.enqueueLateLibraryHandbacks(config.projectId, isoNow()).pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("failed to recover late Library handbacks", {
+                projectId: config.projectId,
+                error: String(error),
+              }),
+            ),
+          );
           yield* impl.processPendingWakes(config.projectId).pipe(
             Effect.catch((error) =>
               Effect.logWarning("failed to recover Hub completion", {
