@@ -117,19 +117,21 @@ describe("works and persistence", () => {
     const { store, directory } = await setup();
     const original = Buffer.from("original image");
     const other = Buffer.from("other image");
-    const font = (bytes: Buffer): CanvasAssetUpload => ({
-      id: "type",
-      name: "Example",
-      mimeType: "font/woff2",
-      font: { family: "Example", weight: "400", style: "normal" },
-      data: bytes.toString("base64"),
-      sizeBytes: bytes.length,
-    });
+    const font = {
+      mimeType: "font/woff2" as const,
+      font: { family: "Example", weight: "400", style: "normal" as const },
+    };
     await store.create({ id: "from", title: "Source" });
     await store.create({ id: "to", title: "Destination" });
     const originalFont = Buffer.from("original font");
-    await store.putAssets("from", [upload("photo", original), font(originalFont)]);
-    await store.putAssets("to", [upload("photo", other), font(Buffer.from("other font"))]);
+    await store.putAssets("from", [
+      upload("photo", original),
+      { ...upload("type", originalFont), ...font },
+    ]);
+    await store.putAssets("to", [
+      upload("photo", other),
+      { ...upload("type", Buffer.from("other font")), ...font },
+    ]);
     const input = {
       workId: "to",
       source: {

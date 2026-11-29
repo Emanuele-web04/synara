@@ -891,7 +891,7 @@ export function makeCanvasLibraryStore(stateDir: string) {
                   asset.mimeType === "font/woff2" && designFontFamily(asset).toLowerCase() === name,
               )
               .map((asset) => asset.sha256)
-              .sort();
+              .toSorted();
             const occupied = [...assets.values()].some(
               (asset) =>
                 asset.mimeType === "font/woff2" &&
