@@ -111,10 +111,7 @@ import {
   resolvePreferredOpenCodeModelProviders,
 } from "../OpenCodeDiscovery.ts";
 import { nonNegativeFiniteNumber, nonNegativeInteger, positiveInteger } from "../tokenUsage.ts";
-import type {
-  OpenCodeExecutionEvent,
-  OpenCodeExecutionStartedEvent,
-} from "../openCodeV2Messages.ts";
+import type { NormalizedOpenCodeEvent } from "../openCodeV2Messages.ts";
 import { isOpenCodeV2Client, openCodeV2ExecutionOutcome } from "../openCodeV2Client.ts";
 
 export { flattenOpenCodeCliModels, flattenOpenCodeModels, resolvePreferredOpenCodeModelProviders };
@@ -192,14 +189,7 @@ const OPENCODE_PERMISSION_REPLY_ACK_DELAYS_MS = [50, 150, 300, 500] as const;
 const OPENCODE_MAX_RELATED_SESSIONS = 256;
 export const resolveOpenCodeStartInstanceId = resolveProviderSessionInstanceId;
 
-type OpenCodeSubscribedEvent =
-  | OpenCodeExecutionEvent
-  | OpenCodeExecutionStartedEvent
-  | (Awaited<ReturnType<OpencodeClient["event"]["subscribe"]>> extends {
-      readonly stream: AsyncIterable<infer TEvent>;
-    }
-      ? TEvent
-      : never);
+type OpenCodeSubscribedEvent = NormalizedOpenCodeEvent;
 
 interface OpenCodeHarnessPolicyDelivery {
   readonly sessionId: string;
@@ -1261,7 +1251,7 @@ type OpenCodeSubagentTurnSignal = "none" | "execution" | "prompt";
 // user already stopped, so only an explicit new prompt may clear the stop
 // fence; everything else must honor it.
 function subagentTurnSignal(event: OpenCodeSubscribedEvent): OpenCodeSubagentTurnSignal {
-  if (event.type === "session.next.prompted") {
+  if (event.type === "session.next.prompted" || event.type === "synara.opencode.prompt.enqueued") {
     return "prompt";
   }
   if (event.type === "session.status") {
@@ -2719,7 +2709,8 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
           if (signal === "prompt") {
             context.allowNativeContinuation = true;
           }
-          if (signal !== "none") {
+          // V2 can queue a prompt without running it. Start on execution.
+          if (signal !== "none" && event.type !== "synara.opencode.prompt.enqueued") {
             yield* ensureSubagentTurn(context);
           }
         }

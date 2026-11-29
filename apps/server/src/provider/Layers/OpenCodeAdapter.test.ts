@@ -28,6 +28,7 @@ import {
   type OpenCodeInventory,
   type OpenCodeRuntimeShape,
 } from "../opencodeRuntime.ts";
+import { createOpenCodeV2EventMapper } from "../openCodeV2Messages.ts";
 import { OpenCodeAdapter, type OpenCodeAdapterShape } from "../Services/OpenCodeAdapter.ts";
 import {
   appendOpenCodeAssistantTextDelta,
@@ -6521,7 +6522,7 @@ describe("OpenCode background subagent tasks", () => {
     ).toBeGreaterThanOrEqual(3);
   });
 
-  it("recovers the completed snapshot of a child prompted again after Stop", async () => {
+  it("recovers a child resumed by an explicit OpenCode V2 follow-up after Stop", async () => {
     const eventQueue = createSubscribedEventQueue();
     const childSessionId = "child-session-1";
     let resumed = false;
@@ -6561,11 +6562,33 @@ describe("OpenCode background subagent tasks", () => {
         yield* adapter.interruptTurn(threadId, childTurnId, childSessionId);
 
         resumed = true;
-        eventQueue.push({
-          type: "session.next.prompted",
-          properties: { sessionID: childSessionId },
-        });
+        // Native V2 admits a follow-up before starting execution in the existing session.
+        const mapEvent = createOpenCodeV2EventMapper(process.cwd());
+        const durable = { aggregateID: childSessionId, seq: 1, version: 1 } as const;
+        for (const event of [
+          ...mapEvent({
+            id: "resume-enqueued",
+            created: 1,
+            type: "session.inbox.enqueued",
+            durable,
+            data: {
+              sessionID: childSessionId,
+              inboxID: "resume-prompt",
+              item: { type: "user", delivery: "steer", payload: { text: "Continue" } },
+            },
+          }),
+          ...mapEvent({
+            id: "resume-started",
+            created: 2,
+            type: "session.execution.started",
+            durable: { ...durable, seq: 2 },
+            data: { sessionID: childSessionId },
+          }),
+        ]) {
+          eventQueue.push(event);
+        }
         const result = Array.from(yield* Fiber.join(collected).pipe(Effect.timeout("3 seconds")));
+        expect(runtime.abortCalls).toEqual([{ sessionID: childSessionId }]);
         eventQueue.close();
         return result;
       }),
