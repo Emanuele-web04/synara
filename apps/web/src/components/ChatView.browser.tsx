@@ -17,6 +17,7 @@ import {
   DEFAULT_MODEL_BY_PROVIDER,
   EventId,
   type ExecutionEnvironmentDescriptor,
+  type FilesystemBrowseResult,
   MessageId,
   type McpConnectorProposal,
   DEVICE_WS_METHODS,
@@ -1331,6 +1332,10 @@ function resolveWsRpc(body: WsRequestEnvelope["body"]): unknown {
   }
   if (tag === ORCHESTRATION_WS_METHODS.getSnapshot) {
     return fixture.snapshot;
+  }
+  if (tag === WS_METHODS.filesystemBrowse) {
+    // The project dialog now browses typed paths. These fixtures have no matching folders.
+    return { parentPath: "/repo", entries: [] } satisfies FilesystemBrowseResult;
   }
   if (tag === ORCHESTRATION_WS_METHODS.dispatchCommand) {
     if (recordProjectCreateCommand(body.command)) {
