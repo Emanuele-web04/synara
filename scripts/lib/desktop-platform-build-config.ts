@@ -89,7 +89,6 @@ export interface CreateDesktopPlatformBuildConfigInput {
   readonly platform: "linux" | "mac" | "win";
   readonly target: string;
   readonly signed?: boolean;
-  readonly macProvisioningProfile?: string;
   /** Seal isolated local bundles without selecting a release certificate. */
   readonly adHocSign?: boolean;
   readonly windowsAzureSignOptions?: Record<string, string>;
@@ -168,9 +167,6 @@ export function createDesktopPlatformBuildConfig(
         ? { identity: "-", timestamp: "none" }
         : {}),
       entitlements: MAC_ENTITLEMENTS_PATH,
-      ...(input.macProvisioningProfile
-        ? { provisioningProfile: input.macProvisioningProfile }
-        : {}),
       entitlementsInherit: MAC_INHERITED_ENTITLEMENTS_PATH,
       signIgnore: [...MAC_SIGN_IGNORE_PATTERNS],
       binaries: [
@@ -184,8 +180,6 @@ export function createDesktopPlatformBuildConfig(
       x64ArchFiles:
         "Contents/{Helpers/synara-appsnap-helper,Frameworks/synara-window-material.node,Resources/cua-driver/cua-driver,Resources/cloudflared/cloudflared}",
       extendInfo: {
-        NSBluetoothAlwaysUsageDescription:
-          "Synara uses Bluetooth to connect to your nearby phone when you scan a passkey QR code.",
         NSMicrophoneUsageDescription: MICROPHONE_USAGE_DESCRIPTION,
         NSAudioCaptureUsageDescription: AUDIO_CAPTURE_USAGE_DESCRIPTION,
         NSScreenCaptureUsageDescription:

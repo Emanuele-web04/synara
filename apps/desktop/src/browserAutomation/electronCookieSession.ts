@@ -1,3 +1,4 @@
+// Runs cookie protocol commands in a private view of Synara's browser partition.
 import { session as electronSession, WebContentsView, type WebContents } from "electron";
 import type { CookieSessionBackend } from "./browserSessionRestore";
 
@@ -86,7 +87,9 @@ export function createCookieSessionBackend(
     clearIdleTimer();
     users += 1;
     try {
-      return await operation(await openView());
+      const contents = await openView();
+      if (disposed) throw new Error("Browser cookie session is closed.");
+      return await operation(contents);
     } finally {
       users -= 1;
       if (users === 0 && !disposed && view) {

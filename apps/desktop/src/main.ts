@@ -116,6 +116,7 @@ import {
   retainLiveBackendAfterShutdownFailure,
   requireWindowsBackendExit,
   runAfterDesktopShutdown,
+  shutdownDesktopServices,
   shouldDeferDesktopWindowClose,
   stopPosixBackendAndWait,
   stopWindowsBackendAndWait,
@@ -303,12 +304,8 @@ import { MacUpdateInstallHandoff } from "./macUpdateInstallHandoff";
 import { BROWSER_SESSION_PARTITION, DesktopBrowserManager } from "./browserManager";
 import { BrowserSessionRestore } from "./browserAutomation/browserSessionRestore";
 import { createCookieSessionBackend } from "./browserAutomation/electronCookieSession";
-import { registerBrowserHybridPasskeys } from "./browserHybridPasskeys";
-import { configureBrowserTouchId, registerBrowserPasskeyAccounts } from "./browserPasskeys";
 import { BrowserVault } from "./browserAutomation/browserVault";
 import { BrowserVaultCapture } from "./browserAutomation/browserVaultCapture";
-import { BrowserEmailHistory } from "./browserAutomation/browserEmailHistory";
-import { registerLoginEmailMenu } from "./browserAutomation/loginEmailMenu";
 import { registerBrowserVaultIpc } from "./browserVaultIpc";
 import { registerSafariAccessIpc } from "./safariAccessIpc";
 import { showInFileManager } from "./showInFileManager";
@@ -409,13 +406,13 @@ const shellEnvironmentSync = syncShellEnvironment();
 
 const IPC = DESKTOP_IPC_CHANNELS;
 const MAX_CLIPBOARD_IMAGE_DATA_URL_LENGTH = 16 * 1024 * 1024;
-const packagedMetadata = app.isPackaged
-  ? (JSON.parse(FS.readFileSync(Path.join(app.getAppPath(), "package.json"), "utf8")) as {
-      synaraDesktopFlavor?: unknown;
-      synaraWebAuthnAccessGroup?: unknown;
-    })
+const packagedDesktopFlavor = app.isPackaged
+  ? (
+      JSON.parse(FS.readFileSync(Path.join(app.getAppPath(), "package.json"), "utf8")) as {
+        synaraDesktopFlavor?: unknown;
+      }
+    ).synaraDesktopFlavor
   : undefined;
-const packagedDesktopFlavor = packagedMetadata?.synaraDesktopFlavor;
 const isSourceDesktopBuild =
   requestedSourceBuildMarker === SYNARA_SOURCE_DESKTOP_BUILD_MARKER &&
   packagedDesktopFlavor === undefined;
@@ -582,12 +579,14 @@ const AUTO_UPDATE_DIAGNOSTICS_TIMEOUT_MS = 2_800;
 // keychain, signature change, wedged SecurityAgent). Startup must not wait on
 // it: session cookies are disposable, a bricked launch is not.
 const BROWSER_SESSION_RESTORE_TIMEOUT_MS = 5_000;
+const BROWSER_SESSION_CHECKPOINT_TIMEOUT_MS = 2_000;
 // User-driven like the menu and renderer reasons, so it must not be filtered
 // out by the automatic-activity suppression a previous install failure arms.
 const UPDATE_CHECK_REASON_MIGRATION_RECOVERY = "migration recovery";
 const UPDATE_INSTALL_MARKER_FILE_NAME = "pending-update-install.json";
 const BACKEND_FORCE_KILL_DELAY_MS = 8_000;
 const BACKEND_SHUTDOWN_TIMEOUT_MS = 10_000;
+const DESKTOP_AUXILIARY_SHUTDOWN_TIMEOUT_MS = 5_000;
 // Provider finalizers stop every owned runtime concurrently, but POSIX leaves
 // extra headroom for the rest of the Effect scope to close cleanly.
 const POSIX_BACKEND_TERMINATE_DELAY_MS = 15_000;
@@ -664,28 +663,8 @@ const browserOsKeyStore = {
 const browserVault = new BrowserVault(Path.join(BASE_DIR, "browser-vault"), browserOsKeyStore);
 let browserSessionRestore: BrowserSessionRestore | undefined;
 const browserVaultCapture = new BrowserVaultCapture(browserVault);
-const browserEmailHistory = new BrowserEmailHistory(
-  Path.join(userDataPath, "browser-emails.enc"),
-  browserOsKeyStore,
-);
-const browserManager: DesktopBrowserManager = new DesktopBrowserManager({
-  onRuntimeReady: (runtime) => {
-    const unregisterCapture = browserVaultCapture.register(runtime);
-    const unregisterEmails = registerLoginEmailMenu(
-      runtime.webContents,
-      browserEmailHistory,
-      browserVault,
-      () => isHumanBrowserPage(runtime.webContents),
-      () => ({
-        release: browserManager.beginHumanBrowserOperation(runtime.threadId),
-        ready: browserHostPipeServer?.waitForIdle(runtime.threadId) ?? Promise.resolve(),
-      }),
-    );
-    return () => {
-      unregisterEmails();
-      unregisterCapture();
-    };
-  },
+const browserManager = new DesktopBrowserManager({
+  onRuntimeReady: (runtime) => browserVaultCapture.register(runtime),
   onHumanControl: (threadId) => browserVaultCapture.noteHumanActivity(threadId),
   annotationPreloadPath: annotationGuestPreload,
   beforeInputEvent: (event, input) => {
@@ -720,13 +699,6 @@ const browserManager: DesktopBrowserManager = new DesktopBrowserManager({
     );
   },
 });
-function isHumanBrowserPage(contents: Electron.WebContents): boolean {
-  return (
-    browserManager.isVisibleBrowserContents(contents) &&
-    browserVaultCapture.isHumanControlled(contents)
-  );
-}
-
 let browserHostPipeServer: BrowserHostPipeServer | null = null;
 let appSnapManager: DesktopAppSnapManager | null = null;
 let configuredUpdaterCacheDirName: string | null = null;
@@ -3750,6 +3722,7 @@ async function stopBackendForUpdateInstall(
     updaterWindowToRestore = mainWindow;
     hideDesktopWindowForImmediateQuit();
   }
+  await cuaDriverHost?.suspend();
   await stopBackendAndWaitForExit();
   updateInstallPreparation.requireActive(attempt);
 }
@@ -5147,7 +5120,6 @@ function takeBackendProcessForShutdown(): ChildProcess.ChildProcess | null {
 }
 
 async function stopBackendAndWaitForExit(): Promise<void> {
-  await cuaDriverHost?.suspend();
   const child = takeBackendProcessForShutdown();
   if (!child) return;
   const backendChild = child;
@@ -5236,9 +5208,11 @@ async function shutdownDesktopRuntime(reason: string): Promise<void> {
   isQuitting = true;
   hideDesktopWindowForImmediateQuit();
   writeDesktopLogHeader(`${reason} shutdown start`);
-  const shutdown = runAfterDesktopShutdown(
-    stopBackendAndWaitForExit(),
-    async () => {
+  const shutdown = shutdownDesktopServices({
+    suspendNativeInput: () => cuaDriverHost?.suspend(),
+    stopBackend: stopBackendAndWaitForExit,
+    auxiliaryTimeoutMs: DESKTOP_AUXILIARY_SHUTDOWN_TIMEOUT_MS,
+    disposeDesktop: async () => {
       clearUpdateBackgroundBlurTimer();
       clearUpdateCheckTimeoutTimer();
       clearUpdatePollTimer();
@@ -5249,13 +5223,7 @@ async function shutdownDesktopRuntime(reason: string): Promise<void> {
         await shutdownBrowserServices({
           revokeHost: () => disposeBrowserHostPipeServerForShutdown(reason),
           closePages: () => browserManager.dispose(),
-          stopCapture: async () => {
-            try {
-              await browserVaultCapture.dispose();
-            } finally {
-              await browserEmailHistory.flush();
-            }
-          },
+          stopCapture: () => browserVaultCapture.dispose(),
           clearKeys: () => browserVault.dispose(),
         });
       } finally {
@@ -5263,11 +5231,12 @@ async function shutdownDesktopRuntime(reason: string): Promise<void> {
           session.fromPartition(BROWSER_SESSION_PARTITION),
         ).dispose();
       }
-      try {
-        await browserSessionRestore?.shutdown();
-      } catch {
-        // The dirty marker keeps a failed checkpoint out of the next launch.
-        console.warn("[Synara browser] Could not save session cookies for the next launch.");
+      if (browserSessionRestore) {
+        await runBrowserSessionOperation(
+          browserSessionRestore,
+          "shutdown",
+          BROWSER_SESSION_CHECKPOINT_TIMEOUT_MS,
+        );
       }
       restoreStdIoCapture?.();
       if (betaDiagnostics) {
@@ -5282,8 +5251,7 @@ async function shutdownDesktopRuntime(reason: string): Promise<void> {
       backendLogSink?.close();
       desktopLogSink?.close();
     },
-    { runAfterShutdownFailure: true },
-  );
+  });
   desktopShutdownPromise = shutdown;
 
   try {
@@ -6009,6 +5977,8 @@ function registerIpcHandlers(): void {
         } catch (error) {
           const allowed = [
             "Secure browser session storage is unavailable.",
+            "Browser session metadata could not be read.",
+            "Browser session metadata is unsupported.",
             "Secure browser session persistence failed.",
           ];
           console.warn(
@@ -6560,27 +6530,32 @@ if (!hasSingleInstanceLock) {
   });
 }
 
-// A failed or timed-out profile restore must still let the first window open.
-async function restoreBrowserSession(restore: BrowserSessionRestore): Promise<void> {
+// An unavailable key store or cookie target must not block desktop startup or quit.
+async function runBrowserSessionOperation(
+  restore: BrowserSessionRestore,
+  operation: "initialize" | "shutdown",
+  timeoutMs: number,
+): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
   try {
-    let restoreTimer: NodeJS.Timeout | undefined;
-    try {
-      await Promise.race([
-        restore.initialize().finally(() => clearTimeout(restoreTimer)),
-        new Promise<never>((_, reject) => {
-          restoreTimer = setTimeout(() => {
-            // The first page can navigate after the deadline. Retire the cookie
-            // backend before releasing it so a late restore cannot replay a login.
-            restore.dispose();
-            reject(new Error("Browser session restoration timed out."));
-          }, BROWSER_SESSION_RESTORE_TIMEOUT_MS);
-        }),
-      ]);
-    } finally {
-      clearTimeout(restoreTimer);
-    }
+    await Promise.race([
+      restore[operation](),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          // A late operation must not replay cookies or certify a clean quit.
+          restore.dispose();
+          reject(new Error("Browser session operation timed out."));
+        }, timeoutMs);
+      }),
+    ]);
   } catch {
-    console.warn("[Synara browser] Secure session restoration did not complete.");
+    console.warn(
+      operation === "initialize"
+        ? "[Synara browser] Secure session restoration did not complete."
+        : "[Synara browser] Could not save session cookies for the next launch.",
+    );
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -6613,7 +6588,11 @@ async function bootstrap(browserNetworkGuardReady: Promise<void>): Promise<void>
   // Saved cookies feed neither the backend nor the window, so they are restored while the
   // backend starts. Browser tools and the first window wait for them below, so no page in
   // the browser partition loads before they are back.
-  const browserSessionRestored = restoreBrowserSession(browserSessionRestore);
+  const browserSessionRestored = runBrowserSessionOperation(
+    browserSessionRestore,
+    "initialize",
+    BROWSER_SESSION_RESTORE_TIMEOUT_MS,
+  );
 
   registerIpcHandlers();
   // Apply the saved keep-awake preference at launch, before any window reports.
@@ -6756,24 +6735,9 @@ if (hasSingleInstanceLock) {
       // Install the session-owned proxy before anything can create or navigate browser
       // pages. It does not feed the backend, so bootstrap starts the backend meanwhile
       // and holds the first window until the guard is up; a failure is awaited below.
-      configureBrowserTouchId(
-        desktopIdentity.bundleId,
-        packagedMetadata?.synaraWebAuthnAccessGroup,
-      );
-      const browserSession = session.fromPartition(BROWSER_SESSION_PARTITION);
-      const disposePasskeyAccounts = registerBrowserPasskeyAccounts(
-        browserSession,
-        isHumanBrowserPage,
-      );
-      const disposeHybridPasskeys = registerBrowserHybridPasskeys(
-        browserSession,
-        isHumanBrowserPage,
-      );
-      app.once("will-quit", () => {
-        disposeHybridPasskeys();
-        disposePasskeyAccounts();
-      });
-      const browserNetworkGuardReady = getBetterwrightNetworkGuard(browserSession).initialize();
+      const browserNetworkGuardReady = getBetterwrightNetworkGuard(
+        session.fromPartition(BROWSER_SESSION_PARTITION),
+      ).initialize();
       // Observed below and in bootstrap; this keeps an early return from leaving it unobserved.
       browserNetworkGuardReady.catch(() => undefined);
       productAnalytics.start();

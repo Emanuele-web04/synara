@@ -1,3 +1,4 @@
+// Owns the encrypted browser-partition checkpoint and its clean-quit marker.
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import {
   constants,
@@ -245,6 +246,7 @@ export class BrowserSessionRestore {
           flag: "wx",
           flush: true,
         });
+        if (this.disposed) return;
         await rename(temporary, this.snapshotPath);
         this.syncDirectory();
       } finally {
@@ -269,12 +271,14 @@ export class BrowserSessionRestore {
       // Direct sign-ins can be the first use of secure storage. A desktop without an
       // OS key store still has Chromium's normal cookie lifetime.
       if (!this.keyProtection && !(await this.store.available())) return;
+      if (this.disposed) return;
       const revision = this.revision;
       await this.save();
+      if (this.disposed) return;
       if (this.revision !== revision) throw new Error("Browser cookies changed during shutdown.");
-      this.clean = true;
       unlinkSync(this.dirtyPath);
       this.syncDirectory();
+      this.clean = true;
     } finally {
       // A service worker can still sign out between the checkpoint and Electron quit.
       // Keep the change listener alive until will-quit to invalidate that checkpoint.

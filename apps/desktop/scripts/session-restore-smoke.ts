@@ -88,7 +88,7 @@ void (async () => {
     await restore.rememberImport(["example.test"]);
     stage = "shutdown";
     await restore.shutdown();
-    restore.dispose(); // Simulate will-quit before resetting the cookie jar in this process.
+    restore.dispose(); // Simulate will-quit before resetting the in-process cookie jar.
     stage = "replay";
     await session
       .fromPartition("persist:session-smoke")

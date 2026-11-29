@@ -179,7 +179,7 @@ describe("browser profile session restoration", () => {
     const next = backend([]);
     const second = new BrowserSessionRestore(directory, next, store);
     await second.initialize();
-    expect(next.restore.mock.calls[0]![0]).toEqual([
+    expect(next.restore).toHaveBeenCalledExactlyOnceWith([
       expect.objectContaining({ name: cookie.name, value: cookie.value }),
     ]);
     await second.shutdown();
@@ -259,6 +259,30 @@ describe("browser profile session restoration", () => {
     await second.shutdown();
     expect(next.restore).not.toHaveBeenCalled();
     expect(existsSync(join(directory, "active-run"))).toBe(true);
+  });
+
+  it("keeps the profile dirty if desktop quit abandons the cookie read", async () => {
+    const directory = await home();
+    const source = backend([]);
+    const first = new BrowserSessionRestore(directory, source, store);
+    await first.initialize();
+    source.change([cookie]);
+
+    let completeRead!: (cookies: unknown[]) => void;
+    source.read.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          completeRead = resolve;
+        }),
+    );
+    const checkpoint = first.shutdown();
+    await vi.waitFor(() => expect(source.read).toHaveBeenCalledOnce());
+    first.dispose();
+    completeRead([cookie]);
+    await checkpoint.catch(() => {});
+
+    expect(existsSync(join(directory, "active-run"))).toBe(true);
+    expect(existsSync(join(directory, "sessions.enc"))).toBe(false);
   });
 
   it("fails closed on tampered encrypted data", async () => {
