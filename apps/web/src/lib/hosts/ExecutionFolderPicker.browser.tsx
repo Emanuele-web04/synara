@@ -114,7 +114,7 @@ it("completes a host path, opens it, and creates a child there", async () => {
   expect(await selected).toBe("/vol/data/child");
 });
 
-it("completes and opens relative paths from the displayed folder", async () => {
+it("completes and opens relative paths on hosts that require an explicit relative path", async () => {
   const browse = vi.fn(async ({ partialPath, cwd }: FilesystemBrowseInput) => {
     if (partialPath === "~/") return { parentPath: "/workspace", entries: [] };
     if (cwd === "/workspace" && partialPath === "./chi")
@@ -122,14 +122,14 @@ it("completes and opens relative paths from the displayed folder", async () => {
         parentPath: cwd,
         entries: [{ name: "child", fullPath: "/workspace/child" }],
       };
-    if (cwd === "/workspace" && partialPath === "child/")
+    if (cwd === "/workspace" && partialPath === "./child/")
       return { parentPath: "/workspace/child", entries: [] };
     throw new Error("Folder not found");
   });
   const selected = showExecutionFolderPicker({ label: "Mac mini", browse });
   const field = page.getByLabelText("Folder path");
   await expect.element(field).toHaveValue("/workspace");
-  await field.fill("./chi");
+  await field.fill("chi");
   await userEvent.keyboard("{Tab}");
   await expect.element(field).toHaveValue("/workspace/child/");
   await field.fill("child");

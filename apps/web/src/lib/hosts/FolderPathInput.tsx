@@ -16,6 +16,7 @@ import {
   AutocompletePopup,
 } from "../../components/ui/autocomplete";
 import {
+  folderBrowseInput,
   getBrowseLeafPathSegment,
   hasTrailingPathSeparator,
   preferredPathSeparator,
@@ -104,7 +105,7 @@ export function FolderPathInput({
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       try {
-        const { entries } = await browse({ partialPath: value, ...(cwd ? { cwd } : {}) });
+        const { entries } = await browse(folderBrowseInput(value, cwd));
         if (cancelled) return;
         const paths = entries.map(({ fullPath }) =>
           hasTrailingPathSeparator(fullPath)

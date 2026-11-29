@@ -8,7 +8,11 @@ import type {
 import { normalizeProjectDirectoryName } from "@synara/shared/projectDirectoryName";
 import { t } from "~/i18n";
 import { FolderPathInput } from "./FolderPathInput";
-import { hasTrailingPathSeparator, preferredPathSeparator } from "../projectPaths";
+import {
+  folderBrowseInput,
+  hasTrailingPathSeparator,
+  preferredPathSeparator,
+} from "../projectPaths";
 import { describeErrorMessage } from "@synara/shared/errorMessages";
 import {
   Dialog,
@@ -94,7 +98,7 @@ export function ExecutionFolderPicker({
   // A final slash requests the directory itself, not a list of prefix matches. The host
   // interprets the typed path (including any backslashes) using its own path rules.
   const openTypedFolder = () =>
-    requestFolder({ partialPath: path.endsWith("/") ? path : path + "/", cwd });
+    requestFolder(folderBrowseInput(path.endsWith("/") ? path : path + "/", cwd));
   return (
     <Dialog
       open
