@@ -978,11 +978,13 @@ export function makeCanvasLibraryStore(stateDir: string) {
             work: withPage(work, input.pageId, (page) => {
               const patches = new Map((input.frames ?? []).map((patch) => [patch.id, patch]));
               for (const id of patches.keys()) requireFrame(page, id);
-              for (const id of input.order ?? []) requireFrame(page, id);
+              const preferred = new Set(input.order);
+              if (input.order && preferred.size !== input.order.length)
+                throw new Error("Duplicate frame ID in layout order.");
               const ordered = input.order
                 ? [
-                    ...input.order.flatMap((id) => page.frames.filter((frame) => frame.id === id)),
-                    ...page.frames.filter((frame) => !input.order!.includes(frame.id)),
+                    ...input.order.map((id) => requireFrame(page, id)),
+                    ...page.frames.filter((frame) => !preferred.has(frame.id)),
                   ]
                 : page.frames;
               const frames = ordered

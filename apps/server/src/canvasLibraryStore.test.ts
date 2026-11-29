@@ -948,6 +948,16 @@ describe("frames through the store", () => {
     ).rejects.toThrow("view not found");
   });
 
+  it("rejects duplicate frame order entries without changing the work on disk", async () => {
+    const { store, directory } = await setup();
+    const work = await workWithFrames(store, "home", "detail");
+    await expect(
+      store.layout({ workId: "work", pageId: "page-main", order: ["home", "home"] }),
+    ).rejects.toThrow("Duplicate frame ID in layout order");
+    const { store: reopened } = await reopen(directory);
+    expect((await reopened.get("work")).pages).toEqual(work.pages);
+  });
+
   it("keeps export rows per node and drops them with their frame or layer", async () => {
     const { store } = await setup();
     const work = await workWithFrames(store, "home", "detail");

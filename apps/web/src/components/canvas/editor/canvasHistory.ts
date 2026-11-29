@@ -86,6 +86,30 @@ function invertStylePatch(source: string, patch: Readonly<Record<string, string 
   return Object.fromEntries(keys.map((key) => [key, declared.get(designStyleKey(key)) ?? null]));
 }
 
+/** A deletion undo must recreate each missing sibling before it can serve as an anchor. */
+function orderLayerRestores(operations: DesignLayerEdit[]): DesignLayerEdit[] {
+  const inserts = new Map<string, Extract<DesignLayerEdit, { type: "insert_layers" }>>();
+  for (const operation of operations) {
+    if (operation.type !== "insert_layers") continue;
+    for (const id of operation.layers.roots) inserts.set(id, operation);
+  }
+  if (inserts.size < 2) return operations;
+  const result: DesignLayerEdit[] = [];
+  const emitted = new Set<DesignLayerEdit>();
+  const emit = (operation: DesignLayerEdit) => {
+    if (emitted.has(operation)) return;
+    emitted.add(operation);
+    const anchor =
+      operation.type === "insert_layers" && operation.beforeId
+        ? inserts.get(operation.beforeId)
+        : undefined;
+    if (anchor) emit(anchor);
+    result.push(operation);
+  };
+  for (const operation of operations) emit(operation);
+  return result;
+}
+
 /**
  * Inverse operations computed from the frame as it was before `operations` ran.
  */
@@ -168,7 +192,7 @@ export function invertEdit(
       }
     }
   }
-  return inverse;
+  return orderLayerRestores(inverse);
 }
 
 /**
@@ -246,6 +270,10 @@ function restoreRemovedFrames(page: PageState, removeIds: ReadonlySet<string>): 
   const frames = page.frames.filter((frame) => removeIds.has(frame.id));
   if (frames.length === 0) return [];
   const comments = page.comments.filter((thread) => removeIds.has(thread.frameId));
+  // Restoring a missing frame appends it. A removed suffix already lands in the right order.
+  const hasFollowingFrame = page.frames
+    .slice(-frames.length)
+    .some((frame) => !removeIds.has(frame.id));
   return [
     {
       kind: "restore",
@@ -253,6 +281,9 @@ function restoreRemovedFrames(page: PageState, removeIds: ReadonlySet<string>): 
       removeFrameIds: [],
       ...(comments.length ? { comments } : {}),
     },
+    ...(hasFollowingFrame
+      ? [{ kind: "layout" as const, frames: [], order: page.frames.map((frame) => frame.id) }]
+      : []),
     ...exportRowsBack(page, (frameId) => removeIds.has(frameId)),
   ];
 }

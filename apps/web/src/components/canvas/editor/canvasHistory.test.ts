@@ -1,5 +1,5 @@
 import type { CanvasCommentThread, DesignFrame } from "@synara/contracts";
-import { declaredStyles } from "@synara/shared/designCanvasLayers";
+import { applyDesignLayerEdits, declaredStyles } from "@synara/shared/designCanvasLayers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CANVAS_HISTORY_GRACE_MS,
@@ -46,6 +46,22 @@ const frame: DesignFrame = {
 };
 
 describe("invertEdit", () => {
+  it("puts back siblings deleted in reverse selection order", () => {
+    const operations = [
+      { type: "delete" as const, nodeId: "b" },
+      { type: "delete" as const, nodeId: "a" },
+    ];
+    const after = { ...frame, layers: { roots: [], nodes: [] } };
+    const undo = invertEdit(frame, operations, [], after);
+    const restored = applyDesignLayerEdits(
+      after.layers,
+      undo.filter((operation) => operation.type === "insert_layers"),
+    );
+    expect(restored.roots).toEqual(frame.layers.roots);
+    expect(restored.nodes.toSorted((left, right) => left.id.localeCompare(right.id))).toEqual(
+      frame.layers.nodes.toSorted((left, right) => left.id.localeCompare(right.id)),
+    );
+  });
   it("restores each changed property as written, leaving other properties alone", () => {
     expect(
       invertEdit(
@@ -208,6 +224,14 @@ const thread: CanvasCommentThread = {
 };
 
 describe("inverses", () => {
+  it("restores the paint order of a deleted frame behind its surviving neighbour", () => {
+    const page = { frames: [frame, { ...frame, id: "front" }], comments: [] };
+    const undo = invertLayout(page, [{ id: frame.id, remove: true }]);
+    expect(undo).toEqual([
+      { kind: "restore", frames: [frame], removeFrameIds: [] },
+      { kind: "layout", frames: [], order: [frame.id, "front"] },
+    ]);
+  });
   it("restores moved geometry", () => {
     expect(invertLayout({ frames: [frame], comments: [] }, [{ id: "f", x: 50 }])).toEqual([
       { kind: "layout", frames: [{ id: "f", x: 0 }] },
