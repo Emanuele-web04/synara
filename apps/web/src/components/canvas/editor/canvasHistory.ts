@@ -78,7 +78,7 @@ const layerOf = (tree: DesignLayerTree, id: string) => tree.nodes.find((node) =>
 function invertStylePatch(source: string, patch: Readonly<Record<string, string | null>>) {
   const declared = declaredStyles(source);
   const order = new Map([...declared.keys()].map((key, index) => [key, index]));
-  const keys = Object.keys(patch).sort(
+  const keys = Object.keys(patch).toSorted(
     (left, right) =>
       (order.get(designStyleKey(left)) ?? order.size) -
       (order.get(designStyleKey(right)) ?? order.size),
@@ -208,7 +208,7 @@ export function replayableEdit(
       const parent = parentId ? layerOf(after.layers, parentId) : null;
       const siblings = parent?.type === "element" ? parent.children : after.layers.roots;
       let beforeId: string | undefined;
-      for (const id of [...siblings].reverse()) {
+      for (const id of siblings.toReversed()) {
         if (created.has(id)) {
           inserts.push({
             type: "insert_layers",
