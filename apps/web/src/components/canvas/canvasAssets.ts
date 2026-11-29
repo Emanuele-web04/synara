@@ -9,6 +9,7 @@ import type { CanvasAsset } from "@synara/contracts";
 import { useEffect, useMemo, useState } from "react";
 import {
   acquireAssetUrl,
+  designFontFamily,
   designFontMap,
   isDesignFontRegistered,
   registerDesignFont,
@@ -103,12 +104,18 @@ export function useCanvasAssetUrls(workId: string, assets: readonly CanvasAsset[
 export function useCanvasFonts(workId: string, assets: readonly CanvasAsset[] | undefined) {
   const fonts = useMemo(() => designFontMap(assets ?? []), [assets]);
   useEffect(() => {
-    for (const asset of assets ?? [])
-      if (asset.mimeType === "font/woff2" && !isDesignFontRegistered(asset))
-        void loadCanvasAsset(workId, asset).then(registerDesignFont, () => {
-          /* A font that cannot load falls back to the next family in the stack. */
-        });
-  }, [assets, workId]);
+    for (const asset of assets ?? []) {
+      if (asset.mimeType !== "font/woff2") continue;
+      const family = fonts.get(designFontFamily(asset).toLowerCase())!;
+      if (!isDesignFontRegistered(asset, family))
+        void loadCanvasAsset(workId, asset).then(
+          (loaded) => registerDesignFont(loaded, family),
+          () => {
+            /* A font that cannot load falls back to the next family in the stack. */
+          },
+        );
+    }
+  }, [assets, fonts, workId]);
   return fonts;
 }
 

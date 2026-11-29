@@ -17,11 +17,13 @@ import {
 } from "./canvasExportSettings";
 import {
   attachDesignFrameRenderer,
+  authoredDesignFontName,
   blobToBase64,
   buildDesignFrameExport,
+  designFontFamily,
   exportRenderContext,
   registerDesignFont,
-  registeredFontFamily,
+  rewriteDesignFontFamily,
   type LoadedCanvasAsset,
 } from "./designCanvas";
 
@@ -459,8 +461,6 @@ const MEASURED_STYLES = [
 
 const round = (value: number) => Math.round(value * 100) / 100;
 
-const REGISTERED_FAMILY = new RegExp(`"${registeredFontFamily("")}([^"]*)"`, "g");
-
 /** What an inline SVG's shapes are painted with, read on top of the box properties. */
 const SVG_MEASURED_STYLES = ["fill", "stroke", "stroke-width"] as const;
 
@@ -471,9 +471,10 @@ function readComputedStyles(element: Element): Record<string, string> {
   const properties =
     element instanceof SVGElement ? [...MEASURED_STYLES, ...SVG_MEASURED_STYLES] : MEASURED_STYLES;
   for (const property of properties) {
-    const value = computed
-      .getPropertyValue(property)
-      .replace(REGISTERED_FAMILY, '"$1"')
+    const raw = computed.getPropertyValue(property);
+    const value = (
+      property === "font-family" ? rewriteDesignFontFamily(raw, authoredDesignFontName) : raw
+    )
       .replace(/url\((?:"[^"]*"|'[^']*'|[^)]*)\)/g, "url(…)")
       .trim();
     if (value) styles[property] = value.slice(0, 2000);
@@ -498,10 +499,13 @@ export async function measureCanvasFrameLayers(
   host.style.cssText = `position:fixed;left:-${frame.width + 10_000}px;top:0;width:${frame.width}px;height:${frame.height}px;visibility:hidden;pointer-events:none;`;
   const renderer = attachDesignFrameRenderer(host.attachShadow({ mode: "open" }));
   // Fonts register in the document (as an open canvas does); images inline as data URLs.
-  for (const asset of assets) registerDesignFont(asset);
+  const { context } = exportRenderContext(assets);
+  for (const asset of assets)
+    if (asset.mimeType === "font/woff2")
+      registerDesignFont(asset, context.fonts.get(designFontFamily(asset).toLowerCase())!);
   document.body.append(host);
   try {
-    renderer.update(frame, exportRenderContext(assets).context);
+    renderer.update(frame, context);
     await document.fonts.ready;
     await Promise.all(
       [...renderer.root.querySelectorAll("img")].map((image) => image.decode().catch(() => {})),

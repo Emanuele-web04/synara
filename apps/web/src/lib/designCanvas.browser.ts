@@ -4,6 +4,8 @@ import {
   attachDesignFrameRenderer,
   buildDesignFrameRoot,
   createDesignFrameRenderer,
+  designFontMap,
+  exportRenderContext,
   fitDesignCanvas,
   sanitizeDesignStyle,
   zoomDesignCanvas,
@@ -39,6 +41,24 @@ it("keeps owned assets, maps viewport units to the frame and renames design vari
   expect(result["--sc-brand"]).toBe("#123");
   expect(result.color).toBe("var(--sc-brand)");
   expect(result["font-family"]).toBe('"SynaraCanvas Inter", sans-serif');
+});
+
+it("isolates identical authored family names backed by different works' font bytes", () => {
+  const first = {
+    id: "hero",
+    name: "Hero",
+    mimeType: "font/woff2" as const,
+    sha256: "a".repeat(64),
+    sizeBytes: 10,
+  };
+  const second = { ...first, sha256: "b".repeat(64) };
+  const left = designFontMap([first]);
+  const right = designFontMap([second]);
+  expect(left.get("canvas-hero")).toBeTruthy();
+  expect(right.get("canvas-hero")).not.toBe(left.get("canvas-hero"));
+  const exported = exportRenderContext([{ ...second, data: "d09GMg==" }]);
+  expect(exported.context.fonts).toEqual(right);
+  expect(exported.fontCss).toContain(`font-family:"${right.get("canvas-hero")}"`);
 });
 
 it("keeps every declaration the inspector's sections write, and drops app-region", () => {

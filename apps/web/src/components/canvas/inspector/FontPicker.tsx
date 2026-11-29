@@ -12,7 +12,7 @@ import * as Schema from "effect/Schema";
 import { useMemo, useState, type SyntheticEvent } from "react";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useTranslation } from "~/i18n";
-import { designFontFamily, registeredFontFamily } from "~/lib/designCanvas";
+import { designFontFamily, designFontMap } from "~/lib/designCanvas";
 import { ChevronDownIcon, FavoriteIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { ensureNativeApi } from "~/nativeApi";
@@ -110,6 +110,11 @@ export function FontPicker({
     );
 
   const installed = useMemo(() => installedFontFamilies(work), [work]);
+  const installedPreviews = useMemo(() => designFontMap(work.assets ?? []), [work.assets]);
+  const previewFamily = (name: string) => {
+    const registered = installedPreviews.get(name.toLowerCase());
+    return registered ? `"${registered}", "${name}", inherit` : `"${name}", inherit`;
+  };
   const families = catalog.data?.families;
   const byName = useMemo(
     () => new Map((families ?? []).map((family) => [family.family.toLowerCase(), family])),
@@ -243,11 +248,7 @@ export function FontPicker({
         >
           <span
             className="min-w-0 flex-1 truncate"
-            style={
-              current && !adding
-                ? { fontFamily: `"${registeredFontFamily(current)}", "${current}", inherit` }
-                : undefined
-            }
+            style={current && !adding ? { fontFamily: previewFamily(current) } : undefined}
           >
             {adding ?? (isMixed(value) ? "–" : (current ?? ""))}
           </span>
@@ -333,10 +334,7 @@ export function FontPicker({
                       )}
                     >
                       <span className="flex min-w-0 flex-1 items-center gap-2">
-                        <span
-                          className="truncate"
-                          style={{ fontFamily: `"${registeredFontFamily(family)}", inherit` }}
-                        >
+                        <span className="truncate" style={{ fontFamily: previewFamily(family) }}>
                           {family}
                         </span>
                         {star(family)}

@@ -630,42 +630,63 @@ export function releaseAssetUrl(asset: CanvasAsset): void {
 }
 
 export { designFontFamily };
-/** Namespaced so a design's "Inter" can never replace a font Synara itself uses. */
-export const registeredFontFamily = (family: string) => `SynaraCanvas ${family}`;
-
+const registeredFontSets = new Map<string, string>();
+const authoredFontNames = new Map<string, string>();
 const registeredFaces = new Set<string>();
 
-/** The design-name mapping of a work's fonts; the faces themselves load separately. */
+const faceKey = (asset: CanvasAsset) =>
+  JSON.stringify([
+    asset.sha256,
+    asset.font?.weight ?? "100 900",
+    asset.font?.style ?? "normal",
+    asset.font?.unicodeRange ?? "",
+  ]);
+
+/** Maps a work's authored families to isolated names shared only by identical face sets. */
 export function designFontMap(assets: readonly CanvasAsset[]): Map<string, string> {
-  const fonts = new Map<string, string>();
+  const groups = new Map<string, { name: string; faces: Set<string> }>();
   for (const asset of assets) {
     if (asset.mimeType !== "font/woff2") continue;
-    const family = designFontFamily(asset);
-    fonts.set(family.toLowerCase(), registeredFontFamily(family));
+    const name = designFontFamily(asset);
+    const key = name.toLowerCase();
+    const group = groups.get(key) ?? { name, faces: new Set<string>() };
+    group.faces.add(faceKey(asset));
+    groups.set(key, group);
+  }
+  const fonts = new Map<string, string>();
+  for (const [key, group] of groups) {
+    const signature = JSON.stringify([key, [...group.faces].toSorted()]);
+    let registered = registeredFontSets.get(signature);
+    if (!registered) {
+      registered = `SynaraCanvas ${registeredFontSets.size + 1}`;
+      registeredFontSets.set(signature, registered);
+      authoredFontNames.set(registered.toLowerCase(), group.name);
+    }
+    fonts.set(key, registered);
   }
   return fonts;
 }
 
+/** The authored name an inspector or a measurement should show for a registered face. */
+export const authoredDesignFontName = (registered: string) =>
+  authoredFontNames.get(registered.toLowerCase());
+
 /** Whether a font file is already registered in this document. */
-export const isDesignFontRegistered = (asset: CanvasAsset) =>
-  registeredFaces.has(`${designFontFamily(asset)}:${asset.sha256}`);
+export const isDesignFontRegistered = (asset: CanvasAsset, registeredFamily: string) =>
+  registeredFaces.has(`${registeredFamily}:${faceKey(asset)}`);
 
 /** Registers one work font in this document once; text using it re-renders when it loads. */
-export function registerDesignFont(asset: LoadedCanvasAsset): void {
-  const key = `${designFontFamily(asset)}:${asset.sha256}`;
+export function registerDesignFont(asset: LoadedCanvasAsset, registeredFamily: string): void {
+  const key = `${registeredFamily}:${faceKey(asset)}`;
   if (asset.mimeType !== "font/woff2" || registeredFaces.has(key)) return;
   if (typeof FontFace === "undefined") return;
   try {
-    const face = new FontFace(
-      registeredFontFamily(designFontFamily(asset)),
-      base64ToBytes(asset.data),
-      {
-        weight: asset.font?.weight ?? "100 900",
-        style: asset.font?.style ?? "normal",
-        ...(asset.font?.unicodeRange ? { unicodeRange: asset.font.unicodeRange } : {}),
-        display: "swap",
-      },
-    );
+    const face = new FontFace(registeredFamily, base64ToBytes(asset.data), {
+      weight: asset.font?.weight ?? "100 900",
+      style: asset.font?.style ?? "normal",
+      ...(asset.font?.unicodeRange ? { unicodeRange: asset.font.unicodeRange } : {}),
+      display: "swap",
+    });
     document.fonts.add(face);
     registeredFaces.add(key);
     void face.load().catch(() => {
@@ -682,12 +703,11 @@ export function exportRenderContext(assets: readonly LoadedCanvasAsset[]): {
   fontCss: string;
 } {
   const byId = new Map(assets.map((asset) => [asset.id, asset]));
-  const fonts = new Map<string, string>();
+  const fonts = designFontMap(assets);
   let fontCss = "";
   for (const asset of assets) {
     if (asset.mimeType !== "font/woff2") continue;
-    const family = registeredFontFamily(designFontFamily(asset));
-    fonts.set(designFontFamily(asset).toLowerCase(), family);
+    const family = fonts.get(designFontFamily(asset).toLowerCase())!;
     fontCss += `@font-face{font-family:"${family}";src:url("data:font/woff2;base64,${asset.data}") format("woff2");font-weight:${asset.font?.weight ?? "100 900"};font-style:${asset.font?.style ?? "normal"};${asset.font?.unicodeRange ? `unicode-range:${asset.font.unicodeRange};` : ""}}`;
   }
   return {

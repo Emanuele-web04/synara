@@ -154,7 +154,7 @@ describe("canvas frame strip", () => {
         expect(native.canvas.getAsset).toHaveBeenCalledWith({ workId: "work1", assetId: "inter" }),
       );
       const title = preview().querySelector("h2")!;
-      expect(getComputedStyle(title).fontFamily).toContain("SynaraCanvas Inter");
+      expect(getComputedStyle(title).fontFamily).toMatch(/SynaraCanvas \d+/);
       // Images load through the same asset path and show.
       await vi.waitFor(() =>
         expect(preview().querySelector("img")!.getAttribute("src")).toMatch(/^blob:/),
@@ -204,7 +204,7 @@ describe("canvas frame strip", () => {
     try {
       await vi.waitFor(() => expect(document.querySelector("[inert]")).toBeTruthy());
       expect(getComputedStyle(preview().querySelector("h2")!).fontFamily).toContain(
-        "SynaraCanvas Inter",
+        "SynaraCanvas ",
       );
       // (The face itself loads once per document; the first test already registered it.)
     } finally {

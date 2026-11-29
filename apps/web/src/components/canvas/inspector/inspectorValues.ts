@@ -3,6 +3,8 @@
 //          mixed values, sizing modes, the flex alignment grid, shadows, colors and fonts.
 // Layer: Canvas editor logic (no DOM)
 
+import { authoredDesignFontName } from "~/lib/designCanvas";
+
 export type StylePatch = Record<string, string | null>;
 
 /** A value that differs across the selection. Fields render it as "–". */
@@ -611,7 +613,7 @@ export function formatBoxShadow(shadows: readonly Shadow[]): string | null {
 
 // ── Fonts ────────────────────────────────────────────────────────────────
 
-/** Mirrors `registeredFontFamily` in lib/designCanvas: work fonts render under this prefix. */
+/** Legacy font name format used by existing previews. */
 const REGISTERED_FONT_PREFIX = "SynaraCanvas ";
 const GENERIC_FAMILIES = new Set([
   "serif",
@@ -633,7 +635,10 @@ const GENERIC_FAMILIES = new Set([
 export function primaryFontFamily(value: string | undefined): string {
   const first = splitTopLevel(value ?? "", ",")[0]?.trim() ?? "";
   const name = first.replace(/^["']|["']$/g, "").trim();
-  return name.startsWith(REGISTERED_FONT_PREFIX) ? name.slice(REGISTERED_FONT_PREFIX.length) : name;
+  return (
+    authoredDesignFontName(name) ??
+    (name.startsWith(REGISTERED_FONT_PREFIX) ? name.slice(REGISTERED_FONT_PREFIX.length) : name)
+  );
 }
 
 /** Generic fallback for a catalog category ("sans-serif", "serif", "display", …). */
