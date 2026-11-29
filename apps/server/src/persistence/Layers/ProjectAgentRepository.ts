@@ -1441,8 +1441,8 @@ const makeProjectAgentRepository = Effect.gen(function* () {
         ),
       ),
     // Some providers continue in a fresh native turn after the initial Hub
-    // settlement. Reconcile the committed publication with a confirmed end of
-    // the delivering turn; a provisional diff or a file on disk is insufficient.
+    // settlement. Match a publication to the completed turn that produced it,
+    // since a follow-up may finish before the health scan gets to the report.
     enqueueLateLibraryHandbacks: (projectId, now) =>
       sql`
         WITH deliveries AS (
@@ -1452,7 +1452,8 @@ const makeProjectAgentRepository = Effect.gen(function* () {
           JOIN project_agent_managed_workers w
             ON w.project_id = a.project_id AND w.thread_id = a.actor_thread_id
           JOIN projection_threads th ON th.thread_id = w.thread_id
-          JOIN projection_turns t ON t.thread_id = th.thread_id AND t.turn_id = th.latest_turn_id
+          JOIN projection_turns t ON t.thread_id = th.thread_id
+            AND a.created_at BETWEEN t.started_at AND t.completed_at
           JOIN projection_thread_sessions s ON s.thread_id = w.thread_id
           WHERE a.project_id = ${projectId} AND a.actor_kind = 'worker' AND a.kind = 'document-written'
             AND (json_extract(a.source_json, '$.path') GLOB 'library/*'
@@ -1460,7 +1461,6 @@ const makeProjectAgentRepository = Effect.gen(function* () {
             AND th.deleted_at IS NULL AND th.archived_at IS NULL
             AND t.state = 'completed' AND t.started_without_git_workspace = 0
             AND (t.checkpoint_status IS NULL OR t.checkpoint_status IN ('missing', 'error'))
-            AND a.created_at BETWEEN t.started_at AND t.completed_at
             AND s.active_turn_id IS NULL AND s.status IN ('ready','stopped')
             AND NOT EXISTS (
               SELECT 1 FROM projection_turns pending WHERE pending.thread_id = w.thread_id

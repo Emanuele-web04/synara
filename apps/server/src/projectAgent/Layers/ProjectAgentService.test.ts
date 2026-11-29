@@ -4142,7 +4142,7 @@ it.effect("posts a settle row into the coordinator thread and wakes it", () => {
   }).pipe(Effect.provide(harness.layer));
 });
 
-it.effect("wakes once for a late Library report after the Git worker was already settled", () => {
+it.effect("wakes once for a late Library report after a follow-up turn", () => {
   const harness = makeTestLayer();
   return Effect.gen(function* () {
     const service = yield* ProjectAgentService;
@@ -4183,7 +4183,7 @@ it.effect("wakes once for a late Library report after the Git worker was already
         createdAt: published,
       });
     }
-    const scan = () => repo.enqueueLateLibraryHandbacks(groupId, finished);
+    const scan = (asOf = finished) => repo.enqueueLateLibraryHandbacks(groupId, asOf);
     const wakes = () => repo.listInboxAfter({ projectId: groupId, limit: 10 });
     yield* scan();
     assert.equal((yield* wakes()).length, 0);
@@ -4201,8 +4201,16 @@ it.effect("wakes once for a late Library report after the Git worker was already
     yield* scan();
     assert.equal((yield* wakes()).length, 0);
     yield* sql`UPDATE projection_turns SET checkpoint_status='missing' WHERE thread_id=${worker}`;
-    yield* scan();
-    yield* scan();
+    const followUpStarted = "2026-09-20T00:13:01.000Z";
+    const followUpFinished = "2026-09-20T00:14:00.000Z";
+    yield* sql`INSERT INTO projection_turns (thread_id,turn_id,state,requested_at,started_at,completed_at,checkpoint_status,checkpoint_files_json)
+      VALUES (${worker},'follow-up-turn','completed',${followUpStarted},${followUpStarted},${followUpFinished},'missing','[]')`;
+    yield* sql`INSERT INTO projection_thread_activities (activity_id,thread_id,turn_id,tone,kind,summary,payload_json,created_at)
+      VALUES ('follow-up-terminal',${worker},'follow-up-turn','info','turn.completed','Turn completed','{"state":"completed"}',${followUpFinished})`;
+    yield* sql`UPDATE projection_threads SET latest_turn_id='follow-up-turn' WHERE thread_id=${worker}`;
+    yield* sql`UPDATE projection_thread_sessions SET updated_at=${followUpFinished} WHERE thread_id=${worker}`;
+    yield* scan(followUpFinished);
+    yield* scan(followUpFinished);
     const events = yield* wakes();
     assert.equal(events.length, 1);
     assert.equal(events[0]?.eventType, "worker.library-handback");
