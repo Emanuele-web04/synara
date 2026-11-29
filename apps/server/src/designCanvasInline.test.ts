@@ -1153,6 +1153,24 @@ describe("HTML import: rewritten tags, removed tags, reports and whitespace", ()
     ).toBe("<p>Start <b>now</b></p>");
   });
 
+  it("keeps the original layer when a clipboard replacement has no importable content", () => {
+    const base = putDesignFrame([], putInput({ html: "<p>Keep me</p>" })).frame;
+    expect(() =>
+      edit(
+        base,
+        false,
+        {
+          type: "insert_html",
+          parentId: null,
+          html: "<style>p { color: red }</style>",
+          requireContent: true,
+        },
+        { type: "delete", nodeId: base.layers.roots[0]! },
+      ),
+    ).toThrow("The replacement contains no canvas layers.");
+    expect(stored(base.layers)).toBe("<p>Keep me</p>");
+  });
+
   it("removes what runs, loads or embeds, with its content, and reports it for agents only", () => {
     const html =
       '<div><script>alert(1)</script><iframe src="https://evil.example">fallback</iframe><object data="x.swf"><p>fb</p></object>' +

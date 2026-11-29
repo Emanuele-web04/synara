@@ -472,11 +472,11 @@ export function makeCanvasCommands(
   };
 
   /** Whether every selected item clips its content (Clip content). */
-  const clips = () => {
+  const clips = (items = getEditor().selection) => {
     const editor = getEditor();
     return (
-      editor.selection.length > 0 &&
-      editor.selection.every((item) => {
+      items.length > 0 &&
+      items.every((item) => {
         const element = editor.elementFor(item);
         const style = element ? getComputedStyle(element) : null;
         return style !== null && (style.overflowX !== "visible" || style.overflowY !== "visible");
@@ -484,21 +484,27 @@ export function makeCanvasCommands(
     );
   };
   /** ⌥C: clip content on, unless every selected item already clips. */
-  const toggleClip = () =>
-    getEditor().commitStyles(
-      getEditor().selection,
-      clips()
+  const toggleClip = () => {
+    const editor = getEditor();
+    const editable = editor.selection.filter((item) => !isLocked(item));
+    return editor.commitStyles(
+      editable,
+      clips(editable)
         ? { overflow: null, "overflow-x": null, "overflow-y": null }
         : { "overflow-x": null, "overflow-y": null, overflow: "hidden" },
     );
+  };
 
   /** Digits: 1 is 10% … 0 is 100%, or an exact percentage from two quick digits. */
   const setOpacity = (percent: number) => {
     const editor = getEditor();
     const value = Math.max(0, Math.min(100, Math.round(percent)));
-    return editor.commitStyles(editor.selection, {
-      opacity: value === 100 ? null : String(value / 100),
-    });
+    return editor.commitStyles(
+      editor.selection.filter((item) => !isLocked(item)),
+      {
+        opacity: value === 100 ? null : String(value / 100),
+      },
+    );
   };
 
   /** Text layers a typography key acts on: the selected ones, and every one inside a frame. */
@@ -506,6 +512,7 @@ export function makeCanvasCommands(
     const editor = getEditor();
     const targets = new Map<string, LayerItem>();
     for (const item of editor.selection) {
+      if (isLocked(item)) continue;
       const index = editor.layers(item.frameId);
       const frame = editor.frame(item.frameId);
       if (!index || !frame) continue;
@@ -689,6 +696,7 @@ export function makeCanvasCommands(
       if (editor.readOnly || copiedStyle === null) return;
       const copied = declaredStyles(copiedStyle);
       for (const item of editor.selection) {
+        if (isLocked(item)) continue;
         const patch: Record<string, string | null> = Object.fromEntries(copied);
         for (const key of declaredStyles(styleOf(item)).keys())
           if (!copied.has(key)) patch[key] = null;

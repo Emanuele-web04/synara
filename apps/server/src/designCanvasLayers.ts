@@ -972,6 +972,8 @@ function applyDesignLayerOperations(
         case "insert_html": {
           const children = childrenOf(operation.parentId);
           const layers = importHtml(operation.html, operation.css, operation.parentId);
+          if (operation.requireContent && layers.roots.length === 0)
+            throw new Error("The replacement contains no canvas layers.");
           insert(children, layers.roots, operation.beforeId);
           add(layers);
           applied.push({

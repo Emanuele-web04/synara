@@ -415,6 +415,7 @@ async function pasteFrames(
   editor: CanvasEditorApi,
   frames: readonly DesignFrame[],
   at?: Point,
+  replacing = false,
 ): Promise<string[]> {
   const placed = pastedFrames(frames, editor.page.frames, at);
   const shells = placed.map((frame) => ({ ...frame, style: "", layers: { roots: [], nodes: [] } }));
@@ -428,8 +429,20 @@ async function pasteFrames(
         type: "insert_html",
         parentId: null,
         html: serializeDesignLayers(frame.layers, false),
+        ...(replacing ? { requireContent: true } : {}),
       });
-    if (operations.length) await editor.run({ kind: "edit", frameId: frame.id, operations });
+    if (operations.length) {
+      const saved = await editor.run({ kind: "edit", frameId: frame.id, operations });
+      if (replacing && !saved) {
+        // The originals have not been touched. Discard the staged replacement frames.
+        await editor.run({
+          kind: "restore",
+          frames: [],
+          removeFrameIds: placed.map(({ id }) => id),
+        });
+        return [];
+      }
+    }
   }
   return placed.map((frame) => frame.id);
 }
@@ -526,6 +539,7 @@ export async function pasteIntoCanvas(
         editor,
         content.tree.frames,
         frame ? { x: frame.x, y: frame.y } : undefined,
+        Boolean(frame && mode === "replace"),
       );
       if (frame && mode === "replace" && ids.length)
         await editor.run({ kind: "layout", frames: [{ id: frame.id, remove: true }] });
@@ -554,7 +568,12 @@ export async function pasteIntoCanvas(
         kind: "edit",
         frameId: target.frameId,
         operations: [
-          { type: "insert_html", ...place, html: pasteHtml(content, position) },
+          {
+            type: "insert_html",
+            ...place,
+            html: pasteHtml(content, position),
+            ...(mode === "replace" ? { requireContent: true } : {}),
+          },
           ...(mode === "replace" ? [{ type: "delete" as const, nodeId: target.layerId }] : []),
         ],
       });

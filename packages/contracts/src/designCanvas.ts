@@ -145,6 +145,8 @@ export const DesignLayerEdit = Schema.Union([
     beforeId: Schema.optional(DesignLayerId),
     html: LayerString,
     css: Schema.optional(LayerString),
+    /** Reject an empty sanitized insert when it is replacing existing content. */
+    requireContent: Schema.optional(Schema.Boolean),
   }),
   InsertLayersEdit,
   MoveEdit,

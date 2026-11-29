@@ -27,7 +27,12 @@ import { CanvasPagesSection } from "../CanvasPagesSection";
 import { useCanvasActivityStore, useCanvasEditorStore } from "../canvasStores";
 import { canvasWorkQueryKey } from "../canvasWorkCache";
 import { flushCanvasCameras } from "./canvasCamera";
-import { canvasClipboardHtml, copyLayers, readEmbeddedTree } from "./canvasClipboard";
+import {
+  canvasClipboardHtml,
+  copyLayers,
+  pasteIntoCanvas,
+  readEmbeddedTree,
+} from "./canvasClipboard";
 import {
   at,
   element,
@@ -102,6 +107,34 @@ describe("canvas shortcuts", () => {
       expect(lastEdit().operations[0].layers.nodes.map((node: { id: string }) => node.id)).toEqual([
         "card",
       ]);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("keeps selection locks when applying opacity, clipping and pasted styles", async () => {
+    const locked = { ...f2, locked: true, layers: f1.layers };
+    const selectedWork = workOf([f1, locked]);
+    const server = serveCanvas(native, selectedWork);
+    const { screen } = await mountCanvas(selectedWork);
+    try {
+      select([{ kind: "layer", frameId: "f1", layerId: "badge" }]);
+      await nextFrame();
+      mounted.editor!.commands.copyStyles();
+      select([
+        { kind: "layer", frameId: "f1", layerId: "note" },
+        { kind: "frame", frameId: "f2" },
+      ]);
+      await nextFrame();
+      const { commands } = mounted.editor!;
+      await commands.setOpacity(25);
+      await commands.toggleClip();
+      expect(server.frame("f1").layers.nodes.find((node) => node.id === "note")).toMatchObject({
+        attributes: { style: expect.stringContaining("opacity:0.25") },
+      });
+      await commands.pasteStyles();
+      await commands.alignText("center");
+      expect(server.frame("f2")).toEqual(locked);
     } finally {
       await screen.unmount();
     }
@@ -405,6 +438,28 @@ describe("canvas clipboard", () => {
       expect(html).toContain('src="synara-asset:copied-photo"');
       expect(html).toContain("url(&quot;synara-asset:copied-photo&quot;)");
       expect(html).toContain("font-family: &quot;Copied Demo&quot;, serif");
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("keeps the original frame when the copied frame content cannot be saved", async () => {
+    const server = serveCanvas(native, work());
+    const { screen } = await mountCanvas(work());
+    try {
+      select([{ kind: "frame", frameId: "f2" }]);
+      await nextFrame();
+      server.failCall("editLayers", 1);
+      const editor = mounted.editor!;
+      await pasteIntoCanvas(
+        editor,
+        editor.commands,
+        { kind: "tree", tree: { frames: [f1], layers: [] } },
+        { x: 0, y: 0 },
+        "replace",
+      );
+      expect(native.canvas.editLayers).toHaveBeenCalledTimes(1);
+      expect(server.work.pages[0]!.frames).toEqual([f1, f2]);
     } finally {
       await screen.unmount();
     }
