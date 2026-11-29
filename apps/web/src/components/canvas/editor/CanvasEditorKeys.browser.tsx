@@ -83,6 +83,68 @@ describe("canvas shortcuts", () => {
     vi.restoreAllMocks();
   });
 
+  it("undoes ungrouping without recreating the children that already exist", async () => {
+    const server = serveCanvas(native, work());
+    const { screen, root } = await mountCanvas(work());
+    try {
+      root.focus();
+      select([{ kind: "layer", frameId: "f1", layerId: "card" }]);
+      await nextFrame();
+      key(root, { key: "Backspace", code: "Backspace", ...mod });
+      await vi.waitFor(() =>
+        expect(server.frame("f1").layers.roots).toEqual(["one", "two", "badge", "note"]),
+      );
+      key(root, { key: "z", code: "KeyZ", ...mod });
+      await vi.waitFor(() => expect(server.frame("f1").layers.roots).toEqual(f1.layers.roots));
+      expect(server.frame("f1").layers.nodes.find((node) => node.id === "card")).toMatchObject({
+        children: ["one", "two"],
+      });
+      expect(lastEdit().operations[0].layers.nodes.map((node: { id: string }) => node.id)).toEqual([
+        "card",
+      ]);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("resizes only unlocked items when selected alongside locked frames and layers", async () => {
+    const locked = {
+      ...f1,
+      layers: {
+        ...f1.layers,
+        nodes: f1.layers.nodes.map((node) =>
+          node.id === "card" && node.type === "element"
+            ? { ...node, attributes: { ...node.attributes, "data-locked": "true" } }
+            : node,
+        ),
+      },
+    };
+    const selectedWork = workOf([locked, { ...f2, locked: true }]);
+    const server = serveCanvas(native, selectedWork);
+    const { screen, root } = await mountCanvas(selectedWork);
+    try {
+      root.focus();
+      select([
+        { kind: "frame", frameId: "f2" },
+        { kind: "layer", frameId: "f1", layerId: "card" },
+        { kind: "layer", frameId: "f1", layerId: "one" },
+        { kind: "layer", frameId: "f1", layerId: "badge" },
+      ]);
+      await nextFrame();
+      key(root, { key: "ArrowRight", code: "ArrowRight", ...mod });
+      await vi.waitFor(() => expect(native.canvas.editLayers).toHaveBeenCalled());
+      await nextFrame();
+      expect(native.canvas.layout).not.toHaveBeenCalled();
+      const edited = native.canvas.editLayers.mock.calls
+        .flatMap(([input]) => input.edit.operations)
+        .map((operation) => operation.nodeId);
+      expect(edited).toEqual(["badge"]);
+      expect(server.frame("f2").width).toBe(f2.width);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
   it("⌘⌫ ungroups, ⇧F frames the selection, ⌥⇧A removes flex, ⌥C clips", async () => {
     serveCanvas(native, work());
     const { screen, root } = await mountCanvas(work());

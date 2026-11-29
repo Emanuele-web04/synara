@@ -12,7 +12,7 @@ import type { DesignLayerElement } from "~/lib/designCanvas";
 import { selectionKey, type CanvasSelectionItem } from "../canvasStores";
 import { useCanvasEditor, type CanvasEditorApi } from "../editor/CanvasEditorContext";
 import { layoutOffset, layoutSize } from "../editor/canvasMeasure";
-import { isTextOnly, layerLabel } from "../editor/canvasSelection";
+import { isLayerLocked, isTextOnly, layerLabel } from "../editor/canvasSelection";
 import { useCanvasTextSession, type CanvasTextSegment } from "../editor/canvasTextSession";
 import {
   declaredValues,
@@ -339,24 +339,29 @@ export function makeInspectorModel(
   };
 }
 
+/** Locked items can remain selected, but they are never inspector or shortcut edit targets. */
+function readEditableTargets(editor: CanvasEditorApi, selection: readonly CanvasSelectionItem[]) {
+  return selection.flatMap((item) => {
+    if (
+      editor.frame(item.frameId)?.locked ||
+      (item.kind === "layer" && isLayerLocked(editor.layers(item.frameId), item.layerId))
+    )
+      return [];
+    const target = readTarget(editor, item);
+    return target ? [target] : [];
+  });
+}
+
 /** The model of the editor's current selection, read now. */
 export function inspectorModelOf(editor: CanvasEditorApi): InspectorModel {
-  return makeInspectorModel(
-    editor,
-    editor.selection
-      .map((item) => readTarget(editor, item))
-      .filter((target): target is InspectorTarget => target !== null),
-  );
+  return makeInspectorModel(editor, readEditableTargets(editor, editor.selection));
 }
 
 export function useInspectorModel(): InspectorModel {
   const editor = useCanvasEditor();
   const { selection, domVersion, page, readOnly } = editor;
   const targets = useMemo(
-    () =>
-      selection
-        .map((item) => readTarget(editor, item))
-        .filter((target): target is InspectorTarget => target !== null),
+    () => readEditableTargets(editor, selection),
     // `domVersion` and `page` are the change signals for the live DOM and the stored styles.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [selection, domVersion, page],

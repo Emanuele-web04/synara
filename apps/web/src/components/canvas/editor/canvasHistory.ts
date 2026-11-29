@@ -8,6 +8,7 @@ import type {
   DesignLayerTree,
 } from "@synara/contracts";
 import {
+  applyDesignLayerEdits,
   declaredStyles,
   designLayerSubtree,
   designStyleKey,
@@ -120,18 +121,23 @@ export function invertEdit(
   after: DesignFrame,
 ): DesignLayerEdit[] {
   const inverse: DesignLayerEdit[] = [];
+  let layers = frame.layers;
+  // A combined move/delete such as ungroup saves the subtree that actually reaches delete.
+  let tracking =
+    operations.some((operation) => operation.type === "move") &&
+    operations.some((operation) => operation.type === "delete");
   // `createdNodeIds` covers every insert of the edit: they are removed once, not per insert.
   let insertsInverted = false;
   for (const operation of operations) {
     switch (operation.type) {
       case "set_text": {
-        const node = layerOf(frame.layers, operation.nodeId);
+        const node = layerOf(layers, operation.nodeId);
         if (node?.type === "text")
           inverse.unshift({ type: "set_text", nodeId: node.id, text: node.text });
         break;
       }
       case "set_styles": {
-        const node = layerOf(frame.layers, operation.nodeId);
+        const node = layerOf(layers, operation.nodeId);
         if (node?.type !== "element") break;
         // Per property, so undo never discards what an agent changed on the same layer since.
         inverse.unshift({
@@ -142,7 +148,7 @@ export function invertEdit(
         break;
       }
       case "set_attributes": {
-        const node = layerOf(frame.layers, operation.nodeId);
+        const node = layerOf(layers, operation.nodeId);
         if (node?.type !== "element") break;
         inverse.unshift({
           type: "set_attributes",
@@ -161,20 +167,20 @@ export function invertEdit(
         break;
       }
       case "move": {
-        if (layerOf(frame.layers, operation.nodeId))
+        if (layerOf(layers, operation.nodeId))
           inverse.unshift({
             type: "move",
             nodeId: operation.nodeId,
-            ...placementOf(frame.layers, operation.nodeId),
+            ...placementOf(layers, operation.nodeId),
           });
         break;
       }
       case "delete": {
-        if (layerOf(frame.layers, operation.nodeId))
+        if (layerOf(layers, operation.nodeId))
           inverse.unshift({
             type: "insert_layers",
-            ...placementOf(frame.layers, operation.nodeId),
-            layers: subtreeOf(frame.layers, operation.nodeId),
+            ...placementOf(layers, operation.nodeId),
+            layers: subtreeOf(layers, operation.nodeId),
           });
         break;
       }
@@ -191,8 +197,21 @@ export function invertEdit(
         break;
       }
     }
+    if (
+      tracking &&
+      (operation.type === "move" ||
+        operation.type === "delete" ||
+        operation.type === "insert_layers")
+    ) {
+      try {
+        layers = applyDesignLayerEdits(layers, [operation]);
+      } catch {
+        // The server may have merged the edit onto a newer tree than this client has seen.
+        tracking = false;
+      }
+    }
   }
-  return orderLayerRestores(inverse);
+  return tracking ? inverse : orderLayerRestores(inverse);
 }
 
 /**
