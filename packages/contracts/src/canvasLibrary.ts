@@ -208,6 +208,20 @@ export const CanvasAssetData = Schema.Struct({
   data: AssetData,
 });
 export type CanvasAssetData = typeof CanvasAssetData.Type;
+/** A clipboard can only refer to the exact bytes originally copied from this work. */
+export const CanvasClipboardAssetSource = Schema.Struct({
+  workId: CanvasId,
+  assets: Schema.Array(Schema.Struct({ id: CanvasId, sha256: AssetSha256 })).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(192),
+  ),
+});
+export type CanvasClipboardAssetSource = typeof CanvasClipboardAssetSource.Type;
+export const CanvasCopyAssetsInput = Schema.Struct({
+  source: CanvasClipboardAssetSource,
+  workId: CanvasId,
+});
+export type CanvasCopyAssetsInput = typeof CanvasCopyAssetsInput.Type;
 const ResourceFields = {
   id: CanvasId,
   title: Title,
@@ -242,6 +256,11 @@ export const CanvasWork = Schema.Struct({
   cover: Schema.optional(CanvasWorkCover),
 });
 export type CanvasWork = typeof CanvasWork.Type;
+export const CanvasCopyAssetsResult = Schema.Struct({
+  work: CanvasWork,
+  mapped: Schema.Array(Schema.Struct({ source: CanvasAsset, destination: CanvasAsset })),
+});
+export type CanvasCopyAssetsResult = typeof CanvasCopyAssetsResult.Type;
 export const CanvasFolder = Schema.Struct({
   ...ResourceFields,
   version: Schema.Literal(2),

@@ -1122,6 +1122,7 @@ export function createWsNativeApi(): NativeApi {
       list: (input) => executionRequest(WS_METHODS.canvasList, input),
       get: (input) => executionRequest(WS_METHODS.canvasGet, input),
       getAsset: (input) => executionRequest(WS_METHODS.canvasGetAsset, input),
+      copyAssets: (input) => executionRequest(WS_METHODS.canvasCopyAssets, input),
       create: (input) => executionRequest(WS_METHODS.canvasCreate, input),
       createFolder: (input) => executionRequest(WS_METHODS.canvasCreateFolder, input),
       update: (input) => executionRequest(WS_METHODS.canvasUpdate, input),

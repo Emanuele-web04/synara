@@ -13,6 +13,7 @@ import {
   DESIGN_LAYER_ATTRIBUTE,
   DESIGN_VOID_TAGS,
   isDesignAttributeAllowed,
+  designFontFamily,
 } from "@synara/shared/designCanvasLayers";
 import { designTextBlockKind } from "@synara/shared/designCanvasText";
 import {
@@ -135,13 +136,16 @@ function rewriteValue(value: string, context: DesignRenderContext): string | nul
   );
 }
 
-function rewriteFontFamily(value: string, context: DesignRenderContext): string {
-  if (context.fonts.size === 0) return value;
+/** A font list in authored CSS, with work-specific names resolved by the caller. */
+export function rewriteDesignFontFamily(
+  value: string,
+  resolve: (name: string) => string | undefined,
+): string {
   return value
     .split(",")
     .map((item) => {
       const name = item.trim().replace(/^["']|["']$/g, "");
-      const registered = context.fonts.get(name.toLowerCase());
+      const registered = resolve(name.toLowerCase());
       return registered ? `"${registered}"` : item.trim();
     })
     .join(", ");
@@ -164,7 +168,9 @@ export function sanitizeDesignStyle(
     if (value === null) continue;
     result.push([
       property.startsWith("--") ? `${CUSTOM_PREFIX}${property.slice(2)}` : property,
-      property === "font-family" ? rewriteFontFamily(value, context) : value,
+      property === "font-family" && context.fonts.size > 0
+        ? rewriteDesignFontFamily(value, (name) => context.fonts.get(name))
+        : value,
       probe.style.getPropertyPriority(property),
     ]);
   }
@@ -623,8 +629,7 @@ export function releaseAssetUrl(asset: CanvasAsset): void {
   }, ASSET_URL_GRACE_MS);
 }
 
-/** The family a font asset is known by in designs: its catalog name or `Canvas-<id>`. */
-export const designFontFamily = (asset: CanvasAsset) => asset.font?.family ?? `Canvas-${asset.id}`;
+export { designFontFamily };
 /** Namespaced so a design's "Inter" can never replace a font Synara itself uses. */
 export const registeredFontFamily = (family: string) => `SynaraCanvas ${family}`;
 

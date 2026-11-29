@@ -9,6 +9,8 @@
 
 import type {
   CanvasFrameLayoutPatch,
+  CanvasCopyAssetsInput,
+  CanvasCopyAssetsResult,
   CanvasImportImageInput,
   CanvasWorkCover,
   DesignFrame,
@@ -127,6 +129,8 @@ export type CanvasCommandOptions = {
   frameTitle: (number: number) => string;
   /** Saves an image asset to the work through the editor's write path. */
   importImage: (input: CanvasImportImageInput) => Promise<unknown>;
+  /** Copies referenced work assets before a cross-work paste. */
+  copyAssets: (input: CanvasCopyAssetsInput) => Promise<CanvasCopyAssetsResult>;
   /** Reports a command that failed outside an editor write (an unreadable image). */
   fail: (cause: unknown) => void;
   /** Saves the work's cover frame (its library thumbnail); null goes back to the first frame. */
@@ -254,14 +258,14 @@ export function makeCanvasCommands(
       .filter((item) => item.kind === "frame")
       .map((item) => editor.frame(item.frameId))
       .filter((frame): frame is DesignFrame => frame !== undefined);
-    if (frames.length) return writeClipboard(copyFrames(frames));
+    if (frames.length) return writeClipboard(copyFrames(frames, editor.work));
     const first = selection.find(isLayerItem);
     const frame = first ? editor.frame(first.frameId) : undefined;
     if (!first || !frame) return;
     const ids = selection
       .filter((item): item is LayerItem => isLayerItem(item) && item.frameId === frame.id)
       .map((item) => item.layerId);
-    await writeClipboard(copyLayers(frame, topLayers(editor.layers(frame.id), ids)));
+    await writeClipboard(copyLayers(frame, topLayers(editor.layers(frame.id), ids), editor.work));
   };
 
   /** Moves layers within their parents; one step per move, so each inverts on its own. */
@@ -1019,6 +1023,16 @@ export function makeCanvasCommands(
     createFrame,
     placeImage,
     importImageAsset,
+    copyAssets: async (input: CanvasCopyAssetsInput, pageId: string) => {
+      try {
+        const copied = await options.copyAssets(input);
+        const { work, page } = getEditor();
+        return work.id === input.workId && page.id === pageId ? copied : null;
+      } catch (cause) {
+        options.fail(cause);
+        return null;
+      }
+    },
     /** Whether this frame of the open page is the work's cover (its library thumbnail). */
     isCover: (frameId: string) => {
       const { work, page } = getEditor();

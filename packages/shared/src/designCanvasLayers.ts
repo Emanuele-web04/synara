@@ -2,6 +2,7 @@ import {
   DESIGN_CANVAS_MAX_DEPTH,
   DESIGN_CANVAS_MAX_LAYERS,
   DESIGN_CANVAS_MAX_SVG_LAYERS,
+  type CanvasAsset,
   type DesignLayer,
   type DesignLayerAppliedEdit,
   type DesignLayerTree,
@@ -11,6 +12,9 @@ import {
   DESIGN_SVG_TEXT_TAGS,
   designSvgAttributeProblem,
 } from "./designCanvasSvg";
+
+/** The family a font asset is known by in designs: its catalog name or a work-local name. */
+export const designFontFamily = (asset: CanvasAsset) => asset.font?.family ?? `Canvas-${asset.id}`;
 
 export const DESIGN_LAYER_ATTRIBUTE = "data-synara-layer-id";
 export const DESIGN_HTML_TAGS = new Set(

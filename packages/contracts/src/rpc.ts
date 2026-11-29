@@ -15,6 +15,8 @@ import {
   CanvasAddFontInput,
   CanvasAssetData,
   CanvasAssetInput,
+  CanvasCopyAssetsInput,
+  CanvasCopyAssetsResult,
   CanvasCommentChangeInput,
   CanvasEditLayersInput,
   CanvasEditResult,
@@ -2156,6 +2158,11 @@ export const WsCanvasGetAssetRpc = Rpc.make(WS_METHODS.canvasGetAsset, {
   success: CanvasAssetData,
   error: WsRpcError,
 });
+export const WsCanvasCopyAssetsRpc = Rpc.make(WS_METHODS.canvasCopyAssets, {
+  payload: CanvasCopyAssetsInput,
+  success: CanvasCopyAssetsResult,
+  error: WsRpcError,
+});
 export const WsCanvasCreateRpc = Rpc.make(WS_METHODS.canvasCreate, {
   payload: CanvasCreateInput,
   success: CanvasWork,
@@ -2682,6 +2689,7 @@ export type WsFeatureRpc =
   | typeof WsCanvasListRpc
   | typeof WsCanvasGetRpc
   | typeof WsCanvasGetAssetRpc
+  | typeof WsCanvasCopyAssetsRpc
   | typeof WsCanvasCreateRpc
   | typeof WsCanvasCreateFolderRpc
   | typeof WsCanvasUpdateRpc
@@ -2910,6 +2918,7 @@ const wsApplicationRpcGroup = RpcGroup.make(
   WsCanvasListRpc,
   WsCanvasGetRpc,
   WsCanvasGetAssetRpc,
+  WsCanvasCopyAssetsRpc,
   WsCanvasCreateRpc,
   WsCanvasCreateFolderRpc,
   WsCanvasUpdateRpc,

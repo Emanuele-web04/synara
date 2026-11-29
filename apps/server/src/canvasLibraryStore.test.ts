@@ -113,6 +113,57 @@ async function workWithFrames(store: Store, ...frameIds: string[]) {
 }
 
 describe("works and persistence", () => {
+  it("copies exact image and font assets between works without replacing either collision", async () => {
+    const { store, directory } = await setup();
+    const original = Buffer.from("original image");
+    const other = Buffer.from("other image");
+    const font = (bytes: Buffer): CanvasAssetUpload => ({
+      id: "type",
+      name: "Example",
+      mimeType: "font/woff2",
+      font: { family: "Example", weight: "400", style: "normal" },
+      data: bytes.toString("base64"),
+      sizeBytes: bytes.length,
+    });
+    await store.create({ id: "from", title: "Source" });
+    await store.create({ id: "to", title: "Destination" });
+    const originalFont = Buffer.from("original font");
+    await store.putAssets("from", [upload("photo", original), font(originalFont)]);
+    await store.putAssets("to", [upload("photo", other), font(Buffer.from("other font"))]);
+    const input = {
+      workId: "to",
+      source: {
+        workId: "from",
+        assets: [
+          { id: "photo", sha256: sha256(original) },
+          { id: "type", sha256: sha256(originalFont) },
+        ],
+      },
+    };
+    await expect(
+      store.copyAssets({
+        ...input,
+        source: {
+          ...input.source,
+          assets: [input.source.assets[0]!, { id: "type", sha256: sha256(other) }],
+        },
+      }),
+    ).rejects.toThrow("unavailable");
+    expect((await store.get("to")).assets).toHaveLength(2);
+    const { mapped } = await store.copyAssets(input);
+    const [image, copiedFont] = mapped.map((item) => item.destination);
+    expect(image?.id).not.toBe("photo");
+    expect(copiedFont?.font?.family).not.toBe("Example");
+    expect((await store.copyAssets(input)).mapped).toEqual(mapped);
+    const { store: reopened } = await reopen(directory);
+    expect((await reopened.get("to")).assets).toHaveLength(4);
+    expect((await reopened.getAsset("to", "photo")).data).toBe(other.toString("base64"));
+    expect((await reopened.getAsset("to", image!.id)).data).toBe(original.toString("base64"));
+    expect((await reopened.getAsset("to", copiedFont!.id)).data).toBe(
+      originalFont.toString("base64"),
+    );
+  });
+
   it("creates, lists, reads and reopens version 3 works with frame previews", async () => {
     const { store, directory } = await setup();
     const thread = ThreadId.makeUnsafe("chat-one");

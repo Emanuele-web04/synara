@@ -11,6 +11,7 @@
 import {
   type CanvasAddFontInput,
   type CanvasAssetInput,
+  type CanvasCopyAssetsInput,
   type CanvasChatSelectionInput,
   type CanvasImportImageInput,
   type CanvasStreamEvent,
@@ -121,6 +122,8 @@ export function makeCanvasRpcHandlers(deps: CanvasRpcHandlerDeps) {
       canvasRpc(() => canvasLibrary.get(input.workId)),
     [WS_METHODS.canvasGetAsset]: (input: CanvasAssetInput) =>
       canvasRpc(() => canvasLibrary.getAsset(input.workId, input.assetId)),
+    [WS_METHODS.canvasCopyAssets]: (input: CanvasCopyAssetsInput) =>
+      canvasRpc(() => canvasLibrary.copyAssets(input)),
     [WS_METHODS.canvasCreate]: (input: Parameters<CanvasLibraryStore["create"]>[0]) =>
       withDesignProject(input.projectId, () => canvasLibrary.create(input)),
     [WS_METHODS.canvasCreateFolder]: (input: Parameters<CanvasLibraryStore["createFolder"]>[0]) =>

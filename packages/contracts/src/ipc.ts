@@ -15,6 +15,8 @@ import type {
   CanvasAddFontInput,
   CanvasAssetData,
   CanvasAssetInput,
+  CanvasCopyAssetsInput,
+  CanvasCopyAssetsResult,
   CanvasCommentChangeInput,
   CanvasEditLayersInput,
   CanvasEditResult,
@@ -1742,6 +1744,7 @@ export interface NativeApi {
     list: (input: CanvasListInput) => Promise<CanvasListResult>;
     get: (input: CanvasWorkInput) => Promise<CanvasWork>;
     getAsset: (input: CanvasAssetInput) => Promise<CanvasAssetData>;
+    copyAssets: (input: CanvasCopyAssetsInput) => Promise<CanvasCopyAssetsResult>;
     create: (input: CanvasCreateInput) => Promise<CanvasWork>;
     createFolder: (input: CanvasCreateInput) => Promise<CanvasFolder>;
     update: (input: CanvasResourceUpdateInput) => Promise<CanvasResource>;

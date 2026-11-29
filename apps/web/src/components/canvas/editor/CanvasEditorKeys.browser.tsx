@@ -9,6 +9,7 @@ const native = vi.hoisted(() => ({
     restoreFrames: vi.fn(),
     get: vi.fn(),
     getAsset: vi.fn(),
+    copyAssets: vi.fn(),
     setChatSelection: vi.fn(),
   },
   contextMenu: { show: vi.fn() },
@@ -26,7 +27,7 @@ import { CanvasPagesSection } from "../CanvasPagesSection";
 import { useCanvasActivityStore, useCanvasEditorStore } from "../canvasStores";
 import { canvasWorkQueryKey } from "../canvasWorkCache";
 import { flushCanvasCameras } from "./canvasCamera";
-import { canvasClipboardHtml } from "./canvasClipboard";
+import { canvasClipboardHtml, copyLayers } from "./canvasClipboard";
 import {
   at,
   element,
@@ -246,6 +247,73 @@ describe("canvas clipboard", () => {
         operations: [{ type: "insert_html", parentId: null }],
       });
       expect(lastEdit().operations[0].html).toContain("left:250px");
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("pastes copied work assets with their destination IDs and font family", async () => {
+    const photo = {
+      id: "photo",
+      name: "Photo",
+      mimeType: "image/png" as const,
+      sha256: "a".repeat(64),
+      sizeBytes: 12,
+    };
+    const font = {
+      id: "font",
+      name: "Demo",
+      mimeType: "font/woff2" as const,
+      sha256: "b".repeat(64),
+      sizeBytes: 16,
+      font: { family: "Demo", weight: "400", style: "normal" as const },
+    };
+    const image = {
+      ...element(
+        "image",
+        "font-family:Demo,serif;background-image:url(synara-asset:photo)",
+        [],
+        "img",
+      ),
+      attributes: {
+        style: "font-family:Demo,serif;background-image:url(synara-asset:photo)",
+        src: "synara-asset:photo",
+      },
+    };
+    const source = { id: "source-work", assets: [photo, font, { ...photo, id: "unrelated" }] };
+    const copy = copyLayers(frameOf("copy-frame", [image], ["image"]), ["image"], source);
+    const dest = work();
+    const movedPhoto = { ...photo, id: "copied-photo" };
+    const movedFont = { ...font, id: "copied-font", font: { ...font.font, family: "Copied Demo" } };
+    native.canvas.copyAssets.mockResolvedValue({
+      work: { ...dest, assets: [movedPhoto, movedFont] },
+      mapped: [
+        { source: photo, destination: movedPhoto },
+        { source: font, destination: movedFont },
+      ],
+    });
+    serveCanvas(native, dest);
+    const { screen, root } = await mountCanvas(dest);
+    try {
+      root.focus();
+      select([{ kind: "frame", frameId: "f2" }]);
+      await nextFrame();
+      pasteEvent({ "text/html": copy.html });
+      await vi.waitFor(() => expect(native.canvas.editLayers).toHaveBeenCalledTimes(1));
+      expect(native.canvas.copyAssets).toHaveBeenCalledWith({
+        workId: dest.id,
+        source: {
+          workId: source.id,
+          assets: [
+            { id: photo.id, sha256: photo.sha256 },
+            { id: font.id, sha256: font.sha256 },
+          ],
+        },
+      });
+      const html = lastEdit().operations[0].html;
+      expect(html).toContain('src="synara-asset:copied-photo"');
+      expect(html).toContain("url(&quot;synara-asset:copied-photo&quot;)");
+      expect(html).toContain("font-family: &quot;Copied Demo&quot;, serif");
     } finally {
       await screen.unmount();
     }

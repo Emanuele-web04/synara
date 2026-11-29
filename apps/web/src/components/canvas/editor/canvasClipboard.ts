@@ -13,16 +13,23 @@
 //          prepareCanvasImage
 
 import {
+  CanvasClipboardAssetSource as CanvasClipboardAssetSourceSchema,
   DesignFrame as DesignFrameSchema,
   DesignLayerTree as DesignLayerTreeSchema,
+  type CanvasClipboardAssetSource,
   type CanvasImportImageInput,
   type DesignFrame,
   type DesignLayerEdit,
   type DesignLayerTree,
+  type CanvasWork,
 } from "@synara/contracts";
-import { declaredStyles, serializeDesignLayers } from "@synara/shared/designCanvasLayers";
+import {
+  declaredStyles,
+  designFontFamily,
+  serializeDesignLayers,
+} from "@synara/shared/designCanvasLayers";
 import { Option, Schema } from "effect";
-import { blobToBase64 } from "~/lib/designCanvas";
+import { blobToBase64, rewriteDesignFontFamily } from "~/lib/designCanvas";
 import { randomUUID } from "~/lib/utils";
 import type { CanvasCommands } from "./canvasCommands";
 import type { CanvasEditorApi } from "./CanvasEditorContext";
@@ -73,7 +80,11 @@ export const restyledLayerHtml = (
 ) => serializeDesignLayers(restyledRoot(subtreeOf(frame.layers, layerId), patch), false);
 
 /** What the canvas copied: frames or layer trees, embedded in the clipboard's HTML. */
-export type CanvasClipboardTree = { frames: DesignFrame[]; layers: DesignLayerTree[] };
+export type CanvasClipboardTree = {
+  frames: DesignFrame[];
+  layers: DesignLayerTree[];
+  source?: CanvasClipboardAssetSource;
+};
 /** A copy is the HTML source (plain text) and the same HTML with the tree embedded. */
 export type CanvasCopy = { text: string; html: string };
 
@@ -101,12 +112,13 @@ const fromBase64 = (data: string) =>
  * tree as base64 JSON in an HTML comment, then the visible HTML.
  */
 export function canvasClipboardHtml(tree: CanvasClipboardTree, visible: string): string {
-  const embedded = toBase64(JSON.stringify({ frames: tree.frames, layers: tree.layers }));
+  const embedded = toBase64(JSON.stringify(tree));
   return `<meta charset="utf-8"><!--${EMBED_PREFIX}${embedded}-->${visible}`;
 }
 
 const decodeFrame = Schema.decodeUnknownOption(DesignFrameSchema);
 const decodeTree = Schema.decodeUnknownOption(DesignLayerTreeSchema);
+const decodeAssetSource = Schema.decodeUnknownOption(CanvasClipboardAssetSourceSchema);
 
 /**
  * The tree embedded in pasted HTML, or null. Clipboard data is untrusted: anything that does
@@ -117,17 +129,28 @@ export function readEmbeddedTree(html: string): CanvasClipboardTree | null {
   const match = EMBED_PATTERN.exec(html);
   if (!match || match[1]!.length > MAX_EMBED_BYTES) return null;
   try {
-    const parsed = JSON.parse(fromBase64(match[1]!)) as { frames?: unknown; layers?: unknown };
+    const parsed = JSON.parse(fromBase64(match[1]!)) as {
+      frames?: unknown;
+      layers?: unknown;
+      source?: unknown;
+    };
     const frames = Array.isArray(parsed.frames)
       ? parsed.frames.map((item) => decodeFrame(item))
       : [];
     const layers = Array.isArray(parsed.layers)
       ? parsed.layers.map((item) => decodeTree(item))
       : [];
-    if (frames.some(Option.isNone) || layers.some(Option.isNone)) return null;
+    const source = parsed.source === undefined ? null : decodeAssetSource(parsed.source);
+    if (
+      frames.some(Option.isNone) ||
+      layers.some(Option.isNone) ||
+      (source && Option.isNone(source))
+    )
+      return null;
     const tree = {
       frames: frames.map((frame) => Option.getOrThrow(frame)),
       layers: layers.map((layer) => Option.getOrThrow(layer)),
+      ...(source ? { source: Option.getOrThrow(source) } : {}),
     };
     return tree.frames.length || tree.layers.length ? tree : null;
   } catch {
@@ -135,19 +158,111 @@ export function readEmbeddedTree(html: string): CanvasClipboardTree | null {
   }
 }
 
-/** Copies layers: their HTML source, with the trees embedded for a paste anywhere. */
-export function copyLayers(frame: DesignFrame, layerIds: readonly string[]): CanvasCopy {
-  const layers = layerIds.map((id) => subtreeOf(frame.layers, id));
-  const text = layers.map((tree) => serializeDesignLayers(tree, false)).join("\n");
-  lastCopy = { text, frames: [], layers };
-  return { text, html: canvasClipboardHtml({ frames: [], layers }, text) };
+type ReplaceReference = (id: string) => string | undefined;
+const assetSource = /^synara-asset:([a-zA-Z0-9][a-zA-Z0-9_-]{0,79})$/;
+const assetUrl = /(\burl\(\s*["']?synara-asset:)([a-zA-Z0-9][a-zA-Z0-9_-]{0,79})(?=["']?\s*\))/gi;
+
+/** Visits image and font references in the copied fragment, leaving other authored CSS alone. */
+function mapClipboardResources(
+  tree: CanvasClipboardTree,
+  image: ReplaceReference,
+  font: ReplaceReference,
+): CanvasClipboardTree {
+  const style = (source: string) => {
+    const images = source.replace(assetUrl, (match, start: string, id: string) => {
+      const replacement = image(id);
+      return replacement ? `${start}${replacement}` : match;
+    });
+    if (!/\bfont(?:-family)?\s*:/i.test(images)) return images;
+    const css = document.createElement("span").style;
+    css.cssText = images;
+    if (!css.fontFamily) return images;
+    let changed = false;
+    const family = rewriteDesignFontFamily(css.fontFamily, (name) => {
+      const replacement = font(name);
+      if (replacement) changed = true;
+      return replacement;
+    });
+    if (!changed) return images;
+    css.setProperty("font-family", family, css.getPropertyPriority("font-family"));
+    return css.cssText;
+  };
+  const layers = (tree: DesignLayerTree): DesignLayerTree => ({
+    ...tree,
+    nodes: tree.nodes.map((node) => {
+      if (node.type !== "element") return node;
+      const attributes = { ...node.attributes };
+      const src = attributes.src && assetSource.exec(attributes.src);
+      if (src) {
+        const replacement = image(src[1]!);
+        if (replacement) attributes.src = `synara-asset:${replacement}`;
+      }
+      if (attributes.style) attributes.style = style(attributes.style);
+      return { ...node, attributes };
+    }),
+  });
+  return {
+    ...tree,
+    frames: tree.frames.map((frame) => ({
+      ...frame,
+      ...(frame.style ? { style: style(frame.style) } : {}),
+      layers: layers(frame.layers),
+    })),
+    layers: tree.layers.map(layers),
+  };
 }
 
-export function copyFrames(frames: readonly DesignFrame[]): CanvasCopy {
+/** The clipboard carries fingerprints only. Asset bytes stay within their owning host. */
+function copyTree(
+  tree: CanvasClipboardTree,
+  text: string,
+  work?: Pick<CanvasWork, "id" | "assets">,
+): CanvasCopy {
+  if (work?.assets?.length) {
+    const images = new Set<string>();
+    const fonts = new Set<string>();
+    mapClipboardResources(
+      tree,
+      (id) => {
+        images.add(id);
+        return undefined;
+      },
+      (name) => {
+        fonts.add(name);
+        return undefined;
+      },
+    );
+    const assets = work.assets
+      .filter((asset) =>
+        asset.mimeType === "font/woff2"
+          ? fonts.has(designFontFamily(asset).toLowerCase())
+          : images.has(asset.id),
+      )
+      .map(({ id, sha256 }) => ({ id, sha256 }));
+    if (assets.length) tree = { ...tree, source: { workId: work.id, assets } };
+  }
+  lastCopy = { ...tree, text };
+  return { text, html: canvasClipboardHtml(tree, text) };
+}
+
+/** Copies layers: their HTML source, with the trees embedded for a paste anywhere. */
+export function copyLayers(
+  frame: DesignFrame,
+  layerIds: readonly string[],
+  work?: Pick<CanvasWork, "id" | "assets">,
+): CanvasCopy {
+  const layers = layerIds.map((id) => subtreeOf(frame.layers, id));
+  const text = layers.map((tree) => serializeDesignLayers(tree, false)).join("\n");
+  return copyTree({ frames: [], layers }, text, work);
+}
+
+export function copyFrames(
+  frames: readonly DesignFrame[],
+  work?: Pick<CanvasWork, "id" | "assets">,
+): CanvasCopy {
   const text = frames.map((frame) => serializeDesignLayers(frame.layers, false)).join("\n");
   const copied = frames.map((frame) => structuredClone(frame));
-  lastCopy = { text, frames: copied, layers: [] };
-  return { text, html: canvasClipboardHtml({ frames: copied, layers: [] }, text) };
+  return copyTree({ frames: copied, layers: [] }, text, work);
 }
 
 export async function writeClipboard(copy: CanvasCopy) {
@@ -209,8 +324,10 @@ export function readPaste(
   const tree = readEmbeddedTree(data.getData("text/html"));
   if (tree) return { kind: "tree", tree };
   // The browser dropped the HTML flavour: this window's own last copy still pastes exactly.
-  if (lastCopy && text && lastCopy.text === text)
-    return { kind: "tree", tree: { frames: lastCopy.frames, layers: lastCopy.layers } };
+  if (lastCopy && text && lastCopy.text === text) {
+    const { text: _text, ...tree } = lastCopy;
+    return { kind: "tree", tree };
+  }
   if (isSvgDocument(text)) return { kind: "svg", svg: text.trim() };
   if (looksLikeHtml(text)) return { kind: "html", html: text };
   if (text.trim()) return { kind: "text", text };
@@ -362,6 +479,37 @@ export async function pasteIntoCanvas(
 ): Promise<void> {
   if (editor.readOnly) return;
   if (content.kind === "image") return void (await commands.placeImage(content.file, null, center));
+  const source = content.kind === "tree" ? content.tree.source : undefined;
+  const assetsAlreadyHere =
+    source?.workId === editor.work.id &&
+    source.assets.every(({ id, sha256 }) =>
+      editor.work.assets?.some((asset) => asset.id === id && asset.sha256 === sha256),
+    );
+  if (content.kind === "tree" && source && !assetsAlreadyHere) {
+    const copied = await commands.copyAssets({ source, workId: editor.work.id }, editor.page.id);
+    if (!copied) return;
+    const imageIds = new Map<string, string>();
+    const fonts = new Map<string, string>();
+    for (const { source, destination } of copied.mapped) {
+      if (source.mimeType !== "font/woff2") {
+        if (source.id !== destination.id) imageIds.set(source.id, destination.id);
+      } else {
+        const family = designFontFamily(source);
+        const alias = designFontFamily(destination);
+        if (family !== alias) fonts.set(family.toLowerCase(), alias);
+      }
+    }
+    if (imageIds.size > 0 || fonts.size > 0) {
+      content = {
+        kind: "tree",
+        tree: mapClipboardResources(
+          content.tree,
+          (id) => imageIds.get(id),
+          (name) => fonts.get(name),
+        ),
+      };
+    }
+  }
   const target = editor.selection[0];
   await editor.batch(async () => {
     if (content.kind === "tree" && content.tree.frames.length && content.tree.layers.length === 0) {

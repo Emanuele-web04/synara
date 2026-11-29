@@ -560,6 +560,13 @@ export function CanvasEditorProvider({
         frameTitle: (number) => `${t("workspace:canvasFrame")} ${number}`,
         importImage: (input) =>
           runCanvasWrite(client, input.workId, () => ensureNativeApi().canvas.importImage(input)),
+        copyAssets: (input) =>
+          runCanvasWrite(
+            client,
+            input.workId,
+            () => ensureNativeApi().canvas.copyAssets(input),
+            (result) => result.work,
+          ),
         saveCover: (cover) => {
           const workId = latestEditor.current!.work.id;
           return runCanvasWrite(
