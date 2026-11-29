@@ -840,7 +840,8 @@ function reconcileTerminalSnapshot(
         return;
       }
 
-      if (snapshotHasReplayPayload(snapshot)) {
+      // A hidden clear can leave a valid empty snapshot that still must reset xterm.
+      if (recoverHiddenGap || snapshotHasReplayPayload(snapshot)) {
         replaySnapshot(entry, snapshot, () => {
           if (!entry.disposed && entry.snapshotReconcileRequestId === requestId) {
             entry.needsSnapshotReconcileOnShow = false;

@@ -423,6 +423,48 @@ describe("terminalRuntime hibernate and resume", () => {
     disposeRuntimeEntry(entry);
   });
 
+  it("clears old contents when a parked terminal resumes with an empty snapshot", async () => {
+    const threadId = "cleared-parked-thread";
+    const entry = createRuntimeEntry({
+      runtimeKey: `${threadId}::default`,
+      threadId,
+      terminalId: "default",
+      terminalLabel: "Terminal",
+      cwd: "/tmp",
+      callbacks: {
+        onSessionExited: vi.fn(),
+        onTerminalMetadataChange: vi.fn(),
+        onTerminalActivityChange: vi.fn(),
+      },
+    });
+    try {
+      const container = makeFakeElement();
+      body.append(container);
+      const visible = { autoFocus: false, isVisible: true };
+      attachRuntimeToContainer(entry, visible, container as unknown as HTMLDivElement);
+      const initial: TerminalSessionSnapshot = await hoisted.openApi.mock.results[0]!.value;
+      const terminal = hoisted.terminals[0]!;
+      terminal.write.mockClear();
+      detachRuntimeFromContainer(entry);
+      for (const listener of hoisted.terminalEventSubscribers.get(entry.runtimeKey) ?? []) {
+        listener({
+          type: "cleared",
+          threadId,
+          terminalId: "default",
+          createdAt: initial.updatedAt,
+        });
+      }
+      expect(terminal.write).not.toHaveBeenCalled();
+      hoisted.openApi.mockResolvedValueOnce({ ...initial, threadId, history: "" });
+      attachRuntimeToContainer(entry, visible, container as unknown as HTMLDivElement);
+      await Promise.resolve();
+      expect(terminal.write).toHaveBeenCalledWith("\u001bc");
+      expect(entry.needsSnapshotReconcileOnShow).toBe(false);
+    } finally {
+      disposeRuntimeEntry(entry);
+    }
+  });
+
   it("retains snapshot recovery across failed RPCs and retries when concurrent output invalidates an in-flight snapshot", async () => {
     const entry = createRuntimeEntry({
       runtimeKey: "thread-three::default",
