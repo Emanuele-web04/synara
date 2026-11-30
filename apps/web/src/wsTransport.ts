@@ -304,6 +304,11 @@ const makeRpcClient = RpcClient.make(
 );
 const makeBootstrapRpcClient = RpcClient.make(WsBootstrapRpcGroup);
 const REQUEST_TIMEOUT_MS = 60_000;
+// Items a prefetched startup stream may hold before delivery (normally a snapshot and a
+// handful of events within a few hundred milliseconds).
+const STARTUP_PREFETCH_MAX_HELD_ITEMS = 500;
+// An unclaimed prefetched thread stream is stopped after this long.
+const STARTUP_THREAD_PREFETCH_EXPIRY_MS = 10_000;
 // Stream-backed actions hold no unary admission lease on the server.
 const STREAM_BACKED_REQUEST_METHODS: ReadonlySet<string> = new Set([
   WS_METHODS.gitRunStackedAction,
@@ -1223,6 +1228,19 @@ export class WsTransport {
   // snapshot of the just-started stream will satisfy the caller, so the call
   // is absorbed (bootstrap coalescing).
   private shellSnapshotDelivered = false;
+  // Items of streams started by `prefetchStartupStreams` before the app subscribed. They are
+  // held (latest snapshot plus the events after it) until the app's first matching subscribe
+  // claims them; claimed items are delivered together in one task so the shell and the open
+  // thread hydrate in a single render.
+  private shellPrefetch: { items: OrchestrationShellStreamItem[]; claimed: boolean } | null = null;
+  private threadPrefetch: {
+    threadId: string;
+    input: unknown;
+    items: OrchestrationThreadStreamItem[];
+    claimed: boolean;
+    expiryTimer: number | null;
+  } | null = null;
+  private prefetchDeliveryTimer: number | null = null;
   private readonly threadSubscriptions = new Map<string, unknown>();
   private readonly projectFileSubscriptions = new Map<string, ProjectFileChangeSubscription>();
   private readonly projectAgentSubscriptions = new Map<string, unknown>();
@@ -1377,11 +1395,13 @@ export class WsTransport {
     try {
       if (method === ORCHESTRATION_WS_METHODS.unsubscribeShell) {
         this.shellSubscribed = false;
+        this.shellPrefetch = null;
         await awaitWithAbort(this.stopStream("orchestration.shell"), abortScope.signal);
         return undefined as T;
       }
       if (method === ORCHESTRATION_WS_METHODS.unsubscribeThread) {
         const threadId = (params as { threadId: string }).threadId;
+        if (this.threadPrefetch?.threadId === threadId) this.dropThreadPrefetch();
         this.threadSubscriptions.delete(threadId);
         await awaitWithAbort(
           this.stopStream(`orchestration.thread:${threadId}`),
@@ -1391,6 +1411,9 @@ export class WsTransport {
       }
 
       if (method === ORCHESTRATION_WS_METHODS.subscribeShell) {
+        if (this.claimShellPrefetch()) {
+          return undefined as T;
+        }
         const wasSubscribed = this.shellSubscribed;
         this.shellSubscribed = true;
         this.resetStreamCapacityRetry("orchestration.shell");
@@ -1401,6 +1424,9 @@ export class WsTransport {
       }
       if (method === ORCHESTRATION_WS_METHODS.subscribeThread) {
         const threadId = (params as { threadId: string }).threadId;
+        if (this.claimThreadPrefetch(threadId, params)) {
+          return undefined as T;
+        }
         this.resetStreamCapacityRetry(`orchestration.thread:${threadId}`);
         this.resetStreamCompletionRetry(`orchestration.thread:${threadId}`);
         // Preserve the stored input identity across explicit refreshes so stale
@@ -2825,11 +2851,31 @@ export class WsTransport {
     if (!this.streamCleanups.has("orchestration.shell")) {
       this.shellSnapshotDelivered = false;
     }
+    const restartAfterOverflow = () => {
+      void this.getClient()
+        .then((nextClient) => this.startShellStream(nextClient, true))
+        .catch((error) => console.warn("WebSocket RPC shell stream failed to restart", error));
+    };
     this.startStream(
       client,
       "orchestration.shell",
       client[ORCHESTRATION_WS_METHODS.subscribeShell]({}),
       (event: OrchestrationShellStreamItem) => {
+        const prefetch = this.shellPrefetch;
+        if (prefetch) {
+          if (event.kind === "snapshot") {
+            prefetch.items = [event];
+          } else if (prefetch.items.length < STARTUP_PREFETCH_MAX_HELD_ITEMS) {
+            prefetch.items.push(event);
+          } else {
+            // Too much arrived before delivery: drop the held items and start over with a
+            // fresh snapshot, as an explicit resubscribe would.
+            this.shellPrefetch = null;
+            this.shellSnapshotDelivered = true;
+            restartAfterOverflow();
+          }
+          return;
+        }
         if (event.kind === "snapshot") {
           this.shellSnapshotDelivered = true;
         }
@@ -2837,6 +2883,121 @@ export class WsTransport {
       },
       restartShell,
     );
+  }
+
+  /**
+   * Starts the workspace shell stream, and the remembered thread's stream when there is one,
+   * as soon as the local execution context is verified, while the app bundle evaluates and
+   * first renders. Their items are held, not emitted, until the app's first matching subscribe
+   * claims them, so the app observes the same order as streams it started itself.
+   */
+  prefetchStartupStreams(threadId: string | null): void {
+    if (this.disposed || this.shellSubscribed) return;
+    this.shellSubscribed = true;
+    this.shellPrefetch = { items: [], claimed: false };
+    this.resetStreamCapacityRetry("orchestration.shell");
+    this.resetStreamCompletionRetry("orchestration.shell");
+    let threadInput: unknown;
+    if (threadId !== null && !this.threadSubscriptions.has(threadId)) {
+      threadInput = buildThreadSubscribeInput(ThreadId.makeUnsafe(threadId));
+      this.threadSubscriptions.set(threadId, threadInput);
+      this.threadPrefetch = {
+        threadId,
+        input: threadInput,
+        items: [],
+        claimed: false,
+        // A remembered thread the app does not open must not keep a stream lease.
+        expiryTimer: window.setTimeout(() => {
+          if (this.threadPrefetch?.threadId !== threadId || this.threadPrefetch.claimed) return;
+          this.dropThreadPrefetch();
+          this.threadSubscriptions.delete(threadId);
+          void this.stopStream(`orchestration.thread:${threadId}`);
+        }, STARTUP_THREAD_PREFETCH_EXPIRY_MS),
+      };
+    }
+    void this.getClient()
+      .then(async (client) => {
+        await this.startShellStream(client);
+        if (threadId !== null && this.threadPrefetch?.threadId === threadId) {
+          await this.startThreadStream(client, threadId, threadInput);
+        }
+      })
+      .catch(() => {
+        // The app's own subscribe calls start the streams normally.
+        this.shellPrefetch = null;
+        if (this.threadPrefetch?.threadId === threadId) this.dropThreadPrefetch();
+      });
+  }
+
+  /** Hands the prefetched shell stream to its first subscriber; false when there is none. */
+  private claimShellPrefetch(): boolean {
+    const prefetch = this.shellPrefetch;
+    if (!prefetch || prefetch.claimed) return false;
+    if (!this.shellSubscribed || !this.streamCleanups.has("orchestration.shell")) {
+      this.shellPrefetch = null;
+      return false;
+    }
+    prefetch.claimed = true;
+    this.schedulePrefetchDelivery();
+    return true;
+  }
+
+  /** Hands the prefetched thread stream to a subscriber asking for the same input. */
+  private claimThreadPrefetch(threadId: string, params: unknown): boolean {
+    const prefetch = this.threadPrefetch;
+    if (!prefetch || prefetch.claimed || prefetch.threadId !== threadId) return false;
+    const key = `orchestration.thread:${threadId}`;
+    if (
+      !threadStreamInputsEqual(prefetch.input, params) ||
+      this.threadSubscriptions.get(threadId) !== prefetch.input ||
+      !this.streamCleanups.has(key)
+    ) {
+      // A different input (or a stopped stream) goes through the normal restart path.
+      this.dropThreadPrefetch();
+      return false;
+    }
+    prefetch.claimed = true;
+    this.schedulePrefetchDelivery();
+    return true;
+  }
+
+  private dropThreadPrefetch(): void {
+    const prefetch = this.threadPrefetch;
+    if (!prefetch) return;
+    if (prefetch.expiryTimer !== null) window.clearTimeout(prefetch.expiryTimer);
+    this.threadPrefetch = null;
+  }
+
+  // Claimed held items go out together on the next task: the app's shell and thread
+  // subscribe calls of one startup land in the same task, so both snapshots hydrate in one
+  // render instead of one render each.
+  private schedulePrefetchDelivery(): void {
+    if (this.prefetchDeliveryTimer !== null) return;
+    this.prefetchDeliveryTimer = window.setTimeout(() => {
+      this.prefetchDeliveryTimer = null;
+      this.deliverClaimedPrefetches();
+    }, 0);
+  }
+
+  private deliverClaimedPrefetches(): void {
+    if (this.disposed) return;
+    const shell = this.shellPrefetch;
+    if (shell?.claimed) {
+      this.shellPrefetch = null;
+      if (this.shellSubscribed) {
+        for (const item of shell.items) {
+          if (item.kind === "snapshot") this.shellSnapshotDelivered = true;
+          this.emit(ORCHESTRATION_WS_CHANNELS.shellEvent, item);
+        }
+      }
+    }
+    const thread = this.threadPrefetch;
+    if (thread?.claimed) {
+      this.dropThreadPrefetch();
+      if (this.threadSubscriptions.get(thread.threadId) === thread.input) {
+        for (const item of thread.items) this.emit(ORCHESTRATION_WS_CHANNELS.threadEvent, item);
+      }
+    }
   }
 
   /**
@@ -2896,8 +3057,24 @@ export class WsTransport {
       client,
       key,
       client[ORCHESTRATION_WS_METHODS.subscribeThread](input as never),
-      (event: OrchestrationThreadStreamItem) =>
-        this.emit(ORCHESTRATION_WS_CHANNELS.threadEvent, event),
+      (event: OrchestrationThreadStreamItem) => {
+        const prefetch = this.threadPrefetch;
+        if (prefetch?.threadId === threadId && prefetch.input === input) {
+          if (event.kind === "snapshot") {
+            prefetch.items = [event];
+            return;
+          }
+          if (prefetch.items.length < STARTUP_PREFETCH_MAX_HELD_ITEMS) {
+            prefetch.items.push(event);
+            return;
+          }
+          // Too much arrived before delivery: hand over what is held, then go live.
+          const held = prefetch.items;
+          this.dropThreadPrefetch();
+          for (const item of held) this.emit(ORCHESTRATION_WS_CHANNELS.threadEvent, item);
+        }
+        this.emit(ORCHESTRATION_WS_CHANNELS.threadEvent, event);
+      },
       restartThread,
     );
   }
