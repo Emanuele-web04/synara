@@ -103,6 +103,31 @@ function activeEditor() {
   if (!editor) throw new Error("The real editable surface has not mounted.");
   return editor;
 }
+function activeDiffEditor() {
+  const modified = activeEditor();
+  const editor = monaco.editor
+    .getDiffEditors()
+    .find((item) => item.getModifiedEditor() === modified);
+  if (!editor) throw new Error("The real editable diff surface has not mounted.");
+  return editor;
+}
+async function readyDiffEditor() {
+  const editor = activeDiffEditor();
+  if (!editor.getLineChanges()) {
+    await new Promise<void>((resolve) => {
+      const listener = editor.onDidUpdateDiff(() => {
+        if (!editor.getLineChanges()) return;
+        listener.dispose();
+        resolve();
+      });
+      if (editor.getLineChanges()) {
+        listener.dispose();
+        resolve();
+      }
+    });
+  }
+  return editor;
+}
 async function ready() {
   await expect
     .poll(
@@ -202,7 +227,7 @@ it.each([false, true])("overlays Find without moving the code (diff: %s)", async
   const view = await mount(diff);
   const editor = await ready();
   if (diff) {
-    await expect.poll(() => monaco.editor.getDiffEditors()[0]?.getLineChanges()).not.toBeNull();
+    await readyDiffEditor();
     // Diff alignment inserts view zones asynchronously; finish that initial layout first.
     for (let frame = 0; frame < 2; frame++)
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
@@ -338,16 +363,15 @@ it("does not mark unchanged CRLF lines as changes alongside a real edit", async 
     </QueryClientProvider>,
   );
   await ready();
-  await expect
-    .poll(() => monaco.editor.getDiffEditors()[0]?.getLineChanges())
-    .toEqual([
-      expect.objectContaining({
-        originalStartLineNumber: 2,
-        originalEndLineNumber: 2,
-        modifiedStartLineNumber: 2,
-        modifiedEndLineNumber: 2,
-      }),
-    ]);
+  const diff = await readyDiffEditor();
+  expect(diff.getLineChanges()).toEqual([
+    expect.objectContaining({
+      originalStartLineNumber: 2,
+      originalEndLineNumber: 2,
+      modifiedStartLineNumber: 2,
+      modifiedEndLineNumber: 2,
+    }),
+  ]);
   await expect.poll(rendered).toContain("changed");
   await view.unmount();
   client.clear();
@@ -441,8 +465,8 @@ it("keeps both diff inputs labelled after layout and theme updates", async () =>
   const view = await mount(true);
   await ready();
   const labels = () => {
-    const diff = monaco.editor.getDiffEditors()[0];
-    return [diff?.getOriginalEditor(), diff?.getModifiedEditor()].map((editor) => ({
+    const diff = activeDiffEditor();
+    return [diff.getOriginalEditor(), diff.getModifiedEditor()].map((editor) => ({
       option: editor?.getOption(monaco.editor.EditorOption.ariaLabel),
       input: editor?.getDomNode()?.querySelector('[role="textbox"]')?.getAttribute("aria-label"),
     }));
