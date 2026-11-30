@@ -5,7 +5,7 @@
 // Depends on: menu/tooltip primitives, provider icons, and composer picker text tokens.
 
 import type { ProviderKind } from "@synara/contracts";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { FastModeNotice } from "~/lib/fastModeState";
 import { ChevronDownIcon, SettingsIcon, UltrafastModeIcon } from "~/lib/icons";
@@ -42,6 +42,9 @@ export function ComposerModelMenuTrigger(props: {
   statusLabel: string | null;
   /** Ordered effort scale drawn as bars instead of the status word. */
   effortGlyph?: ComposerEffortGlyphScale | null | undefined;
+  /** Native wheel handler owned by the picker; attached non-passively so a real step
+   *  can keep the composer from scrolling while the pointer is on the bars. */
+  onEffortWheel?: ((event: WheelEvent) => void) | undefined;
   contextWindowLabel?: string | null | undefined;
   showsFastBadge: boolean;
   /** Codex Ultrafast is on; its stacked bolt replaces the Fast badge. */
@@ -82,6 +85,15 @@ export function ComposerModelMenuTrigger(props: {
   const [hasShownPlaceholder, setHasShownPlaceholder] = useState(false);
   if (showsPlaceholder && !hasShownPlaceholder) setHasShownPlaceholder(true);
   const ProviderIcon = PROVIDER_ICON_COMPONENT_BY_PROVIDER[props.provider];
+  const effortIndicatorRef = useRef<HTMLSpanElement | null>(null);
+  const hasEffortGlyph = label.effortGlyph !== null;
+  useEffect(() => {
+    const element = effortIndicatorRef.current;
+    const onWheel = props.onEffortWheel;
+    if (!element || !onWheel || !hasEffortGlyph) return;
+    element.addEventListener("wheel", onWheel, { passive: false });
+    return () => element.removeEventListener("wheel", onWheel);
+  }, [props.onEffortWheel, hasEffortGlyph]);
   const hiddenTriggerTitle = [
     props.accountLabel,
     props.hideModelLabel ? props.modelLabel : null,
@@ -167,6 +179,7 @@ export function ComposerModelMenuTrigger(props: {
             <span
               className={cn("flex shrink-0 items-center", TRIGGER_TRAIT_LABEL_CLASS_NAME)}
               data-composer-effort-indicator=""
+              ref={effortIndicatorRef}
             >
               <ComposerEffortGlyph
                 count={label.effortGlyph.count}

@@ -16,6 +16,7 @@ import {
   type ThreadId,
 } from "@synara/contracts";
 import {
+  useCallback,
   useDeferredValue,
   useEffect,
   useEffectEvent,
@@ -73,6 +74,7 @@ import { COMPOSER_PICKER_MODEL_LIST_SCROLL_CLASS_NAME } from "./composerPickerSt
 import {
   getComposerTraitSelection,
   planComposerEffortChange,
+  planComposerEffortStep,
   resolveComposerEffortGlyphScale,
   resolveComposerTraitStatusLabel,
   showsComposerFastModeBadge,
@@ -93,6 +95,7 @@ import {
   resolveVisibleProviderOptions,
 } from "./ProviderModelPicker";
 import { resolveRuntimeModelDescriptor } from "./runtimeModelCapabilities";
+import { useComposerTraitCommit } from "./useComposerTraitCommit";
 import { useTranslation } from "~/i18n";
 
 export type ComposerModelSelectionOptions = {
@@ -316,6 +319,65 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
     t,
   );
   const currentEffortGlyph = resolveComposerEffortGlyphScale(currentTraitSelection);
+  const commitCurrentTrait = useComposerTraitCommit({
+    threadId,
+    provider: props.provider,
+    providerInstanceId: props.selectedProviderInstanceId,
+    model: props.model,
+    modelOptions: props.modelOptions,
+  });
+  const effortWheelStateRef = useRef({ delta: 0, direction: 0, timestamp: 0 });
+  const handleEffortWheel = useCallback(
+    (event: WheelEvent) => {
+      if (props.disabled || !currentEffortGlyph) return;
+      if (event.deltaY === 0 || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+      // Negative wheel movement is scroll-up and therefore one step of extra effort.
+      const direction: 1 | -1 = event.deltaY < 0 ? 1 : -1;
+      const plan = planComposerEffortStep({
+        provider: props.provider,
+        selection: currentTraitSelection,
+        prompt: props.prompt,
+        direction,
+      });
+      if (!plan) {
+        // At either end the bars do not capture the gesture, so the composer scrolls normally.
+        effortWheelStateRef.current = { delta: 0, direction: 0, timestamp: 0 };
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+
+      let delta = event.deltaY;
+      if (event.deltaMode === WheelEvent.DOM_DELTA_LINE) delta *= 16;
+      if (event.deltaMode === WheelEvent.DOM_DELTA_PAGE) delta *= 160;
+      const state = effortWheelStateRef.current;
+      if (state.direction !== direction || event.timeStamp - state.timestamp > 160) {
+        state.delta = 0;
+      }
+      state.direction = direction;
+      state.timestamp = event.timeStamp;
+      state.delta += delta;
+      // Mouse wheels already emit one large notch; trackpads emit a stream of small
+      // deltas, so they cross one threshold before moving one stop.
+      if (Math.abs(state.delta) < 48) return;
+      state.delta = 0;
+      if (plan.kind === "prompt") {
+        props.onPromptChange(plan.prompt);
+        return;
+      }
+      commitCurrentTrait(plan.patch);
+    },
+    [
+      props.disabled,
+      props.provider,
+      props.prompt,
+      props.onPromptChange,
+      currentEffortGlyph,
+      currentTraitSelection,
+      commitCurrentTrait,
+    ],
+  );
+
   const visibleProviderOptions = resolveVisibleProviderOptions({
     provider: props.provider,
     lockedProvider,
@@ -567,6 +629,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
         modelLabel={composerModelDisplayName(activeProvider, modelLabel)}
         statusLabel={resolveComposerTraitStatusLabel(currentTraitSelection, t)}
         effortGlyph={currentEffortGlyph}
+        onEffortWheel={currentEffortGlyph ? handleEffortWheel : undefined}
         contextWindowLabel={activeProvider === "claudeAgent" ? props.contextWindowLabel : null}
         showsFastBadge={showsComposerFastModeBadge(currentTraitSelection)}
         showsUltrafastBadge={currentTraitSelection.ultrafastModeEnabled}

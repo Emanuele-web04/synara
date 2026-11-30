@@ -458,7 +458,7 @@ describe("ComposerModelPicker", () => {
     }
   });
 
-  it("renders ordered effort as bars and exposes its name on hover", async () => {
+  it("renders ordered effort as bars and exposes its name on keyboard focus", async () => {
     useComposerDraftStore.getState().setModelSelection(THREAD_ID, {
       provider: "codex",
       model: GPT_5_5,
@@ -474,14 +474,60 @@ describe("ComposerModelPicker", () => {
       expect(triggerElement.textContent).not.toContain("Medium");
       await expect.element(trigger).toHaveAttribute("aria-description", "Reasoning effort: Medium");
 
-      await trigger.hover();
-      await vi.waitFor(
-        () =>
-          expect(document.body.querySelector('[role="tooltip"]')?.textContent).toContain(
-            "Reasoning effort: Medium",
-          ),
-        { timeout: 2_000 },
-      );
+      await userEvent.tab();
+      await expect.element(page.getByText("Reasoning effort: Medium")).toBeVisible();
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("steps effort with the mouse wheel over the bars and releases it at the ends", async () => {
+    useComposerDraftStore.getState().setModelSelection(THREAD_ID, {
+      provider: "codex",
+      model: GPT_5_5,
+      options: { reasoningEffort: "medium" },
+    });
+    const screen = await render(<Harness />);
+    try {
+      const trigger = page.getByRole("button", { name: "Change model and reasoning" });
+      const indicator = () =>
+        trigger.element().querySelector("[data-composer-effort-indicator]") as HTMLElement;
+      const wheel = (deltaY: number) => {
+        const event = new WheelEvent("wheel", { deltaY, bubbles: true, cancelable: true });
+        indicator().dispatchEvent(event);
+        return event;
+      };
+      const storedEffort = () => {
+        const selection = useComposerDraftStore.getState().stickyModelSelectionByProvider.codex;
+        return selection?.provider === "codex" ? selection.options?.reasoningEffort : undefined;
+      };
+
+      expect(wheel(-120).defaultPrevented).toBe(true);
+      await vi.waitFor(() => expect(storedEffort()).toBe("high"));
+      await expect.element(trigger).toHaveAttribute("aria-description", "Reasoning effort: High");
+
+      expect(wheel(120).defaultPrevented).toBe(true);
+      await vi.waitFor(() => expect(storedEffort()).toBe("medium"));
+
+      const outsideWheel = new WheelEvent("wheel", {
+        deltaY: -120,
+        bubbles: true,
+        cancelable: true,
+      });
+      trigger.element().dispatchEvent(outsideWheel);
+      expect(outsideWheel.defaultPrevented).toBe(false);
+      expect(storedEffort()).toBe("medium");
+
+      expect(wheel(-120).defaultPrevented).toBe(true);
+      await vi.waitFor(() => expect(storedEffort()).toBe("high"));
+      expect(wheel(-120).defaultPrevented).toBe(true);
+      await vi.waitFor(() => expect(storedEffort()).toBe("xhigh"));
+      await expect
+        .element(trigger)
+        .toHaveAttribute("aria-description", "Reasoning effort: Extra High");
+      const boundaryWheel = wheel(-120);
+      expect(boundaryWheel.defaultPrevented).toBe(false);
+      expect(storedEffort()).toBe("xhigh");
     } finally {
       await screen.unmount();
     }
