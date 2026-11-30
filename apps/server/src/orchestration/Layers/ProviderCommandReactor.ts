@@ -3067,9 +3067,7 @@ const make = Effect.gen(function* () {
               previousModelSelection ?? thread.modelSelection,
               desiredModelSelection,
             )
-          : (currentProvider === "droid" ||
-              currentProvider === "grok" ||
-              currentProvider === "devin") &&
+          : (currentProvider === "droid" || currentProvider === "grok") &&
             requestedModelSelection !== undefined &&
             !isDeepStrictEqual(previousModelSelection, requestedModelSelection);
       const requestedComputerControl = options?.enableComputerControl;
