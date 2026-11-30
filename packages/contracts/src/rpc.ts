@@ -538,6 +538,24 @@ export const WsListProjectImportsRpc = Rpc.make(ORCHESTRATION_WS_METHODS.listPro
   error: WsRpcError,
 });
 
+export const WsListProjectImportThreadsRpc = Rpc.make(
+  ORCHESTRATION_WS_METHODS.listProjectImportThreads,
+  {
+    payload: OrchestrationRpcSchemas.listProjectImportThreads.input,
+    success: OrchestrationRpcSchemas.listProjectImportThreads.output,
+    error: WsRpcError,
+  },
+);
+
+export const WsFindProjectImportSessionsRpc = Rpc.make(
+  ORCHESTRATION_WS_METHODS.findProjectImportSessions,
+  {
+    payload: OrchestrationRpcSchemas.findProjectImportSessions.input,
+    success: OrchestrationRpcSchemas.findProjectImportSessions.output,
+    error: WsRpcError,
+  },
+);
+
 export const WsLoadProjectImportHistoryRpc = Rpc.make(
   ORCHESTRATION_WS_METHODS.loadProjectImportHistory,
   {
@@ -2504,6 +2522,8 @@ export type WsFeatureRpc =
   | typeof WsOrchestrationSettleTurnDispatchRpc
   | typeof WsOrchestrationImportThreadRpc
   | typeof WsListProjectImportsRpc
+  | typeof WsListProjectImportThreadsRpc
+  | typeof WsFindProjectImportSessionsRpc
   | typeof WsImportProjectRpc
   | typeof WsLoadProjectImportHistoryRpc
   | typeof WsOrchestrationRegenerateThreadTitleRpc
@@ -2731,6 +2751,8 @@ const wsOrchestrationRpcGroup = RpcGroup.make(
   WsOrchestrationSettleTurnDispatchRpc,
   WsOrchestrationImportThreadRpc,
   WsListProjectImportsRpc,
+  WsListProjectImportThreadsRpc,
+  WsFindProjectImportSessionsRpc,
   WsImportProjectRpc,
   WsLoadProjectImportHistoryRpc,
   WsOrchestrationRegenerateThreadTitleRpc,

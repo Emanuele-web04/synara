@@ -16,6 +16,7 @@ import type {
   ProviderBackgroundTaskInput,
   ProviderForkThreadInput,
   ProviderForkThreadResult,
+  ProviderInstanceId,
   ProviderInterruptTurnInput,
   ProviderKind,
   ModelSelection,
@@ -199,6 +200,13 @@ export interface ProviderServiceShape {
     readonly modelSelection: ModelSelection;
     readonly providerOptions?: ProviderStartOptions;
     readonly runtimeMode: RuntimeMode;
+    /**
+     * Claude only: the account whose store holds the original, when the copy
+     * continues with the `modelSelection` account instead. The copy is made in
+     * the source store and bound to the destination; the caller moves the copy
+     * file into the destination store before it is resumed.
+     */
+    readonly sourceProviderInstanceId?: ProviderInstanceId;
   }) => Effect.Effect<ProviderForkThreadResult, ProviderServiceError>;
 
   /**

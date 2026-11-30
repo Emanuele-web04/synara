@@ -49,12 +49,16 @@ import type {
 import type { EditorIntelligenceInput, EditorIntelligenceResult } from "./editorIntelligence";
 import { Schema } from "effect";
 import type {
+  FindProjectImportSessionsInput,
+  FindProjectImportSessionsResult,
   LoadProjectImportHistoryInput,
   LoadProjectImportHistoryResult,
   ImportProjectInput,
   ImportProjectResult,
   ListProjectImportsInput,
   ListProjectImportsResult,
+  ListProjectImportThreadsInput,
+  ListProjectImportThreadsResult,
 } from "./projectImport";
 
 import type {
@@ -1569,6 +1573,12 @@ export interface NativeApi {
       input: OrchestrationImportThreadInput,
     ) => Promise<OrchestrationImportThreadResult>;
     listProjectImports: (input: ListProjectImportsInput) => Promise<ListProjectImportsResult>;
+    listProjectImportThreads: (
+      input: ListProjectImportThreadsInput,
+    ) => Promise<ListProjectImportThreadsResult>;
+    findProjectImportSessions: (
+      input: FindProjectImportSessionsInput,
+    ) => Promise<FindProjectImportSessionsResult>;
     importProject: (input: ImportProjectInput) => Promise<ImportProjectResult>;
     loadProjectImportHistory: (
       input: LoadProjectImportHistoryInput,

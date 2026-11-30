@@ -942,6 +942,10 @@ export function createWsNativeApi(): NativeApi {
       importThread: (input) => executionRequest(ORCHESTRATION_WS_METHODS.importThread, input),
       listProjectImports: (input) =>
         executionRequest(ORCHESTRATION_WS_METHODS.listProjectImports, input),
+      listProjectImportThreads: (input) =>
+        executionRequest(ORCHESTRATION_WS_METHODS.listProjectImportThreads, input),
+      findProjectImportSessions: (input) =>
+        executionRequest(ORCHESTRATION_WS_METHODS.findProjectImportSessions, input),
       importProject: (input) => executionRequest(ORCHESTRATION_WS_METHODS.importProject, input),
       loadProjectImportHistory: (input) =>
         executionRequest(ORCHESTRATION_WS_METHODS.loadProjectImportHistory, input),

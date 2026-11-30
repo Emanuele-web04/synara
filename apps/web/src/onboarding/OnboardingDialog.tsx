@@ -5,7 +5,7 @@
 //          Owns step navigation and the per-run results the final receipt reads.
 // Layer: Web UI overlay (mounted once from the root route)
 
-import type { ProviderKind } from "@synara/contracts";
+import type { ProjectImportProvider, ProviderKind } from "@synara/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 import { APP_BASE_NAME } from "~/branding";
@@ -30,6 +30,7 @@ import {
   isOnboardingSetupStep,
   nextOnboardingStep,
   previousOnboardingStep,
+  resolveOnboardingImportOffer,
   resolveOnboardingSteps,
   type OnboardingStep,
 } from "./logic";
@@ -46,9 +47,11 @@ import {
 } from "./stage/StageIllustrations";
 import { ONBOARDING_STAGE_CARD_CLASS_NAME } from "./stage/stageTokens";
 import { AccountStep } from "./steps/AccountStep";
+import { ImportStep } from "./steps/ImportStep";
 import { PairStep } from "./steps/PairStep";
 import { ProvidersStep } from "./steps/ProvidersStep";
 import { type OnboardingReceiptRow, ReadyStep } from "./steps/ReadyStep";
+import { useOnboardingImportScan } from "./useOnboardingImportScan";
 import { useProviderDetection } from "./useProviderDetection";
 import { useProviderSetup } from "./useProviderSetup";
 
@@ -106,21 +109,6 @@ function OnboardingFlow(props: {
     account.profileSyncEnabled && account.me !== null && (account.me.profile ?? null) === null;
   const afterAccount: OnboardingStep = remoteAvailable ? "pair" : "ready";
 
-  const steps = resolveOnboardingSteps({
-    remoteAvailable,
-    offerAccount: offerAccount ?? true,
-    signedIn,
-  });
-  const goBack = () => setStep(previousOnboardingStep(steps, step));
-  const goNext = () => setStep(nextOnboardingStep(steps, step));
-  const stepIndex = Math.max(0, steps.indexOf(step));
-  const stepNumber = String(stepIndex + 1).padStart(2, "0");
-
-  // Once the user reaches a setup step the first-run gate must not auto-close the dialog.
-  useEffect(() => {
-    if (isOnboardingSetupStep(step)) markEngaged();
-  }, [markEngaged, step]);
-
   const providerSummary = providerSetup.summary;
   const connectedProviders = providerSetup.rows
     .filter((row) => row.state === "connected")
@@ -132,6 +120,45 @@ function OnboardingFlow(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [liveProviderKey],
   );
+  // Projects from Codex and Claude Code are looked up in the background as soon as one
+  // of them is connected, so the import step opens with its results.
+  const importProviders = useMemo<readonly ProjectImportProvider[]>(
+    () => (["codex", "claudeAgent"] as const).filter((provider) => liveProviders.has(provider)),
+    [liveProviders],
+  );
+  const importScan = useOnboardingImportScan(importProviders);
+  // Latched once shown with results: importing everything must not pull the step away.
+  const [importLatched, setImportLatched] = useState(false);
+  useEffect(() => {
+    if (step === "import" && importScan.scan === "found") setImportLatched(true);
+  }, [importScan.scan, step]);
+
+  const steps = resolveOnboardingSteps({
+    remoteAvailable,
+    offerAccount: offerAccount ?? true,
+    signedIn,
+    offerImport:
+      importLatched ||
+      resolveOnboardingImportOffer({
+        importProviderConnected: importProviders.length > 0,
+        scan: importScan.scan,
+      }),
+  });
+  const goBack = () => setStep(previousOnboardingStep(steps, step));
+  const goNext = () => setStep(nextOnboardingStep(steps, step));
+  const stepIndex = Math.max(0, steps.indexOf(step));
+  const stepNumber = String(stepIndex + 1).padStart(2, "0");
+  // A scan that ends with nothing to import skips the step silently, even mid-visit.
+  const importStepGone = step === "import" && !steps.includes("import");
+  const stepAfterImport = nextOnboardingStep(steps, "import");
+  useEffect(() => {
+    if (importStepGone) setStep(stepAfterImport);
+  }, [importStepGone, stepAfterImport]);
+
+  // Once the user reaches a setup step the first-run gate must not auto-close the dialog.
+  useEffect(() => {
+    if (isOnboardingSetupStep(step)) markEngaged();
+  }, [markEngaged, step]);
 
   // A new project finishes the tour, once its creation has fully settled.
   const [finishAfterProject, setFinishAfterProject] = useState(false);
@@ -201,14 +228,6 @@ function OnboardingFlow(props: {
             )}
             actionsPlacement="inline"
             primary={{ label: t("common:getStarted"), onClick: goNext }}
-            secondary={{
-              label: t("onboarding:importFromAnotherApp"),
-              onClick: () => {
-                // Importing creates projects; keep the first-run gate from closing the tour.
-                markEngaged();
-                openProjectImport();
-              },
-            }}
             stageClassName="overflow-hidden"
           >
             <FitStage width={PROVIDER_RING_SIZE + 80} height={PROVIDER_RING_SIZE + 40}>
@@ -239,6 +258,19 @@ function OnboardingFlow(props: {
           >
             <ProvidersStep detection={providerDetection} setup={providerSetup} />
           </OnboardingScreen>
+        );
+      case "import":
+        return (
+          <ImportStep
+            number={stepNumber}
+            onMac={onMac}
+            amount={(count) => capitalize(numberWord(t, count, formatLocale), formatLocale)}
+            scan={importScan}
+            onBack={goBack}
+            onNext={goNext}
+            onChooseWhich={() => openProjectImport()}
+            onBusyChange={props.onProjectBusyChange}
+          />
         );
       case "tasks":
         return (

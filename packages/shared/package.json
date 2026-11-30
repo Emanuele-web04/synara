@@ -12,6 +12,10 @@
       "types": "./src/hostUsage.ts",
       "import": "./src/hostUsage.ts"
     },
+    "./projectImport": {
+      "types": "./src/projectImport.ts",
+      "import": "./src/projectImport.ts"
+    },
     "./backgroundTasks": {
       "types": "./src/backgroundTasks.ts",
       "import": "./src/backgroundTasks.ts"

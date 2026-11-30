@@ -16,11 +16,17 @@ type Row = Record<string, unknown>;
 interface CodexProjectImportInput {
   homePath?: string;
   env?: NodeJS.ProcessEnv;
+  /** Read only these threads (projects are still read whole). */
+  threadIds?: ReadonlyArray<string>;
+  /** Read only the newest threads; a larger store sets `truncated`. */
+  limit?: number;
 }
 
+type SqlValue = string | number;
+
 interface ReadonlyDatabase {
-  prepare?: (sql: string) => { all: () => ReadonlyArray<Row> };
-  query?: (sql: string) => { all: () => ReadonlyArray<Row> };
+  prepare?: (sql: string) => { all: (...params: SqlValue[]) => ReadonlyArray<Row> };
+  query?: (sql: string) => { all: (...params: SqlValue[]) => ReadonlyArray<Row> };
   exec: (sql: string) => unknown;
   close: () => unknown;
 }
@@ -116,11 +122,15 @@ async function openDatabase(dbPath: string): Promise<ReadonlyDatabase> {
   return new DatabaseSync(dbPath, { readOnly: true }) as unknown as ReadonlyDatabase;
 }
 
-function rows(database: ReadonlyDatabase, sql: string): ReadonlyArray<Row> {
+function rows(
+  database: ReadonlyDatabase,
+  sql: string,
+  params: ReadonlyArray<SqlValue> = [],
+): ReadonlyArray<Row> {
   const statement = database.prepare?.(sql) ?? database.query?.(sql);
   if (!statement)
     throw new CodexProjectImportError("unsupported", "Codex SQLite reader is unavailable.");
-  return statement.all();
+  return statement.all(...params);
 }
 
 function requireColumns(
@@ -220,7 +230,8 @@ function readDatabaseSessions(
   state: Row,
   legacyIds: Map<string, string>,
   projects: ReadonlyArray<NativeImportProject>,
-): NativeImportSession[] {
+  filter: Pick<CodexProjectImportInput, "threadIds" | "limit">,
+): { sessions: NativeImportSession[]; truncated: boolean } {
   const columns = requireColumns(database, "threads", [
     "id",
     "cwd",
@@ -255,7 +266,20 @@ function readDatabaseSessions(
   const projectless = new Set(
     Array.isArray(state["projectless-thread-ids"]) ? state["projectless-thread-ids"] : [],
   );
-  return rows(database, `SELECT ${selected.join(", ")} FROM threads`).flatMap((row) => {
+  const threadIds = filter.threadIds ?? [];
+  const where =
+    filter.threadIds !== undefined
+      ? ` WHERE id IN (${threadIds.map(() => "?").join(", ") || "NULL"})`
+      : "";
+  const limit =
+    filter.limit !== undefined ? ` LIMIT ${Math.max(0, Math.floor(filter.limit)) + 1}` : "";
+  const found = rows(
+    database,
+    `SELECT ${selected.join(", ")} FROM threads${where}${limit ? ` ORDER BY updated_at DESC, id${limit}` : ""}`,
+    threadIds,
+  );
+  const truncated = filter.limit !== undefined && found.length > filter.limit;
+  const sessions = (truncated ? found.slice(0, filter.limit) : found).flatMap((row) => {
     const id = text(row.id);
     const cwd = text(row.cwd);
     if (!id || !cwd || isInternalThread(row, children)) return [];
@@ -277,6 +301,7 @@ function readDatabaseSessions(
       },
     ];
   });
+  return { sessions, truncated };
 }
 
 export async function discoverCodexProjects(
@@ -306,10 +331,10 @@ export async function discoverCodexProjects(
       state,
       [sourceHome, home, configuredHome, sqliteHome],
     );
-    const sessions = database
-      ? readDatabaseSessions(database, tables, state, legacyIds, projects)
-      : [];
-    return { sourceHome, projects, sessions };
+    const { sessions, truncated } = database
+      ? readDatabaseSessions(database, tables, state, legacyIds, projects, input)
+      : { sessions: [], truncated: false };
+    return { sourceHome, projects, sessions, ...(truncated ? { truncated } : {}) };
   } catch (error) {
     if (error instanceof CodexProjectImportError) throw error;
     throw new CodexProjectImportError(

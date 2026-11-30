@@ -32,9 +32,11 @@ import { ServerDesktopUpdateInput } from "./desktopUpdate";
 import { EditorDebugStartInput, EditorDebugActionInput, EditorDebugPollInput } from "./editorDebug";
 import { EditorIntelligenceInput } from "./editorIntelligence";
 import {
+  FindProjectImportSessionsInput,
   LoadProjectImportHistoryInput,
   ImportProjectInput,
   ListProjectImportsInput,
+  ListProjectImportThreadsInput,
 } from "./projectImport";
 import {
   boundedTrimmedNonEmptyString,
@@ -619,6 +621,11 @@ const WebSocketRequestBody = Schema.Union([
   tagRequestBody(ORCHESTRATION_WS_METHODS.importThread, OrchestrationImportThreadInput),
   tagRequestBody(ORCHESTRATION_WS_METHODS.settleTurnDispatch, OrchestrationSettleTurnDispatchInput),
   tagRequestBody(ORCHESTRATION_WS_METHODS.listProjectImports, ListProjectImportsInput),
+  tagRequestBody(ORCHESTRATION_WS_METHODS.listProjectImportThreads, ListProjectImportThreadsInput),
+  tagRequestBody(
+    ORCHESTRATION_WS_METHODS.findProjectImportSessions,
+    FindProjectImportSessionsInput,
+  ),
   tagRequestBody(ORCHESTRATION_WS_METHODS.importProject, ImportProjectInput),
   tagRequestBody(ORCHESTRATION_WS_METHODS.loadProjectImportHistory, LoadProjectImportHistoryInput),
   tagRequestBody(
