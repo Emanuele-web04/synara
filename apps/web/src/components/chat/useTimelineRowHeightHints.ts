@@ -16,18 +16,22 @@ import {
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 
 // The root owns these typography variables, so their signature is available before rows mount.
-// Read inline custom properties written by `useAppTypography` first to avoid forcing a
-// synchronous full-document style recalculation during initial transcript mount/measurement.
+// Once `useAppTypography` and `useTheme` have written their inline variables, read those
+// (the UI size and the theme's UI font, which `--font-ui-family` and `--font-display-family`
+// derive from) instead of forcing a synchronous full-document style recalculation.
 function readTimelineFontKey(): string {
   if (typeof document === "undefined") return "";
   const root = document.documentElement;
-  const inlineUi = root.style.getPropertyValue("--font-ui-family");
-  const inlineDisplay = root.style.getPropertyValue("--font-display-family");
-  const inlineSize = root.style.getPropertyValue("--app-font-size-ui");
-  if (inlineUi || inlineDisplay || inlineSize) {
-    return JSON.stringify([inlineUi, inlineDisplay, inlineSize]);
+  const inlineStyle = root?.style;
+  const inlineSize = inlineStyle?.getPropertyValue?.("--app-font-size-ui") ?? "";
+  if (inlineSize) {
+    return JSON.stringify([
+      "inline",
+      inlineStyle?.getPropertyValue?.("--theme-font-ui-family") ?? "",
+      inlineSize,
+    ]);
   }
-  if (typeof getComputedStyle === "undefined") return "";
+  if (!root || typeof getComputedStyle === "undefined") return "";
   const style = getComputedStyle(root);
   return JSON.stringify([
     style.getPropertyValue("--font-ui-family"),
@@ -100,6 +104,7 @@ export function useTimelineRowHeightHints(
       // rebuilt after render, so the report carries no row or the row now at that index.
       if (itemData?.id !== itemKey) return;
       if (!rowWidthMeasuredRef.current) measureRowWidth();
+      fontKeyRef.current = readTimelineFontKey();
       rememberTimelineRowHeight(
         itemKey,
         { rowWidthPx: rowWidthPxRef.current, chatFontSizePx, fontKey: fontKeyRef.current },

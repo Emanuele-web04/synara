@@ -5,6 +5,7 @@
 // Layer: Web UI utility
 // Exports: renderStaticMarkup
 
+import * as React from "react";
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 
 const REACT_FRAGMENT_TYPE = Symbol.for("react.fragment");
@@ -12,6 +13,88 @@ const REACT_FORWARD_REF_TYPE = Symbol.for("react.forward_ref");
 const REACT_MEMO_TYPE = Symbol.for("react.memo");
 const REACT_CONSUMER_TYPE = Symbol.for("react.consumer");
 const REACT_CONTEXT_TYPE = Symbol.for("react.context");
+const REACT_MEMO_CACHE_SENTINEL = Symbol.for("react.memo_cache_sentinel");
+
+interface StaticContext {
+  _currentValue?: unknown;
+}
+
+const isContext = (value: unknown): value is StaticContext =>
+  typeof value === "object" &&
+  value !== null &&
+  (value as { $$typeof?: unknown }).$$typeof === REACT_CONTEXT_TYPE;
+
+const noop = () => {};
+let staticIdCounter = 0;
+
+// Production builds run every component through React Compiler, whose output calls the
+// `useMemoCache` hook, and some icons call `useId`. React resolves hooks through the
+// shared dispatcher, which is only set while React itself renders, so a component called
+// directly here would throw "Invalid hook call". This dispatcher answers every hook the
+// way a one-shot static render does (`react-dom/server` behaves the same): state keeps its
+// initial value, effects never run, and context reads the current or default value.
+const STATIC_HOOK_DISPATCHER = {
+  readContext: (context: StaticContext) => context._currentValue,
+  use: (usable: unknown) => {
+    if (isContext(usable)) return usable._currentValue;
+    throw new Error("renderStaticMarkup cannot render a component that suspends.");
+  },
+  useContext: (context: StaticContext) => context._currentValue,
+  useCallback: <T>(callback: T) => callback,
+  useMemo: <T>(create: () => T) => create(),
+  useRef: <T>(initialValue: T) => ({ current: initialValue }),
+  useState: <T>(initialState: T | (() => T)) => [
+    typeof initialState === "function" ? (initialState as () => T)() : initialState,
+    noop,
+  ],
+  useReducer: <S, I>(_reducer: unknown, initialArg: I, init?: (arg: I) => S) => [
+    init ? init(initialArg) : initialArg,
+    noop,
+  ],
+  useEffect: noop,
+  useLayoutEffect: noop,
+  useInsertionEffect: noop,
+  useImperativeHandle: noop,
+  useDebugValue: noop,
+  useDeferredValue: <T>(value: T) => value,
+  useTransition: () => [false, noop],
+  useSyncExternalStore: <T>(
+    _subscribe: unknown,
+    getSnapshot: () => T,
+    getServerSnapshot?: () => T,
+  ) => (getServerSnapshot ?? getSnapshot)(),
+  useId: () => {
+    staticIdCounter += 1;
+    return `_s${staticIdCounter.toString(32)}_`;
+  },
+  useHostTransitionStatus: () => null,
+  useFormState: <S>(_action: unknown, initialState: S) => [initialState, noop, false],
+  useActionState: <S>(_action: unknown, initialState: S) => [initialState, noop, false],
+  useOptimistic: <S>(passthrough: S) => [passthrough, noop],
+  useMemoCache: (size: number) =>
+    Array.from<unknown>({ length: size }).fill(REACT_MEMO_CACHE_SENTINEL),
+  useCacheRefresh: () => noop,
+  useEffectEvent: <T>(callback: T) => callback,
+};
+
+// React keeps the active hook dispatcher on this internal object; `react-dom` and the
+// compiler runtime read it from the same place.
+const reactSharedInternals = (
+  React as unknown as {
+    readonly __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE?: { H: unknown };
+  }
+).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+
+function withStaticHookDispatcher<T>(render: () => T): T {
+  if (!reactSharedInternals) return render();
+  const previousDispatcher = reactSharedInternals.H;
+  reactSharedInternals.H = STATIC_HOOK_DISPATCHER;
+  try {
+    return render();
+  } finally {
+    reactSharedInternals.H = previousDispatcher;
+  }
+}
 
 const VOID_ELEMENTS = new Set([
   "area",
@@ -220,6 +303,13 @@ function renderNode(node: ReactNode): string {
   }
 
   if (typeof type === "function") {
+    const prototype = (type as { prototype?: { isReactComponent?: unknown } }).prototype;
+    if (prototype?.isReactComponent) {
+      const ComponentClass = type as unknown as new (props: Record<string, unknown>) => {
+        render: () => ReactNode;
+      };
+      return renderNode(new ComponentClass(props).render());
+    }
     const fn = type as (props: Record<string, unknown>) => ReactNode;
     return renderNode(fn(props));
   }
@@ -248,15 +338,27 @@ function renderNode(node: ReactNode): string {
           : exotic._currentValue;
       return renderNode((props.children as (value: unknown) => ReactNode)(currentValue));
     }
+    // React 19 renders a context object as its own provider.
+    if (exotic.$$typeof === REACT_CONTEXT_TYPE) {
+      const previousValue = exotic._currentValue;
+      exotic._currentValue = props.value;
+      try {
+        return renderNode(props.children as ReactNode);
+      } finally {
+        exotic._currentValue = previousValue;
+      }
+    }
   }
 
   return "";
 }
 
 /**
- * Serializes a pure (hook-free) React element tree into static HTML/SVG markup.
- * Intended for SVG glyphs rendered into native menus or imperative Lexical chips.
+ * Serializes a React element tree into static HTML/SVG markup, the way
+ * `renderToStaticMarkup` does for the components it supports: hooks answer as in a
+ * one-shot render and effects never run. Intended for SVG glyphs rendered into native
+ * menus or imperative Lexical chips.
  */
 export function renderStaticMarkup(element: ReactNode): string {
-  return renderNode(element);
+  return withStaticHookDispatcher(() => renderNode(element));
 }

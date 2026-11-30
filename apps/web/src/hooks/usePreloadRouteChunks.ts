@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useRouter } from "@tanstack/react-router";
 
 import { useStore } from "~/store";
@@ -10,7 +10,6 @@ const SETTINGS_PRELOAD_AFTER_HYDRATION_DELAY_MS = 2_500;
  *  the initial workspace snapshot has hydrated and settled. */
 export function usePreloadRouteChunks() {
   const router = useRouter();
-  const threadsHydrated = useStore((store) => store.threadsHydrated);
 
   useEffect(() => {
     const warmThreadChunk = async () => {
@@ -27,22 +26,40 @@ export function usePreloadRouteChunks() {
     void warmThreadChunk();
   }, [router]);
 
+  useWarmAfterHydration(() => {
+    void Promise.resolve(router.loadRouteChunk(router.routesById["/_chat/settings"])).catch(
+      () => undefined,
+    );
+  });
+}
+
+/** Runs best-effort chunk warming once the initial workspace snapshot has hydrated and
+ *  settled (a fixed delay, then an idle callback), keeping it off the startup path. */
+export function useWarmAfterHydration(warm: () => void) {
+  const threadsHydrated = useStore((store) => store.threadsHydrated);
+  const warmRef = useRef(warm);
+  useEffect(() => {
+    warmRef.current = warm;
+  }, [warm]);
+
   useEffect(() => {
     if (!threadsHydrated) {
       return;
     }
     let idleCallbackId: number | null = null;
-    const warmSettingsChunk = () => {
-      void Promise.resolve(router.loadRouteChunk(router.routesById["/_chat/settings"])).catch(
-        () => undefined,
-      );
+    const runWarm = () => {
+      try {
+        warmRef.current();
+      } catch {
+        // Warming is best-effort; the chunk still loads on demand.
+      }
     };
     const timeoutId = setTimeout(() => {
       if (typeof requestIdleCallback === "function") {
-        idleCallbackId = requestIdleCallback(warmSettingsChunk, { timeout: 5000 });
+        idleCallbackId = requestIdleCallback(runWarm, { timeout: 5000 });
         return;
       }
-      warmSettingsChunk();
+      runWarm();
     }, SETTINGS_PRELOAD_AFTER_HYDRATION_DELAY_MS);
     return () => {
       clearTimeout(timeoutId);
@@ -50,5 +67,5 @@ export function usePreloadRouteChunks() {
         cancelIdleCallback(idleCallbackId);
       }
     };
-  }, [router, threadsHydrated]);
+  }, [threadsHydrated]);
 }

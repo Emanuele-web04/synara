@@ -343,6 +343,7 @@ import {
   OrchestrationShellSnapshot,
   OrchestrationShellStreamItem,
   OrchestrationThreadStreamItem,
+  ProviderKind,
 } from "./orchestration";
 
 // ── Fast wire codecs for large orchestration snapshots ────────────────────────
@@ -357,11 +358,18 @@ import {
 const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
+const isProviderKind = Schema.is(ProviderKind);
+
+// Only an already-normalized selection skips the strict decode: a legacy provider name,
+// an untrimmed instance id or an empty model needs the migration `ModelSelection` applies.
 const isCompleteModelSelection = (value: unknown): boolean =>
   isPlainRecord(value) &&
-  typeof value.provider === "string" &&
+  isProviderKind(value.provider) &&
   typeof value.instanceId === "string" &&
-  typeof value.model === "string";
+  value.instanceId.length > 0 &&
+  value.instanceId.trim() === value.instanceId &&
+  typeof value.model === "string" &&
+  value.model.trim().length > 0;
 
 const isCompleteProjectShell = (value: unknown): boolean =>
   isPlainRecord(value) &&
@@ -489,15 +497,28 @@ function makeFastWireSchema<T extends object>(options: {
   readonly isComplete: (value: unknown) => value is T;
   readonly getStrictSchema: () => Schema.Top & { readonly Type: T };
 }): Schema.Codec<T, T, never, never> {
+  // Everything that is not a complete snapshot (live events, replay items, partial or
+  // older-server payloads) goes through the same JSON codec the strict schema would use.
+  let strictCodec: Schema.Codec<T, unknown> | undefined;
+  const getStrictCodec = () =>
+    (strictCodec ??= Schema.toCodecJson(
+      options.getStrictSchema() as unknown as Schema.Codec<T, unknown>,
+    ) as Schema.Codec<T, unknown>);
   let strictDecoder: ((input: unknown) => Effect.Effect<T, Schema.SchemaError>) | undefined;
+  let strictEncoder: ((input: T) => Effect.Effect<unknown, Schema.SchemaError>) | undefined;
   const decodeValue = (raw: unknown) => {
     if (options.isComplete(raw)) {
       return Effect.succeed(raw);
     }
-    strictDecoder ??= Schema.decodeUnknownEffect(
-      options.getStrictSchema() as unknown as Schema.Codec<T, unknown>,
-    );
+    strictDecoder ??= Schema.decodeUnknownEffect(getStrictCodec());
     return strictDecoder(raw).pipe(Effect.mapError((error) => error.issue));
+  };
+  const encodeValue = (value: T) => {
+    if (options.isComplete(value)) {
+      return Effect.succeed(value);
+    }
+    strictEncoder ??= Schema.encodeEffect(getStrictCodec());
+    return strictEncoder(value).pipe(Effect.mapError((error) => error.issue));
   };
   return Schema.declare<T>((value): value is T => isPlainRecord(value), {
     toCodecJson: () =>
@@ -505,7 +526,7 @@ function makeFastWireSchema<T extends object>(options: {
         Schema.Any,
         SchemaTransformation.transformOrFail({
           decode: decodeValue,
-          encode: (value) => Effect.succeed(value),
+          encode: encodeValue,
         }),
       ),
   });

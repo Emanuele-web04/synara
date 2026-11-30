@@ -916,7 +916,13 @@ function loadElectronUpdater(): Promise<ElectronUpdaterModule> {
 
 let autoUpdaterConfigurationPromise: Promise<void> | null = null;
 function ensureAutoUpdaterConfigured(): Promise<void> {
-  autoUpdaterConfigurationPromise ??= configureAutoUpdater();
+  autoUpdaterConfigurationPromise ??= configureAutoUpdater().catch((error: unknown) => {
+    // A failure before the updater was wired (reading app-update.yml, loading
+    // electron-updater) registered nothing, so the next caller retries instead of
+    // every update request failing until restart.
+    if (!updaterConfigured) autoUpdaterConfigurationPromise = null;
+    throw error;
+  });
   return autoUpdaterConfigurationPromise;
 }
 
@@ -6107,7 +6113,11 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
 
   ipcMain.removeHandler(IPC.updateGetState);
   ipcMain.handle(IPC.updateGetState, async () => {
-    await ensureAutoUpdaterConfigured();
+    // The state is readable even when updater setup failed; it then reports the
+    // failure-free initial state, and a later check retries the setup.
+    await ensureAutoUpdaterConfigured().catch((error: unknown) => {
+      console.warn(`[desktop-updater] Updater setup failed: ${formatErrorMessage(error)}`);
+    });
     return updateState;
   });
 
@@ -6836,6 +6846,32 @@ function startDeferredDesktopStartupWork(): void {
   }
   deferredStartupWorkStarted = true;
 
+  startDesktopShellSetup();
+  // Apply the saved keep-awake preference once the shell is live.
+  getKeepAwakeController();
+  app.once("will-quit", () => {
+    keepAwakeController?.dispose();
+    keepAwakeController = undefined;
+  });
+  void pruneBackendCompileCaches(backendCompileCacheDir());
+  if (process.platform === "darwin" || process.platform === "linux") {
+    // Reaps drivers left by a host that died. It feeds nothing on the startup path.
+    void sweepOrphanedCuaDriversInBackground();
+  }
+}
+
+let desktopShellSetupStarted = false;
+
+// App identity, icons, the application menu, the bundle-swap watcher, analytics and the
+// updater. A startup that stops at the migration gate still needs all of them (the menu
+// and the updater are how a user gets out of a blocked launch), so the gate runs this
+// before it can return early; a normal launch defers it past first paint.
+function startDesktopShellSetup(): void {
+  if (desktopShellSetupStarted || isQuitting) {
+    return;
+  }
+  desktopShellSetupStarted = true;
+
   configureAppIdentity();
   if (process.platform === "win32") {
     try {
@@ -6851,17 +6887,6 @@ function startDeferredDesktopStartupWork(): void {
   refreshMacIconCacheOnVersionChange();
   configureApplicationMenu();
   startBundleSwapWatcher();
-  // Apply the saved keep-awake preference once the shell is live.
-  getKeepAwakeController();
-  app.once("will-quit", () => {
-    keepAwakeController?.dispose();
-    keepAwakeController = undefined;
-  });
-  void pruneBackendCompileCaches(backendCompileCacheDir());
-  if (process.platform === "darwin" || process.platform === "linux") {
-    // Reaps drivers left by a host that died. It feeds nothing on the startup path.
-    void sweepOrphanedCuaDriversInBackground();
-  }
 
   // Install the maintained Undici dispatcher before starting services that may fetch.
   void ensureDesktopHttpRuntime()
@@ -6955,6 +6980,10 @@ async function bootstrap(browserNetworkGuardReady: Promise<void>): Promise<void>
   const earlyBackendStart = earlyBackendPreparedPromise;
 
   if (earlyBackendStart === null) {
+    // This branch runs on Linux and whenever the migration gate may block. Set up the
+    // shell first, as before the gate existed: a blocked launch returns below and must
+    // still have its menu, bundle-swap watcher, analytics and updater.
+    startDesktopShellSetup();
     if (!(await requireCurrentDesktopMigrationBundle())) {
       return;
     }

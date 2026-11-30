@@ -85,4 +85,43 @@ describe("WS RPC contracts", () => {
     const threadCodec = Schema.toCodecJson(WsOrchestrationSubscribeThreadRpc.successSchema.success);
     expect(() => Schema.decodeUnknownSync(threadCodec)({ kind: "invalid" })).toThrow();
   });
+
+  it("sends legacy model selections through the strict migration", () => {
+    const shellCodec = Schema.toCodecJson(WsOrchestrationSubscribeShellRpc.successSchema.success);
+    const decoded = Schema.decodeUnknownSync(shellCodec)({
+      kind: "snapshot",
+      snapshot: {
+        snapshotSequence: 1,
+        spaces: [],
+        projects: [
+          {
+            id: "project-1",
+            kind: "project",
+            title: "Project",
+            workspaceRoot: "/tmp/project",
+            defaultModelSelection: { provider: "kilo", instanceId: "opencode", model: "m" },
+            scripts: [],
+            isPinned: false,
+            spaceId: null,
+            additionalFolders: [],
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          },
+        ],
+        threads: [],
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+    });
+    expect(
+      decoded.kind === "snapshot" && decoded.snapshot.projects[0]?.defaultModelSelection,
+    ).toEqual(expect.objectContaining({ provider: "opencode" }));
+  });
+
+  it("encodes items other than complete snapshots with the strict schema", () => {
+    const shellCodec = Schema.toCodecJson(WsOrchestrationSubscribeShellRpc.successSchema.success);
+    const threadCodec = Schema.toCodecJson(WsOrchestrationSubscribeThreadRpc.successSchema.success);
+    // A malformed live item must fail on the server instead of reaching clients as-is.
+    expect(() => Schema.encodeSync(shellCodec)({ kind: "bogus" } as never)).toThrow();
+    expect(() => Schema.encodeSync(threadCodec)({ kind: "event", event: {} } as never)).toThrow();
+  });
 });

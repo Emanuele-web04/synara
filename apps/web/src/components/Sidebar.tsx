@@ -356,27 +356,43 @@ import { GROUPS_ON, INBOX_ON, isBetaFeatureOn } from "../betaFeatures";
 import { sortEntriesByVersionDesc, type WhatsNewEntry } from "../whatsNew/logic";
 
 const LazyReleaseHistoryDialog = lazy(() => import("./ReleaseHistoryDialog"));
+// Panels and dialogs that stay closed at startup load on demand; `warmSidebarChunks`
+// fetches them once the workspace has hydrated so a first open does not wait on them.
+const loadRailAutomationsPanel = () => import("./RailAutomationsPanel");
+const loadGroupSettingsDialog = () => import("./chat/group/GroupSettingsDialog");
+const loadEditProjectDialog = () => import("./EditProjectDialog");
+const loadRelocateProjectDialog = () => import("./RelocateProjectDialog");
+const loadSnoozeUntilDialog = () => import("./SnoozeUntilDialog");
 const LazyRailAutomationsPanel = lazy(() =>
-  import("./RailAutomationsPanel").then((module) => ({ default: module.RailAutomationsPanel })),
+  loadRailAutomationsPanel().then((module) => ({ default: module.RailAutomationsPanel })),
 );
 const LazyGroupSettingsDialog = lazy(() =>
-  import("./chat/group/GroupSettingsDialog").then((module) => ({
-    default: module.GroupSettingsDialog,
-  })),
+  loadGroupSettingsDialog().then((module) => ({ default: module.GroupSettingsDialog })),
 );
 const LazyEditProjectDialog = lazy(() =>
-  import("./EditProjectDialog").then((module) => ({ default: module.EditProjectDialog })),
+  loadEditProjectDialog().then((module) => ({ default: module.EditProjectDialog })),
 );
 const LazyRelocateProjectDialog = lazy(() =>
-  import("./RelocateProjectDialog").then((module) => ({ default: module.RelocateProjectDialog })),
+  loadRelocateProjectDialog().then((module) => ({ default: module.RelocateProjectDialog })),
 );
 const LazySnoozeUntilDialog = lazy(() =>
-  import("./SnoozeUntilDialog").then((module) => ({ default: module.SnoozeUntilDialog })),
+  loadSnoozeUntilDialog().then((module) => ({ default: module.SnoozeUntilDialog })),
 );
-const LazySidebarSearchPalette = lazy(() =>
-  import("./SidebarSearchPalette").then((module) => ({ default: module.SidebarSearchPalette })),
-);
-import type { SidebarSearchPaletteMode } from "./SidebarSearchPalette";
+function warmSidebarChunks(): void {
+  for (const load of [
+    loadRailAutomationsPanel,
+    loadGroupSettingsDialog,
+    loadEditProjectDialog,
+    loadRelocateProjectDialog,
+    loadSnoozeUntilDialog,
+  ]) {
+    void load().catch(() => undefined);
+  }
+}
+// The palette stays in the sidebar chunk: it opens from a shortcut and takes typing at
+// once, so it must never wait on a network fetch.
+import { SidebarSearchPalette, type SidebarSearchPaletteMode } from "./SidebarSearchPalette";
+import { useWarmAfterHydration } from "../hooks/usePreloadRouteChunks";
 import { useHandleNewChat } from "../hooks/useHandleNewChat";
 import { useHandleNewGroupChat } from "../hooks/useHandleNewGroupChat";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
@@ -1742,6 +1758,11 @@ export default function Sidebar() {
   const projectAdditionLockRef = useRef(false);
   const [renameDialogThreadId, setRenameDialogThreadId] = useState<ThreadId | null>(null);
   const [snoozeDialogThreadId, setSnoozeDialogThreadId] = useState<ThreadId | null>(null);
+  const [snoozeDialogMounted, setSnoozeDialogMounted] = useState(false);
+  useEffect(() => {
+    if (snoozeDialogThreadId !== null) setSnoozeDialogMounted(true);
+  }, [snoozeDialogThreadId]);
+  useWarmAfterHydration(warmSidebarChunks);
   const [projectAgentDialogState, setProjectAgentDialogState] = useState<{
     projectId: ProjectId;
     mode: "onboarding" | "edit";
@@ -9188,18 +9209,21 @@ export default function Sidebar() {
         </DialogPopup>
       </Dialog>
 
-      {snoozeDialogThreadId !== null ? (
+      {/* Mounted from the first open on, so closing keeps the dialog's exit transition. */}
+      {snoozeDialogThreadId !== null || snoozeDialogMounted ? (
         <Suspense fallback={null}>
           <LazySnoozeUntilDialog
-            open
+            open={snoozeDialogThreadId !== null}
             currentSnoozedUntil={
-              sidebarThreadSummaryById[snoozeDialogThreadId]?.snoozedUntil ?? null
+              snoozeDialogThreadId
+                ? (sidebarThreadSummaryById[snoozeDialogThreadId]?.snoozedUntil ?? null)
+                : null
             }
             onOpenChange={(nextOpen) => {
               if (!nextOpen) setSnoozeDialogThreadId(null);
             }}
             onSnooze={(deadline) => {
-              snoozeThread(snoozeDialogThreadId, deadline);
+              if (snoozeDialogThreadId !== null) snoozeThread(snoozeDialogThreadId, deadline);
             }}
           />
         </Suspense>
@@ -9522,46 +9546,42 @@ function SidebarSearchPaletteController(props: {
   );
 
   return (
-    <Suspense fallback={null}>
-      <LazySidebarSearchPalette
-        open={props.open}
-        mode={props.mode}
-        onModeChange={props.onModeChange}
-        onOpenChange={props.onOpenChange}
-        actions={props.actions}
-        projects={searchProjects}
-        threads={searchPaletteThreadData.threads}
-        onCreateChat={props.onCreateChat}
-        onCreateThread={props.onCreateThread}
-        onAddProjectPath={props.onAddProjectPath}
-        homeDir={props.homeDir}
-        onOpenSettings={props.onOpenSettings}
-        onOpenFeedback={props.onOpenFeedback}
-        onOpenUsageSettings={props.onOpenUsageSettings}
-        onOpenProject={(id, host) => {
-          if (!host) {
-            props.onOpenProject(id);
-            return;
-          }
-          const session = remoteSearch.sessionBySearchHost.get(host);
-          if (session && readAvailableWorkspaceNavigation(session))
-            props.onOpenProject(id, host, session);
-        }}
-        importTargets={importTargets}
-        onImportThread={props.onImportThread}
-        onImportProjects={(providers) =>
-          useProjectImportDialogStore.getState().openDialog(providers)
+    <SidebarSearchPalette
+      open={props.open}
+      mode={props.mode}
+      onModeChange={props.onModeChange}
+      onOpenChange={props.onOpenChange}
+      actions={props.actions}
+      projects={searchProjects}
+      threads={searchPaletteThreadData.threads}
+      onCreateChat={props.onCreateChat}
+      onCreateThread={props.onCreateThread}
+      onAddProjectPath={props.onAddProjectPath}
+      homeDir={props.homeDir}
+      onOpenSettings={props.onOpenSettings}
+      onOpenFeedback={props.onOpenFeedback}
+      onOpenUsageSettings={props.onOpenUsageSettings}
+      onOpenProject={(id, host) => {
+        if (!host) {
+          props.onOpenProject(id);
+          return;
         }
-        onOpenThread={(id, host) => {
-          if (!host) {
-            props.onOpenThread(id);
-            return;
-          }
-          const session = searchPaletteThreadData.sessionBySearchHost.get(host);
-          if (session && readAvailableWorkspaceNavigation(session))
-            props.onOpenThread(id, host, session);
-        }}
-      />
-    </Suspense>
+        const session = remoteSearch.sessionBySearchHost.get(host);
+        if (session && readAvailableWorkspaceNavigation(session))
+          props.onOpenProject(id, host, session);
+      }}
+      importTargets={importTargets}
+      onImportThread={props.onImportThread}
+      onImportProjects={(providers) => useProjectImportDialogStore.getState().openDialog(providers)}
+      onOpenThread={(id, host) => {
+        if (!host) {
+          props.onOpenThread(id);
+          return;
+        }
+        const session = searchPaletteThreadData.sessionBySearchHost.get(host);
+        if (session && readAvailableWorkspaceNavigation(session))
+          props.onOpenThread(id, host, session);
+      }}
+    />
   );
 }

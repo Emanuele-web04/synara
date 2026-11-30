@@ -1,3 +1,5 @@
+import { createContext, useContext, useId, useMemo, useState } from "react";
+import * as CompilerRuntime from "react/compiler-runtime";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { CANVAS_PAGE_ICONS, type ProviderKind } from "@synara/contracts";
@@ -24,6 +26,9 @@ import { SLASH_COMMAND_ICONS } from "~/lib/slashCommandIcons";
 import { CANVAS_PAGE_ICON_OPTIONS } from "~/components/canvas/canvasPageIcons";
 import { THREAD_CONTEXT_MENU_ICONS } from "./contextMenuIcons";
 import { renderStaticMarkup } from "./renderStaticMarkup";
+
+// React Compiler output calls `c` from the compiler runtime; its published types omit it.
+const compilerCache = (CompilerRuntime as unknown as { c: (size: number) => unknown[] }).c;
 
 describe("renderStaticMarkup", () => {
   it("matches react-dom/server output across all icon libraries used in Synara", () => {
@@ -77,6 +82,47 @@ describe("renderStaticMarkup", () => {
       );
       expect(renderStaticMarkup(element), label).toBe(expected);
     }
+  });
+
+  it("renders components that call hooks, as React Compiler output does", () => {
+    const StrokeContext = createContext("1.5");
+    // The shape React Compiler emits: a memo cache read through `useMemoCache`.
+    function CompiledGlyph(props: { readonly label: string }): React.ReactElement {
+      const $ = compilerCache(2);
+      let path: React.ReactElement;
+      if ($[0] !== props.label) {
+        path = <path d="M0 0" data-label={props.label} />;
+        $[0] = props.label;
+        $[1] = path;
+      } else {
+        path = $[1] as React.ReactElement;
+      }
+      return path;
+    }
+    function HookGlyph() {
+      const id = useId();
+      const stroke = useContext(StrokeContext);
+      const [fill] = useState(() => "none");
+      const label = useMemo(() => "glyph", []);
+      return (
+        <svg fill={fill} strokeWidth={stroke} aria-labelledby={id}>
+          <CompiledGlyph label={label} />
+        </svg>
+      );
+    }
+
+    expect(renderStaticMarkup(<HookGlyph />)).toMatch(
+      /^<svg fill="none" stroke-width="1\.5" aria-labelledby="[^"]+"><path d="M0 0" data-label="glyph"><\/path><\/svg>$/u,
+    );
+    expect(
+      renderStaticMarkup(
+        <StrokeContext value="2">
+          <HookGlyph />
+        </StrokeContext>,
+      ),
+    ).toContain('stroke-width="2"');
+    // The provider value does not leak past its subtree.
+    expect(renderStaticMarkup(<HookGlyph />)).toContain('stroke-width="1.5"');
   });
 
   it("lazily produces valid SVG markup for context menu and canvas page icons", () => {
