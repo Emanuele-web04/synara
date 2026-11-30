@@ -4,6 +4,8 @@
 //          about a GitHub item, with no source thread).
 // Layer: Chat orchestration
 
+import { MAX_WEBSOCKET_MESSAGE_BYTES } from "@synara/contracts";
+import { buildThreadHandoffImportedMessages } from "./threadHandoff";
 import type {
   ClientOrchestrationCommand,
   ModelSelection,
@@ -18,7 +20,6 @@ import { buildPromptThreadTitleFallback } from "@synara/shared/chatThreads";
 import { autoRuntimeModeSelectionIssue } from "@synara/shared/runtimeMode";
 
 import { newCommandId, newMessageId, newThreadId } from "./utils";
-import { buildThreadHandoffImportedMessages } from "./threadHandoff";
 import type { Project, Thread } from "../types";
 
 const SIDECHAT_MISSING_GRACE_MS = 15_000;
@@ -248,7 +249,8 @@ export async function createSidechatThread(input: {
       ? buildPromptThreadTitleFallback(initialPrompt)
       : input.sourceThread.title;
 
-  await input.api.orchestration.dispatchCommand({
+  const copyOnHost = input.api.orchestration.supportsSidechatSourceTranscript?.();
+  const command: ClientOrchestrationCommand = {
     type: "thread.fork.create",
     commandId: newCommandId(),
     threadId: nextThreadId,
@@ -266,9 +268,18 @@ export async function createSidechatThread(input: {
     associatedWorktreePath: input.sourceThread.associatedWorktreePath ?? null,
     associatedWorktreeBranch: input.sourceThread.associatedWorktreeBranch ?? null,
     associatedWorktreeRef: input.sourceThread.associatedWorktreeRef ?? null,
-    importedMessages: [...buildThreadHandoffImportedMessages(input.sourceThread)],
+    importedMessages: copyOnHost
+      ? "source-thread"
+      : buildThreadHandoffImportedMessages(input.sourceThread),
     createdAt,
-  });
+  };
+  if (
+    !copyOnHost &&
+    new TextEncoder().encode(JSON.stringify(command)).byteLength >= MAX_WEBSOCKET_MESSAGE_BYTES
+  ) {
+    throw new Error("Update the Synara host to create a Side chat with this much history.");
+  }
+  await input.api.orchestration.dispatchCommand(command);
 
   return finishSidechatCreation({
     api: input.api,

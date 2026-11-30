@@ -1,3 +1,4 @@
+import { WS_SIDECHAT_SOURCE_TRANSCRIPT_CAPABILITY } from "@synara/contracts";
 import {
   remoteMethodUnavailable,
   REMOTE_NATIVE_UNAVAILABLE,
@@ -927,6 +928,10 @@ export function createWsNativeApi(): NativeApi {
       listAgents: (input) => executionRequest(WS_METHODS.providerListAgents, input),
     },
     orchestration: {
+      supportsSidechatSourceTranscript: () =>
+        transport
+          .getCompatibility()
+          ?.capabilities.includes(WS_SIDECHAT_SOURCE_TRANSCRIPT_CAPABILITY) === true,
       getSnapshot: () => executionRequest(ORCHESTRATION_WS_METHODS.getSnapshot),
       getShellSnapshot: () => executionRequest(ORCHESTRATION_WS_METHODS.getShellSnapshot),
       getThreadDetailSnapshot: (input) =>

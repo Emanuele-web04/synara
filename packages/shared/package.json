@@ -440,6 +440,14 @@
       "types": "./src/providerDeliveryBlock.ts",
       "import": "./src/providerDeliveryBlock.ts"
     },
+    "./threadTranscript": {
+      "types": "./src/threadTranscript.ts",
+      "import": "./src/threadTranscript.ts"
+    },
+    "./browserAnnotationPrompt": {
+      "types": "./src/browserAnnotationPrompt.ts",
+      "import": "./src/browserAnnotationPrompt.ts"
+    },
     "./browserAnnotations": {
       "types": "./src/browserAnnotations.ts",
       "import": "./src/browserAnnotations.ts"
