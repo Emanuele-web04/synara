@@ -4,7 +4,9 @@ import {
   getComposerTraitSelection,
   planComposerEffortChange,
   planComposerEffortCycle,
+  planComposerEffortStep,
   resolveComposerEffortLadderIndex,
+  resolveComposerOrderedEffortLadder,
   resolveComposerTraitStatusLabel,
 } from "./composerTraits";
 
@@ -364,5 +366,143 @@ describe("composer trait presentation", () => {
     expect(
       planComposerEffortCycle({ provider: "claudeAgent", selection: claude, prompt }),
     ).toBeNull();
+  });
+});
+
+describe("resolveComposerOrderedEffortLadder", () => {
+  it("exposes Codex efforts low to high with the current position", () => {
+    const selection = getComposerTraitSelection("codex", "gpt-5.5", "", {
+      reasoningEffort: "high",
+    });
+
+    expect(resolveComposerOrderedEffortLadder(selection)).toEqual({
+      levels: [
+        expect.objectContaining({ value: "low" }),
+        expect.objectContaining({ value: "medium" }),
+        expect.objectContaining({ value: "high" }),
+        expect.objectContaining({ value: "xhigh" }),
+      ],
+      index: 2,
+    });
+  });
+
+  it("leaves Claude's Ultrathink and Ultracode in the picker only", () => {
+    const selection = getComposerTraitSelection("claudeAgent", "claude-opus-4-8", "", {
+      effort: "max",
+    });
+
+    expect(
+      resolveComposerOrderedEffortLadder(selection)?.levels.map((level) => level.value),
+    ).toEqual(["low", "medium", "high", "xhigh", "max"]);
+  });
+
+  it.each([
+    [
+      "the model has no effort ladder",
+      () => getComposerTraitSelection("codex", "custom-model", "", undefined),
+    ],
+    [
+      "Ultrathink controls effort",
+      () =>
+        getComposerTraitSelection("claudeAgent", "claude-opus-4-8", "Ultrathink:\nFix it", {
+          effort: "low",
+        }),
+    ],
+    [
+      "a Claude Code mode is selected",
+      () =>
+        getComposerTraitSelection("claudeAgent", "claude-opus-4-8", "", { effort: "ultracode" }),
+    ],
+    [
+      "the options are OpenCode variants",
+      () =>
+        getComposerTraitSelection("opencode", "acme/model", "", undefined, {
+          slug: "acme/model",
+          name: "Model",
+          optionDescriptors: [
+            {
+              id: "variant",
+              label: "Variant",
+              type: "select",
+              options: [
+                { id: "low", label: "Low", isDefault: true },
+                { id: "high", label: "High" },
+              ],
+            },
+          ],
+        }),
+    ],
+    [
+      "a level is not a known effort",
+      () =>
+        getComposerTraitSelection("codex", "custom-model", "", undefined, {
+          slug: "custom-model",
+          name: "Custom model",
+          supportedReasoningEfforts: [
+            { value: "low", label: "Low" },
+            { value: "turbo", label: "Turbo" },
+          ],
+          defaultReasoningEffort: "low",
+        }),
+    ],
+    [
+      "the levels are out of order",
+      () =>
+        getComposerTraitSelection("codex", "custom-model", "", undefined, {
+          slug: "custom-model",
+          name: "Custom model",
+          supportedReasoningEfforts: [
+            { value: "high", label: "High" },
+            { value: "low", label: "Low" },
+          ],
+          defaultReasoningEffort: "high",
+        }),
+    ],
+  ])("is null when %s", (_case, buildSelection) => {
+    expect(resolveComposerOrderedEffortLadder(buildSelection())).toBeNull();
+  });
+});
+
+describe("planComposerEffortStep", () => {
+  it.each([
+    ["low", 1, "medium"],
+    ["high", 1, "xhigh"],
+    ["high", -1, "medium"],
+    ["medium", -1, "low"],
+  ] as const)("steps Codex effort from %s by %i to %s", (current, direction, next) => {
+    const selection = getComposerTraitSelection("codex", "gpt-5.5", "", {
+      reasoningEffort: current,
+    });
+
+    expect(planComposerEffortStep({ provider: "codex", selection, prompt: "", direction })).toEqual(
+      { kind: "options", patch: { reasoningEffort: next } },
+    );
+  });
+
+  it.each([
+    ["xhigh", 1],
+    ["low", -1],
+  ] as const)("clamps at %s instead of wrapping", (current, direction) => {
+    const selection = getComposerTraitSelection("codex", "gpt-5.5", "", {
+      reasoningEffort: current,
+    });
+
+    expect(
+      planComposerEffortStep({ provider: "codex", selection, prompt: "", direction }),
+    ).toBeNull();
+  });
+
+  it("stops at Claude's max instead of entering Ultrathink or Ultracode", () => {
+    const prompt = "Fix the flaky test";
+    const selection = getComposerTraitSelection("claudeAgent", "claude-opus-4-8", prompt, {
+      effort: "max",
+    });
+
+    expect(
+      planComposerEffortStep({ provider: "claudeAgent", selection, prompt, direction: 1 }),
+    ).toBeNull();
+    expect(
+      planComposerEffortStep({ provider: "claudeAgent", selection, prompt, direction: -1 }),
+    ).toEqual({ kind: "options", patch: { effort: "xhigh" } });
   });
 });

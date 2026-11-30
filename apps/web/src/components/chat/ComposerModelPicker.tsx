@@ -44,6 +44,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Menu, MenuGroup, MenuGroupLabel } from "../ui/menu";
 import { Skeleton } from "../ui/skeleton";
+import { ComposerEffortBars } from "./ComposerEffortBars";
 import { ComposerModelMenuTrigger } from "./ComposerModelMenuTrigger";
 import { ModelCatalogRefresh } from "./ModelCatalogRefresh";
 import {
@@ -575,6 +576,16 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
         isMenuOpen={isMenuOpen}
         openPlaceholderLabel={usesEffortSlider ? "Select effort" : null}
         shortcutLabel={props.shortcutLabel}
+      />
+      <ComposerEffortBars
+        provider={props.provider}
+        providerInstanceId={props.selectedProviderInstanceId}
+        threadId={threadId}
+        model={props.model}
+        modelOptions={props.modelOptions}
+        prompt={props.prompt}
+        selection={currentTraitSelection}
+        disabled={props.disabled}
       />
       <ComposerPickerMenuPopup
         align="start"

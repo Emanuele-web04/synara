@@ -4,6 +4,7 @@
 // Depends on: shared model capability helpers and provider model option types.
 
 import {
+  CLAUDE_CODE_MODE_OPTIONS,
   type CodexModelOptions,
   type ProviderOptionDescriptor,
   type ProviderKind,
@@ -448,4 +449,67 @@ export function resolveComposerEffortLadderIndex(
   }
   const index = selection.effortLevels.findIndex((level) => level.value === selection.effort);
   return index >= 0 ? index : 0;
+}
+
+// Canonical effort ids from least to most reasoning. A ladder counts as ordered only
+// when every level is one of these and they appear in this order.
+const ORDERED_EFFORT_RANK = new Map<string, number>(
+  ["off", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"].map(
+    (value, rank) => [value, rank] as const,
+  ),
+);
+// Descriptors that carry a reasoning ladder. OpenCode variants and other selects are
+// named choices with no inherent order.
+const ORDERED_EFFORT_DESCRIPTOR_IDS = new Set(["reasoningEffort", "effort", "thinkingLevel"]);
+// Claude Code modes (Ultracode) run on top of an API effort instead of extending the ladder.
+const EFFORT_MODE_VALUES = new Set<string>(CLAUDE_CODE_MODE_OPTIONS);
+
+export type ComposerOrderedEffortLadder = {
+  readonly levels: ReadonlyArray<{ readonly value: string; readonly label: string }>;
+  /** Position of the current effort within `levels`. */
+  readonly index: number;
+};
+
+// The model's effort ladder when it is a strict low-to-high scale and the current effort
+// sits on it; null otherwise (no ladder, variant/unknown values, a mode or Ultrathink
+// active). Prompt-injected levels and modes stay picker-only.
+export function resolveComposerOrderedEffortLadder(
+  selection: Pick<
+    ComposerTraitSelection,
+    | "effort"
+    | "effortLevels"
+    | "primarySelectDescriptor"
+    | "promptInjectedValues"
+    | "ultrathinkPromptControlled"
+  >,
+): ComposerOrderedEffortLadder | null {
+  if (selection.ultrathinkPromptControlled) return null;
+  const descriptorId = selection.primarySelectDescriptor?.id;
+  if (!descriptorId || !ORDERED_EFFORT_DESCRIPTOR_IDS.has(descriptorId)) return null;
+  const levels = selection.effortLevels.filter(
+    (level) =>
+      !selection.promptInjectedValues.includes(level.value) && !EFFORT_MODE_VALUES.has(level.value),
+  );
+  if (levels.length < 2) return null;
+  let previousRank = -1;
+  for (const level of levels) {
+    const rank = ORDERED_EFFORT_RANK.get(level.value) ?? -1;
+    if (rank <= previousRank) return null;
+    previousRank = rank;
+  }
+  const index = levels.findIndex((level) => level.value === selection.effort);
+  return index >= 0 ? { levels, index } : null;
+}
+
+// One step along the ordered ladder: +1 is more effort, -1 is less. Returns null at
+// either end (the step clamps) or when the ladder is not ordered.
+export function planComposerEffortStep(input: {
+  provider: ProviderKind;
+  selection: ComposerTraitSelection;
+  prompt: string;
+  direction: 1 | -1;
+}): ComposerEffortChangePlan | null {
+  const ladder = resolveComposerOrderedEffortLadder(input.selection);
+  const nextLevel = ladder?.levels[ladder.index + input.direction];
+  return nextLevel ? planComposerEffortChange({ ...input, value: nextLevel.value }) : null;
 }
