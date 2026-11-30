@@ -130,7 +130,7 @@ export type McpConnectorDisconnectResult = typeof McpConnectorDisconnectResult.T
 
 /**
  * Pending proposals are inert until someone resolves them: the owner UI, or a
- * paired device for every proposal except adding a stdio connector.
+ * paired device for every proposal except accepting a stdio connector.
  */
 export const McpConnectorProposal = Schema.Struct({
   proposalId: TrimmedNonEmptyString,

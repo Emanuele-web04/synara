@@ -2,13 +2,15 @@
 // Purpose: The Connectors RPC handlers and who may call each one.
 // Layer: server RPC handlers
 //
-// Connector sign-in redirects to this computer's loopback port, so management
-// that can open a sign-in needs a loopback-only instance. The owner manages
-// everything. A paired device may read the list and a single proposal (cut to
-// what an approval card needs), resolve a proposal, and relay the OAuth redirect
-// it caught on its own loopback; the single-use `state` minted at sign-in stays
-// the only authority for that relay, exactly as for the browser callback.
-// Adding a stdio connector runs a command here, so only the owner approves it.
+// Connector sign-in redirects to this server's gateway origin. The owner finishes
+// it in a browser on this computer, so owner management needs a loopback-only
+// instance. A paired device may read the list and a single proposal (cut to what
+// an approval card needs), resolve a proposal, and relay the OAuth redirect it
+// caught on its own loopback, which works whenever the redirect URL is loopback,
+// whatever the bind; the single-use `state` minted at sign-in stays the only
+// authority for that relay, exactly as for the browser callback. Accepting a
+// stdio connector runs a command here, so only the owner approves it; anyone
+// may dismiss one, since dismissing grants nothing.
 
 import {
   type McpConnectorCompleteAuthorizationInput,
@@ -28,6 +30,7 @@ import {
   proposalConnectorForPairedClient,
   proposalForPairedClient,
 } from "./mcpConnectors/pairedClientView";
+import { isLoopbackHost } from "./startupAccess";
 import { CurrentWsSessionRole } from "./wsConnectionSessions";
 import { requireWsOwnerSession } from "./wsOwnerAuthorization";
 import { isOwnerRole } from "./wsOwnerOnly";
@@ -42,6 +45,18 @@ export interface McpConnectorRpcHandlerDeps {
 const MANAGE_ON_HOST_MESSAGE = "Connectors can be managed only on the computer running Synara.";
 const OWNER_APPROVAL_REQUIRED_MESSAGE =
   "Approve this connector on the computer running Synara: it runs a command there.";
+const REDIRECT_NOT_LOOPBACK_MESSAGE =
+  "Connector sign-in on this server returns to a network address, not loopback. Approve it on the computer running Synara.";
+
+/** A phone can catch only a redirect to loopback: 127.0.0.1, ::1 or localhost. */
+function isLoopbackRedirectUrl(redirectUrl: string): boolean {
+  try {
+    const { hostname } = new URL(redirectUrl);
+    return hostname !== "" && isLoopbackHost(hostname);
+  } catch {
+    return false;
+  }
+}
 
 const fromConnectorError = (error: McpConnectorError) =>
   new WsRpcError({ message: error.message, ...(error.code ? { code: error.code } : {}) });
@@ -65,6 +80,14 @@ export function makeMcpConnectorRpcHandlers({
   const requireLoopbackOnly = loopbackOnly
     ? Effect.void
     : Effect.fail(new WsRpcError({ message: MANAGE_ON_HOST_MESSAGE }));
+  const requireLoopbackRedirect = Effect.suspend(() => connectors.setup()).pipe(
+    Effect.mapError(fromConnectorError),
+    Effect.flatMap(({ redirectUrl }) =>
+      isLoopbackRedirectUrl(redirectUrl)
+        ? Effect.void
+        : Effect.fail(new WsRpcError({ message: REDIRECT_NOT_LOOPBACK_MESSAGE })),
+    ),
+  );
   const isOwnerSession = Effect.gen(function* () {
     return isOwnerRole(yield* CurrentWsSessionRole);
   });
@@ -93,7 +116,11 @@ export function makeMcpConnectorRpcHandlers({
       const proposal = (yield* connectors.listProposals()).find(
         (entry) => entry.proposalId === input.proposalId,
       );
-      if (proposal?.action === "add" && proposal.connector.transport === "stdio") {
+      if (
+        input.resolution === "accepted" &&
+        proposal?.action === "add" &&
+        proposal.connector.transport === "stdio"
+      ) {
         return yield* Effect.fail(
           new WsRpcError({
             message: OWNER_APPROVAL_REQUIRED_MESSAGE,
@@ -152,7 +179,7 @@ export function makeMcpConnectorRpcHandlers({
               "Failed to resolve connector proposal",
             )
           : run(
-              requireLoopbackOnly,
+              requireLoopbackRedirect,
               () => resolveForPairedClient(input),
               "Failed to resolve connector proposal",
             ),
@@ -160,16 +187,18 @@ export function makeMcpConnectorRpcHandlers({
     [WS_METHODS.serverCompleteMcpConnectorAuthorization]: (
       input: McpConnectorCompleteAuthorizationInput,
     ) =>
-      run(
-        requireLoopbackOnly,
-        () =>
-          connectors.completeAuthorization({
-            state: input.state,
-            code: input.code,
-            error: input.error,
-            errorDescription: input.errorDescription,
-          }),
-        "Failed to complete connector sign-in",
+      Effect.flatMap(isOwnerSession, (owner) =>
+        run(
+          owner ? requireLoopbackOnly : requireLoopbackRedirect,
+          () =>
+            connectors.completeAuthorization({
+              state: input.state,
+              code: input.code,
+              error: input.error,
+              errorDescription: input.errorDescription,
+            }),
+          "Failed to complete connector sign-in",
+        ),
       ),
     [WS_METHODS.serverConnectMcpConnector]: (input: McpConnectorConnectInput) =>
       run(ownerOnHost, () => connectors.connect(input), "Failed to connect"),

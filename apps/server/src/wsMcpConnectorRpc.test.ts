@@ -1,7 +1,8 @@
 // FILE: wsMcpConnectorRpc.test.ts
 // Purpose: Who may read and resolve connector proposals and relay a sign-in redirect:
-//          the owner keeps full records; a paired device gets origins only, may approve
-//          HTTP connectors, and never approves adding a stdio connector.
+//          the owner keeps full records on a loopback-only instance; a paired device gets
+//          origins only, needs a loopback redirect URL, may approve HTTP connectors and
+//          dismiss anything, and never accepts a stdio connector.
 import {
   type McpConnector,
   MCP_CONNECTOR_OWNER_APPROVAL_REQUIRED_ERROR_CODE,
@@ -12,6 +13,8 @@ import {
 import { Effect, Schema } from "effect";
 import { describe, expect, it, vi } from "vitest";
 
+import { makeAgentGatewayEndpoint } from "./agentGateway/Layers/AgentGatewayCredentials";
+import { mcpConnectorRedirectUrl } from "./mcpConnectors/Layers/McpConnectors";
 import type { McpConnectorsShape } from "./mcpConnectors/Services/McpConnectors";
 import { CurrentWsSessionRole, type WsSessionRole } from "./wsConnectionSessions";
 import { makeMcpConnectorRpcHandlers } from "./wsMcpConnectorRpc";
@@ -72,7 +75,17 @@ const proposals: Record<string, McpConnectorProposal> = {
 
 const AUTHORIZATION_URL = "https://auth.example.com/authorize?state=abc";
 
-function setup(options: { readonly loopbackOnly?: boolean; readonly enabled?: boolean } = {}) {
+const REDIRECT_NOT_LOOPBACK_MESSAGE =
+  "Connector sign-in on this server returns to a network address, not loopback. Approve it on the computer running Synara.";
+
+/** `bindHost` is the server's `--host`; the redirect URL follows the gateway endpoint. */
+function setup(
+  options: {
+    readonly loopbackOnly?: boolean;
+    readonly enabled?: boolean;
+    readonly bindHost?: string | undefined;
+  } = {},
+) {
   const resolveProposal = vi.fn((input: { proposalId: string; resolution: string }) => {
     const proposal = proposals[input.proposalId]!;
     return Effect.succeed({
@@ -87,6 +100,10 @@ function setup(options: { readonly loopbackOnly?: boolean; readonly enabled?: bo
     listProposals: () => Effect.succeed(Object.values(proposals)),
     resolveProposal,
     completeAuthorization,
+    setup: () =>
+      Effect.succeed({
+        redirectUrl: mcpConnectorRedirectUrl(makeAgentGatewayEndpoint(options.bindHost, 3773).url),
+      }),
   } as unknown as McpConnectorsShape;
   const handlers = makeMcpConnectorRpcHandlers({
     connectors,
@@ -165,17 +182,43 @@ describe("server.resolveMcpConnectorProposal", () => {
   });
 
   it("keeps the owner on a loopback-only instance", async () => {
-    const { handlers, resolveProposal } = setup({ loopbackOnly: false });
-    for (const role of ["owner", "client"] as const) {
-      const error = await failureAs(
-        role,
+    const { handlers, resolveProposal } = setup({ loopbackOnly: false, bindHost: "0.0.0.0" });
+    const error = await failureAs(
+      "owner",
+      handlers[WS_METHODS.serverResolveMcpConnectorProposal]({
+        proposalId: "http-add",
+        resolution: "accepted",
+      }),
+    );
+    expect(error.message).toBe("Connectors can be managed only on the computer running Synara.");
+    expect(resolveProposal).not.toHaveBeenCalled();
+  });
+
+  it("lets a paired device resolve whenever the sign-in redirect is loopback, whatever the bind", async () => {
+    for (const bindHost of [undefined, "0.0.0.0", "::", "127.0.0.1", "::1", "localhost"]) {
+      const { handlers, resolveProposal } = setup({ loopbackOnly: false, bindHost });
+      const result = await as(
+        "client",
         handlers[WS_METHODS.serverResolveMcpConnectorProposal]({
           proposalId: "http-add",
           resolution: "accepted",
         }),
       );
-      expect(error.message).toBe("Connectors can be managed only on the computer running Synara.");
+      expect(result.authorizationUrl).toBe(AUTHORIZATION_URL);
+      expect(resolveProposal).toHaveBeenCalledTimes(1);
     }
+  });
+
+  it("refuses a paired device when the sign-in redirect goes to a LAN host", async () => {
+    const { handlers, resolveProposal } = setup({ loopbackOnly: false, bindHost: "192.168.1.50" });
+    const error = await failureAs(
+      "client",
+      handlers[WS_METHODS.serverResolveMcpConnectorProposal]({
+        proposalId: "http-add",
+        resolution: "accepted",
+      }),
+    );
+    expect(error.message).toBe(REDIRECT_NOT_LOOPBACK_MESSAGE);
     expect(resolveProposal).not.toHaveBeenCalled();
   });
 
@@ -198,22 +241,37 @@ describe("server.resolveMcpConnectorProposal", () => {
     });
   });
 
-  it("refuses a paired device adding a stdio connector before anything runs", async () => {
+  it("refuses a paired device accepting a stdio connector before anything runs", async () => {
     const { handlers, resolveProposal } = setup();
-    for (const resolution of ["accepted", "dismissed"] as const) {
-      const error = await failureAs(
-        "client",
-        handlers[WS_METHODS.serverResolveMcpConnectorProposal]({
-          proposalId: "stdio-add",
-          resolution,
-        }),
-      );
-      expect(error.code).toBe(MCP_CONNECTOR_OWNER_APPROVAL_REQUIRED_ERROR_CODE);
-      expect(error.message).toBe(
-        "Approve this connector on the computer running Synara: it runs a command there.",
-      );
-    }
+    const error = await failureAs(
+      "client",
+      handlers[WS_METHODS.serverResolveMcpConnectorProposal]({
+        proposalId: "stdio-add",
+        resolution: "accepted",
+      }),
+    );
+    expect(error.code).toBe(MCP_CONNECTOR_OWNER_APPROVAL_REQUIRED_ERROR_CODE);
+    expect(error.message).toBe(
+      "Approve this connector on the computer running Synara: it runs a command there.",
+    );
     expect(resolveProposal).not.toHaveBeenCalled();
+  });
+
+  it("lets a paired device dismiss a stdio connector without seeing its process", async () => {
+    const { handlers, resolveProposal } = setup();
+    const result = await as(
+      "client",
+      handlers[WS_METHODS.serverResolveMcpConnectorProposal]({
+        proposalId: "stdio-add",
+        resolution: "dismissed",
+      }),
+    );
+    expect(resolveProposal).toHaveBeenCalledWith({
+      proposalId: "stdio-add",
+      resolution: "dismissed",
+    });
+    expect(result).toMatchObject({ proposal: { state: "dismissed" }, authorizationUrl: null });
+    expect(JSON.stringify(result.proposal)).not.toMatch(/secret|sk-live|private|API_KEY/);
   });
 
   it("lets a paired device remove a stdio connector without seeing its process", async () => {
@@ -249,11 +307,33 @@ describe("server.completeMcpConnectorAuthorization", () => {
     });
   });
 
-  it("refuses off a loopback-only instance", async () => {
-    const { handlers, completeAuthorization } = setup({ loopbackOnly: false });
-    await failureAs(
+  it("relays from a paired device on a wildcard bind, whose redirect stays loopback", async () => {
+    const { handlers, completeAuthorization } = setup({ loopbackOnly: false, bindHost: "0.0.0.0" });
+    expect(
+      await as(
+        "client",
+        handlers[WS_METHODS.serverCompleteMcpConnectorAuthorization]({ state: "state-1" }),
+      ),
+    ).toEqual({ ok: true, name: "Example" });
+    expect(completeAuthorization).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses a paired device when the redirect goes to a LAN host, and the owner off loopback-only", async () => {
+    const { handlers, completeAuthorization } = setup({
+      loopbackOnly: false,
+      bindHost: "192.168.1.50",
+    });
+    const clientError = await failureAs(
       "client",
       handlers[WS_METHODS.serverCompleteMcpConnectorAuthorization]({ state: "state-1" }),
+    );
+    expect(clientError.message).toBe(REDIRECT_NOT_LOOPBACK_MESSAGE);
+    const ownerError = await failureAs(
+      "owner",
+      handlers[WS_METHODS.serverCompleteMcpConnectorAuthorization]({ state: "state-1" }),
+    );
+    expect(ownerError.message).toBe(
+      "Connectors can be managed only on the computer running Synara.",
     );
     expect(completeAuthorization).not.toHaveBeenCalled();
   });
