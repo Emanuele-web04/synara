@@ -780,6 +780,27 @@ jobs:
             release-assets/*.tar.gz
           fail_on_unmatched_files: true
 
+      - name: Mirror stable installers to Cloudflare R2
+        if: needs.preflight.outputs.desktop_flavor == 'production' && needs.preflight.outputs.is_prerelease == 'false'
+        continue-on-error: true
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_R2_ACCOUNT_ID || '56e5b3e566be2fc8ade9b7d0eadf5e35' }}
+          R2_BUCKET: ${{ vars.CLOUDFLARE_R2_RELEASES_BUCKET || 'synara-releases' }}
+          R2_PUBLIC_BASE_URL: ${{ vars.CLOUDFLARE_R2_RELEASES_PUBLIC_URL || 'https://downloads.trysynara.com' }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+        run: |
+          if [[ -z "${R2_ACCESS_KEY_ID}" || -z "${R2_SECRET_ACCESS_KEY}" ]]; then
+            echo "Skipping R2 installer mirror: R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY secrets are not configured."
+            exit 0
+          fi
+          node scripts/mirror-release-to-r2.ts \
+            --tag "$RELEASE_TAG" \
+            --assets-dir release-assets \
+            --releases-url "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${RELEASE_TAG}" \
+            --keep-releases 2
+
       - name: Publish Synara Remote prerelease
         if: needs.preflight.outputs.desktop_flavor == 'remote'
         uses: softprops/action-gh-release@v2
