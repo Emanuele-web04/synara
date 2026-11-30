@@ -289,6 +289,12 @@ export const GENERATED_SETTINGS_SEARCH_ROWS: readonly GeneratedSettingsSearchRow
     description: "settings:showEffortAsASliderAtTheBottomOf",
   },
   {
+    target: "setting-effort-bars",
+    section: "behavior",
+    title: "settings:effortBars",
+    description: "settings:showReasoningEffortAsBarsNextToTheModel",
+  },
+  {
     target: "setting-composer-suggestions",
     section: "behavior",
     title: "settings:showSuggestions",

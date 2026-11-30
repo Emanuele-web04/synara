@@ -44,7 +44,7 @@ const MODEL_OPTIONS_BY_PROVIDER: Record<ProviderKind, ReadonlyArray<ProviderMode
   ],
 };
 
-function Harness() {
+function Harness(props: { showEffortBars?: boolean }) {
   const prompt = useComposerThreadDraft(THREAD_ID).prompt;
   const setPrompt = useComposerDraftStore((store) => store.setPrompt);
   const { modelOptions, selectedModel } = useEffectiveComposerModelState({
@@ -67,27 +67,47 @@ function Harness() {
           modelOptions={modelOptions?.codex}
           prompt={prompt}
           onPromptChange={(next) => setPrompt(THREAD_ID, next)}
+          {...(props.showEffortBars === undefined ? {} : { showEffortBars: props.showEffortBars })}
         />
       </div>
     </div>
   );
 }
 
-async function mountBars(model: ModelSlug, options?: CodexModelOptions) {
+async function mountBars(
+  model: ModelSlug,
+  options?: CodexModelOptions,
+  harnessProps: { showEffortBars?: boolean } = {},
+) {
   useComposerDraftStore.getState().setModelSelection(THREAD_ID, {
     provider: "codex",
     model,
     ...(options ? { options } : {}),
   });
-  return render(<Harness />);
+  return render(<Harness {...harnessProps} />);
 }
 
-function effortMeter() {
-  return page.getByRole("meter", { name: "Reasoning effort" });
+function effortSlider() {
+  return page.getByRole("slider", { name: "Reasoning effort" });
 }
 
-function tooltipText(): string | null {
-  return document.querySelector('[data-slot="tooltip-popup"]')?.textContent ?? null;
+function modelTrigger() {
+  return page.getByRole("button", { name: "Change model and reasoning" });
+}
+
+function bars(): HTMLElement[] {
+  return Array.from(
+    effortSlider().element().querySelectorAll<HTMLElement>("[data-effort-level-index]"),
+  );
+}
+
+// The ladder popover, top to bottom, with the current level marked "*".
+function ladderRows(): string[] | null {
+  const ladder = document.querySelector('[data-slot="composer-effort-ladder"]');
+  if (!ladder) return null;
+  return Array.from(ladder.children, (row) =>
+    row.hasAttribute("data-active-level") ? `*${row.textContent}` : (row.textContent ?? ""),
+  );
 }
 
 function storedReasoningEffort(): string | undefined {
@@ -118,37 +138,118 @@ describe("ComposerEffortBars", () => {
   it("fills the bars up to the current effort and names it for assistive tech", async () => {
     const screen = await mountBars(GPT_5_5, { reasoningEffort: "high" });
     try {
-      const meter = effortMeter();
-      await expect.element(meter).toHaveAttribute("aria-valuetext", "High");
-      await expect.element(meter).toHaveAttribute("aria-valuenow", "3");
-      await expect.element(meter).toHaveAttribute("aria-valuemax", "4");
-      const bars = meter.element().querySelectorAll("[aria-hidden] > span");
-      expect(bars).toHaveLength(4);
-      expect(Array.from(bars, (bar) => bar.hasAttribute("data-filled"))).toEqual([
+      const slider = effortSlider();
+      await expect.element(slider).toHaveAttribute("aria-valuetext", "High");
+      await expect.element(slider).toHaveAttribute("aria-valuenow", "3");
+      await expect.element(slider).toHaveAttribute("aria-valuemin", "1");
+      await expect.element(slider).toHaveAttribute("aria-valuemax", "4");
+      expect(bars().map((bar) => bar.hasAttribute("data-filled"))).toEqual([
         true,
         true,
         true,
         false,
       ]);
+      // Every bar is a comfortable click target: the full trigger height, 6px wide.
+      for (const bar of bars()) {
+        const rect = bar.getBoundingClientRect();
+        expect(rect.height).toBeGreaterThanOrEqual(28);
+        expect(rect.width).toBeGreaterThanOrEqual(6);
+      }
     } finally {
       await screen.unmount();
     }
   });
 
-  it("shows the level name in a tooltip on hover and on keyboard focus", async () => {
+  it("keeps the effort name in the trigger and drops the chevron", async () => {
+    const screen = await mountBars(GPT_5_5, { reasoningEffort: "high" });
+    try {
+      const trigger = modelTrigger();
+      await expect.element(trigger.getByText("High", { exact: true })).toBeVisible();
+      // The provider icon is the trigger's only icon.
+      expect(trigger.element().querySelectorAll("svg")).toHaveLength(1);
+      // The bars sit outside the menu button, so clicking them never opens the menu.
+      expect(trigger.element().contains(effortSlider().element())).toBe(false);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("lists the whole ladder in a popover on hover and on keyboard focus", async () => {
     const screen = await mountBars(GPT_5_5, { reasoningEffort: "medium" });
     try {
-      await userEvent.hover(effortMeter());
-      await expect.poll(tooltipText).toBe("Medium");
-      await userEvent.unhover(effortMeter());
-      await expect.poll(tooltipText).toBeNull();
+      await userEvent.hover(effortSlider());
+      await expect.poll(ladderRows).toEqual(["Extra High", "High", "*Medium", "Low"]);
+      await userEvent.unhover(effortSlider());
+      await expect.poll(ladderRows).toBeNull();
 
-      (
-        page.getByRole("button", { name: "Change model and reasoning" }).element() as HTMLElement
-      ).focus();
+      (modelTrigger().element() as HTMLElement).focus();
       await userEvent.tab();
-      await expect.element(effortMeter()).toHaveFocus();
-      await expect.poll(tooltipText).toBe("Medium");
+      await expect.element(effortSlider()).toHaveFocus();
+      await expect.poll(ladderRows).toEqual(["Extra High", "High", "*Medium", "Low"]);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("sets the effort to the clicked bar, up and down, without opening the menu", async () => {
+    const screen = await mountBars(GPT_5_5, { reasoningEffort: "medium" });
+    try {
+      await userEvent.click(bars()[3]!);
+      await expect.element(effortSlider()).toHaveAttribute("aria-valuenow", "4");
+      expect(storedReasoningEffort()).toBe("xhigh");
+      await expect.element(modelTrigger().getByText("Extra High", { exact: true })).toBeVisible();
+      await expect.poll(ladderRows).toEqual(["*Extra High", "High", "Medium", "Low"]);
+
+      await userEvent.click(bars()[0]!);
+      await expect.element(effortSlider()).toHaveAttribute("aria-valuenow", "1");
+      expect(storedReasoningEffort()).toBe("low");
+      await expect.element(modelTrigger().getByText("Low", { exact: true })).toBeVisible();
+      expect(page.getByRole("searchbox", { name: "Search models" }).elements()).toHaveLength(0);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("steps effort with the arrow keys and jumps with Home and End", async () => {
+    const screen = await mountBars(GPT_5_5, { reasoningEffort: "medium" });
+    try {
+      (effortSlider().element() as HTMLElement).focus();
+      for (const [key, expected] of [
+        ["{ArrowUp}", "High"],
+        ["{ArrowRight}", "Extra High"],
+        ["{ArrowRight}", "Extra High"],
+        ["{ArrowDown}", "High"],
+        ["{ArrowLeft}", "Medium"],
+        ["{Home}", "Low"],
+        ["{End}", "Extra High"],
+      ] as const) {
+        await userEvent.keyboard(key);
+        await expect.element(effortSlider()).toHaveAttribute("aria-valuetext", expected);
+      }
+      expect(storedReasoningEffort()).toBe("xhigh");
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("opens the ladder on the first wheel step and updates it live", async () => {
+    const screen = await mountBars(GPT_5_5, { reasoningEffort: "medium" });
+    try {
+      expect(ladderRows()).toBeNull();
+      expect(wheelOver(effortSlider().element(), -100)).toBe(true);
+      await expect.poll(ladderRows).toEqual(["Extra High", "*High", "Medium", "Low"]);
+      expect(wheelOver(effortSlider().element(), -100)).toBe(true);
+      await expect.poll(ladderRows).toEqual(["*Extra High", "High", "Medium", "Low"]);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("renders no bars when the setting is off", async () => {
+    const screen = await mountBars(GPT_5_5, { reasoningEffort: "high" }, { showEffortBars: false });
+    try {
+      await expect.element(modelTrigger().getByText("High", { exact: true })).toBeVisible();
+      expect(effortSlider().elements()).toHaveLength(0);
     } finally {
       await screen.unmount();
     }
@@ -157,23 +258,23 @@ describe("ComposerEffortBars", () => {
   it("steps effort up and down with the wheel and clamps at both ends", async () => {
     const screen = await mountBars(GPT_5_5, { reasoningEffort: "high" });
     try {
-      const meter = () => effortMeter().element();
+      const slider = () => effortSlider().element();
 
-      expect(wheelOver(meter(), -100)).toBe(true);
-      await expect.element(effortMeter()).toHaveAttribute("aria-valuetext", "Extra High");
+      expect(wheelOver(slider(), -100)).toBe(true);
+      await expect.element(effortSlider()).toHaveAttribute("aria-valuetext", "Extra High");
       expect(storedReasoningEffort()).toBe("xhigh");
 
       // Already at the top: the wheel is still captured, but effort stays put.
-      expect(wheelOver(meter(), -100)).toBe(true);
-      await expect.element(effortMeter()).toHaveAttribute("aria-valuetext", "Extra High");
+      expect(wheelOver(slider(), -100)).toBe(true);
+      await expect.element(effortSlider()).toHaveAttribute("aria-valuetext", "Extra High");
       expect(storedReasoningEffort()).toBe("xhigh");
 
       for (const expected of ["High", "Medium", "Low"]) {
-        expect(wheelOver(meter(), 100)).toBe(true);
-        await expect.element(effortMeter()).toHaveAttribute("aria-valuetext", expected);
+        expect(wheelOver(slider(), 100)).toBe(true);
+        await expect.element(effortSlider()).toHaveAttribute("aria-valuetext", expected);
       }
-      expect(wheelOver(meter(), 100)).toBe(true);
-      await expect.element(effortMeter()).toHaveAttribute("aria-valuetext", "Low");
+      expect(wheelOver(slider(), 100)).toBe(true);
+      await expect.element(effortSlider()).toHaveAttribute("aria-valuetext", "Low");
       expect(storedReasoningEffort()).toBe("low");
     } finally {
       await screen.unmount();
@@ -183,12 +284,10 @@ describe("ComposerEffortBars", () => {
   it("leaves wheel scrolling alone outside the bars", async () => {
     const screen = await mountBars(GPT_5_5, { reasoningEffort: "high" });
     try {
-      await expect.element(effortMeter()).toBeVisible();
+      await expect.element(effortSlider()).toBeVisible();
       const outside = page.getByTestId("composer-scroll-region").element();
       expect(wheelOver(outside, -100)).toBe(false);
-      expect(
-        wheelOver(page.getByRole("button", { name: "Change model and reasoning" }).element(), -100),
-      ).toBe(false);
+      expect(wheelOver(modelTrigger().element(), -100)).toBe(false);
       expect(storedReasoningEffort()).toBe("high");
     } finally {
       await screen.unmount();
@@ -198,10 +297,8 @@ describe("ComposerEffortBars", () => {
   it("hides the bars for a model without an effort ladder", async () => {
     const screen = await mountBars(CUSTOM_MODEL);
     try {
-      await expect
-        .element(page.getByRole("button", { name: "Change model and reasoning" }))
-        .toBeVisible();
-      expect(effortMeter().elements()).toHaveLength(0);
+      await expect.element(modelTrigger()).toBeVisible();
+      expect(effortSlider().elements()).toHaveLength(0);
     } finally {
       await screen.unmount();
     }

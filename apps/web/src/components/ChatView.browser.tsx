@@ -9256,11 +9256,11 @@ describe("ChatView transcript geometry (full app)", () => {
 
       expect(readInteractionMode()).toBe("default");
       expect(readModelSelection()).toMatchObject({ options: { reasoningEffort: "medium" } });
-      expect(document.querySelector('[role="slider"][aria-label="Reasoning effort"]')).toBeNull();
+      expect(document.querySelector('[data-slot="effort-slider-card"]')).toBeNull();
 
       const composerEditor = await waitForComposerEditor();
       composerEditor.focus();
-      const slider = page.getByRole("slider", { name: "Reasoning effort" });
+      const slider = page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" });
       const searchbox = page.getByRole("searchbox", { name: "Search models" });
       composerEditor.dispatchEvent(
         new KeyboardEvent("keydown", {
@@ -9273,7 +9273,7 @@ describe("ChatView transcript geometry (full app)", () => {
       );
       await waitForLayout();
       expect(readModelSelection()).toMatchObject({ options: { reasoningEffort: "medium" } });
-      expect(document.querySelector('[role="slider"][aria-label="Reasoning effort"]')).toBeNull();
+      expect(document.querySelector('[data-slot="effort-slider-card"]')).toBeNull();
       let shortcutTarget: HTMLElement = composerEditor;
       for (const [effort, label] of [
         ["high", "High"],
@@ -9345,7 +9345,7 @@ describe("ChatView transcript geometry (full app)", () => {
             cancelable: true,
           }),
         );
-      const slider = page.getByRole("slider", { name: "Reasoning effort" });
+      const slider = page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" });
       const searchbox = page.getByRole("searchbox", { name: "Search models" });
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       pressShortcut();
@@ -9405,7 +9405,7 @@ describe("ChatView transcript geometry (full app)", () => {
         }),
       );
       await expect
-        .element(page.getByRole("slider", { name: "Reasoning effort" }))
+        .element(page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" }))
         .toHaveAttribute("aria-valuetext", "High");
       const searchbox = page.getByRole("searchbox", { name: "Search models" });
       await expect.element(searchbox, { timeout: 1_000 }).toBeVisible();
@@ -9454,7 +9454,7 @@ describe("ChatView transcript geometry (full app)", () => {
         }),
       );
       const searchbox = page.getByRole("searchbox", { name: "Search models" });
-      const slider = page.getByRole("slider", { name: "Reasoning effort" });
+      const slider = page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" });
       await expect.element(searchbox, { timeout: 1_000 }).toBeVisible();
       await expect.element(slider, { timeout: 1_000 }).toHaveAttribute("aria-valuetext", "High");
       await page.getByRole("menuitem", { name: /^GPT-5\.5/u }).click();
@@ -9524,7 +9524,9 @@ describe("ChatView transcript geometry (full app)", () => {
         .element(page.getByRole("searchbox", { name: "Search models" }), { timeout: 1_000 })
         .toBeVisible();
       await expect.element(page.getByRole("menuitem", { name: /^Effort.*High/u })).toBeVisible();
-      expect(page.getByRole("slider", { name: "Reasoning effort" }).elements()).toHaveLength(0);
+      expect(
+        page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" }).elements(),
+      ).toHaveLength(0);
       expect(
         page.getByRole("dialog", { name: "Model effort", exact: true }).elements(),
       ).toHaveLength(0);

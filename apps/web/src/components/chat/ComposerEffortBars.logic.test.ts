@@ -5,6 +5,7 @@ import {
   EFFORT_WHEEL_STEP_PX,
   type EffortWheelState,
   INITIAL_EFFORT_WHEEL_STATE,
+  resolveEffortSliderKeyIndex,
 } from "./ComposerEffortBars.logic";
 
 function wheel(deltaY: number, timeStamp: number, deltaMode = 0) {
@@ -45,5 +46,29 @@ describe("accumulateEffortWheel", () => {
     });
     expect(accumulateEffortWheel(partial, wheel(-1, 1_000)).direction).toBeNull();
     expect(accumulateEffortWheel(partial, wheel(-1, 16)).direction).toBe(1);
+  });
+});
+
+describe("resolveEffortSliderKeyIndex", () => {
+  it.each([
+    ["ArrowUp", 1, 2],
+    ["ArrowRight", 1, 2],
+    ["ArrowDown", 1, 0],
+    ["ArrowLeft", 1, 0],
+    ["Home", 2, 0],
+    ["End", 1, 3],
+  ] as const)("maps %s from level %i to %i", (key, index, expected) => {
+    expect(resolveEffortSliderKeyIndex(key, index, 4)).toBe(expected);
+  });
+
+  it("clamps at both ends", () => {
+    expect(resolveEffortSliderKeyIndex("ArrowUp", 3, 4)).toBe(3);
+    expect(resolveEffortSliderKeyIndex("ArrowLeft", 0, 4)).toBe(0);
+  });
+
+  it("ignores other keys and an empty ladder", () => {
+    expect(resolveEffortSliderKeyIndex("Enter", 1, 4)).toBeNull();
+    expect(resolveEffortSliderKeyIndex("PageUp", 1, 4)).toBeNull();
+    expect(resolveEffortSliderKeyIndex("ArrowUp", 0, 0)).toBeNull();
   });
 });

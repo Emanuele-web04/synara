@@ -116,11 +116,14 @@ type ComposerModelPickerProps = {
   providerInstances?: ReadonlyArray<ProviderModelPickerInstance>;
   selectedProviderInstanceId?: ProviderInstanceId;
   modelOptionsByProviderInstance?: ProviderModelOptionsByProviderInstance;
-  // Narrow-composer degradation: drop the model name (provider icon stays)
-  // and/or the effort/status label; both remain available to assistive tech.
-  hideModelLabel?: boolean;
-  hideStatusLabel?: boolean;
+  // Narrow-composer degradation: the account name collapses to its dot and the
+  // context-window label ("1M") hides; both remain available to assistive tech.
+  // The model and effort names always stay.
+  collapseAccountName?: boolean;
+  hideContextWindowLabel?: boolean;
   contextWindowLabel?: string | null;
+  // Effort bars beside the trigger (on by default; off via the setting or a narrow footer).
+  showEffortBars?: boolean;
   // Set when the thread's provider reported that the requested fast mode is not serving.
   fastModeNotice?: FastModeNotice | null;
   disabled?: boolean;
@@ -570,23 +573,25 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
         showsFastBadge={showsComposerFastModeBadge(currentTraitSelection)}
         showsUltrafastBadge={currentTraitSelection.ultrafastModeEnabled}
         fastModeNotice={activeProvider === "claudeAgent" ? props.fastModeNotice : null}
-        hideModelLabel={props.hideModelLabel}
-        hideStatusLabel={props.hideStatusLabel}
+        collapseAccountName={props.collapseAccountName}
+        hideContextWindowLabel={props.hideContextWindowLabel}
         disabled={props.disabled}
         isMenuOpen={isMenuOpen}
         openPlaceholderLabel={usesEffortSlider ? "Select effort" : null}
         shortcutLabel={props.shortcutLabel}
       />
-      <ComposerEffortBars
-        provider={props.provider}
-        providerInstanceId={props.selectedProviderInstanceId}
-        threadId={threadId}
-        model={props.model}
-        modelOptions={props.modelOptions}
-        prompt={props.prompt}
-        selection={currentTraitSelection}
-        disabled={props.disabled}
-      />
+      {(props.showEffortBars ?? true) ? (
+        <ComposerEffortBars
+          provider={props.provider}
+          providerInstanceId={props.selectedProviderInstanceId}
+          threadId={threadId}
+          model={props.model}
+          modelOptions={props.modelOptions}
+          prompt={props.prompt}
+          selection={currentTraitSelection}
+          disabled={props.disabled}
+        />
+      ) : null}
       <ComposerPickerMenuPopup
         align="start"
         side="top"

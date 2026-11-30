@@ -501,6 +501,20 @@ export function resolveComposerOrderedEffortLadder(
   return index >= 0 ? { levels, index } : null;
 }
 
+// Jump to one position of the ordered ladder (0 is the least effort). Returns null when
+// the ladder is not ordered, the index is off the ladder, or it is already the current one.
+export function planComposerEffortSetIndex(input: {
+  provider: ProviderKind;
+  selection: ComposerTraitSelection;
+  prompt: string;
+  index: number;
+}): ComposerEffortChangePlan | null {
+  const ladder = resolveComposerOrderedEffortLadder(input.selection);
+  if (!ladder || input.index === ladder.index) return null;
+  const nextLevel = ladder.levels[input.index];
+  return nextLevel ? planComposerEffortChange({ ...input, value: nextLevel.value }) : null;
+}
+
 // One step along the ordered ladder: +1 is more effort, -1 is less. Returns null at
 // either end (the step clamps) or when the ladder is not ordered.
 export function planComposerEffortStep(input: {
@@ -510,6 +524,6 @@ export function planComposerEffortStep(input: {
   direction: 1 | -1;
 }): ComposerEffortChangePlan | null {
   const ladder = resolveComposerOrderedEffortLadder(input.selection);
-  const nextLevel = ladder?.levels[ladder.index + input.direction];
-  return nextLevel ? planComposerEffortChange({ ...input, value: nextLevel.value }) : null;
+  if (!ladder) return null;
+  return planComposerEffortSetIndex({ ...input, index: ladder.index + input.direction });
 }

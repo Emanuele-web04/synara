@@ -1,5 +1,6 @@
 // FILE: ComposerEffortBars.logic.ts
-// Purpose: Turns raw wheel input over the composer effort bars into discrete effort steps.
+// Purpose: Turns raw wheel and keyboard input over the composer effort bars into discrete
+//   effort steps.
 // Layer: Chat composer state helpers
 // Depends on: nothing; pure so wheel feel is unit-testable without a browser.
 
@@ -42,4 +43,30 @@ export function accumulateEffortWheel(
     state: { accumulatedPx: 0, lastTimeStamp: event.timeStamp },
     direction: accumulatedPx < 0 ? 1 : -1,
   };
+}
+
+// Slider keys over the bars: ArrowUp/ArrowRight raise one level, ArrowDown/ArrowLeft lower
+// one, Home/End jump to the ends. Returns the target ladder index, clamped, or null for a
+// key the bars do not handle.
+export function resolveEffortSliderKeyIndex(
+  key: string,
+  index: number,
+  levelCount: number,
+): number | null {
+  const lastIndex = levelCount - 1;
+  if (lastIndex < 0) return null;
+  switch (key) {
+    case "ArrowUp":
+    case "ArrowRight":
+      return Math.min(index + 1, lastIndex);
+    case "ArrowDown":
+    case "ArrowLeft":
+      return Math.max(index - 1, 0);
+    case "Home":
+      return 0;
+    case "End":
+      return lastIndex;
+    default:
+      return null;
+  }
 }

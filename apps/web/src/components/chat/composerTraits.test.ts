@@ -4,6 +4,7 @@ import {
   getComposerTraitSelection,
   planComposerEffortChange,
   planComposerEffortCycle,
+  planComposerEffortSetIndex,
   planComposerEffortStep,
   resolveComposerEffortLadderIndex,
   resolveComposerOrderedEffortLadder,
@@ -504,5 +505,44 @@ describe("planComposerEffortStep", () => {
     expect(
       planComposerEffortStep({ provider: "claudeAgent", selection, prompt, direction: -1 }),
     ).toEqual({ kind: "options", patch: { effort: "xhigh" } });
+  });
+});
+
+describe("planComposerEffortSetIndex", () => {
+  it.each([
+    ["low", 3, "xhigh"],
+    ["xhigh", 0, "low"],
+    ["medium", 2, "high"],
+    ["high", 1, "medium"],
+  ] as const)("sets Codex effort from %s to level %i (%s)", (current, index, next) => {
+    const selection = getComposerTraitSelection("codex", "gpt-5.5", "", {
+      reasoningEffort: current,
+    });
+
+    expect(planComposerEffortSetIndex({ provider: "codex", selection, prompt: "", index })).toEqual(
+      { kind: "options", patch: { reasoningEffort: next } },
+    );
+  });
+
+  it.each([
+    ["the current level", 2],
+    ["an index below the ladder", -1],
+    ["an index above the ladder", 4],
+  ] as const)("does nothing for %s", (_name, index) => {
+    const selection = getComposerTraitSelection("codex", "gpt-5.5", "", {
+      reasoningEffort: "high",
+    });
+
+    expect(
+      planComposerEffortSetIndex({ provider: "codex", selection, prompt: "", index }),
+    ).toBeNull();
+  });
+
+  it("does nothing for a model without an ordered ladder", () => {
+    const selection = getComposerTraitSelection("codex", "custom-model", "", undefined);
+
+    expect(
+      planComposerEffortSetIndex({ provider: "codex", selection, prompt: "", index: 0 }),
+    ).toBeNull();
   });
 });

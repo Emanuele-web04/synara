@@ -100,6 +100,7 @@ type HarnessProps = {
   >["runtimeModelsByProviderInstance"];
   onProviderModelChange?: React.ComponentProps<typeof ComposerModelPicker>["onProviderModelChange"];
   onRefreshModels?: React.ComponentProps<typeof ComposerModelPicker>["onRefreshModels"];
+  collapseAccountName?: boolean;
 };
 
 function Harness(props: HarnessProps) {
@@ -135,6 +136,7 @@ function Harness(props: HarnessProps) {
       ]?.find((model) => model.slug === (selectedModel ?? GPT_5_5))}
       onProviderModelChange={props.onProviderModelChange ?? vi.fn()}
       {...(props.onRefreshModels ? { onRefreshModels: props.onRefreshModels } : {})}
+      {...(props.collapseAccountName ? { collapseAccountName: true } : {})}
       threadId={THREAD_ID}
       modelOptions={modelOptions?.codex}
       prompt={prompt}
@@ -360,7 +362,7 @@ describe("ComposerModelPicker", () => {
         });
         if (effortControl === "slider") {
           await expect
-            .element(page.getByRole("slider", { name: "Reasoning effort" }))
+            .element(page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" }))
             .toBeVisible();
         } else {
           await expect.element(starred).not.toBeInTheDocument();
@@ -461,7 +463,7 @@ describe("ComposerModelPicker", () => {
   it("renders the effort ladder as a footer slider and commits keyboard steps", async () => {
     const screen = await mountPicker({ effortControl: "slider" }, { reasoningEffort: "medium" });
     try {
-      const slider = page.getByRole("slider", { name: "Reasoning effort" });
+      const slider = page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" });
       await expect.element(slider).toHaveAttribute("aria-valuetext", "Medium");
       // The slider card owns effort and speed, so their rows are gone.
       expect(page.getByRole("menuitem", { name: /^Effort/u }).elements()).toHaveLength(0);
@@ -501,7 +503,7 @@ describe("ComposerModelPicker", () => {
 
       await otherModel.click();
       expect(onProviderModelChange).toHaveBeenCalledWith("codex", GPT_5_4, { instanceId: "codex" });
-      const slider = page.getByRole("slider", { name: "Reasoning effort" });
+      const slider = page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" });
       await expect.element(slider).toBeVisible();
       await expect.element(otherModel).toHaveAttribute("aria-current", "true");
 
@@ -528,7 +530,7 @@ describe("ComposerModelPicker", () => {
       // The covered label keeps sizing the pill; a resize under the cursor would make
       // Base UI cancel the open on mouseup.
       await expect.element(page.getByText("Select effort")).toBeVisible();
-      const slider = page.getByRole("slider", { name: "Reasoning effort" });
+      const slider = page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" });
       await expect.element(slider).toBeVisible();
       expect(trigger.element().getBoundingClientRect().width).toBeCloseTo(closedWidth, 1);
 
@@ -560,7 +562,7 @@ describe("ComposerModelPicker", () => {
       await reset.click();
 
       await expect
-        .element(page.getByRole("slider", { name: "Reasoning effort" }))
+        .element(page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" }))
         .toHaveAttribute("aria-valuetext", "Medium");
       await expect.element(fastToggle).toHaveAttribute("aria-pressed", "false");
       await expect.element(reset).toBeDisabled();
@@ -760,6 +762,33 @@ describe("ComposerModelPicker with several accounts", () => {
       const trigger = page.getByRole("button", { name: "Change model and reasoning" }).element();
       // The account's name is written before the model.
       expect(trigger.textContent).toContain("Work");
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("collapses the account name to its dot in a narrow footer", async () => {
+    const screen = await mountPicker({
+      ...multiAccount,
+      selectedProviderInstanceId: "codex_work",
+      providerInstances: [CODEX_ACCOUNTS[0]!, { ...CODEX_ACCOUNTS[1]!, accentColor: "#22c55e" }],
+      collapseAccountName: true,
+    });
+    try {
+      const trigger = page.getByRole("button", { name: "Change model and reasoning" });
+      const triggerElement = trigger.element();
+      // Only the colored dot stays on screen; the name moves to the title and assistive tech.
+      expect(triggerElement.querySelector("[data-accent]")).not.toBeNull();
+      expect(trigger.getByText("Work", { exact: true }).elements()).toHaveLength(0);
+      await expect
+        .element(trigger.getByText("Codex · Work", { exact: true }))
+        .toHaveClass("sr-only");
+      await expect.element(trigger).toHaveAttribute("title", "Codex · Work");
+      // The model and effort names never collapse.
+      const modelLabel = triggerElement.querySelector<HTMLElement>("[data-composer-model-label]");
+      expect(modelLabel?.textContent).toBeTruthy();
+      expect(modelLabel?.classList.contains("sr-only")).toBe(false);
+      await expect.element(trigger.getByText("Medium", { exact: true })).toBeVisible();
     } finally {
       await screen.unmount();
     }
@@ -1027,16 +1056,24 @@ describe("Claude composer budget suffix", () => {
           prompt=""
           onPromptChange={vi.fn()}
           contextWindowLabel={label === "(1M)" ? runtimeLabel : label}
-          hideModelLabel={compact}
-          hideStatusLabel={compact}
+          hideContextWindowLabel={compact}
+          showEffortBars={!compact}
         />,
       );
       const button = page.getByRole("button", { name: "Change model and reasoning" });
       expect(button.element().textContent).toBe(expected);
+      // A narrow footer hides only "1M"; the model and effort names stay on screen.
+      await expect.element(button.getByText(name, { exact: true })).toBeVisible();
+      await expect.element(button.getByText("High", { exact: true })).toBeVisible();
+      const contextWindow = button.getByText(label, { exact: true }).element();
+      expect(contextWindow.classList.contains("sr-only")).toBe(compact);
       if (compact) {
-        await expect.element(button).toHaveAttribute("title", `Fable 5.1 · High · ${label}`);
-        expect(button.element().getBoundingClientRect().width).toBeLessThan(150);
+        await expect.element(button).toHaveAttribute("title", label);
       }
+      // The effort bars go together with "1M".
+      expect(page.getByRole("slider", { name: "Reasoning effort" }).elements()).toHaveLength(
+        compact ? 0 : 1,
+      );
       await screen.unmount();
     },
   );
