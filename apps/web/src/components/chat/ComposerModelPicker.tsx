@@ -73,6 +73,7 @@ import { COMPOSER_PICKER_MODEL_LIST_SCROLL_CLASS_NAME } from "./composerPickerSt
 import {
   getComposerTraitSelection,
   planComposerEffortChange,
+  resolveComposerEffortGlyphScale,
   resolveComposerTraitStatusLabel,
   showsComposerFastModeBadge,
 } from "./composerTraits";
@@ -314,7 +315,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
     props.runtimeModel,
     t,
   );
-
+  const currentEffortGlyph = resolveComposerEffortGlyphScale(currentTraitSelection);
   const visibleProviderOptions = resolveVisibleProviderOptions({
     provider: props.provider,
     lockedProvider,
@@ -565,6 +566,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
         accountAccentColor={activeProviderTab?.accentColor}
         modelLabel={composerModelDisplayName(activeProvider, modelLabel)}
         statusLabel={resolveComposerTraitStatusLabel(currentTraitSelection, t)}
+        effortGlyph={currentEffortGlyph}
         contextWindowLabel={activeProvider === "claudeAgent" ? props.contextWindowLabel : null}
         showsFastBadge={showsComposerFastModeBadge(currentTraitSelection)}
         showsUltrafastBadge={currentTraitSelection.ultrafastModeEnabled}

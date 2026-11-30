@@ -9,7 +9,9 @@ import { useState } from "react";
 
 import type { FastModeNotice } from "~/lib/fastModeState";
 import { ChevronDownIcon, SettingsIcon, UltrafastModeIcon } from "~/lib/icons";
+import { ComposerEffortGlyph } from "./ComposerEffortGlyph";
 import { FastModeBadgeIcon } from "./FastModeBadgeIcon";
+import type { ComposerEffortGlyphScale } from "./composerTraits";
 import { cn } from "~/lib/utils";
 import { ProviderAccountDot } from "../ProviderAccountMark";
 import { PROVIDER_ICON_COMPONENT_BY_PROVIDER } from "../ProviderIcon";
@@ -38,6 +40,8 @@ export function ComposerModelMenuTrigger(props: {
   accountAccentColor?: string | undefined;
   modelLabel: string;
   statusLabel: string | null;
+  /** Ordered effort scale drawn as bars instead of the status word. */
+  effortGlyph?: ComposerEffortGlyphScale | null | undefined;
   contextWindowLabel?: string | null | undefined;
   showsFastBadge: boolean;
   /** Codex Ultrafast is on; its stacked bolt replaces the Fast badge. */
@@ -68,6 +72,7 @@ export function ComposerModelMenuTrigger(props: {
     contextWindowLabel: props.contextWindowLabel,
     showsFastBadge: props.showsFastBadge,
     showsUltrafastBadge: props.showsUltrafastBadge ?? false,
+    effortGlyph: props.effortGlyph ?? null,
   };
   const [frozenLabel, setFrozenLabel] = useState<typeof liveLabel | null>(null);
   if (freezesLabel && frozenLabel === null) setFrozenLabel(liveLabel);
@@ -96,6 +101,11 @@ export function ComposerModelMenuTrigger(props: {
         COMPOSER_PICKER_TRIGGER_TEXT_CLASS_NAME,
       )}
       aria-label={t("chat:modelEffort_changeModelAndReasoning")}
+      aria-description={
+        props.effortGlyph
+          ? t("chat:reasoningEffortLevel", { value0: props.effortGlyph.label })
+          : undefined
+      }
       {...(hiddenTriggerTitle.length > 0 ? { title: hiddenTriggerTitle } : {})}
     />
   );
@@ -153,7 +163,17 @@ export function ComposerModelMenuTrigger(props: {
               className="size-3.5 shrink-0 text-[var(--color-text-foreground)] opacity-100"
             />
           ) : null}
-          {label.statusLabel ? (
+          {label.effortGlyph ? (
+            <span
+              className={cn("flex shrink-0 items-center", TRIGGER_TRAIT_LABEL_CLASS_NAME)}
+              data-composer-effort-indicator=""
+            >
+              <ComposerEffortGlyph
+                count={label.effortGlyph.count}
+                filled={label.effortGlyph.filled}
+              />
+            </span>
+          ) : label.statusLabel ? (
             props.hideStatusLabel ? (
               <>
                 <SettingsIcon
@@ -190,7 +210,8 @@ export function ComposerModelMenuTrigger(props: {
     </span>
   );
 
-  if (!props.shortcutLabel) {
+  const effortTooltipLabel = props.effortGlyph?.label ?? props.statusLabel;
+  if (!props.shortcutLabel && !effortTooltipLabel) {
     return <MenuTrigger render={triggerButton}>{triggerContent}</MenuTrigger>;
   }
   return (
@@ -200,9 +221,19 @@ export function ComposerModelMenuTrigger(props: {
       </TooltipTrigger>
       {!props.isMenuOpen ? (
         <TooltipPopup side="top" sideOffset={6} variant="picker">
-          <span className="inline-flex items-center gap-2 px-1 py-0.5">
-            <span>{t("chat:providerModelPicker_changeModel")}</span>
-            <ShortcutKbd shortcutLabel={props.shortcutLabel} className="h-4 min-w-4 text-ui-2xs" />
+          <span className="flex flex-col gap-0.5 px-1 py-0.5">
+            {effortTooltipLabel ? (
+              <span>{t("chat:reasoningEffortLevel", { value0: effortTooltipLabel })}</span>
+            ) : null}
+            {props.shortcutLabel ? (
+              <span className="inline-flex items-center gap-2">
+                <span>{t("chat:providerModelPicker_changeModel")}</span>
+                <ShortcutKbd
+                  shortcutLabel={props.shortcutLabel}
+                  className="h-4 min-w-4 text-ui-2xs"
+                />
+              </span>
+            ) : null}
           </span>
         </TooltipPopup>
       ) : null}

@@ -458,6 +458,35 @@ describe("ComposerModelPicker", () => {
     }
   });
 
+  it("renders ordered effort as bars and exposes its name on hover", async () => {
+    useComposerDraftStore.getState().setModelSelection(THREAD_ID, {
+      provider: "codex",
+      model: GPT_5_5,
+      options: { reasoningEffort: "medium" },
+    });
+    const screen = await render(<Harness />);
+    try {
+      const trigger = page.getByRole("button", { name: "Change model and reasoning" });
+      const triggerElement = trigger.element();
+      const indicator = triggerElement.querySelector("[data-composer-effort-indicator]");
+      expect(indicator).not.toBeNull();
+      expect(indicator?.querySelectorAll("rect")).toHaveLength(4);
+      expect(triggerElement.textContent).not.toContain("Medium");
+      await expect.element(trigger).toHaveAttribute("aria-description", "Reasoning effort: Medium");
+
+      await trigger.hover();
+      await vi.waitFor(
+        () =>
+          expect(document.body.querySelector('[role="tooltip"]')?.textContent).toContain(
+            "Reasoning effort: Medium",
+          ),
+        { timeout: 2_000 },
+      );
+    } finally {
+      await screen.unmount();
+    }
+  });
+
   it("renders the effort ladder as a footer slider and commits keyboard steps", async () => {
     const screen = await mountPicker({ effortControl: "slider" }, { reasoningEffort: "medium" });
     try {
@@ -986,9 +1015,9 @@ describe("Claude composer budget suffix", () => {
     document.body.innerHTML = "";
   });
   it.each([
-    ["claude-fable-5-1", "Fable 5.1", "high", "(1M)", false, "Fable 5.1High(1M)"],
-    ["claude-opus-4-7", "Opus", undefined, "(1M)", false, "OpusHigh(1M)"],
-    ["claude-fable-5-1", "Fable 5.1", "high", "(1M)", true, "Fable 5.1High(1M)"],
+    ["claude-fable-5-1", "Fable 5.1", "high", "(1M)", false, "Fable 5.1(1M)"],
+    ["claude-opus-4-7", "Opus", undefined, "(1M)", false, "Opus(1M)"],
+    ["claude-fable-5-1", "Fable 5.1", "high", "(1M)", true, "Fable 5.1(1M)"],
   ] as const)(
     "renders %s %s %s %s compact=%s",
     async (slug, name, effort, label, compact, expected) => {

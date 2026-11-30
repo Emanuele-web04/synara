@@ -398,6 +398,7 @@
   "optimizingImage": "Optimizing image",
   "previousHistory": "Previous history",
   "reasoningEffort": "Reasoning effort",
+  "reasoningEffortLevel": "Reasoning effort: {{value0}}",
   "searchedTheWeb": "Searched the web",
   "selectOMPModel": "Select OMP model",
   "sendToNewChat": "Send to new chat",
