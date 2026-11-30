@@ -314,6 +314,37 @@ describe("planComposerEffortStep", () => {
     );
   });
 
+  it("steps runtime-discovered Devin effort with its explicit default", () => {
+    const runtimeModel = {
+      slug: "claude-opus-5.5",
+      name: "Claude Opus 5.5",
+      supportedReasoningEfforts: [
+        { value: "low", label: "Low" },
+        { value: "medium", label: "Medium" },
+        { value: "high", label: "High" },
+        { value: "xhigh", label: "Extra High" },
+        { value: "max", label: "Max" },
+      ],
+      defaultReasoningEffort: "medium",
+    };
+    const selection = getComposerTraitSelection(
+      "devin",
+      "claude-opus-5.5",
+      "",
+      undefined,
+      runtimeModel,
+    );
+
+    expect(resolveComposerEffortGlyphScale(selection)).toMatchObject({
+      count: 5,
+      filled: 2,
+      label: "Medium",
+    });
+    expect(
+      planComposerEffortStep({ provider: "devin", selection, prompt: "", direction: 1 }),
+    ).toEqual({ kind: "options", patch: { reasoningEffort: "high" } });
+  });
+
   it("clamps at the lowest and highest supported levels instead of wrapping", () => {
     const low = getComposerTraitSelection("codex", "gpt-5.5", "", { reasoningEffort: "low" });
     const high = getComposerTraitSelection("codex", "gpt-5.5", "", {

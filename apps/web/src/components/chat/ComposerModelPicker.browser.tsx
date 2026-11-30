@@ -84,6 +84,8 @@ const WORK_ACCOUNT_MODELS = {
 };
 
 type HarnessProps = {
+  provider?: ProviderKind;
+  model?: ModelSlug;
   providers?: ReadonlyArray<ServerProviderStatus>;
   providerInstances?: ReadonlyArray<ProviderModelPickerInstance>;
   selectedProviderInstanceId?: ProviderInstanceId;
@@ -98,27 +100,30 @@ type HarnessProps = {
   runtimeModelsByProviderInstance?: React.ComponentProps<
     typeof ComposerModelPicker
   >["runtimeModelsByProviderInstance"];
+  runtimeModel?: React.ComponentProps<typeof ComposerModelPicker>["runtimeModel"];
   onProviderModelChange?: React.ComponentProps<typeof ComposerModelPicker>["onProviderModelChange"];
   onRefreshModels?: React.ComponentProps<typeof ComposerModelPicker>["onRefreshModels"];
 };
 
 function Harness(props: HarnessProps) {
+  const provider = props.provider ?? "codex";
+  const fallbackModel = provider === "codex" ? GPT_5_5 : props.model;
   const prompt = useComposerThreadDraft(THREAD_ID).prompt;
   const setPrompt = useComposerDraftStore((store) => store.setPrompt);
   const { modelOptions, selectedModel } = useEffectiveComposerModelState({
     threadId: THREAD_ID,
-    selectedProvider: "codex",
+    selectedProvider: provider,
     threadModelSelection: null,
     projectModelSelection: null,
     customModelsByProvider: EMPTY_BY_PROVIDER,
   });
   return (
     <ComposerModelPicker
-      provider="codex"
-      model={(selectedModel ?? GPT_5_5) as ModelSlug}
+      provider={provider}
+      model={(props.model ?? selectedModel ?? fallbackModel) as ModelSlug}
       lockedProvider={props.lockedProvider ?? null}
       effortControl={props.effortControl ?? "menu"}
-      providers={props.providers ?? [readyProvider("codex"), readyProvider("claudeAgent")]}
+      providers={props.providers ?? [readyProvider(provider), readyProvider("claudeAgent")]}
       {...(props.providerInstances ? { providerInstances: props.providerInstances } : {})}
       {...(props.selectedProviderInstanceId
         ? { selectedProviderInstanceId: props.selectedProviderInstanceId }
@@ -130,13 +135,16 @@ function Harness(props: HarnessProps) {
       {...(props.runtimeModelsByProviderInstance
         ? { runtimeModelsByProviderInstance: props.runtimeModelsByProviderInstance }
         : {})}
-      runtimeModel={props.runtimeModelsByProviderInstance?.[
-        props.selectedProviderInstanceId ?? "codex"
-      ]?.find((model) => model.slug === (selectedModel ?? GPT_5_5))}
+      runtimeModel={
+        props.runtimeModel ??
+        props.runtimeModelsByProviderInstance?.[props.selectedProviderInstanceId ?? provider]?.find(
+          (model) => model.slug === (props.model ?? selectedModel ?? fallbackModel),
+        )
+      }
       onProviderModelChange={props.onProviderModelChange ?? vi.fn()}
       {...(props.onRefreshModels ? { onRefreshModels: props.onRefreshModels } : {})}
       threadId={THREAD_ID}
-      modelOptions={modelOptions?.codex}
+      modelOptions={modelOptions?.[provider]}
       prompt={prompt}
       onPromptChange={(next) => setPrompt(THREAD_ID, next)}
     />
@@ -502,6 +510,13 @@ describe("ComposerModelPicker", () => {
         return selection?.provider === "codex" ? selection.options?.reasoningEffort : undefined;
       };
 
+      const indicatorRect = indicator().getBoundingClientRect();
+      const hitElement = document.elementFromPoint(
+        indicatorRect.left + indicatorRect.width / 2,
+        indicatorRect.top + indicatorRect.height / 2,
+      );
+      expect(hitElement?.closest("[data-composer-effort-indicator]")).not.toBeNull();
+
       await userEvent.wheel(indicator(), { delta: { y: -120 } });
       await vi.waitFor(() => expect(storedEffort()).toBe("high"));
       await expect.element(trigger).toHaveAttribute("aria-description", "Reasoning effort: High");
@@ -517,6 +532,20 @@ describe("ComposerModelPicker", () => {
       trigger.element().dispatchEvent(outsideWheel);
       expect(outsideWheel.defaultPrevented).toBe(false);
       expect(storedEffort()).toBe("medium");
+
+      const haloRect = indicator().getBoundingClientRect();
+      const haloWheel = new WheelEvent("wheel", {
+        deltaY: -120,
+        clientX: haloRect.right + 4,
+        clientY: haloRect.top + haloRect.height / 2,
+        bubbles: true,
+        cancelable: true,
+      });
+      trigger.element().dispatchEvent(haloWheel);
+      expect(haloWheel.defaultPrevented).toBe(true);
+      await vi.waitFor(() => expect(storedEffort()).toBe("high"));
+      expect(wheel(120).defaultPrevented).toBe(true);
+      await vi.waitFor(() => expect(storedEffort()).toBe("medium"));
 
       const lineModeWheel = new WheelEvent("wheel", {
         deltaY: -1,
@@ -549,6 +578,80 @@ describe("ComposerModelPicker", () => {
       await screen.unmount();
     }
   });
+
+  it.each([
+    {
+      provider: "grok" as const,
+      model: "grok-4.7" as ModelSlug,
+      runtimeModel: undefined,
+      initial: "high",
+      next: "medium",
+    },
+    {
+      provider: "devin" as const,
+      model: "claude-opus-5.5" as ModelSlug,
+      runtimeModel: {
+        slug: "claude-opus-5.5",
+        name: "Claude Opus 5.5",
+        supportedReasoningEfforts: [
+          { value: "low", label: "Low" },
+          { value: "medium", label: "Medium" },
+          { value: "high", label: "High" },
+          { value: "xhigh", label: "Extra High" },
+          { value: "max", label: "Max" },
+        ],
+        defaultReasoningEffort: "medium",
+      },
+      initial: "medium",
+      next: "low",
+    },
+  ])(
+    "steps $provider effort with the mouse wheel over the bars",
+    async ({ provider, model, runtimeModel, initial, next }) => {
+      useComposerDraftStore.getState().setModelSelection(THREAD_ID, {
+        provider,
+        model,
+      });
+      const screen = await render(
+        <Harness
+          provider={provider}
+          model={model}
+          providers={[readyProvider(provider)]}
+          modelOptionsByProvider={{
+            ...EMPTY_BY_PROVIDER,
+            [provider]: [{ slug: model, name: model }],
+          }}
+          {...(runtimeModel ? { runtimeModel } : {})}
+        />,
+      );
+      try {
+        const trigger = page.getByRole("button", { name: "Change model and reasoning" });
+        const indicator = trigger.element().querySelector("[data-composer-effort-indicator]");
+        expect(indicator).not.toBeNull();
+        await expect
+          .element(trigger)
+          .toHaveAttribute(
+            "aria-description",
+            `Reasoning effort: ${initial === "high" ? "High" : "Medium"}`,
+          );
+
+        const downWheel = new WheelEvent("wheel", {
+          deltaY: 120,
+          bubbles: true,
+          cancelable: true,
+        });
+        indicator?.dispatchEvent(downWheel);
+        expect(downWheel.defaultPrevented).toBe(true);
+        await vi.waitFor(() => {
+          const selection =
+            useComposerDraftStore.getState().stickyModelSelectionByProvider[provider];
+          expect(selection?.options).toMatchObject({ reasoningEffort: next });
+        });
+      } finally {
+        await screen.unmount();
+      }
+    },
+  );
 
   it("renders the effort ladder as a footer slider and commits keyboard steps", async () => {
     const screen = await mountPicker({ effortControl: "slider" }, { reasoningEffort: "medium" });

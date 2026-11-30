@@ -90,9 +90,24 @@ export function ComposerModelMenuTrigger(props: {
   useEffect(() => {
     const element = effortIndicatorRef.current;
     const onWheel = props.onEffortWheel;
-    if (!element || !onWheel || !hasEffortGlyph) return;
-    element.addEventListener("wheel", onWheel, { passive: false });
-    return () => element.removeEventListener("wheel", onWheel);
+    const trigger = element?.closest("button");
+    if (!element || !trigger || !onWheel || !hasEffortGlyph) return;
+    const handleWheel = (event: WheelEvent) => {
+      const targetInsideIndicator = event.target instanceof Node && element.contains(event.target);
+      const rect = element.getBoundingClientRect();
+      // The bars themselves are only a few pixels wide. Give the wheel gesture a small
+      // halo so a pointer aimed at them does not fall through to the surrounding button.
+      const withinHalo =
+        event.clientX >= rect.left - 8 &&
+        event.clientX <= rect.right + 8 &&
+        event.clientY >= rect.top - 8 &&
+        event.clientY <= rect.bottom + 8;
+      if (targetInsideIndicator || withinHalo) {
+        onWheel(event);
+      }
+    };
+    trigger.addEventListener("wheel", handleWheel, { passive: false });
+    return () => trigger.removeEventListener("wheel", handleWheel);
   }, [props.onEffortWheel, hasEffortGlyph]);
   const hiddenTriggerTitle = [
     props.accountLabel,
