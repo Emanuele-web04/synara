@@ -530,6 +530,11 @@ describe("ComposerModelPicker", () => {
       expect(wheel(120).defaultPrevented).toBe(true);
       await vi.waitFor(() => expect(storedEffort()).toBe("medium"));
 
+      expect(wheel(-4).defaultPrevented).toBe(true);
+      await vi.waitFor(() => expect(storedEffort()).toBe("high"));
+      expect(wheel(4).defaultPrevented).toBe(true);
+      await vi.waitFor(() => expect(storedEffort()).toBe("medium"));
+
       expect(wheel(-120).defaultPrevented).toBe(true);
       await vi.waitFor(() => expect(storedEffort()).toBe("high"));
       expect(wheel(-120).defaultPrevented).toBe(true);

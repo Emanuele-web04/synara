@@ -326,7 +326,6 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
     model: props.model,
     modelOptions: props.modelOptions,
   });
-  const effortWheelStateRef = useRef({ delta: 0, direction: 0, timestamp: 0 });
   const handleEffortWheel = useCallback(
     (event: WheelEvent) => {
       if (props.disabled || !currentEffortGlyph) return;
@@ -341,26 +340,11 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
       });
       if (!plan) {
         // At either end the bars do not capture the gesture, so the composer scrolls normally.
-        effortWheelStateRef.current = { delta: 0, direction: 0, timestamp: 0 };
         return;
       }
       event.preventDefault();
       event.stopPropagation();
 
-      let delta = event.deltaY;
-      if (event.deltaMode === WheelEvent.DOM_DELTA_LINE) delta *= 16;
-      if (event.deltaMode === WheelEvent.DOM_DELTA_PAGE) delta *= 160;
-      const state = effortWheelStateRef.current;
-      if (state.direction !== direction || event.timeStamp - state.timestamp > 160) {
-        state.delta = 0;
-      }
-      state.direction = direction;
-      state.timestamp = event.timeStamp;
-      state.delta += delta;
-      // Line-mode wheels already mean one notch per event. Pixel-mode trackpads emit a
-      // stream of small deltas instead, so they cross one threshold before moving one stop.
-      if (event.deltaMode === WheelEvent.DOM_DELTA_PIXEL && Math.abs(state.delta) < 48) return;
-      state.delta = 0;
       if (plan.kind === "prompt") {
         props.onPromptChange(plan.prompt);
         return;
