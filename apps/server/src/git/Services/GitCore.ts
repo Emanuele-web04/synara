@@ -13,8 +13,23 @@ import type {
   GitReadFileAtRevInput,
   GitReadFileAtRevResult,
   GitBlameLineResult,
+  GitCheckoutCommitInput,
   GitCheckoutInput,
+  GitCheckoutRemoteBranchInput,
+  GitCheckoutRemoteBranchResult,
+  GitCherryPickCommitInput,
+  GitCommitActionResult,
   GitCreateBranchInput,
+  GitCreateTagInput,
+  GitCreateTagResult,
+  GitDeleteBranchRefInput,
+  GitDeleteRefResult,
+  GitDeleteTagRefInput,
+  GitBranchActionResult,
+  GitMergeBranchInput,
+  GitPullBranchInput,
+  GitPushBranchInput,
+  GitRebaseBranchInput,
   GitCreateDetachedWorktreeInput,
   GitWorktreeSetupPhase,
   GitCreateDetachedWorktreeResult,
@@ -23,15 +38,26 @@ import type {
   GitInitInput,
   GitListBranchesInput,
   GitListBranchesResult,
+  GitListCommitHistoryInput,
+  GitListCommitHistoryResult,
   GitListRecentCommitsInput,
   GitListRecentCommitsResult,
+  GitReadCommitDiffInput,
+  GitReadCommitDiffResult,
+  GitRevertCommitInput,
   GitPullResult,
   GitRemoveIndexLockInput,
   GitRemoveWorktreeInput,
   GitStashAndCheckoutInput,
+  GitStashApplyInput,
+  GitStashApplyResult,
+  GitStashCreateInput,
+  GitStashCreateResult,
   GitStashDropInput,
   GitStashInfoInput,
   GitStashInfoResult,
+  GitStashListInput,
+  GitStashListResult,
   GitStatusInput,
   GitStatusResult,
   GitWorkingTreeDiffStatsResult,
@@ -346,6 +372,86 @@ export interface GitCoreShape {
   ) => Effect.Effect<GitListRecentCommitsResult, GitCommandError>;
 
   /**
+   * Page through `git log` for the commit graph, with parents and ref decorations.
+   */
+  readonly listCommitHistory: (
+    input: GitListCommitHistoryInput,
+  ) => Effect.Effect<GitListCommitHistoryResult, GitCommandError>;
+
+  /**
+   * Read one commit's metadata and its patch (against the first parent for merges).
+   */
+  readonly readCommitDiff: (
+    input: GitReadCommitDiffInput,
+  ) => Effect.Effect<GitReadCommitDiffResult, GitCommandError>;
+
+  /** Fetch a remote branch, fast-forward or create its local branch, then check it out. */
+  readonly checkoutRemoteBranch: (
+    input: GitCheckoutRemoteBranchInput,
+  ) => Effect.Effect<
+    GitCheckoutRemoteBranchResult,
+    GitCommandError | GitCheckoutDirtyWorktreeError,
+    Scope.Scope
+  >;
+
+  /** Detach HEAD at a commit. */
+  readonly checkoutCommit: (
+    input: GitCheckoutCommitInput,
+  ) => Effect.Effect<void, GitCommandError | GitCheckoutDirtyWorktreeError>;
+
+  /** Apply one commit onto the current HEAD as a new commit. */
+  readonly cherryPickCommit: (
+    input: GitCherryPickCommitInput,
+  ) => Effect.Effect<GitCommitActionResult, GitCommandError>;
+
+  /** Create a commit that undoes one commit on the current HEAD. */
+  readonly revertCommit: (
+    input: GitRevertCommitInput,
+  ) => Effect.Effect<GitCommitActionResult, GitCommandError>;
+
+  /** Create a lightweight or annotated tag pointing at a commit. */
+  readonly createTag: (
+    input: GitCreateTagInput,
+  ) => Effect.Effect<GitCreateTagResult, GitCommandError>;
+
+  /** Delete a local branch, optionally also deleting its remote counterpart. */
+  readonly deleteBranchRef: (
+    input: GitDeleteBranchRefInput,
+  ) => Effect.Effect<GitDeleteRefResult, GitCommandError>;
+
+  /** Delete a local tag, optionally also deleting it from the remote. */
+  readonly deleteTagRef: (
+    input: GitDeleteTagRefInput,
+  ) => Effect.Effect<GitDeleteRefResult, GitCommandError>;
+
+  /** Push a named local branch to a remote, optionally setting its upstream. */
+  readonly pushBranch: (
+    input: GitPushBranchInput,
+  ) => Effect.Effect<GitBranchActionResult, GitCommandError>;
+
+  /**
+   * Pull a remote branch into the current branch, merging or rebasing. A conflict is
+   * aborted before the error is surfaced, so the working tree is left clean.
+   */
+  readonly pullBranch: (input: GitPullBranchInput) => Effect.Effect<GitPullResult, GitCommandError>;
+
+  /**
+   * Merge a ref into the current branch. Requires a clean working tree; a conflict is
+   * aborted before the error is surfaced.
+   */
+  readonly mergeBranch: (
+    input: GitMergeBranchInput,
+  ) => Effect.Effect<GitBranchActionResult, GitCommandError>;
+
+  /**
+   * Rebase the current branch onto a ref. Requires a clean working tree; a conflict is
+   * aborted before the error is surfaced.
+   */
+  readonly rebaseBranch: (
+    input: GitRebaseBranchInput,
+  ) => Effect.Effect<GitBranchActionResult, GitCommandError>;
+
+  /**
    * Pull current branch from upstream using fast-forward only.
    */
   readonly pullCurrentBranch: (cwd: string) => Effect.Effect<GitPullResult, GitCommandError>;
@@ -411,6 +517,11 @@ export interface GitCoreShape {
   ) => Effect.Effect<void, GitCommandError>;
 
   /**
+   * Fetch the repository's primary remote with pruning and tags, returning its name.
+   */
+  readonly fetchPrimaryRemote: (cwd: string) => Effect.Effect<{ remote: string }, GitCommandError>;
+
+  /**
    * Set the upstream tracking branch for a local branch.
    */
   readonly setBranchUpstream: (
@@ -474,6 +585,28 @@ export interface GitCoreShape {
   readonly stashInfo: (
     input: GitStashInfoInput,
   ) => Effect.Effect<GitStashInfoResult, GitCommandError>;
+
+  /**
+   * Create a stash from the working-tree rows: only the index (`staged`), only the
+   * working tree while staged changes stay in place (`unstaged`), or the whole tree
+   * when `includeUnstaged` is set on a staged stash.
+   */
+  readonly stashCreate: (
+    input: GitStashCreateInput,
+  ) => Effect.Effect<GitStashCreateResult, GitCommandError>;
+
+  /** Every stash entry, newest first, for the Git Graph stash rows. */
+  readonly stashList: (
+    input: GitStashListInput,
+  ) => Effect.Effect<GitStashListResult, GitCommandError>;
+
+  /**
+   * Apply a stash entry to the working tree, or pop it (apply then drop on success).
+   * A conflicted apply resolves as `conflicted` with the entry kept.
+   */
+  readonly stashApply: (
+    input: GitStashApplyInput,
+  ) => Effect.Effect<GitStashApplyResult, GitCommandError>;
 
   /**
    * Remove the repository index lock file after Git reports a stale lock.

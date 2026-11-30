@@ -211,10 +211,32 @@ import type {
   GitInitInput,
   GitListBranchesInput,
   GitListBranchesResult,
+  GitListCommitHistoryInput,
+  GitListCommitHistoryResult,
   GitListRecentCommitsInput,
   GitListRecentCommitsResult,
+  GitCheckoutCommitInput,
+  GitCheckoutRemoteBranchInput,
+  GitCheckoutRemoteBranchResult,
+  GitCherryPickCommitInput,
+  GitCommitActionResult,
+  GitCreateTagInput,
+  GitCreateTagResult,
+  GitDeleteBranchRefInput,
+  GitDeleteRefResult,
+  GitDeleteTagRefInput,
+  GitBranchActionResult,
+  GitMergeBranchInput,
+  GitPullBranchInput,
+  GitPushBranchInput,
+  GitRebaseBranchInput,
+  GitReadCommitDiffInput,
+  GitReadCommitDiffResult,
+  GitRevertCommitInput,
   GitPullInput,
   GitPullResult,
+  GitFetchInput,
+  GitFetchResult,
   GitBlameLineInput,
   GitBlameLineResult,
   GitReadFileAtRevInput,
@@ -230,9 +252,15 @@ import type {
   GitStageFilesInput,
   GitStageFilesResult,
   GitStashAndCheckoutInput,
+  GitStashApplyInput,
+  GitStashApplyResult,
+  GitStashCreateInput,
+  GitStashCreateResult,
   GitStashDropInput,
   GitStashInfoInput,
   GitStashInfoResult,
+  GitStashListInput,
+  GitStashListResult,
   GitStatusInput,
   GitStatusResult,
   GitSummarizeDiffInput,
@@ -1396,6 +1424,21 @@ export interface NativeApi {
     githubRepository: (input: GitHubRepositoryInput) => Promise<GitHubRepositoryResult>;
     listBranches: (input: GitListBranchesInput) => Promise<GitListBranchesResult>;
     listRecentCommits: (input: GitListRecentCommitsInput) => Promise<GitListRecentCommitsResult>;
+    listCommitHistory: (input: GitListCommitHistoryInput) => Promise<GitListCommitHistoryResult>;
+    readCommitDiff: (input: GitReadCommitDiffInput) => Promise<GitReadCommitDiffResult>;
+    checkoutCommit: (input: GitCheckoutCommitInput) => Promise<void>;
+    checkoutRemoteBranch: (
+      input: GitCheckoutRemoteBranchInput,
+    ) => Promise<GitCheckoutRemoteBranchResult>;
+    cherryPickCommit: (input: GitCherryPickCommitInput) => Promise<GitCommitActionResult>;
+    revertCommit: (input: GitRevertCommitInput) => Promise<GitCommitActionResult>;
+    createTag: (input: GitCreateTagInput) => Promise<GitCreateTagResult>;
+    deleteBranchRef: (input: GitDeleteBranchRefInput) => Promise<GitDeleteRefResult>;
+    deleteTagRef: (input: GitDeleteTagRefInput) => Promise<GitDeleteRefResult>;
+    pushBranch: (input: GitPushBranchInput) => Promise<GitBranchActionResult>;
+    pullBranch: (input: GitPullBranchInput) => Promise<GitPullResult>;
+    mergeBranch: (input: GitMergeBranchInput) => Promise<GitBranchActionResult>;
+    rebaseBranch: (input: GitRebaseBranchInput) => Promise<GitBranchActionResult>;
     createWorktree: (input: GitCreateWorktreeInput) => Promise<GitCreateWorktreeResult>;
     createDetachedWorktree: (
       input: GitCreateDetachedWorktreeInput,
@@ -1406,6 +1449,9 @@ export interface NativeApi {
     stashAndCheckout: (input: GitStashAndCheckoutInput) => Promise<void>;
     stashDrop: (input: GitStashDropInput) => Promise<void>;
     stashInfo: (input: GitStashInfoInput) => Promise<GitStashInfoResult>;
+    stashCreate: (input: GitStashCreateInput) => Promise<GitStashCreateResult>;
+    stashList: (input: GitStashListInput) => Promise<GitStashListResult>;
+    stashApply: (input: GitStashApplyInput) => Promise<GitStashApplyResult>;
     removeIndexLock: (input: GitRemoveIndexLockInput) => Promise<void>;
     init: (input: GitInitInput) => Promise<void>;
     stageFiles: (input: GitStageFilesInput) => Promise<GitStageFilesResult>;
@@ -1420,6 +1466,7 @@ export interface NativeApi {
     ) => Promise<GitPreparePullRequestThreadResult>;
     // Stacked action API
     pull: (input: GitPullInput) => Promise<GitPullResult>;
+    fetch: (input: GitFetchInput) => Promise<GitFetchResult>;
     status: (input: GitStatusInput) => Promise<GitStatusResult>;
     readWorkingTreeDiff: (
       input: GitReadWorkingTreeDiffInput,
