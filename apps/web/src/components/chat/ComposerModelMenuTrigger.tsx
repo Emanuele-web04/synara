@@ -192,7 +192,7 @@ export function ComposerModelMenuTrigger(props: {
           ) : null}
           {label.effortGlyph ? (
             <span
-              className={cn("flex shrink-0 items-center", TRIGGER_TRAIT_LABEL_CLASS_NAME)}
+              className={cn("-m-1 flex shrink-0 items-center p-1", TRIGGER_TRAIT_LABEL_CLASS_NAME)}
               data-composer-effort-indicator=""
               ref={effortIndicatorRef}
             >
