@@ -431,6 +431,100 @@ export function planComposerEffortCycle(input: {
   return nextLevel ? planComposerEffortChange({ ...input, value: nextLevel.value }) : null;
 }
 
+// Values that sit in the same descriptor but are aliases or workflows rather than
+// ordered reasoning amounts. Prompt-injected values are already excluded through
+// `promptInjectedValues`; Ultracode is a workflow mode built on xhigh, while
+// auto/default defer the choice instead of naming one.
+const UNSCALED_EFFORT_VALUES = new Set(["auto", "default", "ultracode"]);
+const OFF_EFFORT_VALUES = new Set(["none", "off"]);
+const EFFORT_VALUE_RANK: Readonly<Record<string, number>> = {
+  none: 0,
+  off: 0,
+  minimal: 1,
+  low: 2,
+  medium: 3,
+  high: 4,
+  xhigh: 5,
+  max: 6,
+  ultra: 7,
+};
+
+type ComposerEffortLevel = ComposerTraitSelection["effortLevels"][number];
+
+// The ordered ladder shared by the trigger bars and mouse-wheel stepping. Runtime
+// descriptors are already ordered by their provider; the reversal guard covers ACP
+// agents that report high-to-low and end at an off sentinel. Unknown custom values
+// keep the provider's order.
+export function resolveComposerEffortScale(
+  selection: Pick<ComposerTraitSelection, "effortLevels" | "promptInjectedValues">,
+): ReadonlyArray<ComposerEffortLevel> {
+  const levels = selection.effortLevels.filter(
+    (level) =>
+      !selection.promptInjectedValues.includes(level.value) &&
+      !UNSCALED_EFFORT_VALUES.has(level.value),
+  );
+  if (levels.length < 2) return [];
+  const firstRank = EFFORT_VALUE_RANK[levels[0]?.value ?? ""];
+  const lastRank = EFFORT_VALUE_RANK[levels.at(-1)?.value ?? ""];
+  const ranksDescend = firstRank !== undefined && lastRank !== undefined && firstRank > lastRank;
+  if (ranksDescend || OFF_EFFORT_VALUES.has(levels.at(-1)?.value ?? "")) {
+    return [...levels].reverse();
+  }
+  return levels;
+}
+
+export type ComposerEffortGlyphScale = {
+  readonly count: number;
+  readonly filled: number;
+  readonly label: string;
+  readonly levels: ReadonlyArray<ComposerEffortLevel>;
+  readonly index: number;
+};
+
+// Bars only appear when the selected level can be placed on a compact ordered scale.
+// Unscaled modes and oversized/unknown ladders keep the explicit text label.
+export function resolveComposerEffortGlyphScale(
+  selection: Pick<
+    ComposerTraitSelection,
+    "effort" | "effortLevels" | "promptInjectedValues" | "ultrathinkPromptControlled"
+  >,
+): ComposerEffortGlyphScale | null {
+  if (selection.ultrathinkPromptControlled) return null;
+  const levels = resolveComposerEffortScale(selection);
+  const startsAtOff = OFF_EFFORT_VALUES.has(levels[0]?.value ?? "");
+  const count = startsAtOff ? levels.length - 1 : levels.length;
+  if (count < 2 || count > 7) return null;
+  const index = levels.findIndex((level) => level.value === selection.effort);
+  if (index < 0) return null;
+  return {
+    count,
+    filled: startsAtOff ? index : index + 1,
+    label: levels[index]?.label ?? selection.effort ?? "",
+    levels,
+    index,
+  };
+}
+
+// Mouse-wheel stepping moves one stop in the ladder direction and clamps at both
+// ends instead of wrapping. Unlike keyboard cycling this uses every ordered
+// effort level, but still skips prompt-injected and workflow values.
+export function planComposerEffortStep(input: {
+  provider: ProviderKind;
+  selection: ComposerTraitSelection;
+  prompt: string;
+  direction: 1 | -1;
+}): ComposerEffortChangePlan | null {
+  const { selection, direction } = input;
+  if (selection.ultrathinkPromptControlled) return null;
+  const levels = resolveComposerEffortScale(selection);
+  if (levels.length < 2) return null;
+  const currentIndex = levels.findIndex((level) => level.value === selection.effort);
+  if (currentIndex < 0) return null;
+  const nextLevel = levels[currentIndex + direction];
+  if (!nextLevel) return null;
+  return planComposerEffortChange({ ...input, value: nextLevel.value });
+}
+
 // Index of the effort the slider thumb should rest on. While Ultrathink is
 // pinned by the prompt the resolved `effort` falls back to the default, so the
 // thumb follows the prompt-injected level instead when the ladder exposes it.

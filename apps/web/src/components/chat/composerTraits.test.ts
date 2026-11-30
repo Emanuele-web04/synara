@@ -4,7 +4,10 @@ import {
   getComposerTraitSelection,
   planComposerEffortChange,
   planComposerEffortCycle,
+  planComposerEffortStep,
+  resolveComposerEffortGlyphScale,
   resolveComposerEffortLadderIndex,
+  resolveComposerEffortScale,
   resolveComposerTraitStatusLabel,
 } from "./composerTraits";
 
@@ -210,6 +213,144 @@ describe("planComposerEffortChange", () => {
     ).toBeNull();
     expect(
       planComposerEffortChange({ provider: "codex", selection: free, prompt: "", value: "" }),
+    ).toBeNull();
+  });
+});
+
+describe("resolveComposerEffortScale", () => {
+  it("keeps ordered efforts and drops workflow or deferred modes", () => {
+    const selection = getComposerTraitSelection("claudeAgent", "claude-opus-4-8", "", undefined);
+
+    expect(resolveComposerEffortScale(selection).map((level) => level.value)).toEqual([
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+    ]);
+  });
+
+  it("reverses a high-to-low ladder that ends in an off sentinel", () => {
+    const selection = getComposerTraitSelection("omp", "acme/custom-model", "", undefined, {
+      slug: "acme/custom-model",
+      name: "Custom model",
+      supportedReasoningEfforts: [
+        { value: "high", label: "High" },
+        { value: "low", label: "Low" },
+        { value: "off", label: "Off" },
+      ],
+      defaultReasoningEffort: "low",
+    });
+
+    expect(resolveComposerEffortScale(selection).map((level) => level.value)).toEqual([
+      "off",
+      "low",
+      "high",
+    ]);
+  });
+});
+
+describe("resolveComposerEffortGlyphScale", () => {
+  it("fills bars up to the current level", () => {
+    const selection = getComposerTraitSelection("codex", "gpt-5.5", "", {
+      reasoningEffort: "high",
+    });
+
+    expect(resolveComposerEffortGlyphScale(selection)).toMatchObject({
+      count: 4,
+      filled: 3,
+      label: "High",
+    });
+  });
+
+  it("draws an off level as zero filled bars and max as a full scale", () => {
+    const off = getComposerTraitSelection("omp", "acme/custom-model", "", undefined, {
+      slug: "acme/custom-model",
+      name: "Custom model",
+      supportedReasoningEfforts: [
+        { value: "off", label: "Off" },
+        { value: "low", label: "Low" },
+        { value: "high", label: "High" },
+      ],
+      defaultReasoningEffort: "off",
+    });
+    expect(resolveComposerEffortGlyphScale(off)).toMatchObject({ count: 2, filled: 0 });
+
+    const max = getComposerTraitSelection("claudeAgent", "claude-opus-4-8", "", {
+      effort: "max",
+    });
+    expect(resolveComposerEffortGlyphScale(max)).toMatchObject({ count: 5, filled: 5 });
+  });
+
+  it("keeps unscaled and prompt-pinned efforts on the text label", () => {
+    const ultracode = getComposerTraitSelection("claudeAgent", "claude-opus-4-8", "", {
+      effort: "ultracode",
+    });
+    expect(resolveComposerEffortGlyphScale(ultracode)).toBeNull();
+
+    const ultrathink = getComposerTraitSelection(
+      "claudeAgent",
+      "claude-opus-4-8",
+      "Ultrathink:\nGo",
+      undefined,
+    );
+    expect(resolveComposerEffortGlyphScale(ultrathink)).toBeNull();
+  });
+});
+
+describe("planComposerEffortStep", () => {
+  it.each([
+    ["medium", 1, "high"],
+    ["medium", -1, "low"],
+    ["high", 1, "xhigh"],
+    ["high", -1, "medium"],
+  ] as const)("steps Codex effort from %s in direction %s", (current, direction, next) => {
+    const selection = getComposerTraitSelection("codex", "gpt-5.5", "", {
+      reasoningEffort: current,
+    });
+
+    expect(planComposerEffortStep({ provider: "codex", selection, prompt: "", direction })).toEqual(
+      { kind: "options", patch: { reasoningEffort: next } },
+    );
+  });
+
+  it("clamps at the lowest and highest supported levels instead of wrapping", () => {
+    const low = getComposerTraitSelection("codex", "gpt-5.5", "", { reasoningEffort: "low" });
+    const high = getComposerTraitSelection("codex", "gpt-5.5", "", {
+      reasoningEffort: "xhigh",
+    });
+
+    expect(
+      planComposerEffortStep({ provider: "codex", selection: low, prompt: "", direction: -1 }),
+    ).toBeNull();
+    expect(
+      planComposerEffortStep({ provider: "codex", selection: high, prompt: "", direction: 1 }),
+    ).toBeNull();
+  });
+
+  it("uses Max as the top Claude stop without entering workflow or prompt modes", () => {
+    const xhigh = getComposerTraitSelection("claudeAgent", "claude-opus-4-8", "", {
+      effort: "xhigh",
+    });
+    expect(
+      planComposerEffortStep({
+        provider: "claudeAgent",
+        selection: xhigh,
+        prompt: "",
+        direction: 1,
+      }),
+    ).toEqual({ kind: "options", patch: { effort: "max" } });
+
+    const max = getComposerTraitSelection("claudeAgent", "claude-opus-4-8", "", {
+      effort: "max",
+    });
+    expect(
+      planComposerEffortStep({
+        provider: "claudeAgent",
+        selection: max,
+        prompt: "",
+        direction: 1,
+      }),
     ).toBeNull();
   });
 });
