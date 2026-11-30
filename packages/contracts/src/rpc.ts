@@ -179,6 +179,10 @@ import {
   McpConnectorProposal,
   McpConnectorResolveProposalInput,
   McpConnectorResolveProposalResult,
+  McpConnectorGetProposalInput,
+  McpConnectorPairedProposal,
+  McpConnectorCompleteAuthorizationInput,
+  McpConnectorCompleteAuthorizationResult,
 } from "./mcpConnectors";
 import {
   DEVICE_WS_METHODS,
@@ -1589,6 +1593,22 @@ export const WsServerResolveMcpConnectorProposalRpc = Rpc.make(
     error: WsRpcError,
   },
 );
+export const WsServerGetMcpConnectorProposalRpc = Rpc.make(
+  WS_METHODS.serverGetMcpConnectorProposal,
+  {
+    payload: McpConnectorGetProposalInput,
+    success: Schema.NullOr(McpConnectorPairedProposal),
+    error: WsRpcError,
+  },
+);
+export const WsServerCompleteMcpConnectorAuthorizationRpc = Rpc.make(
+  WS_METHODS.serverCompleteMcpConnectorAuthorization,
+  {
+    payload: McpConnectorCompleteAuthorizationInput,
+    success: McpConnectorCompleteAuthorizationResult,
+    error: WsRpcError,
+  },
+);
 
 export const WsServerConnectMcpConnectorRpc = Rpc.make(WS_METHODS.serverConnectMcpConnector, {
   payload: McpConnectorConnectInput,
@@ -2610,6 +2630,8 @@ export type WsFeatureRpc =
   | typeof WsServerListMcpConnectorsRpc
   | typeof WsServerListMcpConnectorProposalsRpc
   | typeof WsServerResolveMcpConnectorProposalRpc
+  | typeof WsServerGetMcpConnectorProposalRpc
+  | typeof WsServerCompleteMcpConnectorAuthorizationRpc
   | typeof WsServerConnectMcpConnectorRpc
   | typeof WsServerDisconnectMcpConnectorRpc
   | typeof WsServerGetMcpConnectorSetupRpc
@@ -2840,6 +2862,8 @@ const wsApplicationRpcGroup = RpcGroup.make(
   WsServerListMcpConnectorsRpc,
   WsServerListMcpConnectorProposalsRpc,
   WsServerResolveMcpConnectorProposalRpc,
+  WsServerGetMcpConnectorProposalRpc,
+  WsServerCompleteMcpConnectorAuthorizationRpc,
   WsServerConnectMcpConnectorRpc,
   WsServerDisconnectMcpConnectorRpc,
   WsServerGetMcpConnectorSetupRpc,
