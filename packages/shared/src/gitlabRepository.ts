@@ -4,7 +4,8 @@
 //          first segment is a hostname with a dot, which a GitHub `owner/repo` owner can never be,
 //          so the server and the web tell the two apart from the string alone.
 // Exports: GitLabProjectRef, parseGitLabRemoteUrl, isLikelyGitLabHost, gitlabRepositoryReference,
-//          parseGitLabRepositoryReference, isGitLabRepositoryReference, gitlabProjectWebUrl
+//          parseGitLabRepositoryReference, isGitLabRepositoryReference,
+//          repositoryHostingServiceName, gitlabProjectWebUrl
 
 export interface GitLabProjectRef {
   /** Lowercased web host. Keeps a port only when an HTTP(S) remote named one; SSH ports are not web ports. */
@@ -106,6 +107,13 @@ export function parseGitLabRepositoryReference(
 /** True for `host/namespace/project` references; false for GitHub `owner/repo`. */
 export function isGitLabRepositoryReference(reference: string | null | undefined): boolean {
   return parseGitLabRepositoryReference(reference) !== null;
+}
+
+/** The service a repository reference lives on, for agent prompts that name where its text came from. */
+export function repositoryHostingServiceName(
+  reference: string | null | undefined,
+): "GitHub" | "GitLab" {
+  return isGitLabRepositoryReference(reference) ? "GitLab" : "GitHub";
 }
 
 export function gitlabProjectWebUrl(project: GitLabProjectRef): string {
