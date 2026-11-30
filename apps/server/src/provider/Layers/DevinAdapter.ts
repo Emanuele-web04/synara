@@ -31,6 +31,7 @@ import {
   TurnId,
   type ProviderSessionStartInput,
   type RuntimeMode,
+  type DevinPermissionMode,
 } from "@synara/contracts";
 import {
   getDevinStaticModelVariants,
@@ -41,7 +42,6 @@ import {
   resolveDevinModelVariant,
   trimOrNull,
 } from "@synara/shared/model";
-import { unsupportedAutoRuntimeModeMessage } from "@synara/shared/runtimeMode";
 import {
   Cause,
   DateTime,
@@ -351,6 +351,7 @@ const DEVIN_COMPACT_OUTCOME_MAX_WAIT_MS = 2_000;
 
 const ACP_PLAN_MODE_ALIASES = ["plan", "architect"] as const;
 const ACP_APPROVAL_MODE_ALIASES = ["accept-edits", "code"] as const;
+const ACP_SMART_MODE_ALIASES = ["smart"] as const;
 const ACP_FULL_ACCESS_MODE_ALIASES = ["bypass", "full access"] as const;
 const DEVIN_PLAN_MODE_PROMPT_PREFIX = [
   "Devin plan mode is active.",
@@ -492,6 +493,9 @@ interface DevinSessionContext extends SynaraHarnessPolicyDeliveryState {
   // Mid-turn steering prompts in flight. Tracked so activity timestamps and
   // teardown account for them; delivery failures surface as runtime warnings.
   activeSteerRequests: number;
+  // Instance-configured permission posture refining the approval-required
+  // baseline mode. Never widens the runtime ceiling.
+  readonly permissionMode: DevinPermissionMode | undefined;
   lastTurnActivityAt: number | undefined;
   // Provider tool-call ids seen during a turn, mapped to that turn. A
   // backlogged consumer can process a queued ToolCallUpdated after the prompt
@@ -873,23 +877,16 @@ export function resolveRequestedModeId(input: {
   readonly modeState: AcpSessionModeState | undefined;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode | undefined;
+  readonly permissionMode?: DevinPermissionMode | undefined;
 }): Effect.Effect<string | undefined, ProviderAdapterValidationError> {
   return Effect.gen(function* () {
-    const { modeState, runtimeMode, interactionMode } = input;
-
-    if (runtimeMode === "auto") {
-      return yield* new ProviderAdapterValidationError({
-        provider: PROVIDER,
-        operation: "resolveRequestedModeId",
-        issue: unsupportedAutoRuntimeModeMessage(PROVIDER),
-      });
-    }
+    const { modeState, runtimeMode, interactionMode, permissionMode } = input;
 
     if (!modeState) {
       const requiredBy =
         interactionMode === "plan"
           ? "plan interaction mode"
-          : runtimeMode === "approval-required"
+          : runtimeMode === "approval-required" || runtimeMode === "auto"
             ? `runtime mode "${runtimeMode}"`
             : undefined;
 
@@ -904,12 +901,21 @@ export function resolveRequestedModeId(input: {
       return undefined;
     }
 
+    // Auto maps to Devin's smart mode: both auto-approve operations the CLI
+    // considers safe and prompt for the rest, and those prompts still surface
+    // as Synara approvals. An explicit instance permissionMode refines the
+    // approval-required baseline; it can never widen the runtime ceiling
+    // (dangerous is only ever reached through runtime full-access).
     const aliases =
       interactionMode === "plan"
         ? ACP_PLAN_MODE_ALIASES
-        : runtimeMode === "approval-required"
-          ? ACP_APPROVAL_MODE_ALIASES
-          : ACP_FULL_ACCESS_MODE_ALIASES;
+        : runtimeMode === "auto"
+          ? ACP_SMART_MODE_ALIASES
+          : runtimeMode === "approval-required"
+            ? permissionMode === "smart"
+              ? ACP_SMART_MODE_ALIASES
+              : ACP_APPROVAL_MODE_ALIASES
+            : ACP_FULL_ACCESS_MODE_ALIASES;
 
     // Restricted modes require a complete id or name from the known aliases.
     const targetMode =
@@ -946,6 +952,7 @@ export function applyDevinSessionConfiguration(input: {
   readonly runtime: Pick<AcpSessionRuntimeShape, "getModeState" | "setMode">;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode | undefined;
+  readonly permissionMode?: DevinPermissionMode | undefined;
 }): Effect.Effect<void, ProviderAdapterError> {
   return Effect.gen(function* () {
     const readModeState = () =>
@@ -961,6 +968,7 @@ export function applyDevinSessionConfiguration(input: {
       modeState,
       runtimeMode: input.runtimeMode,
       interactionMode: input.interactionMode,
+      permissionMode: input.permissionMode,
     });
 
     if (requestedModeId) {
@@ -980,6 +988,7 @@ export function applyDevinSessionConfiguration(input: {
         modeState: modeStateAfter,
         runtimeMode: input.runtimeMode,
         interactionMode: input.interactionMode,
+        permissionMode: input.permissionMode,
       }).pipe(
         Effect.mapError(
           (error) =>
@@ -3174,6 +3183,7 @@ export function makeDevinAdapter(
             discoveryBinaryPath,
             discoveryEnvironment: configuredEnvironment,
             activeSteerRequests: 0,
+            permissionMode: providerDevinOptions?.permissionMode,
             lastTurnActivityAt: undefined,
             turnToolCallIds: new Map(),
             turnInteractionModes: new Map(),
@@ -3800,6 +3810,7 @@ export function makeDevinAdapter(
               runtime: acp,
               runtimeMode: input.runtimeMode,
               interactionMode: undefined,
+              permissionMode: providerDevinOptions?.permissionMode,
             });
             // Startup configuration has settled; turns gated on this deferred
             // can now prompt. Devin model options are process-start settings.
@@ -4247,6 +4258,7 @@ export function makeDevinAdapter(
           runtime: ctx.acp,
           runtimeMode: ctx.session.runtimeMode,
           interactionMode,
+          permissionMode: ctx.permissionMode,
         });
 
         const promptParts = yield* buildDevinPromptParts({
