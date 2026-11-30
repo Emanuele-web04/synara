@@ -357,9 +357,9 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
       state.direction = direction;
       state.timestamp = event.timeStamp;
       state.delta += delta;
-      // Mouse wheels already emit one large notch; trackpads emit a stream of small
-      // deltas, so they cross one threshold before moving one stop.
-      if (Math.abs(state.delta) < 48) return;
+      // Line-mode wheels already mean one notch per event. Pixel-mode trackpads emit a
+      // stream of small deltas instead, so they cross one threshold before moving one stop.
+      if (event.deltaMode === WheelEvent.DOM_DELTA_PIXEL && Math.abs(state.delta) < 48) return;
       state.delta = 0;
       if (plan.kind === "prompt") {
         props.onPromptChange(plan.prompt);

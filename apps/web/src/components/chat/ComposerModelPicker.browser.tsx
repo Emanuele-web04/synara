@@ -502,11 +502,11 @@ describe("ComposerModelPicker", () => {
         return selection?.provider === "codex" ? selection.options?.reasoningEffort : undefined;
       };
 
-      expect(wheel(-120).defaultPrevented).toBe(true);
+      await userEvent.wheel(indicator(), { delta: { y: -120 } });
       await vi.waitFor(() => expect(storedEffort()).toBe("high"));
       await expect.element(trigger).toHaveAttribute("aria-description", "Reasoning effort: High");
 
-      expect(wheel(120).defaultPrevented).toBe(true);
+      await userEvent.wheel(indicator(), { delta: { y: 120 } });
       await vi.waitFor(() => expect(storedEffort()).toBe("medium"));
 
       const outsideWheel = new WheelEvent("wheel", {
@@ -517,6 +517,18 @@ describe("ComposerModelPicker", () => {
       trigger.element().dispatchEvent(outsideWheel);
       expect(outsideWheel.defaultPrevented).toBe(false);
       expect(storedEffort()).toBe("medium");
+
+      const lineModeWheel = new WheelEvent("wheel", {
+        deltaY: -1,
+        deltaMode: WheelEvent.DOM_DELTA_LINE,
+        bubbles: true,
+        cancelable: true,
+      });
+      indicator().dispatchEvent(lineModeWheel);
+      expect(lineModeWheel.defaultPrevented).toBe(true);
+      await vi.waitFor(() => expect(storedEffort()).toBe("high"));
+      expect(wheel(120).defaultPrevented).toBe(true);
+      await vi.waitFor(() => expect(storedEffort()).toBe("medium"));
 
       expect(wheel(-120).defaultPrevented).toBe(true);
       await vi.waitFor(() => expect(storedEffort()).toBe("high"));
