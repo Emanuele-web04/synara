@@ -154,8 +154,14 @@ import {
   resolveDevinBinaryPath,
   runDevinAcpCompactionCommand,
   validateDevinAcpSpawnConfig,
+  devinSupportsMidTurnPrompts,
   type DevinAcpRuntimeSettings,
 } from "../acp/DevinAcpSupport.ts";
+import {
+  readDevinPlanFile,
+  readDevinPlanFilePathFromSessionMeta,
+} from "../acp/DevinPlanFiles.ts";
+import { extractProposedPlanMarkdown } from "../planMode.ts";
 import { isAcpStartupTimeoutError, type AcpSessionRuntimeShape } from "../acp/AcpSessionRuntime.ts";
 import { makeEventNdjsonLogger, type EventNdjsonLogger } from "./EventNdjsonLogger.ts";
 import {
@@ -351,7 +357,16 @@ const DEVIN_PLAN_MODE_PROMPT_PREFIX = [
   "Do not implement or mutate files in this turn.",
   "Do not ask follow-up questions or wait for confirmation; if scope is ambiguous, choose a reasonable default and state the assumption in the plan.",
   "When ready, create the final implementation plan.",
+  "In addition to writing the plan file, wrap only the final plan markdown in these exact tags in your reply:",
+  "<proposed_plan>",
+  "plan content",
+  "</proposed_plan>",
+  "Use at most one proposed_plan block. Keep the tags in English exactly as shown.",
 ].join("\n");
+
+// Cap on accumulated plan-turn assistant text held for tag extraction. Matches
+// the plan-file size ceiling scale; extraction only needs the tagged block.
+const DEVIN_PLAN_RESPONSE_TEXT_CAP = 512 * 1024;
 
 export interface DevinAdapterTimeouts {
   readonly turnIdleMs: number;
@@ -459,6 +474,24 @@ interface DevinSessionContext extends SynaraHarnessPolicyDeliveryState {
   // after pruning so only one previous turn's mappings survive.
   lastSettledTurnId: TurnId | undefined;
   lastPlanFingerprint: string | undefined;
+  // Validated `cognition.ai/planFilePath` captured from session setup metadata.
+  // Devin's harness maintains the plan markdown at this path during plan-mode
+  // turns; the file is the primary proposed-plan source at turn settle.
+  planFilePath: string | undefined;
+  // Assistant text accumulated during the active plan-mode turn (memory-capped),
+  // the fallback proposed-plan source via <proposed_plan> tag extraction.
+  activePlanResponseText: string;
+  // Concrete model UID the native session currently runs on. Initialized from
+  // the spawn-time resolution and advanced when a live in-session model switch
+  // is confirmed, so per-turn selections that change nothing cost no RPC.
+  activeNativeModel: string | undefined;
+  // Discovery inputs captured at session start so per-turn trait resolution
+  // reuses the same binary/environment instead of re-deriving them.
+  readonly discoveryBinaryPath: string;
+  readonly discoveryEnvironment: Readonly<Record<string, string>>;
+  // Mid-turn steering prompts in flight. Tracked so activity timestamps and
+  // teardown account for them; delivery failures surface as runtime warnings.
+  activeSteerRequests: number;
   lastTurnActivityAt: number | undefined;
   // Provider tool-call ids seen during a turn, mapped to that turn. A
   // backlogged consumer can process a queued ToolCallUpdated after the prompt
@@ -1965,6 +1998,64 @@ export function makeDevinAdapter(
         );
       });
 
+    // Emit the proposed plan for a settled plan-mode turn, at most once per
+    // turn. The harness-maintained plan file (`cognition.ai/planFilePath`) is
+    // the primary source; <proposed_plan> tags in the accumulated assistant
+    // text are the fallback for versions that never write the file. Never
+    // fails the turn: detection problems only log.
+    const emitDevinProposedPlan = (
+      ctx: DevinSessionContext,
+      turnId: TurnId,
+      interactionMode: ProviderInteractionMode | undefined,
+    ) =>
+      Effect.gen(function* () {
+        if (interactionMode !== "plan" || ctx.lastPlanFingerprint !== undefined) {
+          return;
+        }
+        let planMarkdown: string | undefined;
+        let source: "file" | "tags" | undefined;
+        let fileReadStatus: string | undefined;
+        if (ctx.planFilePath !== undefined) {
+          const fileResult = yield* readDevinPlanFile(ctx.planFilePath);
+          fileReadStatus = fileResult.status;
+          if (fileResult.status === "ok" && fileResult.planMarkdown.trim().length > 0) {
+            planMarkdown = fileResult.planMarkdown;
+            source = "file";
+          }
+        }
+        if (planMarkdown === undefined) {
+          const tagged = extractProposedPlanMarkdown(ctx.activePlanResponseText);
+          if (tagged !== undefined) {
+            planMarkdown = tagged;
+            source = "tags";
+          }
+        }
+        if (planMarkdown === undefined || source === undefined) {
+          yield* Effect.logDebug("devin.acp.plan_detection_none", {
+            threadId: ctx.threadId,
+            turnId,
+            hasPlanFilePath: ctx.planFilePath !== undefined,
+            fileReadStatus: fileReadStatus ?? null,
+            responseTextLength: ctx.activePlanResponseText.length,
+          });
+          return;
+        }
+        ctx.lastPlanFingerprint = planMarkdown;
+        yield* offerRuntimeEvent(ctx.lifecycleGeneration, {
+          type: "turn.proposed.completed",
+          ...(yield* makeEventStamp()),
+          provider: PROVIDER,
+          threadId: ctx.threadId,
+          turnId,
+          payload: { planMarkdown },
+          raw: {
+            source: "acp.jsonrpc",
+            method: `synara.devin.plan-${source}`,
+            payload: { source },
+          },
+        });
+      });
+
     const devinProviderRefsForAgent = (ctx: DevinSessionContext, agentId: string | undefined) =>
       agentId
         ? {
@@ -3047,6 +3138,9 @@ export function makeDevinAdapter(
               // restart can tell whether reloading it would honor `--model`.
               ...(nativeModel !== undefined ? { model: nativeModel } : {}),
             },
+            ...(devinSupportsMidTurnPrompts(started.initializeResult)
+              ? { supportsNativeTurnSteering: true }
+              : {}),
             createdAt: now,
             updatedAt: now,
           };
@@ -3074,6 +3168,12 @@ export function makeDevinAdapter(
             activePromptResolved: false,
             lastSettledTurnId: undefined,
             lastPlanFingerprint: undefined,
+            planFilePath: readDevinPlanFilePathFromSessionMeta(started.sessionSetupResult._meta),
+            activePlanResponseText: "",
+            activeNativeModel: nativeModel,
+            discoveryBinaryPath,
+            discoveryEnvironment: configuredEnvironment,
+            activeSteerRequests: 0,
             lastTurnActivityAt: undefined,
             turnToolCallIds: new Map(),
             turnInteractionModes: new Map(),
@@ -3611,6 +3711,13 @@ export function makeDevinAdapter(
                         : undefined;
                       if (isRenderableDevinAssistantDelta(event)) {
                         if (!parent) ctx.activeTurnHadAssistantContent = true;
+                        if (
+                          !parent &&
+                          ctx.activeInteractionMode === "plan" &&
+                          ctx.activePlanResponseText.length < DEVIN_PLAN_RESPONSE_TEXT_CAP
+                        ) {
+                          ctx.activePlanResponseText += event.text;
+                        }
                         if (scopedItemId !== undefined) {
                           ctx.activeAssistantItemsWithContent.add(scopedItemId);
                           ctx.assistantItemOwners.set(event.itemId ?? scopedItemId, {
@@ -4089,11 +4196,53 @@ export function makeDevinAdapter(
           });
         }
         const turnId = TurnId.makeUnsafe(crypto.randomUUID());
-        const model =
-          input.modelSelection?.provider === PROVIDER ? input.modelSelection.model : undefined;
+        const turnModelSelection =
+          input.modelSelection?.provider === PROVIDER ? input.modelSelection : undefined;
+        const model = turnModelSelection?.model;
         const interactionMode = resolveAcpTurnInteractionMode(input.interactionMode);
-        // Model selection rides the process-start `--model` flag; only the
-        // fail-closed mode gate applies per turn.
+
+        // Live in-session model switch: resolve the concrete UID the same way
+        // session start does, then apply it through the model config option.
+        // No-op when the selection resolves to the model already running, so
+        // unchanged per-turn selections cost no RPC. Failure is explicit: the
+        // turn never silently runs on the wrong model.
+        if (turnModelSelection !== undefined) {
+          const resolvedTurnModel = yield* resolveDevinStartModel({
+            explicitModel: undefined,
+            modelSelection: turnModelSelection,
+            discoverModels: () =>
+              discoverDevinModels(ctx.discoveryBinaryPath, {
+                ...(ctx.session.providerInstanceId
+                  ? { instanceId: ctx.session.providerInstanceId }
+                  : {}),
+                ...(Object.keys(ctx.discoveryEnvironment).length > 0
+                  ? { environment: ctx.discoveryEnvironment }
+                  : {}),
+              }),
+          });
+          if (resolvedTurnModel !== undefined && resolvedTurnModel !== ctx.activeNativeModel) {
+            yield* ctx.acp.setModel(resolvedTurnModel).pipe(
+              Effect.mapError(
+                (error) =>
+                  new ProviderAdapterValidationError({
+                    provider: PROVIDER,
+                    operation: "sendTurn",
+                    issue: `Devin could not switch the live session to model '${resolvedTurnModel}' (${error.message}). Start a new thread to use this model.`,
+                  }),
+              ),
+            );
+            ctx.activeNativeModel = resolvedTurnModel;
+            ctx.session = {
+              ...ctx.session,
+              resumeCursor: {
+                schemaVersion: DEVIN_RESUME_VERSION,
+                sessionId: ctx.acpSessionId,
+                model: resolvedTurnModel,
+              },
+            };
+          }
+        }
+
         yield* applyDevinSessionConfiguration({
           runtime: ctx.acp,
           runtimeMode: ctx.session.runtimeMode,
@@ -4205,6 +4354,7 @@ export function makeDevinAdapter(
         ctx.turnInteractionModes.set(turnId, interactionMode);
         ctx.activeInteractionMode = interactionMode;
         ctx.lastPlanFingerprint = undefined;
+        ctx.activePlanResponseText = "";
         ctx.lastTurnActivityAt = Date.now();
         ctx.devinStallWatchDetectedAt = undefined;
         ctx.devinSpawnStalls.clear();
@@ -4290,8 +4440,10 @@ export function makeDevinAdapter(
                 yield* waitForDevinQueuedTurnEventsDrained(ctx);
                 const hadAssistantContent = ctx.activeTurnHadAssistantContent;
                 const failedToolDetail = ctx.activeTurnFailedToolDetail;
+                const turnSettleInteractionMode = ctx.activeInteractionMode;
                 yield* cancelAgentGatewayTurn(ctx.gatewaySessionLease, turnId);
                 if (!settleDevinActiveTurn(ctx, turnId)) return;
+                yield* emitDevinProposedPlan(ctx, turnId, turnSettleInteractionMode);
                 const completedCost = finalizeAcpActiveTurnCost(ctx);
                 ctx.turns.push({ id: turnId, items: [{ prompt: promptParts, result }] });
                 const { lastError: _lastError, ...sessionWithoutLastError } = ctx.session;
@@ -4459,6 +4611,106 @@ export function makeDevinAdapter(
           );
           yield* emitDevinSubagentItemUpdate(ctx, current);
         }
+      });
+
+    const steerTurn: NonNullable<DevinAdapterShape["steerTurn"]> = (input, options) =>
+      Effect.gen(function* () {
+        const ctx = yield* requireSession(input.threadId);
+        const turnId = ctx.activeTurnId;
+        if (
+          ctx.session.supportsNativeTurnSteering !== true ||
+          turnId === undefined ||
+          (options?.expectedTurnId !== undefined && options.expectedTurnId !== turnId) ||
+          ctx.pendingTurnInterrupted ||
+          ctx.turnStarting ||
+          ctx.stopped
+        ) {
+          return yield* new ProviderAdapterValidationError({
+            provider: PROVIDER,
+            operation: "turn/steer.stale",
+            issue: "Devin has no active turn that supports live steering.",
+          });
+        }
+        const interactionMode = ctx.activeInteractionMode ?? "default";
+        const promptParts = yield* buildDevinPromptParts({
+          text: input.input,
+          attachments: input.attachments,
+          attachmentsDir: serverConfig.attachmentsDir,
+          interactionMode,
+          fileSystem,
+        });
+        if (promptParts.length === 0) {
+          return yield* new ProviderAdapterValidationError({
+            provider: PROVIDER,
+            operation: "turn/steer",
+            issue: "Steering requires non-empty text or attachments.",
+          });
+        }
+        const reportDeliveryFailure = (detail: string) =>
+          options?.onSteerDeliveryFailure?.(detail) ??
+          Effect.gen(function* () {
+            yield* offerRuntimeEvent(ctx.lifecycleGeneration, {
+              type: "runtime.warning",
+              ...(yield* makeEventStamp()),
+              provider: PROVIDER,
+              threadId: ctx.threadId,
+              turnId,
+              payload: {
+                message: "Devin could not deliver the steering message.",
+                detail,
+              },
+            });
+          });
+        ctx.activeSteerRequests += 1;
+        ctx.lastTurnActivityAt = Date.now();
+        // Only the ACP call is interruptible so a rejected send can report its
+        // outcome. The steering prompt continues the active turn; the turn's
+        // own prompt lifecycle stays owned by the original turn fiber.
+        yield* Effect.uninterruptibleMask((restore) =>
+          Effect.suspend(() =>
+            ctx.pendingTurnInterrupted || ctx.stopped || ctx.activeTurnId !== turnId
+              ? reportDeliveryFailure("The active turn ended before the steering message was sent.")
+              : restore(
+                  ctx.acp.prompt(
+                    {
+                      prompt: promptParts,
+                      _meta: buildDevinPromptMeta(interactionMode),
+                    },
+                    { continueActiveTurn: true },
+                  ),
+                ).pipe(
+                  Effect.catch((error) =>
+                    !ctx.pendingTurnInterrupted && !ctx.stopped && ctx.activeTurnId === turnId
+                      ? reportDeliveryFailure(error.message)
+                      : Effect.void,
+                  ),
+                ),
+          ),
+        ).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              ctx.activeSteerRequests -= 1;
+              if (ctx.activeTurnId === turnId) ctx.lastTurnActivityAt = Date.now();
+            }),
+          ),
+          Effect.forkIn(ctx.scope, { startImmediately: true }),
+        );
+        yield* offerRuntimeEvent(ctx.lifecycleGeneration, {
+          type: "turn.steered",
+          ...(yield* makeEventStamp()),
+          provider: PROVIDER,
+          threadId: ctx.threadId,
+          turnId,
+          payload: {
+            message: input.input ?? "",
+            target: "turn",
+          },
+        });
+        return {
+          threadId: input.threadId,
+          turnId,
+          resumeCursor: ctx.session.resumeCursor,
+        };
       });
 
     const interruptTurn: DevinAdapterShape["interruptTurn"] = (
@@ -5067,12 +5319,14 @@ export function makeDevinAdapter(
     return {
       provider: PROVIDER,
       capabilities: {
-        sessionModelSwitch: "restart-session",
+        sessionModelSwitch: "in-session",
         conversationRollback: "restart-session",
         supportsRuntimeModelList: true,
+        supportsTurnSteering: true,
       },
       startSession,
       sendTurn,
+      steerTurn,
       interruptTurn,
       stopTask,
       backgroundTask,

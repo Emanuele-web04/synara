@@ -565,3 +565,13 @@ export const makeDevinAcpRuntime = (
     );
     return ServiceMap.getUnsafe(acpContext, AcpSessionRuntime);
   });
+
+// Devin 3000.15.x advertises mid-turn prompt support in the initialize
+// capabilities metadata. When present, a `session/prompt` sent while a turn is
+// active is accepted and steers the ongoing turn instead of failing.
+export function devinSupportsMidTurnPrompts(initialize: Acp.InitializeResponse): boolean {
+  const meta = initialize.agentCapabilities?._meta;
+  return (
+    typeof meta === "object" && meta !== null && meta["cognition.ai/midTurnPrompts"] === true
+  );
+}
