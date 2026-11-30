@@ -539,6 +539,55 @@ describe("ComposerModelPicker", () => {
     },
   );
 
+  it("stands the effort bars on the trigger text's baseline at any UI font size", async () => {
+    useComposerDraftStore.getState().setModelSelection(THREAD_ID, {
+      provider: "codex",
+      model: GPT_5_5,
+      options: { reasoningEffort: "medium" },
+    });
+    const root = document.documentElement;
+    // Like the composer footer: a flex row that centers the trigger and the bars.
+    const screen = await render(
+      <div className="flex items-center">
+        <Harness showEffortBars />
+      </div>,
+    );
+    try {
+      const trigger = page.getByRole("button", { name: "Change model and reasoning" });
+      const bars = page.getByRole("slider", { name: "Reasoning effort" });
+      await expect.element(bars).toBeVisible();
+
+      const measure = () => {
+        // A zero-height inline-block sits on its line's baseline, so its bottom is it.
+        const label = trigger.element().querySelector("[data-composer-model-label]")!;
+        const probe = document.createElement("span");
+        probe.style.display = "inline-block";
+        label.append(probe);
+        const baseline = probe.getBoundingClientRect().bottom;
+        probe.remove();
+        const barBottoms = Array.from(
+          bars.element().querySelectorAll("[data-effort-level-index] span.bg-current"),
+          (bar) => bar.getBoundingClientRect().bottom,
+        );
+        return { baseline, barBottoms };
+      };
+
+      for (const fontSize of ["12px", "17px"]) {
+        root.style.setProperty("--app-font-size-ui-sm", fontSize);
+        await new Promise(requestAnimationFrame);
+        const { baseline, barBottoms } = measure();
+        // GPT-5.5: Low, Medium, High, Extra High.
+        expect(barBottoms).toHaveLength(4);
+        for (const bottom of barBottoms) {
+          expect(Math.abs(bottom - baseline)).toBeLessThanOrEqual(0.5);
+        }
+      }
+    } finally {
+      root.style.removeProperty("--app-font-size-ui-sm");
+      await screen.unmount();
+    }
+  });
+
   it("leaves wheel scrolling alone elsewhere in the slider menu", async () => {
     const screen = await mountPicker({ effortControl: "slider" }, { reasoningEffort: "medium" });
     try {

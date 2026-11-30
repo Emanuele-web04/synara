@@ -166,16 +166,23 @@ function ComposerEffortBarsSlider(
             data-filled={levelIndex <= filledThroughIndex ? "" : undefined}
             className="flex w-1.5 items-center justify-center"
           >
-            <span className="flex h-3 w-[3px] items-end">
-              <span
-                className={cn(
-                  "w-full rounded-[1px] bg-current",
-                  levelIndex > filledThroughIndex && "opacity-25",
-                )}
-                style={{
-                  height: `${MIN_BAR_HEIGHT_PERCENT + ((100 - MIN_BAR_HEIGHT_PERCENT) * levelIndex) / lastIndex}%`,
-                }}
-              />
+            {/* The bars stand on the trigger text's baseline, like a glyph in "6 Astra
+                Medium": a zero-width strut in the trigger's type gives this line box the
+                same baseline at any UI font size, and the bar box (no text of its own)
+                aligns its bottom edge to it. */}
+            <span className="inline-flex items-baseline text-ui-sm">
+              <span>{"​"}</span>
+              <span className="flex h-2.5 w-[3px] items-end">
+                <span
+                  className={cn(
+                    "w-full rounded-[1px] bg-current",
+                    levelIndex > filledThroughIndex && "opacity-25",
+                  )}
+                  style={{
+                    height: `${MIN_BAR_HEIGHT_PERCENT + ((100 - MIN_BAR_HEIGHT_PERCENT) * levelIndex) / lastIndex}%`,
+                  }}
+                />
+              </span>
             </span>
           </span>
         ))}
