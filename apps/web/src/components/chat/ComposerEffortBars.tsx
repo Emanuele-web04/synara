@@ -1,31 +1,25 @@
 // FILE: ComposerEffortBars.tsx
 // Purpose: Rising bars beside the composer model trigger that show the reasoning effort and
-//   change it: the mouse wheel steps it, a click sets a level, the arrow keys step it.
+//   change it: the mouse wheel steps it, a click sets a level, the arrow keys step it, and
+//   hovering a bar previews its level.
 // Layer: Chat composer presentation
-// Depends on: composer trait ladder/step planning, the trait commit hook, and the shared tooltip.
+// Depends on: composer trait ladder/step planning, the trait commit hook, the shared effort
+//   wheel hook, and the shared tooltip.
 
 import type { ProviderInstanceId, ProviderKind, ThreadId } from "@synara/contracts";
-import {
-  type KeyboardEvent,
-  type MouseEvent,
-  useEffect,
-  useEffectEvent,
-  useRef,
-  useState,
-} from "react";
+import { type KeyboardEvent, type MouseEvent, type PointerEvent, useRef, useState } from "react";
 
 import { useTranslation } from "~/i18n";
 import { CheckIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import type { ProviderOptions } from "../../providerModelOptions";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { resolveEffortSliderKeyIndex } from "./ComposerEffortBars.logic";
 import {
-  accumulateEffortWheel,
-  type EffortWheelState,
-  INITIAL_EFFORT_WHEEL_STATE,
-  resolveEffortSliderKeyIndex,
-} from "./ComposerEffortBars.logic";
-import { COMPOSER_MUTED_ACCENT_TEXT_CLASS_NAME } from "./composerPickerStyles";
+  COMPOSER_MUTED_ACCENT_TEXT_CLASS_NAME,
+  COMPOSER_PICKER_MENU_OPTION_HIGHLIGHT_CLASS_NAME,
+  COMPOSER_PICKER_OPTION_RADIUS_CLASS_NAME,
+} from "./composerPickerStyles";
 import {
   type ComposerEffortChangePlan,
   type ComposerOrderedEffortLadder,
@@ -35,6 +29,7 @@ import {
   resolveComposerOrderedEffortLadder,
 } from "./composerTraits";
 import { useComposerTraitCommit } from "./useComposerTraitCommit";
+import { useEffortWheelStep } from "./useEffortWheelStep";
 
 type ComposerEffortBarsProps = {
   provider: ProviderKind;
@@ -70,36 +65,30 @@ function ComposerEffortBarsSlider(
     model: props.model,
     modelOptions: props.modelOptions,
   });
-  const sliderRef = useRef<HTMLSpanElement | null>(null);
-  const wheelStateRef = useRef<EffortWheelState>(INITIAL_EFFORT_WHEEL_STATE);
   // Controlled so wheel stepping can show the ladder before the hover delay runs out.
   const [isLadderOpen, setIsLadderOpen] = useState(false);
+  // The bar under the pointer, shown star-rating style until the pointer leaves. Visual
+  // only: aria-valuenow and the store keep the committed level.
+  const [previewIndex, setPreviewIndex] = useState<number | null>(null);
+  // Last bar the pointer was over, so a wheel step that cleared the preview stays cleared
+  // until the pointer reaches another bar.
+  const hoveredIndexRef = useRef<number | null>(null);
 
   const commitPlan = (plan: ComposerEffortChangePlan | null) => {
     if (plan?.kind === "options") commitTrait(plan.patch);
   };
 
-  const handleWheel = useEffectEvent((event: WheelEvent) => {
-    // Pinch-zoom arrives as ctrl+wheel; leave it to the browser.
-    if (event.ctrlKey || event.deltaY === 0) return;
-    // Only this element listens, so the page scrolls normally everywhere else.
-    event.preventDefault();
-    if (props.disabled) return;
-    setIsLadderOpen(true);
-    const step = accumulateEffortWheel(wheelStateRef.current, event);
-    wheelStateRef.current = step.state;
-    if (step.direction === null) return;
-    commitPlan(planComposerEffortStep({ provider, selection, prompt, direction: step.direction }));
+  const sliderRef = useEffortWheelStep<HTMLSpanElement>({
+    disabled: props.disabled,
+    onWheel: () => {
+      setIsLadderOpen(true);
+      // The wheel moves the committed level; a leftover preview would contradict it.
+      setPreviewIndex(null);
+    },
+    onStep: (direction) => {
+      commitPlan(planComposerEffortStep({ provider, selection, prompt, direction }));
+    },
   });
-
-  useEffect(() => {
-    const slider = sliderRef.current;
-    if (!slider) return;
-    // React's onWheel is passive and cannot cancel the scroll, so listen natively.
-    const listener = (event: WheelEvent) => handleWheel(event);
-    slider.addEventListener("wheel", listener, { passive: false });
-    return () => slider.removeEventListener("wheel", listener);
-  }, []);
 
   const setLevel = (index: number) => {
     commitPlan(planComposerEffortSetIndex({ provider, selection, prompt, index }));
@@ -107,9 +96,22 @@ function ComposerEffortBarsSlider(
 
   const handleClick = (event: MouseEvent<HTMLSpanElement>) => {
     if (props.disabled) return;
-    const bar = (event.target as Element).closest(`[${LEVEL_INDEX_ATTRIBUTE}]`);
-    const index = Number(bar?.getAttribute(LEVEL_INDEX_ATTRIBUTE));
-    if (bar && Number.isInteger(index)) setLevel(index);
+    const index = resolveBarIndex(event.target);
+    if (index !== null) setLevel(index);
+  };
+
+  const handlePointerMove = (event: PointerEvent<HTMLSpanElement>) => {
+    // Touch has no hover; a tap commits through the click.
+    if (props.disabled || event.pointerType === "touch") return;
+    const index = resolveBarIndex(event.target);
+    if (index === null || index === hoveredIndexRef.current) return;
+    hoveredIndexRef.current = index;
+    setPreviewIndex(index);
+  };
+
+  const handlePointerLeave = () => {
+    hoveredIndexRef.current = null;
+    setPreviewIndex(null);
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLSpanElement>) => {
@@ -123,6 +125,8 @@ function ComposerEffortBarsSlider(
   const { levels, index } = ladder;
   const activeLabel = levels[index]?.label ?? "";
   const lastIndex = levels.length - 1;
+  const shownPreviewIndex = props.disabled ? null : previewIndex;
+  const filledThroughIndex = shownPreviewIndex ?? index;
 
   return (
     <Tooltip open={isLadderOpen} onOpenChange={setIsLadderOpen}>
@@ -141,8 +145,11 @@ function ComposerEffortBarsSlider(
             aria-orientation="horizontal"
             aria-disabled={props.disabled ? true : undefined}
             data-slot="composer-effort-bars"
+            data-previewing={shownPreviewIndex === null ? undefined : ""}
             onClick={handleClick}
             onKeyDown={handleKeyDown}
+            onPointerMove={handlePointerMove}
+            onPointerLeave={handlePointerLeave}
             className={cn(
               "-ms-1 inline-flex h-7 shrink-0 cursor-default items-stretch rounded-md px-0.5 outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--color-border-focus)]/60",
               COMPOSER_MUTED_ACCENT_TEXT_CLASS_NAME,
@@ -156,14 +163,14 @@ function ComposerEffortBarsSlider(
             key={level.value}
             aria-hidden="true"
             {...{ [LEVEL_INDEX_ATTRIBUTE]: levelIndex }}
-            data-filled={levelIndex <= index ? "" : undefined}
+            data-filled={levelIndex <= filledThroughIndex ? "" : undefined}
             className="flex w-1.5 items-center justify-center"
           >
             <span className="flex h-3 w-[3px] items-end">
               <span
                 className={cn(
                   "w-full rounded-[1px] bg-current",
-                  levelIndex > index && "opacity-25",
+                  levelIndex > filledThroughIndex && "opacity-25",
                 )}
                 style={{
                   height: `${MIN_BAR_HEIGHT_PERCENT + ((100 - MIN_BAR_HEIGHT_PERCENT) * levelIndex) / lastIndex}%`,
@@ -185,8 +192,12 @@ function ComposerEffortBarsSlider(
                 <span
                   key={level.value}
                   data-active-level={isActive ? "" : undefined}
+                  // The hovered bar's row lights up like a hovered menu item.
+                  data-highlighted={levelIndex === shownPreviewIndex ? "" : undefined}
                   className={cn(
-                    "flex items-center gap-1.5 pe-1 text-ui-sm leading-5",
+                    "-mx-1 flex items-center gap-1.5 ps-1 pe-2 text-ui-sm leading-5",
+                    COMPOSER_PICKER_OPTION_RADIUS_CLASS_NAME,
+                    COMPOSER_PICKER_MENU_OPTION_HIGHLIGHT_CLASS_NAME,
                     !isActive && "text-muted-foreground",
                   )}
                 >
@@ -202,4 +213,12 @@ function ComposerEffortBarsSlider(
       </TooltipPopup>
     </Tooltip>
   );
+}
+
+// Ladder index of the bar an event landed on, or null when it missed every bar.
+function resolveBarIndex(target: EventTarget | null): number | null {
+  if (!(target instanceof Element)) return null;
+  const bar = target.closest(`[${LEVEL_INDEX_ATTRIBUTE}]`);
+  const index = Number(bar?.getAttribute(LEVEL_INDEX_ATTRIBUTE));
+  return bar && Number.isInteger(index) ? index : null;
 }

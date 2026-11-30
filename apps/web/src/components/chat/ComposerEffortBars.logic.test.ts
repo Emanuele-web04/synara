@@ -6,6 +6,7 @@ import {
   type EffortWheelState,
   INITIAL_EFFORT_WHEEL_STATE,
   resolveEffortSliderKeyIndex,
+  stepEffortLadderIndex,
 } from "./ComposerEffortBars.logic";
 
 function wheel(deltaY: number, timeStamp: number, deltaMode = 0) {
@@ -46,6 +47,22 @@ describe("accumulateEffortWheel", () => {
     });
     expect(accumulateEffortWheel(partial, wheel(-1, 1_000)).direction).toBeNull();
     expect(accumulateEffortWheel(partial, wheel(-1, 16)).direction).toBe(1);
+  });
+});
+
+describe("stepEffortLadderIndex", () => {
+  it("moves one level up or down", () => {
+    expect(stepEffortLadderIndex(1, 1, 4)).toBe(2);
+    expect(stepEffortLadderIndex(1, -1, 4)).toBe(0);
+  });
+
+  it("clamps at both ends", () => {
+    expect(stepEffortLadderIndex(3, 1, 4)).toBe(3);
+    expect(stepEffortLadderIndex(0, -1, 4)).toBe(0);
+  });
+
+  it("has no step on an empty ladder", () => {
+    expect(stepEffortLadderIndex(0, 1, 0)).toBeNull();
   });
 });
 

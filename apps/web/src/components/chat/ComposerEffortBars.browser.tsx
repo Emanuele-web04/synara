@@ -110,6 +110,16 @@ function ladderRows(): string[] | null {
   );
 }
 
+function filledBars(): boolean[] {
+  return bars().map((bar) => bar.hasAttribute("data-filled"));
+}
+
+// The ladder row lit like a hovered menu item, or null when none is.
+function highlightedLadderRow(): string | null {
+  const row = document.querySelector('[data-slot="composer-effort-ladder"] > [data-highlighted]');
+  return row?.textContent ?? null;
+}
+
 function storedReasoningEffort(): string | undefined {
   const options = useComposerDraftStore.getState().draftsByThreadId[THREAD_ID]
     ?.modelSelectionByProvider?.codex?.options as CodexModelOptions | undefined;
@@ -205,6 +215,73 @@ describe("ComposerEffortBars", () => {
       expect(storedReasoningEffort()).toBe("low");
       await expect.element(modelTrigger().getByText("Low", { exact: true })).toBeVisible();
       expect(page.getByRole("searchbox", { name: "Search models" }).elements()).toHaveLength(0);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("previews the hovered bar's level and restores the committed fill on leave", async () => {
+    const screen = await mountBars(GPT_5_5, { reasoningEffort: "medium" });
+    try {
+      expect(filledBars()).toEqual([true, true, false, false]);
+
+      await userEvent.hover(bars()[3]!);
+      await expect.poll(filledBars).toEqual([true, true, true, true]);
+      // The 4th row from the bottom lights up; the check stays on the committed level.
+      await expect.poll(ladderRows).toEqual(["Extra High", "High", "*Medium", "Low"]);
+      await expect.poll(highlightedLadderRow).toBe("Extra High");
+      const highlighted = document.querySelector<HTMLElement>(
+        '[data-slot="composer-effort-ladder"] > [data-highlighted]',
+      )!;
+      expect(getComputedStyle(highlighted).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+      // Visual only: assistive tech and the store keep the committed level.
+      await expect.element(effortSlider()).toHaveAttribute("aria-valuenow", "2");
+      expect(storedReasoningEffort()).toBe("medium");
+
+      await userEvent.hover(bars()[0]!);
+      await expect.poll(filledBars).toEqual([true, false, false, false]);
+      await expect.poll(highlightedLadderRow).toBe("Low");
+
+      await userEvent.unhover(effortSlider());
+      await expect.poll(filledBars).toEqual([true, true, false, false]);
+      expect(effortSlider().element().hasAttribute("data-previewing")).toBe(false);
+      expect(storedReasoningEffort()).toBe("medium");
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("commits the hovered bar on click, leaving the preview in step with it", async () => {
+    const screen = await mountBars(GPT_5_5, { reasoningEffort: "medium" });
+    try {
+      await userEvent.hover(bars()[3]!);
+      await expect.poll(highlightedLadderRow).toBe("Extra High");
+      await userEvent.click(bars()[3]!);
+      await expect.element(effortSlider()).toHaveAttribute("aria-valuenow", "4");
+      expect(storedReasoningEffort()).toBe("xhigh");
+      await expect.poll(ladderRows).toEqual(["*Extra High", "High", "Medium", "Low"]);
+      expect(filledBars()).toEqual([true, true, true, true]);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("clears the preview on a wheel step until the pointer reaches another bar", async () => {
+    const screen = await mountBars(GPT_5_5, { reasoningEffort: "medium" });
+    try {
+      await userEvent.hover(bars()[3]!);
+      await expect.poll(filledBars).toEqual([true, true, true, true]);
+
+      expect(wheelOver(bars()[3]!, 100)).toBe(true);
+      await expect.element(effortSlider()).toHaveAttribute("aria-valuetext", "Low");
+      await expect.poll(filledBars).toEqual([true, false, false, false]);
+      await expect.poll(highlightedLadderRow).toBeNull();
+      await expect.poll(ladderRows).toEqual(["Extra High", "High", "Medium", "*Low"]);
+
+      await userEvent.hover(bars()[2]!);
+      await expect.poll(filledBars).toEqual([true, true, true, false]);
+      await expect.poll(highlightedLadderRow).toBe("High");
+      expect(storedReasoningEffort()).toBe("low");
     } finally {
       await screen.unmount();
     }

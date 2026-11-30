@@ -101,6 +101,7 @@ type HarnessProps = {
   onProviderModelChange?: React.ComponentProps<typeof ComposerModelPicker>["onProviderModelChange"];
   onRefreshModels?: React.ComponentProps<typeof ComposerModelPicker>["onRefreshModels"];
   collapseAccountName?: boolean;
+  showEffortBars?: boolean;
 };
 
 function Harness(props: HarnessProps) {
@@ -137,6 +138,7 @@ function Harness(props: HarnessProps) {
       onProviderModelChange={props.onProviderModelChange ?? vi.fn()}
       {...(props.onRefreshModels ? { onRefreshModels: props.onRefreshModels } : {})}
       {...(props.collapseAccountName ? { collapseAccountName: true } : {})}
+      {...(props.showEffortBars === undefined ? {} : { showEffortBars: props.showEffortBars })}
       threadId={THREAD_ID}
       modelOptions={modelOptions?.codex}
       prompt={prompt}
@@ -161,6 +163,22 @@ async function mountPicker(
   const screen = await render(<Harness {...harnessProps} />);
   await page.getByRole("button", { name: "Change model and reasoning" }).click();
   return screen;
+}
+
+// Returns whether the event was cancelled, i.e. the menu was kept from scrolling.
+function wheelOver(element: Element, deltaY: number): boolean {
+  const event = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY });
+  element.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
+function menuSliderTrack(): HTMLElement {
+  return document.querySelector<HTMLElement>('[role="menu"] [data-slot="slider-track"]')!;
+}
+
+function stickyCodexEffort(): unknown {
+  const options = useComposerDraftStore.getState().stickyModelSelectionByProvider.codex?.options;
+  return (options as CodexModelOptions | undefined)?.reasoningEffort;
 }
 
 function readStoredStars(): unknown {
@@ -477,6 +495,64 @@ describe("ComposerModelPicker", () => {
         provider: "codex",
         options: { reasoningEffort: "high" },
       });
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it.each([true, false])(
+    "steps the menu effort slider one level per wheel notch and clamps (bars %s)",
+    async (showEffortBars) => {
+      const screen = await mountPicker(
+        { effortControl: "slider", showEffortBars },
+        { reasoningEffort: "medium" },
+      );
+      try {
+        const slider = page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" });
+        await expect.element(slider).toHaveAttribute("aria-valuetext", "Medium");
+
+        for (const expected of ["High", "Extra High", "Extra High"]) {
+          expect(wheelOver(menuSliderTrack(), -100)).toBe(true);
+          await expect.element(slider).toHaveAttribute("aria-valuetext", expected);
+        }
+        expect(stickyCodexEffort()).toBe("xhigh");
+
+        for (const expected of ["High", "Medium", "Low", "Low"]) {
+          expect(wheelOver(menuSliderTrack(), 100)).toBe(true);
+          await expect.element(slider).toHaveAttribute("aria-valuetext", expected);
+        }
+        expect(stickyCodexEffort()).toBe("low");
+
+        // Pinch-zoom passes through untouched.
+        const pinch = new WheelEvent("wheel", {
+          bubbles: true,
+          cancelable: true,
+          deltaY: -100,
+          ctrlKey: true,
+        });
+        menuSliderTrack().dispatchEvent(pinch);
+        expect(pinch.defaultPrevented).toBe(false);
+        await expect.element(slider).toHaveAttribute("aria-valuetext", "Low");
+      } finally {
+        await screen.unmount();
+      }
+    },
+  );
+
+  it("leaves wheel scrolling alone elsewhere in the slider menu", async () => {
+    const screen = await mountPicker({ effortControl: "slider" }, { reasoningEffort: "medium" });
+    try {
+      const slider = page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" });
+      await expect.element(slider).toHaveAttribute("aria-valuetext", "Medium");
+      const effortBefore = stickyCodexEffort();
+      const modelRow = page.getByRole("menuitem", { name: /GPT-5\.4/u }).element();
+      const cardLabel = page.getByRole("menu").getByText("Medium", { exact: true }).element();
+      for (const outside of [modelRow, cardLabel]) {
+        expect(wheelOver(outside, -100)).toBe(false);
+        expect(wheelOver(outside, 100)).toBe(false);
+      }
+      await expect.element(slider).toHaveAttribute("aria-valuetext", "Medium");
+      expect(stickyCodexEffort()).toBe(effortBefore);
     } finally {
       await screen.unmount();
     }
