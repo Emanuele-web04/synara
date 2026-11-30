@@ -42,7 +42,43 @@ export interface DevinAcpRuntimeSettings {
   readonly binaryPath?: string;
   readonly environment?: Readonly<Record<string, string>>;
   readonly model?: string;
+  readonly execution?: "local" | "cloud";
+  readonly processModel?: "in-process" | "daemon";
+  readonly agentType?: "default" | "review" | "codemap" | "summarizer";
+  readonly sandbox?: boolean;
+  readonly refusalFallback?: ReadonlyArray<string>;
+  readonly verbosity?: "quiet" | "compact" | "detailed" | "verbose";
 }
+
+/**
+ * Static spawn combinations the Devin CLI cannot honor. Returns a
+ * human-readable issue, or undefined when the configuration is spawnable.
+ * Evidence: `devin acp --help` states `--agent-type` and `--model` only apply
+ * to the local agent under `--cloud`, and `--process-model` controls where
+ * local agents run.
+ */
+export function validateDevinAcpSpawnConfig(
+  devinSettings: DevinAcpRuntimeSettings | null | undefined,
+): string | undefined {
+  if (devinSettings?.execution !== "cloud") return undefined;
+  if (devinSettings.agentType !== undefined && devinSettings.agentType !== "default") {
+    return `Devin Cloud ignores --agent-type ("${devinSettings.agentType}"); remove the agent type or use a local execution target.`;
+  }
+  if (devinSettings.processModel !== undefined) {
+    return `Devin Cloud sessions do not use a local process model ("${devinSettings.processModel}"); remove it or use a local execution target.`;
+  }
+  if (devinSettings.sandbox === true) {
+    return "Devin Cloud sessions run remotely; the local exec sandbox does not apply. Remove the sandbox setting or use a local execution target.";
+  }
+  return undefined;
+}
+
+const DEVIN_VERBOSITY_LEVELS: Record<string, string> = {
+  quiet: "0",
+  compact: "1",
+  detailed: "2",
+  verbose: "3",
+} as const;
 
 export interface DevinAcpRuntimeInput extends Omit<
   AcpSessionRuntimeOptions,
@@ -374,9 +410,29 @@ export function buildDevinAcpSpawnInput(
   // the session itself needs no permission-mode flag to keep that flow intact.
   void runtimeMode;
   const args = ["acp"];
+  const isCloud = devinSettings?.execution === "cloud";
   const model = devinSettings?.model?.trim();
-  if (model) {
+  // `--model` is documented as ignored under `--cloud`; cloud model selection,
+  // when the cloud session advertises it, happens live through config options.
+  if (model && !isCloud) {
     args.push("--model", model);
+  }
+  if (isCloud) {
+    args.push("--cloud");
+  }
+  const processModel = devinSettings?.processModel;
+  if (processModel) {
+    args.push("--process-model", processModel);
+  }
+  const agentType = devinSettings?.agentType;
+  if (agentType && agentType !== "default") {
+    args.push("--agent-type", agentType);
+  }
+  for (const fallback of devinSettings?.refusalFallback ?? []) {
+    const trimmed = fallback.trim();
+    if (trimmed) {
+      args.push("--refusal-fallback", trimmed);
+    }
   }
 
   // Use the CLI's canonical environment names when the profile supplies aliases.
@@ -386,6 +442,12 @@ export function buildDevinAcpSpawnInput(
   const overrides: NodeJS.ProcessEnv = {
     ...(apiKey ? { WINDSURF_API_KEY: apiKey } : {}),
     ...(apiServerUrl ? { WINDSURF_API_SERVER_URL: apiServerUrl } : {}),
+    // `devin acp` accepts neither `--sandbox` nor `--verbosity`; the CLI reads
+    // both from the environment.
+    ...(devinSettings?.sandbox === true ? { DEVIN_SANDBOX: "1" } : {}),
+    ...(devinSettings?.verbosity !== undefined
+      ? { DEVIN_VERBOSITY: DEVIN_VERBOSITY_LEVELS[devinSettings.verbosity] ?? "1" }
+      : {}),
   };
 
   return {

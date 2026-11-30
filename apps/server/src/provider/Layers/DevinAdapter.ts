@@ -153,6 +153,7 @@ import {
   makeDevinAcpRuntime,
   resolveDevinBinaryPath,
   runDevinAcpCompactionCommand,
+  validateDevinAcpSpawnConfig,
   type DevinAcpRuntimeSettings,
 } from "../acp/DevinAcpSupport.ts";
 import { isAcpStartupTimeoutError, type AcpSessionRuntimeShape } from "../acp/AcpSessionRuntime.ts";
@@ -724,13 +725,21 @@ function readDevinProviderStartOptions(providerOptions: unknown):
   | {
       readonly binaryPath?: string;
       readonly environment?: Readonly<Record<string, string>>;
+      readonly execution?: "local" | "cloud";
+      readonly processModel?: "in-process" | "daemon";
+      readonly agentType?: "default" | "review" | "codemap" | "summarizer";
+      readonly permissionMode?: "auto" | "accept-edits" | "smart" | "dangerous";
+      readonly sandbox?: boolean;
+      readonly refusalFallback?: ReadonlyArray<string>;
+      readonly verbosity?: "quiet" | "compact" | "detailed" | "verbose";
     }
   | undefined {
   if (!isRecord(providerOptions) || !isRecord(providerOptions.devin)) {
     return undefined;
   }
-  const binaryPath = providerOptions.devin.binaryPath;
-  const rawEnvironment = providerOptions.devin.environment;
+  const devin = providerOptions.devin;
+  const binaryPath = devin.binaryPath;
+  const rawEnvironment = devin.environment;
   const environment = isRecord(rawEnvironment)
     ? Object.fromEntries(
         Object.entries(rawEnvironment).filter(
@@ -738,9 +747,41 @@ function readDevinProviderStartOptions(providerOptions: unknown):
         ),
       )
     : undefined;
+  const execution = devin.execution;
+  const processModel = devin.processModel;
+  const agentType = devin.agentType;
+  const permissionMode = devin.permissionMode;
+  const verbosity = devin.verbosity;
+  const refusalFallback = Array.isArray(devin.refusalFallback)
+    ? devin.refusalFallback.filter(
+        (entry): entry is string => typeof entry === "string" && entry.trim().length > 0,
+      )
+    : undefined;
   return {
     ...(typeof binaryPath === "string" ? { binaryPath } : {}),
     ...(environment && Object.keys(environment).length > 0 ? { environment } : {}),
+    ...(execution === "local" || execution === "cloud" ? { execution } : {}),
+    ...(processModel === "in-process" || processModel === "daemon" ? { processModel } : {}),
+    ...(agentType === "default" ||
+    agentType === "review" ||
+    agentType === "codemap" ||
+    agentType === "summarizer"
+      ? { agentType }
+      : {}),
+    ...(permissionMode === "auto" ||
+    permissionMode === "accept-edits" ||
+    permissionMode === "smart" ||
+    permissionMode === "dangerous"
+      ? { permissionMode }
+      : {}),
+    ...(devin.sandbox === true ? { sandbox: true } : {}),
+    ...(refusalFallback && refusalFallback.length > 0 ? { refusalFallback } : {}),
+    ...(verbosity === "quiet" ||
+    verbosity === "compact" ||
+    verbosity === "detailed" ||
+    verbosity === "verbose"
+      ? { verbosity }
+      : {}),
   };
 }
 
@@ -2565,7 +2606,32 @@ export function makeDevinAdapter(
             ...(Object.keys(configuredEnvironment).length > 0
               ? { environment: configuredEnvironment }
               : {}),
+            ...(providerDevinOptions?.execution !== undefined
+              ? { execution: providerDevinOptions.execution }
+              : {}),
+            ...(providerDevinOptions?.processModel !== undefined
+              ? { processModel: providerDevinOptions.processModel }
+              : {}),
+            ...(providerDevinOptions?.agentType !== undefined
+              ? { agentType: providerDevinOptions.agentType }
+              : {}),
+            ...(providerDevinOptions?.sandbox === true ? { sandbox: true } : {}),
+            ...(providerDevinOptions?.refusalFallback !== undefined
+              ? { refusalFallback: providerDevinOptions.refusalFallback }
+              : {}),
+            ...(providerDevinOptions?.verbosity !== undefined
+              ? { verbosity: providerDevinOptions.verbosity }
+              : {}),
           };
+
+          const spawnConfigIssue = validateDevinAcpSpawnConfig(effectiveDevinSettings);
+          if (spawnConfigIssue !== undefined) {
+            return yield* new ProviderAdapterValidationError({
+              provider: PROVIDER,
+              operation: "session/start",
+              issue: spawnConfigIssue,
+            });
+          }
 
           // `devin acp --model` only applies to new sessions: session/load keeps
           // the model the native session was created with. Reloading a session
