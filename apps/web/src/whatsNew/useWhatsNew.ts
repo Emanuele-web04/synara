@@ -13,6 +13,7 @@ import { useEffect, useRef, useState } from "react";
 import { APP_VERSION } from "../branding";
 import { useAnnouncementSheetSlot } from "../components/announcementSheetSlot";
 import { useLocalStorage } from "../hooks/useLocalStorage";
+import { useStore } from "../store";
 import {
   compareVersions,
   resolveWhatsNewState,
@@ -22,6 +23,9 @@ import {
 } from "./logic";
 
 const WHATS_NEW_STORAGE_KEY = "synara:whats-new:v1";
+// Keep the ~342 KB release-notes catalog off the critical startup path until
+// the workspace has hydrated and painted.
+const WHATS_NEW_LOAD_AFTER_HYDRATION_DELAY_MS = 1_000;
 
 // Using an Option<string> via Schema.NullOr keeps the "never seen" sentinel
 // explicit on disk. Omitting the field (undefined) would round-trip poorly
@@ -100,18 +104,33 @@ export function useWhatsNew(options?: {
     providedEntries === undefined &&
     initialLastSeenVersion !== null &&
     compareVersions(currentVersion, initialLastSeenVersion) > 0;
+  const threadsHydrated = useStore((store) => store.threadsHydrated);
   const [loadedEntries, setLoadedEntries] = useState<readonly WhatsNewEntry[] | null>(null);
 
   useEffect(() => {
-    if (!needsAsyncEntries || loadedEntries !== null) return;
+    if (!needsAsyncEntries || !threadsHydrated || loadedEntries !== null) return;
     let cancelled = false;
-    void import("./entries").then(({ WHATS_NEW_ENTRIES }) => {
-      if (!cancelled) setLoadedEntries(WHATS_NEW_ENTRIES);
-    });
+    let idleCallbackId: number | null = null;
+    const loadEntries = () => {
+      void import("./entries").then(({ WHATS_NEW_ENTRIES }) => {
+        if (!cancelled) setLoadedEntries(WHATS_NEW_ENTRIES);
+      });
+    };
+    const timeoutId = setTimeout(() => {
+      if (typeof requestIdleCallback === "function") {
+        idleCallbackId = requestIdleCallback(loadEntries, { timeout: 2_000 });
+        return;
+      }
+      loadEntries();
+    }, WHATS_NEW_LOAD_AFTER_HYDRATION_DELAY_MS);
     return () => {
       cancelled = true;
+      clearTimeout(timeoutId);
+      if (idleCallbackId !== null && typeof cancelIdleCallback === "function") {
+        cancelIdleCallback(idleCallbackId);
+      }
     };
-  }, [needsAsyncEntries, loadedEntries]);
+  }, [needsAsyncEntries, threadsHydrated, loadedEntries]);
 
   const effectiveEntries = providedEntries ?? loadedEntries;
   const initialState: WhatsNewState =

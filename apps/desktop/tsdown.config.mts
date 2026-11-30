@@ -36,6 +36,16 @@ const migrationRuntimeSourceDigest = createHash("sha256")
   .update(migrationRuntimeSource, "utf8")
   .digest("hex");
 
+// Effect and its pure-JS dependencies are bundled into main.js: loading Effect
+// file-by-file adds ~270 CJS module loads (~85 ms) on every desktop launch, and
+// bundling lets unused Effect submodules tree-shake out. Safe because nothing
+// left external in desktop node_modules imports Effect at runtime.
+const BUNDLED_RUNTIME_PACKAGES = ["effect", "@standard-schema/spec", "fast-check", "pure-rand"];
+
+function isBundledRuntimePackage(id: string): boolean {
+  return BUNDLED_RUNTIME_PACKAGES.some((name) => id === name || id.startsWith(`${name}/`));
+}
+
 const shared = {
   format: "cjs" as const,
   outDir: "dist-electron",
@@ -52,12 +62,18 @@ export default defineConfig([
     // Electron exposes this builtin only at runtime; keeping it external avoids
     // asking Rolldown to resolve a package that intentionally does not exist.
     external: ["original-fs"],
+    // `effect` imports `yaml` in ConfigProvider; its bindings are tree-shaken out,
+    // so mark the unused external side-effect-free rather than keeping a dead require.
+    treeshake: {
+      moduleSideEffects: [{ test: /^yaml$/u, external: true, sideEffects: false }],
+    },
     define: {
       __SYNARA_WINDOWS_UPDATER_PUBLISHER__: JSON.stringify(windowsUpdaterPublisher),
       __SYNARA_STABLE_ACCOUNT_URL__: JSON.stringify(stableAccountUrl?.origin ?? ""),
       __SYNARA_MIGRATION_RUNTIME_SOURCE_DIGEST__: JSON.stringify(migrationRuntimeSourceDigest),
     },
-    noExternal: (id) => id.startsWith("@synara/"),
+    noExternal: (id) => id.startsWith("@synara/") || isBundledRuntimePackage(id),
+    inlineOnly: false,
   },
   {
     ...shared,

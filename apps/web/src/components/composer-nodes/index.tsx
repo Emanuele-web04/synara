@@ -21,7 +21,7 @@ import {
 } from "lexical";
 import type { ProviderKind } from "@synara/contracts";
 import type { ReactElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderStaticMarkup } from "~/lib/renderStaticMarkup";
 
 import {
   INLINE_TERMINAL_CONTEXT_PLACEHOLDER,
@@ -136,7 +136,7 @@ function renderMentionChipDom(
         ? (() => {
             const host = document.createElement("span");
             host.className = COMPOSER_INLINE_CHIP_INLINE_ICON_CLASS_NAME;
-            host.innerHTML = renderToStaticMarkup(
+            host.innerHTML = renderStaticMarkup(
               <ProviderIcon
                 provider={provider}
                 className="size-full"
@@ -188,7 +188,7 @@ function slashCommandIconMarkup(command: ComposerSlashCommand): string {
     return cached;
   }
   const Icon = slashCommandIcon(command, MessageCircleIcon);
-  const markup = renderToStaticMarkup(
+  const markup = renderStaticMarkup(
     <Icon aria-hidden="true" className={COMPOSER_INLINE_CHIP_INLINE_ICON_CLASS_NAME} />,
   );
   slashCommandIconMarkupCache.set(command, markup);

@@ -18,9 +18,48 @@ import { deactivateHost } from "./lib/hosts/activeHost";
 import { bootstrapSignedOutScreen } from "./authSignedOut";
 import { bootstrapPairingSession } from "./pairingBootstrap";
 
+// Starts downloading and V8-compiling the post-connect boot chunks + CSS while
+// `bootstrapExecutionContext()` waits for the backend WebSocket handshake.
+function preloadBootAssets(): void {
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="synara-boot-preload"]');
+  if (!meta?.content) return;
+  let manifest: { js?: unknown; css?: unknown };
+  try {
+    manifest = JSON.parse(meta.content) as { js?: unknown; css?: unknown };
+  } catch {
+    return;
+  }
+  const head = document.head;
+  if (!head) return;
+  const fragment = document.createDocumentFragment();
+  if (Array.isArray(manifest.css)) {
+    for (const href of manifest.css) {
+      if (typeof href !== "string") continue;
+      const link = document.createElement("link");
+      link.rel = "preload";
+      link.as = "style";
+      link.crossOrigin = "";
+      link.href = href;
+      fragment.append(link);
+    }
+  }
+  if (Array.isArray(manifest.js)) {
+    for (const href of manifest.js) {
+      if (typeof href !== "string") continue;
+      const link = document.createElement("link");
+      link.rel = "modulepreload";
+      link.crossOrigin = "";
+      link.href = href;
+      fragment.append(link);
+    }
+  }
+  head.append(fragment);
+}
+
 if (!bootstrapSignedOutScreen()) {
   void bootstrapPairingSession().then((result) => {
     if (result === "not-pairing") {
+      preloadBootAssets();
       return bootstrapExecutionContext()
         .then(() => {
           if (!readWorkspaceFrame()) {

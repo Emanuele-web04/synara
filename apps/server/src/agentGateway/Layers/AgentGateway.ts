@@ -1784,103 +1784,107 @@ export const makeAgentGateway = Effect.gen(function* () {
     },
   });
 
-  const canvasTools = makeCanvasLibraryTools({
-    stateDir: serverConfig.stateDir,
-    requireThreadShell,
-    resolveWorkspaceRoot,
-    appendTurnActivity: ({ threadId, turnId, workId, workTitle, pageId }) => {
-      const createdAt = isoNow();
-      // One card per turn and work: the deterministic ids make every later write a no-op.
-      const key = `${turnId}:${workId}`;
-      return orchestrationEngine
-        .dispatch({
-          type: "thread.activity.append",
-          commandId: CommandId.makeUnsafe(`agent:canvas:${key}`),
-          threadId: ThreadId.makeUnsafe(threadId),
-          activity: {
-            id: EventId.makeUnsafe(`gateway:canvas:${key}`),
-            tone: "info",
-            kind: CANVAS_TURN_ACTIVITY_KIND,
-            summary: `Canvas: ${workTitle}`,
-            payload: { workId, workTitle, pageId },
-            turnId: TurnId.makeUnsafe(turnId),
+  // Lazily construct the MCP tool catalog (including canvas JSON schema generation
+  // and schema sanitization for ~80 tools) on the first MCP or remote tool call so
+  // server startup does not pay Schema.toJsonSchemaDocument cost before any agent runs.
+  let cachedGatewayRuntime: {
+    readonly tools: ReadonlyArray<ToolEntry>;
+    readonly handleMcpPost: AgentGatewayShape["handleMcpPost"];
+  } | null = null;
+  const getGatewayRuntime = () => {
+    if (cachedGatewayRuntime !== null) {
+      return cachedGatewayRuntime;
+    }
+    const canvasTools = makeCanvasLibraryTools({
+      stateDir: serverConfig.stateDir,
+      requireThreadShell,
+      resolveWorkspaceRoot,
+      appendTurnActivity: ({ threadId, turnId, workId, workTitle, pageId }) => {
+        const createdAt = isoNow();
+        // One card per turn and work: the deterministic ids make every later write a no-op.
+        const key = `${turnId}:${workId}`;
+        return orchestrationEngine
+          .dispatch({
+            type: "thread.activity.append",
+            commandId: CommandId.makeUnsafe(`agent:canvas:${key}`),
+            threadId: ThreadId.makeUnsafe(threadId),
+            activity: {
+              id: EventId.makeUnsafe(`gateway:canvas:${key}`),
+              tone: "info",
+              kind: CANVAS_TURN_ACTIVITY_KIND,
+              summary: `Canvas: ${workTitle}`,
+              payload: { workId, workTitle, pageId },
+              turnId: TurnId.makeUnsafe(turnId),
+              createdAt,
+            },
             createdAt,
-          },
-          createdAt,
-        })
-        .pipe(
-          Effect.asVoid,
-          Effect.catchTag("OrchestrationCommandIdentityCollisionError", () => Effect.void),
-          Effect.catch(() => Effect.void),
-        );
-    },
-  });
+          })
+          .pipe(
+            Effect.asVoid,
+            Effect.catchTag("OrchestrationCommandIdentityCollisionError", () => Effect.void),
+            Effect.catch(() => Effect.void),
+          );
+      },
+    });
 
-  const tools: ReadonlyArray<ToolEntry> = [
-    // Stable and Beta; each canvas tool withholds itself without Synara Pro (designCanvasToolRefusal).
-    ...canvasTools,
-    ...readTools,
-    ...diagnosticTools,
-    createThreads,
-    createThread,
-    sendMessage,
-    interruptThread,
-    setThreadTitle,
-    setThreadPullRequest,
-    unlinkThreadPullRequest,
-    setThreadArchived,
-    setThreadGoal,
-    ...automationTools,
-    ...connectorTools,
-    ...browserTools,
-    ...kanbanTools,
-    // Same switch as the todo.* RPCs: a build without Tasks offers agents no to-do tools.
-    ...(isServerBetaFeatureEnabled("tasks") ? todoTools : []),
-    // Shared policy enables inline visuals in both Stable and Beta.
-    ...(isServerBetaFeatureEnabled(INLINE_VISUALS_BETA_FEATURE) ? inlineVisualTools : []),
-    // Advertised only to sessions holding `turn:plan` (Claude; see sessionLease.ts).
-    ...makeAgentGatewayTurnPlanTools(),
-    ...(deviceService?.supported === true
-      ? makeAgentGatewayDeviceTools({
-          manager: deviceService.manager,
-          authorizeAction: authorizeComputerAction,
-        })
-      : []),
-    ...(computerService?.supported === true
-      ? makeAgentGatewayComputerTools({
-          manager: computerService.manager,
-          resolveWorkspaceRoot,
-          onSetupRequired: surfaceComputerSetupRequired,
-          authorizeAction: authorizeComputerAction,
-          resolveForegroundAuthorization: resolveComputerForegroundAuthorization,
-          requestForegroundConsent: requestComputerForegroundConsent,
-          resolveSpaceDesignation: resolveComputerSpaceDesignation,
-          relatedTools: computerBrowserTools,
-        })
-      : []),
-    ...computerBrowserTools,
-    // Offer Hub tools only when the authoritative shared feature policy enables them.
-    ...(isServerGroupsEnabled() ? [...projectAgentTools, ...(hubGateway?.tools ?? [])] : []),
-  ];
+    const tools: ReadonlyArray<ToolEntry> = [
+      // Stable and Beta; each canvas tool withholds itself without Synara Pro (designCanvasToolRefusal).
+      ...canvasTools,
+      ...readTools,
+      ...diagnosticTools,
+      createThreads,
+      createThread,
+      sendMessage,
+      interruptThread,
+      setThreadTitle,
+      setThreadPullRequest,
+      unlinkThreadPullRequest,
+      setThreadArchived,
+      setThreadGoal,
+      ...automationTools,
+      ...connectorTools,
+      ...browserTools,
+      ...kanbanTools,
+      // Same switch as the todo.* RPCs: a build without Tasks offers agents no to-do tools.
+      ...(isServerBetaFeatureEnabled("tasks") ? todoTools : []),
+      // Shared policy enables inline visuals in both Stable and Beta.
+      ...(isServerBetaFeatureEnabled(INLINE_VISUALS_BETA_FEATURE) ? inlineVisualTools : []),
+      // Advertised only to sessions holding `turn:plan` (Claude; see sessionLease.ts).
+      ...makeAgentGatewayTurnPlanTools(),
+      ...(deviceService?.supported === true
+        ? makeAgentGatewayDeviceTools({
+            manager: deviceService.manager,
+            authorizeAction: authorizeComputerAction,
+          })
+        : []),
+      ...(computerService?.supported === true
+        ? makeAgentGatewayComputerTools({
+            manager: computerService.manager,
+            resolveWorkspaceRoot,
+            onSetupRequired: surfaceComputerSetupRequired,
+            authorizeAction: authorizeComputerAction,
+            resolveForegroundAuthorization: resolveComputerForegroundAuthorization,
+            requestForegroundConsent: requestComputerForegroundConsent,
+            resolveSpaceDesignation: resolveComputerSpaceDesignation,
+            relatedTools: computerBrowserTools,
+          })
+        : []),
+      ...computerBrowserTools,
+      // Offer Hub tools only when the authoritative shared feature policy enables them.
+      ...(isServerGroupsEnabled() ? [...projectAgentTools, ...(hubGateway?.tools ?? [])] : []),
+    ];
 
-  // The computer family by name, read off the unfiltered catalog above: a
-  // caller whose session was never granted computer control still gets a
-  // capability_denied (and the denial card) when it calls one of these by
-  // name, even though tools/list never advertised them to it.
-  const computerToolNames = new Set(
-    tools
-      .filter((tool) => tool.requiredCapability === COMPUTER_CONTROL_CAPABILITY)
-      .map((tool) => tool.definition.name),
-  );
+    // The computer family by name, read off the unfiltered catalog above: a
+    // caller whose session was never granted computer control still gets a
+    // capability_denied (and the denial card) when it calls one of these by
+    // name, even though tools/list never advertised them to it.
+    const computerToolNames = new Set(
+      tools
+        .filter((tool) => tool.requiredCapability === COMPUTER_CONTROL_CAPABILITY)
+        .map((tool) => tool.definition.name),
+    );
 
-  return {
-    ...(environment
-      ? {
-          handleRemoteTool: (call, peerOwnerId) =>
-            receiveRemoteTool({ call, peerOwnerId, environment, tools }),
-        }
-      : {}),
-    handleMcpPost: makeAgentGatewayMcpTransport({
+    const handleMcpPost = makeAgentGatewayMcpTransport({
       credentials,
       snapshotQuery,
       tools:
@@ -1918,7 +1922,25 @@ export const makeAgentGateway = Effect.gen(function* () {
       computerControlCapability: COMPUTER_CONTROL_CAPABILITY,
       instructions: AGENT_GATEWAY_INSTRUCTIONS,
       requireThreadShell,
-    }),
+    });
+
+    cachedGatewayRuntime = { tools, handleMcpPost };
+    return cachedGatewayRuntime;
+  };
+
+  return {
+    ...(environment
+      ? {
+          handleRemoteTool: (call, peerOwnerId) =>
+            receiveRemoteTool({
+              call,
+              peerOwnerId,
+              environment,
+              tools: getGatewayRuntime().tools,
+            }),
+        }
+      : {}),
+    handleMcpPost: (request) => getGatewayRuntime().handleMcpPost(request),
   } satisfies AgentGatewayShape;
 });
 

@@ -13,7 +13,7 @@ import {
 import type { ResolvedKeybindingsConfig } from "@synara/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { Outlet, createFileRoute, useLocation, useNavigate } from "@tanstack/react-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChatShell } from "../components/ChatShell";
 
 import {
@@ -25,8 +25,9 @@ import { AppRailSlotProvider } from "../components/AppRail";
 import { AppShellTopStrip } from "../components/AppShellTopStrip";
 import { SidebarLeadingControlsDock } from "../components/SidebarHeaderNavigationControls";
 import { resolveSelectableProviderInstanceId, useAppSettings } from "../appSettings";
-import ShortcutsDialog from "../components/ShortcutsDialog";
 import { RecentViewSwitcher } from "../components/RecentViewSwitcher";
+
+const ShortcutsDialog = lazy(() => import("../components/ShortcutsDialog"));
 import { shouldRenderTerminalWorkspace } from "../components/ChatView.logic";
 import ThreadSidebar from "../components/Sidebar";
 import { isElectron } from "../env";
@@ -225,6 +226,10 @@ function ChatRouteGlobalShortcuts() {
   });
   const { toggleSidebar } = useSidebar();
   const [shortcutsDialogOpen, setShortcutsDialogOpen] = useState(false);
+  const [hasOpenedShortcutsDialog, setHasOpenedShortcutsDialog] = useState(false);
+  useEffect(() => {
+    if (shortcutsDialogOpen) setHasOpenedShortcutsDialog(true);
+  }, [shortcutsDialogOpen]);
   const clearSelection = useThreadSelectionStore((state) => state.clearSelection);
   const selectedThreadIdsSize = useThreadSelectionStore((state) => state.selectedThreadIds.size);
   const terminalStateByThreadId = useTerminalStateStore((state) => state.terminalStateByThreadId);
@@ -582,18 +587,22 @@ function ChatRouteGlobalShortcuts() {
 
   return (
     <>
-      <ShortcutsDialog
-        open={shortcutsDialogOpen}
-        onOpenChange={setShortcutsDialogOpen}
-        keybindings={keybindings}
-        projectScripts={activeProjectScripts}
-        platform={platform}
-        context={{
-          terminalFocus: isTerminalFocused(),
-          terminalOpen,
-          terminalWorkspaceOpen,
-        }}
-      />
+      {shortcutsDialogOpen || hasOpenedShortcutsDialog ? (
+        <Suspense fallback={null}>
+          <ShortcutsDialog
+            open={shortcutsDialogOpen}
+            onOpenChange={setShortcutsDialogOpen}
+            keybindings={keybindings}
+            projectScripts={activeProjectScripts}
+            platform={platform}
+            context={{
+              terminalFocus: isTerminalFocused(),
+              terminalOpen,
+              terminalWorkspaceOpen,
+            }}
+          />
+        </Suspense>
+      ) : null}
       {recentSwitcherState ? (
         <RecentViewSwitcher
           entries={recentViewEntries}

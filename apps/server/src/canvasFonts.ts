@@ -17,7 +17,7 @@ import {
   type OutboundHttpResponse,
 } from "@synara/shared/outboundHttp";
 import { Effect, Schema } from "effect";
-import postcss, { type AtRule } from "postcss";
+import type { AtRule, Root } from "postcss";
 import { writeFileStringAtomically } from "./atomicWrite";
 
 export type CanvasFontHttp = Pick<OutboundHttpClient, "request">;
@@ -243,8 +243,9 @@ function fontFace(rule: AtRule, label: string, family: string): FontFace | null 
 }
 
 /** The Latin @font-face blocks of a css2 stylesheet, one per id. */
-function parseFontFaces(css: string, family: string): FontFace[] {
-  let root: postcss.Root;
+async function parseFontFaces(css: string, family: string): Promise<FontFace[]> {
+  const { default: postcss } = await import("postcss");
+  let root: Root;
   try {
     root = postcss.parse(css);
   } catch (cause) {
@@ -432,7 +433,7 @@ export function makeCanvasFontService(input: { stateDir: string; http?: CanvasFo
           `"${family.trim()}" isn't a Google Fonts family. Pick one from the catalog.`,
         );
       }
-      const faces = parseFontFaces(await stylesheet(entry), entry.family);
+      const faces = await parseFontFaces(await stylesheet(entry), entry.family);
       if (faces.length === 0)
         throw new Error(`Google Fonts has no Latin files for ${entry.family}.`);
 

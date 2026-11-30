@@ -1,16 +1,7 @@
 // Owns the encrypted browser-partition checkpoint and its clean-quit marker.
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import {
-  constants,
-  existsSync,
-  mkdirSync,
-  openSync,
-  closeSync,
-  fsyncSync,
-  unlinkSync,
-  writeFileSync,
-} from "node:fs";
-import { open, rename, unlink, writeFile } from "node:fs/promises";
+import { constants, openSync, closeSync, fsyncSync, unlinkSync, writeFileSync } from "node:fs";
+import { access, mkdir, open, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Option, Schema } from "effect";
 import { VaultKeyProtection, type VaultKeyStore } from "./vaultKeyProtection";
@@ -136,16 +127,56 @@ export class BrowserSessionRestore {
     this.clean = false;
   }
 
+  private async syncDirectoryAsync(): Promise<void> {
+    if (process.platform === "win32") return;
+    const handle = await open(this.directory, "r");
+    try {
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+  }
+
+  private async pathExists(path: string): Promise<boolean> {
+    try {
+      await access(path);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // Startup invalidation runs on libuv's threadpool so APFS fsync does not block
+  // Electron's main thread while the initial window and backend start.
+  private async invalidateAsync(): Promise<void> {
+    const handle = await open(
+      this.dirtyPath,
+      constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0),
+      0o600,
+    );
+    try {
+      await handle.writeFile("1");
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    await this.syncDirectoryAsync();
+    this.clean = false;
+  }
+
   async initialize(): Promise<void> {
-    mkdirSync(this.directory, { recursive: true, mode: 0o700 });
-    const interrupted = existsSync(this.dirtyPath);
-    this.invalidate();
+    await mkdir(this.directory, { recursive: true, mode: 0o700 });
+    const [interrupted, hasSnapshot] = await Promise.all([
+      this.pathExists(this.dirtyPath),
+      this.pathExists(this.snapshotPath),
+    ]);
+    await this.invalidateAsync();
     this.backend.onChange(() => {
       this.revision++;
       if (this.clean) this.invalidate();
     });
     // Defer OS key creation until there are session cookies to protect.
-    if (!existsSync(this.snapshotPath)) {
+    if (!hasSnapshot) {
       this.available = true;
       return;
     }

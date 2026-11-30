@@ -16,9 +16,19 @@ import {
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 
 // The root owns these typography variables, so their signature is available before rows mount.
+// Read inline custom properties written by `useAppTypography` first to avoid forcing a
+// synchronous full-document style recalculation during initial transcript mount/measurement.
 function readTimelineFontKey(): string {
-  if (typeof document === "undefined" || typeof getComputedStyle === "undefined") return "";
-  const style = getComputedStyle(document.documentElement);
+  if (typeof document === "undefined") return "";
+  const root = document.documentElement;
+  const inlineUi = root.style.getPropertyValue("--font-ui-family");
+  const inlineDisplay = root.style.getPropertyValue("--font-display-family");
+  const inlineSize = root.style.getPropertyValue("--app-font-size-ui");
+  if (inlineUi || inlineDisplay || inlineSize) {
+    return JSON.stringify([inlineUi, inlineDisplay, inlineSize]);
+  }
+  if (typeof getComputedStyle === "undefined") return "";
+  const style = getComputedStyle(root);
   return JSON.stringify([
     style.getPropertyValue("--font-ui-family"),
     style.getPropertyValue("--font-display-family"),
@@ -36,6 +46,9 @@ export function useTimelineRowHeightHints(
   const rowWidthMeasuredRef = useRef(false);
   const initialFontKey = useMemo(readTimelineFontKey, [namespace, chatFontSizePx]);
   const fontKeyRef = useRef(initialFontKey);
+  useLayoutEffect(() => {
+    fontKeyRef.current = initialFontKey;
+  }, [initialFontKey]);
 
   // Reads one rendered row. Callers run right after layout (resize callbacks and the
   // list's own measurement pass), so this does not force an extra layout.
@@ -87,7 +100,6 @@ export function useTimelineRowHeightHints(
       // rebuilt after render, so the report carries no row or the row now at that index.
       if (itemData?.id !== itemKey) return;
       if (!rowWidthMeasuredRef.current) measureRowWidth();
-      fontKeyRef.current = readTimelineFontKey();
       rememberTimelineRowHeight(
         itemKey,
         { rowWidthPx: rowWidthPxRef.current, chatFontSizePx, fontKey: fontKeyRef.current },

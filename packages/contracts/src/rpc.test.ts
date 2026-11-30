@@ -1,3 +1,4 @@
+import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -5,6 +6,8 @@ import {
   WsFeatureRpcGroup,
   WsComputerRpcGroup,
   WsProjectAgentRpcGroup,
+  WsOrchestrationSubscribeShellRpc,
+  WsOrchestrationSubscribeThreadRpc,
 } from "./rpc";
 import { COMPUTER_WS_METHODS } from "./computer";
 import { ORCHESTRATION_WS_METHODS } from "./orchestration";
@@ -44,5 +47,42 @@ describe("WS RPC contracts", () => {
     expect(WsProjectAgentRpcGroup.requests.has("projectAgent.getOverview")).toBe(true);
     expect(WsFeatureRpcGroup.requests.has("projectAgent.linkProject")).toBe(false);
     expect(WsFeatureRpcGroup.requests.has("projectAgent.getOverview")).toBe(false);
+  });
+
+  it("fast-decodes complete snapshots and falls back to strict defaults on partial wire items", () => {
+    const shellCodec = Schema.toCodecJson(WsOrchestrationSubscribeShellRpc.successSchema.success);
+    const partialShell = {
+      kind: "snapshot",
+      snapshot: {
+        snapshotSequence: 1,
+        spaces: [],
+        projects: [
+          {
+            id: "project-1",
+            title: "Project",
+            workspaceRoot: "/tmp/project",
+            defaultModelSelection: null,
+            scripts: [],
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          },
+        ],
+        threads: [],
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+    };
+    const decoded = Schema.decodeUnknownSync(shellCodec)(partialShell);
+    expect(decoded.kind).toBe("snapshot");
+    if (decoded.kind === "snapshot") {
+      expect(decoded.snapshot.projects[0]?.kind).toBe("project");
+      expect(decoded.snapshot.projects[0]?.isPinned).toBe(false);
+      expect(decoded.snapshot.projects[0]?.additionalFolders).toEqual([]);
+      // Round-tripping the now-complete snapshot hits the O(n) fast path.
+      const encoded = Schema.encodeSync(shellCodec)(decoded);
+      expect(Schema.decodeUnknownSync(shellCodec)(encoded)).toEqual(decoded);
+    }
+
+    const threadCodec = Schema.toCodecJson(WsOrchestrationSubscribeThreadRpc.successSchema.success);
+    expect(() => Schema.decodeUnknownSync(threadCodec)({ kind: "invalid" })).toThrow();
   });
 });

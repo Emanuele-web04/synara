@@ -505,28 +505,36 @@ export const launchDetached = (launch: EditorLaunch) =>
     });
   });
 
-const make = Effect.gen(function* () {
-  const open = yield* Effect.tryPromise({
-    try: () => import("open"),
-    catch: (cause) => new OpenError({ message: "failed to load browser opener", cause }),
-  });
+const make = Effect.sync(() => {
+  // Defer loading `open` until a browser/system-default launch is requested (~10 ms saved on boot).
+  let openModulePromise: Promise<typeof import("open")> | null = null;
+  const loadOpen = () =>
+    Effect.tryPromise({
+      try: () => (openModulePromise ??= import("open")),
+      catch: (cause) => new OpenError({ message: "failed to load browser opener", cause }),
+    });
 
   return {
     openBrowser: (target) =>
-      Effect.tryPromise({
-        try: () => open.default(target),
-        catch: (cause) => new OpenError({ message: "Browser auto-open failed", cause }),
-      }),
+      Effect.flatMap(loadOpen(), (open) =>
+        Effect.tryPromise({
+          try: () => open.default(target),
+          catch: (cause) => new OpenError({ message: "Browser auto-open failed", cause }),
+        }),
+      ),
     openInEditor: (input) =>
       // The "system-default" pseudo-editor opens the target with the OS default
       // application (Preview for PDFs on macOS, the registered viewer elsewhere).
-      // Reuse the already-loaded cross-platform `open` package instead of guessing
+      // Reuse the cross-platform `open` package instead of guessing
       // per-platform launch commands.
       input.editor === "system-default"
-        ? Effect.tryPromise({
-            try: () => open.default(input.cwd),
-            catch: (cause) => new OpenError({ message: "Failed to open with default app", cause }),
-          })
+        ? Effect.flatMap(loadOpen(), (open) =>
+            Effect.tryPromise({
+              try: () => open.default(input.cwd),
+              catch: (cause) =>
+                new OpenError({ message: "Failed to open with default app", cause }),
+            }),
+          )
         : Effect.flatMap(resolveEditorLaunch(input), (launch) =>
             launchDetachedWithEditorFallback(input, launch),
           ),

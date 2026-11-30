@@ -204,6 +204,62 @@ const BOOT_STEPS = [
   { name: "boot-thread", root: "src/routes/_chat.$threadId.tsx?tsr-split=component" },
 ] as const;
 
+// Emits a passive `<meta name="synara-boot-preload">` manifest listing the post-connect
+// boot chunks and stylesheets. Unlike static `<link rel="modulepreload">` tags, this
+// adds zero pre-DOMContentLoaded contention on slow links and leaves `/signed-out` and
+// `/pair` untouched; `bootstrap.ts` activates the preloads once the normal app boot
+// starts so Chromium fetches and compiles them while waiting on the backend server.
+function bootPreloadManifestPlugin(): Plugin {
+  let normalizedBase = "/";
+  return {
+    name: "synara-boot-preload-manifest",
+    apply: "build",
+    configResolved(config) {
+      normalizedBase = config.base.endsWith("/") ? config.base : `${config.base}/`;
+    },
+    transformIndexHtml: {
+      order: "post",
+      handler(_html, ctx) {
+        if (!ctx.bundle) return;
+        const js: string[] = [];
+        const css: string[] = [];
+        for (const fileName of Object.keys(ctx.bundle)) {
+          if (
+            /^assets\/(?:boot-(?:main|chat|thread)-|_chat\.index-|RestoreOrCreateChatRoute-).*\.js$/u.test(
+              fileName,
+            )
+          ) {
+            js.push(`${normalizedBase}${fileName}`);
+          } else if (/^assets\/boot-(?:main|chat|thread)-.*\.css$/u.test(fileName)) {
+            css.push(`${normalizedBase}${fileName}`);
+          }
+        }
+        const stepRank = (asset: string): number => {
+          if (asset.includes("/boot-main-")) return 0;
+          if (asset.includes("/boot-chat-")) return 1;
+          if (asset.includes("/_chat.index-") || asset.includes("/RestoreOrCreateChatRoute-")) {
+            return 2;
+          }
+          return 3;
+        };
+        js.sort((a, b) => stepRank(a) - stepRank(b) || a.localeCompare(b));
+        css.sort((a, b) => stepRank(a) - stepRank(b) || a.localeCompare(b));
+        if (js.length === 0 && css.length === 0) return;
+        return [
+          {
+            tag: "meta",
+            attrs: {
+              name: "synara-boot-preload",
+              content: JSON.stringify({ js, css }),
+            },
+            injectTo: "head",
+          },
+        ];
+      },
+    },
+  };
+}
+
 export default defineConfig({
   plugins: [
     tanstackRouter({
@@ -215,6 +271,7 @@ export default defineConfig({
     tailwindcss(),
     katexWoff2OnlyPlugin(),
     pruneUnusedShikiThemesPlugin(),
+    bootPreloadManifestPlugin(),
     centralIconPrunePlugin(),
     precompressPlugin(),
   ],
