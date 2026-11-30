@@ -571,7 +571,5 @@ export const makeDevinAcpRuntime = (
 // active is accepted and steers the ongoing turn instead of failing.
 export function devinSupportsMidTurnPrompts(initialize: Acp.InitializeResponse): boolean {
   const meta = initialize.agentCapabilities?._meta;
-  return (
-    typeof meta === "object" && meta !== null && meta["cognition.ai/midTurnPrompts"] === true
-  );
+  return typeof meta === "object" && meta !== null && meta["cognition.ai/midTurnPrompts"] === true;
 }

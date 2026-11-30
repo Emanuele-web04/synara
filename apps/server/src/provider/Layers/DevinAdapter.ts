@@ -157,10 +157,7 @@ import {
   devinSupportsMidTurnPrompts,
   type DevinAcpRuntimeSettings,
 } from "../acp/DevinAcpSupport.ts";
-import {
-  readDevinPlanFile,
-  readDevinPlanFilePathFromSessionMeta,
-} from "../acp/DevinPlanFiles.ts";
+import { readDevinPlanFile, readDevinPlanFilePathFromSessionMeta } from "../acp/DevinPlanFiles.ts";
 import { extractProposedPlanMarkdown } from "../planMode.ts";
 import { isAcpStartupTimeoutError, type AcpSessionRuntimeShape } from "../acp/AcpSessionRuntime.ts";
 import { makeEventNdjsonLogger, type EventNdjsonLogger } from "./EventNdjsonLogger.ts";
