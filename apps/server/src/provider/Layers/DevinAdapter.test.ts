@@ -4632,13 +4632,24 @@ function promptText(parts: ReadonlyArray<Acp.ContentBlock> | undefined): string 
 // event. The plan-file read in the settle path is real fs I/O whose callbacks
 // only run on real event-loop turns — one big advancement never yields them,
 // while separate stepped advancements do.
+// Captured before any test installs fake timers: the settle path of a turn
+// performs real threadpool fs I/O (plan-file stat/realpath/readFile), and its
+// callbacks only land when the event loop gets real turns. Fake-time steps
+// complete back-to-back in zero real time, so the pump must yield real time or
+// the turn never settles on a loaded worker.
+const realSetTimeout = globalThis.setTimeout;
+
 function advanceUntilEvent(
   events: ReadonlyArray<ProviderRuntimeEvent>,
   predicate: (event: ProviderRuntimeEvent) => boolean,
 ): Effect.Effect<void> {
   return Effect.gen(function* () {
     for (let step = 0; step < 40 && !events.some(predicate); step++) {
+      yield* Effect.promise(() => new Promise((resolve) => realSetTimeout(resolve, 1)));
       yield* advanceTimers(50);
+    }
+    if (!events.some(predicate)) {
+      throw new Error("advanceUntilEvent: predicate never matched within 40 pumped steps");
     }
   });
 }

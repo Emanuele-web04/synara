@@ -98,12 +98,17 @@ export function resolveStarredTraits(
         : null,
     ...(selection.ultrafastModeEnabled ? { serviceTier: "ultrafast" } : {}),
     thinking: selection.thinkingEnabled,
-    modelVariant: selection.pairingSelection?.explicit
-      ? (selection.pairingSelection.model ?? null)
-      : null,
-    variantLabel: selection.pairingLabel,
-    thoughtLevel: selection.pairing ? selection.pairingThoughtLevel : null,
-    speed: selection.pairing ? selection.pairingSpeed : null,
+    // Pairing axes only exist on the entry when pairing is active — emitting
+    // explicit nulls for plain models would fork preset identity away from
+    // stars saved before the pairing feature shipped.
+    ...(selection.pairingSelection?.explicit && selection.pairingSelection.model !== undefined
+      ? { modelVariant: selection.pairingSelection.model }
+      : {}),
+    ...(selection.pairingLabel !== undefined && selection.pairingLabel !== null
+      ? { variantLabel: selection.pairingLabel }
+      : {}),
+    ...(selection.pairing ? { thoughtLevel: selection.pairingThoughtLevel } : {}),
+    ...(selection.pairing ? { speed: selection.pairingSpeed } : {}),
   };
 }
 
