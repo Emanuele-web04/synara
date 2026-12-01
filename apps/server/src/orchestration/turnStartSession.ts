@@ -84,6 +84,14 @@ export function deriveTurnStartSession(input: {
     ...(sessionProviderInstanceId !== undefined
       ? { providerInstanceId: sessionProviderInstanceId }
       : {}),
+    // The negotiated mid-turn steering flag belongs to the live provider
+    // session, which a turn start does not renegotiate. Carry it forward with
+    // the provider binding it belongs to; dropping it here rewrites the row
+    // without the flag and kills native steering for the life of the thread.
+    ...(sessionProviderName !== undefined &&
+    input.currentSession?.supportsNativeTurnSteering != null
+      ? { supportsNativeTurnSteering: input.currentSession.supportsNativeTurnSteering }
+      : {}),
     runtimeMode: input.currentSession?.runtimeMode ?? input.requestedRuntimeMode,
     activeTurnId: null,
     lastError: null,
