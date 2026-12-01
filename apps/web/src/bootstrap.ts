@@ -78,8 +78,34 @@ function readStartupThreadId(): string | null {
 if (!bootstrapSignedOutScreen()) {
   void bootstrapPairingSession().then((result) => {
     if (result === "not-pairing") {
+      let executionContextReady = false;
+      const executionContextPromise = bootstrapExecutionContext().then(() => {
+        executionContextReady = true;
+      });
       preloadBootAssets();
-      return bootstrapExecutionContext()
+      // Evaluate pure, stateless stylesheets and UI libraries in small yielded
+      // slices while waiting for the backend handshake so `whenBackendReady` /
+      // WebSocket connect and `import("./main")` never stall behind one big task.
+      const yieldToMain = () =>
+        new Promise<void>((resolve) => {
+          window.setTimeout(resolve, 0);
+        });
+      void (async () => {
+        for (const warm of [
+          () => import("./bootWarmupCss"),
+          () => import("./bootWarmupCore"),
+          () => import("./bootWarmupRouter"),
+        ]) {
+          if (executionContextReady) return;
+          try {
+            await warm();
+          } catch {
+            return;
+          }
+          await yieldToMain();
+        }
+      })();
+      return executionContextPromise
         .then(() => {
           if (!readWorkspaceFrame()) {
             restoreWorkspaceSessions();

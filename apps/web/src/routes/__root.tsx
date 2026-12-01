@@ -6,6 +6,7 @@ import {
   ORCHESTRATION_STREAM_OVERFLOW_CODE,
   PROVIDER_DISPLAY_NAMES,
   ThreadId,
+  type ProjectId,
   type OrchestrationEvent,
   type OrchestrationShellSnapshot,
   type OrchestrationShellStreamEvent,
@@ -206,6 +207,9 @@ import {
 } from "../hooks/useProviderAuthRefreshOnFocus";
 import { useProviderStatusRefresh } from "../hooks/useProviderStatusRefresh";
 import { resolveSplitViewThreadIds, selectSplitView, useSplitViewStore } from "../splitViewStore";
+import { useProjectAgentSummariesStore } from "../components/chat/project/useProjectAgentSummaries";
+import { collectGroupProjectIds } from "../lib/groupProjects";
+import { resolveChatIndexRestoreRoute } from "./-chatIndexRoute.logic";
 import { useRightDockStore } from "../rightDockStore";
 import {
   canvasDockHostId,
@@ -2601,6 +2605,64 @@ function EventRouter() {
         flushShellBuffer(item.snapshot.snapshotSequence);
         removeOrphanedTerminalsForCurrentState();
         reconcileMissingSubscribedThreadProjections(promotedDraftThreadIds);
+        // When cold-booting onto `/`, kick off the remembered-thread route
+        // transition in the same tick as shell+thread hydration so React mounts
+        // Sidebar and ChatView in one commit instead of rendering `/` first.
+        if (pathnameRef.current === "/") {
+          const rawSearch = window.location.hash.includes("?")
+            ? window.location.hash.slice(window.location.hash.indexOf("?"))
+            : window.location.search;
+          const splitViewState = useSplitViewStore.getState();
+          const storeState = useStore.getState();
+          const threadIds = storeState.threadIds ?? EMPTY_THREAD_IDS;
+          const lastThreadRoute = readSidebarUiState().lastThreadRoute;
+          if (
+            !new URLSearchParams(rawSearch).has("space") &&
+            splitViewState.hasHydrated &&
+            threadIds.length > 0 &&
+            lastThreadRoute
+          ) {
+            const workspacePaths = useWorkspacePathsStore.getState();
+            const groupProjectIds = collectGroupProjectIds(storeState.projects, workspacePaths);
+            const draftProjectIdByThreadId = new Map<string, ProjectId>();
+            for (const [draftThreadId, draft] of Object.entries(
+              useComposerDraftStore.getState().draftThreadsByThreadId,
+            )) {
+              if (draft.entryPoint === "chat" && draft.promotedTo === undefined) {
+                draftProjectIdByThreadId.set(draftThreadId, draft.projectId);
+              }
+            }
+            const availableSplitViewIds = new Set(
+              Object.keys(splitViewState.splitViewsById).filter(
+                (splitViewId) => splitViewState.splitViewsById[splitViewId],
+              ),
+            );
+            const rememberedSplitView = lastThreadRoute.splitViewId
+              ? splitViewState.splitViewsById[lastThreadRoute.splitViewId]
+              : undefined;
+            const restorableRoute = resolveChatIndexRestoreRoute({
+              lastThreadRoute,
+              availableSplitViewIds,
+              threadIds,
+              sidebarThreadSummaryById: storeState.sidebarThreadSummaryById,
+              groupProjectIds,
+              summariesByProjectId: useProjectAgentSummariesStore.getState().summariesByProjectId,
+              draftProjectIdByThreadId,
+              rememberedSplitViewThreadIds: rememberedSplitView
+                ? resolveSplitViewThreadIds(rememberedSplitView)
+                : undefined,
+              landingSpace: null,
+            });
+            if (restorableRoute) {
+              void navigate({
+                to: "/$threadId",
+                params: { threadId: ThreadId.makeUnsafe(restorableRoute.threadId) },
+                replace: true,
+                search: () => ({ splitViewId: restorableRoute.splitViewId }),
+              });
+            }
+          }
+        }
         return;
       }
 

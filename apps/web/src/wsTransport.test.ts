@@ -3149,6 +3149,7 @@ describe("WsTransport", () => {
       shellPrefetch: null,
       threadPrefetch: null,
       prefetchDeliveryTimer: null,
+      prefetchCoalesceTimer: null,
       listeners: new Map(),
       latestPushByChannel: new Map(),
       productTurns: { observe: () => undefined },
@@ -3225,6 +3226,72 @@ describe("WsTransport", () => {
     const live = { kind: "event", sequence: 4 };
     streamListeners.get("orchestration.shell")!(live);
     expect(shellItems).toEqual([shellSnapshot, live]);
+  });
+
+  it("coalesces prefetched shell and thread snapshots when claimed before arrival", async () => {
+    const { transport, startStream, streamListeners, shellItems, threadItems, delivered } =
+      makePrefetchTransport();
+    const threadId = "thread-startup-coalesce";
+    vi.useFakeTimers();
+    bindWindowTimersToCurrentGlobals();
+    try {
+      transport.prefetchStartupStreams(threadId);
+      await vi.waitFor(() => expect(startStream).toHaveBeenCalledTimes(2));
+
+      // App subscribes before either snapshot arrives over the wire.
+      await transport.request(ORCHESTRATION_WS_METHODS.subscribeShell, {});
+      await transport.request(ORCHESTRATION_WS_METHODS.subscribeThread, { threadId });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(delivered).toEqual([]);
+
+      // Shell arrives slightly before thread: hold briefly so both deliver in one tick.
+      const shellSnapshot = { kind: "snapshot", snapshot: { snapshotSequence: 5 } };
+      const threadSnapshot = { kind: "snapshot", snapshot: { snapshotSequence: 5 } };
+      streamListeners.get("orchestration.shell")!(shellSnapshot);
+      expect(delivered).toEqual([]);
+
+      await vi.advanceTimersByTimeAsync(5);
+      expect(delivered).toEqual([]);
+
+      streamListeners.get(`orchestration.thread:${threadId}`)!(threadSnapshot);
+      expect(delivered).toEqual(["shell", "thread"]);
+      expect(shellItems).toEqual([shellSnapshot]);
+      expect(threadItems).toEqual([threadSnapshot]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("flushes a claimed shell snapshot after the coalesce window if the thread snapshot lags", async () => {
+    const { transport, startStream, streamListeners, shellItems, threadItems, delivered } =
+      makePrefetchTransport();
+    const threadId = "thread-startup-slow";
+    vi.useFakeTimers();
+    bindWindowTimersToCurrentGlobals();
+    try {
+      transport.prefetchStartupStreams(threadId);
+      await vi.waitFor(() => expect(startStream).toHaveBeenCalledTimes(2));
+
+      await transport.request(ORCHESTRATION_WS_METHODS.subscribeShell, {});
+      await transport.request(ORCHESTRATION_WS_METHODS.subscribeThread, { threadId });
+      await vi.advanceTimersByTimeAsync(1);
+
+      const shellSnapshot = { kind: "snapshot", snapshot: { snapshotSequence: 6 } };
+      streamListeners.get("orchestration.shell")!(shellSnapshot);
+      expect(delivered).toEqual([]);
+
+      await vi.advanceTimersByTimeAsync(60);
+      expect(delivered).toEqual(["shell"]);
+      expect(shellItems).toEqual([shellSnapshot]);
+
+      // Thread arrives later and delivers live.
+      const threadSnapshot = { kind: "snapshot", snapshot: { snapshotSequence: 6 } };
+      streamListeners.get(`orchestration.thread:${threadId}`)!(threadSnapshot);
+      expect(delivered).toEqual(["shell", "thread"]);
+      expect(threadItems).toEqual([threadSnapshot]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("stops a prefetched thread stream that the app never subscribes to", async () => {

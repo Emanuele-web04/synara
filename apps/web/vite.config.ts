@@ -194,11 +194,14 @@ function precompressPlugin(): Plugin {
   };
 }
 
-// Cold-boot steps after the entry, in load order: bootstrap.ts imports main.tsx once
-// connected, every route renders inside the _chat layout, and usePreloadRouteChunks
-// warms the thread route. The build fails if a root leaves the module graph, so a
-// rename cannot silently drop a step.
+// Cold-boot steps after the entry, in load order: boot-warmup evaluates pure
+// libraries + CSS while waiting for the backend handshake, boot-main mounts once
+// connected, every route renders inside the _chat layout, and boot-thread renders
+// the restored conversation. The build fails if a root leaves the module graph.
 const BOOT_STEPS = [
+  { name: "boot-warmup-css", root: "src/bootWarmupCss.ts" },
+  { name: "boot-warmup-core", root: "src/bootWarmupCore.ts" },
+  { name: "boot-warmup-router", root: "src/bootWarmupRouter.ts" },
   { name: "boot-main", root: "src/main.tsx" },
   { name: "boot-chat", root: "src/routes/_chat.tsx?tsr-split=component" },
   { name: "boot-thread", root: "src/routes/_chat.$threadId.tsx?tsr-split=component" },
@@ -225,22 +228,23 @@ function bootPreloadManifestPlugin(): Plugin {
         const css: string[] = [];
         for (const fileName of Object.keys(ctx.bundle)) {
           if (
-            /^assets\/(?:boot-(?:main|chat|thread)-|_chat\.index-|RestoreOrCreateChatRoute-).*\.js$/u.test(
+            /^assets\/(?:boot-(?:warmup|main|chat|thread)-|_chat\.index-|RestoreOrCreateChatRoute-).*\.js$/u.test(
               fileName,
             )
           ) {
             js.push(`${normalizedBase}${fileName}`);
-          } else if (/^assets\/boot-(?:main|chat|thread)-.*\.css$/u.test(fileName)) {
+          } else if (/^assets\/boot-(?:warmup|main|chat|thread)-.*\.css$/u.test(fileName)) {
             css.push(`${normalizedBase}${fileName}`);
           }
         }
         const stepRank = (asset: string): number => {
-          if (asset.includes("/boot-main-")) return 0;
-          if (asset.includes("/boot-chat-")) return 1;
+          if (asset.includes("/boot-warmup-")) return 0;
+          if (asset.includes("/boot-main-")) return 1;
+          if (asset.includes("/boot-chat-")) return 2;
           if (asset.includes("/_chat.index-") || asset.includes("/RestoreOrCreateChatRoute-")) {
-            return 2;
+            return 3;
           }
-          return 3;
+          return 4;
         };
         js.sort((a, b) => stepRank(a) - stepRank(b) || a.localeCompare(b));
         css.sort((a, b) => stepRank(a) - stepRank(b) || a.localeCompare(b));
