@@ -155,6 +155,7 @@ import {
   runDevinAcpCompactionCommand,
   validateDevinAcpSpawnConfig,
   devinSupportsMidTurnPrompts,
+  discoverDevinSkills,
   type DevinAcpRuntimeSettings,
 } from "../acp/DevinAcpSupport.ts";
 import { readDevinPlanFile, readDevinPlanFilePathFromSessionMeta } from "../acp/DevinPlanFiles.ts";
@@ -4991,7 +4992,7 @@ export function makeDevinAdapter(
       Effect.succeed({
         provider: PROVIDER,
         supportsSkillMentions: false,
-        supportsSkillDiscovery: false,
+        supportsSkillDiscovery: true,
         supportsNativeSlashCommandDiscovery: true,
         supportsPluginMentions: false,
         supportsPluginDiscovery: false,
@@ -5303,6 +5304,34 @@ export function makeDevinAdapter(
         },
       );
 
+    const listSkills: NonNullable<DevinAdapterShape["listSkills"]> = (input) => {
+      const cwd = resolveAcpSessionCwd({
+        inputCwd: input.cwd,
+        serverCwd: serverConfig.cwd,
+        homeDir: serverConfig.homeDir,
+      });
+      return discoverDevinSkills(
+        resolveDevinBinaryPath(input.binaryPath?.trim() || devinSettings.binaryPath, {
+          env: { ...process.env, ...(input.environment ?? {}) },
+        }),
+        {
+          childProcessSpawner,
+          ...(cwd !== undefined ? { cwd } : {}),
+          ...(input.instanceId ? { instanceId: input.instanceId } : {}),
+          ...(input.environment ? { environment: input.environment } : {}),
+          ...(input.forceReload === true ? { forceReload: true } : {}),
+        },
+      ).pipe(
+        // Discovery is infallible by design: CLI failures land in result.error so the
+        // picker degrades to "no skills" instead of tearing down the query path.
+        Effect.map((result) => ({
+          skills: result.skills,
+          source: result.source,
+          cached: result.cached,
+        })),
+      );
+    };
+
     const stopAll: DevinAdapterShape["stopAll"] = () =>
       Effect.suspend(() =>
         Effect.forEach(new Set([...sessions.keys(), ...wedgeRecoveries.keys()]), stopSession, {
@@ -5349,6 +5378,7 @@ export function makeDevinAdapter(
       listCommands,
       compactThread,
       listModels,
+      listSkills,
       hasSession,
       stopAll,
       streamEvents,
