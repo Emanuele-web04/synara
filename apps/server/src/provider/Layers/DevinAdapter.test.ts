@@ -999,6 +999,7 @@ describe("Devin adapter lifecycle", () => {
         expect(acpInput?.clientCapabilities?._meta).toEqual({
           "cognition.ai/subagentSupport": true,
           "cognition.ai/subagentControl": true,
+          "cognition.ai/fastContext": true,
         });
         expect(acpRequests).toEqual([
           {

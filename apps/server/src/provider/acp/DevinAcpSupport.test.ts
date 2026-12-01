@@ -35,6 +35,8 @@ import {
   runDevinAcpCompactionCommand,
   validateDevinAcpSpawnConfig,
   validateDevinApiServerUrl,
+  normalizeDevinFastContextToolCall,
+  normalizeDevinAcpMessage,
 } from "./DevinAcpSupport.ts";
 
 const textEncoder = new TextEncoder();
@@ -677,7 +679,7 @@ describe("makeDevinAcpRuntime", () => {
 
       expect(runtime).toBe(fakeRuntime);
       expect(capturedOptions?.authPolicy).toBe("on-demand");
-      expect(capturedOptions?.normalizeIncomingMessage).toBe(normalizeDevinGetOutputToolCall);
+      expect(capturedOptions?.normalizeIncomingMessage).toBe(normalizeDevinAcpMessage);
       expect(buildAcpSpawnProcessEnv(capturedOptions!.spawn)).toMatchObject({
         APPDATA: "/native-profile/roaming",
         WINDSURF_API_KEY: "profile-key",
@@ -1720,5 +1722,69 @@ describe("discoverDevinSkills", () => {
     expect(first.cached).toBe(false);
     expect(second.cached).toBe(true);
     expect(first.skills.map((skill) => skill.name)).toContain("interfaces:afk");
+  });
+});
+
+describe("normalizeDevinFastContextToolCall", () => {
+  const fastContextCall = {
+    jsonrpc: "2.0",
+    method: "session/update",
+    params: {
+      sessionId: "s-1",
+      update: {
+        sessionUpdate: "tool_call",
+        title: "Searched for spawn arguments",
+        kind: "search",
+        _meta: { "cognition.ai/inferenceToolName": "find_code_context" },
+      },
+    },
+  };
+
+  it("prefixes fast-context tool call titles so they read distinct from plain grep", () => {
+    const result = normalizeDevinFastContextToolCall(fastContextCall) as {
+      params: { update: { title: string } };
+    };
+    expect(result.params.update.title).toBe("Fast Context: Searched for spawn arguments");
+  });
+
+  it("leaves ordinary grep tool calls untouched", () => {
+    const plain = JSON.parse(JSON.stringify(fastContextCall));
+    plain.params.update._meta["cognition.ai/inferenceToolName"] = "grep";
+    expect(normalizeDevinFastContextToolCall(plain)).toEqual(plain);
+  });
+
+  it("leaves tool calls without meta or non-tool updates untouched", () => {
+    const noMeta = JSON.parse(JSON.stringify(fastContextCall));
+    delete noMeta.params.update._meta;
+    expect(normalizeDevinFastContextToolCall(noMeta)).toEqual(noMeta);
+    expect(
+      normalizeDevinFastContextToolCall({
+        method: "session/update",
+        params: { update: { sessionUpdate: "agent_message_chunk" } },
+      }),
+    ).toEqual({
+      method: "session/update",
+      params: { update: { sessionUpdate: "agent_message_chunk" } },
+    });
+  });
+
+  it("does not double-prefix an already labeled title", () => {
+    const labeled = JSON.parse(JSON.stringify(fastContextCall));
+    labeled.params.update.title = "Fast Context: Searched for x";
+    const result = normalizeDevinFastContextToolCall(labeled) as {
+      params: { update: { title: string } };
+    };
+    expect(result.params.update.title).toBe("Fast Context: Searched for x");
+  });
+
+  it("composed normalizer still strips get_output block arguments", () => {
+    const request = {
+      method: "get_output",
+      params: { arguments: { block: true, shellId: "1" } },
+    };
+    const result = normalizeDevinAcpMessage(request) as {
+      params: { arguments: Record<string, unknown> };
+    };
+    expect(result.params.arguments).toEqual({ shellId: "1" });
   });
 });

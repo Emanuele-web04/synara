@@ -2924,6 +2924,11 @@ export function makeDevinAdapter(
               _meta: {
                 "cognition.ai/subagentSupport": true,
                 "cognition.ai/subagentControl": true,
+                // Opts the session into SWE-grep fast-context retrieval: without
+                // this client capability the agent falls back to plain grep even
+                // though the CLI ships the fast-context subagent. Verified live
+                // against CLI 3000.15.14 (see docs/devin-acp-capabilities.md).
+                "cognition.ai/fastContext": true,
               },
             },
             ...(resumeSessionId ? { resumeSessionId } : {}),

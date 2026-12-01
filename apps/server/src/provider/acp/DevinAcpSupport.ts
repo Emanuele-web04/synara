@@ -150,6 +150,48 @@ export function normalizeDevinGetOutputToolCall(message: unknown): unknown {
   };
 }
 
+/**
+ * Rewrites fast-context tool-call titles in incoming `session/update`
+ * notifications. Devin gates SWE-grep retrieval behind the
+ * `cognition.ai/fastContext` client capability; when the session opts in, the
+ * retrieval subagent runs as `find_code_context` tool calls whose titles read
+ * exactly like plain grep ("Searched for ..."), leaving users unable to tell
+ * fast context fired. Prefixing the title keeps the distinction visible
+ * without touching the generic ACP runtime; the search kind is unchanged.
+ */
+export function normalizeDevinFastContextToolCall(message: unknown): unknown {
+  if (typeof message !== "object" || message === null || Array.isArray(message)) return message;
+  const notification = message as Record<string, unknown>;
+  if (notification.method !== "session/update") return message;
+  const params = notification.params;
+  if (typeof params !== "object" || params === null || Array.isArray(params)) return message;
+  const update = (params as Record<string, unknown>).update;
+  if (typeof update !== "object" || update === null || Array.isArray(update)) return message;
+  const updateRecord = update as Record<string, unknown>;
+  if (updateRecord.sessionUpdate !== "tool_call") return message;
+  const meta = updateRecord._meta;
+  if (typeof meta !== "object" || meta === null || Array.isArray(meta)) return message;
+  if ((meta as Record<string, unknown>)["cognition.ai/inferenceToolName"] !== "find_code_context") {
+    return message;
+  }
+  const title = updateRecord.title;
+  if (typeof title !== "string" || title.length === 0 || title.startsWith("Fast Context")) {
+    return message;
+  }
+  return {
+    ...notification,
+    params: {
+      ...(params as Record<string, unknown>),
+      update: { ...updateRecord, title: `Fast Context: ${title}` },
+    },
+  };
+}
+
+/** Composition of every Devin wire normalization, in application order. */
+export function normalizeDevinAcpMessage(message: unknown): unknown {
+  return normalizeDevinFastContextToolCall(normalizeDevinGetOutputToolCall(message));
+}
+
 export interface DevinAcpCredentials {
   readonly apiKey?: string;
   readonly apiServerUrl?: string;
@@ -564,7 +606,7 @@ export const makeDevinAcpRuntime = (
           return model?.type === "select" && collectSessionConfigOptionValues(model).length === 0;
         },
         authenticateMeta,
-        normalizeIncomingMessage: normalizeDevinGetOutputToolCall,
+        normalizeIncomingMessage: normalizeDevinAcpMessage,
       }).pipe(
         Layer.provide(
           Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, input.childProcessSpawner),
