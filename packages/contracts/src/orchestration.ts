@@ -455,8 +455,9 @@ export const OmpProviderStartOptions = Schema.Struct({
 
 /**
  * Devin execution target: `local` spawns the local agent; `cloud` relays the
- * ACP transport to Devin Cloud (`devin acp --cloud`). Cloud ignores `--model`
- * and `--agent-type`, so those combinations are rejected at spawn time.
+ * ACP transport to Devin Cloud (`devin acp --cloud`). Cloud ignores `--agent-type`
+ * and drops `--model` at spawn — a configured model is instead applied live
+ * through the session config-option channel on the first turn.
  */
 export const DevinExecutionTarget = Schema.Literals(["local", "cloud"]);
 export type DevinExecutionTarget = typeof DevinExecutionTarget.Type;
@@ -470,9 +471,10 @@ export const DevinAgentType = Schema.Literals(["default", "review", "codemap", "
 export type DevinAgentType = typeof DevinAgentType.Type;
 
 /**
- * Spawn-time permission policy accepted by `devin --permission-mode` /
- * `DEVIN_PERMISSION_MODE`. Distinct from the ACP session interaction modes
- * (`accept-edits`/`smart`/`ask`/`plan`/`bypass`) negotiated live per session.
+ * Spawn-time permission policy. The CLI accepts it as a top-level concern
+ * rather than an `acp` flag, so the adapter maps it onto the ACP session
+ * interaction modes (`accept-edits`/`smart`/`ask`/`plan`/`bypass`) negotiated
+ * live per session instead of passing it through the environment.
  */
 export const DevinPermissionMode = Schema.Literals(["auto", "accept-edits", "smart", "dangerous"]);
 export type DevinPermissionMode = typeof DevinPermissionMode.Type;

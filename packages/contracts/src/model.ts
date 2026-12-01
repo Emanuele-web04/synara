@@ -175,6 +175,10 @@ export const DevinModelOptions = Schema.Struct({
   // is populated from runtime discovery when an abstract effort/context
   // selection needs to resolve to a specific variant.
   modelVariant: Schema.optional(TrimmedNonEmptyString),
+  // Devin ACP exposes these as independent session config options. The option
+  // ids intentionally match the wire ids so provider-option patches round-trip.
+  thought_level: Schema.optional(TrimmedNonEmptyString),
+  speed: Schema.optional(TrimmedNonEmptyString),
 });
 export type DevinModelOptions = typeof DevinModelOptions.Type;
 

@@ -41,6 +41,7 @@ import {
 } from "../../agentGateway/Services/AgentGatewayCredentials.ts";
 import { DevinAdapter } from "../Services/DevinAdapter.ts";
 import {
+  applyDevinModelConfigOptions,
   applyDevinSessionConfiguration,
   buildDevinPromptMeta,
   buildDevinStaticModelDescriptors,
@@ -2400,6 +2401,7 @@ describe("Devin CLI model discovery", () => {
     expect(model.contextWindowOptions?.map((option) => option.value)).toEqual(["200k", "1m"]);
     expect(model.modelVariants).toContainEqual({
       model: "gpt-5-6-sol-medium-priority",
+      label: "GPT-5.6 Sol Medium Priority",
       reasoningEffort: "medium",
       contextWindow: "1m",
       fastMode: true,
@@ -2479,11 +2481,13 @@ describe("Devin CLI model discovery", () => {
     expect(model.contextWindowOptions?.map((option) => option.value)).toEqual(["200k", "1m"]);
     expect(model.modelVariants).toContainEqual({
       model: "claude-opus-4-6-thinking-1m",
+      label: "Claude Opus 4.6 Thinking 1M",
       contextWindow: "1m",
       thinking: true,
     });
     expect(model.modelVariants).toContainEqual({
       model: "claude-opus-4-6",
+      label: "Claude Opus 4.6",
       contextWindow: "200k",
       thinking: false,
     });
@@ -5591,5 +5595,67 @@ describe("Devin turn steering", () => {
         ),
       ),
     );
+  });
+});
+
+describe("Devin independent model config axes", () => {
+  it("applies advertised thought_level and speed values through config options", async () => {
+    const writes: Array<[string, string]> = [];
+    const runtime = {
+      getConfigOptions: Effect.succeed([
+        {
+          id: "thought_level",
+          type: "select",
+          currentValue: "max",
+          options: ["low", "medium", "high", "xhigh", "max"].map((value) => ({ value })),
+        },
+        {
+          id: "speed",
+          type: "select",
+          currentValue: "standard",
+          options: [{ value: "standard" }, { value: "ultrafast" }],
+        },
+      ] as never),
+      setConfigOption: (configId: string, value: string) =>
+        Effect.sync(() => {
+          writes.push([configId, value]);
+          return { configOptions: [] };
+        }),
+    } as never;
+
+    await Effect.runPromise(
+      applyDevinModelConfigOptions({
+        runtime,
+        options: { thought_level: "high", speed: "ultrafast" },
+        operation: "test",
+      }),
+    );
+    expect(writes).toEqual([
+      ["thought_level", "high"],
+      ["speed", "ultrafast"],
+    ]);
+  });
+
+  it("rejects values the live session does not advertise", async () => {
+    const runtime = {
+      getConfigOptions: Effect.succeed([
+        {
+          id: "speed",
+          type: "select",
+          currentValue: "standard",
+          options: [{ value: "standard" }, { value: "ultrafast" }],
+        },
+      ] as never),
+      setConfigOption: () => Effect.succeed({ configOptions: [] }),
+    } as never;
+
+    const exit = await Effect.runPromiseExit(
+      applyDevinModelConfigOptions({
+        runtime,
+        options: { speed: "fast" },
+        operation: "test",
+      }),
+    );
+    expect(Exit.isFailure(exit)).toBe(true);
   });
 });

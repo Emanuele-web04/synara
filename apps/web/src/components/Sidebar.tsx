@@ -3524,15 +3524,15 @@ export default function Sidebar() {
         .catch((error: unknown) => {
           toastManager.add({
             type: "error",
-            title: "Could not start the review",
+            title: t("workspace:couldNotStartTheReview"),
             description:
               error instanceof Error
                 ? error.message
-                : "An error occurred while creating the review thread.",
+                : t("workspace:anErrorOccurredWhileCreatingTheReviewThread"),
           });
         });
     },
-    [navigate, syncServerShellSnapshot],
+    [navigate, syncServerShellSnapshot, t],
   );
 
   // Posts the "pick this thread up" user message to a group's coordinator once
@@ -3749,11 +3749,14 @@ export default function Sidebar() {
       }
       // A single review action stays a plain row in the handoff/fork block; it only
       // carries the block separator when neither of those rows is there to hold it.
-      const quickReviewItems: ContextMenuItem[] = canQuickReviewThread({ thread })
+      const quickReviewItems: ContextMenuItem[] = canQuickReviewThread({
+        thread,
+        handoffAvailability,
+      })
         ? [
             {
               id: "quick-review",
-              label: "Quick Review",
+              label: t("workspace:quickReview"),
               icon: THREAD_CONTEXT_MENU_ICONS.quickReview,
             },
           ]

@@ -4,7 +4,7 @@ Empirical capability reference for the Devin CLI's ACP surface (`devin acp`),
 probed against version **3000.15.14** (agentInfo name `affogato`) on Linux.
 Evidence classes: **probe** = observed in a live/stdin-JSON-RPC session,
 **static** = observed in CLI help output or binary strings, **unverified** =
-plausible but not confirmed. Re-run `scripts/devinAcpProbe.ts` when the CLI
+plausible but not confirmed. Re-run `bun scripts/devinAcpProbe.ts` when the CLI
 updates; do not assume these rows hold across versions.
 
 ## Session and lifecycle
@@ -31,7 +31,7 @@ updates; do not assume these rows hold across versions.
 | `thought_level` config option | 3000.15.14 | select: low/medium/high/xhigh/max                                                                 | probe    | Effort axis is independent of model choice.                               |
 | `speed` config option         | 3000.15.14 | select: standard/ultrafast                                                                        | probe    | Speed axis is independent of model choice.                                |
 | `DEVIN_PERMISSION_MODE` env   | 3000.15.14 | **no observed effect** on ACP session mode                                                        | probe    | Do not rely on env for mode control; use the session mode channel.        |
-| `DEVIN_MODEL` env             | 3000.15.14 | **no observed effect** on ACP session model                                                       | probe    | Same caution; use `--model` at spawn or the config channel live.          |
+| `DEVIN_MODEL` env             | 3000.15.14 | honored for new sessions when `--model` is absent                                                 | probe    | Inherited env can seed new sessions; explicit `--model` wins over it.     |
 
 ## Spawn surface (`devin acp` flags)
 
@@ -40,7 +40,7 @@ updates; do not assume these rows hold across versions.
 | `--agent-type summarizer\|review\|codemap`        | 3000.15.14 | yes                                           | static (`--help`) | Review/codemap/summarizer sessions are spawnable per-instance.                    |
 | `--model`                                         | 3000.15.14 | yes, new sessions only                        | static + probe    | Resume ignores `--model`; cursor model must match or be switched live.            |
 | `--refusal-fallback` (repeatable)                 | 3000.15.14 | yes                                           | static            | Fallback chains configurable per instance.                                        |
-| `--cloud`                                         | 3000.15.14 | yes; **ignores `--agent-type` and `--model`** | static            | Cloud sessions reject local-only flags; adapter validates combinations.           |
+| `--cloud`                                         | 3000.15.14 | yes; **ignores `--agent-type` and `--model`** | static            | `--model` is dropped; agent-type/process-model/sandbox conflicts are rejected.    |
 | `--process-model daemon\|in-process`              | 3000.15.14 | yes                                           | static            | in-process default; daemon opt-in.                                                |
 | `--sandbox` / `--verbosity` / `--permission-mode` | 3000.15.14 | **rejected** (exit 2)                         | static            | Sandbox/verbosity are env-only channels (`DEVIN_SANDBOX`, `DEVIN_VERBOSITY` 0-3). |
 
@@ -56,12 +56,13 @@ updates; do not assume these rows hold across versions.
 
 ## CLI inventory surface
 
-| Capability                                        | Version    | Support observed | Evidence | Consequence for Synara                                                   |
-| ------------------------------------------------- | ---------- | ---------------- | -------- | ------------------------------------------------------------------------ |
-| `devin skills list --json`                        | 3000.15.14 | yes              | static   | Machine-readable skill inventory exists.                                 |
-| `devin mcp list --json`                           | 3000.15.14 | yes              | static   | Machine-readable MCP inventory exists.                                   |
-| `devin plugins list`                              | 3000.15.14 | no `--json`      | static   | Plugin inventory needs filesystem parsing of the CLI plugin cache.       |
-| `devin doctor` / `update` / `migrate` / `sandbox` | 3000.15.14 | present          | static   | Health/update operations exist but are interactive-ish; probe carefully. |
+| Capability                             | Version    | Support observed | Evidence | Consequence for Synara                                                                                                                                                                |
+| -------------------------------------- | ---------- | ---------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `devin skills list --json`             | 3000.15.14 | yes              | static   | Machine-readable skill inventory exists.                                                                                                                                              |
+| `devin mcp list --json`                | 3000.15.14 | yes              | static   | Machine-readable MCP inventory exists.                                                                                                                                                |
+| `devin plugins list`                   | 3000.15.14 | no `--json`      | static   | Plugin inventory needs filesystem parsing of the CLI plugin cache.                                                                                                                    |
+| `devin doctor --json`                  | 3000.15.14 | yes              | probe    | Wired into provider health: failing checks degrade the instance to warning; warnings surface as a settings-row message. Probed with `--process-model in-process` so no daemon starts. |
+| `devin update` / `migrate` / `sandbox` | 3000.15.14 | present          | static   | Update/migrate operations exist but are interactive-ish; probe carefully.                                                                                                             |
 
 ## Unverified rows — do not build on these without a probe
 

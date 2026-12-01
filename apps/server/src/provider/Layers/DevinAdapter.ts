@@ -43,6 +43,11 @@ import {
   trimOrNull,
 } from "@synara/shared/model";
 import {
+  DEVIN_SPEED_VALUES,
+  DEVIN_THOUGHT_LEVEL_VALUES,
+  resolveCanonicalDevinPairingVariant,
+} from "@synara/shared/devinFusionPairing";
+import {
   Cause,
   DateTime,
   Deferred,
@@ -129,6 +134,7 @@ import {
   type AcpSessionMode,
   type AcpSessionModeState,
   type AcpToolCallState,
+  collectSessionConfigOptionValues,
   isProviderGenericToolTitle,
   mergeToolCallState,
   parsePermissionRequest,
@@ -1401,6 +1407,9 @@ export function mergeDevinModelDescriptors(
               .map((variant) => formatDevinContextWindow(variant.maxContextTokens, variant.model))
               .find((value) => value === undefined) ?? contextWindowValues[0])
           : undefined;
+      const hasPairingVariants = rawVariants.some((variant) =>
+        variant.model.includes("-sidekick-"),
+      );
       const hasFastMode = rawVariants.some(isDevinFastVariant);
       const hasThinkingVariant = rawVariants.some(isDevinThinkingVariant);
       const hasPlainThinkingVariant = rawVariants.some(
@@ -1413,6 +1422,7 @@ export function mergeDevinModelDescriptors(
         const contextWindow = formatDevinContextWindow(variant.maxContextTokens, variant.model);
         return {
           model: variant.model,
+          ...(variant.label ? { label: variant.label } : {}),
           ...(reasoningEffort ? { reasoningEffort } : {}),
           ...(contextWindowValues.length > 0 && contextWindow ? { contextWindow } : {}),
           ...(hasFastMode ? { fastMode: isDevinFastVariant(variant) } : {}),
@@ -1439,6 +1449,37 @@ export function mergeDevinModelDescriptors(
         slug,
         name,
         ...(model.description ? { description: model.description } : {}),
+        ...(hasPairingVariants
+          ? {
+              optionDescriptors: [
+                {
+                  id: "thought_level",
+                  label: "Thinking",
+                  type: "select" as const,
+                  currentValue: "max",
+                  options: DEVIN_THOUGHT_LEVEL_VALUES.map((value) => ({
+                    id: value,
+                    label:
+                      value === "xhigh"
+                        ? "Extra High"
+                        : `${value.charAt(0).toUpperCase()}${value.slice(1)}`,
+                    ...(value === "max" ? { isDefault: true as const } : {}),
+                  })),
+                },
+                {
+                  id: "speed",
+                  label: "Speed",
+                  type: "select" as const,
+                  currentValue: "standard",
+                  options: DEVIN_SPEED_VALUES.map((value) => ({
+                    id: value,
+                    label: value === "ultrafast" ? "Ultrafast" : "Standard",
+                    ...(value === "standard" ? { isDefault: true as const } : {}),
+                  })),
+                },
+              ],
+            }
+          : {}),
         ...(effortValues.length > 0
           ? {
               supportedReasoningEfforts: effortValues.map((value) => ({
@@ -1568,17 +1609,37 @@ export function resolveDevinStartModel<E, R>(input: {
     trimOrNull(options?.reasoningEffort) !== null ||
     options?.fastMode !== undefined ||
     options?.thinking !== undefined ||
-    trimOrNull(options?.contextWindow) !== null;
-  const resolveVariant = (runtimeModel?: ProviderModelDescriptor) =>
-    resolveDevinModelVariant({
+    trimOrNull(options?.contextWindow) !== null ||
+    ((normalizeModelSlug(modelSelection?.model, PROVIDER) ?? modelSelection?.model) === "fusion" &&
+      trimOrNull(options?.modelVariant) !== null) ||
+    (trimOrNull(options?.modelVariant)?.includes("-sidekick-") ?? false);
+  const resolveVariant = (runtimeModel?: ProviderModelDescriptor) => {
+    const explicitVariant = trimOrNull(options?.modelVariant);
+    const canonicalPairingVariant = resolveCanonicalDevinPairingVariant(
+      runtimeModel,
+      explicitVariant,
+    );
+    // A fusion pin is valid only while its canonical ACP model value is still
+    // advertised. Legacy matrix pins canonicalize; vanished pins fall through to
+    // the family/default instead of being sent to a config enum that rejects them.
+    if (
+      runtimeModel &&
+      explicitVariant !== null &&
+      explicitVariant.includes("-sidekick-") &&
+      canonicalPairingVariant === undefined
+    ) {
+      return modelSelection?.model.includes("-sidekick-") ? undefined : modelSelection?.model;
+    }
+    return resolveDevinModelVariant({
       model: modelSelection?.model,
-      modelVariant: options?.modelVariant,
+      modelVariant: canonicalPairingVariant ?? options?.modelVariant,
       reasoningEffort: options?.reasoningEffort,
       fastMode: options?.fastMode,
       thinking: options?.thinking,
       contextWindow: options?.contextWindow,
       ...(runtimeModel ? { runtimeModel } : {}),
     });
+  };
   const resolve = (runtimeModel?: ProviderModelDescriptor) =>
     resolveVariant(runtimeModel) ?? modelSelection?.model ?? input.explicitModel;
   if (!modelSelection || !traitsNeedResolution) {
@@ -1610,6 +1671,64 @@ export function resolveDevinStartModel<E, R>(input: {
       );
     }),
   );
+}
+
+// Applies Devin's independent ACP config axes. Unknown or unadvertised values are
+// hard failures: silently prompting on the wrong thought level or speed would be
+// indistinguishable from a successful selection.
+export function applyDevinModelConfigOptions(input: {
+  readonly runtime: Pick<AcpSessionRuntimeShape, "getConfigOptions" | "setConfigOption">;
+  readonly options: DevinModelOptions | undefined;
+  readonly operation: string;
+}): Effect.Effect<void, ProviderAdapterValidationError> {
+  return Effect.gen(function* () {
+    const explicitThoughtLevel = trimOrNull(input.options?.thought_level);
+    const explicitSpeed = trimOrNull(input.options?.speed);
+    const desired = [
+      ["thought_level", explicitThoughtLevel],
+      ["speed", explicitSpeed],
+    ].filter((entry): entry is [string, string] => entry[1] !== null);
+    if (desired.length === 0) return;
+
+    const configOptions = yield* input.runtime.getConfigOptions.pipe(
+      Effect.mapError(
+        (error) =>
+          new ProviderAdapterValidationError({
+            provider: PROVIDER,
+            operation: input.operation,
+            issue: `Devin could not read the live session config options (${error.message}).`,
+          }),
+      ),
+    );
+    for (const [configId, value] of desired) {
+      const option = configOptions.find((candidate) => candidate.id === configId);
+      if (!option) {
+        return yield* new ProviderAdapterValidationError({
+          provider: PROVIDER,
+          operation: input.operation,
+          issue: `Devin does not advertise the '${configId}' config option in this session.`,
+        });
+      }
+      const allowedValues = collectSessionConfigOptionValues(option);
+      if (allowedValues.length > 0 && !allowedValues.includes(value)) {
+        return yield* new ProviderAdapterValidationError({
+          provider: PROVIDER,
+          operation: input.operation,
+          issue: `Devin does not advertise '${value}' for the '${configId}' config option.`,
+        });
+      }
+      yield* input.runtime.setConfigOption(configId, value).pipe(
+        Effect.mapError(
+          (error) =>
+            new ProviderAdapterValidationError({
+              provider: PROVIDER,
+              operation: input.operation,
+              issue: `Devin could not set '${configId}' to '${value}' (${error.message}).`,
+            }),
+        ),
+      );
+    }
+  });
 }
 
 // Which turn a ToolCallUpdated belongs to. A tool call already mapped to a
@@ -3123,7 +3242,14 @@ export function makeDevinAdapter(
           const nativeModel =
             resume !== undefined && started.sessionId === resume.sessionId
               ? resume.model
-              : effectiveModel;
+              : effectiveDevinSettings.execution === "cloud"
+                ? // Cloud spawns drop `--model`, so the session starts on the
+                  // cloud default rather than the configured model. Leaving the
+                  // active model undefined lets the first turn apply it through
+                  // the live config-option channel (which then also repairs the
+                  // resume cursor) instead of falsely claiming it is running.
+                  undefined
+                : effectiveModel;
           const sessionConfigReady = yield* Deferred.make<void>();
           const now = yield* nowIso;
           const session: ProviderSession = {
@@ -4250,6 +4376,11 @@ export function makeDevinAdapter(
               },
             };
           }
+          yield* applyDevinModelConfigOptions({
+            runtime: ctx.acp,
+            options: turnModelSelection.options,
+            operation: "sendTurn",
+          });
         }
 
         yield* applyDevinSessionConfiguration({

@@ -18,20 +18,36 @@ afterEach(() => {
 });
 
 describe("canQuickReviewThread", () => {
+  const workspaceHandoff = { providerHandoff: true, workspaceHandoff: true };
+
   it("offers Quick Review only for Devin threads", () => {
     expect(
       canQuickReviewThread({
         thread: { modelSelection: { provider: "devin", model: "devin" } },
+        handoffAvailability: workspaceHandoff,
       } as Parameters<typeof canQuickReviewThread>[0]),
     ).toBe(true);
     expect(
       canQuickReviewThread({
         thread: { modelSelection: { provider: "claudeAgent", model: "claude-sonnet-4-6" } },
+        handoffAvailability: workspaceHandoff,
       } as Parameters<typeof canQuickReviewThread>[0]),
     ).toBe(false);
     expect(
       canQuickReviewThread({
         thread: { modelSelection: { provider: "codex", model: "gpt-5" } },
+        handoffAvailability: workspaceHandoff,
+      } as Parameters<typeof canQuickReviewThread>[0]),
+    ).toBe(false);
+  });
+
+  it("withholds Quick Review from threads without a workspace of their own", () => {
+    // Hub containers and coordinators resolve workspaceHandoff to false; a loose
+    // review thread inside a group project would sit outside the hub's membership.
+    expect(
+      canQuickReviewThread({
+        thread: { modelSelection: { provider: "devin", model: "devin" } },
+        handoffAvailability: { providerHandoff: true, workspaceHandoff: false },
       } as Parameters<typeof canQuickReviewThread>[0]),
     ).toBe(false);
   });

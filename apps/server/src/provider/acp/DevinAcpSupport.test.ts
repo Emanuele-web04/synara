@@ -33,6 +33,7 @@ import {
   resolveDevinAcpAuthMethodId,
   resolveDevinCredentialsPath,
   runDevinAcpCompactionCommand,
+  validateDevinAcpSpawnConfig,
   validateDevinApiServerUrl,
 } from "./DevinAcpSupport.ts";
 
@@ -498,6 +499,145 @@ describe("buildDevinAcpSpawnInput", () => {
       XDG_CONFIG_HOME: "/private/config",
     });
     expect(JSON.stringify(spawn.args)).not.toContain("bootstrap-must-not-propagate");
+  });
+
+  it("passes the process model, a non-default agent type, and refusal fallbacks as flags", () => {
+    const spawn = buildDevinAcpSpawnInput(
+      {
+        execution: "local",
+        processModel: "daemon",
+        agentType: "review",
+        refusalFallback: ["claude-sonnet", " gpt-5.5 ", ""],
+      },
+      "/tmp/project",
+      "approval-required",
+      {},
+    );
+
+    expect(spawn.args).toEqual([
+      "acp",
+      "--process-model",
+      "daemon",
+      "--agent-type",
+      "review",
+      "--refusal-fallback",
+      "claude-sonnet",
+      "--refusal-fallback",
+      "gpt-5.5",
+    ]);
+  });
+
+  it("omits the agent-type flag for the default agent type", () => {
+    const spawn = buildDevinAcpSpawnInput(
+      { execution: "local", agentType: "default" },
+      "/tmp/project",
+      "approval-required",
+      {},
+    );
+
+    expect(spawn.args).toEqual(["acp"]);
+  });
+
+  it("adds --cloud and drops the ignored spawn-time --model under cloud execution", () => {
+    const spawn = buildDevinAcpSpawnInput(
+      { execution: "cloud", model: "swe-2" },
+      "/tmp/project",
+      "approval-required",
+      {},
+    );
+
+    expect(spawn.args).toEqual(["acp", "--cloud"]);
+  });
+
+  it("sets the sandbox and verbosity environment only when configured", () => {
+    const configured = buildDevinAcpSpawnInput(
+      { sandbox: true, verbosity: "verbose" },
+      "/tmp/project",
+      "approval-required",
+      {},
+    );
+    const unconfigured = buildDevinAcpSpawnInput(
+      { sandbox: false },
+      "/tmp/project",
+      "approval-required",
+      {},
+    );
+
+    expect(configured.env).toMatchObject({ DEVIN_SANDBOX: "1", DEVIN_VERBOSITY: "3" });
+    expect(unconfigured.env).toBeDefined();
+    expect(unconfigured.env!.DEVIN_SANDBOX).toBeUndefined();
+    expect(unconfigured.env!.DEVIN_VERBOSITY).toBeUndefined();
+  });
+
+  it.each([
+    ["quiet", "0"],
+    ["compact", "1"],
+    ["detailed", "2"],
+    ["verbose", "3"],
+  ] as const)("maps verbosity %s to DEVIN_VERBOSITY=%s", (verbosity, level) => {
+    const spawn = buildDevinAcpSpawnInput({ verbosity }, "/tmp/project", "approval-required", {});
+
+    expect(spawn.env!.DEVIN_VERBOSITY).toBe(level);
+  });
+});
+
+describe("validateDevinAcpSpawnConfig", () => {
+  it("accepts unset, empty, and local-only configurations", () => {
+    expect(validateDevinAcpSpawnConfig(undefined)).toBeUndefined();
+    expect(validateDevinAcpSpawnConfig(null)).toBeUndefined();
+    expect(validateDevinAcpSpawnConfig({})).toBeUndefined();
+    expect(
+      validateDevinAcpSpawnConfig({
+        execution: "local",
+        processModel: "daemon",
+        agentType: "review",
+        sandbox: true,
+      }),
+    ).toBeUndefined();
+    expect(validateDevinAcpSpawnConfig({ execution: "cloud" })).toBeUndefined();
+  });
+
+  it.each(["review", "codemap", "summarizer"] as const)(
+    "rejects cloud with a non-default agent type (%s)",
+    (agentType) => {
+      const issue = validateDevinAcpSpawnConfig({ execution: "cloud", agentType });
+
+      expect(issue).toContain("--agent-type");
+      expect(issue).toContain(agentType);
+      expect(issue).toContain("local execution");
+    },
+  );
+
+  it("accepts cloud with the default agent type, which the spawn flags omit", () => {
+    expect(
+      validateDevinAcpSpawnConfig({ execution: "cloud", agentType: "default" }),
+    ).toBeUndefined();
+  });
+
+  it.each(["in-process", "daemon"] as const)(
+    "rejects cloud with any explicit process model (%s)",
+    (processModel) => {
+      const issue = validateDevinAcpSpawnConfig({ execution: "cloud", processModel });
+
+      expect(issue).toContain("process model");
+      expect(issue).toContain(processModel);
+      expect(issue).toContain("local execution");
+    },
+  );
+
+  it("rejects cloud with the local sandbox but allows an explicit sandbox-off", () => {
+    const issue = validateDevinAcpSpawnConfig({ execution: "cloud", sandbox: true });
+
+    expect(issue).toContain("sandbox");
+    expect(issue).toContain("local execution");
+    expect(validateDevinAcpSpawnConfig({ execution: "cloud", sandbox: false })).toBeUndefined();
+  });
+
+  it("accepts cloud with a model, which is applied live through config options", () => {
+    // `--model` is ignored by the CLI under `--cloud` and dropped from the spawn
+    // args, but the selection itself is meaningful: the session model config
+    // option applies it after start. Rejecting the combination would forbid it.
+    expect(validateDevinAcpSpawnConfig({ execution: "cloud", model: "swe-2" })).toBeUndefined();
   });
 });
 

@@ -333,21 +333,26 @@ and runtime modes. A coordinator can pre-approve recognized Synara MCP tools for
 **Approval required** keeps command approval for tracked shell calls when Devin omits the
 type from its ACP permission request. The **auto** runtime mode maps onto Devin's native
 smart mode: operations the CLI considers safe proceed without prompting, and the remaining
-permission requests still surface as Synara approvals. A provider instance can instead pin
-its permission posture (`accept-edits` or `smart`) in its instance configuration.
+permission requests still surface as Synara approvals. In **Approval required** threads,
+a provider instance can instead pin its permission posture (`accept-edits` or `smart`)
+in its instance configuration.
 
-Plan mode in Devin threads produces proposed plans Synara renders natively. Devin's harness
-maintains the plan in a per-session file under `~/.devin/plans`, and Synara reads the path
-the session advertises at startup rather than scanning the directory. Changing the model of
-a Devin thread applies live inside the running session — including Fusion pairing models —
-without restarting the thread, and steering a running turn sends the message into the active
-turn when the installed CLI advertises mid-turn prompt support.
+Plan mode in Devin threads produces proposed plans Synara renders natively. During a
+plan-mode turn, Devin's harness maintains the plan in a per-session `plan-*.md` file,
+by default under `~/.devin/plans`. Synara reads the absolute path from the session's
+`cognition.ai/planFilePath` metadata at startup rather than scanning the directory, then
+reads that file when the turn settles; `<proposed_plan>` tags in the assistant reply are
+the fallback for older CLIs. Changing the model of a Devin thread applies live inside
+the running session — including Fusion pairing models — without restarting the thread,
+and steering a running turn sends the message into the active turn when the installed
+CLI advertises mid-turn prompt support.
 
 Provider instances can also select the execution target (local or `--cloud`), the process
 model (`in-process` or `daemon`), and a specialized agent type (`review`, `codemap`, or
 `summarizer`) at spawn time. Cloud execution ignores the agent type and the spawn-time
-model flag, and Synara rejects those combinations at session start. The empirical protocol
-surface these behaviors build on is recorded in
+model flag; Synara omits the ignored model flag and rejects cloud sessions that also set
+a specialized agent type, an explicit local process model, or the local sandbox. The
+empirical protocol surface these behaviors build on is recorded in
 [devin-acp-capabilities.md](devin-acp-capabilities.md).
 
 On Windows, Synara prepares process tracking before launching Devin so Stop can verify that the

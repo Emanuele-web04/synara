@@ -13,14 +13,22 @@ import type { NativeApi, ThreadId } from "@synara/contracts";
 import { deriveAssociatedWorktreeMetadata } from "@synara/shared/threadWorkspace";
 import type { Thread } from "../types";
 import { promoteThreadCreate } from "./threadCreatePromotion";
+import type { ThreadHandoffAvailability } from "./threadHandoff";
 import { newCommandId, newMessageId, newThreadId } from "./utils";
 
 /**
  * Whether a thread menu may offer Quick Review. The action spawns a Devin review of the
- * workspace the thread already runs in, so it only makes sense for Devin threads.
+ * workspace the thread already runs in, so it only makes sense for Devin threads that own
+ * a workspace: hub containers and coordinator threads have no working tree to review, and
+ * a loose review thread inside a group project would sit outside the hub's membership.
  */
-export function canQuickReviewThread(input: { thread: Pick<Thread, "modelSelection"> }): boolean {
-  return input.thread.modelSelection.provider === "devin";
+export function canQuickReviewThread(input: {
+  thread: Pick<Thread, "modelSelection">;
+  handoffAvailability: ThreadHandoffAvailability;
+}): boolean {
+  return (
+    input.thread.modelSelection.provider === "devin" && input.handoffAvailability.workspaceHandoff
+  );
 }
 
 /** Follows the fork/handoff title convention: the action prefix on the source title. */
