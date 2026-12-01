@@ -13,6 +13,7 @@ import {
   ClockIcon,
   COPY_ICON_NAME,
   DeviceLaptopIcon,
+  DiffIcon,
   EYE_OPEN_ICON_NAME,
   FolderOpenIcon,
   GitBranchIcon,
@@ -35,6 +36,8 @@ export const THREAD_CONTEXT_MENU_ICONS = {
   fork: renderToStaticMarkup(<GitBranchIcon />),
   forkLocal: renderToStaticMarkup(<DeviceLaptopIcon />),
   forkWorktree: renderToStaticMarkup(<WorktreeIcon />),
+  // Quick Review reads the working-tree diff, so it uses the diff glyph.
+  quickReview: renderToStaticMarkup(<DiffIcon />),
   // Same glyph as the project rows' open folder.
   group: renderToStaticMarkup(<FolderOpenIcon />),
   // Same glyph as the composer's snooze notice.
