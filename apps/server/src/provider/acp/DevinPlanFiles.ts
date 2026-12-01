@@ -8,7 +8,7 @@
 // Both the `_meta` value and the file path inside it are untrusted child-process output,
 // so every path is validated before use and the file content is only ever read as text.
 
-import { readFile, stat } from "node:fs/promises";
+import { readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import nodePath from "node:path";
 
@@ -107,6 +107,7 @@ function readErrorResult(filePath: string, error: unknown): DevinPlanFileReadRes
 async function readDevinPlanFileIo(
   filePath: string,
   maxBytes: number,
+  platform: NodeJS.Platform,
 ): Promise<DevinPlanFileReadResult> {
   let stats;
   try {
@@ -117,12 +118,25 @@ async function readDevinPlanFileIo(
   if (!stats.isFile()) {
     return { status: "unreadable", filePath };
   }
+  // The provider-supplied path is untrusted input: canonicalize it and
+  // re-validate the resolved target so a symlinked `plans/plan-*.md` cannot
+  // escape into arbitrary host files. Reading the resolved path (rather than
+  // the lexical one) keeps validation and use on the same file.
+  let resolvedPath: string;
+  try {
+    resolvedPath = await realpath(filePath);
+  } catch (error) {
+    return readErrorResult(filePath, error);
+  }
+  if (!isValidDevinPlanFilePath(resolvedPath, { platform, requirePlansDirectory: true })) {
+    return { status: "invalid-path", filePath };
+  }
   if (stats.size > maxBytes) {
     return { status: "too-large", filePath, sizeBytes: stats.size };
   }
   let raw: string;
   try {
-    raw = await readFile(filePath, "utf8");
+    raw = await readFile(resolvedPath, "utf8");
   } catch (error) {
     return readErrorResult(filePath, error);
   }
@@ -164,7 +178,7 @@ export function readDevinPlanFile(
     return Effect.succeed({ status: "invalid-path", filePath: String(filePath) });
   }
   return Effect.tryPromise({
-    try: () => readDevinPlanFileIo(filePath, maxBytes),
+    try: () => readDevinPlanFileIo(filePath, maxBytes, options.platform ?? process.platform),
     catch: (error) => error,
   }).pipe(Effect.catch((error) => Effect.succeed(readErrorResult(filePath, error))));
 }

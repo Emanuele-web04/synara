@@ -3,7 +3,7 @@
 //   status-based plan file reading against real temp-directory files.
 // Layer: Provider ACP helper tests
 
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, symlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -345,15 +345,29 @@ describe("readDevinPlanFile", () => {
     expect(result).toEqual({ status: "invalid-path", filePath: windowsPath });
   });
 
-  it("reads plans outside a plans directory when the shape is otherwise valid", async () => {
-    // readDevinPlanFile validates absolute + basename only; the plans-directory
-    // rule belongs to session-meta extraction.
+  it("rejects plans outside a plans directory even when the shape is otherwise valid", async () => {
+    // Reads are confined at the I/O boundary, not only at meta extraction: the
+    // canonicalized target must live in a plans directory, or a provider-influenced
+    // path becomes a host-file read primitive.
     const looseDir = join(tempDir, "elsewhere");
     mkdirSync(looseDir);
     const filePath = join(looseDir, "plan-0123456789abcdef.md");
     writeFileSync(filePath, "# loose plan\n");
     const result = await read(filePath);
-    expect(result).toMatchObject({ status: "ok", planMarkdown: "# loose plan" });
+    expect(result.status).toBe("invalid-path");
+  });
+
+  it("rejects a symlink escape whose target leaves the plans directory", async () => {
+    const escapeDir = join(tempDir, "elsewhere");
+    mkdirSync(escapeDir);
+    const targetPath = join(escapeDir, "plan-0123456789abcdef.md");
+    writeFileSync(targetPath, "# escaped secret\n");
+    const linkDir = join(tempDir, "plans");
+    mkdirSync(linkDir, { recursive: true });
+    const linkPath = join(linkDir, "plan-aaaaaaaaaaaaaaaa.md");
+    symlinkSync(targetPath, linkPath);
+    const result = await read(linkPath);
+    expect(result.status).toBe("invalid-path");
   });
 
   it("round-trips a path produced by meta extraction", async () => {
