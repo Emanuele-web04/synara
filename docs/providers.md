@@ -322,6 +322,10 @@ CLI account with `devin auth status`. If the CLI is signed out, run `devin auth 
 separate Synara account profile, use **Sign in** on that profile so Devin saves the login in
 the selected account environment.
 
+Synara runs `devin doctor --json` inside its Devin health check. A failing environment check
+marks the provider as needing attention with the doctor's detail; warnings appear on the
+provider's account row in Settings. Run `devin doctor` in a terminal for the full report.
+
 If a turn stalls, run `devin update`, then start a new Devin thread in Synara to launch the
 updated executable. Cognition's 3000.14.30821 stable release shortened stalled model stream
 retries from four minutes to 40 seconds. See the [Devin CLI changelog](https://docs.devin.ai/cli/changelog/stable).
