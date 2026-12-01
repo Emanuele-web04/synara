@@ -199,6 +199,24 @@ describe("Synara gateway tool permission name", () => {
     ).toBe(true);
   });
 
+  it("accepts Devin's sparse permission rule only for exact catalog tools", () => {
+    expect(
+      isSynaraGatewayToolCall({
+        metadata: { "cognition.ai/permissionRule": "mcp__synara__synara_create_thread" },
+      }),
+    ).toBe(true);
+    expect(
+      isSynaraGatewayToolCall({
+        metadata: { "cognition.ai/permissionRule": "mcp__synara__not_a_gateway_tool" },
+      }),
+    ).toBe(false);
+    expect(
+      isSynaraGatewayToolCall({
+        metadata: { "cognition.ai/permissionRule": "Exec(python3)" },
+      }),
+    ).toBe(false);
+  });
+
   it("never trusts a tool name that only appears in the display title", () => {
     // The title is provider-composed prose — an approval card can render
     // "mcp__synara__synara_list_threads" for a request that names no such
