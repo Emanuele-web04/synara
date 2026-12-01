@@ -77,9 +77,15 @@ prefixes fast-context tool titles in the transcript.
 ## Unverified rows — do not build on these without a probe
 
 - Cloud session lifecycle semantics (detach vs cancel vs VM termination).
-- Exact mid-turn steering semantics (steer-in-place vs cancel-and-replace): the
-  mid-turn prompt is accepted without error and the turn resolves; whether the
-  original instruction stream is preserved verbatim is not fully established.
+- ~~Exact mid-turn steering semantics~~ **verified 2026-12-01**: a second
+  `session/prompt` sent mid-turn is steered in place — the agent incorporates
+  the correction into the active turn (post-steer tool calls comply), the turn
+  does not end early, and both prompt requests resolve together with
+  `end_turn` when the shared turn completes. Holds for plan-mode prompts
+  carrying `_meta.mode` and the plan-mode prefix too. The capability is
+  advertised unconditionally in `agentCapabilities._meta` — no client opt-in
+  needed. Note: whether the agent _incorporates_ a steer versus wrapping up is
+  the model's behavioral choice, not a transport guarantee.
 - Review-agent model selection mechanism for `--agent-type review`.
 - Whether `thought_level`/`speed` config writes mid-turn affect the active turn
   or only subsequent ones.
