@@ -163,7 +163,6 @@ export const makeGitLabInboxIssues = (dependencies: GitLabInboxIssuesDependencie
                   "\u0000",
                 ),
                 dependencies.gitlab.listIssues({
-                  cwd: projects[0]!.workspaceRoot,
                   project: ref,
                   state: input.state,
                   sort: input.sort,
@@ -234,7 +233,6 @@ export const makeGitLabInboxIssues = (dependencies: GitLabInboxIssuesDependencie
         const issue = yield* detailCache.get(
           key,
           dependencies.gitlab.getIssue({
-            cwd: input.project.workspaceRoot,
             project: ref,
             number: input.number,
           }),

@@ -1,5 +1,8 @@
+import { existsSync, readdirSync } from "node:fs";
+import { dirname } from "node:path";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
 import { afterEach, beforeEach, describe, expect, vi } from "vitest";
 
 vi.mock("../../processRunner", () => ({
@@ -179,13 +182,12 @@ describe("normalizeGitLabCliError", () => {
   });
 });
 
-it.layer(GitLabCliLive)("GitLabCliLive", (it) => {
+it.layer(GitLabCliLive.pipe(Layer.provide(NodeServices.layer)))("GitLabCliLive", (it) => {
   it.effect("lists issues through glab with the remote's host", () =>
     Effect.gen(function* () {
       mockedRunProcess.mockResolvedValueOnce(processResult(JSON.stringify([glabIssueFixture])));
       const gitlab = yield* GitLabCli;
       const result = yield* gitlab.listIssues({
-        cwd: "/repo",
         project,
         state: "open",
         sort: "updated",
@@ -207,43 +209,60 @@ it.layer(GitLabCliLive)("GitLabCliLive", (it) => {
         "--sort",
         "desc",
       ]);
-      assert.strictEqual(options?.cwd, "/repo");
       assert.strictEqual(options?.env?.GITLAB_HOST, "gitlab.example.com");
       assert.strictEqual(options?.env?.NO_PROMPT, "true");
     }),
   );
 
-  it.effect("uses host-scoped saved authentication for issue and auth commands", () =>
+  it.effect("isolates issue and auth commands while keeping saved host configuration", () =>
     Effect.gen(function* () {
       const excluded = [
         "API_PROTOCOL",
-        "GITLAB_TOKEN",
-        "GITLAB_ACCESS_TOKEN",
-        "OAUTH_TOKEN",
         "CI_JOB_TOKEN",
-        "GLAB_ENABLE_CI_AUTOLOGIN",
-        "GITLAB_REPO",
+        "CLIENT_CERT",
+        "CLIENT_KEY",
+        "GIT_COMMON_DIR",
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GITLAB_ACCESS_TOKEN",
         "GITLAB_API_HOST",
+        "GITLAB_CI",
+        "GITLAB_REPO",
+        "GITLAB_TOKEN",
         "GLAB_API_PROTOCOL",
+        "GLAB_CLIENT_CERT",
+        "GLAB_CLIENT_CERT_PASSWORD",
+        "GLAB_CLIENT_KEY",
+        "GLAB_ENABLE_CI_AUTOLOGIN",
+        "JOB_TOKEN",
+        "OAUTH_TOKEN",
+        "OAUTH2_REFRESH_TOKEN",
+        "REFRESH_TOKEN",
       ];
       for (const key of excluded) vi.stubEnv(key, "fixture-only");
+      vi.stubEnv("GIT_CEILING_DIRECTORIES", "/fixture/old-ceiling");
       vi.stubEnv("GITLAB_HOST", "gitlab.example.org");
       vi.stubEnv("GLAB_CONFIG_DIR", "/fixture/glab");
 
-      mockedRunProcess
-        .mockResolvedValueOnce(processResult("[]"))
-        .mockResolvedValueOnce(processResult(JSON.stringify(glabIssueFixture)))
-        .mockResolvedValueOnce(processResult(""));
-      const gitlab = yield* GitLabCli;
-      yield* gitlab.listIssues({ cwd: "/repo", project, state: "open", sort: "updated" });
-      yield* gitlab.getIssue({ cwd: "/repo", project, number: 12 });
-      yield* gitlab.isAuthenticatedHost({ cwd: "/repo", host: project.host });
-
-      for (const [, , options] of mockedRunProcess.mock.calls) {
+      const workdirs: string[] = [];
+      mockedRunProcess.mockImplementation(async (_command, args, options) => {
+        const cwd = options?.cwd;
+        if (cwd === undefined) throw new Error("Missing GitLab CLI working directory");
+        expect(readdirSync(cwd)).toEqual([]);
+        expect(options?.env?.GIT_CEILING_DIRECTORIES).toBe(dirname(cwd));
         expect(options?.env?.GITLAB_HOST).toBe(project.host);
         expect(options?.env?.GLAB_CONFIG_DIR).toBe("/fixture/glab");
         for (const key of excluded) expect(options?.env?.[key]).toBeUndefined();
-      }
+        workdirs.push(cwd);
+        return processResult(args[1] === "view" ? JSON.stringify(glabIssueFixture) : "[]");
+      });
+      const gitlab = yield* GitLabCli;
+      yield* gitlab.listIssues({ project, state: "open", sort: "updated" });
+      yield* gitlab.getIssue({ project, number: 12 });
+      yield* gitlab.isAuthenticatedHost({ host: project.host });
+
+      expect(new Set(workdirs).size).toBe(3);
+      expect(workdirs.some((cwd) => existsSync(cwd))).toBe(false);
     }),
   );
 
@@ -251,7 +270,7 @@ it.layer(GitLabCliLive)("GitLabCliLive", (it) => {
     Effect.gen(function* () {
       mockedRunProcess.mockResolvedValueOnce(processResult("[]"));
       const gitlab = yield* GitLabCli;
-      yield* gitlab.listIssues({ cwd: "/repo", project, state: "closed", sort: "created" });
+      yield* gitlab.listIssues({ project, state: "closed", sort: "created" });
       const args = mockedRunProcess.mock.calls[0]![1];
       expect(args).toContain("--closed");
       expect(args).toContain("created_at");
@@ -262,7 +281,7 @@ it.layer(GitLabCliLive)("GitLabCliLive", (it) => {
     Effect.gen(function* () {
       const gitlab = yield* GitLabCli;
       mockedRunProcess.mockResolvedValueOnce(processResult(JSON.stringify(glabIssueFixture)));
-      const issue = yield* gitlab.getIssue({ cwd: "/repo", project, number: 12 });
+      const issue = yield* gitlab.getIssue({ project, number: 12 });
       assert.strictEqual(issue.title, "Crash when saving");
       assert.deepStrictEqual(mockedRunProcess.mock.calls[0]![1].slice(0, 3), [
         "issue",
@@ -271,7 +290,7 @@ it.layer(GitLabCliLive)("GitLabCliLive", (it) => {
       ]);
 
       mockedRunProcess.mockResolvedValueOnce(processResult(JSON.stringify(glabIssueFixture)));
-      const error = yield* gitlab.getIssue({ cwd: "/repo", project, number: 13 }).pipe(Effect.flip);
+      const error = yield* gitlab.getIssue({ project, number: 13 }).pipe(Effect.flip);
       assert.strictEqual(error.reason, "not-found");
     }),
   );
@@ -281,7 +300,7 @@ it.layer(GitLabCliLive)("GitLabCliLive", (it) => {
       mockedRunProcess.mockRejectedValueOnce(new Error("Command not found: glab"));
       const gitlab = yield* GitLabCli;
       const error = yield* gitlab
-        .listIssues({ cwd: "/repo", project, state: "open", sort: "updated" })
+        .listIssues({ project, state: "open", sort: "updated" })
         .pipe(Effect.flip);
       assert.strictEqual(error.reason, "not-installed");
     }),
@@ -291,11 +310,11 @@ it.layer(GitLabCliLive)("GitLabCliLive", (it) => {
     Effect.gen(function* () {
       const gitlab = yield* GitLabCli;
       mockedRunProcess.mockResolvedValueOnce(processResult("", 0));
-      assert.isTrue(yield* gitlab.isAuthenticatedHost({ cwd: "/repo", host: "git.example.com" }));
+      assert.isTrue(yield* gitlab.isAuthenticatedHost({ host: "git.example.com" }));
       mockedRunProcess.mockResolvedValueOnce(processResult("", 1));
-      assert.isFalse(yield* gitlab.isAuthenticatedHost({ cwd: "/repo", host: "git.example.com" }));
+      assert.isFalse(yield* gitlab.isAuthenticatedHost({ host: "git.example.com" }));
       mockedRunProcess.mockRejectedValueOnce(new Error("Command not found: glab"));
-      assert.isFalse(yield* gitlab.isAuthenticatedHost({ cwd: "/repo", host: "git.example.com" }));
+      assert.isFalse(yield* gitlab.isAuthenticatedHost({ host: "git.example.com" }));
     }),
   );
 });

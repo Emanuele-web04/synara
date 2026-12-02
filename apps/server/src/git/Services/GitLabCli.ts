@@ -39,22 +39,17 @@ export interface GitLabIssueList {
  */
 export interface GitLabCliShape {
   readonly listIssues: (input: {
-    readonly cwd: string;
     readonly project: GitLabProjectRef;
     readonly state: GitHubInboxState;
     readonly sort: GitHubInboxSort;
   }) => Effect.Effect<GitLabIssueList, GitLabCliError>;
   readonly getIssue: (input: {
-    readonly cwd: string;
     readonly project: GitLabProjectRef;
     readonly number: number;
   }) => Effect.Effect<GitLabIssueData, GitLabCliError>;
   /** True when `glab` is signed in to the host, which marks a self-hosted host without
    * "gitlab" in its name as GitLab. Never fails: a missing `glab` is simply false. */
-  readonly isAuthenticatedHost: (input: {
-    readonly cwd: string;
-    readonly host: string;
-  }) => Effect.Effect<boolean>;
+  readonly isAuthenticatedHost: (input: { readonly host: string }) => Effect.Effect<boolean>;
 }
 
 export class GitLabCli extends ServiceMap.Service<GitLabCli, GitLabCliShape>()(

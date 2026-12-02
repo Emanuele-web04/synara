@@ -1,7 +1,8 @@
 // Runs read-only glab commands for repository issues using host-scoped saved authentication.
+import { delimiter, dirname } from "node:path";
 import type { PullRequestActor, PullRequestLabel } from "@synara/contracts";
 import { gitlabProjectWebUrl, type GitLabProjectRef } from "@synara/shared/gitlabRepository";
-import { Effect, Layer } from "effect";
+import { Effect, FileSystem, Layer } from "effect";
 
 import { runProcess } from "../../processRunner";
 import { GitLabCliError } from "../Errors.ts";
@@ -18,19 +19,44 @@ const AUTH_STATUS_TIMEOUT_MS = 10_000;
 export const GITLAB_ISSUE_LIST_LIMIT = 100;
 const GITLAB_ISSUE_LIST_MAX_BYTES = 16 * 1024 * 1024;
 const MAX_ERROR_LINE_LENGTH = 300;
-const UNSCOPED_GLAB_ENV_KEYS = new Set([
+const GLAB_ENV_OVERRIDES = new Set([
   "API_PROTOCOL",
+  "CA_CERT",
   "CI_JOB_TOKEN",
+  "CLIENT_CERT",
+  "CLIENT_KEY",
+  "GIT_CEILING_DIRECTORIES",
+  "GIT_COMMON_DIR",
+  "GIT_DIR",
+  "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+  "GIT_WORK_TREE",
   "GITLAB_ACCESS_TOKEN",
   "GITLAB_API_HOST",
+  "GITLAB_CI",
+  "GITLAB_CLIENT_ID",
   "GITLAB_HOST",
   "GITLAB_REPO",
   "GITLAB_TOKEN",
   "GITLAB_URI",
   "GLAB_API_PROTOCOL",
+  "GLAB_CA_CERT",
+  "GLAB_CLIENT_CERT",
+  "GLAB_CLIENT_CERT_PASSWORD",
+  "GLAB_CLIENT_KEY",
   "GLAB_ENABLE_CI_AUTOLOGIN",
+  "GLAB_IS_OAUTH2",
+  "GLAB_NO_PROMPT",
+  "GLAB_PROXY",
+  "GLAB_SKIP_TLS_VERIFY",
   "GL_HOST",
+  "JOB_TOKEN",
+  "NO_COLOR",
+  "NO_PROMPT",
   "OAUTH_TOKEN",
+  "OAUTH2_EXPIRY_DATE",
+  "OAUTH2_REFRESH_TOKEN",
+  "REFRESH_TOKEN",
+  "SKIP_TLS_VERIFY",
 ]);
 
 // ── Parsing untrusted `glab` JSON ────────────────────────────────────
@@ -246,92 +272,133 @@ export function normalizeGitLabCliError(
 
 // ── Layer ────────────────────────────────────────────────────────────
 
-/** Select the remote's host while letting glab retrieve only its saved credentials. Adding
- * GITLAB_HOST would make inherited tokens trusted for a host taken from repository data. */
-function glabProcessOptions(cwd: string, host: string, signal: AbortSignal, timeoutMs: number) {
+function glabProcessOptions(
+  cwd: string,
+  ceiling: string,
+  host: string,
+  signal: AbortSignal,
+  timeoutMs: number,
+) {
+  // Keep the user's global glab configuration and keyring while excluding overrides for any host.
   const env = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !UNSCOPED_GLAB_ENV_KEYS.has(key.toUpperCase())),
+    Object.entries(process.env).filter(([key]) => !GLAB_ENV_OVERRIDES.has(key.toUpperCase())),
   );
   return {
     cwd,
     timeoutMs,
     signal,
-    env: { ...env, GITLAB_HOST: host, NO_PROMPT: "true", NO_COLOR: "1" },
+    env: {
+      ...env,
+      GIT_CEILING_DIRECTORIES: ceiling,
+      GITLAB_HOST: host,
+      GLAB_NO_PROMPT: "true",
+      NO_PROMPT: "true",
+      NO_COLOR: "1",
+    },
   };
 }
 
-export const makeGitLabCli = Effect.sync(() => {
-  const listIssues: GitLabCliShape["listIssues"] = (input) =>
-    Effect.tryPromise({
-      try: async (signal) => {
-        const args = [
-          "issue",
-          "list",
-          "--repo",
-          gitlabProjectWebUrl(input.project),
-          "--output",
-          "json",
-          "--per-page",
-          String(GITLAB_ISSUE_LIST_LIMIT),
-          "--order",
-          input.sort === "created" ? "created_at" : "updated_at",
-          "--sort",
-          "desc",
-          ...(input.state === "closed" ? ["--closed"] : []),
-        ];
-        const result = await runProcess("glab", args, {
-          ...glabProcessOptions(input.cwd, input.project.host, signal, DEFAULT_TIMEOUT_MS),
-          maxBufferBytes: GITLAB_ISSUE_LIST_MAX_BYTES,
+export const makeGitLabCli = Effect.gen(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
+
+  const runGlab = <A>(
+    operation: string,
+    host: string,
+    timeoutMs: number,
+    run: (options: ReturnType<typeof glabProcessOptions>) => Promise<A>,
+  ) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        // glab also reads repository-local settings. Keep Git discovery in a fresh directory
+        // even when the system's temporary directory is inside a repository.
+        const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "synara-glab-" }).pipe(
+          Effect.flatMap(fileSystem.realPath),
+          Effect.mapError(
+            (cause) =>
+              new GitLabCliError({
+                operation,
+                host,
+                detail: "GitLab CLI could not start in an isolated directory.",
+                reason: "other",
+                cause,
+              }),
+          ),
+        );
+        const ceiling = dirname(cwd);
+        // Git reads a delimited list and cannot represent a ceiling containing that delimiter.
+        if (ceiling.includes(delimiter)) {
+          return yield* new GitLabCliError({
+            operation,
+            host,
+            detail: "GitLab CLI could not start in an isolated directory.",
+            reason: "other",
+          });
+        }
+        return yield* Effect.tryPromise({
+          try: (signal) => run(glabProcessOptions(cwd, ceiling, host, signal, timeoutMs)),
+          catch: (error) => normalizeGitLabCliError(operation, host, error),
         });
-        return parseGlabIssueList(result.stdout, input.project);
-      },
-      catch: (error) => normalizeGitLabCliError("listIssues", input.project.host, error),
+      }),
+    );
+
+  const listIssues: GitLabCliShape["listIssues"] = (input) =>
+    runGlab("listIssues", input.project.host, DEFAULT_TIMEOUT_MS, async (options) => {
+      const args = [
+        "issue",
+        "list",
+        "--repo",
+        gitlabProjectWebUrl(input.project),
+        "--output",
+        "json",
+        "--per-page",
+        String(GITLAB_ISSUE_LIST_LIMIT),
+        "--order",
+        input.sort === "created" ? "created_at" : "updated_at",
+        "--sort",
+        "desc",
+        ...(input.state === "closed" ? ["--closed"] : []),
+      ];
+      const result = await runProcess("glab", args, {
+        ...options,
+        maxBufferBytes: GITLAB_ISSUE_LIST_MAX_BYTES,
+      });
+      return parseGlabIssueList(result.stdout, input.project);
     });
 
   const getIssue: GitLabCliShape["getIssue"] = (input) =>
-    Effect.tryPromise({
-      try: async (signal) => {
-        const args = [
-          "issue",
-          "view",
-          String(input.number),
-          "--repo",
-          gitlabProjectWebUrl(input.project),
-          "--output",
-          "json",
-        ];
-        const result = await runProcess(
-          "glab",
-          args,
-          glabProcessOptions(input.cwd, input.project.host, signal, DEFAULT_TIMEOUT_MS),
-        );
-        const issue = parseGlabIssue(
-          parseJson(result.stdout, "getIssue", input.project.host),
-          input.project,
-        );
-        if (!issue || issue.number !== input.number) {
-          throw new GitLabCliError({
-            operation: "getIssue",
-            host: input.project.host,
-            detail: `GitLab issue #${input.number} could not be read.`,
-            reason: "not-found",
-          });
-        }
-        return issue;
-      },
-      catch: (error) => normalizeGitLabCliError("getIssue", input.project.host, error),
+    runGlab("getIssue", input.project.host, DEFAULT_TIMEOUT_MS, async (options) => {
+      const args = [
+        "issue",
+        "view",
+        String(input.number),
+        "--repo",
+        gitlabProjectWebUrl(input.project),
+        "--output",
+        "json",
+      ];
+      const result = await runProcess("glab", args, options);
+      const issue = parseGlabIssue(
+        parseJson(result.stdout, "getIssue", input.project.host),
+        input.project,
+      );
+      if (!issue || issue.number !== input.number) {
+        throw new GitLabCliError({
+          operation: "getIssue",
+          host: input.project.host,
+          detail: `GitLab issue #${input.number} could not be read.`,
+          reason: "not-found",
+        });
+      }
+      return issue;
     });
 
   const isAuthenticatedHost: GitLabCliShape["isAuthenticatedHost"] = (input) =>
-    Effect.tryPromise({
-      try: async (signal) => {
-        const result = await runProcess("glab", ["auth", "status", "--hostname", input.host], {
-          ...glabProcessOptions(input.cwd, input.host, signal, AUTH_STATUS_TIMEOUT_MS),
-          allowNonZeroExit: true,
-        });
-        return result.code === 0 && !result.timedOut;
-      },
-      catch: () => false,
+    runGlab("isAuthenticatedHost", input.host, AUTH_STATUS_TIMEOUT_MS, async (options) => {
+      const result = await runProcess("glab", ["auth", "status", "--hostname", input.host], {
+        ...options,
+        allowNonZeroExit: true,
+      });
+      return result.code === 0 && !result.timedOut;
     }).pipe(Effect.catch(() => Effect.succeed(false)));
 
   return { listIssues, getIssue, isAuthenticatedHost } satisfies GitLabCliShape;

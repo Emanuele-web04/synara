@@ -431,9 +431,9 @@ the GitLab CLI (`glab`) and its saved login for the remote's host. Use
 `glab auth login --hostname <host>` to configure the login. A remote counts as GitLab on GitLab.com,
 on a host named after GitLab (`gitlab.example.com`), or on any other host `glab auth status` is
 signed in to. A GitLab issue shows its title, description, labels, and an **Open in GitLab** link.
-Comments stay in GitLab, and pinning is available for GitHub items. If either CLI needs setup,
-available items from the other provider stay visible with a setup note. GitLab merge requests
-remain in GitLab.
+Comments stay in GitLab, and pinning is available for GitHub items. If a repository is unavailable,
+the inbox warns about it and continues to show available items. Use `gh auth login` to configure the
+GitHub CLI. GitLab merge requests remain in GitLab.
 
 ## Environments
 

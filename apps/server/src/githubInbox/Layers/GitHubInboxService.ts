@@ -527,8 +527,7 @@ export const GitHubInboxServiceLive = Layer.effect(
             Effect.flatMap((remotes) =>
               resolveGitLabProject({
                 remoteUrls: remotes.map((remote) => remote.configuredUrl),
-                isAuthenticatedHost: (host) =>
-                  gitlab.isAuthenticatedHost({ cwd: project.workspaceRoot, host }),
+                isAuthenticatedHost: (host) => gitlab.isAuthenticatedHost({ host }),
               }),
             ),
           ),
