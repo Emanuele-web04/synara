@@ -44,6 +44,7 @@ import type {
   ProjectImportHistoryState,
 } from "../persistence/projectImportRepository";
 import { relocateClaudeImportedCopy } from "../provider/claudeImportedCopyRelocation";
+import { publishPreparedClaudeImportCopy } from "../provider/claudeImportCopy";
 import { discoverClaudeProjects, lookupClaudeSession } from "../provider/claudeProjectImport";
 import {
   claudeConfigDirForEnvironment,
@@ -1323,6 +1324,18 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
             return yield* new ProjectImportError({
               message: "The provider did not create an independent conversation copy.",
             });
+          const stateDir = options.stateDir;
+          if (source.provider === "claudeAgent" && stateDir) {
+            yield* projectImportPromise(() =>
+              publishPreparedClaudeImportCopy({
+                stateDir,
+                threadId,
+                sourceConfigDir: claudeStoreOf(sourceAccount),
+                sourceSessionId: source.id,
+                sessionId: nativeId,
+              }),
+            ).pipe(Effect.uninterruptible);
+          }
           // The binding already names the copy, so discovery hides it in either
           // store, and a retry finishes an interrupted move instead of copying again.
           if (movesCopy) {

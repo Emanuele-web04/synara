@@ -1,4 +1,5 @@
 import {
+  ListProjectImportsWireResult,
   ProjectId,
   ProviderInstanceId,
   type ProjectImportProject,
@@ -6,12 +7,15 @@ import {
   type ProjectImportThread,
 } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
+import { Schema } from "effect";
+import { normalizeProjectImportCatalog } from "./normalizeCatalog";
 import {
   effectiveProjectImportDestinations,
   hasProjectImportDestinationChoice,
   pendingProjectImportCount,
   projectImportItemKey,
   projectImportPickItems,
+  projectImportQueueItem,
   projectImportPickNeedsAllThreads,
   recommendedProjectImportPicks,
   selectedProjectImportCount,
@@ -97,7 +101,9 @@ describe("project import selection", () => {
     let picks = setProjectImportPicked(new Map(), project.key, true);
     picks = setProjectImportThreadPicked(picks, project.key, "codex:four", false);
     const pick = picks.get(project.key)!;
-    expect(projectImportPickNeedsAllThreads(project, project.threads, pick)).toBe(true);
+    expect(projectImportPickNeedsAllThreads(project, project.threads, pick, everyAccount)).toBe(
+      true,
+    );
     expect(
       selectedProjectImportCount(project, [...project.threads, ...later], pick, everyAccount),
     ).toBe(2);
@@ -284,4 +290,100 @@ describe("continuing imported copies with another account", () => {
       ["codex:five", undefined],
     ]);
   });
+});
+
+it("imports a legacy catalog entry by its opaque key without guessing a native ID", () => {
+  const legacy = Schema.decodeUnknownSync(ListProjectImportsWireResult)({
+    projects: [
+      {
+        key: project.key,
+        title: project.title,
+        directoryExists: true,
+        workspaceRoot: project.workspaceRoot,
+        existingProjectId: null,
+        providers: ["codex"],
+        threads: [
+          {
+            key: "opaque-legacy-key",
+            provider: "codex",
+            title: "Older host chat",
+            cwd: project.workspaceRoot,
+            createdAt: "2026-09-01T00:00:00.000Z",
+            updatedAt: "2026-09-01T00:00:00.000Z",
+            archived: false,
+            alreadyImported: false,
+          },
+          {
+            key: "archived-legacy-key",
+            provider: "codex",
+            title: "Archived chat",
+            cwd: project.workspaceRoot,
+            createdAt: "2026-09-01T00:00:00.000Z",
+            updatedAt: "2026-09-01T00:00:00.000Z",
+            archived: true,
+            alreadyImported: false,
+          },
+        ],
+      },
+    ],
+    sources: [{ provider: "codex", error: null }],
+  });
+  const catalog = normalizeProjectImportCatalog(legacy);
+  const listed = catalog.projects[0]!;
+  expect(listed.pendingByAccount).toEqual([
+    { providerInstanceId: "codex", active: 1, archived: 1 },
+  ]);
+  expect(catalog.sources[0]).toMatchObject({ providerInstanceId: "codex", sessionCount: 2 });
+  expect(
+    projectImportPickNeedsAllThreads(
+      listed,
+      listed.threads.filter((thread) => !thread.archived),
+      { all: true, keys: new Set() },
+      everyAccount,
+    ),
+  ).toBe(false);
+  expect(projectImportQueueItem(listed, listed.threads[0]!).input).toEqual({
+    projectKey: project.key,
+    threadKey: "opaque-legacy-key",
+    spaceId: null,
+  });
+});
+
+it("keeps an exact hit selected after excluding every scanned conversation", () => {
+  const scanned = thread("scanned", { provider: "codex" });
+  const exact = thread("exact", { provider: "codex" });
+  const merged = {
+    ...project,
+    threadCount: 1,
+    pendingByAccount: [{ providerInstanceId: scanned.providerInstanceId, active: 1, archived: 0 }],
+  };
+  const saved = [scanned, exact];
+  const all = { all: true, keys: new Set<string>() };
+  expect(selectedProjectImportCount(merged, saved, all, everyAccount, null)).toBe(2);
+  expect(
+    selectedProjectImportCount(
+      merged,
+      saved,
+      { ...all, keys: new Set([scanned.key]) },
+      everyAccount,
+      null,
+    ),
+  ).toBe(1);
+});
+
+it("does not subtract an unscanned exact hit from an incomplete catalog selection", () => {
+  const exact = thread("exact", { provider: "codex" });
+  const scanned = {
+    ...project,
+    threadCount: 1,
+    pendingByAccount: [{ providerInstanceId: exact.providerInstanceId, active: 1, archived: 0 }],
+    threads: [],
+  };
+  const pick = { all: true, keys: new Set([exact.key]) };
+  expect(
+    selectedProjectImportCount(scanned, [exact], pick, everyAccount, {
+      project: scanned,
+      threads: [],
+    }),
+  ).toBe(1);
 });

@@ -59,6 +59,7 @@ export const WS_USAGE_LIMIT_RECOVERY_CAPABILITY = "orchestration.usage-limit-rec
 export const WS_THREAD_GOAL_VISIBLE_START_CAPABILITY = "orchestration.thread-goal-visible-start";
 export const WS_SERVER_RUNTIME_STATUS_CAPABILITY = "server.runtime-status";
 export const WS_CANVAS_LIBRARY_CAPABILITY = "canvas.library";
+export const WS_PROJECT_IMPORT_LOOKUP_CAPABILITY = "orchestration.project-import-lookup";
 export const WS_GIT_ACTION_RECOVERY_CAPABILITY = "git.action-recovery";
 
 // Capabilities the current client refuses to run without. Kept separate from
@@ -87,6 +88,7 @@ export const WS_SERVER_CAPABILITIES = [
   WS_THREAD_GOAL_VISIBLE_START_CAPABILITY,
   WS_USAGE_LIMIT_RECOVERY_CAPABILITY,
   WS_GIT_ACTION_RECOVERY_CAPABILITY,
+  WS_PROJECT_IMPORT_LOOKUP_CAPABILITY,
   WS_SERVER_RUNTIME_STATUS_CAPABILITY,
   WS_CANVAS_LIBRARY_CAPABILITY,
   // Single-handshake connect: negotiation is available over plain HTTP at

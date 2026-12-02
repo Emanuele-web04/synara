@@ -10,7 +10,7 @@ import {
   type NativeApi,
   type ProjectImportArchivedFilter,
   type ProjectImportProject,
-  type ProjectImportThread,
+  type ProjectImportCatalogThread,
 } from "@synara/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -60,8 +60,8 @@ async function listAllProjectImportThreads(
   projectKey: string,
   archived: ProjectImportArchivedFilter,
   isStopped: () => boolean,
-): Promise<ProjectImportThread[]> {
-  const threads: ProjectImportThread[] = [];
+): Promise<ProjectImportCatalogThread[]> {
+  const threads: ProjectImportCatalogThread[] = [];
   const cursors = new Set<string>();
   let cursor: string | undefined;
   do {
@@ -87,8 +87,9 @@ async function listAllProjectImportThreads(
 export async function prepareProjectImportQueue(input: {
   readonly projects: readonly ProjectImportProject[];
   readonly picks: ProjectImportPicks;
-  readonly loadedThreads: (project: ProjectImportProject) => readonly ProjectImportThread[];
+  readonly loadedThreads: (project: ProjectImportProject) => readonly ProjectImportCatalogThread[];
   readonly scope: ProjectImportScope;
+  readonly remainingCatalogThreads?: (project: ProjectImportProject) => number;
   readonly relinkedRoots: Readonly<Record<string, string>>;
   /** The account each store's copies continue with; omit for the accounts they were found in. */
   readonly destinations?: ProjectImportDestinations;
@@ -101,16 +102,19 @@ export async function prepareProjectImportQueue(input: {
     const pick = input.picks.get(project.key);
     if (!pick || input.isStopped()) continue;
     let threads = input.loadedThreads(project);
-    if (projectImportPickNeedsAllThreads(project, threads, pick)) {
+    const needsPaging = input.remainingCatalogThreads
+      ? pick.all && input.remainingCatalogThreads(project) > 0
+      : projectImportPickNeedsAllThreads(project, threads, pick, input.scope);
+    if (needsPaging) {
       try {
         threads = mergeProjectImportThreads(
-          threads,
           await listAllProjectImportThreads(
             ensureNativeApi(),
             project.key,
             input.scope.includeArchived ? "include" : "exclude",
             input.isStopped,
           ),
+          threads,
         );
       } catch (error) {
         failures.push({

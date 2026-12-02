@@ -4,7 +4,7 @@
 //          folder offers to locate the new one, prefilled with the server's suggestion.
 // Layer: Web UI (project import)
 
-import type { ProjectImportProject, ProjectImportThread } from "@synara/contracts";
+import type { ProjectImportProject, ProjectImportCatalogThread } from "@synara/contracts";
 import { useState } from "react";
 
 import { ProviderIcon } from "~/components/ProviderIcon";
@@ -32,7 +32,7 @@ import {
 
 export interface ProjectImportThreadPage {
   /** Conversations loaded beyond the inline ones, newest first. */
-  readonly threads: readonly ProjectImportThread[];
+  readonly threads: readonly ProjectImportCatalogThread[];
   readonly loading: boolean;
   readonly error: string | null;
 }
@@ -40,10 +40,10 @@ export interface ProjectImportThreadPage {
 export function ProjectImportProjectRow(props: {
   readonly project: ProjectImportProject;
   /** Inline conversations plus loaded pages, for the current archived filter. */
-  readonly threads: readonly ProjectImportThread[];
+  readonly threads: readonly ProjectImportCatalogThread[];
   readonly page: ProjectImportThreadPage | undefined;
-  /** Conversations in the current archived filter, loaded or not. */
-  readonly totalThreads: number;
+  /** Catalog conversations in the current archived filter still to load. */
+  readonly remainingThreads: number;
   readonly pick: ProjectImportPick | undefined;
   readonly pending: number;
   readonly selected: number;
@@ -68,7 +68,7 @@ export function ProjectImportProjectRow(props: {
   const listed = props.threads.filter((thread) =>
     props.scope.sources.has(thread.providerInstanceId),
   );
-  const remaining = Math.max(0, props.totalThreads - props.threads.length);
+  const remaining = props.remainingThreads;
 
   const browse = async () => {
     props.onPickerBusyChange(true);

@@ -62,6 +62,12 @@ export const ProjectImportAccountPending = Schema.Struct({
 });
 export type ProjectImportAccountPending = typeof ProjectImportAccountPending.Type;
 
+const ProjectImportCatalogThread = Schema.Struct({
+  ...ProjectImportThread.fields,
+  externalId: Schema.optional(TrimmedNonEmptyString),
+});
+export type ProjectImportCatalogThread = typeof ProjectImportCatalogThread.Type;
+
 export const ProjectImportProject = Schema.Struct({
   key: TrimmedNonEmptyString,
   title: Schema.String,
@@ -73,7 +79,7 @@ export const ProjectImportProject = Schema.Struct({
    * Newest first. Every conversation, unless the catalog was requested with a
    * `threadLimit`; page the rest with `listProjectImportThreads`.
    */
-  threads: Schema.Array(ProjectImportThread),
+  threads: Schema.Array(ProjectImportCatalogThread),
   /** Newest conversation update; null for a folder without conversations. */
   lastActiveAt: Schema.NullOr(IsoDateTime),
   /** Every conversation found, archived included. */
@@ -158,6 +164,49 @@ export const ListProjectImportsResult = Schema.Struct({
   sources: Schema.Array(ProjectImportSourceSummary),
 });
 export type ListProjectImportsResult = typeof ListProjectImportsResult.Type;
+
+// Before the paged catalog, hosts returned every thread inline without native IDs.
+const LegacyProjectImportThread = Schema.Struct({
+  key: ProjectImportThread.fields.key,
+  provider: ProjectImportThread.fields.provider,
+  providerInstanceId: Schema.optional(ProviderInstanceId),
+  accountLabel: ProjectImportThread.fields.accountLabel,
+  title: ProjectImportThread.fields.title,
+  cwd: ProjectImportThread.fields.cwd,
+  createdAt: ProjectImportThread.fields.createdAt,
+  updatedAt: ProjectImportThread.fields.updatedAt,
+  archived: ProjectImportThread.fields.archived,
+  alreadyImported: ProjectImportThread.fields.alreadyImported,
+  externalId: Schema.optional(Schema.Never),
+});
+const LegacyListProjectImportsResult = Schema.Struct({
+  projects: Schema.Array(
+    Schema.Struct({
+      key: ProjectImportProject.fields.key,
+      title: ProjectImportProject.fields.title,
+      workspaceRoot: ProjectImportProject.fields.workspaceRoot,
+      directoryExists: ProjectImportProject.fields.directoryExists,
+      existingProjectId: ProjectImportProject.fields.existingProjectId,
+      providers: ProjectImportProject.fields.providers,
+      threads: Schema.Array(LegacyProjectImportThread),
+      threadCount: Schema.optional(Schema.Never),
+    }),
+  ),
+  sources: Schema.Array(
+    Schema.Struct({
+      provider: ProjectImportProvider,
+      providerInstanceId: Schema.optional(ProviderInstanceId),
+      accountLabel: Schema.optional(Schema.String),
+      error: Schema.NullOr(Schema.String),
+      enabled: Schema.optional(Schema.Never),
+    }),
+  ),
+});
+export const ListProjectImportsWireResult = Schema.Union([
+  ListProjectImportsResult,
+  LegacyListProjectImportsResult,
+]);
+export type ListProjectImportsWireResult = typeof ListProjectImportsWireResult.Type;
 
 export const ProjectImportArchivedFilter = Schema.Literals(["include", "exclude", "only"]);
 export type ProjectImportArchivedFilter = typeof ProjectImportArchivedFilter.Type;

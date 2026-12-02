@@ -94,6 +94,7 @@ async function runClaudeSessionQueryInChildProcess<T>(input: {
           encoding: "utf8",
           env: claudeHistoricalSessionChildEnvironment(input.environment),
           maxBuffer: 64 * 1024 * 1024,
+          ...(input.method === "forkSession" ? { timeout: 45_000 } : {}),
         },
         (error, childStdout, childStderr) => {
           if (error) {

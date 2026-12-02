@@ -21,6 +21,7 @@ import { Effect, Layer } from "effect";
 import { afterEach, beforeEach, vi } from "vitest";
 
 import { ServerConfig } from "../../config.ts";
+import { publishPreparedClaudeImportCopy } from "../claudeImportCopy.ts";
 import { claudeIsolatedHomePath } from "../claudeEnvironment.ts";
 import { ProviderAdapterValidationError } from "../Errors.ts";
 import { ClaudeAdapter } from "../Services/ClaudeAdapter.ts";
@@ -159,6 +160,15 @@ describe("ClaudeAdapterLive forkThread imports from account-scoped stores", () =
       });
 
       const copyId = (copied.resumeCursor as { resume: string }).resume;
+      yield* Effect.promise(() =>
+        publishPreparedClaudeImportCopy({
+          stateDir: config.stateDir,
+          threadId: COPY_THREAD_ID,
+          sourceConfigDir: accountStore,
+          sourceSessionId: source.sessionId,
+          sessionId: copyId,
+        }),
+      );
       assert.notEqual(copyId, source.sessionId);
       const copy = transcriptFiles(accountStore).find((file) => file.endsWith(`${copyId}.jsonl`));
       assert.ok(copy, "the copy lives in the account's own store");
@@ -176,6 +186,45 @@ describe("ClaudeAdapterLive forkThread imports from account-scoped stores", () =
       assert.deepEqual(transcriptFiles(ambientStore), []);
       assert.equal(forkNativeSession.mock.calls.length, 0);
       assert.equal(readNativeSessionMessages.mock.calls.length, 0);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("keeps the copy private and recovers its ID when binding has not committed", () => {
+    const { layer } = adapterLayer(path.join(root, "synara"));
+    return Effect.gen(function* () {
+      const { stateDir } = yield* ServerConfig;
+      const cwd = path.join(root, "project");
+      const store = path.join(root, "work-home", ".claude");
+      mkdirSync(cwd, { recursive: true });
+      const source = writeTranscript(store, cwd);
+      const adapter = yield* ClaudeAdapter;
+      const input = {
+        threadId: COPY_THREAD_ID,
+        sourceThreadId: ThreadId.makeUnsafe(source.sessionId),
+        sourceResumeCursor: { resume: source.sessionId },
+        sourceCwd: cwd,
+        runtimeMode: "approval-required",
+        providerOptions: { claudeAgent: { homePath: path.join(root, "work-home") } },
+        requireCompletedSource: true,
+      } as const;
+
+      const first = yield* adapter.forkThread!(input);
+      // A caller whose binding failed is allowed to retry without another SDK fork.
+      const retried = yield* adapter.forkThread!(input);
+      assert.deepEqual(retried.resumeCursor, first.resumeCursor);
+      assert.deepEqual(transcriptFiles(store), [source.file]);
+      const publish = () =>
+        publishPreparedClaudeImportCopy({
+          stateDir,
+          threadId: COPY_THREAD_ID,
+          sourceConfigDir: store,
+          sourceSessionId: source.sessionId,
+          sessionId: (retried.resumeCursor as { resume: string }).resume,
+        });
+      yield* Effect.promise(publish);
+      yield* Effect.promise(publish);
+      assert.lengthOf(transcriptFiles(store), 2);
+      assert.equal(readFileSync(source.file, "utf8"), source.contents);
     }).pipe(Effect.provide(layer));
   });
 
@@ -218,6 +267,15 @@ describe("ClaudeAdapterLive forkThread imports from account-scoped stores", () =
       });
 
       const copyId = (copied.resumeCursor as { resume: string }).resume;
+      yield* Effect.promise(() =>
+        publishPreparedClaudeImportCopy({
+          stateDir: config.stateDir,
+          threadId: COPY_THREAD_ID,
+          sourceConfigDir: sourceStore,
+          sourceSessionId: source.sessionId,
+          sessionId: copyId,
+        }),
+      );
       assert.ok(
         transcriptFiles(sourceStore).some((file) => file.endsWith(`${copyId}.jsonl`)),
         "the copy is made next to the original; the caller moves it",

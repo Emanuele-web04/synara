@@ -7,7 +7,7 @@ import {
   ImportProjectInput,
   ImportProjectResult,
   ListProjectImportsInput,
-  ListProjectImportsResult,
+  ListProjectImportsWireResult,
   ListProjectImportThreadsInput,
   ListProjectImportThreadsResult,
 } from "./projectImport";
@@ -3493,7 +3493,7 @@ export const OrchestrationRpcSchemas = {
     input: OrchestrationImportThreadInput,
     output: OrchestrationImportThreadResult,
   },
-  listProjectImports: { input: ListProjectImportsInput, output: ListProjectImportsResult },
+  listProjectImports: { input: ListProjectImportsInput, output: ListProjectImportsWireResult },
   listProjectImportThreads: {
     input: ListProjectImportThreadsInput,
     output: ListProjectImportThreadsResult,

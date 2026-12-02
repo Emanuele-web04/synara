@@ -13,10 +13,10 @@ import {
   usageLimitResetAt,
   type UsageLimitWindows,
 } from "../usageLimit.ts";
-import { restoreClaudeImportedCopyDates } from "../claudeImportedCopyDates.ts";
+import { claudeImportCopy } from "../claudeImportCopy.ts";
 import {
   claudeAccountSessionStore,
-  forkClaudeSessionInEnvironment,
+  ambientClaudeConfigDir,
   readClaudeSessionMessagesInEnvironment,
 } from "../claudeSessionStore.ts";
 /**
@@ -9216,8 +9216,31 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           upToMessageId = boundary.assistantUuid;
         }
         const sourceCwd = liveSource?.session.cwd ?? input.sourceCwd;
+        const importCopy =
+          input.requireCompletedSource && (scopedEnvironment || !options?.forkNativeSession)
+            ? claudeImportCopy({
+                stateDir: serverConfig.stateDir,
+                threadId: input.threadId,
+                sourceConfigDir: importSessionStore?.configDir ?? ambientClaudeConfigDir(),
+                sourceSessionId,
+                sourceCwd,
+                environment: scopedEnvironment ?? process.env,
+              })
+            : undefined;
+        const copyError = (cause: unknown) =>
+          new ProviderAdapterRequestError({
+            provider: PROVIDER,
+            method: "session/fork",
+            detail: toMessage(cause, "Failed to fork the Claude session transcript."),
+            cause,
+          });
+        const recovered = importCopy
+          ? yield* Effect.tryPromise({ try: importCopy.recover, catch: copyError }).pipe(
+              Effect.uninterruptible,
+            )
+          : undefined;
         let importedSourceMessages: ReadonlyArray<SessionMessage> | undefined;
-        if (input.requireCompletedSource) {
+        if (input.requireCompletedSource && !recovered) {
           const messages = yield* Effect.tryPromise({
             try: async () => {
               if (scopedEnvironment) {
@@ -9293,45 +9316,21 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           upToMessageId = lastMessage.uuid;
           importedSourceMessages = completedMessages;
         }
-        const forked = yield* Effect.tryPromise({
-          try: () =>
-            scopedEnvironment
-              ? forkClaudeSessionInEnvironment({
-                  sessionId: sourceSessionId,
-                  dir: sourceCwd,
-                  upToMessageId,
-                  environment: scopedEnvironment,
-                })
-              : forkNativeSession(sourceSessionId, {
-                  ...(sourceCwd ? { dir: sourceCwd } : {}),
-                  ...(upToMessageId ? { upToMessageId } : {}),
-                }),
-          catch: (cause) =>
-            new ProviderAdapterRequestError({
-              provider: PROVIDER,
-              method: "session/fork",
-              detail: toMessage(cause, "Failed to fork the Claude session transcript."),
-              cause,
-            }),
-        });
-        if (importedSourceMessages !== undefined) {
-          yield* Effect.tryPromise({
-            try: () =>
-              restoreClaudeImportedCopyDates({
-                sourceSessionId,
-                copiedSessionId: forked.sessionId,
-                sourceMessages: importedSourceMessages!,
-                ...(importSessionStore ? { configDir: importSessionStore.configDir } : {}),
-              }),
-            catch: (cause) =>
-              new ProviderAdapterRequestError({
-                provider: PROVIDER,
-                method: "session/fork",
-                detail: toMessage(cause, "Failed to preserve the imported conversation dates."),
-                cause,
-              }),
-          });
-        }
+        const forked =
+          recovered ??
+          (yield* importCopy && upToMessageId && importedSourceMessages
+            ? Effect.tryPromise({
+                try: () => importCopy.prepare(upToMessageId!, importedSourceMessages!),
+                catch: copyError,
+              }).pipe(Effect.uninterruptible)
+            : Effect.tryPromise({
+                try: () =>
+                  forkNativeSession(sourceSessionId, {
+                    ...(sourceCwd ? { dir: sourceCwd } : {}),
+                    ...(upToMessageId ? { upToMessageId } : {}),
+                  }),
+                catch: copyError,
+              }));
         // The SDK fork remaps every message uuid, so the source's resume pin
         // (`resumeSessionAt`) and tracked tasks must not carry into the fork.
         // A live context restarts `turns` at [] on resume, so its length can

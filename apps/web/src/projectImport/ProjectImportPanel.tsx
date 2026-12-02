@@ -13,8 +13,9 @@ import {
   type ListProjectImportsResult,
   type ProjectImportProject,
   type ProjectImportProvider,
+  type ProjectImportSessionHit,
   type ProjectImportSourceSummary,
-  type ProjectImportThread,
+  type ProjectImportCatalogThread,
   type ProviderInstanceId,
 } from "@synara/contracts";
 import { parseProjectImportQuery } from "@synara/shared/projectImport";
@@ -40,6 +41,7 @@ import {
   setProjectImportPicked,
   setProjectImportThreadPicked,
   visibleProjectImports,
+  withExactProjectImportHits,
   type ProjectImportDestinations,
   type ProjectImportPicks,
   type ProjectImportQueueItem,
@@ -94,6 +96,8 @@ export function ProjectImportPanel(props: {
   } | null>(null);
   const mountedRef = useRef(true);
   const knownSourcesRef = useRef<ReadonlySet<string> | null>(null);
+  const scannedProjectsRef = useRef(new Map<string, ProjectImportProject>());
+  const exactHitsRef = useRef(new Map<string, ProjectImportSessionHit>());
   const storeProjects = useStore((store) => store.projects);
   const initialProviders = useRef(props.initialProviders ?? IMPORT_PROVIDERS).current;
 
@@ -134,12 +138,16 @@ export function ProjectImportPanel(props: {
         );
       });
       knownSourcesRef.current = new Set(enabled.map((source) => source.providerInstanceId));
+      scannedProjectsRef.current = new Map(
+        result.projects.map((project) => [project.key, project]),
+      );
+      const projects = withExactProjectImportHits(result.projects, exactHitsRef.current.values());
       setPicks((current) =>
         known === null
-          ? recommendedProjectImportPicks(result.projects)
-          : retainProjectImportPicks(current, result.projects),
+          ? recommendedProjectImportPicks(projects)
+          : retainProjectImportPicks(current, projects),
       );
-      setCatalog(result);
+      setCatalog({ ...result, projects });
       setPages(new Map());
       setScannedAt(new Date().toISOString());
     } catch (caught) {
@@ -155,7 +163,17 @@ export function ProjectImportPanel(props: {
   }, [scan]);
 
   const run = useProjectImportRun({
-    onResult: props.onResult,
+    onResult: (result, item) => {
+      const key = item.input.threadKey;
+      const hit = key === null ? undefined : exactHitsRef.current.get(key);
+      if (hit && result.threadId !== null) {
+        exactHitsRef.current.set(hit.thread.key, {
+          ...hit,
+          thread: { ...hit.thread, alreadyImported: true, importedThreadId: result.threadId },
+        });
+      }
+      props.onResult?.(result, item);
+    },
     onFinished: () => void scan(),
   });
 
@@ -173,13 +191,27 @@ export function ProjectImportPanel(props: {
   );
   const archivedFilter = includeArchived ? "include" : "exclude";
   const pageKey = (projectKey: string) => `${archivedFilter}:${projectKey}`;
-  const loadedThreads = (project: ProjectImportProject): readonly ProjectImportThread[] => {
+  const loadedThreads = (project: ProjectImportProject): readonly ProjectImportCatalogThread[] => {
     const inline = project.threads.filter((thread) => includeArchived || !thread.archived);
     const page = pages.get(pageKey(project.key));
     return page ? mergeProjectImportThreads(page.threads, inline) : inline;
   };
-  const totalThreads = (project: ProjectImportProject) =>
-    includeArchived ? project.threadCount : project.threadCount - project.archivedCount;
+  // An exact hit may add an out-of-catalog row. It cannot fill a catalog page.
+  const incompleteScan = (project: ProjectImportProject) => {
+    const scanned = scannedProjectsRef.current.get(project.key);
+    if (!scanned) return null;
+    const page = pages.get(pageKey(project.key));
+    if (page && !page.loading && page.error === null && page.cursor === null) return null;
+    const inline = scanned.threads.filter((thread) => includeArchived || !thread.archived);
+    const threads = page ? mergeProjectImportThreads(page.threads, inline) : inline;
+    const total = includeArchived
+      ? scanned.threadCount
+      : scanned.threadCount - scanned.archivedCount;
+    const remaining = total - threads.length;
+    return remaining > 0 ? { project: scanned, threads, remaining } : null;
+  };
+  const remainingCatalogThreads = (project: ProjectImportProject) =>
+    incompleteScan(project)?.remaining ?? 0;
 
   const showMore = async (project: ProjectImportProject) => {
     const key = pageKey(project.key);
@@ -239,6 +271,13 @@ export function ProjectImportPanel(props: {
       .orchestration.findProjectImportSessions({ query: debouncedLookup })
       .then((found) => {
         if (cancelled) return;
+        // Keep selected exact matches when the input changes or the catalog refreshes.
+        for (const hit of found.hits) exactHitsRef.current.set(hit.thread.key, hit);
+        setCatalog((current) =>
+          current
+            ? { ...current, projects: withExactProjectImportHits(current.projects, found.hits) }
+            : current,
+        );
         setLookup({
           query: debouncedLookup,
           keys: new Set(found.hits.map((hit) => hit.project.key)),
@@ -281,15 +320,18 @@ export function ProjectImportPanel(props: {
   const firstOlderIndex =
     view === "all" ? visible.findIndex((project) => !isRecentProjectImport(project, now)) : -1;
 
-  let selectedProjects = 0;
-  let selectedConversations = 0;
-  for (const project of projects) {
-    const selected = selectedProjectImportCount(
+  const selectedCount = (project: ProjectImportProject) =>
+    selectedProjectImportCount(
       project,
       loadedThreads(project),
       picks.get(project.key),
       scope,
+      incompleteScan(project),
     );
+  let selectedProjects = 0;
+  let selectedConversations = 0;
+  for (const project of projects) {
+    const selected = selectedCount(project);
     if (selected === 0) continue;
     selectedProjects += 1;
     if (project.threadCount > 0) selectedConversations += selected;
@@ -307,6 +349,7 @@ export function ProjectImportPanel(props: {
         projects,
         picks,
         loadedThreads,
+        remainingCatalogThreads,
         scope,
         relinkedRoots,
         destinations,
@@ -444,15 +487,14 @@ export function ProjectImportPanel(props: {
                   project={project}
                   threads={loadedThreads(project)}
                   page={pages.get(pageKey(project.key))}
-                  totalThreads={totalThreads(project)}
+                  remainingThreads={remainingCatalogThreads(project)}
                   pick={picks.get(project.key)}
-                  pending={pendingProjectImportCount(project, scope)}
-                  selected={selectedProjectImportCount(
+                  pending={pendingProjectImportCount(
                     project,
-                    loadedThreads(project),
-                    picks.get(project.key),
                     scope,
+                    remainingCatalogThreads(project) === 0 ? loadedThreads(project) : undefined,
                   )}
+                  selected={selectedCount(project)}
                   scope={scope}
                   completed={run.completed}
                   existingProjectName={

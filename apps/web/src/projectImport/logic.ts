@@ -8,8 +8,9 @@ import type {
   ImportProjectInput,
   ProjectImportProject,
   ProjectImportProvider,
+  ProjectImportSessionHit,
   ProjectImportSourceSummary,
-  ProjectImportThread,
+  ProjectImportCatalogThread,
   ProviderInstanceId,
 } from "@synara/contracts";
 import { PROJECT_IMPORT_RECENT_WINDOW_MS } from "@synara/shared/projectImport";
@@ -95,7 +96,7 @@ export function isRecentProjectImport(project: ProjectImportProject, now: number
 }
 
 export function isPendingProjectImportThread(
-  thread: ProjectImportThread,
+  thread: ProjectImportCatalogThread,
   scope: ProjectImportScope,
 ): boolean {
   return (
@@ -109,8 +110,12 @@ export function isPendingProjectImportThread(
 export function pendingProjectImportCount(
   project: ProjectImportProject,
   scope: ProjectImportScope,
+  completeThreads?: readonly ProjectImportCatalogThread[],
 ): number {
   if (isProjectImportLinkOnly(project)) return 1;
+  if (completeThreads) {
+    return completeThreads.filter((thread) => isPendingProjectImportThread(thread, scope)).length;
+  }
   let count = 0;
   for (const account of project.pendingByAccount) {
     if (!scope.sources.has(account.providerInstanceId)) continue;
@@ -130,16 +135,26 @@ export function isProjectImportThreadPicked(
 /** Selected items of one project; `threads` are the conversations loaded so far. */
 export function selectedProjectImportCount(
   project: ProjectImportProject,
-  threads: readonly ProjectImportThread[],
+  threads: readonly ProjectImportCatalogThread[],
   pick: ProjectImportPick | undefined,
   scope: ProjectImportScope,
+  scan?: {
+    readonly project: ProjectImportProject;
+    readonly threads: readonly ProjectImportCatalogThread[];
+  } | null,
 ): number {
   if (!pick) return 0;
   if (isProjectImportLinkOnly(project)) return 1;
-  const listed = threads.filter(
+  const pending = threads.filter((thread) => isPendingProjectImportThread(thread, scope));
+  const picked = pending.filter((thread) => isProjectImportThreadPicked(pick, thread.key)).length;
+  if (!pick.all || scan === null) return picked;
+  // Exact hits may be outside the scan. Until paging finishes, subtract only
+  // exclusions we can match to a scanned row, and count known checked rows.
+  const scanned = scan?.threads ?? threads;
+  const excluded = scanned.filter(
     (thread) => isPendingProjectImportThread(thread, scope) && pick.keys.has(thread.key),
   ).length;
-  return pick.all ? Math.max(0, pendingProjectImportCount(project, scope) - listed) : listed;
+  return Math.max(picked, pendingProjectImportCount(scan?.project ?? project, scope) - excluded);
 }
 
 /** Recommended projects start selected as a whole; every other project starts unselected. */
@@ -234,7 +249,7 @@ export interface ProjectImportQueueItem {
 /** One request: one conversation, or the folder link of a project without conversations. */
 export function projectImportQueueItem(
   project: ProjectImportProject,
-  thread: ProjectImportThread | null,
+  thread: ProjectImportCatalogThread | null,
   relinkedRoot?: string,
   destinations?: ProjectImportDestinations,
 ): ProjectImportQueueItem {
@@ -252,7 +267,7 @@ export function projectImportQueueItem(
       ...(workspaceRoot ? { workspaceRoot } : {}),
       spaceId: null,
       // Lets a server whose catalog expired re-resolve this one conversation.
-      ...(thread
+      ...(thread?.externalId
         ? {
             session: {
               provider: thread.provider,
@@ -269,16 +284,23 @@ export function projectImportQueueItem(
 /** Whether importing a pick needs the project's conversations beyond the loaded ones. */
 export function projectImportPickNeedsAllThreads(
   project: ProjectImportProject,
-  threads: readonly ProjectImportThread[],
+  threads: readonly ProjectImportCatalogThread[],
   pick: ProjectImportPick,
+  scope: ProjectImportScope,
 ): boolean {
-  return pick.all && threads.length < project.threadCount;
+  const total = scope.includeArchived
+    ? project.threadCount
+    : project.threadCount - project.archivedCount;
+  const loaded = scope.includeArchived
+    ? threads.length
+    : threads.filter((thread) => !thread.archived).length;
+  return pick.all && loaded < total;
 }
 
 /** The queue for one project; `threads` must be complete when the pick is `all`. */
 export function projectImportPickItems(
   project: ProjectImportProject,
-  threads: readonly ProjectImportThread[],
+  threads: readonly ProjectImportCatalogThread[],
   pick: ProjectImportPick | undefined,
   scope: ProjectImportScope,
   relinkedRoot?: string,
@@ -300,12 +322,81 @@ export function projectImportPickItems(
 
 /** Newest-first union of the inline conversations and later pages, without duplicates. */
 export function mergeProjectImportThreads(
-  ...lists: ReadonlyArray<readonly ProjectImportThread[]>
-): ProjectImportThread[] {
+  ...lists: ReadonlyArray<readonly ProjectImportCatalogThread[]>
+): ProjectImportCatalogThread[] {
   const seen = new Set<string>();
   return lists.flat().filter((thread) => {
     if (seen.has(thread.key)) return false;
     seen.add(thread.key);
     return true;
   });
+}
+
+/** Exact lookup may reach conversations outside both the inline preview and the capped scan. */
+export function withExactProjectImportHits(
+  projects: readonly ProjectImportProject[],
+  hits: Iterable<ProjectImportSessionHit>,
+): ProjectImportProject[] {
+  const grouped = new Map<
+    string,
+    { project: ProjectImportSessionHit["project"]; threads: ProjectImportCatalogThread[] }
+  >();
+  for (const { project, thread } of hits) {
+    const group = grouped.get(project.key);
+    if (group) group.threads.push(thread);
+    else grouped.set(project.key, { project, threads: [thread] });
+  }
+  const existing = new Map(projects.map((project) => [project.key, project]));
+  for (const { project, threads: found } of grouped.values()) {
+    const catalogProject = existing.get(project.key);
+    const threads = mergeProjectImportThreads(catalogProject?.threads ?? [], found);
+    const knownPending = new Map<ProviderInstanceId, { active: number; archived: number }>();
+    for (const thread of threads) {
+      if (thread.alreadyImported) continue;
+      const count = knownPending.get(thread.providerInstanceId) ?? { active: 0, archived: 0 };
+      count[thread.archived ? "archived" : "active"] += 1;
+      knownPending.set(thread.providerInstanceId, count);
+    }
+    // Keep scan totals for unloaded rows, with exact matches as a known lower bound.
+    for (const account of catalogProject?.pendingByAccount ?? []) {
+      const known = knownPending.get(account.providerInstanceId);
+      knownPending.set(account.providerInstanceId, {
+        active: Math.max(account.active, known?.active ?? 0),
+        archived: Math.max(account.archived, known?.archived ?? 0),
+      });
+    }
+    let lastActiveAt = catalogProject?.lastActiveAt ?? null;
+    for (const thread of threads) {
+      if (lastActiveAt === null || thread.updatedAt > lastActiveAt) lastActiveAt = thread.updatedAt;
+    }
+    existing.set(project.key, {
+      ...project,
+      ...catalogProject,
+      threads,
+      lastActiveAt,
+      providers: [
+        ...new Set([
+          ...(catalogProject?.providers ?? []),
+          ...found.map(({ provider }) => provider),
+        ]),
+      ],
+      threadCount: Math.max(catalogProject?.threadCount ?? 0, threads.length),
+      archivedCount: Math.max(
+        catalogProject?.archivedCount ?? 0,
+        threads.filter((thread) => thread.archived).length,
+      ),
+      importedCount: Math.max(
+        catalogProject?.importedCount ?? 0,
+        threads.filter((thread) => thread.alreadyImported).length,
+      ),
+      pendingByAccount: [...knownPending].map(([providerInstanceId, count]) => ({
+        providerInstanceId,
+        ...count,
+      })),
+      worktreeCount: catalogProject?.worktreeCount ?? 0,
+      recommended: catalogProject?.recommended ?? false,
+      suggestedWorkspaceRoot: catalogProject?.suggestedWorkspaceRoot ?? null,
+    });
+  }
+  return [...existing.values()];
 }

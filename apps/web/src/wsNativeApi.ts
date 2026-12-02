@@ -54,6 +54,7 @@ import {
   ORCHESTRATION_WS_METHODS,
   type ContextMenuItem,
   type NativeApi,
+  type ListProjectImportsWireResult,
   ServerConfigUpdatedPayload,
   WS_CHANNELS,
   WS_METHODS,
@@ -85,6 +86,7 @@ import {
 import { emitWsCompatibilityIssue, emitWsTransportState } from "./wsTransportEvents";
 import { fetchExecutionResource } from "./lib/wsHttpUrl";
 import type { HostsApi } from "./lib/hosts/api";
+import { normalizeProjectImportCatalog } from "./projectImport/normalizeCatalog";
 
 export type { WsThreadStreamFailure } from "./wsTransport";
 
@@ -941,7 +943,10 @@ export function createWsNativeApi(): NativeApi {
         executionRequest(ORCHESTRATION_WS_METHODS.settleTurnDispatch, input),
       importThread: (input) => executionRequest(ORCHESTRATION_WS_METHODS.importThread, input),
       listProjectImports: (input) =>
-        executionRequest(ORCHESTRATION_WS_METHODS.listProjectImports, input),
+        executionRequest<ListProjectImportsWireResult>(
+          ORCHESTRATION_WS_METHODS.listProjectImports,
+          input,
+        ).then(normalizeProjectImportCatalog),
       listProjectImportThreads: (input) =>
         executionRequest(ORCHESTRATION_WS_METHODS.listProjectImportThreads, input),
       findProjectImportSessions: (input) =>
