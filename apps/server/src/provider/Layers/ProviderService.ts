@@ -148,6 +148,8 @@ export interface ProviderServiceLiveOptions {
   readonly runtimeIdleStopMs?: number;
   /** Maximum number of idle, resumable provider CLI processes retained warm concurrently. */
   readonly maxIdleRuntimes?: number;
+  /** How long a runtime that just started, and has not run a turn yet, is exempt from that cap. */
+  readonly runtimeIdleStartupGraceMs?: number;
   /** Test/embedding override for the lossless runtime-event fan-out budget. */
   readonly runtimeEventBufferCapacity?: number;
   /** Production journal hook. The event must be durable before this effect returns. */
@@ -170,6 +172,10 @@ export interface ProviderServiceLiveOptions {
 
 const DEFAULT_PROVIDER_RUNTIME_IDLE_STOP_MS = 10 * 60 * 1000;
 const DEFAULT_MAX_IDLE_PROVIDER_RUNTIMES = 2;
+// A runtime is idle-ready from startup until its first turn is sent, which for
+// a batch of delegated threads can be a few seconds. Evicting it in that window
+// restarts it, and a restart racing the first turn can kill that turn.
+const DEFAULT_PROVIDER_RUNTIME_IDLE_STARTUP_GRACE_MS = 30_000;
 export const PROVIDER_RUNTIME_EVENT_BUFFER_CAPACITY = 2_048;
 export const PROVIDER_RUNTIME_QUARANTINE_CAUSE_MAX_BYTES = 16 * 1024;
 const configuredProviderRuntimeIdleStopMs = process.env.SYNARA_PROVIDER_RUNTIME_IDLE_STOP_MS;
@@ -1159,9 +1165,18 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
       0,
       Math.floor(options?.maxIdleRuntimes ?? MAX_IDLE_PROVIDER_RUNTIMES),
     );
+    const runtimeIdleStartupGraceMs = Math.max(
+      0,
+      options?.runtimeIdleStartupGraceMs ?? DEFAULT_PROVIDER_RUNTIME_IDLE_STARTUP_GRACE_MS,
+    );
     // Insertion-ordered LRU of threads currently armed for idle stop (oldest first).
     // Never includes threads with an active turn or live background runtime tasks.
     const idleReadyRuntimeOrder = new Map<ThreadId, symbol>();
+    // Idle runtimes armed by a startup that has not run a turn yet, with the time
+    // they were armed. The LRU cap skips them until the startup grace expires.
+    const idleStartupArmedAt = new Map<ThreadId, number>();
+    let idleEvictionRecheckTimer: ReturnType<typeof setTimeout> | undefined;
+    let idleEvictionRecheckAt: number | undefined;
     let stopIdleRuntimeSession:
       | ((threadId: ThreadId, generation: symbol, cleanupStarted?: boolean) => void)
       | null = null;
@@ -1170,6 +1185,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
       const generation = Symbol(String(threadId));
       runtimeIdleCleanupGenerations.delete(threadId);
       idleReadyRuntimeOrder.delete(threadId);
+      idleStartupArmedAt.delete(threadId);
       runtimeIdleGenerations.set(threadId, generation);
       return generation;
     };
@@ -1182,6 +1198,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
         runtimeIdleGenerations.delete(threadId);
         runtimeIdleCleanupGenerations.delete(threadId);
         idleReadyRuntimeOrder.delete(threadId);
+        idleStartupArmedAt.delete(threadId);
       }
     };
 
@@ -1195,10 +1212,27 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
       runtimeIdleTimers.delete(threadId);
     };
 
+    const scheduleIdleEvictionRecheck = (at: number) => {
+      if (idleEvictionRecheckAt !== undefined && idleEvictionRecheckAt <= at) return;
+      if (idleEvictionRecheckTimer) clearTimeout(idleEvictionRecheckTimer);
+      idleEvictionRecheckAt = at;
+      idleEvictionRecheckTimer = setTimeout(
+        () => {
+          idleEvictionRecheckTimer = undefined;
+          idleEvictionRecheckAt = undefined;
+          evictExcessIdleRuntimes();
+        },
+        Math.max(0, at - Date.now()),
+      );
+      idleEvictionRecheckTimer.unref();
+    };
+
     const evictExcessIdleRuntimes = (excludeThreadId?: ThreadId) => {
       if (runtimeIdleStopMs <= 0 || idleReadyRuntimeOrder.size <= maxIdleProviderRuntimes) {
         return;
       }
+      const now = Date.now();
+      let graceEndsAt: number | undefined;
       for (const [candidateThreadId, candidateGeneration] of [...idleReadyRuntimeOrder.entries()]) {
         if (idleReadyRuntimeOrder.size <= maxIdleProviderRuntimes) {
           break;
@@ -1206,7 +1240,14 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
         if (candidateThreadId === excludeThreadId) {
           continue;
         }
+        const startupArmedAt = idleStartupArmedAt.get(candidateThreadId);
+        if (startupArmedAt !== undefined && now - startupArmedAt < runtimeIdleStartupGraceMs) {
+          const endsAt = startupArmedAt + runtimeIdleStartupGraceMs;
+          graceEndsAt = graceEndsAt === undefined ? endsAt : Math.min(graceEndsAt, endsAt);
+          continue;
+        }
         idleReadyRuntimeOrder.delete(candidateThreadId);
+        idleStartupArmedAt.delete(candidateThreadId);
         const timer = runtimeIdleTimers.get(candidateThreadId);
         if (timer) {
           clearTimeout(timer);
@@ -1214,9 +1255,17 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
         }
         stopIdleRuntimeSession?.(candidateThreadId, candidateGeneration);
       }
+      if (graceEndsAt !== undefined && idleReadyRuntimeOrder.size > maxIdleProviderRuntimes) {
+        scheduleIdleEvictionRecheck(graceEndsAt);
+      }
     };
 
-    const scheduleRuntimeIdleStop = (threadId: ThreadId) => {
+    const scheduleRuntimeIdleStop = (
+      threadId: ThreadId,
+      options?: { readonly startup?: boolean },
+    ) => {
+      // Keep the first startup arm time so a later startup event cannot extend the grace.
+      const startupArmedAt = idleStartupArmedAt.get(threadId);
       clearRuntimeIdleTimer(threadId);
       // A parent turn can finish while provider-native tasks keep running in
       // the same subprocess. Those tasks own the runtime until the last one
@@ -1231,9 +1280,13 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
 
       const generation = invalidateRuntimeIdleGeneration(threadId);
       idleReadyRuntimeOrder.set(threadId, generation);
+      if (options?.startup === true) {
+        idleStartupArmedAt.set(threadId, startupArmedAt ?? Date.now());
+      }
       const timer = setTimeout(() => {
         runtimeIdleTimers.delete(threadId);
         idleReadyRuntimeOrder.delete(threadId);
+        idleStartupArmedAt.delete(threadId);
         stopIdleRuntimeSession?.(threadId, generation);
       }, runtimeIdleStopMs);
       timer.unref();
@@ -1529,6 +1582,9 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
           return;
         case "session.started":
         case "thread.started":
+          // Startup leaves the runtime idle-ready until its first turn is sent.
+          scheduleRuntimeIdleStop(event.threadId, { startup: true });
+          return;
         case "turn.completed":
         case "turn.aborted":
           scheduleRuntimeIdleStop(event.threadId);
@@ -5955,6 +6011,9 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             clearTimeout(timer);
           }
           runtimeIdleTimers.clear();
+          if (idleEvictionRecheckTimer) clearTimeout(idleEvictionRecheckTimer);
+          idleEvictionRecheckTimer = undefined;
+          idleEvictionRecheckAt = undefined;
           for (const threadId of new Set([
             ...liveRuntimeTaskIds.keys(),
             ...runtimeTaskSettlementWaiters.keys(),
