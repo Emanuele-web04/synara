@@ -52,7 +52,6 @@ const nativeClients = new WeakMap<
   OpencodeClient,
   {
     readonly isV2: () => boolean;
-    readonly credentials: () => Promise<string[]>;
     readonly outcome: (
       sessionID: string,
       signal: AbortSignal,
@@ -62,13 +61,6 @@ const nativeClients = new WeakMap<
 
 export function isOpenCodeV2Client(client: OpencodeClient): boolean {
   return nativeClients.get(client)?.isV2() === true;
-}
-
-export async function openCodeV2CredentialProviderIDs(
-  client: OpencodeClient,
-): Promise<string[] | undefined> {
-  const state = nativeClients.get(client);
-  return state?.isV2() ? state.credentials() : undefined;
 }
 
 export async function openCodeV2ExecutionOutcome(
@@ -105,13 +97,6 @@ export function withOpenCodeV2Client(
   const submissions = new Map<string, number>();
   nativeClients.set(legacy, {
     isV2: () => protocol === "v2",
-    credentials: async () => [
-      ...new Set(
-        (await native.model.list({ location })).data
-          .filter((model) => model.enabled)
-          .map((model) => model.providerID),
-      ),
-    ],
     outcome: async (sessionID, signal) => {
       const submitted = submissions.get(sessionID);
       if (submitted === undefined) return undefined;
@@ -283,8 +268,13 @@ export function withOpenCodeV2Client(
         signature = nextSignature;
       }
       const providers = await listProviders();
-      if (stableReads >= MODEL_LIST_SETTLE_STABLE_READS) settledModelSignature = signature;
-      return result(openCodeV2Inventory(providers.data, models.data));
+      const settled = stableReads >= MODEL_LIST_SETTLE_STABLE_READS;
+      settledModelSignature = settled ? signature : undefined;
+      // Preserve completeness on this response even if another discovery starts.
+      return result({
+        ...openCodeV2Inventory(providers.data, models.data),
+        ...(settled ? {} : { modelCatalogUnsettled: true }),
+      });
     },
   );
   legacy.app.agents = route(legacy.app.agents.bind(legacy.app), async (_params, options) =>

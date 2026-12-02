@@ -1632,80 +1632,124 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
   });
 
   it.each([
-    { local: true, registered: false, degraded: true },
-    { local: false, registered: true, degraded: true },
-    { local: false, registered: false, degraded: false },
-  ])(
-    "classifies a CLI-only V2 model with local=$local and registered=$registered",
-    async ({ local, registered, degraded }) => {
-      const base = { baseUrl: "http://opencode.test", directory: "/repo" };
-      const client = withOpenCodeV2Client(createOpencodeClient(base), {
-        ...base,
-        fetch: Object.assign(
-          async (request: Parameters<typeof fetch>[0]) => {
-            const url = new URL(request instanceof Request ? request.url : request);
-            if (url.pathname === "/api/info") {
-              return Response.json({ version: "2.4.2", pid: 1, urls: [] });
-            }
-            if (url.pathname === "/api/agent") {
-              return Response.json({ location: { directory: base.directory }, data: [] });
-            }
-            throw new Error(`Unexpected OpenCode request: ${url.pathname}`);
-          },
-          { preconnect: () => undefined },
-        ),
-      });
-      await client.app.agents();
-
-      const ambient = makeInventoryWithContextLimit({ providerId: "ambient", modelId: "warm-up" });
-      const runtime = createMockOpenCodeRuntime({
-        cliModels: [
-          {
-            slug: "acme/chat-large",
-            providerID: "acme",
-            modelID: "chat-large",
-            name: "chat-large",
-            variants: [],
-            supportedReasoningEfforts: [],
-          },
-        ],
-        credentialProviderIDs: ["ambient"],
-        inventory: {
-          ...ambient,
-          providerList: {
-            ...ambient.providerList,
-            all: registered
-              ? [
-                  ...ambient.providerList.all,
-                  { id: "acme", name: "Acme", source: "api", env: [], options: {}, models: {} },
-                ]
-              : ambient.providerList.all,
-          },
-        },
-      });
-
-      const result = await Effect.runPromise(
-        Effect.gen(function* () {
-          const adapter = yield* OpenCodeAdapter;
-          return yield* adapter.listModels!({
-            provider: "opencode",
-            cwd: base.directory,
-            ...(local ? {} : { serverUrl: base.baseUrl }),
-          });
-        }).pipe(
-          Effect.provide(
-            makeOpenCodeAdapterTestLayer({
-              ...runtime.runtime,
-              createOpenCodeSdkClient: () => client,
-            }),
-          ),
-        ),
-      );
-
-      expect(result.degraded).toBe(degraded);
-      expect(result.models.some((model) => model.slug === "acme/chat-large")).toBe(true);
+    {
+      name: "managed CLI-only model degrades",
+      external: false,
+      state: "ready",
+      cli: true,
+      degraded: true,
+      ids: ["acme/allowed", "acme/local-only"],
     },
-  );
+    {
+      name: "remote V2 subset is authoritative",
+      external: true,
+      state: "ready",
+      cli: true,
+      degraded: false,
+      ids: ["acme/allowed"],
+    },
+    {
+      name: "remote V2 read failure uses CLI",
+      external: true,
+      state: "failed",
+      cli: true,
+      degraded: true,
+      ids: ["acme/local-only"],
+    },
+    {
+      name: "unsettled variants degrade without CLI",
+      external: false,
+      state: "changing",
+      cli: false,
+      degraded: true,
+      ids: ["acme/allowed"],
+    },
+  ])("$name", async ({ external, state, cli, degraded, ids }) => {
+    const base = { baseUrl: "http://opencode.test", directory: "/repo" };
+    let modelReads = 0;
+    const client = withOpenCodeV2Client(createOpencodeClient(base), {
+      ...base,
+      external,
+      fetch: Object.assign(
+        async (request: Parameters<typeof fetch>[0]) => {
+          const url = new URL(request instanceof Request ? request.url : request);
+          const location = { directory: base.directory };
+          switch (url.pathname) {
+            case "/api/info":
+              return Response.json({ version: "2.4.2", pid: 1, urls: [] });
+            case "/api/provider":
+              return Response.json({
+                location,
+                data: [{ id: "acme", name: "Acme", activation: "enabled", package: "test" }],
+              });
+            case "/api/model":
+              if (state === "failed") return new Response(null, { status: 503 });
+              return Response.json({
+                location,
+                data: [
+                  {
+                    id: "allowed",
+                    providerID: "acme",
+                    enabled: true,
+                    name: "Allowed",
+                    variants: [
+                      { id: state === "changing" && ++modelReads % 2 === 0 ? "low" : "high" },
+                    ],
+                    limit: { context: 1000, output: 100 },
+                  },
+                ],
+              });
+            default:
+              throw new Error(`Unexpected OpenCode request: ${url.pathname}`);
+          }
+        },
+        { preconnect: () => undefined },
+      ),
+    });
+    const runtime = createMockOpenCodeRuntime({
+      cliModels: cli
+        ? [
+            {
+              slug: "acme/local-only",
+              providerID: "acme",
+              modelID: "local-only",
+              name: "Local only",
+              variants: [],
+              supportedReasoningEfforts: [],
+            },
+          ]
+        : [],
+    });
+    const adapterRuntime: OpenCodeRuntimeShape = {
+      ...runtime.runtime,
+      createOpenCodeSdkClient: () => client,
+      loadOpenCodeInventory: (client) =>
+        Effect.tryPromise({
+          try: async (signal) => {
+            const { data: providerList } = await client.provider.list(undefined, { signal });
+            if (!providerList) throw new Error("Missing provider list");
+            return { providerList, agents: [], consoleState: null };
+          },
+          catch: (cause) =>
+            new OpenCodeRuntimeError({ operation: "provider.list", detail: String(cause) }),
+        }),
+    };
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        return yield* adapter.listModels!({
+          provider: "opencode",
+          cwd: base.directory,
+          ...(external ? { serverUrl: base.baseUrl } : {}),
+        });
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(adapterRuntime))),
+    );
+
+    expect(result.degraded).toBe(degraded);
+    expect(result.models.map((model) => model.slug)).toEqual(ids);
+    if (external && state === "ready") expect(runtime.cliModelCalls).toHaveLength(0);
+  });
 
   it("retains custom CLI models like OmniRoute when connected providers are in server inventory", async () => {
     const runtime = createMockOpenCodeRuntime({

@@ -5518,6 +5518,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
               const credentialProviderIDs =
                 yield* openCodeRuntime.loadOpenCodeCredentialProviderIDs(
                   client,
+                  inventory.providerList,
                   adapterConfig.cliSpec,
                 );
               return yield* fn({
@@ -5531,6 +5532,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
       const listModels: NonNullable<OpenCodeAdapterShape["listModels"]> = (input) => {
         const binaryPath = input.binaryPath?.trim() || adapterConfig.defaultBinaryPath;
         return Effect.gen(function* () {
+          const external = Boolean(input.serverUrl?.trim());
           let cliDiscoveryFailed = false;
           const cliModelsEffect = openCodeRuntime
             .listOpenCodeCliModels({
@@ -5575,9 +5577,19 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                 nativeV2: isOpenCodeV2Client(client),
               }),
           ).pipe(Effect.exit);
-          const [cliModels, inventoryExit] = yield* Effect.all([cliModelsEffect, inventoryEffect], {
-            concurrency: "unbounded",
-          });
+          const [cliModels, inventoryExit] = yield* external
+            ? inventoryEffect.pipe(
+                Effect.flatMap((inventoryExit) =>
+                  // External V2 owns its enabled catalog. Read local CLI models
+                  // only when native inventory failed or the server is V1.
+                  Exit.isSuccess(inventoryExit) && inventoryExit.value.nativeV2
+                    ? Effect.succeed([[], inventoryExit] as const)
+                    : cliModelsEffect.pipe(
+                        Effect.map((cliModels) => [cliModels, inventoryExit] as const),
+                      ),
+                ),
+              )
+            : Effect.all([cliModelsEffect, inventoryEffect], { concurrency: "unbounded" });
 
           if (Exit.isSuccess(inventoryExit)) {
             const { inventory, credentialProviderIDs, nativeV2 } = inventoryExit.value;
@@ -5596,20 +5608,19 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
             const missingConfiguredProviders = credentialProviderIDs.filter(
               (providerID) => !inventoryByProvider.has(providerID),
             );
-            // Both V2 endpoints can omit the same wave. Local CLI models can
-            // expose the gap, but an external server may use different providers.
-            const external = Boolean(input.serverUrl?.trim());
+            // Managed V2 CLI-only models may have lost native variant metadata.
             const missingNativeModel =
               nativeV2 &&
-              cliModels.some(({ providerID, modelID }) => {
-                const nativeModels = inventoryByProvider.get(providerID);
-                return nativeModels ? !Object.hasOwn(nativeModels, modelID) : !external;
-              });
+              cliModels.some(
+                ({ providerID, modelID }) =>
+                  !Object.hasOwn(inventoryByProvider.get(providerID) ?? {}, modelID),
+              );
             const inventoryMissing =
-              cliModels.length > 0 &&
-              (inventoryByProvider.size === 0 ||
-                missingConfiguredProviders.length > 0 ||
-                missingNativeModel);
+              (nativeV2 && inventory.providerList.modelCatalogUnsettled === true) ||
+              (cliModels.length > 0 &&
+                (inventoryByProvider.size === 0 ||
+                  missingConfiguredProviders.length > 0 ||
+                  missingNativeModel));
             yield* Effect.logDebug(`${adapterConfig.displayName} model discovery resolved`, {
               binaryPath,
               connectedProviders: inventory.providerList.connected,
