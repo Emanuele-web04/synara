@@ -308,6 +308,7 @@ function jsonResponse(status: number, body: unknown): Response {
   return {
     ok: status >= 200 && status < 300,
     status,
+    headers: new Headers(),
     json: () => Promise.resolve(body),
   } as Response;
 }
@@ -4030,26 +4031,33 @@ describe("terminal remote recovery", () => {
     }
   });
 
-  it("does not park a late refusal after the controller already verified recovery", async () => {
-    useFakeClock();
-    let refuse!: (response: Response) => void;
-    const fetch = vi
-      .fn()
-      .mockImplementationOnce(() => new Promise<Response>((resolve) => (refuse = resolve)))
-      .mockResolvedValue(ready());
-    vi.stubGlobal("fetch", fetch);
-    const transport = new WsTransport(remoteUrl);
-    try {
-      transport.resumeRemoteConnection();
-      refuse(unavailable("revoked"));
-      await waitUntil(() => expect(sockets).toHaveLength(1), { timeout: 5_000 });
-      sockets[0]!.serveVoidRpc();
-      await waitUntil(() => expect(transport.getState()).toBe("open"));
-      expect(fetch).toHaveBeenCalledTimes(2);
-    } finally {
-      await transport.dispose();
-    }
-  });
+  it.each([409, 503])(
+    "ignores a stale %s after the controller verified recovery",
+    async (status) => {
+      useFakeClock();
+      let refuse!: (response: Response) => void;
+      const fetch = vi
+        .fn()
+        .mockImplementationOnce(() => new Promise<Response>((resolve) => (refuse = resolve)))
+        .mockResolvedValue(ready());
+      vi.stubGlobal("fetch", fetch);
+      const transport = new WsTransport(remoteUrl);
+      try {
+        transport.resumeRemoteConnection();
+        refuse(
+          status === 409
+            ? unavailable("revoked")
+            : new Response(null, { status: 503, headers: { "Retry-After": "30" } }),
+        );
+        await waitUntil(() => expect(sockets).toHaveLength(1), { timeout: 5_000 });
+        sockets[0]!.serveVoidRpc();
+        await waitUntil(() => expect(transport.getState()).toBe("open"));
+        expect(fetch).toHaveBeenCalledTimes(2);
+      } finally {
+        await transport.dispose();
+      }
+    },
+  );
 
   it("preserves the normal environment-read deadline on a connected but silent host", async () => {
     vi.useFakeTimers();
@@ -4165,21 +4173,62 @@ describe("terminal remote recovery", () => {
     }
   });
 
-  it("keeps retrying older controllers' generic offline responses", async () => {
-    vi.useFakeTimers();
-    bindWindowTimersToCurrentGlobals();
+  it("backs off during generic outages on older controllers and recovers when the host returns", async () => {
+    useFakeClock();
     const fetch = vi.fn().mockResolvedValue(jsonResponse(503, null));
     vi.stubGlobal("fetch", fetch);
     const transport = new WsTransport(remoteUrl);
     try {
-      await vi.advanceTimersByTimeAsync(60_000);
-      expect(fetch).toHaveBeenCalledTimes(17);
+      await vi.advanceTimersByTimeAsync(180_000);
+      expect(fetch.mock.calls.length).toBeLessThanOrEqual(12);
       expect(sockets).toHaveLength(0);
+
+      fetch.mockResolvedValue(ready());
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(sockets).toHaveLength(1);
+      sockets[0]!.serveVoidRpc();
+      await waitUntil(() => expect(transport.getState()).toBe("open"));
     } finally {
       await transport.dispose();
-      vi.useRealTimers();
     }
   });
+
+  it.each(["deadline", "manual retry"])(
+    "waits for the remote controller's retry deadline until the %s",
+    async (recovery) => {
+      useFakeClock();
+      const network = new EventTarget();
+      Object.assign(window, {
+        addEventListener: network.addEventListener.bind(network),
+        removeEventListener: network.removeEventListener.bind(network),
+      });
+      const fetch = vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response(null, { status: 503, headers: { "Retry-After": "30" } }),
+        )
+        .mockResolvedValue(ready());
+      vi.stubGlobal("fetch", fetch);
+      const transport = new WsTransport(remoteUrl);
+      try {
+        await vi.advanceTimersByTimeAsync(1_000);
+        network.dispatchEvent(new Event("online"));
+        transport.resumeRemoteConnection({ automatic: true });
+        await vi.advanceTimersByTimeAsync(recovery === "deadline" ? 28_999 : 100);
+        expect(fetch).toHaveBeenCalledTimes(1);
+        expect(sockets).toHaveLength(0);
+
+        if (recovery === "manual retry") transport.resumeRemoteConnection();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(sockets).toHaveLength(1);
+        sockets[0]!.serveVoidRpc();
+        await waitUntil(() => expect(transport.getState()).toBe("open"));
+        expect(fetch).toHaveBeenCalledTimes(2);
+      } finally {
+        await transport.dispose();
+      }
+    },
+  );
 });
 
 it.each(["accepted", "rejected", "typed-error"] as const)(
