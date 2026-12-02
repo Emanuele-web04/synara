@@ -4,23 +4,44 @@
 //          Centralizing this lets consumers outside the manager (the local image
 //          allowlist, image-path predictions, etc.) stay in sync with the actual
 //          runtime so they don't 404 paths Codex legitimately wrote.
-// Layer: Server utility (no IO; safe to import from anywhere)
+// Layer: Server utility for paths and account-home identity.
 // Exports: overlay constants, base/overlay home resolvers, write-home + allowlist helpers.
 
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import path from "node:path";
 
+import { codexPathsReferenceSameLocation } from "./codexPathIdentity.ts";
 import { expandProviderAccountHomePath } from "./providerAccountHomePath.ts";
 
 export const SYNARA_CODEX_HOME_OVERLAY_DIR = "codex-home-overlay";
 export const SYNARA_CODEX_HOME_ACCOUNT_OVERLAYS_DIR = "accounts";
+
+/** Native history created by external Codex imports lives under this server's state. */
+export function resolveCodexImportHome(stateDir: string): string {
+  return path.join(stateDir, "codex-imports");
+}
+
+/** Each account uses its own config and auth overlay over Synara's import store. */
+export function resolveCodexImportOverlayPath(
+  importHome: string,
+  sourceConfigPath: string,
+  authoritativeAuthFilePath: string,
+): string {
+  const accountKey = createHash("sha256")
+    .update(sourceConfigPath)
+    .update("\0")
+    .update(authoritativeAuthFilePath)
+    .digest("hex");
+  return path.join(importHome, "overlays", accountKey);
+}
 
 export interface CodexHomePathsInput {
   readonly env?: NodeJS.ProcessEnv;
   readonly homePath?: string;
   readonly shadowHomePath?: string;
   readonly accountId?: string;
+  readonly codexImportHome?: string;
 }
 
 export function resolveBaseCodexHomePath(
@@ -74,17 +95,26 @@ export function resolveCodexHomeOverlayAccountSegment(
 export function resolveActiveCodexHomeWritePath(input: CodexHomePathsInput = {}): string {
   const env = input.env ?? process.env;
   const source = resolveBaseCodexHomePath(env, input.homePath);
-  const overlay = resolveSynaraCodexHomeOverlayPath(
-    env,
-    source,
-    resolveCodexHomeOverlayAccountSegment({
-      homePath: source,
-      ...(input.accountId ? { accountId: input.accountId } : {}),
-      ...(input.shadowHomePath
-        ? { shadowHomePath: resolveBaseCodexHomePath(env, input.shadowHomePath) }
-        : {}),
-    }),
-  );
+  const shadow = input.shadowHomePath
+    ? resolveBaseCodexHomePath(env, input.shadowHomePath)
+    : undefined;
+  const accountSegment = resolveCodexHomeOverlayAccountSegment({
+    homePath: source,
+    ...(input.accountId ? { accountId: input.accountId } : {}),
+    ...(shadow ? { shadowHomePath: shadow } : {}),
+  });
+  const overlay = resolveSynaraCodexHomeOverlayPath(env, source, accountSegment);
+  if (input.codexImportHome) {
+    const dedicated =
+      Boolean(input.homePath?.trim()) &&
+      !codexPathsReferenceSameLocation(source, resolveBaseCodexHomePath(env));
+    const authHome = shadow ?? (accountSegment && !dedicated ? overlay : source);
+    return resolveCodexImportOverlayPath(
+      input.codexImportHome,
+      path.join(source, "config.toml"),
+      path.join(authHome, "auth.json"),
+    );
+  }
   return path.resolve(source) === path.resolve(overlay) ? source : overlay;
 }
 
@@ -123,5 +153,6 @@ export function resolveCodexHomeAllowlistCandidates(
   if (shadow && !candidates.some((candidate) => path.resolve(candidate) === path.resolve(shadow))) {
     candidates.push(shadow);
   }
+  if (input.codexImportHome) candidates.push(resolveActiveCodexHomeWritePath(input));
   return candidates;
 }
