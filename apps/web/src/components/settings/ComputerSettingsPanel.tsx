@@ -58,7 +58,6 @@ import {
   computerStatusQueryOptions,
 } from "~/lib/serverReactQuery";
 import { cn } from "~/lib/utils";
-import { useAgentCursorDesktopSync } from "./agentCursorDesktopSync";
 import { SettingResetButton, SettingsSegmentedControl } from "./SettingControls";
 import { SettingsCard, SettingsRow, SettingsSectionShell } from "./SettingsPanelPrimitives";
 import { ComputerGettingStarted } from "./ComputerGettingStarted";
@@ -232,11 +231,6 @@ function LocalComputerSettingsPanel({
     void statusQuery.refetch({ cancelRefetch: false });
     refreshPermissionState();
   }, active);
-
-  // Mirror the cursor colors to the desktop app on mount and on every change,
-  // including while this panel is not the active section (the hooks above the
-  // `!active` return stay mounted). A plain browser has no bridge: no-op.
-  useAgentCursorDesktopSync(settings);
 
   // Panel-level on purpose: hooks above the `!active` return stay mounted while
   // the surface is hidden, so a dismissed coach still clears the remembered
@@ -474,13 +468,13 @@ function LocalComputerSettingsPanel({
               control={attentionAction}
             />
           ) : null}
-          {/* The agent's on-screen pointer. Stock keeps the driver's monochrome
-              cursor and stores nothing beyond the default; Custom is the only
-              state that carries fill/rim overrides to the desktop cursor host. */}
+          {/* The agent's on-screen pointer. Stock takes its body and halo from
+              the theme accent; Custom can override the body and the rim. The
+              app-level AgentCursorDesktopSync mirrors both to the desktop host. */}
           <SettingsRow
             id="setting-cursor-colors"
             title="settings:cursorColors"
-            description="settings:theAgentPointerIsStockMonochromeByDefaultLike"
+            description="settings:theAgentPointerFollowsYourThemeAccentByDefault"
             resetAction={
               cursorColorsDirty ? (
                 <SettingResetButton

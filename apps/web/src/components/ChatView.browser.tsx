@@ -9329,11 +9329,11 @@ describe("ChatView transcript geometry (full app)", () => {
 
       expect(readInteractionMode()).toBe("default");
       expect(readModelSelection()).toMatchObject({ options: { reasoningEffort: "medium" } });
-      expect(document.querySelector('[role="slider"][aria-label="Reasoning effort"]')).toBeNull();
+      expect(document.querySelector('[data-slot="effort-slider-card"]')).toBeNull();
 
       const composerEditor = await waitForComposerEditor();
       composerEditor.focus();
-      const slider = page.getByRole("slider", { name: "Reasoning effort" });
+      const slider = page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" });
       const searchbox = page.getByRole("searchbox", { name: "Search models" });
       composerEditor.dispatchEvent(
         new KeyboardEvent("keydown", {
@@ -9346,7 +9346,7 @@ describe("ChatView transcript geometry (full app)", () => {
       );
       await waitForLayout();
       expect(readModelSelection()).toMatchObject({ options: { reasoningEffort: "medium" } });
-      expect(document.querySelector('[role="slider"][aria-label="Reasoning effort"]')).toBeNull();
+      expect(document.querySelector('[data-slot="effort-slider-card"]')).toBeNull();
       let shortcutTarget: HTMLElement = composerEditor;
       for (const [effort, label] of [
         ["high", "High"],
@@ -9418,7 +9418,7 @@ describe("ChatView transcript geometry (full app)", () => {
             cancelable: true,
           }),
         );
-      const slider = page.getByRole("slider", { name: "Reasoning effort" });
+      const slider = page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" });
       const searchbox = page.getByRole("searchbox", { name: "Search models" });
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       pressShortcut();
@@ -9478,7 +9478,7 @@ describe("ChatView transcript geometry (full app)", () => {
         }),
       );
       await expect
-        .element(page.getByRole("slider", { name: "Reasoning effort" }))
+        .element(page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" }))
         .toHaveAttribute("aria-valuetext", "High");
       const searchbox = page.getByRole("searchbox", { name: "Search models" });
       await expect.element(searchbox, { timeout: 1_000 }).toBeVisible();
@@ -9527,7 +9527,7 @@ describe("ChatView transcript geometry (full app)", () => {
         }),
       );
       const searchbox = page.getByRole("searchbox", { name: "Search models" });
-      const slider = page.getByRole("slider", { name: "Reasoning effort" });
+      const slider = page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" });
       await expect.element(searchbox, { timeout: 1_000 }).toBeVisible();
       await expect.element(slider, { timeout: 1_000 }).toHaveAttribute("aria-valuetext", "High");
       await page.getByRole("menuitem", { name: /^GPT-5\.5/u }).click();
@@ -9597,7 +9597,9 @@ describe("ChatView transcript geometry (full app)", () => {
         .element(page.getByRole("searchbox", { name: "Search models" }), { timeout: 1_000 })
         .toBeVisible();
       await expect.element(page.getByRole("menuitem", { name: /^Effort.*High/u })).toBeVisible();
-      expect(page.getByRole("slider", { name: "Reasoning effort" }).elements()).toHaveLength(0);
+      expect(
+        page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" }).elements(),
+      ).toHaveLength(0);
       expect(
         page.getByRole("dialog", { name: "Model effort", exact: true }).elements(),
       ).toHaveLength(0);
@@ -13547,10 +13549,30 @@ describe("ChatView transcript geometry (full app)", () => {
       expect(getComputedStyle(emptyLandingTrayControls()!).textShadow).toBe("none");
       await goToSettings();
       await expect.element(appearanceRadio("Temple")).toHaveAttribute("aria-checked", "true");
+      const intensity = page.getByRole("slider", { name: "Backdrop intensity" });
+      await expect.element(intensity).toHaveAttribute("aria-valuenow", "100");
+      (intensity.element() as HTMLElement).focus();
+      await userEvent.keyboard("{Home}");
+      await expect.poll(() => readStoredAppSettings().emptyChatBackdropIntensity).toBe(10);
+      await goToChat();
+      await expect
+        .poll(
+          () => emptyChatBackdropElement() && getComputedStyle(emptyChatBackdropElement()!).opacity,
+          { timeout: 3_000 },
+        )
+        .toBe("0.1");
+      await goToSettings();
+      await expect.element(intensity).toHaveAttribute("aria-valuenow", "10");
       await appearanceRadio("Gradient").click();
       await expect.poll(() => readStoredAppSettings().emptyChatBackdropStyle).toBe("gradient");
       await goToChat();
       await expect.poll(emptyChatBackdropStyle).toBe("gradient");
+      await expect
+        .poll(
+          () => emptyChatBackdropElement() && getComputedStyle(emptyChatBackdropElement()!).opacity,
+          { timeout: 3_000 },
+        )
+        .toBe("0.1");
       await goToSettings();
       await appearanceRadio("Off").click();
       await expect.poll(() => readStoredAppSettings().showAsciiBackground).toBe(false);
@@ -13559,7 +13581,10 @@ describe("ChatView transcript geometry (full app)", () => {
       expect(emptyChatBackdropElement()).toBeNull();
       await goToSettings();
       await expect.element(appearanceRadio("Off")).toHaveAttribute("aria-checked", "true");
+      await expect.element(intensity).toBeDisabled();
+      await page.getByRole("button", { name: "Reset Backdrop intensity to default" }).click();
       await page.getByRole("button", { name: "Reset Empty chat background to default" }).click();
+      await expect.element(intensity).toHaveAttribute("aria-valuenow", "100");
       await expect.element(appearanceRadio("Temple")).toHaveAttribute("aria-checked", "true");
       await goToChat();
       await expect.poll(emptyChatBackdropStyle).toBe("temple");
@@ -13858,9 +13883,9 @@ describe("ChatView transcript geometry (full app)", () => {
 
   it("creates one detached worktree and one message after repeated first sends", async () => {
     const restoreNativeApi = installDeterministicSendNativeApi();
-    let releaseGitStatus: () => void = noop;
-    const gitStatusGate = new Promise<void>((resolve) => {
-      releaseGitStatus = resolve;
+    let releaseBranchRead: () => void = noop;
+    const branchReadGate = new Promise<void>((resolve) => {
+      releaseBranchRead = resolve;
     });
     const mounted = await mountChatView({
       viewport: DEFAULT_VIEWPORT,
@@ -13924,19 +13949,21 @@ describe("ChatView transcript geometry (full app)", () => {
       const sendButton = await waitForSendButton();
       expect(sendButton.disabled).toBe(false);
       const gitApi = window.nativeApi!.git;
-      const getStatus = gitApi.status;
-      const status = vi.spyOn(gitApi, "status").mockImplementationOnce(async (input) => {
-        await gitStatusGate;
-        return getStatus(input);
-      });
+      const listBranchesForSend = gitApi.listBranches;
+      const listBranches = vi
+        .spyOn(gitApi, "listBranches")
+        .mockImplementationOnce(async (input) => {
+          await branchReadGate;
+          return listBranchesForSend(input);
+        });
       onTestFinished(() => {
-        status.mockRestore();
+        listBranches.mockRestore();
       });
       sendButton.click();
-      await vi.waitFor(() => expect(status).toHaveBeenCalled());
+      await vi.waitFor(() => expect(listBranches).toHaveBeenCalled());
       sendButton.click();
       await waitForLayout();
-      releaseGitStatus();
+      releaseBranchRead();
 
       await vi.waitFor(
         () => {
@@ -13945,7 +13972,8 @@ describe("ChatView transcript geometry (full app)", () => {
               request._tag === WS_METHODS.gitCreateDetachedWorktree &&
               request.cwd === "/repo/project" &&
               request.ref === "main" &&
-              request.copyChangesFrom === "/repo/project",
+              request.copyChangesFrom === "/repo/project" &&
+              request.seedDependencies === true,
           );
           expect(createWorktreeRequest).toBeTruthy();
           const temporaryBranch = createWorktreeRequest?.newBranch;
@@ -13992,7 +14020,7 @@ describe("ChatView transcript geometry (full app)", () => {
       );
       expect(sentRows).toHaveLength(1);
     } finally {
-      releaseGitStatus();
+      releaseBranchRead();
       await mounted.cleanup();
       restoreNativeApi();
     }

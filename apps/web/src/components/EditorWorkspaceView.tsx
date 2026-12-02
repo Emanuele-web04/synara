@@ -438,14 +438,21 @@ export function EditorWorkspaceView(props: EditorWorkspaceViewProps) {
   // query lives here so it survives toggling between sidebar panes.
   const [searchPaneActive, setSearchPaneActive] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  // The file preview unmounts in Diff/Edit mode. Keep explicit Markdown choices
-  // in the editor shell, scoped to the workspace and file for this session.
+  // The file preview unmounts in Diff/Edit mode. Keep explicit Markdown/HTML
+  // view choices in the editor shell, scoped to the workspace and file for this
+  // session. Markdown defaults to Preview; HTML always defaults to Source.
   const [markdownPreviewModes, setMarkdownPreviewModes] = useState<ReadonlyMap<string, boolean>>(
+    () => new Map(),
+  );
+  const [htmlPreviewModes, setHtmlPreviewModes] = useState<ReadonlyMap<string, boolean>>(
     () => new Map(),
   );
   const markdownPreviewKey = `${props.workspaceRoot ?? ""}\0${props.selectedFilePath ?? ""}`;
   const handleMarkdownPreviewChange = (rendered: boolean) => {
     setMarkdownPreviewModes((current) => new Map(current).set(markdownPreviewKey, rendered));
+  };
+  const handleHtmlPreviewChange = (rendered: boolean) => {
+    setHtmlPreviewModes((current) => new Map(current).set(markdownPreviewKey, rendered));
   };
   const desktopTopBarWindowControlsGutterClassName =
     useDesktopTopBarWindowControlsGutterClassName();
@@ -829,6 +836,8 @@ export function EditorWorkspaceView(props: EditorWorkspaceViewProps) {
                     filePath={props.selectedFilePath}
                     markdownPreviewEnabled={markdownPreviewModes.get(markdownPreviewKey) ?? true}
                     onMarkdownPreviewChange={handleMarkdownPreviewChange}
+                    htmlPreviewEnabled={htmlPreviewModes.get(markdownPreviewKey) ?? false}
+                    onHtmlPreviewChange={handleHtmlPreviewChange}
                     onReferenceInChat={props.onReferenceInChat}
                     onAskWhyInChat={props.onAskWhyInChat}
                     onCommentInChat={props.onCommentInChat}

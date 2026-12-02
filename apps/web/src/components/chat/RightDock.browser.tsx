@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 import { render } from "vitest-browser-react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
+import { SidebarProvider } from "../ui/sidebar";
 import { RightDock } from "./RightDock";
 import type { RightDockThreadState } from "../../rightDockStore.logic";
 
@@ -40,7 +41,12 @@ const makeFilePane = (id: string) => ({
 
 function renderDock(content: ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } });
-  return render(<QueryClientProvider client={client}>{content}</QueryClientProvider>);
+  // RightDock reads the app's left sidebar (ChatShell's provider) for the traffic-light gutter.
+  return render(
+    <QueryClientProvider client={client}>
+      <SidebarProvider>{content}</SidebarProvider>
+    </QueryClientProvider>,
+  );
 }
 
 const resize = async (delta: number) => {

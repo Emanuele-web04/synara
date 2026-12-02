@@ -144,8 +144,21 @@ export interface ProviderContinuationLaunchRequirements {
 
 export type ProviderAdapterSessionStartInput = ProviderSessionStartInput &
   ProviderContinuationLaunchRequirements;
+/**
+ * Server-internal: an external import whose copy continues with another account
+ * is copied inside the account whose store holds the original. Never part of the
+ * public contracts schema.
+ */
+export interface ProviderImportSourceStore {
+  readonly importSource?: {
+    readonly providerInstanceId: ProviderInstanceId;
+    readonly providerOptions?: ProviderStartOptions | undefined;
+  };
+}
+
 export type ProviderAdapterForkThreadInput = ProviderForkThreadInput &
-  ProviderContinuationLaunchRequirements;
+  ProviderContinuationLaunchRequirements &
+  ProviderImportSourceStore;
 
 export interface ProviderAdapterShape<TError> {
   /**

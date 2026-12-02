@@ -50,11 +50,18 @@ export function SubagentIdentityLine({ item }: { item: ComposerSubagentStripItem
   return (
     <span className="flex min-w-0 items-baseline gap-1.5" title={item.fullLabel}>
       <span className="min-w-0 truncate font-medium text-foreground/88">{item.primaryLabel}</span>
+      {/* Role and model give up width before the name does: a long model id used to
+          keep its full size, overflow the flex line, and paint over the status and
+          command in the next flex item. */}
       {item.role ? (
-        <span className="shrink-0 text-ui-sm text-muted-foreground/60">{item.role}</span>
+        <span className="min-w-0 shrink-[9999] truncate text-ui-sm text-muted-foreground/60">
+          {item.role}
+        </span>
       ) : null}
       {item.modelLabel ? (
-        <span className="shrink-0 text-ui-sm text-muted-foreground/48">{item.modelLabel}</span>
+        <span className="min-w-0 shrink-[9999] truncate text-ui-sm text-muted-foreground/48">
+          {item.modelLabel}
+        </span>
       ) : null}
       {item.isBackground ? (
         <span className="shrink-0 text-ui-sm text-muted-foreground/48">{t("chat:background")}</span>

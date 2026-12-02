@@ -30,6 +30,7 @@ import {
   createLocalDispatchSnapshot,
   createWorktreeSetupResolution,
   createWorktreeSetupSnapshot,
+  WORKTREE_SETUP_STEP_ID_BY_PHASE,
   derivePromptHistoryFromMessages,
   failWorktreeSetupSnapshot,
   filterSidechatTranscriptMessages,
@@ -1829,6 +1830,42 @@ describe("worktree setup snapshots", () => {
       "copy-changes",
       "prepare-thread",
       "start-session",
+    ]);
+  });
+
+  it("shows the dependency step only once the server starts cloning", () => {
+    expect(WORKTREE_SETUP_STEP_ID_BY_PHASE.dependencies).toBe("copy-dependencies");
+    expect(
+      createWorktreeSetupSnapshot("create-worktree", { copyLocalChanges: true }).steps.map(
+        (step) => step.id,
+      ),
+    ).not.toContain("copy-dependencies");
+    expect(
+      createWorktreeSetupSnapshot("copy-dependencies", {
+        copyLocalChanges: true,
+        setupScriptName: "Install",
+      }).steps,
+    ).toEqual([
+      { id: "create-branch", label: "Creating branch", status: "done" },
+      { id: "create-worktree", label: "Creating worktree", status: "done" },
+      { id: "copy-changes", label: "Copying local changes", status: "done" },
+      { id: "copy-dependencies", label: "Copying dependencies", status: "active" },
+      { id: "prepare-thread", label: "Linking thread workspace", status: "pending" },
+      { id: "run-setup-action", label: "Running setup action: Install", status: "pending" },
+      { id: "start-session", label: "Starting session", status: "pending" },
+    ]);
+    expect(
+      createWorktreeSetupSnapshot("run-setup-action", {
+        setupScriptName: "Install",
+        copyDependencies: true,
+      }).steps.map((step) => [step.id, step.status]),
+    ).toEqual([
+      ["create-branch", "done"],
+      ["create-worktree", "done"],
+      ["copy-dependencies", "done"],
+      ["prepare-thread", "done"],
+      ["run-setup-action", "active"],
+      ["start-session", "pending"],
     ]);
   });
 

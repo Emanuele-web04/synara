@@ -1,6 +1,6 @@
 import { describeErrorMessage } from "@synara/shared/errorMessages";
 import { addWsTransportStateListener, type WsTransportState } from "../../wsTransportEvents";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
 import { appHistory } from "../../appNavigation";
 import { useHandleNewChat } from "../../hooks/useHandleNewChat";
 import { readExecutionContext } from "../../lib/hosts/executionContext";
@@ -10,7 +10,7 @@ import {
   subscribeWorkspaceSessions,
 } from "../../lib/hosts/workspaceSessions";
 import { reconnectWorkspaceComputer } from "../../lib/hosts/workspaceReconnect";
-import { CheckIcon } from "../../lib/icons";
+import { CheckIcon, DeviceComputerIcon } from "../../lib/icons";
 import { cn } from "../../lib/utils";
 import { hoverRevealHideClassName } from "../../rowHoverReveal";
 import { RowHoverActions } from "../RowHoverActions";
@@ -171,6 +171,8 @@ export function ComputerPicker({
   onReconnect,
   purpose = "Computer",
   triggerClassName,
+  triggerIcon = null,
+  hideChevron = false,
 }: {
   computers: readonly ComputerChoice[];
   value: string;
@@ -180,6 +182,8 @@ export function ComputerPicker({
   onReconnect?: ((environmentId: string) => Promise<void>) | undefined;
   purpose?: string;
   triggerClassName?: string;
+  triggerIcon?: ReactNode;
+  hideChevron?: boolean;
 }) {
   const selected = computers.find((computer) => computer.id === value);
   if (!onManage && computers.length === 1)
@@ -189,7 +193,8 @@ export function ComputerPicker({
       <MenuTrigger
         render={
           <PickerTriggerButton
-            icon={null}
+            icon={triggerIcon}
+            hideChevron={hideChevron}
             label={selected?.label ?? "Computer unavailable"}
             aria-label={`${purpose}: ${selected?.label ?? "unavailable"}`}
             title={selected?.detail}
@@ -399,8 +404,10 @@ export function NewChatComputerPicker() {
       onChange={(id) => void select(id)}
       onManage={() => navigate("/settings?section=connections")}
       onReconnect={reconnect}
-      // Same primary text and capsule hover as the project chip beside it.
+      // Same icon, primary text, capsule hover and no chevron as the project chip beside it.
       triggerClassName={COMPOSER_TOOLBAR_CHIP_TRIGGER_CLASS_NAME}
+      triggerIcon={<DeviceComputerIcon className="size-3.5" />}
+      hideChevron
     />
   );
 }

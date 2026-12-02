@@ -3289,6 +3289,13 @@ export default function Sidebar() {
         throw new Error("The app server is unavailable.");
       }
 
+      const { provider, instanceId } = target;
+      // Codex and Claude Code chats are imported through the palette's project-import
+      // lookup (ImportChatPanel); this legacy route serves the other agents only.
+      if (provider === "codex" || provider === "claudeAgent") {
+        throw new Error("Codex and Claude Code chats are imported through project import.");
+      }
+
       if (!currentProjectShortcutTargetId) {
         throw new Error("Add a project before importing a thread.");
       }
@@ -3300,7 +3307,6 @@ export default function Sidebar() {
         throw new Error("The target project could not be resolved.");
       }
 
-      const { provider, instanceId } = target;
       const providerDefaultModel = getDefaultModel(provider);
       let modelSelection =
         activeProject.defaultModelSelection?.provider === provider &&
@@ -3347,17 +3353,13 @@ export default function Sidebar() {
       const trimmedExternalId = externalId.trim();
       const suffix = trimmedExternalId.slice(-8);
       const title =
-        provider === "claudeAgent"
-          ? t("workspace:importedClaudeSession", { value0: suffix ? ` ${suffix}` : "" })
-          : provider === "cursor"
-            ? t("workspace:importedCursorSession", { value0: suffix ? ` ${suffix}` : "" })
-            : provider === "droid"
-              ? t("workspace:importedDroidSession", { value0: suffix ? ` ${suffix}` : "" })
-              : provider === "opencode"
-                ? t("workspace:importedOpenCodeSession", { value0: suffix ? ` ${suffix}` : "" })
-                : provider === "omp"
-                  ? t("workspace:importedOhMyPiSession", { value0: suffix ? ` ${suffix}` : "" })
-                  : t("workspace:importedCodexThread", { value0: suffix ? ` ${suffix}` : "" });
+        provider === "cursor"
+          ? t("workspace:importedCursorSession", { value0: suffix ? ` ${suffix}` : "" })
+          : provider === "droid"
+            ? t("workspace:importedDroidSession", { value0: suffix ? ` ${suffix}` : "" })
+            : provider === "opencode"
+              ? t("workspace:importedOpenCodeSession", { value0: suffix ? ` ${suffix}` : "" })
+              : t("workspace:importedOhMyPiSession", { value0: suffix ? ` ${suffix}` : "" });
       let createdThread = false;
 
       try {
@@ -9349,6 +9351,9 @@ export default function Sidebar() {
           }}
           providerInstances={sidebarProviderInstances}
           onImportThread={handleImportThread}
+          onOpenImportedThread={(threadId) => {
+            void navigate({ to: "/$threadId", params: { threadId } });
+          }}
           onOpenThread={(threadId, host, session) => {
             if (!host) {
               activateThreadFromSidebarIntent(ThreadId.makeUnsafe(threadId));
@@ -9402,6 +9407,7 @@ function SidebarSearchPaletteController(props: {
   onOpenProject: (projectId: string, host?: SidebarSearchHost, session?: WorkspaceSession) => void;
   providerInstances: readonly ProviderInstanceOption[];
   onImportThread: (target: ThreadImportTarget, externalId: string) => Promise<void>;
+  onOpenImportedThread: (threadId: ThreadId) => void;
   onOpenThread: (threadId: string, host?: SidebarSearchHost, session?: WorkspaceSession) => void;
 }) {
   const sessions = useWorkspaceSessions();
@@ -9528,6 +9534,7 @@ function SidebarSearchPaletteController(props: {
       }}
       importTargets={importTargets}
       onImportThread={props.onImportThread}
+      onOpenImportedThread={props.onOpenImportedThread}
       onImportProjects={(providers) => useProjectImportDialogStore.getState().openDialog(providers)}
       onOpenThread={(id, host) => {
         if (!host) {

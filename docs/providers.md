@@ -508,9 +508,19 @@ Google documents personal Google sign-in for interactive, single-user developmen
 with eligible Gemini models. For automated Gemini workflows, use a Gemini API key
 or Gemini Enterprise. [Google ACP guidance](https://antigravity.google/docs/ide/extensions/acp/)
 
+Additional AGY accounts use the CLI's file credential store in each account's private home.
+Login, chat, model discovery and background usage checks use the same account directory.
+The ordinary default account keeps the CLI's normal credential store. An account whose
+credentials exist only in the OS keychain may need to sign in once inside its own profile.
+
 Antigravity shows native questions in the composer, including in Full Access. For ACP
 sessions that identify Antigravity 1.5.0 or newer, steering sends the message to the active
 session and lets its child work continue. Older or unidentified runtimes use interrupt and queue.
+
+Antigravity gives the model only the smallest MCP tools that fit its per-session budget, so
+large Synara tools such as `synara_create_threads` can be left out. Antigravity sessions
+also get `synara_find_tools`, which returns any Synara tool's schema, and `synara_call_tool`,
+which calls it by name with the same permission and approval checks as a direct call.
 
 If a prompt fails with `ACP connection closed`, check the Antigravity CLI log for the same time.
 For a transport failure during a prompt, the local Synara server log records

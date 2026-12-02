@@ -201,6 +201,11 @@ describe("ComputerSettingsPanel", () => {
       expect(defaults.agentCursorFillColor).toBe("");
       expect(defaults.agentCursorRimColor).toBe("");
       expect(resolveAgentCursorColors(defaults)).toBeNull();
+      // The theme accent colors the stock body and halo.
+      expect(resolveAgentCursorColors(defaults, "#E86C00")).toEqual({
+        fill: "#e86c00",
+        shadow: "#e86c00",
+      });
 
       const stored = applyLocalAppSettingsPatch(defaults, {
         agentCursorColorMode: "custom",
@@ -212,14 +217,23 @@ describe("ComputerSettingsPanel", () => {
       // A value that is not a complete hex color never becomes a preference.
       expect(stored.agentCursorRimColor).toBe("");
       expect(resolveAgentCursorColors(stored)).toEqual({ fill: "#aabbcc" });
+      // A custom body wins over the accent; the halo keeps the accent.
+      expect(resolveAgentCursorColors(stored, "#e86c00")).toEqual({
+        fill: "#aabbcc",
+        shadow: "#e86c00",
+      });
 
-      // Stock means zero overrides even when colors are still remembered for
-      // a later switch back to custom.
+      // Stock ignores custom colors still remembered for a later switch back
+      // to custom.
       const backToStock = applyLocalAppSettingsPatch(stored, {
         agentCursorColorMode: "stock",
       });
       expect(backToStock.agentCursorFillColor).toBe("#aabbcc");
       expect(resolveAgentCursorColors(backToStock)).toBeNull();
+      expect(resolveAgentCursorColors(backToStock, "#e86c00")).toEqual({
+        fill: "#e86c00",
+        shadow: "#e86c00",
+      });
     });
   });
 });

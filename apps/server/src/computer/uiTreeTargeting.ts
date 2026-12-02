@@ -127,14 +127,24 @@ export function resolveComputerSemanticTarget(
   root: ComputerUiNode,
   target: ComputerTarget,
   allowOffscreen = false,
+  exactLabel = false,
 ): ComputerTargetMatch {
   if (target.refOrdinal !== undefined && target.label !== undefined) {
     return resolveComputerOrdinalTarget(root, target, target.refOrdinal, allowOffscreen);
   }
+  const spec = computerTargetSpec(target);
+  const pool = flattenUiTree(root, childrenOf).filter((node) =>
+    matchesWindow(node, target.windowId),
+  );
+  const exactKey =
+    exactLabel && target.label !== undefined ? spec.exactKey(target.label) : undefined;
   const match = resolveUiTreeTarget({
-    pool: flattenUiTree(root, childrenOf).filter((node) => matchesWindow(node, target.windowId)),
+    pool:
+      exactKey !== undefined
+        ? pool.filter((node) => spec.exactKey(spec.labelOf(node)) === exactKey)
+        : pool,
     query: { label: target.label, role: target.role },
-    spec: computerTargetSpec(target),
+    spec,
   });
   if (!match.onScreen && !allowOffscreen) {
     throw new ComputerTargetError({

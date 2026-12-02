@@ -34,6 +34,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render } from "vitest-browser-react";
 
 import { useComposerDraftStore } from "~/composerDraftStore";
+import { SidebarProvider } from "~/components/ui/sidebar";
 import { ToastProvider, toastManager } from "~/components/ui/toast";
 import { getSidechatCreator } from "~/lib/sidechatCreatorRegistry";
 import { gitQueryKeys } from "~/lib/gitReactQuery";
@@ -346,8 +347,9 @@ function Harness({ initialSearch }: { initialSearch: GitHubInboxSearch }) {
   });
   const selection = githubInboxSelection(search);
   const sidechat = useGitHubInboxSidechat(selection);
+  // The dock reads the app's left sidebar (ChatShell's provider) for the traffic-light gutter.
   return (
-    <div className="flex h-screen w-screen">
+    <SidebarProvider className="h-screen w-screen">
       <div className="flex min-w-0 flex-1 flex-col">
         <GitHubInbox
           search={search}
@@ -364,7 +366,7 @@ function Harness({ initialSearch }: { initialSearch: GitHubInboxSearch }) {
           onNewSidechat={sidechat.newSidechat}
         />
       ) : null}
-    </div>
+    </SidebarProvider>
   );
 }
 

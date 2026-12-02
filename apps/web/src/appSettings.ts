@@ -123,6 +123,8 @@ export const MAX_CUSTOM_MODEL_LENGTH = 256;
 export const MIN_CHAT_FONT_SIZE_PX = 11;
 export const MAX_CHAT_FONT_SIZE_PX = 18;
 export const DEFAULT_CHAT_FONT_SIZE_PX = 13;
+export const MIN_EMPTY_CHAT_BACKDROP_INTENSITY = 10;
+const DEFAULT_EMPTY_CHAT_BACKDROP_INTENSITY = 100;
 export const MIN_TERMINAL_FONT_SIZE_PX = 10;
 export const MAX_TERMINAL_FONT_SIZE_PX = 22;
 export const DEFAULT_TERMINAL_FONT_SIZE_PX = 12;
@@ -425,6 +427,9 @@ export const AppSettingsSchema = Schema.Struct({
   emptyChatBackdropStyle: EmptyChatBackdropStyle.pipe(
     withDefaults(() => "temple" as const satisfies EmptyChatBackdropStyle),
   ),
+  emptyChatBackdropIntensity: Schema.Number.pipe(
+    withDefaults(() => DEFAULT_EMPTY_CHAT_BACKDROP_INTENSITY),
+  ),
   confirmThreadDelete: Schema.Boolean.pipe(withDefaults(() => true)),
   // Opt-in: archiving a task also releases its worktree when nothing else uses it.
   archiveDeletesOrphanedWorktree: Schema.Boolean.pipe(withDefaults(() => false)),
@@ -539,6 +544,9 @@ export const AppSettingsSchema = Schema.Struct({
   // Started threads: show reasoning effort as a stepped slider card in the composer's
   // model menu instead of radio rows. New chats keep the split model/effort pickers.
   composerEffortSlider: Schema.Boolean.pipe(withDefaults(() => true)),
+  // Reasoning effort as rising bars beside the composer's model trigger; scrolling over
+  // them or clicking a bar changes it. Saved settings without the key read as on.
+  composerEffortBars: Schema.Boolean.pipe(withDefaults(() => true)),
   // After a turn settles, show one predicted next message as ghost text in the
   // empty composer (Tab inserts it as a draft).
   showComposerSuggestions: Schema.Boolean.pipe(withDefaults(() => true)),
@@ -854,23 +862,30 @@ export function normalizeCursorHexColor(value: string | null | undefined): strin
 }
 
 /**
- * The custom agent-cursor colors to push to the desktop cursor host, or null
- * for the stock monochrome cursor. Stock mode resolves to null no matter what
- * colors are stored, so switching back to stock never leaves a stale override
- * in the pushed payload. A channel with no valid color is omitted, not sent
- * empty, because the driver treats an omitted channel as stock.
+ * The agent-cursor colors to push to the desktop cursor host. The theme accent
+ * colors the body and the halo; custom mode can replace the body and the rim.
+ * Stock mode ignores stored custom colors, so switching back to stock never
+ * leaves a stale override in the pushed payload. A channel with no valid color
+ * is omitted, not sent empty, because the driver treats an omitted channel as
+ * stock; null is the driver's stock cursor.
  */
 export function resolveAgentCursorColors(
   settings: Pick<
     AppSettings,
     "agentCursorColorMode" | "agentCursorFillColor" | "agentCursorRimColor"
   >,
-): { fill?: string; rim?: string } | null {
-  if ((settings.agentCursorColorMode ?? DEFAULT_AGENT_CURSOR_COLOR_MODE) !== "custom") return null;
-  const fill = normalizeCursorHexColor(settings.agentCursorFillColor);
-  const rim = normalizeCursorHexColor(settings.agentCursorRimColor);
-  if (!fill && !rim) return null;
-  return { ...(fill ? { fill } : {}), ...(rim ? { rim } : {}) };
+  accent?: string,
+): { fill?: string; rim?: string; shadow?: string } | null {
+  const custom = (settings.agentCursorColorMode ?? DEFAULT_AGENT_CURSOR_COLOR_MODE) === "custom";
+  const shadow = normalizeCursorHexColor(accent);
+  const fill = (custom ? normalizeCursorHexColor(settings.agentCursorFillColor) : "") || shadow;
+  const rim = custom ? normalizeCursorHexColor(settings.agentCursorRimColor) : "";
+  if (!fill && !rim && !shadow) return null;
+  return {
+    ...(fill ? { fill } : {}),
+    ...(rim ? { rim } : {}),
+    ...(shadow ? { shadow } : {}),
+  };
 }
 
 export function normalizeTerminalFontFamily(value: string | null | undefined): string {
@@ -1621,6 +1636,15 @@ function normalizeAppSettings(settings: AppSettings): AppSettings {
     ompBinaryPath: normalizeProviderBinaryPathOverride("omp", settings.ompBinaryPath),
     uiDensity: normalizeUiDensityValue(settings.uiDensity),
     chatWidth: normalizeChatWidthModeValue(settings.chatWidth),
+    emptyChatBackdropIntensity: Number.isFinite(settings.emptyChatBackdropIntensity)
+      ? Math.min(
+          DEFAULT_EMPTY_CHAT_BACKDROP_INTENSITY,
+          Math.max(
+            MIN_EMPTY_CHAT_BACKDROP_INTENSITY,
+            Math.round(settings.emptyChatBackdropIntensity),
+          ),
+        )
+      : DEFAULT_EMPTY_CHAT_BACKDROP_INTENSITY,
     agentCursorFillColor: normalizeCursorHexColor(settings.agentCursorFillColor),
     agentCursorRimColor: normalizeCursorHexColor(settings.agentCursorRimColor),
     chatFontSizePx: normalizeChatFontSizePx(settings.chatFontSizePx),

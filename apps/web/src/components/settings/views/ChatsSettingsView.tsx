@@ -227,6 +227,16 @@ export function ChatsSettingsView(binding: AppSettingsBinding) {
 
         <BooleanSettingRow
           {...binding}
+          id="setting-effort-bars"
+          settingKey="composerEffortBars"
+          title="settings:effortBars"
+          description="settings:showReasoningEffortAsBarsNextToTheModel"
+          resetLabel="settings:effortBars2"
+          ariaLabel="settings:showEffortBarsInTheComposer"
+        />
+
+        <BooleanSettingRow
+          {...binding}
           id="setting-composer-suggestions"
           settingKey="showComposerSuggestions"
           title="settings:showSuggestions"

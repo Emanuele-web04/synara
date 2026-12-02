@@ -1220,6 +1220,7 @@ const WORKTREE_SETUP_STEP_LABELS: Record<WorktreeSetupStepId, string> = {
   "create-branch": "Creating branch",
   "create-worktree": "Creating worktree",
   "copy-changes": "Copying local changes",
+  "copy-dependencies": "Copying dependencies",
   "prepare-thread": "Linking thread workspace",
   "run-setup-action": "Running setup action",
   "start-session": "Starting session",
@@ -1232,11 +1233,14 @@ export const WORKTREE_SETUP_STEP_ID_BY_PHASE: Record<GitWorktreeSetupPhase, Work
   branch: "create-branch",
   worktree: "create-worktree",
   "copy-changes": "copy-changes",
+  dependencies: "copy-dependencies",
 };
 
 export interface WorktreeSetupSnapshotOptions {
   setupScriptName?: string | null;
   copyLocalChanges?: boolean;
+  /** The server started cloning dependency trees; keeps that row once it is done. */
+  copyDependencies?: boolean;
 }
 
 export interface WorktreeSetupDispatchOptions extends WorktreeSetupSnapshotOptions {
@@ -1251,9 +1255,16 @@ function worktreeSetupStepDefinitions(
   const setupScriptName = options?.setupScriptName?.trim();
   const includeSetupStep = activeStepId === "run-setup-action" || Boolean(setupScriptName);
   const includeCopyStep = activeStepId === "copy-changes" || Boolean(options?.copyLocalChanges);
+  // The server reports this phase only when a clone actually starts (macOS, matching
+  // lockfiles), so the row appears then instead of being announced up front.
+  const includeDependenciesStep =
+    activeStepId === "copy-dependencies" || Boolean(options?.copyDependencies);
   const stepIds: WorktreeSetupStepId[] = ["create-branch", "create-worktree"];
   if (includeCopyStep) {
     stepIds.push("copy-changes");
+  }
+  if (includeDependenciesStep) {
+    stepIds.push("copy-dependencies");
   }
   stepIds.push("prepare-thread");
   if (includeSetupStep) {
