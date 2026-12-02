@@ -208,7 +208,8 @@ import {
   CurrentManagedAttachmentPrincipal,
   LOCAL_LOOPBACK_ATTACHMENT_PRINCIPAL,
 } from "./managedAttachmentPrincipal";
-import { Open, resolveAvailableEditors } from "./open";
+import { Open } from "./open";
+import { makeEditorDiscovery } from "./editorDiscovery";
 import {
   OrchestrationCommandInvariantError,
   OrchestrationCommandPreviouslyRejectedError,
@@ -1054,6 +1055,7 @@ const makeWsRpcHandlersLayer = () =>
       const streamProviderStatuses = providerHealth.streamChanges.pipe(
         Stream.mapEffect(projectProviderStatusesForWsSession),
       );
+      const discoverEditors = yield* makeEditorDiscovery;
       const loadServerConfig = Effect.gen(function* () {
         const keybindingsConfig = yield* keybindings.loadConfigState;
         const providerStatuses = yield* readProviderStatuses;
@@ -1069,7 +1071,12 @@ const makeWsRpcHandlersLayer = () =>
           defaultKeybindings: DEFAULT_RESOLVED_KEYBINDINGS,
           issues: keybindingsConfig.issues,
           providers: providerStatuses,
-          availableEditors: resolveAvailableEditors(),
+          // A failed or stalled scan must not fail the whole server config read.
+          availableEditors: yield* discoverEditors.pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("editor discovery failed", { cause }).pipe(Effect.as([])),
+            ),
+          ),
           designCanvas: designCanvasAccess(),
         };
       });

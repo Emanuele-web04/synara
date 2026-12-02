@@ -53,6 +53,7 @@ import { useProjectImportDialogStore } from "../projectImport/projectImportDialo
 import { FeatureTourDialog } from "../components/FeatureTourDialog";
 import { SafariAccessOnboarding } from "../components/SafariAccessOnboarding";
 import { NewThreadDefaultsSyncCoordinator } from "../components/NewThreadDefaultsSyncCoordinator";
+import { AgentCursorDesktopSync } from "../components/settings/agentCursorDesktopSync";
 import { settingsChangedBeyondNewThreadDefaults } from "@synara/shared/serverSettings";
 import { QueuedComposerDrainCoordinator } from "../components/QueuedComposerDrainCoordinator";
 import {
@@ -418,6 +419,8 @@ function RootRouteView() {
           <NewThreadDefaultsSyncCoordinator />
           {!readWorkspaceFrame() && (
             <>
+              {/* Mirrors the accent-tinted agent cursor to the desktop host. */}
+              <AgentCursorDesktopSync />
               {/* Beta welcome resolves the first-run gate while Safari is queued. */}
               <BetaWelcomeDialog />
               <SafariAccessOnboarding startup>

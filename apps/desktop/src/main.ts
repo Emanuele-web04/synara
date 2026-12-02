@@ -2173,7 +2173,9 @@ function resolveNotificationIconPath(): string | null {
   return resolveResourcePath("synara.png") ?? resolveIconPath("png");
 }
 
+let windowMaterialAddon: WindowMaterialAddon | null | undefined;
 function loadWindowMaterialAddon(): WindowMaterialAddon | null {
+  if (windowMaterialAddon !== undefined) return windowMaterialAddon;
   const addonPath = app.isPackaged
     ? Path.resolve(process.resourcesPath, "..", "Frameworks", "synara-window-material.node")
     : Path.resolve(
@@ -2186,17 +2188,21 @@ function loadWindowMaterialAddon(): WindowMaterialAddon | null {
   try {
     const addonModule: { exports: Partial<WindowMaterialAddon> } = { exports: {} };
     process.dlopen(addonModule, addonPath);
-    const { setBackgroundBlurRadius } = addonModule.exports;
+    const { setBackgroundBlurRadius, readScreenLocked } = addonModule.exports;
     if (typeof setBackgroundBlurRadius !== "function") {
       throw new Error("setBackgroundBlurRadius export is missing");
     }
-    return { setBackgroundBlurRadius };
+    windowMaterialAddon = {
+      setBackgroundBlurRadius,
+      ...(typeof readScreenLocked === "function" ? { readScreenLocked } : {}),
+    };
   } catch (error) {
     console.warn(
       `[desktop] Window blur addon unavailable, keeping vibrancy: ${formatErrorMessage(error)}`,
     );
-    return null;
+    windowMaterialAddon = null;
   }
+  return windowMaterialAddon;
 }
 
 const applyWindowMaterial = createWindowMaterialApplier(loadWindowMaterialAddon);
@@ -4231,11 +4237,24 @@ function stopComputerInputFromEscape(): void {
 }
 
 async function attachCuaHost(host: CuaDriverHost): Promise<void> {
-  cuaHostEndpoint = await host.listen();
-  cuaDriverHost = host;
-  disposeComputerDesktopLifecycle = registerComputerDesktopLifecycle(powerMonitor, host, (error) =>
-    safeConsoleError("[desktop] computer input pause failed", error),
+  // Without the addon (or an older build lacking the export) there is no native
+  // lock reading: keep Electron's idle state alone rather than reporting "locked".
+  const readScreenLocked =
+    process.platform === "darwin" ? loadWindowMaterialAddon()?.readScreenLocked : undefined;
+  const disposeLifecycle = registerComputerDesktopLifecycle(
+    powerMonitor,
+    host,
+    (error) => safeConsoleError("[desktop] computer input pause failed", error),
+    readScreenLocked,
   );
+  try {
+    cuaHostEndpoint = await host.listen();
+  } catch (error) {
+    disposeLifecycle();
+    throw error;
+  }
+  cuaDriverHost = host;
+  disposeComputerDesktopLifecycle = disposeLifecycle;
 }
 
 async function startCuaHost(): Promise<void> {
@@ -4325,7 +4344,9 @@ async function startCuaHost(): Promise<void> {
     },
     setup: async () => {
       initializeDesktopAppSnap();
-      await appSnapManager!.startPermissionSetup(COMPUTER_PERMISSION_KINDS);
+      await appSnapManager!.startPermissionSetup(COMPUTER_PERMISSION_KINDS, {
+        throwOnFailure: true,
+      });
     },
     releaseHeldInput: async () => {
       // Same lazily-started shared helper as the permission checks: the AppSnap

@@ -6,7 +6,7 @@
  *
  * @module Open
  */
-import { createBatchExecutableResolver, resolveExecutable } from "@synara/shared/executable";
+import { resolveExecutable } from "@synara/shared/executable";
 import { spawnProcess } from "@synara/shared/processRuntime";
 import { statSync } from "node:fs";
 import { dirname, extname } from "node:path";
@@ -18,10 +18,10 @@ import { resolveWindowsSystemRoot } from "@synara/shared/platformEnvironment";
 import { ServiceMap, Schema, Effect, Layer } from "effect";
 import {
   getEditorMacApplications,
-  getEditorWindowsStorePackages,
+  fileManagerCommandForPlatform,
   getEditorWindowsUriScheme,
   resolveAvailableMacApplication,
-  resolveWindowsStorePackageInstallLocation,
+  resolveAvailableCommand,
   type EditorDefinition,
 } from "./editorAppDiscovery";
 
@@ -122,30 +122,6 @@ function resolveMacOpenArgs(
   }
 
   return ["-a", appName, ...resolveMacApplicationArgs(editor, target)];
-}
-
-function resolveAvailableCommand(
-  commands: ReadonlyArray<string>,
-  resolve: (command: string) => string | null,
-): string | null {
-  for (const command of commands) {
-    if (resolve(command) !== null) {
-      return command;
-    }
-  }
-
-  return null;
-}
-
-function fileManagerCommandForPlatform(platform: NodeJS.Platform): string {
-  switch (platform) {
-    case "darwin":
-      return "open";
-    case "win32":
-      return "explorer";
-    default:
-      return "xdg-open";
-  }
 }
 
 // `open` launches an app bundle like a double-click, so reveal those as well as files.
@@ -285,76 +261,6 @@ function resolveWindowsEditorUriLaunch(
 
 function isCommandAvailable(command: string, options: CommandAvailabilityOptions = {}): boolean {
   return resolveExecutable(command, options) !== null;
-}
-
-const AVAILABLE_EDITORS_CACHE_TTL_MS = 30_000;
-let availableEditorsCache:
-  | {
-      readonly key: string;
-      readonly expiresAt: number;
-      readonly editors: ReadonlyArray<EditorId>;
-    }
-  | undefined;
-
-export function resolveAvailableEditors(
-  platform: NodeJS.Platform = process.platform,
-  env: NodeJS.ProcessEnv = process.env,
-): ReadonlyArray<EditorId> {
-  const useCache = platform === process.platform && env === process.env;
-  const cacheKey = useCache ? `${platform}\0${env.PATH ?? ""}\0${env.HOME ?? ""}` : "";
-  if (
-    useCache &&
-    availableEditorsCache !== undefined &&
-    availableEditorsCache.key === cacheKey &&
-    Date.now() < availableEditorsCache.expiresAt
-  ) {
-    return availableEditorsCache.editors;
-  }
-
-  const available: EditorId[] = [];
-  // One PATH scan for every editor: per-command probing is seconds of sync IO on Windows.
-  const resolve = createBatchExecutableResolver({ platform, env });
-
-  for (const editor of EDITORS) {
-    if (editor.commands !== null) {
-      if (resolveAvailableCommand(editor.commands, resolve) !== null) {
-        available.push(editor.id);
-        continue;
-      }
-    }
-
-    if (resolveAvailableMacApplication(getEditorMacApplications(editor), platform, env) !== null) {
-      available.push(editor.id);
-      continue;
-    }
-
-    if (
-      resolveWindowsStorePackageInstallLocation(
-        getEditorWindowsStorePackages(editor),
-        platform,
-        env,
-      ) !== null
-    ) {
-      available.push(editor.id);
-      continue;
-    }
-
-    if (editor.id === "file-manager") {
-      const command = fileManagerCommandForPlatform(platform);
-      if (resolve(command) !== null) {
-        available.push(editor.id);
-      }
-    }
-  }
-
-  if (useCache) {
-    availableEditorsCache = {
-      key: cacheKey,
-      expiresAt: Date.now() + AVAILABLE_EDITORS_CACHE_TTL_MS,
-      editors: available,
-    };
-  }
-  return available;
 }
 
 /**
