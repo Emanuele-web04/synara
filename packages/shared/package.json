@@ -104,6 +104,10 @@
       "types": "./src/githubRepository.ts",
       "import": "./src/githubRepository.ts"
     },
+    "./gitlabRepository": {
+      "types": "./src/gitlabRepository.ts",
+      "import": "./src/gitlabRepository.ts"
+    },
     "./threadPullRequestLinks": {
       "types": "./src/threadPullRequestLinks.ts",
       "import": "./src/threadPullRequestLinks.ts"
@@ -439,6 +443,14 @@
     "./providerDeliveryBlock": {
       "types": "./src/providerDeliveryBlock.ts",
       "import": "./src/providerDeliveryBlock.ts"
+    },
+    "./threadTranscript": {
+      "types": "./src/threadTranscript.ts",
+      "import": "./src/threadTranscript.ts"
+    },
+    "./browserAnnotationPrompt": {
+      "types": "./src/browserAnnotationPrompt.ts",
+      "import": "./src/browserAnnotationPrompt.ts"
     },
     "./browserAnnotations": {
       "types": "./src/browserAnnotations.ts",

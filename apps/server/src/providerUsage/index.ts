@@ -304,7 +304,7 @@ export async function collectProviderUsageSnapshots(
 
 const GENERIC_USAGE_DRIVERS: Partial<Record<ProviderKind, ProviderProcessEnvDriver>> = {
   cursor: "cursor",
-  antigravity: "gemini",
+  antigravity: "antigravity",
   grok: "grok",
   droid: "kilo",
   opencode: "opencode",

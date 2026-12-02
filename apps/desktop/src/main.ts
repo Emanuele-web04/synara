@@ -78,6 +78,7 @@ import type {
   DesktopTheme,
   DesktopUpdateActionResult,
   DesktopUpdateState,
+  DesktopWindowButtonLayout,
 } from "@synara/contracts";
 import type { CancellationToken, UpdateDownloadedEvent } from "electron-updater";
 
@@ -334,6 +335,7 @@ import {
   resolveDesktopTitleBarFrameOptions,
   writeCustomTitleBarPreference,
 } from "./desktopCustomTitleBar";
+import { readLinuxWindowButtonLayout } from "./linuxWindowButtonLayout";
 import {
   normalizeAgentCursorStylePreference,
   readAgentCursorPreference,
@@ -609,6 +611,11 @@ let mainWindow: BrowserWindow | null = null;
 let customTitleBarActive = false;
 /** Whether the live frameless BrowserWindow was created with Electron's rounded corners. */
 let roundedCornersActive = true;
+/**
+ * The desktop's window button layout (GNOME on Linux), read once per app run. Later
+ * changes to the GNOME setting apply after a relaunch.
+ */
+let windowButtonLayoutRead: Promise<DesktopWindowButtonLayout | null> | null = null;
 let backendProcess: ChildProcess.ChildProcess | null = null;
 let backendPort = 0;
 let backendAuthToken = "";
@@ -5906,7 +5913,7 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
     if (typeof rawEnabled !== "boolean") {
       return getDesktopCustomTitleBarState();
     }
-    const state = getDesktopCustomTitleBarState();
+    const state = await getDesktopCustomTitleBarState();
     if (!state.supported) {
       return state;
     }
@@ -5919,7 +5926,7 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
 
   ipcMain.removeHandler(IPC.customTitleBarSetRoundedCorners);
   ipcMain.handle(IPC.customTitleBarSetRoundedCorners, async (_event, rawEnabled: unknown) => {
-    const state = getDesktopCustomTitleBarState();
+    const state = await getDesktopCustomTitleBarState();
     if (typeof rawEnabled !== "boolean" || !state.supported) {
       return state;
     }
@@ -6315,7 +6322,17 @@ function getTitleBarOptions(): BrowserWindowConstructorOptions {
   });
   customTitleBarActive = "frame" in frameOptions && frameOptions.frame === false;
   roundedCornersActive = roundedCorners;
+  // Start the read with the window so the layout is ready by the renderer's first ask.
+  if (customTitleBarActive) void readWindowButtonLayoutOnce();
   return frameOptions;
+}
+
+function readWindowButtonLayoutOnce(): Promise<DesktopWindowButtonLayout | null> {
+  windowButtonLayoutRead ??= readLinuxWindowButtonLayout({
+    platform: process.platform,
+    env: process.env,
+  });
+  return windowButtonLayoutRead;
 }
 
 let keepAwakeController: KeepAwakeController | undefined;
@@ -6332,7 +6349,7 @@ function getKeepAwakeController(): KeepAwakeController {
   return keepAwakeController;
 }
 
-function getDesktopCustomTitleBarState() {
+async function getDesktopCustomTitleBarState() {
   const saved = readCustomTitleBarSettings(DESKTOP_CUSTOM_TITLE_BAR_PATH);
   return resolveDesktopCustomTitleBarState({
     platform: process.platform,
@@ -6340,6 +6357,7 @@ function getDesktopCustomTitleBarState() {
     active: customTitleBarActive,
     roundedCornersPreference: saved.roundedCorners,
     roundedCornersActive,
+    windowButtonLayout: customTitleBarActive ? await readWindowButtonLayoutOnce() : null,
   });
 }
 

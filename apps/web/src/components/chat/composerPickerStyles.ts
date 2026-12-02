@@ -20,14 +20,15 @@ export const COMPOSER_PICKER_TRIGGER_TEXT_CLASS_NAME =
 /**
  * Compact pill trigger for the composer-footer toolbar pickers (environment + branch).
  * Matches `PickerTriggerButton` sizing (ui-sm label) so the project / environment / branch
- * row in the empty-state footer reads as one set. Pair with a `size-3.5` leading icon and a
- * `size-3` `ChevronDownIcon` so the three triggers stay on identical icon + chevron sizes.
- * Capsule radius so the hover fill reads as a pill, matching the other toolbar chips.
+ * row in the empty-state footer reads as one set. Pair with a `size-3.5` leading icon and no
+ * chevron so the triggers stay on identical icon sizes.
+ * Capsule radius and one hover fill for every composer chip and the footer model trigger:
+ * the resting fill of the + and mic circles (also overrides button variants' own hovers).
  */
 export const COMPOSER_TOOLBAR_CAPSULE_HOVER_CLASS_NAME =
-  "rounded-full transition-colors hover:bg-[var(--color-background-button-secondary-hover)]";
+  "rounded-full transition-colors hover:bg-[var(--color-background-button-secondary)] [:hover,[data-pressed]]:bg-[var(--color-background-button-secondary)] data-pressed:bg-[var(--color-background-button-secondary)]";
 
-export const COMPOSER_FOLDER_PICKER_CAPSULE_HOVER_CLASS_NAME = `${COMPOSER_TOOLBAR_CAPSULE_HOVER_CLASS_NAME} group-hover/project-picker-trigger:bg-[var(--color-background-button-secondary-hover)]`;
+export const COMPOSER_FOLDER_PICKER_CAPSULE_HOVER_CLASS_NAME = `${COMPOSER_TOOLBAR_CAPSULE_HOVER_CLASS_NAME} group-hover/project-picker-trigger:bg-[var(--color-background-button-secondary)]`;
 
 /** Primary-text variant of the picker trigger typography for the composer toolbar tray
  *  (project chip, environment, branch, temporary): these read as the thread's headline
@@ -206,12 +207,17 @@ export const COMPOSER_PICKER_MENU_POPUP_BODY_CLASS_NAME = `relative z-1 w-full m
 export const COMPOSER_PICKER_MENU_POPUP_VIEWPORT_CLASS_NAME =
   "relative min-w-(--anchor-width) max-h-[min(var(--available-height),28rem)]";
 
+/** Fill a picker menu option takes while highlighted (pointer or keyboard). Also lights the
+ *  hovered level in the composer effort ladder, so both read as the same hover. */
+export const COMPOSER_PICKER_MENU_OPTION_HIGHLIGHT_CLASS_NAME =
+  "data-highlighted:bg-[var(--color-background-button-secondary-hover)] data-highlighted:text-[var(--color-text-foreground)]";
+
 /** Option row shared by composer menus and composer-surface select popups. Sizing via picker size CSS vars.
  *  Leading-icon rules are declared for both `<svg>` (Tabler/Lucide) and the Central
  *  icon `<span data-slot=central-icon>` so a masked Central glyph (e.g. the Skill cube
  *  or Plugin puzzle icon) lines up and dims exactly like the SVG icons
  *  instead of sitting brighter and 2px out of alignment. */
-export const COMPOSER_PICKER_MENU_OPTION_CLASS_NAME = `[&>svg,&>[data-slot=central-icon]]:-mx-0.5 flex cursor-default select-none items-center ${COMPOSER_PICKER_OPTION_RADIUS_CLASS_NAME} text-ui text-[var(--color-text-foreground)] outline-none data-disabled:pointer-events-none data-highlighted:bg-[var(--color-background-button-secondary-hover)] data-highlighted:text-[var(--color-text-foreground)] data-disabled:opacity-64 [&>svg:not([class*='opacity-']),&>[data-slot=central-icon]:not([class*='opacity-'])]:opacity-80 [&>svg,&>[data-slot=central-icon]]:pointer-events-none [&>svg,&>[data-slot=central-icon]]:shrink-0`;
+export const COMPOSER_PICKER_MENU_OPTION_CLASS_NAME = `[&>svg,&>[data-slot=central-icon]]:-mx-0.5 flex cursor-default select-none items-center ${COMPOSER_PICKER_OPTION_RADIUS_CLASS_NAME} text-ui text-[var(--color-text-foreground)] outline-none data-disabled:pointer-events-none ${COMPOSER_PICKER_MENU_OPTION_HIGHLIGHT_CLASS_NAME} data-disabled:opacity-64 [&>svg:not([class*='opacity-']),&>[data-slot=central-icon]:not([class*='opacity-'])]:opacity-80 [&>svg,&>[data-slot=central-icon]]:pointer-events-none [&>svg,&>[data-slot=central-icon]]:shrink-0`;
 
 /** Leading glyph of a menu option: one size for every icon in these popups. */
 export const MENU_ICON_CLASS_NAME = "size-3.5 shrink-0";

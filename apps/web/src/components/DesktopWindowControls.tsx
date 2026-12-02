@@ -1,8 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
 
-import type { DesktopWindowState } from "@synara/contracts";
+import type { DesktopWindowButton, DesktopWindowState } from "@synara/contracts";
 
-import { useDesktopCustomTitleBarActive } from "~/hooks/useDesktopCustomTitleBar";
+import {
+  resolveDesktopWindowButtonLayout,
+  useDesktopCustomTitleBarState,
+} from "~/hooks/useDesktopCustomTitleBar";
 import { isElectron } from "~/env";
 import { Maximize2, Minimize2, MinusIcon, XIcon } from "~/lib/icons";
 import { cn, getNavigatorPlatform, isWindowsPlatform } from "~/lib/utils";
@@ -64,11 +67,17 @@ function CaptionSvg({ children }: { children: ReactNode }) {
   );
 }
 
+/**
+ * The frameless window's caption buttons, one cluster per side of the window's top edge.
+ * Which buttons show and on which side follow the desktop's layout (GNOME
+ * `button-layout` on Linux); without one, minimize, maximize, and close sit on the
+ * right. `className` applies to each cluster, which this component pins to its side.
+ */
 export function DesktopWindowControls({ className }: { className?: string }) {
   const { t } = useTranslation();
 
   const [windowState, setWindowState] = useState<DesktopWindowState>(DEFAULT_WINDOW_STATE);
-  const customTitleBarActive = useDesktopCustomTitleBarActive();
+  const customTitleBar = useDesktopCustomTitleBarState();
   const platform = getNavigatorPlatform();
   const useWindowsGlyphs = isWindowsPlatform(platform);
   const controls = typeof window === "undefined" ? undefined : window.desktopBridge?.windowControls;
@@ -93,21 +102,17 @@ export function DesktopWindowControls({ className }: { className?: string }) {
     };
   }, [controls]);
 
-  if (!isElectron || !customTitleBarActive || !controls) {
+  if (!isElectron || !customTitleBar.active || !controls) {
     return null;
   }
 
   const { isMaximized } = windowState;
+  const layout = resolveDesktopWindowButtonLayout(customTitleBar);
 
-  return (
-    <div
-      className={cn(
-        "flex items-stretch [-webkit-app-region:no-drag]",
-        CHAT_SURFACE_HEADER_HEIGHT_CLASS,
-        className,
-      )}
-    >
+  const buttons: Record<DesktopWindowButton, ReactNode> = {
+    minimize: (
       <button
+        key="minimize"
         type="button"
         aria-label={t("common:app_minimize")}
         title={t("common:app_minimize")}
@@ -126,7 +131,10 @@ export function DesktopWindowControls({ className }: { className?: string }) {
           </CaptionSvg>
         )}
       </button>
+    ),
+    maximize: (
       <button
+        key="maximize"
         type="button"
         aria-label={isMaximized ? t("common:app_restore") : t("common:app_maximize")}
         title={isMaximized ? t("common:app_restore") : t("common:app_maximize")}
@@ -148,7 +156,10 @@ export function DesktopWindowControls({ className }: { className?: string }) {
           </CaptionSvg>
         )}
       </button>
+    ),
+    close: (
       <button
+        key="close"
         type="button"
         aria-label={t("common:app_close")}
         title={t("common:app_close")}
@@ -167,6 +178,28 @@ export function DesktopWindowControls({ className }: { className?: string }) {
           </CaptionSvg>
         )}
       </button>
-    </div>
+    ),
+  };
+
+  const renderCluster = (side: "left" | "right", order: ReadonlyArray<DesktopWindowButton>) =>
+    order.length === 0 ? null : (
+      <div
+        data-window-controls-side={side}
+        className={cn(
+          "flex items-stretch [-webkit-app-region:no-drag]",
+          CHAT_SURFACE_HEADER_HEIGHT_CLASS,
+          className,
+          side === "left" ? "left-0" : "right-0",
+        )}
+      >
+        {order.map((button) => buttons[button])}
+      </div>
+    );
+
+  return (
+    <>
+      {renderCluster("left", layout.left)}
+      {renderCluster("right", layout.right)}
+    </>
   );
 }

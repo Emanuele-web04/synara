@@ -72,7 +72,7 @@ export function prepareProviderAuthenticationSettings(input: {
     instance.driver === "devin" ? "devin" : instance.driver === "droid" ? "droid" : "antigravity";
   const defaults = {
     ...providerHomeEnvironment(expandProviderAccountHomePath(home, input.homeDir), platform),
-    ...(instance.driver === "antigravity" ? { GEMINI_FORCE_FILE_STORAGE: "true" } : {}),
+    ...(instance.driver === "antigravity" ? { AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "true" } : {}),
     // Block ambient API credentials in the native adapters as well as in the
     // terminal. Explicitly configured credentials continue to take precedence.
     ...Object.fromEntries(providerCredentialKeysFor(nativeDriver).map((name) => [name, ""])),
