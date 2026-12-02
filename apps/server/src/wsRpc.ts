@@ -1069,7 +1069,12 @@ const makeWsRpcHandlersLayer = () =>
           defaultKeybindings: DEFAULT_RESOLVED_KEYBINDINGS,
           issues: keybindingsConfig.issues,
           providers: providerStatuses,
-          availableEditors: yield* discoverEditors,
+          // A failed or stalled scan must not fail the whole server config read.
+          availableEditors: yield* discoverEditors.pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("editor discovery failed", { cause }).pipe(Effect.as([])),
+            ),
+          ),
           designCanvas: designCanvasAccess(),
         };
       });
