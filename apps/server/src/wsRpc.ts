@@ -25,7 +25,10 @@ import { EditorLanguageService } from "./editor/languageService";
 import { requireNativeEditor } from "./editor/nativeEditorGate";
 import { readEventLoopStatus } from "./eventLoopMonitor";
 import { makeGitActionRunner } from "./git/gitActionRunner";
-import { makeDetachedWorktreeSetupStream } from "./git/worktreeSetupStream";
+import {
+  createDetachedWorktreeForSetup,
+  makeDetachedWorktreeSetupStream,
+} from "./git/worktreeSetupStream";
 import {
   pullRequestFromGitActionResult,
   refreshReopenedThreadPullRequest,
@@ -2521,79 +2524,8 @@ const makeWsRpcHandlersLayer = () =>
         [WS_METHODS.gitCreateDetachedWorktree]: (input) =>
           makeDetachedWorktreeSetupStream({
             progressId: input.progressId ?? null,
-            create: (onPhase, armRollback) => {
-              const create = git.createDetachedWorktree(input, { onPhase });
-              if (input.seedDependencies !== true || process.platform !== "darwin") {
-                return git.withMutation(input.cwd, create);
-              }
-
-              return git
-                .withMutation(
-                  input.cwd,
-                  Effect.gen(function* () {
-                    const result = yield* create;
-                    const { path, branch, ref } = result.worktree;
-                    const proof = yield* git
-                      .recordWorktreeOwnership({ path, branch, token: crypto.randomUUID() })
-                      .pipe(
-                        Effect.catch((cause) =>
-                          Effect.logWarning(
-                            "Skipping worktree dependency seeding without rollback ownership",
-                            { path, cause },
-                          ).pipe(Effect.as(null)),
-                        ),
-                      );
-                    if (proof === null || proof.head !== ref) return { result, canSeed: false };
-
-                    yield* armRollback(
-                      git
-                        .withMutation(
-                          input.cwd,
-                          Effect.gen(function* () {
-                            const ownership = yield* git.verifyWorktreeOwnership({ path, proof });
-                            if (!ownership.verified) {
-                              yield* Effect.logWarning("Skipping provisional worktree removal", {
-                                path,
-                                reason: ownership.reason,
-                              });
-                              return;
-                            }
-                            yield* git.removeWorktree({ cwd: input.cwd, path, force: true });
-                            if (branch !== null) {
-                              yield* git.deleteBranchIfUnchanged({
-                                cwd: input.cwd,
-                                branch,
-                                expectedHead: ref,
-                              });
-                            }
-                          }),
-                        )
-                        .pipe(
-                          Effect.catch((cause) =>
-                            Effect.logWarning("Could not remove interrupted provisional worktree", {
-                              path,
-                              cause,
-                            }),
-                          ),
-                        ),
-                    );
-                    return { result, canSeed: true };
-                  }).pipe(Effect.uninterruptible),
-                )
-                .pipe(
-                  // The seed runs outside the repository mutation guard.
-                  Effect.tap(({ result, canSeed }) =>
-                    canSeed
-                      ? git.seedWorktreeDependencies({
-                          sourceCwd: input.copyChangesFrom ?? input.cwd,
-                          worktreePath: result.worktree.path,
-                          onCloneStart: onPhase("dependencies"),
-                        })
-                      : Effect.void,
-                  ),
-                  Effect.map(({ result }) => result),
-                );
-            },
+            create: (onPhase, armRollback) =>
+              createDetachedWorktreeForSetup(git, input, onPhase, armRollback),
             refreshStatusInBackground: refreshGitStatusInBackground(input.cwd),
             toError: (cause) => toWsRpcError(cause, "Failed to create detached worktree"),
           }),

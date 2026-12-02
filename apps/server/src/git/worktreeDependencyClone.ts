@@ -52,6 +52,7 @@ const MAX_CLONED_DIRECTORIES = 256;
 const MAX_LOCKFILES = 256;
 const MAX_LOCKFILE_BYTES = 16 * 1024 * 1024;
 const MAX_TOTAL_LOCKFILE_BYTES = 32 * 1024 * 1024;
+const MAX_WORKTREE_INCLUDE_BYTES = 64 * 1024;
 // Subprocesses share one deadline so seeding cannot delay a normal install indefinitely.
 const SEED_TIMEOUT_MS = 30_000;
 // Walking a large staged tree for links is single-threaded per `find`; a few in
@@ -93,7 +94,7 @@ async function hasPhysicalParent(filePath: string): Promise<boolean> {
 }
 
 // Read from a checked descriptor with a fixed upper bound, including if the file grows.
-async function readLockfile(filePath: string, maxBytes: number): Promise<Buffer | null> {
+async function readBoundedFile(filePath: string, maxBytes: number): Promise<Buffer | null> {
   if (!(await hasPhysicalParent(filePath)) || !(await lstatOrNull(filePath))?.isFile()) return null;
   try {
     const file = await nodeFs.open(
@@ -147,8 +148,8 @@ export async function planDependencyClones(input: {
     input.signal?.throwIfAborted();
     const maxBytes = Math.min(MAX_LOCKFILE_BYTES, lockfileBytes);
     const [source, target] = await Promise.all([
-      readLockfile(nodePath.join(sourceRoot, lockfile), maxBytes),
-      readLockfile(nodePath.join(worktreeRoot, lockfile), maxBytes),
+      readBoundedFile(nodePath.join(sourceRoot, lockfile), maxBytes),
+      readBoundedFile(nodePath.join(worktreeRoot, lockfile), maxBytes),
     ]);
     if (source === null || target === null || !source.equals(target)) {
       return { kind: "skip", reason: "lockfile-mismatch" };
@@ -444,6 +445,41 @@ async function inspectStagedLinks(
   return { unsafe, requiredTrees };
 }
 
+// The rollback fingerprint would see cloned files selected by .worktreeinclude.
+// Only root-anchored literals let us prove disjointness without a staged checkout.
+async function worktreeIncludesAllowSeeding(
+  worktreeRoot: string,
+  pairs: ReadonlyArray<DependencyClonePair>,
+): Promise<boolean> {
+  const includeFile = nodePath.join(worktreeRoot, ".worktreeinclude");
+  try {
+    await nodeFs.lstat(includeFile);
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code === "ENOENT") return true;
+    throw cause;
+  }
+  const contents = await readBoundedFile(includeFile, MAX_WORKTREE_INCLUDE_BYTES);
+  if (contents === null) return false;
+
+  const targets = pairs.map(({ target }) => nodePath.relative(worktreeRoot, target));
+  for (const line of contents.toString("utf8").split(/\r?\n/u)) {
+    if (line === "" || line.startsWith("#")) continue;
+    if (!/^\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*\/?$/u.test(line)) return false;
+    const literal = line.slice(1).replace(/\/$/u, "");
+    if (literal.split("/").some((part) => part === "." || part === "..")) return false;
+    const included = literal.toLowerCase();
+    if (
+      targets.some((target) => {
+        if (!/^[\x20-\x7e]+$/u.test(target)) return true;
+        const directory = target.toLowerCase();
+        return isContainedPath(directory, included) || isContainedPath(included, directory);
+      })
+    )
+      return false;
+  }
+  return true;
+}
+
 /** Stage and validate privately, then publish without replacing any existing target. */
 export async function cloneWorktreeDependencies(input: {
   readonly sourceRoot: string;
@@ -465,6 +501,9 @@ export async function cloneWorktreeDependencies(input: {
   ]);
   const pairs = await ignoredTargets(worktreeRoot, plan.pairs, signal);
   if (pairs.length === 0) return { kind: "skipped", reason: "target-not-ignored" };
+  if (!(await worktreeIncludesAllowSeeding(worktreeRoot, pairs))) {
+    return { kind: "skipped", reason: "worktree-inclusions" };
+  }
   input.onCloneStart?.();
 
   // Stage next to the checkout so Git never sees the temporary dependency tree.
