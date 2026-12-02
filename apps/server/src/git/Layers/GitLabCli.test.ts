@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import { Effect } from "effect";
-import { beforeEach, describe, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, vi } from "vitest";
 
 vi.mock("../../processRunner", () => ({
   runProcess: vi.fn(),
@@ -62,6 +62,10 @@ const glabIssueFixture = {
 
 beforeEach(() => {
   mockedRunProcess.mockReset();
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
 
 describe("parseGlabIssue", () => {
@@ -206,6 +210,40 @@ it.layer(GitLabCliLive)("GitLabCliLive", (it) => {
       assert.strictEqual(options?.cwd, "/repo");
       assert.strictEqual(options?.env?.GITLAB_HOST, "gitlab.example.com");
       assert.strictEqual(options?.env?.NO_PROMPT, "true");
+    }),
+  );
+
+  it.effect("uses host-scoped saved authentication for issue and auth commands", () =>
+    Effect.gen(function* () {
+      const excluded = [
+        "API_PROTOCOL",
+        "GITLAB_TOKEN",
+        "GITLAB_ACCESS_TOKEN",
+        "OAUTH_TOKEN",
+        "CI_JOB_TOKEN",
+        "GLAB_ENABLE_CI_AUTOLOGIN",
+        "GITLAB_REPO",
+        "GITLAB_API_HOST",
+        "GLAB_API_PROTOCOL",
+      ];
+      for (const key of excluded) vi.stubEnv(key, "fixture-only");
+      vi.stubEnv("GITLAB_HOST", "gitlab.example.org");
+      vi.stubEnv("GLAB_CONFIG_DIR", "/fixture/glab");
+
+      mockedRunProcess
+        .mockResolvedValueOnce(processResult("[]"))
+        .mockResolvedValueOnce(processResult(JSON.stringify(glabIssueFixture)))
+        .mockResolvedValueOnce(processResult(""));
+      const gitlab = yield* GitLabCli;
+      yield* gitlab.listIssues({ cwd: "/repo", project, state: "open", sort: "updated" });
+      yield* gitlab.getIssue({ cwd: "/repo", project, number: 12 });
+      yield* gitlab.isAuthenticatedHost({ cwd: "/repo", host: project.host });
+
+      for (const [, , options] of mockedRunProcess.mock.calls) {
+        expect(options?.env?.GITLAB_HOST).toBe(project.host);
+        expect(options?.env?.GLAB_CONFIG_DIR).toBe("/fixture/glab");
+        for (const key of excluded) expect(options?.env?.[key]).toBeUndefined();
+      }
     }),
   );
 

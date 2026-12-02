@@ -427,11 +427,13 @@ Every item offers three actions:
 - **Open on GitHub**.
 
 Projects whose preferred remote is on GitLab also list that project's issues, read-only, through
-the GitLab CLI (`glab`) and its existing login. A remote counts as GitLab on GitLab.com, on a host
-named after GitLab (`gitlab.example.com`), or on any other host `glab auth status` is signed in to.
-A GitLab issue shows its title, description, labels, and an **Open in GitLab** link; it has no pin,
-and its comments stay in GitLab. When `glab` is missing or signed out, the list shows the fix in a
-note and keeps the GitHub items. GitLab merge requests are not listed.
+the GitLab CLI (`glab`) and its saved login for the remote's host. Use
+`glab auth login --hostname <host>` to configure the login. A remote counts as GitLab on GitLab.com,
+on a host named after GitLab (`gitlab.example.com`), or on any other host `glab auth status` is
+signed in to. A GitLab issue shows its title, description, labels, and an **Open in GitLab** link.
+Comments stay in GitLab, and pinning is available for GitHub items. If either CLI needs setup,
+available items from the other provider stay visible with a setup note. GitLab merge requests
+remain in GitLab.
 
 ## Environments
 

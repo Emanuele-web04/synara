@@ -1,3 +1,4 @@
+// Runs read-only glab commands for repository issues using host-scoped saved authentication.
 import type { PullRequestActor, PullRequestLabel } from "@synara/contracts";
 import { gitlabProjectWebUrl, type GitLabProjectRef } from "@synara/shared/gitlabRepository";
 import { Effect, Layer } from "effect";
@@ -17,6 +18,20 @@ const AUTH_STATUS_TIMEOUT_MS = 10_000;
 export const GITLAB_ISSUE_LIST_LIMIT = 100;
 const GITLAB_ISSUE_LIST_MAX_BYTES = 16 * 1024 * 1024;
 const MAX_ERROR_LINE_LENGTH = 300;
+const UNSCOPED_GLAB_ENV_KEYS = new Set([
+  "API_PROTOCOL",
+  "CI_JOB_TOKEN",
+  "GITLAB_ACCESS_TOKEN",
+  "GITLAB_API_HOST",
+  "GITLAB_HOST",
+  "GITLAB_REPO",
+  "GITLAB_TOKEN",
+  "GITLAB_URI",
+  "GLAB_API_PROTOCOL",
+  "GLAB_ENABLE_CI_AUTOLOGIN",
+  "GL_HOST",
+  "OAUTH_TOKEN",
+]);
 
 // ── Parsing untrusted `glab` JSON ────────────────────────────────────
 
@@ -231,14 +246,17 @@ export function normalizeGitLabCliError(
 
 // ── Layer ────────────────────────────────────────────────────────────
 
-/** `--repo` takes a URL so the host comes from the remote, and GITLAB_HOST pins the rest of the
- * command to it. Prompts are off: the server has no terminal to answer them. */
+/** Select the remote's host while letting glab retrieve only its saved credentials. Adding
+ * GITLAB_HOST would make inherited tokens trusted for a host taken from repository data. */
 function glabProcessOptions(cwd: string, host: string, signal: AbortSignal, timeoutMs: number) {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !UNSCOPED_GLAB_ENV_KEYS.has(key.toUpperCase())),
+  );
   return {
     cwd,
     timeoutMs,
     signal,
-    env: { ...process.env, GITLAB_HOST: host, NO_PROMPT: "true", NO_COLOR: "1" },
+    env: { ...env, GITLAB_HOST: host, NO_PROMPT: "true", NO_COLOR: "1" },
   };
 }
 

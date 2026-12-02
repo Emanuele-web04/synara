@@ -256,6 +256,7 @@ export const makeGitHubInboxService = (
           } satisfies GitHubInboxListResult;
         }
 
+        const hasGitLabRows = gitlab.items.length > 0;
         const loads: ReadonlyArray<RepositoryLoad> = yield* Effect.forEach(
           uniqueRepositories.values(),
           ({ projects: repositoryProjects, repository }) =>
@@ -266,6 +267,7 @@ export const makeGitHubInboxService = (
                 state: input.state,
                 sort: input.sort ?? "updated",
                 forceRefresh,
+                allowSetupFailure: hasGitLabRows,
               })
               .pipe(
                 Effect.map(
@@ -281,7 +283,7 @@ export const makeGitHubInboxService = (
 
         // Nothing to show and GitHub's budget is the reason: one clear state for the whole view.
         if (
-          gitlab.items.length === 0 &&
+          !hasGitLabRows &&
           loads.every(
             ({ load }) =>
               load._tag === "stale" && load.entry === null && load.error.reason === "rate-limited",
@@ -380,7 +382,7 @@ export const makeGitHubInboxService = (
           }),
           repositoryKeysByProject,
           projectById,
-          isGlobalError: isGlobalGitHubCliError,
+          isGlobalError: (error) => !hasGitLabRows && isGlobalGitHubCliError(error),
           loadItems: (context, numbers) =>
             pinRecoveryCache.get(
               [

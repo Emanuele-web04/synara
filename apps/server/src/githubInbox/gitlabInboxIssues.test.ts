@@ -3,9 +3,14 @@ import type { GitLabProjectRef } from "@synara/shared/gitlabRepository";
 import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
 
-import { GitLabCliError } from "../git/Errors";
+import { GitHubCliError, GitLabCliError } from "../git/Errors";
+import type { GitHubCliShape } from "../git/Services/GitHubCli";
 import type { GitLabCliShape, GitLabIssueData } from "../git/Services/GitLabCli";
-import { createGitHubCliWithFakeGh } from "../git/testing/fakeGitHubCli";
+import {
+  createGitHubCliWithFakeGh,
+  fakeInboxGraphQlJson,
+  fakeInboxPullRequestNode,
+} from "../git/testing/fakeGitHubCli";
 import { resolveGitLabProject } from "./gitlabInboxIssues";
 import { makeGitHubInboxService } from "./Layers/GitHubInboxService";
 
@@ -68,11 +73,13 @@ function makeGitLab(input: { issues?: ReadonlyArray<GitLabIssueData>; failure?: 
   return { gitlab, calls };
 }
 
-/** An inbox with no GitHub repositories, so every row comes from the GitLab source. */
+/** Exercise both providers through the inbox service with scripted CLI responses. */
 function runInbox<A>(input: {
   projects: ReadonlyArray<OrchestrationProject>;
   gitlabRefs: ReadonlyMap<string, GitLabProjectRef>;
   gitlab: GitLabCliShape;
+  github?: GitHubCliShape;
+  githubProjectId?: ProjectId;
   body: (
     service: Effect.Success<ReturnType<typeof makeGitHubInboxService>>,
   ) => Effect.Effect<A, unknown>;
@@ -81,13 +88,20 @@ function runInbox<A>(input: {
     Effect.scoped(
       Effect.gen(function* () {
         const service = yield* makeGitHubInboxService({
-          github: createGitHubCliWithFakeGh().service,
+          github: input.github ?? createGitHubCliWithFakeGh().service,
           pins: {
             listByProjectIds: () => Effect.succeed([]),
             setPinned: () => Effect.void,
           },
           listProjects: () => Effect.succeed(input.projects),
-          resolveRepositories: () => Effect.succeed({ repositories: [], authoritative: true }),
+          resolveRepositories: (project) =>
+            Effect.succeed({
+              repositories:
+                project.id === input.githubProjectId
+                  ? [{ nameWithOwner: "acme/app", url: "https://github.com/acme/app" }]
+                  : [],
+              authoritative: true,
+            }),
           includeUpstreams: () => Effect.succeed(false),
           now: () => Date.parse(now),
           gitlab: {
@@ -159,6 +173,61 @@ describe("GitHubInboxService with GitLab issues", () => {
       }),
     ]);
   });
+
+  it.each(["not-installed", "not-authenticated"] as const)(
+    "keeps GitLab issues and cached GitHub rows when gh reports %s",
+    async (reason) => {
+      const githubProject = makeProject("github-project", "GitHub App");
+      const gitlabProject = makeProject("gitlab-project", "GitLab App");
+      const { gitlab } = makeGitLab({ issues: [makeIssue(7)] });
+      const { service: availableGitHub } = createGitHubCliWithFakeGh({
+        repositoryInboxJson: {
+          "acme/app:open": fakeInboxGraphQlJson({ pullRequests: [fakeInboxPullRequestNode(42)] }),
+        },
+      });
+      const setupError = new GitHubCliError({
+        operation: "listRepositoryInbox",
+        detail: "GitHub CLI needs setup.",
+        reason,
+      });
+      let githubUnavailable = true;
+      const github: GitHubCliShape = {
+        ...availableGitHub,
+        listRepositoryInbox: (input) =>
+          githubUnavailable ? Effect.fail(setupError) : availableGitHub.listRepositoryInbox(input),
+      };
+      const [initial, restored, cached] = await runInbox({
+        projects: [githubProject, gitlabProject],
+        gitlabRefs: new Map([[gitlabProject.id, gitlabRef]]),
+        gitlab,
+        github,
+        githubProjectId: githubProject.id,
+        body: (service) =>
+          Effect.gen(function* () {
+            const initial = yield* service.list({ state: "open" });
+            githubUnavailable = false;
+            const restored = yield* service.list({ state: "open" });
+            githubUnavailable = true;
+            yield* service.invalidateRepository("acme/app");
+            const cached = yield* service.list({ state: "open" });
+            return [initial, restored, cached] as const;
+          }),
+      });
+      expect(initial.items.map((item) => item.number)).toEqual([7]);
+      expect(initial.errors).toEqual([
+        expect.objectContaining({
+          projectId: githubProject.id,
+          message: "GitHub CLI needs setup.",
+          showingCachedData: false,
+        }),
+      ]);
+      expect(restored.errors).toEqual([]);
+      expect(cached.items.map((item) => item.number).toSorted((a, b) => a - b)).toEqual([7, 42]);
+      expect(cached.errors).toEqual([
+        expect.objectContaining({ projectId: githubProject.id, showingCachedData: true }),
+      ]);
+    },
+  );
 
   it("turns a missing glab into a note on the GitLab project only", async () => {
     const project = makeProject("gitlab-project", "App");
