@@ -3759,7 +3759,12 @@ const make = Effect.gen(function* () {
           })
         : null;
     const canvasContext = yield* Effect.tryPromise({
-      try: () => canvasTurnContext(serverConfig.stateDir, input.threadId),
+      try: () =>
+        canvasTurnContext(
+          serverConfig.stateDir,
+          input.threadId,
+          input.modelSelection?.provider ?? thread.modelSelection.provider,
+        ),
       catch: (error) => error,
     }).pipe(Effect.catch(() => Effect.succeed("")));
     const projectContext = [projectContextPacket, projectFoldersPreamble ?? "", canvasContext]
