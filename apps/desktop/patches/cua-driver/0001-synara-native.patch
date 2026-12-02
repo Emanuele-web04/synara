@@ -27928,7 +27928,7 @@ diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/invoke_menu.rs
 +                            expected_window.as_deref(),
 +                            &owned_window_ids,
 +                        )?),
-+                        RootPlan::Invoke if !frontmost => capture_menu_restore(
++                        RootPlan::Invoke | RootPlan::Wait if expected_window.is_some() => capture_menu_restore(
 +                            &owner,
 +                            expected_window.as_deref(),
 +                            &owned_window_ids,
