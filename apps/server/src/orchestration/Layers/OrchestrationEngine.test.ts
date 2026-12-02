@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   CheckpointRef,
   CommandId,
@@ -3289,6 +3290,102 @@ describe("OrchestrationEngine", () => {
     expect(updatedThread?.title).toBe("sync-after-failed-projection");
 
     await runtime.dispose();
+  });
+
+  it("copies a multi-MiB Side transcript beyond the 2,000-message display window exactly once", async () => {
+    const system = await createOrchestrationSystem();
+    const createdAt = now();
+    const projectId = asProjectId("side-large-project");
+    const sourceThreadId = ThreadId.makeUnsafe("side-large-source");
+    const threadId = ThreadId.makeUnsafe("side-large-target");
+    const common = {
+      projectId,
+      createdAt,
+      modelSelection: { provider: "codex" as const, model: "gpt-5-codex" },
+      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+      runtimeMode: "approval-required" as const,
+      branch: null,
+      worktreePath: null,
+    };
+    try {
+      await system.run(
+        system.engine.dispatch({
+          type: "project.create",
+          commandId: CommandId.makeUnsafe("large-project"),
+          projectId,
+          createdAt,
+          title: "Project",
+          workspaceRoot: "/tmp/project",
+          defaultModelSelection: null,
+        }),
+      );
+      await system.run(
+        system.engine.dispatch({
+          ...common,
+          type: "thread.create",
+          commandId: CommandId.makeUnsafe("large-source"),
+          threadId: sourceThreadId,
+          title: "Source",
+        }),
+      );
+      const attachment = {
+        type: "image",
+        id: "att_source",
+        name: "diagram.png",
+        sourcePath: "./diagram.png",
+        mimeType: "image/png",
+        sizeBytes: 17,
+      };
+      const messages = Array.from({ length: 2003 }, (_, i) => ({
+        id: `original-${i}`,
+        role: i % 2 ? "assistant" : "user",
+        text: `${i} ${"文".repeat(512)}`,
+        attachments: i === 0 ? [attachment] : [],
+        at: new Date(Date.parse(createdAt) + i).toISOString(),
+      }));
+      // Seed persisted rows directly, as on a restarted host without an in-memory chat history.
+      await system.run(system.sql`INSERT INTO projection_thread_messages
+        (thread_id, message_id, role, text, attachments_json, sequence, created_at, updated_at, is_streaming)
+        SELECT ${sourceThreadId}, value->>'id', value->>'role', value->>'text', value->'attachments', key + 1,
+          value->>'at', value->>'at', key = ${messages.length - 1} FROM json_each(${JSON.stringify(messages)})`);
+      const command = {
+        ...common,
+        type: "thread.fork.create" as const,
+        commandId: CommandId.makeUnsafe("large-side"),
+        threadId,
+        sourceThreadId,
+        sidechatSourceThreadId: sourceThreadId,
+        title: "Sidechat: Source",
+        importedMessages: "source-thread" as const,
+      };
+      await system.run(system.engine.dispatch(command));
+      await system.run(system.engine.dispatch(command));
+      const copies = await system.run(system.sql<{
+        id: string;
+        role: string;
+        text: string;
+        attachments: string;
+        at: string;
+      }>`
+        SELECT message_id AS id, role, COALESCE(json_extract(text_json, '$'), text) AS text, attachments_json AS attachments,
+          created_at AS at FROM projection_thread_messages WHERE thread_id = ${threadId} ORDER BY sequence`);
+      expect(copies.length).toBe(messages.length - 1); // Only the unfinished streaming message is excluded.
+      expect(new Set(copies.map((row) => row.id)).size).toBe(copies.length);
+      expect(
+        copies.every((row, i) => {
+          const original = messages[i]!;
+          return (
+            row.id !== original.id &&
+            row.role === original.role &&
+            row.text === original.text &&
+            row.at === original.at &&
+            isDeepStrictEqual(JSON.parse(row.attachments ?? "[]"), original.attachments)
+          );
+        }),
+      ).toBe(true);
+    } finally {
+      await system.dispose();
+    }
   });
 
   it("loads authoritative pending interactions before expiring a side chat", async () => {

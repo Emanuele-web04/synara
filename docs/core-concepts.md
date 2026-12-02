@@ -380,6 +380,9 @@ command receipt after restart, it pauses with a transcript notice. Turn it
 on again to resume. Turning it off cancels pending watch decisions, and closed PRs stop
 being watched. Stable does not start this watcher or accept its RPC operations.
 
+Starting a Side chat copies the source chat’s completed user and assistant messages on the host,
+including attachment references and messages outside the current chat window.
+
 Sidechats keep the source chat's project, folder, branch, and Local/Worktree environment. Their
 empty view shows the composer without the new-chat welcome screen or independent project, folder,
 branch, Local/Worktree, or Temporary controls.
