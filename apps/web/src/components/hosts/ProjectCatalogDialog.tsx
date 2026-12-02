@@ -34,16 +34,7 @@ import {
 } from "../ui/dialog";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-
-// Runs `settle` once `task` finishes either way. A module helper so components
-// carry no try/finally (React Compiler cannot compile that yet).
-async function settleAfter(task: () => Promise<unknown>, settle: () => void): Promise<void> {
-  try {
-    await task();
-  } finally {
-    settle();
-  }
-}
+import { settleAfter } from "~/lib/settle";
 
 /** Reads the catalog for the current key; a read failure leaves the dialog read-only. */
 function loadInitialCatalog(): {

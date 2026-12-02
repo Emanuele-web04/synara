@@ -33,16 +33,7 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { RootFingerprint } from "./ConnectionsRows";
-
-// Runs `settle` once `task` finishes either way. A module helper so components
-// carry no try/finally (React Compiler cannot compile that yet).
-async function settleAfter(task: () => Promise<unknown>, settle: () => void): Promise<void> {
-  try {
-    await task();
-  } finally {
-    settle();
-  }
-}
+import { settleAfter } from "~/lib/settle";
 
 export function ConnectionsAddComputerDialog({
   open,

@@ -81,6 +81,7 @@ import {
 // save confirmations and input errors alike — was silently discarded.
 import { toastManager } from "./ui/toast";
 import { useTranslation } from "~/i18n";
+import { settleAttempt } from "~/lib/settle";
 
 /**
  * How often the pane re-reads setup state while the checklist is up.
@@ -92,21 +93,6 @@ const DEVICE_SETUP_POLL_INTERVAL_MS = 5_000;
 
 function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message.length > 0 ? error.message : fallback;
-}
-
-// Module scope: React Compiler cannot lower try/finally inside a component.
-async function settleDeviceAction(
-  action: () => Promise<void>,
-  onError: (error: unknown) => void,
-  onSettled: () => void,
-): Promise<void> {
-  try {
-    await action();
-  } catch (error) {
-    onError(error);
-  } finally {
-    onSettled();
-  }
 }
 
 export default function DevicePanel(props: {
@@ -253,7 +239,7 @@ export default function DevicePanel(props: {
 
   const runDeviceAction = useCallback(async (action: () => Promise<void>, failureTitle: string) => {
     setBusy(true);
-    await settleDeviceAction(
+    await settleAttempt(
       action,
       (error) => {
         toastManager.add({

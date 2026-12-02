@@ -3,24 +3,9 @@ import type { BrowserVaultMethods } from "@synara/contracts";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { useTranslation } from "~/i18n";
+import { settleAttempt } from "~/lib/settle";
 
 type MasterAction = { kind: "setup" | "unlock" } | { kind: "reveal"; id: string };
-
-// Module scope: React Compiler cannot lower try/finally, or a `?.`, `??` or ternary inside a
-// try block, within a component. `onSettled` runs after success and failure alike.
-async function settleAttempt(
-  task: () => Promise<void>,
-  onError: () => void,
-  onSettled?: () => void,
-): Promise<void> {
-  try {
-    await task();
-  } catch {
-    onError();
-  } finally {
-    onSettled?.();
-  }
-}
 
 /** Mounted only while the human is authenticating; secrets never enter the vault snapshot. */
 export function BrowserVaultMaster({

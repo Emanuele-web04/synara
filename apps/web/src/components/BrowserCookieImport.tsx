@@ -6,6 +6,7 @@ import { Checkbox } from "./ui/checkbox";
 import { SelectItem } from "./ui/select";
 import { DisclosureRegion } from "./ui/DisclosureRegion";
 import { useTranslation } from "~/i18n";
+import { settleAttempt } from "~/lib/settle";
 
 export interface BrowserCookieDestination {
   threadId: ThreadId;
@@ -42,22 +43,6 @@ function importFailure(
   if (result.code === "reader_failed")
     return "The native reader could not read this profile. A permission denial was not identified. Close the source browser and retry, or sign in directly.";
   return "The cookie transfer could not be verified. Existing sessions may have changed; retry or sign in directly.";
-}
-
-// Module scope: React Compiler cannot lower try/finally, or a `?.`, `??` or ternary inside a
-// try block, within a component. `onSettled` runs after success and failure alike.
-async function settleAttempt(
-  task: () => Promise<void>,
-  onError: () => void,
-  onSettled?: () => void,
-): Promise<void> {
-  try {
-    await task();
-  } catch {
-    onError();
-  } finally {
-    onSettled?.();
-  }
 }
 
 export function BrowserCookieImport({

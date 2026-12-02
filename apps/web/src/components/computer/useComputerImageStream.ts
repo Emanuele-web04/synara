@@ -13,6 +13,7 @@ import {
   type ComputerFrameSource,
   type ComputerFrameSourceResetReason,
 } from "~/lib/computerFrameSource";
+import { settleAfter } from "~/lib/settle";
 
 export interface ComputerImageDimensions {
   readonly width: number;
@@ -20,16 +21,6 @@ export interface ComputerImageDimensions {
 }
 
 export type ComputerImageStreamStatus = FrameStreamStatus;
-
-// Runs `settle` once `task` finishes either way. A module helper so the hook
-// itself carries no try/finally (React Compiler cannot compile that yet).
-async function settleAfter(task: () => Promise<unknown>, settle: () => void): Promise<void> {
-  try {
-    await task();
-  } finally {
-    settle();
-  }
-}
 
 /**
  * Keeps the previous status object when nothing about it actually changed. A

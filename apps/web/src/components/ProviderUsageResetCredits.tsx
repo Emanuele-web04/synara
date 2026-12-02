@@ -10,7 +10,6 @@ import { useRef, useState } from "react";
 
 import { Button } from "~/components/ui/button";
 import { toastManager } from "~/components/ui/toast";
-import { useNowMs } from "~/hooks/useNowMs";
 import { showConfirmDialogFallback } from "~/confirmDialogFallback";
 import {
   finishCodexResetAttempt,
@@ -20,6 +19,7 @@ import {
 import { consumeCodexResetCredit, serverQueryKeys } from "~/lib/serverReactQuery";
 import { readNativeApi } from "~/nativeApi";
 import { useTranslation } from "~/i18n";
+import { settleAttempt } from "~/lib/settle";
 
 function formatExpiry(expiresAt: string | undefined, now: number): string {
   if (!expiresAt) return "No expiry listed";
@@ -48,20 +48,6 @@ function readPendingResetAttempt(accountId: string | undefined | null): {
   }
 }
 
-async function settleResetAttempt(
-  task: () => Promise<void>,
-  onError: (error: unknown) => void,
-  onSettled: () => void,
-): Promise<void> {
-  try {
-    await task();
-  } catch (error) {
-    onError(error);
-  } finally {
-    onSettled();
-  }
-}
-
 export function ProviderUsageResetCredits({
   resetCredits,
   surface: surfaceProp,
@@ -78,8 +64,6 @@ export function ProviderUsageResetCredits({
   const locked = useRef(false);
   const [confirming, setConfirming] = useState(false);
   const { pendingAttempt, storageUnavailable } = readPendingResetAttempt(accountId);
-  // Expiry has hour granularity; a shared minute tick keeps the clock read out of render.
-  const now = useNowMs(true, 60_000);
   const consumeMutation = useMutation({
     mutationFn: consumeCodexResetCredit,
     onSuccess: (result, attempt) => {
@@ -106,7 +90,7 @@ export function ProviderUsageResetCredits({
     if (!accountId || locked.current) return;
     locked.current = true;
     setConfirming(true);
-    await settleResetAttempt(
+    await settleAttempt(
       async () => {
         const api = readNativeApi();
         const message = t("common:useOneCodexResetThisSpendsOneBankedReset");
@@ -134,6 +118,7 @@ export function ProviderUsageResetCredits({
     );
   };
   if (availableCount <= 0 && !pendingAttempt) return null;
+  const now = Date.now();
   const availableCredits = (credits ?? []).filter(
     (credit) =>
       credit.status === "available" && (!credit.expiresAt || Date.parse(credit.expiresAt) > now),

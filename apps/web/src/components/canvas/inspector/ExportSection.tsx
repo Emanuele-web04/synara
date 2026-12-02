@@ -49,6 +49,7 @@ import {
 import { canvasShortcutLabelFor } from "../editor/canvasShortcuts";
 import { selectionName, type InspectorModel } from "./useInspectorModel";
 import { ComposerPickerMenuPopup } from "../../chat/ComposerPickerMenuPopup";
+import { settleAfter } from "~/lib/settle";
 
 const FORMAT_LABELS: Record<CanvasExportFormat, string> = {
   png: "PNG",
@@ -57,15 +58,6 @@ const FORMAT_LABELS: Record<CanvasExportFormat, string> = {
   webp: "WebP",
   pdf: "PDF",
 };
-
-/** Runs `task`, then `settle` however it ends (React Compiler cannot lower try/finally). */
-async function settleAfter(task: () => Promise<unknown>, settle: () => void): Promise<void> {
-  try {
-    await task();
-  } finally {
-    settle();
-  }
-}
 
 export function ExportSection({ model }: { model: InspectorModel }) {
   const { t } = useTranslation();

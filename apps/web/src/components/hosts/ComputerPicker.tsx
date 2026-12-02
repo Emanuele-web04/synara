@@ -21,6 +21,7 @@ import { ComposerPickerMenuPopup } from "../chat/ComposerPickerMenuPopup";
 import { COMPOSER_TOOLBAR_CHIP_TRIGGER_CLASS_NAME } from "../chat/composerPickerStyles";
 import { Menu, MenuItem, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { toastManager } from "../ui/toast";
+import { settleAfter } from "~/lib/settle";
 
 export interface ComputerChoice {
   readonly id: string;
@@ -326,16 +327,6 @@ export function SettingsComputerPicker({ section }: { section: SettingsSectionId
       />
     </div>
   );
-}
-
-// Runs `settle` once `task` finishes either way. A module helper so components
-// carry no try/finally (React Compiler cannot compile that yet).
-async function settleAfter(task: () => Promise<unknown>, settle: () => void): Promise<void> {
-  try {
-    await task();
-  } finally {
-    settle();
-  }
 }
 
 /**

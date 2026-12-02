@@ -22,6 +22,7 @@ import { toastManager } from "~/components/ui/toast";
 import { AppSnapPermissionGuide } from "./AppSnapPermissionGuide";
 import { SettingsRow, SettingsSection } from "./SettingsPanelPrimitives";
 import { useTranslation } from "~/i18n";
+import { settleAfter } from "~/lib/settle";
 
 export interface AppSnapPermissionPaneDescriptor {
   readonly pane: DesktopAppSnapSettingsPane;
@@ -79,16 +80,6 @@ const PANE_LABELS: Record<DesktopAppSnapSettingsPane, string> = {
   "input-monitoring": "settings:inputMonitoring",
   "screen-recording": "settings:screenRecording",
 };
-
-// Runs `settle` once `task` finishes either way. A module helper so components
-// carry no try/finally (React Compiler cannot compile that yet).
-async function settleAfter(task: () => Promise<unknown>, settle: () => void): Promise<void> {
-  try {
-    await task();
-  } finally {
-    settle();
-  }
-}
 
 function AppSnapPermissionBadge({ permission }: { permission: DesktopAppSnapPermission }) {
   const { t } = useTranslation();

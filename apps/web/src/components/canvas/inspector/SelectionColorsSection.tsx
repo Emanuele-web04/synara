@@ -27,6 +27,7 @@ import {
 import { frameRootOf } from "./StyleSections";
 import { resolveCssColor, specifiedValues, type InspectorModel } from "./useInspectorModel";
 import { Button } from "../../ui/button";
+import { settleAfter } from "~/lib/settle";
 
 /** The first ten are listed, then the rest on request. */
 const VISIBLE_COLORS = 10;
@@ -171,15 +172,6 @@ export function recolorPatches(
       use.shadow === "box-shadow" ? formatBoxShadow(shadows) : formatTextShadow(shadows);
   }
   return patches;
-}
-
-/** Runs `task`, then `settle` however it ends (React Compiler cannot lower try/finally). */
-async function settleAfter(task: () => Promise<unknown>, settle: () => void): Promise<void> {
-  try {
-    await task();
-  } finally {
-    settle();
-  }
 }
 
 export function SelectionColorsSection({ model }: { model: InspectorModel }) {

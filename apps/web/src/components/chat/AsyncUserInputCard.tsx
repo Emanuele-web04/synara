@@ -13,15 +13,7 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collaps
 import { Textarea } from "../ui/textarea";
 import { UserInputQuestionForm } from "./UserInputQuestionForm";
 import { useTranslation } from "~/i18n";
-
-/** Runs `task`, then `settle` however it ends (React Compiler cannot lower try/finally). */
-async function settleAfter(task: () => Promise<unknown>, settle: () => void): Promise<void> {
-  try {
-    await task();
-  } finally {
-    settle();
-  }
-}
+import { settleAfter } from "~/lib/settle";
 
 export function AsyncUserInputCard({
   messageId,

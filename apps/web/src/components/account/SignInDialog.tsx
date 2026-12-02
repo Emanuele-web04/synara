@@ -31,6 +31,7 @@ import {
 } from "~/lib/accountLogic";
 import { cn } from "~/lib/utils";
 import { SIGN_IN_ACCENT_CLASS_NAME, SignInOrbit } from "./SignInOrbit";
+import { settleAfter } from "~/lib/settle";
 
 interface SignInDialogProps {
   readonly open: boolean;
@@ -107,19 +108,6 @@ function DismissRow(props: { onDismiss: () => void }) {
   );
 }
 
-/**
- * `try { await run() } finally { onFinally() }`, kept at module scope: React
- * Compiler cannot lower a `finally` clause inside a component, so a handler
- * that needs one routes through here and the component stays compiled.
- */
-async function runWithFinally(run: () => Promise<void>, onFinally: () => void): Promise<void> {
-  try {
-    await run();
-  } finally {
-    onFinally();
-  }
-}
-
 export function SignInPanel({ onSignedIn, onDismiss, variant = "dialog" }: SignInPanelProps) {
   const embedded = variant === "embedded";
   const account = useAccount();
@@ -193,7 +181,7 @@ export function SignInPanel({ onSignedIn, onDismiss, variant = "dialog" }: SignI
     // Held locally so the guard below cannot be weakened by the `finally`
     // (or a newer attempt) nulling the shared ref before the catch reads it.
     const attempt: { controller: AbortController | null } = { controller: null };
-    await runWithFinally(
+    await settleAfter(
       async () => {
         try {
           const begin = await account.beginSso.mutateAsync({ provider });

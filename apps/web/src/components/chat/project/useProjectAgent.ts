@@ -23,25 +23,7 @@ import {
   projectAgentOverviewConfigured,
 } from "./projectAgentOverview.logic";
 import { useProjectAgentSummariesStore } from "./useProjectAgentSummaries";
-
-/**
- * Runs `task`; a failure goes to `onError`, whose value is returned instead, and `settle`
- * runs however it ends. Kept outside the hook because React Compiler cannot lower
- * try/finally.
- */
-async function runSettled<T, F>(
-  task: () => Promise<T>,
-  onError: (cause: unknown) => F,
-  settle: () => void,
-): Promise<T | F> {
-  try {
-    return await task();
-  } catch (cause) {
-    return onError(cause);
-  } finally {
-    settle();
-  }
-}
+import { settleAttempt } from "~/lib/settle";
 
 /**
  * Runs one thread-index listing, then one more for every burst queued meanwhile. `refresh`
@@ -339,7 +321,7 @@ export function useProjectAgent(input: {
       if (!api?.projectAgent || !projectId) return false;
       const projectAgent = api.projectAgent;
       setBusy(true);
-      return runSettled(
+      return settleAttempt(
         async () => {
           await work(projectAgent, projectId);
           if (projectIdRef.current === projectId) await load();
@@ -457,7 +439,7 @@ export function useProjectAgent(input: {
       if (!api?.projectAgent) return null;
       const projectAgent = api.projectAgent;
       setBusy(true);
-      return runSettled(
+      return settleAttempt(
         async () => {
           const overview = await call(projectAgent);
           useProjectAgentSummariesStore.getState().applyOverview(overview);
@@ -524,7 +506,7 @@ export function useProjectAgent(input: {
       if (!api?.projectAgent) return null;
       const projectAgent = api.projectAgent;
       setBusy(true);
-      return runSettled(
+      return settleAttempt(
         async () => {
           const result: ProjectAgentDeleteGroupResult = await projectAgent.deleteGroup({
             requestId: crypto.randomUUID(),

@@ -14,6 +14,7 @@ import type { ThreadId } from "@synara/contracts";
 import { useEffect, useRef, useState } from "react";
 
 import { useComputerStateStore } from "../../computerStateStore";
+import { settleAfter } from "~/lib/settle";
 
 /**
  * Silence longer than this ends tap ownership of the canvas: the popover
@@ -24,16 +25,6 @@ export const COMPUTER_PREVIEW_TAP_QUIET_MS = 1_000;
 export interface ComputerPreviewTapFrameSize {
   readonly width: number;
   readonly height: number;
-}
-
-// Runs `settle` once `task` finishes either way. A module helper so the hook
-// itself carries no try/finally (React Compiler cannot compile that yet).
-async function settleAfter(task: () => Promise<unknown>, settle: () => void): Promise<void> {
-  try {
-    await task();
-  } finally {
-    settle();
-  }
 }
 
 function isImageBitmapAvailable(): boolean {

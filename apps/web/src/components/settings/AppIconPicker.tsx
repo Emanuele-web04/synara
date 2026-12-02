@@ -10,6 +10,7 @@ import type { SynaraDesktopFlavor } from "@synara/shared/desktopIdentity";
 import { Spinner } from "~/components/ui/spinner";
 import { cn, isMacPlatform } from "~/lib/utils";
 import { useTranslation } from "~/i18n";
+import { settleAfter } from "~/lib/settle";
 
 interface AppIconOption {
   readonly label: string;
@@ -27,16 +28,6 @@ const MAC_DESKTOP_APP_ICONS = ["default", "icon", "dark"] as const;
 const MAC_BETA_DESKTOP_APP_ICONS = ["default", "icon", "dark", "beta"] as const;
 const OTHER_DESKTOP_APP_ICONS = ["default", "icon"] as const;
 const OTHER_BETA_DESKTOP_APP_ICONS = ["default", "icon", "beta"] as const;
-
-// Runs `settle` once `task` finishes either way. A module helper so components
-// carry no try/finally (React Compiler cannot compile that yet).
-async function settleAfter(task: () => Promise<unknown>, settle: () => void): Promise<void> {
-  try {
-    await task();
-  } finally {
-    settle();
-  }
-}
 
 export function desktopAppIconsForPlatform(
   platform: string,

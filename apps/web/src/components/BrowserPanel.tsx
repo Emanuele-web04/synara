@@ -99,6 +99,7 @@ import { Skeleton } from "./ui/skeleton";
 import { toastManager } from "./ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { useTranslation } from "~/i18n";
+import { settleAttempt } from "~/lib/settle";
 
 interface BrowserPanelProps {
   mode: DiffPanelMode;
@@ -265,21 +266,6 @@ function removeBrowserWebviewThen(webview: BrowserWebviewElement, onRemoved: () 
     ignoreBrowserWebviewDetachError();
   } finally {
     onRemoved();
-  }
-}
-
-// One preview capture attempt; `onSettled` always runs (success, skip, or failure).
-async function runBrowserPreviewCaptureStep(
-  step: () => Promise<void>,
-  onSettled: () => void,
-): Promise<void> {
-  try {
-    await step();
-  } catch {
-    // A navigation or closing tab can invalidate a frame; retry without
-    // disturbing the live page or surfacing a transient capture error.
-  } finally {
-    onSettled();
   }
 }
 
@@ -1413,13 +1399,16 @@ export function BrowserPanel({
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const capture = (): Promise<void> =>
-      runBrowserPreviewCaptureStep(
+      settleAttempt(
         async () => {
           if (!document.hidden) {
             const src = await api.browser.capturePreview({ threadId, tabId: activeTabId });
             if (!cancelled && src) setPreviewFrame({ tabId: activeTabId, src });
           }
         },
+        // A navigation or closing tab can invalidate a frame; retry without
+        // disturbing the live page or surfacing a transient capture error.
+        () => undefined,
         () => {
           if (!cancelled) timer = setTimeout(capture, 500);
         },

@@ -38,6 +38,7 @@ import { Button } from "../ui/button";
 import { cn } from "~/lib/utils";
 import { SETTINGS_CARD_CLASS_NAME, SETTINGS_RADIUS_CLASS_NAME } from "~/settingsPanelStyles";
 import { SettingsCard, SettingsListRow, SettingsSectionShell } from "./SettingsPanelPrimitives";
+import { settleAfter } from "~/lib/settle";
 
 type BillingPlan = AccountBillingStatus["plans"][number];
 
@@ -101,16 +102,6 @@ export function BillingSettingsPanel() {
   const { status } = useAccount();
   const scope = accountStatusScope(status ?? { state: "signed-out" });
   return <BillingAccountPanel key={scope} status={status} scope={scope} />;
-}
-
-// Runs `settle` once `task` finishes either way. A module helper so components
-// carry no try/finally (React Compiler cannot compile that yet).
-async function settleAfter(task: () => Promise<unknown>, settle: () => void): Promise<void> {
-  try {
-    await task();
-  } finally {
-    settle();
-  }
 }
 
 /** Rejects a billing redirect that left the vendor origin for the current environment. */

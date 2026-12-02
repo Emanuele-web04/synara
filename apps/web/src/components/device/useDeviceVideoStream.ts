@@ -19,6 +19,7 @@ import {
   type DeviceFrameSource,
   type DeviceFrameSourceResetReason,
 } from "~/lib/deviceFrameSource";
+import { runThenSettle } from "~/lib/settle";
 
 export interface DeviceVideoDimensions {
   readonly width: number;
@@ -26,16 +27,6 @@ export interface DeviceVideoDimensions {
 }
 
 export type DeviceVideoStatus = FrameStreamStatus;
-
-// Runs `use` and then closes `resource`, even when `use` throws. A module helper
-// so the hook carries no try/finally (React Compiler cannot compile that yet).
-function closeAfter(resource: { close(): void }, use: () => void): void {
-  try {
-    use();
-  } finally {
-    resource.close();
-  }
-}
 
 function hexByte(value: number): string {
   return value.toString(16).padStart(2, "0");
@@ -194,27 +185,30 @@ export function useDeviceVideoStream(input: {
       if (!videoFrame) return;
       // VideoFrame holds a GPU buffer; failing to close it stalls the decoder
       // within a few frames, so it is closed however painting ends.
-      closeAfter(videoFrame, () => {
-        const canvas = canvasRef.current;
-        if (!canvas || !isCurrent()) return;
-        const width = videoFrame.displayWidth;
-        const height = videoFrame.displayHeight;
-        if (canvas.width !== width || canvas.height !== height) {
-          canvas.width = width;
-          canvas.height = height;
-          setDimensions({ width, height });
-        }
-        if (cachedCanvas !== canvas) {
-          cachedCanvas = canvas;
-          // Opaque backing store skips per-frame alpha compositing in Chromium.
-          cachedContext = canvas.getContext("2d", { alpha: false });
-        }
-        cachedContext?.drawImage(videoFrame, 0, 0);
-        if (!streaming) {
-          streaming = true;
-          setStatus({ kind: "streaming" });
-        }
-      });
+      runThenSettle(
+        () => {
+          const canvas = canvasRef.current;
+          if (!canvas || !isCurrent()) return;
+          const width = videoFrame.displayWidth;
+          const height = videoFrame.displayHeight;
+          if (canvas.width !== width || canvas.height !== height) {
+            canvas.width = width;
+            canvas.height = height;
+            setDimensions({ width, height });
+          }
+          if (cachedCanvas !== canvas) {
+            cachedCanvas = canvas;
+            // Opaque backing store skips per-frame alpha compositing in Chromium.
+            cachedContext = canvas.getContext("2d", { alpha: false });
+          }
+          cachedContext?.drawImage(videoFrame, 0, 0);
+          if (!streaming) {
+            streaming = true;
+            setStatus({ kind: "streaming" });
+          }
+        },
+        () => videoFrame.close(),
+      );
     };
 
     const teardownDecoder = () => {

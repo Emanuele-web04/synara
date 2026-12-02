@@ -11,6 +11,7 @@ import { Button } from "./ui/button";
 import { useAnnouncementSheetSlot, useAnnouncementSheetSlotStore } from "./announcementSheetSlot";
 import { Dialog } from "./ui/dialog";
 import { useTranslation } from "~/i18n";
+import { settleAttempt } from "~/lib/settle";
 
 export const SAFARI_ACCESS_STORAGE_KEY = "synara:safari-access-onboarding:v1";
 const OPEN_EVENT = "synara:safari-access-setup";
@@ -56,21 +57,6 @@ export function SafariAccessSetupButton() {
       {t("onboarding:safariImportSetup")}
     </Button>
   );
-}
-
-// Module scope: React Compiler cannot lower try/finally (or `?.` inside a try) in a component.
-async function settleSafariAccessAction(
-  task: () => Promise<void>,
-  onError: () => void,
-  onSettled: () => void,
-): Promise<void> {
-  try {
-    await task();
-  } catch {
-    onError();
-  } finally {
-    onSettled();
-  }
 }
 
 /**
@@ -128,7 +114,7 @@ export function SafariAccessOnboarding({
     if (busy) return;
     const request = ++generation.current;
     setBusy(true);
-    await settleSafariAccessAction(
+    await settleAttempt(
       async () => {
         const opened = await window.desktopBridge?.safariAccess?.[action]();
         if (request !== generation.current) return;

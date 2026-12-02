@@ -40,6 +40,7 @@ import { Spinner } from "../../ui/spinner";
 import { toastManager } from "../../ui/toast";
 import { runCanvasWrite } from "../canvasWorkCache";
 import { fontFamilyValue, isMixed, searchFamilies, type MaybeMixed } from "./inspectorValues";
+import { settleAfter } from "~/lib/settle";
 
 /** Catalog results shown per search; typing narrows the rest. */
 const CATALOG_LIMIT = 60;
@@ -72,15 +73,6 @@ export function installedFontFamilies(work: CanvasWork): string[] {
   for (const asset of work.assets ?? [])
     if (asset.mimeType === "font/woff2") families.add(designFontFamily(asset));
   return [...families].toSorted((a, b) => a.localeCompare(b));
-}
-
-/** Runs `task`, then `settle` however it ends (React Compiler cannot lower try/finally). */
-async function settleAfter(task: () => Promise<unknown>, settle: () => void): Promise<void> {
-  try {
-    await task();
-  } finally {
-    settle();
-  }
 }
 
 export function FontPicker({

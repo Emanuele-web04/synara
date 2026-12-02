@@ -11,6 +11,7 @@ import { Switch } from "./ui/switch";
 import { BrowserVaultMaster } from "./BrowserVaultMaster";
 import { BrowserCookieImport, type BrowserCookieDestination } from "./BrowserCookieImport";
 import { useTranslation } from "~/i18n";
+import { settleAttempt } from "~/lib/settle";
 
 const OPEN_EVENT = "synara:open-browser-vault";
 
@@ -37,22 +38,6 @@ export function BrowserVaultButton({
       <Key01Icon className="size-3.5" />
     </IconButton>
   );
-}
-
-// Module scope: React Compiler cannot lower try/finally, or a `?.`, `??` or ternary inside a
-// try block, within a component. `onSettled` runs after success and failure alike.
-async function settleAttempt(
-  task: () => Promise<void>,
-  onError: () => void,
-  onSettled?: () => void,
-): Promise<void> {
-  try {
-    await task();
-  } catch {
-    onError();
-  } finally {
-    onSettled?.();
-  }
 }
 
 export function BrowserVaultDialog() {

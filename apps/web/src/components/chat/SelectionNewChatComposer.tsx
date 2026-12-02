@@ -20,6 +20,7 @@ import { DisclosureRegion } from "../ui/DisclosureRegion";
 import { TRANSCRIPT_SELECTION_ACTION_HEIGHT_PX } from "./chatSelectionActions";
 import type { PendingTranscriptSelectionAction } from "./useTranscriptAssistantSelectionAction";
 import { useTranslation } from "~/i18n";
+import { settleAfter } from "~/lib/settle";
 
 interface SelectionNewChatComposerProps {
   action: PendingTranscriptSelectionAction;
@@ -28,15 +29,6 @@ interface SelectionNewChatComposerProps {
   onSend: (prompt: string, envMode: ThreadEnvironmentMode) => Promise<void>;
   onOpenInChat: (prompt: string, envMode: ThreadEnvironmentMode) => Promise<void>;
   onClose: () => void;
-}
-
-/** Runs `task`, then `settle` however it ends (React Compiler cannot lower try/finally). */
-async function settleAfter(task: () => Promise<unknown>, settle: () => void): Promise<void> {
-  try {
-    await task();
-  } finally {
-    settle();
-  }
 }
 
 export function SelectionNewChatComposer({

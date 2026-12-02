@@ -244,6 +244,7 @@ import {
 import { createDesktopProjectRecoveryAttemptGate } from "./-desktopProjectRecoveryAttempt";
 import { isSidechatThread } from "@synara/shared/sidechatThread";
 import { t, useTranslation } from "~/i18n";
+import { runThenSettle } from "~/lib/settle";
 
 const SHELL_SNAPSHOT_BOOTSTRAP_FALLBACK_DELAY_MS = 1_500;
 const THREAD_DETAIL_CATCHUP_INTERVAL_MS = 1_500;
@@ -1133,16 +1134,6 @@ function errorDetails(error: unknown): string {
     return JSON.stringify(error, null, 2);
   } catch {
     return "No additional error details are available.";
-  }
-}
-
-// Runs `settle` after `run` even when `run` throws. The try/finally lives at module
-// scope because React Compiler skips any component that contains one.
-function runThenSettle(run: () => void, settle: () => void): void {
-  try {
-    run();
-  } finally {
-    settle();
   }
 }
 
