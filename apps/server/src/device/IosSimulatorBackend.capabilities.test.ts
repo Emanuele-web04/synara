@@ -10,7 +10,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ProcessRunResult } from "../processRunner.ts";
 import {
@@ -60,7 +60,9 @@ const ALL_OK = {
 /** A helper whose attach always succeeds; capability gating runs before it. */
 class StubHelper {
   readonly running = true;
+  private attaching = false;
   get attachedDevice() {
+    if (this.attaching) return null;
     return {
       udid: DEVICE,
       pointWidth: 393,
@@ -76,10 +78,16 @@ class StubHelper {
   /** Forced re-attaches, which rebuild the helper's input client. */
   static forcedAttaches = 0;
   async attach(_udid?: string, options: { readonly force?: boolean } = {}) {
-    if (options.force) StubHelper.forcedAttaches += 1;
-    return this.attachedDevice;
+    if (options.force) {
+      StubHelper.forcedAttaches += 1;
+      this.attaching = true;
+      await StubHelper.forceAttachGate;
+      this.attaching = false;
+    }
+    return this.attachedDevice!;
   }
   normalize(x: number, y: number) {
+    if (!this.attachedDevice) throw new Error("helper attachment is not available");
     return { x, y };
   }
   /** Every helper request, so tests can see how work was split across RPCs. */
@@ -89,15 +97,23 @@ class StubHelper {
   static failures: Error[] = [];
   /** When set, `describe-ui` waits on it, standing in for a slow AX walk. */
   static describeGate: Promise<void> | null = null;
+  static moveGate: Promise<void> | null = null;
+  static forceAttachGate: Promise<void> | null = null;
+  static staleStream = false;
   async request(method: string, params: Record<string, unknown> = {}) {
     StubHelper.requests.push({ method, params });
     if (method === "describe-ui" && StubHelper.describeGate) await StubHelper.describeGate;
+    if (method === "touch" && params.phase === "move") await StubHelper.moveGate;
     const failure = StubHelper.failures.shift();
     if (failure) throw failure;
     if (method === "text") return { ok: true, skipped: 0 };
     return { tree: { role: "Application" } };
   }
-  async startStream() {}
+  async startStream() {
+    if (!StubHelper.staleStream) return;
+    StubHelper.staleStream = false;
+    throw new Error("display has no framebuffer surface");
+  }
   async stopStream() {}
   async dispose() {}
 }
@@ -312,6 +328,43 @@ describe("live touch lane", () => {
     } finally {
       StubHelper.describeGate = null;
       gate.resolve();
+    }
+  });
+
+  it("keeps a queued release ordered while a stale stream reattaches", async () => {
+    const { backend } = await makeBackend(ALL_OK);
+    await backend.touch(DEVICE, "down", 10, 20);
+    StubHelper.requests = [];
+    StubHelper.forcedAttaches = 0;
+    const move = Promise.withResolvers<void>();
+    const attach = Promise.withResolvers<void>();
+    StubHelper.moveGate = move.promise;
+    StubHelper.forceAttachGate = attach.promise;
+    try {
+      const moving = backend.touch(DEVICE, "move", 30, 40);
+      await vi.waitFor(() => expect(StubHelper.requests).toHaveLength(1));
+      const released = backend.touch(DEVICE, "up", 30, 40);
+      const settled = Promise.allSettled([moving, released]);
+      StubHelper.staleStream = true;
+      const streaming = backend.attachStream(DEVICE, () => {});
+      await vi.waitFor(() => expect(StubHelper.forcedAttaches).toBe(1));
+      move.resolve();
+      await moving;
+      expect(StubHelper.requests.map(({ params }) => params.phase)).toEqual(["move"]);
+      attach.resolve();
+      await streaming;
+      expect(await settled).toEqual([
+        { status: "fulfilled", value: undefined },
+        { status: "fulfilled", value: undefined },
+      ]);
+      expect(StubHelper.requests.map(({ params }) => params.phase)).toEqual(["move", "up"]);
+    } finally {
+      move.resolve();
+      attach.resolve();
+      StubHelper.moveGate = null;
+      StubHelper.forceAttachGate = null;
+      StubHelper.staleStream = false;
+      await backend.dispose();
     }
   });
 });

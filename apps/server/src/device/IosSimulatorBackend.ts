@@ -835,9 +835,12 @@ export class IosSimulatorBackend implements DeviceBackend {
     method: string,
     buildParams: (helper: HelperClient) => Record<string, unknown>,
     signal?: AbortSignal,
+    inputLaneSession?: SimulatorHelperSession,
   ): Promise<unknown> {
     signal?.throwIfAborted();
     await this.assertCapability("hid");
+    // Recovery from an admitted touch must not carry it to a new session.
+    if (inputLaneSession) this.assertActiveHelperSession(inputLaneSession);
     return await this.withAttachedHelper(udid, async (helper, session) => {
       const inject = () => {
         signal?.throwIfAborted();
@@ -883,34 +886,32 @@ export class IosSimulatorBackend implements DeviceBackend {
     signal?: AbortSignal,
   ): Promise<unknown> {
     const session = this.helperSession(udid);
-    const helper = session.client;
-    if (
-      session.shutdown !== null ||
-      helper === null ||
-      !helper.running ||
-      helper.attachedDevice?.udid !== session.udid
-    ) {
-      return await this.injectInput(udid, HELPER_METHODS.touch, buildParams, signal);
-    }
     signal?.throwIfAborted();
-    await this.assertCapability("hid");
-    try {
-      return await this.runOnInputLane(session, () => {
-        signal?.throwIfAborted();
-        return this.helperRequest(helper, HELPER_METHODS.touch, buildParams(helper));
-      });
-    } catch (error) {
-      // Only a refusal that sent nothing is safe to replay; the serialized
-      // path then rebinds the input client if it has gone stale.
-      if (
-        !isInputNotDeliveredError(error) ||
-        /input deadline/iu.test(errorText(error)) ||
-        !/(?:^|: )nothing was sent:/iu.test(errorText(error))
-      ) {
-        throw error;
+    return await this.runOnInputLane(session, async () => {
+      signal?.throwIfAborted();
+      await this.assertCapability("hid");
+      this.assertActiveHelperSession(session);
+      signal?.throwIfAborted();
+      const helper = session.client;
+      // A stream recovery can clear the attachment while this touch waits
+      // behind an earlier one. Read its current geometry at dispatch time.
+      if (!helper?.running || helper.attachedDevice?.udid !== session.udid) {
+        return await this.injectInput(udid, HELPER_METHODS.touch, buildParams, signal, session);
       }
-      return await this.injectInput(udid, HELPER_METHODS.touch, buildParams, signal);
-    }
+      try {
+        return await this.helperRequest(helper, HELPER_METHODS.touch, buildParams(helper));
+      } catch (error) {
+        // Retry through the serialized recovery path only when nothing was sent.
+        if (
+          !isInputNotDeliveredError(error) ||
+          /input deadline/iu.test(errorText(error)) ||
+          !/(?:^|: )nothing was sent:/iu.test(errorText(error))
+        ) {
+          throw error;
+        }
+        return await this.injectInput(udid, HELPER_METHODS.touch, buildParams, signal, session);
+      }
+    });
   }
 
   async tap(udid: string, x: number, y: number, options: DeviceTapOptions = {}): Promise<void> {
