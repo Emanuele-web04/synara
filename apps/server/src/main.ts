@@ -4,6 +4,7 @@ import { startRemoteBillingPolicy } from "./remoteBillingPolicy";
 import { DEFAULT_ACCOUNT_URL, resolveConfiguredAccountUrl } from "@synara/shared/account";
 import { HostConnectionRegistryService } from "./hostConnections/registry";
 import { observeControllerAccount } from "./hostConnections/accountObserver";
+import { manageSshHost, SshHostInput } from "./hostConnections/sshHost";
 import { RemoteDeviceTrustRepository } from "./persistence/Services/RemoteDeviceTrust";
 import { AuthControlPlane } from "./auth/Services/AuthControlPlane";
 import {
@@ -1186,6 +1187,34 @@ const remoteRejectCommand = Command.make(
       process.stdout.write("Invitation cancelled.\n");
     }),
 );
+const remoteSshHostCommand = Command.make(
+  "ssh-host",
+  { action: Flag.choice("action", ["describe", "enroll", "invite"]) },
+  ({ action }) =>
+    Effect.gen(function* () {
+      const parent = yield* baseServerCommand;
+      yield* Effect.tryPromise({
+        try: async () => {
+          let body = "";
+          process.stdin.setEncoding("utf8");
+          for await (const chunk of process.stdin) {
+            body += chunk;
+            if (body.length > 16_384) throw new Error("SSH host request too large.");
+          }
+          const request = Schema.decodeUnknownSync(SshHostInput)(JSON.parse(body));
+          const result = await manageSshHost(
+            resolveExternalMcpBaseDir(Option.getOrUndefined(parent.synaraHome)),
+            action,
+            request,
+          );
+          process.stdout.write(`SYNARA_SSH_V1 ${JSON.stringify(result)}\n`);
+        },
+        catch: () =>
+          new StartupError({ message: "The SSH runtime could not complete its host operation." }),
+      });
+    }),
+).pipe(Command.withDescription("Initialize a Synara desktop-managed SSH runtime."));
+
 const remoteCommand = Command.make("remote").pipe(
   Command.withDescription(
     "Manage owner-approved remote access on this computer (qualified Node 24 builds only).",
@@ -1195,6 +1224,7 @@ const remoteCommand = Command.make("remote").pipe(
     remoteInviteCommand,
     remoteApproveCommand,
     remoteRejectCommand,
+    remoteSshHostCommand,
   ]),
 );
 

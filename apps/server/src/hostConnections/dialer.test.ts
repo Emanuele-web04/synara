@@ -1,6 +1,7 @@
 import http from "node:http";
 import path from "node:path";
 import { once } from "node:events";
+import { writeFile } from "node:fs/promises";
 import { EnvironmentId } from "@synara/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { initializeRemoteTlsIdentity, remoteTlsAnchor } from "../remoteTransport/certificates";
@@ -9,6 +10,7 @@ import { controllerProtocol, dialHost } from "./dialer";
 const environmentId = EnvironmentId.makeUnsafe("test-environment");
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
+  vi.unstubAllEnvs();
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 const fixture = (approved = true) => createRemoteDialFixture(cleanups, approved);
@@ -44,6 +46,57 @@ describe("remote dialer through native TLS and the host gateway", () => {
     expect(binary).toBe(false);
     session.socket.terminate();
   });
+
+  it.skipIf(process.platform === "win32")(
+    "carries Remote v2 over an SSH stdio forward and reconnects with the same pinned identity",
+    async () => {
+      const input = await fixture();
+      const port = Number(new URL(input.host.endpoints[0]!.url).port);
+      // The child models ssh -W on a real pipe. WebSocket, TLS, session minting
+      // and the host's application socket each remain on the production path.
+      await writeFile(
+        path.join(input.directory, "ssh"),
+        `#!${process.execPath}
+const net = require("node:net");
+const args = process.argv.slice(2);
+const target = args[args.indexOf("-W") + 1];
+if (target !== "127.0.0.1:${port}" || args.at(-1) !== "sandbox" ||
+    !args.includes("-oStrictHostKeyChecking=yes") || !args.includes("-oForwardAgent=no")) process.exit(1);
+const socket = net.createConnection(${port}, "127.0.0.1");
+socket.once("error", () => process.exit(1));
+socket.once("close", () => process.exit());
+process.stdin.pipe(socket).pipe(process.stdout);
+`,
+        { mode: 0o700 },
+      );
+      vi.stubEnv("PATH", `${input.directory}:${process.env.PATH}`);
+      const sshInput = {
+        ...input,
+        host: { ...input.host, endpoints: [] },
+        sshRoute: { alias: "sandbox", port, version: "1.7.0" },
+      };
+      const first = await dialHost(sshInput);
+      expect(first.transport).toBe("ssh");
+      const closed = once(first.socket, "close");
+      first.socket.terminate();
+      await closed;
+      const second = await dialHost({
+        ...sshInput,
+        cachedCredential: {
+          credential: first.credential,
+          expiresAtSeconds: first.credentialExpiresAtSeconds,
+        },
+      });
+      try {
+        const received = once(second.socket, "message");
+        second.socket.send("ssh-application-frame");
+        expect((await received)[0].toString()).toBe("ssh-application-frame");
+        expect(second.credential).toBe(first.credential);
+      } finally {
+        second.socket.terminate();
+      }
+    },
+  );
 
   it("negotiates the real renderer version on the host before opening its RPC bridge", async () => {
     const input = await fixture();

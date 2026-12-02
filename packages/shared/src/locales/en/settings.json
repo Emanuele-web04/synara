@@ -1,4 +1,11 @@
 {
+  "sshAddHost": "Add SSH host",
+  "sshAddHostDescription": "Connect to a Linux sandbox over SSH. Synara installs its headless runtime for your SSH user.",
+  "sshSetupDescription": "Use a trusted OpenSSH alias for a Linux host with Node.js 24 and npm. Check that you can connect in your terminal before setting it up here.",
+  "sshHostAlias": "SSH host alias",
+  "sshSetupBusy": "Setting up the runtime and connecting over SSH…",
+  "sshSetupFailed": "Could not set up the SSH host.",
+  "sshSetUpAndConnect": "Set up and connect",
   "appearance_px": "px",
   "rim": "Rim",
   "and": "and",

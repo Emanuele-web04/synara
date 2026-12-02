@@ -448,6 +448,48 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
   );
 
   describe("1. link", () => {
+    it("never replaces a linked host during SSH provisioning", async () => {
+      const { app } = buildApp();
+      const owner = await signIn();
+      const environmentId = randomUUID();
+      const start = (id: string) =>
+        app.request("/api/v1/hosts/link/start", {
+          method: "POST",
+          headers: authHeaders(owner.token),
+          body: JSON.stringify({
+            environmentId: id,
+            name: "SSH sandbox",
+            platform: "linux",
+            kind: "ssh-managed",
+          }),
+        });
+      const existing = await linkHost(app, owner, { environmentId: randomUUID() });
+      expect((await start(existing.environmentId)).status).toBe(409);
+
+      const first = await start(environmentId);
+      const second = await start(environmentId);
+      expect(first.status).toBe(201);
+      expect(second.status).toBe(201);
+      const complete = async (response: Response) => {
+        const challenge = (await response.json()) as { challengeId: string; nonce: string };
+        const proof = await linkProof(await hostKeyPair(), challenge, environmentId, {
+          platform: "linux",
+        });
+        return app.request("/api/v1/hosts/link/complete", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ challengeId: challenge.challengeId, proof }),
+        });
+      };
+      const linked = await complete(first);
+      expect(linked.status).toBe(200);
+      expect(await linked.json()).toMatchObject({
+        host: { kind: "ssh-managed", linked: true, keyGeneration: 1 },
+      });
+      expect((await complete(second)).status).toBe(409);
+      expect((await start(environmentId)).status).toBe(409);
+    });
+
     it("links with both bound and host-reported environment ids", async () => {
       const { app } = buildApp();
       const owner = await signIn();

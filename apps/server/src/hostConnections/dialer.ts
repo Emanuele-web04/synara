@@ -22,6 +22,7 @@ import {
 } from "@synara/shared/transportRace";
 import { decodeJwtPayloadUnsafe } from "../lazyJose";
 import WebSocket from "ws";
+import { openSshStream, type SshRoute } from "./sshTransport";
 import type { RemoteTlsAnchor } from "../remoteTransport/certificates";
 import {
   connectRemoteTls,
@@ -76,6 +77,7 @@ export interface RemoteChannelInput {
   readonly host: Pick<AccountHost, "id" | "environmentId" | "endpoints">;
   readonly anchor: RemoteTlsAnchor;
   readonly requestGrant: () => Promise<string>;
+  readonly sshRoute?: SshRoute;
   readonly signal?: AbortSignal | undefined;
   readonly path?: string;
   readonly probe?: (candidate: TransportCandidate, signal: AbortSignal) => Promise<boolean>;
@@ -161,12 +163,13 @@ export function buildDialCandidates(
   }));
   return candidates;
 }
-function openOuter(url: string, signal: AbortSignal): Promise<WebSocket> {
+function openOuter(url: string, signal: AbortSignal, sshRoute?: SshRoute): Promise<WebSocket> {
   return new Promise((resolve, reject) => {
     const socket = new WebSocket(url, {
       perMessageDeflate: false,
       maxPayload: 2 * 1024 * 1024,
       handshakeTimeout: HANDSHAKE_TIMEOUT_MS,
+      ...(sshRoute ? { createConnection: () => openSshStream(sshRoute) } : {}),
     });
     const cleanup = () => {
       signal.removeEventListener("abort", abort);
@@ -232,7 +235,9 @@ async function openRemoteTransport<Socket>(
   candidate: TransportCandidate;
   race: TransportRaceResult;
 }> {
-  const candidates = buildDialCandidates(input.host);
+  const candidates: readonly TransportCandidate[] = input.sshRoute
+    ? [{ kind: "ssh", url: `ws://127.0.0.1:${input.sshRoute.port}` }]
+    : buildDialCandidates(input.host);
   if (candidates.length === 0)
     throw new HostDialError("That host has no published route", { stage: "no-route" });
   if (input.anchor.environmentId !== input.host.environmentId)
@@ -298,7 +303,7 @@ async function openRemoteTransport<Socket>(
     let outer: WebSocket | undefined;
     try {
       const attemptSignal = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
-      outer = await openOuter(sessionUrl(candidate), attemptSignal);
+      outer = await openOuter(sessionUrl(candidate), attemptSignal, input.sshRoute);
       const socket = await authenticate(outer, attemptSignal);
       return { socket, grant, candidate, race };
     } catch (cause) {

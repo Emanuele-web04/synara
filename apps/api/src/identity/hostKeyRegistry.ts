@@ -328,6 +328,16 @@ export function createHostKeyRegistry(
                 "This environment belongs to another user",
               );
             }
+            if (
+              request.kind === "ssh-managed" &&
+              (existing.kind !== "ssh-managed" || existing.publicKeyJwk !== null)
+            ) {
+              throw new HostAuthDomainError(
+                409,
+                "environment_already_linked",
+                "SSH provisioning cannot replace an existing host link",
+              );
+            }
             hostId = existing.id;
           } else {
             if (
@@ -454,8 +464,10 @@ export function createHostKeyRegistry(
         let target = challenge.hostId
           ? (await tx.select().from(hosts).where(eq(hosts.id, challenge.hostId)).limit(1))[0]
           : undefined;
-        // The bound placeholder may have been deleted after start. Resolve
-        // the unique org/environment slot again before deciding to insert.
+        // Deleting an explicitly selected host invalidates its outstanding challenge.
+        if (challenge.hostId && !target)
+          return failed(new HostAuthDomainError(409, "challenge_expired", "Start a new host link"));
+        // Device-code challenges leave the final environment selection to the host.
         target ??= (
           await tx
             .select()
@@ -495,6 +507,14 @@ export function createHostKeyRegistry(
           target = inserted;
         }
         if (!target) throw new Error("Host resolution returned no row");
+        if (target.kind === "ssh-managed" && target.publicKeyJwk !== null)
+          return failed(
+            new HostAuthDomainError(
+              409,
+              "environment_already_linked",
+              "SSH provisioning cannot replace an existing host link",
+            ),
+          );
 
         // The one-machine-one-slot sweep is scoped to rows the SAME user
         // owns. The environment id is self-asserted by the proof, so a
@@ -503,11 +523,12 @@ export function createHostKeyRegistry(
         // org. A machine re-linked under a different account leaves the old
         // owner's row holding a key the machine no longer has — functionally
         // dead, removed by the old owner via unlink/delete.
-        await unlinkHostRows(tx, {
-          environmentId,
-          ownerUserId: challenge.ownerUserId,
-          excludeHostId: target.id,
-        });
+        if (target.kind !== "ssh-managed")
+          await unlinkHostRows(tx, {
+            environmentId,
+            ownerUserId: challenge.ownerUserId,
+            excludeHostId: target.id,
+          });
 
         const [linked] = await tx
           .update(hosts)

@@ -19,6 +19,7 @@ import type { HostsAccountSession } from "../accountSession";
 import { toAccountWsRpcError } from "../accountRpcErrors";
 import { controllerProtocol, dialHost, HostDialError } from "./dialer";
 import type { HostConnectionRegistry } from "./registry";
+import type { SshRoute } from "./sshTransport";
 
 /** The outbound side: sessions THIS shell holds to other hosts. */
 export interface HostConnectionsPort {
@@ -37,6 +38,7 @@ export interface HostConnectionsPortDeps {
   readonly setDesired: (hostId: string, desired: boolean) => Promise<void>;
   readonly listPaired: () => Promise<readonly PairedHost[]>;
   readonly listDesired: () => Promise<readonly DesiredHostConnection[]>;
+  readonly sshRoute?: (host: AccountHost, signal?: AbortSignal) => Promise<SshRoute | undefined>;
   readonly readTrust: (
     host: AccountHost,
   ) => Promise<(RemoteTlsAnchor & { executionScope: RemoteExecutionScope }) | undefined>;
@@ -141,6 +143,12 @@ export function makeHostConnectionsPort(deps: HostConnectionsPortDeps): HostConn
           throw new RemoteHostTrustError("Remote trust changed. Pair this host again.");
         return dialHost({
           host: fresh,
+          ...(await deps
+            .sshRoute?.(
+              fresh,
+              deps.registry.status(hostId).state === "connected" ? undefined : signal,
+            )
+            .then((sshRoute) => (sshRoute ? { sshRoute } : {}))),
           anchor: currentAnchor,
           identity,
           client,
@@ -168,6 +176,7 @@ export function makeHostConnectionsPort(deps: HostConnectionsPortDeps): HostConn
         throw new RemoteHostTrustError("Remote trust changed");
       return new RemoteResourcePool({
         host: fresh,
+        ...(await deps.sshRoute?.(fresh).then((sshRoute) => (sshRoute ? { sshRoute } : {}))),
         anchor: currentAnchor,
         identity: await deps.accountSession.dialIdentity(),
         credential: session.credential,

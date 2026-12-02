@@ -50,7 +50,29 @@ Connections are directional: pairing a MacBook to a Mini does not automatically 
 Mini to control the MacBook. Each execution host needs its own eligible Synara runtime, account
 registration, reachable endpoint and explicit device approval. The tested setup uses managed
 Cloudflare tunnels. `--ssh-forward-port` exposes a loopback entry point for manually arranged
-SSH forwarding; there is no complete SSH machine/key setup flow or automatic SSH route discovery.
+SSH forwarding.
+
+### Desktop-managed SSH hosts (Beta and Synara Remote)
+
+In **Settings → Connections → SSH → Add SSH host**, select a concrete alias from
+`~/.ssh/config` or enter one that connects with `ssh <alias>` from your desktop. Set up the host key
+and your SSH key or agent in OpenSSH first. Synara uses OpenSSH's configured
+identity and jump hosts, requires a known host key and disables agent forwarding.
+
+The Linux sandbox needs Node.js 24, npm, `flock`, and network access to the npm
+registry and the configured HTTPS Synara account API. On first setup Synara
+installs the matching published `@synara/cli` under `~/.synara-ssh` for the
+SSH user, then starts the headless runtime and pairs the signed-in desktop over
+the verified SSH connection. Provider CLIs and credentials are configured on the
+sandbox as needed. The add flow is available once the matching CLI with SSH
+enrollment is published and the account API supports the enrollment guards.
+
+Synara keeps the SSH alias on the controlling installation. The runtime binds
+its administrative and Remote v2 ports to loopback and uses authenticated
+Remote v2 for RPC and resources. The SSH runtime does not start a Cloudflare
+connector. Disconnecting leaves the host runtime and its work running so
+reconnecting can recover the same workspace. Select **Add SSH host** again
+from another desktop to give that installation its own verified route.
 
 The controller allows eight pending/open RPC streams per destination and 32 overall, including
 renderer, renewal and agent-tool streams. These are stream budgets, not a supported computer count.

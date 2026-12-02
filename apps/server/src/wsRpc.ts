@@ -96,7 +96,7 @@ import { RpcSerialization, RpcServer } from "effect/unstable/rpc";
 import { createAccountSession } from "./accountSession";
 import { AutomationService } from "./automation/Services/AutomationService";
 import { TodoService } from "./todo/Services/TodoService";
-import { isServerBetaFeatureEnabled } from "./betaFeatureGate";
+import { isServerBetaFeatureEnabled, SERVER_DESKTOP_FLAVOR } from "./betaFeatureGate";
 import { readInlineVisual } from "./inlineVisualStore";
 import { INLINE_VISUALS_BETA_FEATURE } from "@synara/shared/betaFeatures";
 import { ProjectAgentService } from "./projectAgent/Services/ProjectAgentService";
@@ -289,6 +289,13 @@ import {
 } from "./remoteSessions/sessionRegistry";
 import { HostConnectionRegistryService } from "./hostConnections/registry";
 import { makeHostConnectionsPort } from "./hostConnections/port";
+import { ensureSshHost } from "./hostConnections/sshBootstrap";
+import {
+  readSshRoute,
+  sshControllerEnabled,
+  sshRouteFile,
+  sshScopeKey,
+} from "./hostConnections/sshTransport";
 import { isOwnerRole, projectProviderStatusesForWsSession } from "./wsOwnerOnly";
 import {
   negotiateWsCompatibility,
@@ -1356,6 +1363,21 @@ const makeWsRpcHandlersLayer = () =>
       const hostConnections = makeHostConnectionsPort({
         accountSession,
         registry: hostConnectionRegistry,
+        sshRoute: async (host, signal) => {
+          if (host.kind !== "ssh-managed") return;
+          if (!sshControllerEnabled(config))
+            throw new Error("SSH host connections require a local Synara desktop controller.");
+          const binding = await readRemoteAccountBinding();
+          if (!binding || host.ownerUserId !== binding.userId)
+            throw new Error("The SSH host belongs to another account.");
+          const route = await readSshRoute(
+            sshRouteFile(config.secretsDir, binding, host.environmentId),
+          );
+          if (!route) throw new Error("Add the SSH alias on this desktop to connect.");
+          if (signal)
+            await ensureSshHost(route, sshScopeKey(binding, SERVER_DESKTOP_FLAVOR), signal);
+          return route;
+        },
         setDesired: async (hostId, desired) => {
           const binding = await readRemoteAccountBinding();
           if (binding) await Effect.runPromise(hostTrust.setDesired(binding, hostId, desired));

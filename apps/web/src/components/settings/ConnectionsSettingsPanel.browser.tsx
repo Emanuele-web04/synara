@@ -93,6 +93,10 @@ const fixture = vi.hoisted(() => {
     toast: vi.fn(),
     request: vi.fn(async (request: { operation: string; [key: string]: unknown }) => {
       switch (request.operation) {
+        case "list-ssh-aliases":
+          return { kind: "ssh-aliases", aliases: ["sandbox"] };
+        case "add-ssh-host":
+          throw new Error("The SSH host needs Node.js 24.");
         case "device-info":
           if (state.deviceInfoFailuresRemaining > 0) {
             state.deviceInfoFailuresRemaining -= 1;
@@ -330,6 +334,29 @@ afterEach(() => {
 });
 
 describe("Connections settings", () => {
+  it("suggests OpenSSH aliases and surfaces a setup failure without losing the selected alias", async () => {
+    await renderPanel();
+    await page.getByRole("radio", { name: "SSH" }).click();
+    await page.getByRole("button", { name: "Add SSH host" }).click();
+    const alias = page.getByRole("combobox", { name: "SSH host alias" });
+    await expect.element(page.getByRole("dialog")).toBeVisible();
+    await expect
+      .poll(() => document.querySelector("datalist option")?.getAttribute("value"))
+      .toBe("sandbox");
+    const dialog = document.querySelector("[role=dialog]")!;
+    const submit = dialog.querySelector("button[type=submit]")!;
+    expect(submit.getBoundingClientRect().bottom).toBeLessThan(
+      dialog.getBoundingClientRect().bottom,
+    );
+    await alias.fill("sandbox");
+    await page.getByRole("button", { name: "Set up and connect" }).click();
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent("The SSH host needs Node.js 24.");
+    await expect.element(alias).toHaveValue("sandbox");
+    expect(fixture.request).toHaveBeenCalledWith({ operation: "add-ssh-host", alias: "sandbox" });
+  });
+
   function registerConnectedWorkspace() {
     fixture.state.connected = true;
     const session = addWorkspaceSession({

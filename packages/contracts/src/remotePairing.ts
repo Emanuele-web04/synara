@@ -58,7 +58,13 @@ export const RemoteTrustedDevice = Schema.Struct({
 });
 export type RemoteTrustedDevice = typeof RemoteTrustedDevice.Type;
 
+export const SshHostAlias = Schema.String.check(
+  Schema.isPattern(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/),
+);
+
 export const RemoteAccessRequest = Schema.Union([
+  Schema.Struct({ operation: Schema.Literal("add-ssh-host"), alias: SshHostAlias }),
+  Schema.Struct({ operation: Schema.Literal("list-ssh-aliases") }),
   Schema.Struct({
     operation: Schema.Literal("revoke-account-sessions"),
     deviceId: Schema.String.check(Schema.isUUID(undefined)),
@@ -100,6 +106,7 @@ export type RemoteAccessRequest = typeof RemoteAccessRequest.Type;
 export const RemoteAccessInput = Schema.Struct({ request: RemoteAccessRequest });
 
 export const RemoteAccessResult = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("ssh-aliases"), aliases: Schema.Array(SshHostAlias) }),
   Schema.Struct({
     kind: Schema.Literal("pairing-code"),
     code: Schema.String,
