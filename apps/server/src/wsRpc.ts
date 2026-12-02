@@ -244,7 +244,7 @@ import { ThreadSearchQuery } from "./threadSearch";
 import { redactSensitiveProcessArgs } from "./processArgumentRedaction";
 import { ServerEnvironment } from "./environment/Services/ServerEnvironment";
 import { ExternalMcpService } from "./externalMcp/Services/ExternalMcpService";
-import { type McpConnectorError, McpConnectors } from "./mcpConnectors/Services/McpConnectors";
+import { McpConnectors } from "./mcpConnectors/Services/McpConnectors";
 import { ServerLifecycleEvents } from "./serverLifecycleEvents";
 import { ServerRuntimeStartup } from "./serverRuntimeStartup";
 import { KeepAwakeService } from "./keepAwake";
@@ -271,7 +271,6 @@ import { makeOwnerThreadDiagnosticReader } from "./diagnostics/ownerThreadDiagno
 import { OrchestrationEventStore } from "./persistence/Services/OrchestrationEventStore";
 import { ProviderRuntimeEventRepository } from "./persistence/Services/ProviderRuntimeEvents";
 import { requireUsageAnalyticsAccess, requireWsOwnerSession } from "./wsOwnerAuthorization";
-import { connectorsForPairedClient } from "./mcpConnectors/pairedClientView";
 import {
   WsRequestAdmissionMiddleware,
   wsRequestAdmissionMiddlewareLayer,
@@ -285,6 +284,7 @@ import {
   type WsConnectionSession,
 } from "./wsConnectionSessions";
 import { makeAccountRpcHandlers } from "./wsAccountRpc";
+import { makeMcpConnectorRpcHandlers } from "./wsMcpConnectorRpc";
 import { makeHostsRpcHandlers } from "./wsHostsRpc";
 import {
   RemoteSessionRegistryService,
@@ -1548,67 +1548,13 @@ const makeWsRpcHandlersLayer = () =>
       const requireOwner = requireLoopbackOwner(
         "External MCP management is available only on a loopback-only instance.",
       );
-      // Connectors: available in Stable and Beta. Sign-in redirects to this
-      // machine's loopback port, so only a loopback-only instance can finish it.
-      const requireConnectorsEnabled = Effect.gen(function* () {
-        if (!mcpConnectors.enabled) {
-          return yield* Effect.fail(
-            new WsRpcError({
-              message: "Connectors are unavailable on this server.",
-              code: "mcp-connectors-unavailable",
-              retryable: false,
-            }),
-          );
-        }
+      // Connectors: available in Stable and Beta; see wsMcpConnectorRpc.ts for
+      // what the owner and paired devices may each do.
+      const mcpConnectorRpcHandlers = makeMcpConnectorRpcHandlers({
+        connectors: mcpConnectors,
+        loopbackOnly: isLoopbackHost(config.host) && config.publicUrl === undefined,
+        toRpcError: toWsRpcError,
       });
-      const requireConnectorsOwner = requireConnectorsEnabled.pipe(
-        Effect.andThen(
-          requireLoopbackOwner("Connectors can be managed only on the computer running Synara."),
-        ),
-      );
-      // Paired devices may read the list to mention a connector; managing one stays
-      // with the owner here. Anyone else sees each URL cut to its origin.
-      const listConnectorsForSession = requireConnectorsEnabled.pipe(
-        Effect.andThen(
-          requireLoopbackOwner("").pipe(
-            Effect.as(true),
-            Effect.catch(() => Effect.succeed(false)),
-          ),
-        ),
-        Effect.flatMap((isOwner) =>
-          mcpConnectors.list().pipe(
-            Effect.map((connectors) =>
-              isOwner ? connectors : connectorsForPairedClient(connectors),
-            ),
-            Effect.mapError(
-              (error) =>
-                new WsRpcError({
-                  message: error.message,
-                  ...(error.code ? { code: error.code } : {}),
-                }),
-            ),
-          ),
-        ),
-        Effect.mapError((cause) => toWsRpcError(cause, "Failed to list connectors")),
-      );
-      const connectorRpc = <A>(
-        effect: Effect.Effect<A, McpConnectorError>,
-        fallbackMessage: string,
-      ) =>
-        requireConnectorsOwner.pipe(
-          Effect.andThen(
-            effect.pipe(
-              Effect.mapError(
-                (error) =>
-                  new WsRpcError({
-                    message: error.message,
-                    ...(error.code ? { code: error.code } : {}),
-                  }),
-              ),
-            ),
-          ),
-          Effect.mapError((cause) => toWsRpcError(cause, fallbackMessage)),
-        );
 
       return AdmittedWsFeatureRpcGroup.of({
         [WS_METHODS.agentGatewayCall]: (call) =>
@@ -2774,25 +2720,7 @@ const makeWsRpcHandlersLayer = () =>
             requireOwner.pipe(Effect.andThen(externalMcp.refreshPairing(input))),
             "Failed to refresh external MCP pairing",
           ),
-        [WS_METHODS.serverListMcpConnectors]: () => listConnectorsForSession,
-        [WS_METHODS.serverListMcpConnectorProposals]: () =>
-          connectorRpc(mcpConnectors.listProposals(), "Failed to list connector proposals"),
-        [WS_METHODS.serverResolveMcpConnectorProposal]: (input) =>
-          connectorRpc(
-            mcpConnectors.resolveProposal(input),
-            "Failed to resolve connector proposal",
-          ),
-        [WS_METHODS.serverConnectMcpConnector]: (input) =>
-          connectorRpc(mcpConnectors.connect(input), "Failed to connect"),
-        [WS_METHODS.serverGetMcpConnectorSetup]: () =>
-          connectorRpc(mcpConnectors.setup(), "Failed to read connector setup"),
-        [WS_METHODS.serverDisconnectMcpConnector]: (input) =>
-          connectorRpc(
-            mcpConnectors
-              .disconnect(input.connectorId)
-              .pipe(Effect.map((disconnected) => ({ disconnected }))),
-            "Failed to disconnect",
-          ),
+        ...mcpConnectorRpcHandlers,
         [WS_METHODS.serverListWorktrees]: () =>
           rpcEffect(
             pruneManagedWorktrees.pipe(Effect.map((worktrees) => ({ worktrees }))),
