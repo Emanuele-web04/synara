@@ -970,7 +970,6 @@ const makeWsRpcHandlersLayer = () =>
         projectionSnapshotQuery: projectionReadModelQuery,
         providerAdapterRegistry,
         providerService,
-        serverConfig: config,
         serverSettings,
       });
       const projectImports = makeProjectImportHandlers({
@@ -1644,6 +1643,16 @@ const makeWsRpcHandlersLayer = () =>
           rpcEffect(importThread(input), "Failed to import thread"),
         [ORCHESTRATION_WS_METHODS.listProjectImports]: (input) =>
           rpcEffect(projectImports.listProjectImports(input), "Failed to find local projects"),
+        [ORCHESTRATION_WS_METHODS.listProjectImportThreads]: (input) =>
+          rpcEffect(
+            projectImports.listProjectImportThreads(input),
+            "Failed to list project conversations",
+          ),
+        [ORCHESTRATION_WS_METHODS.findProjectImportSessions]: (input) =>
+          rpcEffect(
+            projectImports.findProjectImportSessions(input),
+            "Failed to find local conversations",
+          ),
         [ORCHESTRATION_WS_METHODS.loadProjectImportHistory]: (input) =>
           rpcEffect(
             projectImports.loadProjectImportHistory(input),

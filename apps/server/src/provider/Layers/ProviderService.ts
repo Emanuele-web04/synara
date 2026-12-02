@@ -33,7 +33,7 @@ import {
   ProviderStartOptions,
   ProviderKind,
   TurnId,
-  type ProviderInstanceId,
+  ProviderInstanceId,
   type ProviderRuntimeEvent,
   type ProviderSession,
 } from "@synara/contracts";
@@ -250,6 +250,7 @@ const ImportExternalThreadInput = Schema.Struct({
   modelSelection: ModelSelection,
   providerOptions: Schema.optional(ProviderStartOptions),
   runtimeMode: RuntimeMode,
+  sourceProviderInstanceId: Schema.optional(ProviderInstanceId),
 });
 
 type StopRuntimeSession = NonNullable<ProviderServiceShape["stopRuntimeSession"]>;
@@ -553,8 +554,13 @@ function continuationOwningProviderOptions(
     enableArtifacts: _enableArtifacts,
     maxThinkingTokens: _maxThinkingTokens,
     permissionMode: _permissionMode,
-    ...owning
+    binaryPath,
+    ...rest
   } = options.claudeAgent;
+  // No executable launches the default `claude`, so naming it is the same launch.
+  // Imports saved before they carried the app-wide options have none.
+  const owning =
+    binaryPath === undefined || binaryPath.trim() === "claude" ? rest : { ...rest, binaryPath };
   return Object.keys(owning).length > 0 ? owning : undefined;
 }
 
@@ -4027,13 +4033,30 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
         yield* waitForCurrentInterruptionFence(input.threadId);
         clearRuntimeIdleTimer(input.threadId);
         yield* waitForRuntimeIdleStop(input.threadId);
+        const requestedInstanceId = resolveModelSelectionInstanceId(input.modelSelection);
+        const requestedSourceInstanceId = input.sourceProviderInstanceId ?? requestedInstanceId;
+        if (requestedSourceInstanceId !== requestedInstanceId && input.provider !== "claudeAgent") {
+          return yield* toValidationError(
+            operation,
+            "Only a Claude conversation can be copied from another account's store.",
+          );
+        }
         return yield* lifecycle.run(input.threadId, (lease) =>
           Effect.gen(function* () {
             const binding = Option.getOrUndefined(yield* directory.getBinding(input.threadId));
             if (binding) {
               const payload = runtimePayloadRecord(binding.runtimePayload);
+              const boundInstanceId = providerInstanceIdFromBinding(binding);
+              const recordedSourceInstanceId =
+                typeof payload.importSourceProviderInstanceId === "string"
+                  ? payload.importSourceProviderInstanceId
+                  : boundInstanceId;
+              // A retry adopts the copy only for the same source and destination
+              // accounts, so an interrupted import never gains a second copy.
               if (
                 binding.provider === input.provider &&
+                boundInstanceId === requestedInstanceId &&
+                recordedSourceInstanceId === requestedSourceInstanceId &&
                 payload.importExternalThreadId === input.externalThreadId &&
                 payload.importSourceCwd === input.sourceCwd &&
                 hasResumeCursor(binding.resumeCursor)
@@ -4060,6 +4083,23 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             // native copy is made (and later resumed) inside the selected account.
             const importModelSelection = resolved.modelSelection ?? input.modelSelection;
             const importProviderOptions = resolved.providerOptions;
+            // A copy that continues with another Claude account is made inside the
+            // store holding the original, with that account's own settings. It is
+            // only read from and forked in, so a disabled source still qualifies.
+            const importSource =
+              requestedSourceInstanceId === resolved.instance.instanceId
+                ? undefined
+                : yield* resolveLaunchProviderInstance({
+                    operation,
+                    provider: input.provider,
+                    providerInstanceId: requestedSourceInstanceId,
+                    allowDisabled: true,
+                  }).pipe(
+                    Effect.map((source) => ({
+                      providerInstanceId: source.instance.instanceId,
+                      providerOptions: source.providerOptions,
+                    })),
+                  );
             const adapter = yield* getAdapterForInstance(resolved.instance);
             if (!adapter.forkThread) {
               return yield* toValidationError(
@@ -4114,6 +4154,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 ...(expectedCodexContinuationGeneration
                   ? { expectedCodexContinuationGeneration }
                   : {}),
+                ...(importSource ? { importSource } : {}),
                 requireCompletedSource: true,
               }).pipe(Effect.timeoutOption(PROVIDER_START_SESSION_TIMEOUT));
               if (Option.isNone(forkedOption)) {
@@ -4149,6 +4190,9 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
               const runtimePayload = {
                 importExternalThreadId: input.externalThreadId,
                 importSourceCwd: input.sourceCwd,
+                ...(importSource
+                  ? { importSourceProviderInstanceId: importSource.providerInstanceId }
+                  : {}),
                 cwd: input.cwd ?? input.sourceCwd,
                 modelSelection: importModelSelection,
                 model: importModelSelection.model,
