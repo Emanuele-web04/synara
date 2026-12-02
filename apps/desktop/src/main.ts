@@ -4204,13 +4204,15 @@ function stopComputerInputFromEscape(): void {
 }
 
 async function attachCuaHost(host: CuaDriverHost): Promise<void> {
+  // Without the addon (or an older build lacking the export) there is no native
+  // lock reading: keep Electron's idle state alone rather than reporting "locked".
+  const readScreenLocked =
+    process.platform === "darwin" ? loadWindowMaterialAddon()?.readScreenLocked : undefined;
   const disposeLifecycle = registerComputerDesktopLifecycle(
     powerMonitor,
     host,
     (error) => safeConsoleError("[desktop] computer input pause failed", error),
-    process.platform === "darwin"
-      ? () => loadWindowMaterialAddon()?.readScreenLocked?.() ?? null
-      : undefined,
+    readScreenLocked,
   );
   try {
     cuaHostEndpoint = await host.listen();
