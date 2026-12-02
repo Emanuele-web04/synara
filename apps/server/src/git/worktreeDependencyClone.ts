@@ -2,6 +2,7 @@
 // Purpose: Plan and safely publish APFS dependency snapshots for new Git worktrees.
 import { constants as fsConstants } from "node:fs";
 import * as nodeFs from "node:fs/promises";
+import { availableParallelism } from "node:os";
 import * as nodePath from "node:path";
 
 import { runProcess } from "../processRunner.ts";
@@ -53,6 +54,12 @@ const MAX_LOCKFILE_BYTES = 16 * 1024 * 1024;
 const MAX_TOTAL_LOCKFILE_BYTES = 32 * 1024 * 1024;
 // The worktree creation lock covers seeding, so its subprocesses share one deadline.
 const SEED_TIMEOUT_MS = 30_000;
+// Walking a large staged tree for links is single-threaded per `find`; a few in
+// parallel over disjoint subtrees cut the walk roughly in half on the Synara repo.
+const MAX_LINK_SCAN_PROCESSES = 8;
+// Expand a directory into its children for the parallel walk only up to this many,
+// which keeps every `find` argument list far below ARG_MAX.
+const MAX_LINK_SCAN_EXPANSION = 4096;
 
 export interface DependencyClonePair {
   readonly source: string;
@@ -256,21 +263,78 @@ async function ignoredTargets(
 
 type StagedClone = DependencyClonePair & { readonly stagingPath: string };
 
+const readDirectoryOrNull = (directory: string) =>
+  nodeFs.readdir(directory, { withFileTypes: true }).catch(() => null);
+
+/**
+ * Split staged trees into disjoint subtrees for parallel `find` runs: each tree's
+ * children, with child directories expanded one more level (a package manager's
+ * store such as `.bun` or `.pnpm` holds most of the tree). Every path below a
+ * root is covered by exactly one returned path, and a root that cannot be read
+ * is returned whole so `find` reports it as before.
+ */
+async function splitLinkScanPaths(roots: ReadonlyArray<string>): Promise<string[]> {
+  const paths: string[] = [];
+  await Promise.all(
+    roots.map(async (root) => {
+      const entries = await readDirectoryOrNull(root);
+      if (entries === null) {
+        paths.push(root);
+        return;
+      }
+      await Promise.all(
+        entries.map(async (entry) => {
+          const entryPath = nodePath.join(root, entry.name);
+          const children = entry.isDirectory() ? await readDirectoryOrNull(entryPath) : null;
+          if (children === null || children.length > MAX_LINK_SCAN_EXPANSION) {
+            paths.push(entryPath);
+            return;
+          }
+          for (const child of children) paths.push(nodePath.join(entryPath, child.name));
+        }),
+      );
+    }),
+  );
+  return paths;
+}
+
+async function listSymbolicLinks(
+  roots: ReadonlyArray<string>,
+  signal: AbortSignal,
+): Promise<string[]> {
+  const paths = await splitLinkScanPaths(roots);
+  if (paths.length === 0) return [];
+  const processCount = Math.max(
+    1,
+    Math.min(MAX_LINK_SCAN_PROCESSES, availableParallelism(), paths.length),
+  );
+  const groups = Array.from({ length: processCount }, (): string[] => []);
+  for (const [index, entryPath] of paths.entries()) groups[index % processCount]!.push(entryPath);
+  // Paths are absolute, so `find` never reads one as an option or expression.
+  const results = await Promise.all(
+    groups.map((group) =>
+      runProcess("/usr/bin/find", ["-P", ...group, "-type", "l", "-print0"], {
+        timeoutMs: SEED_TIMEOUT_MS,
+        signal,
+      }),
+    ),
+  );
+  return results.flatMap((result) => result.stdout.split("\0").filter(Boolean));
+}
+
 // Inspect the snapshot, but compare each link at its original and final location.
 async function inspectStagedLinks(
   roots: { sourceRoot: string; worktreeRoot: string; stagingRoot: string },
   trees: ReadonlyArray<StagedClone>,
   signal: AbortSignal,
 ) {
-  const result = await runProcess(
-    "/usr/bin/find",
-    ["-P", ...trees.map((tree) => tree.stagingPath), "-type", "l", "-print0"],
-    { timeoutMs: SEED_TIMEOUT_MS, signal },
+  const links = await listSymbolicLinks(
+    trees.map((tree) => tree.stagingPath),
+    signal,
   );
   const byStageName = new Map(trees.map((tree) => [nodePath.basename(tree.stagingPath), tree]));
   const unsafe = new Set<string>();
   const requiredTrees = new Map(trees.map((tree) => [tree.target, new Set<string>()]));
-  const links = result.stdout.split("\0").filter(Boolean);
   const readConcurrency = 64;
   for (let offset = 0; offset < links.length; offset += readConcurrency) {
     signal.throwIfAborted();

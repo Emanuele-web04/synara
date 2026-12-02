@@ -256,6 +256,54 @@ describe.runIf(process.platform === "darwin")("cloneWorktreeDependencies", () =>
     ).toEqual([]);
   });
 
+  // The link scan splits each tree into subtrees for parallel walks; a link must
+  // be found at the top level, inside an expanded store, and deep below it.
+  // These use the real clonefile: fs.cp rewrites relative links as absolute.
+  it.each([
+    ["at the top level", "absolute-entry.js"],
+    ["inside an expanded store directory", ".bun/absolute-entry.js"],
+    ["deep inside a store package", ".bun/pkg@1.0.0/node_modules/pkg/lib/absolute-entry.js"],
+  ])("finds an absolute link %s and keeps the tree private", async (_where, linkPath) => {
+    const roots = await makeGitCheckouts();
+    for (const file of ["package.json", "bun.lock"]) await writeToBoth(roots, file);
+    const modules = path.join(roots.sourceRoot, "node_modules");
+    await writeFile(path.join(modules, ".bun/pkg@1.0.0/node_modules/pkg/index.js"), "pkg\n");
+    await writeFile(path.join(modules, "other/index.js"), "other\n");
+    await fs.mkdir(path.dirname(path.join(modules, linkPath)), { recursive: true });
+    await fs.symlink(path.join(modules, "other/index.js"), path.join(modules, linkPath));
+
+    const result = await cloneWorktreeDependencies({
+      ...roots,
+      trackedPaths: ["package.json", "bun.lock"],
+    });
+
+    expect(result).toEqual({ kind: "cloned", cloned: 0, failed: 1 });
+    await expect(fs.lstat(path.join(roots.worktreeRoot, "node_modules"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
+
+  it("publishes a tree whose links at every depth stay portable", async () => {
+    const roots = await makeGitCheckouts();
+    for (const file of ["package.json", "bun.lock"]) await writeToBoth(roots, file);
+    const modules = path.join(roots.sourceRoot, "node_modules");
+    const packageDirectory = path.join(modules, ".bun/pkg@1.0.0/node_modules/pkg");
+    await writeFile(path.join(packageDirectory, "index.js"), "pkg\n");
+    await fs.symlink(".bun/pkg@1.0.0/node_modules/pkg", path.join(modules, "pkg"));
+    await fs.symlink("pkg@1.0.0/node_modules/pkg/index.js", path.join(modules, ".bun/entry.js"));
+    await fs.symlink("index.js", path.join(packageDirectory, "main.js"));
+
+    const result = await cloneWorktreeDependencies({
+      ...roots,
+      trackedPaths: ["package.json", "bun.lock"],
+    });
+
+    expect(result).toEqual({ kind: "cloned", cloned: 1, failed: 0 });
+    const published = path.join(roots.worktreeRoot, "node_modules");
+    expect(await fs.readFile(path.join(published, "pkg/main.js"), "utf8")).toBe("pkg\n");
+    expect(await fs.readFile(path.join(published, ".bun/entry.js"), "utf8")).toBe("pkg\n");
+  });
+
   it("keeps portable links and skips trees with absolute or relocated external links", async () => {
     const roots = await makeGitCheckouts();
     for (const file of [
