@@ -149,6 +149,7 @@ import {
   resolveWorkEntryJumpTarget,
   resolveLiveTailClaim,
   standaloneWorkGroupListEntries,
+  synaraThreadCreationsOf,
   type StableMessagesTimelineRowsState,
   type TurnTiming,
   withoutLiveToolCallRun,
@@ -1739,6 +1740,37 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     );
   };
 
+  // The threads a turn created: links in a conversation-only view, the live card otherwise.
+  const renderSynaraThreadCreation = (
+    creation: NonNullable<WorkLogEntry["synaraThreadCreation"]>,
+  ) =>
+    conversationOnly ? (
+      <p key={creation.operationId} className="mt-2 flex flex-wrap gap-x-2 gap-y-1 text-ui">
+        {creation.threads.map((thread) => (
+          <button
+            key={thread.threadId}
+            type="button"
+            className="text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground/70"
+            onClick={() => onOpenThread?.(ThreadId.makeUnsafe(thread.threadId))}
+          >
+            {thread.title}
+          </button>
+        ))}
+      </p>
+    ) : (
+      <div key={creation.operationId} className="mt-2 mb-4">
+        <SynaraThreadCreationCard
+          creation={creation}
+          {...(onOpenThread
+            ? {
+                onOpenThread: (createdThreadId) =>
+                  onOpenThread(ThreadId.makeUnsafe(createdThreadId)),
+              }
+            : {})}
+        />
+      </div>
+    );
+
   const renderRowContent = (row: MessagesTimelineRow) => (
     <div
       ref={observeTimelineRow}
@@ -1829,7 +1861,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         !conversationOnly &&
         (() => {
           const groupId = row.id;
-          // Creation milestones are reserved for the end-of-turn recap card.
+          // Creation milestones render as their card after this list.
           // The provider's actual Synara MCP tool rows remain visible here.
           // Handoff boundaries render as the divider above, not as work rows.
           // The call the working indicator wears is left to it; the rest of its
@@ -1954,6 +1986,8 @@ export const MessagesTimeline = memo(function MessagesTimeline({
             </div>
           );
         })()}
+      {row.kind === "work" &&
+        synaraThreadCreationsOf(row.groupedEntries).map(renderSynaraThreadCreation)}
 
       {row.kind === "work" &&
         conversationOnly &&
@@ -2455,15 +2489,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
             ),
           ];
           const knownAbsoluteFilePaths = knownAbsoluteFilePathsForRow(row);
-          const synaraThreadCreationRecaps = [
-            ...new Map(
-              allTurnWorkEntries.flatMap((entry) =>
-                entry.synaraThreadCreation
-                  ? [[entry.synaraThreadCreation.operationId, entry.synaraThreadCreation] as const]
-                  : [],
-              ),
-            ).values(),
-          ];
+          const synaraThreadCreationRecaps = synaraThreadCreationsOf(allTurnWorkEntries);
           // One canvas card per work per turn, available while the turn still runs.
           const canvasTurnRecaps = [
             ...new Map(
@@ -2745,39 +2771,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                     />
                   </div>
                 ))}
-                {!row.assistantTurnInProgress && row.showAssistantCopyButton
-                  ? synaraThreadCreationRecaps.map((creation) =>
-                      conversationOnly ? (
-                        <p
-                          key={creation.operationId}
-                          className="mt-2 flex flex-wrap gap-x-2 gap-y-1 text-ui"
-                        >
-                          {creation.threads.map((thread) => (
-                            <button
-                              key={thread.threadId}
-                              type="button"
-                              className="text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground/70"
-                              onClick={() => onOpenThread?.(ThreadId.makeUnsafe(thread.threadId))}
-                            >
-                              {thread.title}
-                            </button>
-                          ))}
-                        </p>
-                      ) : (
-                        <div key={creation.operationId} className="mt-2 mb-4">
-                          <SynaraThreadCreationCard
-                            creation={creation}
-                            {...(onOpenThread
-                              ? {
-                                  onOpenThread: (createdThreadId) =>
-                                    onOpenThread(ThreadId.makeUnsafe(createdThreadId)),
-                                }
-                              : {})}
-                          />
-                        </div>
-                      ),
-                    )
-                  : null}
+                {synaraThreadCreationRecaps.map(renderSynaraThreadCreation)}
                 {threadId &&
                   canvasTurnRecaps.map((canvas) => (
                     <div key={`canvas:${canvas.workId}`} className="mt-2 mb-4">

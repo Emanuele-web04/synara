@@ -209,8 +209,26 @@ export function capOpenWorkEntryRenderChunks(
   };
 }
 
-// Entries a standalone work row lists. Thread-creation and canvas milestones belong to the
-// end-of-turn recap; handoff dividers and turn failures render on their own.
+// The thread creations among a row's work entries, once per operation. Each renders as a
+// live card in the row that holds it: while the turn runs, after it stops, and in a
+// standalone work row when no assistant message follows the call.
+export function synaraThreadCreationsOf(
+  entries: ReadonlyArray<WorkLogEntry>,
+): NonNullable<WorkLogEntry["synaraThreadCreation"]>[] {
+  return [
+    ...new Map(
+      entries.flatMap((entry) =>
+        entry.synaraThreadCreation
+          ? [[entry.synaraThreadCreation.operationId, entry.synaraThreadCreation] as const]
+          : [],
+      ),
+    ).values(),
+  ];
+}
+
+// Entries a standalone work row lists. Thread-creation milestones render as their card;
+// canvas milestones belong to the end-of-turn recap; handoff dividers and turn failures
+// render on their own.
 export function standaloneWorkGroupListEntries(
   entries: ReadonlyArray<WorkLogEntry>,
 ): WorkLogEntry[] {
@@ -392,7 +410,9 @@ export function isWorkRowYieldedToLiveToolCall(
     row.kind === "work" &&
     liveToolCall !== null &&
     row.id === liveToolCall.groupId &&
-    row.groupedEntries.every((entry) => !entry.providerHandoff && !entry.turnFailure) &&
+    row.groupedEntries.every(
+      (entry) => !entry.providerHandoff && !entry.turnFailure && !entry.synaraThreadCreation,
+    ) &&
     withoutLiveToolCallRun(
       standaloneWorkGroupListEntries(row.groupedEntries),
       liveToolCall.chunkId,
