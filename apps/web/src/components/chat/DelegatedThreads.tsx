@@ -48,7 +48,8 @@ export function DelegatedThreadStatusMark({
   const glyph: Record<DelegatedThreadStatus, { className: string; content: ReactNode }> = {
     running: {
       className: "bg-[var(--color-background-elevated-primary)] text-foreground",
-      content: <LiveStatusSpinner className="size-2" />,
+      // The icon's 24-unit stroke would be under a pixel at 8px; thicken it to stay legible.
+      content: <LiveStatusSpinner className="size-2 stroke-[4]" />,
     },
     needsYou: { className: "bg-amber-500 dark:bg-amber-400", content: null },
     done: {
