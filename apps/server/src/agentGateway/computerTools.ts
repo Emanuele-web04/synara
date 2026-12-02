@@ -2602,7 +2602,8 @@ export function makeAgentGatewayComputerTools(
           dialect === "macos" &&
           args.delivery_mode !== "foreground" &&
           (typeof args.label === "string" || typeof args.ref === "number") &&
-          result.delivery?.verified === "confirmed" &&
+          result.delivery?.path === "cua-accessibility-background" &&
+          result.delivery.verified === "confirmed" &&
           result.delivery.effect === "verified";
         // Keep the receipt's next step consistent with the driver's readback.
         const receipt = confirmedFieldEdit

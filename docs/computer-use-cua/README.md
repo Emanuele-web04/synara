@@ -5,7 +5,7 @@ not a release certification. Results belong to the exact application, driver
 revision, platform and provider named in each report; an older passing fixture
 does not qualify the current branch.
 
-The current driver is Cua 0.28.2 with Synara native revision 48. The
+The current driver is Cua 0.28.2 with Synara native revision 49. The
 [release manifest](../../packages/shared/src/cuaDriverRelease.json) is the source
 of truth for source, patch checksum and Rust version. Packaging must verify the
 staged artifact against that manifest. The checked-in
@@ -154,8 +154,8 @@ the chat ends the task.
   or a changed tree alone is not proof that the requested task succeeded.
 - On macOS, `computer_type_text` accepts a known app bundle and an exact
   field label without a preceding state read. An observed writable ref is
-  also sufficient. When the driver reads back the edit, its text receipt
-  confirms the typing and completes the check for that field. Request
+  also sufficient. A text receipt confirms typing when native readback matches
+  the value expected at the original selection. Request
   `include_screenshot: true` when you need pixels. Unconfirmed delivery
   still gets the usual observation.
 - macOS text fields expose the actual accessibility value. Empty fields

@@ -1219,24 +1219,44 @@ describe("agent gateway computer tools", () => {
   });
 
   it.each([
-    { effect: "verified", verified: "confirmed", screenshot: undefined, expected: false },
-    { effect: "verified", verified: "confirmed", screenshot: true, expected: true },
     {
+      deliveryPath: "cua-accessibility-background",
+      effect: "verified",
+      verified: "confirmed",
+      screenshot: undefined,
+      expected: false,
+    },
+    {
+      deliveryPath: "cua-accessibility-background",
+      effect: "verified",
+      verified: "confirmed",
+      screenshot: true,
+      expected: true,
+    },
+    {
+      deliveryPath: "cua-per_process_input-background",
+      effect: "verified",
+      verified: "confirmed",
+      screenshot: undefined,
+      expected: true,
+    },
+    {
+      deliveryPath: "cua-accessibility-background",
       effect: "dispatched-unknown",
       verified: "unverifiable",
       screenshot: undefined,
       expected: true,
     },
   ] as const)(
-    "returns the right receipt for macOS field typing ($effect, screenshot=$screenshot)",
-    async ({ effect, verified, screenshot, expected }) => {
+    "returns the right receipt for macOS field typing ($deliveryPath, $effect, screenshot=$screenshot)",
+    async ({ deliveryPath, effect, verified, screenshot, expected }) => {
       const backend = Object.assign(new FakeComputerBackend({ agentDialect: "macos" }), {
         focusNeutralSemanticText: true,
       });
       const typeText = backend.typeText.bind(backend);
       vi.spyOn(backend, "typeText").mockImplementation(async (text) => ({
         ...(await typeText(text)),
-        deliveryPath: "cua-ax-background",
+        deliveryPath,
         effect,
         verified,
       }));
@@ -1254,7 +1274,7 @@ describe("agent gateway computer tools", () => {
           windowId: "fake-calculator",
           delivery: { effect, verified },
         });
-        if (effect === "verified") {
+        if (effect === "verified" && deliveryPath === "cua-accessibility-background") {
           expect(receipt).toHaveProperty("toolGuidance", expect.stringContaining("read back"));
           expect(receipt).toHaveProperty(
             "toolGuidance",

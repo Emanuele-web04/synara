@@ -1887,14 +1887,17 @@ export class CuaComputerBackend implements ComputerBackend {
       this.snapshotAt = 0;
     }
     const data = result.structuredContent ?? {};
+    const exactSemanticTyping = name === "type_text" && nativeArgs.semantic_only === true;
     // Cua 0.24 publishes ActionResult, replacing internal `path` with `route`
-    // and delivery metadata. Confirmed effects require its public evidence.
+    // and delivery metadata. Exact typing requires r49's selection-bound readback.
     const confirmed =
       data.effect === "confirmed" &&
+      (!exactSemanticTyping || (this.driverNativeRevision ?? 0) >= 49) &&
       Array.isArray(data.evidence) &&
-      data.evidence.some((item) =>
-        ["value_readback", "window_change"].includes(text(record(item).kind)),
-      );
+      data.evidence.some((item) => {
+        const kind = text(record(item).kind);
+        return kind === "value_readback" || (!exactSemanticTyping && kind === "window_change");
+      });
     const mode = text(record(data.delivery).mode, 32) || "unknown";
     // Most tools report `route`; a few (scroll among them) still report `path`.
     const route = text(data.route, 64) || text(data.path, 64);
