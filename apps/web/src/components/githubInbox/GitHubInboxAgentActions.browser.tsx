@@ -28,7 +28,7 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { page, userEvent } from "vitest/browser";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render } from "vitest-browser-react";
@@ -341,7 +341,10 @@ function Harness({ initialSearch }: { initialSearch: GitHubInboxSearch }) {
   const [search, setSearch] = useState(initialSearch);
   const update = (patch: GitHubInboxSearchPatch) =>
     setSearch((previous) => mergeGitHubInboxSearch(previous, patch));
-  setSearchFromTest = update;
+  // Hands the committed updater to the test.
+  useLayoutEffect(() => {
+    setSearchFromTest = update;
+  });
   const selection = githubInboxSelection(search);
   const sidechat = useGitHubInboxSidechat(selection);
   // The dock reads the app's left sidebar (ChatShell's provider) for the traffic-light gutter.
@@ -580,6 +583,8 @@ describe("Send to agent", () => {
   );
 });
 
+let finishCreation: () => void = () => undefined;
+
 describe("Ask", () => {
   it("opens a standalone side chat in the inbox dock and reuses it on the next Ask", async () => {
     await mount(ISSUE_SEARCH);
@@ -626,7 +631,6 @@ describe("Ask", () => {
     await mount(ISSUE_SEARCH);
     await page.getByRole("button", { name: "Project: Alpha" }).click();
     await page.getByRole("menuitemradio", { name: "Beta" }).click();
-    let finishCreation: () => void = () => undefined;
     dispatchCommand.mockImplementationOnce((command) => {
       if (command.type === "thread.create") createdSidechats.push(command);
       return new Promise((resolve) => {

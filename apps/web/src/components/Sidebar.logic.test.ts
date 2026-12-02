@@ -209,23 +209,23 @@ describe("pullRequestRepositoryConfigFingerprint", () => {
   });
 });
 
-describe("resolveSidebarThreadPullRequest", () => {
-  type TestPr = {
-    readonly number: number;
-    readonly headBranch: string;
-    readonly state: "open" | "closed" | "merged";
-  };
-  const openPr = (number: number, headBranch: string): TestPr => ({
-    number,
-    headBranch,
-    state: "open",
-  });
-  const mergedPr = (number: number, headBranch: string): TestPr => ({
-    number,
-    headBranch,
-    state: "merged",
-  });
+type TestPr = {
+  readonly number: number;
+  readonly headBranch: string;
+  readonly state: "open" | "closed" | "merged";
+};
+const openPr = (number: number, headBranch: string): TestPr => ({
+  number,
+  headBranch,
+  state: "open",
+});
+const mergedPr = (number: number, headBranch: string): TestPr => ({
+  number,
+  headBranch,
+  state: "merged",
+});
 
+describe("resolveSidebarThreadPullRequest", () => {
   it("keeps the thread-associated PR instead of the live PR from a shared checkout", () => {
     const persisted = openPr(841, "fix/created-at-thread-order");
     expect(
@@ -2382,15 +2382,16 @@ describe("sortProjectsForSidebar", () => {
   });
 });
 
+const tid = (id: string) => ThreadId.makeUnsafe(id);
+const ids = (entries: { rowId: string }[]) => entries.map((entry) => entry.rowId);
+
 describe("nestAgentCreatedThreadEntries", () => {
-  const tid = (id: string) => ThreadId.makeUnsafe(id);
   const mk = (id: string, sourceId?: string) =>
     makeSidebarThreadSummary({
       id: tid(id),
       creationSource: sourceId ? "synara_mcp" : null,
       sourceThreadId: sourceId ? tid(sourceId) : null,
     });
-  const ids = (entries: { rowId: string }[]) => entries.map((entry) => entry.rowId);
 
   it("nests children under their creator, multi-level, in DFS order", () => {
     const entries = nestAgentCreatedThreadEntries(
@@ -2502,7 +2503,6 @@ describe("nestAgentCreatedThreadEntries", () => {
 });
 
 describe("collectAgentCreatedDescendants", () => {
-  const tid = (id: string) => ThreadId.makeUnsafe(id);
   const mk = (id: string) => ({ id: tid(id) }) as unknown as SidebarThreadSummary;
 
   it("collects every level, nearest first, and stops at cycles", () => {

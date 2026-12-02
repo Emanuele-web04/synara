@@ -80,7 +80,7 @@ import {
 } from "~/components/ui/sidebar";
 import type { SidebarResizableOptions } from "~/components/ui/sidebar";
 import { cn, getNavigatorPlatform } from "~/lib/utils";
-import { useTranslation } from "~/i18n";
+import { t } from "~/i18n";
 
 const EMPTY_KEYBINDINGS: ResolvedKeybindingsConfig = [];
 const THREAD_SIDEBAR_WIDTH_STORAGE_KEY = "chat_thread_sidebar_width";
@@ -101,8 +101,8 @@ const MAINTENANCE_EVENT_STALE_MS = 5 * 60 * 1000;
 type MaintenanceToastId = ReturnType<typeof toastManager.add>;
 
 function ThreadRetentionMaintenanceToast() {
-  const { t } = useTranslation();
-
+  // The listener uses the module-level `t`, which reads the current catalog when an
+  // event arrives, so the subscription never needs to re-run for it.
   const toastIdRef = useRef<MaintenanceToastId | null>(null);
 
   useEffect(() => {

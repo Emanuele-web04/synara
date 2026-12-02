@@ -326,6 +326,8 @@ function SplitPaneEmptyState(props: {
         "flex min-h-0 min-w-0 flex-1 flex-col items-center px-6 pt-16",
         CHAT_BACKGROUND_CLASS_NAME,
       )}
+      // Pointer-only focus catcher for the pane; its search field takes keyboard focus.
+      role="presentation"
       onMouseDown={props.onFocus}
     >
       <div className="flex min-h-0 w-full max-w-sm flex-col gap-2 pb-6">

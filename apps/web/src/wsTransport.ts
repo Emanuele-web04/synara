@@ -167,6 +167,9 @@ function createInitialRecoveryState(): RecoveryState {
   };
 }
 
+// Placeholder until a stream's settle promise hands over its real resolver.
+function settleNothing(): void {}
+
 export function projectFileChangeStreamKey(input: ProjectWatchFileInput): string {
   return `projects.file-change:${input.cwd.length}:${input.cwd}${input.relativePath}`;
 }
@@ -331,11 +334,12 @@ const RECOVERY_ESCALATION_LOG_MS = 20_000;
 const TRIPPED_RECOVERY_MESSAGE =
   "Connection recovery stopped. Reload the app and check the operation's status.";
 const MAX_RECONNECT_RETRY_MS = 5_000;
+const MAX_REMOTE_RECONNECT_RETRY_MS = 60_000;
 
 /** Keeps outages gentle on the backend while still recovering promptly. */
-export function getReconnectRetryDelayMs(attempt: number): number {
+export function getReconnectRetryDelayMs(attempt: number, maxMs = MAX_RECONNECT_RETRY_MS): number {
   const exponent = Math.max(0, Math.min(Math.trunc(attempt), 16));
-  return Math.min(INITIAL_RECONNECT_RETRY_MS * 2 ** exponent, MAX_RECONNECT_RETRY_MS);
+  return Math.min(INITIAL_RECONNECT_RETRY_MS * 2 ** exponent, maxMs);
 }
 
 function delayWithAbort(ms: number, signal: AbortSignal): Promise<void> {
@@ -479,6 +483,12 @@ export class RemoteConnectionUnavailableError extends Error {
   }
 }
 
+class RemoteNegotiationCooldownError extends Error {
+  constructor(readonly retryAfterMs: number) {
+    super("Remote host is waiting for its retry deadline");
+  }
+}
+
 /** Bounded so a stalled negotiate falls back to bootstrap instead of hanging. */
 const NEGOTIATE_HTTP_TIMEOUT_MS = 5_000;
 
@@ -487,7 +497,8 @@ const NEGOTIATE_HTTP_TIMEOUT_MS = 5_000;
  * WebSocket handshake. Returns null when the server does not expose the
  * endpoint yet (older server) or the request failed transiently, letting the
  * caller fall back to the legacy `/ws/bootstrap` socket. A 426 is a terminal
- * compatibility verdict and is thrown as a typed WsCompatibilityError.
+ * compatibility verdict and is thrown as a typed WsCompatibilityError. A remote
+ * 503 can provide the controller's remaining cooldown as delta-seconds.
  */
 export async function negotiateOverHttp(
   explicitUrl: string | null,
@@ -527,6 +538,17 @@ export async function negotiateOverHttp(
     // The legacy bootstrap can recover from this status without waiting for an
     // irrelevant (possibly stalled) error body. Release that body immediately.
     void response.body?.cancel().catch(() => undefined);
+    if (remote && response.status === 503) {
+      const retryAfter = response.headers.get("Retry-After");
+      if (retryAfter && /^\d+$/.test(retryAfter)) {
+        const retryAfterMs = Number(retryAfter) * 1_000;
+        if (Number.isSafeInteger(retryAfterMs) && retryAfterMs > 0) {
+          throw new RemoteNegotiationCooldownError(
+            Math.min(retryAfterMs, MAX_REMOTE_RECONNECT_RETRY_MS),
+          );
+        }
+      }
+    }
     return null;
   }
   const body: unknown = await response.json().catch(() => null);
@@ -1206,6 +1228,7 @@ export class WsTransport {
   private clientPromise: Promise<RpcClientInstance>;
   private reconnectPromise: Promise<RpcClientInstance> | null = null;
   private reconnectFailures = 0;
+  private remoteRetryNotBefore = 0;
   private readonly backendReady: Promise<void> | null;
   private remoteRecoveryVersion = 0;
   private remoteConnectionPause: {
@@ -1290,7 +1313,9 @@ export class WsTransport {
     const wakeReconnect = () => {
       if (this.disposed || this.isRecoveryTripped()) return;
       if (this.reconnectWakeController && !this.reconnectWakeController.signal.aborted) {
-        this.reconnectFailures = 0;
+        // The controller rejects an early dial even when the network is back.
+        if (this.remoteRetryNotBefore > Date.now()) return;
+        if (this.analyticsMode === "local") this.reconnectFailures = 0;
         this.reconnectWakeController.abort();
       }
     };
@@ -2052,12 +2077,15 @@ export class WsTransport {
       return client;
     })().catch((error) => {
       if (!this.disposed && this.sessionVersion === sessionVersion) {
-        // A verified controller retry may finish before an older HTTP refusal
-        // arrives. That stale refusal must not park the recovered workspace.
+        // A controller retry can verify recovery while an older response is in flight.
+        const controllerRecovered = remoteRecoveryVersion !== this.remoteRecoveryVersion;
+        if (error instanceof RemoteNegotiationCooldownError && !controllerRecovered) {
+          this.remoteRetryNotBefore = Date.now() + error.retryAfterMs;
+        }
         if (
           this.analyticsMode === "remote" &&
           isTerminalConnectionFailure(error) &&
-          remoteRecoveryVersion !== this.remoteRecoveryVersion
+          controllerRecovered
         ) {
           error = new Error("Remote host negotiation unavailable");
         }
@@ -2107,7 +2135,14 @@ export class WsTransport {
     // a 426 before remote prepare can leave an older relationship marked healthy.
     if (options?.automatic && (!pause || getTerminalCompatibilityError(pause.error))) return;
     this.remoteRecoveryVersion += 1;
-    if (!pause) return;
+    this.remoteRetryNotBefore = 0;
+    if (!pause) {
+      // An explicit retry already succeeded on the controller. Wake a delayed
+      // negotiation without interrupting an attempt that is still in flight.
+      this.reconnectFailures = 0;
+      this.reconnectWakeController?.abort();
+      return;
+    }
     const resume = () => {
       if (this.disposed || this.remoteConnectionPause !== pause || this.isRecoveryTripped()) return;
       this.remoteConnectionPause = null;
@@ -2142,7 +2177,7 @@ export class WsTransport {
     try {
       return await this.clientPromise;
     } catch (error) {
-      if (this.disposed) throw new Error("Transport disposed");
+      if (this.disposed) throw new Error("Transport disposed", { cause: error });
       if (this.isRecoveryTripped()) throw this.trippedRecoveryError();
       if (isTerminalConnectionFailure(error)) throw error;
       return this.reconnect();
@@ -2547,7 +2582,13 @@ export class WsTransport {
       if (this.isRecoveryTripped()) throw this.trippedRecoveryError();
       this.maybeLogRecoveryEscalation();
       this.setState("connecting");
-      const delayMs = getReconnectRetryDelayMs(this.reconnectFailures);
+      const delayMs =
+        this.analyticsMode === "remote"
+          ? Math.max(
+              getReconnectRetryDelayMs(this.reconnectFailures, MAX_REMOTE_RECONNECT_RETRY_MS),
+              this.remoteRetryNotBefore - Date.now(),
+            )
+          : getReconnectRetryDelayMs(this.reconnectFailures);
       this.reconnectFailures += 1;
       this.recovery.candidateFailedSessionId = null;
       const wakeController = new AbortController();
@@ -2559,7 +2600,7 @@ export class WsTransport {
         );
       } catch (error) {
         if (this.lifetime.signal.aborted) throw error;
-        // Woken early by an online/foreground event; proceed immediately.
+        // Woken early by a network event or an explicit controller retry.
       } finally {
         if (this.reconnectWakeController === wakeController) {
           this.reconnectWakeController = null;
@@ -2602,7 +2643,7 @@ export class WsTransport {
       } catch (error) {
         const failedResources = this.takeCurrentRuntime();
         if (failedResources) await this.closeRuntime(failedResources);
-        if (this.disposed) throw new Error("Transport disposed");
+        if (this.disposed) throw new Error("Transport disposed", { cause: error });
         if (this.isRecoveryTripped()) throw this.trippedRecoveryError();
         if (isTerminalConnectionFailure(error)) throw error;
         // The backend may still be starting. Continue with bounded backoff;
@@ -3207,7 +3248,7 @@ export class WsTransport {
     const streamSessionVersion = this.sessionVersion;
     const streamStartedAt = performance.now();
     const runnableStream = stream as Stream.Stream<T, WsTransportRpcError, never>;
-    let resolveSettled: () => void = () => undefined;
+    let resolveSettled: () => void = settleNothing;
     const settled = new Promise<void>((resolve) => {
       resolveSettled = resolve;
     });

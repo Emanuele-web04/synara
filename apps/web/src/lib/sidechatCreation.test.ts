@@ -478,30 +478,30 @@ describe("sidechat pane retention", () => {
   });
 });
 
+function run(input: {
+  flights: Map<string, SidechatCreationFlight>;
+  sourceThreadId: ThreadId;
+  initialPrompt?: string | undefined;
+  startCreation: (initialPrompt?: string | undefined) => Promise<SidechatCreationResult>;
+  sendQueuedPrompt: (threadId: ThreadId, prompt: string) => Promise<void>;
+}): Promise<true> {
+  return createOrJoinSidechat({
+    inFlightByKey: input.flights,
+    flightKey: `${input.sourceThreadId}:codex`,
+    initialPrompt: input.initialPrompt,
+    startCreation: input.startCreation,
+    sendQueuedPrompt: input.sendQueuedPrompt,
+    onCreationResult: vi.fn(),
+    onQueuedPromptError: vi.fn(),
+  });
+}
+
 describe("createOrJoinSidechat", () => {
   const result = {
     threadId: ThreadId.makeUnsafe("created-sidechat"),
     promptError: null,
     snapshotError: null,
   } satisfies SidechatCreationResult;
-
-  function run(input: {
-    flights: Map<string, SidechatCreationFlight>;
-    sourceThreadId: ThreadId;
-    initialPrompt?: string | undefined;
-    startCreation: (initialPrompt?: string | undefined) => Promise<SidechatCreationResult>;
-    sendQueuedPrompt: (threadId: ThreadId, prompt: string) => Promise<void>;
-  }): Promise<true> {
-    return createOrJoinSidechat({
-      inFlightByKey: input.flights,
-      flightKey: `${input.sourceThreadId}:codex`,
-      initialPrompt: input.initialPrompt,
-      startCreation: input.startCreation,
-      sendQueuedPrompt: input.sendQueuedPrompt,
-      onCreationResult: vi.fn(),
-      onQueuedPromptError: vi.fn(),
-    });
-  }
 
   it("queues a later prompt onto the in-flight sidechat instead of dropping it", async () => {
     let resolveCreation: ((value: SidechatCreationResult) => void) | undefined;

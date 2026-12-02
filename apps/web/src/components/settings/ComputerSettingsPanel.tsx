@@ -127,8 +127,13 @@ function CursorColorField({
 
   const [draft, setDraft] = useState(value);
   // Follow a committed value that landed from elsewhere (Reset, another
-  // window) instead of stranding the field on the old draft.
-  useEffect(() => setDraft(value), [value]);
+  // window) instead of stranding the field on the old draft. Adjusted during
+  // render so the stale draft never paints.
+  const [followedValue, setFollowedValue] = useState(value);
+  if (followedValue !== value) {
+    setFollowedValue(value);
+    setDraft(value);
+  }
   const resolved = normalizeCursorHexColor(value);
   const draftIsValid = draft.trim() === "" || normalizeCursorHexColor(draft) !== "";
   return (

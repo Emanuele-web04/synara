@@ -98,11 +98,10 @@ function OnboardingFlow(props: {
   // pull that step out from under the user.
   const accountState = account.status?.state;
   const [offerAccount, setOfferAccount] = useState<boolean | null>(null);
-  useEffect(() => {
-    if (offerAccount === null && accountState !== undefined) {
-      setOfferAccount(accountState !== "signed-in");
-    }
-  }, [accountState, offerAccount]);
+  // Latched during render (not in an effect) so the first known status picks the steps.
+  if (offerAccount === null && accountState !== undefined) {
+    setOfferAccount(accountState !== "signed-in");
+  }
   const signedIn = accountState === "signed-in";
   // A first sign-in still owes a profile; the account step collects it in place of the
   // old stacked modal.

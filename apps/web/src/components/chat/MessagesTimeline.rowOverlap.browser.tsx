@@ -10,7 +10,7 @@ import "../../index.css";
 
 import { MessageId } from "@synara/contracts";
 import { type LegendListRef } from "@legendapp/list/react";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { render } from "vitest-browser-react";
 
@@ -111,23 +111,26 @@ function RowOverlapTimeline({ handleRef }: { handleRef: { current: HarnessHandle
   const [tailAnchorMessageId, setTailAnchorMessageId] = useState<MessageId | null>(null);
   const [followLiveOutput, setFollowLiveOutput] = useState(false);
 
-  handleRef.current = {
-    listRef,
-    send: (messageId: string) => {
-      setEntries((current) => [
-        ...current,
-        messageEntry(messageId, "user", "Freshly sent question."),
-      ]);
-      setTailAnchorMessageId(MessageId.makeUnsafe(messageId));
-    },
-    clearAnchor: () => {
-      setTailAnchorMessageId(null);
-    },
-    update: (mutate) => {
-      setEntries((current) => mutate([...current]));
-    },
-    setFollowLiveOutput,
-  };
+  // Published after commit: a test drives the harness only once it has rendered.
+  useLayoutEffect(() => {
+    handleRef.current = {
+      listRef,
+      send: (messageId: string) => {
+        setEntries((current) => [
+          ...current,
+          messageEntry(messageId, "user", "Freshly sent question."),
+        ]);
+        setTailAnchorMessageId(MessageId.makeUnsafe(messageId));
+      },
+      clearAnchor: () => {
+        setTailAnchorMessageId(null);
+      },
+      update: (mutate) => {
+        setEntries((current) => mutate([...current]));
+      },
+      setFollowLiveOutput,
+    };
+  }, [handleRef]);
 
   return (
     <div style={{ height: VIEWPORT_HEIGHT_PX, width: "100%" }}>
@@ -181,7 +184,7 @@ function deepestRowOverlap(): { overlapPx: number; pair: string } {
   const rows = [...document.querySelectorAll<HTMLElement>("[data-timeline-row-kind]")]
     .map((row) => ({ row, rect: row.getBoundingClientRect() }))
     .filter(({ rect }) => rect.height > 0)
-    .sort((left, right) => left.rect.top - right.rect.top);
+    .toSorted((left, right) => left.rect.top - right.rect.top);
 
   let overlapPx = 0;
   let pair = "";

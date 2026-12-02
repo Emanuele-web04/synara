@@ -144,6 +144,24 @@ function findCardButton(titleSnippet: string): HTMLButtonElement | null {
   return (match ?? null) as HTMLButtonElement | null;
 }
 
+// Real drags space input across frames, letting React flush the measure /
+// collision effects between events. A synchronous burst would deliver every
+// event before any effect runs, so collisions (and `over`) never compute.
+const frame = () => new Promise((resolve) => window.setTimeout(resolve, 16));
+
+const pointerEvent = (type: "pointerdown" | "pointermove" | "pointerup", x: number, y: number) =>
+  new PointerEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    clientX: x,
+    clientY: y,
+    button: 0,
+    buttons: type === "pointerup" ? 0 : 1,
+    pointerId: 1,
+    isPrimary: true,
+    pointerType: "mouse",
+  });
+
 /**
  * Drives a dnd-kit PointerSensor drag with synthetic pointer events: pointerdown
  * on the card (the sortable `li` picks it up through bubbling), then moves and
@@ -169,22 +187,6 @@ async function dragCardOntoColumn(titleSnippet: string, columnHeading: string) {
   const fromY = from.y + from.height / 2;
   const toX = to.x + to.width / 2;
   const toY = to.y + to.height / 2;
-  const pointerEvent = (type: "pointerdown" | "pointermove" | "pointerup", x: number, y: number) =>
-    new PointerEvent(type, {
-      bubbles: true,
-      cancelable: true,
-      clientX: x,
-      clientY: y,
-      button: 0,
-      buttons: type === "pointerup" ? 0 : 1,
-      pointerId: 1,
-      isPrimary: true,
-      pointerType: "mouse",
-    });
-  // Real drags space input across frames, letting React flush the measure /
-  // collision effects between events. A synchronous burst would deliver every
-  // event before any effect runs, so collisions (and `over`) never compute.
-  const frame = () => new Promise((resolve) => window.setTimeout(resolve, 16));
   source.dispatchEvent(pointerEvent("pointerdown", fromX, fromY));
   await frame();
   const steps = 8;

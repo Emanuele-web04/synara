@@ -37,10 +37,13 @@ function snapshot(projectId?: ProjectId): OrchestrationShellSnapshot {
       : [],
   };
 }
+// Placeholder until the subscribed listener replaces it.
+function ignoreProgressEvent(_event: GitHubProjectProvisionProgressEvent): void {}
+
 function harness() {
   const abort = new AbortController();
   let requested: GitHubProjectProvisionInput | undefined;
-  let emit = (_event: GitHubProjectProvisionProgressEvent) => {};
+  let emit = ignoreProgressEvent;
   const unsubscribe = vi.fn();
   const provision = vi.fn<NativeApi["projects"]["provisionFromGitHub"]>(async (value) => {
     requested = value;

@@ -70,8 +70,10 @@ export function BrowserTabStrip(props: BrowserTabStripProps) {
           const isActive = tab.id === activeTabId;
           const tabIsBlank = isBlankBrowserTabUrl(tab);
           return (
+            // Pointer-only middle-click close; the tab's buttons carry the keyboard path.
             <div
               key={tab.id}
+              role="presentation"
               data-browser-tab-active={isActive ? "true" : undefined}
               onMouseDown={(event) => {
                 // Suppress middle-button autoscroll/paste before auxclick closes the tab.

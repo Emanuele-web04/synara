@@ -1218,6 +1218,82 @@ describe("agent gateway computer tools", () => {
     }
   });
 
+  it.each([
+    {
+      deliveryPath: "cua-accessibility-background",
+      effect: "verified",
+      verified: "confirmed",
+      screenshot: undefined,
+      expected: false,
+    },
+    {
+      deliveryPath: "cua-accessibility-background",
+      effect: "verified",
+      verified: "confirmed",
+      screenshot: true,
+      expected: true,
+    },
+    {
+      deliveryPath: "cua-per_process_input-background",
+      effect: "verified",
+      verified: "confirmed",
+      screenshot: undefined,
+      expected: true,
+    },
+    {
+      deliveryPath: "cua-accessibility-background",
+      effect: "dispatched-unknown",
+      verified: "unverifiable",
+      screenshot: undefined,
+      expected: true,
+    },
+  ] as const)(
+    "returns the right receipt for macOS field typing ($deliveryPath, $effect, screenshot=$screenshot)",
+    async ({ deliveryPath, effect, verified, screenshot, expected }) => {
+      const backend = Object.assign(new FakeComputerBackend({ agentDialect: "macos" }), {
+        focusNeutralSemanticText: true,
+      });
+      const typeText = backend.typeText.bind(backend);
+      vi.spyOn(backend, "typeText").mockImplementation(async (text) => ({
+        ...(await typeText(text)),
+        deliveryPath,
+        effect,
+        verified,
+      }));
+      const { call, manager } = await setup(backend);
+      try {
+        const result = await call("computer_type_text", {
+          bundle_id: "org.kde.kcalc",
+          label: "Display",
+          text: "42",
+          ...(screenshot === undefined ? {} : { include_screenshot: screenshot }),
+        });
+        expect(result.isError).not.toBe(true);
+        const receipt = resultJson(result);
+        expect(receipt).toMatchObject({
+          windowId: "fake-calculator",
+          delivery: { effect, verified },
+        });
+        if (effect === "verified" && deliveryPath === "cua-accessibility-background") {
+          expect(receipt).toHaveProperty("toolGuidance", expect.stringContaining("read back"));
+          expect(receipt).toHaveProperty(
+            "toolGuidance",
+            expect.not.stringContaining("routing reminder"),
+          );
+        } else {
+          expect(receipt).toHaveProperty(
+            "toolGuidance",
+            expect.stringContaining("routing reminder"),
+          );
+        }
+        expect(result.content.some((entry) => entry.type === "image")).toBe(expected);
+        expect(backend.callsFor("captureScreenshot").length > 0).toBe(expected);
+      } finally {
+        await manager.dispose();
+      }
+    },
+  );
+
   it("zooms the post-action screenshot to the window under an untargeted action's point", async () => {
     const { backend, call, see } = await setup();
     await see();

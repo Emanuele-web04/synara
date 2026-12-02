@@ -127,6 +127,12 @@ const PRECOMPRESS_EXTENSIONS = new Set([".js", ".mjs", ".css", ".html", ".svg", 
 // the sidecar file overhead.
 const PRECOMPRESS_MIN_BYTES = 1024;
 
+// A sidecar whose source shrank below threshold or stopped compressing
+// smaller must be removed, not just skipped: emptyOutDir protects full
+// builds, but partial/watch builds would otherwise serve a stale
+// compressed body under a current filename.
+const removeStale = (sidecarPath: string) => fs.rm(sidecarPath, { force: true });
+
 // Emits .gz and .br sidecars next to compressible build outputs so the server
 // can serve precompressed bytes by Accept-Encoding instead of compressing on
 // the request path (apps/server/src/http.ts static route).
@@ -144,11 +150,6 @@ function precompressPlugin(): Plugin {
       const files = (await listFiles(resolvedOutDir)).filter((file) =>
         PRECOMPRESS_EXTENSIONS.has(path.extname(file)),
       );
-      // A sidecar whose source shrank below threshold or stopped compressing
-      // smaller must be removed, not just skipped: emptyOutDir protects full
-      // builds, but partial/watch builds would otherwise serve a stale
-      // compressed body under a current filename.
-      const removeStale = (sidecarPath: string) => fs.rm(sidecarPath, { force: true });
       // Write to a temp file and rename: a watch-build server reading a
       // sidecar mid-write would otherwise get a truncated compressed stream.
       // Rename is atomic within a directory, so readers see either the old

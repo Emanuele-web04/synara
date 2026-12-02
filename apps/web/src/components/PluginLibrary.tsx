@@ -438,11 +438,12 @@ export function PluginLibrary(props?: {
     (selectedTab === "plugins"
       ? providerCapabilities[selectedProvider].plugins
       : providerCapabilities[selectedProvider].skills);
+  const disabledProviders = new Set(settings.disabledProviders);
   const providerFallbackOrder =
     selectedTab === "plugins"
       ? enabledProviderOrder
       : [preferredProvider, ...enabledProviderOrder.filter((p) => p !== preferredProvider)].filter(
-          (provider) => !settings.disabledProviders.includes(provider),
+          (provider) => !disabledProviders.has(provider),
         );
   const effectiveProvider = supportsSelectedTab
     ? selectedProvider

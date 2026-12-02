@@ -31,6 +31,7 @@ import {
   lazy,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -253,6 +254,7 @@ import {
 import { createDesktopProjectRecoveryAttemptGate } from "./-desktopProjectRecoveryAttempt";
 import { isSidechatThread } from "@synara/shared/sidechatThread";
 import { t, useTranslation } from "~/i18n";
+import { runThenSettle } from "~/lib/settle";
 
 const SHELL_SNAPSHOT_BOOTSTRAP_FALLBACK_DELAY_MS = 1_500;
 const THREAD_DETAIL_CATCHUP_INTERVAL_MS = 1_500;
@@ -536,11 +538,9 @@ function ProviderStatusRefreshCoordinator() {
     [],
   );
 
-  useEffect(() => {
-    if (!providerUpdateChecksEnabled) {
-      setLiveVersionCheckCompleted(false);
-    }
-  }, [providerUpdateChecksEnabled]);
+  if (!providerUpdateChecksEnabled && liveVersionCheckCompleted) {
+    setLiveVersionCheckCompleted(false);
+  }
 
   // Provider latest-version checks are slow/network-backed, so keep this cadence
   // coarse while still honoring the automatic update-check setting.
@@ -810,7 +810,7 @@ function ProviderUpdateNotifications({
   );
   const notificationKey = providerUpdateNotificationKey(outdatedProviders);
 
-  const updateAll = (providers: ReadonlyArray<ServerProviderStatus>) =>
+  const updateAll = useEffectEvent((providers: ReadonlyArray<ServerProviderStatus>) =>
     runProviderUpdateAll({
       providers,
       queryClient,
@@ -818,7 +818,8 @@ function ProviderUpdateNotifications({
       isUpdatingAllRef,
       progressToastDismissedRef,
       setIsUpdatingAll,
-    });
+    }),
+  );
 
   useEffect(() => {
     const activeToast = activeToastRef.current;
@@ -893,15 +894,7 @@ function ProviderUpdateNotifications({
       },
     });
     activeToastRef.current = { kind: "prompt", key: notificationKey, toastId };
-  }, [
-    isUpdatingAll,
-    navigate,
-    notificationKey,
-    oneClickProviders,
-    outdatedProviders,
-    updateAll,
-    t,
-  ]);
+  }, [isUpdatingAll, navigate, notificationKey, oneClickProviders, outdatedProviders, t]);
 
   return null;
 }
@@ -942,9 +935,7 @@ function GlobalShortcutsDialog() {
   }, []);
 
   const [hasOpened, setHasOpened] = useState(false);
-  useEffect(() => {
-    if (open) setHasOpened(true);
-  }, [open]);
+  if (open && !hasOpened) setHasOpened(true);
 
   if (!hasOpened) return null;
 
@@ -993,9 +984,7 @@ function GlobalFeedbackDialog() {
   };
 
   const [hasOpened, setHasOpened] = useState(false);
-  useEffect(() => {
-    if (isOpen) setHasOpened(true);
-  }, [isOpen]);
+  if (isOpen && !hasOpened) setHasOpened(true);
 
   if (!hasOpened) return null;
 
@@ -1019,9 +1008,7 @@ function GlobalOnboardingDialog() {
   // Stay mounted after the first open so the close animation can play and a replay
   // from Settings does not re-suspend.
   const [hasOpened, setHasOpened] = useState(false);
-  useEffect(() => {
-    if (onboarding.isOpen) setHasOpened(true);
-  }, [onboarding.isOpen]);
+  if (onboarding.isOpen && !hasOpened) setHasOpened(true);
   if (!hasOpened) return null;
   return (
     <Suspense fallback={null}>
@@ -1043,9 +1030,7 @@ const ProjectImportDialog = lazy(() =>
 function GlobalProjectImportDialog() {
   const isOpen = useProjectImportDialogStore((store) => store.isOpen);
   const [hasOpened, setHasOpened] = useState(false);
-  useEffect(() => {
-    if (isOpen) setHasOpened(true);
-  }, [isOpen]);
+  if (isOpen && !hasOpened) setHasOpened(true);
   if (!isOpen && !hasOpened) return null;
   return (
     <Suspense fallback={null}>
@@ -1348,8 +1333,8 @@ function releaseOrphanedThreadDetail(input: {
 }
 
 function EventRouter() {
-  const { t } = useTranslation();
-
+  // Effects use the module-level `t`: it reads the current catalog when a toast fires,
+  // so the subscription effect does not need to re-run for it.
   useDeviceEventBridge();
   useComputerEventBridge();
   const syncServerShellSnapshot = useStore((store) => store.syncServerShellSnapshot);
@@ -1454,13 +1439,18 @@ function EventRouter() {
     serverThreadIds: serverThreadIdSet,
     retentionExcludedThreadIds: sidechatThreadIdSet,
   });
-  const subscribedThreadIdsRef = useRef(nextSubscribedThreadIds);
-  const subscribedThreadIds = arraysShallowEqual(
-    subscribedThreadIdsRef.current,
+  const [stableSubscribedThreadIds, setStableSubscribedThreadIds] =
+    useState(nextSubscribedThreadIds);
+  const subscribedThreadIdsChanged = !arraysShallowEqual(
+    stableSubscribedThreadIds,
     nextSubscribedThreadIds,
-  )
-    ? subscribedThreadIdsRef.current
-    : nextSubscribedThreadIds;
+  );
+  if (subscribedThreadIdsChanged) {
+    setStableSubscribedThreadIds(nextSubscribedThreadIds);
+  }
+  const subscribedThreadIds = subscribedThreadIdsChanged
+    ? nextSubscribedThreadIds
+    : stableSubscribedThreadIds;
   const pathnameRef = useRef(pathname);
   const handledBootstrapThreadIdRef = useRef<string | null>(null);
   const visibleThreadIdsRef = useRef(subscribedThreadIds);
@@ -1475,7 +1465,6 @@ function EventRouter() {
   useEffect(() => {
     pathnameRef.current = pathname;
     visibleThreadIdsRef.current = subscribedThreadIds;
-    subscribedThreadIdsRef.current = subscribedThreadIds;
     // Retention must know what is on screen: an evicted visible thread keeps its
     // shell row and renders as an empty conversation until a snapshot lands.
     setVisibleThreadDetailIds(visibleThreadIds);
@@ -2162,7 +2151,8 @@ function EventRouter() {
         return;
       }
       const drained: OrchestrationEvent[] = [];
-      for (const [threadId, events] of [...pendingBackgroundDomainEventsByThread.entries()]) {
+      // Deleting the entry being visited is safe during Map iteration.
+      for (const [threadId, events] of pendingBackgroundDomainEventsByThread) {
         if (!isThreadDetailVisible(threadId)) continue;
         pendingBackgroundDomainEventsByThread.delete(threadId);
         for (const event of events) {
@@ -2853,13 +2843,16 @@ function EventRouter() {
         // the per-event path, then commit them in a single store update so a
         // stale cached turn does not flicker through its intermediate states.
         queueingThreadReplayBatch = true;
-        try {
-          for (const event of item.events) {
-            applyThreadStreamEvent(event);
-          }
-        } finally {
-          queueingThreadReplayBatch = false;
-        }
+        runThenSettle(
+          () => {
+            for (const event of item.events) {
+              applyThreadStreamEvent(event);
+            }
+          },
+          () => {
+            queueingThreadReplayBatch = false;
+          },
+        );
         domainEventFlushThrottler.cancel();
         flushPendingDomainEvents({ includeBackground: true });
         return;
@@ -3455,13 +3448,7 @@ function DesktopProjectBootstrap() {
   // recovery without changing the missing-project predicate or rerunning for deltas.
   const projects = useStore((store) => (needsRecovery ? store.projects : null));
   const threadIds = useStore((store) => (needsRecovery ? store.threadIds : null));
-  const recoveryAttemptGateRef = useRef<ReturnType<
-    typeof createDesktopProjectRecoveryAttemptGate
-  > | null>(null);
-  if (recoveryAttemptGateRef.current === null) {
-    recoveryAttemptGateRef.current = createDesktopProjectRecoveryAttemptGate();
-  }
-  const recoveryAttemptGate = recoveryAttemptGateRef.current;
+  const [recoveryAttemptGate] = useState(createDesktopProjectRecoveryAttemptGate);
 
   useEffect(() => {
     let disposed = false;

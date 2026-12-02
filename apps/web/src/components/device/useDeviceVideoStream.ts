@@ -19,6 +19,7 @@ import {
   type DeviceFrameSource,
   type DeviceFrameSourceResetReason,
 } from "~/lib/deviceFrameSource";
+import { runThenSettle } from "~/lib/settle";
 
 export interface DeviceVideoDimensions {
   readonly width: number;
@@ -182,31 +183,32 @@ export function useDeviceVideoStream(input: {
       const videoFrame = pendingFrame;
       pendingFrame = null;
       if (!videoFrame) return;
-      try {
-        const canvas = canvasRef.current;
-        if (!canvas || !isCurrent()) return;
-        const width = videoFrame.displayWidth;
-        const height = videoFrame.displayHeight;
-        if (canvas.width !== width || canvas.height !== height) {
-          canvas.width = width;
-          canvas.height = height;
-          setDimensions({ width, height });
-        }
-        if (cachedCanvas !== canvas) {
-          cachedCanvas = canvas;
-          // Opaque backing store skips per-frame alpha compositing in Chromium.
-          cachedContext = canvas.getContext("2d", { alpha: false });
-        }
-        cachedContext?.drawImage(videoFrame, 0, 0);
-        if (!streaming) {
-          streaming = true;
-          setStatus({ kind: "streaming" });
-        }
-      } finally {
-        // VideoFrame holds a GPU buffer; failing to close it stalls the decoder
-        // within a few frames.
-        videoFrame.close();
-      }
+      // VideoFrame holds a GPU buffer; failing to close it stalls the decoder
+      // within a few frames, so it is closed however painting ends.
+      runThenSettle(
+        () => {
+          const canvas = canvasRef.current;
+          if (!canvas || !isCurrent()) return;
+          const width = videoFrame.displayWidth;
+          const height = videoFrame.displayHeight;
+          if (canvas.width !== width || canvas.height !== height) {
+            canvas.width = width;
+            canvas.height = height;
+            setDimensions({ width, height });
+          }
+          if (cachedCanvas !== canvas) {
+            cachedCanvas = canvas;
+            // Opaque backing store skips per-frame alpha compositing in Chromium.
+            cachedContext = canvas.getContext("2d", { alpha: false });
+          }
+          cachedContext?.drawImage(videoFrame, 0, 0);
+          if (!streaming) {
+            streaming = true;
+            setStatus({ kind: "streaming" });
+          }
+        },
+        () => videoFrame.close(),
+      );
     };
 
     const teardownDecoder = () => {
@@ -259,7 +261,7 @@ export function useDeviceVideoStream(input: {
           // displayed at the next browser paint; release superseded GPU buffers.
           pendingFrame?.close();
           pendingFrame = videoFrame;
-          paintRequest ??= requestAnimationFrame(paint);
+          if (paintRequest === null) paintRequest = requestAnimationFrame(paint);
         },
         error: (error) => {
           if (decoder !== next || !isCurrent() || disposed) return;

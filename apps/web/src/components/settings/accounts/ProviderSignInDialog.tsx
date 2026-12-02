@@ -13,6 +13,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type FormEvent,
@@ -114,7 +115,9 @@ function ProviderSignInAttempt(
   const queryClient = useQueryClient();
   const refresh = useRefreshProviderStatusesNow();
   const refreshRef = useRef(refresh);
-  refreshRef.current = refresh;
+  useLayoutEffect(() => {
+    refreshRef.current = refresh;
+  });
 
   const method = PROVIDER_AUTHENTICATION[provider];
   const interactive = method.flow === "interactive";
@@ -248,37 +251,48 @@ function ProviderSignInAttempt(
   }, [checkStatus, running]);
 
   // Anything that did not end in a connected account owes the user the raw output.
-  useEffect(() => {
+  // Adjusted during render rather than in an effect, so the output shows in the
+  // same paint as the phase that calls for it.
+  const [detailsPhase, setDetailsPhase] = useState<SignInPhase | null>(null);
+  if (detailsPhase !== phase) {
+    setDetailsPhase(phase);
     if (phase === "stalled" || phase === "ended" || phase === "failed") setDetailsOpen(true);
-  }, [phase]);
+  }
 
   const { onClose } = props;
   const close = async (retry = false) => {
     if (closingRef.current) return;
     closingRef.current = true;
     setClosing(true);
-    try {
-      await disposeAndCloseTerminalSession({
-        api: readNativeApi(),
-        ...session,
-        requireStructuredClose: true,
-      });
-      await queryClient.invalidateQueries({ queryKey: serverQueryKeys.settings() });
-      if (alive.current) {
-        if (retry) props.onRetry();
-        else onClose();
+    // `.finally` instead of try/finally: React Compiler skips components that use it.
+    await (async () => {
+      try {
+        await disposeAndCloseTerminalSession({
+          api: readNativeApi(),
+          ...session,
+          requireStructuredClose: true,
+        });
+        await queryClient.invalidateQueries({ queryKey: serverQueryKeys.settings() });
+        if (alive.current) {
+          if (retry) props.onRetry();
+          else onClose();
+        }
+      } catch (error) {
+        if (alive.current) {
+          setProblem(
+            error instanceof Error ? error.message : t("settings:signInFlow_unableToClose"),
+          );
+        }
       }
-    } catch (error) {
-      if (alive.current) {
-        setProblem(error instanceof Error ? error.message : t("settings:signInFlow_unableToClose"));
-      }
-    } finally {
+    })().finally(() => {
       closingRef.current = false;
       if (alive.current) setClosing(false);
-    }
+    });
   };
   const closeLatest = useRef(close);
-  closeLatest.current = close;
+  useLayoutEffect(() => {
+    closeLatest.current = close;
+  });
   // The dialog shell closes through whichever attempt is mounted.
   const { closeRef } = props;
   useEffect(() => {

@@ -88,6 +88,7 @@ export function catalogSuggestions(catalog: ProjectCatalog): [CatalogCheckout, C
   const eligible = catalog.checkouts.filter(
     (item) => !item.missing && item.repositoryUrls.length === 1,
   );
+  const excludedPairs = new Set(catalog.excludedPairs);
   for (let i = 0; i < eligible.length; i++)
     for (let j = i + 1; j < eligible.length; j++) {
       const a = eligible[i]!;
@@ -96,7 +97,7 @@ export function catalogSuggestions(catalog: ProjectCatalog): [CatalogCheckout, C
       if (
         !identity ||
         identity !== repositoryIdentity(b.repositoryUrls[0]!) ||
-        catalog.excludedPairs.includes(pairKey(a, b))
+        excludedPairs.has(pairKey(a, b))
       )
         continue;
       if (

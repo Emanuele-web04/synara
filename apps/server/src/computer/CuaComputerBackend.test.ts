@@ -1583,6 +1583,26 @@ describe("Cua native boundary", () => {
     expect(focusedFieldCall).not.toHaveProperty("semantic_only");
   });
 
+  it.each([
+    { nativeRevision: 48, kind: "value_readback", effect: "dispatched-unknown" },
+    { nativeRevision: 49, kind: "window_change", effect: "dispatched-unknown" },
+    { nativeRevision: 49, kind: "value_readback", effect: "verified" },
+  ])(
+    "admits exact typing proof from revision $nativeRevision with $kind",
+    async ({ nativeRevision, kind, effect }) => {
+      const f = fixture({ nativeRevision });
+      const target = await observeMessageField(f);
+      f.actionResult({
+        route: "accessibility",
+        delivery: { mode: "background" },
+        effect: "confirmed",
+        evidence: [{ kind }],
+      });
+
+      expect(await f.backend.typeText("hello", "cua:10:20", target)).toMatchObject({ effect });
+    },
+  );
+
   it.each(["typeText", "setValue"] as const)(
     "preserves native uncertainty when label-based web %s is echoed by AX",
     async (action) => {

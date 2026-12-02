@@ -10,6 +10,12 @@ import {
 } from "./Sidebar.uiState";
 import type { ActivityScopeSelection } from "./SidebarActivityView.logic";
 
+function dispatchStorageEvent(key: string) {
+  const event = new Event("storage");
+  Object.defineProperty(event, "key", { value: key });
+  window.dispatchEvent(event);
+}
+
 describe("Sidebar.uiState", () => {
   let storage = new Map<string, string>();
 
@@ -169,11 +175,6 @@ describe("Sidebar.uiState", () => {
   it("adopts complete external sidebar state and stops observing after unsubscribe", () => {
     const changes: Array<ReturnType<typeof readSidebarUiState>> = [];
     const unsubscribe = subscribeSidebarUiState((state) => changes.push(state));
-    const dispatch = (key: string) => {
-      const event = new Event("storage");
-      Object.defineProperty(event, "key", { value: key });
-      window.dispatchEvent(event);
-    };
     const next = {
       ...readSidebarUiState(),
       activityViewEnabled: true,
@@ -182,12 +183,12 @@ describe("Sidebar.uiState", () => {
       chatThreadListExtraPages: 3,
     };
     window.localStorage.setItem("synara:sidebar-ui:v1", JSON.stringify(next));
-    dispatch("unrelated");
+    dispatchStorageEvent("unrelated");
     expect(changes).toEqual([]);
-    dispatch("synara:sidebar-ui:v1");
+    dispatchStorageEvent("synara:sidebar-ui:v1");
     expect(changes).toEqual([next]);
     unsubscribe();
-    dispatch("synara:sidebar-ui:v1");
+    dispatchStorageEvent("synara:sidebar-ui:v1");
     expect(changes).toEqual([next]);
   });
 

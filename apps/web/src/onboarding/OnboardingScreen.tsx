@@ -5,7 +5,7 @@
 //          bottom edge. Enter triggers the primary action unless focus is on a control.
 // Layer: Web UI layout component
 
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useEffectEvent, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
 import { DialogDescription, DialogTitle } from "~/components/ui/dialog";
@@ -27,11 +27,10 @@ const INTERACTIVE_TARGET =
   "input, textarea, select, button, a, [contenteditable=''], [contenteditable='true'], [role='switch'], [role='checkbox'], [role='textbox'], .xterm";
 
 function usePrimaryOnEnter(action: OnboardingAction | undefined) {
-  const actionRef = useRef(action);
-  actionRef.current = action;
+  const readAction = useEffectEvent(() => action);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      const current = actionRef.current;
+      const current = readAction();
       if (!current || current.disabled || current.busy) return;
       if (event.key !== "Enter" || event.defaultPrevented || event.isComposing) return;
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;

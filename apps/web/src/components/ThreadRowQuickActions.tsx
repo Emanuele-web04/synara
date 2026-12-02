@@ -9,6 +9,11 @@ import { SIDEBAR_TRAILING_ICON_CLASS } from "./sidebarGlyphs";
 import { ThreadArchiveActionButton } from "./ThreadArchiveActionButton";
 import { ThreadPinToggleButton } from "./ThreadPinToggleButton";
 
+function stopActivation(event: MouseEvent) {
+  event.preventDefault();
+  event.stopPropagation();
+}
+
 /** The same pin, archive and completion controls serve local and remote thread rows. */
 export function ThreadRowQuickActions({
   threadId,
@@ -35,10 +40,6 @@ export function ThreadRowQuickActions({
 }) {
   const { t } = useTranslation();
 
-  const stopActivation = (event: MouseEvent) => {
-    event.preventDefault();
-    event.stopPropagation();
-  };
   const doneLabel = isSnoozed
     ? t("workspace:returnNow")
     : isSettled

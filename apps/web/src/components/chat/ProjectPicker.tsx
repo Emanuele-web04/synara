@@ -421,7 +421,7 @@ export const ProjectPicker = memo(function ProjectPicker({
       cancelled = true;
       window.clearTimeout(timeoutId);
     };
-  }, [directoryEntries.length, homeDir, isLoadingDirectories, isProjectSelectionMode, open]);
+  }, [directoryEntries.length, homeDir, isLoadingDirectories, isProjectSelectionMode, open, t]);
 
   const handleSelectActiveFolder = useCallback(
     (folder: ActiveFolderOption) => {

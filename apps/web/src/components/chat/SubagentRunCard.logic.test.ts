@@ -329,6 +329,24 @@ describe("foldSubagentRunWorkEntries", () => {
   });
 });
 
+const collab = (id: string, createdAt: string, rawStatus: string) =>
+  makeActivity({
+    id,
+    createdAt,
+    turnId: "turn-1",
+    kind: rawStatus === "stopped" ? "tool.completed" : "tool.updated",
+    payload: {
+      itemType: "collab_agent_tool_call",
+      status: rawStatus === "stopped" ? "failed" : "inProgress",
+      data: {
+        toolCallId: "same-id",
+        tool: "task",
+        receiverThreadIds: ["same-id"],
+        agentsStates: { "same-id": { status: rawStatus, agentId: "same-id" } },
+      },
+    },
+  });
+
 describe("deriveSubagentRunCard", () => {
   it.each([
     { outcome: "stopped", confirmed: true, phase: "running" },
@@ -374,23 +392,6 @@ describe("deriveSubagentRunCard", () => {
           },
         }),
       ];
-      const collab = (id: string, createdAt: string, rawStatus: string) =>
-        makeActivity({
-          id,
-          createdAt,
-          turnId: "turn-1",
-          kind: rawStatus === "stopped" ? "tool.completed" : "tool.updated",
-          payload: {
-            itemType: "collab_agent_tool_call",
-            status: rawStatus === "stopped" ? "failed" : "inProgress",
-            data: {
-              toolCallId: "same-id",
-              tool: "task",
-              receiverThreadIds: ["same-id"],
-              agentsStates: { "same-id": { status: rawStatus, agentId: "same-id" } },
-            },
-          },
-        });
       const completeHistory = [
         ...history.slice(0, 2),
         collab("launch", startedAt, "running"),
@@ -952,17 +953,15 @@ describe("scanSubagentRunCards", () => {
   });
 });
 
-describe("summarizeRunningAgents", () => {
-  const tasks = (
-    running: Array<
-      Omit<RunningSubagentTasks["running"][number], "resumed"> & { resumed?: boolean }
-    >,
-    trackedKeys: string[] = [],
-  ): RunningSubagentTasks => ({
-    running: running.map((task) => ({ resumed: false, ...task })),
-    trackedKeys: new Set([...trackedKeys, ...running.map((task) => task.toolUseId ?? task.taskId)]),
-  });
+const tasks = (
+  running: Array<Omit<RunningSubagentTasks["running"][number], "resumed"> & { resumed?: boolean }>,
+  trackedKeys: string[] = [],
+): RunningSubagentTasks => ({
+  running: running.map((task) => ({ resumed: false, ...task })),
+  trackedKeys: new Set([...trackedKeys, ...running.map((task) => task.toolUseId ?? task.taskId)]),
+});
 
+describe("summarizeRunningAgents", () => {
   it("adds tasks and child threads that no card shows, once each", () => {
     const folded = foldSubagentRunWorkEntries([
       spawn("launch", launchedAtIso, [{ threadId: "toolu_card", background: true }]),

@@ -153,7 +153,7 @@ function EditProfileDialogContent({
   const { t } = useTranslation();
 
   const [draftName, setDraftName] = useState(name);
-  const [draftHandle, setDraftHandle] = useState(handle.replace(/^@+/, ""));
+  const [draftHandle, setDraftHandle] = useState(() => handle.replace(/^@+/, ""));
   const [draftColor, setDraftColor] = useState(avatarColor);
   const [customAccent, setCustomAccent] = useState(accountProfile?.accentColor != null);
   const [draftAccent, setDraftAccent] = useState(

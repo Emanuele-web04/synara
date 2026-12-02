@@ -1,5 +1,6 @@
 import { remoteUnaryRpc } from "./unaryRpc";
 import { classifyConnectionFailure } from "./failure";
+import { exponentialBackoffMs } from "../backoff";
 import type { RemoteResourcePool } from "./resourcePool";
 import { randomUUID } from "node:crypto";
 import type {
@@ -21,6 +22,7 @@ import type { CachedSessionCredential, DialedSession } from "./dialer";
 
 export const HOST_CONNECTION_WS_PATH_PREFIX = "/ws/remote/";
 export const REMOTE_ATTACHMENT_QUERY = "remoteAttachment";
+const MAX_HOST_RETRY_DELAY_MS = 60_000;
 type Connector = (
   client: WsBootstrapNegotiateInput,
   signal: AbortSignal,
@@ -233,7 +235,7 @@ export class HostConnectionRegistry {
         desired.failures++;
         desired.retryAt =
           failureState === "reconnecting"
-            ? Date.now() + Math.min(30_000, 500 * 2 ** Math.min(desired.failures, 6))
+            ? Date.now() + exponentialBackoffMs(desired.failures, 1_000, MAX_HOST_RETRY_DELAY_MS)
             : 0;
         const view = this.#views.get(hostId);
         if (view) this.#views.set(hostId, { ...view, state: desired.state });

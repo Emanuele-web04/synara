@@ -117,6 +117,9 @@ function terminalContextSignature(contexts: ReadonlyArray<TerminalContextDraft>)
     .join("\u001e");
 }
 
+// Shared fallback so an absent prop keeps one identity across renders (effect deps).
+const EMPTY_MENTION_REFERENCES: ReadonlyArray<ProviderMentionReference> = [];
+
 function mentionReferencesSignature(mentions: ReadonlyArray<ProviderMentionReference>): string {
   return mentions.map((mention) => `${mention.name}\u0000${mention.path}`).join("\u0001");
 }
@@ -963,7 +966,7 @@ function ComposerPromptEditorInner({
   onPaste,
   editorRef,
 }: ComposerPromptEditorInnerProps) {
-  const mentionReferences = mentionReferencesProp ?? [];
+  const mentionReferences = mentionReferencesProp ?? EMPTY_MENTION_REFERENCES;
   const [editor] = useLexicalComposerContext();
   const isEditable = useLexicalEditable();
   const onChangeRef = useRef(onChange);

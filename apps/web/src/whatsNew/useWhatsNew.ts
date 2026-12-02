@@ -83,6 +83,11 @@ export interface UseWhatsNewResult {
  *
  * The dialog is never opened automatically — only via the popout card click.
  */
+// Module scope: React Compiler cannot compile a hook that contains a dynamic import.
+function loadWhatsNewEntries(): Promise<readonly WhatsNewEntry[]> {
+  return import("./entries").then(({ WHATS_NEW_ENTRIES }) => WHATS_NEW_ENTRIES);
+}
+
 export function useWhatsNew(options?: {
   readonly entries?: readonly WhatsNewEntry[];
   readonly currentVersion?: string;
@@ -112,9 +117,12 @@ export function useWhatsNew(options?: {
     let cancelled = false;
     let idleCallbackId: number | null = null;
     const loadEntries = () => {
-      void import("./entries").then(({ WHATS_NEW_ENTRIES }) => {
-        if (!cancelled) setLoadedEntries(WHATS_NEW_ENTRIES);
-      });
+      void loadWhatsNewEntries()
+        .then((entries) => {
+          if (!cancelled) setLoadedEntries(entries);
+        })
+        // A failed chunk load leaves the popout hidden; the next launch tries again.
+        .catch(() => undefined);
     };
     const timeoutId = setTimeout(() => {
       if (typeof requestIdleCallback === "function") {
@@ -159,13 +167,15 @@ export function useWhatsNew(options?: {
   // on the referential identity of initialState/setStorage, which are not
   // guaranteed stable — an identity-driven re-run would loop setStorage.
   const silentBootstrapDoneRef = useRef(false);
+  const silentBootstrapVersion =
+    initialState.kind === "silent-bootstrap" ? initialState.nextLastSeenVersion : null;
   useEffect(() => {
-    if (silentBootstrapDoneRef.current || initialState.kind !== "silent-bootstrap") {
+    if (silentBootstrapDoneRef.current || silentBootstrapVersion === null) {
       return;
     }
     silentBootstrapDoneRef.current = true;
-    setStorage({ lastSeenVersion: initialState.nextLastSeenVersion });
-  }, [initialState, setStorage]);
+    setStorage({ lastSeenVersion: silentBootstrapVersion });
+  }, [silentBootstrapVersion, setStorage]);
 
   const currentEntry: WhatsNewEntry | null =
     initialState.kind === "show" ? initialState.currentEntry : null;

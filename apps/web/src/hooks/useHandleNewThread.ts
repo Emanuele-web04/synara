@@ -73,6 +73,26 @@ export interface NewThreadNavigationOptions {
   search?: (previous: Record<string, unknown>) => Record<string, unknown>;
 }
 
+// Puts back a composer draft that a draft-mapping change or the route swap removed. A
+// draft still present is newer than the snapshot (typed, sent, or re-selected while the
+// navigation settled) and must win, or the composer is rewritten mid-typing.
+const restoreComposerDraft = (threadId: ThreadId, draftState: ComposerThreadDraftState | null) => {
+  if (!draftState) {
+    return;
+  }
+  useComposerDraftStore.setState((state) => {
+    if (state.draftsByThreadId[threadId] !== undefined) {
+      return state;
+    }
+    return {
+      draftsByThreadId: {
+        ...state.draftsByThreadId,
+        [threadId]: draftState,
+      },
+    };
+  });
+};
+
 // Coordinator hand-off threads never mint through this hook, so every caller
 // here is a user-initiated surface: a fresh chat draft minted inside a group
 // container seeds from the group's workerRouting via the same helper the
@@ -161,28 +181,6 @@ export function useHandleNewThread() {
         provider: options.provider,
         instanceId: resolveSelectableProviderInstanceId(settings, options.provider),
         model: defaultModel,
-      });
-    };
-    // Puts back a composer draft that a draft-mapping change or the route swap removed. A
-    // draft still present is newer than the snapshot (typed, sent, or re-selected while the
-    // navigation settled) and must win, or the composer is rewritten mid-typing.
-    const restoreComposerDraft = (
-      threadId: ThreadId,
-      draftState: ComposerThreadDraftState | null,
-    ) => {
-      if (!draftState) {
-        return;
-      }
-      useComposerDraftStore.setState((state) => {
-        if (state.draftsByThreadId[threadId] !== undefined) {
-          return state;
-        }
-        return {
-          draftsByThreadId: {
-            ...state.draftsByThreadId,
-            [threadId]: draftState,
-          },
-        };
       });
     };
     const activateThreadEntryPoint = (threadId: ThreadId) => {

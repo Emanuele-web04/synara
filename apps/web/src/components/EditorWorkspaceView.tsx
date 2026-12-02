@@ -536,12 +536,11 @@ export function EditorWorkspaceView(props: EditorWorkspaceViewProps) {
     publishRailItems(items);
   }, [filesActive, diffActive, searchActive, publishRailItems]);
   useEffect(() => clearRailItems, [clearRailItems]);
+  // Persist outside the state updater: React may run updaters more than once.
   const toggleChatPaneVisible = () => {
-    setChatPaneVisible((previous) => {
-      const next = !previous;
-      storeEditorVisibility(EDITOR_CHAT_PANE_VISIBLE_STORAGE_KEY, next);
-      return next;
-    });
+    const next = !chatPaneVisible;
+    setChatPaneVisible(next);
+    storeEditorVisibility(EDITOR_CHAT_PANE_VISIBLE_STORAGE_KEY, next);
   };
 
   const stopChatPaneResize = () => {
@@ -565,7 +564,10 @@ export function EditorWorkspaceView(props: EditorWorkspaceViewProps) {
     chatPaneResizeStateRef.current = null;
   };
 
-  useEffect(() => stopChatPaneResize, [stopChatPaneResize]);
+  // Unmount-only: a dependency on the per-render `stopChatPaneResize` would end an
+  // in-progress drag on every re-render whenever the component is not compiled.
+  const stopChatPaneResizeOnUnmount = useEffectEvent(stopChatPaneResize);
+  useEffect(() => () => stopChatPaneResizeOnUnmount(), []);
 
   const handleChatPaneResizePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || typeof window === "undefined") {

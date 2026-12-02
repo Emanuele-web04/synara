@@ -347,14 +347,15 @@ describe("composer context budget label", () => {
   );
 });
 
+const cache = (observedModel: string) => ({
+  model: observedModel,
+  observedAt: "2026-10-09T21:29:36.000Z",
+  state: "unknown" as const,
+  source: "request-usage" as const,
+});
+
 describe("observed Claude context budget", () => {
   const model = "claude-haiku-5-5";
-  const cache = (observedModel: string) => ({
-    model: observedModel,
-    observedAt: "2026-10-09T21:29:36.000Z",
-    state: "unknown" as const,
-    source: "request-usage" as const,
-  });
   // Recorded from a live Claude Haiku 5.5 turn: provisional catalog budgets, then the
   // end-of-turn correction, then the next turn's provisional budget again.
   const turnActivities = [
