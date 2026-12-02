@@ -7,17 +7,25 @@ import type { GitHistoryCommit, GitStashEntry } from "@synara/contracts";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { memo } from "react";
 
-import { ArchiveIcon, ChangesIcon } from "~/lib/icons";
+import { ArchiveIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { DiffStat } from "../DiffStatLabel";
+import { GitAuthorAvatar } from "./GitAuthorAvatar";
 import { GitCommitRefBadges } from "./GitCommitRefBadges";
 import { gitGraphLaneColor } from "./gitBranchColors";
+import { splitCommitSubject } from "./gitCommitRowText";
 import {
   GIT_GRAPH_LANE_WIDTH,
   GIT_GRAPH_ROW_HEIGHT,
   type GitGraphLane,
   type GitGraphRow,
 } from "./gitGraphLayout";
+
+/** Height of the day label between two days of commits; shorter than a commit row. */
+export const GIT_HISTORY_DAY_ROW_HEIGHT = 26;
+
+/** Dash pattern of the line from the working-tree row down to the checked-out commit. */
+const WORKING_TREE_DASH = "2 3";
 
 /**
  * Free space a row keeps after its last lane. The svg ends flush with the last lane at
@@ -85,7 +93,11 @@ function rowStyle(columnWidth: number | undefined, graphWidth: number) {
 const COMMIT_ROW_CLASS_NAME =
   "@container flex w-full min-w-0 items-center gap-2 overflow-hidden rounded-md py-0 pl-1 pr-2 text-left";
 
-/** Subject plus the author/time/short-sha column shared by graph and flat rows. */
+/**
+ * Subject plus the author/time column shared by graph and flat rows. The day header above
+ * the rows carries the date, so a row keeps only its clock time; the author is an avatar
+ * (name on hover) and the sha lives in the detail, which leaves the subject the width.
+ */
 function CommitRowSummary(props: {
   commit: GitHistoryCommit;
   authorLabel: string;
@@ -100,6 +112,9 @@ function CommitRowSummary(props: {
   ) => void;
 }) {
   const { commit, onRefContextMenu } = props;
+  const subject = splitCommitSubject(commit.subject);
+  // A merge repeats what its branch already said, so it steps back like the prefix does.
+  const isMerge = commit.parents.length > 1;
   return (
     <>
       <GitCommitRefBadges
@@ -108,15 +123,28 @@ function CommitRowSummary(props: {
         {...(props.remoteNames ? { remoteNames: props.remoteNames } : {})}
         {...(onRefContextMenu ? { onRefContextMenu } : {})}
       />
-      <span className="min-w-0 flex-1 truncate text-ui text-foreground">{commit.subject}</span>
-      <span className="hidden shrink-0 items-center gap-2 text-ui-xs text-muted-foreground @min-[22rem]:flex">
-        <span className="hidden max-w-[8rem] truncate @min-[34rem]:inline">
-          {props.authorLabel}
+      <span className="min-w-0 flex-1 truncate text-ui">
+        {subject.prefix ? (
+          <span className="text-muted-foreground">{`${subject.prefix} `}</span>
+        ) : null}
+        <span className={isMerge ? "text-muted-foreground" : "text-foreground"}>
+          {subject.text}
         </span>
-        <span className="tabular-nums" title={props.dateTimeLabel}>
+        {subject.pullRequest ? (
+          <span className="text-muted-foreground/70">{` #${subject.pullRequest}`}</span>
+        ) : null}
+      </span>
+      <span className="hidden shrink-0 items-center gap-2 text-ui-xs text-muted-foreground @min-[16rem]:flex">
+        <span title={props.authorLabel} className="flex">
+          <GitAuthorAvatar name={props.authorLabel} email={commit.authorEmail} />
+        </span>
+        <span
+          data-git-row-time=""
+          className="min-w-[3.25rem] text-right tabular-nums"
+          title={props.dateTimeLabel}
+        >
           {props.timeLabel}
         </span>
-        <span className="font-mono">{commit.shortSha}</span>
       </span>
     </>
   );
@@ -139,6 +167,8 @@ export const GitGraphCommitRow = memo(function GitGraphCommitRow(props: {
     event: ReactMouseEvent,
   ) => void;
   onContextMenu?: (commit: GitHistoryCommit, event: ReactMouseEvent) => void;
+  /** The working-tree row sits directly above: a dashed line runs down into this dot. */
+  workingTreeAbove?: boolean;
 }) {
   const { commit, row } = props;
   const height = GIT_GRAPH_ROW_HEIGHT;
@@ -214,6 +244,15 @@ export const GitGraphCommitRow = memo(function GitGraphCommitRow(props: {
             d={`M ${commitX} 0 L ${commitX} ${mid}`}
             stroke={color}
             strokeWidth={2}
+            fill="none"
+          />
+        ) : props.workingTreeAbove ? (
+          <path
+            data-git-working-tree-link=""
+            d={`M ${commitX} 0 L ${commitX} ${mid}`}
+            stroke={color}
+            strokeWidth={2}
+            strokeDasharray={WORKING_TREE_DASH}
             fill="none"
           />
         ) : null}
@@ -337,13 +376,15 @@ export const GitStashRow = memo(function GitStashRow(props: {
 });
 
 /**
- * Pseudo-commit row for the working tree: same shape as a commit row so it sits at
- * the top of the list, but with a change icon instead of a graph dot and no author,
- * date, or sha.
+ * The one pseudo-commit row for uncommitted work, staged and unstaged together. Its dot is
+ * hollow and dashed (nothing is committed yet) and sits on the checked-out commit's lane;
+ * when that commit is the next row, a dashed line joins them. Staging happens in the
+ * detail, which switches between the two scopes.
  */
 export const GitWorkingTreeRow = memo(function GitWorkingTreeRow(props: {
   label: string;
-  fileCount: number;
+  /** "2 staged · 1 unstaged": what the row holds, in one muted line after the label. */
+  summary: string;
   additions: number;
   deletions: number;
   selected: boolean;
@@ -351,10 +392,17 @@ export const GitWorkingTreeRow = memo(function GitWorkingTreeRow(props: {
   onContextMenu?: (event: ReactMouseEvent) => void;
   /** Graph column width, so the text of every row starts at the same place. */
   columnWidth?: number;
+  /** Lane and colour of the checked-out commit; the dot sits on the first lane without one. */
+  headLane: { lane: number; color: number } | null;
+  /** The checked-out commit follows below (with at most a day label between). */
+  linkedToHead: boolean;
 }) {
-  // The working-tree row has no lanes of its own; its icon sits in the first lane
-  // column and the label follows immediately, like a one-lane commit row.
-  const gutterWidth = props.columnWidth ?? GIT_GRAPH_LANE_WIDTH;
+  const height = GIT_GRAPH_ROW_HEIGHT;
+  const mid = height / 2;
+  const lane = props.headLane?.lane ?? 0;
+  const color = gitGraphLaneColor(props.headLane?.color ?? 0);
+  const svgWidth = gitGraphLaneWidth(lane + 1);
+  const x = laneCenter(lane, GIT_GRAPH_LANE_WIDTH);
   return (
     <button
       type="button"
@@ -362,28 +410,120 @@ export const GitWorkingTreeRow = memo(function GitWorkingTreeRow(props: {
       onContextMenu={props.onContextMenu}
       aria-pressed={props.selected}
       title={props.label}
-      style={rowStyle(props.columnWidth, props.columnWidth ?? GIT_GRAPH_LANE_WIDTH)}
+      style={rowStyle(props.columnWidth, svgWidth)}
       className={cn(
         COMMIT_ROW_CLASS_NAME,
-        // The working-tree rows are few and act like buttons; commit rows are a long
-        // list, where a pointer cursor on every row reads as noise.
+        // The working-tree row acts like a button; commit rows are a long list, where a
+        // pointer cursor on every row reads as noise.
         "cursor-pointer",
         props.selected ? "bg-sidebar-accent" : "hover:bg-sidebar-accent/60",
       )}
     >
-      <span
-        style={{ width: gutterWidth }}
-        className="flex shrink-0 items-center justify-center text-muted-foreground"
+      <svg
+        width={svgWidth}
+        height={height}
+        viewBox={`0 0 ${svgWidth} ${height}`}
+        className="shrink-0"
+        aria-hidden="true"
       >
-        <ChangesIcon className="size-3.5" aria-hidden="true" />
+        {props.linkedToHead ? (
+          <path
+            data-git-working-tree-link=""
+            d={`M ${x} ${mid + 4.6} L ${x} ${height}`}
+            stroke={color}
+            strokeWidth={2}
+            strokeDasharray={WORKING_TREE_DASH}
+            fill="none"
+          />
+        ) : null}
+        <circle
+          data-git-working-tree-dot=""
+          cx={x}
+          cy={mid}
+          r={4.2}
+          fill="var(--color-background)"
+          stroke={color}
+          strokeWidth={1.5}
+          strokeDasharray="2.4 1.8"
+        />
+      </svg>
+      <span className="min-w-0 flex-1 truncate text-ui">
+        <span className="font-medium text-foreground">{props.label}</span>
+        <span className="text-ui-xs text-muted-foreground">{`  ${props.summary}`}</span>
       </span>
-      <span className="min-w-0 flex-1 truncate text-ui font-medium text-foreground">
+      <DiffStat
+        additions={props.additions}
+        deletions={props.deletions}
+        className="shrink-0 text-ui-xs"
+      />
+    </button>
+  );
+});
+
+/**
+ * The label between two days of commits. The lanes that cross from the day above into the
+ * day below are drawn straight through it, so the graph never breaks at a day boundary.
+ */
+export const GitDayHeaderRow = memo(function GitDayHeaderRow(props: {
+  label: string;
+  /** Lanes leaving the last commit above (`outputLanes`); empty above the first commit. */
+  lanes: ReadonlyArray<GitGraphLane>;
+  /** Graph column width, so the label starts where the commit subjects do. */
+  columnWidth?: number;
+  /** The working-tree row is above and the checked-out commit below: keep their dashed link. */
+  workingTreeLink?: { lane: number; color: number } | null;
+  /** A text filter shows flat rows with no graph; the label then starts at the row edge. */
+  flat?: boolean;
+}) {
+  const height = GIT_HISTORY_DAY_ROW_HEIGHT;
+  const laneWidth = GIT_GRAPH_LANE_WIDTH;
+  const link = props.workingTreeLink ?? null;
+  const laneCount = Math.max(props.lanes.length, link ? link.lane + 1 : 0, 1);
+  const svgWidth = gitGraphLaneWidth(laneCount);
+  return (
+    <div
+      role="presentation"
+      data-git-day-header={props.label}
+      style={{
+        ...rowStyle(props.columnWidth, gitGraphSvgWidth(laneCount)),
+        height,
+      }}
+      className="flex w-full min-w-0 items-end gap-2 overflow-hidden py-0 pr-2 pl-1"
+    >
+      {props.flat ? null : (
+        <svg
+          width={svgWidth}
+          height={height}
+          viewBox={`0 0 ${svgWidth} ${height}`}
+          className="shrink-0"
+          aria-hidden="true"
+        >
+          {props.lanes
+            .map((lane, column) => ({ x: laneCenter(column, laneWidth), color: lane.color }))
+            .map((segment) => (
+              <path
+                key={`day-lane-${segment.x}`}
+                d={`M ${segment.x} 0 L ${segment.x} ${height}`}
+                stroke={gitGraphLaneColor(segment.color)}
+                strokeWidth={2}
+                fill="none"
+              />
+            ))}
+          {link ? (
+            <path
+              data-git-working-tree-link=""
+              d={`M ${laneCenter(link.lane, laneWidth)} 0 L ${laneCenter(link.lane, laneWidth)} ${height}`}
+              stroke={gitGraphLaneColor(link.color)}
+              strokeWidth={2}
+              strokeDasharray={WORKING_TREE_DASH}
+              fill="none"
+            />
+          ) : null}
+        </svg>
+      )}
+      <span className="min-w-0 truncate pb-1 text-ui-2xs font-medium tracking-wide text-muted-foreground uppercase">
         {props.label}
       </span>
-      <span className="hidden shrink-0 items-center gap-2 text-ui-xs text-muted-foreground @min-[22rem]:flex">
-        <span className="tabular-nums">{props.fileCount}</span>
-        <DiffStat additions={props.additions} deletions={props.deletions} />
-      </span>
-    </button>
+    </div>
   );
 });

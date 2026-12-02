@@ -35,12 +35,8 @@ import { readNativeApi } from "~/nativeApi";
 import { contextMenuGroup, type ContextMenuGroupChild } from "~/lib/contextMenuGroup";
 import { GitCommitIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
-import {
-  formatHistoryTimestamp,
-  formatShortDateTimestamp,
-  formatShortTimestamp,
-} from "~/timestampFormat";
-import { t, useTranslation } from "~/i18n";
+import { calendarDayOf, formatShortDateTimestamp, formatShortTimestamp } from "~/timestampFormat";
+import { useTranslation } from "~/i18n";
 import { Alert } from "../../ui/alert";
 import { Button } from "../../ui/button";
 import { toastManager } from "../../ui/toast";
@@ -53,7 +49,9 @@ import { GitDeleteStashDialog } from "./GitDeleteStashDialog";
 import { GitStashDialog, type GitStashScope } from "./GitStashDialog";
 import { useGitCommitActions } from "./useGitCommitActions";
 import {
+  GIT_HISTORY_DAY_ROW_HEIGHT,
   GitCommitFlatRow,
+  GitDayHeaderRow,
   GitGraphCommitRow,
   GitStashRow,
   GitWorkingTreeRow,
@@ -68,7 +66,12 @@ import {
   defaultBranchNamesFor,
 } from "./gitHistorySelection";
 import { useGitHistoryBranchSelection } from "./useGitHistoryBranchSelection";
-import { GIT_GRAPH_ROW_HEIGHT, layoutGitGraph } from "./gitGraphLayout";
+import {
+  GIT_GRAPH_ROW_HEIGHT,
+  layoutGitGraph,
+  type GitGraphLane,
+  type GitGraphRow,
+} from "./gitGraphLayout";
 
 type GitHistorySelection =
   | { kind: "commit"; sha: string }
@@ -76,9 +79,37 @@ type GitHistorySelection =
   | { kind: "stash"; sha: string };
 
 type GitHistoryEntry =
-  | { kind: "workingTree"; scope: "staged" | "unstaged" }
+  | { kind: "workingTree" }
   | { kind: "stash"; stash: GitStashEntry }
-  | { kind: "commit"; commit: GitHistoryCommit };
+  | {
+      kind: "day";
+      /** The first commit of the day: a day can repeat in a rebased walk, a commit cannot. */
+      firstSha: string;
+      label: string;
+      lanes: ReadonlyArray<GitGraphLane>;
+      workingTreeLink: { lane: number; color: number } | null;
+    }
+  | { kind: "commit"; commit: GitHistoryCommit; workingTreeAbove: boolean };
+
+function historyEntryKey(entry: GitHistoryEntry): string {
+  switch (entry.kind) {
+    case "commit":
+      return entry.commit.sha;
+    case "stash":
+      return `stash:${entry.stash.sha}`;
+    case "day":
+      return `day:${entry.firstSha}`;
+    case "workingTree":
+      return "workingTree";
+  }
+}
+
+/** The checked-out commit: decorated `HEAD`, or carrying the checked-out branch. */
+function isCheckedOutCommit(commit: GitHistoryCommit): boolean {
+  return commit.refs.some(
+    (ref) => ref.kind === "head" || (ref.kind === "branch" && ref.checkedOut === true),
+  );
+}
 
 /**
  * Push target for a local branch: the branch's configured upstream remote, else origin,
@@ -110,7 +141,7 @@ export function GitHistoryPanel(props: {
   theme: "light" | "dark";
   className?: string;
 }) {
-  const { t } = useTranslation();
+  const { t, formatLocale } = useTranslation();
   const { settings } = useAppSettings();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [search, setSearch] = useState("");
@@ -361,7 +392,7 @@ export function GitHistoryPanel(props: {
   const unstagedStats = unstagedStatsQuery.data ?? null;
   const stagedStats = stagedStatsQuery.data ?? null;
   const stashesQuery = useQuery(gitStashListQueryOptions({ cwd: viewCwd }));
-  const stashes = stashesQuery.data?.stashes ?? [];
+  const stashes = useMemo(() => stashesQuery.data?.stashes ?? [], [stashesQuery.data]);
 
   // Pages are offset-based, so a commit landing between two page reads shifts the
   // later pages and repeats entries; flatten by sha to keep one row per commit.
@@ -433,35 +464,84 @@ export function GitHistoryPanel(props: {
     selectedBranches.length !== defaultBranchSelection.length ||
     selectedBranches.some((name, index) => name !== defaultBranchSelection[index]);
 
-  // One flat list so the virtualizer can place the pseudo-commit rows and the real
-  // history on the same fixed row height. A text filter hides the working tree rows,
-  // which cannot match a commit query.
-  const entries = useMemo<ReadonlyArray<GitHistoryEntry>>(() => {
-    const workingTreeEntries: GitHistoryEntry[] = isSearching
-      ? []
-      : [
-          ...(unstagedStats && unstagedStats.fileCount > 0
-            ? [{ kind: "workingTree" as const, scope: "unstaged" as const }]
-            : []),
-          ...(stagedStats && stagedStats.fileCount > 0
-            ? [{ kind: "workingTree" as const, scope: "staged" as const }]
-            : []),
-        ];
-    // A text filter hides the stash rows for the same reason as the working-tree rows:
-    // their message is not part of the commit search.
-    const stashEntries: GitHistoryEntry[] = isSearching
-      ? []
-      : stashes.map((stash) => ({ kind: "stash" as const, stash }));
-    return [
-      ...workingTreeEntries,
-      ...stashEntries,
-      ...visibleCommits.map((commit) => ({ kind: "commit" as const, commit })),
-    ];
-  }, [isSearching, stagedStats, stashes, unstagedStats, visibleCommits]);
+  // Staged and unstaged work share one row; the detail switches between the two scopes.
+  const workingTree = useMemo(() => {
+    const stagedCount = stagedStats?.fileCount ?? 0;
+    const unstagedCount = unstagedStats?.fileCount ?? 0;
+    if (stagedCount + unstagedCount === 0) return null;
+    return {
+      stagedCount,
+      unstagedCount,
+      additions: (stagedStats?.additions ?? 0) + (unstagedStats?.additions ?? 0),
+      deletions: (stagedStats?.deletions ?? 0) + (unstagedStats?.deletions ?? 0),
+    };
+  }, [stagedStats, unstagedStats]);
 
+  const headRow = useMemo(() => {
+    const head = commits.find(isCheckedOutCommit);
+    return head ? (rowBySha.get(head.sha) ?? null) : null;
+  }, [commits, rowBySha]);
+
+  // One flat list for the virtualizer: the working-tree row, the stashes, and the commits
+  // with a label row wherever the day changes. A text filter hides the working tree and the
+  // stashes, whose text is not part of the commit search.
+  const entries = useMemo<ReadonlyArray<GitHistoryEntry>>(() => {
+    const result: GitHistoryEntry[] = [];
+    const showWorkingTree = !isSearching && workingTree !== null;
+    if (showWorkingTree) result.push({ kind: "workingTree" });
+    if (!isSearching) {
+      for (const stash of stashes) result.push({ kind: "stash", stash });
+    }
+    // The dashed link only joins the working tree to the checked-out commit when that commit
+    // is the very next one; a stash or another branch's tip in between would cross it.
+    const linkToHead =
+      showWorkingTree &&
+      stashes.length === 0 &&
+      headRow !== null &&
+      visibleCommits[0]?.sha === headRow.sha;
+    const now = new Date();
+    let previousDayKey: string | null = null;
+    let previousRow: GitGraphRow | undefined;
+    visibleCommits.forEach((commit, index) => {
+      const day = calendarDayOf(commit.committedAt, now, formatLocale);
+      if (day.key !== previousDayKey) {
+        previousDayKey = day.key;
+        result.push({
+          kind: "day",
+          firstSha: commit.sha,
+          label:
+            day.daysAgo === 0
+              ? t("git:historyDayToday")
+              : day.daysAgo === 1
+                ? t("git:historyDayYesterday")
+                : day.label,
+          lanes: isSearching ? [] : (previousRow?.outputLanes ?? []),
+          workingTreeLink:
+            index === 0 && linkToHead && headRow
+              ? { lane: headRow.lane, color: headRow.color }
+              : null,
+        });
+      }
+      result.push({ kind: "commit", commit, workingTreeAbove: index === 0 && linkToHead });
+      previousRow = rowBySha.get(commit.sha);
+    });
+    return result;
+  }, [formatLocale, headRow, isSearching, rowBySha, stashes, t, visibleCommits, workingTree]);
+
+  // Keyed by entry, so inserting a day label or the working-tree row recomputes the offsets
+  // below it instead of reusing the previous list's positions by index.
+  const getEntryKey = useCallback(
+    (index: number) => {
+      const entry = entries[index];
+      return entry ? historyEntryKey(entry) : index;
+    },
+    [entries],
+  );
   const virtualizer = useVirtualizer({
     count: entries.length,
-    estimateSize: () => GIT_GRAPH_ROW_HEIGHT,
+    estimateSize: (index) =>
+      entries[index]?.kind === "day" ? GIT_HISTORY_DAY_ROW_HEIGHT : GIT_GRAPH_ROW_HEIGHT,
+    getItemKey: getEntryKey,
     getScrollElement: () => scrollRef.current,
     overscan: 16,
     initialRect: { height: 320, width: 0 },
@@ -474,28 +554,28 @@ export function GitHistoryPanel(props: {
     ? (stashes.find((stash) => stash.sha === selectedStash) ?? null)
     : null;
 
-  // The staged and unstaged pseudo-commit rows stash their own scope. The dialog asks
-  // for the stash title; only a staged stash offers "include unstaged".
+  // The working-tree row stashes either scope that has files. The dialog asks for the
+  // stash title; only a staged stash offers "include unstaged".
   const showWorkingTreeContextMenu = useCallback(
-    async (scope: GitStashScope, event: ReactMouseEvent) => {
+    async (event: ReactMouseEvent) => {
       event.preventDefault();
       const api = readNativeApi();
-      if (!api) return;
+      if (!api || !workingTree) return;
       const action = await api.contextMenu.show(
         [
-          {
-            id: "stash-changes" as const,
-            label:
-              scope === "staged"
-                ? t("git:historyStashStagedChanges")
-                : t("git:historyStashUnstagedChanges"),
-          },
+          ...(workingTree.unstagedCount > 0
+            ? [{ id: "stash-unstaged" as const, label: t("git:historyStashUnstagedChanges") }]
+            : []),
+          ...(workingTree.stagedCount > 0
+            ? [{ id: "stash-staged" as const, label: t("git:historyStashStagedChanges") }]
+            : []),
         ],
         { x: event.clientX, y: event.clientY },
       );
-      if (action === "stash-changes") setStashScope(scope);
+      if (action === "stash-unstaged") setStashScope("unstaged");
+      else if (action === "stash-staged") setStashScope("staged");
     },
-    [t],
+    [t, workingTree],
   );
 
   // Branch and tag chips open the same kind of actions the branch picker offers;
@@ -744,17 +824,12 @@ export function GitHistoryPanel(props: {
         return null;
       if (current.kind === "stash" && next.kind === "stash" && current.sha === next.sha)
         return null;
-      if (
-        current.kind === "workingTree" &&
-        next.kind === "workingTree" &&
-        current.scope === next.scope
-      )
-        return null;
+      // One row holds both scopes, so a second click closes it whichever scope is shown.
+      if (current.kind === "workingTree" && next.kind === "workingTree") return null;
       return next;
     });
   }, []);
 
-  const hiddenBranchCount = Math.max(0, candidateNames.length - selectedBranches.length);
   const refreshing = historyQuery.isFetching && !historyQuery.isFetchingNextPage;
 
   // A chip's push/pull open the same GitBranchActionDialog the commit-row ref menu opens,
@@ -816,7 +891,6 @@ export function GitHistoryPanel(props: {
         branchColors={branchColors}
         droppedBranch={branchSelection.dropped}
         branchBudget={GIT_HISTORY_BRANCH_BUDGET}
-        hiddenBranchCount={hiddenBranchCount}
         onToggleBranch={branchSelection.toggle}
         onShowOnlyBranch={branchSelection.showOnly}
         onHideRestBranches={branchSelection.hideRest}
@@ -877,19 +951,21 @@ export function GitHistoryPanel(props: {
             {virtualizer.getVirtualItems().map((item) => {
               const entry = entries[item.index];
               if (!entry) return null;
-              const key =
-                entry.kind === "commit"
-                  ? entry.commit.sha
-                  : entry.kind === "stash"
-                    ? `stash:${entry.stash.sha}`
-                    : entry.scope;
               return (
                 <div
-                  key={key}
+                  key={item.key}
                   className="absolute left-0 top-0 w-full"
                   style={{ transform: `translateY(${item.start}px)` }}
                 >
-                  {entry.kind === "stash" ? (
+                  {entry.kind === "day" ? (
+                    <GitDayHeaderRow
+                      label={entry.label}
+                      lanes={entry.lanes}
+                      columnWidth={graphColumnWidthValue}
+                      workingTreeLink={entry.workingTreeLink}
+                      flat={isSearching}
+                    />
+                  ) : entry.kind === "stash" ? (
                     <GitStashRow
                       stash={entry.stash}
                       columnWidth={graphColumnWidthValue}
@@ -900,6 +976,7 @@ export function GitHistoryPanel(props: {
                   ) : entry.kind === "commit" ? (
                     renderCommitRow({
                       commit: entry.commit,
+                      workingTreeAbove: entry.workingTreeAbove,
                       columnWidth: graphColumnWidthValue,
                       isSearching,
                       row: rowBySha.get(entry.commit.sha),
@@ -910,16 +987,40 @@ export function GitHistoryPanel(props: {
                       onRefContextMenu: showRefContextMenu,
                       onCommitContextMenu: showCommitContextMenu,
                     })
-                  ) : (
-                    renderWorkingTreeRow({
-                      scope: entry.scope,
-                      columnWidth: graphColumnWidthValue,
-                      stats: entry.scope === "staged" ? stagedStats : unstagedStats,
-                      selection,
-                      onSelect: selectEntry,
-                      onContextMenu: showWorkingTreeContextMenu,
-                    })
-                  )}
+                  ) : workingTree ? (
+                    <GitWorkingTreeRow
+                      label={t("git:historyUncommittedChanges")}
+                      summary={[
+                        workingTree.stagedCount > 0
+                          ? t("git:historyWorkingTreeStagedCount", {
+                              value0: workingTree.stagedCount,
+                            })
+                          : null,
+                        workingTree.unstagedCount > 0
+                          ? t("git:historyWorkingTreeUnstagedCount", {
+                              value0: workingTree.unstagedCount,
+                            })
+                          : null,
+                      ]
+                        .filter((part) => part !== null)
+                        .join(" · ")}
+                      additions={workingTree.additions}
+                      deletions={workingTree.deletions}
+                      columnWidth={graphColumnWidthValue}
+                      headLane={headRow ? { lane: headRow.lane, color: headRow.color } : null}
+                      linkedToHead={entries.some(
+                        (candidate) => candidate.kind === "commit" && candidate.workingTreeAbove,
+                      )}
+                      selected={selection?.kind === "workingTree"}
+                      onSelect={() =>
+                        selectEntry({
+                          kind: "workingTree",
+                          scope: workingTree.unstagedCount > 0 ? "unstaged" : "staged",
+                        })
+                      }
+                      onContextMenu={(event) => void showWorkingTreeContextMenu(event)}
+                    />
+                  ) : null}
                 </div>
               );
             })}
@@ -970,9 +1071,9 @@ export function GitHistoryPanel(props: {
         />
       ) : selection?.kind === "workingTree" ? (
         <GitWorkingTreeDetail
-          key={selection.scope}
           cwd={viewCwd}
           scope={selection.scope}
+          onScopeChange={(scope) => setSelection({ kind: "workingTree", scope })}
           theme={props.theme}
           expanded={detailExpanded}
           onToggleExpanded={() => setDetailExpanded((current) => !current)}
@@ -1034,32 +1135,9 @@ export function GitHistoryPanel(props: {
   );
 }
 
-function renderWorkingTreeRow(input: {
-  scope: "staged" | "unstaged";
-  columnWidth: number;
-  stats: { additions: number; deletions: number; fileCount: number } | null;
-  selection: GitHistorySelection | null;
-  onSelect: (next: GitHistorySelection) => void;
-  onContextMenu: (scope: GitStashScope, event: ReactMouseEvent) => void;
-}) {
-  return (
-    <GitWorkingTreeRow
-      columnWidth={input.columnWidth}
-      label={
-        input.scope === "staged" ? t("git:historyStagedChanges") : t("git:historyUnstagedChanges")
-      }
-      fileCount={input.stats?.fileCount ?? 0}
-      additions={input.stats?.additions ?? 0}
-      deletions={input.stats?.deletions ?? 0}
-      selected={input.selection?.kind === "workingTree" && input.selection.scope === input.scope}
-      onSelect={() => input.onSelect({ kind: "workingTree", scope: input.scope })}
-      onContextMenu={(event) => input.onContextMenu(input.scope, event)}
-    />
-  );
-}
-
 function renderCommitRow(input: {
   commit: GitHistoryCommit;
+  workingTreeAbove: boolean;
   columnWidth: number;
   isSearching: boolean;
   row: ReturnType<typeof layoutGitGraph>["rows"][number] | undefined;
@@ -1071,7 +1149,8 @@ function renderCommitRow(input: {
   onCommitContextMenu: (commit: GitHistoryCommit, event: ReactMouseEvent) => void;
 }) {
   const committedAt = input.commit.committedAt;
-  const timeLabel = formatHistoryTimestamp(committedAt, input.timestampFormat);
+  // The day label above the row carries the date, so the row keeps the clock time only.
+  const timeLabel = formatShortTimestamp(committedAt, input.timestampFormat);
   const dateTimeLabel = formatShortDateTimestamp(committedAt, input.timestampFormat);
   if (input.isSearching || input.row === undefined) {
     return (
@@ -1093,6 +1172,7 @@ function renderCommitRow(input: {
     <GitGraphCommitRow
       commit={input.commit}
       row={input.row}
+      workingTreeAbove={input.workingTreeAbove}
       columnWidth={input.columnWidth}
       selected={input.selection?.kind === "commit" && input.selection.sha === input.commit.sha}
       onSelect={(sha) => input.onSelect({ kind: "commit", sha })}

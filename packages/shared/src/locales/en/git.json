@@ -488,5 +488,19 @@
   "historyBranchFilter": "Filter branches",
   "historyBranchFilterSearch": "Filter branches by name",
   "historyBranchFilterNoMatches": "No branches match this filter.",
-  "historyBranchFilterCountShort": "{{value0}}"
+  "historyBranchFilterCountShort": "{{value0}}",
+  "historyDayToday": "Today",
+  "historyDayYesterday": "Yesterday",
+  "historyUncommittedChanges": "Uncommitted changes",
+  "historyWorkingTreeStagedCount": "{{value0}} staged",
+  "historyWorkingTreeUnstagedCount": "{{value0}} unstaged",
+  "historyBranchScopeAll": "All branches",
+  "historyBranchOnly": "Only",
+  "historyLocalBranches": "Local branches",
+  "historyBranchTrackedBadgeTitle": "Local branch {{value0}}, at the same commit as {{value1}}",
+  "historyActionCheckout": "Check out",
+  "historyActionCherryPick": "Cherry-pick",
+  "historyActionRevert": "Revert",
+  "historyActionBranch": "Branch…",
+  "historyWorkingTreeScope": "Which changes to show"
 }

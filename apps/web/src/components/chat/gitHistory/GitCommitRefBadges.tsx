@@ -104,8 +104,24 @@ export function GitCommitRefBadges(props: {
     ),
     props.remoteNames ?? [],
   );
-  const visible = ordered.slice(0, maxVisible);
-  const overflowCount = Math.max(0, ordered.length - maxVisible);
+  // A local branch and its remote copy on the same commit are one fact ("main is pushed"),
+  // so a capped row shows one chip: the remote folds into the local chip as a globe mark.
+  // An uncapped list (the commit detail) keeps every ref, each with its own menu.
+  const foldTrackedRemotes = Number.isFinite(maxVisible);
+  const trackedRemoteByLocal = new Map<string, string>();
+  const folded = ordered.filter((ref) => {
+    if (!foldTrackedRemotes || ref.kind !== "remote") return true;
+    const shortName = resolveRefChipLabel(ref, props.remoteNames ?? []);
+    if (shortName === ref.name) return true;
+    const local = ordered.find(
+      (candidate) => candidate.kind === "branch" && candidate.name === shortName,
+    );
+    if (!local || trackedRemoteByLocal.has(local.name)) return true;
+    trackedRemoteByLocal.set(local.name, ref.name);
+    return false;
+  });
+  const visible = folded.slice(0, maxVisible);
+  const overflowCount = Math.max(0, folded.length - maxVisible);
 
   return (
     <span className={cn("flex shrink-0 items-center gap-1", props.className)}>
@@ -115,6 +131,8 @@ export function GitCommitRefBadges(props: {
         const isRemote = ref.kind === "remote";
         const Icon = isTag ? TagIcon : isRemote ? GlobeIcon : GitBranchIcon;
         const isCheckedOutBranch = ref.kind === "branch" && ref.checkedOut;
+        const trackedRemote =
+          ref.kind === "branch" ? trackedRemoteByLocal.get(ref.name) : undefined;
         const label = isHead
           ? t("git:historyHeadBadge")
           : resolveRefChipLabel(ref, props.remoteNames ?? []);
@@ -136,13 +154,18 @@ export function GitCommitRefBadges(props: {
             title={
               isHead
                 ? t("git:historyHeadBadgeTitle")
-                : isCheckedOutBranch
-                  ? t("git:historyHeadBranchTitle", { value0: ref.name })
-                  : isTag
-                    ? t("git:historyTagBadgeTitle", { value0: ref.name })
-                    : isRemote
-                      ? t("git:historyRemoteBadgeTitle", { value0: ref.name })
-                      : t("git:historyBranchBadgeTitle", { value0: ref.name })
+                : trackedRemote
+                  ? t("git:historyBranchTrackedBadgeTitle", {
+                      value0: ref.name,
+                      value1: trackedRemote,
+                    })
+                  : isCheckedOutBranch
+                    ? t("git:historyHeadBranchTitle", { value0: ref.name })
+                    : isTag
+                      ? t("git:historyTagBadgeTitle", { value0: ref.name })
+                      : isRemote
+                        ? t("git:historyRemoteBadgeTitle", { value0: ref.name })
+                        : t("git:historyBranchBadgeTitle", { value0: ref.name })
             }
             className={cn(
               // Grows with the pane so widening the dock reveals more of the name; the
@@ -164,6 +187,13 @@ export function GitCommitRefBadges(props: {
           >
             <Icon className="size-2.5 shrink-0" aria-hidden="true" />
             <span className="truncate">{label}</span>
+            {trackedRemote ? (
+              <GlobeIcon
+                data-git-ref-tracked={trackedRemote}
+                className="size-2.5 shrink-0 opacity-70"
+                aria-hidden="true"
+              />
+            ) : null}
             {isCheckedOutBranch ? (
               <span className="shrink-0 text-ui-xs font-bold opacity-75" aria-hidden="true">
                 {t("git:historyHeadBadge")}
@@ -175,7 +205,7 @@ export function GitCommitRefBadges(props: {
       {overflowCount > 0 ? (
         <span
           className="shrink-0 text-ui-xs text-muted-foreground"
-          title={ordered
+          title={folded
             .slice(maxVisible)
             .map((ref) => (ref.kind === "head" ? t("git:historyHeadBadge") : ref.name))
             .join("\n")}

@@ -1,6 +1,6 @@
 // FILE: GitWorkingTreeDetail.tsx
-// Purpose: Detail pane for the synthetic working-tree rows in the history list: the
-//          staged or unstaged patch, folded per file, with no commit metadata or actions.
+// Purpose: Detail pane for the working-tree row in the history list: the staged or
+//          unstaged patch (switched in the header), folded per file, with stage/unstage.
 // Layer: Git history UI
 
 import type { FileDiffMetadata } from "@pierre/diffs/react";
@@ -29,11 +29,14 @@ import { IconButton } from "../../ui/icon-button";
 import { PanelStateMessage } from "../PanelStateMessage";
 import { DiffStat } from "../DiffStatLabel";
 import { Skeleton } from "../../ui/skeleton";
+import { SegmentedPicker } from "../../SegmentedPicker";
 import { GitDiffFileList } from "./GitDiffFileList";
 
 export function GitWorkingTreeDetail(props: {
   cwd: string | null;
   scope: "staged" | "unstaged";
+  /** One row holds both scopes; the header switches between them. */
+  onScopeChange: (scope: "staged" | "unstaged") => void;
   theme: "light" | "dark";
   /** True while the details take the whole pane instead of sharing it with the list. */
   expanded: boolean;
@@ -92,15 +95,22 @@ export function GitWorkingTreeDetail(props: {
     [renderable],
   );
   const stats = useMemo(() => summarizeFileDiffStats(files), [files]);
-  const title =
-    props.scope === "staged" ? t("git:historyStagedChanges") : t("git:historyUnstagedChanges");
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex min-w-0 items-center gap-2 border-b border-border/70 px-2 py-2">
-        <span className="min-w-0 flex-1 truncate text-ui-lg font-medium text-foreground">
-          {title}
-        </span>
+        <SegmentedPicker
+          ariaLabel={t("git:historyWorkingTreeScope")}
+          size="sm"
+          value={props.scope}
+          onValueChange={props.onScopeChange}
+          options={[
+            { value: "unstaged", label: t("git:historyUnstagedChanges") },
+            { value: "staged", label: t("git:historyStagedChanges") },
+          ]}
+          className="w-auto min-w-0"
+        />
+        <span className="min-w-0 flex-1" />
         {files.length > 0 ? (
           <span className="flex shrink-0 items-center gap-2 text-ui-xs text-muted-foreground">
             <span>{t("git:historyChangedFiles", { value0: files.length })}</span>

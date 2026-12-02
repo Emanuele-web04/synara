@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  calendarDayOf,
   formatDayAwareTimestamp,
   formatHistoryTimestamp,
   formatShortTimestamp,
@@ -115,5 +116,23 @@ describe("formatHistoryTimestamp", () => {
       year: "numeric",
     }).format(new Date(isoDate));
     expect(formatHistoryTimestamp(isoDate, "24-hour", now)).toBe(date);
+  });
+});
+
+describe("calendarDayOf", () => {
+  const now = new Date(2026, 2, 17, 0, 30); // Tuesday, March 17 2026, 00:30 local
+
+  it("groups by local calendar day and counts days back from now", () => {
+    const lateYesterday = calendarDayOf(localIso(2026, 2, 16, 23, 59), now);
+    expect(lateYesterday.key).toBe("2026-03-16");
+    expect(lateYesterday.daysAgo).toBe(1);
+    expect(calendarDayOf(localIso(2026, 2, 17, 0, 1), now).daysAgo).toBe(0);
+  });
+
+  it("adds the year to the label only when it differs from now", () => {
+    const sameYear = calendarDayOf(localIso(2026, 0, 5, 12, 0), now, "en-US");
+    const lastYear = calendarDayOf(localIso(2025, 11, 30, 12, 0), now, "en-US");
+    expect(sameYear.label).not.toContain("2026");
+    expect(lastYear.label).toContain("2025");
   });
 });

@@ -8,11 +8,7 @@ import { Fragment, useMemo, type MouseEvent as ReactMouseEvent } from "react";
 
 import type { GitHistoryCommit } from "@synara/contracts";
 import { useAppSettings } from "~/appSettings";
-import {
-  getRenderablePatch,
-  sortFileDiffsByPath,
-  summarizeFileDiffStats,
-} from "~/lib/diffRendering";
+import { getRenderablePatch, sortFileDiffsByPath } from "~/lib/diffRendering";
 import { gitCommitDiffQueryOptions } from "~/lib/gitReactQuery";
 import {
   EllipsisIcon,
@@ -26,17 +22,36 @@ import { formatShortDateTimestamp } from "~/timestampFormat";
 import { useTranslation } from "~/i18n";
 import { PanelStateMessage } from "../PanelStateMessage";
 import { ComposerPickerMenuPopup } from "../ComposerPickerMenuPopup";
-import { DiffStat } from "../DiffStatLabel";
 import { DiffTruncationWarning } from "../../DiffTruncationWarning";
 import { CopyTextButton } from "../../ui/copyTextButton";
 import { IconButton } from "../../ui/icon-button";
 import { Menu, MenuItem, MenuSeparator, MenuTrigger } from "../../ui/menu";
 import { Skeleton } from "../../ui/skeleton";
+import { Button } from "../../ui/button";
+import { GitAuthorAvatar } from "./GitAuthorAvatar";
 import { GitCommitRefBadges } from "./GitCommitRefBadges";
+import { splitCommitSubject } from "./gitCommitRowText";
 import { GitDiffFileList } from "./GitDiffFileList";
 import { type GitCommitActionId, type GitCommitActions } from "./useGitCommitActions";
 
 const COMMIT_ACTION_ICON_CLASS_NAME = "size-3.5 shrink-0 text-muted-foreground";
+
+/** The buttons under the commit header, first one primary; the rest stay in the menu. */
+const PRIMARY_COMMIT_ACTIONS: ReadonlyArray<{
+  id: GitCommitActionId;
+  labelKey:
+    | "git:historyActionCheckout"
+    | "git:historyActionCherryPick"
+    | "git:historyActionRevert"
+    | "git:historyActionBranch";
+  /** Hidden until the pane is wide enough for a fourth button. */
+  wideOnly?: boolean;
+}> = [
+  { id: "checkout", labelKey: "git:historyActionCheckout" },
+  { id: "cherry-pick", labelKey: "git:historyActionCherryPick" },
+  { id: "revert", labelKey: "git:historyActionRevert" },
+  { id: "create-branch", labelKey: "git:historyActionBranch", wideOnly: true },
+];
 
 export function GitCommitDetail(props: {
   cwd: string | null;
@@ -66,6 +81,7 @@ export function GitCommitDetail(props: {
   const author = commit?.authorName.trim() ?? "";
   const authorEmail = commit?.authorEmail.trim() ?? "";
   const committedAt = commit?.committedAt ?? "";
+  const subject = useMemo(() => (commit ? splitCommitSubject(commit.subject) : null), [commit]);
   // The header already shows the subject (the message's first line); the rest of the
   // message is real commit data, so show it instead of dropping it.
   const messageBody = useMemo(() => {
@@ -82,7 +98,6 @@ export function GitCommitDetail(props: {
     () => (renderable?.kind === "files" ? sortFileDiffsByPath(renderable.files) : []),
     [renderable],
   );
-  const stats = useMemo(() => summarizeFileDiffStats(files), [files]);
 
   const actionsMenu = (
     <Menu>
@@ -119,56 +134,28 @@ export function GitCommitDetail(props: {
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="@container flex min-w-0 items-start gap-2 border-b border-border/70 px-2 py-2">
-        <div className="min-w-0 flex-1">
-          {commit ? (
-            <p className="min-w-0 truncate text-ui-lg font-medium text-foreground">
-              {commit.subject}
-            </p>
-          ) : (
-            <Skeleton className="h-5 w-2/3 rounded-full" />
-          )}
-          <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1.5 text-ui-xs text-muted-foreground">
-            {commit ? (
-              <GitCommitRefBadges
-                commit={commit}
-                // The detail pane has the room and is where a reader checks every ref on a
-                // commit, so it never summarises them into a "+N".
-                maxVisible={Number.POSITIVE_INFINITY}
-                {...(props.remoteNames ? { remoteNames: props.remoteNames } : {})}
-                {...(props.onRefContextMenu ? { onRefContextMenu: props.onRefContextMenu } : {})}
-              />
+      <div className="@container flex min-w-0 flex-col gap-2 border-b border-border/70 px-2.5 pt-2 pb-2.5">
+        <div className="flex min-w-0 items-start gap-2">
+          <div className="min-w-0 flex-1">
+            {subject?.prefix ? (
+              <p className="truncate font-mono text-ui-xs text-muted-foreground">
+                {subject.prefix}
+              </p>
             ) : null}
-            <span className="inline-flex items-center gap-1 font-mono">
-              {commit?.shortSha ?? props.sha.slice(0, 7)}
-              <CopyTextButton
-                text={props.sha}
-                label={t("git:historyCommitSha")}
-                iconOnly
-                className="size-5"
-              />
-            </span>
-            {author ? (
-              <span className="min-w-0 truncate" title={authorEmail || undefined}>
-                {authorEmail
-                  ? t("git:historyAuthorWithEmail", { value0: author, value1: authorEmail })
-                  : author}
-              </span>
-            ) : null}
-            {committedAt ? (
-              <span className="tabular-nums">
-                {formatShortDateTimestamp(committedAt, settings.timestampFormat)}
-              </span>
-            ) : null}
-            {files.length > 0 ? (
-              <span className="inline-flex items-center gap-1">
-                <span>{t("git:historyChangedFiles", { value0: files.length })}</span>
-                <DiffStat additions={stats.additions} deletions={stats.deletions} />
-              </span>
-            ) : null}
+            {commit && subject ? (
+              <p
+                title={commit.subject}
+                className="line-clamp-2 text-ui-lg font-semibold break-words text-foreground"
+              >
+                {subject.text}
+                {subject.pullRequest ? (
+                  <span className="font-normal text-muted-foreground">{` #${subject.pullRequest}`}</span>
+                ) : null}
+              </p>
+            ) : (
+              <Skeleton className="h-5 w-2/3 rounded-full" />
+            )}
           </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-0.5">
           <IconButton
             variant="ghost"
             size="icon-xs"
@@ -182,6 +169,77 @@ export function GitCommitDetail(props: {
               <Maximize2 className="size-3.5" />
             )}
           </IconButton>
+        </div>
+
+        <div className="flex min-w-0 items-center gap-1.5 text-ui-xs text-muted-foreground">
+          {author ? (
+            <>
+              <GitAuthorAvatar name={author} email={authorEmail} />
+              <span
+                className="min-w-0 truncate text-foreground/90"
+                title={
+                  authorEmail
+                    ? t("git:historyAuthorWithEmail", { value0: author, value1: authorEmail })
+                    : undefined
+                }
+              >
+                {author}
+              </span>
+            </>
+          ) : null}
+          {committedAt ? (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="shrink-0 tabular-nums">
+                {formatShortDateTimestamp(committedAt, settings.timestampFormat)}
+              </span>
+            </>
+          ) : null}
+          <span className="inline-flex shrink-0 items-center gap-0.5 rounded-sm bg-muted/60 py-px pr-0.5 pl-1.5 font-mono text-foreground/90 ml-auto">
+            {commit?.shortSha ?? props.sha.slice(0, 7)}
+            <CopyTextButton
+              text={props.sha}
+              label={t("git:historyCommitSha")}
+              iconOnly
+              className="size-5"
+            />
+          </span>
+        </div>
+
+        {commit && commit.refs.length > 0 ? (
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <GitCommitRefBadges
+              commit={commit}
+              // The detail pane has the room and is where a reader checks every ref on a
+              // commit, so it never summarises them into a "+N".
+              maxVisible={Number.POSITIVE_INFINITY}
+              className="min-w-0 shrink flex-wrap"
+              {...(props.remoteNames ? { remoteNames: props.remoteNames } : {})}
+              {...(props.onRefContextMenu ? { onRefContextMenu: props.onRefContextMenu } : {})}
+            />
+          </div>
+        ) : null}
+
+        {/* The everyday actions stay one click away; the menu keeps the full list. */}
+        <div className="flex min-w-0 items-center gap-1.5">
+          {PRIMARY_COMMIT_ACTIONS.map((action, index) => (
+            <Button
+              key={action.id}
+              type="button"
+              size="xs"
+              variant={index === 0 ? "default" : "outline"}
+              disabled={!commit || commitActions.pending}
+              title={commitActions.items.find((item) => item.id === action.id)?.label}
+              className={action.wideOnly ? "hidden @min-[30rem]:inline-flex" : undefined}
+              onClick={() => {
+                if (commit) void commitActions.run(commit, action.id);
+              }}
+            >
+              {action.id === "checkout" ? <GitCommitIcon className="size-3.5" /> : null}
+              {t(action.labelKey)}
+            </Button>
+          ))}
+          <span className="min-w-0 flex-1" />
           {actionsMenu}
         </div>
       </div>

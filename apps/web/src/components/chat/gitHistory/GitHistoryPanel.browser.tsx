@@ -1,7 +1,7 @@
 // FILE: GitHistoryPanel.browser.tsx
-// Purpose: Exercises the Git Graph panel's interactive paths: the remote-branch
-//          checkout confirmation, the commit detail maximize toggle, and the commit
-//          and ref context menus.
+// Purpose: Exercises the Git Graph panel's interactive paths: the branch list behind the
+//          header's scope button, day labels, the working-tree row, commit search, the
+//          remote-branch checkout confirmation, the detail maximize toggle, and the menus.
 // Layer: Browser UI test
 
 import "../../../index.css";
@@ -9,7 +9,7 @@ import "../../../index.css";
 import { DEFAULT_SERVER_SETTINGS_VIEW, type GitHistoryCommit } from "@synara/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { serverQueryKeys } from "~/lib/serverReactQuery";
 
@@ -98,12 +98,43 @@ const commit: GitHistoryCommit = {
 
 const clients: QueryClient[] = [];
 
-/** The chip at the head of the bar; the promotion test reads its data attribute. */
-function headChipName(): string | null {
-  return (
-    document.querySelector('[data-testid^="branch-chip-"]')?.getAttribute("data-branch-chip") ??
-    null
+/** The branch scope button's text: the first walked branch and the "+N" for the rest. */
+function branchScopeText(): string | null {
+  return document.querySelector("[data-git-branch-scope]")?.textContent ?? null;
+}
+
+/** Opens the branch list from the header's scope button. */
+async function openBranchList() {
+  await page.getByRole("button", { name: "Filter branches" }).click();
+  await vi.waitFor(() =>
+    expect(document.querySelector('[role="group"][aria-label="Filter branches"]')).not.toBeNull(),
   );
+}
+
+/** A row of the open branch list. */
+async function branchRow(name: string): Promise<HTMLElement> {
+  return vi.waitFor(() => {
+    const element = document.querySelector<HTMLElement>(`[data-branch-checklist-item="${name}"]`);
+    expect(element).not.toBeNull();
+    return element!;
+  });
+}
+
+/** Right-clicks a row of the open branch list, which opens the branch menu. */
+async function rightClickBranchRow(name: string) {
+  const row = await branchRow(name);
+  row.dispatchEvent(
+    new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }),
+  );
+}
+
+/** The names listed in the open branch list, in order. */
+function listedBranchNames(): Array<string | null> {
+  return Array.from(
+    document.querySelectorAll(
+      '[role="group"][aria-label="Filter branches"] [data-branch-checklist-item]',
+    ),
+  ).map((item) => item.getAttribute("data-branch-checklist-item"));
 }
 
 interface BranchFixture {
@@ -460,13 +491,14 @@ describe("GitHistoryPanel", () => {
         expect.objectContaining({ refs: ["main", "origin/main"] }),
       ),
     );
-    await expect
-      .element(page.getByText("2 of 24 in the graph · 2 branches not shown"))
-      .toBeVisible();
+    // The scope button names the first branch and counts the rest.
+    await vi.waitFor(() => expect(branchScopeText()).toBe("main+1"));
+    await openBranchList();
+    await expect.element(page.getByText("2 of 24 in the graph")).toBeVisible();
     await screen.unmount();
   });
 
-  it("toggles a branch chip into the walk", async () => {
+  it("toggles a branch into the walk from the branch list", async () => {
     setBranches([
       { name: "main", current: true, isDefault: true },
       { name: "feature/x" },
@@ -474,7 +506,7 @@ describe("GitHistoryPanel", () => {
     ]);
     const screen = await mount();
 
-    // The ring inside the chip toggles just this branch.
+    await openBranchList();
     await page.getByRole("button", { name: "Toggle feature/x in the graph" }).click();
 
     await vi.waitFor(() =>
@@ -482,10 +514,11 @@ describe("GitHistoryPanel", () => {
         expect.objectContaining({ refs: ["feature/x", "main", "origin/main"] }),
       ),
     );
+    await vi.waitFor(() => expect(branchScopeText()).toContain("+2"));
     await screen.unmount();
   });
 
-  it("shows only one branch when its chip body is clicked", async () => {
+  it("shows only one branch from a row's Only button", async () => {
     setBranches([
       { name: "main", current: true, isDefault: true },
       { name: "feature/x" },
@@ -493,8 +526,10 @@ describe("GitHistoryPanel", () => {
     ]);
     const screen = await mount();
 
-    // The chip body (not the ring) narrows the graph to that branch alone.
-    await page.getByRole("button", { name: "feature/x", exact: true }).click();
+    await openBranchList();
+    // "Only" takes the row's trailing column while the pointer is on the row.
+    await page.elementLocator(await branchRow("feature/x")).hover();
+    await page.getByRole("button", { name: "Only", exact: true }).click();
 
     await vi.waitFor(() =>
       expect(harness.listCommitHistory).toHaveBeenLastCalledWith(
@@ -504,7 +539,7 @@ describe("GitHistoryPanel", () => {
     await screen.unmount();
   });
 
-  it("drops remote chips and remote refs when the switch turns off", async () => {
+  it("drops remote branches and remote refs when the switch turns off", async () => {
     setBranches([
       { name: "main", current: true, isDefault: true },
       { name: "feature/x" },
@@ -512,65 +547,38 @@ describe("GitHistoryPanel", () => {
     ]);
     const screen = await mount();
 
-    await expect.element(page.getByRole("button", { name: "origin/main" })).toBeVisible();
-    await page.getByRole("button", { name: "Show remote branches" }).click();
+    await openBranchList();
+    await branchRow("origin/main");
+    await page.getByRole("switch", { name: "Show remote branches" }).click();
 
     await vi.waitFor(() =>
       expect(harness.listCommitHistory).toHaveBeenLastCalledWith(
         expect.objectContaining({ refs: ["main"], includeRemoteBranches: false }),
       ),
     );
-    await expect.element(page.getByRole("button", { name: "origin/main" })).not.toBeInTheDocument();
-    await screen.unmount();
-  });
-
-  it("shows only the branch chosen from a chip's context menu", async () => {
-    setBranches([
-      { name: "main", current: true, isDefault: true },
-      { name: "feature/x" },
-      { name: "origin/main", isRemote: true, remoteName: "origin" },
-    ]);
-    harness.contextMenuShow.mockResolvedValue("branch-show-only");
-    const screen = await mount();
-
-    await page.getByTestId("branch-chip-feature/x").click({ button: "right" });
-
     await vi.waitFor(() =>
-      expect(harness.listCommitHistory).toHaveBeenLastCalledWith(
-        expect.objectContaining({ refs: ["feature/x"] }),
-      ),
+      expect(document.querySelector('[data-branch-checklist-item="origin/main"]')).toBeNull(),
     );
     await screen.unmount();
   });
 
-  it("opens the chip bar's menu from a filter row and keeps the row free of an inline action", async () => {
+  it("opens the branch menu from a list row and runs the row it returns", async () => {
     setBranches([{ name: "main", current: true, isDefault: true }, { name: "feature/x" }]);
     harness.contextMenuShow.mockResolvedValue("branch-show-only");
     const screen = await mount();
 
-    await page.getByRole("button", { name: "Filter branches" }).click();
-    const row = await vi.waitFor(() => {
-      const element = document.querySelector('[data-branch-checklist-item="feature/x"]');
-      expect(element).not.toBeNull();
-      return element!;
-    });
-    // No inline "Only" button: the row's actions live in the menu.
-    expect(row.querySelector("button[title='Show only this branch']")).toBeNull();
-
-    row.dispatchEvent(
-      new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }),
-    );
+    await openBranchList();
+    await rightClickBranchRow("feature/x");
 
     await vi.waitFor(() => {
       const ids = harness.contextMenuShow.mock.calls
         .at(-1)?.[0]
         ?.map((item: { id: string }) => item.id);
-      // Same menu as the chip, so the selection rows are all present and in order.
+      // The selection rows are all present and in order.
       expect(ids).toContain("branch-show-only");
       expect(ids.indexOf("branch-show-only")).toBeLessThan(ids.indexOf("branch-hide-rest"));
       expect(ids.indexOf("branch-hide-rest")).toBeLessThan(ids.indexOf("branch-show-all"));
     });
-    // The chosen row narrows the graph to that branch, same as from the chip.
     await vi.waitFor(() =>
       expect(harness.listCommitHistory).toHaveBeenLastCalledWith(
         expect.objectContaining({ refs: ["feature/x"] }),
@@ -579,29 +587,25 @@ describe("GitHistoryPanel", () => {
     await screen.unmount();
   });
 
-  it("marks remote chips with a globe and leaves local chips plain", async () => {
+  it("lists local and remote branches under their own headings", async () => {
     setBranches([
       { name: "main", current: true, isDefault: true },
       { name: "origin/main", isRemote: true, remoteName: "origin" },
     ]);
     const screen = await mount();
 
-    const remoteChip = await vi.waitFor(() => {
-      const chip = document.querySelector('[data-testid="branch-chip-origin/main"]');
-      expect(chip).not.toBeNull();
-      return chip as HTMLElement;
-    });
-    const localChip = document.querySelector<HTMLElement>('[data-testid="branch-chip-main"]')!;
-    // The globe sits in the chip body, the button that narrows the graph to this branch.
-    // Central icons render as a masked, aria-hidden span, so the slot is the icon marker.
-    const remoteBody = remoteChip.querySelector("button[title='Show only this']")!;
-    const localBody = localChip.querySelector("button[title='Show only this']")!;
-    expect(remoteBody.querySelector('[data-slot="central-icon"]')).not.toBeNull();
-    expect(localBody.querySelector('[data-slot="central-icon"]')).toBeNull();
+    await openBranchList();
+    const remoteRow = await branchRow("origin/main");
+    const localRow = await branchRow("main");
+    // Each row sits in the section its heading names, and a remote row drops `origin/`.
+    expect(localRow.parentElement?.firstElementChild?.textContent).toBe("Local branches");
+    expect(remoteRow.parentElement?.firstElementChild?.textContent).toBe("Remote branches");
+    expect(remoteRow.textContent).toContain("main");
+    expect(remoteRow.textContent).not.toContain("origin/");
     await screen.unmount();
   });
 
-  it("pushes and pulls the current branch from its chip context menu", async () => {
+  it("pushes and pulls the current branch from its row's context menu", async () => {
     harness.listBranches.mockResolvedValue({
       branches: [
         {
@@ -619,11 +623,16 @@ describe("GitHistoryPanel", () => {
     harness.contextMenuShow.mockResolvedValue("branch-pull");
     const screen = await mount();
 
-    await page.getByTestId("branch-chip-main").click({ button: "right" });
+    await openBranchList();
+    await rightClickBranchRow("main");
 
-    const ids = contextMenuIds(
-      harness.contextMenuShow.mock.calls.at(-1)![0] as readonly MenuItemLike[],
-    );
+    const ids = await vi.waitFor(() => {
+      const items = harness.contextMenuShow.mock.calls.at(-1)?.[0] as
+        | readonly MenuItemLike[]
+        | undefined;
+      expect(items).toBeDefined();
+      return contextMenuIds(items!);
+    });
     expect(ids.indexOf("branch-pull")).toBeGreaterThanOrEqual(0);
     expect(ids.indexOf("branch-pull")).toBeLessThan(ids.indexOf("branch-push"));
     expect(ids.indexOf("branch-push")).toBeLessThan(ids.indexOf("branch-show-only"));
@@ -644,7 +653,7 @@ describe("GitHistoryPanel", () => {
     await screen.unmount();
   });
 
-  it("hides pull on a chip that is not the current branch, and still runs its push", async () => {
+  it("hides pull on a row that is not the current branch, and still runs its push", async () => {
     setBranches([
       { name: "main", current: true, isDefault: true },
       { name: "feature/x" },
@@ -653,14 +662,18 @@ describe("GitHistoryPanel", () => {
     harness.contextMenuShow.mockResolvedValue("branch-push");
     const screen = await mount();
 
-    await page.getByTestId("branch-chip-feature/x").click({ button: "right" });
+    await openBranchList();
+    await rightClickBranchRow("feature/x");
 
-    const ids = contextMenuIds(
-      harness.contextMenuShow.mock.calls.at(-1)![0] as readonly MenuItemLike[],
-    );
+    const ids = await vi.waitFor(() => {
+      const items = harness.contextMenuShow.mock.calls.at(-1)?.[0] as
+        | readonly MenuItemLike[]
+        | undefined;
+      expect(items).toBeDefined();
+      return contextMenuIds(items!);
+    });
     // Pull only runs on the current branch; push opens for any local branch, as in the
     // commit row's ref menu. The selection rows stay.
-    expect(ids).not.toContain("branch-pull");
     expect(ids).toEqual(["branch-push", "branch-show-only", "branch-hide-rest", "branch-show-all"]);
 
     // The row must do what it says: choosing it opens the push dialog for that branch.
@@ -668,24 +681,30 @@ describe("GitHistoryPanel", () => {
     await screen.unmount();
   });
 
-  it("offers neither push nor pull on a remote chip", async () => {
+  it("offers neither push nor pull on a remote row", async () => {
     setBranches([
       { name: "main", current: true, isDefault: true },
       { name: "origin/main", isRemote: true, remoteName: "origin" },
     ]);
     harness.contextMenuShow.mockResolvedValue(undefined);
-    await mount();
+    const screen = await mount();
 
-    await page.getByTestId("branch-chip-origin/main").click({ button: "right" });
+    await openBranchList();
+    await rightClickBranchRow("origin/main");
 
-    const ids = contextMenuIds(
-      harness.contextMenuShow.mock.calls.at(-1)![0] as readonly MenuItemLike[],
-    );
+    const ids = await vi.waitFor(() => {
+      const items = harness.contextMenuShow.mock.calls.at(-1)?.[0] as
+        | readonly MenuItemLike[]
+        | undefined;
+      expect(items).toBeDefined();
+      return contextMenuIds(items!);
+    });
     // A remote ref is not something this checkout pushes; only the selection rows apply.
     expect(ids).toEqual(["branch-show-only", "branch-hide-rest", "branch-show-all"]);
+    await screen.unmount();
   });
 
-  it("drops the least relevant branch over the budget and says so on its chip", async () => {
+  it("drops the least relevant branch over the budget and says so on its row", async () => {
     const added = Array.from({ length: 24 }, (_value, index) => `a${index + 1}`);
     setBranches([
       { name: "main", current: true, isDefault: true },
@@ -694,6 +713,7 @@ describe("GitHistoryPanel", () => {
     ]);
     const screen = await mount();
 
+    await openBranchList();
     // The default selects main + origin/main; a1..a22 fill the budget of 24.
     for (const name of added.slice(0, 22)) {
       await page.getByRole("button", { name: `Toggle ${name} in the graph` }).click();
@@ -705,14 +725,16 @@ describe("GitHistoryPanel", () => {
     // The 25th add drops a22, the least relevant already-selected branch.
     await page.getByRole("button", { name: "Toggle a23 in the graph" }).click();
 
-    await expect.element(page.getByTestId("branch-chip-a22")).toHaveTextContent("removed · max 24");
+    await vi.waitFor(async () =>
+      expect((await branchRow("a22")).textContent).toContain("removed · max 24"),
+    );
     await expect
       .element(page.getByRole("button", { name: "Toggle a23 in the graph" }))
       .toHaveAttribute("aria-pressed", "true");
     await screen.unmount();
   });
 
-  it("resets the chips to the smart selection and disables the button", async () => {
+  it("resets the branch list to the smart selection and disables the button", async () => {
     setBranches([
       { name: "main", current: true, isDefault: true },
       { name: "feature/x" },
@@ -720,6 +742,7 @@ describe("GitHistoryPanel", () => {
     ]);
     const screen = await mount();
 
+    await openBranchList();
     const reset = page.getByRole("button", { name: "Reset" });
     // The default is already the smart selection, so there is nothing to undo.
     await expect.element(reset).toBeDisabled();
@@ -734,19 +757,17 @@ describe("GitHistoryPanel", () => {
 
     await reset.click();
     // The earlier key for the smart selection is still cached, so the pane reuses it
-    // instead of refetching; assert the chips and the count, which are what the reader sees.
+    // instead of refetching; assert the rows and the count, which are what the reader sees.
     await expect
       .element(page.getByRole("button", { name: "Toggle feature/x in the graph" }))
       .toHaveAttribute("aria-pressed", "false");
-    await expect
-      .element(page.getByText("2 of 24 in the graph · 1 branches not shown"))
-      .toBeVisible();
+    await expect.element(page.getByText("2 of 24 in the graph")).toBeVisible();
     await expect.element(reset).toBeDisabled();
     await screen.unmount();
   });
 
-  it("gives a chip the same colour as its line in the graph", async () => {
-    // Two unselected branches sit before feature/x in candidate order, so a chip coloured by
+  it("gives a branch row the same colour as its line in the graph", async () => {
+    // Two unselected branches sit before feature/x in candidate order, so a row coloured by
     // candidate position would hand feature/x a different hue than the lane it draws.
     setBranches([
       { name: "main", current: true, isDefault: true },
@@ -791,6 +812,7 @@ describe("GitHistoryPanel", () => {
     });
     const screen = await mount();
 
+    await openBranchList();
     await page.getByRole("button", { name: "Toggle feature/x in the graph" }).click();
     await vi.waitFor(() =>
       expect(harness.listCommitHistory).toHaveBeenLastCalledWith(
@@ -800,23 +822,25 @@ describe("GitHistoryPanel", () => {
       ),
     );
 
-    const chip = document.querySelector<HTMLElement>('[data-testid="branch-chip-feature/x"]')!;
-    const chipRing = chip.querySelector<HTMLElement>("[data-branch-ring]")!;
-    const graphDot = document.querySelector<SVGCircleElement>(
-      `[data-git-graph-dot="${featureSha}"]`,
-    )!;
+    const row = await branchRow("feature/x");
+    const ring = row.querySelector<HTMLElement>("[data-branch-ring]")!;
+    const graphDot = await vi.waitFor(() => {
+      const dot = document.querySelector<SVGCircleElement>(`[data-git-graph-dot="${featureSha}"]`);
+      expect(dot).not.toBeNull();
+      return dot!;
+    });
     // The checkbox's inner square paints the branch colour. The ring names the palette
     // variable and the lane resolves it, so compare the resolved values instead of strings.
-    const chipColor = chipRing.style.boxShadow.split("px ").at(-1);
+    const ringColor = ring.style.boxShadow.split("px ").at(-1);
     const probe = document.createElement("span");
-    probe.style.color = chipColor!;
+    probe.style.color = ringColor!;
     document.body.appendChild(probe);
     expect(getComputedStyle(probe).color).toBe(getComputedStyle(graphDot).fill);
     probe.remove();
     await screen.unmount();
   });
 
-  it("keeps the graph scroll position when the chip selection changes", async () => {
+  it("keeps the graph scroll position when the branch selection changes", async () => {
     setBranches([{ name: "main", current: true, isDefault: true }, { name: "feature/x" }]);
     const many = Array.from({ length: 60 }, (_value, index) => ({
       ...commit,
@@ -837,6 +861,7 @@ describe("GitHistoryPanel", () => {
     scroller.dispatchEvent(new Event("scroll"));
     await vi.waitFor(() => expect(scroller.scrollTop).toBe(20 * GIT_GRAPH_ROW_HEIGHT));
 
+    await openBranchList();
     await page.getByRole("button", { name: "Toggle feature/x in the graph" }).click();
 
     // The new walk keeps the previous pages rendered while it loads, so the list never
@@ -853,9 +878,9 @@ describe("GitHistoryPanel", () => {
     await screen.unmount();
   });
 
-  it("keeps the chip order stable while the graph scrolls", async () => {
-    // Reordering chips by what is on screen was tried and dropped: the bar moved under the
-    // pointer while scrolling. The candidate order is what the reader learns.
+  it("keeps the branch scope label stable while the graph scrolls", async () => {
+    // Naming the scope by what is on screen would move the header under the pointer while
+    // scrolling; it names the walked selection instead.
     setBranches([
       { name: "main", current: true, isDefault: true },
       { name: "a1" },
@@ -877,19 +902,19 @@ describe("GitHistoryPanel", () => {
     harness.listCommitHistory.mockResolvedValue({ commits, hasMore: false });
     const screen = await mount();
 
-    await vi.waitFor(() => expect(headChipName()).toBe("main"));
+    await vi.waitFor(() => expect(branchScopeText()).toBe("main"));
 
     const scroller = document.querySelector<HTMLElement>("[data-git-history-scroll]")!;
     scroller.scrollTop = scroller.scrollHeight;
     scroller.dispatchEvent(new Event("scroll"));
     await new Promise((resolve) => setTimeout(resolve, 200));
-    expect(headChipName()).toBe("main");
+    expect(branchScopeText()).toBe("main");
     await screen.unmount();
   });
 
-  it("never scrolls the chip row sideways, and lists every branch in the filter menu", async () => {
-    // 26 branches: far more than a chip row can hold. The row stays one line with no
-    // horizontal scroll; the filter menu is the vertical, scrolling list of all of them.
+  it("keeps the header to one row and lists every branch in the branch list", async () => {
+    // 26 branches: the header never grows a chip row for them; the branch list is the
+    // vertical, scrolling list of all of them.
     setBranches([
       { name: "main", current: true, isDefault: true },
       ...Array.from({ length: 24 }, (_value, index) => ({
@@ -899,36 +924,20 @@ describe("GitHistoryPanel", () => {
     ]);
     const screen = await mount();
 
-    await page.getByRole("button", { name: "Filter branches" }).click();
+    const scope = await vi.waitFor(() => {
+      const element = document.querySelector<HTMLElement>("[data-git-branch-scope]");
+      expect(element).not.toBeNull();
+      return element!;
+    });
+    const header = scope.parentElement!;
+    expect(header.getBoundingClientRect().height).toBeLessThan(2 * GIT_GRAPH_ROW_HEIGHT);
+    await openBranchList();
     const checklist = document.querySelector('[role="group"][aria-label="Filter branches"]')!;
-    expect(checklist).not.toBeNull();
     expect(checklist.querySelectorAll("[data-branch-checklist-item]").length).toBe(26);
-    const strip = document.querySelector<HTMLElement>("[data-chip-row]")!.parentElement!;
-    expect(getComputedStyle(strip).overflowX).not.toBe("auto");
-    expect(document.querySelectorAll("[data-chip-row]").length).toBe(1);
     await screen.unmount();
   });
 
-  it("toggles a branch from the filter menu with the same ring as a chip", async () => {
-    setBranches([{ name: "main", current: true, isDefault: true }, { name: "feature/x" }]);
-    const screen = await mount();
-
-    await page.getByRole("button", { name: "Filter branches" }).click();
-    const item = document.querySelector<HTMLElement>(
-      '[data-branch-checklist-item="feature/x"] button[aria-pressed]',
-    )!;
-    item.click();
-
-    await vi.waitFor(() =>
-      expect(harness.listCommitHistory).toHaveBeenLastCalledWith(
-        expect.objectContaining({ refs: ["feature/x", "main"] }),
-      ),
-    );
-    await expect.element(page.getByTestId("branch-chip-feature/x")).toBeVisible();
-    await screen.unmount();
-  });
-
-  it("filters the filter-menu rows without touching the selection or the walk", async () => {
+  it("filters the branch-list rows without touching the selection or the walk", async () => {
     setBranches([
       { name: "main", current: true, isDefault: true },
       { name: "alpha" },
@@ -939,33 +948,22 @@ describe("GitHistoryPanel", () => {
     await vi.waitFor(() => expect(harness.listCommitHistory).toHaveBeenCalled());
     const walksBeforeFilter = harness.listCommitHistory.mock.calls.length;
 
-    await page.getByRole("button", { name: "Filter branches" }).click();
-    const checklist = () =>
-      document.querySelector<HTMLElement>('[role="group"][aria-label="Filter branches"]')!;
-    const listedNames = () =>
-      Array.from(checklist().querySelectorAll("[data-branch-checklist-item]")).map((item) =>
-        item.getAttribute("data-branch-checklist-item"),
-      );
-    expect(listedNames()).toHaveLength(4);
+    await openBranchList();
+    expect(listedBranchNames()).toHaveLength(4);
 
     // Case-insensitive substring: "ALPH" still keeps alpha.
     await page.getByLabelText("Filter branches by name").fill("ALPH");
-    expect(listedNames()).toEqual(["alpha"]);
-    expect(checklist().querySelectorAll("[data-branch-checklist-item]").length).toBe(1);
+    expect(listedBranchNames()).toEqual(["alpha"]);
 
     // Filtering is local view state: the selection and the graph walk are untouched.
     expect(harness.listCommitHistory.mock.calls.length).toBe(walksBeforeFilter);
     const rowToggle = (name: string) =>
-      checklist().querySelector(`[data-branch-checklist-item="${name}"] button[aria-pressed]`);
+      document.querySelector(`[data-branch-checklist-item="${name}"] button[aria-pressed]`);
     await vi.waitFor(() => expect(rowToggle("alpha")).not.toBeNull());
     expect(rowToggle("alpha")!.getAttribute("aria-pressed")).toBe("false");
     // main is selected but hidden by the filter: filtering only hides rows.
     expect(rowToggle("main")).toBeNull();
-    expect(
-      document
-        .querySelector('[data-branch-chip="main"] button[aria-pressed]')
-        ?.getAttribute("aria-pressed"),
-    ).toBe("true");
+    expect(branchScopeText()).toBe("main");
     const selectedInGraph = harness.listCommitHistory.mock.calls.at(-1)![0] as {
       refs: readonly string[];
     };
@@ -974,7 +972,7 @@ describe("GitHistoryPanel", () => {
     await screen.unmount();
   });
 
-  it("restores every filter-menu row when the search is cleared", async () => {
+  it("restores every branch-list row when the search is cleared", async () => {
     setBranches([
       { name: "main", current: true, isDefault: true },
       { name: "alpha" },
@@ -982,20 +980,117 @@ describe("GitHistoryPanel", () => {
     ]);
     const screen = await mount();
 
-    await page.getByRole("button", { name: "Filter branches" }).click();
+    await openBranchList();
     const search = page.getByLabelText("Filter branches by name");
-    const listedNames = () =>
-      Array.from(
-        document.querySelectorAll(
-          '[role="group"][aria-label="Filter branches"] [data-branch-checklist-item]',
-        ),
-      ).map((item) => item.getAttribute("data-branch-checklist-item"));
 
     await search.fill("beta");
-    expect(listedNames()).toEqual(["beta"]);
+    expect(listedBranchNames()).toEqual(["beta"]);
 
     await search.fill("");
-    expect(listedNames()).toEqual(["main", "alpha", "beta"]);
+    expect(listedBranchNames()).toEqual(["main", "alpha", "beta"]);
+    await screen.unmount();
+  });
+
+  it("labels each day once and draws the lanes straight through the label", async () => {
+    const today = new Date();
+    const yesterday = new Date(today.getTime() - 24 * 60 * 60 * 1000);
+    harness.listCommitHistory.mockResolvedValue({
+      commits: [
+        {
+          ...commit,
+          sha: "1".repeat(40),
+          parents: ["2".repeat(40)],
+          subject: "fix(web): newest (#12)",
+          committedAt: today.toISOString(),
+          refs: [{ name: "main", kind: "branch", checkedOut: true }],
+        },
+        {
+          ...commit,
+          sha: "2".repeat(40),
+          parents: ["3".repeat(40)],
+          subject: "Same day",
+          committedAt: today.toISOString(),
+          refs: [],
+        },
+        {
+          ...commit,
+          sha: "3".repeat(40),
+          parents: [],
+          subject: "Older",
+          committedAt: yesterday.toISOString(),
+          refs: [],
+        },
+      ],
+      hasMore: false,
+    });
+    const screen = await mount();
+
+    await vi.waitFor(() =>
+      expect(
+        Array.from(document.querySelectorAll("[data-git-day-header]")).map((header) =>
+          header.getAttribute("data-git-day-header"),
+        ),
+      ).toEqual(["Today", "Yesterday"]),
+    );
+    // The first label has nothing above it; the second carries the lane down to "Older".
+    const [first, second] = Array.from(document.querySelectorAll("[data-git-day-header]"));
+    expect(first!.querySelectorAll("path").length).toBe(0);
+    expect(second!.querySelectorAll("path").length).toBe(1);
+    // The prefix and the pull-request number step back; the subject words stay in full.
+    const row = page.getByTitle("fix(web): newest (#12)");
+    await expect.element(row).toHaveTextContent("fix(web): newest #12");
+    await screen.unmount();
+  });
+
+  it("shows staged and unstaged work as one row and switches scope in its detail", async () => {
+    harness.workingTreeDiffStats.mockResolvedValue({ additions: 2, deletions: 1, fileCount: 1 });
+    harness.listCommitHistory.mockResolvedValue({
+      commits: [{ ...commit, refs: [{ name: "main", kind: "branch", checkedOut: true }] }],
+      hasMore: false,
+    });
+    const screen = await mount();
+
+    const row = page.getByTitle("Uncommitted changes", { exact: true });
+    await expect.element(row).toHaveTextContent("1 staged · 1 unstaged");
+    // The checked-out commit is the next row, so a dashed line joins the two.
+    await vi.waitFor(() =>
+      expect(document.querySelectorAll("[data-git-working-tree-link]").length).toBeGreaterThan(0),
+    );
+
+    await row.click();
+    const unstaged = page.getByRole("radio", { name: "Unstaged changes", exact: true });
+    const staged = page.getByRole("radio", { name: "Staged changes", exact: true });
+    // Unstaged work is what a reader usually opens first, so the detail starts there.
+    await expect.element(unstaged).toHaveAttribute("aria-checked", "true");
+    await staged.click();
+    await expect.element(staged).toHaveAttribute("aria-checked", "true");
+    await expect.element(unstaged).toHaveAttribute("aria-checked", "false");
+    await screen.unmount();
+  });
+
+  it("opens commit search from the header and clears it on Escape", async () => {
+    harness.listCommitHistory.mockResolvedValue({
+      commits: [
+        { ...commit, sha: "1".repeat(40), subject: "Alpha change", refs: [] },
+        { ...commit, sha: "2".repeat(40), subject: "Beta change", refs: [] },
+      ],
+      hasMore: false,
+    });
+    const screen = await mount();
+
+    await expect
+      .element(page.getByRole("textbox", { name: "Filter commits" }))
+      .not.toBeInTheDocument();
+    await page.getByRole("button", { name: "Filter commits" }).click();
+    const field = page.getByRole("textbox", { name: "Filter commits" });
+    await field.fill("beta");
+    await expect.element(page.getByTitle("Alpha change")).not.toBeInTheDocument();
+    await expect.element(page.getByTitle("Beta change")).toBeVisible();
+
+    await field.click();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(field).not.toBeInTheDocument();
+    await expect.element(page.getByTitle("Alpha change")).toBeVisible();
     await screen.unmount();
   });
 
@@ -1028,17 +1123,18 @@ describe("GitHistoryPanel", () => {
     await screen.unmount();
   });
 
-  it("stashes the staged row with the title typed into its dialog", async () => {
+  it("stashes the staged changes from the working-tree row with the typed title", async () => {
     harness.workingTreeDiffStats.mockResolvedValue({ additions: 1, deletions: 0, fileCount: 1 });
-    harness.contextMenuShow.mockResolvedValue("stash-changes");
+    harness.contextMenuShow.mockResolvedValue("stash-staged");
     const screen = await mount();
 
-    await page.getByTitle("Staged changes", { exact: true }).click({ button: "right" });
+    await page.getByTitle("Uncommitted changes", { exact: true }).click({ button: "right" });
 
     const ids = contextMenuIds(
       harness.contextMenuShow.mock.calls.at(-1)![0] as readonly MenuItemLike[],
     );
-    expect(ids).toEqual(["stash-changes"]);
+    // One row holds both scopes, so its menu offers a stash for each one that has files.
+    expect(ids).toEqual(["stash-unstaged", "stash-staged"]);
 
     await expect.element(page.getByText("Stash staged changes", { exact: true })).toBeVisible();
     await page.getByLabelText("Stash title").fill("before the refactor");
@@ -1055,17 +1151,22 @@ describe("GitHistoryPanel", () => {
     await screen.unmount();
   });
 
-  it("stashes the unstaged row without the staged scope", async () => {
-    harness.workingTreeDiffStats.mockResolvedValue({ additions: 1, deletions: 0, fileCount: 1 });
-    harness.contextMenuShow.mockResolvedValue("stash-changes");
+  it("stashes the unstaged changes from the working-tree row without the staged scope", async () => {
+    harness.workingTreeDiffStats.mockImplementation(async (input: { scope: string }) =>
+      input.scope === "unstaged"
+        ? { additions: 1, deletions: 0, fileCount: 1 }
+        : { additions: 0, deletions: 0, fileCount: 0 },
+    );
+    harness.contextMenuShow.mockResolvedValue("stash-unstaged");
     const screen = await mount();
 
-    await page.getByTitle("Unstaged changes", { exact: true }).click({ button: "right" });
+    await page.getByTitle("Uncommitted changes", { exact: true }).click({ button: "right" });
 
     const ids = contextMenuIds(
       harness.contextMenuShow.mock.calls.at(-1)![0] as readonly MenuItemLike[],
     );
-    expect(ids).toEqual(["stash-changes"]);
+    // No staged files, so the row offers only the unstaged stash.
+    expect(ids).toEqual(["stash-unstaged"]);
 
     await expect.element(page.getByText("Stash unstaged changes", { exact: true })).toBeVisible();
     await page.getByLabelText("Stash title").fill("scratch edits");
