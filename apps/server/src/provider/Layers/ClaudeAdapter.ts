@@ -859,6 +859,12 @@ function neverResolvingUserMessageStream(): AsyncIterable<SDKUserMessage> {
   };
 }
 
+// Every SDK query must name an executable. The SDK falls back to its bundled
+// platform binary only when this is empty, and desktop builds do not ship it.
+function claudeExecutable(binaryPath: string | null | undefined): string {
+  return nonEmptyTrimmed(binaryPath) ?? "claude";
+}
+
 function claudeDiscoveryKey(input: {
   readonly instanceId?: string | null | undefined;
   readonly binaryPath?: string | null | undefined;
@@ -869,7 +875,7 @@ function claudeDiscoveryKey(input: {
 }): string {
   return JSON.stringify({
     instanceId: input.instanceId?.trim() || null,
-    binaryPath: input.binaryPath?.trim() || "claude",
+    binaryPath: claudeExecutable(input.binaryPath),
     homePath: input.homePath?.trim() || null,
     environment: environmentFingerprint(input.environment),
     cwd: input.includeCwd === false ? null : input.cwd?.trim() || null,
@@ -7869,7 +7875,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           ...(input.cwd ? { cwd: input.cwd } : {}),
           // Model identity and the spawn-fixed compaction override are separate settings.
           ...(apiModelId ? { model: apiModelId } : {}),
-          pathToClaudeCodeExecutable: providerOptions?.binaryPath ?? "claude",
+          pathToClaudeCodeExecutable: claudeExecutable(providerOptions?.binaryPath),
           settingSources: [...CLAUDE_SETTING_SOURCES],
           systemPrompt: {
             type: "preset",
@@ -9423,7 +9429,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           prompt: neverResolvingUserMessageStream(),
           options: {
             cwd,
-            pathToClaudeCodeExecutable: binaryPath,
+            pathToClaudeCodeExecutable: claudeExecutable(binaryPath),
             settingSources: [...CLAUDE_SETTING_SOURCES],
             permissionMode: "plan" as PermissionMode,
             persistSession: false,
@@ -9546,7 +9552,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           input.environment,
           input.instanceId,
         );
-        const binaryPath = input.binaryPath ?? "claude";
+        const binaryPath = claudeExecutable(input.binaryPath);
         const pendingKey = JSON.stringify([discoveryKey, enableArtifacts]);
         let discoveryPromise = pendingCommandDiscoveries.get(pendingKey);
         if (!discoveryPromise) {
@@ -9659,7 +9665,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             discoverModelsViaTemporaryProcess(
               input.cwd ?? serverConfig.cwd,
               claudeSdkEnv,
-              input.binaryPath ?? "claude",
+              claudeExecutable(input.binaryPath),
               claudeDiscoveryKey({ ...input, includeCwd: false }),
             ),
           catch: (cause) =>

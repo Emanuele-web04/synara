@@ -129,13 +129,8 @@ export function validateDesktopNativeBuildHost(input: DesktopNativeBuildHostInpu
 export function createDesktopPlatformBuildConfig(
   input: CreateDesktopPlatformBuildConfigInput,
 ): DesktopPlatformBuildConfig {
-  const report =
-    process.platform === "linux"
-      ? (process.report.getReport() as { header?: { glibcVersionRuntime?: string } })
-      : undefined;
   const files = createDesktopBundleFilePatterns(input.platform, {
     diagnostics: preserveDependencyDiagnostics(process.env),
-    linuxGlibc: typeof report?.header?.glibcVersionRuntime === "string",
   });
   const connectorResources = { from: "apps/desktop/resources/cloudflared", to: "cloudflared" };
   const nativePackaging = {

@@ -36,16 +36,10 @@ const migrationRuntimeSourceDigest = createHash("sha256")
   .update(migrationRuntimeSource, "utf8")
   .digest("hex");
 
-// Effect and its pure-JS dependencies are bundled into main.js: loading Effect
-// file-by-file adds ~270 CJS module loads (~85 ms) on every desktop launch, and
-// bundling lets unused Effect submodules tree-shake out. Safe because nothing
-// left external in desktop node_modules imports Effect at runtime.
-const BUNDLED_RUNTIME_PACKAGES = ["effect", "@standard-schema/spec", "fast-check", "pure-rand"];
-
-function isBundledRuntimePackage(id: string): boolean {
-  return BUNDLED_RUNTIME_PACKAGES.some((name) => id === name || id.startsWith(`${name}/`));
-}
-
+// Only package.json `dependencies` stay external and ship in app.asar (betterwright,
+// electron-updater, undici, ws: none imports Effect or i18next). Everything else,
+// including Effect and i18next, is bundled, which also removes ~150 module loads
+// from Electron main startup.
 const shared = {
   format: "cjs" as const,
   outDir: "dist-electron",
@@ -62,17 +56,15 @@ export default defineConfig([
     // Electron exposes this builtin only at runtime; keeping it external avoids
     // asking Rolldown to resolve a package that intentionally does not exist.
     external: ["original-fs"],
-    // `effect` imports `yaml` in ConfigProvider; its bindings are tree-shaken out,
-    // so mark the unused external side-effect-free rather than keeping a dead require.
-    treeshake: {
-      moduleSideEffects: [{ test: /^yaml$/u, external: true, sideEffects: false }],
-    },
     define: {
+      // Effect's ConfigProvider reads import.meta; CommonJS has none, which
+      // Rolldown would otherwise warn about while emitting the same `{}`.
+      "import.meta": "{}",
       __SYNARA_WINDOWS_UPDATER_PUBLISHER__: JSON.stringify(windowsUpdaterPublisher),
       __SYNARA_STABLE_ACCOUNT_URL__: JSON.stringify(stableAccountUrl?.origin ?? ""),
       __SYNARA_MIGRATION_RUNTIME_SOURCE_DIGEST__: JSON.stringify(migrationRuntimeSourceDigest),
     },
-    noExternal: (id) => id.startsWith("@synara/") || isBundledRuntimePackage(id),
+    noExternal: (id) => id.startsWith("@synara/"),
     inlineOnly: false,
   },
   {
@@ -90,5 +82,6 @@ export default defineConfig([
     // must bundle the shared protocol (no node_modules on the target).
     entry: ["src/cuaDriverHostStandalone.ts"],
     noExternal: (id) => id.startsWith("@synara/"),
+    inlineOnly: false,
   },
 ]);
