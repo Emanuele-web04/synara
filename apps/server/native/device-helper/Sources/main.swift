@@ -172,7 +172,10 @@ final class HelperSession {
 
   private(set) var device: SimulatorDevice?
   private(set) var hid: SynaraHIDBridge?
-  private(set) var accessibility: SynaraAXBridge?
+  // Only the request lane may use or replace the process-wide AX delegate.
+  private var accessibility: SynaraAXBridge?
+  private var accessibilityGeneration: Int?
+  private var attachmentGeneration = 0
   private var stream: FrameStream?
   private var displayDescriptor: NSObject?
   /// The boot the current attachment belongs to. Compared against the device's
@@ -200,7 +203,12 @@ final class HelperSession {
   func attach(udid: String) throws -> [String: Any] {
     // Lock order is always input queue, then state lock: nothing holds the
     // lock while waiting for the input queue.
-    try onInputQueue { try locked { try attachLocked(udid: udid) } }
+    dispatchPrecondition(condition: .onQueue(requestQueue))
+    var result = try onInputQueue { try locked { try attachLocked(udid: udid) } }
+    var capabilities = result["capabilities"] as? [String: Bool] ?? [:]
+    capabilities["accessibility"] = (try? requireAccessibility()) != nil
+    result["capabilities"] = capabilities
+    return result
   }
 
   private func attachLocked(udid: String) throws -> [String: Any] {
@@ -226,23 +234,14 @@ final class HelperSession {
       logDiagnostic("HID unavailable: \(error.localizedDescription)")
     }
 
-    // The accessibility translator is a process-wide singleton, so it is primed
-    // once per attach and rebound to the current device.
-    let axBridge = SynaraAXBridge()
-    axBridge.device = device.handle
-    let axReady = axBridge.prepare()
-    if !axReady {
-      logDiagnostic("accessibility translator unavailable; describe-ui will fail")
-    }
-
     self.device = device
     self.displayDescriptor = descriptor
     // The previous attachment's input transport may still be warming up in the
     // background (a re-attach during a cold boot); stop it before replacing it.
     self.hid?.invalidate()
     self.hid = hidReady ? hidBridge : nil
-    self.accessibility = axReady ? axBridge : nil
     self.attachedBootSession = device.bootIdentity
+    self.attachmentGeneration += 1
 
     let pixelWidth = IOSurfaceGetWidth(surface)
     let pixelHeight = IOSurfaceGetHeight(surface)
@@ -261,10 +260,7 @@ final class HelperSession {
       "pointWidth": geometry?.pointWidth ?? pixelWidth / scale,
       "pointHeight": geometry?.pointHeight ?? pixelHeight / scale,
       "scale": scale,
-      "capabilities": [
-        "input": hid != nil,
-        "accessibility": accessibility != nil,
-      ],
+      "capabilities": ["input": hid != nil],
       "inputTransport": hid?.transportName as Any? ?? NSNull(),
       "degraded": [
         "hid": hidFailure as Any? ?? NSNull(),
@@ -321,7 +317,7 @@ final class HelperSession {
     let udid = device.udid
     _ = stopStream()
     do {
-      _ = try attach(udid: udid)
+      _ = try attachLocked(udid: udid)
     } catch {
       throw RPCError(
         .notAttached,
@@ -330,12 +326,26 @@ final class HelperSession {
   }
 
   func requireAccessibility() throws -> SynaraAXBridge {
-    try locked {
-      guard let accessibility else {
-        throw RPCError(.notAttached, "accessibility translation is unavailable for this simulator")
-      }
-      return accessibility
+    dispatchPrecondition(condition: .onQueue(requestQueue))
+    let (device, generation) = locked { (self.device, attachmentGeneration) }
+    guard let device else {
+      throw RPCError(.notAttached, "not attached to a simulator; call 'attach' first")
     }
+    if accessibilityGeneration != generation {
+      // HID can recover a reboot while a slow AX call is still running. Rebind
+      // only here, after the previous AX operation has left the request lane.
+      let bridge = SynaraAXBridge()
+      bridge.device = device.handle
+      accessibility = bridge.prepare() ? bridge : nil
+      accessibilityGeneration = generation
+      if accessibility == nil {
+        logDiagnostic("accessibility translator unavailable; describe-ui will fail")
+      }
+    }
+    guard let accessibility, locked({ attachmentGeneration == generation }) else {
+      throw RPCError(.notAttached, "accessibility translation is unavailable for this simulator")
+    }
+    return accessibility
   }
 
   func currentSurface() throws -> IOSurfaceRef {
