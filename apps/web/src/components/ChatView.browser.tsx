@@ -13488,10 +13488,24 @@ describe("ChatView transcript geometry (full app)", () => {
       expect(getComputedStyle(trayControls()!).textShadow).toBe("none");
       await goToSettings();
       await expect.element(option("Temple")).toHaveAttribute("aria-checked", "true");
+      const intensity = page.getByRole("slider", { name: "Backdrop intensity" });
+      await expect.element(intensity).toHaveAttribute("aria-valuenow", "100");
+      (intensity.element() as HTMLElement).focus();
+      await userEvent.keyboard("{Home}");
+      await expect.poll(() => storedSettings().emptyChatBackdropIntensity).toBe(10);
+      await goToChat();
+      await expect
+        .poll(() => background() && getComputedStyle(background()!).opacity, { timeout: 3_000 })
+        .toBe("0.1");
+      await goToSettings();
+      await expect.element(intensity).toHaveAttribute("aria-valuenow", "10");
       await option("Gradient").click();
       await expect.poll(() => storedSettings().emptyChatBackdropStyle).toBe("gradient");
       await goToChat();
       await expect.poll(styleOf).toBe("gradient");
+      await expect
+        .poll(() => background() && getComputedStyle(background()!).opacity, { timeout: 3_000 })
+        .toBe("0.1");
       await goToSettings();
       await option("Off").click();
       await expect.poll(() => storedSettings().showAsciiBackground).toBe(false);
@@ -13500,7 +13514,10 @@ describe("ChatView transcript geometry (full app)", () => {
       expect(background()).toBeNull();
       await goToSettings();
       await expect.element(option("Off")).toHaveAttribute("aria-checked", "true");
+      await expect.element(intensity).toBeDisabled();
+      await page.getByRole("button", { name: "Reset Backdrop intensity to default" }).click();
       await page.getByRole("button", { name: "Reset Empty chat background to default" }).click();
+      await expect.element(intensity).toHaveAttribute("aria-valuenow", "100");
       await expect.element(option("Temple")).toHaveAttribute("aria-checked", "true");
       await goToChat();
       await expect.poll(styleOf).toBe("temple");
@@ -13799,9 +13816,9 @@ describe("ChatView transcript geometry (full app)", () => {
 
   it("creates one detached worktree and one message after repeated first sends", async () => {
     const restoreNativeApi = installDeterministicSendNativeApi();
-    let releaseGitStatus = () => {};
-    const gitStatusGate = new Promise<void>((resolve) => {
-      releaseGitStatus = resolve;
+    let releaseBranchRead = () => {};
+    const branchReadGate = new Promise<void>((resolve) => {
+      releaseBranchRead = resolve;
     });
     const mounted = await mountChatView({
       viewport: DEFAULT_VIEWPORT,
@@ -13865,19 +13882,21 @@ describe("ChatView transcript geometry (full app)", () => {
       const sendButton = await waitForSendButton();
       expect(sendButton.disabled).toBe(false);
       const gitApi = window.nativeApi!.git;
-      const getStatus = gitApi.status;
-      const status = vi.spyOn(gitApi, "status").mockImplementationOnce(async (input) => {
-        await gitStatusGate;
-        return getStatus(input);
-      });
+      const listBranchesForSend = gitApi.listBranches;
+      const listBranches = vi
+        .spyOn(gitApi, "listBranches")
+        .mockImplementationOnce(async (input) => {
+          await branchReadGate;
+          return listBranchesForSend(input);
+        });
       onTestFinished(() => {
-        status.mockRestore();
+        listBranches.mockRestore();
       });
       sendButton.click();
-      await vi.waitFor(() => expect(status).toHaveBeenCalled());
+      await vi.waitFor(() => expect(listBranches).toHaveBeenCalled());
       sendButton.click();
       await waitForLayout();
-      releaseGitStatus();
+      releaseBranchRead();
 
       await vi.waitFor(
         () => {
@@ -13933,7 +13952,7 @@ describe("ChatView transcript geometry (full app)", () => {
       );
       expect(sentRows).toHaveLength(1);
     } finally {
-      releaseGitStatus();
+      releaseBranchRead();
       await mounted.cleanup();
       restoreNativeApi();
     }

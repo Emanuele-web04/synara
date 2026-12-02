@@ -1109,6 +1109,22 @@ input {
   background-color: rgba(255, 255, 255, 0.14);
 }
 
+/* Text selection: a light tint of the theme accent with the text keeping its own color, the
+   way native macOS selections look, instead of the system blue. Same accent and strength as
+   the code editor's selection (editorRuntime.ts), so both read as one. It turns neutral grey
+   while the window is in the background, as native selections do. */
+::selection {
+  background-color: color-mix(
+    in srgb,
+    var(--color-text-accent, var(--color-blue-500)) 24%,
+    transparent
+  );
+}
+
+::selection:window-inactive {
+  background-color: color-mix(in srgb, var(--foreground) 10%, transparent);
+}
+
 .turn-chip-strip {
   scrollbar-width: none;
   -ms-overflow-style: none;
