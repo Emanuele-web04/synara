@@ -1249,10 +1249,23 @@ describe("agent gateway computer tools", () => {
           ...(screenshot === undefined ? {} : { include_screenshot: screenshot }),
         });
         expect(result.isError).not.toBe(true);
-        expect(resultJson(result)).toMatchObject({
+        const receipt = resultJson(result);
+        expect(receipt).toMatchObject({
           windowId: "fake-calculator",
           delivery: { effect, verified },
         });
+        if (effect === "verified") {
+          expect(receipt).toHaveProperty("toolGuidance", expect.stringContaining("read back"));
+          expect(receipt).toHaveProperty(
+            "toolGuidance",
+            expect.not.stringContaining("routing reminder"),
+          );
+        } else {
+          expect(receipt).toHaveProperty(
+            "toolGuidance",
+            expect.stringContaining("routing reminder"),
+          );
+        }
         expect(result.content.some((entry) => entry.type === "image")).toBe(expected);
         expect(backend.callsFor("captureScreenshot").length > 0).toBe(expected);
       } finally {
