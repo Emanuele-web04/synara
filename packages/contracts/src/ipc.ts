@@ -898,6 +898,20 @@ export interface DesktopCustomTitleBarState {
   roundedCornersPreference: boolean;
   roundedCornersActive: boolean;
   restartRequired: boolean;
+  /**
+   * Linux only: the desktop's window button layout (GNOME `button-layout`), read by
+   * the main process. Absent or `null` when it cannot be read; the renderer then keeps
+   * minimize, maximize, and close on the right.
+   */
+  windowButtonLayout?: DesktopWindowButtonLayout | null;
+}
+
+export type DesktopWindowButton = "minimize" | "maximize" | "close";
+
+/** Caption buttons per side of the title bar, each list in left-to-right order. */
+export interface DesktopWindowButtonLayout {
+  readonly left: ReadonlyArray<DesktopWindowButton>;
+  readonly right: ReadonlyArray<DesktopWindowButton>;
 }
 
 /**

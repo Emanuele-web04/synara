@@ -3392,8 +3392,10 @@ diffs-container {
   background: var(--composer-tray-tone);
 }
 
-/* macOS Electron: leading inset for sidebar toggle + route nav past native traffic lights.
-   Value is driven by --desktop-top-bar-traffic-light-gutter (inverse-scaled on View zoom). */
+/* Electron: leading inset for sidebar toggle + route nav past the window controls at the
+   top-left: macOS traffic lights, or Linux caption buttons a GNOME button layout puts there.
+   Value is driven by --desktop-top-bar-traffic-light-gutter (inverse-scaled on View zoom
+   for the traffic lights). */
 :root[data-runtime="electron"] .desktop-top-bar-traffic-light-gutter {
   padding-left: var(--desktop-top-bar-traffic-light-gutter, 90px) !important;
 }
