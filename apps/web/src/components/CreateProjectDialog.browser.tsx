@@ -501,6 +501,8 @@ describe("CreateProjectDialog multi-folder projects", () => {
     onTestFinished(() => page.viewport(innerWidth, innerHeight));
     await page.viewport(960, 1100);
     const onSubmit = await renderLocalDialog();
+    // Wait for the dialog to settle its initial focus before interacting with the path.
+    await expect.element(page.getByRole("textbox", { name: "Project name" })).toHaveFocus();
     nativeApi.browse.mockRejectedValue(new Error("Folder suggestions unavailable"));
     await page.getByLabelText("Project folder path").fill("/repos/web");
     await expect.element(page.getByText("Folder suggestions unavailable")).toBeVisible();
