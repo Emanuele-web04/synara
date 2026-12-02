@@ -22,10 +22,15 @@ import { LiveStatusSpinner } from "../ui/spinner";
 
 type LogoSize = "row" | "stack" | "mini";
 
+/** md (10px, with a glyph) sits under a row's logo; sm (an 8px dot, like the sidebar's
+ *  unread dot) sits under stacked logos and beside a label. */
+const STATUS_MARK_CLASS_NAME = { md: "size-2.5", sm: "size-2" } as const;
+
 /**
  * A thread's live status as a small round mark: spinner while it runs, an amber dot while
- * it waits on the reader, then a check, a cross or a stop square. Labelled for assistive
- * technology, since no text names the status beside it.
+ * it waits on the reader, then green, red or grey once it settled; at md those carry a
+ * check, a cross or a stop square. Labelled for assistive technology, since no text names
+ * the status beside it.
  */
 export function DelegatedThreadStatusMark({
   status,
@@ -38,32 +43,32 @@ export function DelegatedThreadStatusMark({
 }) {
   const { t } = useTranslation();
   if (status === null) return null;
-  const glyphClassName = size === "md" ? "size-2.5" : "size-2";
+  const withGlyph = size === "md";
   const label = t(`chat:delegatedThreadStatus_${status}`);
   const glyph: Record<DelegatedThreadStatus, { className: string; content: ReactNode }> = {
     running: {
       className: "bg-[var(--color-background-elevated-primary)] text-foreground",
-      content: <LiveStatusSpinner className={size === "md" ? "size-3" : "size-2.5"} />,
+      content: <LiveStatusSpinner className="size-2" />,
     },
     needsYou: { className: "bg-amber-500 dark:bg-amber-400", content: null },
     done: {
       className: "bg-emerald-600 text-white dark:bg-emerald-500",
-      content: <CheckIcon aria-hidden className={glyphClassName} />,
+      content: withGlyph ? <CheckIcon aria-hidden className="size-1.5" /> : null,
     },
     failed: {
       className: "bg-rose-600 text-white dark:bg-rose-500",
-      content: <XIcon aria-hidden className={glyphClassName} />,
+      content: withGlyph ? <XIcon aria-hidden className="size-1.5" /> : null,
     },
     stopped: {
       className: "bg-muted-foreground/55 text-white",
-      content: <StopIcon aria-hidden className={size === "md" ? "size-2" : "size-1.5"} />,
+      content: withGlyph ? <StopIcon aria-hidden className="size-1" /> : null,
     },
   };
   return (
     <span
       className={cn(
         "flex shrink-0 items-center justify-center rounded-full",
-        size === "md" ? "size-4" : "size-3.5",
+        STATUS_MARK_CLASS_NAME[size],
         glyph[status].className,
         className,
       )}
@@ -119,7 +124,7 @@ export function DelegatedThreadLogo({
         <DelegatedThreadStatusMark
           status={status}
           size={size === "row" ? "md" : "sm"}
-          className="absolute -right-1 -bottom-1 ring-2 ring-[var(--color-background-elevated-primary)]"
+          className="absolute -right-0.5 -bottom-0.5 ring-2 ring-[var(--color-background-elevated-primary)]"
         />
       )}
     </span>

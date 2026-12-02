@@ -78,7 +78,7 @@ export function EnvironmentDelegatedThreadsSection({
                       {formatClockDuration(elapsedMs)}
                     </span>
                   ) : null}
-                  <DelegatedThreadStatusMark status={thread.status} />
+                  <DelegatedThreadStatusMark status={thread.status} size="sm" />
                 </>
               }
               onClick={() => onOpenThread(thread.summary.id)}
