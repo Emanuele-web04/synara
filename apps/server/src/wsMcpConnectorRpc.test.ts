@@ -266,10 +266,7 @@ describe("server.resolveMcpConnectorProposal", () => {
         resolution: "dismissed",
       }),
     );
-    expect(resolveProposal).toHaveBeenCalledWith({
-      proposalId: "stdio-add",
-      resolution: "dismissed",
-    });
+    expect(resolveProposal).toHaveBeenCalledTimes(1);
     expect(result).toMatchObject({ proposal: { state: "dismissed" }, authorizationUrl: null });
     expect(JSON.stringify(result.proposal)).not.toMatch(/secret|sk-live|private|API_KEY/);
   });

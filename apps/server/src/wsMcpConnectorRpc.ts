@@ -129,8 +129,8 @@ export function makeMcpConnectorRpcHandlers({
           }),
         );
       }
-      const result = yield* connectors.resolveProposal(input);
-      // The sign-in link is the device's to open; the connector is cut like the list.
+      const result = yield* connectors.resolveProposal(input, { pairedDevice: true });
+      // The runtime has already checked that the sign-in link is safe to open off-host.
       return {
         proposal: {
           proposalId: result.proposal.proposalId,
