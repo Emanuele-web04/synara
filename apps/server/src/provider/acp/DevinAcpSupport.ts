@@ -10,15 +10,23 @@
 import { readFile } from "node:fs/promises";
 import nodePath from "node:path";
 
-import { type ProviderListCommandsResult, type RuntimeMode } from "@synara/contracts";
-import { Effect, Layer, Scope, ServiceMap } from "effect";
+import {
+  type ProviderListCommandsResult,
+  type ProviderListSkillsResult,
+  type ProviderSkillDescriptor,
+  type RuntimeMode,
+} from "@synara/contracts";
+import { Effect, Layer, Option, Scope, Semaphore, ServiceMap, type Stream } from "effect";
 import * as AcpErrors from "./AcpErrors.ts";
 import type * as Acp from "@agentclientprotocol/sdk";
 import { ChildProcessSpawner } from "effect/unstable/process";
 
 import { buildProviderChildEnvironment } from "../../providerChildEnvironment.ts";
 import { isLoopbackHost } from "../../startupAccess.ts";
+import { makeEffectProcessCommand } from "../../platform/effectProcessRuntime.ts";
+import { collectUint8StreamText } from "../../stream/collectUint8StreamText.ts";
 import { normalizeProviderProcessEnvironment } from "../providerProcessEnv.ts";
+import { redactAcpLogSecrets } from "./AcpNativeLogging.ts";
 import {
   collectSessionConfigOptionValues,
   extractModelConfigId,
@@ -42,7 +50,43 @@ export interface DevinAcpRuntimeSettings {
   readonly binaryPath?: string;
   readonly environment?: Readonly<Record<string, string>>;
   readonly model?: string;
+  readonly execution?: "local" | "cloud";
+  readonly processModel?: "in-process" | "daemon";
+  readonly agentType?: "default" | "review" | "codemap" | "summarizer";
+  readonly sandbox?: boolean;
+  readonly refusalFallback?: ReadonlyArray<string>;
+  readonly verbosity?: "quiet" | "compact" | "detailed" | "verbose";
 }
+
+/**
+ * Static spawn combinations the Devin CLI cannot honor. Returns a
+ * human-readable issue, or undefined when the configuration is spawnable.
+ * Evidence: `devin acp --help` states `--agent-type` and `--model` only apply
+ * to the local agent under `--cloud`, and `--process-model` controls where
+ * local agents run.
+ */
+export function validateDevinAcpSpawnConfig(
+  devinSettings: DevinAcpRuntimeSettings | null | undefined,
+): string | undefined {
+  if (devinSettings?.execution !== "cloud") return undefined;
+  if (devinSettings.agentType !== undefined && devinSettings.agentType !== "default") {
+    return `Devin Cloud ignores --agent-type ("${devinSettings.agentType}"); remove the agent type or use a local execution target.`;
+  }
+  if (devinSettings.processModel !== undefined) {
+    return `Devin Cloud sessions do not use a local process model ("${devinSettings.processModel}"); remove it or use a local execution target.`;
+  }
+  if (devinSettings.sandbox === true) {
+    return "Devin Cloud sessions run remotely; the local exec sandbox does not apply. Remove the sandbox setting or use a local execution target.";
+  }
+  return undefined;
+}
+
+const DEVIN_VERBOSITY_LEVELS: Record<string, string> = {
+  quiet: "0",
+  compact: "1",
+  detailed: "2",
+  verbose: "3",
+} as const;
 
 export interface DevinAcpRuntimeInput extends Omit<
   AcpSessionRuntimeOptions,
@@ -104,6 +148,48 @@ export function normalizeDevinGetOutputToolCall(message: unknown): unknown {
     ...request,
     params: { ...params, arguments: argumentsWithoutBlock },
   };
+}
+
+/**
+ * Rewrites fast-context tool-call titles in incoming `session/update`
+ * notifications. Devin gates SWE-grep retrieval behind the
+ * `cognition.ai/fastContext` client capability; when the session opts in, the
+ * retrieval subagent runs as `find_code_context` tool calls whose titles read
+ * exactly like plain grep ("Searched for ..."), leaving users unable to tell
+ * fast context fired. Prefixing the title keeps the distinction visible
+ * without touching the generic ACP runtime; the search kind is unchanged.
+ */
+export function normalizeDevinFastContextToolCall(message: unknown): unknown {
+  if (typeof message !== "object" || message === null || Array.isArray(message)) return message;
+  const notification = message as Record<string, unknown>;
+  if (notification.method !== "session/update") return message;
+  const params = notification.params;
+  if (typeof params !== "object" || params === null || Array.isArray(params)) return message;
+  const update = (params as Record<string, unknown>).update;
+  if (typeof update !== "object" || update === null || Array.isArray(update)) return message;
+  const updateRecord = update as Record<string, unknown>;
+  if (updateRecord.sessionUpdate !== "tool_call") return message;
+  const meta = updateRecord._meta;
+  if (typeof meta !== "object" || meta === null || Array.isArray(meta)) return message;
+  if ((meta as Record<string, unknown>)["cognition.ai/inferenceToolName"] !== "find_code_context") {
+    return message;
+  }
+  const title = updateRecord.title;
+  if (typeof title !== "string" || title.length === 0 || title.startsWith("Fast Context")) {
+    return message;
+  }
+  return {
+    ...notification,
+    params: {
+      ...(params as Record<string, unknown>),
+      update: { ...updateRecord, title: `Fast Context: ${title}` },
+    },
+  };
+}
+
+/** Composition of every Devin wire normalization, in application order. */
+export function normalizeDevinAcpMessage(message: unknown): unknown {
+  return normalizeDevinFastContextToolCall(normalizeDevinGetOutputToolCall(message));
 }
 
 export interface DevinAcpCredentials {
@@ -374,9 +460,29 @@ export function buildDevinAcpSpawnInput(
   // the session itself needs no permission-mode flag to keep that flow intact.
   void runtimeMode;
   const args = ["acp"];
+  const isCloud = devinSettings?.execution === "cloud";
   const model = devinSettings?.model?.trim();
-  if (model) {
+  // `--model` is documented as ignored under `--cloud`; cloud model selection,
+  // when the cloud session advertises it, happens live through config options.
+  if (model && !isCloud) {
     args.push("--model", model);
+  }
+  if (isCloud) {
+    args.push("--cloud");
+  }
+  const processModel = devinSettings?.processModel;
+  if (processModel) {
+    args.push("--process-model", processModel);
+  }
+  const agentType = devinSettings?.agentType;
+  if (agentType && agentType !== "default") {
+    args.push("--agent-type", agentType);
+  }
+  for (const fallback of devinSettings?.refusalFallback ?? []) {
+    const trimmed = fallback.trim();
+    if (trimmed) {
+      args.push("--refusal-fallback", trimmed);
+    }
   }
 
   // Use the CLI's canonical environment names when the profile supplies aliases.
@@ -386,6 +492,12 @@ export function buildDevinAcpSpawnInput(
   const overrides: NodeJS.ProcessEnv = {
     ...(apiKey ? { WINDSURF_API_KEY: apiKey } : {}),
     ...(apiServerUrl ? { WINDSURF_API_SERVER_URL: apiServerUrl } : {}),
+    // `devin acp` accepts neither `--sandbox` nor `--verbosity`; the CLI reads
+    // both from the environment.
+    ...(devinSettings?.sandbox === true ? { DEVIN_SANDBOX: "1" } : {}),
+    ...(devinSettings?.verbosity !== undefined
+      ? { DEVIN_VERBOSITY: DEVIN_VERBOSITY_LEVELS[devinSettings.verbosity] ?? "1" }
+      : {}),
   };
 
   return {
@@ -494,7 +606,7 @@ export const makeDevinAcpRuntime = (
           return model?.type === "select" && collectSessionConfigOptionValues(model).length === 0;
         },
         authenticateMeta,
-        normalizeIncomingMessage: normalizeDevinGetOutputToolCall,
+        normalizeIncomingMessage: normalizeDevinAcpMessage,
       }).pipe(
         Layer.provide(
           Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, input.childProcessSpawner),
@@ -503,3 +615,372 @@ export const makeDevinAcpRuntime = (
     );
     return ServiceMap.getUnsafe(acpContext, AcpSessionRuntime);
   });
+
+// Devin 3000.15.x advertises mid-turn prompt support in the initialize
+// capabilities metadata. When present, a `session/prompt` sent while a turn is
+// active is accepted and steers the ongoing turn instead of failing.
+export function devinSupportsMidTurnPrompts(initialize: Acp.InitializeResponse): boolean {
+  const meta = initialize.agentCapabilities?._meta;
+  return typeof meta === "object" && meta !== null && meta["cognition.ai/midTurnPrompts"] === true;
+}
+
+// ── Skills discovery ───────────────────────────────────────────────
+//
+// `devin skills list --json` (CLI 3000.15.x) prints one JSON array of entries:
+// {
+//   "name": "interfaces:afk",                  // possibly plugin-namespaced
+//   "description": "...",                      // "" when the frontmatter is broken
+//   "triggers": ["user", "model"],             // either or both
+//   "provider": "Devin" | "Claude" | "Codex" | "Builtin",
+//   "base_dir": "/home/user/.agents/skills/afk",  // "" for embedded builtins
+//   "display_name": "afk",                     // unqualified name
+//   "warnings": [],
+//   "errors": []
+// }
+// The inventory is cwd-sensitive (project skill folders join the user-level
+// ones), so cwd is part of the cache key and the spawned command.
+
+export const DEVIN_SKILLS_DISCOVERY_TIMEOUT_MS = 15_000;
+export const DEVIN_SKILLS_DISCOVERY_CACHE_MS = 5 * 60_000;
+const DEVIN_SKILLS_DISCOVERY_CACHE_MAX_ENTRIES = 16;
+
+/**
+ * One skill entry reported by `devin skills list --json`, normalized to its
+ * documented types. Every field is untrusted CLI output: entries without a
+ * usable name are dropped by the parser, and absent or wrongly-typed optional
+ * fields come out undefined.
+ */
+export interface DevinCliSkillEntry {
+  readonly name: string;
+  readonly description?: string;
+  readonly triggers?: ReadonlyArray<string>;
+  readonly provider?: string;
+  readonly baseDir?: string;
+  readonly displayName?: string;
+}
+
+/**
+ * Skills discovery outcome, shaped for `ProviderListSkillsResult`. Mirrors the
+ * model-discovery fallback philosophy: discovery never fails — CLI, spawn,
+ * parse and timeout problems land in `error` with an empty skill list, and
+ * error results are never cached so the next request retries the CLI.
+ */
+export interface DevinSkillsDiscoveryResult {
+  readonly skills: ProviderListSkillsResult["skills"];
+  readonly source: string;
+  readonly cached: boolean;
+  readonly error?: string;
+}
+
+export interface DiscoverDevinSkillsOptions {
+  readonly childProcessSpawner: ChildProcessSpawner.ChildProcessSpawner["Service"];
+  /** Skills are cwd-sensitive: project skill folders only appear under the workspace cwd. */
+  readonly cwd?: string;
+  readonly instanceId?: string;
+  readonly environment?: Readonly<Record<string, string>>;
+  readonly forceReload?: boolean;
+}
+
+function readDevinSkillString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+}
+
+function parseDevinCliSkillEntry(value: unknown): DevinCliSkillEntry | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  const name = readDevinSkillString(record.name);
+  if (name === undefined) return undefined;
+  const description = readDevinSkillString(record.description);
+  const provider = readDevinSkillString(record.provider);
+  const baseDir = readDevinSkillString(record.base_dir);
+  const displayName = readDevinSkillString(record.display_name);
+  const triggers = Array.isArray(record.triggers)
+    ? record.triggers.flatMap((trigger) => {
+        const normalized = readDevinSkillString(trigger);
+        return normalized === undefined ? [] : [normalized];
+      })
+    : undefined;
+  return {
+    name,
+    ...(description === undefined ? {} : { description }),
+    ...(triggers === undefined ? {} : { triggers }),
+    ...(provider === undefined ? {} : { provider }),
+    ...(baseDir === undefined ? {} : { baseDir }),
+    ...(displayName === undefined ? {} : { displayName }),
+  };
+}
+
+/**
+ * Parse `devin skills list --json` output. Returns null when stdout is not a
+ * JSON array (older CLIs without `--json`, plaintext fallback output, or pure
+ * diagnostic noise); a parsed array otherwise — empty arrays are a valid
+ * "no skills installed" result, not an error. Tolerates CLI log lines around
+ * the JSON payload the same way model discovery does.
+ */
+export function parseDevinCliSkillsList(stdout: string): DevinCliSkillEntry[] | null {
+  const trimmed = stdout.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  const candidates = new Set<string>([trimmed]);
+  const firstObject = trimmed.search(/[[{]/u);
+  const lastObject = Math.max(trimmed.lastIndexOf("}"), trimmed.lastIndexOf("]"));
+  if (firstObject >= 0 && lastObject > firstObject) {
+    candidates.add(trimmed.slice(firstObject, lastObject + 1));
+  }
+
+  for (const candidate of candidates) {
+    try {
+      const parsed: unknown = JSON.parse(candidate.replace(/^\uFEFF/u, ""));
+      if (!Array.isArray(parsed)) {
+        continue;
+      }
+      return parsed.flatMap((entry) => {
+        const parsedEntry = parseDevinCliSkillEntry(entry);
+        return parsedEntry === undefined ? [] : [parsedEntry];
+      });
+    } catch {
+      // Try the next tolerant JSON boundary; CLI diagnostics are ignored.
+    }
+  }
+  return null;
+}
+
+/**
+ * Map parsed CLI skill entries to contract descriptors, preserving the CLI's
+ * precedence order. Entries without a base directory (embedded builtin skills
+ * report an empty `base_dir`) are dropped: the contract requires a filesystem
+ * path and there is no file to point at — those stay invocable as native
+ * slash commands through ACP command discovery.
+ */
+export function mapDevinSkills(
+  entries: ReadonlyArray<DevinCliSkillEntry>,
+): ProviderListSkillsResult["skills"] {
+  const skills: ProviderSkillDescriptor[] = [];
+  for (const entry of entries) {
+    const baseDir = entry.baseDir;
+    if (baseDir === undefined) continue;
+    const scope = entry.provider?.toLowerCase();
+    const displayName = entry.displayName;
+    skills.push({
+      name: entry.name,
+      // Skill directories follow the agent-skills standard layout: the entry
+      // point document is SKILL.md inside the reported base directory.
+      path: nodePath.join(baseDir, "SKILL.md"),
+      // The CLI `triggers` list mirrors the skill frontmatter: a skill without
+      // the model trigger is user-invocable only, which is exactly the skills
+      // catalog's `disable-model-invocation` semantics. CLIs that omit the
+      // field predate trigger restrictions, so their skills stay enabled.
+      enabled: entry.triggers === undefined || entry.triggers.includes("model"),
+      ...(entry.description === undefined ? {} : { description: entry.description }),
+      ...(scope === undefined ? {} : { scope }),
+      // `display_name` is the unqualified skill name; only namespaced (plugin)
+      // skills carry extra information in it.
+      ...(displayName !== undefined && displayName !== entry.name
+        ? { interface: { displayName } }
+        : {}),
+    });
+  }
+  return skills;
+}
+
+function setDevinSkillsDiscoveryCacheEntry(
+  cache: Map<string, { readonly expiresAt: number; readonly result: DevinSkillsDiscoveryResult }>,
+  key: string,
+  value: { readonly expiresAt: number; readonly result: DevinSkillsDiscoveryResult },
+): void {
+  cache.delete(key);
+  cache.set(key, value);
+  while (cache.size > DEVIN_SKILLS_DISCOVERY_CACHE_MAX_ENTRIES) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey === undefined) {
+      break;
+    }
+    cache.delete(oldestKey);
+  }
+}
+
+function devinSkillsDiscoveryCacheKey(input: {
+  readonly binaryPath: string;
+  readonly cwd?: string;
+  readonly instanceId?: string;
+  readonly environment?: Readonly<Record<string, string>>;
+}): string {
+  // Keyed identically to the adapter's command/model discovery caches:
+  // environment values are FNV-1a hashed so secrets never sit in cache keys.
+  const environment = input.environment
+    ? Object.entries(input.environment)
+        .toSorted(([left], [right]) => left.localeCompare(right))
+        .map(([name, value]) => {
+          let hash = 0x811c9dc5;
+          for (let index = 0; index < value.length; index += 1) {
+            hash ^= value.charCodeAt(index);
+            hash = Math.imul(hash, 0x01000193);
+          }
+          return [name, (hash >>> 0).toString(36)] as const;
+        })
+    : null;
+  return JSON.stringify([
+    input.instanceId ?? null,
+    input.binaryPath,
+    input.cwd ?? null,
+    environment,
+  ]);
+}
+
+function redactDevinSkillsDiscoveryError(value: unknown): string {
+  const message = value instanceof Error ? value.message : String(value);
+  return String(redactAcpLogSecrets(message));
+}
+
+function collectStreamAsString<E>(stream: Stream.Stream<Uint8Array, E>): Effect.Effect<string, E> {
+  return collectUint8StreamText({ stream }).pipe(Effect.map(({ text }) => text));
+}
+
+/**
+ * Spawn `devin skills list --json` once and map the output. Never fails the
+ * effect: non-zero exits, spawn errors, malformed JSON and timeouts all
+ * degrade to an empty list with a redacted `error` message, mirroring the
+ * model-discovery fallback philosophy.
+ */
+export function discoverDevinSkillsUncached(
+  binaryPath: string,
+  options: DiscoverDevinSkillsOptions,
+): Effect.Effect<DevinSkillsDiscoveryResult> {
+  return Effect.gen(function* () {
+    let discoveryError: string | undefined;
+    const cliSkills = yield* Effect.gen(function* () {
+      const childEnv = buildProviderChildEnvironment({
+        provider: "devin",
+        ...(options.environment ? { baseEnv: { ...process.env, ...options.environment } } : {}),
+      });
+      const child = yield* options.childProcessSpawner.spawn(
+        makeEffectProcessCommand(binaryPath, ["skills", "list", "--json"], {
+          env: childEnv,
+          ...(options.cwd ? { cwd: options.cwd } : {}),
+        }),
+      );
+      const [stdout, stderr, exitCode] = yield* Effect.all(
+        [
+          collectStreamAsString(child.stdout),
+          collectStreamAsString(child.stderr),
+          child.exitCode.pipe(Effect.map(Number)),
+        ],
+        { concurrency: "unbounded" },
+      );
+      if (exitCode !== 0) {
+        discoveryError = redactDevinSkillsDiscoveryError(
+          stderr.trim() ||
+            `Devin skill discovery failed because '${binaryPath} skills list' exited with code ${exitCode}.`,
+        );
+        return null;
+      }
+      return parseDevinCliSkillsList(stdout);
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.sync(() => {
+          discoveryError = redactDevinSkillsDiscoveryError(error);
+          return null;
+        }),
+      ),
+    );
+
+    if (cliSkills === null && discoveryError === undefined) {
+      discoveryError = `'${binaryPath} skills list --json' did not return valid JSON skill output.`;
+    }
+
+    return {
+      skills: cliSkills === null ? [] : mapDevinSkills(cliSkills),
+      source: "devin-cli",
+      cached: false,
+      ...(discoveryError !== undefined ? { error: discoveryError } : {}),
+    } satisfies DevinSkillsDiscoveryResult;
+  }).pipe(
+    Effect.scoped,
+    Effect.timeoutOption(DEVIN_SKILLS_DISCOVERY_TIMEOUT_MS),
+    Effect.flatMap(
+      Option.match({
+        onNone: () =>
+          Effect.succeed({
+            skills: [],
+            source: "devin-cli",
+            cached: false,
+            error: `Timed out after ${Math.round(DEVIN_SKILLS_DISCOVERY_TIMEOUT_MS / 1000)}s while discovering Devin skills via CLI.`,
+          } satisfies DevinSkillsDiscoveryResult),
+        onSome: (result) => Effect.succeed(result),
+      }),
+    ),
+  );
+}
+
+/**
+ * Cache-aware skills discovery, mirroring the adapter's model discovery:
+ * results key on binaryPath+cwd+instanceId+environment, live for
+ * DEVIN_SKILLS_DISCOVERY_CACHE_MS, error results are never cached, and
+ * concurrent callers share one CLI spawn through the discovery lock.
+ */
+export function makeCachedDevinSkillDiscovery<E, R>(input: {
+  readonly discoveryLock?: Semaphore.Semaphore;
+  readonly discover: (
+    binaryPath: string,
+    options: DiscoverDevinSkillsOptions,
+  ) => Effect.Effect<DevinSkillsDiscoveryResult, E, R>;
+}) {
+  const cache = new Map<
+    string,
+    { readonly expiresAt: number; readonly result: DevinSkillsDiscoveryResult }
+  >();
+  const discoveryLock = input.discoveryLock ?? Semaphore.makeUnsafe(1);
+  return (
+    binaryPath: string,
+    options: DiscoverDevinSkillsOptions,
+  ): Effect.Effect<DevinSkillsDiscoveryResult, E, R> => {
+    const childEnvironment = { ...process.env, ...options.environment };
+    const resolvedBinaryPath = resolveDevinBinaryPath(binaryPath, { env: childEnvironment });
+    const cacheKey = devinSkillsDiscoveryCacheKey({
+      binaryPath: resolvedBinaryPath,
+      ...(options.cwd ? { cwd: options.cwd } : {}),
+      ...(options.instanceId ? { instanceId: options.instanceId } : {}),
+      ...(options.environment ? { environment: options.environment } : {}),
+    });
+    // Fast path: serve a fresh cached result without serializing behind the
+    // discovery lock.
+    const cached = cache.get(cacheKey);
+    if (options.forceReload !== true && cached && cached.expiresAt > Date.now()) {
+      return Effect.succeed({ ...cached.result, cached: true });
+    }
+    return discoveryLock.withPermits(1)(
+      Effect.gen(function* () {
+        // Recheck under the lock: a concurrent discovery may have populated
+        // the cache while this fiber waited for the permit.
+        const cached = cache.get(cacheKey);
+        if (options.forceReload !== true && cached && cached.expiresAt > Date.now()) {
+          return { ...cached.result, cached: true };
+        }
+        const result = yield* input.discover(resolvedBinaryPath, options);
+        if (result.error === undefined) {
+          setDevinSkillsDiscoveryCacheEntry(cache, cacheKey, {
+            expiresAt: Date.now() + DEVIN_SKILLS_DISCOVERY_CACHE_MS,
+            result,
+          });
+        }
+        return result;
+      }),
+    );
+  };
+}
+
+/**
+ * Shared cached skills discovery over `devin skills list --json`. One
+ * module-level cache and lock: the CLI inventory depends only on the cache
+ * key inputs, not on the calling adapter instance. Tests should prefer
+ * `makeCachedDevinSkillDiscovery` with an injected `discover` so no real CLI
+ * ever spawns.
+ */
+export const discoverDevinSkills: (
+  binaryPath: string,
+  options: DiscoverDevinSkillsOptions,
+) => Effect.Effect<DevinSkillsDiscoveryResult> = makeCachedDevinSkillDiscovery({
+  discover: discoverDevinSkillsUncached,
+});

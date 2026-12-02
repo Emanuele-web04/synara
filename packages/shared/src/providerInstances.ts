@@ -13,7 +13,14 @@ import type {
   ProviderStartOptions,
   ServerSettings,
 } from "@synara/contracts";
-import { ProviderKind as ProviderKindSchema } from "@synara/contracts";
+import {
+  DevinAgentType,
+  DevinExecutionTarget,
+  DevinPermissionMode,
+  DevinProcessModel,
+  DevinVerbosity,
+  ProviderKind as ProviderKindSchema,
+} from "@synara/contracts";
 import { Schema } from "effect";
 
 export const BUILT_IN_PROVIDER_KINDS = [
@@ -593,10 +600,46 @@ export function providerStartOptionsFromInstance(
           }
         : undefined;
     }
-    case "devin":
-      return binaryPath || environment.environment
-        ? { devin: { ...environment, ...(binaryPath ? { binaryPath } : {}) } }
+    case "devin": {
+      const execution = Schema.is(DevinExecutionTarget)(config.execution)
+        ? config.execution
         : undefined;
+      const processModel = Schema.is(DevinProcessModel)(config.processModel)
+        ? config.processModel
+        : undefined;
+      const agentType = Schema.is(DevinAgentType)(config.agentType) ? config.agentType : undefined;
+      const permissionMode = Schema.is(DevinPermissionMode)(config.permissionMode)
+        ? config.permissionMode
+        : undefined;
+      const sandbox = typeof config.sandbox === "boolean" ? config.sandbox : undefined;
+      const refusalFallback = Array.isArray(config.refusalFallback)
+        ? config.refusalFallback.map(trimString).filter((entry) => entry.length > 0)
+        : undefined;
+      const verbosity = Schema.is(DevinVerbosity)(config.verbosity) ? config.verbosity : undefined;
+      return binaryPath ||
+        execution ||
+        processModel ||
+        agentType ||
+        permissionMode ||
+        sandbox !== undefined ||
+        refusalFallback !== undefined ||
+        verbosity ||
+        environment.environment
+        ? {
+            devin: {
+              ...environment,
+              ...(binaryPath ? { binaryPath } : {}),
+              ...(execution ? { execution } : {}),
+              ...(processModel ? { processModel } : {}),
+              ...(agentType ? { agentType } : {}),
+              ...(permissionMode ? { permissionMode } : {}),
+              ...(sandbox !== undefined ? { sandbox } : {}),
+              ...(refusalFallback !== undefined ? { refusalFallback } : {}),
+              ...(verbosity ? { verbosity } : {}),
+            },
+          }
+        : undefined;
+    }
     case "antigravity":
       return binaryPath || environment.environment
         ? { antigravity: { ...environment, ...(binaryPath ? { binaryPath } : {}) } }

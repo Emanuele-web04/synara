@@ -56,6 +56,8 @@
   "other": "Other",
   "recap_label": "Recap",
   "traitsPicker_speed": "Speed",
+  "traitsPicker_lead": "Lead",
+  "traitsPicker_sidekick": "Sidekick",
   "queuedActions_steer": "Steer",
   "tasks": "Tasks",
   "pinned_unpin": "Unpin",

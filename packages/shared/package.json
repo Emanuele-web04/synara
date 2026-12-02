@@ -583,6 +583,10 @@
     "./releaseDownloads": {
       "types": "./src/releaseDownloads.ts",
       "import": "./src/releaseDownloads.ts"
+    },
+    "./devinFusionPairing": {
+      "types": "./src/devinFusionPairing.ts",
+      "import": "./src/devinFusionPairing.ts"
     }
   },
   "scripts": {

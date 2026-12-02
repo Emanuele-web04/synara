@@ -149,7 +149,10 @@ export const PROVIDER_DESCRIPTOR_BY_KIND = Object.fromEntries(
 // Accepts plain strings so projection-sourced provider names can be checked
 // without casts; unknown providers are simply not steerable.
 export const providerSupportsNativeTurnSteering = (kind: string, negotiated?: boolean): boolean =>
-  kind === "antigravity"
+  // Antigravity and Devin negotiate mid-turn prompt support per session
+  // (Devin through the cognition.ai/midTurnPrompts capability), so the static
+  // descriptor stays false and the negotiated session flag decides.
+  kind === "antigravity" || kind === "devin"
     ? negotiated === true
     : PROVIDER_DESCRIPTORS.some(
         (descriptor) => descriptor.kind === kind && descriptor.supportsNativeTurnSteering,

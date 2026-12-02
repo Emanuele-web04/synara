@@ -453,10 +453,48 @@ export const OmpProviderStartOptions = Schema.Struct({
   environment: Schema.optional(ProcessEnvRecord),
 });
 
+/**
+ * Devin execution target: `local` spawns the local agent; `cloud` relays the
+ * ACP transport to Devin Cloud (`devin acp --cloud`). Cloud ignores `--agent-type`
+ * and drops `--model` at spawn — a configured model is instead applied live
+ * through the session config-option channel on the first turn.
+ */
+export const DevinExecutionTarget = Schema.Literals(["local", "cloud"]);
+export type DevinExecutionTarget = typeof DevinExecutionTarget.Type;
+
+/** Where local Devin agents run. `daemon` is opt-in; `in-process` is the safe default. */
+export const DevinProcessModel = Schema.Literals(["in-process", "daemon"]);
+export type DevinProcessModel = typeof DevinProcessModel.Type;
+
+/** Specialized Devin agent types accepted by `devin acp --agent-type`. */
+export const DevinAgentType = Schema.Literals(["default", "review", "codemap", "summarizer"]);
+export type DevinAgentType = typeof DevinAgentType.Type;
+
+/**
+ * Spawn-time permission policy. The CLI accepts it as a top-level concern
+ * rather than an `acp` flag, so the adapter maps it onto the ACP session
+ * interaction modes (`accept-edits`/`smart`/`ask`/`plan`/`bypass`) negotiated
+ * live per session instead of passing it through the environment.
+ */
+export const DevinPermissionMode = Schema.Literals(["auto", "accept-edits", "smart", "dangerous"]);
+export type DevinPermissionMode = typeof DevinPermissionMode.Type;
+
+/** CLI verbosity levels (`--verbosity`/`DEVIN_VERBOSITY` 0-3), named for configuration. */
+export const DevinVerbosity = Schema.Literals(["quiet", "compact", "detailed", "verbose"]);
+export type DevinVerbosity = typeof DevinVerbosity.Type;
+
 export const DevinProviderStartOptions = Schema.Struct({
   binaryPath: Schema.optional(TrimmedNonEmptyString),
   environment: Schema.optional(ProcessEnvRecord),
+  execution: Schema.optional(DevinExecutionTarget),
+  processModel: Schema.optional(DevinProcessModel),
+  agentType: Schema.optional(DevinAgentType),
+  permissionMode: Schema.optional(DevinPermissionMode),
+  sandbox: Schema.optional(Schema.Boolean),
+  refusalFallback: Schema.optional(Schema.mutable(Schema.Array(TrimmedNonEmptyString))),
+  verbosity: Schema.optional(DevinVerbosity),
 });
+export type DevinProviderStartOptions = typeof DevinProviderStartOptions.Type;
 
 export const ProviderStartOptions = Schema.Struct({
   codex: Schema.optional(CodexProviderStartOptions),

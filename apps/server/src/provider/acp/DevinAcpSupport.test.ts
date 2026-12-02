@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { Effect, Layer, Schedule, Stream } from "effect";
+import { Effect, Layer, PlatformError, Schedule, Semaphore, Sink, Stream } from "effect";
 import * as AcpErrors from "./AcpErrors.ts";
 import * as OfficialAcp from "@agentclientprotocol/sdk";
 import type * as Acp from "@agentclientprotocol/sdk";
@@ -20,14 +20,23 @@ import {
 import {
   buildDevinAcpAuthenticateMeta,
   buildDevinAcpSpawnInput,
+  devinSupportsMidTurnPrompts,
+  discoverDevinSkills,
+  discoverDevinSkillsUncached,
+  makeCachedDevinSkillDiscovery,
   makeDevinAcpRuntime,
+  mapDevinSkills,
   normalizeDevinGetOutputToolCall,
+  parseDevinCliSkillsList,
   parseDevinCredentialsToml,
   resolveDevinBinaryPath,
   resolveDevinAcpAuthMethodId,
   resolveDevinCredentialsPath,
   runDevinAcpCompactionCommand,
+  validateDevinAcpSpawnConfig,
   validateDevinApiServerUrl,
+  normalizeDevinFastContextToolCall,
+  normalizeDevinAcpMessage,
 } from "./DevinAcpSupport.ts";
 
 const textEncoder = new TextEncoder();
@@ -493,6 +502,145 @@ describe("buildDevinAcpSpawnInput", () => {
     });
     expect(JSON.stringify(spawn.args)).not.toContain("bootstrap-must-not-propagate");
   });
+
+  it("passes the process model, a non-default agent type, and refusal fallbacks as flags", () => {
+    const spawn = buildDevinAcpSpawnInput(
+      {
+        execution: "local",
+        processModel: "daemon",
+        agentType: "review",
+        refusalFallback: ["claude-sonnet", " gpt-5.5 ", ""],
+      },
+      "/tmp/project",
+      "approval-required",
+      {},
+    );
+
+    expect(spawn.args).toEqual([
+      "acp",
+      "--process-model",
+      "daemon",
+      "--agent-type",
+      "review",
+      "--refusal-fallback",
+      "claude-sonnet",
+      "--refusal-fallback",
+      "gpt-5.5",
+    ]);
+  });
+
+  it("omits the agent-type flag for the default agent type", () => {
+    const spawn = buildDevinAcpSpawnInput(
+      { execution: "local", agentType: "default" },
+      "/tmp/project",
+      "approval-required",
+      {},
+    );
+
+    expect(spawn.args).toEqual(["acp"]);
+  });
+
+  it("adds --cloud and drops the ignored spawn-time --model under cloud execution", () => {
+    const spawn = buildDevinAcpSpawnInput(
+      { execution: "cloud", model: "swe-2" },
+      "/tmp/project",
+      "approval-required",
+      {},
+    );
+
+    expect(spawn.args).toEqual(["acp", "--cloud"]);
+  });
+
+  it("sets the sandbox and verbosity environment only when configured", () => {
+    const configured = buildDevinAcpSpawnInput(
+      { sandbox: true, verbosity: "verbose" },
+      "/tmp/project",
+      "approval-required",
+      {},
+    );
+    const unconfigured = buildDevinAcpSpawnInput(
+      { sandbox: false },
+      "/tmp/project",
+      "approval-required",
+      {},
+    );
+
+    expect(configured.env).toMatchObject({ DEVIN_SANDBOX: "1", DEVIN_VERBOSITY: "3" });
+    expect(unconfigured.env).toBeDefined();
+    expect(unconfigured.env!.DEVIN_SANDBOX).toBeUndefined();
+    expect(unconfigured.env!.DEVIN_VERBOSITY).toBeUndefined();
+  });
+
+  it.each([
+    ["quiet", "0"],
+    ["compact", "1"],
+    ["detailed", "2"],
+    ["verbose", "3"],
+  ] as const)("maps verbosity %s to DEVIN_VERBOSITY=%s", (verbosity, level) => {
+    const spawn = buildDevinAcpSpawnInput({ verbosity }, "/tmp/project", "approval-required", {});
+
+    expect(spawn.env!.DEVIN_VERBOSITY).toBe(level);
+  });
+});
+
+describe("validateDevinAcpSpawnConfig", () => {
+  it("accepts unset, empty, and local-only configurations", () => {
+    expect(validateDevinAcpSpawnConfig(undefined)).toBeUndefined();
+    expect(validateDevinAcpSpawnConfig(null)).toBeUndefined();
+    expect(validateDevinAcpSpawnConfig({})).toBeUndefined();
+    expect(
+      validateDevinAcpSpawnConfig({
+        execution: "local",
+        processModel: "daemon",
+        agentType: "review",
+        sandbox: true,
+      }),
+    ).toBeUndefined();
+    expect(validateDevinAcpSpawnConfig({ execution: "cloud" })).toBeUndefined();
+  });
+
+  it.each(["review", "codemap", "summarizer"] as const)(
+    "rejects cloud with a non-default agent type (%s)",
+    (agentType) => {
+      const issue = validateDevinAcpSpawnConfig({ execution: "cloud", agentType });
+
+      expect(issue).toContain("--agent-type");
+      expect(issue).toContain(agentType);
+      expect(issue).toContain("local execution");
+    },
+  );
+
+  it("accepts cloud with the default agent type, which the spawn flags omit", () => {
+    expect(
+      validateDevinAcpSpawnConfig({ execution: "cloud", agentType: "default" }),
+    ).toBeUndefined();
+  });
+
+  it.each(["in-process", "daemon"] as const)(
+    "rejects cloud with any explicit process model (%s)",
+    (processModel) => {
+      const issue = validateDevinAcpSpawnConfig({ execution: "cloud", processModel });
+
+      expect(issue).toContain("process model");
+      expect(issue).toContain(processModel);
+      expect(issue).toContain("local execution");
+    },
+  );
+
+  it("rejects cloud with the local sandbox but allows an explicit sandbox-off", () => {
+    const issue = validateDevinAcpSpawnConfig({ execution: "cloud", sandbox: true });
+
+    expect(issue).toContain("sandbox");
+    expect(issue).toContain("local execution");
+    expect(validateDevinAcpSpawnConfig({ execution: "cloud", sandbox: false })).toBeUndefined();
+  });
+
+  it("accepts cloud with a model, which is applied live through config options", () => {
+    // `--model` is ignored by the CLI under `--cloud` and dropped from the spawn
+    // args, but the selection itself is meaningful: the session model config
+    // option applies it after start. Rejecting the combination would forbid it.
+    expect(validateDevinAcpSpawnConfig({ execution: "cloud", model: "swe-2" })).toBeUndefined();
+  });
 });
 
 describe("makeDevinAcpRuntime", () => {
@@ -531,7 +679,7 @@ describe("makeDevinAcpRuntime", () => {
 
       expect(runtime).toBe(fakeRuntime);
       expect(capturedOptions?.authPolicy).toBe("on-demand");
-      expect(capturedOptions?.normalizeIncomingMessage).toBe(normalizeDevinGetOutputToolCall);
+      expect(capturedOptions?.normalizeIncomingMessage).toBe(normalizeDevinAcpMessage);
       expect(buildAcpSpawnProcessEnv(capturedOptions!.spawn)).toMatchObject({
         APPDATA: "/native-profile/roaming",
         WINDSURF_API_KEY: "profile-key",
@@ -958,5 +1106,685 @@ describe("runDevinAcpCompactionCommand", () => {
     expect(error).toBeInstanceOf(AcpErrors.AcpRequestError);
     expect(error.message).toContain("does not advertise the /compact command");
     expect(promptCalled).toBe(false);
+  });
+});
+
+describe("devinSupportsMidTurnPrompts", () => {
+  const initializeWith = (capabilities: unknown): Acp.InitializeResponse =>
+    ({ agentCapabilities: capabilities }) as Acp.InitializeResponse;
+
+  it("is true when the initialize metadata advertises cognition.ai/midTurnPrompts", () => {
+    expect(
+      devinSupportsMidTurnPrompts(
+        initializeWith({ _meta: { "cognition.ai/midTurnPrompts": true } }),
+      ),
+    ).toBe(true);
+  });
+
+  it("is false when the capability is explicitly false or missing from the metadata", () => {
+    expect(
+      devinSupportsMidTurnPrompts(
+        initializeWith({ _meta: { "cognition.ai/midTurnPrompts": false } }),
+      ),
+    ).toBe(false);
+    expect(devinSupportsMidTurnPrompts(initializeWith({ _meta: {} }))).toBe(false);
+    expect(
+      devinSupportsMidTurnPrompts(
+        initializeWith({ _meta: { "cognition.ai/midTurnPrompts": "true" } }),
+      ),
+    ).toBe(false);
+  });
+
+  it("is false when the initialize response carries no capabilities or metadata", () => {
+    expect(devinSupportsMidTurnPrompts({} as Acp.InitializeResponse)).toBe(false);
+    expect(devinSupportsMidTurnPrompts(initializeWith({}))).toBe(false);
+    expect(devinSupportsMidTurnPrompts(initializeWith({ _meta: undefined }))).toBe(false);
+  });
+
+  it("is false when the metadata is not a plain object", () => {
+    expect(devinSupportsMidTurnPrompts(initializeWith({ _meta: null }))).toBe(false);
+    expect(devinSupportsMidTurnPrompts(initializeWith({ _meta: "midTurnPrompts" }))).toBe(false);
+    expect(devinSupportsMidTurnPrompts(initializeWith({ _meta: 1 }))).toBe(false);
+  });
+});
+
+// Golden fixture mirroring `devin skills list --json` on CLI 3000.15.x,
+// including the edge cases observed in real output: plugin-namespaced skills,
+// user-only triggers, a model-only builtin, an embedded builtin with an empty
+// base_dir, and a broken-frontmatter skill with an empty description.
+const DEVIN_SKILLS_FIXTURE_JSON = JSON.stringify([
+  {
+    name: "antislop",
+    description: "Anti Slop: Rules for AI Coding Agents.",
+    triggers: ["user", "model"],
+    provider: "Devin",
+    base_dir: "/home/user/.agents/skills/antislop",
+    display_name: "antislop",
+    warnings: [],
+    errors: [],
+  },
+  {
+    name: "interfaces:afk",
+    description: "Works through a project while you're away.",
+    triggers: ["user"],
+    provider: "Devin",
+    base_dir: "/home/user/.local/share/devin/cli/plugins_cache/cache/example/skills/afk",
+    display_name: "afk",
+    warnings: [],
+    errors: [],
+  },
+  {
+    name: "devin-cli",
+    description: "Look up Devin CLI documentation",
+    triggers: ["model"],
+    provider: "Builtin",
+    base_dir: "/home/user/.local/share/devin/cli/_versions/3000.15.14/share/devin",
+    display_name: "devin-cli",
+    warnings: [],
+    errors: [],
+  },
+  {
+    name: "upload-secrets",
+    description: "Securely upload local secrets to the Devin Cloud secrets manager",
+    triggers: ["model", "user"],
+    provider: "Builtin",
+    base_dir: "",
+    display_name: "upload-secrets",
+    warnings: [],
+    errors: [],
+  },
+  {
+    name: "broken-skill",
+    description: "",
+    triggers: ["user", "model"],
+    provider: "Devin",
+    base_dir: "/home/user/.config/devin/skills/broken-skill",
+    display_name: "broken-skill",
+    warnings: [],
+    errors: [],
+  },
+]);
+
+describe("parseDevinCliSkillsList", () => {
+  it("parses the golden CLI fixture with per-field normalization", () => {
+    const entries = parseDevinCliSkillsList(DEVIN_SKILLS_FIXTURE_JSON);
+
+    expect(entries).toEqual([
+      {
+        name: "antislop",
+        description: "Anti Slop: Rules for AI Coding Agents.",
+        triggers: ["user", "model"],
+        provider: "Devin",
+        baseDir: "/home/user/.agents/skills/antislop",
+        displayName: "antislop",
+      },
+      {
+        name: "interfaces:afk",
+        description: "Works through a project while you're away.",
+        triggers: ["user"],
+        provider: "Devin",
+        baseDir: "/home/user/.local/share/devin/cli/plugins_cache/cache/example/skills/afk",
+        displayName: "afk",
+      },
+      {
+        name: "devin-cli",
+        description: "Look up Devin CLI documentation",
+        triggers: ["model"],
+        provider: "Builtin",
+        baseDir: "/home/user/.local/share/devin/cli/_versions/3000.15.14/share/devin",
+        displayName: "devin-cli",
+      },
+      {
+        name: "upload-secrets",
+        description: "Securely upload local secrets to the Devin Cloud secrets manager",
+        triggers: ["model", "user"],
+        provider: "Builtin",
+        displayName: "upload-secrets",
+      },
+      {
+        name: "broken-skill",
+        triggers: ["user", "model"],
+        provider: "Devin",
+        baseDir: "/home/user/.config/devin/skills/broken-skill",
+        displayName: "broken-skill",
+      },
+    ]);
+  });
+
+  it("returns null for non-JSON output", () => {
+    expect(parseDevinCliSkillsList("devin: not logged in")).toBeNull();
+    expect(parseDevinCliSkillsList("")).toBeNull();
+    expect(parseDevinCliSkillsList("   \n  ")).toBeNull();
+  });
+
+  it("returns null for valid JSON that is not a skills array", () => {
+    expect(parseDevinCliSkillsList(JSON.stringify({ skills: [] }))).toBeNull();
+    expect(parseDevinCliSkillsList('"just a string"')).toBeNull();
+    expect(parseDevinCliSkillsList("42")).toBeNull();
+  });
+
+  it("treats an empty array as a valid empty inventory rather than malformed output", () => {
+    expect(parseDevinCliSkillsList("[]")).toEqual([]);
+  });
+
+  it("tolerates CLI diagnostics surrounding the JSON payload", () => {
+    const noisy = `2026-09-02T04:02:26Z WARN some log line\n${DEVIN_SKILLS_FIXTURE_JSON}\n`;
+    expect(parseDevinCliSkillsList(noisy)).toHaveLength(5);
+  });
+
+  it("drops entries without a usable name and tolerates wrongly-typed fields", () => {
+    const entries = parseDevinCliSkillsList(
+      JSON.stringify([
+        { name: "", base_dir: "/skills/empty-name" },
+        { base_dir: "/skills/no-name" },
+        "not an object",
+        null,
+        {
+          name: "odd-types",
+          description: 42,
+          triggers: ["user", 7, null],
+          provider: { nested: true },
+          base_dir: "/skills/odd-types",
+          display_name: "",
+        },
+      ]),
+    );
+
+    expect(entries).toEqual([
+      {
+        name: "odd-types",
+        triggers: ["user"],
+        baseDir: "/skills/odd-types",
+      },
+    ]);
+  });
+
+  it("keeps entries whose triggers array is absent or empty", () => {
+    const entries = parseDevinCliSkillsList(
+      JSON.stringify([
+        { name: "no-triggers", base_dir: "/skills/no-triggers" },
+        { name: "empty-triggers", triggers: [], base_dir: "/skills/empty-triggers" },
+      ]),
+    );
+
+    expect(entries).toEqual([
+      { name: "no-triggers", baseDir: "/skills/no-triggers" },
+      { name: "empty-triggers", triggers: [], baseDir: "/skills/empty-triggers" },
+    ]);
+  });
+});
+
+describe("mapDevinSkills", () => {
+  it("maps the golden fixture to contract descriptors", () => {
+    const entries = parseDevinCliSkillsList(DEVIN_SKILLS_FIXTURE_JSON);
+    if (entries === null) throw new Error("fixture must parse");
+
+    const skills = mapDevinSkills(entries);
+
+    // The embedded builtin with an empty base_dir cannot be file-referenced
+    // and is dropped; every other entry keeps the CLI's precedence order.
+    expect(skills.map((skill) => skill.name)).toEqual([
+      "antislop",
+      "interfaces:afk",
+      "devin-cli",
+      "broken-skill",
+    ]);
+    expect(skills[0]).toEqual({
+      name: "antislop",
+      path: join("/home/user/.agents/skills/antislop", "SKILL.md"),
+      enabled: true,
+      description: "Anti Slop: Rules for AI Coding Agents.",
+      scope: "devin",
+    });
+    expect(skills[1]).toEqual({
+      name: "interfaces:afk",
+      path: join(
+        "/home/user/.local/share/devin/cli/plugins_cache/cache/example/skills/afk",
+        "SKILL.md",
+      ),
+      enabled: false,
+      description: "Works through a project while you're away.",
+      scope: "devin",
+      interface: { displayName: "afk" },
+    });
+    // A model-only skill stays enabled; the unqualified display_name matching
+    // the skill name carries no extra information and is omitted.
+    expect(skills[2]).toEqual({
+      name: "devin-cli",
+      path: join("/home/user/.local/share/devin/cli/_versions/3000.15.14/share/devin", "SKILL.md"),
+      enabled: true,
+      description: "Look up Devin CLI documentation",
+      scope: "builtin",
+    });
+    // Broken frontmatter surfaces as an empty description, which is omitted.
+    expect(skills[3]?.description).toBeUndefined();
+  });
+
+  it("treats skills without a triggers field as enabled", () => {
+    const [skill] = mapDevinSkills([{ name: "legacy", baseDir: "/skills/legacy" }]);
+    expect(skill).toEqual({
+      name: "legacy",
+      path: join("/skills/legacy", "SKILL.md"),
+      enabled: true,
+    });
+  });
+
+  it("drops entries without a base directory", () => {
+    expect(
+      mapDevinSkills([
+        { name: "embedded-builtin", provider: "Builtin" },
+        { name: "real", baseDir: "/skills/real" },
+      ]).map((skill) => skill.name),
+    ).toEqual(["real"]);
+  });
+});
+
+interface MockSkillsCommandInput {
+  readonly command: string;
+  readonly args: ReadonlyArray<string>;
+  readonly env?: NodeJS.ProcessEnv;
+  readonly cwd?: string;
+}
+
+function mockSkillsProcessHandle(result: { stdout: string; stderr: string; code: number }) {
+  return ChildProcessSpawner.makeHandle({
+    pid: ChildProcessSpawner.ProcessId(1),
+    exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(result.code)),
+    isRunning: Effect.succeed(false),
+    kill: () => Effect.void,
+    stdin: Sink.drain,
+    stdout: Stream.make(textEncoder.encode(result.stdout)),
+    stderr: Stream.make(textEncoder.encode(result.stderr)),
+    all: Stream.empty,
+    getInputFd: () => Sink.drain,
+    getOutputFd: () => Stream.empty,
+  });
+}
+
+function mockSkillsSpawner(
+  handler: (input: MockSkillsCommandInput) => { stdout: string; stderr: string; code: number },
+  calls: Array<MockSkillsCommandInput> = [],
+): {
+  readonly spawner: ChildProcessSpawner.ChildProcessSpawner["Service"];
+  readonly calls: Array<MockSkillsCommandInput>;
+} {
+  // These fixtures inspect logical CLI arguments, not the scheduling launcher.
+  const spawner = ChildProcessSpawner.make((command) => {
+    const cmd = command as unknown as {
+      command: string;
+      args: ReadonlyArray<string>;
+      options?: { env?: NodeJS.ProcessEnv; cwd?: string };
+    };
+    const input: MockSkillsCommandInput = {
+      command: cmd.command,
+      args: cmd.args,
+      ...(cmd.options?.env !== undefined ? { env: cmd.options.env } : {}),
+      ...(cmd.options?.cwd !== undefined ? { cwd: cmd.options.cwd } : {}),
+    };
+    calls.push(input);
+    return Effect.succeed(mockSkillsProcessHandle(handler(input)));
+  });
+  return { spawner, calls };
+}
+
+describe("discoverDevinSkillsUncached", () => {
+  it("spawns `devin skills list --json` in the workspace cwd and maps the output", async () => {
+    const { spawner, calls } = mockSkillsSpawner(() => ({
+      stdout: DEVIN_SKILLS_FIXTURE_JSON,
+      stderr: "",
+      code: 0,
+    }));
+
+    const result = await Effect.runPromise(
+      discoverDevinSkillsUncached("/opt/devin-fixture", {
+        childProcessSpawner: spawner,
+        cwd: "/workspace/project",
+      }),
+    );
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.command).toBe("/opt/devin-fixture");
+    expect(calls[0]?.args).toEqual(["skills", "list", "--json"]);
+    expect(calls[0]?.cwd).toBe("/workspace/project");
+    expect(result.source).toBe("devin-cli");
+    expect(result.cached).toBe(false);
+    expect(result.error).toBeUndefined();
+    expect(result.skills.map((skill) => skill.name)).toEqual([
+      "antislop",
+      "interfaces:afk",
+      "devin-cli",
+      "broken-skill",
+    ]);
+  });
+
+  it("accepts an empty array as a valid empty inventory without an error", async () => {
+    const { spawner } = mockSkillsSpawner(() => ({ stdout: "[]", stderr: "", code: 0 }));
+
+    const result = await Effect.runPromise(
+      discoverDevinSkillsUncached("/opt/devin-fixture", { childProcessSpawner: spawner }),
+    );
+
+    expect(result).toEqual({ skills: [], source: "devin-cli", cached: false });
+  });
+
+  it("reports non-zero exits with the redacted stderr text", async () => {
+    const { spawner } = mockSkillsSpawner(() => ({
+      stdout: "",
+      stderr: "devin: not logged in",
+      code: 1,
+    }));
+
+    const result = await Effect.runPromise(
+      discoverDevinSkillsUncached("/opt/devin-fixture", { childProcessSpawner: spawner }),
+    );
+
+    expect(result.skills).toEqual([]);
+    expect(result.error).toBe("devin: not logged in");
+    expect(result.cached).toBe(false);
+  });
+
+  it("falls back to the exit code when stderr is empty", async () => {
+    const { spawner } = mockSkillsSpawner(() => ({ stdout: "", stderr: "  ", code: 2 }));
+
+    const result = await Effect.runPromise(
+      discoverDevinSkillsUncached("/opt/devin-fixture", { childProcessSpawner: spawner }),
+    );
+
+    expect(result.skills).toEqual([]);
+    expect(result.error).toContain("exited with code 2");
+  });
+
+  it("redacts secrets leaked into CLI stderr output", async () => {
+    const { spawner } = mockSkillsSpawner(() => ({
+      stdout: "",
+      stderr: "auth failed: WINDSURF_API_KEY=sk-live-secret-value-123 rejected",
+      code: 1,
+    }));
+
+    const result = await Effect.runPromise(
+      discoverDevinSkillsUncached("/opt/devin-fixture", { childProcessSpawner: spawner }),
+    );
+
+    expect(result.error).toBeDefined();
+    expect(result.error).not.toContain("sk-live-secret-value-123");
+    expect(result.error).toContain("auth failed");
+  });
+
+  it("reports malformed JSON stdout instead of treating it as an empty inventory", async () => {
+    const { spawner } = mockSkillsSpawner(() => ({
+      stdout: "Available skills\n  /antislop [user,model]",
+      stderr: "",
+      code: 0,
+    }));
+
+    const result = await Effect.runPromise(
+      discoverDevinSkillsUncached("/opt/devin-fixture", { childProcessSpawner: spawner }),
+    );
+
+    expect(result.skills).toEqual([]);
+    expect(result.error).toContain("did not return valid JSON skill output");
+  });
+
+  it("degrades spawn failures to an error result instead of failing", async () => {
+    const spawner = ChildProcessSpawner.make(() =>
+      Effect.fail(
+        PlatformError.badArgument({
+          module: "ChildProcess",
+          method: "spawn",
+          description: "executable not found",
+        }),
+      ),
+    );
+
+    const result = await Effect.runPromise(
+      discoverDevinSkillsUncached("/opt/devin-fixture-missing", { childProcessSpawner: spawner }),
+    );
+
+    expect(result.skills).toEqual([]);
+    expect(result.error).toContain("executable not found");
+    expect(result.cached).toBe(false);
+  });
+});
+
+describe("makeCachedDevinSkillDiscovery", () => {
+  const successResult = {
+    skills: [
+      {
+        name: "antislop",
+        path: "/home/user/.agents/skills/antislop/SKILL.md",
+        enabled: true,
+      },
+    ],
+    source: "devin-cli",
+    cached: false,
+  } as const;
+
+  function makeDiscover(result: { readonly error?: string } | undefined) {
+    let calls = 0;
+    const discover = () => {
+      calls += 1;
+      return Effect.succeed(
+        result === undefined
+          ? successResult
+          : {
+              skills: [],
+              source: "devin-cli",
+              cached: false,
+              ...(result.error ? { error: result.error } : {}),
+            },
+      );
+    };
+    return { discover, calls: () => calls };
+  }
+
+  it("discovers once and serves the cached result on the next call", async () => {
+    const { discover, calls } = makeDiscover(undefined);
+    const discoverSkills = makeCachedDevinSkillDiscovery({
+      discoveryLock: Semaphore.makeUnsafe(1),
+      discover,
+    });
+    const options = {
+      childProcessSpawner: {} as ChildProcessSpawner.ChildProcessSpawner["Service"],
+      cwd: "/workspace/project",
+    };
+
+    const first = await Effect.runPromise(discoverSkills("/opt/devin-fixture", options));
+    const second = await Effect.runPromise(discoverSkills("/opt/devin-fixture", options));
+
+    expect(calls()).toBe(1);
+    expect(first.cached).toBe(false);
+    expect(second.cached).toBe(true);
+    expect(second.skills).toEqual(successResult.skills);
+  });
+
+  it("bypasses the cache when forceReload is set", async () => {
+    const { discover, calls } = makeDiscover(undefined);
+    const discoverSkills = makeCachedDevinSkillDiscovery({
+      discoveryLock: Semaphore.makeUnsafe(1),
+      discover,
+    });
+    const options = {
+      childProcessSpawner: {} as ChildProcessSpawner.ChildProcessSpawner["Service"],
+      forceReload: true,
+    };
+
+    await Effect.runPromise(discoverSkills("/opt/devin-fixture", options));
+    await Effect.runPromise(discoverSkills("/opt/devin-fixture", options));
+
+    expect(calls()).toBe(2);
+  });
+
+  it("retries discovery after an error result instead of caching it", async () => {
+    let calls = 0;
+    const discoverSkills = makeCachedDevinSkillDiscovery({
+      discoveryLock: Semaphore.makeUnsafe(1),
+      discover: () => {
+        calls += 1;
+        return Effect.succeed(
+          calls === 1
+            ? { skills: [], source: "devin-cli", cached: false, error: "not ready" }
+            : successResult,
+        );
+      },
+    });
+    const options = {
+      childProcessSpawner: {} as ChildProcessSpawner.ChildProcessSpawner["Service"],
+    };
+
+    const first = await Effect.runPromise(discoverSkills("/opt/devin-fixture", options));
+    const second = await Effect.runPromise(discoverSkills("/opt/devin-fixture", options));
+
+    expect(calls).toBe(2);
+    expect(first.error).toBe("not ready");
+    expect(second.error).toBeUndefined();
+  });
+
+  it("coalesces concurrent discovery through the shared lock", async () => {
+    let calls = 0;
+    const results = await Effect.runPromise(
+      Effect.gen(function* () {
+        const discoverSkills = makeCachedDevinSkillDiscovery({
+          discoveryLock: yield* Semaphore.make(1),
+          discover: () =>
+            Effect.gen(function* () {
+              calls += 1;
+              yield* Effect.sleep(10);
+              return successResult;
+            }),
+        });
+        const options = {
+          childProcessSpawner: {} as ChildProcessSpawner.ChildProcessSpawner["Service"],
+        };
+        return yield* Effect.all(
+          [
+            discoverSkills("/opt/devin-fixture", options),
+            discoverSkills("/opt/devin-fixture", options),
+          ],
+          { concurrency: "unbounded" },
+        );
+      }),
+    );
+
+    expect(calls).toBe(1);
+    expect(results.map((result) => result.cached)).toEqual([false, true]);
+  });
+
+  it("keys the cache by cwd, instanceId, and environment", async () => {
+    const { discover, calls } = makeDiscover(undefined);
+    const discoverSkills = makeCachedDevinSkillDiscovery({
+      discoveryLock: Semaphore.makeUnsafe(1),
+      discover,
+    });
+    const base = {
+      childProcessSpawner: {} as ChildProcessSpawner.ChildProcessSpawner["Service"],
+    };
+
+    await Effect.runPromise(discoverSkills("/opt/devin-fixture", { ...base, cwd: "/workspace/a" }));
+    await Effect.runPromise(discoverSkills("/opt/devin-fixture", { ...base, cwd: "/workspace/b" }));
+    await Effect.runPromise(
+      discoverSkills("/opt/devin-fixture", { ...base, cwd: "/workspace/a", instanceId: "acct-1" }),
+    );
+    await Effect.runPromise(
+      discoverSkills("/opt/devin-fixture", {
+        ...base,
+        cwd: "/workspace/a",
+        instanceId: "acct-1",
+        environment: { DEVIN_API_SERVER_URL: "https://server.example.test" },
+      }),
+    );
+    await Effect.runPromise(discoverSkills("/opt/devin-fixture", { ...base, cwd: "/workspace/a" }));
+
+    expect(calls()).toBe(4);
+  });
+});
+
+describe("discoverDevinSkills", () => {
+  it("runs the cached end-to-end discovery through the injected spawner", async () => {
+    const { spawner, calls } = mockSkillsSpawner(() => ({
+      stdout: DEVIN_SKILLS_FIXTURE_JSON,
+      stderr: "",
+      code: 0,
+    }));
+    const options = {
+      childProcessSpawner: spawner,
+      cwd: "/workspace/project",
+      instanceId: "discoverDevinSkills-module-test",
+    };
+
+    const first = await Effect.runPromise(
+      discoverDevinSkills("/opt/devin-fixture-module", options),
+    );
+    const second = await Effect.runPromise(
+      discoverDevinSkills("/opt/devin-fixture-module", options),
+    );
+
+    expect(calls).toHaveLength(1);
+    expect(first.cached).toBe(false);
+    expect(second.cached).toBe(true);
+    expect(first.skills.map((skill) => skill.name)).toContain("interfaces:afk");
+  });
+});
+
+describe("normalizeDevinFastContextToolCall", () => {
+  const fastContextCall = {
+    jsonrpc: "2.0",
+    method: "session/update",
+    params: {
+      sessionId: "s-1",
+      update: {
+        sessionUpdate: "tool_call",
+        title: "Searched for spawn arguments",
+        kind: "search",
+        _meta: { "cognition.ai/inferenceToolName": "find_code_context" },
+      },
+    },
+  };
+
+  it("prefixes fast-context tool call titles so they read distinct from plain grep", () => {
+    const result = normalizeDevinFastContextToolCall(fastContextCall) as {
+      params: { update: { title: string } };
+    };
+    expect(result.params.update.title).toBe("Fast Context: Searched for spawn arguments");
+  });
+
+  it("leaves ordinary grep tool calls untouched", () => {
+    const plain = JSON.parse(JSON.stringify(fastContextCall));
+    plain.params.update._meta["cognition.ai/inferenceToolName"] = "grep";
+    expect(normalizeDevinFastContextToolCall(plain)).toEqual(plain);
+  });
+
+  it("leaves tool calls without meta or non-tool updates untouched", () => {
+    const noMeta = JSON.parse(JSON.stringify(fastContextCall));
+    delete noMeta.params.update._meta;
+    expect(normalizeDevinFastContextToolCall(noMeta)).toEqual(noMeta);
+    expect(
+      normalizeDevinFastContextToolCall({
+        method: "session/update",
+        params: { update: { sessionUpdate: "agent_message_chunk" } },
+      }),
+    ).toEqual({
+      method: "session/update",
+      params: { update: { sessionUpdate: "agent_message_chunk" } },
+    });
+  });
+
+  it("does not double-prefix an already labeled title", () => {
+    const labeled = JSON.parse(JSON.stringify(fastContextCall));
+    labeled.params.update.title = "Fast Context: Searched for x";
+    const result = normalizeDevinFastContextToolCall(labeled) as {
+      params: { update: { title: string } };
+    };
+    expect(result.params.update.title).toBe("Fast Context: Searched for x");
+  });
+
+  it("composed normalizer still strips get_output block arguments", () => {
+    const request = {
+      method: "get_output",
+      params: { arguments: { block: true, shellId: "1" } },
+    };
+    const result = normalizeDevinAcpMessage(request) as {
+      params: { arguments: Record<string, unknown> };
+    };
+    expect(result.params.arguments).toEqual({ shellId: "1" });
   });
 });
