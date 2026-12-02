@@ -293,6 +293,8 @@ interface SimulatorHelperSession {
   client: HelperClient | null;
   interruptCompile: ((error: DeviceBackendError) => void) | null;
   pending: Promise<void> | null;
+  /** Pane touches sent straight to an attached helper, outside `pending`. */
+  inputPending: Promise<void> | null;
   shutdown: Promise<void> | null;
   streamingUdid: string | null;
   idleTimer: ReturnType<typeof setTimeout> | null;
@@ -833,9 +835,12 @@ export class IosSimulatorBackend implements DeviceBackend {
     method: string,
     buildParams: (helper: HelperClient) => Record<string, unknown>,
     signal?: AbortSignal,
+    inputLaneSession?: SimulatorHelperSession,
   ): Promise<unknown> {
     signal?.throwIfAborted();
     await this.assertCapability("hid");
+    // Recovery from an admitted touch must not carry it to a new session.
+    if (inputLaneSession) this.assertActiveHelperSession(inputLaneSession);
     return await this.withAttachedHelper(udid, async (helper, session) => {
       const inject = () => {
         signal?.throwIfAborted();
@@ -865,6 +870,50 @@ export class IosSimulatorBackend implements DeviceBackend {
     });
   }
 
+  /**
+   * Send a live-pane touch without queueing behind the device's request chain.
+   *
+   * The helper serves HID on its own queue, so once it is running and attached
+   * to this device a drag does not need to wait for an agent's accessibility
+   * reads or screenshots to finish. Touches still go one at a time, in order,
+   * on a separate lane. Anything else (no helper yet, a different attachment,
+   * an event that never reached the guest) takes `injectInput`, which attaches
+   * and rebinds on the serialized chain.
+   */
+  private async injectPaneTouch(
+    udid: string,
+    buildParams: (helper: HelperClient) => Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<unknown> {
+    const session = this.helperSession(udid);
+    signal?.throwIfAborted();
+    return await this.runOnInputLane(session, async () => {
+      signal?.throwIfAborted();
+      await this.assertCapability("hid");
+      this.assertActiveHelperSession(session);
+      signal?.throwIfAborted();
+      const helper = session.client;
+      // A stream recovery can clear the attachment while this touch waits
+      // behind an earlier one. Read its current geometry at dispatch time.
+      if (!helper?.running || helper.attachedDevice?.udid !== session.udid) {
+        return await this.injectInput(udid, HELPER_METHODS.touch, buildParams, signal, session);
+      }
+      try {
+        return await this.helperRequest(helper, HELPER_METHODS.touch, buildParams(helper));
+      } catch (error) {
+        // Retry through the serialized recovery path only when nothing was sent.
+        if (
+          !isInputNotDeliveredError(error) ||
+          /input deadline/iu.test(errorText(error)) ||
+          !/(?:^|: )nothing was sent:/iu.test(errorText(error))
+        ) {
+          throw error;
+        }
+        return await this.injectInput(udid, HELPER_METHODS.touch, buildParams, signal, session);
+      }
+    });
+  }
+
   async tap(udid: string, x: number, y: number, options: DeviceTapOptions = {}): Promise<void> {
     await this.injectInput(
       udid,
@@ -889,9 +938,8 @@ export class IosSimulatorBackend implements DeviceBackend {
       // Clear any coalesced move before down/up so a release is never followed
       // by a stale intermediate position.
       session.pendingTouchMove = null;
-      await this.injectInput(
+      await this.injectPaneTouch(
         udid,
-        HELPER_METHODS.touch,
         (helper) => ({ phase, ...helper.normalize(x, y) }),
         options?.signal,
       );
@@ -909,9 +957,8 @@ export class IosSimulatorBackend implements DeviceBackend {
       while (next !== null) {
         const current = next;
         session.pendingTouchMove = null;
-        await this.injectInput(
+        await this.injectPaneTouch(
           udid,
-          HELPER_METHODS.touch,
           (helper) => ({ phase: "move", ...helper.normalize(current.x, current.y) }),
           options?.signal,
         );
@@ -1683,6 +1730,7 @@ export class IosSimulatorBackend implements DeviceBackend {
         client: null,
         interruptCompile: null,
         pending: null,
+        inputPending: null,
         shutdown: null,
         streamingUdid: null,
         idleTimer: null,
@@ -1728,11 +1776,32 @@ export class IosSimulatorBackend implements DeviceBackend {
     return result;
   }
 
+  /** Run pane input in order, independently of `pending`. */
+  private runOnInputLane<A>(session: SimulatorHelperSession, action: () => Promise<A>): Promise<A> {
+    if (session.idleTimer !== null) {
+      clearTimeout(session.idleTimer);
+      session.idleTimer = null;
+    }
+    const result = (session.inputPending ?? Promise.resolve()).then(() => {
+      this.assertActiveHelperSession(session);
+      return action();
+    });
+    const settled = () => {
+      if (session.inputPending !== tail) return;
+      session.inputPending = null;
+      this.scheduleHelperRetirement(session);
+    };
+    const tail = result.then(settled, settled);
+    session.inputPending = tail;
+    return result;
+  }
+
   private scheduleHelperRetirement(session: SimulatorHelperSession): void {
     if (
       this.disposed ||
       session.shutdown !== null ||
       session.pending !== null ||
+      session.inputPending !== null ||
       session.streamingUdid !== null ||
       session.idleTimer !== null
     ) {

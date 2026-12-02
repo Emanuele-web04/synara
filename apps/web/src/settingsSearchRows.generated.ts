@@ -193,6 +193,12 @@ export const GENERATED_SETTINGS_SEARCH_ROWS: readonly GeneratedSettingsSearchRow
     description: "settings:asciiBackgroundDescription",
   },
   {
+    target: "setting-empty-chat-backdrop-intensity",
+    section: "appearance",
+    title: "settings:emptyChatBackdropIntensity",
+    description: "settings:emptyChatBackdropIntensityDescription",
+  },
+  {
     target: "setting-message-trail-sound",
     section: "appearance",
     title: "settings:messageTrailSound",
@@ -287,6 +293,12 @@ export const GENERATED_SETTINGS_SEARCH_ROWS: readonly GeneratedSettingsSearchRow
     section: "behavior",
     title: "settings:effortSlider",
     description: "settings:showEffortAsASliderAtTheBottomOf",
+  },
+  {
+    target: "setting-effort-bars",
+    section: "behavior",
+    title: "settings:effortBars",
+    description: "settings:showReasoningEffortAsBarsNextToTheModel",
   },
   {
     target: "setting-composer-suggestions",

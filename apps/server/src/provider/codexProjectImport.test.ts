@@ -282,4 +282,32 @@ describe("discoverCodexProjects", () => {
       code: "unreadable",
     });
   });
+
+  it("reads one thread by ID, or only the newest threads within a budget", async () => {
+    const home = await temporaryHome();
+    const database = createDatabase(home);
+    database.exec("INSERT INTO projects VALUES ('app', 'App')");
+    for (const [index, id] of ["oldest", "middle", "newest"].entries()) {
+      addThread(database, { id, projectId: "app" });
+      database
+        .prepare("UPDATE threads SET updated_at = ? WHERE id = ?")
+        .run(1_700_000_000 + index, id);
+    }
+    database.close();
+
+    const single = await discoverCodexProjects({ homePath: home, env: {}, threadIds: ["middle"] });
+    expect(single.sessions.map((session) => session.id)).toEqual(["middle"]);
+    expect(single.projects.map((project) => project.id)).toEqual(["app"]);
+    expect(single.truncated).toBeUndefined();
+    expect(
+      (await discoverCodexProjects({ homePath: home, env: {}, threadIds: [] })).sessions,
+    ).toEqual([]);
+
+    const budgeted = await discoverCodexProjects({ homePath: home, env: {}, limit: 2 });
+    expect(budgeted.sessions.map((session) => session.id)).toEqual(["newest", "middle"]);
+    expect(budgeted.truncated).toBe(true);
+    expect((await discoverCodexProjects({ homePath: home, env: {}, limit: 3 })).truncated).toBe(
+      undefined,
+    );
+  });
 });

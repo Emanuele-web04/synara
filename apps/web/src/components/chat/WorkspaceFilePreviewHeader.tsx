@@ -45,6 +45,8 @@ interface WorkspaceFilePreviewHeaderProps {
   filePath: string;
   /** Markdown files get an inline Source/Preview segmented switcher. */
   isMarkdown: boolean;
+  /** Optional generalized preview kind; overrides `isMarkdown` when provided. */
+  previewKind?: "markdown" | "html" | null;
   /** True while the rendered preview is shown; false for the source view. */
   markdownPreviewEnabled: boolean;
   onMarkdownPreviewChange: (rendered: boolean) => void;
@@ -332,36 +334,51 @@ export const WorkspaceFilePreviewHeader = function WorkspaceFilePreviewHeader(
             {t("computer:form_save")}
           </button>
         ) : null}
-        {props.isMarkdown ? (
-          <div
-            role="radiogroup"
-            aria-label={t("workspace:workspaceFilePreviewHeader_markdownView")}
-            className="flex h-7 shrink-0 items-center rounded-full bg-black/[0.05] p-0.5 dark:bg-white/[0.07]"
-          >
-            {MARKDOWN_VIEW_SEGMENTS.map((segment) => {
-              const selected = segment.rendered === props.markdownPreviewEnabled;
-              return (
-                <button
-                  key={segment.labelKey}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  title={t(segment.titleKey)}
-                  className={cn(
-                    "flex h-6 w-7 cursor-pointer items-center justify-center rounded-full transition-colors",
-                    selected
-                      ? "bg-white text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.12)] dark:bg-background dark:shadow-none"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                  onClick={() => props.onMarkdownPreviewChange(segment.rendered)}
-                >
-                  <segment.Icon className="size-3.5 shrink-0" />
-                  <span className="sr-only">{t(segment.labelKey)}</span>
-                </button>
-              );
-            })}
-          </div>
-        ) : null}
+        {(() => {
+          const previewKind = props.previewKind ?? (props.isMarkdown ? "markdown" : null);
+          if (previewKind === null) {
+            return null;
+          }
+          const groupLabel =
+            previewKind === "html"
+              ? t("workspace:workspaceFilePreviewHeader_htmlView")
+              : t("workspace:workspaceFilePreviewHeader_markdownView");
+          const previewTitle =
+            previewKind === "html"
+              ? t("workspace:workspaceFilePreviewHeader_htmlPreviewTitle")
+              : t("workspace:workspaceFilePreviewHeader_previewTitle");
+          return (
+            <div
+              role="radiogroup"
+              aria-label={groupLabel}
+              className="flex h-7 shrink-0 items-center rounded-full bg-black/[0.05] p-0.5 dark:bg-white/[0.07]"
+            >
+              {MARKDOWN_VIEW_SEGMENTS.map((segment) => {
+                const selected = segment.rendered === props.markdownPreviewEnabled;
+                const title = segment.rendered ? previewTitle : t(segment.titleKey);
+                return (
+                  <button
+                    key={segment.labelKey}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    title={title}
+                    className={cn(
+                      "flex h-6 w-7 cursor-pointer items-center justify-center rounded-full transition-colors",
+                      selected
+                        ? "bg-white text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.12)] dark:bg-background dark:shadow-none"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                    onClick={() => props.onMarkdownPreviewChange(segment.rendered)}
+                  >
+                    <segment.Icon className="size-3.5 shrink-0" />
+                    <span className="sr-only">{t(segment.labelKey)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          );
+        })()}
 
         {props.onEditFile ? (
           <ChatHeaderIconButton

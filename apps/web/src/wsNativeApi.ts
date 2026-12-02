@@ -1,3 +1,4 @@
+import { WS_SIDECHAT_SOURCE_TRANSCRIPT_CAPABILITY } from "@synara/contracts";
 import {
   remoteMethodUnavailable,
   REMOTE_NATIVE_UNAVAILABLE,
@@ -54,6 +55,7 @@ import {
   ORCHESTRATION_WS_METHODS,
   type ContextMenuItem,
   type NativeApi,
+  type ListProjectImportsWireResult,
   ServerConfigUpdatedPayload,
   WS_CHANNELS,
   WS_METHODS,
@@ -85,6 +87,7 @@ import {
 import { emitWsCompatibilityIssue, emitWsTransportState } from "./wsTransportEvents";
 import { fetchExecutionResource } from "./lib/wsHttpUrl";
 import type { HostsApi } from "./lib/hosts/api";
+import { normalizeProjectImportCatalog } from "./projectImport/normalizeCatalog";
 
 export type { WsThreadStreamFailure } from "./wsTransport";
 
@@ -927,6 +930,10 @@ export function createWsNativeApi(): NativeApi {
       listAgents: (input) => executionRequest(WS_METHODS.providerListAgents, input),
     },
     orchestration: {
+      supportsSidechatSourceTranscript: () =>
+        transport
+          .getCompatibility()
+          ?.capabilities.includes(WS_SIDECHAT_SOURCE_TRANSCRIPT_CAPABILITY) === true,
       getSnapshot: () => executionRequest(ORCHESTRATION_WS_METHODS.getSnapshot),
       getShellSnapshot: () => executionRequest(ORCHESTRATION_WS_METHODS.getShellSnapshot),
       getThreadDetailSnapshot: (input) =>
@@ -941,7 +948,14 @@ export function createWsNativeApi(): NativeApi {
         executionRequest(ORCHESTRATION_WS_METHODS.settleTurnDispatch, input),
       importThread: (input) => executionRequest(ORCHESTRATION_WS_METHODS.importThread, input),
       listProjectImports: (input) =>
-        executionRequest(ORCHESTRATION_WS_METHODS.listProjectImports, input),
+        executionRequest<ListProjectImportsWireResult>(
+          ORCHESTRATION_WS_METHODS.listProjectImports,
+          input,
+        ).then(normalizeProjectImportCatalog),
+      listProjectImportThreads: (input) =>
+        executionRequest(ORCHESTRATION_WS_METHODS.listProjectImportThreads, input),
+      findProjectImportSessions: (input) =>
+        executionRequest(ORCHESTRATION_WS_METHODS.findProjectImportSessions, input),
       importProject: (input) => executionRequest(ORCHESTRATION_WS_METHODS.importProject, input),
       loadProjectImportHistory: (input) =>
         executionRequest(ORCHESTRATION_WS_METHODS.loadProjectImportHistory, input),

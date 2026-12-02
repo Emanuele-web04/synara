@@ -15,6 +15,7 @@ import type {
 } from "@modelcontextprotocol/sdk/shared/auth.js";
 import {
   MCP_CONNECTOR_CLIENT_REQUIRED_ERROR_CODE,
+  MCP_CONNECTOR_OWNER_APPROVAL_REQUIRED_ERROR_CODE,
   McpConnectorProposal,
   McpConnectorConnectInput as ConnectInputSchema,
   type McpConnectorResolveProposalInput,
@@ -26,6 +27,7 @@ import {
 import {
   defaultMcpConnectorName,
   findMcpConnectorPreset,
+  isMcpLoopbackHostname,
   MCP_CONNECTOR_PRESETS,
   type McpConnectorPreset,
   mcpConnectorServerName,
@@ -58,6 +60,10 @@ const PENDING_AUTHORIZATION_TTL_MS = 10 * 60_000;
 const MAX_PENDING_AUTHORIZATIONS = 16;
 // Refresh a little early so a token does not expire between check and use.
 const TOKEN_REFRESH_LEEWAY_MS = 60_000;
+
+export interface McpConnectorApprovalOptions {
+  readonly pairedDevice?: boolean;
+}
 
 /** A failure whose message is written for the person connecting. */
 export class McpConnectorFailure extends Error {
@@ -396,7 +402,10 @@ export class McpConnectorRuntime {
     return [...this.document.connectors.map(toContract), ...this.document.stdio.map(publicStdio)];
   }
 
-  async connect(input: McpConnectorConnectInput): Promise<McpConnectorConnectResult> {
+  async connect(
+    input: McpConnectorConnectInput,
+    options?: McpConnectorApprovalOptions,
+  ): Promise<McpConnectorConnectResult> {
     try {
       input = normalizeConnectorInput(input);
     } catch (error) {
@@ -442,7 +451,6 @@ export class McpConnectorRuntime {
       return { authorizationUrl: null, connector: toContract(connector) };
     }
 
-    this.prunePending();
     // The user's own app replaces dynamic registration; a reconnect reuses the
     // app the connector was first signed in with.
     const ownClient: OAuthClientInformationMixed | undefined = input.clientId
@@ -498,9 +506,38 @@ export class McpConnectorRuntime {
     ) {
       throw new McpConnectorFailure(`${target.name} offered a sign-in page that is not HTTPS.`);
     }
+    if (options?.pairedDevice) {
+      // OAuth metadata can preserve private custom URL details anywhere in the sign-in link.
+      // Curated preset paths are static; custom targets with path or query stay on the host.
+      const targetUrl = new URL(target.url);
+      const resourceExposesDetails = authorizationUrl.searchParams
+        .getAll("resource")
+        .some((value) => {
+          const resource = URL.parse(value);
+          return (
+            !resource ||
+            (resource.href !== `${resource.origin}/` &&
+              (target.presetId === null || resource.href !== targetUrl.href))
+          );
+        });
+      if (
+        authorizationUrl.protocol !== "https:" ||
+        isMcpLoopbackHostname(authorizationUrl.hostname) ||
+        authorizationUrl.username ||
+        authorizationUrl.password ||
+        (target.presetId === null && targetUrl.href !== `${targetUrl.origin}/`) ||
+        resourceExposesDetails
+      ) {
+        throw new McpConnectorFailure(
+          "Finish connecting on the computer running Synara.",
+          MCP_CONNECTOR_OWNER_APPROVAL_REQUIRED_ERROR_CODE,
+        );
+      }
+    }
     if (existing && this.find(existing.connectorId) === undefined) {
       throw new McpConnectorFailure("This connector was disconnected during sign-in.");
     }
+    this.prunePending();
     this.pending.set(authorization.state, {
       target,
       authorization,
@@ -1164,6 +1201,7 @@ export class McpConnectorRuntime {
 
   async resolveProposal(
     input: McpConnectorResolveProposalInput,
+    options?: McpConnectorApprovalOptions,
   ): Promise<McpConnectorResolveProposalResult> {
     const entry = this.document.proposals.find(
       (item) => item.proposal.proposalId === input.proposalId,
@@ -1179,7 +1217,8 @@ export class McpConnectorRuntime {
       if (input.resolution === "accepted") {
         if (entry.proposal.action === "remove")
           await this.disconnect(entry.proposal.connector.connectorId);
-        else if (entry.input) authorizationUrl = (await this.connect(entry.input)).authorizationUrl;
+        else if (entry.input)
+          authorizationUrl = (await this.connect(entry.input, options)).authorizationUrl;
         else throw new McpConnectorFailure("This proposal cannot be applied.");
       }
       const proposal = { ...entry.proposal, state: input.resolution };

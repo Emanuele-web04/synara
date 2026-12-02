@@ -20,6 +20,10 @@ import {
   coalescePullRequestListEntries,
   isValidGitHubRepositoryNameWithOwner,
 } from "@synara/shared/githubRepository";
+import {
+  gitlabRepositoryReference,
+  parseGitLabRepositoryReference,
+} from "@synara/shared/gitlabRepository";
 
 import type {
   AppSettings,
@@ -94,9 +98,12 @@ export function parseGitHubInboxSearch(raw: Record<string, unknown>): GitHubInbo
   const q = nonEmptyString(raw.q)?.slice(0, SEARCH_QUERY_MAX_LENGTH);
   const kind = raw.kind === "pullRequest" || raw.kind === "issue" ? raw.kind : undefined;
   const selectedProjectId = nonEmptyString(raw.selectedProjectId) as ProjectId | undefined;
-  const selectedRepo =
-    typeof raw.selectedRepo === "string" && isValidGitHubRepositoryNameWithOwner(raw.selectedRepo)
-      ? raw.selectedRepo.trim()
+  const repository = nonEmptyString(raw.selectedRepo);
+  const gitlabProject = kind === "issue" ? parseGitLabRepositoryReference(repository) : null;
+  const selectedRepo = gitlabProject
+    ? gitlabRepositoryReference(gitlabProject)
+    : repository && isValidGitHubRepositoryNameWithOwner(repository)
+      ? repository.trim()
       : undefined;
   const number =
     typeof raw.number === "number" && Number.isInteger(raw.number) && raw.number > 0

@@ -13,7 +13,12 @@ import {
   usageLimitResetAt,
   type UsageLimitWindows,
 } from "../usageLimit.ts";
-import { restoreClaudeImportedCopyDates } from "../claudeImportedCopyDates.ts";
+import { claudeImportCopy } from "../claudeImportCopy.ts";
+import {
+  claudeAccountSessionStore,
+  ambientClaudeConfigDir,
+  readClaudeSessionMessagesInEnvironment,
+} from "../claudeSessionStore.ts";
 /**
  * ClaudeAdapterLive - Scoped live implementation for the Claude Agent provider adapter.
  *
@@ -859,6 +864,12 @@ function neverResolvingUserMessageStream(): AsyncIterable<SDKUserMessage> {
   };
 }
 
+// Every SDK query must name an executable. The SDK falls back to its bundled
+// platform binary only when this is empty, and desktop builds do not ship it.
+function claudeExecutable(binaryPath: string | null | undefined): string {
+  return nonEmptyTrimmed(binaryPath) ?? "claude";
+}
+
 function claudeDiscoveryKey(input: {
   readonly instanceId?: string | null | undefined;
   readonly binaryPath?: string | null | undefined;
@@ -869,7 +880,7 @@ function claudeDiscoveryKey(input: {
 }): string {
   return JSON.stringify({
     instanceId: input.instanceId?.trim() || null,
-    binaryPath: input.binaryPath?.trim() || "claude",
+    binaryPath: claudeExecutable(input.binaryPath),
     homePath: input.homePath?.trim() || null,
     environment: environmentFingerprint(input.environment),
     cwd: input.includeCwd === false ? null : input.cwd?.trim() || null,
@@ -7869,7 +7880,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           ...(input.cwd ? { cwd: input.cwd } : {}),
           // Model identity and the spawn-fixed compaction override are separate settings.
           ...(apiModelId ? { model: apiModelId } : {}),
-          pathToClaudeCodeExecutable: providerOptions?.binaryPath ?? "claude",
+          pathToClaudeCodeExecutable: claudeExecutable(providerOptions?.binaryPath),
           settingSources: [...CLAUDE_SETTING_SOURCES],
           systemPrompt: {
             type: "preset",
@@ -9142,13 +9153,37 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
               "The source Claude session has a turn in flight; Synara will rebuild the fork from its retained transcript.",
           });
         }
-        const claudeOptions = input.providerOptions?.claudeAgent;
+        // An import that continues with another account copies inside the store
+        // holding the original; the caller then moves the copy to its account.
+        const importSource = input.requireCompletedSource ? input.importSource : undefined;
+        const claudeOptions = importSource
+          ? importSource.providerOptions?.claudeAgent
+          : input.providerOptions?.claudeAgent;
+        const storeInstanceId = importSource
+          ? importSource.providerInstanceId
+          : input.modelSelection?.instanceId;
         const requiresScopedSessionStore =
-          (input.modelSelection?.instanceId !== undefined &&
-            input.modelSelection.instanceId !== "claudeAgent") ||
+          (storeInstanceId !== undefined && storeInstanceId !== "claudeAgent") ||
           claudeOptions?.homePath !== undefined ||
           claudeOptions?.environment !== undefined;
-        if (!liveSource && requiresScopedSessionStore) {
+        // An external import reads, copies and re-dates inside the source
+        // account's own store. The SDK only reads process.env, so a store other
+        // than the server's is reached through a short-lived child process with
+        // that account's environment. Ordinary forks keep the refusal below.
+        const importSessionStore =
+          !liveSource && requiresScopedSessionStore && input.requireCompletedSource
+            ? claudeAccountSessionStore(
+                yield* resolveClaudeSdkEnv(
+                  claudeOptions?.homePath,
+                  claudeOptions?.environment,
+                  importSource
+                    ? importSource.providerInstanceId
+                    : (input.providerInstanceId ?? input.modelSelection?.instanceId),
+                ),
+              )
+            : undefined;
+        const scopedEnvironment = importSessionStore?.environment;
+        if (!liveSource && requiresScopedSessionStore && !importSessionStore) {
           return yield* new ProviderAdapterValidationError({
             provider: PROVIDER,
             operation: "forkThread",
@@ -9187,10 +9222,40 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           upToMessageId = boundary.assistantUuid;
         }
         const sourceCwd = liveSource?.session.cwd ?? input.sourceCwd;
+        const importCopy =
+          input.requireCompletedSource && (scopedEnvironment || !options?.forkNativeSession)
+            ? claudeImportCopy({
+                stateDir: serverConfig.stateDir,
+                threadId: input.threadId,
+                sourceConfigDir: importSessionStore?.configDir ?? ambientClaudeConfigDir(),
+                sourceSessionId,
+                sourceCwd,
+                environment: scopedEnvironment ?? process.env,
+              })
+            : undefined;
+        const copyError = (cause: unknown) =>
+          new ProviderAdapterRequestError({
+            provider: PROVIDER,
+            method: "session/fork",
+            detail: toMessage(cause, "Failed to fork the Claude session transcript."),
+            cause,
+          });
+        const recovered = importCopy
+          ? yield* Effect.tryPromise({ try: importCopy.recover, catch: copyError }).pipe(
+              Effect.uninterruptible,
+            )
+          : undefined;
         let importedSourceMessages: ReadonlyArray<SessionMessage> | undefined;
-        if (input.requireCompletedSource) {
+        if (input.requireCompletedSource && !recovered) {
           const messages = yield* Effect.tryPromise({
             try: async () => {
+              if (scopedEnvironment) {
+                return readClaudeSessionMessagesInEnvironment({
+                  sessionId: sourceSessionId,
+                  dir: sourceCwd,
+                  environment: scopedEnvironment,
+                });
+              }
               const readMessages =
                 options?.readNativeSessionMessages ??
                 (await loadClaudeAgentSdk()).getSessionMessages;
@@ -9257,37 +9322,21 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           upToMessageId = lastMessage.uuid;
           importedSourceMessages = completedMessages;
         }
-        const forked = yield* Effect.tryPromise({
-          try: () =>
-            forkNativeSession(sourceSessionId, {
-              ...(sourceCwd ? { dir: sourceCwd } : {}),
-              ...(upToMessageId ? { upToMessageId } : {}),
-            }),
-          catch: (cause) =>
-            new ProviderAdapterRequestError({
-              provider: PROVIDER,
-              method: "session/fork",
-              detail: toMessage(cause, "Failed to fork the Claude session transcript."),
-              cause,
-            }),
-        });
-        if (importedSourceMessages !== undefined) {
-          yield* Effect.tryPromise({
-            try: () =>
-              restoreClaudeImportedCopyDates({
-                sourceSessionId,
-                copiedSessionId: forked.sessionId,
-                sourceMessages: importedSourceMessages!,
-              }),
-            catch: (cause) =>
-              new ProviderAdapterRequestError({
-                provider: PROVIDER,
-                method: "session/fork",
-                detail: toMessage(cause, "Failed to preserve the imported conversation dates."),
-                cause,
-              }),
-          });
-        }
+        const forked =
+          recovered ??
+          (yield* importCopy && upToMessageId && importedSourceMessages
+            ? Effect.tryPromise({
+                try: () => importCopy.prepare(upToMessageId!, importedSourceMessages!),
+                catch: copyError,
+              }).pipe(Effect.uninterruptible)
+            : Effect.tryPromise({
+                try: () =>
+                  forkNativeSession(sourceSessionId, {
+                    ...(sourceCwd ? { dir: sourceCwd } : {}),
+                    ...(upToMessageId ? { upToMessageId } : {}),
+                  }),
+                catch: copyError,
+              }));
         // The SDK fork remaps every message uuid, so the source's resume pin
         // (`resumeSessionAt`) and tracked tasks must not carry into the fork.
         // A live context restarts `turns` at [] on resume, so its length can
@@ -9423,7 +9472,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           prompt: neverResolvingUserMessageStream(),
           options: {
             cwd,
-            pathToClaudeCodeExecutable: binaryPath,
+            pathToClaudeCodeExecutable: claudeExecutable(binaryPath),
             settingSources: [...CLAUDE_SETTING_SOURCES],
             permissionMode: "plan" as PermissionMode,
             persistSession: false,
@@ -9546,7 +9595,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           input.environment,
           input.instanceId,
         );
-        const binaryPath = input.binaryPath ?? "claude";
+        const binaryPath = claudeExecutable(input.binaryPath);
         const pendingKey = JSON.stringify([discoveryKey, enableArtifacts]);
         let discoveryPromise = pendingCommandDiscoveries.get(pendingKey);
         if (!discoveryPromise) {
@@ -9659,7 +9708,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             discoverModelsViaTemporaryProcess(
               input.cwd ?? serverConfig.cwd,
               claudeSdkEnv,
-              input.binaryPath ?? "claude",
+              claudeExecutable(input.binaryPath),
               claudeDiscoveryKey({ ...input, includeCwd: false }),
             ),
           catch: (cause) =>

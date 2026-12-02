@@ -78,6 +78,7 @@ import type {
   DesktopTheme,
   DesktopUpdateActionResult,
   DesktopUpdateState,
+  DesktopWindowButtonLayout,
 } from "@synara/contracts";
 import {
   autoUpdater,
@@ -198,7 +199,12 @@ import {
   shouldRefreshIconCache,
 } from "./macIconCacheRefresh";
 import { persistMacAppIcon } from "./macAppIcon";
-import { linuxDataHome, persistLinuxAppIcon, resolveLinuxDesktopIconName } from "./linuxAppIcon";
+import {
+  linuxDataHome,
+  persistLinuxAppIcon,
+  resolveLinuxDesktopIconName,
+  syncLinuxAppImageDesktopEntry,
+} from "./linuxAppIcon";
 import {
   MAC_WINDOW_VIBRANCY,
   createWindowMaterialApplier,
@@ -336,6 +342,7 @@ import {
   resolveDesktopTitleBarFrameOptions,
   writeCustomTitleBarPreference,
 } from "./desktopCustomTitleBar";
+import { readLinuxWindowButtonLayout } from "./linuxWindowButtonLayout";
 import {
   normalizeAgentCursorStylePreference,
   readAgentCursorPreference,
@@ -611,6 +618,11 @@ let mainWindow: BrowserWindow | null = null;
 let customTitleBarActive = false;
 /** Whether the live frameless BrowserWindow was created with Electron's rounded corners. */
 let roundedCornersActive = true;
+/**
+ * The desktop's window button layout (GNOME on Linux), read once per app run. Later
+ * changes to the GNOME setting apply after a relaunch.
+ */
+let windowButtonLayoutRead: Promise<DesktopWindowButtonLayout | null> | null = null;
 let backendProcess: ChildProcess.ChildProcess | null = null;
 let backendPort = 0;
 let backendAuthToken = "";
@@ -2713,6 +2725,27 @@ function syncLinuxIconThemeArtwork(image: Electron.NativeImage): void {
   } catch (error) {
     console.warn(
       `[desktop] Failed to update the Linux icon theme artwork: ${formatErrorMessage(error)}`,
+    );
+  }
+}
+
+// A directly launched AppImage has no installed desktop entry, so GNOME shows a generic icon
+// for its window. Runs before the first window so the startup icon sync finds the entry.
+function syncLinuxAppImageIntegration(): void {
+  if (process.platform !== "linux" || !app.isPackaged) return;
+  try {
+    const result = syncLinuxAppImageDesktopEntry({
+      env: process.env,
+      homeDir: app.getPath("home"),
+      execPath: process.execPath,
+      flavor: desktopFlavor,
+    });
+    if (result.status === "written" || result.status === "removed") {
+      console.info(`[desktop] AppImage desktop entry ${result.status}: ${result.path}`);
+    }
+  } catch (error) {
+    console.warn(
+      `[desktop] Failed to sync the AppImage desktop entry: ${formatErrorMessage(error)}`,
     );
   }
 }
@@ -5706,7 +5739,7 @@ function registerIpcHandlers(): void {
     if (typeof rawEnabled !== "boolean") {
       return getDesktopCustomTitleBarState();
     }
-    const state = getDesktopCustomTitleBarState();
+    const state = await getDesktopCustomTitleBarState();
     if (!state.supported) {
       return state;
     }
@@ -5719,7 +5752,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.removeHandler(IPC.customTitleBarSetRoundedCorners);
   ipcMain.handle(IPC.customTitleBarSetRoundedCorners, async (_event, rawEnabled: unknown) => {
-    const state = getDesktopCustomTitleBarState();
+    const state = await getDesktopCustomTitleBarState();
     if (typeof rawEnabled !== "boolean" || !state.supported) {
       return state;
     }
@@ -6106,7 +6139,17 @@ function getTitleBarOptions(): BrowserWindowConstructorOptions {
   });
   customTitleBarActive = "frame" in frameOptions && frameOptions.frame === false;
   roundedCornersActive = roundedCorners;
+  // Start the read with the window so the layout is ready by the renderer's first ask.
+  if (customTitleBarActive) void readWindowButtonLayoutOnce();
   return frameOptions;
+}
+
+function readWindowButtonLayoutOnce(): Promise<DesktopWindowButtonLayout | null> {
+  windowButtonLayoutRead ??= readLinuxWindowButtonLayout({
+    platform: process.platform,
+    env: process.env,
+  });
+  return windowButtonLayoutRead;
 }
 
 let keepAwakeController: KeepAwakeController | undefined;
@@ -6123,7 +6166,7 @@ function getKeepAwakeController(): KeepAwakeController {
   return keepAwakeController;
 }
 
-function getDesktopCustomTitleBarState() {
+async function getDesktopCustomTitleBarState() {
   const saved = readCustomTitleBarSettings(DESKTOP_CUSTOM_TITLE_BAR_PATH);
   return resolveDesktopCustomTitleBarState({
     platform: process.platform,
@@ -6131,6 +6174,7 @@ function getDesktopCustomTitleBarState() {
     active: customTitleBarActive,
     roundedCornersPreference: saved.roundedCorners,
     roundedCornersActive,
+    windowButtonLayout: customTitleBarActive ? await readWindowButtonLayoutOnce() : null,
   });
 }
 
@@ -6816,6 +6860,7 @@ if (hasSingleInstanceLock) {
           );
         }
       }
+      syncLinuxAppImageIntegration();
       applyInitialMacDockIcon();
       registerMacAppearanceIconSync();
       refreshMacIconCacheOnVersionChange();

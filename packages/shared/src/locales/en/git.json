@@ -124,6 +124,7 @@
   "finalLocation": "Final location:",
   "initializing": "Initializing...",
   "issueNotFound": "Issue not found",
+  "gitLabIssueCommentsInGitLab": "Comments are not shown for GitLab issues. Open the issue in GitLab to read the discussion.",
   "leaveAComment": "Leave a comment",
   "mergeConflicts": "Merge conflicts",
   "gitPanel_refreshLabel": "Refresh changes",

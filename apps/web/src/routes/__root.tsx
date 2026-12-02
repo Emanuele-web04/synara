@@ -348,7 +348,8 @@ function RootRouteView() {
   );
 
   // Single mount point for the Windows caption buttons. The cluster is pinned to the
-  // window's top-right corner (frameless Windows/Linux shell) and renders nothing on macOS
+  // window's top-right corner (frameless Windows/Linux shell; a GNOME button layout can
+  // move buttons to the top-left or drop some) and renders nothing on macOS
   // or the web build, so it is safe to mount unconditionally here — including on
   // the pre-backend "connecting" screen, so the window stays closable before the
   // renderer connects. Top bars reserve space for it via
@@ -362,7 +363,7 @@ function RootRouteView() {
   // swallows the click as a window drag (the buttons render but do nothing). Rendering
   // it last in document order guarantees that subtraction wins. (z above dialogs/toasts
   // so it also stays clickable while a modal is open.)
-  const desktopWindowControls = <DesktopWindowControls className="fixed top-0 right-0 z-[250]" />;
+  const desktopWindowControls = <DesktopWindowControls className="fixed top-0 z-[250]" />;
   const desktopChrome = (
     <>
       <RunningChatsQuitCoordinator />
