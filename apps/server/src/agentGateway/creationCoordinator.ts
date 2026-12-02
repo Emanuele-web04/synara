@@ -170,7 +170,7 @@ interface CreationCoordinatorDependencies {
   readonly providerDiscovery: ProviderDiscoveryServiceShape;
   readonly operationRepository: AgentGatewayOperationRepositoryShape;
   /** Lets a turn started by a wake arm the next one; without it only human turns can. */
-  readonly projectionTurns?: Pick<ProjectionTurnRepositoryShape, "listByThreadId">;
+  readonly projectionTurns?: Pick<ProjectionTurnRepositoryShape, "getByTurnId">;
   readonly externalMcpRepository?: ExternalMcpRepositoryShape;
   readonly serverConfig: ServerConfigShape;
   readonly loadProviderAvailabilities: Effect.Effect<
@@ -334,19 +334,29 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
   const resumeChainLength = (callerThreadId: ThreadId, callerTurnId: string) =>
     Effect.gen(function* () {
       if (!projectionTurns) return 0;
-      const turns = yield* projectionTurns.listByThreadId({ threadId: callerThreadId });
       let turnId = callerTurnId;
       for (let length = 0; length < MAX_GATEWAY_RESUME_CHAIN; length += 1) {
-        const operationId = gatewayWakeOperationId(
-          turns.find((turn) => turn.turnId === turnId)?.pendingMessageId,
+        const turn = Option.getOrUndefined(
+          yield* projectionTurns.getByTurnId({
+            threadId: callerThreadId,
+            turnId: TurnId.makeUnsafe(turnId),
+          }),
         );
+        const operationId = gatewayWakeOperationId(turn?.pendingMessageId);
         if (operationId === null) return length;
         const operation = yield* operationRepository.getById(operationId);
-        if (operation === null) return MAX_GATEWAY_RESUME_CHAIN;
+        if (operation === null || operation.callerTurnId === null) return MAX_GATEWAY_RESUME_CHAIN;
         turnId = operation.callerTurnId;
       }
       return MAX_GATEWAY_RESUME_CHAIN;
-    }).pipe(Effect.mapError((error) => new ToolInputError(errorText(error))));
+    }).pipe(
+      // Creation never fails on this lookup: an unreadable chain simply does not arm.
+      Effect.catch((error) =>
+        Effect.logWarning("gateway resume chain lookup failed", { callerThreadId, error }).pipe(
+          Effect.as(MAX_GATEWAY_RESUME_CHAIN),
+        ),
+      ),
+    );
 
   const awaitCreationReplay = (
     operationStore: CreationOperationStore,
@@ -563,7 +573,9 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
       // A batch a local thread creates for itself resumes that thread by default.
       // Hub work, external integrations and other computers keep their own delivery.
       const creatorOwned = context.kind === "provider-session" && !context.remoteCaller;
-      if (input.resumeCreatorOnComplete ?? creatorOwned) {
+      // Asking only for passive delivery keeps its meaning: the result waits for the next turn.
+      const passiveOnly = input.threads.some((spec) => spec.notifyCreatorOnComplete === true);
+      if (input.resumeCreatorOnComplete ?? (creatorOwned && !passiveOnly)) {
         // A fresh human request arms a follow-up. A turn that a follow-up started may
         // arm the next one until the chain reaches its limit; any other turn waits.
         const local = caller && "modelSelection" in caller ? caller : null;

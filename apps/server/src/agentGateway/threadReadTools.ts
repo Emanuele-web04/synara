@@ -422,7 +422,10 @@ export function makeThreadReadTools(input: ThreadReadToolsInput): ReadonlyArray<
             }),
           ),
         );
-        yield* recordReadByCreator(context, [threadId], true);
+        // Only the default read returns the final response; a page or a slice may not.
+        if (cursor === undefined && messageIndex === undefined) {
+          yield* recordReadByCreator(context, [threadId], true);
+        }
         return mcpToolResultJson(
           summarizeThreadDetail({
             thread: detail,
@@ -586,7 +589,12 @@ export function makeThreadReadTools(input: ThreadReadToolsInput): ReadonlyArray<
         );
         yield* recordReadByCreator(
           context,
-          finalResults.filter((result) => result.terminal).map((result) => result.threadId),
+          // A result returned without its summary was not read; delivery still owes it.
+          finalResults
+            .filter(
+              (result) => result.terminal && (result.summary !== null || result.error !== null),
+            )
+            .map((result) => result.threadId),
           false,
         );
         return mcpToolResultJson({

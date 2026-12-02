@@ -158,28 +158,43 @@ export const deliverGatewayCompletions = (dependencies: CompletionDeliveryDepend
         ),
       );
     }
-    for (const wake of yield* repository.pendingWakes()) {
+    const wakes = yield* repository.pendingWakes();
+    for (const wake of wakes) {
+      // Several creation calls in one turn are one piece of delegated work: the creator
+      // is resumed once, by the first wave, when every wave of that turn has finished.
+      const wave = wakes.filter(
+        (entry) => entry.threadId === wake.threadId && entry.callerTurnId === wake.callerTurnId,
+      );
+      if (wave[0] !== wake) continue;
+      const finishWave = (operationIds: ReadonlyArray<string>) =>
+        Effect.forEach(operationIds, (operationId) => repository.finishWake(operationId), {
+          discard: true,
+        });
+      const waveOperationIds = wave.map((entry) => entry.operationId);
       yield* Effect.gen(function* () {
         const threadId = ThreadId.makeUnsafe(wake.threadId);
         const parent = Option.getOrUndefined(yield* snapshotQuery.getThreadShellById(threadId));
         const latestTurn = parent?.latestTurn ?? null;
         if (
           // The creator read or received every result itself; there is nothing to resume for.
-          wake.allConsumed === 1 ||
+          wave.every((entry) => entry.allConsumed === 1) ||
           parent === undefined ||
           latestTurn === null ||
           parent.archivedAt != null ||
           parent.snoozedUntil != null ||
+          // Stop on the turn the wake follows, including a stop of the idle session.
+          parent.usageLimitRecoveryCancelledTurnId === wake.sourceTurnId ||
           latestTurn.state === "interrupted" ||
           latestTurn.state === "error" ||
           parent.modelSelection.provider !== wake.provider ||
           parent.modelSelection.instanceId !== (wake.instanceId ?? undefined) ||
           parent.runtimeMode !== wake.runtimeMode
         ) {
-          yield* repository.finishWake(wake.operationId);
+          yield* finishWave(waveOperationIds);
           return;
         }
         if (
+          wake.siblingsRunning > 0 ||
           latestTurn.state !== "completed" ||
           parent.claudeCacheReview != null ||
           parent.hasPendingApprovals ||
@@ -207,7 +222,7 @@ export const deliverGatewayCompletions = (dependencies: CompletionDeliveryDepend
             followed?.state === "interrupted" ||
             followed?.state === "error"
           ) {
-            yield* repository.finishWake(wake.operationId);
+            yield* finishWave(waveOperationIds);
             return;
           }
           pin = {
@@ -218,7 +233,12 @@ export const deliverGatewayCompletions = (dependencies: CompletionDeliveryDepend
           };
           yield* repository.repinWake(wake.operationId, pin);
         }
-        const childThreadIds = (JSON.parse(wake.childThreadIdsJson) as string[]).toSorted();
+        const childThreadIds = wave
+          .flatMap((entry) => JSON.parse(entry.childThreadIdsJson) as string[])
+          .toSorted();
+        // The other waves ride this follow-up. Finishing them first means a crash can
+        // only replay this one command, never start a second follow-up.
+        yield* finishWave(waveOperationIds.slice(1));
         const commandId = CommandId.makeUnsafe(gatewayWakeCommandId(wake.operationId));
         // The durable command is admitted before provider work starts, with a CAS
         // against the turn the wake follows. Only IDs enter the follow-up command;

@@ -50,20 +50,41 @@ describe("follow-up dispatch mode", () => {
       hub: true,
       mode: "queue",
     },
-  ])("auto resolves a $name to $mode", ({ target, hub, mode }) => {
-    expect(resolveFollowUpDispatchMode({ requested: "auto", target, hubFollowUp: hub })).toBe(mode);
+    // A thread messaging itself schedules its next turn; it must not land in the live one.
+    {
+      name: "message a live thread sends itself",
+      target: target("codex", "running"),
+      hub: false,
+      self: true,
+      mode: "queue",
+    },
+  ])("auto resolves a $name to $mode", ({ target, hub, self, mode }) => {
+    expect(
+      resolveFollowUpDispatchMode({
+        requested: "auto",
+        target,
+        hubFollowUp: hub,
+        selfSend: self === true,
+      }),
+    ).toBe(mode);
   });
 
   it("leaves explicit modes to the reactor's live-state check", () => {
     const idle = target("cursor", "ready");
     expect(
-      resolveFollowUpDispatchMode({ requested: "steer", target: idle, hubFollowUp: true }),
+      resolveFollowUpDispatchMode({
+        requested: "steer",
+        target: idle,
+        hubFollowUp: true,
+        selfSend: false,
+      }),
     ).toBe("steer");
     expect(
       resolveFollowUpDispatchMode({
         requested: "queue",
         target: target("codex", "running"),
         hubFollowUp: false,
+        selfSend: false,
       }),
     ).toBe("queue");
   });

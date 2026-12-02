@@ -76,6 +76,8 @@ const armWave = (
         runtimeMode: "approval-required",
         latestUserMessageAt: now,
       }),
+      // A provider turn may create threads with several calls.
+      allowAdditionalPlans: true,
       now,
     });
     yield* operations.complete({ operationId, resultJson: "{}", now });
@@ -90,6 +92,7 @@ const wakeDependencies = (input: {
   readonly latestTurnId: string;
   readonly latestUserMessageAt: string;
   readonly sessionStatus?: string;
+  readonly stoppedTurnId?: string;
   readonly turns: ReadonlyArray<{
     readonly turnId: string;
     readonly state: string;
@@ -111,6 +114,7 @@ const wakeDependencies = (input: {
               modelSelection: { provider: "codex", model: "test-model" },
               runtimeMode: "approval-required",
               latestUserMessageAt: input.latestUserMessageAt,
+              usageLimitRecoveryCancelledTurnId: input.stoppedTurnId ?? null,
             }),
           ),
       } as unknown as ProjectionSnapshotQueryShape,
@@ -220,10 +224,11 @@ layer("gateway completion outbox", (it) => {
       });
       yield* deliverGatewayCompletions(wake.dependencies);
       expect(wake.commands).toHaveLength(1);
-      const context = yield* repository.claimContext(creator, 1, 16000);
+      // Send sequences are global to the outbox; each test claims its own.
+      const context = yield* repository.claimContext(creator, 101, 16000);
       expect(context).toContain(`result of ${running}`);
       expect(context).toContain(`result of ${foreign}`);
-      yield* repository.settleContext(1, true, Effect.succeed(true));
+      yield* repository.settleContext(101, true, Effect.succeed(true));
     }),
   );
 
@@ -249,30 +254,73 @@ layer("gateway completion outbox", (it) => {
     }),
   );
 
-  for (const { name, followedState, wakeAlreadyRan, resumes } of [
+  it.effect("resumes the creator once for every wave one turn created", () =>
+    Effect.gen(function* () {
+      const creator = "multi-parent";
+      const [first, second] = ["multi-first", "multi-second"] as const;
+      // Two creation calls in one turn; the second child is still running.
+      const repository = yield* armWave("multi-wave-a", creator, "multi-source", [first]);
+      yield* armWave("multi-wave-b", creator, "multi-source", [second], true);
+      const wake = wakeDependencies({
+        repository,
+        creator,
+        latestTurnId: "multi-source",
+        latestUserMessageAt: now,
+        turns: [],
+      });
+      yield* deliverGatewayCompletions(wake.dependencies);
+      expect(wake.commands).toEqual([]);
+      yield* storeResults([second]);
+      yield* deliverGatewayCompletions(wake.dependencies);
+      yield* deliverGatewayCompletions(wake.dependencies);
+      expect(wake.commands).toHaveLength(1);
+      const command = wake.commands[0]!;
+      if (command.type !== "thread.turn.start") throw new Error("Expected a wake turn");
+      expect(command.message.text).toContain(first);
+      expect(command.message.text).toContain(second);
+      expect(yield* repository.pendingWakes()).toEqual([]);
+      const context = yield* repository.claimContext(creator, 102, 16000);
+      expect(context).toContain(`result of ${first}`);
+      expect(context).toContain(`result of ${second}`);
+      yield* repository.settleContext(102, true, Effect.succeed(true));
+    }),
+  );
+
+  for (const { name, followedState, wakeAlreadyRan, stopped, resumes } of [
     {
       name: "a newer completed turn",
       followedState: "completed",
       wakeAlreadyRan: false,
+      stopped: false,
       resumes: true,
+    },
+    // A Stop of the idle session leaves its turn completed; the cancellation still holds.
+    {
+      name: "a stopped idle session",
+      followedState: "completed",
+      wakeAlreadyRan: false,
+      stopped: true,
+      resumes: false,
     },
     // Stopping the turn that owned the wave still cancels its follow-up.
     {
       name: "a stopped owning turn",
       followedState: "interrupted",
       wakeAlreadyRan: false,
+      stopped: false,
       resumes: false,
     },
     {
       name: "a wake that already ran",
       followedState: "completed",
       wakeAlreadyRan: true,
+      stopped: false,
       resumes: false,
     },
   ] as const) {
     it.effect(`follows the creator past a newer user message: ${name}`, () =>
       Effect.gen(function* () {
-        const id = `repin-${followedState}-${wakeAlreadyRan}`;
+        const id = `repin-${followedState}-${wakeAlreadyRan}-${stopped}`;
         const creator = `${id}-parent`;
         const newerMessageAt = "2026-09-20T10:05:00.000Z";
         const repository = yield* armWave(id, creator, `${id}-source`, [`${id}-child`]);
@@ -281,6 +329,7 @@ layer("gateway completion outbox", (it) => {
           creator,
           latestTurnId: `${id}-newer`,
           latestUserMessageAt: newerMessageAt,
+          ...(stopped ? { stoppedTurnId: `${id}-source` } : {}),
           turns: [
             { turnId: `${id}-source`, state: followedState, pendingMessageId: "human-first" },
             {

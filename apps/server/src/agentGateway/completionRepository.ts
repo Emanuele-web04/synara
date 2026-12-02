@@ -24,6 +24,10 @@ export interface GatewayCompletionWake {
   readonly createdAt: string;
   /** 1 when the creator already holds every result of the wave. */
   readonly allConsumed: number;
+  /** The turn that created the wave; waves of one turn resume the creator together. */
+  readonly callerTurnId: string | null;
+  /** Other armed waves of that turn whose initial runs are still unfinished. */
+  readonly siblingsRunning: number;
 }
 
 /** Durable outbox and provider-send assignments, sharing the command ledger's transaction. */
@@ -99,7 +103,19 @@ export const makeCompletionRepository = Effect.gen(function* () {
       json_group_array(completion.child_thread_id) AS "childThreadIdsJson",
       COALESCE(json_extract(op.resume_context_json, '$.createdAt'),
         MAX(json_extract(completion.result_json, '$.completedAt')), op.updated_at) AS "createdAt",
-      MIN(completion.context_consumed) AS "allConsumed"
+      MIN(completion.context_consumed) AS "allConsumed",
+      op.caller_turn_id AS "callerTurnId",
+      (SELECT COUNT(DISTINCT sibling.operation_id)
+        FROM agent_gateway_operations AS sibling
+        JOIN json_each(sibling.plan_json) AS sibling_entry
+        JOIN agent_gateway_completions AS unfinished
+          ON unfinished.child_thread_id = json_extract(sibling_entry.value, '$.ids.threadId')
+        WHERE sibling.caller_thread_id = op.caller_thread_id
+          AND sibling.caller_turn_id IS op.caller_turn_id
+          AND sibling.operation_id <> op.operation_id
+          AND sibling.status = 'completed' AND sibling.resume_context_json IS NOT NULL
+          AND (unfinished.delivery_state = 'pending' OR unfinished.result_json IS NULL)
+      ) AS "siblingsRunning"
     FROM agent_gateway_operations AS op
     JOIN json_each(op.plan_json) AS entry
     JOIN agent_gateway_completions AS completion

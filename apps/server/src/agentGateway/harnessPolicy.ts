@@ -44,7 +44,7 @@ export function renderSynaraHarnessPolicy(capabilities: SynaraHarnessCapabilitie
         "Use synara_create_threads for each exact batch. Use a new requestId per phase and respect maxThreadsPerActiveTurn.",
         "Correct explicit validation errors with the same requestId. After a timeout, retry the exact request.",
         "Use synara_capabilities with the target instanceId for canonical models, targetConstruction options, and compatibleRuntimeModes. Never guess or silently substitute a target.",
-        "After creating threads, follow completion.next: end the turn if it resumes this thread, else wait with synara_wait_for_threads until allTerminal. Await native subagents.",
+        "After creating threads, end the turn only if completion.next says this thread resumes; else wait with synara_wait_for_threads until allTerminal. Await native subagents.",
         "After operationId, retry the same requestId and exact plan. Report failures; no replacement threads without a new user request. Hub retries are server-owned.",
         "Synara automations support heartbeat, standalone, and dedicated modes plus interval, once, daily, weekdays, weekly, and cron schedules. Existing everyMinutes heartbeat calls remain supported. Use fastInterval: true only when the user explicitly accepts a sub-minute bounded loop.",
         "Mode controls execution: heartbeat appends to an idle target thread; standalone opens a fresh thread per independent run; dedicated reuses one automation-owned thread so runs build on each other without writing into another thread.",

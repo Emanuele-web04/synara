@@ -31,7 +31,8 @@ export const isFollowUpMode = (value: string): value is FollowUpMode =>
  * `steer` only for a projected live turn on a provider that steers natively,
  * so it can never take the interrupt-and-restart path: when the projection
  * lags a settled turn, the reactor already runs that steer as a normal turn.
- * Hub follow-ups are tracked by the turn they start, so `auto` queues them.
+ * Hub follow-ups are tracked by the turn they start, and a message a thread sends
+ * itself is meant for its next turn, so `auto` queues both.
  */
 export function resolveFollowUpDispatchMode(input: {
   readonly requested: FollowUpMode;
@@ -43,10 +44,16 @@ export function resolveFollowUpDispatchMode(input: {
     readonly modelSelection: { readonly provider: string };
   };
   readonly hubFollowUp: boolean;
+  readonly selfSend: boolean;
 }): TurnDispatchMode {
   if (input.requested !== "auto") return input.requested;
   const session = input.target.session;
-  if (input.hubFollowUp || session?.status !== "running" || session.activeTurnId == null) {
+  if (
+    input.hubFollowUp ||
+    input.selfSend ||
+    session?.status !== "running" ||
+    session.activeTurnId == null
+  ) {
     return "queue";
   }
   return providerSupportsNativeTurnSteering(
@@ -62,4 +69,4 @@ export const FOLLOW_UP_MODE_DESCRIPTION =
   'Dispatch mode: "auto" (default) never interrupts — it steers a live turn where the provider supports that natively and otherwise runs after it; "queue" always runs after the live turn; "steer" interrupts — natively where the provider supports it, otherwise Synara queues the message first and stops the running turn so it runs next. Use "steer" only when the change must land before the current turn finishes even at the cost of stopping it.';
 
 /** Catalog description for `synara_send_message`. */
-export const FOLLOW_UP_DISPATCH_DESCRIPTION = `Send a Synara follow-up message to an existing thread. Mode "auto" (default) delivers as early as it can without interrupting: it starts an idle thread, steers a live turn where the provider supports that natively, and otherwise waits for the current turn. Use mode "queue" when the follow-up must wait for the current turn. Use mode "steer" when it must take effect immediately — it steers the live turn where the provider supports that natively, and otherwise queues the message at the head and interrupts the running turn. With no live turn all modes start normally. The result's "dispatched" is the mode actually used.`;
+export const FOLLOW_UP_DISPATCH_DESCRIPTION = `Send a Synara follow-up message to an existing thread. Mode "auto" (default) delivers as early as it can without interrupting: it starts an idle thread, steers a live turn where the provider supports that natively, and otherwise waits for the current turn. Use mode "queue" when the follow-up must wait for the current turn. Use mode "steer" when it must take effect immediately — it steers the live turn where the provider supports that natively, and otherwise queues the message at the head and interrupts the running turn. With no live turn all modes start normally. The result's "dispatched" is the mode Synara resolved; a turn that settled in the meantime simply starts normally.`;

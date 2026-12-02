@@ -1401,25 +1401,25 @@ function makeHarnessLayer(
       });
     });
   const mockProjectionTurns = {
-    getByTurnId: ({ threadId, turnId }) =>
-      Effect.succeed(Option.fromNullishOr(readProjectionTurn(threadId, turnId))),
+    getByTurnId: ({ threadId, turnId }) => {
+      // Only the field that says which message started a turn is read for these.
+      const starter = options.turnStarters?.find(
+        (turn) => turn.threadId === threadId && turn.turnId === turnId,
+      );
+      return Effect.succeed(
+        starter
+          ? Option.some({
+              threadId,
+              turnId,
+              pendingMessageId: MessageId.makeUnsafe(starter.pendingMessageId),
+            } as Option.Option.Value<
+              Effect.Success<ReturnType<ProjectionTurnRepositoryShape["getByTurnId"]>>
+            >)
+          : Option.fromNullishOr(readProjectionTurn(threadId, turnId)),
+      );
+    },
     getManyAgentWaitSnapshots,
-    // Only the fields that say which message started a turn; nothing else is read here.
-    listByThreadId: ({ threadId }) =>
-      Effect.succeed(
-        (options.turnStarters ?? [])
-          .filter((turn) => turn.threadId === threadId)
-          .map((turn) => ({
-            turnId: TurnId.makeUnsafe(turn.turnId),
-            pendingMessageId: MessageId.makeUnsafe(turn.pendingMessageId),
-          })) as unknown as Effect.Success<
-          ReturnType<ProjectionTurnRepositoryShape["listByThreadId"]>
-        >,
-      ),
-  } satisfies Pick<
-    ProjectionTurnRepositoryShape,
-    "getByTurnId" | "getManyAgentWaitSnapshots" | "listByThreadId"
-  >;
+  } satisfies Pick<ProjectionTurnRepositoryShape, "getByTurnId" | "getManyAgentWaitSnapshots">;
   const projectionTurnsLayer = Layer.succeed(
     ProjectionTurnRepository,
     options.projectionTurns ?? (mockProjectionTurns as unknown as ProjectionTurnRepositoryShape),
@@ -4935,6 +4935,42 @@ describe("AgentGateway", () => {
     }).pipe(Effect.provide(gatewayLayer));
   });
 
+  it.effect("keeps a result owed when the wait returned it without a summary", () => {
+    const child = makeThreadShell("thread-result-silent", {
+      latestTurn: {
+        turnId: TurnId.makeUnsafe("turn-result-silent"),
+        state: "completed",
+        requestedAt: NOW,
+        startedAt: NOW,
+        completedAt: NOW,
+        assistantMessageId: null,
+      },
+    });
+    const { gatewayLayer, makeHarness } = makeHarnessLayer(
+      [makeThreadShell("thread-parent"), child],
+      [],
+      { threadDetails: new Map([[child.id, makeThreadDetail(child)]]) },
+    );
+    return Effect.gen(function* () {
+      const harness = yield* makeHarness;
+      const response = yield* harness.callTool({
+        token: "token-parent",
+        name: "synara_wait_for_threads",
+        args: { threadIds: [child.id], timeoutMs: 0 },
+      });
+      const [result] = toolResultJson(response.result).threads as Array<{
+        terminal: boolean;
+        summary: string | null;
+      }>;
+      assert.deepEqual(result && { terminal: result.terminal, summary: result.summary }, {
+        terminal: true,
+        summary: null,
+      });
+      // The creator saw that the run ended, not what it said: delivery still owes the result.
+      assert.deepEqual(harness.resultsRead, []);
+    }).pipe(Effect.provide(gatewayLayer));
+  });
+
   it.effect("bounds wait summaries and points callers to paginated thread reads", () => {
     const runId = TurnId.makeUnsafe("turn-long-result");
     const messageId = MessageId.makeUnsafe("message-long-result");
@@ -5879,6 +5915,8 @@ describe("AgentGateway", () => {
     { humanStarted: true, resumesBehind: 0, requested: undefined, resumesCreator: true },
     { humanStarted: true, resumesBehind: 0, requested: true, resumesCreator: true },
     { humanStarted: true, resumesBehind: 0, requested: false, resumesCreator: false },
+    // Asking only for passive delivery keeps the result for the creator's next turn.
+    { humanStarted: true, resumesBehind: 0, requested: "passive", resumesCreator: false },
     // A turn that a resume started may arm the next one, up to the chain limit.
     { humanStarted: false, resumesBehind: 1, requested: undefined, resumesCreator: true },
     {
@@ -5941,7 +5979,11 @@ describe("AgentGateway", () => {
               requestId: "resume-on-complete",
               prompt: "Inspect project",
               provider: "codex",
-              ...(requested === undefined ? {} : { resumeCreatorOnComplete: requested }),
+              ...(requested === "passive"
+                ? { notifyCreatorOnComplete: true }
+                : requested === undefined
+                  ? {}
+                  : { resumeCreatorOnComplete: requested }),
             },
           });
           if (resumesCreator === null) {
@@ -7108,6 +7150,8 @@ describe("AgentGateway", () => {
       }
 
       assert.equal(slices.join(""), longText);
+      // Slices of one message are not the final response; only the default read counted.
+      assert.equal(harness.resultsRead.length, 1);
       harness.setThreadDetail({
         ...detail,
         messages: [

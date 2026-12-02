@@ -532,7 +532,7 @@ export const makeAgentGateway = Effect.gen(function* () {
                 notifyCreatorOnComplete: {
                   type: "boolean",
                   description:
-                    "Passively return the initial run result to this creating thread. Does not wake the creator; goal runs are unsupported.",
+                    "Passively return the initial run result to this creating thread on its next turn instead of resuming it; goal runs are unsupported.",
                 },
                 contextMessageIds: contextMessageIdsSchema,
                 taskKey: taskKeySchema,
@@ -594,7 +594,7 @@ export const makeAgentGateway = Effect.gen(function* () {
           notifyCreatorOnComplete: {
             type: "boolean",
             description:
-              "Passively return the initial run result to this creating thread. Does not wake the creator; goal runs are unsupported.",
+              "Passively return the initial run result to this creating thread on its next turn instead of resuming it; goal runs are unsupported.",
           },
           contextMessageIds: contextMessageIdsSchema,
           taskKey: taskKeySchema,
@@ -770,6 +770,7 @@ export const makeAgentGateway = Effect.gen(function* () {
           requested: modeArg,
           target,
           hubFollowUp: sourceMessages.length > 0 && hubGateway != null,
+          selfSend: !context.remoteCaller && target.id === context.callerThreadId,
         });
         const suffix = sourceMessages.length
           ? stableGatewayDigest(

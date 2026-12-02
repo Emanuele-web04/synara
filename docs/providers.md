@@ -1011,15 +1011,19 @@ they have no authenticated creating task.
 
 Asynchronous continuation is the default on a local, ordinary thread: `resumeCreatorOnComplete`
 is on unless the creator passes `false`, for example for independent threads whose results it
-does not need. Synara durably collects a receipt
+does not need. Asking only for passive delivery with `notifyCreatorOnComplete`, and creating
+a Kanban task, leave it off. Synara durably collects a receipt
 for each initial run in the batch. It starts one agent-originated follow-up once the creator
-thread is idle on a completed turn. A newer message or turn does not cancel the follow-up: it
+thread is idle on a completed turn; batches created by several calls in one turn share a
+single follow-up, started when all of them have finished. A newer message or turn does not cancel the follow-up: it
 then follows the turn the creator is idle on. A changed account or approval mode, Stop or a
 failure on the turn the follow-up follows, snooze, or archive supersedes it. Releasing the
 creator's idle provider runtime while the batch runs does not. The follow-up
 names the child threads and carries their stored results as untrusted reference data, within
-the same 16,000-character bound. Remote creation and Hub work use their existing result
-delivery.
+the same 16,000-character bound. A result the creator already read itself, from a
+`synara_wait_for_threads` outcome that carried its summary or a default `synara_read_thread`
+of the child, is not delivered again, and a batch it has read in full starts no follow-up.
+Remote creation and Hub work use their existing result delivery.
 A human-started turn can arm a follow-up, and so can a turn that a follow-up started, for at
 most four automatic follow-ups in a row after one human message. Past that limit, and in any
 other turn such as an automation run, the default does not arm and an explicit `true` is
