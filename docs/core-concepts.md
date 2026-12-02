@@ -429,6 +429,15 @@ Every item offers three actions:
   it. In a chat thread's pull request panel, Ask uses that thread's own sidechat instead.
 - **Open on GitHub**.
 
+Projects whose preferred remote is on GitLab also list that project's issues, read-only, through
+the GitLab CLI (`glab`) and its saved login for the remote's host. Use
+`glab auth login --hostname <host>` to configure the login. A remote counts as GitLab on GitLab.com,
+on a host named after GitLab (`gitlab.example.com`), or on any other host `glab auth status` is
+signed in to. A GitLab issue shows its title, description, labels, and an **Open in GitLab** link.
+Comments stay in GitLab, and pinning is available for GitHub items. If a repository is unavailable,
+the inbox warns about it and continues to show available items. Use `gh auth login` to configure the
+GitHub CLI. GitLab merge requests remain in GitLab.
+
 ## Environments
 
 A task runs in one of two common environments.

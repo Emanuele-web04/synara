@@ -104,6 +104,10 @@
       "types": "./src/githubRepository.ts",
       "import": "./src/githubRepository.ts"
     },
+    "./gitlabRepository": {
+      "types": "./src/gitlabRepository.ts",
+      "import": "./src/gitlabRepository.ts"
+    },
     "./threadPullRequestLinks": {
       "types": "./src/threadPullRequestLinks.ts",
       "import": "./src/threadPullRequestLinks.ts"
