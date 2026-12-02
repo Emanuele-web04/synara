@@ -98,8 +98,10 @@ export function ImportChatPanel(props: {
   const result = search.data;
   const hits = result?.hits ?? [];
   const settled = !search.isPlaceholderData && debouncedQuery === query.trim();
+  // Only results for the current input can back a card: a stale selection must
+  // not import the previous conversation while a new search is pending.
   const card =
-    (selection?.query === debouncedQuery
+    (settled && selection?.query === debouncedQuery
       ? hits.find((hit) => hitKey(hit) === selection.key)
       : undefined) ??
     (settled && hits.length === 1 && (result?.kind === "id" || result?.kind === "path")
