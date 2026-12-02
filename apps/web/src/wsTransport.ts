@@ -31,6 +31,7 @@ import {
   WS_PROTOCOL_MIN_REVISION,
   WS_PROJECT_FILE_WATCH_CAPABILITY,
   WS_TURN_DISPATCH_SETTLEMENT_CAPABILITY,
+  WS_PROJECT_IMPORT_LOOKUP_CAPABILITY,
   WS_GIT_ACTION_RECOVERY_CAPABILITY,
   type ClientOrchestrationCommand,
   type OrchestrationSettleTurnDispatchResult,
@@ -1500,6 +1501,15 @@ export class WsTransport {
             code: "WS_TURN_SETTLEMENT_UNAVAILABLE",
             method,
             retryable: false,
+          });
+        }
+
+        if (
+          method === ORCHESTRATION_WS_METHODS.findProjectImportSessions &&
+          !this.compatibility?.capabilities.includes(WS_PROJECT_IMPORT_LOOKUP_CAPABILITY)
+        ) {
+          throw new WsTransportRpcError({
+            message: "Update the Synara host to search its importable conversations.",
           });
         }
 

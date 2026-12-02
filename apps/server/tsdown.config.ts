@@ -38,6 +38,7 @@ export default defineConfig({
     restoreMigrationBackup: "src/restoreMigrationBackup.ts",
     compactDatabase: "src/compactDatabase.ts",
     runtimeDependencySmoke: "src/runtimeDependencySmoke.ts",
+    editorDiscoveryWorker: "src/editorDiscoveryWorker.ts",
     languageWorker: "src/editor/languageWorker.ts",
   },
   format: ["esm"],

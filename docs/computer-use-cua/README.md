@@ -123,6 +123,11 @@ the chat ends the task.
   are validated before dispatch and retain targeting, consent and refusal
   checks. It stops on failure by default. It accepts no browser steps or
   per-step screenshots; a final screenshot can cover the affected window.
+- On macOS, `computer_run` can resolve a known form by `form_bundle_id`. Pass
+  exact field labels and roles, then one named submit button when authorized.
+  The batch verifies every requested value before pressing the button. An
+  app-wide menu step by bundle ID includes a closing observation of that app's
+  window. See the [native interaction benchmark](../../scripts/computer-use-fixtures/interaction-bench.md).
 - `computer_paste` accepts exactly one `text`, `image_path` or `file_path`.
   Native image/file paths must be regular files inside the task workspace;
   every batch payload is checked before its first action. On macOS revision

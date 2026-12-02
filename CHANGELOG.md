@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Import projects** scans when it opens, lists every Codex and Claude Code account with its history folder, and preselects projects active in the last 30 days that hold conversations not yet in Synara. Recent, All and Archived views, search by name, folder or pasted conversation ID, and **Locate folder** for moved folders replace the **Find projects** button and the archived toggle.
+- **Import thread** imports a Codex or Claude Code chat from one field: a session ID, `claude --resume <id>`, `codex resume <id>`, a transcript path or title text. Synara finds the account and project, so it works without a project open. Cursor, Droid, OpenCode and Oh My Pi keep the previous form under **Other agents**.
+- First-run onboarding adds an import step when Codex or Claude Code is connected. It imports recent projects in place, opens the full dialog with **Choose which**, and is skipped when nothing is found. It replaces the welcome screen's **Import from another app** button.
+- An imported chat can continue with another account: **Continues with** on an account in **Import projects**, or on the chat card in **Import thread**. Claude Code chats can move to any enabled Claude Code account; Codex chats only to accounts that read the same history. The original never moves.
+- Both import paths share one engine. Folders stay where they are, each chat continues with the account it was found in unless another one is chosen, imported chats start in approval-required mode, and importing a conversation again opens the existing chat.
+
+### Fixed
+
+- Synara's own copies of imported conversations no longer reappear in the import list as extra "(fork)" rows. The original stays listed and marked as imported.
+- Imported Claude Code chats accept their first message instead of failing with "native session storage is incompatible". Chats imported earlier recover too, unless Settings names a custom `claude` executable.
+
 ## 1.7.0 — 2026-11-29
 
 **Lower memory use during multi-chat streaming, Synara Design for Alto (Pro), and a more responsive iOS Simulator.**

@@ -122,6 +122,8 @@ try {
     "-fobjc-arc",
     "-framework",
     "AppKit",
+    "-framework",
+    "CoreGraphics",
     join(source, "BackgroundLaunchFixture.m"),
     "-o",
     executable,

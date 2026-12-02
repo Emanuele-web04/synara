@@ -63,7 +63,10 @@ export const WS_USAGE_LIMIT_RECOVERY_CAPABILITY = "orchestration.usage-limit-rec
 export const WS_THREAD_GOAL_VISIBLE_START_CAPABILITY = "orchestration.thread-goal-visible-start";
 export const WS_SERVER_RUNTIME_STATUS_CAPABILITY = "server.runtime-status";
 export const WS_CANVAS_LIBRARY_CAPABILITY = "canvas.library";
+export const WS_PROJECT_IMPORT_LOOKUP_CAPABILITY = "orchestration.project-import-lookup";
 export const WS_GIT_ACTION_RECOVERY_CAPABILITY = "git.action-recovery";
+/** Paired devices may read and resolve connector proposals and relay OAuth redirects. */
+export const WS_MCP_CONNECTOR_PAIRED_APPROVAL_CAPABILITY = "mcp-connectors.paired-approval";
 
 // Capabilities the current client refuses to run without. Kept separate from
 // the advertised server list so a newer client can still negotiate with an
@@ -92,8 +95,10 @@ export const WS_SERVER_CAPABILITIES = [
   WS_THREAD_GOAL_VISIBLE_START_CAPABILITY,
   WS_USAGE_LIMIT_RECOVERY_CAPABILITY,
   WS_GIT_ACTION_RECOVERY_CAPABILITY,
+  WS_PROJECT_IMPORT_LOOKUP_CAPABILITY,
   WS_SERVER_RUNTIME_STATUS_CAPABILITY,
   WS_CANVAS_LIBRARY_CAPABILITY,
+  WS_MCP_CONNECTOR_PAIRED_APPROVAL_CAPABILITY,
   // Single-handshake connect: negotiation is available over plain HTTP at
   // WS_NEGOTIATE_HTTP_PATH, so a connect costs exactly one WebSocket upgrade.
   "transport.http-negotiate",

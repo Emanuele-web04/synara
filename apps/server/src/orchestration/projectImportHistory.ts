@@ -8,7 +8,7 @@ import type {
 import { Data, Effect } from "effect";
 import { readClaudeImportMessageDates } from "../provider/claudeProjectImport";
 import type { ProviderAdapterRegistryShape } from "../provider/Services/ProviderAdapterRegistry";
-import { readClaudeSessionMessagePageInEnvironment } from "./importThreadRoute";
+import { readClaudeSessionMessagePageInEnvironment } from "../provider/claudeSessionStore";
 import { mapClaudeSessionMessages, mapCodexSnapshotMessages } from "./importedThreadMessages";
 
 export class ProjectImportError extends Data.TaggedError("ProjectImportError")<{

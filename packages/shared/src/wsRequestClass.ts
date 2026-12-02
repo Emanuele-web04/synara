@@ -36,6 +36,8 @@ const CONTROL_METHODS = new Set<string>([
 
 const EXPENSIVE_READ_METHODS = new Set<string>([
   ORCHESTRATION_WS_METHODS.listProjectImports,
+  ORCHESTRATION_WS_METHODS.listProjectImportThreads,
+  ORCHESTRATION_WS_METHODS.findProjectImportSessions,
   ORCHESTRATION_WS_METHODS.loadProjectImportHistory,
   ORCHESTRATION_WS_METHODS.getSnapshot,
   ORCHESTRATION_WS_METHODS.getThreadDetailSnapshot,

@@ -528,4 +528,76 @@ describe("buildProjectImportCatalog", () => {
       paths.projectImportKey("codex", path.join(home, "codex"), projects[0]!.threads[0]!.id),
     );
   });
+
+  it("orders projects by latest activity and counts distinct worktrees", async () => {
+    const home = await fixtureDirectory();
+    const { root, worktree } = await worktreeFixture(home);
+    const quiet = path.join(home, "quiet");
+    await fs.mkdir(quiet);
+    const recent = (id: string, cwd: string, updatedAt: string) => ({
+      ...session(id, cwd),
+      updatedAt,
+    });
+
+    const projects = await buildProjectImportCatalog(
+      [
+        source("claudeAgent", home, [
+          recent("quiet", quiet, "2026-03-01T00:00:00.000Z"),
+          recent("main", root, "2026-05-01T00:00:00.000Z"),
+          recent("branch", worktree, "2026-06-01T00:00:00.000Z"),
+          recent("branch-again", worktree, "2026-04-01T00:00:00.000Z"),
+        ]),
+      ],
+      [],
+    );
+
+    expect(
+      projects.map((project) => [
+        path.basename(project.workspaceRoot),
+        project.lastActiveAt,
+        project.worktreeCount,
+      ]),
+    ).toEqual([
+      ["repository", "2026-06-01T00:00:00.000Z", 1],
+      ["quiet", "2026-03-01T00:00:00.000Z", 0],
+    ]);
+    expect(projects[0]?.threads.map((thread) => thread.id)).toEqual([
+      "branch",
+      "main",
+      "branch-again",
+    ]);
+  });
+
+  it("suggests a moved folder only when exactly one same-named sibling exists", async () => {
+    const home = await fixtureDirectory();
+    const first = path.join(home, "first", "known");
+    const second = path.join(home, "second", "known");
+    await fs.mkdir(first, { recursive: true });
+    await fs.mkdir(second, { recursive: true });
+    await fs.mkdir(path.join(home, "first", "app"));
+    const missing = path.join(home, "gone", "app");
+
+    const single = await buildProjectImportCatalog(
+      [source("claudeAgent", home, [session("moved", missing), session("known", first)])],
+      [],
+    );
+    expect(
+      single.find((project) => project.workspaceRoot === missing)?.suggestedWorkspaceRoot,
+    ).toBe(path.join(home, "first", "app"));
+
+    await fs.mkdir(path.join(home, "second", "app"));
+    const ambiguous = await buildProjectImportCatalog(
+      [
+        source("claudeAgent", home, [
+          session("moved", missing),
+          session("known", first),
+          session("other", second),
+        ]),
+      ],
+      [],
+    );
+    expect(
+      ambiguous.find((project) => project.workspaceRoot === missing)?.suggestedWorkspaceRoot,
+    ).toBeNull();
+  });
 });

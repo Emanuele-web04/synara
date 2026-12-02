@@ -14,6 +14,7 @@ const required = [
   "apps/server/dist/compactDatabase.mjs",
   "apps/server/dist/runtimeDependencySmoke.mjs",
   "apps/server/dist/languageWorker.mjs",
+  "apps/server/dist/editorDiscoveryWorker.mjs",
   "apps/server/dist/client/index.html",
   "apps/server/dist/device-helper/build.sh",
 ];
