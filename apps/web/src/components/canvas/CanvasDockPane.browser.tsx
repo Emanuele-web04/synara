@@ -462,23 +462,25 @@ describe("canvas dock tab", () => {
   const mountDock = (icons: boolean) =>
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <div style={{ display: "flex", width: 1000, height: 400 }}>
-          <div style={{ flex: 1 }} />
-          <RightDock
-            state={state}
-            minWidth={300}
-            defaultWidth="500px"
-            shouldAcceptWidth={() => true}
-            addMenuKinds={[]}
-            {...(icons ? { paneIconOverrides: canvasDockPaneIcons(state.panes) ?? {} } : {})}
-            onSelectPane={() => {}}
-            onClosePane={() => {}}
-            onCollapse={() => {}}
-            onOpenChange={() => {}}
-            onAddPane={() => {}}
-            renderPane={() => <div />}
-          />
-        </div>
+        <SidebarProvider>
+          <div style={{ display: "flex", width: 1000, height: 400 }}>
+            <div style={{ flex: 1 }} />
+            <RightDock
+              state={state}
+              minWidth={300}
+              defaultWidth="500px"
+              shouldAcceptWidth={() => true}
+              addMenuKinds={[]}
+              {...(icons ? { paneIconOverrides: canvasDockPaneIcons(state.panes) ?? {} } : {})}
+              onSelectPane={() => {}}
+              onClosePane={() => {}}
+              onCollapse={() => {}}
+              onOpenChange={() => {}}
+              onAddPane={() => {}}
+              renderPane={() => <div />}
+            />
+          </div>
+        </SidebarProvider>
       </QueryClientProvider>,
     );
   const tab = dockTab;
