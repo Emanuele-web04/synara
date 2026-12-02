@@ -20,7 +20,9 @@ export const WS_FEATURE_PATH = "/ws";
 // browser's desired lease set and server admission on the same values prevents
 // prewarming from creating subscriptions the connection can never admit.
 export const WS_STREAM_LIMITS = {
-  totalPerClient: 20,
+  // Reserve eight of the 28 slots for transcripts. A busy Hub can use all
+  // twenty general slots for panels, file watches and project events.
+  totalPerClient: 28,
   threadPerClient: 8,
 } as const;
 
