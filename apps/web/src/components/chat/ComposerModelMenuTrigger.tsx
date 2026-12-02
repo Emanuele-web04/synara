@@ -23,6 +23,7 @@ import {
 } from "./composerPickerStyles";
 import { getProviderIconClassName } from "./ProviderModelPicker";
 import { useTranslation } from "~/i18n";
+import type { ComposerOrderedEffortLadder } from "./composerTraits";
 
 // Effort and context window ("High", "1M") share one muted tone after the model name.
 const TRIGGER_TRAIT_LABEL_CLASS_NAME = cn("shrink-0", COMPOSER_MUTED_ACCENT_TEXT_CLASS_NAME);
@@ -39,6 +40,7 @@ export function ComposerModelMenuTrigger(props: {
   accountAccentColor?: string | undefined;
   modelLabel: string;
   statusLabel: string | null;
+  effortLevels?: ComposerOrderedEffortLadder["levels"] | undefined;
   contextWindowLabel?: string | null | undefined;
   showsFastBadge: boolean;
   /** Codex Ultrafast is on; its stacked bolt replaces the Fast badge. */
@@ -66,6 +68,7 @@ export function ComposerModelMenuTrigger(props: {
   const liveLabel = {
     modelLabel: props.modelLabel,
     statusLabel: props.statusLabel,
+    effortLevels: props.effortLevels,
     contextWindowLabel: props.contextWindowLabel,
     showsFastBadge: props.showsFastBadge,
     showsUltrafastBadge: props.showsUltrafastBadge ?? false,
@@ -149,7 +152,20 @@ export function ComposerModelMenuTrigger(props: {
             />
           ) : null}
           {label.statusLabel ? (
-            <span className={TRIGGER_TRAIT_LABEL_CLASS_NAME}>{label.statusLabel}</span>
+            <span className={cn("grid", TRIGGER_TRAIT_LABEL_CLASS_NAME)}>
+              <span className="col-start-1 row-start-1 justify-self-start">
+                {label.statusLabel}
+              </span>
+              {/* Size the label to the widest effort so the bars stay under the wheel pointer. */}
+              {label.effortLevels?.map(({ value, label: effortLabel }) => (
+                <span
+                  key={value}
+                  aria-hidden="true"
+                  data-label={effortLabel}
+                  className="invisible col-start-1 row-start-1 before:content-[attr(data-label)]"
+                />
+              ))}
+            </span>
           ) : null}
           {label.contextWindowLabel ? (
             <span

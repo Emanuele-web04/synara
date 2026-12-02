@@ -74,6 +74,7 @@ import { COMPOSER_PICKER_MODEL_LIST_SCROLL_CLASS_NAME } from "./composerPickerSt
 import {
   getComposerTraitSelection,
   planComposerEffortChange,
+  resolveComposerOrderedEffortLadder,
   resolveComposerTraitStatusLabel,
   showsComposerFastModeBadge,
 } from "./composerTraits";
@@ -318,6 +319,10 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
     props.runtimeModel,
     t,
   );
+  const effortBarsLadder =
+    (props.showEffortBars ?? true)
+      ? resolveComposerOrderedEffortLadder(currentTraitSelection)
+      : null;
 
   const visibleProviderOptions = resolveVisibleProviderOptions({
     provider: props.provider,
@@ -569,6 +574,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
         accountAccentColor={activeProviderTab?.accentColor}
         modelLabel={composerModelDisplayName(activeProvider, modelLabel)}
         statusLabel={resolveComposerTraitStatusLabel(currentTraitSelection, t)}
+        effortLevels={effortBarsLadder?.levels}
         contextWindowLabel={activeProvider === "claudeAgent" ? props.contextWindowLabel : null}
         showsFastBadge={showsComposerFastModeBadge(currentTraitSelection)}
         showsUltrafastBadge={currentTraitSelection.ultrafastModeEnabled}
@@ -580,7 +586,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
         openPlaceholderLabel={usesEffortSlider ? "Select effort" : null}
         shortcutLabel={props.shortcutLabel}
       />
-      {(props.showEffortBars ?? true) ? (
+      {effortBarsLadder ? (
         <ComposerEffortBars
           provider={props.provider}
           providerInstanceId={props.selectedProviderInstanceId}
@@ -589,6 +595,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
           modelOptions={props.modelOptions}
           prompt={props.prompt}
           selection={currentTraitSelection}
+          ladder={effortBarsLadder}
           disabled={props.disabled}
         />
       ) : null}

@@ -309,14 +309,33 @@ describe("ComposerEffortBars", () => {
     }
   });
 
-  it("opens the ladder on the first wheel step and updates it live", async () => {
-    const screen = await mountBars(GPT_5_5, { reasoningEffort: "medium" });
+  it("keeps taking wheel steps at the same pointer position and updates the ladder", async () => {
+    const screen = await mountBars(GPT_5_5, { reasoningEffort: "low" });
     try {
       expect(ladderRows()).toBeNull();
-      expect(wheelOver(effortSlider().element(), -100)).toBe(true);
-      await expect.poll(ladderRows).toEqual(["Extra High", "*High", "Medium", "Low"]);
-      expect(wheelOver(effortSlider().element(), -100)).toBe(true);
-      await expect.poll(ladderRows).toEqual(["*Extra High", "High", "Medium", "Low"]);
+      const bounds = bars()[0]!.getBoundingClientRect();
+      const x = bounds.left + bounds.width / 2;
+      const y = bounds.top + bounds.height / 2;
+      // Hit-test the original point again after each label change.
+      for (const [deltaY, expected] of [
+        [-100, "Medium"],
+        [-100, "High"],
+        [-100, "Extra High"],
+        [100, "High"],
+        [100, "Medium"],
+        [100, "Low"],
+      ] as const) {
+        const target = document.elementFromPoint(x, y);
+        expect(target && wheelOver(target, deltaY)).toBe(true);
+        await expect.element(effortSlider()).toHaveAttribute("aria-valuetext", expected);
+        await expect
+          .poll(ladderRows)
+          .toEqual(
+            ["Extra High", "High", "Medium", "Low"].map((level) =>
+              level === expected ? `*${level}` : level,
+            ),
+          );
+      }
     } finally {
       await screen.unmount();
     }

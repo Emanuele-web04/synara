@@ -26,7 +26,6 @@ import {
   type ComposerTraitSelection,
   planComposerEffortSetIndex,
   planComposerEffortStep,
-  resolveComposerOrderedEffortLadder,
 } from "./composerTraits";
 import { useComposerTraitCommit } from "./useComposerTraitCommit";
 import { useEffortWheelStep } from "./useEffortWheelStep";
@@ -39,6 +38,7 @@ type ComposerEffortBarsProps = {
   modelOptions: ProviderOptions | undefined;
   prompt: string;
   selection: ComposerTraitSelection;
+  ladder: ComposerOrderedEffortLadder;
   disabled?: boolean | undefined;
 };
 
@@ -46,16 +46,8 @@ type ComposerEffortBarsProps = {
 const MIN_BAR_HEIGHT_PERCENT = 40;
 const LEVEL_INDEX_ATTRIBUTE = "data-effort-level-index";
 
-// Renders nothing unless the model exposes an ordered effort ladder (see
-// resolveComposerOrderedEffortLadder); the picker remains the full control.
+// The picker resolves the ladder once for both the bars and the adjacent label width.
 export function ComposerEffortBars(props: ComposerEffortBarsProps) {
-  const ladder = resolveComposerOrderedEffortLadder(props.selection);
-  return ladder ? <ComposerEffortBarsSlider {...props} ladder={ladder} /> : null;
-}
-
-function ComposerEffortBarsSlider(
-  props: ComposerEffortBarsProps & { ladder: ComposerOrderedEffortLadder },
-) {
   const { t } = useTranslation();
   const { provider, selection, prompt, ladder } = props;
   const commitTrait = useComposerTraitCommit({
