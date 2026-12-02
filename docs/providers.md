@@ -1011,8 +1011,8 @@ they have no authenticated creating task.
 
 Asynchronous continuation is the default on a local, ordinary thread: `resumeCreatorOnComplete`
 is on unless the creator passes `false`, for example for independent threads whose results it
-does not need. Asking only for passive delivery with `notifyCreatorOnComplete`, and creating
-a Kanban task, leave it off. Synara durably collects a receipt
+does not need. Asking only for passive delivery with `notifyCreatorOnComplete`, creating
+a Kanban task, and a creator with an active goal leave it off. Synara durably collects a receipt
 for each initial run in the batch. It starts one agent-originated follow-up once the creator
 thread is idle on a completed turn; batches created by several calls in one turn share a
 single follow-up, started when all of them have finished. A newer message or turn does not cancel the follow-up: it

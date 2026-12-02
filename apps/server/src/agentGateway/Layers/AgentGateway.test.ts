@@ -5917,6 +5917,8 @@ describe("AgentGateway", () => {
     { humanStarted: true, resumesBehind: 0, requested: false, resumesCreator: false },
     // Asking only for passive delivery keeps the result for the creator's next turn.
     { humanStarted: true, resumesBehind: 0, requested: "passive", resumesCreator: false },
+    // A creator with an active goal is restarted after every turn; it waits in-turn.
+    { humanStarted: true, resumesBehind: 0, requested: "goal", resumesCreator: false },
     // A turn that a resume started may arm the next one, up to the chain limit.
     { humanStarted: false, resumesBehind: 1, requested: undefined, resumesCreator: true },
     {
@@ -5944,6 +5946,7 @@ describe("AgentGateway", () => {
             makeThreadShell("thread-parent", {
               latestUserMessageAt: NOW,
               latestHumanMessageAt: humanStarted ? NOW : "2026-01-01T00:00:00.000Z",
+              ...(requested === "goal" ? { goal: "Ship the migration" } : {}),
             }),
           ],
           [],
@@ -5981,7 +5984,7 @@ describe("AgentGateway", () => {
               provider: "codex",
               ...(requested === "passive"
                 ? { notifyCreatorOnComplete: true }
-                : requested === undefined
+                : requested === undefined || requested === "goal"
                   ? {}
                   : { resumeCreatorOnComplete: requested }),
             },

@@ -52,6 +52,7 @@ import {
   makeAgentCreationIds,
   stableGatewayDigest,
 } from "./creationUtils.ts";
+import { activeThreadGoal } from "../provider/goalMode.ts";
 import { MAX_GATEWAY_RESUME_CHAIN, gatewayWakeOperationId } from "./gatewayWake.ts";
 import { mcpToolResultError, mcpToolResultJson, type McpToolCallResult } from "./protocol.ts";
 import {
@@ -575,7 +576,11 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
       const creatorOwned = context.kind === "provider-session" && !context.remoteCaller;
       // Asking only for passive delivery keeps its meaning: the result waits for the next turn.
       const passiveOnly = input.threads.some((spec) => spec.notifyCreatorOnComplete === true);
-      if (input.resumeCreatorOnComplete ?? (creatorOwned && !passiveOnly)) {
+      // An active goal restarts the creator after every turn, so ending the turn early
+      // would only spin it until the batch finishes; it waits within its turn instead.
+      const goalDriven =
+        caller != null && "modelSelection" in caller && Boolean(activeThreadGoal(caller)?.trim());
+      if (input.resumeCreatorOnComplete ?? (creatorOwned && !passiveOnly && !goalDriven)) {
         // A fresh human request arms a follow-up. A turn that a follow-up started may
         // arm the next one until the chain reaches its limit; any other turn waits.
         const local = caller && "modelSelection" in caller ? caller : null;
