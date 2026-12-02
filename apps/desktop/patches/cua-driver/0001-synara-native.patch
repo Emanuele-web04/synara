@@ -27654,7 +27654,7 @@ diff --git a/libs/cua-driver/rust/crates/cua-driver/src/serve.rs b/libs/cua-driv
      #[cfg(target_os = "macos")]
      {
 -        metadata["synara_native_revision"] = serde_json::json!(40);
-+        metadata["synara_native_revision"] = serde_json::json!(47);
++        metadata["synara_native_revision"] = serde_json::json!(48);
      }
      DaemonResponse::ok(metadata)
  }
@@ -29260,3 +29260,130 @@ diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/cursor_tools.r
                  }
              },
              "additionalProperties": false
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/ax/tree.rs b/libs/cua-driver/rust/crates/platform-macos/src/ax/tree.rs
+--- a/libs/cua-driver/rust/crates/platform-macos/src/ax/tree.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/ax/tree.rs
+@@ -114,6 +114,13 @@
+     } else {
+         ControlState::default()
+     }
++}
++
++pub(crate) fn is_text_entry_role(role: &str) -> bool {
++    matches!(
++        role,
++        "AXTextField" | "AXSecureTextField" | "AXTextArea" | "AXSearchField" | "AXComboBox"
++    )
+ }
+
+ fn role_supports_value_addressing(role: &str) -> bool {
+@@ -739,7 +746,7 @@
+     let value = copied_value
+         .as_ref()
+         .and_then(|copied| copied.string_value.clone());
+-    // AXPlaceholderValue as fallback for empty text fields.
++    // Keep placeholder text available for the display label and markdown.
+     let value = value.filter(|v| !v.trim().is_empty()).or(placeholder_value);
+     let help = help.filter(|h| !h.trim().is_empty());
+     // `actions` and `value_settable` were resolved alongside the batch fetch
+@@ -790,12 +797,17 @@
+     // Structured `elements` only contains actionable nodes. Keep all new AX
+     // round-trips behind that same gate so display-only rows pay no cost.
+     let control_state = read_control_state_if_actionable(is_actionable, || ControlState {
+-        value_state: copied_value
+-            .map(|copied| copied.state_value)
+-            .filter(|v| !v.trim().is_empty())
+-            .or_else(|| value.clone())
+-            .map(|v| v.trim().to_owned())
+-            .filter(|v| !v.is_empty()),
++        value_state: if is_text_entry_role(&role) {
++            // An empty or whitespace-only AXValue is real editable content.
++            copied_value.and_then(|copied| copied.string_value)
++        } else {
++            copied_value
++                .map(|copied| copied.state_value)
++                .filter(|v| !v.trim().is_empty())
++                .or_else(|| value.clone())
++                .map(|v| v.trim().to_owned())
++                .filter(|v| !v.is_empty())
++        },
+         value_description: attr_value_description
+             .map(|v| v.trim().to_owned())
+             .filter(|v| !v.is_empty()),
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs
+@@ -909,15 +909,18 @@
+             // `value_state` widens the string-only AXValue read to all CF
+             // types (CFNumber sliders → "8", CFBoolean checkboxes/radios →
+             // "1"/"0") — controls whose state was previously invisible here.
+-            // Falls back to `value` so the field never regresses for
+-            // string-valued elements.
+-            if let Some(value) = node
+-                .value_state
+-                .clone()
+-                .or_else(|| node.value.clone())
+-                .filter(|v| !v.is_empty())
+-            {
+-                entry["value"] = serde_json::Value::String(value);
++            // The display value can be a placeholder. Text entry fields report
++            // only the edited value from AX, including a real empty string.
++            let value = if crate::ax::tree::is_text_entry_role(&node.role) {
++                node.value_state.as_deref()
++            } else {
++                node.value_state
++                    .as_deref()
++                    .or(node.value.as_deref())
++                    .filter(|value| !value.is_empty())
++            };
++            if let Some(value) = value {
++                entry["value"] = serde_json::Value::String(value.to_owned());
+             }
+             if let Some(desc) = node.value_description.clone() {
+                 entry["value_description"] = serde_json::Value::String(desc);
+@@ -1368,7 +1371,7 @@
+             None,
+             vec![],
+         )];
+-        nodes[0].value = Some("i love u".into());
++        nodes[0].value_state = Some("i love u".into());
+         let entry = &build_elements_array_with_token(&nodes, None)[0];
+         assert_eq!(entry["label"], "Compose message", "label stays the title");
+         assert_eq!(
+@@ -1474,10 +1477,35 @@
+     #[test]
+     fn elements_value_state_falls_back_to_string_value() {
+         // String-valued elements keep their `value` even with no value_state.
+-        let mut nodes = vec![node(Some(0), "AXComboBox", None, 0, None, None, vec![])];
++        let mut nodes = vec![node(Some(0), "AXPopUpButton", None, 0, None, None, vec![])];
+         nodes[0].value = Some("Search".into());
+         let entry = &build_elements_array_with_token(&nodes, None)[0];
+         assert_eq!(entry["value"], "Search");
++    }
++
++    #[test]
++    fn text_elements_emit_only_the_real_ax_value() {
++        for role in [
++            "AXTextField",
++            "AXSecureTextField",
++            "AXTextArea",
++            "AXSearchField",
++            "AXComboBox",
++        ] {
++            for actual in [Some(""), Some("  "), Some("Search"), None] {
++                let mut field = node(Some(0), role, None, 0, None, None, vec![]);
++                field.value = Some("Search".into());
++                field.value_state = actual.map(str::to_owned);
++
++                let entries = build_elements_array_with_token(&[field], None);
++                assert_eq!(entries[0]["label"], "Search", "{role}");
++                assert_eq!(
++                    entries[0].get("value").and_then(serde_json::Value::as_str),
++                    actual,
++                    "{role}",
++                );
++            }
++        }
+     }
+
+     #[test]

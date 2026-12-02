@@ -5,7 +5,7 @@ not a release certification. Results belong to the exact application, driver
 revision, platform and provider named in each report; an older passing fixture
 does not qualify the current branch.
 
-The current driver is Cua 0.28.2 with Synara native revision 40. The
+The current driver is Cua 0.28.2 with Synara native revision 48. The
 [release manifest](../../packages/shared/src/cuaDriverRelease.json) is the source
 of truth for source, patch checksum and Rust version. Packaging must verify the
 staged artifact against that manifest. The checked-in
@@ -158,6 +158,9 @@ the chat ends the task.
   confirms the typing and completes the check for that field. Request
   `include_screenshot: true` when you need pixels. Unconfirmed delivery
   still gets the usual observation.
+- macOS text fields expose the actual accessibility value. Empty fields
+  return an empty string, while an unavailable value is omitted. A
+  placeholder can still label the control.
 - Stable, satisfied `computer_verify_state` predicates clear the repetition
   guard for their exact window. Nonzero measured scroll travel also counts as
   progress; an unknown delivery verdict remains unknown. Observation-only
