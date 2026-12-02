@@ -21,7 +21,6 @@ const IPC = DESKTOP_IPC_CHANNELS;
 let computerPreviewListenerCount = 0;
 
 interface PreloadBootConfig {
-  readonly wsUrl: string | null;
   readonly windowTranslucency: DesktopWindowTranslucency | null;
   readonly betaDiagnosticsEnabled: boolean;
   readonly hasStorageMigrationSnapshot: boolean;
@@ -40,7 +39,6 @@ function readPreloadBootConfig(): PreloadBootConfig | null {
         ? parsed.windowTranslucency
         : null;
     return {
-      wsUrl: typeof parsed.wsUrl === "string" ? normalizeDesktopWsUrl(parsed.wsUrl) : null,
       windowTranslucency: translucency,
       betaDiagnosticsEnabled: parsed.betaDiagnosticsEnabled === true,
       hasStorageMigrationSnapshot: parsed.hasStorageMigrationSnapshot === true,
@@ -51,10 +49,10 @@ function readPreloadBootConfig(): PreloadBootConfig | null {
 }
 
 const preloadBootConfig = readPreloadBootConfig();
-// Keep the boot-arg wsUrl cached across startup callers and update it whenever
-// the main process reserves a new backend endpoint (e.g. after a backend restart),
-// avoiding synchronous IPC stalls during renderer bootstrap.
-let cachedDesktopWsUrl = preloadBootConfig?.wsUrl ?? null;
+// The backend URL carries its auth token, so it is never a process argument.
+// Read it once over IPC, then keep it current from the main process's pushes
+// whenever it reserves a new backend endpoint (e.g. after a backend restart).
+let cachedDesktopWsUrl: string | null = null;
 ipcRenderer.on(IPC.wsUrl, (_event, nextUrl: unknown) => {
   cachedDesktopWsUrl = normalizeDesktopWsUrl(nextUrl);
 });

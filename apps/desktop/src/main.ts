@@ -4857,6 +4857,10 @@ function handleBackendStartupBlock(block: BackendStartupBlock): void {
   const showBlockDialog = (options: MessageBoxOptions) =>
     showDiagnosticStartupDialog(options, diagnosticId, betaDiagnostics);
   const task = (async () => {
+    // The early backend can report a block before Electron is ready. Dialogs need
+    // a ready app, and a blocked launch needs the menu and updater to recover.
+    await app.whenReady();
+    startDesktopShellSetup();
     if (block.kind === "migration-schema-too-new") {
       await handleDesktopSchemaTooNewRecovery(block.block, diagnosticId);
       return;
@@ -6359,10 +6363,11 @@ function createWindow(): BrowserWindow {
   // One line per window so a support log shows whether glass was expected on this session.
   writeDesktopLogHeader(`window translucency=${desktopWindowTranslucency ?? "opaque"}`);
   // Pass static startup config via `additionalArguments` so `preload.ts` avoids
-  // 4 synchronous `ipcRenderer.sendSync` main-thread stalls during initial boot.
+  // synchronous `ipcRenderer.sendSync` main-thread stalls during initial boot.
+  // Never put the backend URL here: it carries the auth token, and process
+  // arguments are readable by other local processes (e.g. `ps`, /proc).
   const preloadBootConfig = Buffer.from(
     JSON.stringify({
-      wsUrl: normalizeDesktopWsUrl(backendWsUrl) ?? resolveDesktopWsUrlFromEnv(process.env),
       windowTranslucency: desktopWindowTranslucency ?? null,
       betaDiagnosticsEnabled: betaDiagnostics !== null,
       hasStorageMigrationSnapshot: FS.existsSync(
