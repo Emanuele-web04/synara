@@ -3155,7 +3155,7 @@ const make = Effect.gen(function* () {
           }
 
           const negotiatedSteering =
-            event.type === "turn.started" && event.provider === "antigravity"
+            event.type === "turn.started" && event.payload.supportsNativeTurnSteering !== undefined
               ? event.payload.supportsNativeTurnSteering
               : event.type !== "session.exited" && thread.session?.providerName === event.provider
                 ? thread.session.supportsNativeTurnSteering

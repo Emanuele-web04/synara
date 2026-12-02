@@ -4520,7 +4520,15 @@ export function makeDevinAdapter(
           provider: PROVIDER,
           threadId: input.threadId,
           turnId,
-          payload: model ? { model } : {},
+          payload: {
+            ...(model ? { model } : {}),
+            // Re-supply the negotiated steering capability on every turn:
+            // runtime ingestion treats turn.started payloads as authoritative,
+            // so the projection survives session-row rewrites between turns.
+            ...(ctx.session.supportsNativeTurnSteering !== undefined
+              ? { supportsNativeTurnSteering: ctx.session.supportsNativeTurnSteering }
+              : {}),
+          },
         });
 
         const runPrompt = Effect.suspend(() =>
