@@ -2250,7 +2250,7 @@ describe("resolveDevinStartModel", () => {
     expect(results.map((result) => result.cached)).toEqual([false, true]);
   });
 
-  it("does not discover models when no trait needs resolution", async () => {
+  it("falls back to the bare selection when discovery finds no matching family", async () => {
     let discoveryCalls = 0;
     const effectiveModel = await Effect.runPromise(
       resolveDevinStartModel({
@@ -2263,8 +2263,68 @@ describe("resolveDevinStartModel", () => {
       }),
     );
 
-    expect(discoveryCalls).toBe(0);
+    expect(discoveryCalls).toBe(1);
     expect(effectiveModel).toBe("gpt-5.6-sol");
+  });
+
+  it("resolves a traitless selection to the family default variant uid", async () => {
+    // Production regression: picking swe-2-flash without touching the effort
+    // axis persists no explicit trait, and the resolver short-circuited to the
+    // bare family slug — which the live session config enum rejects because
+    // only compound '<family>-<effort>' uids are valid values.
+    const effectiveModel = await Effect.runPromise(
+      resolveDevinStartModel({
+        explicitModel: undefined,
+        modelSelection: { model: "swe-2-flash" },
+        discoverModels: () =>
+          Effect.succeed({
+            source: "devin-cli",
+            cached: false,
+            models: [
+              {
+                slug: "swe-2-flash",
+                name: "SWE 2 Flash",
+                defaultReasoningEffort: "medium",
+                modelVariants: [
+                  { model: "swe-2-flash-medium", reasoningEffort: "medium" },
+                  { model: "swe-2-flash-max", reasoningEffort: "high" },
+                ],
+              },
+            ],
+          }),
+      }),
+    );
+
+    expect(effectiveModel).toBe("swe-2-flash-medium");
+  });
+
+  it("keeps bare family ids for variantless families even with discovery", async () => {
+    const effectiveModel = await Effect.runPromise(
+      resolveDevinStartModel({
+        explicitModel: undefined,
+        modelSelection: { model: "glm-5-2" },
+        discoverModels: () =>
+          Effect.succeed({
+            source: "devin-cli",
+            cached: false,
+            models: [{ slug: "glm-5-2", name: "GLM 5.2" }],
+          }),
+      }),
+    );
+
+    expect(effectiveModel).toBe("glm-5-2");
+  });
+
+  it("falls back to the bare selection when discovery fails and no trait needs resolution", async () => {
+    const effectiveModel = await Effect.runPromise(
+      resolveDevinStartModel({
+        explicitModel: undefined,
+        modelSelection: { model: "swe-2-flash" },
+        discoverModels: () => Effect.fail(new Error("discovery unavailable")),
+      }),
+    );
+
+    expect(effectiveModel).toBe("swe-2-flash");
   });
 
   it("rejects requested traits that have no concrete model variant", async () => {

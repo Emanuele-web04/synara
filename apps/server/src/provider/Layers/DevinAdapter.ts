@@ -1633,42 +1633,76 @@ export function resolveDevinStartModel<E, R>(input: {
     return resolveDevinModelVariant({
       model: modelSelection?.model,
       modelVariant: canonicalPairingVariant ?? options?.modelVariant,
-      reasoningEffort: options?.reasoningEffort,
+      // Sparse selections persist no explicit effort when it matches the
+      // default; without the descriptor default the variant gate never opens
+      // and the resolver falls through to the bare family id, which the live
+      // config enum rejects (only compound '<family>-<effort>' uids are valid).
+      // An explicit variant pin is a complete uid, though: injecting trait
+      // defaults beside it would filter the pin out of the match set.
+      reasoningEffort:
+        options?.reasoningEffort ??
+        ((canonicalPairingVariant ?? trimOrNull(options?.modelVariant)) === null
+          ? runtimeModel?.defaultReasoningEffort
+          : undefined) ??
+        undefined,
       fastMode: options?.fastMode,
       thinking: options?.thinking,
-      contextWindow: options?.contextWindow,
+      contextWindow:
+        options?.contextWindow ??
+        ((canonicalPairingVariant ?? trimOrNull(options?.modelVariant)) === null
+          ? runtimeModel?.defaultContextWindow
+          : undefined) ??
+        undefined,
       ...(runtimeModel ? { runtimeModel } : {}),
     });
   };
   const resolve = (runtimeModel?: ProviderModelDescriptor) =>
     resolveVariant(runtimeModel) ?? modelSelection?.model ?? input.explicitModel;
-  if (!modelSelection || !traitsNeedResolution) {
+  if (!modelSelection) {
     return Effect.succeed(resolve());
   }
 
+  // Bare canonical family slugs ('swe-2-flash', 'gpt-5.6-sol') are never valid
+  // live config-enum values — only compound variant uids are — so even a
+  // traitless selection must resolve through discovery to the family default
+  // variant. Families that are valid bare ids (glm-5-2, kimi-k2-6) carry no
+  // variants in the descriptor and fall through unchanged below.
   return input.discoverModels().pipe(
-    Effect.flatMap((result) => {
-      const normalizedSelection =
-        normalizeModelSlug(modelSelection.model, PROVIDER) ?? modelSelection.model;
-      const runtimeModel = result.models.find((candidate) => {
-        const normalizedCandidate = normalizeModelSlug(candidate.slug, PROVIDER) ?? candidate.slug;
-        return (
-          normalizedCandidate === normalizedSelection ||
-          candidate.modelVariants?.some((variant) => variant.model === modelSelection.model) ===
-            true
+    Effect.matchEffect({
+      // A traitless selection never consulted discovery before; keep it
+      // available when the discovery CLI itself fails rather than newly
+      // hard-failing turns that used to send.
+      onFailure: (error) => (traitsNeedResolution ? Effect.fail(error) : Effect.succeed(resolve())),
+      onSuccess: (result) => {
+        const normalizedSelection =
+          normalizeModelSlug(modelSelection.model, PROVIDER) ?? modelSelection.model;
+        const runtimeModel = result.models.find((candidate) => {
+          const normalizedCandidate =
+            normalizeModelSlug(candidate.slug, PROVIDER) ?? candidate.slug;
+          return (
+            normalizedCandidate === normalizedSelection ||
+            candidate.modelVariants?.some((variant) => variant.model === modelSelection.model) ===
+              true
+          );
+        });
+        const resolvedModel = resolveVariant(runtimeModel);
+        if (resolvedModel !== undefined) {
+          return Effect.succeed(resolvedModel);
+        }
+        if (!traitsNeedResolution) {
+          // No trait was requested and the family exposes no mappable variant
+          // metadata: bare family ids are valid enum values for exactly those
+          // families (glm-5-2, kimi-k2-6), so the selection resolves to itself.
+          return Effect.succeed(modelSelection.model);
+        }
+        return Effect.fail(
+          new ProviderAdapterValidationError({
+            provider: PROVIDER,
+            operation: "resolveDevinStartModel",
+            issue: `Could not resolve the requested traits to a concrete variant for Devin model '${modelSelection.model}'. Refresh models or clear the unsupported trait selection.`,
+          }),
         );
-      });
-      const resolvedModel = resolveVariant(runtimeModel);
-      if (resolvedModel !== undefined) {
-        return Effect.succeed(resolvedModel);
-      }
-      return Effect.fail(
-        new ProviderAdapterValidationError({
-          provider: PROVIDER,
-          operation: "resolveDevinStartModel",
-          issue: `Could not resolve the requested traits to a concrete variant for Devin model '${modelSelection.model}'. Refresh models or clear the unsupported trait selection.`,
-        }),
-      );
+      },
     }),
   );
 }
