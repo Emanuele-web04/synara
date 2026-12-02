@@ -62,6 +62,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "./ui/input-group";
 import { Select, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { CentralIcon } from "~/lib/central-icons";
 import { useTranslation } from "~/i18n";
+import { settleAttempt } from "~/lib/settle";
 
 interface CreateLocalProjectSubmitValue {
   readonly source: "local";
@@ -90,19 +91,6 @@ export type CreateProjectSubmitValue =
 
 export interface CreateProjectSubmitOptions {
   readonly signal: AbortSignal;
-}
-
-// Module scope: React Compiler cannot lower a `throw`, or a `?.`/`??`/ternary value block,
-// inside a try within a component. Returns the task's result, or `onError`'s on a throw.
-async function attemptAsync<Result>(
-  task: () => Promise<Result>,
-  onError: (error: unknown) => Result,
-): Promise<Result> {
-  try {
-    return await task();
-  } catch (error) {
-    return onError(error);
-  }
 }
 
 export function CreateProjectDialog(props: {
@@ -319,9 +307,9 @@ export function CreateProjectDialog(props: {
       selectedNavigation &&
       readAvailableWorkspaceNavigation(remoteSession) === selectedNavigation;
     setIsPickingFolder(true);
-    // The try/catch lives in `attemptAsync`: React Compiler cannot lower a `throw` or a
+    // The try/catch lives in `settleAttempt`: React Compiler cannot lower a `throw` or a
     // value block inside a component's try. `false` means "stop, a newer dialog owns state".
-    const finished = await attemptAsync(
+    const finished = await settleAttempt(
       async () => {
         const picked =
           !remote && isElectron
@@ -432,7 +420,7 @@ export function CreateProjectDialog(props: {
     const generation = dialogGeneration.current;
     const abortController = new AbortController();
     submitAbortRef.current = abortController;
-    await attemptAsync(
+    await settleAttempt(
       async () => {
         const spaceId = spaces.find((space) => space.id === selectedSpaceKey)?.id ?? null;
         if (remote) {
