@@ -11,7 +11,7 @@ import {
 import { useLayoutEffect } from "react";
 
 import { isDesktopPresentation } from "~/lib/hosts/workspacePresentation";
-import { useSidebar } from "~/components/ui/sidebar";
+import { useOptionalSidebar } from "~/components/ui/sidebar";
 import {
   resolveDesktopWindowButtonLayout,
   useDesktopCustomTitleBarState,
@@ -147,7 +147,11 @@ export function useSyncDesktopTopBarTrafficLightGutterZoom(): void {
  * window's left edge: chat header, settings header, workspace header, etc.
  */
 export function useDesktopTopBarTrafficLightGutterClassName(): string {
-  const { isMobile, open } = useSidebar();
+  // Surfaces such as the right dock can render outside a SidebarProvider; with no
+  // sidebar there is nothing covering the window's left edge, so it reads as closed.
+  const sidebar = useOptionalSidebar();
+  const isMobile = sidebar?.isMobile ?? false;
+  const open = sidebar?.open ?? false;
   const hasLeadingWindowControls = useHasDesktopLeadingWindowControls();
   const gutterClassName = shouldReserveDesktopTopBarTrafficLightGutter({
     isElectron: isDesktopPresentation,
