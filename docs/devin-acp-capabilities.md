@@ -33,6 +33,27 @@ updates; do not assume these rows hold across versions.
 | `DEVIN_PERMISSION_MODE` env   | 3000.15.14 | **no observed effect** on ACP session mode                                                        | probe    | Do not rely on env for mode control; use the session mode channel.        |
 | `DEVIN_MODEL` env             | 3000.15.14 | honored for new sessions when `--model` is absent                                                 | probe    | Inherited env can seed new sessions; explicit `--model` wins over it.     |
 
+## Model uid namespaces (verified 2026-12-02)
+
+The live session enum and the CLI discovery catalog (`devin models list`) use
+**different, non-composable uid namespaces**:
+
+- Live enum: one entry per family, mostly `<family>-medium` (`swe-2-1-medium`,
+  `swe-2-flash-medium`), a few bare (`glm-5-2`, `kimi-k2-6`), some tier-baked
+  (`swe-2-high`). Effort is **never** part of the uid.
+- Discovery catalog: spawn-time uids that may bake effort (`swe-2-1-low`,
+  `swe-2-1-high`) or appear bare (`swe-2-1`).
+
+Consequences, all verified against production failures:
+
+- In-session switches must resolve against the live enum advertised in the
+  session-setup/`set_config_option` configOptions payloads; discovery-derived
+  uids are rejected with
+  `Invalid value ... for session config option "model"`.
+- Effort pins apply through the separate `thought_level` axis, never the uid.
+- `--model` at spawn accepts the discovery naming; the enum naming is for the
+  live channel only.
+
 ## Spawn surface (`devin acp` flags)
 
 | Flag                                              | Version    | Support observed                              | Evidence          | Consequence for Synara                                                            |
