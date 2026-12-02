@@ -327,7 +327,8 @@ backoff follows [Apple's guidance for CloudKit network failures](https://develop
 ### macOS release toolchains
 
 Mac application bundles declare `LSMinimumSystemVersion` 13.0 through electron-builder's
-`mac.minimumSystemVersion`. The bundled Claude and Cua executables require macOS 13;
+`mac.minimumSystemVersion`. The bundled Cua executable requires macOS 13 (desktop builds
+no longer ship the Claude SDK's native CLI; Synara runs the user's installed `claude`);
 the application manifest must not advertise Electron's lower deployment target as the
 requirement for the complete bundle. This applies to signed, unsigned and local ad-hoc
 packages, including DMG and update ZIP payloads.
