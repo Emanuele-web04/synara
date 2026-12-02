@@ -223,6 +223,8 @@ export interface AccountSessionOptions {
 export interface AccountSession {
   status(): Promise<AccountStatus>;
   billingStatus(): Promise<AccountBillingStatus>;
+  /** Remote access entitlement for desktop-managed SSH hosts (ADR 0017). */
+  remoteEntitlement(): Promise<{ readonly leaseSeconds: number }>;
   billingCheckout(input: AccountBillingCheckoutRequest): Promise<AccountBillingRedirect>;
   billingPortal(): Promise<AccountBillingRedirect>;
   /** Asks the account service to email a 6-digit sign-in code. */
@@ -1220,6 +1222,9 @@ export function createAccountSession(
       }
       billingAccessGranted = granted;
       return status;
+    },
+    remoteEntitlement() {
+      return withBillingSession((token, client) => client.remoteEntitlement(token));
     },
     billingCheckout(input) {
       return withBillingSession((token, client) => client.billingCheckout(token, input));

@@ -328,16 +328,6 @@ export function createHostKeyRegistry(
                 "This environment belongs to another user",
               );
             }
-            if (
-              request.kind === "ssh-managed" &&
-              (existing.kind !== "ssh-managed" || existing.publicKeyJwk !== null)
-            ) {
-              throw new HostAuthDomainError(
-                409,
-                "environment_already_linked",
-                "SSH provisioning cannot replace an existing host link",
-              );
-            }
             hostId = existing.id;
           } else {
             if (
@@ -507,14 +497,6 @@ export function createHostKeyRegistry(
           target = inserted;
         }
         if (!target) throw new Error("Host resolution returned no row");
-        if (target.kind === "ssh-managed" && target.publicKeyJwk !== null)
-          return failed(
-            new HostAuthDomainError(
-              409,
-              "environment_already_linked",
-              "SSH provisioning cannot replace an existing host link",
-            ),
-          );
 
         // The one-machine-one-slot sweep is scoped to rows the SAME user
         // owns. The environment id is self-asserted by the proof, so a
@@ -523,12 +505,11 @@ export function createHostKeyRegistry(
         // org. A machine re-linked under a different account leaves the old
         // owner's row holding a key the machine no longer has — functionally
         // dead, removed by the old owner via unlink/delete.
-        if (target.kind !== "ssh-managed")
-          await unlinkHostRows(tx, {
-            environmentId,
-            ownerUserId: challenge.ownerUserId,
-            excludeHostId: target.id,
-          });
+        await unlinkHostRows(tx, {
+          environmentId,
+          ownerUserId: challenge.ownerUserId,
+          excludeHostId: target.id,
+        });
 
         const [linked] = await tx
           .update(hosts)

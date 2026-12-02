@@ -59,9 +59,7 @@ export async function pairRemoteHost(
       throw new Error("Invalid host pairing challenge");
     // The owner's account grant for this key lets the host approve without a second step;
     // without one the host falls back to manual owner approval.
-    const grant = input.sshRoute
-      ? await input.requestGrant()
-      : await input.requestGrant().catch(() => undefined);
+    const grant = await input.requestGrant().catch(() => undefined);
     signal.throwIfAborted();
     const { calculateJwkThumbprint, SignJWT } = await loadJose();
     const proof = await new SignJWT({ nonce: challenge.nonce, inviteId: bundle.inviteId })
@@ -83,7 +81,6 @@ export async function pairRemoteHost(
     for (;;) {
       if (status.deviceJkt !== jkt) throw new Error("Host approved a different device");
       if (status.state === "approved") return;
-      if (input.sshRoute) throw new Error("The SSH host did not approve the signed-in controller.");
       if (status.state !== "pending") throw new Error("Host denied this device");
       await waitForApprovalPoll(signal);
       status = await exchangeRemoteFrame(

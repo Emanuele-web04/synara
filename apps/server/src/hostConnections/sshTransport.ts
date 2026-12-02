@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { open, readdir, readFile, rm } from "node:fs/promises";
+import { open, readdir, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { Duplex } from "node:stream";
@@ -237,18 +237,9 @@ export function sshRouteFile(
   return join(baseDir, "ssh-hosts", `${key}.json`);
 }
 
-export async function readSshRoute(file: string): Promise<SshRoute | undefined> {
-  try {
-    return Schema.decodeUnknownSync(SshRoute)(JSON.parse(await readFile(file, "utf8")));
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw new Error("The saved SSH route is invalid. Add the SSH host again.");
-  }
-}
-
-export function writeSshRoute(file: string, route: SshRoute) {
+export function writeSshRecordFile(file: string, value: unknown) {
   return Effect.runPromise(
-    writeFileStringAtomically({ filePath: file, contents: JSON.stringify(route) }),
+    writeFileStringAtomically({ filePath: file, contents: JSON.stringify(value) }),
   );
 }
 

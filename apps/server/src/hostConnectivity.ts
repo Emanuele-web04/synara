@@ -74,7 +74,6 @@ export async function startHostConnectivity(
   options: HostConnectivityOptions,
 ): Promise<() => Promise<void>> {
   requireRemoteConnections(options.config.stateDir);
-  const sshManaged = process.env.SYNARA_SSH_MANAGED_HOST === "1";
   const credentials = await readAccountFile(
     accountStateDirectory(options.config.baseDir, options.config.devUrl),
   );
@@ -353,13 +352,9 @@ export async function startHostConnectivity(
         else {
           remoteSessions.closeAll("remote access disabled", HOST_SESSION_CLOSE_REVOKED);
           tunnel.close();
-          const disabling = sshManaged
-            ? Promise.resolve()
-            : hostProof()
-                .then((proof) =>
-                  client.disableRemoteTunnel(proof, credentials.hostId!, activeTunnelId),
-                )
-                .catch(() => {});
+          const disabling = hostProof()
+            .then((proof) => client.disableRemoteTunnel(proof, credentials.hostId!, activeTunnelId))
+            .catch(() => {});
           // Serialize retirement with a replacement root/host instance. When an
           // allocation is known, its ID also fences a delayed disable response.
           stops.push(() => disabling);
@@ -388,17 +383,16 @@ export async function startHostConnectivity(
     expirySweep.unref();
     stops.push(() => clearInterval(expirySweep));
 
-    if (!sshManaged)
-      stops.push(
-        startEndpointReporter({
-          report: () =>
-            refreshHostRegistration({
-              baseDir: options.config.baseDir,
-              ...(options.config.devUrl ? { devUrl: options.config.devUrl } : {}),
-              client,
-            }),
-        }),
-      );
+    stops.push(
+      startEndpointReporter({
+        report: () =>
+          refreshHostRegistration({
+            baseDir: options.config.baseDir,
+            ...(options.config.devUrl ? { devUrl: options.config.devUrl } : {}),
+            client,
+          }),
+      }),
+    );
 
     const authorizationPoll = startRemoteAuthorization({
       signal: controller.signal,
@@ -429,67 +423,61 @@ export async function startHostConnectivity(
       authorizationPoll.available() &&
       (!remoteSessions.remoteBillingEnforced || remoteSessions.canAdmitRemoteSession());
     stops.push(() => authorizationPoll.done);
-    if (!sshManaged) {
-      let connectorReady = false;
-      const ingress = await startCloudflareIngress(
-        tunnel,
-        () => admissionAvailable() && connectorReady,
-        () => ensureAdmission(),
-      );
-      stops.push(ingress.close);
-      const connectorHome = join(options.config.baseDir, "tools", "cloudflared", "home");
-      await mkdir(connectorHome, { recursive: true, mode: 0o700 });
-      const connectorConfig = join(connectorHome, "managed.yml");
-      await writeFile(connectorConfig, "{}\n", { mode: 0o600 });
-      let executable: Promise<string> | undefined;
-      const connector = startCloudflareConnector({
-        home: connectorHome,
-        configurationFile: connectorConfig,
-        signal: controller.signal,
-        executable:
-          options.connectorExecutable ??
-          ((signal) =>
-            (executable ??= process.env.SYNARA_CLOUDFLARED_PATH
-              ? isAbsolute(process.env.SYNARA_CLOUDFLARED_PATH)
-                ? Promise.resolve(process.env.SYNARA_CLOUDFLARED_PATH)
-                : Promise.reject(new Error("The connector override must be an absolute path"))
-              : installCloudflared(
-                  join(options.config.baseDir, "tools", "cloudflared", CLOUDFLARED_VERSION),
-                  process.platform,
-                  process.arch,
-                  signal,
-                ).catch((error) => {
-                  executable = undefined;
-                  throw error;
-                }))),
-        token: async (signal) => {
-          if (!(await admitNow())) throw new Error("Remote authorization unavailable");
-          const config = await hostProof()
-            .then((proof) =>
-              client.provisionRemoteTunnel(proof, credentials.hostId!, ingress.port, signal),
-            )
-            .catch((error: unknown) => {
-              if (!signal.aborted) reportReliabilityIssue("remote.tunnel_provision_failed");
-              throw error;
-            });
-          if (controller.signal.aborted) throw new Error("Remote connector stopped");
-          activeTunnelId = config.tunnelId;
-          ingress.setHostname(config.hostname);
-          return config.connectorToken;
-        },
-        ready: (ready) => {
-          connectorReady = ready;
-        },
-      });
-      stops.push(connector.stop);
-    }
+    let connectorReady = false;
+    const ingress = await startCloudflareIngress(
+      tunnel,
+      () => admissionAvailable() && connectorReady,
+      () => ensureAdmission(),
+    );
+    stops.push(ingress.close);
+    const connectorHome = join(options.config.baseDir, "tools", "cloudflared", "home");
+    await mkdir(connectorHome, { recursive: true, mode: 0o700 });
+    const connectorConfig = join(connectorHome, "managed.yml");
+    await writeFile(connectorConfig, "{}\n", { mode: 0o600 });
+    let executable: Promise<string> | undefined;
+    const connector = startCloudflareConnector({
+      home: connectorHome,
+      configurationFile: connectorConfig,
+      signal: controller.signal,
+      executable:
+        options.connectorExecutable ??
+        ((signal) =>
+          (executable ??= process.env.SYNARA_CLOUDFLARED_PATH
+            ? isAbsolute(process.env.SYNARA_CLOUDFLARED_PATH)
+              ? Promise.resolve(process.env.SYNARA_CLOUDFLARED_PATH)
+              : Promise.reject(new Error("The connector override must be an absolute path"))
+            : installCloudflared(
+                join(options.config.baseDir, "tools", "cloudflared", CLOUDFLARED_VERSION),
+                process.platform,
+                process.arch,
+                signal,
+              ).catch((error) => {
+                executable = undefined;
+                throw error;
+              }))),
+      token: async (signal) => {
+        if (!(await admitNow())) throw new Error("Remote authorization unavailable");
+        const config = await hostProof()
+          .then((proof) =>
+            client.provisionRemoteTunnel(proof, credentials.hostId!, ingress.port, signal),
+          )
+          .catch((error: unknown) => {
+            if (!signal.aborted) reportReliabilityIssue("remote.tunnel_provision_failed");
+            throw error;
+          });
+        if (controller.signal.aborted) throw new Error("Remote connector stopped");
+        activeTunnelId = config.tunnelId;
+        ingress.setHostname(config.hostname);
+        return config.connectorToken;
+      },
+      ready: (ready) => {
+        connectorReady = ready;
+      },
+    });
+    stops.push(connector.stop);
 
     if (options.config.sshForwardPort !== undefined) {
-      const server = http.createServer((request, response) => {
-        if (request.method === "GET" && request.url === "/health") {
-          response.writeHead(200).end();
-          return;
-        }
+      const server = http.createServer((_request, response) => {
         response.writeHead(426).end("WebSocket upgrade required");
       });
       const websocket = new WebSocketServer({

@@ -17,20 +17,17 @@ import { SERVER_DESKTOP_FLAVOR } from "../betaFeatureGate";
 import {
   copySshRuntime,
   probeSshHost,
-  provisionSshHost,
   type SshRuntimeCopyPhase,
 } from "../hostConnections/sshBootstrap";
+import { controllerProtocol } from "../hostConnections/dialer";
+import { sshHostId } from "../hostConnections/sshHostRecords";
 import type { SshHostRuntime } from "../hostConnections/sshHostRuntime";
 
 import {
-  forgetSshRoute,
   listSshHosts,
   newSshRoute,
   sshControllerEnabled,
-  sshRouteFile,
   sshScopeKey,
-  writeSshRoute,
-  type SshRoute,
 } from "../hostConnections/sshTransport";
 import { accountApiIssuer, readAccountFile, withFreshAccessToken } from "../accountAuth";
 import { AccountDeviceKeyRevokedError } from "../accountDeviceRegistration";
@@ -77,6 +74,18 @@ interface SshCopyProgress {
   phase?: SshRuntimeCopyPhase;
   doneBytes: number;
   totalBytes?: number | undefined;
+}
+
+/** The release channel this installation pairs and connects as. */
+export function remotePairingChannel(): RemotePairingBundle["channel"] {
+  const flavor = desktopFlavorFromBundleId(process.env.SYNARA_DESKTOP_BUNDLE_ID);
+  return flavor === "beta"
+    ? "beta"
+    : flavor === "canary"
+      ? "canary"
+      : flavor === "production"
+        ? "stable"
+        : "dev";
 }
 
 export function makeRemoteAccessManagement(
@@ -145,19 +154,11 @@ export function makeRemoteAccessManagement(
     if (request.operation === "restart-ssh-host") {
       if (!sshControllerEnabled(options.config) || !options.sshHosts)
         throw new Error("Desktop SSH is unavailable.");
-      const trusted = await Effect.runPromise(options.hosts.get(binding, request.environmentId));
-      if (!trusted || trusted.hostId !== request.hostId)
-        throw new WsRpcError({ message: "This SSH host is not paired with this computer." });
+      if (request.hostId !== sshHostId(request.environmentId))
+        throw new WsRpcError({ message: "This is not an SSH host on this computer." });
       // The restart drops the current connection; the caller reconnects.
       options.connections.remove(request.hostId);
-      await options.sshHosts.restart(
-        {
-          id: request.hostId,
-          environmentId: request.environmentId,
-          ownerUserId: binding.userId,
-        },
-        signal,
-      );
+      await options.sshHosts.restart(request.hostId, signal);
       return { kind: "done" };
     }
     if (request.operation === "ssh-runtime-progress") {
@@ -194,6 +195,37 @@ export function makeRemoteAccessManagement(
       }
       return { kind: "ssh-runtime-ready" };
     }
+    if (request.operation === "add-ssh-host") {
+      // ADR 0017: the host trusts SSH. No host link, invitation or pairing: copy the runtime,
+      // start it, read the host's identity over the verified connection and record it here.
+      if (!sshControllerEnabled(options.config) || !options.sshHosts)
+        throw new WsRpcError({ message: "SSH setup requires a local Synara desktop controller." });
+      const key = JSON.stringify([JSON.stringify(binding), request.alias]);
+      if (sshSetups.has(key) || sshSetups.size >= 2)
+        throw new WsRpcError({ message: "Finish the SSH setup already in progress." });
+      sshSetups.add(key);
+      try {
+        await options.sshHosts.requireEntitlement();
+        const scopeKey = sshScopeKey(binding, SERVER_DESKTOP_FLAVOR);
+        const route = newSshRoute(request.alias, scopeKey, serverVersion);
+        await copySshRuntime({ route, scopeKey, stateDir: options.config.stateDir, signal });
+        const added = await options.sshHosts.add({
+          alias: request.alias,
+          route: route.port,
+          client: controllerProtocol,
+          signal,
+        });
+        if (added.environmentId === local.environmentId)
+          throw new WsRpcError({ message: "Select a different SSH host." });
+        return {
+          kind: "paired",
+          environmentId: added.environmentId as typeof local.environmentId,
+          hostId: added.hostId,
+        };
+      } finally {
+        sshSetups.delete(key);
+      }
+    }
     if (request.operation === "device-info" || request.operation === "redeem-code")
       assertRecoveryGeneration(generation);
     const bindingKey = JSON.stringify(binding);
@@ -214,7 +246,6 @@ export function makeRemoteAccessManagement(
       (request.operation === "device-info" ||
         request.operation === "redeem-code" ||
         request.operation === "confirm-code" ||
-        request.operation === "add-ssh-host" ||
         request.operation === "pair")
     )
       throw new WsRpcError({ message: "Device registration recovery is in progress." });
@@ -357,84 +388,17 @@ export function makeRemoteAccessManagement(
       const trusted = await Effect.runPromise(options.hosts.get(binding, request.environmentId));
       if (trusted) options.connections.remove(trusted.hostId);
       await Effect.runPromise(options.hosts.forget(binding, request.environmentId));
-      await forgetSshRoute(sshRouteFile(options.config.secretsDir, binding, request.environmentId));
+      if (options.sshHosts) {
+        // An SSH host has no trust row; forgetting it removes its record and rotates its key.
+        options.connections.remove(sshHostId(request.environmentId));
+        await options.sshHosts.forget(request.environmentId, signal);
+      }
       return { kind: "done" };
     }
-    if (
-      request.operation === "pair" ||
-      request.operation === "confirm-code" ||
-      request.operation === "add-ssh-host"
-    ) {
+    if (request.operation === "pair" || request.operation === "confirm-code") {
       const preview =
         request.operation === "confirm-code" ? previews.get(request.inviteId) : undefined;
-      let bundle = request.operation === "pair" ? request.bundle : preview?.bundle;
-      let sshRoute: SshRoute | undefined;
-      if (request.operation === "add-ssh-host") {
-        if (
-          !sshControllerEnabled(options.config) ||
-          new URL(account.accountUrl).protocol !== "https:"
-        )
-          throw new WsRpcError({
-            message:
-              "SSH setup requires a local Synara desktop controller and an HTTPS account service.",
-          });
-        const key = JSON.stringify([bindingKey, request.alias]);
-        if (sshSetups.has(key) || sshSetups.size >= 2)
-          throw new WsRpcError({ message: "Finish the SSH setup already in progress." });
-        const scopeKey = sshScopeKey(binding, SERVER_DESKTOP_FLAVOR);
-        sshRoute = newSshRoute(request.alias, scopeKey, serverVersion);
-        sshSetups.add(key);
-        try {
-          // Checking and copying the runtime can be cancelled: nothing is linked yet. The
-          // dialog copies it first (copy-ssh-runtime), so this is normally a quick probe.
-          await copySshRuntime({
-            route: sshRoute,
-            scopeKey,
-            stateDir: options.config.stateDir,
-            signal,
-          });
-          signal.throwIfAborted();
-          // From enrollment on, a cancelled request must not stop halfway: the account
-          // would hold a host link whose key the host never saved. Run to completion.
-          bundle = await provisionSshHost({
-            route: sshRoute,
-            scopeKey,
-            input: expectedAccount,
-            signal: AbortSignal.timeout(3 * 60_000),
-            challenge: async (environmentId) => {
-              if (environmentId === local.environmentId)
-                throw new WsRpcError({ message: "Select a different SSH host." });
-              return withFreshAccessToken(
-                {
-                  baseDir: accountStateDirectory(options.config.baseDir, options.config.devUrl),
-                  client,
-                  expectedIdentity: account,
-                },
-                (token) =>
-                  client.startHostLink(token, {
-                    environmentId,
-                    name: request.alias,
-                    platform: "linux",
-                    kind: "ssh-managed",
-                  }),
-              );
-            },
-          });
-        } finally {
-          sshSetups.delete(key);
-        }
-        assertRecoveryGeneration(generation);
-        if (
-          bundle.environmentId === local.environmentId ||
-          bundle.accountAuthority !== binding.accountAuthority ||
-          bundle.userId !== binding.userId ||
-          bundle.organizationId !== binding.organizationId ||
-          JSON.stringify((await readContext()).binding) !== bindingKey
-        )
-          throw new WsRpcError({
-            message: "The SSH runtime belongs to a different account or environment.",
-          });
-      }
+      const bundle = request.operation === "pair" ? request.bundle : preview?.bundle;
       if (
         !bundle ||
         (request.operation === "confirm-code" &&
@@ -444,12 +408,7 @@ export function makeRemoteAccessManagement(
       const key = JSON.stringify([binding, bundle.environmentId]);
       if (pairing.has(key)) throw new Error("Pairing is already in progress for this host");
       const lifetime = new AbortController();
-      const pairSignal = AbortSignal.any([
-        // An SSH host is already linked by now; finish pairing even if the caller leaves.
-        ...(sshRoute ? [] : [signal]),
-        lifetime.signal,
-        ...(sshRoute ? [AbortSignal.timeout(45_000)] : []),
-      ]);
+      const pairSignal = AbortSignal.any([signal, lifetime.signal]);
       const settled = Promise.withResolvers<void>();
       const pending = { lifetime, settled: settled.promise };
       pairing.set(key, pending);
@@ -470,10 +429,6 @@ export function makeRemoteAccessManagement(
             candidate.id === bundle.hostId && candidate.environmentId === bundle.environmentId,
         );
         if (!host) throw new Error("The invitation host is not available in this account");
-        if (sshRoute && (host.kind !== "ssh-managed" || host.ownerUserId !== binding.userId))
-          throw new WsRpcError({
-            message: "The host is not an SSH runtime owned by this account.",
-          });
         await pairRemoteHost({
           host,
           anchor: bundle,
@@ -481,7 +436,6 @@ export function makeRemoteAccessManagement(
           identity,
           label: local.label,
           signal: pairSignal,
-          ...(sshRoute ? { sshRoute } : {}),
           requestGrant: async () => (await options.account.requestGrant({ hostId: host.id })).grant,
         });
         pairSignal.throwIfAborted();
@@ -499,13 +453,6 @@ export function makeRemoteAccessManagement(
         );
         pairSignal.throwIfAborted();
         if (!confirmed) throw new Error("Local trust changed during pairing");
-        if (sshRoute) {
-          await writeSshRoute(
-            sshRouteFile(options.config.secretsDir, binding, bundle.environmentId),
-            sshRoute,
-          );
-          options.connections.remove(host.id);
-        }
         // Keep the server-only bundle across transient failures. The public code
         // is still single-use; retries remain bound to this account and device.
         previews.delete(bundle.inviteId);
@@ -571,15 +518,7 @@ export function makeRemoteAccessManagement(
           }
         }
         const invitation = await Effect.runPromise(options.control.remotePairing.create(scope));
-        const flavor = desktopFlavorFromBundleId(process.env.SYNARA_DESKTOP_BUNDLE_ID);
-        const channel: RemotePairingBundle["channel"] =
-          flavor === "beta"
-            ? "beta"
-            : flavor === "canary"
-              ? "canary"
-              : flavor === "production"
-                ? "stable"
-                : "dev";
+        const channel = remotePairingChannel();
         const bundle: RemotePairingBundle = {
           v: 2,
           ...anchor,

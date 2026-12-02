@@ -70,7 +70,7 @@ probe that changes nothing on the host and names one fix per problem: an unknown
 host key, failed authentication, an unreachable host, or a host that is not Linux on x64/arm64
 with glibc 2.31 or newer (Ubuntu 20.04, Debian 11 and later; musl distributions such as Alpine
 are not supported), or that lacks `tar`, `gzip`, `flock` or `mktemp`. **Copy Synara runtime**
-copies the runtime with download and upload progress, and **Connect this Mac** links the host to your account, pairs it and opens it in the window. If only
+copies the runtime with download and upload progress, and **Connect this Mac** records the host on this desktop and opens it in the window. If only
 connecting fails, **Try again** reconnects without repeating setup.
 
 The host does not need Node.js, npm, a compiler or registry access. Each release publishes
@@ -83,9 +83,18 @@ verified cache is reused without the network, so adding further hosts works offl
 runs as its own step with download and upload progress, and may take up to 55 minutes on a
 slow uplink. It streams into `~/.synara-ssh/<scope>/runtime/<version>` for the SSH user.
 Development builds have no published runtime; point `SYNARA_SSH_RUNTIME_DIR` at a folder of
-archives built with `scripts/build-ssh-runtime.ts`. The host still needs HTTPS access to the
-configured Synara account API to link itself, and provider CLIs and credentials are
-configured on it as needed.
+archives built with `scripts/build-ssh-runtime.ts`. Provider CLIs and credentials are
+configured on the host as needed.
+
+SSH hosts trust SSH instead of linking to the account (ADR 0017). The host never contacts
+Synara's servers and holds no host link, grant or TLS anchor. The desktop reaches the host's
+loopback ingress through `ssh -W` and presents the host's SSH capability, a 0600 file it reads
+over the same verified SSH connection for every session and keeps only in memory. The host
+bridges that session exactly like a Remote v2 client (client role, remote origin, native-only
+surfaces denied). The desktop records each SSH host locally under the signed-in account and
+lists it with the account's computers. Alto is enforced by the desktop: it asks the account
+API for a remote entitlement before every SSH dial and every 60 seconds while connected, and
+closes the session when that is refused. Forgetting the host rotates its capability.
 
 Reconnecting never restarts a server that is already running, because that would stop its
 agents' work. When no server is running, the host starts the connecting desktop's runtime
@@ -102,17 +111,14 @@ Every start marks its version as used. Installing a version removes other versio
 14 days without use, never the version the running server came from, and nothing at all when
 the running version is not recorded.
 
-Cancelling during the probe or the runtime copy stops setup with nothing linked; setup also
-checks for cancellation right before linking starts. Once the host starts linking itself to
-your account, setup runs to completion even if the dialog is closed, so the account never
-holds a link whose key the host did not save.
+Cancelling during the probe or the runtime copy stops setup with nothing recorded. Because
+nothing is linked to the account, a cancelled or failed setup leaves no account state behind.
 
-Synara keeps the SSH alias on the controlling installation. The runtime binds
-its administrative and Remote v2 ports to loopback and uses authenticated
-Remote v2 for RPC and resources. The SSH runtime does not start a Cloudflare
-connector. Disconnecting leaves the host runtime and its work running so
-reconnecting can recover the same workspace. Use **Add host** again
-from another desktop to give that installation its own verified route.
+Synara keeps the SSH alias on the controlling installation. The runtime binds its server and
+SSH ingress to loopback, accepts only capability-authenticated sessions on the ingress, and
+starts no Remote v2 ingress or Cloudflare connector. Disconnecting leaves the host runtime and
+its work running so reconnecting can recover the same workspace. Use **Add host** again from
+another desktop to record the host there too.
 
 The controller allows eight pending/open RPC streams per destination and 32 overall, including
 renderer, renewal and agent-tool streams. These are stream budgets, not a supported computer count.

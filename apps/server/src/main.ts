@@ -4,7 +4,6 @@ import { startRemoteBillingPolicy } from "./remoteBillingPolicy";
 import { DEFAULT_ACCOUNT_URL, resolveConfiguredAccountUrl } from "@synara/shared/account";
 import { HostConnectionRegistryService } from "./hostConnections/registry";
 import { observeControllerAccount } from "./hostConnections/accountObserver";
-import { manageSshHost, SshHostInput } from "./hostConnections/sshHost";
 import { RemoteDeviceTrustRepository } from "./persistence/Services/RemoteDeviceTrust";
 import { AuthControlPlane } from "./auth/Services/AuthControlPlane";
 import {
@@ -90,6 +89,8 @@ import { ServerLoggerLive } from "./serverLogger";
 import { ServerSettingsService, withoutNewThreadDefaultsOnlyChanges } from "./serverSettings";
 import { formatHostForUrl, isLoopbackHost, isWildcardHost } from "./startupAccess";
 import { startHostConnectivity } from "./hostConnectivity";
+import { startSshTrustedIngress } from "./hostConnections/sshTrustedIngress";
+import { ServerEnvironment } from "./environment/Services/ServerEnvironment";
 import { remoteTlsIdentityPath } from "./remoteTransport/certificates";
 import { registerRemoteAccessGrantedWake } from "./hostConnectivitySignals";
 import { superviseHostConnectivity } from "./hostConnectivitySupervisor";
@@ -564,10 +565,29 @@ const makeServerProgram = (input: CliInput) =>
     }
 
     yield* start;
-    // Follows the credentials file for the server's lifetime: signing in and
-    // linking this machine starts managed remote connectivity, and unlinking
-    // stops it, with no restart in between.
-    if (!remoteConnectionsUnavailableReason(config.stateDir)) {
+    const sshCapabilityFile = process.env.SYNARA_SSH_CAPABILITY_FILE?.trim();
+    if (
+      process.env.SYNARA_SSH_TRUSTED_HOST === "1" &&
+      sshCapabilityFile &&
+      config.sshForwardPort !== undefined
+    ) {
+      // A desktop-managed SSH host trusts SSH and never links to the account (ADR 0017).
+      const { environmentId } = yield* (yield* ServerEnvironment).getDescriptor;
+      const stopSshIngress = yield* Effect.tryPromise(() =>
+        startSshTrustedIngress({
+          port: config.sshForwardPort!,
+          capabilityFile: sshCapabilityFile,
+          environmentId,
+          listeningPort: config.port,
+          localSessions,
+          remoteSessions,
+        }),
+      );
+      yield* Effect.addFinalizer(() => Effect.promise(stopSshIngress));
+    } else if (!remoteConnectionsUnavailableReason(config.stateDir)) {
+      // Follows the credentials file for the server's lifetime: signing in and
+      // linking this machine starts managed remote connectivity, and unlinking
+      // stops it, with no restart in between.
       const outboundConnections = yield* HostConnectionRegistryService;
       const stopAccountObserver = observeControllerAccount(
         outboundConnections,
@@ -1187,34 +1207,6 @@ const remoteRejectCommand = Command.make(
       process.stdout.write("Invitation cancelled.\n");
     }),
 );
-const remoteSshHostCommand = Command.make(
-  "ssh-host",
-  { action: Flag.choice("action", ["describe", "enroll", "invite"]) },
-  ({ action }) =>
-    Effect.gen(function* () {
-      const parent = yield* baseServerCommand;
-      yield* Effect.tryPromise({
-        try: async () => {
-          let body = "";
-          process.stdin.setEncoding("utf8");
-          for await (const chunk of process.stdin) {
-            body += chunk;
-            if (body.length > 16_384) throw new Error("SSH host request too large.");
-          }
-          const request = Schema.decodeUnknownSync(SshHostInput)(JSON.parse(body));
-          const result = await manageSshHost(
-            resolveExternalMcpBaseDir(Option.getOrUndefined(parent.synaraHome)),
-            action,
-            request,
-          );
-          process.stdout.write(`SYNARA_SSH_V1 ${JSON.stringify(result)}\n`);
-        },
-        catch: () =>
-          new StartupError({ message: "The SSH runtime could not complete its host operation." }),
-      });
-    }),
-).pipe(Command.withDescription("Initialize a Synara desktop-managed SSH runtime."));
-
 const remoteCommand = Command.make("remote").pipe(
   Command.withDescription(
     "Manage owner-approved remote access on this computer (qualified Node 24 builds only).",
@@ -1224,7 +1216,6 @@ const remoteCommand = Command.make("remote").pipe(
     remoteInviteCommand,
     remoteApproveCommand,
     remoteRejectCommand,
-    remoteSshHostCommand,
   ]),
 );
 

@@ -2,20 +2,12 @@ import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import type { Readable } from "node:stream";
 import { Schema } from "effect";
-import {
-  EnvironmentId,
-  RemotePairingBundle,
-  WsRpcError,
-  type RemoteAccessResult,
-  type SshProbeProblem,
-} from "@synara/contracts";
+import { WsRpcError, type RemoteAccessResult, type SshProbeProblem } from "@synara/contracts";
 import { sshRuntimeArch } from "@synara/shared/sshRuntime";
 import { quoteExternalMcpShellArgument } from "../externalMcp/shell";
 import { ensureLocalSshRuntime } from "./sshRuntime";
-import { SshHostDescriptor, type SshHostInput } from "./sshHost";
 import { collectSsh, spawnSsh, type SshRoute } from "./sshTransport";
 
-type BootstrapAction = "describe" | "enroll" | "invite" | "ensure";
 const FRAME = "SYNARA_SSH_V1 ";
 
 // Every action runs a runtime a desktop copied over SSH; the host's own Node/npm are unused.
@@ -46,7 +38,7 @@ installed() {
 }
 if installed "$version"; then
   use=$version
-elif [ "$action" = ensure ] && installed "$fallback"; then
+elif { [ "$action" = ensure ] || [ "$action" = rotate ]; } && installed "$fallback"; then
   use=$fallback
 else
   exit 79
@@ -75,15 +67,22 @@ cli="$runtime/cli/dist/index.mjs"
 touch "$runtime/last-used"
 
 export SYNARA_REMOTE_CONNECTIONS=1
-export SYNARA_SSH_MANAGED_HOST=1
-if [ "$action" = describe ] || [ "$action" = enroll ]; then
-  "$node" "$cli" --home-dir "$state" remote ssh-host --help >/dev/null 2>&1 || exit 81
-  exec "$node" "$cli" --home-dir "$state" remote ssh-host --action "$action"
+# ADR 0017: the host trusts SSH. The desktop proves itself with this capability, which only the
+# SSH user can read; it is separate from the host's own local owner token.
+export SYNARA_SSH_TRUSTED_HOST=1
+export SYNARA_SSH_CAPABILITY_FILE="$root/ssh-capability"
+new_secret() {
+  "$node" -e 'require("node:fs").writeFileSync(process.argv[1], require("node:crypto").randomBytes(32).toString("base64url"), { mode: 0o600 })' "$1"
+}
+if [ "$action" = rotate ]; then
+  rm -f "$SYNARA_SSH_CAPABILITY_FILE"
+  new_secret "$SYNARA_SSH_CAPABILITY_FILE"
+  printf 'SYNARA_SSH_V1 true\n'
+  exit 0
 fi
+[ -s "$SYNARA_SSH_CAPABILITY_FILE" ] || new_secret "$SYNARA_SSH_CAPABILITY_FILE"
 
-if [ ! -s "$root/local-auth" ]; then
-  "$node" -e 'require("node:fs").writeFileSync(process.argv[1], require("node:crypto").randomBytes(32).toString("base64url"), { mode: 0o600 })' "$root/local-auth"
-fi
+[ -s "$root/local-auth" ] || new_secret "$root/local-auth"
 export SYNARA_AUTH_TOKEN="$(cat "$root/local-auth")"
 
 ready() {
@@ -112,9 +111,6 @@ for attempt in $(seq 1 15); do
   sleep 1
 done
 forward_ready || exit 80
-if [ "$action" = invite ]; then
-  exec "$node" "$cli" --home-dir "$state" remote ssh-host --action invite
-fi
 running=$(head -n 1 "$root/server.version" 2>/dev/null || true)
 case "$running" in *[!0-9A-Za-z.-]*) running= ;; esac
 [ -n "$running" ] && [ -d "$root/runtime/$running" ] && touch "$root/runtime/$running/last-used"
@@ -175,23 +171,6 @@ const EXIT_MESSAGES: Readonly<Record<number, string>> = {
   82: "The Synara runtime can’t run on this host. It needs glibc 2.31 or newer on x64 or arm64.",
   255: "Could not connect with OpenSSH. Check the alias, authentication and known host key in your terminal.",
 };
-
-function runSshCommand(
-  route: SshRoute,
-  scopeKey: string,
-  action: BootstrapAction,
-  input: SshHostInput | undefined,
-  signal: AbortSignal,
-): Promise<unknown> {
-  return runSshScript(
-    route,
-    startHostScript,
-    [scopeKey, route.version, String(route.port), action],
-    input ? JSON.stringify(input) : "",
-    60_000,
-    signal,
-  );
-}
 
 /** Stream this desktop's runtime archive to the host and install it for the SSH user. */
 export async function uploadSshRuntime(
@@ -282,40 +261,6 @@ function runSshScript(
   });
 }
 
-export async function provisionSshHost(options: {
-  readonly route: SshRoute;
-  readonly scopeKey: string;
-  readonly input: SshHostInput;
-  readonly signal: AbortSignal;
-  readonly challenge: (
-    environmentId: EnvironmentId,
-  ) => Promise<NonNullable<SshHostInput["challenge"]>>;
-}) {
-  const { route, scopeKey, input, signal } = options;
-  const describe = Schema.decodeUnknownSync(SshHostDescriptor);
-  const initial = describe(await runSshCommand(route, scopeKey, "describe", input, signal));
-  const enrolled = initial.hostId
-    ? initial
-    : describe(
-        await runSshCommand(
-          route,
-          scopeKey,
-          "enroll",
-          {
-            ...input,
-            challenge: await options.challenge(initial.environmentId),
-          },
-          signal,
-        ),
-      );
-  const invitation = Schema.decodeUnknownSync(RemotePairingBundle)(
-    await runSshCommand(route, scopeKey, "invite", input, signal),
-  );
-  if (invitation.environmentId !== initial.environmentId || invitation.hostId !== enrolled.hostId)
-    throw new WsRpcError({ message: "The SSH host identity changed during setup." });
-  return invitation;
-}
-
 const EnsureResult = Schema.Struct({ running: Schema.String, preferredInstalled: Schema.Boolean });
 export type SshEnsureResult = typeof EnsureResult.Type;
 
@@ -323,7 +268,7 @@ function runStartScript(
   route: SshRoute,
   scopeKey: string,
   preferredVersion: string,
-  action: "ensure" | "restart",
+  action: "ensure" | "restart" | "rotate",
   signal: AbortSignal,
 ): Promise<SshEnsureResult> {
   return runSshScript(
@@ -483,4 +428,40 @@ export async function copySshRuntime(options: {
     signal,
     onProgress ? (done, total) => onProgress("copy", done, total) : undefined,
   );
+}
+
+/** Replace the host's SSH capability so a copy read before now stops working. */
+export async function rotateSshCapability(
+  route: SshRoute,
+  scopeKey: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const result = await runSshScript(
+    route,
+    startHostScript,
+    [scopeKey, route.version, String(route.port), "rotate", route.version],
+    "",
+    60_000,
+    signal,
+  );
+  if (result !== true) throw new WsRpcError({ message: "The SSH host did not rotate its key." });
+}
+
+const readCapabilityScript = String.raw`
+set -eu
+file="$HOME/.synara-ssh/$1/ssh-capability"
+[ -s "$file" ] || exit 79
+printf 'SYNARA_SSH_V1 "%s"\n' "$(head -n 1 "$file")"
+`;
+
+/** Read the host's SSH capability over the verified SSH connection. Kept in memory only. */
+export async function readSshCapability(
+  route: SshRoute,
+  scopeKey: string,
+  signal: AbortSignal,
+): Promise<string> {
+  const value = await runSshScript(route, readCapabilityScript, [scopeKey], "", 30_000, signal);
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]{32,128}$/.test(value))
+    throw new WsRpcError({ message: "The SSH host returned an unusable session key." });
+  return value;
 }

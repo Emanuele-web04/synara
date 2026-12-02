@@ -197,7 +197,9 @@ export function ConnectionsOtherComputers() {
                         }
                       : { kind: "disconnected", busy: connections.connect.isPending }
                   }
-                  {...(check ? { onProbe: () => void probeHost(host) } : {})}
+                  {...(check && host.kind !== "ssh-managed"
+                    ? { onProbe: () => void probeHost(host) }
+                    : {})}
                   onToggleDiscoverable={(discoverable) =>
                     void remote.setDiscoverable
                       .mutateAsync({ hostId: host.id, discoverable })

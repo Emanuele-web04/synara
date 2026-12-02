@@ -17,7 +17,7 @@ import { accountStateDirectory } from "./accountAuth";
 import { REMOTE_NATIVE_UNAVAILABLE } from "@synara/shared/remoteCapabilities";
 import { AuthControlPlane } from "./auth/Services/AuthControlPlane";
 import { RemoteDeviceTrustRepository } from "./persistence/Services/RemoteDeviceTrust";
-import { makeRemoteAccessManagement } from "./remotePairing/management";
+import { makeRemoteAccessManagement, remotePairingChannel } from "./remotePairing/management";
 import { RemoteHostTrustRepository } from "./persistence/Services/RemoteHostTrust";
 import { readAccountCredentials, accountApiIssuer } from "./accountAuth";
 import { EditorDebugService } from "./editor/debugService";
@@ -1359,11 +1359,24 @@ const makeWsRpcHandlersLayer = () =>
         config,
         desktopVersion: serverVersion,
         readBinding: readRemoteAccountBinding,
+        remoteEntitlement: () => accountSession.remoteEntitlement(),
       });
       const hostConnections = makeHostConnectionsPort({
         accountSession,
         registry: hostConnectionRegistry,
-        sshRoute: sshHosts.route,
+        sshHosts,
+        sshExecutionScope: async (environmentId) => {
+          const binding = await readRemoteAccountBinding();
+          return binding
+            ? {
+                environmentId,
+                channel: remotePairingChannel(),
+                accountAuthority: binding.accountAuthority,
+                userId: binding.userId,
+                organizationId: binding.organizationId,
+              }
+            : undefined;
+        },
         setDesired: async (hostId, desired) => {
           const binding = await readRemoteAccountBinding();
           if (binding) await Effect.runPromise(hostTrust.setDesired(binding, hostId, desired));
@@ -1431,6 +1444,7 @@ const makeWsRpcHandlersLayer = () =>
         accountSession,
         remoteSessions,
         hostConnections,
+        sshHosts,
       });
       const tasksEnabled = isServerBetaFeatureEnabled("tasks");
       const tasksUnavailableError = () =>
