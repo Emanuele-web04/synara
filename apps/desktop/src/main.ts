@@ -197,7 +197,12 @@ import {
   shouldRefreshIconCache,
 } from "./macIconCacheRefresh";
 import { persistMacAppIcon } from "./macAppIcon";
-import { linuxDataHome, persistLinuxAppIcon, resolveLinuxDesktopIconName } from "./linuxAppIcon";
+import {
+  linuxDataHome,
+  persistLinuxAppIcon,
+  resolveLinuxDesktopIconName,
+  syncLinuxAppImageDesktopEntry,
+} from "./linuxAppIcon";
 import {
   MAC_WINDOW_VIBRANCY,
   createWindowMaterialApplier,
@@ -2870,6 +2875,27 @@ function syncLinuxIconThemeArtwork(image: Electron.NativeImage): void {
   } catch (error) {
     console.warn(
       `[desktop] Failed to update the Linux icon theme artwork: ${formatErrorMessage(error)}`,
+    );
+  }
+}
+
+// A directly launched AppImage has no installed desktop entry, so GNOME shows a generic icon
+// for its window. Runs before the first window so the startup icon sync finds the entry.
+function syncLinuxAppImageIntegration(): void {
+  if (process.platform !== "linux" || !app.isPackaged) return;
+  try {
+    const result = syncLinuxAppImageDesktopEntry({
+      env: process.env,
+      homeDir: app.getPath("home"),
+      execPath: process.execPath,
+      flavor: desktopFlavor,
+    });
+    if (result.status === "written" || result.status === "removed") {
+      console.info(`[desktop] AppImage desktop entry ${result.status}: ${result.path}`);
+    }
+  } catch (error) {
+    console.warn(
+      `[desktop] Failed to sync the AppImage desktop entry: ${formatErrorMessage(error)}`,
     );
   }
 }
@@ -6905,6 +6931,7 @@ function startDesktopShellSetup(): void {
       );
     }
   }
+  syncLinuxAppImageIntegration();
   applyInitialMacDockIcon();
   registerMacAppearanceIconSync();
   refreshMacIconCacheOnVersionChange();

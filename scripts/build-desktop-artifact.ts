@@ -242,6 +242,8 @@ interface StagePackageJson {
   readonly name: string;
   readonly productName: string;
   readonly synaraDesktopFlavor: SynaraPackagedDesktopFlavor;
+  /** Linux only: `<executableName>.desktop`, the source of Electron's app_id and WM_CLASS. */
+  readonly desktopName?: string;
   readonly version: string;
   readonly buildVersion: string;
   readonly synaraCommitHash: string;
@@ -964,16 +966,6 @@ const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   } as const;
 
   Object.assign(buildConfig, createDesktopPlatformBuildConfig(platformBuildConfigInput));
-  if (platform === "linux" && artifactIdentity.identity.flavor !== "production") {
-    const linux = buildConfig.linux as Record<string, unknown>;
-    buildConfig.linux = {
-      ...linux,
-      executableName: artifactIdentity.identity.userDataDirectoryName,
-      desktop: {
-        entry: { StartupWMClass: artifactIdentity.identity.userDataDirectoryName },
-      },
-    };
-  }
 
   return {
     buildConfig,

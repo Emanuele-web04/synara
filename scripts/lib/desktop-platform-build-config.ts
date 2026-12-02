@@ -10,7 +10,10 @@ import {
   SYNARA_BETA_WINDOWS_INSTALLER_GUID,
   SYNARA_STABLE_WINDOWS_INSTALLER_GUID,
 } from "@synara/shared/betaChannel";
-import type { SynaraPackagedDesktopFlavor } from "@synara/shared/desktopIdentity";
+import {
+  synaraDesktopIdentity,
+  type SynaraPackagedDesktopFlavor,
+} from "@synara/shared/desktopIdentity";
 
 import {
   createDesktopBundleFilePatterns,
@@ -248,6 +251,9 @@ export function createDesktopPlatformBuildConfig(
   }
 
   if (input.platform === "linux") {
+    // One name per flavor for the executable, the `.desktop` file, its `Icon=` and
+    // `StartupWMClass`, and the packaged `desktopName` (see desktop-artifact-identity.ts).
+    const linuxName = synaraDesktopIdentity(input.flavor ?? "production").userDataDirectoryName;
     return {
       ...nativePackaging,
       // The driver is spawned by path; an executable inside app.asar cannot
@@ -264,12 +270,12 @@ export function createDesktopPlatformBuildConfig(
       ],
       linux: {
         target: [input.target],
-        executableName: input.flavor === "remote" ? "synara-remote" : "synara",
+        executableName: linuxName,
         icon: "icon.png",
         category: "Development",
         desktop: {
           entry: {
-            StartupWMClass: input.flavor === "remote" ? "synara-remote" : "synara",
+            StartupWMClass: linuxName,
           },
         },
       },

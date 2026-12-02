@@ -25,7 +25,10 @@ import type { EditorLanguageService } from "./editor/languageService";
 import { requireNativeEditor } from "./editor/nativeEditorGate";
 import { readEventLoopStatus } from "./eventLoopMonitor";
 import { makeGitActionRunner } from "./git/gitActionRunner";
-import { makeDetachedWorktreeSetupStream } from "./git/worktreeSetupStream";
+import {
+  createDetachedWorktreeForSetup,
+  makeDetachedWorktreeSetupStream,
+} from "./git/worktreeSetupStream";
 import {
   pullRequestFromGitActionResult,
   refreshReopenedThreadPullRequest,
@@ -2549,16 +2552,13 @@ const makeWsRpcHandlersLayer = () =>
             "Failed to create worktree",
           ),
         [WS_METHODS.gitCreateDetachedWorktree]: (input) =>
-          bufferLiveUiStream(
-            makeDetachedWorktreeSetupStream({
-              progressId: input.progressId ?? null,
-              create: (onPhase) =>
-                git.withMutation(input.cwd, git.createDetachedWorktree(input, { onPhase })),
-              refreshStatusInBackground: refreshGitStatusInBackground(input.cwd),
-              toError: (cause) => toWsRpcError(cause, "Failed to create detached worktree"),
-            }),
-            { label: "git.create-detached-worktree" },
-          ),
+          makeDetachedWorktreeSetupStream({
+            progressId: input.progressId ?? null,
+            create: (onPhase, armRollback) =>
+              createDetachedWorktreeForSetup(git, input, onPhase, armRollback),
+            refreshStatusInBackground: refreshGitStatusInBackground(input.cwd),
+            toError: (cause) => toWsRpcError(cause, "Failed to create detached worktree"),
+          }),
         [WS_METHODS.gitRemoveWorktree]: (input) =>
           rpcEffect(
             refreshGitStatusAfter(
