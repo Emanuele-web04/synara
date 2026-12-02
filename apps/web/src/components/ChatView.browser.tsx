@@ -13816,9 +13816,9 @@ describe("ChatView transcript geometry (full app)", () => {
 
   it("creates one detached worktree and one message after repeated first sends", async () => {
     const restoreNativeApi = installDeterministicSendNativeApi();
-    let releaseGitStatus = () => {};
-    const gitStatusGate = new Promise<void>((resolve) => {
-      releaseGitStatus = resolve;
+    let releaseBranchRead = () => {};
+    const branchReadGate = new Promise<void>((resolve) => {
+      releaseBranchRead = resolve;
     });
     const mounted = await mountChatView({
       viewport: DEFAULT_VIEWPORT,
@@ -13882,19 +13882,21 @@ describe("ChatView transcript geometry (full app)", () => {
       const sendButton = await waitForSendButton();
       expect(sendButton.disabled).toBe(false);
       const gitApi = window.nativeApi!.git;
-      const getStatus = gitApi.status;
-      const status = vi.spyOn(gitApi, "status").mockImplementationOnce(async (input) => {
-        await gitStatusGate;
-        return getStatus(input);
-      });
+      const listBranchesForSend = gitApi.listBranches;
+      const listBranches = vi
+        .spyOn(gitApi, "listBranches")
+        .mockImplementationOnce(async (input) => {
+          await branchReadGate;
+          return listBranchesForSend(input);
+        });
       onTestFinished(() => {
-        status.mockRestore();
+        listBranches.mockRestore();
       });
       sendButton.click();
-      await vi.waitFor(() => expect(status).toHaveBeenCalled());
+      await vi.waitFor(() => expect(listBranches).toHaveBeenCalled());
       sendButton.click();
       await waitForLayout();
-      releaseGitStatus();
+      releaseBranchRead();
 
       await vi.waitFor(
         () => {
@@ -13950,7 +13952,7 @@ describe("ChatView transcript geometry (full app)", () => {
       );
       expect(sentRows).toHaveLength(1);
     } finally {
-      releaseGitStatus();
+      releaseBranchRead();
       await mounted.cleanup();
       restoreNativeApi();
     }

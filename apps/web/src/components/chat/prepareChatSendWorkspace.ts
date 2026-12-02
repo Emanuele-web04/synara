@@ -10,7 +10,7 @@ import {
 } from "@synara/shared/chatThreads";
 import { getDefaultModel } from "@synara/shared/model";
 import type { QueryClient } from "@tanstack/react-query";
-import { gitStatusQueryOptions } from "~/lib/gitReactQuery";
+import { gitBranchesQueryOptions, gitStatusQueryOptions } from "~/lib/gitReactQuery";
 import { newCommandId, newProjectId } from "~/lib/utils";
 import { readNativeApi } from "~/nativeApi";
 import { setupProjectScript } from "~/projectScripts";
@@ -71,6 +71,19 @@ interface Input {
   gitBranchSourceCwd: string | null;
   setStoreThreadError: (threadId: ThreadId, error: string | null) => void;
   queryClient: QueryClient;
+}
+
+/**
+ * Reads the checkout's current branch straight from Git. Git status would also
+ * look up the branch's pull request on GitHub, which costs a second or more per
+ * send while nothing is on screen yet.
+ */
+async function fetchCheckoutBranch(queryClient: QueryClient, cwd: string): Promise<string | null> {
+  const { branches } = await queryClient.fetchQuery({
+    ...gitBranchesQueryOptions(cwd),
+    staleTime: 0,
+  });
+  return branches.find((branch) => branch.current && !branch.isRemote)?.name ?? null;
 }
 
 export async function prepareChatSendWorkspace({
@@ -282,13 +295,9 @@ export async function prepareChatSendWorkspace({
     isFirstMessage && nextThreadEnvMode === "worktree" && !nextThreadWorktreePath;
   if (shouldCreateWorktree) {
     // The picker can lag behind a checkout change, or show the selected ref before
-    // branches load. Only fresh status can tell us whether to copy the source edits.
+    // branches load. Only a fresh read can tell us whether to copy the source edits.
     try {
-      const status = await queryClient.fetchQuery({
-        ...gitStatusQueryOptions(targetProjectCwdForSend),
-        staleTime: 0,
-      });
-      worktreeSourceBranch = status.branch;
+      worktreeSourceBranch = await fetchCheckoutBranch(queryClient, targetProjectCwdForSend);
     } catch {
       // The selected ref may be the checkout's current branch. Keep the draft
       // until we know whether its changes belong in the new worktree.
@@ -302,7 +311,7 @@ export async function prepareChatSendWorkspace({
   }
 
   // A settled local thread keeps its historical branch until the user resumes it, so the
-  // composer can explain the branch change. Refresh Git status before sending because the
+  // composer can explain the branch change. Re-read the branch before sending because the
   // cached branch query may still be loading or may lag behind an out-of-band checkout.
   if (shouldResumeSettledLocalThread) {
     if (!gitBranchSourceCwd) {
@@ -311,11 +320,15 @@ export async function prepareChatSendWorkspace({
     }
 
     try {
-      const gitStatus = await queryClient.fetchQuery({
-        ...gitStatusQueryOptions(gitBranchSourceCwd),
-        staleTime: 0,
-      });
-      currentActiveGitBranchForSend = gitStatus.branch;
+      currentActiveGitBranchForSend = await fetchCheckoutBranch(queryClient, gitBranchSourceCwd);
+      if (currentActiveGitBranchForSend === null) {
+        // Git's branch list omits an unborn branch. Status preserves its name for resume.
+        const status = await queryClient.fetchQuery({
+          ...gitStatusQueryOptions(gitBranchSourceCwd),
+          staleTime: 0,
+        });
+        currentActiveGitBranchForSend = status.branch;
+      }
     } catch {
       setStoreThreadError(
         threadIdForSend,
