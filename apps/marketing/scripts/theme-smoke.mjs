@@ -47,9 +47,18 @@ try {
               callback(...args);
             }, delay);
           // Run it as the site does: a classic inline script in the global scope.
+          // An inline script's exception goes to window "error", not to this
+          // call, so capture it and rethrow to fail the smoke run.
+          let scriptError = null;
+          const onScriptError = (event) => {
+            scriptError = event.error ?? new Error(event.message);
+          };
+          window.addEventListener("error", onScriptError);
           const element = document.createElement("script");
           element.textContent = script;
           document.head.append(element);
+          window.removeEventListener("error", onScriptError);
+          if (scriptError) throw scriptError;
           window.dispatchEvent(new Event("load"));
         },
         { script, key, stored },

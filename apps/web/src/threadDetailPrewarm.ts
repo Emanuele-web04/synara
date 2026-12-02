@@ -4,7 +4,7 @@
 // Exports: Pure controller factory plus a React hook backed by thread-detail retention.
 
 import type { ThreadId } from "@synara/contracts";
-import { useEffect, useState } from "react";
+import { useEffect, useRef } from "react";
 import { hasThreadDetailResumeCursor } from "./threadDetailResumeCursors";
 import { retainThreadDetailSubscription } from "./threadDetailSubscriptionRetention";
 
@@ -174,20 +174,29 @@ export function createThreadDetailPrewarmController(
 }
 
 export function useThreadDetailPrewarm(): Omit<ThreadDetailPrewarmController, "dispose"> {
-  const [controller] = useState(createThreadDetailPrewarmController);
+  const controllerRef = useRef<ThreadDetailPrewarmController | null>(null);
+  if (controllerRef.current === null) {
+    controllerRef.current = createThreadDetailPrewarmController();
+  }
 
-  useEffect(() => () => controller.dispose(), [controller]);
+  useEffect(
+    () => () => {
+      controllerRef.current?.dispose();
+      controllerRef.current = null;
+    },
+    [],
+  );
 
   const prewarmThreadDetail = (threadId: ThreadId) => {
-    controller.prewarmThreadDetail(threadId);
+    controllerRef.current?.prewarmThreadDetail(threadId);
   };
 
   const prewarmThreadDetailForActivation = (threadId: ThreadId) => {
-    controller.prewarmThreadDetailForActivation(threadId);
+    controllerRef.current?.prewarmThreadDetailForActivation(threadId);
   };
 
   const prewarmThreadDetails = (threadIds: readonly ThreadId[]) => {
-    controller.prewarmThreadDetails(threadIds);
+    controllerRef.current?.prewarmThreadDetails(threadIds);
   };
 
   return {

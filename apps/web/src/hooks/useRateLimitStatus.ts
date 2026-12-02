@@ -15,9 +15,7 @@ export function useRateLimitStatus(
     () =>
       deriveLatestRateLimitStatus(
         activities,
-        // `nowMs` advances when a reset time passes (timer below). Reading the
-        // clock here would make render impure.
-        nowMs,
+        Math.max(Date.now(), nowMs),
         provider && instanceId ? { provider, instanceId } : undefined,
       ),
     [activities, nowMs, provider, instanceId],

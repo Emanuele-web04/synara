@@ -82,7 +82,7 @@ export function ConnectionsThisComputer({
 }) {
   const { state, loadError, refresh } = useRemoteHostState();
   // Re-checks invitation expiry between polls; Date.now() in render is impure.
-  const nowMs = useNowMs(true);
+  const nowMs = useNowMs(true, 30_000);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [allowOverride, setAllowOverride] = useState<boolean | null>(null);

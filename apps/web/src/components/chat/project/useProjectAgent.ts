@@ -53,7 +53,11 @@ function drainThreadIndexRefreshes(
 ): void {
   void refresh().then((ran) => {
     pending.inFlight = false;
-    if (!ran || !pending.queued) return;
+    if (!ran) {
+      pending.queued = false;
+      return;
+    }
+    if (!pending.queued) return;
     pending.queued = false;
     pending.inFlight = true;
     drainThreadIndexRefreshes(pending, refresh);
