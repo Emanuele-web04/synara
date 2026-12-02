@@ -292,6 +292,7 @@ describe.runIf(process.platform === "darwin")("cloneWorktreeDependencies", () =>
     await fs.symlink(".bun/pkg@1.0.0/node_modules/pkg", path.join(modules, "pkg"));
     await fs.symlink("pkg@1.0.0/node_modules/pkg/index.js", path.join(modules, ".bun/entry.js"));
     await fs.symlink("index.js", path.join(packageDirectory, "main.js"));
+    await fs.symlink("pkg/main.js", path.join(modules, "pkg-entry.js"));
 
     const result = await cloneWorktreeDependencies({
       ...roots,
@@ -302,6 +303,7 @@ describe.runIf(process.platform === "darwin")("cloneWorktreeDependencies", () =>
     const published = path.join(roots.worktreeRoot, "node_modules");
     expect(await fs.readFile(path.join(published, "pkg/main.js"), "utf8")).toBe("pkg\n");
     expect(await fs.readFile(path.join(published, ".bun/entry.js"), "utf8")).toBe("pkg\n");
+    expect(await fs.readFile(path.join(published, "pkg-entry.js"), "utf8")).toBe("pkg\n");
   });
 
   it("keeps portable links and skips trees with absolute or relocated external links", async () => {
@@ -346,6 +348,39 @@ describe.runIf(process.platform === "darwin")("cloneWorktreeDependencies", () =>
       fs.stat(path.join(roots.worktreeRoot, "External package/node_modules")),
     ).rejects.toMatchObject({ code: "ENOENT" });
   });
+
+  it.each(["direct", "redirected checkout", "through another workspace link"] as const)(
+    "checks a workspace package link with a %s endpoint",
+    async (endpoint) => {
+      const roots = await makeGitCheckouts();
+      const trackedPaths = ["package.json", "bun.lock", "packages/local/package.json"];
+      for (const file of trackedPaths) await writeToBoth(roots, file);
+      const sourceModules = path.join(roots.sourceRoot, "node_modules");
+      const targetModules = path.join(roots.worktreeRoot, "node_modules");
+      await fs.mkdir(sourceModules);
+      await fs.symlink("../packages/local", path.join(sourceModules, "local"));
+      if (endpoint === "through another workspace link") {
+        await fs.symlink("local/package.json", path.join(sourceModules, "local-manifest"));
+      }
+      if (endpoint === "redirected checkout") {
+        const local = path.join(roots.worktreeRoot, "packages/local");
+        await fs.rename(local, path.join(roots.worktreeRoot, "packages/shared"));
+        await fs.symlink("shared", local);
+      }
+
+      const result = await cloneWorktreeDependencies({ ...roots, trackedPaths });
+
+      if (endpoint === "direct") {
+        expect(result).toEqual({ kind: "cloned", cloned: 1, failed: 0 });
+        expect(await fs.readFile(path.join(targetModules, "local/package.json"), "utf8")).toBe(
+          "contents of packages/local/package.json\n",
+        );
+      } else {
+        expect(result).toEqual({ kind: "cloned", cloned: 0, failed: 1 });
+        await expect(fs.lstat(targetModules)).rejects.toMatchObject({ code: "ENOENT" });
+      }
+    },
+  );
 
   it.each(["published", "rejected", "occupied"] as const)(
     "publishes a pnpm workspace dependency only when its shared store is %s",

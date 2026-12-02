@@ -3530,17 +3530,28 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             ).pipe(Effect.map((result) => parseNullSeparatedPaths(result.stdout)));
             const onCloneStart = input.onCloneStart;
             const startedAt = Date.now();
+            let pending: ReturnType<typeof cloneWorktreeDependencies> | undefined;
             const result = yield* Effect.tryPromise({
-              try: (signal) =>
-                cloneWorktreeDependencies({
+              try: (signal) => {
+                pending = cloneWorktreeDependencies({
                   sourceRoot: input.sourceCwd,
                   worktreeRoot: input.worktreePath,
                   trackedPaths,
                   signal,
                   ...(onCloneStart ? { onCloneStart: () => Effect.runFork(onCloneStart) } : {}),
-                }),
+                });
+                return pending;
+              },
               catch: (cause) => cause,
-            });
+            }).pipe(
+              // Abort the native job and join its staging cleanup before the
+              // subscription can remove the provisional checkout.
+              Effect.onInterrupt(() =>
+                Effect.promise(async () => {
+                  await pending?.catch(() => undefined);
+                }),
+              ),
+            );
             yield* Effect.logDebug(
               `GitCore.seedWorktreeDependencies: ${
                 result.kind === "cloned"

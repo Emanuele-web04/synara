@@ -52,14 +52,16 @@ const MAX_CLONED_DIRECTORIES = 256;
 const MAX_LOCKFILES = 256;
 const MAX_LOCKFILE_BYTES = 16 * 1024 * 1024;
 const MAX_TOTAL_LOCKFILE_BYTES = 32 * 1024 * 1024;
-// The worktree creation lock covers seeding, so its subprocesses share one deadline.
+// Subprocesses share one deadline so seeding cannot delay a normal install indefinitely.
 const SEED_TIMEOUT_MS = 30_000;
 // Walking a large staged tree for links is single-threaded per `find`; a few in
 // parallel over disjoint subtrees cut the walk roughly in half on the Synara repo.
 const MAX_LINK_SCAN_PROCESSES = 8;
-// Expand a directory into its children for the parallel walk only up to this many,
-// which keeps every `find` argument list far below ARG_MAX.
+// Bound per-directory expansion and the combined argv of each worker.
 const MAX_LINK_SCAN_EXPANSION = 4096;
+const MAX_LINK_SCAN_ARG_BYTES = 64 * 1024;
+// The unexpanded roots have filesystem-bounded paths and there are at most 256.
+const MAX_UNSPLIT_ROOTS_PER_SCAN = 32;
 
 export interface DependencyClonePair {
   readonly source: string;
@@ -308,8 +310,23 @@ async function listSymbolicLinks(
     1,
     Math.min(MAX_LINK_SCAN_PROCESSES, availableParallelism(), paths.length),
   );
-  const groups = Array.from({ length: processCount }, (): string[] => []);
+  let groups = Array.from({ length: processCount }, (): string[] => []);
   for (const [index, entryPath] of paths.entries()) groups[index % processCount]!.push(entryPath);
+  if (
+    groups.some(
+      (group) =>
+        group.reduce((bytes, path) => bytes + Buffer.byteLength(path) + 1, 0) >
+        MAX_LINK_SCAN_ARG_BYTES,
+    )
+  ) {
+    groups = Array.from(
+      { length: Math.ceil(roots.length / MAX_UNSPLIT_ROOTS_PER_SCAN) },
+      (_unused, index) => {
+        const start = index * MAX_UNSPLIT_ROOTS_PER_SCAN;
+        return roots.slice(start, start + MAX_UNSPLIT_ROOTS_PER_SCAN);
+      },
+    );
+  }
   // Paths are absolute, so `find` never reads one as an option or expression.
   const results = await Promise.all(
     groups.map((group) =>
@@ -333,6 +350,7 @@ async function inspectStagedLinks(
     signal,
   );
   const byStageName = new Map(trees.map((tree) => [nodePath.basename(tree.stagingPath), tree]));
+  const byTarget = new Map(trees.map((tree) => [tree.target, tree]));
   const unsafe = new Set<string>();
   const requiredTrees = new Map(trees.map((tree) => [tree.target, new Set<string>()]));
   const readConcurrency = 64;
@@ -350,26 +368,76 @@ async function inspectStagedLinks(
           return;
         }
 
-        const directory = nodePath.dirname(nodePath.relative(tree.stagingPath, link));
-        const original = nodePath.resolve(tree.source, directory, contents);
-        const relocated = nodePath.resolve(tree.target, directory, contents);
-        const expected = isContainedPath(roots.sourceRoot, original)
-          ? nodePath.resolve(roots.worktreeRoot, nodePath.relative(roots.sourceRoot, original))
-          : original;
-        if (relocated !== expected) {
+        // A parent component after a named entry can traverse a symlink before
+        // climbing. Lexical normalization cannot prove where that path ends.
+        const parts = contents.split(nodePath.sep);
+        const firstNamedPart = parts.findIndex(
+          (part) => part !== "" && part !== "." && part !== "..",
+        );
+        if (firstNamedPart >= 0 && parts.slice(firstNamedPart).includes("..")) {
           unsafe.add(tree.stagingPath);
           return;
         }
 
-        if (!isContainedPath(roots.worktreeRoot, relocated)) return;
-        const parts = nodePath.relative(roots.worktreeRoot, relocated).split(nodePath.sep);
-        const dependencyDirectory = parts.indexOf(DEPENDENCY_DIRECTORY_NAME);
-        if (dependencyDirectory < 0) return;
-        const required = nodePath.join(
-          roots.worktreeRoot,
-          ...parts.slice(0, dependencyDirectory + 1),
-        );
-        if (required !== tree.target) requiredTrees.get(tree.target)!.add(required);
+        const directory = nodePath.dirname(nodePath.relative(tree.stagingPath, link));
+        const original = nodePath.resolve(tree.source, directory, contents);
+        const relocated = nodePath.resolve(tree.target, directory, contents);
+        if (
+          !isContainedPath(roots.sourceRoot, original) ||
+          !isContainedPath(roots.worktreeRoot, relocated) ||
+          nodePath.relative(roots.sourceRoot, original) !==
+            nodePath.relative(roots.worktreeRoot, relocated)
+        ) {
+          unsafe.add(tree.stagingPath);
+          return;
+        }
+
+        if (isContainedPath(tree.target, relocated)) {
+          const [physicalOriginal, physicalStage] = await Promise.all([
+            nodeFs.realpath(original).catch(() => null),
+            nodeFs.realpath(link).catch(() => null),
+          ]);
+          if (
+            physicalOriginal === null ||
+            physicalStage === null ||
+            !isContainedPath(tree.source, physicalOriginal) ||
+            !isContainedPath(tree.stagingPath, physicalStage) ||
+            nodePath.relative(tree.source, physicalOriginal) !==
+              nodePath.relative(tree.stagingPath, physicalStage)
+          ) {
+            unsafe.add(tree.stagingPath);
+          }
+          return;
+        }
+
+        const targetParts = nodePath.relative(roots.worktreeRoot, relocated).split(nodePath.sep);
+        const dependencyDirectory = targetParts.indexOf(DEPENDENCY_DIRECTORY_NAME);
+        let destination = relocated;
+        if (dependencyDirectory >= 0) {
+          const required = nodePath.join(
+            roots.worktreeRoot,
+            ...targetParts.slice(0, dependencyDirectory + 1),
+          );
+          const sibling = byTarget.get(required);
+          if (!sibling) {
+            unsafe.add(tree.stagingPath);
+            return;
+          }
+          destination = nodePath.join(
+            sibling.stagingPath,
+            nodePath.relative(sibling.target, relocated),
+          );
+          requiredTrees.get(tree.target)!.add(required);
+        }
+        // Both endpoints must exist without symlink redirection. For another
+        // dependency tree, check its private snapshot before either publishes.
+        const [physicalOriginal, physicalDestination] = await Promise.all([
+          nodeFs.realpath(original).catch(() => null),
+          nodeFs.realpath(destination).catch(() => null),
+        ]);
+        if (physicalOriginal !== original || physicalDestination !== destination) {
+          unsafe.add(tree.stagingPath);
+        }
       }),
     );
   }
