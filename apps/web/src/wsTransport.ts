@@ -2039,15 +2039,15 @@ export class WsTransport {
       return client;
     })().catch((error) => {
       if (!this.disposed && this.sessionVersion === sessionVersion) {
-        if (error instanceof RemoteNegotiationCooldownError) {
+        // A controller retry can verify recovery while an older response is in flight.
+        const controllerRecovered = remoteRecoveryVersion !== this.remoteRecoveryVersion;
+        if (error instanceof RemoteNegotiationCooldownError && !controllerRecovered) {
           this.remoteRetryNotBefore = Date.now() + error.retryAfterMs;
         }
-        // A verified controller retry may finish before an older HTTP refusal
-        // arrives. That stale refusal must not park the recovered workspace.
         if (
           this.analyticsMode === "remote" &&
           isTerminalConnectionFailure(error) &&
-          remoteRecoveryVersion !== this.remoteRecoveryVersion
+          controllerRecovered
         ) {
           error = new Error("Remote host negotiation unavailable");
         }
@@ -2097,7 +2097,14 @@ export class WsTransport {
     // a 426 before remote prepare can leave an older relationship marked healthy.
     if (options?.automatic && (!pause || getTerminalCompatibilityError(pause.error))) return;
     this.remoteRecoveryVersion += 1;
-    if (!pause) return;
+    this.remoteRetryNotBefore = 0;
+    if (!pause) {
+      // An explicit retry already succeeded on the controller. Wake a delayed
+      // negotiation without interrupting an attempt that is still in flight.
+      this.reconnectFailures = 0;
+      this.reconnectWakeController?.abort();
+      return;
+    }
     const resume = () => {
       if (this.disposed || this.remoteConnectionPause !== pause || this.isRecoveryTripped()) return;
       this.remoteConnectionPause = null;
@@ -2553,7 +2560,7 @@ export class WsTransport {
         );
       } catch (error) {
         if (this.lifetime.signal.aborted) throw error;
-        // Woken early by an online/foreground event; proceed immediately.
+        // Woken early by a network event or an explicit controller retry.
       } finally {
         if (this.reconnectWakeController === wakeController) {
           this.reconnectWakeController = null;

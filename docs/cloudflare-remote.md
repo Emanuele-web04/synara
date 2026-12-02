@@ -119,7 +119,8 @@ Consecutive failed Remote negotiations grow the controller's per-host cooldown
 to 60 seconds. The negotiation endpoint reports the time remaining in
 `Retry-After` on transient `503` responses, and the renderer waits for it
 before retrying. With older controllers, the renderer's own reconnect delay
-still grows to 60 seconds. A successful reconnect resets the backoff.
+still grows to 60 seconds. A successful reconnect resets the backoff. An
+explicit retry wakes the renderer as soon as the controller verifies the host.
 
 ## Automations on another computer
 
