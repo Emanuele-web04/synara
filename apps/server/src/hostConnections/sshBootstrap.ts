@@ -51,6 +51,24 @@ elif [ "$action" = ensure ] && installed "$fallback"; then
 else
   exit 79
 fi
+
+# restart: stop the server this script started (its pid file, checked against the process's
+# command line so a reused pid is never signalled), then start the requested version.
+if [ "$action" = restart ]; then
+  old=$(head -n 1 "$root/server.pid" 2>/dev/null || true)
+  case "$old" in ''|*[!0-9]*) old= ;; esac
+  if [ -n "$old" ] && kill -0 "$old" 2>/dev/null &&
+     tr '\000' ' ' <"/proc/$old/cmdline" 2>/dev/null | grep -qF -- "$state"; then
+    kill "$old" 2>/dev/null || true
+    for attempt in $(seq 1 20); do
+      kill -0 "$old" 2>/dev/null || break
+      sleep 1
+    done
+    kill -9 "$old" 2>/dev/null || true
+  fi
+  rm -f "$root/server.pid" "$root/server.version"
+  action=ensure
+fi
 runtime="$root/runtime/$use"
 node="$runtime/node/bin/node"
 cli="$runtime/cli/dist/index.mjs"
@@ -78,6 +96,7 @@ if ! ready; then
     </dev/null >>"$root/server.log" 2>&1 9>&- &
   pid=$!
   printf '%s\n' "$use" >"$root/server.version"
+  printf '%s\n' "$pid" >"$root/server.pid"
   for attempt in $(seq 1 25); do
     ready && break
     kill -0 "$pid" 2>/dev/null || exit 80
@@ -132,6 +151,8 @@ mv "$incoming" "$target"
 trap - EXIT
 touch "$target/installed" "$target/last-used"
 running=$(head -n 1 "$root/server.version" 2>/dev/null || true)
+# Without a record of the running version, any old version could be in use: keep them all.
+[ -n "$running" ] || { printf 'SYNARA_SSH_V1 true\n'; exit 0; }
 for dir in "$root"/runtime/*; do
   [ -d "$dir" ] || continue
   old=$(basename "$dir")
@@ -296,33 +317,53 @@ export async function provisionSshHost(options: {
 }
 
 const EnsureResult = Schema.Struct({ running: Schema.String, preferredInstalled: Schema.Boolean });
+export type SshEnsureResult = typeof EnsureResult.Type;
+
+function runStartScript(
+  route: SshRoute,
+  scopeKey: string,
+  preferredVersion: string,
+  action: "ensure" | "restart",
+  signal: AbortSignal,
+): Promise<SshEnsureResult> {
+  return runSshScript(
+    route,
+    startHostScript,
+    [scopeKey, preferredVersion, String(route.port), action, route.version],
+    "",
+    action === "restart" ? 90_000 : 60_000,
+    signal,
+  ).then(
+    (result) => Schema.decodeUnknownSync(EnsureResult)(result),
+    (cause: unknown) => {
+      if (cause instanceof WsRpcError) throw cause;
+      throw new Error("The runtime did not start on the SSH host.", { cause });
+    },
+  );
+}
+
+/** Stop the host's server and start `preferredVersion`. Running agents on the host stop. */
+export function restartSshHost(
+  route: SshRoute,
+  scopeKey: string,
+  preferredVersion: string,
+  signal: AbortSignal,
+): Promise<SshEnsureResult> {
+  return runStartScript(route, scopeKey, preferredVersion, "restart", signal);
+}
 
 /**
  * Start (or reuse) the host's server, preferring `preferredVersion` when it is installed and
  * falling back to the route's version. Reports whether the preferred version is installed so
  * the caller can copy it for the next start.
  */
-export async function ensureSshHost(
+export function ensureSshHost(
   route: SshRoute,
   scopeKey: string,
   preferredVersion: string,
   signal: AbortSignal,
-): Promise<typeof EnsureResult.Type> {
-  try {
-    return Schema.decodeUnknownSync(EnsureResult)(
-      await runSshScript(
-        route,
-        startHostScript,
-        [scopeKey, preferredVersion, String(route.port), "ensure", route.version],
-        "",
-        60_000,
-        signal,
-      ),
-    );
-  } catch (cause) {
-    if (cause instanceof WsRpcError) throw cause;
-    throw new Error("The runtime did not start on the SSH host.", { cause });
-  }
+): Promise<SshEnsureResult> {
+  return runStartScript(route, scopeKey, preferredVersion, "ensure", signal);
 }
 
 const probeScript = String.raw`

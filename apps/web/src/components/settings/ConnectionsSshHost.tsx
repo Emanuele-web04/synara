@@ -13,9 +13,11 @@ import { useTranslation } from "~/i18n";
 import { activateHost } from "~/lib/hosts/activeHost";
 import { readHostsApi } from "~/lib/hosts/api";
 import { invalidateHostConnections, invalidateRemoteHosts } from "~/lib/hosts/queries";
+import { pollWhile } from "~/lib/hosts/pollWhile";
 import { callRemoteAccess, remoteAccessErrorMessage } from "~/lib/hosts/remoteAccess";
 import { CheckIcon, XIcon } from "~/lib/icons";
 import { cn, isMacNavigatorPlatform } from "~/lib/utils";
+import { ensureNativeApi, readNativeApi } from "~/nativeApi";
 import { Button } from "../ui/button";
 import { CopyTextButton } from "../ui/copyTextButton";
 import {
@@ -30,11 +32,13 @@ import {
 import { Input } from "../ui/input";
 import { Spinner } from "../ui/spinner";
 import { StatusDot } from "../ui/status-chip";
+import { toastManager } from "../ui/toast";
 import { UsageProgressTrack } from "../UsageProgressTrack";
 import { SettingsListRow } from "./SettingsPanelPrimitives";
 
 type SshProbe = Extract<RemoteAccessResult, { kind: "ssh-probe" }>;
 type CopyProgress = Extract<RemoteAccessResult, { kind: "ssh-runtime-progress" }>;
+type SshHostVersion = Extract<RemoteAccessResult, { kind: "ssh-host-versions" }>["hosts"][number];
 type StepId = "connect" | "check" | "install" | "open";
 type StepState = "pending" | "active" | "done" | "failed";
 
@@ -65,6 +69,7 @@ type Phase =
 
 const STEPS: readonly StepId[] = ["connect", "check", "install", "open"];
 const SSH_HOSTS_QUERY_KEY = ["local-ssh-hosts"] as const;
+const SSH_HOST_VERSIONS_QUERY_KEY = ["ssh-host-versions"] as const;
 const ALIAS_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
 
 /** `only` limits `ssh -G` (which runs `Match exec` blocks) to the aliases a view shows. */
@@ -105,6 +110,45 @@ export function ConnectionsSshHosts() {
   );
   const shownAliases = sshHosts.map((host) => host.name).toSorted();
   const local = useLocalSshHosts(shownAliases.length > 0, shownAliases);
+  const versions = useQuery({
+    queryKey: SSH_HOST_VERSIONS_QUERY_KEY,
+    queryFn: async ({ signal }) => {
+      const result = await callRemoteAccess({ operation: "ssh-host-versions" }, { signal });
+      return result.kind === "ssh-host-versions" ? result : undefined;
+    },
+    enabled: sshHosts.length > 0,
+    retry: false,
+    // A background update copy finishes on its own; check back while one runs.
+    refetchInterval: (query) =>
+      query.state.data?.hosts.some((entry) => entry.updating) ? 15_000 : false,
+  });
+  const [restarting, setRestarting] = useState<string | null>(null);
+
+  const restart = async (host: AccountHost) => {
+    const desktopVersion = versions.data?.desktopVersion ?? "";
+    const confirmed = await (readNativeApi() ?? ensureNativeApi()).dialogs.confirm(
+      t("settings:sshRestartConfirm", { value0: host.name, value1: desktopVersion }),
+    );
+    if (!confirmed) return;
+    setRestarting(host.id);
+    try {
+      await callRemoteAccess({
+        operation: "restart-ssh-host",
+        hostId: host.id,
+        environmentId: host.environmentId,
+      });
+      await connections.connect.mutateAsync({ hostId: host.id });
+    } catch (cause) {
+      toastManager.add({
+        type: "error",
+        title: t("settings:sshRestartFailed", { value0: host.name }),
+        description: remoteAccessErrorMessage(cause, t("settings:sshSetupFailed")),
+      });
+    } finally {
+      setRestarting(null);
+      void versions.refetch();
+    }
+  };
 
   return (
     <>
@@ -123,6 +167,9 @@ export function ConnectionsSshHosts() {
           host={host}
           destination={destinationLabel(local.data?.find((entry) => entry.alias === host.name))}
           connected={connections.connections.some((entry) => entry.hostId === host.id)}
+          version={versions.data?.hosts.find((entry) => entry.hostId === host.id)}
+          restarting={restarting === host.id}
+          onRestart={() => void restart(host)}
         />
       ))}
       <Dialog open={open} onOpenChange={setOpen}>
@@ -136,12 +183,27 @@ function SshHostRow({
   host,
   destination,
   connected,
+  version,
+  restarting,
+  onRestart,
 }: {
   host: AccountHost;
   destination: string | undefined;
   connected: boolean;
+  version: SshHostVersion | undefined;
+  restarting: boolean;
+  onRestart: () => void;
 }) {
   const { t } = useTranslation();
+  const status = restarting
+    ? t("settings:sshHostRestarting")
+    : version?.updating
+      ? t("settings:sshHostUpdating")
+      : version?.updateReady
+        ? t("settings:sshHostUpdateReady")
+        : connected
+          ? t("settings:sshHostConnected")
+          : t("settings:sshHostNotConnected");
   return (
     <SettingsListRow
       leading={
@@ -161,9 +223,14 @@ function SshHostRow({
         </span>
       }
       actions={
-        <span className="text-ui-sm text-muted-foreground">
-          {connected ? t("settings:sshHostConnected") : t("settings:sshHostNotConnected")}
-        </span>
+        <>
+          <span className="text-ui-sm text-muted-foreground">{status}</span>
+          {version?.updateReady && !restarting ? (
+            <Button size="xs" shape="capsule" variant="subtle" onClick={onRestart}>
+              {t("settings:sshRestartToUpdate")}
+            </Button>
+          ) : null}
+        </>
       }
     />
   );
@@ -272,25 +339,24 @@ function SshHostDialog({ onClose }: { readonly onClose: () => void }) {
   };
 
   /** Copy the runtime, polling its progress so a long upload visibly moves. */
-  const copyRuntime = async (target: string, signal: AbortSignal, probe: SshProbe) => {
-    const poll = window.setInterval(() => {
-      void callRemoteAccess({ operation: "ssh-runtime-progress", alias: target }, { signal })
-        .then((progress) => {
-          if (signal.aborted || progress.kind !== "ssh-runtime-progress" || !progress.phase) return;
-          setPhase((current) =>
-            current.kind === "running" && current.step === "install"
-              ? { kind: "running", step: "install", probe, progress }
-              : current,
-          );
-        })
-        .catch(() => {});
-    }, 1_000);
-    try {
-      return await callRemoteAccess({ operation: "copy-ssh-runtime", alias: target }, { signal });
-    } finally {
-      window.clearInterval(poll);
-    }
-  };
+  const copyRuntime = (target: string, signal: AbortSignal, probe: SshProbe) =>
+    pollWhile(
+      callRemoteAccess({ operation: "copy-ssh-runtime", alias: target }, { signal }),
+      async () => {
+        const progress = await callRemoteAccess(
+          { operation: "ssh-runtime-progress", alias: target },
+          { signal },
+        );
+        if (signal.aborted || progress.kind !== "ssh-runtime-progress" || !progress.phase) return;
+        setPhase((current) =>
+          current.kind === "running" && current.step === "install"
+            ? { kind: "running", step: "install", probe, progress }
+            : current,
+        );
+      },
+      1_000,
+      signal,
+    );
 
   /** Connect this window to a paired host. Retried alone when only this step failed. */
   const openHost = async (

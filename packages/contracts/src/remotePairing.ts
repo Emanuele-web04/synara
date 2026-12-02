@@ -90,6 +90,13 @@ export const RemoteAccessRequest = Schema.Union([
   /** Download (once) and copy this desktop's runtime to the host. Long-running; cancellable. */
   Schema.Struct({ operation: Schema.Literal("copy-ssh-runtime"), alias: SshHostAlias }),
   Schema.Struct({ operation: Schema.Literal("ssh-runtime-progress"), alias: SshHostAlias }),
+  Schema.Struct({ operation: Schema.Literal("ssh-host-versions") }),
+  /** Stop an SSH host's server and start this desktop's runtime version on it. */
+  Schema.Struct({
+    operation: Schema.Literal("restart-ssh-host"),
+    hostId: Schema.String,
+    environmentId: EnvironmentId,
+  }),
   Schema.Struct({
     operation: Schema.Literal("list-ssh-aliases"),
     /** Resolve only these aliases (the hosts a settings card shows) instead of every one. */
@@ -138,6 +145,18 @@ export const RemoteAccessInput = Schema.Struct({ request: RemoteAccessRequest })
 export const RemoteAccessResult = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("ssh-aliases"), hosts: Schema.Array(SshHostEntry) }),
   Schema.Struct({ kind: Schema.Literal("ssh-runtime-ready") }),
+  Schema.Struct({
+    kind: Schema.Literal("ssh-host-versions"),
+    desktopVersion: Schema.String,
+    hosts: Schema.Array(
+      Schema.Struct({
+        hostId: Schema.String,
+        running: Schema.optional(Schema.String),
+        updateReady: Schema.Boolean,
+        updating: Schema.Boolean,
+      }),
+    ),
+  }),
   Schema.Struct({
     kind: Schema.Literal("ssh-runtime-progress"),
     /** Absent when no copy is running for this host. */

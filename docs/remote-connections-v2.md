@@ -90,9 +90,17 @@ configured on it as needed.
 Reconnecting never restarts a server that is already running, because that would stop its
 agents' work. When no server is running, the host starts the connecting desktop's runtime
 version if it is installed, and otherwise the version saved when the host was added. After a
-desktop update, reconnecting copies the new version in the background, so the next start uses
-it. Every start marks its version as used. Installing a version removes other versions only
-after 14 days without use, and never the version the running server came from.
+desktop update, reconnecting copies the new version in the background a minute later, so it
+does not compete with the session that just opened; the host row shows **Copying update…**.
+A copy that fails (for example, a version with no published runtime) is not retried until the
+app restarts. Once the new version is on the host while an older server still runs, the row
+shows **Update ready** with **Restart to update**. After the user confirms that running agents
+will stop, Synara stops the server it started, checking the recorded pid against that
+process's command line so a reused pid is never signalled, and starts the new version.
+
+Every start marks its version as used. Installing a version removes other versions only after
+14 days without use, never the version the running server came from, and nothing at all when
+the running version is not recorded.
 
 Cancelling during the probe or the runtime copy stops setup with nothing linked; setup also
 checks for cancellation right before linking starts. Once the host starts linking itself to

@@ -31,6 +31,7 @@ const fixture = vi.hoisted(() => {
     sshHostPaired: false,
     sshSetupSucceeds: false,
     sshCopyGate: null as Promise<void> | null,
+    sshUpdateReady: false,
   };
   const hostState = () => ({
     kind: "host-state" as const,
@@ -115,6 +116,23 @@ const fixture = vi.hoisted(() => {
             ...(state.sshProblem ? { problem: state.sshProblem } : {}),
             ...(state.sshProblem === "missing-tools" ? { missing: ["tar", "flock"] } : {}),
           };
+        case "ssh-host-versions":
+          return {
+            kind: "ssh-host-versions",
+            desktopVersion: "1.1.0",
+            hosts: state.sshHostPaired
+              ? [
+                  {
+                    hostId: "ssh-sandbox",
+                    running: "1.0.0",
+                    updateReady: state.sshUpdateReady,
+                    updating: false,
+                  },
+                ]
+              : [],
+          };
+        case "restart-ssh-host":
+          return { kind: "done" };
         case "copy-ssh-runtime":
           if (state.sshCopyGate) await state.sshCopyGate;
           return { kind: "ssh-runtime-ready" };
@@ -370,6 +388,7 @@ beforeEach(() => {
   fixture.state.sshHostPaired = false;
   fixture.state.sshSetupSucceeds = false;
   fixture.state.sshCopyGate = null;
+  fixture.state.sshUpdateReady = false;
   fixture.state.deviceRegistration = "ready";
   fixture.state.deviceRegistrationFailuresRemaining = 0;
   fixture.state.deviceRecoveryChecks = 0;
@@ -493,6 +512,27 @@ describe("Connections settings", () => {
     await expect.element(page.getByText("sandbox", { exact: true })).toBeVisible();
     await expect.element(page.getByText("dev@10.0.4.21")).toBeVisible();
     await expect.element(page.getByText("Connected", { exact: true })).toBeVisible();
+  });
+
+  it("restarts an SSH host onto the desktop's version after the user confirms", async () => {
+    fixture.state.sshHostPaired = true;
+    fixture.state.sshUpdateReady = true;
+    await renderPanel();
+    await page.getByRole("radio", { name: "SSH" }).click();
+    await expect.element(page.getByText("Update ready")).toBeVisible();
+    await page.getByRole("button", { name: "Restart to update" }).click();
+
+    await expect
+      .poll(() =>
+        fixture.request.mock.calls.some(([request]) => request.operation === "restart-ssh-host"),
+      )
+      .toBe(true);
+    expect(fixture.confirm).toHaveBeenCalledWith(expect.stringContaining("version 1.1.0"));
+    expect(fixture.request).toHaveBeenCalledWith({
+      operation: "restart-ssh-host",
+      hostId: "ssh-sandbox",
+      environmentId: "env_sandbox",
+    });
   });
 
   it("selects a free-form host when typing an alias that is not in the SSH config", async () => {

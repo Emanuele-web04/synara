@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -197,6 +197,16 @@ describe("installRuntimeScript", () => {
     );
   });
 
+  it("prunes nothing while the running version is unknown", async () => {
+    const archive = await packRuntime("#!/bin/sh\nexit 0\n");
+    const runtime = join(root, "home", ".synara-ssh", "scope", "runtime");
+    await install("1.0.0", archive);
+    const stale = new Date(Date.now() - 20 * 86_400_000);
+    await utimes(join(runtime, "1.0.0", "last-used"), stale, stale);
+    await install("1.1.0", archive);
+    expect((await readdir(runtime)).toSorted()).toEqual(["1.0.0", "1.1.0"]);
+  });
+
   it("refuses a runtime whose Node cannot run on the host and leaves no partial install", async () => {
     const result = await install("1.0.0", await packRuntime("#!/bin/sh\nexit 1\n"));
     expect(result.code).toBe(82);
@@ -247,5 +257,39 @@ describe("startHostScript ensure", () => {
       running: "1.0.0",
       preferredInstalled: true,
     });
+  });
+});
+
+describe("startHostScript restart", () => {
+  it("never signals a recorded pid that is not this host's server", async () => {
+    const home = join(root, "home");
+    const runtime = join(home, ".synara-ssh", "scope", "runtime", "1.1.0");
+    await mkdir(join(runtime, "node", "bin"), { recursive: true });
+    await mkdir(join(runtime, "cli", "dist"), { recursive: true });
+    await writeFile(join(runtime, "node", "bin", "node"), "#!/bin/sh\nexit 0\n");
+    await chmod(join(runtime, "node", "bin", "node"), 0o755);
+    await writeFile(join(runtime, "cli", "dist", "index.mjs"), "");
+    await writeFile(join(runtime, "installed"), "");
+    const bin = join(root, "bin");
+    await mkdir(bin, { recursive: true });
+    await writeFile(join(bin, "flock"), "#!/bin/sh\nexit 0\n");
+    await writeFile(join(bin, "uname"), "#!/bin/sh\necho Linux\n");
+    await chmod(join(bin, "flock"), 0o755);
+    await chmod(join(bin, "uname"), 0o755);
+    // An unrelated process that happens to hold the recorded pid.
+    const bystander = spawn("sleep", ["30"], { stdio: "ignore" });
+    try {
+      await writeFile(join(home, ".synara-ssh", "scope", "server.pid"), `${bystander.pid}\n`);
+      const stdout = execFileSync(
+        "sh",
+        ["-c", startHostScript, "synara-ssh", "scope", "1.1.0", "50000", "restart", "1.0.0"],
+        { env: { HOME: home, PATH: `${bin}:/usr/bin:/bin` }, encoding: "utf8" },
+      );
+      expect(stdout).toContain('"preferredInstalled":true');
+      expect(bystander.exitCode).toBeNull();
+      expect(() => process.kill(bystander.pid!, 0)).not.toThrow();
+    } finally {
+      bystander.kill();
+    }
   });
 });

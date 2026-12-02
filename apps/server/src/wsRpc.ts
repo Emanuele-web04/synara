@@ -96,7 +96,7 @@ import { RpcSerialization, RpcServer } from "effect/unstable/rpc";
 import { createAccountSession } from "./accountSession";
 import { AutomationService } from "./automation/Services/AutomationService";
 import { TodoService } from "./todo/Services/TodoService";
-import { isServerBetaFeatureEnabled, SERVER_DESKTOP_FLAVOR } from "./betaFeatureGate";
+import { isServerBetaFeatureEnabled } from "./betaFeatureGate";
 import { readInlineVisual } from "./inlineVisualStore";
 import { INLINE_VISUALS_BETA_FEATURE } from "@synara/shared/betaFeatures";
 import { ProjectAgentService } from "./projectAgent/Services/ProjectAgentService";
@@ -289,19 +289,8 @@ import {
 } from "./remoteSessions/sessionRegistry";
 import { HostConnectionRegistryService } from "./hostConnections/registry";
 import { makeHostConnectionsPort } from "./hostConnections/port";
-import {
-  copySshRuntime,
-  ensureSshHost,
-  SSH_RUNTIME_UPLOAD_TIMEOUT_MS,
-} from "./hostConnections/sshBootstrap";
+import { makeSshHostRuntime } from "./hostConnections/sshHostRuntime";
 import { version as serverVersion } from "../package.json" with { type: "json" };
-import {
-  readSshRoute,
-  writeSshRoute,
-  sshControllerEnabled,
-  sshRouteFile,
-  sshScopeKey,
-} from "./hostConnections/sshTransport";
 import { isOwnerRole, projectProviderStatusesForWsSession } from "./wsOwnerOnly";
 import {
   negotiateWsCompatibility,
@@ -1366,44 +1355,15 @@ const makeWsRpcHandlersLayer = () =>
           organizationId: credentials.organizationId,
         };
       };
-      const sshRuntimeUpgrades = new Set<string>();
+      const sshHosts = makeSshHostRuntime({
+        config,
+        desktopVersion: serverVersion,
+        readBinding: readRemoteAccountBinding,
+      });
       const hostConnections = makeHostConnectionsPort({
         accountSession,
         registry: hostConnectionRegistry,
-        sshRoute: async (host, signal) => {
-          if (host.kind !== "ssh-managed") return;
-          if (!sshControllerEnabled(config))
-            throw new Error("SSH host connections require a local Synara desktop controller.");
-          const binding = await readRemoteAccountBinding();
-          if (!binding || host.ownerUserId !== binding.userId)
-            throw new Error("The SSH host belongs to another account.");
-          const route = await readSshRoute(
-            sshRouteFile(config.secretsDir, binding, host.environmentId),
-          );
-          if (!route) throw new Error("Add the SSH alias on this desktop to connect.");
-          if (signal) {
-            const scopeKey = sshScopeKey(binding, SERVER_DESKTOP_FLAVOR);
-            const routeFile = sshRouteFile(config.secretsDir, binding, host.environmentId);
-            const started = await ensureSshHost(route, scopeKey, serverVersion, signal);
-            // A desktop update copies its runtime in the background; the next start uses it.
-            // A server that is already running keeps running whatever version started it.
-            if (!started.preferredInstalled && !sshRuntimeUpgrades.has(routeFile)) {
-              sshRuntimeUpgrades.add(routeFile);
-              const upgraded = { ...route, version: serverVersion };
-              void copySshRuntime({
-                route: upgraded,
-                scopeKey,
-                stateDir: config.stateDir,
-                signal: AbortSignal.timeout(SSH_RUNTIME_UPLOAD_TIMEOUT_MS),
-              })
-                .then(() => writeSshRoute(routeFile, upgraded))
-                .catch(() => {})
-                .finally(() => sshRuntimeUpgrades.delete(routeFile));
-            } else if (started.preferredInstalled && route.version !== serverVersion)
-              await writeSshRoute(routeFile, { ...route, version: serverVersion });
-          }
-          return route;
-        },
+        sshRoute: sshHosts.route,
         setDesired: async (hostId, desired) => {
           const binding = await readRemoteAccountBinding();
           if (binding) await Effect.runPromise(hostTrust.setDesired(binding, hostId, desired));
@@ -1466,6 +1426,7 @@ const makeWsRpcHandlersLayer = () =>
           hosts: hostTrust,
           account: accountSession,
           connections: hostConnectionRegistry,
+          sshHosts,
         }),
         accountSession,
         remoteSessions,

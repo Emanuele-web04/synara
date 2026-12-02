@@ -20,6 +20,7 @@ import {
   provisionSshHost,
   type SshRuntimeCopyPhase,
 } from "../hostConnections/sshBootstrap";
+import type { SshHostRuntime } from "../hostConnections/sshHostRuntime";
 
 import {
   forgetSshRoute,
@@ -62,6 +63,8 @@ export interface RemoteAccessManagementOptions {
   readonly hosts: RemoteHostTrustRepositoryShape;
   readonly account: HostsAccountSession;
   readonly connections: HostConnectionRegistry;
+  /** Absent where this server cannot control SSH hosts. */
+  readonly sshHosts?: SshHostRuntime;
 }
 export type RemoteAccessManagement = (
   request: RemoteAccessRequest,
@@ -130,6 +133,32 @@ export function makeRemoteAccessManagement(
       if (!sshControllerEnabled(options.config)) throw new Error("Desktop SSH is unavailable.");
       const scopeKey = sshScopeKey(binding, SERVER_DESKTOP_FLAVOR);
       return probeSshHost(newSshRoute(request.alias, scopeKey, serverVersion), scopeKey, signal);
+    }
+    if (request.operation === "ssh-host-versions") {
+      if (!sshControllerEnabled(options.config)) throw new Error("Desktop SSH is unavailable.");
+      return {
+        kind: "ssh-host-versions",
+        desktopVersion: serverVersion,
+        hosts: options.sshHosts?.versions() ?? [],
+      };
+    }
+    if (request.operation === "restart-ssh-host") {
+      if (!sshControllerEnabled(options.config) || !options.sshHosts)
+        throw new Error("Desktop SSH is unavailable.");
+      const trusted = await Effect.runPromise(options.hosts.get(binding, request.environmentId));
+      if (!trusted || trusted.hostId !== request.hostId)
+        throw new WsRpcError({ message: "This SSH host is not paired with this computer." });
+      // The restart drops the current connection; the caller reconnects.
+      options.connections.remove(request.hostId);
+      await options.sshHosts.restart(
+        {
+          id: request.hostId,
+          environmentId: request.environmentId,
+          ownerUserId: binding.userId,
+        },
+        signal,
+      );
+      return { kind: "done" };
     }
     if (request.operation === "ssh-runtime-progress") {
       const progress = sshCopies.get(JSON.stringify([JSON.stringify(binding), request.alias]));
