@@ -12082,6 +12082,111 @@ idleLruCap.layer("ProviderServiceLive idle LRU runtime cap", (it) => {
   );
 });
 
+const idleLruStartupGrace = makeProviderServiceLayer({
+  runtimeIdleStopMs: 60_000,
+  maxIdleRuntimes: 2,
+  runtimeIdleStartupGraceMs: 1_000,
+});
+idleLruStartupGrace.layer("ProviderServiceLive idle LRU startup grace", (it) => {
+  const startFresh = (threadId: ThreadId) =>
+    Effect.gen(function* () {
+      const provider = yield* ProviderService;
+      yield* provider.startSession(threadId, {
+        provider: "codex",
+        threadId,
+        runtimeMode: "full-access",
+      });
+      yield* idleLruStartupGrace.codex.waitForRuntimeSubscribers();
+      idleLruStartupGrace.codex.updateSession(threadId, (session) => ({
+        ...session,
+        resumeCursor: { resume: `cursor-${threadId}` },
+      }));
+      idleLruStartupGrace.codex.emit({
+        type: "session.started",
+        eventId: asEventId(`grace-started-${threadId}`),
+        provider: "codex",
+        createdAt: new Date().toISOString(),
+        threadId,
+        payload: {},
+      });
+    });
+
+  it.effect("keeps freshly started runtimes warm until their first turn arrives", () =>
+    Effect.gen(function* () {
+      const provider = yield* ProviderService;
+      // A coordinator creates three threads at once: each runtime starts
+      // idle-ready a moment before its first turn is sent.
+      const threads = ["thread-grace-1", "thread-grace-2", "thread-grace-3"].map(asThreadId);
+      for (const threadId of threads) yield* startFresh(threadId);
+
+      yield* sleep(250);
+      for (const threadId of threads) {
+        assert.isTrue(yield* idleLruStartupGrace.codex.adapter.hasSession(threadId));
+      }
+
+      for (const threadId of threads) {
+        yield* provider.stopSession({ threadId }).pipe(Effect.ignore);
+      }
+    }),
+  );
+
+  it.effect("still enforces the cap once the startup grace expires", () =>
+    Effect.gen(function* () {
+      const provider = yield* ProviderService;
+      const threads = ["thread-grace-a", "thread-grace-b", "thread-grace-c"].map(asThreadId);
+      for (const threadId of threads) yield* startFresh(threadId);
+
+      yield* waitUntilEffect(
+        () =>
+          idleLruStartupGrace.codex.adapter.hasSession(threads[0]!).pipe(Effect.map((has) => !has)),
+        3_000,
+        10,
+        "oldest fresh runtime hibernated after the startup grace",
+      );
+      assert.isTrue(yield* idleLruStartupGrace.codex.adapter.hasSession(threads[1]!));
+      assert.isTrue(yield* idleLruStartupGrace.codex.adapter.hasSession(threads[2]!));
+
+      for (const threadId of threads) {
+        yield* provider.stopSession({ threadId }).pipe(Effect.ignore);
+      }
+    }),
+  );
+
+  it.effect("evicts an idle runtime that already ran a turn before a fresh one", () =>
+    Effect.gen(function* () {
+      const provider = yield* ProviderService;
+      const usedThread = asThreadId("thread-grace-used");
+      yield* startFresh(usedThread);
+      idleLruStartupGrace.codex.emit({
+        type: "turn.completed",
+        eventId: asEventId("grace-used-complete"),
+        provider: "codex",
+        createdAt: new Date().toISOString(),
+        threadId: usedThread,
+        turnId: asTurnId("turn-grace-used"),
+        payload: { state: "completed" },
+      });
+      const freshThreads = ["thread-grace-x", "thread-grace-y"].map(asThreadId);
+      for (const threadId of freshThreads) yield* startFresh(threadId);
+
+      yield* waitUntilEffect(
+        () =>
+          idleLruStartupGrace.codex.adapter.hasSession(usedThread).pipe(Effect.map((has) => !has)),
+        500,
+        10,
+        "used idle runtime hibernated before the startup grace expires",
+      );
+      for (const threadId of freshThreads) {
+        assert.isTrue(yield* idleLruStartupGrace.codex.adapter.hasSession(threadId));
+      }
+
+      for (const threadId of [usedThread, ...freshThreads]) {
+        yield* provider.stopSession({ threadId }).pipe(Effect.ignore);
+      }
+    }),
+  );
+});
+
 const idleLruZero = makeProviderServiceLayer({
   runtimeIdleStopMs: 60_000,
   maxIdleRuntimes: 0,
