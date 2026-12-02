@@ -20,14 +20,15 @@ export const COMPOSER_PICKER_TRIGGER_TEXT_CLASS_NAME =
 /**
  * Compact pill trigger for the composer-footer toolbar pickers (environment + branch).
  * Matches `PickerTriggerButton` sizing (ui-sm label) so the project / environment / branch
- * row in the empty-state footer reads as one set. Pair with a `size-3.5` leading icon and a
- * `size-3` `ChevronDownIcon` so the three triggers stay on identical icon + chevron sizes.
- * Capsule radius so the hover fill reads as a pill, matching the other toolbar chips.
+ * row in the empty-state footer reads as one set. Pair with a `size-3.5` leading icon and no
+ * chevron so the triggers stay on identical icon sizes.
+ * Capsule radius and one hover fill for every composer chip and the footer model trigger:
+ * the resting fill of the + and mic circles (also overrides button variants' own hovers).
  */
 export const COMPOSER_TOOLBAR_CAPSULE_HOVER_CLASS_NAME =
-  "rounded-full transition-colors hover:bg-[var(--color-background-button-secondary-hover)]";
+  "rounded-full transition-colors hover:bg-[var(--color-background-button-secondary)] [:hover,[data-pressed]]:bg-[var(--color-background-button-secondary)] data-pressed:bg-[var(--color-background-button-secondary)]";
 
-export const COMPOSER_FOLDER_PICKER_CAPSULE_HOVER_CLASS_NAME = `${COMPOSER_TOOLBAR_CAPSULE_HOVER_CLASS_NAME} group-hover/project-picker-trigger:bg-[var(--color-background-button-secondary-hover)]`;
+export const COMPOSER_FOLDER_PICKER_CAPSULE_HOVER_CLASS_NAME = `${COMPOSER_TOOLBAR_CAPSULE_HOVER_CLASS_NAME} group-hover/project-picker-trigger:bg-[var(--color-background-button-secondary)]`;
 
 /** Primary-text variant of the picker trigger typography for the composer toolbar tray
  *  (project chip, environment, branch, temporary): these read as the thread's headline
