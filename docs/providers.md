@@ -998,14 +998,15 @@ queue, steer, or interrupt a creator turn, and does not update human-message
 recency. The result is supplied as untrusted reference context on a subsequent
 human-started turn, or on the follow-up that resumes the creator; rejected sends retain it, retries keep their assignment, and
 uncertain sends remain held by the existing delivery-reconciliation mechanism.
-Context is bounded to 16,000 characters per send, so larger fan-outs drain over
-subsequent human turns. Native control commands, reviews, and steering do not
+Context is bounded to 16,000 characters per send. When the stored results exceed it,
+Synara shortens the longest summaries so that up to 20 results arrive together, each
+marked as truncated; further results drain over subsequent human turns. Native control commands, reviews, and steering do not
 consume completion context.
 
 This option covers only the initial delegated run. Approval/question waits and
-provider idle alone are not completion. Goals are unsupported: if a goal was
-set during the initial run, Synara reports that limitation rather than claiming
-the goal finished at an intermediate turn. Later conversational turns do not
+provider idle alone are not completion. A goal set during the initial run keeps
+the child working: Synara reports that run's own outcome with a note that the goal
+is still in progress, never as goal completion. Later conversational turns do not
 produce further notifications. External MCP integrations cannot opt in because
 they have no authenticated creating task.
 
@@ -1015,7 +1016,9 @@ does not need. Asking only for passive delivery with `notifyCreatorOnComplete`, 
 a Kanban task, and a creator with an active goal leave it off. Synara durably collects a receipt
 for each initial run in the batch. It starts one agent-originated follow-up once the creator
 thread is idle on a completed turn; batches created by several calls in one turn share a
-single follow-up, started when all of them have finished. A newer message or turn does not cancel the follow-up: it
+single follow-up, started when all of them have finished. A batch whose remaining children
+wait on an approval or a question does not hold the others back: the finished batches start
+the follow-up, and that batch starts its own when it finishes. A newer message or turn does not cancel the follow-up: it
 then follows the turn the creator is idle on. A changed account or approval mode, Stop or a
 failure on the turn the follow-up follows, snooze, or archive supersedes it. Releasing the
 creator's idle provider runtime while the batch runs does not. The follow-up

@@ -93,6 +93,8 @@ const wakeDependencies = (input: {
   readonly latestUserMessageAt: string;
   readonly sessionStatus?: string;
   readonly stoppedTurnId?: string;
+  /** Children waiting on an approval. */
+  readonly blockedChildren?: ReadonlyArray<string>;
   readonly turns: ReadonlyArray<{
     readonly turnId: string;
     readonly state: string;
@@ -105,10 +107,11 @@ const wakeDependencies = (input: {
     dependencies: {
       repository: input.repository,
       snapshotQuery: {
-        getThreadShellById: () =>
+        getThreadShellById: (threadId: string) =>
           Effect.succeed(
             Option.some({
               id: input.creator,
+              hasPendingApprovals: input.blockedChildren?.includes(threadId) ?? false,
               latestTurn: { turnId: input.latestTurnId, state: "completed" },
               session: input.sessionStatus ? { status: input.sessionStatus } : null,
               modelSelection: { provider: "codex", model: "test-model" },
@@ -283,6 +286,41 @@ layer("gateway completion outbox", (it) => {
       expect(context).toContain(`result of ${first}`);
       expect(context).toContain(`result of ${second}`);
       yield* repository.settleContext(102, true, Effect.succeed(true));
+    }),
+  );
+
+  it.effect("does not hold finished waves for a sibling blocked on an approval", () =>
+    Effect.gen(function* () {
+      const creator = "blocked-parent";
+      const [first, second] = ["blocked-first", "blocked-second"] as const;
+      const repository = yield* armWave("blocked-wave-a", creator, "blocked-source", [first]);
+      yield* armWave("blocked-wave-b", creator, "blocked-source", [second], true);
+      const wake = wakeDependencies({
+        repository,
+        creator,
+        latestTurnId: "blocked-source",
+        latestUserMessageAt: now,
+        blockedChildren: [second],
+        turns: [],
+      });
+      yield* deliverGatewayCompletions(wake.dependencies);
+      expect(wake.commands).toHaveLength(1);
+      const early = wake.commands[0]!;
+      if (early.type !== "thread.turn.start") throw new Error("Expected a wake turn");
+      expect(early.message.text).toContain(first);
+      expect(early.message.text).not.toContain(second);
+      // The approved child finishes later and resumes the creator for its own result.
+      yield* storeResults([second]);
+      yield* deliverGatewayCompletions(wake.dependencies);
+      yield* deliverGatewayCompletions(wake.dependencies);
+      expect(wake.commands).toHaveLength(2);
+      const late = wake.commands[1]!;
+      if (late.type !== "thread.turn.start") throw new Error("Expected a wake turn");
+      expect(late.message.text).toContain(second);
+      expect(late.commandId).not.toBe(early.commandId);
+      expect(yield* repository.pendingWakes()).toEqual([]);
+      yield* repository.claimContext(creator, 103, 16000);
+      yield* repository.settleContext(103, true, Effect.succeed(true));
     }),
   );
 
@@ -469,20 +507,22 @@ layer("gateway completion outbox", (it) => {
   // is never consulted and completed/interrupted share the summary path. One row
   // per distinct branch: each creator availability, the error-text path, and the
   // not-yet-terminal skip.
-  for (const [state, parentState] of [
-    ["completed", "idle"],
-    ["completed", "archived"],
-    ["completed", "missing"],
-    ["error", "idle"],
-    ["running", "idle"],
+  for (const [state, parentState, goal] of [
+    ["completed", "idle", false],
+    ["completed", "archived", false],
+    ["completed", "missing", false],
+    ["error", "idle", false],
+    ["running", "idle", false],
+    // A goal set during the initial run keeps the child working; the run itself still finished.
+    ["completed", "idle", true],
   ] as const) {
     it.effect(
-      `${state}: passive delivery with ${parentState} creator and later unrelated turns`,
+      `${state}: passive delivery with ${parentState} creator and later unrelated turns${goal ? ", child on a goal" : ""}`,
       () =>
         Effect.gen(function* () {
-          const id = `${state}-${parentState}`;
+          const id = `${state}-${parentState}${goal ? "-goal" : ""}`;
           const sequence =
-            100 +
+            (goal ? 150 : 100) +
             ["completed", "error", "interrupted", "running"].indexOf(state) * 4 +
             ["idle", "running", "archived", "missing"].indexOf(parentState);
           const repository = yield* reserve(id);
@@ -491,6 +531,12 @@ layer("gateway completion outbox", (it) => {
             (event_id, thread_id, turn_id, event_type, event_json, persisted_at)
             VALUES (${id}, ${id}, 'initial-run', 'turn.completed', '{"payload":{"state":"completed"}}', ${now})`;
           yield* sql`UPDATE provider_runtime_event_consumers SET last_acked_sequence = (SELECT MAX(sequence) FROM provider_runtime_events)`;
+          if (goal) {
+            yield* sql`INSERT INTO orchestration_events (event_id, aggregate_kind, stream_id, stream_version,
+              event_type, occurred_at, actor_kind, payload_json, metadata_json)
+              VALUES (${`${id}-goal`}, 'thread', ${id}, 0, 'thread.meta-updated', ${now}, 'system',
+                '{"goal":"keep going"}', '{}')`;
+          }
           const commands: OrchestrationCommand[] = [];
           const child = {
             id: ThreadId.makeUnsafe(id),
@@ -564,6 +610,9 @@ layer("gateway completion outbox", (it) => {
             status: state,
             summaryTruncated: true,
           });
+          // A goal is reported as a note on the run's own outcome, never as a failure.
+          expect(command.activity.tone).toBe(state === "error" ? "error" : "info");
+          expect(JSON.stringify(command.activity.payload).includes("pursues a goal")).toBe(goal);
           expect(JSON.stringify(command.activity.payload)).not.toContain("wrong result");
           expect(JSON.stringify(command.activity.payload)).not.toContain("unrelated later error");
           expect(yield* repository.pending()).toHaveLength(0);

@@ -99,6 +99,7 @@ import {
   threadHasCheckpointRevertInProgress,
   threadResumePreconditionDetail,
   threadResumePreconditionViolation,
+  threadTurnWasStopped,
 } from "./commandInvariants.ts";
 
 /** A targeted Stop must not inherit ownership from a newer admitted send. */
@@ -2372,7 +2373,7 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         gatewayCompletion !== undefined &&
         (targetThread.archivedAt != null ||
           targetThread.snoozedUntil != null ||
-          targetThread.usageLimitRecoveryCancelledTurnId === gatewayCompletion.sourceTurnId ||
+          threadTurnWasStopped(targetThread, gatewayCompletion.sourceTurnId) ||
           targetThread.claudeCacheReview != null ||
           targetThread.hasPendingApprovals ||
           targetThread.hasPendingUserInput ||

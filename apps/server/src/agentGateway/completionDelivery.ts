@@ -1,10 +1,10 @@
 import { CommandId, EventId, MessageId, ThreadId, TurnId } from "@synara/contracts";
 import { Effect, Option } from "effect";
-import { threadHasInFlightTurn } from "../orchestration/commandInvariants.ts";
+import { threadHasInFlightTurn, threadTurnWasStopped } from "../orchestration/commandInvariants.ts";
 import type { OrchestrationEngineShape } from "../orchestration/Services/OrchestrationEngine.ts";
 import type { ProjectionSnapshotQueryShape } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
 import type { ProjectionTurnRepositoryShape } from "../persistence/Services/ProjectionTurns.ts";
-import type { CompletionRepository } from "./completionRepository.ts";
+import type { CompletionRepository, GatewayCompletionWake } from "./completionRepository.ts";
 import { gatewayWakeCommandId, gatewayWakeMessageId } from "./gatewayWake.ts";
 import { summarizeWaitThreadText } from "./threadSummary.ts";
 
@@ -15,8 +15,21 @@ interface CompletionDeliveryDependencies {
   readonly orchestrationEngine: OrchestrationEngineShape;
 }
 
-/** Re-read durable state on every pass; no in-memory terminal-event ownership. */
-export const deliverGatewayCompletions = (dependencies: CompletionDeliveryDependencies) =>
+const GOAL_RUN_NOTE =
+  "This thread now pursues a goal and keeps working after this run. This is the result of its initial run only, not of the goal; read the thread for its current progress.";
+
+/** Several creation calls in one turn are one piece of delegated work. */
+const wavesByCreatorTurn = (wakes: ReadonlyArray<GatewayCompletionWake>) => {
+  const waves = new Map<string, GatewayCompletionWake[]>();
+  for (const wake of wakes) {
+    const key = JSON.stringify([wake.threadId, wake.callerTurnId]);
+    waves.set(key, [...(waves.get(key) ?? []), wake]);
+  }
+  return [...waves.values()];
+};
+
+/** Stores each finished initial run once and records it on its creator. */
+const recordCompletions = (dependencies: CompletionDeliveryDependencies) =>
   Effect.gen(function* () {
     const { repository, snapshotQuery, projectionTurns, orchestrationEngine } = dependencies;
     for (const row of yield* repository.pending()) {
@@ -50,7 +63,8 @@ export const deliverGatewayCompletions = (dependencies: CompletionDeliveryDepend
             !(yield* repository.hasCompletedRun(row.childThreadId, turn.turnId))
           )
             return;
-          const goalUnsupported = yield* repository.hasGoalHistory(
+          // A goal keeps the child working past its initial run, which is all this reports.
+          const goalRun = yield* repository.hasGoalHistory(
             row.childThreadId,
             turn?.completedAt ?? failure?.completedAt ?? new Date().toISOString(),
           );
@@ -65,33 +79,30 @@ export const deliverGatewayCompletions = (dependencies: CompletionDeliveryDepend
                 message.turnId === turn.turnId,
             )?.text,
           );
-          const error = goalUnsupported
-            ? "Completion delivery does not support goals. This is not a goal-completion notification; read the child for its current progress."
-            : !child
-              ? "Child task was deleted."
-              : turn?.state === "error" || failedBeforeStart
-                ? (failure?.error ??
-                  (child.latestTurn?.turnId === turn?.turnId ? child.session?.lastError : null) ??
-                  (failure && failure.status !== "error"
-                    ? "Initial run interrupted before provider start."
-                    : "Initial run failed."))
-                : null;
+          const error = !child
+            ? "Child task was deleted."
+            : turn?.state === "error" || failedBeforeStart
+              ? (failure?.error ??
+                (child.latestTurn?.turnId === turn?.turnId ? child.session?.lastError : null) ??
+                (failure && failure.status !== "error"
+                  ? "Initial run interrupted before provider start."
+                  : "Initial run failed."))
+              : null;
           resultJson = JSON.stringify({
             childThreadId: row.childThreadId,
             initialMessageId: row.initialMessageId,
             completedAt: turn?.completedAt ?? failure?.completedAt ?? new Date().toISOString(),
             runId: turn?.turnId ?? null,
-            status: goalUnsupported
-              ? "error"
-              : child
-                ? (turn?.state ?? (failure && failure.status !== "error" ? "interrupted" : "error"))
-                : "interrupted",
+            status: child
+              ? (turn?.state ?? (failure && failure.status !== "error" ? "interrupted" : "error"))
+              : "interrupted",
             provider: child?.modelSelection.provider ?? null,
             model: child?.modelSelection.model ?? null,
             summary: summary.summary,
             summaryTruncated: summary.truncated,
             error: error?.slice(0, 2000) ?? null,
             errorTruncated: (error?.length ?? 0) > 2000,
+            ...(goalRun ? { note: GOAL_RUN_NOTE } : {}),
             readThread: { tool: "synara_read_thread", arguments: { threadId: row.childThreadId } },
           });
           yield* repository.saveResult(row.childThreadId, resultJson);
@@ -101,10 +112,11 @@ export const deliverGatewayCompletions = (dependencies: CompletionDeliveryDepend
           completedAt?: string;
           summary: string | null;
           error: string | null;
+          note?: string;
         };
         const payload = {
           ...JSON.parse(resultJson),
-          detail: `Child: ${row.childThreadId}\n${result.error ?? result.summary ?? "No final response."}\nFull result: synara_read_thread(${row.childThreadId})`,
+          detail: `Child: ${row.childThreadId}\n${result.note ? `${result.note}\n` : ""}${result.error ?? result.summary ?? "No final response."}\nFull result: synara_read_thread(${row.childThreadId})`,
         };
         const parentId = ThreadId.makeUnsafe(row.creatorThreadId);
         const parent = Option.getOrUndefined(yield* snapshotQuery.getThreadShellById(parentId));
@@ -158,14 +170,15 @@ export const deliverGatewayCompletions = (dependencies: CompletionDeliveryDepend
         ),
       );
     }
-    const wakes = yield* repository.pendingWakes();
-    for (const wake of wakes) {
-      // Several creation calls in one turn are one piece of delegated work: the creator
-      // is resumed once, by the first wave, when every wave of that turn has finished.
-      const wave = wakes.filter(
-        (entry) => entry.threadId === wake.threadId && entry.callerTurnId === wake.callerTurnId,
-      );
-      if (wave[0] !== wake) continue;
+  });
+
+/** Resumes each idle creator once for the delegated work one of its turns started. */
+const resumeCreators = (dependencies: CompletionDeliveryDependencies) =>
+  Effect.gen(function* () {
+    const { repository, snapshotQuery, projectionTurns, orchestrationEngine } = dependencies;
+    for (const wave of wavesByCreatorTurn(yield* repository.pendingWakes())) {
+      // The first wave carries the follow-up for every finished wave of its turn.
+      const wake = wave[0]!;
       const finishWave = (operationIds: ReadonlyArray<string>) =>
         Effect.forEach(operationIds, (operationId) => repository.finishWake(operationId), {
           discard: true,
@@ -183,7 +196,7 @@ export const deliverGatewayCompletions = (dependencies: CompletionDeliveryDepend
           parent.archivedAt != null ||
           parent.snoozedUntil != null ||
           // Stop on the turn the wake follows, including a stop of the idle session.
-          parent.usageLimitRecoveryCancelledTurnId === wake.sourceTurnId ||
+          threadTurnWasStopped(parent, wake.sourceTurnId) ||
           latestTurn.state === "interrupted" ||
           latestTurn.state === "error" ||
           parent.modelSelection.provider !== wake.provider ||
@@ -193,8 +206,21 @@ export const deliverGatewayCompletions = (dependencies: CompletionDeliveryDepend
           yield* finishWave(waveOperationIds);
           return;
         }
+        // Waves of one turn wait for each other only while the others are working. A child
+        // blocked on an approval or a question may stay so indefinitely; its wave resumes
+        // the creator on its own once it finishes.
+        let siblingsWorking = false;
+        for (const childId of new Set(
+          wave.flatMap((entry) => JSON.parse(entry.unfinishedSiblingChildIdsJson) as string[]),
+        )) {
+          const sibling = Option.getOrUndefined(
+            yield* snapshotQuery.getThreadShellById(ThreadId.makeUnsafe(childId)),
+          );
+          siblingsWorking = !sibling?.hasPendingApprovals && !sibling?.hasPendingUserInput;
+          if (siblingsWorking) break;
+        }
         if (
-          wake.siblingsRunning > 0 ||
+          siblingsWorking ||
           latestTurn.state !== "completed" ||
           parent.claudeCacheReview != null ||
           parent.hasPendingApprovals ||
@@ -285,4 +311,11 @@ export const deliverGatewayCompletions = (dependencies: CompletionDeliveryDepend
         ),
       );
     }
+  });
+
+/** Re-read durable state on every pass; no in-memory terminal-event ownership. */
+export const deliverGatewayCompletions = (dependencies: CompletionDeliveryDependencies) =>
+  Effect.gen(function* () {
+    yield* recordCompletions(dependencies);
+    yield* resumeCreators(dependencies);
   });
