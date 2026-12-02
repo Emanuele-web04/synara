@@ -1160,15 +1160,6 @@ label:has(> select#reasoning-effort) select {
   font-synthesis: none;
 }
 
-/* Model output frequently uses single newlines as intentional line breaks
-   (verse, plain-text lists, narrated lines). HTML collapses them to spaces;
-   pre-line preserves newline breaks while still collapsing spaces. Scoped to
-   paragraphs so code blocks, tables and preformatted blocks keep their own
-   whitespace rules. */
-.chat-markdown p {
-  white-space: pre-line;
-}
-
 .chat-markdown > :first-child {
   margin-top: 0;
 }
