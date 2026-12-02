@@ -308,6 +308,7 @@ function jsonResponse(status: number, body: unknown): Response {
   return {
     ok: status >= 200 && status < 300,
     status,
+    headers: new Headers(),
     json: () => Promise.resolve(body),
   } as Response;
 }
@@ -4165,19 +4166,53 @@ describe("terminal remote recovery", () => {
     }
   });
 
-  it("keeps retrying older controllers' generic offline responses", async () => {
-    vi.useFakeTimers();
-    bindWindowTimersToCurrentGlobals();
+  it("backs off during generic outages on older controllers and recovers when the host returns", async () => {
+    useFakeClock();
     const fetch = vi.fn().mockResolvedValue(jsonResponse(503, null));
     vi.stubGlobal("fetch", fetch);
     const transport = new WsTransport(remoteUrl);
     try {
-      await vi.advanceTimersByTimeAsync(60_000);
-      expect(fetch).toHaveBeenCalledTimes(17);
+      await vi.advanceTimersByTimeAsync(180_000);
+      expect(fetch.mock.calls.length).toBeLessThanOrEqual(12);
       expect(sockets).toHaveLength(0);
+
+      fetch.mockResolvedValue(ready());
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(sockets).toHaveLength(1);
+      sockets[0]!.serveVoidRpc();
+      await waitUntil(() => expect(transport.getState()).toBe("open"));
     } finally {
       await transport.dispose();
-      vi.useRealTimers();
+    }
+  });
+
+  it("waits for the remote controller's retry deadline before negotiating again", async () => {
+    useFakeClock();
+    const network = new EventTarget();
+    Object.assign(window, {
+      addEventListener: network.addEventListener.bind(network),
+      removeEventListener: network.removeEventListener.bind(network),
+    });
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 503, headers: { "Retry-After": "30" } }))
+      .mockResolvedValue(ready());
+    vi.stubGlobal("fetch", fetch);
+    const transport = new WsTransport(remoteUrl);
+    try {
+      await vi.advanceTimersByTimeAsync(1_000);
+      network.dispatchEvent(new Event("online"));
+      await vi.advanceTimersByTimeAsync(28_999);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(sockets).toHaveLength(0);
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(sockets).toHaveLength(1);
+      sockets[0]!.serveVoidRpc();
+      await waitUntil(() => expect(transport.getState()).toBe("open"));
+      expect(fetch).toHaveBeenCalledTimes(2);
+    } finally {
+      await transport.dispose();
     }
   });
 });
