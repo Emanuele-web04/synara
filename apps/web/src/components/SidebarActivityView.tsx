@@ -246,7 +246,9 @@ export function ActivityThreadRow({
     <p
       className={cn(
         "line-clamp-2 text-ui-sm leading-snug wrap-break-word",
-        emphasis.replySeen ? "text-muted-foreground/80" : "text-muted-foreground",
+        emphasis.replySeen
+          ? "text-[var(--color-text-foreground-tertiary)]"
+          : "text-muted-foreground",
       )}
     >
       {replyPreview}
