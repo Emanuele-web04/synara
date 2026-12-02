@@ -798,3 +798,18 @@ from the patched Rust workspace.
 ### Revision 42 acquires the foreground application menu
 
 An authorized app-wide bundle invocation can activate its verified process when Accessibility explicitly reports an absent menu bar. The driver verifies the process, bundle and Accessibility element before each menu action. Timeouts and ambiguous ownership refuse the action. The native focus guard owns restoration on this route and preserves user app or Space changes. After any submitted menu action, an error reports uncertain delivery.
+
+### Compact cursor artwork
+
+The stock compact pointer is a tailless arrowhead with rounded corners, a
+graphite fill, a 3-point light rim and a wide, soft halo centred on the
+arrowhead. The halo is a radial gradient with a Gaussian falloff (48-point
+reach, 30% peak opacity), rendered once per color and backing scale and then
+blitted each frame, so it needs no per-frame blur and stays round while the
+arrow leans or stretches. A 2× release paint measured 0.245 ms per frame
+against 0.262 ms for the previous arrow. Synara pushes the theme accent as the
+`fill` and `shadow` channels. A custom fill from Settings replaces the accent
+fill, and a custom rim replaces the white rim. The pressed fill keeps the earlier
+lightening delta. This is an artwork change only and does not bump the native
+protocol revision. Run
+`cargo test --locked -p cursor-overlay --lib` from the patched Rust workspace.

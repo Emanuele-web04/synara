@@ -3,7 +3,7 @@
   "source": "7fe7c33f741ee2dd5961ba80044d59f93b48ba47",
   "sha256": "d0c276a933465e70765d60e1c244d803276b5b5805e6b9e4311841169620470e",
   "nativeRevision": 47,
-  "patchSha256": "3ecb6717220b72e4fc4995f23e9da9135207f0b76aa32cc0fff269b24faa8d5b",
+  "patchSha256": "06e4c40483d3c899ef43cadc1fd36fd036f1380d8f3800d165db9576d8b5e0f4",
   "linuxBrowserPatchSha256": "aa7e07ad97417e50ff9950ded2a05409a215befc1506c3323d50a4a9f673c4e3",
   "linuxBrowserInputControl": 1,
   "rustVersion": "1.97.1"
