@@ -41,6 +41,10 @@ import { decodeJsonResult } from "@synara/shared/schemaJson";
 import { GitCheckoutDirtyWorktreeError, GitCommandError } from "../Errors.ts";
 import { parseGitBlamePorcelain } from "../gitBlameParsing.ts";
 import {
+  cloneWorktreeDependencies,
+  DEPENDENCY_CLONE_PATHSPECS,
+} from "../worktreeDependencyClone.ts";
+import {
   countTextFileLines,
   normalizeConfiguredMergeBranch,
   parseGitStatusPorcelain,
@@ -3511,6 +3515,49 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             !entry.split(/[\\/]/u).includes(".."),
         );
 
+    // Best effort: a new worktree starts without ignored dependency trees, so
+    // seed them from the checkout it came from (see worktreeDependencyClone).
+    // Failures only cost the speedup and never fail the caller.
+    const seedWorktreeDependencies: GitCoreShape["seedWorktreeDependencies"] = (input) =>
+      process.platform !== "darwin"
+        ? Effect.succeed({ kind: "skipped" as const, reason: "unsupported-platform" })
+        : Effect.gen(function* () {
+            const trackedPaths = yield* executeGit(
+              "GitCore.seedWorktreeDependencies.list",
+              input.worktreePath,
+              ["ls-files", "-z", "--", ...DEPENDENCY_CLONE_PATHSPECS],
+              { maxOutputBytes: WORKTREE_TRANSFER_MAX_OUTPUT_BYTES },
+            ).pipe(Effect.map((result) => parseNullSeparatedPaths(result.stdout)));
+            const onCloneStart = input.onCloneStart;
+            const startedAt = Date.now();
+            const result = yield* Effect.tryPromise({
+              try: (signal) =>
+                cloneWorktreeDependencies({
+                  sourceRoot: input.sourceCwd,
+                  worktreeRoot: input.worktreePath,
+                  trackedPaths,
+                  signal,
+                  ...(onCloneStart ? { onCloneStart: () => Effect.runFork(onCloneStart) } : {}),
+                }),
+              catch: (cause) => cause,
+            });
+            yield* Effect.logDebug(
+              `GitCore.seedWorktreeDependencies: ${
+                result.kind === "cloned"
+                  ? `cloned ${result.cloned}, failed ${result.failed}`
+                  : `skipped (${result.reason})`
+              } in ${Date.now() - startedAt}ms for ${input.worktreePath}`,
+            );
+            return result;
+          }).pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning(
+                `GitCore.seedWorktreeDependencies: could not seed dependencies for ${input.worktreePath}`,
+                cause,
+              ).pipe(Effect.as({ kind: "skipped" as const, reason: "failed" })),
+            ),
+          );
+
     const updateHashFromFile = async (
       hash: ReturnType<typeof createHash>,
       filePath: string,
@@ -4712,6 +4759,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
       verifyWorktreeOwnership,
       snapshotWorktree,
       createDetachedWorktree,
+      seedWorktreeDependencies,
       fetchPullRequestBranch,
       fetchPullRequestCommit,
       ensureRemote,

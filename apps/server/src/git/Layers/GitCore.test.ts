@@ -2492,6 +2492,84 @@ it.layer(TestLayer)("git integration", (it) => {
     );
   });
 
+  describe.runIf(process.platform === "darwin")("seedWorktreeDependencies", () => {
+    const commitPackageManifest = (cwd: string) =>
+      Effect.gen(function* () {
+        yield* initRepoWithCommit(cwd);
+        yield* writeTextFile(path.join(cwd, ".gitignore"), "node_modules/\n");
+        yield* writeTextFile(path.join(cwd, "package.json"), '{ "name": "app" }\n');
+        yield* writeTextFile(path.join(cwd, "bun.lock"), "lock v1\n");
+        yield* git(cwd, ["add", ".gitignore", "package.json", "bun.lock"]);
+        yield* git(cwd, ["commit", "-m", "add package manifest"]);
+        yield* Effect.promise(() =>
+          fs.mkdir(path.join(cwd, "node_modules/dep"), { recursive: true }),
+        );
+        yield* writeTextFile(path.join(cwd, "node_modules/dep/index.js"), "module.exports = 1;\n");
+      });
+
+    it.effect("leaves a new worktree without dependencies until asked to seed it", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* commitPackageManifest(tmp);
+        const wtPath = path.join(tmp, "wt-plain");
+
+        yield* (yield* GitCore).createDetachedWorktree({ cwd: tmp, ref: "HEAD", path: wtPath });
+
+        expect(existsSync(path.join(wtPath, "node_modules"))).toBe(false);
+      }),
+    );
+
+    it.effect("clones node_modules and reports the start when the lockfile matches", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* commitPackageManifest(tmp);
+        const wtPath = path.join(tmp, "wt-seeded");
+        const core = yield* GitCore;
+        yield* core.createDetachedWorktree({ cwd: tmp, ref: "HEAD", path: wtPath });
+        let started = 0;
+
+        const result = yield* core.seedWorktreeDependencies({
+          sourceCwd: tmp,
+          worktreePath: wtPath,
+          onCloneStart: Effect.sync(() => {
+            started += 1;
+          }),
+        });
+
+        expect(result).toEqual({ kind: "cloned", cloned: 1, failed: 0 });
+        expect(started).toBe(1);
+        expect(yield* readTextFile(path.join(wtPath, "node_modules/dep/index.js"))).toBe(
+          "module.exports = 1;\n",
+        );
+        expect(yield* git(wtPath, ["status", "--porcelain"])).toBe("");
+      }),
+    );
+
+    it.effect("skips without reporting a start when the source lockfile has diverged", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* commitPackageManifest(tmp);
+        yield* writeTextFile(path.join(tmp, "bun.lock"), "lock v2\n");
+        const wtPath = path.join(tmp, "wt-unseeded");
+        const core = yield* GitCore;
+        yield* core.createDetachedWorktree({ cwd: tmp, ref: "HEAD", path: wtPath });
+        let started = 0;
+
+        const result = yield* core.seedWorktreeDependencies({
+          sourceCwd: tmp,
+          worktreePath: wtPath,
+          onCloneStart: Effect.sync(() => {
+            started += 1;
+          }),
+        });
+
+        expect(result).toEqual({ kind: "skipped", reason: "lockfile-mismatch" });
+        expect(started).toBe(0);
+        expect(existsSync(path.join(wtPath, "node_modules"))).toBe(false);
+      }),
+    );
+  });
+
   // ── Full flow: worktree creation from base branch ──
 
   describe("fetchPullRequestBranch", () => {

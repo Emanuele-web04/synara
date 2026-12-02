@@ -2523,7 +2523,19 @@ const makeWsRpcHandlersLayer = () =>
             makeDetachedWorktreeSetupStream({
               progressId: input.progressId ?? null,
               create: (onPhase) =>
-                git.withMutation(input.cwd, git.createDetachedWorktree(input, { onPhase })),
+                git.withMutation(input.cwd, git.createDetachedWorktree(input, { onPhase })).pipe(
+                  // Outside the repository mutation lock: seeding only reads the source
+                  // checkout and writes ignored paths inside the new worktree.
+                  Effect.tap((result) =>
+                    input.seedDependencies === true
+                      ? git.seedWorktreeDependencies({
+                          sourceCwd: input.copyChangesFrom ?? input.cwd,
+                          worktreePath: result.worktree.path,
+                          onCloneStart: onPhase("dependencies"),
+                        })
+                      : Effect.void,
+                  ),
+                ),
               refreshStatusInBackground: refreshGitStatusInBackground(input.cwd),
               toError: (cause) => toWsRpcError(cause, "Failed to create detached worktree"),
             }),
