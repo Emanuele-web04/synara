@@ -138,7 +138,7 @@ export const COMPUTER_CONTROL_CAPABILITY = "computer:control" as const;
 export const COMPUTER_CONTROL_FIRST_MUTATION_DISCLOSURE =
   "Computer control ON for this turn: the agent is driving the desktop and the user can switch it off in Settings.";
 
-const COMPUTER_TOOL_REFRESH_GUIDANCE = `Computer routing reminder: for window controls, observe with computer_get_state and exact window_id before acting; prefer element refs. ${MACOS_MENU_TARGETING} Use screenshot coordinates for an unlisted control or when scroll guidance requests them. computer_type_text with window_id alone inserts the whole string into the focused field; never spell text through computer_press_key. Background text is focus-neutral only when Cua proves one writable Accessibility target. Foreground delivery requires the user's visible-use authorization; never replay uncertain delivery; off-Space pixels are not live.`;
+const COMPUTER_TOOL_REFRESH_GUIDANCE = `Computer routing reminder: inspect unknown controls with computer_get_state. On macOS, type into a known field with bundle_id and label or an observed writable ref, even in a partial tree. Use background typing when it can reach the field. ${MACOS_MENU_TARGETING} Use screenshot coordinates for an unlisted control or when scroll guidance requests them. computer_type_text with window_id alone inserts the whole string into the focused field; never spell text through computer_press_key. Background text is focus-neutral only when Cua proves one writable Accessibility target. Foreground delivery requires the user's visible-use authorization; never replay uncertain delivery; off-Space pixels are not live.`;
 
 /**
  * Attached to every null-window launch result, always rather than on
@@ -664,12 +664,15 @@ const MODIFIERS_PROPERTY = {
   },
 } as const;
 
-function withActionScreenshotSchema(schema: Record<string, unknown>): Record<string, unknown> {
+function withActionScreenshotSchema(
+  schema: Record<string, unknown>,
+  description: string = INCLUDE_ACTION_SCREENSHOT_PROPERTY.include_screenshot.description,
+): Record<string, unknown> {
   return {
     ...schema,
     properties: {
       ...(schema.properties as Record<string, unknown>),
-      ...INCLUDE_ACTION_SCREENSHOT_PROPERTY,
+      include_screenshot: { type: "boolean", description },
       wait_for_label: {
         type: "string",
         description: "Wait up to 2s for this label in the affected window before capture.",
@@ -1401,6 +1404,7 @@ function hoistElementWindowId<T extends { readonly windowId?: string | null }>(
 function withGuidanceOnResult(
   result: McpToolCallResult,
   guidance: string | undefined,
+  preferReceiptGuidance = false,
 ): McpToolCallResult {
   if (guidance === undefined) return result;
   const content = [...result.content];
@@ -1416,6 +1420,7 @@ function withGuidanceOnResult(
       // launch, a refusal with a branch) keeps it: the generic reminder
       // appends instead of overwriting, or the targeted fix dies here.
       const existing = typeof record.toolGuidance === "string" ? record.toolGuidance : undefined;
+      if (existing && preferReceiptGuidance) return result;
       content[index] = {
         type: "text",
         text: JSON.stringify({
@@ -2382,7 +2387,9 @@ export function makeAgentGatewayComputerTools(
             }),
           );
         }),
-        Effect.map((result) => withGuidanceOnResult(result, guidance)),
+        Effect.map((result) =>
+          withGuidanceOnResult(result, guidance, name === "computer_type_text"),
+        ),
       );
     };
 
@@ -2565,7 +2572,12 @@ export function makeAgentGatewayComputerTools(
       name,
       title,
       description,
-      withActionScreenshotSchema(inputSchema),
+      withActionScreenshotSchema(
+        inputSchema,
+        name === "computer_type_text" && dialect === "macos"
+          ? "Capture after typing. Confirmed background field edits omit it by default."
+          : undefined,
+      ),
       async (args, context) => {
         if (args.wait_for_label !== undefined) {
           if (!readStringArg(args, "wait_for_label")?.trim())
@@ -2585,9 +2597,32 @@ export function makeAgentGatewayComputerTools(
         ].includes(name)
           ? await withActionElementChanges(result, context)
           : result;
+        const confirmedFieldEdit =
+          name === "computer_type_text" &&
+          dialect === "macos" &&
+          args.delivery_mode !== "foreground" &&
+          (typeof args.label === "string" || typeof args.ref === "number") &&
+          result.delivery?.path === "cua-accessibility-background" &&
+          result.delivery.verified === "confirmed" &&
+          result.delivery.effect === "verified";
+        // Keep the receipt's next step consistent with the driver's readback.
+        const receipt = confirmedFieldEdit
+          ? {
+              ...observed,
+              toolGuidance:
+                "The macOS driver read back the requested text in the exact writable field. This verifies the edit. For a typing-only task, report it complete without another state read or screenshot.",
+            }
+          : observed;
+        if (
+          confirmedFieldEdit &&
+          args.include_screenshot === undefined &&
+          args.wait_for_label === undefined
+        ) {
+          return receipt;
+        }
         return "result" in outcome && args.wait_for_label === undefined
-          ? withObservation(context, observed, outcome.observation)
-          : observeAfterAction(args, observed, context);
+          ? withObservation(context, receipt, outcome.observation)
+          : observeAfterAction(args, receipt, context);
       },
       annotations,
     );
@@ -3637,7 +3672,7 @@ export function makeAgentGatewayComputerTools(
       requiresActiveTurn: true,
       definition: {
         name: "computer_get_state",
-        description: `Read controls and values. ${WINDOW_FOCUS_NOTE} Stable refs name individual elements for later actions. elementWindowId scopes a single-window listing. readOnlyText can contain labels. include_screenshot adds ${overviewScope} or the scoped window. ${SCREENSHOT_FRAME_NOTE} Narrow elementsTruncated/elementsOmitted with window_id or label_contains.`,
+        description: `Read controls and values for discovery.${dialect === "macos" ? " For typing into a known app and field, start with computer_type_text (bundle_id and label). A partial tree still provides usable refs for the listed fields." : ""} ${WINDOW_FOCUS_NOTE} Stable refs name individual elements for later actions. elementWindowId scopes a single-window listing. readOnlyText can contain labels. include_screenshot adds ${overviewScope} or the scoped window. ${SCREENSHOT_FRAME_NOTE} Narrow elementsTruncated/elementsOmitted with window_id or label_contains.`,
         inputSchema: {
           type: "object",
           properties: {
@@ -4831,7 +4866,9 @@ export function makeAgentGatewayComputerTools(
     observedActionEntry(
       "computer_type_text",
       "Type text",
-      `Insert text into a writable ref or exact label in window_id. On macOS use bundle_id with a known field label to resolve and type in one background call. window_id alone uses the focused field. Use computer_set_value for replacement. Semantic writes send no key events. ${KEYBOARD_TARGET_HINT} ${DELIVERY_HINT}`,
+      dialect === "macos"
+        ? `Insert text. Use bundle_id and exact label for a known field, or window_id and an observed writable ref. Background is the default even when foreground is allowed. A confirmed receipt completes the field check. window_id alone uses the focused field. Use computer_set_value for replacement. ${DELIVERY_HINT}`
+        : `Insert text. window_id alone uses the focused field. Use computer_set_value for replacement. ${KEYBOARD_TARGET_HINT} ${DELIVERY_HINT}`,
       {
         type: "object",
         properties: {
@@ -4842,9 +4879,14 @@ export function makeAgentGatewayComputerTools(
           ...textTargetProperties,
           ...(dialect === "macos"
             ? {
+                label: {
+                  type: "string",
+                  description: "Exact field label. With bundle_id, no prior observation is needed.",
+                },
                 bundle_id: {
                   type: "string",
-                  description: "Exact running app with a known field label.",
+                  description:
+                    "Exact running app. Use with label for background typing in one call.",
                 },
               }
             : {}),
