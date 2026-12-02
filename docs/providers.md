@@ -512,6 +512,11 @@ Antigravity shows native questions in the composer, including in Full Access. Fo
 sessions that identify Antigravity 1.5.0 or newer, steering sends the message to the active
 session and lets its child work continue. Older or unidentified runtimes use interrupt and queue.
 
+Antigravity gives the model only the smallest MCP tools that fit its per-session budget, so
+large Synara tools such as `synara_create_threads` can be left out. Antigravity sessions
+also get `synara_find_tools`, which returns any Synara tool's schema, and `synara_call_tool`,
+which calls it by name with the same permission and approval checks as a direct call.
+
 If a prompt fails with `ACP connection closed`, check the Antigravity CLI log for the same time.
 For a transport failure during a prompt, the local Synara server log records
 `antigravity.acp.prompt_transport_failed` with the available bytes on the Antigravity profile volume,
