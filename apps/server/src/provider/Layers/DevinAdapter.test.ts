@@ -54,6 +54,7 @@ import {
   pruneDevinToolCallTurnIds,
   resolveDevinAdapterTimeouts,
   resolveDevinOptionalTimeoutMs,
+  resolveDevinLiveSessionModelUid,
   resolveDevinStartModel,
   resolveDevinToolCallUpdatedTurnId,
   resolveRequestedModeId,
@@ -2389,6 +2390,125 @@ describe("resolveDevinStartModel", () => {
   });
 });
 
+describe("resolveDevinLiveSessionModelUid", () => {
+  // Shape mirrors the enum a live `devin acp` session advertises in its
+  // `model` config option (devin binary v3000.15.x): one `-medium` entry per
+  // family, a few bare uids, tier-baked exceptions, never a `-low` effort
+  // suffix — effort lives in the separate `thought_level` axis.
+  const LIVE_ENUM = [
+    "adaptive",
+    "swe-2-1-medium",
+    "swe-2-high",
+    "swe-2-flash-medium",
+    "claude-opus-5-5-medium",
+    "gpt-5-6-sol-medium",
+    "gpt-5-6-sol-high",
+    "glm-5-2",
+    "kimi-k2-6",
+    "fusion-claude-opus-5-5-medium-sidekick-swe-2-1-medium",
+  ];
+
+  it("resolves a sparse selection to the family's -medium enum entry", () => {
+    // The production failure: picking swe-2-flash without touching effort
+    // sent bare 'swe-2-flash', which the live enum rejects.
+    expect(
+      resolveDevinLiveSessionModelUid({
+        enumValues: LIVE_ENUM,
+        selection: { model: "swe-2-flash" },
+      }),
+    ).toBe("swe-2-flash-medium");
+  });
+
+  it("normalizes dotted canonical slugs to dash-form uids", () => {
+    expect(
+      resolveDevinLiveSessionModelUid({
+        enumValues: LIVE_ENUM,
+        selection: { model: "swe-2.1" },
+      }),
+    ).toBe("swe-2-1-medium");
+  });
+
+  it("never composes reasoning effort into the uid", () => {
+    // Regression for the live rejection of 'swe-2-1-low': effort is the
+    // separate thought_level axis, not part of the model uid.
+    expect(
+      resolveDevinLiveSessionModelUid({
+        enumValues: LIVE_ENUM,
+        selection: { model: "swe-2.1", options: { reasoningEffort: "low" } },
+      }),
+    ).toBe("swe-2-1-medium");
+  });
+
+  it("prefers an exact bare uid over suffix expansion", () => {
+    expect(
+      resolveDevinLiveSessionModelUid({
+        enumValues: LIVE_ENUM,
+        selection: { model: "glm-5-2" },
+      }),
+    ).toBe("glm-5-2");
+  });
+
+  it("falls back to the shortest family entry when no bare or -medium uid exists", () => {
+    // 'swe-2' has neither a bare uid nor '-medium'; its own entry is the
+    // tier-baked 'swe-2-high', and deeper sub-families ('swe-2-1-medium',
+    // 'swe-2-flash-medium') must not capture the match.
+    expect(
+      resolveDevinLiveSessionModelUid({
+        enumValues: LIVE_ENUM,
+        selection: { model: "swe-2" },
+      }),
+    ).toBe("swe-2-high");
+  });
+
+  it("honors an explicit variant pin present in the enum", () => {
+    expect(
+      resolveDevinLiveSessionModelUid({
+        enumValues: LIVE_ENUM,
+        selection: { model: "gpt-5.6-sol", options: { modelVariant: "gpt-5-6-sol-high" } },
+      }),
+    ).toBe("gpt-5-6-sol-high");
+  });
+
+  it("falls through to family resolution when the pinned variant is absent", () => {
+    expect(
+      resolveDevinLiveSessionModelUid({
+        enumValues: LIVE_ENUM,
+        selection: { model: "gpt-5.6-sol", options: { modelVariant: "gpt-5-6-sol-max" } },
+      }),
+    ).toBe("gpt-5-6-sol-medium");
+  });
+
+  it("honors an exact fusion pin", () => {
+    expect(
+      resolveDevinLiveSessionModelUid({
+        enumValues: LIVE_ENUM,
+        selection: {
+          model: "fusion",
+          options: { modelVariant: "fusion-claude-opus-5-5-medium-sidekick-swe-2-1-medium" },
+        },
+      }),
+    ).toBe("fusion-claude-opus-5-5-medium-sidekick-swe-2-1-medium");
+  });
+
+  it("returns undefined for a family the session does not offer", () => {
+    expect(
+      resolveDevinLiveSessionModelUid({
+        enumValues: LIVE_ENUM,
+        selection: { model: "nonexistent-family-9" },
+      }),
+    ).toBeUndefined();
+  });
+
+  it("returns undefined for an empty enum", () => {
+    expect(
+      resolveDevinLiveSessionModelUid({
+        enumValues: [],
+        selection: { model: "swe-2-flash" },
+      }),
+    ).toBeUndefined();
+  });
+});
+
 describe("buildDevinPromptMeta", () => {
   it("maps plan to plan and default to agent", () => {
     expect(buildDevinPromptMeta("plan")).toEqual({ mode: "plan" });
@@ -4604,6 +4724,7 @@ interface DevinFeatureRuntimeOptions {
   readonly setModel?: (model: string) => Effect.Effect<void, AcpErrors.AcpError>;
   readonly initializeResult?: Acp.InitializeResponse;
   readonly sessionSetupMeta?: Record<string, unknown>;
+  readonly configOptions?: ReadonlyArray<Acp.SessionConfigOption>;
 }
 
 interface DevinFeatureRuntimeCall {
@@ -4663,6 +4784,9 @@ function makeDevinFeatureRuntime(options: DevinFeatureRuntimeOptions = {}) {
       calls.push({ method: "setModel", model });
       return setModelBehavior(model);
     },
+    ...(options.configOptions !== undefined
+      ? { getConfigOptions: Effect.succeed(options.configOptions) }
+      : {}),
   } as AcpSessionRuntimeShape;
   return {
     runtime,
@@ -5230,6 +5354,140 @@ describe("Devin live model switch", () => {
     );
   });
 
+  it("resolves a sparse selection against the live session enum, not discovery uid naming", async () => {
+    // Production regression: picking swe-2-flash in the picker without
+    // touching effort sent bare 'swe-2-flash' (and effort-pinning sent
+    // 'swe-2-1-low'), both rejected by the live session enum. The enum uses
+    // per-family '-medium' entries and keeps effort on the separate
+    // thought_level axis.
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
+    const liveEnum = [
+      "adaptive",
+      "swe-2-1-medium",
+      "swe-2-high",
+      "swe-2-flash-medium",
+      "gpt-6-astra-medium",
+      "glm-5-2",
+    ];
+    const prompt = Effect.runSync(Deferred.make<Acp.PromptResponse>());
+    const handles = makeDevinFeatureRuntime({
+      prompt: () => Deferred.await(prompt),
+      configOptions: [
+        {
+          type: "select",
+          id: "model",
+          name: "Model",
+          currentValue: "swe-2-1-medium",
+          options: liveEnum.map((value) => ({ value, name: value })),
+        } as Acp.SessionConfigOption,
+      ],
+    });
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* DevinAdapter;
+        const threadId = ThreadId.makeUnsafe("thread-devin-sparse-enum-switch");
+        yield* adapter.startSession({
+          provider: "devin",
+          threadId,
+          runtimeMode: "full-access",
+          cwd: process.cwd(),
+          modelSelection: {
+            provider: "devin",
+            model: "swe-2.1",
+            options: { modelVariant: "swe-2-1-medium" },
+          },
+        });
+        yield* adapter.sendTurn({
+          threadId,
+          input: "switch models",
+          attachments: [],
+          modelSelection: {
+            provider: "devin",
+            model: "swe-2-flash",
+          },
+        });
+        yield* flushTimers();
+        expect(handles.calls.map((call) => call.method)).toEqual(["setModel", "prompt"]);
+        expect(handles.calls[0]).toMatchObject({ method: "setModel", model: "swe-2-flash-medium" });
+        yield* Deferred.succeed(prompt, { stopReason: "end_turn" } as Acp.PromptResponse);
+        yield* advanceTimers(100);
+        yield* adapter.stopSession(threadId);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          makeDevinAdapterTestLayer(
+            handles.runtime,
+            handles.completeProcessedEvent,
+            DEVIN_FEATURE_TEST_TIMEOUTS,
+          ),
+        ),
+      ),
+    );
+  });
+
+  it("fails closed when the live enum does not offer the requested family", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
+    const prompt = Effect.runSync(Deferred.make<Acp.PromptResponse>());
+    const handles = makeDevinFeatureRuntime({
+      prompt: () => Deferred.await(prompt),
+      configOptions: [
+        {
+          type: "select",
+          id: "model",
+          name: "Model",
+          currentValue: "swe-2-1-medium",
+          options: ["swe-2-1-medium", "swe-2-flash-medium"].map((value) => ({
+            value,
+            name: value,
+          })),
+        } as Acp.SessionConfigOption,
+      ],
+    });
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* DevinAdapter;
+        const threadId = ThreadId.makeUnsafe("thread-devin-enum-miss");
+        yield* adapter.startSession({
+          provider: "devin",
+          threadId,
+          runtimeMode: "full-access",
+          cwd: process.cwd(),
+          modelSelection: {
+            provider: "devin",
+            model: "swe-2.1",
+            options: { modelVariant: "swe-2-1-medium" },
+          },
+        });
+        const exit = yield* Effect.exit(
+          adapter.sendTurn({
+            threadId,
+            input: "switch models",
+            attachments: [],
+            modelSelection: {
+              provider: "devin",
+              model: "gpt-6-astra",
+            },
+          }),
+        );
+        expect(exit._tag).toBe("Failure");
+        expect(handles.calls).toEqual([]);
+        yield* Deferred.succeed(prompt, { stopReason: "end_turn" } as Acp.PromptResponse);
+        yield* adapter.stopSession(threadId);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          makeDevinAdapterTestLayer(
+            handles.runtime,
+            handles.completeProcessedEvent,
+            DEVIN_FEATURE_TEST_TIMEOUTS,
+          ),
+        ),
+      ),
+    );
+  });
+
   it("does not call setModel when the selection resolves to the active model", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(1_000);
@@ -5719,6 +5977,65 @@ describe("Devin independent model config axes", () => {
       ["thought_level", "high"],
       ["speed", "ultrafast"],
     ]);
+  });
+
+  it("maps a valid legacy reasoningEffort onto the thought_level axis", async () => {
+    // Non-fusion selections persist effort as generic 'reasoningEffort'; the
+    // live session only understands thought_level. A valid legacy value must
+    // apply through that axis instead of being silently dropped.
+    const writes: Array<[string, string]> = [];
+    const runtime = {
+      getConfigOptions: Effect.succeed([
+        {
+          id: "thought_level",
+          type: "select",
+          currentValue: "max",
+          options: ["low", "medium", "high", "xhigh", "max"].map((value) => ({ value })),
+        },
+      ] as never),
+      setConfigOption: (configId: string, value: string) =>
+        Effect.sync(() => {
+          writes.push([configId, value]);
+          return { configOptions: [] };
+        }),
+    } as never;
+
+    await Effect.runPromise(
+      applyDevinModelConfigOptions({
+        runtime,
+        options: { reasoningEffort: "low" },
+        operation: "test",
+      }),
+    );
+    expect(writes).toEqual([["thought_level", "low"]]);
+  });
+
+  it("prefers explicit thought_level over legacy reasoningEffort", async () => {
+    const writes: Array<[string, string]> = [];
+    const runtime = {
+      getConfigOptions: Effect.succeed([
+        {
+          id: "thought_level",
+          type: "select",
+          currentValue: "max",
+          options: ["low", "medium", "high", "xhigh", "max"].map((value) => ({ value })),
+        },
+      ] as never),
+      setConfigOption: (configId: string, value: string) =>
+        Effect.sync(() => {
+          writes.push([configId, value]);
+          return { configOptions: [] };
+        }),
+    } as never;
+
+    await Effect.runPromise(
+      applyDevinModelConfigOptions({
+        runtime,
+        options: { thought_level: "high", reasoningEffort: "low" },
+        operation: "test",
+      }),
+    );
+    expect(writes).toEqual([["thought_level", "high"]]);
   });
 
   it("rejects values the live session does not advertise", async () => {

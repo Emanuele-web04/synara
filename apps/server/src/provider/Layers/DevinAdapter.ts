@@ -45,6 +45,7 @@ import {
 import {
   DEVIN_SPEED_VALUES,
   DEVIN_THOUGHT_LEVEL_VALUES,
+  isDevinThoughtLevel,
   resolveCanonicalDevinPairingVariant,
 } from "@synara/shared/devinFusionPairing";
 import {
@@ -1593,6 +1594,41 @@ function buildDevinPromptParts(input: {
 // through the shared resolver. Concrete variants, selection slugs, and explicit
 // config remain candidates; reasoning-effort labels are never used as model
 // identifiers.
+// The live session's `model` config enum is authoritative for in-session
+// switches and it is NOT composable by rule: most families carry exactly one
+// entry ('swe-2-1-medium'), some are bare ('glm-5-2'), some bake a tier
+// ('swe-2-high'), and reasoning effort is never part of the uid — it lives in
+// the separate 'thought_level' axis. Discovery-derived uids like 'swe-2-1-low'
+// are spawn-time naming and the enum rejects them.
+export function resolveDevinLiveSessionModelUid(input: {
+  readonly enumValues: ReadonlyArray<string>;
+  readonly selection: { readonly model: string; readonly options?: DevinModelOptions | undefined };
+}): string | undefined {
+  const { enumValues, selection } = input;
+  if (enumValues.length === 0) return undefined;
+  const explicitVariant = trimOrNull(selection.options?.modelVariant);
+  if (explicitVariant !== null && enumValues.includes(explicitVariant)) {
+    return explicitVariant;
+  }
+  // Canonical slugs keep dots in the version position ('swe-2.1',
+  // 'gpt-5.6-sol'); enum uids are dash-only ('swe-2-1-medium').
+  const uidFamily = selection.model.replaceAll(".", "-");
+  if (enumValues.includes(uidFamily)) {
+    return uidFamily;
+  }
+  const mediumUid = `${uidFamily}-medium`;
+  if (enumValues.includes(mediumUid)) {
+    return mediumUid;
+  }
+  // Remaining family members share the '<family>-' prefix. Shorter uids are
+  // the base variants of the family itself; longer ones belong to deeper
+  // sub-families ('swe-2-flash-…' is not a variant of plain 'swe-2').
+  const candidates = enumValues
+    .filter((value) => value.startsWith(`${uidFamily}-`))
+    .sort((left, right) => left.length - right.length);
+  return candidates[0];
+}
+
 export function resolveDevinStartModel<E, R>(input: {
   readonly explicitModel: string | undefined;
   readonly modelSelection:
@@ -1716,7 +1752,14 @@ export function applyDevinModelConfigOptions(input: {
   readonly operation: string;
 }): Effect.Effect<void, ProviderAdapterValidationError> {
   return Effect.gen(function* () {
-    const explicitThoughtLevel = trimOrNull(input.options?.thought_level);
+    // Legacy and non-fusion selections persist effort as generic
+    // 'reasoningEffort'; Devin keeps effort on the thought_level axis, so a
+    // valid legacy value is honored through the same axis rather than silently
+    // dropped. Explicit thought_level always wins.
+    const legacyEffort = trimOrNull(input.options?.reasoningEffort);
+    const explicitThoughtLevel =
+      trimOrNull(input.options?.thought_level) ??
+      (legacyEffort !== null && isDevinThoughtLevel(legacyEffort) ? legacyEffort : null);
     const explicitSpeed = trimOrNull(input.options?.speed);
     const desired = [
       ["thought_level", explicitThoughtLevel],
@@ -4381,19 +4424,45 @@ export function makeDevinAdapter(
         // unchanged per-turn selections cost no RPC. Failure is explicit: the
         // turn never silently runs on the wrong model.
         if (turnModelSelection !== undefined) {
-          const resolvedTurnModel = yield* resolveDevinStartModel({
-            explicitModel: undefined,
-            modelSelection: turnModelSelection,
-            discoverModels: () =>
-              discoverDevinModels(ctx.discoveryBinaryPath, {
-                ...(ctx.session.providerInstanceId
-                  ? { instanceId: ctx.session.providerInstanceId }
-                  : {}),
-                ...(Object.keys(ctx.discoveryEnvironment).length > 0
-                  ? { environment: ctx.discoveryEnvironment }
-                  : {}),
-              }),
-          });
+          // The live session enum is the only authority on what a switch may
+          // resolve to; discovery-derived uids use spawn-time naming the enum
+          // rejects. Fall back to discovery resolution only when the session
+          // does not advertise a model enum at all (older devin binaries).
+          const liveConfigOptions = yield* ctx.acp.getConfigOptions.pipe(
+            Effect.catch(() => Effect.succeed([] as ReadonlyArray<Acp.SessionConfigOption>)),
+          );
+          const liveModelOption = liveConfigOptions.find((candidate) => candidate.id === "model");
+          const liveEnumValues =
+            liveModelOption !== undefined ? collectSessionConfigOptionValues(liveModelOption) : [];
+          const liveResolved =
+            liveEnumValues.length > 0
+              ? resolveDevinLiveSessionModelUid({
+                  enumValues: liveEnumValues,
+                  selection: turnModelSelection,
+                })
+              : undefined;
+          if (liveEnumValues.length > 0 && liveResolved === undefined) {
+            return yield* new ProviderAdapterValidationError({
+              provider: PROVIDER,
+              operation: "sendTurn",
+              issue: `Devin does not offer model '${turnModelSelection.model}' in this session's live model list. Start a new thread to use this model.`,
+            });
+          }
+          const resolvedTurnModel =
+            liveResolved ??
+            (yield* resolveDevinStartModel({
+              explicitModel: undefined,
+              modelSelection: turnModelSelection,
+              discoverModels: () =>
+                discoverDevinModels(ctx.discoveryBinaryPath, {
+                  ...(ctx.session.providerInstanceId
+                    ? { instanceId: ctx.session.providerInstanceId }
+                    : {}),
+                  ...(Object.keys(ctx.discoveryEnvironment).length > 0
+                    ? { environment: ctx.discoveryEnvironment }
+                    : {}),
+                }),
+            }));
           if (resolvedTurnModel !== undefined && resolvedTurnModel !== ctx.activeNativeModel) {
             yield* ctx.acp.setModel(resolvedTurnModel).pipe(
               Effect.mapError(
