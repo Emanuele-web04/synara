@@ -33,6 +33,7 @@ import type { ServerConfigShape } from "../config.ts";
 import type { GitCoreShape } from "../git/Services/GitCore.ts";
 import type { OrchestrationEngineShape } from "../orchestration/Services/OrchestrationEngine.ts";
 import type { ProjectionSnapshotQueryShape } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
+import type { ProjectionTurnRepositoryShape } from "../persistence/Services/ProjectionTurns.ts";
 import type { ProviderDiscoveryServiceShape } from "../provider/Services/ProviderDiscoveryService.ts";
 import { runWorktreeSetupScript } from "../worktreeSetup.ts";
 import {
@@ -51,6 +52,8 @@ import {
   makeAgentCreationIds,
   stableGatewayDigest,
 } from "./creationUtils.ts";
+import { activeThreadGoal } from "../provider/goalMode.ts";
+import { MAX_GATEWAY_RESUME_CHAIN, gatewayWakeOperationId } from "./gatewayWake.ts";
 import { mcpToolResultError, mcpToolResultJson, type McpToolCallResult } from "./protocol.ts";
 import {
   AgentGatewayTargetError,
@@ -61,6 +64,11 @@ import { ToolInputError, errorText } from "./toolInput.ts";
 import { GatewayToolError, gatewayToolErrorResult } from "./toolRuntime.ts";
 
 const CREATION_REPLAY_WAIT_MS = 60_000;
+/** Told to the creator with the result, because whether a wave resumes it varies per turn. */
+export const CREATOR_RESUME_NEXT =
+  "Synara resumes this thread with the results once every initial run has finished. Do not wait or poll: finish any other work, then end your turn. Call synara_wait_for_threads only if this same turn must use the results.";
+export const CREATOR_WAIT_NEXT =
+  "This thread will not be resumed for these runs. When their results are required, wait with synara_wait_for_threads until allTerminal.";
 
 function interactionModeForGatewayTarget(target: ModelSelection): ProviderInteractionMode {
   if (target.provider === "opencode" && target.options?.agent === "plan") {
@@ -162,6 +170,8 @@ interface CreationCoordinatorDependencies {
   readonly git: GitCoreShape;
   readonly providerDiscovery: ProviderDiscoveryServiceShape;
   readonly operationRepository: AgentGatewayOperationRepositoryShape;
+  /** Lets a turn started by a wake arm the next one; without it only human turns can. */
+  readonly projectionTurns?: Pick<ProjectionTurnRepositoryShape, "getByTurnId">;
   readonly externalMcpRepository?: ExternalMcpRepositoryShape;
   readonly serverConfig: ServerConfigShape;
   readonly loadProviderAvailabilities: Effect.Effect<
@@ -284,6 +294,7 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
     git,
     providerDiscovery,
     operationRepository,
+    projectionTurns,
     externalMcpRepository,
     serverConfig,
     loadProviderAvailabilities,
@@ -317,6 +328,35 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
             if (entry.users === 0 && locks.get(key) === entry) locks.delete(key);
           }),
         ),
+    );
+
+  // How many automatic resumes led to this turn without a human message in between.
+  // An unknown link counts as the limit, so a chain that cannot be verified stops.
+  const resumeChainLength = (callerThreadId: ThreadId, callerTurnId: string) =>
+    Effect.gen(function* () {
+      if (!projectionTurns) return 0;
+      let turnId = callerTurnId;
+      for (let length = 0; length < MAX_GATEWAY_RESUME_CHAIN; length += 1) {
+        const turn = Option.getOrUndefined(
+          yield* projectionTurns.getByTurnId({
+            threadId: callerThreadId,
+            turnId: TurnId.makeUnsafe(turnId),
+          }),
+        );
+        const operationId = gatewayWakeOperationId(turn?.pendingMessageId);
+        if (operationId === null) return length;
+        const operation = yield* operationRepository.getById(operationId);
+        if (operation === null || operation.callerTurnId === null) return MAX_GATEWAY_RESUME_CHAIN;
+        turnId = operation.callerTurnId;
+      }
+      return MAX_GATEWAY_RESUME_CHAIN;
+    }).pipe(
+      // Creation never fails on this lookup: an unreadable chain simply does not arm.
+      Effect.catch((error) =>
+        Effect.logWarning("gateway resume chain lookup failed", { callerThreadId, error }).pipe(
+          Effect.as(MAX_GATEWAY_RESUME_CHAIN),
+        ),
+      ),
     );
 
   const awaitCreationReplay = (
@@ -531,30 +571,49 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
         );
       }
       let resumeContextJson: string | undefined;
-      if (input.resumeCreatorOnComplete) {
-        // Only a fresh human request can arm a follow-up. An automatically
-        // resumed turn can delegate and wait, but cannot recursively rearm itself.
-        if (
-          !caller ||
-          !("modelSelection" in caller) ||
-          caller.latestHumanMessageAt == null ||
-          caller.latestHumanMessageAt !== caller.latestUserMessageAt ||
-          caller.latestTurn === null ||
-          caller.latestHumanMessageAt > caller.latestTurn.requestedAt
-        ) {
+      // A batch a local thread creates for itself resumes that thread by default.
+      // Hub work, external integrations and other computers keep their own delivery.
+      const creatorOwned = context.kind === "provider-session" && !context.remoteCaller;
+      // Asking only for passive delivery keeps its meaning: the result waits for the next turn.
+      const passiveOnly = input.threads.some((spec) => spec.notifyCreatorOnComplete === true);
+      // An active goal restarts the creator after every turn, so ending the turn early
+      // would only spin it until the batch finishes; it waits within its turn instead.
+      const goalDriven =
+        caller != null && "modelSelection" in caller && Boolean(activeThreadGoal(caller)?.trim());
+      if (input.resumeCreatorOnComplete ?? (creatorOwned && !passiveOnly && !goalDriven)) {
+        // A fresh human request arms a follow-up. A turn that a follow-up started may
+        // arm the next one until the chain reaches its limit; any other turn waits.
+        const local = caller && "modelSelection" in caller ? caller : null;
+        const humanStarted =
+          local !== null &&
+          local.latestHumanMessageAt != null &&
+          local.latestHumanMessageAt === local.latestUserMessageAt &&
+          local.latestTurn !== null &&
+          local.latestHumanMessageAt <= local.latestTurn.requestedAt;
+        const chainLength =
+          local === null || humanStarted || callerTurnId === null
+            ? 0
+            : yield* resumeChainLength(local.id, callerTurnId);
+        const armable =
+          humanStarted || (chainLength > 0 && chainLength < MAX_GATEWAY_RESUME_CHAIN)
+            ? local
+            : null;
+        if (armable) {
+          resumeContextJson = JSON.stringify({
+            provider: armable.modelSelection.provider,
+            instanceId: armable.modelSelection.instanceId,
+            runtimeMode: armable.runtimeMode,
+            latestUserMessageAt: armable.latestUserMessageAt,
+          });
+        } else if (input.resumeCreatorOnComplete) {
+          // The default falls back to waiting; only an explicit request is refused.
           return yield* Effect.fail(
             new GatewayToolError(
               "capability_denied",
-              "Asynchronous continuation can only be armed by the current human-started turn.",
+              "Asynchronous continuation can only be armed by a human-started turn or by a turn it resumed, within the resume limit.",
             ),
           );
         }
-        resumeContextJson = JSON.stringify({
-          provider: caller.modelSelection.provider,
-          instanceId: caller.modelSelection.instanceId,
-          runtimeMode: caller.runtimeMode,
-          latestUserMessageAt: caller.latestUserMessageAt,
-        });
       }
       if (
         authorizeManagedGoalCreation &&
@@ -1368,6 +1427,13 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
             createdCount: results.length,
             threadIds: results.map((entry) => entry.threadId),
             threads: results,
+            ...(creatorOwned
+              ? {
+                  completion: resumeContextJson
+                    ? { resumesCreator: true, next: CREATOR_RESUME_NEXT }
+                    : { resumesCreator: false, next: CREATOR_WAIT_NEXT },
+                }
+              : {}),
           } satisfies SynaraCreateThreadsResult;
           const promptByThreadId = new Map(
             createdThreads.map((entry) => [entry.ids.threadId, entry.spec.prompt]),

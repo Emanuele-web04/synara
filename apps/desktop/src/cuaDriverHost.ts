@@ -70,6 +70,7 @@ interface Generation {
   child: ChildProcess;
   socket: string;
   session: string;
+  scrollGeneration: string;
   exited: Promise<void>;
   didExit: boolean;
   retired: boolean;
@@ -1327,7 +1328,24 @@ export class CuaDriverHost {
           cancelledBeforeDispatch = !dispatched;
           throw new Error("Cancelled before dispatch.");
         }
-        const args = input && typeof input === "object" && !Array.isArray(input) ? input : {};
+        let args: Record<string, unknown> =
+          input && typeof input === "object" && !Array.isArray(input)
+            ? (input as Record<string, unknown>)
+            : {};
+        if (
+          name === "invoke_menu" &&
+          (!foregroundDelivery ||
+            process.platform !== "darwin" ||
+            (this.observedNativeRevision ?? 0) < 42 ||
+            args.window_id !== undefined)
+        ) {
+          const {
+            foreground_menu_bundle: _bundle,
+            foreground_restore_window: _restore,
+            ...menu
+          } = args;
+          args = menu;
+        }
         let browserSessionId: string | undefined;
         if (isBrowser && label) {
           // The transport owner must be a live proxy session for the driver's
@@ -1397,6 +1415,26 @@ export class CuaDriverHost {
             generation.browserInputControl,
           );
           if (refusal) return refusal;
+        }
+        // Old drivers ignore unknown scroll arguments, and snapshot IDs restart
+        // in each process. Compare with the generation receiving this call.
+        if (
+          name === "scroll" &&
+          (args.require_visible_scroll_area === true ||
+            args._synara_scroll_generation !== undefined)
+        ) {
+          if (
+            process.platform !== "darwin" ||
+            (this.observedNativeRevision ?? 0) < 41 ||
+            args._synara_scroll_generation !== generation.scrollGeneration
+          )
+            return {
+              ok: false,
+              effect: "not-dispatched",
+              error: "This driver cannot verify the original scroll observation.",
+            };
+          args = { ...args };
+          delete args._synara_scroll_generation;
         }
         if (!this.inputMonitorAvailable(name, input)) return this.inputMonitorUnavailableReply();
         if (mutation || modelObservation) {
@@ -1524,6 +1562,16 @@ export class CuaDriverHost {
           `refused stale ${name} read (desktop epoch ${admittedDesktopEpoch} -> ${this.desktopEpoch})`,
         );
         return this.desktopPauseReply();
+      }
+      if (
+        name === "get_window_state" &&
+        process.platform === "darwin" &&
+        (this.observedNativeRevision ?? 0) >= 41 &&
+        reply.ok &&
+        !reply.result?.isError &&
+        reply.result?.structuredContent
+      ) {
+        reply.result.structuredContent._synara_scroll_generation = generation.scrollGeneration;
       }
       if (isBrowser && task && reply.ok && !reply.result?.isError)
         this.rememberBrowserTarget(input, reply.result, task);
@@ -2063,6 +2111,7 @@ export class CuaDriverHost {
         child,
         socket: endpoint,
         session: `synara-${randomUUID()}`,
+        scrollGeneration: randomUUID(),
         exited,
         didExit: false,
         retired: false,

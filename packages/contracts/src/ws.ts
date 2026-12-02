@@ -32,9 +32,11 @@ import { ServerDesktopUpdateInput } from "./desktopUpdate";
 import { EditorDebugStartInput, EditorDebugActionInput, EditorDebugPollInput } from "./editorDebug";
 import { EditorIntelligenceInput } from "./editorIntelligence";
 import {
+  FindProjectImportSessionsInput,
   LoadProjectImportHistoryInput,
   ImportProjectInput,
   ListProjectImportsInput,
+  ListProjectImportThreadsInput,
 } from "./projectImport";
 import {
   boundedTrimmedNonEmptyString,
@@ -296,6 +298,8 @@ import {
   McpConnectorConnectInput,
   McpConnectorDisconnectInput,
   McpConnectorResolveProposalInput,
+  McpConnectorGetProposalInput,
+  McpConnectorCompleteAuthorizationInput,
 } from "./mcpConnectors";
 import {
   GitHubProjectProvisionInput,
@@ -445,6 +449,8 @@ export const WS_METHODS = {
   serverListMcpConnectors: "server.listMcpConnectors",
   serverListMcpConnectorProposals: "server.listMcpConnectorProposals",
   serverResolveMcpConnectorProposal: "server.resolveMcpConnectorProposal",
+  serverGetMcpConnectorProposal: "server.getMcpConnectorProposal",
+  serverCompleteMcpConnectorAuthorization: "server.completeMcpConnectorAuthorization",
   serverConnectMcpConnector: "server.connectMcpConnector",
   serverDisconnectMcpConnector: "server.disconnectMcpConnector",
   serverGetMcpConnectorSetup: "server.getMcpConnectorSetup",
@@ -653,6 +659,11 @@ const WebSocketRequestBody = Schema.Union([
   tagRequestBody(ORCHESTRATION_WS_METHODS.importThread, OrchestrationImportThreadInput),
   tagRequestBody(ORCHESTRATION_WS_METHODS.settleTurnDispatch, OrchestrationSettleTurnDispatchInput),
   tagRequestBody(ORCHESTRATION_WS_METHODS.listProjectImports, ListProjectImportsInput),
+  tagRequestBody(ORCHESTRATION_WS_METHODS.listProjectImportThreads, ListProjectImportThreadsInput),
+  tagRequestBody(
+    ORCHESTRATION_WS_METHODS.findProjectImportSessions,
+    FindProjectImportSessionsInput,
+  ),
   tagRequestBody(ORCHESTRATION_WS_METHODS.importProject, ImportProjectInput),
   tagRequestBody(ORCHESTRATION_WS_METHODS.loadProjectImportHistory, LoadProjectImportHistoryInput),
   tagRequestBody(
@@ -826,6 +837,11 @@ const WebSocketRequestBody = Schema.Union([
   tagRequestBody(WS_METHODS.serverListMcpConnectors, Schema.Struct({})),
   tagRequestBody(WS_METHODS.serverListMcpConnectorProposals, Schema.Struct({})),
   tagRequestBody(WS_METHODS.serverResolveMcpConnectorProposal, McpConnectorResolveProposalInput),
+  tagRequestBody(WS_METHODS.serverGetMcpConnectorProposal, McpConnectorGetProposalInput),
+  tagRequestBody(
+    WS_METHODS.serverCompleteMcpConnectorAuthorization,
+    McpConnectorCompleteAuthorizationInput,
+  ),
   Schema.Union([
     tagRequestBody(WS_METHODS.serverConnectMcpConnector, McpConnectorConnectInput.members[0]),
     tagRequestBody(WS_METHODS.serverConnectMcpConnector, McpConnectorConnectInput.members[1]),

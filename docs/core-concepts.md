@@ -380,6 +380,9 @@ command receipt after restart, it pauses with a transcript notice. Turn it
 on again to resume. Turning it off cancels pending watch decisions, and closed PRs stop
 being watched. Stable does not start this watcher or accept its RPC operations.
 
+Starting a Side chat copies the source chat’s completed user and assistant messages on the host,
+including attachment references and messages outside the current chat window.
+
 Sidechats keep the source chat's project, folder, branch, and Local/Worktree environment. Their
 empty view shows the composer without the new-chat welcome screen or independent project, folder,
 branch, Local/Worktree, or Temporary controls.
@@ -425,6 +428,15 @@ Every item offers three actions:
   Code review. Asking again reopens the item's live sidechat; `mod+alt+s` toggles it and Escape closes
   it. In a chat thread's pull request panel, Ask uses that thread's own sidechat instead.
 - **Open on GitHub**.
+
+Projects whose preferred remote is on GitLab also list that project's issues, read-only, through
+the GitLab CLI (`glab`) and its saved login for the remote's host. Use
+`glab auth login --hostname <host>` to configure the login. A remote counts as GitLab on GitLab.com,
+on a host named after GitLab (`gitlab.example.com`), or on any other host `glab auth status` is
+signed in to. A GitLab issue shows its title, description, labels, and an **Open in GitLab** link.
+Comments stay in GitLab, and pinning is available for GitHub items. If a repository is unavailable,
+the inbox warns about it and continues to show available items. Use `gh auth login` to configure the
+GitHub CLI. GitLab merge requests remain in GitLab.
 
 ## Environments
 

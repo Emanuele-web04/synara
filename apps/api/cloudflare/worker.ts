@@ -273,6 +273,43 @@ function refreshNotAttempted(): Response {
   );
 }
 
+async function forwardToContainer(
+  request: Request,
+  headers: Headers,
+  namespace: Cloudflare.Env["ACCOUNT_API"],
+) {
+  let response: Response;
+  try {
+    // Keep the process-local rate limits shared and create a fresh stub after a failure.
+    response = await namespace.getByName("account-api").fetch(new Request(request, { headers }));
+  } catch (error) {
+    if (typeof error === "object" && error !== null) {
+      if ("overloaded" in error && error.overloaded === true) return "durable_object_overloaded";
+      if ("retryable" in error && error.retryable === true) return "durable_object_retryable";
+    }
+    return "durable_object_error";
+  }
+
+  // The SDK can return raw errors. Preserve application JSON, streams and upgrades.
+  const contentType = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
+  if (contentType !== "text/plain") return response;
+  switch (response.status) {
+    case 429:
+    case 503:
+      void response.body?.cancel().catch(() => {});
+      return response.status === 429 ? "container_throttled" : "container_unavailable";
+    case 500: {
+      // @cloudflare/containers 0.3.7 turns a lost TCP connection into this fixed response.
+      const detail = await response.text().catch(() => undefined);
+      if (detail === "Container suddenly disconnected, try again") return "container_disconnected";
+      if (detail?.startsWith("Failed to start container:")) return "container_startup_error";
+      return "container_proxy_error";
+    }
+    default:
+      return response;
+  }
+}
+
 export default {
   async fetch(request, env) {
     const headers = new Headers(request.headers);
@@ -291,28 +328,24 @@ export default {
     headers.delete("x-synara-migration-secret");
     headers.delete("x-synara-client-ip");
     if (ip && isIP(ip)) headers.set("x-forwarded-for", ip);
-    try {
-      // One instance preserves the API's existing process-local rate limits.
-      const response = await env.ACCOUNT_API.getByName("account-api").fetch(
-        new Request(request, { headers }),
-      );
-      // The SDK can return raw transport/startup errors instead of throwing.
-      // Preserve application JSON errors, streams and WebSocket upgrades verbatim.
-      const contentType = response.headers
-        .get("content-type")
-        ?.split(";", 1)[0]
-        ?.trim()
-        .toLowerCase();
-      if ((response.status === 500 || response.status === 429) && contentType === "text/plain")
-        throw new Error("Account container transport is unavailable");
-      return response;
-    } catch {
-      // Startup failures can contain connection details; never log raw errors.
-      console.error("[account-api] Container unavailable");
-      return Response.json(
-        { error: "internal_error", message: "Account service temporarily unavailable" },
-        { status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "5" } },
-      );
+    let result = await forwardToContainer(request, headers, env.ACCOUNT_API);
+    // Delivery can be uncertain. Replay only reads, and keep upgrades single-attempt.
+    if (
+      (result === "durable_object_retryable" || result === "container_disconnected") &&
+      (request.method === "GET" || request.method === "HEAD") &&
+      !request.headers.has("upgrade") &&
+      !request.signal.aborted
+    ) {
+      console.warn("[account-api] Retrying container request", { failure: result });
+      result = await forwardToContainer(request, headers, env.ACCOUNT_API);
     }
+    if (typeof result !== "string") return result;
+
+    // Startup and proxy failures can contain connection details.
+    console.error("[account-api] Container unavailable", { failure: result });
+    return Response.json(
+      { error: "internal_error", message: "Account service temporarily unavailable" },
+      { status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "5" } },
+    );
   },
 } satisfies ExportedHandler<Cloudflare.Env & { MIGRATION_PROXY_SECRET?: string }>;

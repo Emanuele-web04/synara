@@ -79,6 +79,7 @@ import { PullRequestAutoFixRepositoryLive } from "./persistence/Layers/PullReque
 import { PullRequestAutoFixServiceLive } from "./pullRequestAutoFix/Layers/PullRequestAutoFixService";
 import { ComposerPredictionServiceLive } from "./composerPrediction/Layers/ComposerPredictionService";
 import { GitHubInboxServiceLive } from "./githubInbox/Layers/GitHubInboxService";
+import { GitLabCliLive } from "./git/Layers/GitLabCli";
 import { ProviderHealthLive } from "./provider/Layers/ProviderHealth";
 import { makeServerProviderLayer } from "./provider/runtimeLayer";
 import { RemoteSessionRegistryLive } from "./remoteSessions/sessionRegistry";
@@ -304,6 +305,7 @@ export function makeServerRuntimeServicesLayer(
   // service shares them so detail reads and mutations stay consistent with the list.
   const githubInboxServiceLayer = GitHubInboxServiceLive.pipe(
     Layer.provideMerge(GitLayerLive),
+    Layer.provideMerge(GitLabCliLive),
     Layer.provideMerge(ProjectPullRequestPinsLive),
     Layer.provideMerge(OrchestrationLayerLive),
     Layer.provideMerge(ServerSettingsLive),

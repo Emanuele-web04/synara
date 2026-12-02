@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { SYNARA_PACKAGED_DESKTOP_FLAVORS } from "@synara/shared/desktopIdentity";
 import { desktopIconAssetPaths } from "./lib/brand-assets.ts";
+import { createDesktopArtifactIdentity } from "./lib/desktop-artifact-identity.ts";
 
 import {
   createDesktopPlatformBuildConfig,
@@ -57,6 +58,39 @@ describe("createDesktopPlatformBuildConfig", () => {
     });
     assert.equal(linux.linux?.executableName, "synara-remote");
     assert.deepStrictEqual(linux.linux?.desktop, { entry: { StartupWMClass: "synara-remote" } });
+  });
+
+  it("aligns each Linux flavor's executable, desktop entry class and Electron desktopName", () => {
+    // GNOME on Wayland matches a window's app_id (desktopName without `.desktop`) to the
+    // desktop entry's file name or StartupWMClass; a mismatch draws a generic icon.
+    const expected = {
+      production: "synara",
+      canary: "synara-canary",
+      cua: "synara-cua",
+      beta: "synara-beta",
+      remote: "synara-remote",
+    } as const;
+    assert.deepStrictEqual(
+      Object.keys(expected).toSorted(),
+      SYNARA_PACKAGED_DESKTOP_FLAVORS.toSorted(),
+    );
+    for (const flavor of SYNARA_PACKAGED_DESKTOP_FLAVORS) {
+      const name = expected[flavor];
+      const config = createDesktopPlatformBuildConfig({
+        platform: "linux",
+        target: "AppImage",
+        flavor,
+      });
+      assert.equal(config.linux?.executableName, name);
+      assert.deepStrictEqual(config.linux?.desktop, { entry: { StartupWMClass: name } });
+      const identity = createDesktopArtifactIdentity({ platform: "linux", flavor });
+      assert.equal(identity.packageMetadata.desktopName, `${name}.desktop`);
+    }
+    assert.equal(
+      createDesktopPlatformBuildConfig({ platform: "linux", target: "AppImage" }).linux
+        ?.executableName,
+      "synara",
+    );
   });
 
   it("prunes unused Electron locales to the supported UI locales", () => {

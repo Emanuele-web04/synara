@@ -23,6 +23,12 @@ export function createDesktopArtifactIdentity(input: {
       name: `synara-desktop${suffix}`,
       productName: identity.displayName,
       synaraDesktopFlavor: input.flavor,
+      // Electron takes the Wayland app_id and X11 WM_CLASS from desktopName. Pin it to the
+      // Linux executable/desktop-entry/StartupWMClass name instead of the slug Electron
+      // derives from productName, so GNOME can match the window to this flavor's entry.
+      ...(input.platform === "linux"
+        ? { desktopName: `${identity.userDataDirectoryName}.desktop` }
+        : {}),
     },
     buildConfig: {
       appId: identity.bundleId,
