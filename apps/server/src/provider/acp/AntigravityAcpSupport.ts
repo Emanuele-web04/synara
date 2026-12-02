@@ -32,7 +32,7 @@ import {
 
 export interface AntigravityAcpRuntimeSettings {
   readonly binaryPath?: string;
-  readonly environment?: Readonly<Record<string, string>>;
+  readonly baseEnvironment?: NodeJS.ProcessEnv;
 }
 
 export interface AntigravityAcpRuntimeInput extends Omit<
@@ -86,7 +86,7 @@ export function buildAntigravityAcpSpawnInput(
   cwd: string,
   additionalDirectories: ReadonlyArray<string> = [],
 ): AcpSpawnInput {
-  const baseEnv = { ...process.env, ...settings?.environment };
+  const baseEnv = settings?.baseEnvironment ?? process.env;
   return {
     command: settings?.binaryPath?.trim() || "agy",
     args: [
@@ -287,10 +287,10 @@ export const makeAntigravityAcpRuntime = (
         spawn,
         authPolicy: "on-demand",
         resolveAuthMethodId: (initializeResult) =>
-          resolveAntigravityAcpAuthMethodId(initializeResult, {
-            ...process.env,
-            ...input.antigravitySettings?.environment,
-          }),
+          resolveAntigravityAcpAuthMethodId(
+            initializeResult,
+            input.antigravitySettings?.baseEnvironment ?? process.env,
+          ),
         normalizeIncomingMessage: (message) =>
           normalizeAntigravityToolCallUpdate(message, serverNames),
       }).pipe(
