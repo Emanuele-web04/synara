@@ -55,7 +55,10 @@ import {
   resolveRightDockPaneIcon,
   resolveRightDockPaneLabel,
 } from "./rightDockPaneMeta";
-import { useDesktopTopBarWindowControlsGutterClassName } from "~/hooks/useDesktopTopBarGutter";
+import {
+  useDesktopTopBarTrafficLightGutterClassName,
+  useDesktopTopBarWindowControlsGutterClassName,
+} from "~/hooks/useDesktopTopBarGutter";
 import { useTranslation } from "~/i18n";
 
 // Pane kinds whose content has a natural width, opened at that size rather than
@@ -192,6 +195,10 @@ export function RightDock(props: RightDockProps) {
   // fixed Windows caption cluster — reserve the same gutter the chat header uses.
   const desktopTopBarWindowControlsGutterClassName =
     useDesktopTopBarWindowControlsGutterClassName();
+  // Called outside the dock's own SidebarProvider, so this reads the left sidebar: a
+  // maximized dock spans the chat column and reaches the window's left edge once the
+  // left sidebar is collapsed, where its tabs would sit under the macOS traffic lights.
+  const desktopTopBarTrafficLightGutterClassName = useDesktopTopBarTrafficLightGutterClassName();
 
   const keepMountedPaneIds = useKeepMountedPaneIds(props.state.panes, activePane);
   // Measure the shell for the initial width; a saved resize takes precedence on
@@ -369,6 +376,7 @@ export function RightDock(props: RightDockProps) {
               CHAT_SURFACE_HEADER_ROW_CLASS_NAME,
               "gap-1 px-1.5 [-webkit-app-region:no-drag]",
               desktopTopBarWindowControlsGutterClassName,
+              maximized && desktopTopBarTrafficLightGutterClassName,
             )}
           >
             <SurfaceContentTabs
