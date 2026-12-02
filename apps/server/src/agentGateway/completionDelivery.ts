@@ -15,6 +15,14 @@ interface CompletionDeliveryDependencies {
   readonly orchestrationEngine: OrchestrationEngineShape;
 }
 
+/**
+ * How long a session that ended before the initial run's provider turn started stays
+ * unsettled. A provider session can close during startup and be resumed for the same
+ * request within a few seconds; reporting the end at once froze a run that went on to
+ * complete as "interrupted".
+ */
+const PRE_START_FAILURE_SETTLE_MS = 30_000;
+
 const GOAL_RUN_NOTE =
   "This thread now pursues a goal and keeps working after this run. This is the result of its initial run only, not of the goal; read the thread for its current progress.";
 
@@ -49,7 +57,11 @@ const recordCompletions = (dependencies: CompletionDeliveryDependencies) =>
           );
           const failure = turn
             ? null
-            : yield* repository.initialFailure(row.childThreadId, row.initialMessageId);
+            : yield* repository.initialFailure(
+                row.childThreadId,
+                row.initialMessageId,
+                new Date(Date.now() - PRE_START_FAILURE_SETTLE_MS).toISOString(),
+              );
           const failedBeforeStart = failure !== null;
           if (
             child &&

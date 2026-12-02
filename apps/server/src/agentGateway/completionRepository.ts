@@ -62,7 +62,13 @@ export const makeCompletionRepository = Effect.gen(function* () {
     WHERE stream_id = ${childThreadId} AND event_type = 'thread.meta-updated' AND occurred_at <= ${completedAt}
       AND length(trim(COALESCE(json_extract(payload_json, '$.goal'), ''))) > 0
   `.pipe(Effect.map((rows) => (rows[0]?.count ?? 0) > 0));
-  const initialFailure = (childThreadId: string, messageId: string) =>
+  /**
+   * The session ending before the initial run's provider turn started, or null. A
+   * provider session can close during startup and be recovered for the same request
+   * (resumed or started fresh), so an end only counts once nothing restarted the
+   * session for this request and it happened at or before `settledBefore`.
+   */
+  const initialFailure = (childThreadId: string, messageId: string, settledBefore: string) =>
     sql<{ status: string; error: string | null; completedAt: string }>`
     SELECT json_extract(terminal.payload_json, '$.session.status') AS status,
       json_extract(terminal.payload_json, '$.session.lastError') AS error, terminal.occurred_at AS "completedAt"
@@ -72,9 +78,17 @@ export const makeCompletionRepository = Effect.gen(function* () {
     WHERE initial.stream_id = ${childThreadId} AND initial.event_type = 'thread.turn-start-requested'
       AND json_extract(initial.payload_json, '$.messageId') = ${messageId}
       AND json_extract(terminal.payload_json, '$.session.status') IN ('error', 'stopped', 'interrupted')
+      AND terminal.occurred_at <= ${settledBefore}
       AND NOT EXISTS (SELECT 1 FROM orchestration_events AS later
         WHERE later.stream_id = initial.stream_id AND later.sequence > initial.sequence
           AND later.sequence < terminal.sequence AND later.event_type = 'thread.turn-start-requested')
+      AND NOT EXISTS (SELECT 1 FROM orchestration_events AS revived
+        WHERE revived.stream_id = initial.stream_id AND revived.sequence > terminal.sequence
+          AND revived.event_type = 'thread.session-set'
+          AND json_extract(revived.payload_json, '$.session.status') IN ('starting', 'ready', 'running')
+          AND NOT EXISTS (SELECT 1 FROM orchestration_events AS next
+            WHERE next.stream_id = initial.stream_id AND next.sequence > initial.sequence
+              AND next.sequence < revived.sequence AND next.event_type = 'thread.turn-start-requested'))
     ORDER BY terminal.sequence LIMIT 1
   `.pipe(Effect.map((rows) => rows[0] ?? null));
   const pending = () =>

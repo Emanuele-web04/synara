@@ -15,6 +15,8 @@ import type { ProjectionTurnRepositoryShape } from "../persistence/Services/Proj
 import type { OrchestrationEngineShape } from "../orchestration/Services/OrchestrationEngine.ts";
 
 const now = "2026-09-20T10:00:00.000Z";
+/** A settle cut-off well after every fixture event. */
+const settled = "2026-09-20T12:00:00.000Z";
 const layer = it.layer(
   AgentGatewayOperationRepositoryLive.pipe(Layer.provideMerge(SqlitePersistenceMemory)),
 );
@@ -659,15 +661,191 @@ layer("gateway completion outbox", (it) => {
         session: { status: "error", lastError: "later error" },
       });
       yield* append(4, "thread.meta-updated", { goal: "keep going" }, "2026-09-20T11:00:00.000Z");
-      expect(yield* repository.initialFailure("history", "history:initial")).toEqual({
+      expect(yield* repository.initialFailure("history", "history:initial", settled)).toEqual({
         status: "error",
         error: "initial startup failed",
         completedAt: now,
       });
-      expect(yield* repository.initialFailure("history", "unknown-message")).toBeNull();
+      expect(yield* repository.initialFailure("history", "unknown-message", settled)).toBeNull();
       expect(yield* repository.hasGoalHistory("history", now)).toBe(false);
       expect(yield* repository.hasGoalHistory("history", "2026-09-20T12:00:00.000Z")).toBe(true);
       yield* repository.delivered("history", false);
+    }),
+  );
+
+  /** Appends `[type, status?, lastError?, occurredAt?]` events to a child's stream. */
+  const appendChildEvents = (
+    child: string,
+    events: ReadonlyArray<
+      readonly [type: string, status?: string, lastError?: string | undefined, occurredAt?: string]
+    >,
+  ) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const [{ next } = { next: 0 }] = yield* sql<{ next: number }>`
+        SELECT COALESCE(MAX(stream_version) + 1, 0) AS next FROM orchestration_events
+        WHERE stream_id = ${child}`;
+      for (const [index, [type, status, lastError, occurredAt]] of events.entries()) {
+        const version = next + index;
+        const payload =
+          type === "thread.turn-start-requested"
+            ? { messageId: status ?? `${child}:initial` }
+            : { session: { status, lastError: lastError ?? null } };
+        yield* sql`
+          INSERT INTO orchestration_events (event_id, aggregate_kind, stream_id, stream_version,
+            event_type, occurred_at, actor_kind, payload_json, metadata_json)
+          VALUES (${`${child}-event-${version}`}, 'thread', ${child}, ${version}, ${type},
+            ${occurredAt ?? now}, 'system', ${JSON.stringify(payload)}, '{}')`;
+      }
+    });
+
+  it.effect("a session recovered during startup is not a pre-start failure", () =>
+    Effect.gen(function* () {
+      const repository = yield* reserve("recovered");
+      // Codex closes the session while it starts, then Synara resumes it for the same request.
+      yield* appendChildEvents("recovered", [
+        ["thread.turn-start-requested"],
+        ["thread.session-set", "starting"],
+        ["thread.session-set", "ready"],
+        ["thread.session-set", "stopped"],
+      ]);
+      // Too recent to tell a recovery from a failure yet.
+      expect(
+        yield* repository.initialFailure(
+          "recovered",
+          "recovered:initial",
+          "2026-09-20T09:59:59.000Z",
+        ),
+      ).toBeNull();
+      // Settled and never restarted: the run ended before its provider turn.
+      expect(yield* repository.initialFailure("recovered", "recovered:initial", settled)).toEqual({
+        status: "stopped",
+        error: null,
+        completedAt: now,
+      });
+      yield* appendChildEvents("recovered", [
+        ["thread.session-set", "starting"],
+        ["thread.session-set", "running"],
+      ]);
+      expect(
+        yield* repository.initialFailure("recovered", "recovered:initial", settled),
+      ).toBeNull();
+      yield* repository.delivered("recovered", false);
+    }),
+  );
+
+  it.effect("reports the end that follows a recovery, and ignores later requests' restarts", () =>
+    Effect.gen(function* () {
+      const refailed = yield* reserve("refailed");
+      yield* appendChildEvents("refailed", [
+        ["thread.turn-start-requested"],
+        ["thread.session-set", "stopped"],
+        ["thread.session-set", "starting"],
+        ["thread.session-set", "error", "retry failed"],
+      ]);
+      expect(yield* refailed.initialFailure("refailed", "refailed:initial", settled)).toEqual({
+        status: "error",
+        error: "retry failed",
+        completedAt: now,
+      });
+      yield* refailed.delivered("refailed", false);
+
+      // A session started for a later message does not undo the initial run's failure.
+      const superseded = yield* reserve("superseded");
+      yield* appendChildEvents("superseded", [
+        ["thread.turn-start-requested"],
+        ["thread.session-set", "error", "startup failed"],
+        ["thread.turn-start-requested", "later-message"],
+        ["thread.session-set", "starting"],
+        ["thread.session-set", "running"],
+      ]);
+      expect(yield* superseded.initialFailure("superseded", "superseded:initial", settled)).toEqual(
+        { status: "error", error: "startup failed", completedAt: now },
+      );
+      yield* superseded.delivered("superseded", false);
+    }),
+  );
+
+  it.effect("delivers the completed run of a child whose session restarted while starting", () =>
+    Effect.gen(function* () {
+      const id = "restarted-delivery";
+      const repository = yield* reserve(id);
+      const sql = yield* SqlClient.SqlClient;
+      // The stop is recent, as it is when the delivery loop first sees it.
+      yield* appendChildEvents(id, [
+        ["thread.turn-start-requested"],
+        ["thread.session-set", "starting"],
+        ["thread.session-set", "stopped", undefined, new Date().toISOString()],
+      ]);
+      let turns: ReadonlyArray<object> = [];
+      const commands: OrchestrationCommand[] = [];
+      const child = {
+        id: ThreadId.makeUnsafe(id),
+        modelSelection: { provider: "codex", model: "test-model" },
+        latestTurn: { turnId: "initial-run" },
+        session: { status: "ready" },
+        messages: [{ role: "assistant", turnId: "initial-run", text: "391" }],
+      };
+      const dependencies = {
+        repository,
+        snapshotQuery: {
+          getThreadDetailById: () => Effect.succeed(Option.some(child)),
+          getThreadShellById: (threadId: string) =>
+            Effect.succeed(
+              Option.some(
+                threadId === id
+                  ? child
+                  : { id: "parent", archivedAt: null, session: { status: "ready" } },
+              ),
+            ),
+        } as unknown as ProjectionSnapshotQueryShape,
+        projectionTurns: {
+          listByThreadId: () => Effect.succeed(turns),
+        } as unknown as ProjectionTurnRepositoryShape,
+        orchestrationEngine: {
+          dispatch: (command: OrchestrationCommand) =>
+            Effect.sync(() => {
+              commands.push(command);
+              return { sequence: commands.length };
+            }),
+        } as unknown as OrchestrationEngineShape,
+      };
+
+      yield* deliverGatewayCompletions(dependencies);
+      // The session is restarted for the same request; still nothing to report.
+      yield* appendChildEvents(id, [["thread.session-set", "starting"]]);
+      yield* deliverGatewayCompletions(dependencies);
+      expect(commands).toHaveLength(0);
+      const ownRow = () =>
+        repository
+          .pending()
+          .pipe(Effect.map((rows) => rows.find((row) => row.childThreadId === id)));
+      expect((yield* ownRow())?.resultJson).toBeNull();
+
+      // The restarted session runs the initial request to completion.
+      turns = [
+        {
+          pendingMessageId: `${id}:initial`,
+          turnId: "initial-run",
+          state: "completed",
+          completedAt: now,
+        },
+      ];
+      yield* sql`INSERT INTO provider_runtime_events
+        (event_id, thread_id, turn_id, event_type, event_json, persisted_at)
+        VALUES (${id}, ${id}, 'initial-run', 'turn.completed', '{"payload":{"state":"completed"}}', ${now})`;
+      yield* sql`UPDATE provider_runtime_event_consumers SET last_acked_sequence = (SELECT MAX(sequence) FROM provider_runtime_events)`;
+      yield* deliverGatewayCompletions(dependencies);
+      expect(commands).toHaveLength(1);
+      expect(commands[0]).toMatchObject({
+        type: "thread.activity.append",
+        threadId: "parent",
+        activity: {
+          tone: "info",
+          payload: { status: "completed", runId: "initial-run", error: null },
+        },
+      });
+      expect(yield* ownRow()).toBeUndefined();
     }),
   );
 

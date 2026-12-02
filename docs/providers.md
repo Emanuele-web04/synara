@@ -1004,7 +1004,11 @@ marked as truncated; further results drain over subsequent human turns. Native c
 consume completion context.
 
 This option covers only the initial delegated run. Approval/question waits and
-provider idle alone are not completion. A goal set during the initial run keeps
+provider idle alone are not completion. A provider session that ends before the
+initial run's turn starts is reported as an interruption or failure only once it
+has stayed ended for 30 seconds without being restarted for that request: Codex
+can close a session while it starts and Synara resumes it, and that run is
+reported when it finishes. A goal set during the initial run keeps
 the child working: Synara reports that run's own outcome with a note that the goal
 is still in progress, never as goal completion. Later conversational turns do not
 produce further notifications. External MCP integrations cannot opt in because
