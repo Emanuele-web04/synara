@@ -5186,6 +5186,41 @@ describe("multi-app driving", () => {
         await manager.dispose();
       }
     });
+
+    it("observes the exact app window after an uncertain app-wide menu dispatch", async () => {
+      const backend = new FakeComputerBackend({ agentDialect: "macos" });
+      const invokeMenu = backend.invokeMenu.bind(backend);
+      vi.spyOn(backend, "invokeMenu").mockImplementation(async (...args) => {
+        await invokeMenu(...args);
+        throw new CuaActionError(
+          "The menu changed the focused window.",
+          "dispatched-unknown",
+          "focus_restore_failed",
+        );
+      });
+      const { call, manager } = await setup(backend, async () => true);
+      try {
+        const result = await call("computer_run", {
+          steps: [
+            { type: "invoke_menu", bundle_id: "org.kde.kcalc", path: ["File", "New Window"] },
+          ],
+        });
+        expect(resultJson(result)).toMatchObject({
+          completed: 0,
+          stopped: true,
+          steps: [
+            { ok: false, error: { code: "focus_restore_failed", effect: "dispatched-unknown" } },
+          ],
+          state: { elementWindowId: "fake-calculator" },
+        });
+        expect(backend.callsFor("getState").at(-1)?.args[0]).toMatchObject({
+          windowId: "fake-calculator",
+        });
+        expect(backend.callsFor("invokeMenu")).toHaveLength(1);
+      } finally {
+        await manager.dispose();
+      }
+    });
   });
 
   describe("SYNARA_CUA_CAPTURE_REUSE", () => {

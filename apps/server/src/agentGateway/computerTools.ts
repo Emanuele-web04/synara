@@ -3390,6 +3390,8 @@ export function makeAgentGatewayComputerTools(
         });
         continue;
       }
+      const isMacMenu = preparedStep.type === "invoke_menu" && dialect === "macos";
+      const stepMenuBundle = isMacMenu ? readStringArg(preparedStep.step, "bundle_id") : undefined;
       try {
         const value = await manager.cursorActivity.during(
           threadId,
@@ -3403,9 +3405,9 @@ export function makeAgentGatewayComputerTools(
         ) {
           lastWindowId = (value as { windowId: string }).windowId;
           menuObservationBundle = undefined;
-        } else if (preparedStep.type === "invoke_menu" && dialect === "macos") {
-          menuObservationBundle = readStringArg(preparedStep.step, "bundle_id");
-          if (menuObservationBundle !== undefined) lastWindowId = undefined;
+        } else if (isMacMenu) {
+          menuObservationBundle = stepMenuBundle;
+          if (stepMenuBundle !== undefined) lastWindowId = undefined;
         }
         const verificationFailed = preparedStep.requireSatisfied && !verificationSatisfied(value);
         steps.push({
@@ -3439,6 +3441,16 @@ export function makeAgentGatewayComputerTools(
         await Effect.runPromise(context.assertCallerTurnActive(), {
           signal: desktopOperationSignal(),
         });
+        // A menu that may have dispatched can still open a window. Observe
+        // that app without replaying the action or taking ownership of focus.
+        if (
+          stepMenuBundle !== undefined &&
+          error instanceof CuaActionError &&
+          error.effect === "dispatched-unknown"
+        ) {
+          menuObservationBundle = stepMenuBundle;
+          lastWindowId = undefined;
+        }
         steps.push({
           step: index,
           type: preparedStep.type,
