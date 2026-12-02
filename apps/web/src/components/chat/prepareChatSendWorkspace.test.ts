@@ -27,7 +27,7 @@ const project: Project = {
   scripts: [],
 };
 
-/** Branch list as Git reports it for a checkout on `current` (null: detached HEAD). */
+/** A checkout without a listed current branch is detached or unborn. */
 function branchList(current: string | null): GitListBranchesResult {
   return {
     isRepo: true,
@@ -47,11 +47,21 @@ function branchList(current: string | null): GitListBranchesResult {
   };
 }
 
-function prepare(branch: string | null, cachedBranch: string | null, queryClient: QueryClient) {
+function prepare(
+  branch: string | null,
+  cachedBranch: string | null,
+  queryClient: QueryClient,
+  settledLocal = false,
+) {
   return prepareChatSendWorkspace({
-    activeThread: { id: threadId, branch, worktreePath: null } as Thread,
-    isServerThread: false,
-    hasNativeUserMessages: false,
+    activeThread: {
+      id: threadId,
+      branch,
+      worktreePath: null,
+      settledAt: settledLocal ? "2026-01-01T00:00:00.000Z" : null,
+    } as Thread,
+    isServerThread: settledLocal,
+    hasNativeUserMessages: settledLocal,
     composerImagesForSend: [],
     trimmedPromptForSend: "start a thread",
     composerFilesForSend: [],
@@ -68,7 +78,7 @@ function prepare(branch: string | null, cachedBranch: string | null, queryClient
     isGroupContainer: false,
     resolvedThreadWorktreePath: null,
     runtimeModeForSend: "full-access",
-    envModeForSend: "worktree",
+    envModeForSend: settledLocal ? "local" : "worktree",
     resolvedThreadWorkingDirectory: null,
     currentActiveGitBranch: cachedBranch,
     isContainerLandingProject: false,
@@ -161,5 +171,23 @@ describe("preparing a new worktree chat", () => {
     vi.spyOn(queryClient, "fetchQuery").mockResolvedValue(branchList(null));
 
     await expect(prepare(null, "main", queryClient)).resolves.toBe(false);
+  });
+});
+
+describe("resuming a settled local chat", () => {
+  it.each([
+    { head: "unborn", statusBranch: "orphan", expectedBranch: "orphan" },
+    { head: "detached", statusBranch: null, expectedBranch: "topic" },
+  ])("keeps the correct thread branch on $head HEAD", async ({ statusBranch, expectedBranch }) => {
+    const queryClient = new QueryClient();
+    vi.spyOn(queryClient, "fetchQuery")
+      .mockResolvedValueOnce(branchList(null))
+      .mockResolvedValueOnce({ branch: statusBranch });
+
+    await expect(prepare("topic", null, queryClient, true)).resolves.toMatchObject({
+      baseBranchForWorktree: null,
+      currentActiveGitBranchForSend: statusBranch,
+      nextThreadBranch: expectedBranch,
+    });
   });
 });

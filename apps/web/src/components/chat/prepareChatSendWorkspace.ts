@@ -10,7 +10,7 @@ import {
 } from "@synara/shared/chatThreads";
 import { getDefaultModel } from "@synara/shared/model";
 import type { QueryClient } from "@tanstack/react-query";
-import { gitBranchesQueryOptions } from "~/lib/gitReactQuery";
+import { gitBranchesQueryOptions, gitStatusQueryOptions } from "~/lib/gitReactQuery";
 import { newCommandId, newProjectId } from "~/lib/utils";
 import { readNativeApi } from "~/nativeApi";
 import { setupProjectScript } from "~/projectScripts";
@@ -321,6 +321,14 @@ export async function prepareChatSendWorkspace({
 
     try {
       currentActiveGitBranchForSend = await fetchCheckoutBranch(queryClient, gitBranchSourceCwd);
+      if (currentActiveGitBranchForSend === null) {
+        // Git's branch list omits an unborn branch. Status preserves its name for resume.
+        const status = await queryClient.fetchQuery({
+          ...gitStatusQueryOptions(gitBranchSourceCwd),
+          staleTime: 0,
+        });
+        currentActiveGitBranchForSend = status.branch;
+      }
     } catch {
       setStoreThreadError(
         threadIdForSend,
