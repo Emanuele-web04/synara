@@ -3694,8 +3694,11 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                         }
                         if (!previousSessionLive) return;
                         const previousImportHome = codexImportHomeForBinding(persistedBinding);
+                        const previousContinuationIdentity = readPersistedContinuationIdentity(
+                          persistedBinding.runtimePayload,
+                        );
                         const previousCodexGeneration = codexSharedContinuationGeneration(
-                          readPersistedContinuationIdentity(persistedBinding.runtimePayload),
+                          previousContinuationIdentity,
                         );
                         const restored = yield* previousAdapter.startSession({
                           ...(previousImportHome ? { codexImportHome: previousImportHome } : {}),
@@ -3745,10 +3748,16 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                             lifecycleGeneration: previousGeneration,
                             modelSelection: previousModelSelection,
                             providerOptions: previousProviderOptions,
+                            ...(previousImportHome ? { codexImportHome: previousImportHome } : {}),
                             enableComputerControl: restoredComputerControl,
                             autoApproveSynaraTools: restoredAutoApproveSynaraTools,
                             additionalDirectories: previousAdditionalDirectories,
                             runtimePayload: {
+                              // Keep the storage identity from before the switch even when
+                              // the persisted launch options omit environment overrides.
+                              ...(previousImportHome && previousContinuationIdentity
+                                ? { continuationIdentity: previousContinuationIdentity }
+                                : {}),
                               providerOptionsCredentialsFingerprint:
                                 previousProviderCredentialsFingerprint ?? null,
                             },

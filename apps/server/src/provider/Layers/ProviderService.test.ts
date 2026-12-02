@@ -3555,7 +3555,7 @@ routing.layer("ProviderServiceLive routing", (it) => {
     }),
   );
 
-  it.effect("imports a native copy once and preserves it across runtime stop and retries", () =>
+  it.effect("keeps a Codex import private after a failed provider switch", () =>
     Effect.gen(function* () {
       const provider = yield* ProviderService;
       const directory = yield* ProviderSessionDirectory;
@@ -3656,6 +3656,30 @@ routing.layer("ProviderServiceLive routing", (it) => {
       assert.deepEqual(resume?.resumeCursor, first.resumeCursor);
       assert.equal(resume?.codexImportHome, routingCodexImportHome);
       assert.equal(resume?.expectedCodexContinuationGeneration, importedGeneration);
+
+      const replacementError = new ProviderAdapterProcessError({
+        provider: "claudeAgent",
+        threadId,
+        detail: "replacement could not start",
+      });
+      routing.claude.startSession.mockImplementationOnce(() => Effect.fail(replacementError));
+      assertFailure(
+        yield* Effect.result(
+          provider.startSessionWithOutcome!(
+            threadId,
+            { threadId, provider: "claudeAgent", runtimeMode: input.runtimeMode },
+            { abandonOtherProviderContinuation: true },
+          ),
+        ),
+        replacementError,
+      );
+      const restored = Option.getOrThrow(yield* directory.getBinding(threadId));
+      assert.equal(restored.provider, "codex");
+      assert.deepEqual(restored.resumeCursor, first.resumeCursor);
+      assert.equal(
+        asRuntimePayloadRecord(restored.runtimePayload).continuationIdentity,
+        asRuntimePayloadRecord(stopped.runtimePayload).continuationIdentity,
+      );
       assert.deepEqual(fs.readdirSync(codexHome), ["config.toml"]);
       yield* provider.stopSession({ threadId });
       fs.rmSync(importRoot, { recursive: true, force: true });
