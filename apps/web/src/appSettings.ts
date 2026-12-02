@@ -544,6 +544,9 @@ export const AppSettingsSchema = Schema.Struct({
   // Started threads: show reasoning effort as a stepped slider card in the composer's
   // model menu instead of radio rows. New chats keep the split model/effort pickers.
   composerEffortSlider: Schema.Boolean.pipe(withDefaults(() => true)),
+  // Reasoning effort as rising bars beside the composer's model trigger; scrolling over
+  // them or clicking a bar changes it. Saved settings without the key read as on.
+  composerEffortBars: Schema.Boolean.pipe(withDefaults(() => true)),
   // After a turn settles, show one predicted next message as ghost text in the
   // empty composer (Tab inserts it as a draft).
   showComposerSuggestions: Schema.Boolean.pipe(withDefaults(() => true)),

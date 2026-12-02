@@ -3,7 +3,7 @@
 //   effort label, reset, and a stepped slider).
 // Layer: Chat composer presentation
 // Depends on: shared trait resolution + effort-change planning, the trait commit hook,
-//   and the shared Slider primitive.
+//   the shared effort wheel hook, and the shared Slider primitive.
 
 import type {
   ProviderInstanceId,
@@ -27,7 +27,9 @@ import {
 } from "./composerTraits";
 import { FastModeToggle } from "./TraitsPicker";
 import { ComposerUltrafastMenu } from "./ComposerUltrafastMenu";
+import { stepEffortLadderIndex } from "./ComposerEffortBars.logic";
 import { useComposerTraitCommit } from "./useComposerTraitCommit";
+import { useEffortWheelStep } from "./useEffortWheelStep";
 import { useTranslation } from "~/i18n";
 
 type ComposerEffortSliderCardProps = {
@@ -48,7 +50,7 @@ const CARD_ICON_BUTTON_CLASS_NAME =
 // Effort ladder as a stepped slider. Every level the model exposes is one stop
 // (including prompt-injected ones such as Ultrathink), so the ladder matches the
 // radio menu exactly; changes commit immediately and keep the menu open so the label
-// and thumb update in place.
+// and thumb update in place. The wheel over the slider steps one level per notch.
 export function ComposerEffortSliderCard(props: ComposerEffortSliderCardProps) {
   const { t } = useTranslation();
 
@@ -96,6 +98,15 @@ export function ComposerEffortSliderCard(props: ComposerEffortSliderCardProps) {
     }
     commitTrait(plan.patch);
   };
+
+  // Same commit path as dragging, so prompt-injected levels (Ultrathink) behave alike.
+  const sliderWheelRef = useEffortWheelStep<HTMLDivElement>({
+    disabled: ultrathinkPromptControlled,
+    onStep: (direction) => {
+      const nextIndex = stepEffortLadderIndex(ladderIndex, direction, effortLevels.length);
+      if (nextIndex !== null) handleSliderChange(nextIndex);
+    },
+  });
 
   const handleReset = () => {
     const effortPlan =
@@ -153,7 +164,7 @@ export function ComposerEffortSliderCard(props: ComposerEffortSliderCardProps) {
           </TooltipPopup>
         </Tooltip>
       </div>
-      <div className="mt-1 px-0.5">
+      <div ref={sliderWheelRef} className="mt-1 px-0.5">
         <Slider
           value={ladderIndex}
           min={0}
