@@ -3,6 +3,7 @@ import {
   type FormInfo,
   type ModelInfo,
   type ModelRef,
+  type ProviderInfo,
   type SessionMessageInfo,
   type SessionPromptInput,
 } from "@opencode/client";
@@ -27,15 +28,37 @@ import {
 
 const result = <T>(data: T) => ({ data });
 
-// Models and variants can arrive in separate waves under an existing provider.
-function enabledModelSignature(models: readonly ModelInfo[]): string {
-  return models
-    .filter((model) => model.enabled)
+// A disabled-only catalog is an explicit observation. A raw empty response may
+// still be the first wave. Enabled models and their variants settle together.
+function modelCatalogSignature(models: readonly ModelInfo[]): string {
+  const enabled = models.filter((model) => model.enabled);
+  return (enabled.length > 0 ? enabled : models)
     .map((model) =>
-      JSON.stringify([model.providerID, model.id, model.variants.map(({ id }) => id).toSorted()]),
+      JSON.stringify([
+        model.providerID,
+        model.id,
+        model.enabled,
+        model.enabled ? model.variants.map(({ id }) => id).toSorted() : [],
+      ]),
     )
     .toSorted()
     .join("\n");
+}
+
+// The native mapping cannot retain enabled models without a registered owner.
+function modelCatalogMatchesRegistry(
+  models: readonly ModelInfo[],
+  providers: readonly ProviderInfo[],
+): boolean {
+  const registered = new Set(providers.map((provider) => provider.id));
+  const observed = new Set(models.map((model) => model.providerID));
+  const enabled = new Set(models.filter((model) => model.enabled).map((model) => model.providerID));
+  const required = enabled.size > 0 ? enabled : observed;
+  return (
+    required.size > 0 &&
+    [...required].every((providerId) => registered.has(providerId)) &&
+    providers.every((provider) => provider.activation !== "enabled" || observed.has(provider.id))
+  );
 }
 
 type RequestOptions = { readonly signal?: AbortSignal | null | undefined };
@@ -224,27 +247,21 @@ export function withOpenCodeV2Client(
       const listModels = () => native.model.list({ location }, requestOptions(options));
       const listProviders = () => native.provider.list({ location }, requestOptions(options));
       let models = await listModels();
-      let signature = enabledModelSignature(models.data);
+      let signature = modelCatalogSignature(models.data);
       if (signature && signature === settledModelSignature) {
         const providers = await listProviders();
-        return result(openCodeV2Inventory(providers.data, models.data));
+        if (modelCatalogMatchesRegistry(models.data, providers.data)) {
+          return result(openCodeV2Inventory(providers.data, models.data));
+        }
+        // The registry can change while the model response remains identical.
+        settledModelSignature = undefined;
       }
       if (input.external && signature && settledModelSignature === undefined) {
         // A running external server can show readiness without the cold-start delay.
         const providers = await listProviders();
         const next = await listModels();
-        const nextSignature = enabledModelSignature(next.data);
-        const registered = new Map(providers.data.map((provider) => [provider.id, provider]));
-        const enabled = new Set(
-          next.data.filter((model) => model.enabled).map((model) => model.providerID),
-        );
-        if (
-          signature === nextSignature &&
-          [...enabled].every((providerId) => registered.has(providerId)) &&
-          providers.data.every(
-            (provider) => provider.activation !== "enabled" || enabled.has(provider.id),
-          )
-        ) {
+        const nextSignature = modelCatalogSignature(next.data);
+        if (signature === nextSignature && modelCatalogMatchesRegistry(next.data, providers.data)) {
           settledModelSignature = nextSignature;
           return result(openCodeV2Inventory(providers.data, next.data));
         }
@@ -262,13 +279,15 @@ export function withOpenCodeV2Client(
         }
         await delay(MODEL_LIST_SETTLE_DELAY_MS, undefined, requestOptions(options));
         const next = await listModels();
-        const nextSignature = enabledModelSignature(next.data);
+        const nextSignature = modelCatalogSignature(next.data);
         stableReads = nextSignature ? (nextSignature === signature ? stableReads + 1 : 1) : 0;
         models = next;
         signature = nextSignature;
       }
       const providers = await listProviders();
-      const settled = stableReads >= MODEL_LIST_SETTLE_STABLE_READS;
+      const settled =
+        stableReads >= MODEL_LIST_SETTLE_STABLE_READS &&
+        modelCatalogMatchesRegistry(models.data, providers.data);
       settledModelSignature = settled ? signature : undefined;
       // Preserve completeness on this response even if another discovery starts.
       return result({

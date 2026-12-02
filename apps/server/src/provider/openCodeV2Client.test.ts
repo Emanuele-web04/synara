@@ -50,6 +50,7 @@ function fixture(options?: {
       readonly providerID: string;
       readonly variants: ReadonlyArray<string>;
       readonly id?: string;
+      readonly enabled?: boolean;
     }>
   >;
 }) {
@@ -74,6 +75,7 @@ function fixture(options?: {
   let mcpReads = 0;
   let modelsLoaded = false;
   let modelListCalls = 0;
+  let registeredProviderIds = options?.registeredProviderIds;
   const emit = (type: string, data: unknown = {}) =>
     events!.enqueue(
       new TextEncoder().encode(
@@ -190,7 +192,7 @@ function fixture(options?: {
           location: { directory },
           data: (options?.coldProviders && !modelsLoaded
             ? []
-            : (options?.registeredProviderIds ?? activeProviderIds())
+            : (registeredProviderIds ?? activeProviderIds())
           ).map((id) => ({
             id,
             name: id,
@@ -221,7 +223,7 @@ function fixture(options?: {
             modelID: `api-model-${entry.providerID}`,
             providerID: entry.providerID,
             name: entry.providerID,
-            enabled: true,
+            enabled: entry.enabled ?? true,
             capabilities: { tools: true, input: ["text"], output: ["text"] },
             variants: entry.variants.map((id) => ({ id, settings: { reasoningEffort: id } })),
             limit: { context: 1000, output: 100 },
@@ -267,6 +269,9 @@ function fixture(options?: {
     }),
     calls,
     emit,
+    set registeredProviderIds(ids: readonly string[]) {
+      registeredProviderIds = ids;
+    },
     get closed() {
       return streamClosed;
     },
@@ -360,6 +365,37 @@ describe("OpenCode V2 client boundary", () => {
 
     expect(data.data?.all[0]?.models.model?.variants).toEqual({ high: {} });
   });
+
+  it("accepts explicitly disabled external models as an authoritative empty catalog", async () => {
+    const server = fixture({
+      external: true,
+      registeredProviderIds: ["local"],
+      modelWaves: [[{ providerID: "local", variants: [], enabled: false }]],
+    });
+
+    const { data } = await server.client.provider.list(undefined, {
+      signal: AbortSignal.timeout(1_000),
+    });
+
+    expect(data).toMatchObject({ connected: [], all: [{ id: "local", models: {} }] });
+    expect(data).not.toHaveProperty("modelCatalogUnsettled");
+  });
+
+  it.each([false, true])(
+    "marks an unregistered enabled model unsettled with a prior catalog: %s",
+    async (priorCatalog) => {
+      const server = fixture({ external: priorCatalog, registeredProviderIds: ["local"] });
+      if (priorCatalog) {
+        const { data } = await server.client.provider.list();
+        expect(data?.connected).toEqual(["local"]);
+      }
+
+      server.registeredProviderIds = [];
+      const { data } = await server.client.provider.list();
+
+      expect(data).toHaveProperty("modelCatalogUnsettled", true);
+    },
+  );
 
   it("polls an external catalog when a registered provider has no models yet", async () => {
     const ambient = { providerID: "ambient", variants: [] };
