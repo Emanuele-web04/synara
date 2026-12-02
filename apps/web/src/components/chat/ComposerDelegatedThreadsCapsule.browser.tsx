@@ -97,7 +97,12 @@ it("counts only this chat's live threads and opens one from its popover", async 
   );
 
   const capsule = screen.getByTestId("delegated-threads-capsule");
-  await expect.element(capsule).toHaveTextContent("Threads · 1 needs you, 1 running");
+  // Just the logos with their status dots and the count; the counts are spoken only.
+  await expect.element(capsule).toHaveAccessibleName(/^2 threads ?, 1 needs you, 1 running$/);
+  const dots = [...capsule.element().querySelectorAll("[data-delegated-thread-status]")].map(
+    (dot) => dot.getAttribute("data-delegated-thread-status"),
+  );
+  expect(dots).toEqual(["running", "needsYou"]);
 
   await capsule.click();
   const popup = screen.getByTestId("delegated-threads-popup");

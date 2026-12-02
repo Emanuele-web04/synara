@@ -94,8 +94,7 @@ const LOGO_ICON_CLASS_NAME: Record<LogoSize, string> = {
 
 /**
  * Provider logo on a tile, with the thread's live status as a badge in its corner. The
- * badge rings in the card's own surface, so it reads as cut out of the logo; the mini
- * size, for a capsule label, leaves the status to the text beside it.
+ * badge rings in the card's own surface, so it reads as cut out of the logo.
  */
 export function DelegatedThreadLogo({
   provider,
@@ -120,13 +119,11 @@ export function DelegatedThreadLogo({
       >
         <ProviderIcon provider={provider} className={LOGO_ICON_CLASS_NAME[size]} />
       </span>
-      {size === "mini" ? null : (
-        <DelegatedThreadStatusMark
-          status={status}
-          size={size === "row" ? "md" : "sm"}
-          className="absolute -right-0.5 -bottom-0.5 ring-2 ring-[var(--color-background-elevated-primary)]"
-        />
-      )}
+      <DelegatedThreadStatusMark
+        status={status}
+        size={size === "row" ? "md" : "sm"}
+        className="absolute -right-0.5 -bottom-0.5 ring-2 ring-[var(--color-background-elevated-primary)]"
+      />
     </span>
   );
 }
@@ -137,7 +134,10 @@ export interface DelegatedThreadLogoItem {
   readonly status: DelegatedThreadStatus | null;
 }
 
-/** A wave's logos side by side, overlapping; the earlier ones sit on top so every badge shows. */
+/**
+ * A wave's logos side by side, overlapping; the earlier ones sit on top so every badge
+ * shows. Hidden from assistive technology: the line beside it speaks the counts.
+ */
 export function DelegatedThreadLogoStack({
   threads,
   max = 4,
@@ -150,7 +150,7 @@ export function DelegatedThreadLogoStack({
   const shown = threads.slice(0, max);
   const hiddenCount = threads.length - shown.length;
   return (
-    <span className="flex shrink-0 items-center">
+    <span aria-hidden className="flex shrink-0 items-center">
       {shown.map((thread, index) => (
         <DelegatedThreadLogo
           key={thread.threadId}
@@ -162,7 +162,13 @@ export function DelegatedThreadLogoStack({
         />
       ))}
       {hiddenCount > 0 ? (
-        <span className="-ml-1.5 flex size-7 items-center justify-center rounded-lg bg-[var(--color-background-elevated-secondary)] text-ui-xs font-medium tabular-nums text-muted-foreground ring-2 ring-[var(--color-background-elevated-primary)]">
+        <span
+          className={cn(
+            "flex items-center justify-center bg-[var(--color-background-elevated-secondary)] text-ui-xs font-medium tabular-nums text-muted-foreground",
+            LOGO_TILE_CLASS_NAME[size],
+            size === "mini" ? "-ml-1" : "-ml-1.5",
+          )}
+        >
           +{hiddenCount}
         </span>
       ) : null}

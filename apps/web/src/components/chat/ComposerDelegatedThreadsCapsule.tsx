@@ -1,7 +1,7 @@
 // FILE: ComposerDelegatedThreadsCapsule.tsx
 // Purpose: Capsule above the composer while threads this chat created are still at work:
-//          their provider logos side by side and "Threads · 2 running, 1 needs you". A
-//          click opens every created thread as a row above it; a row opens its thread.
+//          their provider logos side by side, each with its status dot, and "2 threads".
+//          A click opens every created thread as a row above it; a row opens its thread.
 // Layer: Chat composer UI
 // Exports: ComposerDelegatedThreadsCapsule
 
@@ -93,7 +93,13 @@ export function ComposerDelegatedThreadsCapsule({
   return (
     <ComposerCapsulePopover
       icon={<DelegatedThreadLogoStack threads={activeThreads} size="mini" max={3} />}
-      label={`${t("chat:delegatedThreads_title")} · ${countsLabel}`}
+      // The dots on the logos show what each one is doing; the counts are spoken only.
+      label={
+        <>
+          {t("chat:delegatedThreads_count", { count: activeThreads.length })}
+          <span className="sr-only">, {countsLabel}</span>
+        </>
+      }
       testId="delegated-threads-capsule"
       popupTestId="delegated-threads-popup"
     >

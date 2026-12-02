@@ -182,8 +182,13 @@ it("starts a wave as one line and opens it into a row per thread", async () => {
   const screen = await render(
     <SynaraThreadCreationCard creation={wave} onOpenThread={onOpenThread} />,
   );
-  const header = screen.getByRole("button", { name: /2 threads/ });
-  await expect.element(header).toHaveTextContent("1 running, 1 done");
+  // The dots on the logos carry the status; the counts are spoken only.
+  const header = screen.getByRole("button", { name: /^2 threads ?, 1 running, 1 done/ });
+  await expect.element(header).toBeVisible();
+  const dots = [...header.element().querySelectorAll("[data-delegated-thread-status]")].map((dot) =>
+    dot.getAttribute("data-delegated-thread-status"),
+  );
+  expect(dots).toEqual(["running", "done"]);
   await expect.element(header).toHaveAttribute("aria-expanded", "false");
   // Closed, the rows are out of reach: hidden from assistive technology and inert.
   const row = screen.getByRole("button", { name: /Backfill invoice totals/ });
@@ -211,8 +216,8 @@ it("puts a Review button on the line for a thread that waits on the reader", asy
     <SynaraThreadCreationCard creation={wave} onOpenThread={onOpenThread} />,
   );
   await expect
-    .element(screen.getByRole("button", { name: /2 threads/ }))
-    .toHaveTextContent("1 needs you, 1 running");
+    .element(screen.getByRole("button", { name: /^2 threads ?, 1 needs you, 1 running/ }))
+    .toBeVisible();
   await screen.getByRole("button", { name: "Review Touch the probe file" }).click();
   expect(onOpenThread).toHaveBeenCalledWith("thread-approval");
 });

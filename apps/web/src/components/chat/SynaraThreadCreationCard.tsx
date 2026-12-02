@@ -145,9 +145,10 @@ export const SynaraThreadCreationCard = memo(function SynaraThreadCreationCard({
           <DelegatedThreadLogoStack threads={threads} />
           <span className="min-w-0 flex-1 truncate font-system-ui text-ui">
             <span className="font-medium text-foreground">{countLabel}</span>
-            {countsLabel || hostLabel ? (
-              <span className="ml-2 text-muted-foreground">{countsLabel || hostLabel}</span>
-            ) : null}
+            {/* The status dots on the logos show where the wave stands; the counts are
+                spoken only. */}
+            {countsLabel ? <span className="sr-only">, {countsLabel}</span> : null}
+            {hostLabel ? <span className="ml-2 text-muted-foreground">{hostLabel}</span> : null}
           </span>
           {waveElapsedMs !== null ? (
             <span className="shrink-0 text-ui-sm tabular-nums text-muted-foreground/80">
