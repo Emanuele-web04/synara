@@ -508,7 +508,7 @@ export const GENERATED_SETTINGS_SEARCH_ROWS: readonly GeneratedSettingsSearchRow
     target: "setting-cursor-colors",
     section: "computer",
     title: "settings:cursorColors",
-    description: "settings:theAgentPointerIsStockMonochromeByDefaultLike",
+    description: "settings:theAgentPointerFollowsYourThemeAccentByDefault",
   },
   {
     target: "setting-preview",

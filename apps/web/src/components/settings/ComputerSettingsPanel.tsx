@@ -469,7 +469,7 @@ function LocalComputerSettingsPanel({
           <SettingsRow
             id="setting-cursor-colors"
             title="settings:cursorColors"
-            description="settings:theAgentPointerIsStockMonochromeByDefaultLike"
+            description="settings:theAgentPointerFollowsYourThemeAccentByDefault"
             resetAction={
               cursorColorsDirty ? (
                 <SettingResetButton
