@@ -4374,6 +4374,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                     );
                     const client = openCodeRuntime.createOpenCodeSdkClient({
                       baseUrl: server.url,
+                      ...(server.external ? { external: true } : {}),
                       directory,
                       cliSpec: adapterConfig.cliSpec,
                       ...(clientServerPassword ? { serverPassword: clientServerPassword } : {}),
@@ -5471,6 +5472,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
               const clientServerPassword = serverPasswordForOpenCodeClient(server, serverPassword);
               const client = openCodeRuntime.createOpenCodeSdkClient({
                 baseUrl: server.url,
+                ...(server.external ? { external: true } : {}),
                 directory: input.cwd?.trim() || serverConfig.cwd,
                 cliSpec: adapterConfig.cliSpec,
                 ...(clientServerPassword ? { serverPassword: clientServerPassword } : {}),
@@ -5566,10 +5568,11 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                 ? { poolIsolationKey: `model-catalog:${input.localConfigRevision}` }
                 : {}),
             },
-            ({ inventory, credentialProviderIDs }) =>
+            ({ client, inventory, credentialProviderIDs }) =>
               Effect.succeed({
                 inventory,
                 credentialProviderIDs,
+                nativeV2: isOpenCodeV2Client(client),
               }),
           ).pipe(Effect.exit);
           const [cliModels, inventoryExit] = yield* Effect.all([cliModelsEffect, inventoryEffect], {
@@ -5577,7 +5580,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
           });
 
           if (Exit.isSuccess(inventoryExit)) {
-            const { inventory, credentialProviderIDs } = inventoryExit.value;
+            const { inventory, credentialProviderIDs, nativeV2 } = inventoryExit.value;
             const inventoryModels = flattenOpenCodeModels({
               inventory,
               credentialProviderIDs,
@@ -5587,26 +5590,26 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
               models: inventoryModels,
               cliModels,
             });
-            // The CLI cannot report model variants, so a catalog built on it alone
-            // leaves effort/variant controls silently missing. Mark it degraded so
-            // the discovery cache keeps the last complete catalog instead of
-            // persisting this one as healthy.
-            //
-            // "No inventory at all" is only the first wave. A server that has
-            // published ambient providers but not the account's configured ones
-            // also answers with a non-empty list, and reading that middle wave as
-            // settled is the bug this guard exists for. A provider we hold
-            // credentials for but that the inventory does not list at all is the
-            // direct signal that its wave has not arrived yet.
-            const inventoryProviderIDs = new Set(
-              inventory.providerList.all.map((provider) => provider.id),
+            const inventoryByProvider = new Map(
+              inventory.providerList.all.map((provider) => [provider.id, provider.models]),
             );
             const missingConfiguredProviders = credentialProviderIDs.filter(
-              (providerID) => !inventoryProviderIDs.has(providerID),
+              (providerID) => !inventoryByProvider.has(providerID),
             );
+            // Both V2 endpoints can omit the same wave. Local CLI models can
+            // expose the gap, but an external server may use different providers.
+            const external = Boolean(input.serverUrl?.trim());
+            const missingNativeModel =
+              nativeV2 &&
+              cliModels.some(({ providerID, modelID }) => {
+                const nativeModels = inventoryByProvider.get(providerID);
+                return nativeModels ? !Object.hasOwn(nativeModels, modelID) : !external;
+              });
             const inventoryMissing =
-              (inventory.providerList.all.length === 0 || missingConfiguredProviders.length > 0) &&
-              cliModels.length > 0;
+              cliModels.length > 0 &&
+              (inventoryByProvider.size === 0 ||
+                missingConfiguredProviders.length > 0 ||
+                missingNativeModel);
             yield* Effect.logDebug(`${adapterConfig.displayName} model discovery resolved`, {
               binaryPath,
               connectedProviders: inventory.providerList.connected,

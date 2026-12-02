@@ -1,5 +1,6 @@
 import { ApprovalRequestId, ThreadId, TurnId } from "@synara/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { createOpencodeClient } from "@opencode-ai/sdk/v2";
 import type {
   Agent,
   OpencodeClient,
@@ -28,6 +29,7 @@ import {
   type OpenCodeInventory,
   type OpenCodeRuntimeShape,
 } from "../opencodeRuntime.ts";
+import { withOpenCodeV2Client } from "../openCodeV2Client.ts";
 import { createOpenCodeV2EventMapper } from "../openCodeV2Messages.ts";
 import { OpenCodeAdapter, type OpenCodeAdapterShape } from "../Services/OpenCodeAdapter.ts";
 import {
@@ -1628,6 +1630,82 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
 
     expect(result).toMatchObject({ source: "opencode-cli", cached: false, degraded: true });
   });
+
+  it.each([
+    { local: true, registered: false, degraded: true },
+    { local: false, registered: true, degraded: true },
+    { local: false, registered: false, degraded: false },
+  ])(
+    "classifies a CLI-only V2 model with local=$local and registered=$registered",
+    async ({ local, registered, degraded }) => {
+      const base = { baseUrl: "http://opencode.test", directory: "/repo" };
+      const client = withOpenCodeV2Client(createOpencodeClient(base), {
+        ...base,
+        fetch: Object.assign(
+          async (request: Parameters<typeof fetch>[0]) => {
+            const url = new URL(request instanceof Request ? request.url : request);
+            if (url.pathname === "/api/info") {
+              return Response.json({ version: "2.4.2", pid: 1, urls: [] });
+            }
+            if (url.pathname === "/api/agent") {
+              return Response.json({ location: { directory: base.directory }, data: [] });
+            }
+            throw new Error(`Unexpected OpenCode request: ${url.pathname}`);
+          },
+          { preconnect: () => undefined },
+        ),
+      });
+      await client.app.agents();
+
+      const ambient = makeInventoryWithContextLimit({ providerId: "ambient", modelId: "warm-up" });
+      const runtime = createMockOpenCodeRuntime({
+        cliModels: [
+          {
+            slug: "acme/chat-large",
+            providerID: "acme",
+            modelID: "chat-large",
+            name: "chat-large",
+            variants: [],
+            supportedReasoningEfforts: [],
+          },
+        ],
+        credentialProviderIDs: ["ambient"],
+        inventory: {
+          ...ambient,
+          providerList: {
+            ...ambient.providerList,
+            all: registered
+              ? [
+                  ...ambient.providerList.all,
+                  { id: "acme", name: "Acme", source: "api", env: [], options: {}, models: {} },
+                ]
+              : ambient.providerList.all,
+          },
+        },
+      });
+
+      const result = await Effect.runPromise(
+        Effect.gen(function* () {
+          const adapter = yield* OpenCodeAdapter;
+          return yield* adapter.listModels!({
+            provider: "opencode",
+            cwd: base.directory,
+            ...(local ? {} : { serverUrl: base.baseUrl }),
+          });
+        }).pipe(
+          Effect.provide(
+            makeOpenCodeAdapterTestLayer({
+              ...runtime.runtime,
+              createOpenCodeSdkClient: () => client,
+            }),
+          ),
+        ),
+      );
+
+      expect(result.degraded).toBe(degraded);
+      expect(result.models.some((model) => model.slug === "acme/chat-large")).toBe(true);
+    },
+  );
 
   it("retains custom CLI models like OmniRoute when connected providers are in server inventory", async () => {
     const runtime = createMockOpenCodeRuntime({

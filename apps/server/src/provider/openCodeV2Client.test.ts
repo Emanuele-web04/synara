@@ -42,6 +42,8 @@ const permission = {
 
 function fixture(options?: {
   coldProviders?: boolean;
+  external?: boolean;
+  registeredProviderIds?: readonly string[];
   emptyModelsUntil?: number;
   modelWaves?: ReadonlyArray<
     ReadonlyArray<{
@@ -186,7 +188,10 @@ function fixture(options?: {
       if (url.pathname === "/api/provider") {
         return json({
           location: { directory },
-          data: (options?.coldProviders && !modelsLoaded ? [] : activeProviderIds()).map((id) => ({
+          data: (options?.coldProviders && !modelsLoaded
+            ? []
+            : (options?.registeredProviderIds ?? activeProviderIds())
+          ).map((id) => ({
             id,
             name: id,
             activation: "enabled",
@@ -256,7 +261,10 @@ function fixture(options?: {
     throwOnError: true as const,
   };
   return {
-    client: withOpenCodeV2Client(createOpencodeClient(base), base),
+    client: withOpenCodeV2Client(createOpencodeClient(base), {
+      ...base,
+      external: options?.external === true,
+    }),
     calls,
     emit,
     get closed() {
@@ -328,6 +336,44 @@ describe("OpenCode V2 client boundary", () => {
     expect(inventory.connected).toEqual(["acme"]);
     expect(inventory.all.map((provider) => provider.id)).toEqual(["acme"]);
     expect(inventory.all[0]!.models.configured?.variants).toEqual({ none: {}, low: {} });
+  });
+
+  it("keeps polling when variants change under an existing provider", async () => {
+    const server = fixture({
+      modelWaves: [
+        ...Array.from({ length: 6 }, () => [{ providerID: "acme", variants: [] }]),
+        [{ providerID: "acme", variants: ["low"] }],
+        [{ providerID: "acme", variants: ["low", "high"] }],
+      ],
+    });
+
+    const inventory = (await server.client.provider.list()).data!;
+
+    expect(inventory.all[0]?.models.model?.variants).toEqual({ low: {}, high: {} });
+  });
+
+  it("reads a healthy external catalog without a startup wait", async () => {
+    const server = fixture({ external: true });
+    const data = await server.client.provider.list(undefined, {
+      signal: AbortSignal.timeout(1_000),
+    });
+
+    expect(data.data?.all[0]?.models.model?.variants).toEqual({ high: {} });
+  });
+
+  it("polls an external catalog when a registered provider has no models yet", async () => {
+    const ambient = { providerID: "ambient", variants: [] };
+    const server = fixture({
+      external: true,
+      registeredProviderIds: ["ambient", "acme"],
+      modelWaves: [[ambient], [ambient], [ambient, { providerID: "acme", variants: ["high"] }]],
+    });
+
+    const inventory = (await server.client.provider.list()).data!;
+
+    expect(
+      inventory.all.find((provider) => provider.id === "acme")?.models.model?.variants,
+    ).toEqual({ high: {} });
   });
 
   it("settles without the configured provider when that wave arrives later than the window", async () => {

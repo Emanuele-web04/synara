@@ -261,6 +261,7 @@ export interface OpenCodeRuntimeShape {
   readonly createOpenCodeSdkClient: (input: {
     readonly baseUrl: string;
     readonly directory: string;
+    readonly external?: boolean;
     readonly cliSpec?: OpenCodeCompatibleCliSpec;
     readonly serverPassword?: string;
   }) => OpencodeClient;
@@ -1568,6 +1569,7 @@ const makeOpenCodeRuntime = (options?: OpenCodeRuntimeLiveOptions) =>
       return withOpenCodeV2Client(client, {
         baseUrl: input.baseUrl,
         directory: input.directory,
+        ...(input.external === undefined ? {} : { external: input.external }),
         headers,
       });
     };
