@@ -665,19 +665,19 @@ describe("stream subscription policy", () => {
   });
 });
 
-describe("optimistic device selection", () => {
-  const threadState = (overrides: Record<string, unknown> = {}) =>
-    ({
-      threadId: "t",
-      version: 1,
-      attachedDeviceUdid: null,
-      devices: [],
-      agentActive: false,
-      availability: { kind: "available" },
-      lastError: null,
-      ...overrides,
-    }) as never;
+const threadState = (overrides: Record<string, unknown> = {}) =>
+  ({
+    threadId: "t",
+    version: 1,
+    attachedDeviceUdid: null,
+    devices: [],
+    agentActive: false,
+    availability: { kind: "available" },
+    lastError: null,
+    ...overrides,
+  }) as never;
 
+describe("optimistic device selection", () => {
   it("shows the device the user just picked before the server confirms it", () => {
     const picked = device({ udid: OTHER_UDID, name: "iPad Pro 13-inch", state: "shutdown" });
 

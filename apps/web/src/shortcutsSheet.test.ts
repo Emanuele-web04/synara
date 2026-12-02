@@ -279,6 +279,15 @@ describe("buildShortcutSheetSections", () => {
   });
 });
 
+const build = (canvas: boolean, platform: string) =>
+  buildShortcutSheetSections({
+    keybindings: [],
+    projectScripts: [],
+    platform,
+    context: { terminalFocus: false, terminalOpen: false, terminalWorkspaceOpen: false },
+    canvas,
+  });
+
 describe("listShortcutEditorDefinitions", () => {
   it("shows a friendly label instead of the raw command id for every built-in command", () => {
     const unlabeledCommands = listShortcutEditorDefinitions()
@@ -319,14 +328,6 @@ describe("listShortcutEditorDefinitions", () => {
   });
 
   it("adds a Canvas section built from the canvas key rules, only when the canvas is on", () => {
-    const build = (canvas: boolean, platform: string) =>
-      buildShortcutSheetSections({
-        keybindings: [],
-        projectScripts: [],
-        platform,
-        context: { terminalFocus: false, terminalOpen: false, terminalWorkspaceOpen: false },
-        canvas,
-      });
     expect(build(false, "MacIntel").some((section) => section.id === "canvas")).toBe(false);
     // Unless the caller knows the host serves the canvas (Synara Pro), its keys stay out.
     expect(

@@ -110,18 +110,19 @@ describe("toggleRailUsageAccount", () => {
   });
 });
 
+const rowsFor = (...windows: ReadonlyArray<string>) =>
+  deriveProviderUsageDisplayRows([
+    {
+      provider: "codex",
+      updatedAt: "2026-10-02T12:00:00.000Z",
+      limits: windows.map((window) => ({ window, usedPercent: 60 })),
+    },
+  ]);
+const labels = (...args: Parameters<typeof selectRailUsageRows>) =>
+  selectRailUsageRows(...args).map((row) => row.label);
+
 describe("selectRailUsageRows", () => {
-  const rowsFor = (...windows: ReadonlyArray<string>) =>
-    deriveProviderUsageDisplayRows([
-      {
-        provider: "codex",
-        updatedAt: "2026-10-02T12:00:00.000Z",
-        limits: windows.map((window) => ({ window, usedPercent: 60 })),
-      },
-    ]);
   const rows = rowsFor("5h", "Weekly");
-  const labels = (...args: Parameters<typeof selectRailUsageRows>) =>
-    selectRailUsageRows(...args).map((row) => row.label);
 
   it("draws weekly outside five-hour, or only the chosen window", () => {
     expect(labels(rows, null, "both")).toEqual(["Weekly", "5h"]);

@@ -423,9 +423,8 @@ export function planComposerEffortCycle(input: {
 }): ComposerEffortChangePlan | null {
   const { selection } = input;
   if (selection.ultrathinkPromptControlled) return null;
-  const levels = selection.effortLevels.filter(
-    (level) => !selection.promptInjectedValues.includes(level.value),
-  );
+  const promptInjectedValues = new Set(selection.promptInjectedValues);
+  const levels = selection.effortLevels.filter((level) => !promptInjectedValues.has(level.value));
   if (levels.length < 2) return null;
   const currentIndex = levels.findIndex((level) => level.value === selection.effort);
   const nextLevel = levels[(currentIndex + 1) % levels.length];
@@ -442,8 +441,9 @@ export function resolveComposerEffortLadderIndex(
   >,
 ): number {
   if (selection.ultrathinkPromptControlled) {
+    const promptInjectedValues = new Set(selection.promptInjectedValues);
     const injectedIndex = selection.effortLevels.findIndex((level) =>
-      selection.promptInjectedValues.includes(level.value),
+      promptInjectedValues.has(level.value),
     );
     if (injectedIndex >= 0) return injectedIndex;
   }

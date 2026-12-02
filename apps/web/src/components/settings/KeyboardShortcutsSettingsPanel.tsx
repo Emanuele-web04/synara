@@ -110,13 +110,14 @@ function LocalKeyboardShortcutsResetButton() {
       : await showConfirmDialogFallback(message);
     if (!confirmed) return;
     setIsResetting(true);
-    try {
+    // `.finally` instead of try/finally: React Compiler skips components that use it.
+    await (async () => {
       if (await applyEdits([{ type: "reset" }])) {
         toastManager.add({ type: "success", title: t("settings:shortcutsResetToDefaults") });
       }
-    } finally {
+    })().finally(() => {
       setIsResetting(false);
-    }
+    });
   };
 
   return (
@@ -169,11 +170,12 @@ function LocalKeyboardShortcutsSettingsPanel() {
   const remove = async (binding: ShortcutEditorBinding) => {
     if (isRemoving) return;
     setIsRemoving(true);
-    try {
+    // `.finally` instead of try/finally: React Compiler skips components that use it.
+    await (async () => {
       await applyEdits(shortcutRemoveEdits(binding));
-    } finally {
+    })().finally(() => {
       setIsRemoving(false);
-    }
+    });
   };
 
   return (

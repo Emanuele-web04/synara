@@ -25,12 +25,13 @@ export function getRailUsageAccounts(
   disabledProviders: ReadonlyArray<ProviderKind> = [],
   translate: typeof t = t,
 ): ReadonlyArray<RailUsageAccount> {
+  const disabledProviderSet = new Set(disabledProviders);
   return PROVIDER_USAGE_PROVIDERS.flatMap((provider) => {
     const accounts = instances.filter(
       (instance) =>
         instance.enabled &&
         instance.driver === provider &&
-        !disabledProviders.includes(instance.driver),
+        !disabledProviderSet.has(instance.driver),
     );
     const providerName = providerUsageDisplayName(provider);
     return accounts.map((instance) => {

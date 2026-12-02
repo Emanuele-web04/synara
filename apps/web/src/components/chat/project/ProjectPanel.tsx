@@ -68,6 +68,8 @@ const EMPTY_SIDEBAR_THREADS: readonly SidebarThreadSummary[] = [];
 const EMPTY_GROUP_THREAD_ROWS: readonly GroupThreadRowData[] = [];
 const EMPTY_GROUP_PULL_REQUEST_ROWS: readonly GroupPullRequestRow[] = [];
 const EMPTY_AUTOMATION_DEFINITIONS: readonly AutomationDefinition[] = [];
+/** The empty save queue every context file starts from; it is only ever chained from. */
+const SETTLED_SAVE_QUEUE: Promise<void> = Promise.resolve();
 
 const GROUP_PANEL_STATUS_DOT: Record<
   "waiting" | "working" | "paused" | "stopped" | "idle",
@@ -662,7 +664,7 @@ function ProjectContextFile({
   // Saves run one at a time per document: two overlapping writes with the same
   // expectedRevision would produce a false conflict. `lastRequested` is what the
   // latest input holds — a newer change supersedes an in-flight save.
-  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const saveQueueRef = useRef<Promise<void>>(SETTLED_SAVE_QUEUE);
   const lastRequestedRef = useRef<string | null>(null);
   const lastSavedRef = useRef<string | null>(null);
   const readDocument = agent.readDocument;

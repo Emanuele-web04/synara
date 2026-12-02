@@ -8,7 +8,7 @@
 // Exports: CanvasSidePanel, CanvasSideTab, CANVAS_SIDE_TABS
 
 import type { ThreadId } from "@synara/contracts";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "~/i18n";
 import { executionStorage } from "~/lib/hosts/executionStorage";
 import {
@@ -71,9 +71,8 @@ function ChatTabStatus({ threadId, active }: { threadId: ThreadId; active: boole
   const summary = useStore((state) => state.sidebarThreadSummaryById[threadId]);
   const completedAt = summary?.latestTurn?.completedAt ?? null;
   const [seenCompletion, setSeenCompletion] = useState(completedAt);
-  useEffect(() => {
-    if (active) setSeenCompletion(completedAt);
-  }, [active, completedAt]);
+  // While the Chat tab is open, every completion counts as seen (adjusted during render).
+  if (active && seenCompletion !== completedAt) setSeenCompletion(completedAt);
   const status = summary
     ? resolveThreadStatusPill({
         thread: summary,

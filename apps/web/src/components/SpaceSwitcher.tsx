@@ -372,6 +372,9 @@ function SpaceNameLabel(props: {
       onChange={(event) => setDraft(event.target.value)}
       onBlur={commit}
       onKeyDown={(event) => {
+        // keyCode 229: Safari reports the composition-ending Enter after `isComposing` clears.
+        if (event.nativeEvent.isComposing) return;
+        if (event.keyCode === 229) return;
         if (event.key === "Enter") {
           event.preventDefault();
           commit();

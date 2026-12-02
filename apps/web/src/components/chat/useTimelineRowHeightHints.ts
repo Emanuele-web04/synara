@@ -6,7 +6,7 @@
 // Exports: useTimelineRowHeightHints
 
 import type { LegendListRef } from "@legendapp/list/react";
-import { useCallback, useLayoutEffect, useMemo, useRef, type RefObject } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 import {
   DEFAULT_TIMELINE_ROW_WIDTH_PX,
@@ -34,7 +34,8 @@ export function useTimelineRowHeightHints(
 ) {
   const rowWidthPxRef = useRef(DEFAULT_TIMELINE_ROW_WIDTH_PX);
   const rowWidthMeasuredRef = useRef(false);
-  const initialFontKey = useMemo(readTimelineFontKey, [namespace, chatFontSizePx]);
+  // Only the mount's key seeds the ref; later keys are re-read where rows are measured.
+  const [initialFontKey] = useState(readTimelineFontKey);
   const fontKeyRef = useRef(initialFontKey);
 
   // Reads one rendered row. Callers run right after layout (resize callbacks and the

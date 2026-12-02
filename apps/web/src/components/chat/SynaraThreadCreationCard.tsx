@@ -18,6 +18,7 @@ import {
 import {
   readAvailableWorkspaceNavigation,
   useWorkspaceSessions,
+  type WorkspaceSession,
 } from "../../lib/hosts/workspaceSessions";
 import { formatClockDuration, type WorkLogSynaraThreadCreation } from "../../session-logic";
 import { useStore } from "../../store";
@@ -47,12 +48,14 @@ function useCreatedThreadOpener(
       readAvailableWorkspaceNavigation(entry),
   );
   if (!session) return undefined;
-  return (threadId) => {
-    // Loaded on click: the transcript must not create the app history at import.
-    void import("../../lib/hosts/workspaceCommands").then(({ openWorkspacePath }) =>
-      openWorkspacePath(session, `/${threadId}`),
-    );
-  };
+  return (threadId) => openCreatedThreadInWorkspace(session, threadId);
+}
+
+function openCreatedThreadInWorkspace(session: WorkspaceSession, threadId: string): void {
+  // Loaded on click: the transcript must not create the app history at import.
+  void import("../../lib/hosts/workspaceCommands").then(({ openWorkspacePath }) =>
+    openWorkspacePath(session, `/${threadId}`),
+  );
 }
 
 /** Live summaries of the created threads; another computer's threads have none here. */

@@ -62,11 +62,14 @@ export function useComposerSingleRow(input: {
   // Surface width minus editor width while the row shows: the controls beside the slot.
   const rowChromeWidthRef = useRef<number | null>(null);
   const promptRef = useRef(prompt);
-  promptRef.current = prompt;
   const predictionRef = useRef(prediction);
-  predictionRef.current = prediction;
   const singleRowRef = useRef(singleRow);
-  singleRowRef.current = singleRow;
+  // Declared before the measuring effects below, so their `sync` reads this commit's values.
+  useLayoutEffect(() => {
+    promptRef.current = prompt;
+    predictionRef.current = prediction;
+    singleRowRef.current = singleRow;
+  });
   // The measured input the row layout has rejected, so the wider block editor cannot
   // measure the same line as fitting and flip the layout back. The row's own verdict is
   // the only one trusted for that input; it is released when the input changes or the

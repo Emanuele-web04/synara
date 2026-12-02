@@ -136,6 +136,8 @@ import { useTranslation } from "~/i18n";
 
 const EDITOR_DIFF_OPTIONS_MENU_ICON_CLASS_NAME = "size-3.5 shrink-0 text-muted-foreground";
 const EMPTY_KEYBINDINGS: ResolvedKeybindingsConfig = [];
+// Stable fallback so memos keyed on the summaries survive renders without a thread.
+const EMPTY_TURN_DIFF_SUMMARIES: TurnDiffSummary[] = [];
 
 function EditorDiffOptionsCountBadge(props: { count: number | undefined }) {
   if (typeof props.count !== "number" || props.count <= 0) {
@@ -639,7 +641,7 @@ export default function DiffPanel({
         ? "Failed to check git repository."
         : null;
   const isGitRepo = gitRepoStatus === true;
-  const turnDiffSummaries = activeThreadContext?.turnDiffSummaries ?? [];
+  const turnDiffSummaries = activeThreadContext?.turnDiffSummaries ?? EMPTY_TURN_DIFF_SUMMARIES;
   const inferredCheckpointTurnCountByTurnId = useMemo(
     () => inferCheckpointTurnCountByTurnId(turnDiffSummaries),
     [turnDiffSummaries],
@@ -1134,11 +1136,10 @@ export default function DiffPanel({
   // checkpoint snapshots, and index-backed scopes number lines by the index.
   const blameEnabled =
     diffViewKind === "repo" && repoDiffScope !== "staged" && repoDiffScope !== "unstaged";
-  useEffect(() => {
-    if (!blameEnabled) {
-      setBlameTarget(null);
-    }
-  }, [blameEnabled]);
+  // Adjusted during render: leaving a blame-capable view drops the open blame target.
+  if (!blameEnabled && blameTarget !== null) {
+    setBlameTarget(null);
+  }
   const referenceBlameLineInChat = useMemo(
     () =>
       activeThreadId
@@ -1518,6 +1519,8 @@ export default function DiffPanel({
         <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
           <div
             ref={patchViewportRef}
+            // Not a control: mouseup only detects the end of a text selection in the diff.
+            role="presentation"
             className="diff-panel-viewport relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
             onMouseUp={diffSelectionAction.onContainerMouseUp}
           >

@@ -201,24 +201,27 @@ export function useSidebarProjectRunController(input: {
         return;
       }
       storeRemoveProjectRun(projectId);
-      try {
-        await api.projects.stopDevServer({ projectId });
-      } catch (error) {
+      // `.finally` instead of try/finally: React Compiler skips hooks and components that use it.
+      await (async () => {
         try {
-          const { servers } = await api.projects.listDevServers();
-          useProjectRunStore.getState().replaceAll(servers);
-        } catch {
-          // The dev-server event stream remains the final reconciliation path.
+          await api.projects.stopDevServer({ projectId });
+        } catch (error) {
+          try {
+            const { servers } = await api.projects.listDevServers();
+            useProjectRunStore.getState().replaceAll(servers);
+          } catch {
+            // The dev-server event stream remains the final reconciliation path.
+          }
+          toastManager.add({
+            type: "error",
+            title: t("workspace:toast_failedToStopRun"),
+            description:
+              error instanceof Error ? error.message : t("workspace:unableToStopTheDevServer"),
+          });
         }
-        toastManager.add({
-          type: "error",
-          title: t("workspace:toast_failedToStopRun"),
-          description:
-            error instanceof Error ? error.message : t("workspace:unableToStopTheDevServer"),
-        });
-      } finally {
+      })().finally(() => {
         void queryClient.invalidateQueries({ queryKey: serverQueryKeys.localServers() });
-      }
+      });
     },
     [queryClient, storeRemoveProjectRun, t],
   );

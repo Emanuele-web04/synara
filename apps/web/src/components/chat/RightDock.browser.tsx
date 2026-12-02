@@ -49,6 +49,15 @@ function renderDock(content: ReactNode) {
   );
 }
 
+const resize = async (delta: number) => {
+  const rail = page.getByRole("button", { name: "Resize Sidebar" });
+  await rail.dropTo(rail, {
+    sourcePosition: { x: 4, y: 300 },
+    targetPosition: { x: 4 - delta, y: 300 },
+    force: true,
+  });
+};
+
 it.each(["browser", "terminal"] as const)(
   "remembers the resized %s dock across thread switches, collapse and remount",
   async (kind) => {
@@ -105,14 +114,6 @@ it.each(["browser", "terminal"] as const)(
           .querySelector<HTMLElement>("[data-slot='sidebar-container']")!
           .getBoundingClientRect().width,
       );
-    const resize = async (delta: number) => {
-      const rail = page.getByRole("button", { name: "Resize Sidebar" });
-      await rail.dropTo(rail, {
-        sourcePosition: { x: 4, y: 300 },
-        targetPosition: { x: 4 - delta, y: 300 },
-        force: true,
-      });
-    };
     try {
       await expect.poll(measure).toBe(500);
       await resize(100);
@@ -406,21 +407,22 @@ it("keeps each file tab mounted so switching tabs preserves its scroll position"
   await screen.unmount();
 });
 
+const pane = (id: string) => ({
+  id,
+  kind: "file" as const,
+  filePath: id + ".md",
+  threadId: null,
+  diffTurnId: null,
+  diffFilePath: null,
+  pullRequestProjectId: null,
+  pullRequestRepository: null,
+  pullRequestNumber: null,
+  pullRequestInitialTab: null,
+});
+
 it("keeps the whole dock maximized across selecting, opening and closing documents", async () => {
   await page.viewport(1280, 800);
   const { useState } = await import("react");
-  const pane = (id: string) => ({
-    id,
-    kind: "file" as const,
-    filePath: id + ".md",
-    threadId: null,
-    diffTurnId: null,
-    diffFilePath: null,
-    pullRequestProjectId: null,
-    pullRequestRepository: null,
-    pullRequestNumber: null,
-    pullRequestInitialTab: null,
-  });
   function Harness() {
     const [state, setState] = useState<RightDockThreadState>({
       open: true,

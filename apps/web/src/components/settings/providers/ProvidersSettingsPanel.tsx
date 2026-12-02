@@ -244,12 +244,13 @@ export function ProvidersSettingsPanel({
       if (providerEnablementMutationInFlightRef.current) return;
       providerEnablementMutationInFlightRef.current = true;
       setProviderEnablementMutationPending(true);
-      try {
+      // `.finally` instead of try/finally: React Compiler skips components that use it.
+      await (async () => {
         await updateSettingsAndWait({ disabledProviders });
-      } finally {
+      })().finally(() => {
         providerEnablementMutationInFlightRef.current = false;
         setProviderEnablementMutationPending(false);
-      }
+      });
     },
     [updateSettingsAndWait],
   );
@@ -355,12 +356,13 @@ export function ProvidersSettingsPanel({
     if (refreshProvidersInFlightRef.current) return;
     refreshProvidersInFlightRef.current = true;
     setRefreshingProviders(true);
-    try {
+    // `.finally` instead of try/finally: React Compiler skips components that use it.
+    await (async () => {
       await refreshProviderStatuses();
-    } finally {
+    })().finally(() => {
       refreshProvidersInFlightRef.current = false;
       setRefreshingProviders(false);
-    }
+    });
   };
 
   const renderDisabledProviderRow = (option: ProviderVisibilityOption) => (

@@ -319,9 +319,9 @@ function EditorRailTabs(props: {
     // Same close flow as the chat header strip: the active chat's tab goes only once the
     // route has left it, so a guarded navigation keeps it in both places.
     void enqueueClose(() => {
-      const openThreadIds = useOpenThreadTabsStore.getState().threadIds;
+      const openThreadIds = new Set(useOpenThreadTabsStore.getState().threadIds);
       return closeOpenThreadTab({
-        tabs: chatTabs.filter((tab) => openThreadIds.includes(tab.threadId)),
+        tabs: chatTabs.filter((tab) => openThreadIds.has(tab.threadId)),
         closedThreadId: threadId,
         activeThreadId: props.activeSurface === "chat" ? readRouteThreadId() : null,
         closeTab: closeThreadTab,
@@ -436,6 +436,17 @@ function resolveChatHeaderThreadIconKind(
   return entryPoint === "terminal" ? "terminal" : "provider";
 }
 
+const renderProviderIcon = (provider: ProviderKind | null, className: string) => {
+  return (
+    <ProviderIcon
+      provider={provider}
+      tone="header"
+      className={className}
+      fallback={<GitBranchIcon className={className} />}
+    />
+  );
+};
+
 export function ChatHeader({
   activeThreadId,
   activeThreadTitle,
@@ -533,17 +544,6 @@ export function ChatHeader({
     return () => observer.disconnect();
   }, [isSplitPane]);
 
-  const renderProviderIcon = (provider: ProviderKind | null, className: string) => {
-    return (
-      <ProviderIcon
-        provider={provider}
-        tone="header"
-        className={className}
-        fallback={<GitBranchIcon className={className} />}
-      />
-    );
-  };
-
   // Single-chat surfaces use this as a true right-dock visibility toggle. Hosts
   // without a multi-pane dock (split/editor surfaces) keep the legacy diff-only
   // behavior until they gain their own launcher surface.
@@ -609,8 +609,9 @@ export function ChatHeader({
   // Beside the tabs, an ancestor that already has its own tab would show twice (once as
   // "Parent /" and once as the tab), so the inline lineage keeps only the closed ones.
   const openTabThreadIds = useOpenThreadTabsStore((state) => state.threadIds);
+  const openTabThreadIdSet = new Set(openTabThreadIds);
   const inlineThreadBreadcrumbs = threadBreadcrumbs.filter(
-    (breadcrumb) => !openTabThreadIds.includes(breadcrumb.threadId),
+    (breadcrumb) => !openTabThreadIdSet.has(breadcrumb.threadId),
   );
   const renderBreadcrumbLinks = (breadcrumbs: typeof threadBreadcrumbs) =>
     breadcrumbs.map((breadcrumb, index) => (

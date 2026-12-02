@@ -350,38 +350,38 @@ describe("normalizeProductEvent", () => {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-describe("trusted forwarder rate-limit keys", () => {
-  async function capturedRateLimitKey(
-    forwardedIp: string,
-    proof: string,
-    cloudflareIp = "198.51.100.7",
-  ) {
-    const keys: string[] = [];
-    const env = {
-      FORWARDER_SECRET: "forwarder-secret",
-      INGEST_RATE_LIMITER: {
-        limit: async ({ key }: { key: string }) => {
-          keys.push(key);
-          return { success: true };
-        },
+async function capturedRateLimitKey(
+  forwardedIp: string,
+  proof: string,
+  cloudflareIp = "198.51.100.7",
+) {
+  const keys: string[] = [];
+  const env = {
+    FORWARDER_SECRET: "forwarder-secret",
+    INGEST_RATE_LIMITER: {
+      limit: async ({ key }: { key: string }) => {
+        keys.push(key);
+        return { success: true };
       },
-    } as unknown as Env;
-    const response = await worker.fetch(
-      new Request("https://worker.invalid/v1/events", {
-        method: "POST",
-        headers: {
-          "cf-connecting-ip": cloudflareIp,
-          "x-synara-client-ip": forwardedIp,
-          "x-synara-forwarder-secret": proof,
-        },
-        body: "not-json\n",
-      }),
-      env,
-    );
-    expect(response.status).toBe(200);
-    return keys[0];
-  }
+    },
+  } as unknown as Env;
+  const response = await worker.fetch(
+    new Request("https://worker.invalid/v1/events", {
+      method: "POST",
+      headers: {
+        "cf-connecting-ip": cloudflareIp,
+        "x-synara-client-ip": forwardedIp,
+        "x-synara-forwarder-secret": proof,
+      },
+      body: "not-json\n",
+    }),
+    env,
+  );
+  expect(response.status).toBe(200);
+  return keys[0];
+}
 
+describe("trusted forwarder rate-limit keys", () => {
   it("uses a valid forwarded IP only with a valid bounded proof", async () => {
     await expect(capturedRateLimitKey("2001:db8::1234", "forwarder-secret")).resolves.toBe(
       "2001:db8::1234",
@@ -488,41 +488,41 @@ describe("releaseHealth bands", () => {
   });
 });
 
+// Records every query; canned results keep the handler paths exercised.
+const makeEnv = (allResults: { match: string; results: Record<string, unknown>[] }[] = []) => {
+  const calls: { sql: string; binds: unknown[] }[] = [];
+  const db = {
+    prepare: (sql: string) => {
+      const methods = (binds: unknown[]) => ({
+        run: async () => {
+          calls.push({ sql, binds });
+          return { meta: { changes: 1 } };
+        },
+        all: async () => {
+          calls.push({ sql, binds });
+          const hit = allResults.find((r) => sql.includes(r.match));
+          return { results: hit?.results ?? [] };
+        },
+        first: async () => {
+          calls.push({ sql, binds });
+          return null;
+        },
+      });
+      return { bind: (...binds: unknown[]) => methods(binds), ...methods([]) };
+    },
+  };
+  return { calls, env: { DB: db, DASHBOARD_SESSION_KEY: "k" } as unknown as Env };
+};
+
+const authed = async () => {
+  const token = await signSession("k", Math.floor(Date.now() / 1000) + 3600);
+  return { cookie: `synara_beta_dash=${token}` };
+};
+
 describe("dashboard API", () => {
-  const authed = async (env: Env) => {
-    const token = await signSession("k", Math.floor(Date.now() / 1000) + 3600);
-    return { cookie: `synara_beta_dash=${token}` };
-  };
-
-  // Records every query; canned results keep the handler paths exercised.
-  const makeEnv = (allResults: { match: string; results: Record<string, unknown>[] }[] = []) => {
-    const calls: { sql: string; binds: unknown[] }[] = [];
-    const db = {
-      prepare: (sql: string) => {
-        const methods = (binds: unknown[]) => ({
-          run: async () => {
-            calls.push({ sql, binds });
-            return { meta: { changes: 1 } };
-          },
-          all: async () => {
-            calls.push({ sql, binds });
-            const hit = allResults.find((r) => sql.includes(r.match));
-            return { results: hit?.results ?? [] };
-          },
-          first: async () => {
-            calls.push({ sql, binds });
-            return null;
-          },
-        });
-        return { bind: (...binds: unknown[]) => methods(binds), ...methods([]) };
-      },
-    };
-    return { calls, env: { DB: db, DASHBOARD_SESSION_KEY: "k" } as unknown as Env };
-  };
-
   it("overview queries the equal-length previous window and returns the new shape", async () => {
     const { calls, env } = makeEnv();
-    const headers = await authed(env);
+    const headers = await authed();
     const res = await worker.fetch(new Request("http://x/api/overview?days=7", { headers }), env);
     expect(res.status).toBe(200);
     const body = (await res.json()) as Record<string, unknown>;
@@ -562,7 +562,7 @@ describe("dashboard API", () => {
 
   it("overview hides the previous window entirely for the All range", async () => {
     const { calls, env } = makeEnv();
-    const headers = await authed(env);
+    const headers = await authed();
     const res = await worker.fetch(new Request("http://x/api/overview?days=365", { headers }), env);
     const body = (await res.json()) as {
       previous: Record<string, number | null>;
@@ -589,7 +589,7 @@ describe("dashboard API", () => {
         results: [{ day: today, event: "app.error", n: 3 }],
       },
     ]);
-    const headers = await authed(env);
+    const headers = await authed();
     const res = await worker.fetch(new Request("http://x/api/overview?days=30", { headers }), env);
     const body = (await res.json()) as {
       timeseries: { day: string; errors: number }[];
@@ -602,7 +602,7 @@ describe("dashboard API", () => {
 
   it("overview suppresses the new-issues delta under a version filter", async () => {
     const { env } = makeEnv();
-    const headers = await authed(env);
+    const headers = await authed();
     const res = await worker.fetch(
       new Request("http://x/api/overview?days=30&version=1.0.0-beta.1", { headers }),
       env,
@@ -662,7 +662,7 @@ describe("dashboard API", () => {
     ];
     const { calls, env } = makeEnv([{ match: "beta.installed", results: rows }]);
     expect((await worker.fetch(new Request("http://x/api/activity", {}), env)).status).toBe(401);
-    const headers = await authed(env);
+    const headers = await authed();
     const res = await worker.fetch(new Request("http://x/api/activity", { headers }), env);
     const body = (await res.json()) as { activity: Record<string, unknown>[] };
     expect(body.activity).toHaveLength(2);
@@ -707,21 +707,21 @@ describe("session cookie", () => {
   });
 });
 
+const postLogin = (e: Env, password: string) =>
+  worker.fetch(
+    new Request("http://x/api/login", {
+      method: "POST",
+      body: JSON.stringify({ password }),
+    }),
+    e,
+  );
+
 describe("password login", () => {
   const env = {
     DASHBOARD_PASSWORD: "primary-pw",
     DASHBOARD_PASSWORD_2: "secondary-pw",
     DASHBOARD_SESSION_KEY: "k",
   } as unknown as Env;
-
-  const postLogin = (e: Env, password: string) =>
-    worker.fetch(
-      new Request("http://x/api/login", {
-        method: "POST",
-        body: JSON.stringify({ password }),
-      }),
-      e,
-    );
 
   it("accepts either configured password and issues a session cookie", async () => {
     for (const password of ["primary-pw", "secondary-pw"]) {
@@ -738,15 +738,19 @@ describe("password login", () => {
   });
 });
 
+const b64url = (bytes: Uint8Array) =>
+  btoa(String.fromCharCode(...bytes))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replaceAll("=", "");
+
+const failingKeySource = async () => {
+  throw new Error("should not fetch");
+};
+
 describe("verifyAccessJwt", () => {
   const TEAM = "https://synara.cloudflareaccess.com";
   const AUD = "test-aud-tag";
-
-  const b64url = (bytes: Uint8Array) =>
-    btoa(String.fromCharCode(...bytes))
-      .replaceAll("+", "-")
-      .replaceAll("/", "_")
-      .replaceAll("=", "");
 
   async function makeJwt(
     overrides: Record<string, unknown> = {},
@@ -831,12 +835,9 @@ describe("verifyAccessJwt", () => {
   });
 
   it("rejects malformed and unsigned input without touching the key source", async () => {
-    const getKeys = async () => {
-      throw new Error("should not fetch");
-    };
-    expect(await verifyAccessJwt("not-a-jwt", env, undefined, getKeys)).toBe(false);
-    expect(await verifyAccessJwt("", env, undefined, getKeys)).toBe(false);
-    expect(await verifyAccessJwt("a.b.c", env, undefined, getKeys)).toBe(false);
+    expect(await verifyAccessJwt("not-a-jwt", env, undefined, failingKeySource)).toBe(false);
+    expect(await verifyAccessJwt("", env, undefined, failingKeySource)).toBe(false);
+    expect(await verifyAccessJwt("a.b.c", env, undefined, failingKeySource)).toBe(false);
   });
 });
 
@@ -915,9 +916,13 @@ describe("parseApiFilters", () => {
 
 describe("compareVersionsDesc", () => {
   it("sorts semver-desc, prerelease digits numerically", () => {
-    const sorted = ["0.9.3-beta.9", "0.9.3-beta.10", "0.9.4-beta.1", "0.9.3-beta.2", "1.0.0"].sort(
-      compareVersionsDesc,
-    );
+    const sorted = [
+      "0.9.3-beta.9",
+      "0.9.3-beta.10",
+      "0.9.4-beta.1",
+      "0.9.3-beta.2",
+      "1.0.0",
+    ].toSorted(compareVersionsDesc);
     expect(sorted).toEqual([
       "1.0.0",
       "0.9.4-beta.1",
@@ -928,32 +933,27 @@ describe("compareVersionsDesc", () => {
   });
 });
 
-describe("issue key + status endpoint validation", () => {
-  const makeEnv = () => {
-    const calls: { sql: string; binds: unknown[] }[] = [];
-    const db = {
-      prepare: (sql: string) => ({
-        bind: (...binds: unknown[]) => ({
-          run: async () => {
-            calls.push({ sql, binds });
-            return { meta: { changes: 1 } };
-          },
-          all: async () => ({ results: [] }),
-          first: async () => null,
-        }),
+const makeIssueEnv = () => {
+  const calls: { sql: string; binds: unknown[] }[] = [];
+  const db = {
+    prepare: (sql: string) => ({
+      bind: (...binds: unknown[]) => ({
+        run: async () => {
+          calls.push({ sql, binds });
+          return { meta: { changes: 1 } };
+        },
+        all: async () => ({ results: [] }),
+        first: async () => null,
       }),
-    };
-    return { calls, env: { DB: db, DASHBOARD_SESSION_KEY: "k" } as unknown as Env };
+    }),
   };
+  return { calls, env: { DB: db, DASHBOARD_SESSION_KEY: "k" } as unknown as Env };
+};
 
-  const authed = async (env: Env) => {
-    const token = await signSession("k", Math.floor(Date.now() / 1000) + 3600);
-    return { cookie: `synara_beta_dash=${token}` };
-  };
-
+describe("issue key + status endpoint validation", () => {
   it("accepts valid keys, rejects traversal, overlong, and bad prefixes", async () => {
-    const { env } = makeEnv();
-    const headers = await authed(env);
+    const { env } = makeIssueEnv();
+    const headers = await authed();
     const get = (key: string) =>
       worker.fetch(new Request(`http://x/api/issues/${key}`, { headers }), env);
     expect((await get(encodeURIComponent("err:abcdef12"))).status).toBe(404);
@@ -969,7 +969,7 @@ describe("issue key + status endpoint validation", () => {
   });
 
   it("requires a session for status writes", async () => {
-    const { env } = makeEnv();
+    const { env } = makeIssueEnv();
     const res = await worker.fetch(
       new Request("http://x/api/issues/err%3Aabcdef12/status", {
         method: "POST",
@@ -982,8 +982,8 @@ describe("issue key + status endpoint validation", () => {
   });
 
   it("rejects wrong content-type and bad status values", async () => {
-    const { env } = makeEnv();
-    const headers = await authed(env);
+    const { env } = makeIssueEnv();
+    const headers = await authed();
     const post = (contentType: string, body: string) =>
       worker.fetch(
         new Request("http://x/api/issues/err%3Aabcdef12/status", {
@@ -999,8 +999,8 @@ describe("issue key + status endpoint validation", () => {
   });
 
   it("deletes the row for open and upserts otherwise", async () => {
-    const { env, calls } = makeEnv();
-    const headers = await authed(env);
+    const { env, calls } = makeIssueEnv();
+    const headers = await authed();
     const post = (status: string) =>
       worker.fetch(
         new Request("http://x/api/issues/err%3Aabcdef12/status", {

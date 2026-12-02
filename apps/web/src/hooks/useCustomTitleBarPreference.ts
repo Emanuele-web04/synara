@@ -15,6 +15,23 @@ import { useTranslation } from "~/i18n";
 import { getNavigatorPlatform, isLinuxPlatform, isWindowsPlatform } from "~/lib/utils";
 import { useDesktopCustomTitleBarState } from "./useDesktopCustomTitleBar";
 
+type CustomTitleBarBridge = NonNullable<NonNullable<typeof window.desktopBridge>["customTitleBar"]>;
+
+// Kept at module scope: a `throw` inside a hook's try/catch makes React Compiler
+// skip the whole hook.
+async function writeCustomTitleBarState(
+  write: (bridge: CustomTitleBarBridge) => Promise<DesktopCustomTitleBarState>,
+  saved: (next: DesktopCustomTitleBarState) => boolean,
+): Promise<DesktopCustomTitleBarState> {
+  const bridge = window.desktopBridge?.customTitleBar;
+  if (!bridge) throw new Error("Desktop title bar bridge is unavailable.");
+  const next = await write(bridge);
+  if (!next.supported || !saved(next)) {
+    throw new Error("Desktop title bar preference was not persisted.");
+  }
+  return next;
+}
+
 export function useCustomTitleBarPreference({
   settings,
   defaults,
@@ -76,19 +93,11 @@ export function useCustomTitleBarPreference({
   }
 
   async function save(
-    write: (
-      bridge: NonNullable<NonNullable<typeof window.desktopBridge>["customTitleBar"]>,
-    ) => Promise<DesktopCustomTitleBarState>,
+    write: (bridge: CustomTitleBarBridge) => Promise<DesktopCustomTitleBarState>,
     saved: (next: DesktopCustomTitleBarState) => boolean,
   ): Promise<{ readonly restartRequired: boolean } | null> {
     try {
-      const bridge = window.desktopBridge?.customTitleBar;
-      if (!bridge) throw new Error("Desktop title bar bridge is unavailable.");
-      const next = await write(bridge);
-      if (!next.supported || !saved(next)) {
-        throw new Error("Desktop title bar preference was not persisted.");
-      }
-      return next;
+      return await writeCustomTitleBarState(write, saved);
     } catch (error) {
       toastManager.add({
         type: "error",

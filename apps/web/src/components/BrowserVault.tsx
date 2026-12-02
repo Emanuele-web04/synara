@@ -11,6 +11,7 @@ import { Switch } from "./ui/switch";
 import { BrowserVaultMaster } from "./BrowserVaultMaster";
 import { BrowserCookieImport, type BrowserCookieDestination } from "./BrowserCookieImport";
 import { useTranslation } from "~/i18n";
+import { settleAttempt } from "~/lib/settle";
 
 const OPEN_EVENT = "synara:open-browser-vault";
 
@@ -59,17 +60,20 @@ export function BrowserVaultDialog() {
   const reload = useCallback(async () => {
     if (!api || !mounted.current) return;
     const request = ++revision.current;
-    try {
-      const next = await api.snapshot();
-      if (!mounted.current || request !== revision.current) return;
-      setSnapshot(next);
-      const id = next.pending[0]?.id;
-      if (id && id !== lastPrompt.current) setOpen(true);
-      lastPrompt.current = id;
-    } catch {
-      if (mounted.current && request === revision.current)
-        setError(t("computer:savedLoginsCouldNotBeLoaded"));
-    }
+    await settleAttempt(
+      async () => {
+        const next = await api.snapshot();
+        if (!mounted.current || request !== revision.current) return;
+        setSnapshot(next);
+        const id = next.pending[0]?.id;
+        if (id && id !== lastPrompt.current) setOpen(true);
+        lastPrompt.current = id;
+      },
+      () => {
+        if (mounted.current && request === revision.current)
+          setError(t("computer:savedLoginsCouldNotBeLoaded"));
+      },
+    );
   }, [api, t]);
 
   useEffect(() => {
@@ -96,14 +100,18 @@ export function BrowserVaultDialog() {
     if (busy) return;
     setBusy(true);
     setError(null);
-    try {
-      await action();
-      await reload();
-    } catch {
-      if (mounted.current) setError(t("computer:theChangeCouldNotBeSavedPleaseTryAgain"));
-    } finally {
-      if (mounted.current) setBusy(false);
-    }
+    await settleAttempt(
+      async () => {
+        await action();
+        await reload();
+      },
+      () => {
+        if (mounted.current) setError(t("computer:theChangeCouldNotBeSavedPleaseTryAgain"));
+      },
+      () => {
+        if (mounted.current) setBusy(false);
+      },
+    );
   };
   const configure = (changes: Partial<BrowserVaultSettings>) => {
     if (!snapshot || !api) return;

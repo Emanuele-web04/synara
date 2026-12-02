@@ -490,7 +490,7 @@ export function WorkspaceFilePreview(props: WorkspaceFilePreviewProps) {
   const { resolvedTheme } = useTheme();
   const diffThemeName = resolveDiffThemeName(resolvedTheme);
   const contentsRef = useRef<HTMLDivElement>(null);
-  const taskWriteQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const taskWriteQueueRef = useRef<Promise<void> | null>(null);
   const latestTaskWriteVersionRef = useRef({ next: 0, byFile: new Map<string, number>() });
   const taskFileDiskVersionRef = useRef(new Map<string, string>());
   const {
@@ -888,7 +888,7 @@ export function WorkspaceFilePreview(props: WorkspaceFilePreviewProps) {
     const writeVersion = latestTaskWriteVersionRef.current.next + 1;
     latestTaskWriteVersionRef.current.next = writeVersion;
     latestTaskWriteVersionRef.current.byFile.set(fileKey, writeVersion);
-    taskWriteQueueRef.current = taskWriteQueueRef.current
+    taskWriteQueueRef.current = (taskWriteQueueRef.current ?? Promise.resolve())
       .catch(() => undefined)
       .then(async () => {
         const result = await api.projects.writeFile({
@@ -1212,6 +1212,7 @@ export function WorkspaceFilePreview(props: WorkspaceFilePreviewProps) {
           ) : !activeEditBuffer || !editableDocument || showMarkdownPreview ? (
             <div
               ref={contentsRef}
+              role="presentation"
               className={cn(
                 "editor-file-viewer min-h-0 flex-1 overflow-auto",
                 showMarkdownPreview && "editor-file-viewer--markdown-preview",

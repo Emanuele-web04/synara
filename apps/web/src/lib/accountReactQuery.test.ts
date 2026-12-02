@@ -39,17 +39,17 @@ const signedIn = (userId: string): AccountStatus => ({
   },
 });
 
+function refetchIntervalMs(): unknown {
+  const { refetchInterval } = accountStatusQueryOptions();
+  return typeof refetchInterval === "function"
+    ? refetchInterval(undefined as never)
+    : refetchInterval;
+}
+
 describe("accountStatusQueryOptions polling", () => {
   afterEach(() => {
     vi.mocked(readWorkspaceSessions).mockReturnValue([]);
   });
-
-  function refetchIntervalMs(): unknown {
-    const { refetchInterval } = accountStatusQueryOptions();
-    return typeof refetchInterval === "function"
-      ? refetchInterval(undefined as never)
-      : refetchInterval;
-  }
 
   it("re-reads the account every 10 minutes, not every minute", () => {
     expect(refetchIntervalMs()).toBe(10 * 60_000);

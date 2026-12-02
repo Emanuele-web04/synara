@@ -161,6 +161,8 @@ const makeBackgroundedState = () =>
     ],
   );
 
+const at = (minute: number) => `2026-09-17T10:0${minute}:00.000Z`;
+
 describe("store projection", () => {
   it("drops missed rollback messages while preserving live text within the same revision", () => {
     const thread = makeReadModelThread({
@@ -310,7 +312,6 @@ describe("store projection", () => {
   });
 
   it("retains an active resend timestamp through binding updates and rollback", () => {
-    const at = (minute: number) => `2026-09-17T10:0${minute}:00.000Z`;
     const messageId = MessageId.makeUnsafe("resent");
     const thread = makeThread({
       latestHumanMessageAt: at(1),
@@ -919,7 +920,6 @@ describe("store projection", () => {
   it("applies shell goals without clobbering detail annotations", () => {
     // Shell snapshots carry goals but not pinned messages or notes. A shell upsert must update the
     // former while preserving detail-only values.
-    const threadId = ThreadId.makeUnsafe("thread-1");
     const messageId = MessageId.makeUnsafe("assistant-pin-3");
     const pinnedMessages = [
       { messageId, label: null, done: true, pinnedAt: "2026-02-27T00:03:00.000Z" },
@@ -1955,19 +1955,19 @@ describe("thread detail sync state", () => {
   });
 });
 
+function makeEmptyShellSnapshot(snapshotSequence: number) {
+  return {
+    snapshotSequence,
+    updatedAt: "2026-02-27T00:10:00.000Z",
+    spaces: [],
+    projects: [],
+    threads: [],
+  };
+}
+
 describe("deletion tombstone retirement", () => {
   const projectId = ProjectId.makeUnsafe("project-1");
   const deletedThreadId = ThreadId.makeUnsafe("thread-1");
-
-  function makeEmptyShellSnapshot(snapshotSequence: number) {
-    return {
-      snapshotSequence,
-      updatedAt: "2026-02-27T00:10:00.000Z",
-      spaces: [],
-      projects: [],
-      threads: [],
-    };
-  }
 
   function makeShellSnapshotListingDeletedThread(snapshotSequence: number, title: string) {
     return {

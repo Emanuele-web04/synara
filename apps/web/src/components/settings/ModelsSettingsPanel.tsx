@@ -159,27 +159,26 @@ export function ModelsSettingsPanel({
       prefetchProviders: GIT_TEXT_GENERATION_PROVIDERS,
     });
   const providerInstanceOptions = useMemo(() => getProviderInstanceOptions(settings), [settings]);
-  const gitTextGenerationPickerOptions = useMemo(
-    () =>
-      providerInstanceOptions.flatMap((instance) =>
-        !settings.disabledProviders.includes(instance.provider) &&
-        (instance.enabled || instance.instanceId === currentGitTextGenerationInstanceId) &&
-        GIT_TEXT_GENERATION_PROVIDERS.includes(instance.provider as GitTextGenerationProvider)
-          ? (gitWritingCatalogOptionsByInstance[instance.instanceId] ?? []).map((option) => ({
-              key: `${instance.instanceId}:${instance.provider}:${option.slug}`,
-              value: `${instance.instanceId}:${instance.provider}:${option.slug}`,
-              instance,
-              option: { ...option, provider: instance.provider },
-            }))
-          : [],
-      ),
-    [
-      currentGitTextGenerationInstanceId,
-      gitWritingCatalogOptionsByInstance,
-      providerInstanceOptions,
-      settings.disabledProviders,
-    ],
-  );
+  const gitTextGenerationPickerOptions = useMemo(() => {
+    const disabledProviders = new Set(settings.disabledProviders);
+    return providerInstanceOptions.flatMap((instance) =>
+      !disabledProviders.has(instance.provider) &&
+      (instance.enabled || instance.instanceId === currentGitTextGenerationInstanceId) &&
+      GIT_TEXT_GENERATION_PROVIDERS.includes(instance.provider as GitTextGenerationProvider)
+        ? (gitWritingCatalogOptionsByInstance[instance.instanceId] ?? []).map((option) => ({
+            key: `${instance.instanceId}:${instance.provider}:${option.slug}`,
+            value: `${instance.instanceId}:${instance.provider}:${option.slug}`,
+            instance,
+            option: { ...option, provider: instance.provider },
+          }))
+        : [],
+    );
+  }, [
+    currentGitTextGenerationInstanceId,
+    gitWritingCatalogOptionsByInstance,
+    providerInstanceOptions,
+    settings.disabledProviders,
+  ]);
   const currentGitTextGenerationValue = `${currentGitTextGenerationInstanceId}:${currentGitTextGenerationProvider}:${currentGitTextGenerationModel}`;
   const isGitTextGenerationModelDirty = isGitTextGenerationSettingsDirty(settings, defaults);
   const selectedGitTextGenerationPickerOption = gitTextGenerationPickerOptions.find(

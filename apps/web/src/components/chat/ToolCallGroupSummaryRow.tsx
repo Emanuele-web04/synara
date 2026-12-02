@@ -133,12 +133,11 @@ export function ToolCallGroupSummaryRow(props: {
   const { summary, open, onToggle, fontSizePx, renderChildren } = props;
   const [keepChildrenMounted, setKeepChildrenMounted] = useState(open);
 
+  // Opening keeps the children mounted at once; only the delayed unmount needs a timer.
+  if (open && !keepChildrenMounted) setKeepChildrenMounted(true);
+
   useEffect(() => {
-    if (open) {
-      setKeepChildrenMounted(true);
-      return;
-    }
-    if (!keepChildrenMounted) return;
+    if (open || !keepChildrenMounted) return;
     const cleanup = window.setTimeout(
       () => setKeepChildrenMounted(false),
       DISCLOSURE_TRANSITION_MS + DISCLOSURE_CLEANUP_BUFFER_MS,
