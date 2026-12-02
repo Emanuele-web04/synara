@@ -62,7 +62,7 @@ import {
 import { isWindowsShellCommandMissingResult } from "../shell-command-detection.ts";
 import { parseOpenCodeReasoningOptions } from "./openCodeReasoningOptions.ts";
 import { detectOpenCodeProtocol } from "./openCodeProtocol.ts";
-import { openCodeV2CredentialProviderIDs, withOpenCodeV2Client } from "./openCodeV2Client.ts";
+import { isOpenCodeV2Client, withOpenCodeV2Client } from "./openCodeV2Client.ts";
 
 const DEFAULT_OPENCODE_SERVER_TIMEOUT_MS = 20_000;
 const DEFAULT_HOSTNAME = "127.0.0.1";
@@ -176,7 +176,7 @@ export interface OpenCodeCommandResult {
 }
 
 export interface OpenCodeInventory {
-  readonly providerList: ProviderListResponse;
+  readonly providerList: ProviderListResponse & { readonly modelCatalogUnsettled?: true };
   readonly agents: ReadonlyArray<Agent>;
   readonly consoleState: ConsoleState | null;
 }
@@ -261,6 +261,7 @@ export interface OpenCodeRuntimeShape {
   readonly createOpenCodeSdkClient: (input: {
     readonly baseUrl: string;
     readonly directory: string;
+    readonly external?: boolean;
     readonly cliSpec?: OpenCodeCompatibleCliSpec;
     readonly serverPassword?: string;
   }) => OpencodeClient;
@@ -278,6 +279,7 @@ export interface OpenCodeRuntimeShape {
   }) => Effect.Effect<ReadonlyArray<OpenCodeCliModelDescriptor>, OpenCodeRuntimeError>;
   readonly loadOpenCodeCredentialProviderIDs: (
     client: OpencodeClient,
+    providerList: ProviderListResponse,
     cliSpec?: OpenCodeCompatibleCliSpec,
   ) => Effect.Effect<ReadonlyArray<string>, never>;
 }
@@ -1568,6 +1570,7 @@ const makeOpenCodeRuntime = (options?: OpenCodeRuntimeLiveOptions) =>
       return withOpenCodeV2Client(client, {
         baseUrl: input.baseUrl,
         directory: input.directory,
+        ...(input.external === undefined ? {} : { external: input.external }),
         headers,
       });
     };
@@ -1730,13 +1733,12 @@ const makeOpenCodeRuntime = (options?: OpenCodeRuntimeLiveOptions) =>
       );
 
     const loadOpenCodeCredentialProviderIDs: OpenCodeRuntimeShape["loadOpenCodeCredentialProviderIDs"] =
-      (client, cliSpec = OPENCODE_CLI_SPEC) =>
-        Effect.gen(function* () {
+      (client, providerList, cliSpec = OPENCODE_CLI_SPEC) => {
+        // V2 derives these IDs from the catalog's enabled models. Reuse that
+        // snapshot so selection cannot mix two different startup waves.
+        if (isOpenCodeV2Client(client)) return Effect.succeed(providerList.connected);
+        return Effect.gen(function* () {
           const pathInfo = yield* loadOpenCodePaths(client);
-          const nativeIDs = yield* runOpenCodeSdk("provider.credentials", () =>
-            openCodeV2CredentialProviderIDs(client),
-          );
-          if (nativeIDs !== undefined) return nativeIDs;
           const content = yield* Effect.tryPromise({
             try: () =>
               readOpenCodeAuthFileUtf8({
@@ -1758,6 +1760,7 @@ const makeOpenCodeRuntime = (options?: OpenCodeRuntimeLiveOptions) =>
           // local auth file on behalf of another machine or provider account.
           Effect.catch(() => Effect.succeed([])),
         );
+      };
 
     return {
       startOpenCodeServerProcess,
