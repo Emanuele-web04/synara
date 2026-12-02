@@ -7,9 +7,10 @@ import type { ThreadId } from "@synara/contracts";
 import { pluralize } from "~/i18n/pluralize";
 import { collectSubagentDescendants } from "@synara/shared/threadHierarchy";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useDeferredValue, useMemo, useState } from "react";
 
 import { Button } from "~/components/ui/button";
+import { SearchInput } from "~/components/ui/search-input";
 import { gitRemoveWorktreeMutationOptions } from "~/lib/gitReactQuery";
 import { ArchiveIcon } from "~/lib/icons";
 import { deleteArchivedThreadsFromClient } from "~/lib/archivedThreadDelete";
@@ -301,6 +302,22 @@ export function ArchivedSettingsPanel({ active }: { readonly active: boolean }) 
     return groups.filter((group) => group.threads.length > 0);
   }, [projects, threadShells]);
 
+  const [searchQuery, setSearchQuery] = useState("");
+  const trimmedSearchQuery = useDeferredValue(searchQuery).trim();
+  const isSearching = trimmedSearchQuery.length > 0;
+  const unknownProjectLabel = t("workspace:list_unknownProject");
+  // Match the text each row shows: a project-name hit keeps its whole group.
+  const visibleArchivedGroups = useMemo(() => {
+    const needle = trimmedSearchQuery.toLowerCase();
+    if (needle.length === 0) return archivedGroups;
+    return archivedGroups.flatMap((group) => {
+      const groupTitle = group.project?.name ?? unknownProjectLabel;
+      if (groupTitle.toLowerCase().includes(needle)) return [group];
+      const threads = group.threads.filter((thread) => thread.title.toLowerCase().includes(needle));
+      return threads.length > 0 ? [{ ...group, threads }] : [];
+    });
+  }, [archivedGroups, trimmedSearchQuery, unknownProjectLabel]);
+
   const unarchiveThread = useCallback(
     async (threadId: ThreadId) => {
       const api = readNativeApi();
@@ -369,6 +386,10 @@ export function ArchivedSettingsPanel({ active }: { readonly active: boolean }) 
   );
 
   const archivedThreadCount = archivedGroups.reduce(
+    (count, group) => count + group.threads.length,
+    0,
+  );
+  const visibleArchivedThreadCount = visibleArchivedGroups.reduce(
     (count, group) => count + group.threads.length,
     0,
   );
@@ -454,24 +475,61 @@ export function ArchivedSettingsPanel({ active }: { readonly active: boolean }) 
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-ui-sm text-muted-foreground">
-          {archivedThreadCount} {t("workspace:archived")} {pluralize(archivedThreadCount, "thread")}
-        </span>
-        <Button
-          size="xs"
-          variant="destructive"
-          disabled={isDeletingAll}
-          onClick={() => void deleteAllArchivedThreads()}
-        >
-          {t("settings:deleteAll")}
-        </Button>
+      <div className="space-y-3">
+        <SearchInput
+          type="search"
+          nativeInput
+          placeholder={t("settings:searchArchivedThreads")}
+          aria-label={t("settings:searchArchivedThreads")}
+          value={searchQuery}
+          onChange={(event) => setSearchQuery(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && searchQuery.length > 0) {
+              event.preventDefault();
+              event.stopPropagation();
+              setSearchQuery("");
+            }
+          }}
+        />
+        {/* min-h matches the xs button, so the row keeps its height while Delete all is hidden. */}
+        <div className="flex min-h-7 items-center justify-between gap-2 sm:min-h-6">
+          <span className="text-ui-sm text-muted-foreground">
+            {isSearching ? (
+              t("settings:archivedSearchMatches", {
+                matches: visibleArchivedThreadCount,
+                total: archivedThreadCount,
+                count: archivedThreadCount,
+              })
+            ) : (
+              <>
+                {archivedThreadCount} {t("workspace:archived")}{" "}
+                {pluralize(archivedThreadCount, "thread")}
+              </>
+            )}
+          </span>
+          {/* Delete all covers every archived thread, so hide it while the list is filtered. */}
+          {isSearching ? null : (
+            <Button
+              size="xs"
+              variant="destructive"
+              disabled={isDeletingAll}
+              onClick={() => void deleteAllArchivedThreads()}
+            >
+              {t("settings:deleteAll")}
+            </Button>
+          )}
+        </div>
       </div>
-      {archivedGroups.map(({ project, threads }) => (
+      {visibleArchivedGroups.length === 0 ? (
+        <SettingsEmptyState>
+          {t("settings:noArchivedThreadsMatchQuery", { query: trimmedSearchQuery })}
+        </SettingsEmptyState>
+      ) : null}
+      {visibleArchivedGroups.map(({ project, threads }) => (
         <SettingsSection
           key={project?.id ?? "unknown-project"}
           translateTitle={false}
-          title={project?.name ?? t("workspace:list_unknownProject")}
+          title={project?.name ?? unknownProjectLabel}
         >
           {threads.map((thread) => (
             <SettingsListRow
