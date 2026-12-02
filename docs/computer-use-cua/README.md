@@ -152,6 +152,11 @@ the chat ends the task.
   text-field readback disables screenshot capture. Unknown dispatch
   remains unknown until there is action-specific evidence. Successful dispatch
   or a changed tree alone is not proof that the requested task succeeded.
+- On macOS, `computer_type_text` accepts a known app bundle and an exact
+  field label without a preceding state read. An observed writable ref is
+  also sufficient. A confirmed background edit to a named field or ref
+  returns a text receipt by default. Request `include_screenshot: true`
+  for pixels. Unconfirmed delivery still gets the usual observation.
 - Stable, satisfied `computer_verify_state` predicates clear the repetition
   guard for their exact window. Nonzero measured scroll travel also counts as
   progress; an unknown delivery verdict remains unknown. Observation-only

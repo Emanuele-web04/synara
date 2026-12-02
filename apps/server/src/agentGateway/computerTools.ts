@@ -664,12 +664,15 @@ const MODIFIERS_PROPERTY = {
   },
 } as const;
 
-function withActionScreenshotSchema(schema: Record<string, unknown>): Record<string, unknown> {
+function withActionScreenshotSchema(
+  schema: Record<string, unknown>,
+  description: string = INCLUDE_ACTION_SCREENSHOT_PROPERTY.include_screenshot.description,
+): Record<string, unknown> {
   return {
     ...schema,
     properties: {
       ...(schema.properties as Record<string, unknown>),
-      ...INCLUDE_ACTION_SCREENSHOT_PROPERTY,
+      include_screenshot: { type: "boolean", description },
       wait_for_label: {
         type: "string",
         description: "Wait up to 2s for this label in the affected window before capture.",
@@ -2565,7 +2568,12 @@ export function makeAgentGatewayComputerTools(
       name,
       title,
       description,
-      withActionScreenshotSchema(inputSchema),
+      withActionScreenshotSchema(
+        inputSchema,
+        name === "computer_type_text" && dialect === "macos"
+          ? "Capture after typing. Confirmed background field edits omit it by default."
+          : undefined,
+      ),
       async (args, context) => {
         if (args.wait_for_label !== undefined) {
           if (!readStringArg(args, "wait_for_label")?.trim())
@@ -2585,6 +2593,20 @@ export function makeAgentGatewayComputerTools(
         ].includes(name)
           ? await withActionElementChanges(result, context)
           : result;
+        // A macOS semantic write with native readback already proves the edit.
+        // Preserve observation for uncertain delivery and explicit visual requests.
+        if (
+          name === "computer_type_text" &&
+          dialect === "macos" &&
+          args.delivery_mode !== "foreground" &&
+          (typeof args.label === "string" || typeof args.ref === "number") &&
+          args.include_screenshot === undefined &&
+          args.wait_for_label === undefined &&
+          result.delivery?.verified === "confirmed" &&
+          result.delivery.effect === "verified"
+        ) {
+          return observed;
+        }
         return "result" in outcome && args.wait_for_label === undefined
           ? withObservation(context, observed, outcome.observation)
           : observeAfterAction(args, observed, context);
@@ -4831,7 +4853,7 @@ export function makeAgentGatewayComputerTools(
     observedActionEntry(
       "computer_type_text",
       "Type text",
-      `Insert text into a writable ref or exact label in window_id. On macOS use bundle_id with a known field label to resolve and type in one background call. window_id alone uses the focused field. Use computer_set_value for replacement. Semantic writes send no key events. ${KEYBOARD_TARGET_HINT} ${DELIVERY_HINT}`,
+      `Insert text. On macOS, with a known app and field, call directly with bundle_id and label. An observed ref also works without a screenshot. Confirmed background edits return a text receipt by default. window_id alone uses the focused field. Use computer_set_value for replacement. ${KEYBOARD_TARGET_HINT} ${DELIVERY_HINT}`,
       {
         type: "object",
         properties: {
@@ -4842,9 +4864,14 @@ export function makeAgentGatewayComputerTools(
           ...textTargetProperties,
           ...(dialect === "macos"
             ? {
+                label: {
+                  type: "string",
+                  description: "Exact field label. With bundle_id, no prior observation is needed.",
+                },
                 bundle_id: {
                   type: "string",
-                  description: "Exact running app with a known field label.",
+                  description:
+                    "Exact running app. Use with label for background typing in one call.",
                 },
               }
             : {}),

@@ -1218,6 +1218,49 @@ describe("agent gateway computer tools", () => {
     }
   });
 
+  it.each([
+    { effect: "verified", verified: "confirmed", screenshot: undefined, expected: false },
+    { effect: "verified", verified: "confirmed", screenshot: true, expected: true },
+    {
+      effect: "dispatched-unknown",
+      verified: "unverifiable",
+      screenshot: undefined,
+      expected: true,
+    },
+  ] as const)(
+    "returns the right receipt for macOS field typing ($effect, screenshot=$screenshot)",
+    async ({ effect, verified, screenshot, expected }) => {
+      const backend = Object.assign(new FakeComputerBackend({ agentDialect: "macos" }), {
+        focusNeutralSemanticText: true,
+      });
+      const typeText = backend.typeText.bind(backend);
+      vi.spyOn(backend, "typeText").mockImplementation(async (text) => ({
+        ...(await typeText(text)),
+        deliveryPath: "cua-ax-background",
+        effect,
+        verified,
+      }));
+      const { call, manager } = await setup(backend);
+      try {
+        const result = await call("computer_type_text", {
+          bundle_id: "org.kde.kcalc",
+          label: "Display",
+          text: "42",
+          ...(screenshot === undefined ? {} : { include_screenshot: screenshot }),
+        });
+        expect(result.isError).not.toBe(true);
+        expect(resultJson(result)).toMatchObject({
+          windowId: "fake-calculator",
+          delivery: { effect, verified },
+        });
+        expect(result.content.some((entry) => entry.type === "image")).toBe(expected);
+        expect(backend.callsFor("captureScreenshot").length > 0).toBe(expected);
+      } finally {
+        await manager.dispose();
+      }
+    },
+  );
+
   it("zooms the post-action screenshot to the window under an untargeted action's point", async () => {
     const { backend, call, see } = await setup();
     await see();
