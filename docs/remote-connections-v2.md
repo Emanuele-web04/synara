@@ -54,24 +54,42 @@ SSH forwarding.
 
 ### Desktop-managed SSH hosts (Beta and Synara Remote)
 
-In **Settings → Connections → SSH → Add SSH host**, select a concrete alias from
-`~/.ssh/config` or enter one that connects with `ssh <alias>` from your desktop. Set up the host key
-and your SSH key or agent in OpenSSH first. Synara uses OpenSSH's configured
-identity and jump hosts, requires a known host key and disables agent forwarding.
+In **Settings → Connections → SSH**, the **SSH hosts** card lists the SSH hosts this
+installation has paired. **Add host** opens a picker of the concrete aliases in `~/.ssh/config`
+and the files it `Include`s, each with the destination `ssh -G` resolves for it, or accepts an
+alias typed in. Set up the host key and your SSH key or agent in OpenSSH first: Synara runs
+OpenSSH in batch mode, so `ssh <alias>` must work without a password or passphrase prompt.
+Synara uses OpenSSH's configured identity and jump hosts, requires a known host key and
+disables agent forwarding.
 
-The Linux sandbox needs Node.js 24, npm, `flock`, and network access to the npm
-registry and the configured HTTPS Synara account API. On first setup Synara
-installs the matching published `@synara/cli` under `~/.synara-ssh` for the
-SSH user, then starts the headless runtime and pairs the signed-in desktop over
-the verified SSH connection. Provider CLIs and credentials are configured on the
-sandbox as needed. The add flow is available once the matching CLI with SSH
-enrollment is published and the account API supports the enrollment guards.
+Setup runs in four visible steps. **Connect over SSH** and **Check the host** run a read-only
+probe that changes nothing on the host and names one fix per problem: an unknown or changed
+host key, failed authentication, an unreachable host, or a host that is not Linux on x64/arm64
+with glibc 2.31 or newer (Ubuntu 20.04, Debian 11 and later; musl distributions such as Alpine
+are not supported), or that lacks `tar`, `gzip`, `flock` or `mktemp`. **Copy Synara runtime**
+installs the runtime, and **Connect this Mac** opens the paired host in the window. If only
+connecting fails, **Try again** reconnects without repeating setup.
+
+The host does not need Node.js, npm, a compiler or registry access. Each release publishes
+`synara-ssh-runtime-<version>-linux-<x64|arm64>.tar.gz` and its `.sha256`: the official
+Node binary and the CLI with Linux production dependencies, built in a Debian 11 image. The
+desktop downloads the archive matching its own version from that GitHub release once, checks
+it against the published SHA-256, caches it in its state directory, and streams it over SSH
+into `~/.synara-ssh/<scope>/runtime/<version>` for the SSH user, keeping one older version for
+a runtime that may still be running. Development builds have no published runtime; point
+`SYNARA_SSH_RUNTIME_DIR` at a folder of archives built with `scripts/build-ssh-runtime.ts`.
+The host still needs HTTPS access to the configured Synara account API to link itself, and
+provider CLIs and credentials are configured on it as needed.
+
+Cancelling during the probe or the runtime copy stops setup with nothing linked. Once the
+host starts linking itself to your account, setup runs to completion even if the dialog is
+closed, so the account never holds a link whose key the host did not save.
 
 Synara keeps the SSH alias on the controlling installation. The runtime binds
 its administrative and Remote v2 ports to loopback and uses authenticated
 Remote v2 for RPC and resources. The SSH runtime does not start a Cloudflare
 connector. Disconnecting leaves the host runtime and its work running so
-reconnecting can recover the same workspace. Select **Add SSH host** again
+reconnecting can recover the same workspace. Use **Add host** again
 from another desktop to give that installation its own verified route.
 
 The controller allows eight pending/open RPC streams per destination and 32 overall, including

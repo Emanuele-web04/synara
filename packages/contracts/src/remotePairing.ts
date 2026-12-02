@@ -62,9 +62,36 @@ export const SshHostAlias = Schema.String.check(
   Schema.isPattern(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/),
 );
 
+/** An OpenSSH alias with the destination `ssh -G` resolves for it. */
+export const SshHostEntry = Schema.Struct({
+  alias: SshHostAlias,
+  user: Schema.optional(boundedTrimmedNonEmptyString(256)),
+  hostname: Schema.optional(boundedTrimmedNonEmptyString(256)),
+  proxyJump: Schema.optional(boundedTrimmedNonEmptyString(256)),
+});
+export type SshHostEntry = typeof SshHostEntry.Type;
+
+/** Why an SSH host is not ready for setup. Each reason maps to one fix the user can apply. */
+export const SshProbeProblem = Schema.Literals([
+  "host-key-unknown",
+  "host-key-changed",
+  "auth",
+  "unreachable",
+  "unsupported-os",
+  "unsupported-arch",
+  "unsupported-libc",
+  "missing-tools",
+]);
+export type SshProbeProblem = typeof SshProbeProblem.Type;
+
 export const RemoteAccessRequest = Schema.Union([
   Schema.Struct({ operation: Schema.Literal("add-ssh-host"), alias: SshHostAlias }),
-  Schema.Struct({ operation: Schema.Literal("list-ssh-aliases") }),
+  Schema.Struct({ operation: Schema.Literal("probe-ssh-host"), alias: SshHostAlias }),
+  Schema.Struct({
+    operation: Schema.Literal("list-ssh-aliases"),
+    /** Resolve only these aliases (the hosts a settings card shows) instead of every one. */
+    only: Schema.optional(Schema.Array(SshHostAlias)),
+  }),
   Schema.Struct({
     operation: Schema.Literal("revoke-account-sessions"),
     deviceId: Schema.String.check(Schema.isUUID(undefined)),
@@ -106,7 +133,22 @@ export type RemoteAccessRequest = typeof RemoteAccessRequest.Type;
 export const RemoteAccessInput = Schema.Struct({ request: RemoteAccessRequest });
 
 export const RemoteAccessResult = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("ssh-aliases"), aliases: Schema.Array(SshHostAlias) }),
+  Schema.Struct({ kind: Schema.Literal("ssh-aliases"), hosts: Schema.Array(SshHostEntry) }),
+  Schema.Struct({
+    kind: Schema.Literal("ssh-probe"),
+    /** Set when the host cannot be set up yet. */
+    problem: Schema.optional(SshProbeProblem),
+    /** Requirements missing on the host, for `missing-tools`. */
+    missing: Schema.optional(Schema.Array(boundedTrimmedNonEmptyString(64))),
+    /** `uname -s`, `uname -m` and the os-release name as the host reports them. */
+    system: Schema.optional(boundedTrimmedNonEmptyString(64)),
+    arch: Schema.optional(boundedTrimmedNonEmptyString(64)),
+    osName: Schema.optional(boundedTrimmedNonEmptyString(128)),
+    /** `getconf GNU_LIBC_VERSION`, e.g. "glibc 2.36". Absent on musl hosts. */
+    libc: Schema.optional(boundedTrimmedNonEmptyString(64)),
+    /** Whether this desktop's runtime version is already copied to the SSH user's home. */
+    installed: Schema.optional(Schema.Boolean),
+  }),
   Schema.Struct({
     kind: Schema.Literal("pairing-code"),
     code: Schema.String,

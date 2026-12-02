@@ -1,12 +1,23 @@
+import { createReadStream } from "node:fs";
+import type { Readable } from "node:stream";
 import { Schema } from "effect";
-import { EnvironmentId, RemotePairingBundle, WsRpcError } from "@synara/contracts";
+import {
+  EnvironmentId,
+  RemotePairingBundle,
+  WsRpcError,
+  type RemoteAccessResult,
+  type SshProbeProblem,
+} from "@synara/contracts";
+import { sshRuntimeArch } from "@synara/shared/sshRuntime";
 import { quoteExternalMcpShellArgument } from "../externalMcp/shell";
 import { SshHostDescriptor, type SshHostInput } from "./sshHost";
-import { spawnSsh, type SshRoute } from "./sshTransport";
+import { collectSsh, spawnSsh, type SshRoute } from "./sshTransport";
 
 type BootstrapAction = "describe" | "enroll" | "invite" | "ensure";
 const FRAME = "SYNARA_SSH_V1 ";
 
+// Every action runs the runtime this desktop copied over SSH; the host's own Node/npm are unused.
+// A login shell keeps the PATH the user's provider CLIs (claude, codex) are installed on.
 const startHostScript = String.raw`
 set -eu
 umask 077
@@ -15,45 +26,37 @@ version=$2
 port=$3
 action=$4
 
-if [ "$(uname -s)" != Linux ] || ! command -v node >/dev/null ||
-   ! node -e 'process.exit(process.versions.node.startsWith("24.") ? 0 : 1)' ||
-   ! command -v npm >/dev/null || ! command -v flock >/dev/null; then
-  exit 78
-fi
+[ "$(uname -s)" = Linux ] && command -v flock >/dev/null || exit 78
 
 root="$HOME/.synara-ssh/$scope"
 state="$root/state"
-prefix="$root/cli/$version"
-cli="$prefix/node_modules/@synara/cli/dist/index.mjs"
+runtime="$root/runtime/$version"
+node="$runtime/node/bin/node"
+cli="$runtime/cli/dist/index.mjs"
 mkdir -p "$state"
 exec 9>"$root/bootstrap.lock"
 flock -w 15 -x 9
 
-if [ ! -f "$cli" ] || [ ! -f "$prefix/installed" ]; then
-  [ "$action" = describe ] || exit 79
-  npm install --prefix "$prefix" --registry=https://registry.npmjs.org \
-    --no-audit --no-fund --save-exact "@synara/cli@$version" >&2
-  touch "$prefix/installed"
-fi
+[ -f "$runtime/installed" ] && [ -x "$node" ] && [ -f "$cli" ] || exit 79
 
 export SYNARA_REMOTE_CONNECTIONS=1
 export SYNARA_SSH_MANAGED_HOST=1
 if [ "$action" = describe ] || [ "$action" = enroll ]; then
-  node "$cli" --home-dir "$state" remote ssh-host --help >/dev/null 2>&1 || exit 81
-  exec node "$cli" --home-dir "$state" remote ssh-host --action "$action"
+  "$node" "$cli" --home-dir "$state" remote ssh-host --help >/dev/null 2>&1 || exit 81
+  exec "$node" "$cli" --home-dir "$state" remote ssh-host --action "$action"
 fi
 
 if [ ! -s "$root/local-auth" ]; then
-  node -e 'require("node:fs").writeFileSync(process.argv[1], require("node:crypto").randomBytes(32).toString("base64url"), { mode: 0o600 })' "$root/local-auth"
+  "$node" -e 'require("node:fs").writeFileSync(process.argv[1], require("node:crypto").randomBytes(32).toString("base64url"), { mode: 0o600 })' "$root/local-auth"
 fi
 export SYNARA_AUTH_TOKEN="$(cat "$root/local-auth")"
 
 ready() {
-  node "$cli" --home-dir "$state" server status --json >/dev/null 2>&1
+  "$node" "$cli" --home-dir "$state" server status --json >/dev/null 2>&1
 }
 if ! ready; then
   cd "$HOME"
-  nohup node "$cli" --home-dir "$state" --host 127.0.0.1 --no-browser \
+  nohup "$node" "$cli" --home-dir "$state" --host 127.0.0.1 --no-browser \
     --no-auto-bootstrap-project-from-cwd --ssh-forward-port "$port" \
     </dev/null >>"$root/server.log" 2>&1 9>&- &
   pid=$!
@@ -65,7 +68,7 @@ if ! ready; then
   ready || exit 80
 fi
 forward_ready() {
-  node -e 'fetch("http://127.0.0.1:" + process.argv[1] + "/health", { signal: AbortSignal.timeout(2000) }).then(response => { process.exitCode = response.ok ? 0 : 1 }, () => { process.exitCode = 1 })' "$port"
+  "$node" -e 'fetch("http://127.0.0.1:" + process.argv[1] + "/health", { signal: AbortSignal.timeout(2000) }).then(response => { process.exitCode = response.ok ? 0 : 1 }, () => { process.exitCode = 1 })' "$port"
 }
 for attempt in $(seq 1 15); do
   forward_ready && break
@@ -73,10 +76,51 @@ for attempt in $(seq 1 15); do
 done
 forward_ready || exit 80
 if [ "$action" = invite ]; then
-  exec node "$cli" --home-dir "$state" remote ssh-host --action invite
+  exec "$node" "$cli" --home-dir "$state" remote ssh-host --action invite
 fi
 printf 'SYNARA_SSH_V1 true\n'
 `;
+
+// Unpacks the archive streamed on stdin into a private staging folder, checks that its Node
+// runs here, then swaps it in. Keeps the newest older version: a running server may use it.
+export const installRuntimeScript = String.raw`
+set -eu
+umask 077
+scope=$1
+version=$2
+
+root="$HOME/.synara-ssh/$scope"
+mkdir -p "$root/runtime"
+exec 9>"$root/bootstrap.lock"
+flock -w 60 -x 9
+
+target="$root/runtime/$version"
+if [ -f "$target/installed" ]; then
+  cat >/dev/null
+  printf 'SYNARA_SSH_V1 true\n'
+  exit 0
+fi
+incoming=$(mktemp -d "$root/runtime/.incoming.XXXXXX")
+trap 'rm -rf "$incoming"' EXIT
+tar -xzf - -C "$incoming" --no-same-owner
+"$incoming/node/bin/node" -e 0 >/dev/null 2>&1 || exit 82
+rm -rf "$target"
+mv "$incoming" "$target"
+trap - EXIT
+touch "$target/installed"
+ls -1t "$root/runtime" | grep -v '^[.]' | grep -vxF "$version" | tail -n +2 |
+  while IFS= read -r old; do rm -rf "$root/runtime/$old"; done
+printf 'SYNARA_SSH_V1 true\n'
+`;
+
+const EXIT_MESSAGES: Readonly<Record<number, string>> = {
+  78: "The SSH host needs Linux with flock.",
+  79: "The Synara runtime isn’t installed on the SSH host. Add the host again.",
+  80: "The Synara runtime did not become ready on the SSH host.",
+  81: "This Synara runtime does not support SSH setup.",
+  82: "The Synara runtime can’t run on this host. It needs glibc 2.31 or newer on x64 or arm64.",
+  255: "Could not connect with OpenSSH. Check the alias, authentication and known host key in your terminal.",
+};
 
 function runSshCommand(
   route: SshRoute,
@@ -85,22 +129,47 @@ function runSshCommand(
   input: SshHostInput | undefined,
   signal: AbortSignal,
 ): Promise<unknown> {
-  const command = [
-    "sh",
-    "-lc",
+  return runSshScript(
+    route,
     startHostScript,
-    "synara-ssh",
-    scopeKey,
-    route.version,
-    String(route.port),
-    action,
-  ]
+    [scopeKey, route.version, String(route.port), action],
+    input ? JSON.stringify(input) : "",
+    60_000,
+    signal,
+  );
+}
+
+/** Stream this desktop's runtime archive to the host and install it for the SSH user. */
+export async function uploadSshRuntime(
+  route: SshRoute,
+  scopeKey: string,
+  archive: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const result = await runSshScript(
+    route,
+    installRuntimeScript,
+    [scopeKey, route.version],
+    createReadStream(archive),
+    15 * 60_000,
+    signal,
+  );
+  if (result !== true)
+    throw new WsRpcError({ message: "The SSH host did not install the runtime." });
+}
+
+function runSshScript(
+  route: SshRoute,
+  script: string,
+  args: readonly string[],
+  stdin: string | Readable,
+  timeoutMs: number,
+  signal: AbortSignal,
+): Promise<unknown> {
+  const command = ["sh", "-lc", script, "synara-ssh", ...args]
     .map(quoteExternalMcpShellArgument)
     .join(" ");
-  const deadline = AbortSignal.any([
-    signal,
-    AbortSignal.timeout(action === "describe" ? 180_000 : 60_000),
-  ]);
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
   deadline.throwIfAborted();
   return new Promise((resolve, reject) => {
     const child = spawnSsh(route.alias, [], command);
@@ -126,15 +195,8 @@ function runSshCommand(
       }
       if (code !== 0) {
         const message =
-          code === 78
-            ? "The SSH host needs Linux, Node.js 24, npm and flock."
-            : code === 255
-              ? "Could not connect with OpenSSH. Check the alias, authentication and known host key in your terminal."
-              : code === 80
-                ? "The Synara runtime did not become ready on the SSH host."
-                : code === 81
-                  ? "This published Synara runtime does not support SSH setup yet."
-                  : "Could not provision the Synara runtime. Check the SSH host’s Node and npm setup.";
+          (code !== null && EXIT_MESSAGES[code]) ||
+          "Could not start the Synara runtime on the SSH host.";
         reject(error(message));
         return;
       }
@@ -147,7 +209,11 @@ function runSshCommand(
       }
     });
     if (deadline.aborted) abort();
-    child.stdin.end(input ? JSON.stringify(input) : "");
+    if (typeof stdin === "string") child.stdin.end(stdin);
+    else {
+      stdin.once("error", () => child.kill());
+      stdin.pipe(child.stdin);
+    }
   });
 }
 
@@ -188,4 +254,81 @@ export async function provisionSshHost(options: {
 export async function ensureSshHost(route: SshRoute, scopeKey: string, signal: AbortSignal) {
   if ((await runSshCommand(route, scopeKey, "ensure", undefined, signal)) !== true)
     throw new Error("The runtime did not start on the SSH host.");
+}
+
+const probeScript = String.raw`
+scope=$1
+version=$2
+say() { printf 'SYNARA_SSH_PROBE %s=%s\n' "$1" "$2"; }
+say system "$(uname -s 2>/dev/null)"
+say arch "$(uname -m 2>/dev/null)"
+say libc "$(getconf GNU_LIBC_VERSION 2>/dev/null)"
+[ -r /etc/os-release ] && say os "$(sed -n 's/^PRETTY_NAME=//p' /etc/os-release | tr -d '"' | head -n 1)"
+for tool in tar gzip flock mktemp; do
+  command -v "$tool" >/dev/null 2>&1 && say "$tool" yes || say "$tool" no
+done
+[ -f "$HOME/.synara-ssh/$scope/runtime/$version/installed" ] && say installed yes || say installed no
+exit 0
+`;
+
+const PROBE_LINE = /^SYNARA_SSH_PROBE (system|arch|libc|os|tar|gzip|flock|mktemp|installed)=(.*)$/;
+/** The runtime's node-pty is built against Debian 11's glibc. */
+const MIN_GLIBC: readonly [number, number] = [2, 31];
+
+/** `getconf GNU_LIBC_VERSION` prints "glibc 2.36"; musl and others print nothing. */
+export function glibcSupported(report: string | undefined): boolean {
+  const match = /^glibc (\d+)\.(\d+)/.exec(report?.trim() ?? "");
+  if (!match) return false;
+  const [major, minor] = [Number(match[1]), Number(match[2])];
+  return major > MIN_GLIBC[0] || (major === MIN_GLIBC[0] && minor >= MIN_GLIBC[1]);
+}
+
+/** Map an OpenSSH failure to the one fix the user can apply. Diagnostics stay on this machine. */
+export function classifySshFailure(stderr: string): SshProbeProblem {
+  if (/REMOTE HOST IDENTIFICATION HAS CHANGED|Host key for .* has changed/i.test(stderr))
+    return "host-key-changed";
+  if (/Host key verification failed|No \S+ host key is known/i.test(stderr))
+    return "host-key-unknown";
+  if (/Permission denied|Too many authentication failures/i.test(stderr)) return "auth";
+  return "unreachable";
+}
+
+/** Read-only check that the host is reachable and can run the bundled Synara runtime. */
+export async function probeSshHost(
+  route: SshRoute,
+  scopeKey: string,
+  signal: AbortSignal,
+): Promise<Extract<RemoteAccessResult, { kind: "ssh-probe" }>> {
+  const command = ["sh", "-lc", probeScript, "synara-ssh-probe", scopeKey, route.version]
+    .map(quoteExternalMcpShellArgument)
+    .join(" ");
+  const result = await collectSsh(route.alias, [], command, { signal, timeoutMs: 20_000 });
+  // OpenSSH reserves 255 for its own failures; anything else came from the host's shell.
+  if (result.code === 255) return { kind: "ssh-probe", problem: classifySshFailure(result.stderr) };
+  const values = new Map<string, string>();
+  for (const line of result.stdout.split(/\r?\n/)) {
+    const match = PROBE_LINE.exec(line.trim());
+    if (match && !values.has(match[1]!)) values.set(match[1]!, match[2]!.trim().slice(0, 64));
+  }
+  if (result.code !== 0 || !values.has("system"))
+    throw new WsRpcError({
+      message: "The SSH host’s login shell failed before Synara could check it.",
+    });
+  const facts = {
+    ...(values.get("system") ? { system: values.get("system")! } : {}),
+    ...(values.get("arch") ? { arch: values.get("arch")! } : {}),
+    ...(values.get("os") ? { osName: values.get("os")! } : {}),
+    ...(values.get("libc") ? { libc: values.get("libc")! } : {}),
+    installed: values.get("installed") === "yes",
+  };
+  if (values.get("system") !== "Linux")
+    return { kind: "ssh-probe", problem: "unsupported-os", ...facts };
+  if (!sshRuntimeArch(values.get("arch") ?? ""))
+    return { kind: "ssh-probe", problem: "unsupported-arch", ...facts };
+  if (!glibcSupported(values.get("libc")))
+    return { kind: "ssh-probe", problem: "unsupported-libc", ...facts };
+  const missing = ["tar", "gzip", "flock", "mktemp"].filter((tool) => values.get(tool) !== "yes");
+  return missing.length > 0
+    ? { kind: "ssh-probe", problem: "missing-tools", missing, ...facts }
+    : { kind: "ssh-probe", ...facts };
 }

@@ -27,6 +27,9 @@ const fixture = vi.hoisted(() => {
     listGate: null as Promise<void> | null,
     revoked: [] as string[],
     connected: false,
+    sshProblem: undefined as string | undefined,
+    sshHostPaired: false,
+    sshSetupSucceeds: false,
   };
   const hostState = () => ({
     kind: "host-state" as const,
@@ -91,12 +94,30 @@ const fixture = vi.hoisted(() => {
     disconnect: vi.fn(async () => {}),
     recover: vi.fn(),
     toast: vi.fn(),
+    connectHost: vi.fn(async (): Promise<never> => {
+      throw new Error("The SSH forward closed.");
+    }),
     request: vi.fn(async (request: { operation: string; [key: string]: unknown }) => {
       switch (request.operation) {
         case "list-ssh-aliases":
-          return { kind: "ssh-aliases", aliases: ["sandbox"] };
+          return {
+            kind: "ssh-aliases",
+            hosts: [{ alias: "sandbox", user: "dev", hostname: "10.0.4.21" }, { alias: "orb" }],
+          };
+        case "probe-ssh-host":
+          return {
+            kind: "ssh-probe",
+            system: "Linux",
+            arch: "x86_64",
+            osName: "Ubuntu 24.04",
+            installed: false,
+            ...(state.sshProblem ? { problem: state.sshProblem } : {}),
+            ...(state.sshProblem === "missing-tools" ? { missing: ["tar", "flock"] } : {}),
+          };
         case "add-ssh-host":
-          throw new Error("The SSH host needs Node.js 24.");
+          if (state.sshSetupSucceeds)
+            return { kind: "paired", environmentId: "env_sandbox", hostId: "ssh-sandbox" };
+          throw new Error("The Synara runtime did not become ready on the SSH host.");
         case "device-info":
           if (state.deviceInfoFailuresRemaining > 0) {
             state.deviceInfoFailuresRemaining -= 1;
@@ -191,7 +212,7 @@ vi.mock("~/nativeApi", async (importOriginal) => {
 vi.mock("~/components/ui/toast", () => ({ toastManager: { add: fixture.toast } }));
 vi.mock("~/lib/hosts/api", async (original) => ({
   ...(await original<typeof import("~/lib/hosts/api")>()),
-  readHostsApi: () => ({ remoteAccess: fixture.request }),
+  readHostsApi: () => ({ remoteAccess: fixture.request, connect: fixture.connectHost }),
 }));
 vi.mock("~/lib/hosts/executionContext", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/lib/hosts/executionContext")>()),
@@ -232,6 +253,18 @@ vi.mock("~/hooks/useHosts", () => {
         { ...host, id: "old-mini", environmentId: "old-mini" },
         { ...host, id: "old-macbook", environmentId: "old-macbook", name: "MacBook" },
         { ...host, id: "this-macbook", environmentId: "controller", name: "This MacBook" },
+        ...(fixture.state.sshHostPaired
+          ? [
+              {
+                ...host,
+                id: "ssh-sandbox",
+                environmentId: "env_sandbox",
+                name: "sandbox",
+                platform: "linux",
+                kind: "ssh-managed",
+              },
+            ]
+          : []),
       ]),
       enrollment: null,
       canManageHost: () => true,
@@ -242,9 +275,12 @@ vi.mock("~/hooks/useHosts", () => {
     useHostSessions: () => ({ sessionsQuery: query, sessions: [], endSession: idle }),
     useHostConnections: () => ({
       connectionsQuery: query,
-      connections: fixture.state.connected
-        ? [{ hostId: "11111111-1111-4111-8111-111111111111", transport: "cloudflare" }]
-        : [],
+      connections: [
+        ...(fixture.state.connected
+          ? [{ hostId: "11111111-1111-4111-8111-111111111111", transport: "cloudflare" }]
+          : []),
+        ...(fixture.state.sshHostPaired ? [{ hostId: "ssh-sandbox", transport: "ssh" }] : []),
+      ],
       pairedHosts: [
         {
           hostId: "11111111-1111-4111-8111-111111111111",
@@ -252,6 +288,16 @@ vi.mock("~/hooks/useHosts", () => {
           label: "Studio Mac mini",
           channel: "dev",
         },
+        ...(fixture.state.sshHostPaired
+          ? [
+              {
+                hostId: "ssh-sandbox",
+                environmentId: "env_sandbox",
+                label: "sandbox",
+                channel: "dev",
+              },
+            ]
+          : []),
       ],
       connect: idle,
       disconnect: { isPending: false, mutateAsync: fixture.disconnect },
@@ -307,6 +353,9 @@ beforeEach(() => {
   fixture.state.codesCreated = 0;
   fixture.state.codeFailuresRemaining = 0;
   fixture.state.deviceInfoFailuresRemaining = 0;
+  fixture.state.sshProblem = undefined;
+  fixture.state.sshHostPaired = false;
+  fixture.state.sshSetupSucceeds = false;
   fixture.state.deviceRegistration = "ready";
   fixture.state.deviceRegistrationFailuresRemaining = 0;
   fixture.state.deviceRecoveryChecks = 0;
@@ -320,6 +369,7 @@ beforeEach(() => {
   fixture.disconnect.mockClear();
   fixture.recover.mockReset();
   fixture.toast.mockClear();
+  fixture.connectHost.mockClear();
   keepAwake.state = { enabled: false, active: false, onBattery: false };
   keepAwake.setEnabled.mockClear();
   keepAwake.setRemoteAccessAllowed.mockClear();
@@ -334,27 +384,87 @@ afterEach(() => {
 });
 
 describe("Connections settings", () => {
-  it("suggests OpenSSH aliases and surfaces a setup failure without losing the selected alias", async () => {
+  async function openAddSshHost() {
     await renderPanel();
     await page.getByRole("radio", { name: "SSH" }).click();
-    await page.getByRole("button", { name: "Add SSH host" }).click();
-    const alias = page.getByRole("combobox", { name: "SSH host alias" });
-    await expect.element(page.getByRole("dialog")).toBeVisible();
-    await expect
-      .poll(() => document.querySelector("datalist option")?.getAttribute("value"))
-      .toBe("sandbox");
-    const dialog = document.querySelector("[role=dialog]")!;
-    const submit = dialog.querySelector("button[type=submit]")!;
-    expect(submit.getBoundingClientRect().bottom).toBeLessThan(
-      dialog.getBoundingClientRect().bottom,
+    await page.getByRole("button", { name: "Add host" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect.element(dialog.getByRole("radio", { name: /sandbox/ })).toBeChecked();
+    await expect.element(dialog.getByText("dev@10.0.4.21")).toBeVisible();
+    return dialog;
+  }
+
+  it("stops before installing when the host key is not trusted and keeps the chosen host", async () => {
+    fixture.state.sshProblem = "host-key-unknown";
+    const dialog = await openAddSshHost();
+    await dialog.getByRole("button", { name: "Set up sandbox" }).click();
+
+    await expect.element(dialog.getByText(/trust sandbox’s host key yet/)).toBeVisible();
+    await expect.element(dialog.getByText("Nothing was changed on the host.")).toBeVisible();
+    await expect.element(dialog.getByText("ssh sandbox", { exact: true })).toBeVisible();
+    expect(fixture.request).not.toHaveBeenCalledWith(
+      expect.objectContaining({ operation: "add-ssh-host" }),
+      expect.anything(),
     );
-    await alias.fill("sandbox");
-    await page.getByRole("button", { name: "Set up and connect" }).click();
+
+    await dialog.getByRole("button", { name: "Back" }).click();
+    await expect.element(dialog.getByRole("radio", { name: /sandbox/ })).toBeChecked();
+  });
+
+  it("names the missing host requirements instead of a generic setup error", async () => {
+    fixture.state.sshProblem = "missing-tools";
+    const dialog = await openAddSshHost();
+    await dialog.getByRole("button", { name: "Set up sandbox" }).click();
+    await expect.element(dialog.getByText("sandbox needs tar, flock")).toBeVisible();
+    const popup = document.querySelector("[role=dialog]")!;
+    const retry = [...popup.querySelectorAll("button")].find((b) => b.textContent === "Try again")!;
+    expect(retry.getBoundingClientRect().bottom).toBeLessThan(popup.getBoundingClientRect().bottom);
+  });
+
+  it("reports an install failure on the install step after the host check passes", async () => {
+    const dialog = await openAddSshHost();
+    await dialog.getByRole("button", { name: "Set up sandbox" }).click();
+
     await expect
-      .element(page.getByRole("alert"))
-      .toHaveTextContent("The SSH host needs Node.js 24.");
-    await expect.element(alias).toHaveValue("sandbox");
-    expect(fixture.request).toHaveBeenCalledWith({ operation: "add-ssh-host", alias: "sandbox" });
+      .element(dialog.getByText("The Synara runtime did not become ready on the SSH host."))
+      .toBeVisible();
+    await expect.element(dialog.getByText("Ubuntu 24.04 · x86_64")).toBeVisible();
+    await expect.element(dialog.getByText("Fix the problem below, then try again.")).toBeVisible();
+    const operations = fixture.request.mock.calls.map(([request]) => request.operation);
+    expect(operations.indexOf("probe-ssh-host")).toBeLessThan(operations.indexOf("add-ssh-host"));
+  });
+
+  it("retries only the connection when setup finished but connecting failed", async () => {
+    fixture.state.sshSetupSucceeds = true;
+    const dialog = await openAddSshHost();
+    await dialog.getByRole("button", { name: "Set up sandbox" }).click();
+
+    await expect.element(dialog.getByText("The SSH forward closed.")).toBeVisible();
+    await expect
+      .element(dialog.getByText("The host is set up. Only connecting to it failed."))
+      .toBeVisible();
+    const setups = () =>
+      fixture.request.mock.calls.filter(([request]) => request.operation === "add-ssh-host");
+    expect(setups()).toHaveLength(1);
+    await dialog.getByRole("button", { name: "Try again" }).click();
+    await expect.poll(() => fixture.connectHost.mock.calls.length).toBe(2);
+    expect(setups()).toHaveLength(1);
+  });
+
+  it("lists paired SSH hosts in the SSH card with their destination and status", async () => {
+    fixture.state.sshHostPaired = true;
+    await renderPanel();
+    await page.getByRole("radio", { name: "SSH" }).click();
+    await expect.element(page.getByText("sandbox", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("dev@10.0.4.21")).toBeVisible();
+    await expect.element(page.getByText("Connected", { exact: true })).toBeVisible();
+  });
+
+  it("selects a free-form host when typing an alias that is not in the SSH config", async () => {
+    const dialog = await openAddSshHost();
+    await dialog.getByRole("textbox", { name: "Other alias or host name" }).fill("build-box");
+    await expect.element(dialog.getByRole("radio", { name: /sandbox/ })).not.toBeChecked();
+    await expect.element(dialog.getByRole("button", { name: "Set up build-box" })).toBeEnabled();
   });
 
   function registerConnectedWorkspace() {

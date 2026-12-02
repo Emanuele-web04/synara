@@ -58,6 +58,7 @@ version, release notes and lockfile are final.
 - Keeps the historical 0.4.x compatibility release unchanged; current stable payloads stay on their own GitHub Latest release.
 - Publishes prerelease installers only on their versioned GitHub prerelease; prereleases never replace the stable `synara` update manifests.
 - Publishes the CLI package (`apps/server`, npm package `@synara/cli`) with OIDC trusted publishing.
+- Attaches `synara-ssh-runtime-<version>-linux-<x64|arm64>.tar.gz` and `.sha256` to every release that builds the server tarball, Beta included. `scripts/build-ssh-runtime.ts` installs the packed CLI's production dependencies with the official Node binary inside `node:<major>-bullseye` on each architecture's runner. Desktop-managed SSH hosts copy this archive; a release without it cannot set up SSH hosts.
 - Published macOS artifacts must be signed. Windows publication currently uses
   an explicit version-scoped unsigned exception; otherwise Azure signing is
   required. Build-only runs may produce unsigned artifacts when signing secrets

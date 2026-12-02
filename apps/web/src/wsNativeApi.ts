@@ -1025,11 +1025,11 @@ export function createWsNativeApi(): NativeApi {
         controller.request(WS_METHODS.accountOpenVerificationUrl, input),
     },
     hosts: {
-      remoteAccess: (input) =>
+      remoteAccess: (input, options) =>
         controller.request(
           WS_METHODS.hostsRemoteAccess,
           { request: input },
-          { timeoutMs: 11 * 60_000 },
+          { timeoutMs: 11 * 60_000, ...(options?.signal ? { signal: options.signal } : {}) },
         ),
       listHosts: () => controller.request(WS_METHODS.hostsList),
       updateHost: (input) => controller.request(WS_METHODS.hostsUpdate, input),

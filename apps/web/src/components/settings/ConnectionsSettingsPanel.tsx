@@ -22,7 +22,7 @@ import { SegmentedPicker } from "../SegmentedPicker";
 import { Button } from "../ui/button";
 import { ConnectionsOtherComputers } from "./ConnectionsOtherComputers";
 import { ConnectionsThisComputer } from "./ConnectionsThisComputer";
-import { ConnectionsSshHost } from "./ConnectionsSshHost";
+import { ConnectionsSshHosts } from "./ConnectionsSshHost";
 import { SettingsListRow, SettingsSection } from "./SettingsPanelPrimitives";
 import { SYNARA_PLAN_SECTION_ID } from "./BillingSettingsPanel";
 
@@ -136,7 +136,7 @@ function ConnectionsSsh() {
     );
   return (
     <SettingsSection title="SSH">
-      {showSshSetup ? <ConnectionsSshHost /> : null}
+      {showSshSetup ? <ConnectionsSshHosts /> : null}
       <SettingsListRow
         title="Link a headless machine"
         description="A machine without a browser prints a short code. Enter it here to link it to your account."

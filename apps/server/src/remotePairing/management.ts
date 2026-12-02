@@ -14,10 +14,12 @@ import { desktopFlavorFromBundleId } from "@synara/shared/betaFeatures";
 import { version as serverVersion } from "../../package.json" with { type: "json" };
 import { Effect } from "effect";
 import { SERVER_DESKTOP_FLAVOR } from "../betaFeatureGate";
-import { provisionSshHost } from "../hostConnections/sshBootstrap";
+import { probeSshHost, provisionSshHost, uploadSshRuntime } from "../hostConnections/sshBootstrap";
+import { ensureLocalSshRuntime } from "../hostConnections/sshRuntime";
+import { sshRuntimeArch } from "@synara/shared/sshRuntime";
 import {
   forgetSshRoute,
-  listSshAliases,
+  listSshHosts,
   newSshRoute,
   sshControllerEnabled,
   sshRouteFile,
@@ -111,7 +113,12 @@ export function makeRemoteAccessManagement(
     const { account, local, binding } = await readContext();
     if (request.operation === "list-ssh-aliases") {
       if (!sshControllerEnabled(options.config)) throw new Error("Desktop SSH is unavailable.");
-      return { kind: "ssh-aliases", aliases: await listSshAliases() };
+      return { kind: "ssh-aliases", hosts: await listSshHosts(signal, request.only) };
+    }
+    if (request.operation === "probe-ssh-host") {
+      if (!sshControllerEnabled(options.config)) throw new Error("Desktop SSH is unavailable.");
+      const scopeKey = sshScopeKey(binding, SERVER_DESKTOP_FLAVOR);
+      return probeSshHost(newSshRoute(request.alias, scopeKey, serverVersion), scopeKey, signal);
     }
     if (request.operation === "device-info" || request.operation === "redeem-code")
       assertRecoveryGeneration(generation);
@@ -304,11 +311,31 @@ export function makeRemoteAccessManagement(
         sshRoute = newSshRoute(request.alias, scopeKey, serverVersion);
         sshSetups.add(key);
         try {
+          // Checking and copying the runtime can be cancelled: nothing is linked yet.
+          const probe = await probeSshHost(sshRoute, scopeKey, signal);
+          if (probe.problem)
+            throw new WsRpcError({ message: "Check the SSH host again before setting it up." });
+          const arch = sshRuntimeArch(probe.arch ?? "");
+          if (!arch) throw new WsRpcError({ message: "The SSH host’s CPU is not supported." });
+          if (!probe.installed)
+            await uploadSshRuntime(
+              sshRoute,
+              scopeKey,
+              await ensureLocalSshRuntime({
+                stateDir: options.config.stateDir,
+                version: serverVersion,
+                arch,
+                signal,
+              }),
+              signal,
+            );
+          // From enrollment on, a cancelled request must not stop halfway: the account
+          // would hold a host link whose key the host never saved. Run to completion.
           bundle = await provisionSshHost({
             route: sshRoute,
             scopeKey,
             input: expectedAccount,
-            signal,
+            signal: AbortSignal.timeout(3 * 60_000),
             challenge: async (environmentId) => {
               if (environmentId === local.environmentId)
                 throw new WsRpcError({ message: "Select a different SSH host." });
@@ -353,7 +380,8 @@ export function makeRemoteAccessManagement(
       if (pairing.has(key)) throw new Error("Pairing is already in progress for this host");
       const lifetime = new AbortController();
       const pairSignal = AbortSignal.any([
-        signal,
+        // An SSH host is already linked by now; finish pairing even if the caller leaves.
+        ...(sshRoute ? [] : [signal]),
         lifetime.signal,
         ...(sshRoute ? [AbortSignal.timeout(45_000)] : []),
       ]);
