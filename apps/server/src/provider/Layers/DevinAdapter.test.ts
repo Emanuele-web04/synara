@@ -5398,6 +5398,9 @@ describe("Devin turn steering", () => {
           Stream.runForEach((event) => Effect.sync(() => events.push(event))),
           Effect.forkScoped,
         );
+        // Let the forked consumer attach before any emission; the broadcast
+        // drops events published before subscription.
+        yield* flushTimers();
         const session = yield* adapter.startSession({
           provider: "devin",
           threadId,
@@ -5423,6 +5426,16 @@ describe("Devin turn steering", () => {
             type: "turn.steered",
             turnId: turn.turnId,
             payload: { message: "steer input", target: "turn" },
+          }),
+        );
+        // The ingestion layer treats turn.started payloads as authoritative for
+        // every provider; dropping the flag here is what killed native steering
+        // in production even when the negotiation itself was correct.
+        expect(events).toContainEqual(
+          expect.objectContaining({
+            type: "turn.started",
+            turnId: turn.turnId,
+            payload: expect.objectContaining({ supportsNativeTurnSteering: true }),
           }),
         );
         yield* adapter.stopSession(threadId);
