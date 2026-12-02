@@ -1,5 +1,10 @@
 import type { ModelSelection, NativeApi, OrchestrationShellSnapshot } from "@synara/contracts";
-import { ClientOrchestrationCommand, ProjectId, ThreadId } from "@synara/contracts";
+import {
+  ClientOrchestrationCommand,
+  MAX_WEBSOCKET_MESSAGE_BYTES,
+  ProjectId,
+  ThreadId,
+} from "@synara/contracts";
 import { Schema } from "effect";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -123,9 +128,19 @@ describe("createSidechatThread", () => {
         openSidechat: vi.fn(),
         syncServerShellSnapshot: vi.fn(),
       });
-    await create("hello");
-    expect(dispatchCommand.mock.calls[0]![0].importedMessages).toMatchObject([{ text: "hello" }]);
-    await expect(create("a".repeat(2 * 1024 ** 2))).rejects.toThrow("Update the Synara host");
+    const shortText = "hello";
+    await create(shortText);
+    const [inlineCommand] = dispatchCommand.mock.calls[0]!;
+    expect(inlineCommand.importedMessages).toMatchObject([{ text: shortText }]);
+
+    await expect(create("a".repeat(MAX_WEBSOCKET_MESSAGE_BYTES))).rejects.toThrow(
+      "Update the Synara host",
+    );
+    // The command alone fits, but the RPC envelope adds more than the remaining 32 bytes.
+    const shortCommandBytes = new TextEncoder().encode(JSON.stringify(inlineCommand)).byteLength;
+    const nearLimitTextBytes =
+      MAX_WEBSOCKET_MESSAGE_BYTES - shortCommandBytes + shortText.length - 32;
+    await expect(create("a".repeat(nearLimitTextBytes))).rejects.toThrow("Update the Synara host");
     expect(dispatchCommand).toHaveBeenCalledTimes(1);
   });
 

@@ -23,6 +23,8 @@ import { newCommandId, newMessageId, newThreadId } from "./utils";
 import type { Project, Thread } from "../types";
 
 const SIDECHAT_MISSING_GRACE_MS = 15_000;
+// Reserve space for the Effect JSON RPC envelope, including request and trace metadata.
+const LEGACY_SIDECHAT_COMMAND_MAX_BYTES = MAX_WEBSOCKET_MESSAGE_BYTES - 1024;
 type SidechatPaneRetention = { kind: "syncing" } | { kind: "grace"; untilMs: number };
 const sidechatPaneRetentionByThreadId = new Map<ThreadId, SidechatPaneRetention>();
 const sidechatPaneRetentionListeners = new Set<() => void>();
@@ -275,7 +277,8 @@ export async function createSidechatThread(input: {
   };
   if (
     !copyOnHost &&
-    new TextEncoder().encode(JSON.stringify(command)).byteLength >= MAX_WEBSOCKET_MESSAGE_BYTES
+    new TextEncoder().encode(JSON.stringify(command)).byteLength >=
+      LEGACY_SIDECHAT_COMMAND_MAX_BYTES
   ) {
     throw new Error("Update the Synara host to create a Side chat with this much history.");
   }
