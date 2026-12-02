@@ -64,8 +64,7 @@ function ToolDetailsTimeline({ entries }: { entries?: TimelineEntry[] }) {
   );
 }
 
-function LiveActivityTimeline() {
-  const nowMs = Date.now();
+function LiveActivityTimeline({ nowMs }: { nowMs: number }) {
   return (
     <TimelineWorkEntryRow
       workEntry={{
@@ -314,7 +313,7 @@ describe("MessagesTimeline tool details", () => {
 
   it("keeps live activity compact and reveals technical metadata on demand", async () => {
     const host = createTimelineHost();
-    const screen = await render(<LiveActivityTimeline />, { container: host });
+    const screen = await render(<LiveActivityTimeline nowMs={Date.now()} />, { container: host });
 
     try {
       // A running call reads like any tool call; timing waits in the details.

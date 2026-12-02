@@ -3,7 +3,7 @@
 // Layer: Group settings dialog
 
 import type { ProjectId } from "@synara/contracts";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
 import type { Project } from "~/types";
 import { isOrdinarySpaceProject } from "~/lib/spaces";
@@ -37,10 +37,12 @@ export function GroupLinkProjectDialog(props: {
   const studioWorkspaceRoot = useWorkspacePathsStore((state) => state.studioWorkspaceRoot);
   const groupsWorkspaceRoot = useWorkspacePathsStore((state) => state.groupsWorkspaceRoot);
 
-  useEffect(() => {
-    if (!props.open) return;
-    setQuery("");
-  }, [props.open]);
+  // Each opening starts with an empty search, reset during render so the old one never paints.
+  const [seenOpen, setSeenOpen] = useState(props.open);
+  if (props.open !== seenOpen) {
+    setSeenOpen(props.open);
+    if (props.open) setQuery("");
+  }
 
   const candidates = useMemo(() => {
     const linked = new Set<ProjectId>(props.linkedProjectIds);

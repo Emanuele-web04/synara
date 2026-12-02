@@ -63,6 +63,14 @@ const WINDOW_MATERIAL_OPTIONS = [
 ] as const;
 const COLOR_PICKER_COMMIT_DELAY_MS = 220;
 
+function clearCommitTimer(timerRef: { current: number | null }): void {
+  if (timerRef.current === null) {
+    return;
+  }
+  window.clearTimeout(timerRef.current);
+  timerRef.current = null;
+}
+
 /** Borderless text action in the editor's header chrome (Copy, Import). */
 const EDITOR_TEXT_ACTION_CLASS_NAME = cn(
   "rounded-md px-2 py-1 text-ui leading-snug text-[var(--color-text-foreground-secondary)]",
@@ -469,19 +477,11 @@ export function ColorPill({
     colorRef.current = color;
   }, [color]);
 
-  const clearCommitTimer = () => {
-    if (commitTimerRef.current === null) {
-      return;
-    }
-    window.clearTimeout(commitTimerRef.current);
-    commitTimerRef.current = null;
-  };
-
   // Explicit undefined check instead of a ref-reading default parameter,
   // which React Compiler does not support yet (it would skip this component).
   const commitColor = (nextInput?: string | null) => {
     const next = nextInput === undefined ? pendingCommitRef.current : nextInput;
-    clearCommitTimer();
+    clearCommitTimer(commitTimerRef);
     pendingCommitRef.current = null;
     if (!next || next === colorRef.current) {
       return;
@@ -491,7 +491,7 @@ export function ColorPill({
 
   const scheduleCommit = (next: string) => {
     pendingCommitRef.current = next;
-    clearCommitTimer();
+    clearCommitTimer(commitTimerRef);
     commitTimerRef.current = window.setTimeout(() => {
       commitColor(next);
     }, COLOR_PICKER_COMMIT_DELAY_MS);
@@ -499,9 +499,9 @@ export function ColorPill({
 
   useEffect(
     () => () => {
-      clearCommitTimer();
+      clearCommitTimer(commitTimerRef);
     },
-    [clearCommitTimer],
+    [],
   );
 
   // Dragging updates only this local preview; the real theme store is committed
@@ -527,7 +527,7 @@ export function ColorPill({
         <button
           type="button"
           onClick={() => {
-            clearCommitTimer();
+            clearCommitTimer(commitTimerRef);
             pendingCommitRef.current = null;
             setDraftHex(null);
             onReset();

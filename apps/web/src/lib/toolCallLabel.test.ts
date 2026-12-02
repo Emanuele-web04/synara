@@ -16,9 +16,10 @@ import {
   sanitizeSynaraMcpToolPreview,
 } from "./toolCallLabel";
 
+const sourceTranslate: typeof t = (message, values) => t(message, { ...values, lng: "en" });
+
 describe("tool presentation", () => {
   it("derives English cache titles through a source translator", () => {
-    const sourceTranslate: typeof t = (message, values) => t(message, { ...values, lng: "en" });
     const read = { fallbackLabel: "Tool", requestKind: "file-read" } as const;
     const command = {
       fallbackLabel: "Tool",

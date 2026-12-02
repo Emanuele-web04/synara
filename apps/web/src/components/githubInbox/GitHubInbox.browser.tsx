@@ -19,7 +19,7 @@ import {
   type PullRequestDetail,
 } from "@synara/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { page, userEvent } from "vitest/browser";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
@@ -274,7 +274,10 @@ let latestSearch: GitHubInboxSearch = {};
 
 function Harness({ initialSearch }: { initialSearch: GitHubInboxSearch }) {
   const [search, setSearch] = useState(initialSearch);
-  latestSearch = search;
+  // Reports the committed search to the test.
+  useLayoutEffect(() => {
+    latestSearch = search;
+  }, [search]);
   return (
     <GitHubInbox
       search={search}

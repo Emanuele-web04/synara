@@ -26,6 +26,16 @@ export interface ComputerPreviewTapFrameSize {
   readonly height: number;
 }
 
+// Runs `settle` once `task` finishes either way. A module helper so the hook
+// itself carries no try/finally (React Compiler cannot compile that yet).
+async function settleAfter(task: () => Promise<unknown>, settle: () => void): Promise<void> {
+  try {
+    await task();
+  } finally {
+    settle();
+  }
+}
+
 function isImageBitmapAvailable(): boolean {
   return typeof Blob === "function" && typeof globalThis.createImageBitmap === "function";
 }
@@ -101,37 +111,46 @@ export function useComputerPreviewTap(input: {
       if (!isCurrent() || disposed) return;
       decoding = true;
       let bitmap: ImageBitmap | null = null;
-      try {
-        // IPC bytes are never shared memory, so the same Blob part narrowing
-        // the stills decoder uses applies here.
-        const payload = jpeg as Uint8Array<ArrayBuffer>;
-        bitmap = await globalThis.createImageBitmap(new Blob([payload], { type: "image/jpeg" }));
-        if (!isCurrent() || disposed) return;
-        const canvas = canvasRef.current;
-        const context = canvas?.getContext("2d");
-        if (!canvas || !context) return;
-        if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
-          canvas.width = bitmap.width;
-          canvas.height = bitmap.height;
-        }
-        // The canvas element carries object-contain, so drawing at native size
-        // leaves letterboxing to CSS exactly like the stills stream.
-        context.drawImage(bitmap, 0, 0, bitmap.width, bitmap.height);
-        // Live dimensions for the card's aspect: kept through the quiet window
-        // below, since the canvas keeps showing the stale frame by design.
-        // Identity is preserved when nothing changed so a frame does not
-        // re-render the card for no visible difference.
-        const { width, height } = bitmap;
-        setFrameSize((previous) =>
-          previous?.width === width && previous.height === height ? previous : { width, height },
-        );
-        noteDecoded();
-      } catch {
-        // A corrupt JPEG drops like a stale frame; the next seq still draws.
-      } finally {
-        bitmap?.close();
-        decoding = false;
-      }
+      await settleAfter(
+        async () => {
+          try {
+            // IPC bytes are never shared memory, so the same Blob part narrowing
+            // the stills decoder uses applies here.
+            const payload = jpeg as Uint8Array<ArrayBuffer>;
+            bitmap = await globalThis.createImageBitmap(
+              new Blob([payload], { type: "image/jpeg" }),
+            );
+            if (!isCurrent() || disposed) return;
+            const canvas = canvasRef.current;
+            const context = canvas?.getContext("2d");
+            if (!canvas || !context) return;
+            if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
+              canvas.width = bitmap.width;
+              canvas.height = bitmap.height;
+            }
+            // The canvas element carries object-contain, so drawing at native size
+            // leaves letterboxing to CSS exactly like the stills stream.
+            context.drawImage(bitmap, 0, 0, bitmap.width, bitmap.height);
+            // Live dimensions for the card's aspect: kept through the quiet window
+            // below, since the canvas keeps showing the stale frame by design.
+            // Identity is preserved when nothing changed so a frame does not
+            // re-render the card for no visible difference.
+            const { width, height } = bitmap;
+            setFrameSize((previous) =>
+              previous?.width === width && previous.height === height
+                ? previous
+                : { width, height },
+            );
+            noteDecoded();
+          } catch {
+            // A corrupt JPEG drops like a stale frame; the next seq still draws.
+          }
+        },
+        () => {
+          bitmap?.close();
+          decoding = false;
+        },
+      );
     };
 
     const unsubscribe = onFrame((frame) => {

@@ -49,6 +49,10 @@ import { runCanvasJob } from "./editor/canvasToasts";
 
 const LEFT_TAB_KEY = "synara:canvas-left-tab";
 
+/** Lazy: the exporters are only needed when the user exports. Module-level because React
+ * Compiler cannot lower a dynamic `import()` inside a component. */
+const loadCanvasExport = () => import("~/lib/canvasExport");
+
 /**
  * Full-size canvas: the app's top bar (back, title and page on the left; the zoom menu, Back to
  * chat and the work's menu on the right, like the chat header's actions) over the editor, inside
@@ -122,9 +126,13 @@ export default function CanvasWorkView({
   // `.` hides the panels; ⌥1 and ⌘R on a layer bring the Layers tab up.
   const uiHidden = useCanvasEditorStore((state) => state.uiHidden);
   const panelRequest = useCanvasEditorStore((state) => state.panelRequest);
-  useEffect(() => {
+  // Each new request is acted on once, during render (a fresh request is a new object). Starting
+  // from `null` lets a request already pending at mount switch the tab, as on any later render.
+  const [seenPanelRequest, setSeenPanelRequest] = useState<typeof panelRequest>(null);
+  if (panelRequest !== seenPanelRequest) {
+    setSeenPanelRequest(panelRequest);
     if (panelRequest?.kind === "layers" || panelRequest?.kind === "rename") setTab("layers");
-  }, [panelRequest]);
+  }
   const onActiveThreadChange = useCallback(
     (threadId: ThreadId | null) => setActiveChat(threadId),
     [],
@@ -162,7 +170,7 @@ export default function CanvasWorkView({
       async () => {
         const snapshot = await ensureNativeApi().canvas.get({ workId });
         const filename = snapshot.title.replace(/[/\\]/g, "-");
-        const { exportCanvasPagePng, exportCanvasWorkPdf } = await import("~/lib/canvasExport");
+        const { exportCanvasPagePng, exportCanvasWorkPdf } = await loadCanvasExport();
         if (format === "png") {
           const selected = snapshot.pages.find((candidate) => candidate.id === page?.id);
           if (!selected) throw new Error(t("workspace:designLoadFailed"));

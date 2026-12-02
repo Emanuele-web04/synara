@@ -11,7 +11,7 @@ import {
   type DesktopAppSnapSettingsPane,
   type DesktopAppSnapState,
 } from "@synara/contracts";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { createLatestAppSnapRequestGuard } from "~/appSnap.logic";
 import { DisclosureRegion } from "~/components/ui/DisclosureRegion";
@@ -80,6 +80,16 @@ const PANE_LABELS: Record<DesktopAppSnapSettingsPane, string> = {
   "screen-recording": "settings:screenRecording",
 };
 
+// Runs `settle` once `task` finishes either way. A module helper so components
+// carry no try/finally (React Compiler cannot compile that yet).
+async function settleAfter(task: () => Promise<unknown>, settle: () => void): Promise<void> {
+  try {
+    await task();
+  } finally {
+    settle();
+  }
+}
+
 function AppSnapPermissionBadge({ permission }: { permission: DesktopAppSnapPermission }) {
   const { t } = useTranslation();
   return (
@@ -128,9 +138,12 @@ export function useAppSnapPermissionGuideBridge({
   const onStateChangeRef = useRef(onStateChange);
   const onGuidePaneChangeRef = useRef(onGuidePaneChange);
   const permissionKindsRef = useRef(permissionKinds);
-  onStateChangeRef.current = onStateChange;
-  onGuidePaneChangeRef.current = onGuidePaneChange;
-  permissionKindsRef.current = permissionKinds;
+  // Latest props for the bridge subscription, published after each commit.
+  useLayoutEffect(() => {
+    onStateChangeRef.current = onStateChange;
+    onGuidePaneChangeRef.current = onGuidePaneChange;
+    permissionKindsRef.current = permissionKinds;
+  });
 
   useEffect(() => {
     const bridge = window.desktopBridge?.appSnap;
@@ -197,9 +210,11 @@ export function AppSnapPermissionSection({
   const { t } = useTranslation();
 
   const [recheckPending, setRecheckPending] = useState(false);
-  const requestGuardRef = useRef(createLatestAppSnapRequestGuard());
+  const [requestGuard] = useState(createLatestAppSnapRequestGuard);
   const onStateChangeRef = useRef(onStateChange);
-  onStateChangeRef.current = onStateChange;
+  useLayoutEffect(() => {
+    onStateChangeRef.current = onStateChange;
+  });
 
   // macOS fires no event when a TCC permission changes, so an open guide polls
   // the helper's preflight until the grant shows up (or the user restarts).
@@ -263,32 +278,37 @@ export function AppSnapPermissionSection({
   async function recheckPermissions() {
     const bridge = window.desktopBridge?.appSnap;
     if (!bridge || recheckPending) return;
-    const requestGuard = requestGuardRef.current;
     const requestId = requestGuard.begin();
     setRecheckPending(true);
-    try {
-      // getState runs the helper's preflight only: a recheck must re-read TCC,
-      // not raise the macOS permission prompts again.
-      const next = await bridge.getState(permissionKinds);
-      if (!requestGuard.isCurrent(requestId)) return;
-      onStateChangeRef.current(next);
-      if (next.status === "permission-required") {
-        toastManager.add({
-          type: "info",
-          title: t("settings:permissionsUnchanged"),
-          description: t("settings:useGrantNextToAPermissionToWalkThrough"),
-        });
-      }
-    } catch (error) {
-      if (!requestGuard.isCurrent(requestId)) return;
-      toastManager.add({
-        type: "error",
-        title: t("settings:couldNotCheckPermissions"),
-        description: error instanceof Error ? error.message : t("settings:permissionCheckFailed"),
-      });
-    } finally {
-      if (requestGuard.isCurrent(requestId)) setRecheckPending(false);
-    }
+    await settleAfter(
+      async () => {
+        try {
+          // getState runs the helper's preflight only: a recheck must re-read TCC,
+          // not raise the macOS permission prompts again.
+          const next = await bridge.getState(permissionKinds);
+          if (!requestGuard.isCurrent(requestId)) return;
+          onStateChangeRef.current(next);
+          if (next.status === "permission-required") {
+            toastManager.add({
+              type: "info",
+              title: t("settings:permissionsUnchanged"),
+              description: t("settings:useGrantNextToAPermissionToWalkThrough"),
+            });
+          }
+        } catch (error) {
+          if (!requestGuard.isCurrent(requestId)) return;
+          toastManager.add({
+            type: "error",
+            title: t("settings:couldNotCheckPermissions"),
+            description:
+              error instanceof Error ? error.message : t("settings:permissionCheckFailed"),
+          });
+        }
+      },
+      () => {
+        if (requestGuard.isCurrent(requestId)) setRecheckPending(false);
+      },
+    );
   }
 
   return (

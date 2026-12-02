@@ -36,7 +36,8 @@ function ChatSurface({ threadId }: { threadId: ThreadId }) {
         requestImmediateHydration: () => hydrated.push(request.threadId),
       }),
   });
-  return <textarea data-testid="composer" aria-label="Composer" autoFocus />;
+  // The test focuses the composer itself before the pane opens.
+  return <textarea data-testid="composer" aria-label="Composer" />;
 }
 
 const composer = () => document.querySelector<HTMLTextAreaElement>('[data-testid="composer"]')!;

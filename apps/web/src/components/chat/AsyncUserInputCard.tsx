@@ -14,6 +14,15 @@ import { Textarea } from "../ui/textarea";
 import { UserInputQuestionForm } from "./UserInputQuestionForm";
 import { useTranslation } from "~/i18n";
 
+/** Runs `task`, then `settle` however it ends (React Compiler cannot lower try/finally). */
+async function settleAfter(task: () => Promise<unknown>, settle: () => void): Promise<void> {
+  try {
+    await task();
+  } finally {
+    settle();
+  }
+}
+
 export function AsyncUserInputCard({
   messageId,
   input,
@@ -79,17 +88,22 @@ export function AsyncUserInputCard({
     inFlight.current = true;
     setSubmitting(true);
     setError(null);
-    try {
-      await onRespond!(messageId, response);
-      setSubmission({ answers: response, responseSequence: input.responseSequence ?? 0 });
-    } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : t("chat:theAnswerCouldNotBeSubmittedTryAgain"),
-      );
-    } finally {
-      inFlight.current = false;
-      setSubmitting(false);
-    }
+    await settleAfter(
+      async () => {
+        try {
+          await onRespond!(messageId, response);
+          setSubmission({ answers: response, responseSequence: input.responseSequence ?? 0 });
+        } catch (cause) {
+          setError(
+            cause instanceof Error ? cause.message : t("chat:theAnswerCouldNotBeSubmittedTryAgain"),
+          );
+        }
+      },
+      () => {
+        inFlight.current = false;
+        setSubmitting(false);
+      },
+    );
   };
 
   return (

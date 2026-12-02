@@ -77,8 +77,9 @@ export const CANVAS_PAGE_ICON_OPTIONS = CANVAS_PAGE_ICONS.map((icon) => {
   return { icon, menuIcon: renderToStaticMarkup(<Glyph />), labelKey: LABEL_KEYS[icon] };
 });
 
-const glyphOf = (icon: string | undefined) =>
-  icon && Object.hasOwn(GLYPHS, icon) ? GLYPHS[icon as CanvasPageIcon] : null;
+/** Whether `icon` is a key this client can draw (a newer client may store one it does not know). */
+const isKnownIcon = (icon: string | undefined): icon is CanvasPageIcon =>
+  icon !== undefined && icon !== "" && Object.hasOwn(GLYPHS, icon);
 
 /** A page's icon in the page lists. */
 export function CanvasPageGlyph({
@@ -88,7 +89,8 @@ export function CanvasPageGlyph({
   icon: string | undefined;
   className?: string | undefined;
 }) {
-  const Glyph = glyphOf(icon);
+  // Read straight off the module-level map, so React Compiler sees a static component.
+  const Glyph = isKnownIcon(icon) ? GLYPHS[icon] : null;
   return Glyph ? (
     <Glyph className={className} data-canvas-page-icon={icon} />
   ) : (

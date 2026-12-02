@@ -1,10 +1,26 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { BrowserVaultMethods } from "@synara/contracts";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { useTranslation } from "~/i18n";
 
 type MasterAction = { kind: "setup" | "unlock" } | { kind: "reveal"; id: string };
+
+// Module scope: React Compiler cannot lower try/finally, or a `?.`, `??` or ternary inside a
+// try block, within a component. `onSettled` runs after success and failure alike.
+async function settleAttempt(
+  task: () => Promise<void>,
+  onError: () => void,
+  onSettled?: () => void,
+): Promise<void> {
+  try {
+    await task();
+  } catch {
+    onError();
+  } finally {
+    onSettled?.();
+  }
+}
 
 /** Mounted only while the human is authenticating; secrets never enter the vault snapshot. */
 export function BrowserVaultMaster({
@@ -25,8 +41,7 @@ export function BrowserVaultMaster({
   const [error, setError] = useState<string | null>(null);
   const generation = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const done = useRef(onDone);
-  done.current = onDone;
+  const notifyDone = useEffectEvent(() => onDone());
 
   useEffect(() => {
     const hide = () => {
@@ -34,7 +49,7 @@ export function BrowserVaultMaster({
       setPassword("");
       setConfirmation("");
       setRevealed(null);
-      done.current();
+      notifyDone();
     };
     const visibility = () => {
       if (document.hidden) hide();
@@ -61,30 +76,34 @@ export function BrowserVaultMaster({
     const secret = password;
     setPassword("");
     setConfirmation("");
-    try {
-      if (action.kind === "reveal") {
-        const result = await api.reveal({ id: action.id, password: secret });
-        if (request !== generation.current) return;
-        const remaining = Math.min(20_000, result.expiresAt - Date.now());
-        if (remaining <= 0) {
-          onDone();
-          return;
+    await settleAttempt(
+      async () => {
+        if (action.kind === "reveal") {
+          const result = await api.reveal({ id: action.id, password: secret });
+          if (request !== generation.current) return;
+          const remaining = Math.min(20_000, result.expiresAt - Date.now());
+          if (remaining <= 0) {
+            onDone();
+            return;
+          }
+          setRevealed(result.password);
+          timer.current = setTimeout(() => {
+            setRevealed(null);
+            onDone();
+          }, remaining);
+        } else {
+          await (action.kind === "setup" ? api.setupMaster(secret) : api.unlock(secret));
+          if (request === generation.current) onDone();
         }
-        setRevealed(result.password);
-        timer.current = setTimeout(() => {
-          setRevealed(null);
-          onDone();
-        }, remaining);
-      } else {
-        await (action.kind === "setup" ? api.setupMaster(secret) : api.unlock(secret));
-        if (request === generation.current) onDone();
-      }
-    } catch {
-      if (request === generation.current)
-        setError(t("computer:couldNotVerifyTheMasterPasswordTryAgainShortly"));
-    } finally {
-      if (request === generation.current) setBusy(false);
-    }
+      },
+      () => {
+        if (request === generation.current)
+          setError(t("computer:couldNotVerifyTheMasterPasswordTryAgainShortly"));
+      },
+      () => {
+        if (request === generation.current) setBusy(false);
+      },
+    );
   };
 
   return (

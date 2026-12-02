@@ -4,7 +4,7 @@
 // Exports: Pure controller factory plus a React hook backed by thread-detail retention.
 
 import type { ThreadId } from "@synara/contracts";
-import { useEffect, useRef } from "react";
+import { useEffect, useState } from "react";
 import { hasThreadDetailResumeCursor } from "./threadDetailResumeCursors";
 import { retainThreadDetailSubscription } from "./threadDetailSubscriptionRetention";
 
@@ -159,14 +159,14 @@ export function createThreadDetailPrewarmController(
       for (const threadId of nextThreadIds) {
         prewarmThreadDetail(threadId);
       }
-      for (const threadId of [...retainedThreadById.keys()]) {
+      for (const threadId of retainedThreadById.keys()) {
         if (!nextThreadIdSet.has(threadId)) {
           releaseThread(threadId);
         }
       }
     },
     dispose() {
-      for (const threadId of [...retainedThreadById.keys()]) {
+      for (const threadId of retainedThreadById.keys()) {
         releaseThread(threadId);
       }
     },
@@ -174,29 +174,20 @@ export function createThreadDetailPrewarmController(
 }
 
 export function useThreadDetailPrewarm(): Omit<ThreadDetailPrewarmController, "dispose"> {
-  const controllerRef = useRef<ThreadDetailPrewarmController | null>(null);
-  if (controllerRef.current === null) {
-    controllerRef.current = createThreadDetailPrewarmController();
-  }
+  const [controller] = useState(createThreadDetailPrewarmController);
 
-  useEffect(
-    () => () => {
-      controllerRef.current?.dispose();
-      controllerRef.current = null;
-    },
-    [],
-  );
+  useEffect(() => () => controller.dispose(), [controller]);
 
   const prewarmThreadDetail = (threadId: ThreadId) => {
-    controllerRef.current?.prewarmThreadDetail(threadId);
+    controller.prewarmThreadDetail(threadId);
   };
 
   const prewarmThreadDetailForActivation = (threadId: ThreadId) => {
-    controllerRef.current?.prewarmThreadDetailForActivation(threadId);
+    controller.prewarmThreadDetailForActivation(threadId);
   };
 
   const prewarmThreadDetails = (threadIds: readonly ThreadId[]) => {
-    controllerRef.current?.prewarmThreadDetails(threadIds);
+    controller.prewarmThreadDetails(threadIds);
   };
 
   return {

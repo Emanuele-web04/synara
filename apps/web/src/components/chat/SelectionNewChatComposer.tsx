@@ -30,6 +30,15 @@ interface SelectionNewChatComposerProps {
   onClose: () => void;
 }
 
+/** Runs `task`, then `settle` however it ends (React Compiler cannot lower try/finally). */
+async function settleAfter(task: () => Promise<unknown>, settle: () => void): Promise<void> {
+  try {
+    await task();
+  } finally {
+    settle();
+  }
+}
+
 export function SelectionNewChatComposer({
   action,
   defaultEnvMode,
@@ -115,15 +124,20 @@ export function SelectionNewChatComposer({
     submittingRef.current = true;
     setBusy(true);
     setError(null);
-    try {
-      await (intent === "send" ? onSend : onOpenInChat)(nextPrompt, envMode);
-      onClose();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("chat:couldNotStartTheChatTryAgain"));
-    } finally {
-      submittingRef.current = false;
-      setBusy(false);
-    }
+    await settleAfter(
+      async () => {
+        try {
+          await (intent === "send" ? onSend : onOpenInChat)(nextPrompt, envMode);
+          onClose();
+        } catch (cause) {
+          setError(cause instanceof Error ? cause.message : t("chat:couldNotStartTheChatTryAgain"));
+        }
+      },
+      () => {
+        submittingRef.current = false;
+        setBusy(false);
+      },
+    );
   };
 
   return (

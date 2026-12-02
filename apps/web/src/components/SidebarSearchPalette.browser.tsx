@@ -247,10 +247,11 @@ it("shows only unique matching metadata so a space match is not buried behind pr
 it("opens a source page for importing projects and hands the chosen source to the caller", async () => {
   const onImportProjects = vi.fn();
   const onOpenChange = vi.fn();
+  const queryClient = new QueryClient();
   function StatefulPalette() {
     const [mode, setMode] = useState<SidebarSearchPaletteMode>("search");
     return (
-      <QueryClientProvider client={new QueryClient()}>
+      <QueryClientProvider client={queryClient}>
         <SidebarSearchPalette
           open
           mode={mode}

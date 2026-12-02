@@ -67,10 +67,10 @@ if (!bootstrapSignedOutScreen()) {
             error instanceof Error ? error.message : "The execution host could not be verified.";
           const local = document.createElement("button");
           local.textContent = "Return to this computer";
-          local.onclick = deactivateHost;
+          local.addEventListener("click", deactivateHost);
           const retry = document.createElement("button");
           retry.textContent = "Retry";
-          retry.onclick = () => window.location.reload();
+          retry.addEventListener("click", () => window.location.reload());
           main.append(title, detail, local, retry);
           document.body.replaceChildren(main);
         });

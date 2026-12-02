@@ -58,19 +58,36 @@ export function SafariAccessSetupButton() {
   );
 }
 
+// Module scope: React Compiler cannot lower try/finally (or `?.` inside a try) in a component.
+async function settleSafariAccessAction(
+  task: () => Promise<void>,
+  onError: () => void,
+  onSettled: () => void,
+): Promise<void> {
+  try {
+    await task();
+  } catch {
+    onError();
+  } finally {
+    onSettled();
+  }
+}
+
 /**
  * Intro decisions are persisted, never permission claims. Full Disk Access is
  * reported per launch by the desktop process that reads Safari's cookies.
  */
 export function SafariAccessOnboarding({
   children,
-  startup = false,
+  startup: startupProp,
 }: {
   children?: ReactNode;
   /** The root opts automatic first-launch guidance into startup arbitration. */
   startup?: boolean;
 }) {
   const { t } = useTranslation();
+  // Defaulted in the body: React Compiler cannot lower a default in the props pattern.
+  const startup = startupProp ?? false;
 
   const info = useSafariAccessInfo();
   const [decision, setDecision] = useLocalStorage(SAFARI_ACCESS_STORAGE_KEY, "unseen", Decision);
@@ -111,21 +128,25 @@ export function SafariAccessOnboarding({
     if (busy) return;
     const request = ++generation.current;
     setBusy(true);
-    try {
-      const opened = await window.desktopBridge?.safariAccess?.[action]();
-      if (request !== generation.current) return;
-      setStatus(
-        opened
-          ? action === "openSettings"
-            ? STATUS.settingsOpened
-            : STATUS.appRevealed
-          : STATUS.openFailed,
-      );
-    } catch {
-      if (request === generation.current) setStatus(STATUS.openFailed);
-    } finally {
-      if (request === generation.current) setBusy(false);
-    }
+    await settleSafariAccessAction(
+      async () => {
+        const opened = await window.desktopBridge?.safariAccess?.[action]();
+        if (request !== generation.current) return;
+        setStatus(
+          opened
+            ? action === "openSettings"
+              ? STATUS.settingsOpened
+              : STATUS.appRevealed
+            : STATUS.openFailed,
+        );
+      },
+      () => {
+        if (request === generation.current) setStatus(STATUS.openFailed);
+      },
+      () => {
+        if (request === generation.current) setBusy(false);
+      },
+    );
   };
 
   return (

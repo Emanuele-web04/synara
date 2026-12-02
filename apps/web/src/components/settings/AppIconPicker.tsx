@@ -28,6 +28,16 @@ const MAC_BETA_DESKTOP_APP_ICONS = ["default", "icon", "dark", "beta"] as const;
 const OTHER_DESKTOP_APP_ICONS = ["default", "icon"] as const;
 const OTHER_BETA_DESKTOP_APP_ICONS = ["default", "icon", "beta"] as const;
 
+// Runs `settle` once `task` finishes either way. A module helper so components
+// carry no try/finally (React Compiler cannot compile that yet).
+async function settleAfter(task: () => Promise<unknown>, settle: () => void): Promise<void> {
+  try {
+    await task();
+  } finally {
+    settle();
+  }
+}
+
 export function desktopAppIconsForPlatform(
   platform: string,
   flavor: SynaraDesktopFlavor | "unknown" = "unknown",
@@ -90,16 +100,17 @@ export function AppIconPicker({
             onClick={() => {
               if (busy) return;
               setPendingIcon(icon);
-              void (async () => {
-                try {
-                  await onValueChange(icon);
-                } catch {
-                  // Native preference synchronization owns rollback. The picker
-                  // only owns its transient loading state.
-                } finally {
-                  setPendingIcon((current) => (current === icon ? null : current));
-                }
-              })();
+              void settleAfter(
+                async () => {
+                  try {
+                    await onValueChange(icon);
+                  } catch {
+                    // Native preference synchronization owns rollback. The picker
+                    // only owns its transient loading state.
+                  }
+                },
+                () => setPendingIcon((current) => (current === icon ? null : current)),
+              );
             }}
           >
             <img

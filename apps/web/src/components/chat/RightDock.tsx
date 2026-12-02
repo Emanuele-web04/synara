@@ -162,21 +162,14 @@ function useKeepMountedPaneIds(
     activePaneId,
     activePaneKind,
   });
-
-  useLayoutEffect(() => {
-    setCommittedPaneIds((current) => {
-      const next = reconcileKeepMountedPaneIds({
-        previous: current,
-        panes,
-        activePaneId,
-        activePaneKind,
-      });
-      if (next.size === current.size && [...next].every((paneId) => current.has(paneId))) {
-        return current;
-      }
-      return next;
-    });
-  }, [activePaneId, activePaneKind, panes]);
+  // Commit the reconciled set during render; reconciling is idempotent, so this settles
+  // in one extra pass instead of a layout-effect re-render.
+  if (
+    renderedPaneIds.size !== committedPaneIds.size ||
+    ![...renderedPaneIds].every((paneId) => committedPaneIds.has(paneId))
+  ) {
+    setCommittedPaneIds(renderedPaneIds);
+  }
 
   return renderedPaneIds;
 }
@@ -202,12 +195,13 @@ export function RightDock(props: RightDockProps) {
   const isMobile = useIsMobile();
   const maximized = !isMobile && props.state.open && expandedKey === expansionKey;
   const [expandedWidth, setExpandedWidth] = useState(0);
+  const onCollapse = props.onCollapse;
   useLayoutEffect(() => {
     if (maximized && props.state.panes.length === 0) {
       setExpandedKey(null);
-      props.onCollapse();
+      onCollapse();
     }
-  }, [maximized, props.state.panes.length, props.onCollapse]);
+  }, [maximized, props.state.panes.length, onCollapse]);
   useLayoutEffect(() => {
     if (!maximized) return;
     const wrapper = contentRef.current?.closest<HTMLElement>("[data-slot='sidebar-wrapper']");
@@ -239,9 +233,12 @@ export function RightDock(props: RightDockProps) {
       });
     };
   }, [maximized]);
-  useEffect(() => {
+  // Closing the dock drops a maximized state, adjusted during render so it never paints.
+  const [seenOpen, setSeenOpen] = useState(props.state.open);
+  if (props.state.open !== seenOpen) {
+    setSeenOpen(props.state.open);
     if (!props.state.open) setExpandedKey(null);
-  }, [props.state.open]);
+  }
   const minWidth = props.minWidth;
   const openWidthFraction = props.openWidthFraction ?? 0.5;
   const activePaneKind = activePane?.kind ?? null;

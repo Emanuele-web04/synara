@@ -46,8 +46,8 @@ export function useDevicePairing({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [codeRequested, setCodeRequested] = useState(false);
-  const [now, setNow] = useState(Date.now());
-  const openedAt = useRef(Date.now());
+  const [now, setNow] = useState(Date.now);
+  const [openedAt] = useState(Date.now);
   const mounted = useRef(true);
   const initialCodeRequested = useRef(false);
 
@@ -55,19 +55,22 @@ export function useDevicePairing({
     if (busy) return;
     setBusy(true);
     setError(null);
-    try {
-      await work();
-      await onChanged();
-    } catch (cause) {
-      if (mounted.current) setError(remoteAccessErrorMessage(cause, failure));
-    } finally {
+    // `.finally` instead of try/finally: React Compiler skips hooks that use it.
+    await (async () => {
+      try {
+        await work();
+        await onChanged();
+      } catch (cause) {
+        if (mounted.current) setError(remoteAccessErrorMessage(cause, failure));
+      }
+    })().finally(() => {
       if (mounted.current) setBusy(false);
-    }
+    });
   };
 
   const pending = pendingApprovals(state, now);
   const joined = activeTrustedDevices(state).filter(
-    (device) => Date.parse(device.approvedAt) >= openedAt.current,
+    (device) => Date.parse(device.approvedAt) >= openedAt,
   );
   // A code someone already redeemed, or one withdrawn elsewhere, is spent.
   const shownStatus = invitation

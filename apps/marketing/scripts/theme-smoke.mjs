@@ -46,7 +46,10 @@ try {
               metrics.timerCallbacks += 1;
               callback(...args);
             }, delay);
-          (0, eval)(script);
+          // Run it as the site does: a classic inline script in the global scope.
+          const element = document.createElement("script");
+          element.textContent = script;
+          document.head.append(element);
           window.dispatchEvent(new Event("load"));
         },
         { script, key, stored },

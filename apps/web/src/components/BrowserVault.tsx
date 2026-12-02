@@ -39,6 +39,22 @@ export function BrowserVaultButton({
   );
 }
 
+// Module scope: React Compiler cannot lower try/finally, or a `?.`, `??` or ternary inside a
+// try block, within a component. `onSettled` runs after success and failure alike.
+async function settleAttempt(
+  task: () => Promise<void>,
+  onError: () => void,
+  onSettled?: () => void,
+): Promise<void> {
+  try {
+    await task();
+  } catch {
+    onError();
+  } finally {
+    onSettled?.();
+  }
+}
+
 export function BrowserVaultDialog() {
   const { t } = useTranslation();
 
@@ -59,17 +75,20 @@ export function BrowserVaultDialog() {
   const reload = useCallback(async () => {
     if (!api || !mounted.current) return;
     const request = ++revision.current;
-    try {
-      const next = await api.snapshot();
-      if (!mounted.current || request !== revision.current) return;
-      setSnapshot(next);
-      const id = next.pending[0]?.id;
-      if (id && id !== lastPrompt.current) setOpen(true);
-      lastPrompt.current = id;
-    } catch {
-      if (mounted.current && request === revision.current)
-        setError(t("computer:savedLoginsCouldNotBeLoaded"));
-    }
+    await settleAttempt(
+      async () => {
+        const next = await api.snapshot();
+        if (!mounted.current || request !== revision.current) return;
+        setSnapshot(next);
+        const id = next.pending[0]?.id;
+        if (id && id !== lastPrompt.current) setOpen(true);
+        lastPrompt.current = id;
+      },
+      () => {
+        if (mounted.current && request === revision.current)
+          setError(t("computer:savedLoginsCouldNotBeLoaded"));
+      },
+    );
   }, [api, t]);
 
   useEffect(() => {
@@ -96,14 +115,18 @@ export function BrowserVaultDialog() {
     if (busy) return;
     setBusy(true);
     setError(null);
-    try {
-      await action();
-      await reload();
-    } catch {
-      if (mounted.current) setError(t("computer:theChangeCouldNotBeSavedPleaseTryAgain"));
-    } finally {
-      if (mounted.current) setBusy(false);
-    }
+    await settleAttempt(
+      async () => {
+        await action();
+        await reload();
+      },
+      () => {
+        if (mounted.current) setError(t("computer:theChangeCouldNotBeSavedPleaseTryAgain"));
+      },
+      () => {
+        if (mounted.current) setBusy(false);
+      },
+    );
   };
   const configure = (changes: Partial<BrowserVaultSettings>) => {
     if (!snapshot || !api) return;

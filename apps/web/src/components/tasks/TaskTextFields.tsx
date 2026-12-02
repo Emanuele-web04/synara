@@ -34,12 +34,17 @@ export function TaskTextFields({
   const [notes, setNotes] = useState(todo.notes);
   // Adopt remote edits (another window, the row's inline rename) when not mid-edit.
   const [focusedField, setFocusedField] = useState<"title" | "notes" | null>(null);
-  useEffect(() => {
+  // Adjusted during render rather than in effects, so a remote edit never paints stale.
+  const [adoptedTitle, setAdoptedTitle] = useState({ focusedField, value: todo.title });
+  if (adoptedTitle.focusedField !== focusedField || adoptedTitle.value !== todo.title) {
+    setAdoptedTitle({ focusedField, value: todo.title });
     if (focusedField !== "title") setTitle(todo.title);
-  }, [focusedField, todo.title]);
-  useEffect(() => {
+  }
+  const [adoptedNotes, setAdoptedNotes] = useState({ focusedField, value: todo.notes });
+  if (adoptedNotes.focusedField !== focusedField || adoptedNotes.value !== todo.notes) {
+    setAdoptedNotes({ focusedField, value: todo.notes });
     if (focusedField !== "notes") setNotes(todo.notes);
-  }, [focusedField, todo.notes]);
+  }
 
   // Escape blurs the field too; the blur must not save what Escape discarded.
   const discardTitleOnBlurRef = useRef(false);

@@ -644,6 +644,16 @@ interface ChatViewProps {
    */
 }
 
+/** Counts the task ids that are not in `excluded`, with one Set lookup per task. */
+function countTaskIdsOutside(
+  taskIds: ReadonlyArray<string> | undefined,
+  excluded: ReadonlyArray<string>,
+): number {
+  if (!taskIds) return 0;
+  const excludedIds = new Set(excluded);
+  return taskIds.filter((taskId) => !excludedIds.has(taskId)).length;
+}
+
 // Builds an ephemeral transcript bubble for the conversational automation-setup
 // exchange. These never reach a provider and are not persisted; they render the
 // back-and-forth (user request, Synara's clarifying questions) inline like Codex.
@@ -3550,17 +3560,17 @@ export default function ChatView({
     activeProviderStatus,
     scheduleComposerFocus,
   });
+  // The dismissal ref is written here, not inside a state updater: React may replay updaters.
   const togglePlanSidebar = useCallback(() => {
-    setPlanSidebarOpen((open) => {
-      if (open) {
-        planSidebarDismissedForTurnRef.current =
-          activeTaskList?.turnId ?? sidebarProposedPlan?.turnId ?? "__dismissed__";
-      } else {
-        planSidebarDismissedForTurnRef.current = null;
-      }
-      return !open;
-    });
+    if (planSidebarOpen) {
+      planSidebarDismissedForTurnRef.current =
+        activeTaskList?.turnId ?? sidebarProposedPlan?.turnId ?? "__dismissed__";
+    } else {
+      planSidebarDismissedForTurnRef.current = null;
+    }
+    setPlanSidebarOpen(!planSidebarOpen);
   }, [
+    planSidebarOpen,
     setPlanSidebarOpen,
     planSidebarDismissedForTurnRef,
     activeTaskList?.turnId,
@@ -3826,13 +3836,11 @@ export default function ChatView({
       }),
     [composerHighlightedItemId, composerMenuItems, composerMenuOpen],
   );
-  useEffect(() => {
-    // Menu arrays can change without changing the highlight. Depend on the resolved
-    // primitive so these commits do not schedule redundant state updates.
-    if (resolvedComposerHighlightedItemId !== composerHighlightedItemId) {
-      setComposerHighlightedItemId(resolvedComposerHighlightedItemId);
-    }
-  }, [composerHighlightedItemId, resolvedComposerHighlightedItemId, setComposerHighlightedItemId]);
+  // Menu arrays can change without changing the highlight. Compare the resolved primitive
+  // and adjust during render, so a stale highlight never reaches a commit.
+  if (resolvedComposerHighlightedItemId !== composerHighlightedItemId) {
+    setComposerHighlightedItemId(resolvedComposerHighlightedItemId);
+  }
 
   useEffect(() => {
     // Async setState (post-paint) keeps this thread-change reset out of the
@@ -5002,12 +5010,14 @@ export default function ChatView({
       : null;
   // Dismiss only this pending choice. Returning to the current selection or completing
   // the switch ends the tip's lifetime; a later selection can show it again.
-  useEffect(() => {
-    if (claudeSwitchKey === null) {
-      setDismissedClaudeSwitchKey(null);
-      setSubmittedClaudeSwitchKey(null);
-    }
-  }, [claudeSwitchKey]);
+  // Adjusted during render (not in an effect) so the reset lands in the same commit.
+  if (
+    claudeSwitchKey === null &&
+    (dismissedClaudeSwitchKey !== null || submittedClaudeSwitchKey !== null)
+  ) {
+    setDismissedClaudeSwitchKey(null);
+    setSubmittedClaudeSwitchKey(null);
+  }
   // An empty composer's Send becomes Resume; Enter on that empty draft resumes too.
   const showComposerResume =
     !showPlanFollowUpPrompt &&
@@ -5783,9 +5793,8 @@ export default function ChatView({
   const projectPanelVisible = projectPanelEnabled && auxiliarySurface === "project";
   const libraryPanelVisible = projectPanelEnabled && auxiliarySurface === "library";
   const [hasOpenedLibrary, setHasOpenedLibrary] = useState(false);
-  useEffect(() => {
-    if (libraryPanelVisible) setHasOpenedLibrary(true);
-  }, [libraryPanelVisible]);
+  // Latched during render: once the library has been visible, keep it mounted.
+  if (libraryPanelVisible && !hasOpenedLibrary) setHasOpenedLibrary(true);
   const environmentPanelVisibleEffective =
     environmentPanelVisible && auxiliarySurface !== "project" && auxiliarySurface !== "library";
   const environmentAppliesContentInset =
@@ -6396,8 +6405,7 @@ export default function ChatView({
   // The workflow card already lists its run and member agents, so the generic
   // "N background agents" footer only counts tasks outside the workflow.
   const composerBackgroundTaskCount = workflowRunState
-    ? (activeBackgroundTasks?.taskIds.filter((taskId) => !workflowRunState.taskIds.includes(taskId))
-        .length ?? 0)
+    ? countTaskIdsOutside(activeBackgroundTasks?.taskIds, workflowRunState.taskIds)
     : (activeBackgroundTasks?.activeCount ?? 0);
 
   // Started threads: the row under the composer card, inside the grey tray. Permission, branch

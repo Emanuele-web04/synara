@@ -41,16 +41,19 @@ export function ProjectImportProjectCard(props: {
   const browse = async () => {
     props.onPickerBusyChange(true);
     setPickerError(null);
-    try {
-      const path = await ensureNativeApi().dialogs.pickFolder();
-      if (path) props.onWorkspaceRootChange(path);
-    } catch (error) {
-      setPickerError(
-        error instanceof Error ? error.message : t("onboarding:couldNotOpenTheFolderPicker"),
-      );
-    } finally {
+    // `.finally` instead of try/finally: React Compiler skips hooks and components that use it.
+    await (async () => {
+      try {
+        const path = await ensureNativeApi().dialogs.pickFolder();
+        if (path) props.onWorkspaceRootChange(path);
+      } catch (error) {
+        setPickerError(
+          error instanceof Error ? error.message : t("onboarding:couldNotOpenTheFolderPicker"),
+        );
+      }
+    })().finally(() => {
       props.onPickerBusyChange(false);
-    }
+    });
   };
 
   const conversationLabel = t("workspace:symbol", {

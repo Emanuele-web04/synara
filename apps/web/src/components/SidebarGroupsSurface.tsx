@@ -85,6 +85,17 @@ export function resetStudioAdoptionDispatchedIdsForTests(): void {
   studioAdoptionInFlightIds.clear();
 }
 
+async function unarchiveGroup(projectId: ProjectId) {
+  const api = readNativeApi();
+  if (!api?.projectAgent) return;
+  const overview = await api.projectAgent
+    .unarchiveGroup({ requestId: crypto.randomUUID(), projectId })
+    .catch(() => null);
+  if (overview) {
+    useProjectAgentSummariesStore.getState().applyOverview(overview);
+  }
+}
+
 export function SidebarGroupsSurface({
   groupProjects,
   remoteProjects,
@@ -173,17 +184,6 @@ export function SidebarGroupsSurface({
     (project) => summariesByProjectId.get(project.id)?.archivedAt != null,
   );
 
-  const unarchiveGroup = async (projectId: ProjectId) => {
-    const api = readNativeApi();
-    if (!api?.projectAgent) return;
-    const overview = await api.projectAgent
-      .unarchiveGroup({ requestId: crypto.randomUUID(), projectId })
-      .catch(() => null);
-    if (overview) {
-      useProjectAgentSummariesStore.getState().applyOverview(overview);
-    }
-  };
-
   // Adopt the legacy Studio container in place: retitle it "Hubs" once so its
   // existing chats stay under it. Idempotent — the row stops matching once renamed.
   // threadsHydrated doubles as the connected-api signal: the hydrated snapshot only
@@ -233,6 +233,7 @@ export function SidebarGroupsSurface({
     groupsWorkspaceRoot,
     homeDir,
     studioWorkspaceRoot,
+    t,
     threadsHydrated,
   ]);
 

@@ -26,6 +26,20 @@ const SEARCH_DECORATIONS = {
 } satisfies NonNullable<ISearchOptions["decorations"]>;
 const SEARCH_DEBOUNCE_MS = 90;
 
+function buildSearchOptions(caseSensitive: boolean): ISearchOptions {
+  return {
+    caseSensitive,
+    regex: false,
+    decorations: SEARCH_DECORATIONS as NonNullable<ISearchOptions["decorations"]>,
+  };
+}
+
+function clearSearchTimer(timerRef: { current: number | null }): void {
+  if (timerRef.current === null) return;
+  window.clearTimeout(timerRef.current);
+  timerRef.current = null;
+}
+
 export function TerminalSearch({ searchAddon, isOpen, onClose }: TerminalSearchProps) {
   const { t } = useTranslation();
 
@@ -35,11 +49,7 @@ export function TerminalSearch({ searchAddon, isOpen, onClose }: TerminalSearchP
   const [hasResults, setHasResults] = useState<boolean | null>(null);
   const [caseSensitive, setCaseSensitive] = useState(false);
 
-  const searchOptions: ISearchOptions = {
-    caseSensitive,
-    regex: false,
-    decorations: SEARCH_DECORATIONS as NonNullable<ISearchOptions["decorations"]>,
-  };
+  const searchOptions = buildSearchOptions(caseSensitive);
 
   useEffect(() => {
     if (isOpen && inputRef.current) {
@@ -67,14 +77,8 @@ export function TerminalSearch({ searchAddon, isOpen, onClose }: TerminalSearchP
     setHasResults(found);
   };
 
-  const clearSearchTimer = () => {
-    if (searchTimerRef.current === null) return;
-    window.clearTimeout(searchTimerRef.current);
-    searchTimerRef.current = null;
-  };
-
   const scheduleSearch = (nextQuery: string) => {
-    clearSearchTimer();
+    clearSearchTimer(searchTimerRef);
     if (!searchAddon || !nextQuery) {
       setHasResults(null);
       searchAddon?.clearDecorations();
@@ -107,17 +111,21 @@ export function TerminalSearch({ searchAddon, isOpen, onClose }: TerminalSearchP
     if (searchAddon && query) {
       // Inline debounce (rather than scheduleSearch) so every state write in
       // this effect happens inside the timer, keeping it compiler-eligible.
-      clearSearchTimer();
+      clearSearchTimer(searchTimerRef);
+      const options = buildSearchOptions(caseSensitive);
       searchTimerRef.current = window.setTimeout(() => {
         searchTimerRef.current = null;
-        setHasResults(searchAddon.findNext(query, searchOptions));
+        setHasResults(searchAddon.findNext(query, options));
       }, SEARCH_DEBOUNCE_MS);
     }
-  }, [searchAddon, query, clearSearchTimer, caseSensitive, searchOptions]);
+  }, [searchAddon, query, caseSensitive]);
 
-  useEffect(() => () => clearSearchTimer(), [clearSearchTimer]);
+  useEffect(() => () => clearSearchTimer(searchTimerRef), []);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    // keyCode 229: Safari reports the composition-ending Enter after `isComposing` clears.
+    if (e.nativeEvent.isComposing) return;
+    if (e.keyCode === 229) return;
     if (e.key === "Escape") {
       e.preventDefault();
       onClose();

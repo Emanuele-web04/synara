@@ -91,6 +91,18 @@ describe("export rows", () => {
   });
 });
 
+const pdf = (quality: "low" | "medium" | "high") => ({
+  format: "pdf" as const,
+  scale: "1x",
+  suffix: "",
+  quality,
+});
+
+const box = (id: string, x: number, y: number, height = 100) => ({
+  id,
+  box: { x, y, width: 100, height },
+});
+
 describe("files", () => {
   it("names files <label><suffix>.<ext> and shortens text labels", () => {
     expect(exportFileName("Sign in", "@2x", "png")).toBe("Sign in@2x.png");
@@ -100,10 +112,6 @@ describe("files", () => {
   });
 
   it("orders combined PDF pages by rows, then left to right", () => {
-    const box = (id: string, x: number, y: number, height = 100) => ({
-      id,
-      box: { x, y, width: 100, height },
-    });
     const order = combinedPdfOrder([
       box("below", 0, 300),
       box("right", 200, 10),
@@ -116,12 +124,6 @@ describe("files", () => {
   });
 
   it("uses the best PDF quality set on any node", () => {
-    const pdf = (quality: "low" | "medium" | "high") => ({
-      format: "pdf" as const,
-      scale: "1x",
-      suffix: "",
-      quality,
-    });
     expect(combinedPdfQuality([[pdf("low")], [pdf("medium")], [png("2x")]])).toBe("medium");
     expect(combinedPdfQuality([undefined])).toBe("high");
   });

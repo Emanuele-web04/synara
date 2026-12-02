@@ -58,6 +58,15 @@ const FORMAT_LABELS: Record<CanvasExportFormat, string> = {
   pdf: "PDF",
 };
 
+/** Runs `task`, then `settle` however it ends (React Compiler cannot lower try/finally). */
+async function settleAfter(task: () => Promise<unknown>, settle: () => void): Promise<void> {
+  try {
+    await task();
+  } finally {
+    settle();
+  }
+}
+
 export function ExportSection({ model }: { model: InspectorModel }) {
   const { t } = useTranslation();
   const { editor, readOnly } = model;
@@ -88,11 +97,7 @@ export function ExportSection({ model }: { model: InspectorModel }) {
   const run = async (kind: "files" | "pdf", task: () => Promise<unknown>) => {
     if (pending) return;
     setPending(kind);
-    try {
-      await task();
-    } finally {
-      setPending(null);
-    }
+    await settleAfter(task, () => setPending(null));
   };
   const single = items.length === 1 ? items[0]! : null;
   const formats = (Object.keys(FORMAT_LABELS) as CanvasExportFormat[])
@@ -390,7 +395,10 @@ function ExportRowSettings({
                   if (suffix !== null) commitSuffix(event.target.value);
                 }}
                 onKeyDown={(event) => {
-                  if (event.key === "Enter") commitSuffix(event.currentTarget.value);
+                  // An IME composing text owns its keys, Enter included.
+                  if (event.nativeEvent.isComposing) return;
+                  if (event.key === "Enter" && event.keyCode !== 229)
+                    commitSuffix(event.currentTarget.value);
                 }}
               />
             </span>

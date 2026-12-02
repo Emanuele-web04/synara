@@ -349,6 +349,7 @@ export function ComposerExtrasPanel(props: {
       <input
         id={inputId}
         ref={fileInputRef}
+        aria-label={t("chat:filesAndFolders")}
         data-testid="composer-file-input"
         type="file"
         multiple

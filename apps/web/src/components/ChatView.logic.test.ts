@@ -1940,62 +1940,62 @@ describe("worktree setup snapshots", () => {
   });
 });
 
+interface FlowHarness {
+  emit: (event: GitWorktreeSetupProgressEvent) => void;
+  resolution: ReturnType<typeof createWorktreeSetupResolution>;
+  steps: string[];
+  removedPaths: string[];
+  unsubscribeCount: () => number;
+  settleCreation: (worktreePath: string) => void;
+  rejectCreation: (error: unknown) => void;
+  flow: ReturnType<typeof runWorktreeCreationFlow<{ worktree: { path: string } }>>;
+}
+
+function startFlowHarness(): FlowHarness {
+  const listeners: Array<(event: GitWorktreeSetupProgressEvent) => void> = [];
+  let unsubscribes = 0;
+  let settle!: (result: { worktree: { path: string } }) => void;
+  let reject!: (error: unknown) => void;
+  const resolution = createWorktreeSetupResolution();
+  const steps: string[] = [];
+  const removedPaths: string[] = [];
+  const flow = runWorktreeCreationFlow({
+    progressId: "progress-1",
+    subscribeToProgress: (listener) => {
+      listeners.push(listener);
+      return () => {
+        unsubscribes += 1;
+      };
+    },
+    startCreation: () =>
+      new Promise<{ worktree: { path: string } }>((resolveCreation, rejectCreation) => {
+        settle = resolveCreation;
+        reject = rejectCreation;
+      }),
+    resolution,
+    onCreationStep: (stepId) => steps.push(stepId),
+    removeWorktree: (worktreePath) => {
+      removedPaths.push(worktreePath);
+      return Promise.resolve();
+    },
+  });
+  return {
+    emit: (event) => {
+      for (const listener of listeners) {
+        listener(event);
+      }
+    },
+    resolution,
+    steps,
+    removedPaths,
+    unsubscribeCount: () => unsubscribes,
+    settleCreation: (worktreePath) => settle({ worktree: { path: worktreePath } }),
+    rejectCreation: (error) => reject(error),
+    flow,
+  };
+}
+
 describe("runWorktreeCreationFlow", () => {
-  interface FlowHarness {
-    emit: (event: GitWorktreeSetupProgressEvent) => void;
-    resolution: ReturnType<typeof createWorktreeSetupResolution>;
-    steps: string[];
-    removedPaths: string[];
-    unsubscribeCount: () => number;
-    settleCreation: (worktreePath: string) => void;
-    rejectCreation: (error: unknown) => void;
-    flow: ReturnType<typeof runWorktreeCreationFlow<{ worktree: { path: string } }>>;
-  }
-
-  function startFlowHarness(): FlowHarness {
-    const listeners: Array<(event: GitWorktreeSetupProgressEvent) => void> = [];
-    let unsubscribes = 0;
-    let settle!: (result: { worktree: { path: string } }) => void;
-    let reject!: (error: unknown) => void;
-    const resolution = createWorktreeSetupResolution();
-    const steps: string[] = [];
-    const removedPaths: string[] = [];
-    const flow = runWorktreeCreationFlow({
-      progressId: "progress-1",
-      subscribeToProgress: (listener) => {
-        listeners.push(listener);
-        return () => {
-          unsubscribes += 1;
-        };
-      },
-      startCreation: () =>
-        new Promise<{ worktree: { path: string } }>((resolveCreation, rejectCreation) => {
-          settle = resolveCreation;
-          reject = rejectCreation;
-        }),
-      resolution,
-      onCreationStep: (stepId) => steps.push(stepId),
-      removeWorktree: (worktreePath) => {
-        removedPaths.push(worktreePath);
-        return Promise.resolve();
-      },
-    });
-    return {
-      emit: (event) => {
-        for (const listener of listeners) {
-          listener(event);
-        }
-      },
-      resolution,
-      steps,
-      removedPaths,
-      unsubscribeCount: () => unsubscribes,
-      settleCreation: (worktreePath) => settle({ worktree: { path: worktreePath } }),
-      rejectCreation: (error) => reject(error),
-      flow,
-    };
-  }
-
   it("does not start Git if setup was resolved during task registration", async () => {
     const resolution = createWorktreeSetupResolution();
     resolution.resolve("cancel");
@@ -2250,6 +2250,18 @@ describe("hasServerAcknowledgedLocalDispatch", () => {
   });
 });
 
+const turn = (patch: Record<string, unknown>) =>
+  ({
+    turnId: "turn-1" as never,
+    state: "running",
+    requestedAt: "2026-04-13T00:00:01.000Z",
+    startedAt: null,
+    completedAt: null,
+    assistantMessageId: null,
+    sourceProposedPlan: undefined,
+    ...patch,
+  }) as NonNullable<Parameters<typeof hasLiveTurnTakenOver>[0]["latestTurn"]>;
+
 describe("hasLiveTurnTakenOver", () => {
   const localDispatch = makeLocalDispatch({
     expectedUserMessageId: "message-for-dispatch" as never,
@@ -2268,18 +2280,6 @@ describe("hasLiveTurnTakenOver", () => {
     threadError: null,
     ...overrides,
   });
-  const turn = (patch: Record<string, unknown>) =>
-    ({
-      turnId: "turn-1" as never,
-      state: "running",
-      requestedAt: "2026-04-13T00:00:01.000Z",
-      startedAt: null,
-      completedAt: null,
-      assistantMessageId: null,
-      sourceProposedPlan: undefined,
-      ...patch,
-    }) as NonNullable<Parameters<typeof hasLiveTurnTakenOver>[0]["latestTurn"]>;
-
   it("stays false for a message echo and requestedAt-only turn bump", () => {
     expect(
       hasLiveTurnTakenOver(

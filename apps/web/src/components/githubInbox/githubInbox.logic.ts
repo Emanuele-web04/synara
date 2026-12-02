@@ -216,10 +216,8 @@ export function githubInboxSendTargets(
     projectId,
     projectTitle,
   }));
-  const filtered =
-    filters.projectIds.length > 0
-      ? all.filter((target) => filters.projectIds.includes(target.projectId))
-      : all;
+  const selected = new Set(filters.projectIds);
+  const filtered = selected.size > 0 ? all.filter((target) => selected.has(target.projectId)) : all;
   return filtered.length > 0 ? filtered : all;
 }
 
@@ -535,7 +533,9 @@ export function isGitHubInboxLabelSelected(labels: ReadonlyArray<string>, name: 
 // ── Notes ──────────────────────────────────────────────────────────────────
 
 function inProjectScope(projectIds: ReadonlyArray<ProjectId>, filter: ReadonlyArray<ProjectId>) {
-  return filter.length === 0 || projectIds.some((projectId) => filter.includes(projectId));
+  if (filter.length === 0) return true;
+  const selected = new Set(filter);
+  return projectIds.some((projectId) => selected.has(projectId));
 }
 
 /** Repositories in scope whose list for the shown kind was cut at the per-repository cap. */

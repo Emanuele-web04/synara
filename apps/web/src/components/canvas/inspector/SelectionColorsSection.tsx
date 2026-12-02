@@ -173,6 +173,15 @@ export function recolorPatches(
   return patches;
 }
 
+/** Runs `task`, then `settle` however it ends (React Compiler cannot lower try/finally). */
+async function settleAfter(task: () => Promise<unknown>, settle: () => void): Promise<void> {
+  try {
+    await task();
+  } finally {
+    settle();
+  }
+}
+
 export function SelectionColorsSection({ model }: { model: InspectorModel }) {
   const { t } = useTranslation();
   const [showAll, setShowAll] = useState(false);
@@ -202,14 +211,14 @@ export function SelectionColorsSection({ model }: { model: InspectorModel }) {
           : { type: "set_styles", nodeId: item.layerId, styles: patch },
       );
     }
-    try {
-      await editor.batch(async () => {
-        for (const [frameId, operations] of byFrame)
-          await editor.run({ kind: "edit", frameId, operations });
-      });
-    } finally {
-      setFrozen(null);
-    }
+    await settleAfter(
+      () =>
+        editor.batch(async () => {
+          for (const [frameId, operations] of byFrame)
+            await editor.run({ kind: "edit", frameId, operations });
+        }),
+      () => setFrozen(null),
+    );
   };
 
   return (

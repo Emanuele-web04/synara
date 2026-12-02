@@ -121,11 +121,22 @@ const rows = () =>
   );
 const row = (id: string) => document.querySelector<HTMLElement>(`section [data-page-row="${id}"]`)!;
 /** Where a page's title starts in the open switcher list. */
-const switcherTitleLeft = (label: string) =>
-  [...document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')]
-    .find((item) => item.textContent?.includes(label))!
-    .querySelector("span.flex-1")!
-    .getBoundingClientRect().left;
+const switcherTitleLeft = (label: string) => {
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')].find(
+    (candidate) => candidate.textContent?.includes(label),
+  );
+  if (!item) throw new Error(`No switcher item for "${label}"`);
+  return item.querySelector("span.flex-1")!.getBoundingClientRect().left;
+};
+/** Hovers `target` and waits for the app's tooltip to show `text`. */
+const tooltipShows = async (target: HTMLElement, text: string) => {
+  await userEvent.hover(target);
+  await vi.waitFor(() =>
+    expect(
+      [...document.querySelectorAll('[data-slot="tooltip-popup"]')].map((item) => item.textContent),
+    ).toContain(text),
+  );
+};
 /** The header's page switcher (the first menu trigger). */
 const switcher = () => document.querySelector<HTMLElement>('button[aria-haspopup="menu"]')!;
 /** What CanvasEventBridge records for an agent's write on a page (or its turn's end). */
@@ -508,16 +519,6 @@ describe("canvas page list", () => {
 
   it("names the switcher's add, rename and delete buttons in the app's tooltip", async () => {
     const { screen } = await mountPages();
-    const tooltipShows = async (target: HTMLElement, text: string) => {
-      await userEvent.hover(target);
-      await vi.waitFor(() =>
-        expect(
-          [...document.querySelectorAll('[data-slot="tooltip-popup"]')].map(
-            (item) => item.textContent,
-          ),
-        ).toContain(text),
-      );
-    };
     try {
       await screen.getByRole("button", { name: /P1/ }).click();
       const popup = await vi.waitFor(() => {

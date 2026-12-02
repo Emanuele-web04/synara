@@ -261,6 +261,9 @@ describe("classifyProviderSetup", () => {
   });
 });
 
+const summaryFor = (state: "detecting" | "check-failed" | "connected") =>
+  describeOnboardingAgentSummary(summarizeProviderSetup([{ provider: "codex", state }]));
+
 describe("summarizeProviderSetup", () => {
   it("counts each state and excludes disabled providers from enabled", () => {
     expect(
@@ -284,9 +287,6 @@ describe("summarizeProviderSetup", () => {
   });
 
   it("keeps the final welcome summary truthful until detection succeeds", () => {
-    const summaryFor = (state: "detecting" | "check-failed" | "connected") =>
-      describeOnboardingAgentSummary(summarizeProviderSetup([{ provider: "codex", state }]));
-
     expect(summaryFor("detecting")).toBe("Checking agents…");
     expect(summaryFor("check-failed")).toBe("Could not check all agents");
     expect(summaryFor("connected")).toBe("1 agent connected");

@@ -42,9 +42,12 @@ const PROVIDER_LABELS: Record<string, string> = {
   devin: "Devin",
 };
 
+let languageNames: Intl.DisplayNames | undefined;
+
 function localeName(code: string): string {
   try {
-    return new Intl.DisplayNames(["en"], { type: "language" }).of(code) ?? code;
+    languageNames ??= new Intl.DisplayNames(["en"], { type: "language" });
+    return languageNames.of(code) ?? code;
   } catch {
     return code;
   }

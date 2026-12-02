@@ -44,6 +44,22 @@ function importFailure(
   return "The cookie transfer could not be verified. Existing sessions may have changed; retry or sign in directly.";
 }
 
+// Module scope: React Compiler cannot lower try/finally, or a `?.`, `??` or ternary inside a
+// try block, within a component. `onSettled` runs after success and failure alike.
+async function settleAttempt(
+  task: () => Promise<void>,
+  onError: () => void,
+  onSettled?: () => void,
+): Promise<void> {
+  try {
+    await task();
+  } catch {
+    onError();
+  } finally {
+    onSettled?.();
+  }
+}
+
 export function BrowserCookieImport({
   api,
   destination,
@@ -78,18 +94,24 @@ export function BrowserCookieImport({
     setProfiles([]);
     setBusy(true);
     setStatus(null);
-    try {
-      const choices = await api.cookieProfiles(browser);
-      if (request !== generation.current) return;
-      setProfiles(choices);
-      setProfile(choices[0]?.id ?? "");
-      if (!choices.length) setStatus("No available profiles found.");
-    } catch {
-      if (request === generation.current)
-        setStatus("Profiles could not be read. Check browser installation and system permissions.");
-    } finally {
-      if (request === generation.current) setBusy(false);
-    }
+    await settleAttempt(
+      async () => {
+        const choices = await api.cookieProfiles(browser);
+        if (request !== generation.current) return;
+        setProfiles(choices);
+        setProfile(choices[0]?.id ?? "");
+        if (!choices.length) setStatus("No available profiles found.");
+      },
+      () => {
+        if (request === generation.current)
+          setStatus(
+            "Profiles could not be read. Check browser installation and system permissions.",
+          );
+      },
+      () => {
+        if (request === generation.current) setBusy(false);
+      },
+    );
   };
 
   const load = async () => {
@@ -126,36 +148,40 @@ export function BrowserCookieImport({
     const request = ++generation.current;
     setBusy(true);
     setStatus(null);
-    try {
-      const target = {
-        threadId: destination.threadId,
-        tabId: destination.tabId,
-        browser: source,
-        profile,
-      } as const;
-      const result =
-        scope === "profile"
-          ? await api.importCookies({ ...target, scope: "profile", confirmed: true })
-          : destination.origin
-            ? await api.importCookies({ ...target, scope: "site", origin: destination.origin })
-            : null;
-      if (request === generation.current && result)
-        setStatus(
-          result.ok
-            ? `${result.imported} ${result.imported === 1 ? "cookie" : "cookies"} imported. ${result.skipped} skipped.${result.warnings.length ? " Some cookies could not be transferred; you may need to sign in again." : ""}`
-            : importFailure(result, source),
-        );
-    } catch {
-      if (request === generation.current)
-        setStatus(
-          "Import stopped because the browser destination changed or the operation became unavailable. Select the destination and retry.",
-        );
-    } finally {
-      if (request === generation.current) {
-        setBusy(false);
-        setConfirmed(false);
-      }
-    }
+    await settleAttempt(
+      async () => {
+        const target = {
+          threadId: destination.threadId,
+          tabId: destination.tabId,
+          browser: source,
+          profile,
+        } as const;
+        const result =
+          scope === "profile"
+            ? await api.importCookies({ ...target, scope: "profile", confirmed: true })
+            : destination.origin
+              ? await api.importCookies({ ...target, scope: "site", origin: destination.origin })
+              : null;
+        if (request === generation.current && result)
+          setStatus(
+            result.ok
+              ? `${result.imported} ${result.imported === 1 ? "cookie" : "cookies"} imported. ${result.skipped} skipped.${result.warnings.length ? " Some cookies could not be transferred; you may need to sign in again." : ""}`
+              : importFailure(result, source),
+          );
+      },
+      () => {
+        if (request === generation.current)
+          setStatus(
+            "Import stopped because the browser destination changed or the operation became unavailable. Select the destination and retry.",
+          );
+      },
+      () => {
+        if (request === generation.current) {
+          setBusy(false);
+          setConfirmed(false);
+        }
+      },
+    );
   };
 
   return (

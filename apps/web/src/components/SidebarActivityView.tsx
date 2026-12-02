@@ -7,6 +7,7 @@
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -45,6 +46,7 @@ import {
 } from "../sidebarRowStyles";
 import { resolveThreadPullRequestFallback } from "../hooks/useThreadPullRequests";
 import { useThreadIdsWithPendingDraft } from "../composerDraftStore";
+import { useNowMs } from "../hooks/useNowMs";
 import type { Project, SidebarThreadSummary } from "../types";
 import type { WorkspaceThreadEntry } from "../lib/hosts/workspaceSidebar";
 import { WorkspaceThreadActions } from "./hosts/WorkspaceProjects";
@@ -687,10 +689,10 @@ export function SidebarSnoozedThreadsSection({
     [open, paging.previewLimit, threads],
   );
   const visibleThreadIdsFingerprint = visibleThreadIds.join("\0");
-  const visibleThreadIdsRef = useRef(visibleThreadIds);
-  visibleThreadIdsRef.current = visibleThreadIds;
+  // Published per fingerprint, not per array identity; the effect event reads the latest ids.
+  const readVisibleThreadIds = useEffectEvent(() => visibleThreadIds);
   useEffect(() => {
-    onVisibleThreadIdsChange?.(visibleThreadIdsRef.current);
+    onVisibleThreadIdsChange?.(readVisibleThreadIds());
   }, [onVisibleThreadIdsChange, visibleThreadIdsFingerprint]);
   useEffect(
     () => () => {
@@ -1109,7 +1111,9 @@ export function SidebarActivityView({
             ],
             resolveTier: resolveRowTier,
             previous: previousPriority,
-            nowMs: Date.now(),
+            // Placeholder: only a fresh sort reads it, and the effect below stamps the real
+            // sort time when it stores that state (reading the clock here is impure).
+            nowMs: 0,
           })
         : null,
     [groupMode, model, previousPriority, resolveRowTier, settledOverrideByThreadId],
@@ -1124,7 +1128,13 @@ export function SidebarActivityView({
       return;
     }
     if (activityPriorityStatesEqual(previousPriority, priority.state)) return;
-    setStoredPriority({ key: priorityKey, state: priority.state });
+    setStoredPriority({
+      key: priorityKey,
+      state:
+        previousPriority === null
+          ? { threadIds: priority.state.threadIds, sortedAtMs: Date.now() }
+          : priority.state,
+    });
   }, [previousPriority, priority, priorityKey, threadsHydrated]);
   const priorityThreads = priority?.threads ?? EMPTY_THREADS;
   const {
@@ -1140,8 +1150,10 @@ export function SidebarActivityView({
   );
   const clearReadPriority = () => setPriorityGeneration((generation) => generation + 1);
   // Coarse clock so the date bucketing memo stays effective across renders that
-  // happen within the same minute; buckets are day-granular anyway.
-  const nowMs = Math.floor(Date.now() / 60_000) * 60_000;
+  // happen within the same minute; buckets are day-granular anyway. The shared clock
+  // ticks each minute (reading Date.now() during render is impure).
+  const clockMs = useNowMs(true, 60_000);
+  const nowMs = Math.floor(clockMs / 60_000) * 60_000;
   const dateBuckets = useMemo(
     () => splitActivityThreadsByDateBucket(remainingActiveThreads, nowMs),
     [nowMs, remainingActiveThreads],
@@ -1324,10 +1336,10 @@ export function SidebarActivityView({
     });
     return () => window.cancelAnimationFrame(frameId);
   }, [activeRevealKey, visibleThreadIdsFingerprint]);
-  const visibleThreadIdsRef = useRef(visibleThreadIds);
-  visibleThreadIdsRef.current = visibleThreadIds;
+  // Published per fingerprint, not per array identity; the effect event reads the latest ids.
+  const readVisibleThreadIds = useEffectEvent(() => visibleThreadIds);
   useEffect(() => {
-    onVisibleThreadIdsChange(visibleThreadIdsRef.current);
+    onVisibleThreadIdsChange(readVisibleThreadIds());
   }, [externalRows, onVisibleThreadIdsChange, visibleThreadIdsFingerprint]);
   useEffect(
     () => () => {

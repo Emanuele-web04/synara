@@ -176,8 +176,6 @@ export function ComposerLocalDirectoryMenu(props: {
 
   const errorMessage =
     errorState !== null && errorState.dir === expandedDirectory ? errorState.message : null;
-  const setErrorMessage = (message: string | null) =>
-    setErrorState(message === null ? null : { dir: expandedDirectory, message });
 
   // Cache by the expanded absolute path so `~/Documents` and `/Users/me/Documents`
   // share one entry instead of double-listing.
@@ -193,7 +191,7 @@ export function ComposerLocalDirectoryMenu(props: {
       if (cancelled) return;
       const api = readNativeApi();
       if (!api) {
-        setErrorMessage(t("chat:projectPicker_connecting"));
+        setErrorState({ dir: expandedDirectory, message: t("chat:projectPicker_connecting") });
         return;
       }
 
@@ -208,7 +206,7 @@ export function ComposerLocalDirectoryMenu(props: {
         })
         .catch((error) => {
           setEntriesByPath((current) => ({ ...current, [expandedDirectory]: [] }));
-          setErrorMessage(summarizeDirectoryLoadError(error));
+          setErrorState({ dir: expandedDirectory, message: summarizeDirectoryLoadError(error) });
         })
         .finally(() => {
           setLoadingPaths((current) => {
@@ -222,7 +220,7 @@ export function ComposerLocalDirectoryMenu(props: {
       cancelled = true;
       window.clearTimeout(timeoutId);
     };
-  }, [entriesByPath, expandedDirectory, isAwaitingHomeDir, loadingPaths]);
+  }, [entriesByPath, expandedDirectory, isAwaitingHomeDir, loadingPaths, t]);
 
   const rawEntries = entriesByPath[expandedDirectory];
   const isLoading = loadingPaths.has(expandedDirectory);

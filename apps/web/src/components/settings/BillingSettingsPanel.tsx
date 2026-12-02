@@ -103,6 +103,26 @@ export function BillingSettingsPanel() {
   return <BillingAccountPanel key={scope} status={status} scope={scope} />;
 }
 
+// Runs `settle` once `task` finishes either way. A module helper so components
+// carry no try/finally (React Compiler cannot compile that yet).
+async function settleAfter(task: () => Promise<unknown>, settle: () => void): Promise<void> {
+  try {
+    await task();
+  } finally {
+    settle();
+  }
+}
+
+/** Rejects a billing redirect that left the vendor origin for the current environment. */
+function assertVerifiedBillingRedirect(
+  redirect: { readonly environment: AccountBillingStatus["environment"]; readonly url: string },
+  environment: AccountBillingStatus["environment"],
+): void {
+  if (redirect.environment !== environment || !isPolarBillingUrl(redirect.url, environment)) {
+    throw new Error("The billing link could not be verified.");
+  }
+}
+
 function BillingAccountPanel({ status, scope }: { status: AccountStatus | null; scope: string }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -125,45 +145,45 @@ function BillingAccountPanel({ status, scope }: { status: AccountStatus | null; 
     if (pending || !signedIn || !billing?.available) return;
     setPending(true);
     setMessage(null);
-    try {
-      const redirect = await runAccountBillingOperation(scope, (account) =>
-        interval ? account.billingCheckout({ interval }) : account.billingPortal(),
-      );
-      if (!mounted.current) return;
-      if (
-        redirect.environment !== billing.environment ||
-        !isPolarBillingUrl(redirect.url, billing.environment)
-      ) {
-        throw new Error("The billing link could not be verified.");
-      }
-      await ensureNativeApi().shell.openExternal(redirect.url);
-      if (mounted.current) {
-        setMessage({
-          text: sandbox
-            ? "Test billing opened in your browser."
-            : "Billing opened in your browser.",
-          opened: true,
-        });
-      }
-    } catch (cause) {
-      trackReliabilityIssue("billing.redirect_failed");
-      if (mounted.current) {
-        const fallback = sandbox
-          ? t("settings:testBillingOpenFailed")
-          : t("settings:billingOpenFailed");
-        setMessage({
-          text: readAccountErrorCode(cause) ? accountErrorMessage(cause, fallback) : fallback,
-          opened: false,
-        });
-      }
-    } finally {
-      if (mounted.current) {
-        setPending(false);
-        void queryClient.invalidateQueries({
-          queryKey: accountBillingQueryOptions(status).queryKey,
-        });
-      }
-    }
+    await settleAfter(
+      async () => {
+        try {
+          const redirect = await runAccountBillingOperation(scope, (account) =>
+            interval ? account.billingCheckout({ interval }) : account.billingPortal(),
+          );
+          if (!mounted.current) return;
+          assertVerifiedBillingRedirect(redirect, billing.environment);
+          await ensureNativeApi().shell.openExternal(redirect.url);
+          if (mounted.current) {
+            setMessage({
+              text: sandbox
+                ? "Test billing opened in your browser."
+                : "Billing opened in your browser.",
+              opened: true,
+            });
+          }
+        } catch (cause) {
+          trackReliabilityIssue("billing.redirect_failed");
+          if (mounted.current) {
+            const fallback = sandbox
+              ? t("settings:testBillingOpenFailed")
+              : t("settings:billingOpenFailed");
+            setMessage({
+              text: readAccountErrorCode(cause) ? accountErrorMessage(cause, fallback) : fallback,
+              opened: false,
+            });
+          }
+        }
+      },
+      () => {
+        if (mounted.current) {
+          setPending(false);
+          void queryClient.invalidateQueries({
+            queryKey: accountBillingQueryOptions(status).queryKey,
+          });
+        }
+      },
+    );
   };
 
   return (

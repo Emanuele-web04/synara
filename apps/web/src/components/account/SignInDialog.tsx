@@ -107,6 +107,19 @@ function DismissRow(props: { onDismiss: () => void }) {
   );
 }
 
+/**
+ * `try { await run() } finally { onFinally() }`, kept at module scope: React
+ * Compiler cannot lower a `finally` clause inside a component, so a handler
+ * that needs one routes through here and the component stays compiled.
+ */
+async function runWithFinally(run: () => Promise<void>, onFinally: () => void): Promise<void> {
+  try {
+    await run();
+  } finally {
+    onFinally();
+  }
+}
+
 export function SignInPanel({ onSignedIn, onDismiss, variant = "dialog" }: SignInPanelProps) {
   const embedded = variant === "embedded";
   const account = useAccount();
@@ -132,7 +145,9 @@ export function SignInPanel({ onSignedIn, onDismiss, variant = "dialog" }: SignI
   // itself would rerun the cleanup — and cancel a LIVE attempt — whenever
   // its identity moved, so the effect stays empty-dep and reads through here.
   const cancelSsoRef = useRef(cancelSso);
-  cancelSsoRef.current = cancelSso;
+  useEffect(() => {
+    cancelSsoRef.current = cancelSso;
+  });
 
   // Abort on EVERY way out of the dialog, not only the visible "Stop
   // waiting" control: this content unmounts on outer close, Escape, and
@@ -177,43 +192,48 @@ export function SignInPanel({ onSignedIn, onDismiss, variant = "dialog" }: SignI
     setError(null);
     // Held locally so the guard below cannot be weakened by the `finally`
     // (or a newer attempt) nulling the shared ref before the catch reads it.
-    let controller: AbortController | null = null;
-    try {
-      const begin = await account.beginSso.mutateAsync({ provider });
-      ssoIdRef.current = begin.ssoId;
-      await account.openVerificationUrl(begin.authorizeUrl);
-      setSsoWait({ ssoId: begin.ssoId });
-      controller = new AbortController();
-      ssoAbortRef.current = controller;
-      const status = await account.completeSso.mutateAsync({
-        ssoId: begin.ssoId,
-        signal: controller.signal,
-      });
-      ssoIdRef.current = null;
-      onSignedIn(status);
-    } catch (cause) {
-      // The user's own abort ("Stop waiting", closing the dialog) is a
-      // decision, not an outcome — swallow it entirely.
-      if (controller?.signal.aborted) return;
-      // Any failure may hide a success (a slow provider, an interrupted RPC
-      // whose sign-in still landed): the authoritative status decides first.
-      if (await signedInDespiteError()) {
-        ssoIdRef.current = null;
-        return;
-      }
-      setSsoWait(null);
-      // A server-side interruption (reconnect, superseded request) with a
-      // genuinely signed-out outcome resets to the buttons with plain copy —
-      // never the runtime's own interrupt vocabulary.
-      setErrorFromSso(true);
-      setError(
-        isSignInCancellation(cause)
-          ? "Sign-in was interrupted. Try again."
-          : accountErrorMessage(cause, "Sign-in did not finish. Try again."),
-      );
-    } finally {
-      if (ssoAbortRef.current === controller) ssoAbortRef.current = null;
-    }
+    const attempt: { controller: AbortController | null } = { controller: null };
+    await runWithFinally(
+      async () => {
+        try {
+          const begin = await account.beginSso.mutateAsync({ provider });
+          ssoIdRef.current = begin.ssoId;
+          await account.openVerificationUrl(begin.authorizeUrl);
+          setSsoWait({ ssoId: begin.ssoId });
+          attempt.controller = new AbortController();
+          ssoAbortRef.current = attempt.controller;
+          const status = await account.completeSso.mutateAsync({
+            ssoId: begin.ssoId,
+            signal: attempt.controller.signal,
+          });
+          ssoIdRef.current = null;
+          onSignedIn(status);
+        } catch (cause) {
+          // The user's own abort ("Stop waiting", closing the dialog) is a
+          // decision, not an outcome — swallow it entirely.
+          if (attempt.controller?.signal.aborted) return;
+          // Any failure may hide a success (a slow provider, an interrupted RPC
+          // whose sign-in still landed): the authoritative status decides first.
+          if (await signedInDespiteError()) {
+            ssoIdRef.current = null;
+            return;
+          }
+          setSsoWait(null);
+          // A server-side interruption (reconnect, superseded request) with a
+          // genuinely signed-out outcome resets to the buttons with plain copy —
+          // never the runtime's own interrupt vocabulary.
+          setErrorFromSso(true);
+          setError(
+            isSignInCancellation(cause)
+              ? "Sign-in was interrupted. Try again."
+              : accountErrorMessage(cause, "Sign-in did not finish. Try again."),
+          );
+        }
+      },
+      () => {
+        if (ssoAbortRef.current === attempt.controller) ssoAbortRef.current = null;
+      },
+    );
   };
 
   /**
@@ -622,6 +642,7 @@ function CodeInput(props: {
   readonly appearance: "boxes" | "bar";
 }) {
   const { entry, submitting } = props;
+  const { inputRef } = entry;
   const bar = props.appearance === "bar";
   return (
     // Clicking anywhere on the row focuses the input; the cells are presentation only.
@@ -636,7 +657,7 @@ function CodeInput(props: {
       )}
     >
       <input
-        ref={entry.inputRef}
+        ref={inputRef}
         className="absolute inset-0 h-full w-full cursor-text opacity-0"
         inputMode="numeric"
         autoComplete="one-time-code"

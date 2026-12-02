@@ -27,6 +27,16 @@ export interface DeviceVideoDimensions {
 
 export type DeviceVideoStatus = FrameStreamStatus;
 
+// Runs `use` and then closes `resource`, even when `use` throws. A module helper
+// so the hook carries no try/finally (React Compiler cannot compile that yet).
+function closeAfter(resource: { close(): void }, use: () => void): void {
+  try {
+    use();
+  } finally {
+    resource.close();
+  }
+}
+
 function hexByte(value: number): string {
   return value.toString(16).padStart(2, "0");
 }
@@ -182,7 +192,9 @@ export function useDeviceVideoStream(input: {
       const videoFrame = pendingFrame;
       pendingFrame = null;
       if (!videoFrame) return;
-      try {
+      // VideoFrame holds a GPU buffer; failing to close it stalls the decoder
+      // within a few frames, so it is closed however painting ends.
+      closeAfter(videoFrame, () => {
         const canvas = canvasRef.current;
         if (!canvas || !isCurrent()) return;
         const width = videoFrame.displayWidth;
@@ -202,11 +214,7 @@ export function useDeviceVideoStream(input: {
           streaming = true;
           setStatus({ kind: "streaming" });
         }
-      } finally {
-        // VideoFrame holds a GPU buffer; failing to close it stalls the decoder
-        // within a few frames.
-        videoFrame.close();
-      }
+      });
     };
 
     const teardownDecoder = () => {
@@ -259,7 +267,7 @@ export function useDeviceVideoStream(input: {
           // displayed at the next browser paint; release superseded GPU buffers.
           pendingFrame?.close();
           pendingFrame = videoFrame;
-          paintRequest ??= requestAnimationFrame(paint);
+          if (paintRequest === null) paintRequest = requestAnimationFrame(paint);
         },
         error: (error) => {
           if (decoder !== next || !isCurrent() || disposed) return;

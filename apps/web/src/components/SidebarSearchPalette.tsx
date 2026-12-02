@@ -439,13 +439,17 @@ export function SidebarSearchPalette(props: SidebarSearchPaletteProps) {
       setImportId("");
       setImportError(null);
       setIsImporting(false);
-      setAddProjectError(null);
+      setAddProjectErrorState(null);
       setIsAddingProject(false);
     }, 0);
     return () => window.clearTimeout(timeoutId);
   }, [props.importTargets, props.open]);
 
   const platform = getNavigatorPlatform();
+  // Read before the query helpers below: the compiler treats `platform` as
+  // possibly mutated by each call, which would otherwise widen `trimmedQuery`'s
+  // mutable range past the thread-search memos.
+  const isMac = isMacPlatform(platform);
   const trimmedQuery = query.trim();
   const unsupportedWindowsPath = isUnsupportedWindowsProjectPath(trimmedQuery, platform);
   const isBrowsing = trimmedQuery.length > 0 && isFilesystemBrowseQuery(trimmedQuery, platform);
@@ -652,7 +656,6 @@ export function SidebarSearchPalette(props: SidebarSearchPaletteProps) {
       });
   };
 
-  const isMac = isMacPlatform(platform);
   const submitModifierLabel = isMac ? "⌘" : "Ctrl";
 
   const handleBrowseInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -763,6 +766,7 @@ export function SidebarSearchPalette(props: SidebarSearchPaletteProps) {
                   size="icon"
                   variant="ghost"
                   className="-ml-1 mt-[-2px] size-8 shrink-0"
+                  aria-label={t("common:app_back")}
                   onClick={() => {
                     setImportError(null);
                     props.onModeChange("search");

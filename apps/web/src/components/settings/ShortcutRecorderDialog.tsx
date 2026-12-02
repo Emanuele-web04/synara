@@ -209,7 +209,8 @@ function ShortcutRecorder({
     if (isSaving) return;
     setIsSaving(true);
     setFrozenView(view);
-    const applied = await onApply(edits);
+    // A rejected apply counts as not applied, so the dialog never stays stuck saving.
+    const applied = await onApply(edits).catch(() => false);
     // Closed (Escape) or replaced by a newer open while the save was in flight: that
     // dialog is no longer this one to close or update.
     if (!liveRef.current) return;

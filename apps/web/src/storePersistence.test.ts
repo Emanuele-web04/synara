@@ -15,6 +15,8 @@ async function importStorePersistence(storage: Map<string, string>) {
   return import("./storePersistence");
 }
 
+const project = (id: string, cwd: string) => makeProject({ id: ProjectId.makeUnsafe(id), cwd });
+
 describe("storePersistence", () => {
   afterEach(() => vi.unstubAllGlobals());
 
@@ -160,7 +162,6 @@ describe("storePersistence", () => {
     const storage = new Map<string, string>();
     const { rememberProjectState, getRememberedProjectUiState } =
       await importStorePersistence(storage);
-    const project = (id: string, cwd: string) => makeProject({ id: ProjectId.makeUnsafe(id), cwd });
     rememberProjectState([
       project("project-1", "/tmp/project-1"),
       project("project-2", "/tmp/project-2"),

@@ -8,7 +8,7 @@
 
 import { Slider as SliderPrimitive } from "@base-ui/react/slider";
 import * as Schema from "effect/Schema";
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useTranslation } from "~/i18n";
@@ -93,20 +93,20 @@ export function ColorPicker({
   );
   // The picker keeps its own hue, saturation and value so greys and black keep the hue.
   const [hsv, setHsv] = useState<Hsv>(() => rgbaToPicker(space, color, 0));
-  const lastColor = useRef(color);
-  useEffect(() => {
-    if (sameColor(color, lastColor.current)) return;
-    lastColor.current = color;
-    setHsv((current) => {
-      const next = rgbaToPicker(space, color, current.h);
-      return sameColor(pickerToRgba(space, current, color.a), color) ? current : next;
-    });
-  }, [color, space]);
+  // The last colour the picker saw or sent: a new one from outside re-derives the picker's
+  // values, adjusted during render so the stale ones never paint.
+  const [lastColor, setLastColor] = useState(color);
+  if (!sameColor(color, lastColor)) {
+    setLastColor(color);
+    if (!sameColor(pickerToRgba(space, hsv, color.a), color)) {
+      setHsv(rgbaToPicker(space, color, hsv.h));
+    }
+  }
 
-  const emit = (next: Hsv, alpha = color.a) => {
+  const emit = (next: Hsv, alpha?: number) => {
     setHsv(next);
-    const rgba = pickerToRgba(space, next, alpha);
-    lastColor.current = rgba;
+    const rgba = pickerToRgba(space, next, alpha ?? color.a);
+    setLastColor(rgba);
     onChange(rgba);
   };
   const switchSpace = () => {

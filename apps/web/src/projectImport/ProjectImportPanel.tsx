@@ -128,6 +128,9 @@ export function ProjectImportPanel(props: {
     setStopRequested(false);
     setRunning(true);
     setError(null);
+    const catalogProjectsByKey = new Map(
+      (catalog?.projects ?? []).map((entry) => [entry.key, entry] as const),
+    );
     try {
       const api = ensureNativeApi();
       for (const [index, item] of items.entries()) {
@@ -140,7 +143,7 @@ export function ProjectImportPanel(props: {
             ...current,
             [item.key]: { title: item.title, error: null },
           }));
-          const project = catalog?.projects.find((entry) => entry.key === item.input.projectKey);
+          const project = catalogProjectsByKey.get(item.input.projectKey);
           props.onResult?.(result, item.workspaceRoot, project?.existingProjectId === null);
         } catch (caught) {
           if (!mountedRef.current) break;

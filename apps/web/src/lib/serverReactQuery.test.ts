@@ -89,6 +89,9 @@ function makeServerConfig(providers: readonly ServerProviderStatus[]): ServerCon
   };
 }
 
+// Placeholder until a test's promise hands over its real resolver.
+const noop = () => undefined;
+
 describe("server provider status reconciliation", () => {
   it("keeps a newer config cache write during native initial hydration", async () => {
     const queryClient = new QueryClient();
@@ -616,7 +619,7 @@ describe("server config and settings boot snapshots", () => {
   it("does not resolve the native API again after waiting for the boot snapshot", async () => {
     // Resolving it again would open a new connection for a query whose
     // transport was disposed while it waited.
-    let releaseWait: (config: ServerConfig | null) => void = () => undefined;
+    let releaseWait: (config: ServerConfig | null) => void = noop;
     streamSnapshotMocks.waitForInitialServerConfigSnapshot.mockReturnValue(
       new Promise<ServerConfig | null>((resolve) => {
         releaseWait = resolve;

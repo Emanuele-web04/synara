@@ -143,6 +143,18 @@ interface ComposerUsageLimitCapsulesProps extends UsageLimitInputs {
 }
 
 /** Capsule-row presence: the approaching tip, live resume progress, or the collapsed card. */
+const wholePercentFormatters = new Map<string, Intl.NumberFormat>();
+
+/** Formats a 0–1 ratio as a whole percent; formatters are cached per locale. */
+function formatWholePercent(locale: string, value: number): string {
+  let formatter = wholePercentFormatters.get(locale);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 });
+    wholePercentFormatters.set(locale, formatter);
+  }
+  return formatter.format(value);
+}
+
 export function ComposerUsageLimitCapsules({
   rateLimitStatus,
   recovery,
@@ -163,10 +175,7 @@ export function ComposerUsageLimitCapsules({
       if (!showWarning) return null;
       const usage =
         typeof view.status.utilization === "number"
-          ? new Intl.NumberFormat(formatLocale, {
-              style: "percent",
-              maximumFractionDigits: 0,
-            }).format(view.status.utilization)
+          ? formatWholePercent(formatLocale, view.status.utilization)
           : null;
       const countdown = view.status.resetsAt
         ? formatRateLimitResetCountdown(view.status.resetsAt, t)

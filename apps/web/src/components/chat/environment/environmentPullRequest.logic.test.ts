@@ -491,6 +491,22 @@ describe("buildFixReviewCommentsPrompt", () => {
   });
 });
 
+const comment = (
+  id: string,
+  kind: PullRequestComment["kind"],
+  createdAt: string,
+): PullRequestComment => ({
+  id,
+  kind,
+  author: { login: "reviewer", name: null, avatarUrl: null, url: null },
+  body: `${id} body`,
+  createdAt,
+  updatedAt: null,
+  url: null,
+  path: `src/${id}.ts`,
+  reviewState: null,
+});
+
 describe("buildFixFindingsPrompt", () => {
   it("includes review bodies and failing or skipped checks as untrusted findings", () => {
     const prompt = buildFixFindingsPrompt({
@@ -532,21 +548,6 @@ describe("buildFixFindingsPrompt", () => {
   });
 
   it("prefers newest line comments and reports incomplete bounded review data", () => {
-    const comment = (
-      id: string,
-      kind: PullRequestComment["kind"],
-      createdAt: string,
-    ): PullRequestComment => ({
-      id,
-      kind,
-      author: { login: "reviewer", name: null, avatarUrl: null, url: null },
-      body: `${id} body`,
-      createdAt,
-      updatedAt: null,
-      url: null,
-      path: `src/${id}.ts`,
-      reviewState: null,
-    });
     const prompt = buildFixFindingsPrompt({
       prNumber: 1,
       prTitle: "Title",

@@ -31,8 +31,10 @@ vi.mock("../nativeApi", () => {
 });
 
 vi.mock("../appNavigation", async (importOriginal) => {
-  const original = await importOriginal<typeof import("../appNavigation")>();
-  const { createMemoryHistory } = await import("@tanstack/react-router");
+  const [original, { createMemoryHistory }] = await Promise.all([
+    importOriginal<typeof import("../appNavigation")>(),
+    import("@tanstack/react-router"),
+  ]);
   return { ...original, appHistory: createMemoryHistory({ initialEntries: ["/"] }) };
 });
 
@@ -291,63 +293,64 @@ describe("CreateProjectDialog GitHub source", () => {
   });
 });
 
+async function renderRemote(
+  cloneGitHubProject?: WorkspaceNavigation["cloneGitHubProject"],
+  browseFolders: WorkspaceNavigation["browseFolders"] = async () => ({
+    parentPath: "/remote",
+    entries: [],
+  }),
+) {
+  addWorkspaceSession({
+    hostId: "clone-host",
+    hostName: "Build computer",
+    wsPath: "/ws/remote/clone-host",
+    executionScope: {
+      environmentId: "clone-computer",
+      accountAuthority: "https://account.example",
+      userId: "alice",
+      organizationId: "org",
+      channel: "dev",
+    },
+  });
+  updateWorkspaceSession("clone-computer", {
+    navigation: {
+      browseFolders,
+      createProject: vi.fn(),
+      navigate: vi.fn(),
+      newChat: vi.fn(),
+      createChat: vi.fn(),
+      openTerminal: vi.fn(),
+      openProject: vi.fn(),
+      recover: vi.fn(),
+      ...(cloneGitHubProject ? { cloneGitHubProject } : {}),
+    },
+    summary: { state: "open", path: "/", projects: [], threads: [] },
+  });
+  appHistory.replace("/remote?environment=clone-computer&path=%2F");
+  const onSubmit = vi.fn();
+  function Harness() {
+    const [open, setOpen] = useState(true);
+    return (
+      <>
+        <button onClick={() => setOpen(true)}>Reopen project dialog</button>
+        <CreateProjectDialog
+          open={open}
+          githubProvisioningAvailable={false}
+          spaces={[]}
+          activeSpaceId={null}
+          defaultCloneParent="/local-only/path"
+          onOpenChange={setOpen}
+          onSubmit={onSubmit}
+        />
+      </>
+    );
+  }
+  await render(<Harness />);
+  return onSubmit;
+}
+
 describe("CreateProjectDialog connected-computer cloning", () => {
   const projectId = ProjectId.makeUnsafe("remote-clone-project");
-  async function renderRemote(
-    cloneGitHubProject?: WorkspaceNavigation["cloneGitHubProject"],
-    browseFolders: WorkspaceNavigation["browseFolders"] = async () => ({
-      parentPath: "/remote",
-      entries: [],
-    }),
-  ) {
-    addWorkspaceSession({
-      hostId: "clone-host",
-      hostName: "Build computer",
-      wsPath: "/ws/remote/clone-host",
-      executionScope: {
-        environmentId: "clone-computer",
-        accountAuthority: "https://account.example",
-        userId: "alice",
-        organizationId: "org",
-        channel: "dev",
-      },
-    });
-    updateWorkspaceSession("clone-computer", {
-      navigation: {
-        browseFolders,
-        createProject: vi.fn(),
-        navigate: vi.fn(),
-        newChat: vi.fn(),
-        createChat: vi.fn(),
-        openTerminal: vi.fn(),
-        openProject: vi.fn(),
-        recover: vi.fn(),
-        ...(cloneGitHubProject ? { cloneGitHubProject } : {}),
-      },
-      summary: { state: "open", path: "/", projects: [], threads: [] },
-    });
-    appHistory.replace("/remote?environment=clone-computer&path=%2F");
-    const onSubmit = vi.fn();
-    function Harness() {
-      const [open, setOpen] = useState(true);
-      return (
-        <>
-          <button onClick={() => setOpen(true)}>Reopen project dialog</button>
-          <CreateProjectDialog
-            open={open}
-            githubProvisioningAvailable={false}
-            spaces={[]}
-            activeSpaceId={null}
-            defaultCloneParent="/local-only/path"
-            onOpenChange={setOpen}
-            onSubmit={onSubmit}
-          />
-        </>
-      );
-    }
-    await render(<Harness />);
-    return onSubmit;
-  }
 
   it("clones on the selected computer, streams its progress and opens its project", async () => {
     let complete!: (value: { projectId: ProjectId; path: string; created: boolean }) => void;
@@ -475,27 +478,27 @@ describe("CreateProjectDialog connected-computer cloning", () => {
   });
 });
 
+async function renderLocalDialog(onSubmit = vi.fn().mockResolvedValue(undefined)) {
+  await render(
+    <CreateProjectDialog
+      open
+      githubProvisioningAvailable={false}
+      spaces={[]}
+      activeSpaceId={null}
+      defaultCloneParent="/Users/test/Developer"
+      onOpenChange={vi.fn()}
+      onSubmit={onSubmit}
+    />,
+  );
+  return onSubmit;
+}
+
+async function addFolder(path: string) {
+  await page.getByLabelText("Additional folder path").fill(path);
+  await page.getByRole("button", { name: "Add folder" }).click();
+}
+
 describe("CreateProjectDialog multi-folder projects", () => {
-  async function renderLocalDialog(onSubmit = vi.fn().mockResolvedValue(undefined)) {
-    await render(
-      <CreateProjectDialog
-        open
-        githubProvisioningAvailable={false}
-        spaces={[]}
-        activeSpaceId={null}
-        defaultCloneParent="/Users/test/Developer"
-        onOpenChange={vi.fn()}
-        onSubmit={onSubmit}
-      />,
-    );
-    return onSubmit;
-  }
-
-  async function addFolder(path: string) {
-    await page.getByLabelText("Additional folder path").fill(path);
-    await page.getByRole("button", { name: "Add folder" }).click();
-  }
-
   it("submits the extra folders after the primary one", async () => {
     const onSubmit = await renderLocalDialog();
     await page.getByLabelText("Project folder path").fill("/repos/web");

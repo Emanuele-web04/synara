@@ -389,6 +389,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+// Placeholder until a test's promise hands over its real resolver.
+const noop = () => undefined;
+
 it("keeps a silent open socket and RPC alive until a late response", async () => {
   vi.stubGlobal(
     "fetch",
@@ -800,6 +803,23 @@ it("renews the overflow retry budget only after a stream remains alive for ten s
     await internals.stopStream(key);
     vi.useRealTimers();
   }
+});
+
+const flag = (url: string) => new URL(url).searchParams.get(WS_FEATURE_UNCOMPRESSED_QUERY.name);
+
+const turnStart = (commandId: string) => ({
+  command: {
+    type: "thread.turn.start",
+    commandId: CommandId.makeUnsafe(commandId),
+    threadId: ThreadId.makeUnsafe("thread-queued"),
+    message: {
+      messageId: MessageId.makeUnsafe(`message-${commandId}`),
+      role: "user",
+      text: "hello",
+      attachments: [],
+    },
+    createdAt: "2026-10-15T00:00:00.000Z",
+  },
 });
 
 describe("WsTransport", () => {
@@ -2440,20 +2460,6 @@ describe("WsTransport", () => {
       getClientRuntime: () => ({ runPromise }),
       settleTurnDispatch,
     });
-    const turnStart = (commandId: string) => ({
-      command: {
-        type: "thread.turn.start",
-        commandId: CommandId.makeUnsafe(commandId),
-        threadId: ThreadId.makeUnsafe("thread-queued"),
-        message: {
-          messageId: MessageId.makeUnsafe(`message-${commandId}`),
-          role: "user",
-          text: "hello",
-          attachments: [],
-        },
-        createdAt: "2026-10-15T00:00:00.000Z",
-      },
-    });
 
     void transport.request(ORCHESTRATION_WS_METHODS.dispatchCommand, turnStart("held"), {
       timeoutMs: null,
@@ -2887,7 +2893,7 @@ describe("WsTransport", () => {
     const { transport, internals } = makeBareTransport();
     const threadId = "thread-release-order";
     const key = `orchestration.thread:${threadId}`;
-    let settleStream: () => void = () => undefined;
+    let settleStream: () => void = noop;
     const settled = new Promise<void>((resolve) => {
       settleStream = resolve;
     });
@@ -3714,7 +3720,6 @@ describe("WsTransport", () => {
       serverInstanceId: "server-instance",
       capabilities: [],
     };
-    const flag = (url: string) => new URL(url).searchParams.get(WS_FEATURE_UNCOMPRESSED_QUERY.name);
     const local = "ws://127.0.0.1:53036/?token=old";
 
     expect(flag(makeFeatureSocketUrl(local, compatibility))).toBeNull();

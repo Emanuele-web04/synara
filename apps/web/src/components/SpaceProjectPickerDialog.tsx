@@ -2,7 +2,7 @@
 // Purpose: Searchable bulk assignment flow for populating an empty Space.
 
 import type { ProjectId } from "@synara/contracts";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
 import type { Project, Space } from "~/types";
 import { CheckIcon } from "~/lib/icons";
@@ -27,6 +27,18 @@ import {
 import { SearchInput } from "./ui/search-input";
 import { useTranslation } from "~/i18n";
 
+/**
+ * Runs `reset` when the dialog opens or its key changes while open. Adjusted during
+ * render (not in an effect) so no frame shows the previous session's state.
+ */
+function useResetOnOpen(open: boolean, key: string | null, reset: () => void): void {
+  const [seen, setSeen] = useState({ open, key });
+  if (seen.open !== open || seen.key !== key) {
+    setSeen({ open, key });
+    if (open) reset();
+  }
+}
+
 export function SpaceProjectPickerDialog(props: {
   open: boolean;
   targetSpace: Space | null;
@@ -50,15 +62,15 @@ export function SpaceProjectPickerDialog(props: {
   const studioWorkspaceRoot = useWorkspacePathsStore((state) => state.studioWorkspaceRoot);
   const groupsWorkspaceRoot = useWorkspacePathsStore((state) => state.groupsWorkspaceRoot);
 
-  useEffect(() => {
-    if (!props.open) return;
+  const targetSpaceId = props.targetSpace?.id ?? null;
+  // Opening the picker, or retargeting it while open, starts from a clean slate.
+  useResetOnOpen(props.open, targetSpaceId, () => {
     setQuery("");
     setSelectedIds(new Set());
     setSubmitting(false);
     setError(null);
-  }, [props.open, props.targetSpace?.id]);
+  });
 
-  const targetSpaceId = props.targetSpace?.id ?? null;
   /**
    * Everything that could move — i.e. every ordinary project not already in the target.
    * Membership goes through `isOrdinarySpaceProject` (the one rule for what a Space can
