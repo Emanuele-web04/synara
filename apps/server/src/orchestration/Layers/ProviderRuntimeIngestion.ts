@@ -459,6 +459,11 @@ function isRowMakingProviderRuntimeEvent(event: ProviderRuntimeEvent): boolean {
     case "user-input.requested":
     case "user-input.resolved":
       return true;
+    case "turn.steered":
+      // The steered user message is its own timeline row; without closing the
+      // segment here, pre-steer and post-steer generation concatenate into one
+      // bubble that renders above the message that interrupted it.
+      return true;
     case "content.delta":
       return (
         event.payload.streamKind === "command_output" ||

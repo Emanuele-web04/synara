@@ -3112,6 +3112,73 @@ describe("ProviderRuntimeIngestion", () => {
     },
   );
 
+  it("splits streamed assistant text segments at steer boundaries", async () => {
+    const harness = await createHarness();
+    const turnId = asTurnId("turn-segment-steer");
+    const itemId = asItemId("item-segment-steer");
+    const threadId = asThreadId("thread-1");
+    const push = (event: ProviderRuntimeEvent) =>
+      Effect.runPromise(harness.runtimeEventRepository.append(event));
+    const eventId = (suffix: string) => asEventId(`evt-steer-${suffix}`);
+    await push({
+      type: "content.delta",
+      eventId: eventId("1"),
+      provider: "pi",
+      createdAt: "2026-07-14T00:10:00.000Z",
+      threadId,
+      turnId,
+      itemId,
+      payload: { streamKind: "assistant_text", delta: "Pre-steer text cut mid-wor" },
+    });
+    await push({
+      type: "turn.steered",
+      eventId: eventId("2"),
+      provider: "pi",
+      createdAt: "2026-07-14T00:10:05.000Z",
+      threadId,
+      turnId,
+      payload: { message: "change direction", target: "turn" },
+    });
+    await push({
+      type: "content.delta",
+      eventId: eventId("3"),
+      provider: "pi",
+      createdAt: "2026-07-14T00:10:06.000Z",
+      threadId,
+      turnId,
+      itemId,
+      payload: { streamKind: "assistant_text", delta: "Post-steer regenerated answer." },
+    });
+    await push({
+      type: "item.completed",
+      eventId: eventId("4"),
+      provider: "pi",
+      createdAt: "2026-07-14T00:10:10.000Z",
+      threadId,
+      turnId,
+      itemId,
+      payload: { itemType: "assistant_message", status: "completed" },
+    });
+    await harness.drain();
+
+    const thread = await waitForThread(harness.engine, (entry) =>
+      entry.messages.some(
+        (message) => message.id === "assistant:item-segment-steer" && message.streaming === false,
+      ),
+    );
+    const message = thread.messages.find((entry) => entry.id === "assistant:item-segment-steer");
+    expect(message?.textSegments?.map(({ startedAt, text }) => ({ startedAt, text }))).toEqual([
+      {
+        startedAt: "2026-07-14T00:10:00.000Z",
+        text: "Pre-steer text cut mid-wor",
+      },
+      {
+        startedAt: "2026-07-14T00:10:06.000Z",
+        text: "Post-steer regenerated answer.",
+      },
+    ]);
+  });
+
   it("marks streamed assistant text segments at tool-intervention boundaries", async () => {
     const harness = await createHarness();
     const turnId = asTurnId("turn-segment-interleave");
