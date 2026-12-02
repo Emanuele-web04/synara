@@ -970,10 +970,14 @@ to 20 tasks across all batches on that destination. Use a new `requestId` for ea
 repeat the exact ID and arguments for a retry. Hub work continues to use its existing durable
 task keys and worker queue.
 
-When an orchestrator needs delegated results to finish the user's request, it must keep calling
+A batch that a local, ordinary thread creates for itself resumes that thread when every initial
+run has finished; see the continuation rules below. The creation result's `completion` field
+says whether the batch is armed (`resumesCreator`) and what the creator should do next. When it
+is not armed, or the same turn must use the results, the orchestrator must keep calling
 `synara_wait_for_threads` with the returned `runIds` until `allTerminal` is true, then read and
-synthesize the results, or use the explicitly requested asynchronous continuation described
-below. A timeout reports progress; it is not completion. Each call polls for up to 30
+synthesize the results. Results the creator reads itself, through a terminal wait or by reading
+a finished child with `synara_read_thread`, are not delivered to it again, and a wave it has read
+completely does not resume it. A timeout reports progress; it is not completion. Each call polls for up to 30
 seconds. For a queued start, the call follows the original message until a provider run ID
 exists. If the call returns a null run ID, a later wait resolves the currently queued or latest
 turn for that thread. If summary collection exceeds its budget, the response still includes the
@@ -992,7 +996,7 @@ run IDs, up to 2,000 characters of final response (with truncation indicated),
 and a `synara_read_thread` reference for the full result. Delivery does not start,
 queue, steer, or interrupt a creator turn, and does not update human-message
 recency. The result is supplied as untrusted reference context on a subsequent
-human-started turn; rejected sends retain it, retries keep their assignment, and
+human-started turn, or on the follow-up that resumes the creator; rejected sends retain it, retries keep their assignment, and
 uncertain sends remain held by the existing delivery-reconciliation mechanism.
 Context is bounded to 16,000 characters per send, so larger fan-outs drain over
 subsequent human turns. Native control commands, reviews, and steering do not
@@ -1005,15 +1009,27 @@ the goal finished at an intermediate turn. Later conversational turns do not
 produce further notifications. External MCP integrations cannot opt in because
 they have no authenticated creating task.
 
-For asynchronous continuation on a local, ordinary thread, use `resumeCreatorOnComplete: true`
-when the user asks the creator to continue automatically. Synara durably collects a receipt
-for each initial run in the batch. It starts one agent-originated follow-up only if the
-original creator turn completed and still owns an idle, eligible thread. A newer message,
-changed account or approval mode, interruption, Stop, snooze, or archive can supersede the
-follow-up. Synara passes child thread IDs to the creator so it can read the results as untrusted
-reference data. Remote creation and Hub work use their existing result delivery.
-Only a human-started turn can arm a follow-up. A resumed agent can delegate and wait
-within its own turn.
+Asynchronous continuation is the default on a local, ordinary thread: `resumeCreatorOnComplete`
+is on unless the creator passes `false`, for example for independent threads whose results it
+does not need. Synara durably collects a receipt
+for each initial run in the batch. It starts one agent-originated follow-up once the creator
+thread is idle on a completed turn. A newer message or turn does not cancel the follow-up: it
+then follows the turn the creator is idle on. A changed account or approval mode, Stop or a
+failure on the turn the follow-up follows, snooze, or archive supersedes it. Releasing the
+creator's idle provider runtime while the batch runs does not. The follow-up
+names the child threads and carries their stored results as untrusted reference data, within
+the same 16,000-character bound. Remote creation and Hub work use their existing result
+delivery.
+A human-started turn can arm a follow-up, and so can a turn that a follow-up started, for at
+most four automatic follow-ups in a row after one human message. Past that limit, and in any
+other turn such as an automation run, the default does not arm and an explicit `true` is
+refused; the agent delegates and waits within its own turn.
+
+`synara_send_message` takes a `mode`. The default `auto` never interrupts: it starts an idle
+thread, steers a running turn where the provider supports native steering, and otherwise waits
+for that turn. `queue` always waits for the running turn. `steer` may stop a running turn on
+providers without native steering so the message runs next. Hub follow-ups sent with `auto` are
+queued. The result's `dispatched` reports the mode used.
 
 Delivery survives restart and duplicate events. An archived or deleted creator
 is not reopened; the result remains in the child and delivery is recorded as

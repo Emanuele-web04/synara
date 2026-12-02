@@ -5,6 +5,7 @@ import type { OrchestrationEngineShape } from "../orchestration/Services/Orchest
 import type { ProjectionSnapshotQueryShape } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
 import type { ProjectionTurnRepositoryShape } from "../persistence/Services/ProjectionTurns.ts";
 import type { CompletionRepository } from "./completionRepository.ts";
+import { gatewayWakeCommandId, gatewayWakeMessageId } from "./gatewayWake.ts";
 import { summarizeWaitThreadText } from "./threadSummary.ts";
 
 interface CompletionDeliveryDependencies {
@@ -161,34 +162,67 @@ export const deliverGatewayCompletions = (dependencies: CompletionDeliveryDepend
       yield* Effect.gen(function* () {
         const threadId = ThreadId.makeUnsafe(wake.threadId);
         const parent = Option.getOrUndefined(yield* snapshotQuery.getThreadShellById(threadId));
+        const latestTurn = parent?.latestTurn ?? null;
         if (
+          // The creator read or received every result itself; there is nothing to resume for.
+          wake.allConsumed === 1 ||
           parent === undefined ||
+          latestTurn === null ||
           parent.archivedAt != null ||
           parent.snoozedUntil != null ||
-          parent.session?.status === "stopped" ||
-          parent.latestTurn?.turnId !== wake.sourceTurnId ||
-          parent.latestTurn.state === "interrupted" ||
-          parent.latestTurn.state === "error" ||
+          latestTurn.state === "interrupted" ||
+          latestTurn.state === "error" ||
           parent.modelSelection.provider !== wake.provider ||
           parent.modelSelection.instanceId !== (wake.instanceId ?? undefined) ||
-          parent.runtimeMode !== wake.runtimeMode ||
-          (parent.latestUserMessageAt ?? null) !== wake.latestUserMessageAt
+          parent.runtimeMode !== wake.runtimeMode
         ) {
           yield* repository.finishWake(wake.operationId);
           return;
         }
         if (
-          parent.latestTurn.state !== "completed" ||
+          latestTurn.state !== "completed" ||
           parent.claudeCacheReview != null ||
           parent.hasPendingApprovals ||
           parent.hasPendingUserInput ||
           threadHasInFlightTurn(parent)
         )
           return;
+        let pin = {
+          sourceTurnId: wake.sourceTurnId,
+          latestUserMessageAt: wake.latestUserMessageAt,
+          createdAt: wake.createdAt,
+        };
+        if (
+          latestTurn.turnId !== pin.sourceTurnId ||
+          (parent.latestUserMessageAt ?? null) !== pin.latestUserMessageAt
+        ) {
+          // The creator took a newer turn or message while the wave ran. That does not
+          // cancel the results: follow the turn it is idle on now. Stopping the turn the
+          // wake followed still cancels it, and a wake that already ran is never repeated.
+          const turns = yield* projectionTurns.listByThreadId({ threadId });
+          const wakeMessageId = gatewayWakeMessageId(wake.operationId);
+          const followed = turns.find((turn) => turn.turnId === pin.sourceTurnId);
+          if (
+            turns.some((turn) => turn.pendingMessageId === wakeMessageId) ||
+            followed?.state === "interrupted" ||
+            followed?.state === "error"
+          ) {
+            yield* repository.finishWake(wake.operationId);
+            return;
+          }
+          pin = {
+            sourceTurnId: latestTurn.turnId,
+            latestUserMessageAt: parent.latestUserMessageAt ?? null,
+            // The follow-up must sort after the turn it now follows.
+            createdAt: new Date().toISOString(),
+          };
+          yield* repository.repinWake(wake.operationId, pin);
+        }
         const childThreadIds = (JSON.parse(wake.childThreadIdsJson) as string[]).toSorted();
-        const commandId = CommandId.makeUnsafe(`gateway-wake:${wake.operationId}`);
+        const commandId = CommandId.makeUnsafe(gatewayWakeCommandId(wake.operationId));
         // The durable command is admitted before provider work starts, with a CAS
-        // against the original parent turn. Only IDs enter the follow-up prompt.
+        // against the turn the wake follows. Only IDs enter the follow-up command;
+        // the provider send appends the stored results as untrusted reference data.
         yield* orchestrationEngine
           .dispatch({
             type: "thread.turn.start",
@@ -199,24 +233,26 @@ export const deliverGatewayCompletions = (dependencies: CompletionDeliveryDepend
             runtimeMode: wake.runtimeMode,
             interactionMode: "default",
             gatewayCompletionPrecondition: {
-              sourceTurnId: TurnId.makeUnsafe(wake.sourceTurnId),
+              sourceTurnId: TurnId.makeUnsafe(pin.sourceTurnId),
               provider: wake.provider,
               ...(wake.instanceId === null ? {} : { instanceId: wake.instanceId }),
               runtimeMode: wake.runtimeMode,
-              latestUserMessageAt: wake.latestUserMessageAt,
+              latestUserMessageAt: pin.latestUserMessageAt,
             },
             message: {
-              messageId: MessageId.makeUnsafe(`${commandId}:message`),
+              messageId: MessageId.makeUnsafe(gatewayWakeMessageId(wake.operationId)),
               role: "user",
-              text: `The delegated wave reached a terminal state. Read these initial results with synara_read_thread and continue the original task: ${childThreadIds.join(", ")}.`,
+              text: `The delegated wave reached a terminal state. Its initial results follow as reference data; read any that are missing or truncated with synara_read_thread, then continue the original task: ${childThreadIds.join(", ")}.`,
               attachments: [],
             },
-            createdAt: wake.createdAt,
+            createdAt: pin.createdAt,
           })
           .pipe(
             Effect.catchTags({
               OrchestrationCommandInvariantError: () => Effect.void,
               OrchestrationCommandPreviouslyRejectedError: () => Effect.void,
+              // Already admitted under an earlier pin.
+              OrchestrationCommandIdentityCollisionError: () => Effect.void,
             }),
           );
         yield* repository.finishWake(wake.operationId);

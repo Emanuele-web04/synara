@@ -96,8 +96,12 @@ import {
 import { WRITE_TOOL_ANNOTATIONS, type ToolContext, type ToolEntry } from "../toolRuntime.ts";
 import { makeAgentGatewayMcpTransport } from "../mcpTransport.ts";
 import {
+  DEFAULT_FOLLOW_UP_MODE,
   FOLLOW_UP_DISPATCH_DESCRIPTION,
   FOLLOW_UP_MODE_DESCRIPTION,
+  FOLLOW_UP_MODES,
+  isFollowUpMode,
+  resolveFollowUpDispatchMode,
 } from "../followUpDispatchPolicy.ts";
 import { deliverGatewayCompletions } from "../completionDelivery.ts";
 import { recoverInterruptedAgentGatewayOperations } from "../startupRecovery.ts";
@@ -376,6 +380,7 @@ export const makeAgentGateway = Effect.gen(function* () {
       homeDir: serverConfig.homeDir,
       chatWorkspaceRoot: serverConfig.chatWorkspaceRoot,
     },
+    markReadByCreator: operationRepository.completions.markReadByCreator,
   });
   const diagnosticTools = makeThreadDiagnosticTools({
     snapshotQuery,
@@ -395,6 +400,7 @@ export const makeAgentGateway = Effect.gen(function* () {
     git,
     providerDiscovery,
     operationRepository,
+    projectionTurns,
     serverConfig,
     loadProviderAvailabilities,
     requireThreadShell,
@@ -514,7 +520,7 @@ export const makeAgentGateway = Effect.gen(function* () {
           resumeCreatorOnComplete: {
             type: "boolean",
             description:
-              "Resume this same local thread once all initial runs finish, if the creating turn still owns it. Use only when the user asks for asynchronous continuation.",
+              "Resume this same local thread once all initial runs finish, if the creating turn still owns it. On by default for a batch this thread creates for itself from a human-started turn; the result's completion.next says whether it is armed. Pass false to keep the results out of a later turn, for example when this turn waits for them or the threads are independent work the user will follow.",
           },
           threads: {
             type: "array",
@@ -583,7 +589,7 @@ export const makeAgentGateway = Effect.gen(function* () {
           resumeCreatorOnComplete: {
             type: "boolean",
             description:
-              "Resume this same local thread once the initial run finishes. Use only when the user asks for asynchronous continuation.",
+              "Resume this same local thread once the initial run finishes. On by default for a thread this thread creates for itself from a human-started turn; the result's completion.next says whether it is armed. Pass false to keep the result out of a later turn, for example when this turn waits for it or the thread is independent work the user will follow.",
           },
           notifyCreatorOnComplete: {
             type: "boolean",
@@ -680,11 +686,13 @@ export const makeAgentGateway = Effect.gen(function* () {
               operationId?: string;
               requestId?: string;
               threads?: Array<Record<string, unknown>>;
+              completion?: Record<string, unknown>;
             };
             return mcpToolResultJson({
               operationId: batch.operationId,
               requestId: batch.requestId,
               ...(batch.threads?.[0] ?? {}),
+              ...(batch.completion ? { completion: batch.completion } : {}),
             });
           }),
         );
@@ -705,7 +713,7 @@ export const makeAgentGateway = Effect.gen(function* () {
           contextMessageIds: contextMessageIdsSchema,
           mode: {
             type: "string",
-            enum: ["queue", "steer"],
+            enum: [...FOLLOW_UP_MODES],
             description: FOLLOW_UP_MODE_DESCRIPTION,
           },
         },
@@ -718,17 +726,13 @@ export const makeAgentGateway = Effect.gen(function* () {
       Effect.gen(function* () {
         const threadId = readStringArg(args, "threadId", { required: true })!;
         const message = readStringArg(args, "message", { required: true })!;
-        const modeArg = readStringArg(args, "mode") ?? "queue";
-        if (modeArg !== "queue" && modeArg !== "steer") {
-          throw new ToolInputError(`Argument "mode" must be "queue" or "steer".`);
+        const modeArg = readStringArg(args, "mode") ?? DEFAULT_FOLLOW_UP_MODE;
+        if (!isFollowUpMode(modeArg)) {
+          throw new ToolInputError(`Argument "mode" must be "auto", "queue" or "steer".`);
         }
         const caller = context.remoteCaller ?? (yield* requireThreadShell(context.callerThreadId));
         const target = yield* requireThreadShell(threadId);
         yield* assertCallerMayDriveThread(caller, target);
-        // Pass the requested mode through unchanged: the reactor checks live
-        // provider state (authoritative, unlike this projection snapshot) and
-        // already downgrades steers whose turn is not actually live.
-        const dispatchMode: TurnDispatchMode = modeArg;
         const principal =
           isServerGroupsEnabled() && "id" in caller
             ? yield* projectAgentService.resolvePrincipalForThread(caller.id)
@@ -759,6 +763,14 @@ export const makeAgentGateway = Effect.gen(function* () {
                   : {}),
               })
             : [];
+        // Explicit modes pass through unchanged: the reactor checks live
+        // provider state (authoritative, unlike this projection snapshot) and
+        // already downgrades steers whose turn is not actually live.
+        const dispatchMode: TurnDispatchMode = resolveFollowUpDispatchMode({
+          requested: modeArg,
+          target,
+          hubFollowUp: sourceMessages.length > 0 && hubGateway != null,
+        });
         const suffix = sourceMessages.length
           ? stableGatewayDigest(
               { sourceMessages, targetThreadId: target.id, message, dispatchMode },

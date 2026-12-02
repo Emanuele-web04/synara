@@ -86,6 +86,7 @@ import { claudeSelectionRequiresRestart, resolveApiModelId } from "@synara/share
 import { assessClaudeCache } from "@synara/shared/claudeCache";
 import { claudeCacheForModel } from "../../provider/claudeCacheObservation.ts";
 import { providerSupportsNativeTurnSteering } from "@synara/shared/providerMetadata";
+import { gatewayWakeOperationId } from "../../agentGateway/gatewayWake.ts";
 import { resolveExecutionWorkingDirectory, resolveWslWorkspace } from "@synara/shared/wslBridge";
 import {
   formatProviderDeliveryBlockDetail,
@@ -4129,9 +4130,12 @@ const make = Effect.gen(function* () {
         forkComputerControl ?? enableComputerControl,
       );
     }
+    // Human sends and the follow-up that resumes a creator after its delegated wave
+    // carry the stored results; other agent-originated sends never consume them.
     const completionContext =
       input.cacheReviewSource &&
-      (input.cacheReviewSource.payload.dispatchOrigin ?? "user") === "user" &&
+      ((input.cacheReviewSource.payload.dispatchOrigin ?? "user") === "user" ||
+        gatewayWakeOperationId(input.cacheReviewSource.payload.messageId) !== null) &&
       input.dispatchMode !== "steer" &&
       input.reviewTarget === undefined &&
       !input.messageText.trimStart().startsWith("/")
