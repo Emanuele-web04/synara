@@ -128,12 +128,12 @@ export function ConnectionsSettingsPanel({
 
 function ConnectionsSsh() {
   const navigate = useNavigate();
+  const flavor = desktopFlavorFromProtocol(window.location.protocol, import.meta.env.DEV);
+  // Remote releases publish no SSH runtime; the server refuses SSH setup there too.
   const showSshSetup =
     !!window.desktopBridge &&
-    isBetaFeatureEnabled(
-      SSH_HOSTS_BETA_FEATURE,
-      desktopFlavorFromProtocol(window.location.protocol, import.meta.env.DEV),
-    );
+    flavor !== "remote" &&
+    isBetaFeatureEnabled(SSH_HOSTS_BETA_FEATURE, flavor);
   return (
     <SettingsSection title="SSH">
       {showSshSetup ? <ConnectionsSshHosts /> : null}

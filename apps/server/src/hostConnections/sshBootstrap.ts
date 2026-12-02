@@ -1,4 +1,5 @@
 import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
 import type { Readable } from "node:stream";
 import { Schema } from "effect";
 import {
@@ -10,34 +11,50 @@ import {
 } from "@synara/contracts";
 import { sshRuntimeArch } from "@synara/shared/sshRuntime";
 import { quoteExternalMcpShellArgument } from "../externalMcp/shell";
+import { ensureLocalSshRuntime } from "./sshRuntime";
 import { SshHostDescriptor, type SshHostInput } from "./sshHost";
 import { collectSsh, spawnSsh, type SshRoute } from "./sshTransport";
 
 type BootstrapAction = "describe" | "enroll" | "invite" | "ensure";
 const FRAME = "SYNARA_SSH_V1 ";
 
-// Every action runs the runtime this desktop copied over SSH; the host's own Node/npm are unused.
+// Every action runs a runtime a desktop copied over SSH; the host's own Node/npm are unused.
 // A login shell keeps the PATH the user's provider CLIs (claude, codex) are installed on.
-const startHostScript = String.raw`
+// "ensure" prefers the caller's version and falls back to the one saved with the route, and
+// never restarts a server that is already running: that would stop its agents' work.
+export const startHostScript = String.raw`
 set -eu
 umask 077
 scope=$1
 version=$2
 port=$3
 action=$4
+fallback=$version
+[ $# -ge 5 ] && [ -n "$5" ] && fallback=$5
 
 [ "$(uname -s)" = Linux ] && command -v flock >/dev/null || exit 78
 
 root="$HOME/.synara-ssh/$scope"
 state="$root/state"
-runtime="$root/runtime/$version"
-node="$runtime/node/bin/node"
-cli="$runtime/cli/dist/index.mjs"
 mkdir -p "$state"
 exec 9>"$root/bootstrap.lock"
 flock -w 15 -x 9
 
-[ -f "$runtime/installed" ] && [ -x "$node" ] && [ -f "$cli" ] || exit 79
+installed() {
+  r="$root/runtime/$1"
+  [ -f "$r/installed" ] && [ -x "$r/node/bin/node" ] && [ -f "$r/cli/dist/index.mjs" ]
+}
+if installed "$version"; then
+  use=$version
+elif [ "$action" = ensure ] && installed "$fallback"; then
+  use=$fallback
+else
+  exit 79
+fi
+runtime="$root/runtime/$use"
+node="$runtime/node/bin/node"
+cli="$runtime/cli/dist/index.mjs"
+touch "$runtime/last-used"
 
 export SYNARA_REMOTE_CONNECTIONS=1
 export SYNARA_SSH_MANAGED_HOST=1
@@ -60,6 +77,7 @@ if ! ready; then
     --no-auto-bootstrap-project-from-cwd --ssh-forward-port "$port" \
     </dev/null >>"$root/server.log" 2>&1 9>&- &
   pid=$!
+  printf '%s\n' "$use" >"$root/server.version"
   for attempt in $(seq 1 25); do
     ready && break
     kill -0 "$pid" 2>/dev/null || exit 80
@@ -78,11 +96,16 @@ forward_ready || exit 80
 if [ "$action" = invite ]; then
   exec "$node" "$cli" --home-dir "$state" remote ssh-host --action invite
 fi
-printf 'SYNARA_SSH_V1 true\n'
+running=$(head -n 1 "$root/server.version" 2>/dev/null || true)
+case "$running" in *[!0-9A-Za-z.-]*) running= ;; esac
+[ -n "$running" ] && [ -d "$root/runtime/$running" ] && touch "$root/runtime/$running/last-used"
+installed "$version" && preferred=true || preferred=false
+printf 'SYNARA_SSH_V1 {"running":"%s","preferredInstalled":%s}\n' "$running" "$preferred"
 `;
 
 // Unpacks the archive streamed on stdin into a private staging folder, checks that its Node
-// runs here, then swaps it in. Keeps the newest older version: a running server may use it.
+// runs here, then swaps it in. Other versions are removed only after 14 days without use
+// (every start touches last-used) and never while the running server came from them.
 export const installRuntimeScript = String.raw`
 set -eu
 umask 077
@@ -107,11 +130,21 @@ tar -xzf - -C "$incoming" --no-same-owner
 rm -rf "$target"
 mv "$incoming" "$target"
 trap - EXIT
-touch "$target/installed"
-ls -1t "$root/runtime" | grep -v '^[.]' | grep -vxF "$version" | tail -n +2 |
-  while IFS= read -r old; do rm -rf "$root/runtime/$old"; done
+touch "$target/installed" "$target/last-used"
+running=$(head -n 1 "$root/server.version" 2>/dev/null || true)
+for dir in "$root"/runtime/*; do
+  [ -d "$dir" ] || continue
+  old=$(basename "$dir")
+  [ "$old" = "$version" ] || [ "$old" = "$running" ] && continue
+  if [ ! -e "$dir/last-used" ] || [ -n "$(find "$dir/last-used" -mtime +14 2>/dev/null)" ]; then
+    rm -rf "$dir"
+  fi
+done
 printf 'SYNARA_SSH_V1 true\n'
 `;
+
+/** Slow uplinks need time: the archive is copied once per version. */
+export const SSH_RUNTIME_UPLOAD_TIMEOUT_MS = 55 * 60_000;
 
 const EXIT_MESSAGES: Readonly<Record<number, string>> = {
   78: "The SSH host needs Linux with flock.",
@@ -145,13 +178,22 @@ export async function uploadSshRuntime(
   scopeKey: string,
   archive: string,
   signal: AbortSignal,
+  onProgress?: (doneBytes: number, totalBytes: number) => void,
 ): Promise<void> {
+  const { size } = await stat(archive);
+  const source = createReadStream(archive);
+  let sent = 0;
+  if (onProgress)
+    source.on("data", (chunk) => {
+      sent += chunk.length;
+      onProgress(sent, size);
+    });
   const result = await runSshScript(
     route,
     installRuntimeScript,
     [scopeKey, route.version],
-    createReadStream(archive),
-    15 * 60_000,
+    source,
+    SSH_RUNTIME_UPLOAD_TIMEOUT_MS,
     signal,
   );
   if (result !== true)
@@ -189,6 +231,8 @@ function runSshScript(
     });
     child.once("close", (code) => {
       deadline.removeEventListener("abort", abort);
+      // A host that exits before reading all of stdin leaves the source paused and open.
+      if (typeof stdin !== "string") stdin.destroy();
       if (deadline.aborted) {
         reject(error("SSH setup was cancelled or timed out."));
         return;
@@ -251,9 +295,34 @@ export async function provisionSshHost(options: {
   return invitation;
 }
 
-export async function ensureSshHost(route: SshRoute, scopeKey: string, signal: AbortSignal) {
-  if ((await runSshCommand(route, scopeKey, "ensure", undefined, signal)) !== true)
-    throw new Error("The runtime did not start on the SSH host.");
+const EnsureResult = Schema.Struct({ running: Schema.String, preferredInstalled: Schema.Boolean });
+
+/**
+ * Start (or reuse) the host's server, preferring `preferredVersion` when it is installed and
+ * falling back to the route's version. Reports whether the preferred version is installed so
+ * the caller can copy it for the next start.
+ */
+export async function ensureSshHost(
+  route: SshRoute,
+  scopeKey: string,
+  preferredVersion: string,
+  signal: AbortSignal,
+): Promise<typeof EnsureResult.Type> {
+  try {
+    return Schema.decodeUnknownSync(EnsureResult)(
+      await runSshScript(
+        route,
+        startHostScript,
+        [scopeKey, preferredVersion, String(route.port), "ensure", route.version],
+        "",
+        60_000,
+        signal,
+      ),
+    );
+  } catch (cause) {
+    if (cause instanceof WsRpcError) throw cause;
+    throw new Error("The runtime did not start on the SSH host.", { cause });
+  }
 }
 
 const probeScript = String.raw`
@@ -331,4 +400,46 @@ export async function probeSshHost(
   return missing.length > 0
     ? { kind: "ssh-probe", problem: "missing-tools", missing, ...facts }
     : { kind: "ssh-probe", ...facts };
+}
+
+export type SshRuntimeCopyPhase = "download" | "copy";
+
+/**
+ * Make sure the host has this route's runtime version: probe it, download the verified
+ * archive once on this desktop, and stream it over SSH. Safe to cancel; nothing is linked.
+ */
+export async function copySshRuntime(options: {
+  readonly route: SshRoute;
+  readonly scopeKey: string;
+  readonly stateDir: string;
+  readonly signal: AbortSignal;
+  readonly onProgress?: (
+    phase: SshRuntimeCopyPhase,
+    doneBytes: number,
+    totalBytes: number | undefined,
+  ) => void;
+}): Promise<void> {
+  const { route, scopeKey, signal, onProgress } = options;
+  const probe = await probeSshHost(route, scopeKey, signal);
+  if (probe.problem)
+    throw new WsRpcError({ message: "Check the SSH host again before setting it up." });
+  if (probe.installed) return;
+  const arch = sshRuntimeArch(probe.arch ?? "");
+  if (!arch) throw new WsRpcError({ message: "The SSH host’s CPU is not supported." });
+  onProgress?.("download", 0, undefined);
+  const archive = await ensureLocalSshRuntime({
+    stateDir: options.stateDir,
+    version: route.version,
+    arch,
+    signal,
+    ...(onProgress ? { onProgress: (done, total) => onProgress("download", done, total) } : {}),
+  });
+  onProgress?.("copy", 0, undefined);
+  await uploadSshRuntime(
+    route,
+    scopeKey,
+    archive,
+    signal,
+    onProgress ? (done, total) => onProgress("copy", done, total) : undefined,
+  );
 }

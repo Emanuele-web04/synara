@@ -30,6 +30,7 @@ const fixture = vi.hoisted(() => {
     sshProblem: undefined as string | undefined,
     sshHostPaired: false,
     sshSetupSucceeds: false,
+    sshCopyGate: null as Promise<void> | null,
   };
   const hostState = () => ({
     kind: "host-state" as const,
@@ -114,6 +115,18 @@ const fixture = vi.hoisted(() => {
             ...(state.sshProblem ? { problem: state.sshProblem } : {}),
             ...(state.sshProblem === "missing-tools" ? { missing: ["tar", "flock"] } : {}),
           };
+        case "copy-ssh-runtime":
+          if (state.sshCopyGate) await state.sshCopyGate;
+          return { kind: "ssh-runtime-ready" };
+        case "ssh-runtime-progress":
+          return state.sshCopyGate
+            ? {
+                kind: "ssh-runtime-progress",
+                phase: "copy",
+                doneBytes: 40 * 1024 * 1024,
+                totalBytes: 80 * 1024 * 1024,
+              }
+            : { kind: "ssh-runtime-progress", doneBytes: 0 };
         case "add-ssh-host":
           if (state.sshSetupSucceeds)
             return { kind: "paired", environmentId: "env_sandbox", hostId: "ssh-sandbox" };
@@ -356,6 +369,7 @@ beforeEach(() => {
   fixture.state.sshProblem = undefined;
   fixture.state.sshHostPaired = false;
   fixture.state.sshSetupSucceeds = false;
+  fixture.state.sshCopyGate = null;
   fixture.state.deviceRegistration = "ready";
   fixture.state.deviceRegistrationFailuresRemaining = 0;
   fixture.state.deviceRecoveryChecks = 0;
@@ -449,6 +463,27 @@ describe("Connections settings", () => {
     await dialog.getByRole("button", { name: "Try again" }).click();
     await expect.poll(() => fixture.connectHost.mock.calls.length).toBe(2);
     expect(setups()).toHaveLength(1);
+  });
+
+  it("shows the runtime copy's progress and copies before pairing", async () => {
+    let finishCopy!: () => void;
+    fixture.state.sshCopyGate = new Promise<void>((resolve) => {
+      finishCopy = resolve;
+    });
+    const dialog = await openAddSshHost();
+    await dialog.getByRole("button", { name: "Set up sandbox" }).click();
+
+    await expect.element(dialog.getByText("40 of 80 MB", { exact: true })).toBeVisible();
+    await expect
+      .element(dialog.getByRole("progressbar", { name: "Copying to host · 40 of 80 MB" }))
+      .toHaveAttribute("aria-valuenow", "50");
+    const operations = () => fixture.request.mock.calls.map(([request]) => request.operation);
+    expect(operations()).not.toContain("add-ssh-host");
+    finishCopy();
+    await expect.poll(() => operations()).toContain("add-ssh-host");
+    expect(operations().indexOf("copy-ssh-runtime")).toBeLessThan(
+      operations().indexOf("add-ssh-host"),
+    );
   });
 
   it("lists paired SSH hosts in the SSH card with their destination and status", async () => {

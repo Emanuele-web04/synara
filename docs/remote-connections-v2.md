@@ -52,7 +52,10 @@ registration, reachable endpoint and explicit device approval. The tested setup 
 Cloudflare tunnels. `--ssh-forward-port` exposes a loopback entry point for manually arranged
 SSH forwarding.
 
-### Desktop-managed SSH hosts (Beta and Synara Remote)
+### Desktop-managed SSH hosts (Beta)
+
+Synara Remote hides and refuses this flow: Remote releases build no server tarball, so they
+publish no SSH runtime to copy.
 
 In **Settings → Connections → SSH**, the **SSH hosts** card lists the SSH hosts this
 installation has paired. **Add host** opens a picker of the concrete aliases in `~/.ssh/config`
@@ -67,23 +70,34 @@ probe that changes nothing on the host and names one fix per problem: an unknown
 host key, failed authentication, an unreachable host, or a host that is not Linux on x64/arm64
 with glibc 2.31 or newer (Ubuntu 20.04, Debian 11 and later; musl distributions such as Alpine
 are not supported), or that lacks `tar`, `gzip`, `flock` or `mktemp`. **Copy Synara runtime**
-installs the runtime, and **Connect this Mac** opens the paired host in the window. If only
+copies the runtime with download and upload progress, and **Connect this Mac** links the host to your account, pairs it and opens it in the window. If only
 connecting fails, **Try again** reconnects without repeating setup.
 
 The host does not need Node.js, npm, a compiler or registry access. Each release publishes
-`synara-ssh-runtime-<version>-linux-<x64|arm64>.tar.gz` and its `.sha256`: the official
-Node binary and the CLI with Linux production dependencies, built in a Debian 11 image. The
-desktop downloads the archive matching its own version from that GitHub release once, checks
-it against the published SHA-256, caches it in its state directory, and streams it over SSH
-into `~/.synara-ssh/<scope>/runtime/<version>` for the SSH user, keeping one older version for
-a runtime that may still be running. Development builds have no published runtime; point
-`SYNARA_SSH_RUNTIME_DIR` at a folder of archives built with `scripts/build-ssh-runtime.ts`.
-The host still needs HTTPS access to the configured Synara account API to link itself, and
-provider CLIs and credentials are configured on it as needed.
+`synara-ssh-runtime-<version>-linux-<x64|arm64>.tar.gz` and its `.sha256`: the official Node
+binary for the release runner's exact Node version (checked against nodejs.org's SHASUMS256)
+and the CLI with Linux production dependencies, whose native modules are compiled in a
+Debian 11 image. The desktop downloads the archive matching its own version from that GitHub
+release, checks it against the published SHA-256 and caches it in its state directory. A
+verified cache is reused without the network, so adding further hosts works offline. The copy
+runs as its own step with download and upload progress, and may take up to 55 minutes on a
+slow uplink. It streams into `~/.synara-ssh/<scope>/runtime/<version>` for the SSH user.
+Development builds have no published runtime; point `SYNARA_SSH_RUNTIME_DIR` at a folder of
+archives built with `scripts/build-ssh-runtime.ts`. The host still needs HTTPS access to the
+configured Synara account API to link itself, and provider CLIs and credentials are
+configured on it as needed.
 
-Cancelling during the probe or the runtime copy stops setup with nothing linked. Once the
-host starts linking itself to your account, setup runs to completion even if the dialog is
-closed, so the account never holds a link whose key the host did not save.
+Reconnecting never restarts a server that is already running, because that would stop its
+agents' work. When no server is running, the host starts the connecting desktop's runtime
+version if it is installed, and otherwise the version saved when the host was added. After a
+desktop update, reconnecting copies the new version in the background, so the next start uses
+it. Every start marks its version as used. Installing a version removes other versions only
+after 14 days without use, and never the version the running server came from.
+
+Cancelling during the probe or the runtime copy stops setup with nothing linked; setup also
+checks for cancellation right before linking starts. Once the host starts linking itself to
+your account, setup runs to completion even if the dialog is closed, so the account never
+holds a link whose key the host did not save.
 
 Synara keeps the SSH alias on the controlling installation. The runtime binds
 its administrative and Remote v2 ports to loopback and uses authenticated

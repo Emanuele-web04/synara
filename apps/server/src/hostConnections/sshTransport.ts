@@ -17,6 +17,8 @@ export function sshControllerEnabled(config: Pick<ServerConfigShape, "host" | "p
   return (
     isServerBetaFeatureEnabled(SSH_HOSTS_BETA_FEATURE) &&
     SERVER_DESKTOP_FLAVOR !== "unknown" &&
+    // Remote releases do not build the server tarball, so they publish no SSH runtime.
+    SERVER_DESKTOP_FLAVOR !== "remote" &&
     isLoopbackHost(config.host) &&
     config.publicUrl === undefined
   );

@@ -1,12 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sshRuntimeAssetName } from "@synara/shared/sshRuntime";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { glibcSupported, installRuntimeScript } from "./sshBootstrap";
+import { glibcSupported, installRuntimeScript, startHostScript } from "./sshBootstrap";
 import { ensureLocalSshRuntime, readPublishedSha256 } from "./sshRuntime";
 
 const sha256 = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
@@ -29,15 +29,49 @@ describe("ensureLocalSshRuntime", () => {
     const fetchMock = vi.fn(async (url: string) =>
       url.endsWith(".sha256")
         ? new Response(`${sha256(archive)}  ${asset}\n`)
-        : new Response(archive),
+        : new Response(archive, { headers: { "content-length": String(archive.byteLength) } }),
     );
     vi.stubGlobal("fetch", fetchMock);
     const options = { stateDir: root, version: "1.8.0", arch: "x64" as const };
 
-    const file = await ensureLocalSshRuntime({ ...options, signal: AbortSignal.timeout(5_000) });
+    const progress = vi.fn();
+    const file = await ensureLocalSshRuntime({
+      ...options,
+      signal: AbortSignal.timeout(5_000),
+      onProgress: progress,
+    });
     expect(await readFile(file)).toEqual(archive);
-    await ensureLocalSshRuntime({ ...options, signal: AbortSignal.timeout(5_000) });
-    expect(fetchMock.mock.calls.filter(([url]) => !url.endsWith(".sha256"))).toHaveLength(1);
+    expect(progress).toHaveBeenLastCalledWith(archive.byteLength, archive.byteLength);
+    // A verified cache needs no network at all, so offline desktops can still set up hosts.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Promise.reject(new Error("offline"))),
+    );
+    await expect(
+      ensureLocalSshRuntime({ ...options, signal: AbortSignal.timeout(5_000) }),
+    ).resolves.toBe(file);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a shared download running for the callers that did not cancel", async () => {
+    const release = Promise.withResolvers<void>();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.endsWith(".sha256")) return new Response(`${sha256(archive)}  ${asset}\n`);
+        await release.promise;
+        init?.signal?.throwIfAborted();
+        return new Response(archive);
+      }),
+    );
+    const options = { stateDir: root, version: "1.8.0", arch: "x64" as const };
+    const first = new AbortController();
+    const cancelled = ensureLocalSshRuntime({ ...options, signal: first.signal });
+    const kept = ensureLocalSshRuntime({ ...options, signal: AbortSignal.timeout(5_000) });
+    first.abort();
+    await expect(cancelled).rejects.toBeDefined();
+    release.resolve();
+    expect(await readFile(await kept)).toEqual(archive);
   });
 
   it("rejects an archive that does not match its checksum and keeps nothing", async () => {
@@ -145,21 +179,73 @@ describe("installRuntimeScript", () => {
     }
   }
 
-  it("installs the archive, marks it installed and keeps one older version", async () => {
+  it("installs the archive and prunes only versions unused for 14 days", async () => {
     const archive = await packRuntime("#!/bin/sh\nexit 0\n");
-    for (const version of ["1.0.0", "1.1.0", "1.2.0"]) {
-      const result = await install(version, archive);
-      expect(result.stdout.trim()).toBe("SYNARA_SSH_V1 true");
-      await new Promise((resolve) => setTimeout(resolve, 1_100));
-    }
     const runtime = join(root, "home", ".synara-ssh", "scope", "runtime");
-    expect((await readdir(runtime)).toSorted()).toEqual(["1.1.0", "1.2.0"]);
-    expect(await readdir(join(runtime, "1.2.0"))).toContain("installed");
+    for (const version of ["1.0.0", "1.1.0", "1.2.0"])
+      expect((await install(version, archive)).stdout.trim()).toBe("SYNARA_SSH_V1 true");
+    // 1.0.0 went unused for 20 days; 1.1.0 is just as old but its server is still running.
+    const stale = new Date(Date.now() - 20 * 86_400_000);
+    for (const version of ["1.0.0", "1.1.0"])
+      await utimes(join(runtime, version, "last-used"), stale, stale);
+    await writeFile(join(root, "home", ".synara-ssh", "scope", "server.version"), "1.1.0\n");
+
+    expect((await install("1.3.0", archive)).stdout.trim()).toBe("SYNARA_SSH_V1 true");
+    expect((await readdir(runtime)).toSorted()).toEqual(["1.1.0", "1.2.0", "1.3.0"]);
+    expect(await readdir(join(runtime, "1.3.0"))).toEqual(
+      expect.arrayContaining(["installed", "last-used"]),
+    );
   });
 
   it("refuses a runtime whose Node cannot run on the host and leaves no partial install", async () => {
     const result = await install("1.0.0", await packRuntime("#!/bin/sh\nexit 1\n"));
     expect(result.code).toBe(82);
     expect(await readdir(join(root, "home", ".synara-ssh", "scope", "runtime"))).toEqual([]);
+  });
+});
+
+describe("startHostScript ensure", () => {
+  // A stand-in runtime whose node answers every call successfully: status reports ready.
+  async function fakeRuntime(home: string, version: string) {
+    const runtime = join(home, ".synara-ssh", "scope", "runtime", version);
+    await mkdir(join(runtime, "node", "bin"), { recursive: true });
+    await mkdir(join(runtime, "cli", "dist"), { recursive: true });
+    await writeFile(join(runtime, "node", "bin", "node"), "#!/bin/sh\nexit 0\n");
+    await chmod(join(runtime, "node", "bin", "node"), 0o755);
+    await writeFile(join(runtime, "cli", "dist", "index.mjs"), "");
+    await writeFile(join(runtime, "installed"), "");
+  }
+
+  async function ensure(preferred: string, fallback: string) {
+    const home = join(root, "home");
+    const bin = join(root, "bin");
+    await mkdir(bin, { recursive: true });
+    await writeFile(join(bin, "flock"), "#!/bin/sh\nexit 0\n");
+    await writeFile(join(bin, "uname"), "#!/bin/sh\necho Linux\n");
+    await chmod(join(bin, "flock"), 0o755);
+    await chmod(join(bin, "uname"), 0o755);
+    const stdout = execFileSync(
+      "sh",
+      ["-c", startHostScript, "synara-ssh", "scope", preferred, "50000", "ensure", fallback],
+      { env: { HOME: home, PATH: `${bin}:/usr/bin:/bin` }, encoding: "utf8" },
+    );
+    return JSON.parse(stdout.trim().replace(/^SYNARA_SSH_V1 /, "")) as unknown;
+  }
+
+  it("falls back to the route's version and reports the desktop's version as missing", async () => {
+    const home = join(root, "home");
+    await fakeRuntime(home, "1.0.0");
+    await mkdir(join(home, ".synara-ssh", "scope"), { recursive: true });
+    await writeFile(join(home, ".synara-ssh", "scope", "server.version"), "1.0.0\n");
+
+    expect(await ensure("1.1.0", "1.0.0")).toEqual({
+      running: "1.0.0",
+      preferredInstalled: false,
+    });
+    await fakeRuntime(home, "1.1.0");
+    expect(await ensure("1.1.0", "1.0.0")).toEqual({
+      running: "1.0.0",
+      preferredInstalled: true,
+    });
   });
 });

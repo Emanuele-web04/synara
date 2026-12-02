@@ -30,9 +30,11 @@ import {
 import { Input } from "../ui/input";
 import { Spinner } from "../ui/spinner";
 import { StatusDot } from "../ui/status-chip";
+import { UsageProgressTrack } from "../UsageProgressTrack";
 import { SettingsListRow } from "./SettingsPanelPrimitives";
 
 type SshProbe = Extract<RemoteAccessResult, { kind: "ssh-probe" }>;
+type CopyProgress = Extract<RemoteAccessResult, { kind: "ssh-runtime-progress" }>;
 type StepId = "connect" | "check" | "install" | "open";
 type StepState = "pending" | "active" | "done" | "failed";
 
@@ -47,7 +49,12 @@ interface Failure {
 
 type Phase =
   | { readonly kind: "choose" }
-  | { readonly kind: "running"; readonly step: StepId; readonly probe?: SshProbe }
+  | {
+      readonly kind: "running";
+      readonly step: StepId;
+      readonly probe?: SshProbe;
+      readonly progress?: CopyProgress;
+    }
   | {
       readonly kind: "failed";
       readonly failure: Failure;
@@ -264,12 +271,38 @@ function SshHostDialog({ onClose }: { readonly onClose: () => void }) {
     return controller;
   };
 
+  /** Copy the runtime, polling its progress so a long upload visibly moves. */
+  const copyRuntime = async (target: string, signal: AbortSignal, probe: SshProbe) => {
+    const poll = window.setInterval(() => {
+      void callRemoteAccess({ operation: "ssh-runtime-progress", alias: target }, { signal })
+        .then((progress) => {
+          if (signal.aborted || progress.kind !== "ssh-runtime-progress" || !progress.phase) return;
+          setPhase((current) =>
+            current.kind === "running" && current.step === "install"
+              ? { kind: "running", step: "install", probe, progress }
+              : current,
+          );
+        })
+        .catch(() => {});
+    }, 1_000);
+    try {
+      return await callRemoteAccess({ operation: "copy-ssh-runtime", alias: target }, { signal });
+    } finally {
+      window.clearInterval(poll);
+    }
+  };
+
   /** Connect this window to a paired host. Retried alone when only this step failed. */
-  const openHost = async (hostId: string, controller: AbortController, probe?: SshProbe) => {
+  const openHost = async (
+    hostId: string,
+    controller: AbortController,
+    probe?: SshProbe,
+    alreadyOpening = false,
+  ) => {
     const { signal } = controller;
     const fallback = t("settings:sshSetupFailed");
     try {
-      setPhase({ kind: "running", step: "open", ...(probe ? { probe } : {}) });
+      if (!alreadyOpening) setPhase({ kind: "running", step: "open", ...(probe ? { probe } : {}) });
       const hostsApi = readHostsApi();
       if (!hostsApi) throw new Error(fallback);
       const connection = await hostsApi.connect({ hostId });
@@ -321,6 +354,11 @@ function SshHostDialog({ onClose }: { readonly onClose: () => void }) {
 
       step = "install";
       setPhase({ kind: "running", step, probe });
+      const copied = await copyRuntime(alias, signal, probed);
+      if (copied.kind !== "ssh-runtime-ready") throw new Error(fallback);
+
+      step = "open";
+      setPhase({ kind: "running", step, probe });
       const paired = await callRemoteAccess({ operation: "add-ssh-host", alias }, { signal });
       if (paired.kind !== "paired") throw new Error(fallback);
       hostId = paired.hostId;
@@ -337,7 +375,7 @@ function SshHostDialog({ onClose }: { readonly onClose: () => void }) {
       if (run.current === controller) run.current = null;
       return;
     }
-    await openHost(hostId, controller, probe);
+    await openHost(hostId, controller, probe, true);
   };
 
   const retry = () => {
@@ -578,6 +616,7 @@ function SshSetupSteps({
     return phase.kind === "failed" ? "failed" : "active";
   };
   const hostFacts = [probe?.osName, probe?.arch].filter(Boolean).join(" · ");
+  const copy = copyProgressLabel(phase.kind === "running" ? phase.progress : undefined, t);
   const label: Record<StepId, string> = {
     connect: t("settings:sshStepConnect"),
     check: t("settings:sshStepCheck"),
@@ -607,7 +646,24 @@ function SshSetupSteps({
                 {step === "check" && state === "done" && hostFacts ? (
                   <span className="shrink-0 text-ui-sm text-muted-foreground">{hostFacts}</span>
                 ) : null}
+                {step === "install" && state === "active" && copy ? (
+                  <span
+                    className="shrink-0 text-ui-sm text-muted-foreground tabular-nums"
+                    title={copy.label}
+                  >
+                    {copy.short}
+                  </span>
+                ) : null}
               </div>
+              {step === "install" && state === "active" && copy?.percent !== undefined ? (
+                <UsageProgressTrack
+                  label={copy.label}
+                  remainingPercent={copy.percent}
+                  className="h-1"
+                  fillClassName="bg-foreground"
+                  markerClassName=""
+                />
+              ) : null}
               {step === "install" && state === "active" && !probe?.installed ? (
                 <p className="text-ui-sm text-muted-foreground">
                   {t("settings:sshStepInstallNote", { value0: computerNoun })}
@@ -623,6 +679,28 @@ function SshSetupSteps({
       })}
     </ol>
   );
+}
+
+const MEGABYTE = 1024 * 1024;
+
+/** "12 of 61 MB" beside the step and "Downloading · 12 of 61 MB" for the bar's name. */
+function copyProgressLabel(
+  progress: CopyProgress | undefined,
+  t: ReturnType<typeof useTranslation>["t"],
+): { readonly short: string; readonly label: string; readonly percent?: number } | undefined {
+  if (!progress?.phase) return undefined;
+  const phaseLabel =
+    progress.phase === "download" ? t("settings:sshCopyDownloading") : t("settings:sshCopyCopying");
+  if (!progress.totalBytes) return { short: phaseLabel, label: phaseLabel };
+  const amount = t("settings:sshCopyAmount", {
+    value0: Math.round(progress.doneBytes / MEGABYTE),
+    value1: Math.max(1, Math.round(progress.totalBytes / MEGABYTE)),
+  });
+  return {
+    short: amount,
+    label: t("settings:sshCopyProgress", { value0: phaseLabel, value1: amount }),
+    percent: (progress.doneBytes / progress.totalBytes) * 100,
+  };
 }
 
 function StepMark({ state }: { state: StepState }): ReactNode {

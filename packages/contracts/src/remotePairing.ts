@@ -87,6 +87,9 @@ export type SshProbeProblem = typeof SshProbeProblem.Type;
 export const RemoteAccessRequest = Schema.Union([
   Schema.Struct({ operation: Schema.Literal("add-ssh-host"), alias: SshHostAlias }),
   Schema.Struct({ operation: Schema.Literal("probe-ssh-host"), alias: SshHostAlias }),
+  /** Download (once) and copy this desktop's runtime to the host. Long-running; cancellable. */
+  Schema.Struct({ operation: Schema.Literal("copy-ssh-runtime"), alias: SshHostAlias }),
+  Schema.Struct({ operation: Schema.Literal("ssh-runtime-progress"), alias: SshHostAlias }),
   Schema.Struct({
     operation: Schema.Literal("list-ssh-aliases"),
     /** Resolve only these aliases (the hosts a settings card shows) instead of every one. */
@@ -134,6 +137,14 @@ export const RemoteAccessInput = Schema.Struct({ request: RemoteAccessRequest })
 
 export const RemoteAccessResult = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("ssh-aliases"), hosts: Schema.Array(SshHostEntry) }),
+  Schema.Struct({ kind: Schema.Literal("ssh-runtime-ready") }),
+  Schema.Struct({
+    kind: Schema.Literal("ssh-runtime-progress"),
+    /** Absent when no copy is running for this host. */
+    phase: Schema.optional(Schema.Literals(["download", "copy"])),
+    doneBytes: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+    totalBytes: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  }),
   Schema.Struct({
     kind: Schema.Literal("ssh-probe"),
     /** Set when the host cannot be set up yet. */

@@ -14,9 +14,13 @@ import { desktopFlavorFromBundleId } from "@synara/shared/betaFeatures";
 import { version as serverVersion } from "../../package.json" with { type: "json" };
 import { Effect } from "effect";
 import { SERVER_DESKTOP_FLAVOR } from "../betaFeatureGate";
-import { probeSshHost, provisionSshHost, uploadSshRuntime } from "../hostConnections/sshBootstrap";
-import { ensureLocalSshRuntime } from "../hostConnections/sshRuntime";
-import { sshRuntimeArch } from "@synara/shared/sshRuntime";
+import {
+  copySshRuntime,
+  probeSshHost,
+  provisionSshHost,
+  type SshRuntimeCopyPhase,
+} from "../hostConnections/sshBootstrap";
+
 import {
   forgetSshRoute,
   listSshHosts,
@@ -66,11 +70,18 @@ export type RemoteAccessManagement = (
 
 const DEVICE_RECOVERY_TTL_MS = 5 * 60_000;
 
+interface SshCopyProgress {
+  phase?: SshRuntimeCopyPhase;
+  doneBytes: number;
+  totalBytes?: number | undefined;
+}
+
 export function makeRemoteAccessManagement(
   options: RemoteAccessManagementOptions,
 ): RemoteAccessManagement {
   const pairing = new Map<string, { lifetime: AbortController; settled: Promise<void> }>();
   const sshSetups = new Set<string>();
+  const sshCopies = new Map<string, SshCopyProgress>();
   const previews = new Map<
     string,
     { bundle: RemotePairingBundle; binding: string; deviceJkt: string }
@@ -119,6 +130,40 @@ export function makeRemoteAccessManagement(
       if (!sshControllerEnabled(options.config)) throw new Error("Desktop SSH is unavailable.");
       const scopeKey = sshScopeKey(binding, SERVER_DESKTOP_FLAVOR);
       return probeSshHost(newSshRoute(request.alias, scopeKey, serverVersion), scopeKey, signal);
+    }
+    if (request.operation === "ssh-runtime-progress") {
+      const progress = sshCopies.get(JSON.stringify([JSON.stringify(binding), request.alias]));
+      return {
+        kind: "ssh-runtime-progress",
+        ...(progress?.phase ? { phase: progress.phase } : {}),
+        doneBytes: progress?.doneBytes ?? 0,
+        ...(progress?.totalBytes !== undefined ? { totalBytes: progress.totalBytes } : {}),
+      };
+    }
+    if (request.operation === "copy-ssh-runtime") {
+      if (!sshControllerEnabled(options.config)) throw new Error("Desktop SSH is unavailable.");
+      const key = JSON.stringify([JSON.stringify(binding), request.alias]);
+      if (sshCopies.has(key))
+        throw new WsRpcError({ message: "The runtime is already being copied to this host." });
+      const progress: SshCopyProgress = { doneBytes: 0 };
+      sshCopies.set(key, progress);
+      try {
+        const scopeKey = sshScopeKey(binding, SERVER_DESKTOP_FLAVOR);
+        await copySshRuntime({
+          route: newSshRoute(request.alias, scopeKey, serverVersion),
+          scopeKey,
+          stateDir: options.config.stateDir,
+          signal,
+          onProgress: (phase, doneBytes, totalBytes) => {
+            progress.phase = phase;
+            progress.doneBytes = doneBytes;
+            progress.totalBytes = totalBytes;
+          },
+        });
+      } finally {
+        sshCopies.delete(key);
+      }
+      return { kind: "ssh-runtime-ready" };
     }
     if (request.operation === "device-info" || request.operation === "redeem-code")
       assertRecoveryGeneration(generation);
@@ -311,24 +356,15 @@ export function makeRemoteAccessManagement(
         sshRoute = newSshRoute(request.alias, scopeKey, serverVersion);
         sshSetups.add(key);
         try {
-          // Checking and copying the runtime can be cancelled: nothing is linked yet.
-          const probe = await probeSshHost(sshRoute, scopeKey, signal);
-          if (probe.problem)
-            throw new WsRpcError({ message: "Check the SSH host again before setting it up." });
-          const arch = sshRuntimeArch(probe.arch ?? "");
-          if (!arch) throw new WsRpcError({ message: "The SSH host’s CPU is not supported." });
-          if (!probe.installed)
-            await uploadSshRuntime(
-              sshRoute,
-              scopeKey,
-              await ensureLocalSshRuntime({
-                stateDir: options.config.stateDir,
-                version: serverVersion,
-                arch,
-                signal,
-              }),
-              signal,
-            );
+          // Checking and copying the runtime can be cancelled: nothing is linked yet. The
+          // dialog copies it first (copy-ssh-runtime), so this is normally a quick probe.
+          await copySshRuntime({
+            route: sshRoute,
+            scopeKey,
+            stateDir: options.config.stateDir,
+            signal,
+          });
+          signal.throwIfAborted();
           // From enrollment on, a cancelled request must not stop halfway: the account
           // would hold a host link whose key the host never saved. Run to completion.
           bundle = await provisionSshHost({

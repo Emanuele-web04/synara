@@ -289,9 +289,15 @@ import {
 } from "./remoteSessions/sessionRegistry";
 import { HostConnectionRegistryService } from "./hostConnections/registry";
 import { makeHostConnectionsPort } from "./hostConnections/port";
-import { ensureSshHost } from "./hostConnections/sshBootstrap";
+import {
+  copySshRuntime,
+  ensureSshHost,
+  SSH_RUNTIME_UPLOAD_TIMEOUT_MS,
+} from "./hostConnections/sshBootstrap";
+import { version as serverVersion } from "../package.json" with { type: "json" };
 import {
   readSshRoute,
+  writeSshRoute,
   sshControllerEnabled,
   sshRouteFile,
   sshScopeKey,
@@ -1360,6 +1366,7 @@ const makeWsRpcHandlersLayer = () =>
           organizationId: credentials.organizationId,
         };
       };
+      const sshRuntimeUpgrades = new Set<string>();
       const hostConnections = makeHostConnectionsPort({
         accountSession,
         registry: hostConnectionRegistry,
@@ -1374,8 +1381,27 @@ const makeWsRpcHandlersLayer = () =>
             sshRouteFile(config.secretsDir, binding, host.environmentId),
           );
           if (!route) throw new Error("Add the SSH alias on this desktop to connect.");
-          if (signal)
-            await ensureSshHost(route, sshScopeKey(binding, SERVER_DESKTOP_FLAVOR), signal);
+          if (signal) {
+            const scopeKey = sshScopeKey(binding, SERVER_DESKTOP_FLAVOR);
+            const routeFile = sshRouteFile(config.secretsDir, binding, host.environmentId);
+            const started = await ensureSshHost(route, scopeKey, serverVersion, signal);
+            // A desktop update copies its runtime in the background; the next start uses it.
+            // A server that is already running keeps running whatever version started it.
+            if (!started.preferredInstalled && !sshRuntimeUpgrades.has(routeFile)) {
+              sshRuntimeUpgrades.add(routeFile);
+              const upgraded = { ...route, version: serverVersion };
+              void copySshRuntime({
+                route: upgraded,
+                scopeKey,
+                stateDir: config.stateDir,
+                signal: AbortSignal.timeout(SSH_RUNTIME_UPLOAD_TIMEOUT_MS),
+              })
+                .then(() => writeSshRoute(routeFile, upgraded))
+                .catch(() => {})
+                .finally(() => sshRuntimeUpgrades.delete(routeFile));
+            } else if (started.preferredInstalled && route.version !== serverVersion)
+              await writeSshRoute(routeFile, { ...route, version: serverVersion });
+          }
           return route;
         },
         setDesired: async (hostId, desired) => {

@@ -3,7 +3,7 @@
 //          the SHA-256 published with the same GitHub release, and caches it so each version
 //          downloads once. The archive is then copied to SSH hosts, which never download it.
 // Layer: Desktop-managed SSH hosts
-// Exports: ensureLocalSshRuntime, readPublishedSha256
+// Exports: ensureLocalSshRuntime, readPublishedSha256, SshRuntimeProgress
 
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
@@ -19,7 +19,7 @@ import {
   sshRuntimeReleaseUrl,
 } from "@synara/shared/sshRuntime";
 
-const inflight = new Map<string, Promise<string>>();
+const inflight = new Map<string, SharedDownload>();
 
 /** `sha256sum` format: the first token is the hex digest. */
 export function readPublishedSha256(text: string): string | undefined {
@@ -45,24 +45,33 @@ async function fetchOk(url: string, signal: AbortSignal): Promise<Response> {
   return response;
 }
 
+export type SshRuntimeProgress = (doneBytes: number, totalBytes: number | undefined) => void;
+
+/** A cached archive is trusted only while it still hashes to the digest recorded when it was verified. */
+async function verifiedCache(file: string): Promise<boolean> {
+  try {
+    const recorded = readPublishedSha256(await readFile(`${file}.sha256`, "utf8"));
+    return recorded !== undefined && (await fileSha256(file)) === recorded;
+  } catch {
+    return false;
+  }
+}
+
 async function download(
   file: string,
   version: string,
   arch: SshRuntimeArch,
   signal: AbortSignal,
+  progress: Set<SshRuntimeProgress>,
 ): Promise<string> {
   const asset = sshRuntimeAssetName(version, arch);
   const url = sshRuntimeReleaseUrl(version, asset);
   const expected = readPublishedSha256(await (await fetchOk(`${url}.sha256`, signal)).text());
   if (!expected) throw new Error("The published runtime checksum is malformed.");
-  try {
-    const verified = (await readFile(`${file}.sha256`, "utf8")).trim();
-    if (verified === expected && (await fileSha256(file)) === expected) return file;
-  } catch {
-    // Not cached yet, or the cache is incomplete: download it again.
-  }
   const response = await fetchOk(url, signal);
   if (!response.body) throw new Error("The runtime download returned no data.");
+  const length = Number(response.headers.get("content-length"));
+  const total = Number.isSafeInteger(length) && length > 0 ? length : undefined;
   const partial = `${file}.partial`;
   const hash = createHash("sha256");
   let bytes = 0;
@@ -74,6 +83,7 @@ async function download(
         return;
       }
       hash.update(chunk);
+      for (const report of progress) report(bytes, total);
       callback(null, chunk);
     },
   });
@@ -94,33 +104,60 @@ async function download(
   }
 }
 
+interface SharedDownload {
+  readonly task: Promise<string>;
+  readonly controller: AbortController;
+  readonly progress: Set<SshRuntimeProgress>;
+  waiters: number;
+}
+
 /**
  * Path to a verified runtime archive for this desktop version and the host's architecture.
- * `SYNARA_SSH_RUNTIME_DIR` points at a folder of locally built archives for development
- * builds, which have no published release.
+ * A verified cache is used without the network. Concurrent callers share one download that
+ * stops only when every caller has gone. `SYNARA_SSH_RUNTIME_DIR` points at a folder of
+ * locally built archives for development builds, which have no published release.
  */
 export async function ensureLocalSshRuntime(options: {
   readonly stateDir: string;
   readonly version: string;
   readonly arch: SshRuntimeArch;
   readonly signal: AbortSignal;
+  readonly onProgress?: SshRuntimeProgress;
 }): Promise<string> {
   const asset = sshRuntimeAssetName(options.version, options.arch);
   const localDir = process.env.SYNARA_SSH_RUNTIME_DIR?.trim();
   if (localDir) {
     const file = join(localDir, asset);
-    const expected = readPublishedSha256(await readFile(`${file}.sha256`, "utf8").catch(() => ""));
-    if (!expected || (await fileSha256(file).catch(() => "")) !== expected)
+    if (!(await verifiedCache(file)))
       throw new Error(`The local SSH runtime ${asset} is missing or fails its SHA-256 check.`);
     return file;
   }
   const directory = join(options.stateDir, "ssh-runtime", options.version);
   const file = join(directory, asset);
-  const pending = inflight.get(file);
-  if (pending) return pending;
-  const task = mkdir(directory, { recursive: true, mode: 0o700 })
-    .then(() => download(file, options.version, options.arch, options.signal))
-    .finally(() => inflight.delete(file));
-  inflight.set(file, task);
-  return task;
+  if (await verifiedCache(file)) return file;
+  options.signal.throwIfAborted();
+  let shared = inflight.get(file);
+  if (!shared) {
+    const controller = new AbortController();
+    const progress = new Set<SshRuntimeProgress>();
+    const task = mkdir(directory, { recursive: true, mode: 0o700 })
+      .then(() => download(file, options.version, options.arch, controller.signal, progress))
+      .finally(() => inflight.delete(file));
+    shared = { task, controller, progress, waiters: 0 };
+    inflight.set(file, shared);
+  }
+  const current = shared;
+  current.waiters += 1;
+  if (options.onProgress) current.progress.add(options.onProgress);
+  const { promise: cancelled, reject } = Promise.withResolvers<never>();
+  const leave = () => reject(options.signal.reason ?? new Error("Runtime download cancelled."));
+  options.signal.addEventListener("abort", leave, { once: true });
+  try {
+    return await Promise.race([current.task, cancelled]);
+  } finally {
+    options.signal.removeEventListener("abort", leave);
+    if (options.onProgress) current.progress.delete(options.onProgress);
+    current.waiters -= 1;
+    if (current.waiters === 0 && options.signal.aborted) current.controller.abort();
+  }
 }
