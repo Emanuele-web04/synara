@@ -7082,6 +7082,7 @@ await agent("Draft the spec", { label: "delta-agent", phase: "Two" });
           options: [
             { id: "auto", label: "Auto (Claude Code)", isDefault: true },
             { id: "200k", label: "200k" },
+            { id: "400k", label: "400k" },
             { id: "1m", label: "1M" },
           ],
         },

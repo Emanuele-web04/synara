@@ -69,6 +69,7 @@ export interface ContextWindowMeterDisplay {
 
 const KNOWN_CONTEXT_WINDOW_MAX_TOKENS = {
   "200k": 200_000,
+  "400k": 400_000,
   "1m": 1_000_000,
 } as const;
 
