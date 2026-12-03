@@ -143,6 +143,7 @@ const isStaleNativeSessionLoadError = (
   error.reason === "resume-state-unavailable";
 
 export interface ProviderServiceLiveOptions {
+  readonly codexImportHome?: string;
   readonly canonicalEventLogPath?: string;
   readonly canonicalEventLogger?: EventNdjsonLogger;
   readonly runtimeIdleStopMs?: number;
@@ -257,6 +258,9 @@ const ImportExternalThreadInput = Schema.Struct({
   providerOptions: Schema.optional(ProviderStartOptions),
   runtimeMode: RuntimeMode,
   sourceProviderInstanceId: Schema.optional(ProviderInstanceId),
+  codexImportSource: Schema.optional(
+    Schema.Struct({ home: Schema.String, rolloutPath: Schema.String }),
+  ),
 });
 
 type StopRuntimeSession = NonNullable<ProviderServiceShape["stopRuntimeSession"]>;
@@ -327,6 +331,7 @@ function toRuntimePayloadFromSession(
   extra?: {
     readonly modelSelection?: unknown;
     readonly providerOptions?: unknown;
+    readonly codexImportHome?: string;
     readonly enableComputerControl?: boolean;
     readonly autoApproveSynaraTools?: boolean;
     /** Extra folders of a multi-folder project, so recovery restarts with the same grant. */
@@ -365,6 +370,7 @@ function toRuntimePayloadFromSession(
           Schema.is(ProviderStartOptions)(extra?.providerOptions)
             ? extra.providerOptions
             : undefined,
+          extra?.codexImportHome,
         )
       : undefined;
   return {
@@ -660,10 +666,11 @@ function prepareContinuationIdentityForCompatibility(input: {
   readonly providerOptions: ProviderStartOptions | undefined;
   readonly persistedIdentity: string | undefined;
   readonly explicitResume?: boolean;
+  readonly codexImportHome?: string;
 }) {
   return Effect.tryPromise({
     try: () =>
-      input.explicitResume
+      input.explicitResume && !input.codexImportHome
         ? prepareProviderContinuationIdentityForExplicitResume(
             input.provider,
             input.providerOptions,
@@ -672,6 +679,7 @@ function prepareContinuationIdentityForCompatibility(input: {
             input.provider,
             input.providerOptions,
             input.persistedIdentity,
+            input.codexImportHome,
           ),
     catch: (cause) =>
       toValidationError(
@@ -1087,6 +1095,16 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             ),
         ),
       );
+    // Storage comes from the persisted server binding, never from a resume request.
+    const codexImportHomeForBinding = (binding: ProviderRuntimeBinding | undefined) => {
+      if (binding?.provider !== "codex") return undefined;
+      const identity = parseCodexSharedContinuationIdentity(
+        readPersistedContinuationIdentity(binding.runtimePayload),
+      );
+      return identity?.version === 2 && identity.privateImport
+        ? options?.codexImportHome
+        : undefined;
+    };
     const ensureProviderEnabled = (provider: ProviderKind, operation: string) =>
       options?.providerIsEnabled
         ? options.providerIsEnabled(provider).pipe(
@@ -1706,6 +1724,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
         readonly lifecycleGeneration?: string;
         readonly modelSelection?: unknown;
         readonly providerOptions?: unknown;
+        readonly codexImportHome?: string;
         readonly enableComputerControl?: boolean;
         readonly autoApproveSynaraTools?: boolean;
         readonly additionalDirectories?: ReadonlyArray<string>;
@@ -2643,6 +2662,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                   }
                 : {}),
             });
+            const codexImportHome = codexImportHomeForBinding(binding);
             const currentContinuationIdentity =
               hasPersistedResumeCursor && binding.provider === resolved.instance.driver
                 ? yield* prepareContinuationIdentityForCompatibility({
@@ -2650,6 +2670,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                     provider: resolved.instance.driver,
                     providerOptions: resolved.providerOptions,
                     persistedIdentity: readPersistedContinuationIdentity(binding.runtimePayload),
+                    ...(codexImportHome ? { codexImportHome } : {}),
                   })
                 : undefined;
             const canReusePersistedResumeCursor =
@@ -2776,6 +2797,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 ? { additionalDirectories: persistedAdditionalDirectories }
                 : {}),
               ...(canReusePersistedResumeCursor ? { resumeCursor: binding.resumeCursor } : {}),
+              ...(codexImportHome ? { codexImportHome } : {}),
               ...(expectedCodexContinuationGeneration
                 ? { expectedCodexContinuationGeneration }
                 : {}),
@@ -2812,6 +2834,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 ...(persistedAutoApproveSynaraTools ? { autoApproveSynaraTools: true } : {}),
                 additionalDirectories: persistedAdditionalDirectories,
                 launchOptionsAuthoritative: true,
+                ...(codexImportHome ? { codexImportHome } : {}),
               }).pipe(
                 Effect.andThen(
                   requiresCredentialRotation
@@ -3321,6 +3344,10 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 outcomeOptions?.startFreshForAccountHandoff === true &&
                 persistedBinding?.provider === resolved.instance.driver &&
                 persistedProviderInstanceId !== resolved.instance.instanceId;
+              const codexImportHome =
+                resolved.instance.driver === "codex"
+                  ? codexImportHomeForBinding(persistedBinding)
+                  : undefined;
               const hasExplicitResumeCursor = input.resumeCursor !== undefined;
               const currentContinuationIdentity =
                 !freshAccountHandoff &&
@@ -3333,6 +3360,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                       persistedIdentity: readPersistedContinuationIdentity(
                         persistedBinding?.runtimePayload,
                       ),
+                      ...(codexImportHome ? { codexImportHome } : {}),
                       ...(hasExplicitResumeCursor && resolved.instance.driver === "codex"
                         ? { explicitResume: true }
                         : {}),
@@ -3470,6 +3498,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                   ...(hasResumeCursor(effectiveResumeCursor)
                     ? { resumeCursor: effectiveResumeCursor }
                     : {}),
+                  ...(codexImportHome ? { codexImportHome } : {}),
                   ...(expectedCodexContinuationGeneration
                     ? { expectedCodexContinuationGeneration }
                     : {}),
@@ -3573,6 +3602,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                     additionalDirectories: input.additionalDirectories ?? [],
                     lifecycleGeneration: lease.generation,
                     launchOptionsAuthoritative: true,
+                    ...(codexImportHome ? { codexImportHome } : {}),
                     runtimePayload: {
                       [AGENT_GATEWAY_CREDENTIAL_ROTATION_REQUIRED]: false,
                       ...(effectiveComputerControl ? { enableComputerControl: true } : {}),
@@ -3623,9 +3653,57 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
               const previousModelSelection = readPersistedModelSelection(
                 persistedBinding.runtimePayload,
               );
-              const previousProviderOptions = readPersistedProviderOptions(
+              let previousProviderOptions = readPersistedProviderOptions(
                 persistedBinding.runtimePayload,
               );
+              const previousImportHome = codexImportHomeForBinding(persistedBinding);
+              const previousContinuationIdentity = readPersistedContinuationIdentity(
+                persistedBinding.runtimePayload,
+              );
+              const previousCodexGeneration = codexSharedContinuationGeneration(
+                previousContinuationIdentity,
+              );
+              if (previousSessionLive && previousImportHome) {
+                // Rehydrate the account environment before stopping its live runtime.
+                const operation = "ProviderService.startSession";
+                previousProviderOptions = yield* Effect.gen(function* () {
+                  const previousResolved = yield* resolveLaunchProviderInstance({
+                    operation,
+                    provider: "codex",
+                    providerInstanceId: providerInstanceIdFromBinding(persistedBinding),
+                    modelSelection: previousModelSelection,
+                    providerOptions: previousProviderOptions,
+                  });
+                  if (
+                    !persistedLaunchMatchesExactly({
+                      binding: persistedBinding,
+                      provider: "codex",
+                      providerInstanceId: previousResolved.instance.instanceId,
+                      providerOptions: previousResolved.providerOptions,
+                      credentialsFingerprintKey,
+                    })
+                  ) {
+                    return yield* toValidationError(
+                      operation,
+                      "The imported Codex runtime's account settings changed. Restore the account settings before switching providers.",
+                    );
+                  }
+                  yield* prepareContinuationIdentityForCompatibility({
+                    operation,
+                    provider: "codex",
+                    providerOptions: previousResolved.providerOptions,
+                    persistedIdentity: previousContinuationIdentity,
+                    codexImportHome: previousImportHome,
+                  });
+                  return previousResolved.providerOptions;
+                }).pipe(
+                  Effect.onExit((exit) =>
+                    Exit.isFailure(exit)
+                      ? Effect.sync(() => scheduleRuntimeIdleStop(threadId))
+                      : Effect.void,
+                  ),
+                );
+              }
               const previousProviderCredentialsFingerprint = readPersistedCredentialsFingerprint(
                 persistedBinding.runtimePayload,
               );
@@ -3664,6 +3742,10 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                         }
                         if (!previousSessionLive) return;
                         const restored = yield* previousAdapter.startSession({
+                          ...(previousImportHome ? { codexImportHome: previousImportHome } : {}),
+                          ...(previousImportHome && previousCodexGeneration
+                            ? { expectedCodexContinuationGeneration: previousCodexGeneration }
+                            : {}),
                           threadId,
                           provider: persistedBinding.provider,
                           ...(persistedProviderInstanceId
@@ -3707,10 +3789,16 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                             lifecycleGeneration: previousGeneration,
                             modelSelection: previousModelSelection,
                             providerOptions: previousProviderOptions,
+                            ...(previousImportHome ? { codexImportHome: previousImportHome } : {}),
                             enableComputerControl: restoredComputerControl,
                             autoApproveSynaraTools: restoredAutoApproveSynaraTools,
                             additionalDirectories: previousAdditionalDirectories,
                             runtimePayload: {
+                              // Keep the storage identity from before the switch even when
+                              // the persisted launch options omit environment overrides.
+                              ...(previousImportHome && previousContinuationIdentity
+                                ? { continuationIdentity: previousContinuationIdentity }
+                                : {}),
                               providerOptionsCredentialsFingerprint:
                                 previousProviderCredentialsFingerprint ?? null,
                             },
@@ -3867,6 +3955,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
           return null;
         }
         const effectiveProviderOptions = resolvedSource.providerOptions;
+        const codexImportHome = codexImportHomeForBinding(sourceBinding);
         const hasSourceResumeCursor = hasResumeCursor(sourceBinding.resumeCursor);
         const currentContinuationIdentity = hasSourceResumeCursor
           ? yield* prepareContinuationIdentityForCompatibility({
@@ -3874,6 +3963,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
               provider: resolvedSource.instance.driver,
               providerOptions: effectiveProviderOptions,
               persistedIdentity: readPersistedContinuationIdentity(sourceBinding.runtimePayload),
+              ...(codexImportHome ? { codexImportHome } : {}),
             })
           : undefined;
         const canReuseSourceResumeCursor =
@@ -3978,6 +4068,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             ...(canReuseSourceResumeCursor
               ? { sourceResumeCursor: sourceBinding.resumeCursor }
               : {}),
+            ...(codexImportHome ? { codexImportHome } : {}),
             ...(expectedCodexContinuationGeneration ? { expectedCodexContinuationGeneration } : {}),
             ...(sourceCwd ? { sourceCwd } : {}),
             runtimeMode: input.runtimeMode,
@@ -4028,6 +4119,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 lastRuntimeEvent: "provider.thread.forked",
                 lastRuntimeEventAt: new Date().toISOString(),
                 launchOptionsAuthoritative: true,
+                ...(codexImportHome ? { codexImportHome } : {}),
               });
             } else {
               const forkedAt = new Date().toISOString();
@@ -4060,6 +4152,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 lastRuntimeEvent: "provider.thread.forked",
                 lastRuntimeEventAt: forkedAt,
                 launchOptionsAuthoritative: true,
+                ...(codexImportHome ? { codexImportHome } : {}),
               });
             }
             lease.commit();
@@ -4118,7 +4211,16 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 hasResumeCursor(binding.resumeCursor)
               ) {
                 lease.adopt(binding.lifecycleGeneration ?? "legacy");
-                return { threadId: input.threadId, resumeCursor: binding.resumeCursor };
+                const identity = parseCodexSharedContinuationIdentity(
+                  readPersistedContinuationIdentity(binding.runtimePayload),
+                );
+                return {
+                  threadId: input.threadId,
+                  resumeCursor: binding.resumeCursor,
+                  ...(identity?.version === 2 && identity.privateImport
+                    ? { codexImportGeneration: identity.generation }
+                    : {}),
+                };
               }
               return yield* toValidationError(
                 operation,
@@ -4126,6 +4228,14 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
               );
             }
             yield* ensureProviderEnabled(input.provider, operation);
+            const codexImportHome =
+              input.provider === "codex" ? options?.codexImportHome : undefined;
+            if (input.provider === "codex" && (!codexImportHome || !input.codexImportSource)) {
+              return yield* toValidationError(
+                operation,
+                "Synara's Codex import storage or the selected rollout is unavailable.",
+              );
+            }
             const resolved = yield* resolveLaunchProviderInstance({
               operation,
               provider: input.provider,
@@ -4171,7 +4281,11 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             // prepared-source requirement.
             const importContinuationIdentity = yield* Effect.tryPromise({
               try: () =>
-                prepareProviderContinuationIdentityForImport(input.provider, importProviderOptions),
+                prepareProviderContinuationIdentityForImport(
+                  input.provider,
+                  importProviderOptions,
+                  codexImportHome,
+                ),
               catch: (cause) =>
                 toValidationError(
                   operation,
@@ -4211,6 +4325,8 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                   ? { expectedCodexContinuationGeneration }
                   : {}),
                 ...(importSource ? { importSource } : {}),
+                ...(codexImportHome ? { codexImportHome } : {}),
+                ...(input.codexImportSource ? { codexImportSource: input.codexImportSource } : {}),
                 requireCompletedSource: true,
               }).pipe(Effect.timeoutOption(PROVIDER_START_SESSION_TIMEOUT));
               if (Option.isNone(forkedOption)) {
@@ -4287,7 +4403,12 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 }),
               );
               lease.commit();
-              return forked;
+              return {
+                ...forked,
+                ...(codexImportHome && expectedCodexContinuationGeneration
+                  ? { codexImportGeneration: expectedCodexContinuationGeneration }
+                  : {}),
+              };
             }).pipe(
               Effect.onExit((exit) =>
                 Exit.isSuccess(exit)

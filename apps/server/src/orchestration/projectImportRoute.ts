@@ -4,6 +4,7 @@
 //          independent copies.
 // Layer: Server orchestration (project import)
 
+import { resolveCodexImportHome } from "../codexHomePaths";
 import { homedir } from "node:os";
 import nodePath from "node:path";
 import {
@@ -208,6 +209,7 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
   // and origin reservations across browser clients sharing this server.
   const imports = makeKeyedLock<string>();
   const now = options.now ?? Date.now;
+  const codexImportHome = options.stateDir ? resolveCodexImportHome(options.stateDir) : undefined;
   const readHistory =
     options.readHistory ?? makeProjectImportHistoryReader(options.providerAdapterRegistry);
   const relocateClaudeCopy = options.relocateClaudeCopy ?? relocateClaudeImportedCopy;
@@ -339,6 +341,7 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
           }
           const page = yield* readHistory({
             ...state,
+            codexImportHome,
             cursor: state.cursor,
             before: state.before ?? undefined,
             providerOptions: source.providerOptions,
@@ -1313,6 +1316,9 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
             provider: source.provider,
             externalThreadId: source.id,
             sourceCwd: source.cwd,
+            ...(source.provider === "codex" && source.rolloutPath
+              ? { codexImportSource: { home: source.sourceHome, rolloutPath: source.rolloutPath } }
+              : {}),
             ...(runtimeCwd ? { cwd: runtimeCwd } : {}),
             modelSelection,
             runtimeMode: "approval-required",
@@ -1358,6 +1364,8 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
               provider: source.provider,
               threadId,
               nativeId,
+              codexImportHome,
+              codexImportGeneration: copied.codexImportGeneration,
               sourceHome: copyHome,
               sourceCwd: source.cwd,
               sourceCreatedAt: source.createdAt,
@@ -1412,6 +1420,9 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
               provider: source.provider,
               threadId,
               nativeId,
+              ...(copied.codexImportGeneration
+                ? { codexImportGeneration: copied.codexImportGeneration }
+                : {}),
               providerInstanceId: copyAccount.instanceId,
               sourceHome: copyHome,
               sourceCwd: source.cwd,

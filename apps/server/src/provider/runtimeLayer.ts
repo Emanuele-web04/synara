@@ -2,6 +2,7 @@ import { Effect, Layer } from "effect";
 
 import { AgentGatewayCredentialsWithSecretsLive } from "../agentGateway/Layers/AgentGatewayCredentials";
 import { ServerSecretStoreLive } from "../auth/Layers/ServerSecretStore";
+import { resolveCodexImportHome } from "../codexHomePaths";
 import { ServerConfig } from "../config";
 import {
   makeProviderServerPasswordResolver,
@@ -37,7 +38,7 @@ export function makeServerProviderLayer(
     const credentials = yield* ProviderCredentials;
     const serverSettings = yield* ServerSettingsService;
     const resolveProviderServerPassword = makeProviderServerPasswordResolver(credentials);
-    const { logProviderEvents, providerEventLogPath } = yield* ServerConfig;
+    const { logProviderEvents, providerEventLogPath, stateDir } = yield* ServerConfig;
     const nativeEventLogger = logProviderEvents
       ? yield* makeEventNdjsonLogger(providerEventLogPath, {
           stream: "native",
@@ -76,6 +77,7 @@ export function makeServerProviderLayer(
       Layer.provide(Layer.mergeAll(adaptersLayer, providerSessionDirectoryLayer, settingsLayer)),
     );
     const providerServiceLayer = makeDurableProviderServiceLive({
+      codexImportHome: resolveCodexImportHome(stateDir),
       ...(canonicalEventLogger ? { canonicalEventLogger } : {}),
     }).pipe(
       Layer.provide(

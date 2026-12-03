@@ -132,7 +132,7 @@ const ACTIVITY_ROW_ACTIONS_REVEAL_CLASS_NAME =
   "inline-flex opacity-0 transition-opacity group-hover/activity-row:opacity-100 group-focus-within/activity-row:opacity-100";
 // The project line's PR, its own press target above the row's.
 const ACTIVITY_ROW_PULL_REQUEST_CLASS_NAME =
-  "pointer-events-auto min-h-5 min-w-5 shrink-0 justify-center [&_svg]:size-3";
+  "pointer-events-auto text-ui-xs min-h-5 min-w-5 shrink-0 justify-center [&_svg]:size-3";
 const ACTIVITY_LIST_BASE_LIMIT = 20;
 const ACTIVITY_LIST_PAGE_SIZE = 20;
 const EMPTY_PROJECT_GROUPS: ActivityProjectGroup[] = [];
@@ -245,8 +245,10 @@ export function ActivityThreadRow({
   const reply = replyPreview ? (
     <p
       className={cn(
-        "line-clamp-2 text-ui-sm leading-snug wrap-break-word",
-        emphasis.replySeen ? "text-muted-foreground/80" : "text-muted-foreground",
+        "line-clamp-2 text-ui-xs leading-snug wrap-break-word",
+        emphasis.replySeen
+          ? "text-[var(--color-text-foreground-tertiary)]"
+          : "text-muted-foreground",
       )}
     >
       {replyPreview}
@@ -254,7 +256,7 @@ export function ActivityThreadRow({
   ) : null;
   const snoozeCountdown =
     thread.snoozedUntil != null ? (
-      <span className="flex min-w-0 items-center gap-1 text-ui-sm text-muted-foreground/80">
+      <span className="flex min-w-0 items-center gap-1 text-ui-xs text-muted-foreground/80">
         <span className="truncate">
           <SnoozeCountdown snoozedUntil={thread.snoozedUntil} />
         </span>
@@ -291,7 +293,7 @@ export function ActivityThreadRow({
       </span>
       <span
         className={cn(
-          "min-w-0 truncate text-ui-sm text-muted-foreground/80",
+          "min-w-0 truncate text-ui-xs text-muted-foreground/80",
           !childThreads?.summary && "mr-auto",
         )}
       >
@@ -300,7 +302,7 @@ export function ActivityThreadRow({
       {childThreads?.summary ? (
         <span
           className={cn(
-            "mr-auto shrink-0 text-ui-sm",
+            "mr-auto shrink-0 text-ui-xs",
             childThreads.tone === "waiting" ? "text-warning" : "text-muted-foreground/70",
           )}
         >
@@ -322,7 +324,7 @@ export function ActivityThreadRow({
           />
         ) : null}
         {branch ? (
-          <span className="flex min-w-0 items-center gap-1 text-ui-sm text-muted-foreground/70">
+          <span className="flex min-w-0 items-center gap-1 text-ui-xs text-muted-foreground/70">
             <GitBranchIcon className={sidebarGlyphClass("meta")} aria-hidden />
             <span className="max-w-36 truncate">{branch}</span>
           </span>
