@@ -121,7 +121,10 @@ function CanvasPreview({ work, height }: { work: CanvasWorkSummary; height: numb
       ) : (
         // An empty work's mark, sized to its well: the list's small thumbnail gets a small one.
         <CanvasIcon
-          className={cn("text-muted-foreground/72", height > 100 ? "size-9" : "size-5")}
+          className={cn(
+            "text-[var(--color-text-foreground-tertiary)]",
+            height > 100 ? "size-9" : "size-5",
+          )}
         />
       )}
     </div>
@@ -608,7 +611,9 @@ export default function CanvasLibraryView() {
                     return (
                       <span key={folder?.id ?? "root"} className="flex items-center gap-1">
                         {index > 0 && (
-                          <span className="text-ui-sm text-muted-foreground/72">/</span>
+                          <span className="text-ui-sm text-[var(--color-text-foreground-tertiary)]">
+                            /
+                          </span>
                         )}
                         <Button
                           variant="ghost"
@@ -662,7 +667,7 @@ export default function CanvasLibraryView() {
               <CanvasLibrarySkeleton view={view} label={t("workspace:designLoading")} />
             ) : empty ? (
               <div className="flex flex-col items-center gap-3 py-20 text-center" role="status">
-                <CanvasIcon className="size-10 text-muted-foreground/72" />
+                <CanvasIcon className="size-10 text-[var(--color-text-foreground-tertiary)]" />
                 <h2 className="text-ui-lg font-medium">{emptyTitle}</h2>
                 {emptyHint && (
                   <p className="max-w-md text-ui-sm text-muted-foreground">{emptyHint}</p>

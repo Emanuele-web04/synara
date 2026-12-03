@@ -98,7 +98,7 @@ function SortableSurfaceTabChip({
           <DragHandleIcon
             aria-hidden
             className={cn(
-              "absolute size-3.5 text-[var(--color-text-foreground-secondary)] opacity-0 transition-opacity group-hover/dock-tab:opacity-100",
+              "absolute size-3.5 text-muted-foreground opacity-0 transition-opacity group-hover/dock-tab:opacity-100",
               sortable.isDragging && "opacity-100",
             )}
           />

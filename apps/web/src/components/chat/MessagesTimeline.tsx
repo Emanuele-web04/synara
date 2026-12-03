@@ -314,11 +314,11 @@ function UserDispatchModeChip({
   return (
     <div
       className={cn(
-        "inline-flex items-center gap-1.5 self-end px-0 text-ui-sm font-normal tracking-[0.01em] text-muted-foreground/78",
+        "inline-flex items-center gap-1.5 self-end px-0 text-ui-sm font-normal tracking-[0.01em] text-[var(--color-text-foreground-tertiary)]",
         hasLeadingMedia ? "mb-3" : "mb-1.5",
       )}
     >
-      <Icon className="size-3 shrink-0 text-muted-foreground/75" />
+      <Icon className="size-3 shrink-0 text-[var(--color-text-foreground-tertiary)]" />
       <span>{label}</span>
     </div>
   );
@@ -379,7 +379,7 @@ function WorktreeSetupCard({
         <WorktreeIcon className="size-3.5 shrink-0 text-[var(--color-text-foreground-tertiary)]" />
         <span
           ref={syncAnimationsToTimelineOrigin}
-          className="shimmer text-ui-lg font-medium text-[var(--color-text-foreground-secondary)]"
+          className="shimmer text-ui-lg font-medium text-muted-foreground"
         >
           {t("git:timeline_preparingWorktree")}
         </span>
@@ -2286,7 +2286,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                   ) : null}
                   {!isEditingThisMessage && (
                     <div
-                      className="flex items-center justify-end gap-2 pr-0.5 font-system-ui font-normal text-muted-foreground/45"
+                      className="flex items-center justify-end gap-2 pr-0.5 font-system-ui font-normal text-[var(--color-text-foreground-tertiary)]"
                       style={chatMessageFooterStyle}
                     >
                       <p className={cn("tabular-nums", MESSAGE_HOVER_REVEAL_CLASS_NAME)}>
@@ -2311,7 +2311,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                             disabled={isRevertingCheckpoint}
                             className={cn(
                               MESSAGE_HOVER_REVEAL_CLASS_NAME,
-                              "disabled:text-muted-foreground/35",
+                              "disabled:text-[var(--color-text-foreground-tertiary)]",
                             )}
                             onClick={() => startUserMessageEdit(row.message.id)}
                           >
@@ -2325,7 +2325,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                             disabled={isRevertingCheckpoint || isWorking}
                             className={cn(
                               MESSAGE_HOVER_REVEAL_CLASS_NAME,
-                              "disabled:text-muted-foreground/35",
+                              "disabled:text-[var(--color-text-foreground-tertiary)]",
                             )}
                             onClick={() => onRevertUserMessage(row.message.id)}
                           >
@@ -2870,10 +2870,10 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                         )}
                       >
                         <div className="flex min-w-0 items-center gap-2.5">
-                          <ChangesIcon className="size-3.5 shrink-0 text-muted-foreground/70" />
+                          <ChangesIcon className="size-3.5 shrink-0 text-[var(--color-text-foreground-tertiary)]" />
                           <div className="min-w-0">
                             <div
-                              className="truncate font-normal text-foreground/92"
+                              className="truncate font-normal text-foreground"
                               style={{ fontSize: chatTypographyStyle.fontSize }}
                             >
                               {editedFilesLabel}
@@ -2909,7 +2909,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                           />
                           <button
                             type="button"
-                            className="inline-flex items-center justify-center rounded-md p-1 text-muted-foreground/70 transition-colors hover:bg-[var(--color-background-button-secondary-hover)] hover:text-foreground/80"
+                            className="inline-flex items-center justify-center rounded-md p-1 text-[var(--color-text-foreground-tertiary)] transition-colors hover:bg-[var(--color-background-button-secondary-hover)] hover:text-muted-foreground"
                             aria-expanded={fileChangesExpanded}
                             aria-label={
                               fileChangesExpanded
@@ -2928,7 +2928,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                           >
                             <DisclosureChevron
                               open={fileChangesExpanded}
-                              className="dark:text-muted-foreground/50"
+                              className="dark:text-[var(--color-text-foreground-tertiary)]"
                             />
                           </button>
                         </div>
@@ -3035,7 +3035,10 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                       </MessageActionButton>
                     ) : null}
                     {assistantMeta.length > 0 ? (
-                      <p className="tabular-nums">{assistantMeta}</p>
+                      // Same tone as the Copy / Fork / Pin glyphs beside it and the tool rows.
+                      <p className={cn("tabular-nums", MUTED_LABEL_TEXT_CLASS_NAME)}>
+                        {assistantMeta}
+                      </p>
                     ) : null}
                     {goalAchievement !== null ? (
                       // Divided off from the actions: the achieved goal is a durable fact
@@ -3261,7 +3264,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         {historyHeader}
         <div className="flex flex-1 items-center justify-center">
           {emptyStateContent ?? (
-            <p className="text-ui leading-snug text-muted-foreground/30">
+            <p className="text-ui leading-snug text-[var(--color-text-foreground-tertiary)]">
               {t("chat:timeline_sendMessageToStart")}
             </p>
           )}
@@ -3846,7 +3849,7 @@ const UserImageAttachmentThumbnail = memo(function UserImageAttachmentThumbnail(
   return (
     <button
       type="button"
-      className="flex size-15 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border/70 bg-background/82 text-left shadow-[0_1px_0_rgba(255,255,255,0.2)_inset] transition-colors hover:bg-background/94"
+      className="flex size-15 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border bg-background/82 text-left shadow-[0_1px_0_rgba(255,255,255,0.2)_inset] transition-colors hover:bg-background/94"
       aria-label={t("chat:preview", { value0: props.image.name })}
       title={props.image.name}
       onClick={() => {
@@ -4080,7 +4083,7 @@ const UserMessageEditForm = memo(function UserMessageEditForm(props: {
         disabled={props.disabled}
         rows={1}
         aria-label={t("chat:timeline_editMessage")}
-        className="max-h-60 min-h-0 w-full resize-none overflow-y-auto border-0 bg-transparent p-0 font-system-ui text-foreground outline-none placeholder:text-muted-foreground/45 disabled:opacity-70"
+        className="max-h-60 min-h-0 w-full resize-none overflow-y-auto border-0 bg-transparent p-0 font-system-ui text-foreground outline-none placeholder:text-[var(--color-text-foreground-tertiary)] disabled:opacity-70"
         style={props.chatTypographyStyle}
         onChange={(event) => setDraft(event.target.value)}
         onKeyDown={handleKeyDown}
@@ -4170,7 +4173,7 @@ const UserMessageCollapsibleText = memo(function UserMessageCollapsibleText(prop
         <button
           type="button"
           data-scroll-anchor-ignore
-          className="mt-1 block text-muted-foreground/55 transition-colors duration-150 hover:text-foreground/72"
+          className="mt-1 block text-[var(--color-text-foreground-tertiary)] transition-colors duration-150 hover:text-muted-foreground"
           style={{ fontSize: `${props.chatFontSizePx}px` }}
           aria-expanded={props.expanded}
           aria-controls={contentId}

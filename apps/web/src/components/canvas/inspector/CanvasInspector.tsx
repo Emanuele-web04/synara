@@ -89,7 +89,9 @@ export function CanvasInspector({
               ) : null}
               <span className="min-w-0 truncate text-foreground">{name}</span>
               {kind?.tag ? (
-                <span className="shrink-0 text-muted-foreground/72">{kind.tag}</span>
+                <span className="shrink-0 text-[var(--color-text-foreground-tertiary)]">
+                  {kind.tag}
+                </span>
               ) : null}
             </>
           ) : null}

@@ -286,7 +286,7 @@ export function ExternalMcpSettingsPanel(props: { active: boolean }) {
                       className={cn(
                         "flex cursor-pointer items-center justify-between gap-3 rounded-lg border px-3 py-2 text-ui leading-snug transition-colors",
                         checked
-                          ? "border-foreground/30 bg-[var(--color-background-button-secondary)]"
+                          ? "border-[color:var(--color-border-heavy)] bg-[var(--color-background-button-secondary)]"
                           : "border-[color:var(--color-border)]",
                       )}
                     >

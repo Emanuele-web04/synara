@@ -189,7 +189,7 @@ export const CanvasFrameView = memo(function CanvasFrameView({
             </span>
           )}
           {canRename && !locked && !renaming && (
-            <span className="ms-0.5 hidden shrink-0 text-ui-xs text-muted-foreground/72 group-hover/frame-label:inline">
+            <span className="ms-0.5 hidden shrink-0 text-ui-xs text-[var(--color-text-foreground-tertiary)] group-hover/frame-label:inline">
               {t("workspace:canvasFrameRenameHint")}
             </span>
           )}
@@ -200,7 +200,7 @@ export const CanvasFrameView = memo(function CanvasFrameView({
         ) : (
           !selected &&
           labelWidth >= LABEL_SIZE_MIN_WIDTH && (
-            <span className="ms-auto shrink-0 pe-1.5 text-ui-xs text-muted-foreground/72 tabular-nums group-hover/frame-label:hidden">
+            <span className="ms-auto shrink-0 pe-1.5 text-ui-xs text-[var(--color-text-foreground-tertiary)] tabular-nums group-hover/frame-label:hidden">
               {Math.round(frame.width)} × {Math.round(frame.height)}
             </span>
           )

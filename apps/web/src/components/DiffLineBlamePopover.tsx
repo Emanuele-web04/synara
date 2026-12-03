@@ -162,14 +162,14 @@ export function DiffLineBlamePopover(props: {
             <span className="font-mono">{blame.shortSha}</span>
           </p>
           {blame.authorTime.length > 0 ? (
-            <p className="text-ui-sm text-muted-foreground/75">
+            <p className="text-ui-sm text-[var(--color-text-foreground-tertiary)]">
               {formatShortDateTimestamp(blame.authorTime, props.timestampFormat, formatLocale)}
             </p>
           ) : null}
         </>
       )}
       {handleReferenceInChat || (blame && !blame.uncommitted) ? (
-        <div className="flex items-center gap-1 border-t border-border/60 pt-1.5">
+        <div className="flex items-center gap-1 border-t border-border pt-1.5">
           {blame && !blame.uncommitted ? (
             <BlameActionButton
               label={t("common:copySha")}

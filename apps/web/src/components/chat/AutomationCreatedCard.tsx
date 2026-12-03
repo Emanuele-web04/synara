@@ -95,7 +95,7 @@ export function AutomationCreatedCard({
         </p>
         {cadenceLabel || currentProposalState ? (
           <p
-            className="truncate text-[var(--color-text-foreground-secondary)]"
+            className="truncate text-muted-foreground"
             style={metaFontSizePx ? { fontSize: `${metaFontSizePx}px` } : undefined}
           >
             {currentProposalState === "pending" ? t("automation:suggested") : ""}

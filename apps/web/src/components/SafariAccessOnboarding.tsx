@@ -191,7 +191,7 @@ export function SafariAccessOnboarding({
                 </ol>
               ) : null}
 
-              <p className="text-center text-ui-sm leading-relaxed text-muted-foreground/80">
+              <p className="text-center text-ui-sm leading-relaxed text-[var(--color-text-foreground-tertiary)]">
                 {t("onboarding:fullDiskAccessIsABroadMacOSPermissionThat")}
               </p>
 
@@ -223,7 +223,7 @@ function Step({ n, children }: { n: number; children: ReactNode }) {
     <li className="flex gap-3 text-muted-foreground">
       <span
         aria-hidden
-        className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-muted text-ui-sm font-medium tabular-nums text-foreground/70"
+        className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-muted text-ui-sm font-medium tabular-nums text-muted-foreground"
       >
         {n}
       </span>

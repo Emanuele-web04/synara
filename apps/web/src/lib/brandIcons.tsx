@@ -159,4 +159,4 @@ export function readableBrandColor(hex: string): string | undefined {
 
 /** The bordered square that frames a brand glyph in catalog rows. */
 export const BRAND_GLYPH_TILE_CLASS_NAME =
-  "inline-flex size-11 shrink-0 items-center justify-center rounded-[14px] border border-border/60 bg-background";
+  "inline-flex size-11 shrink-0 items-center justify-center rounded-[14px] border border-border bg-background";

@@ -36,7 +36,7 @@ export function PullRequestDisclosureSection({
       <CollapsibleTrigger
         className={cn(
           PR_SECTION_TITLE_TEXT_CLASS_NAME,
-          "flex w-full items-center gap-1.5 border-t border-border/60 py-3 text-left font-medium",
+          "flex w-full items-center gap-1.5 border-t border-border py-3 text-left font-medium",
           flush ? "px-0" : "px-5",
         )}
       >

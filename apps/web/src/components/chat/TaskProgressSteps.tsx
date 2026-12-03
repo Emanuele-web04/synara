@@ -32,10 +32,10 @@ export function TaskProgressSteps({
             className={cn(
               "mt-[3px] flex shrink-0 items-center gap-1.5 text-ui",
               step.status === "completed"
-                ? "text-muted-foreground/45"
+                ? "text-[var(--color-text-foreground-tertiary)]"
                 : step.status === "inProgress"
-                  ? "text-foreground/80"
-                  : "text-muted-foreground/60",
+                  ? "text-muted-foreground"
+                  : "text-[var(--color-text-foreground-tertiary)]",
             )}
           >
             <span className="flex size-3.5 items-center justify-center" aria-hidden>
@@ -53,9 +53,10 @@ export function TaskProgressSteps({
           </div>
           <p
             className={cn(
-              "min-w-0 flex-1 text-ui leading-5 text-foreground/85",
+              "min-w-0 flex-1 text-ui leading-5 text-foreground",
               textClassName,
-              step.status === "completed" && "text-muted-foreground/50 line-through",
+              step.status === "completed" &&
+                "text-[var(--color-text-foreground-tertiary)] line-through",
             )}
           >
             {step.text}

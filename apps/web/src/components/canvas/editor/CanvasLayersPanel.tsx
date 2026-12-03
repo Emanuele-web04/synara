@@ -787,7 +787,7 @@ function LayerFlagMarker({
       role="img"
       aria-label={label}
       data-layer-flag-marker={flag}
-      className="flex size-6 items-center justify-center text-[var(--color-text-foreground-secondary)]"
+      className="flex size-6 items-center justify-center text-muted-foreground"
     >
       {children}
     </span>

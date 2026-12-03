@@ -74,9 +74,7 @@ export function EnvironmentDelegatedThreadsSection({
               trailing={
                 <>
                   {elapsedMs !== null ? (
-                    <span className="text-[var(--color-text-foreground-secondary)]">
-                      {formatClockDuration(elapsedMs)}
-                    </span>
+                    <span className="text-muted-foreground">{formatClockDuration(elapsedMs)}</span>
                   ) : null}
                   <DelegatedThreadStatusMark status={thread.status} size="sm" />
                 </>

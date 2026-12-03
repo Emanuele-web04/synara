@@ -10,8 +10,9 @@ import { DEFAULT_CHAT_FONT_SIZE_PX, normalizeChatFontSizePx } from "../../appSet
 // 14px apart, and text keeps the same 14px from a stack, live or folded into
 // "Worked for" (see MessagesTimeline).
 export const WORK_ROW_STACK_CLASS_NAME = "flex flex-col gap-3.5";
-// The rows a summary or group row discloses, hung one step under it.
-export const WORK_ROW_DISCLOSED_CLASS_NAME = "flex flex-col gap-3.5 pt-3.5";
+// The rows a summary or group row discloses, hung one step under it on a branching
+// guide line (`.work-row-branches` in index.css).
+export const WORK_ROW_DISCLOSED_CLASS_NAME = "work-row-branches flex flex-col gap-3.5 pt-3.5";
 
 // index.css shares composer corner smoothing; keep the radius as the browser fallback.
 export const USER_MESSAGE_BUBBLE_RADIUS_CLASS_NAME =

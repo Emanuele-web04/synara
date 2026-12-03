@@ -20,8 +20,7 @@ export interface OnboardingAction {
 }
 
 /** The column every screen shares, with its side guides. */
-export const ONBOARDING_COLUMN_CLASS_NAME =
-  "mx-auto w-full max-w-[1200px] border-x border-foreground/8";
+export const ONBOARDING_COLUMN_CLASS_NAME = "mx-auto w-full max-w-[1200px] border-x border-border";
 
 const INTERACTIVE_TARGET =
   "input, textarea, select, button, a, [contenteditable=''], [contenteditable='true'], [role='switch'], [role='checkbox'], [role='textbox'], .xterm";
@@ -106,13 +105,13 @@ export function OnboardingScreen(props: {
         <div className="flex flex-wrap items-end justify-between gap-x-10 gap-y-6">
           <div className="flex max-w-[760px] min-w-0 flex-col gap-4">
             {props.number ? (
-              <span className="text-xl text-foreground/40 tabular-nums">
+              <span className="text-xl text-[var(--color-text-foreground-tertiary)] tabular-nums">
                 {props.number}
                 {props.numberSuffix ? ` · ${props.numberSuffix}` : null}
               </span>
             ) : null}
             <DialogTitle className="font-sans text-[clamp(2.25rem,3.4vw,3rem)] leading-[1.08] font-normal tracking-[-0.035em] text-foreground">
-              <span className="text-foreground/40">{props.lead}</span>
+              <span className="text-[var(--color-text-foreground-tertiary)]">{props.lead}</span>
               <br />
               {props.statement}
             </DialogTitle>

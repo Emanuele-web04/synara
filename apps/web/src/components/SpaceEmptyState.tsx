@@ -34,8 +34,8 @@ export function SpaceEmptyState(props: {
 
   return (
     <div className="px-2 pt-4 pb-1 text-center">
-      <p className="text-ui text-foreground/75">{title}</p>
-      <p className="mx-auto mt-1 max-w-52 text-ui-xs leading-4 text-muted-foreground/55">
+      <p className="text-ui text-muted-foreground">{title}</p>
+      <p className="mx-auto mt-1 max-w-52 text-ui-xs leading-4 text-[var(--color-text-foreground-tertiary)]">
         {props.space
           ? t("common:moveProjectsHereOrRightClickAProjectTo")
           : t("common:newAndUnassignedProjectsAppearHere")}

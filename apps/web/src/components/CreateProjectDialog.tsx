@@ -633,8 +633,11 @@ export function CreateProjectDialog(props: {
           {source === "local" ? (
             <>
               <InputGroup className={PROJECT_DIALOG_FIELD_CONTROL_CLASS_NAME}>
-                <InputGroupAddon className="w-10 self-stretch border-e border-foreground/12 ps-0">
-                  <FolderIcon className="size-4 text-muted-foreground/70" aria-hidden="true" />
+                <InputGroupAddon className="w-10 self-stretch border-e border-border ps-0">
+                  <FolderIcon
+                    className="size-4 text-[var(--color-text-foreground-tertiary)]"
+                    aria-hidden="true"
+                  />
                 </InputGroupAddon>
                 <InputGroupInput
                   id={nameInputId}
@@ -709,7 +712,7 @@ export function CreateProjectDialog(props: {
                       aria-labelledby={sourceFolderLabelId}
                       disabled={!selectedComputer?.available || isPickingFolder || submitting}
                       className={cn(
-                        "flex min-h-12 w-full cursor-pointer items-center gap-2.5 rounded-xl border border-foreground/12 px-3.5 text-start text-ui text-[var(--color-text-foreground)] transition-colors outline-none hover:bg-foreground/4 focus-visible:border-foreground/30 disabled:opacity-50",
+                        "flex min-h-12 w-full cursor-pointer items-center gap-2.5 rounded-xl border border-border px-3.5 text-start text-ui text-[var(--color-text-foreground)] transition-colors outline-none hover:bg-foreground/4 focus-visible:border-[color:var(--color-border-heavy)] disabled:opacity-50",
                         isDropTarget && "border-[color:var(--color-border-focus)] bg-foreground/6",
                       )}
                       onClick={() => void handleBrowse()}
@@ -721,7 +724,7 @@ export function CreateProjectDialog(props: {
                         <span className="flex min-w-0 flex-col">
                           <span className="truncate">{pickedFolderName}</span>
                           <span
-                            className="truncate text-ui-xs text-muted-foreground/70"
+                            className="truncate text-ui-xs text-[var(--color-text-foreground-tertiary)]"
                             title={pickedPath ?? undefined}
                           >
                             {pickedPath}
@@ -849,7 +852,9 @@ export function CreateProjectDialog(props: {
             <div id={errorId} role="alert" className="space-y-1">
               <p className="text-ui-xs text-destructive">{formError}</p>
               {formErrorMeaning ? (
-                <p className="text-ui-xs text-muted-foreground/70">{formErrorMeaning}</p>
+                <p className="text-ui-xs text-[var(--color-text-foreground-tertiary)]">
+                  {formErrorMeaning}
+                </p>
               ) : null}
             </div>
           ) : null}

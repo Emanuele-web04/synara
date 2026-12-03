@@ -22,7 +22,7 @@ export function ThreadRowQuickActions({
   isSnoozed = false,
   disabled = false,
   archiveDisabled = false,
-  toneClassName = "text-muted-foreground/42",
+  toneClassName = "text-[var(--color-text-foreground-tertiary)]",
   onTogglePinned,
   onArchive,
   onDone,
@@ -73,7 +73,7 @@ export function ThreadRowQuickActions({
         title={doneLabel}
         disabled={disabled}
         iconClassName={SIDEBAR_TRAILING_ICON_CLASS}
-        className={cn("hover:text-foreground/89", toneClassName)}
+        className={cn("hover:text-foreground", toneClassName)}
         onMouseDown={stopActivation}
         onClick={(event) => {
           stopActivation(event);

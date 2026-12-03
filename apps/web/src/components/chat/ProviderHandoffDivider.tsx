@@ -101,7 +101,7 @@ export const ProviderHandoffDivider = memo(function ProviderHandoffDivider({
             selection={target}
             accountLabel={accountLabelFor(target)}
             fastModeNotice={info.targetFastModeNotice}
-            className={failed ? "line-through" : "text-foreground/84"}
+            className={failed ? "line-through" : "text-foreground"}
           />
         </button>
         <TranscriptDividerRule />

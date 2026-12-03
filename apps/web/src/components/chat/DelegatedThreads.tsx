@@ -218,7 +218,7 @@ export function DelegatedThreadRow({
         <span
           className={cn(
             "block truncate font-system-ui text-ui font-medium",
-            status === "done" ? "text-foreground/75" : "text-foreground",
+            status === "done" ? "text-muted-foreground" : "text-foreground",
           )}
         >
           {title}
@@ -230,17 +230,20 @@ export function DelegatedThreadRow({
         ) : null}
       </span>
       {model ? (
-        <span className="hidden max-w-40 shrink-0 truncate text-ui-sm text-muted-foreground/80 sm:block">
+        <span className="hidden max-w-40 shrink-0 truncate text-ui-sm text-[var(--color-text-foreground-tertiary)] sm:block">
           {model}
         </span>
       ) : null}
       {elapsed ? (
-        <span className="w-14 shrink-0 text-right text-ui-sm tabular-nums text-muted-foreground/80">
+        <span className="w-14 shrink-0 text-right text-ui-sm tabular-nums text-[var(--color-text-foreground-tertiary)]">
           {elapsed}
         </span>
       ) : null}
       {onOpen && !needsYou ? (
-        <ChevronRightIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground/60" />
+        <ChevronRightIcon
+          aria-hidden
+          className="size-3.5 shrink-0 text-[var(--color-text-foreground-tertiary)]"
+        />
       ) : null}
     </>
   );
