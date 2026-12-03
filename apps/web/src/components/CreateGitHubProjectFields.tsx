@@ -1,5 +1,6 @@
 import type { KeyboardEvent, ReactNode } from "react";
 
+import { FolderPathInput, type BrowseFolders } from "~/lib/hosts/FolderPathInput";
 import { GitHubIcon, FolderIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 
@@ -9,7 +10,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "./ui/input-group";
 import { useTranslation } from "~/i18n";
 import { Translation } from "~/i18n/Translation";
 
-export const PROJECT_DIALOG_FIELD_CONTROL_CLASS_NAME = "h-9 rounded-lg border-foreground/12";
+export const PROJECT_DIALOG_FIELD_CONTROL_CLASS_NAME = "h-9 rounded-lg border-border";
 
 export function CreateGitHubProjectFields(props: {
   readonly repositoryInputId: string;
@@ -18,11 +19,11 @@ export function CreateGitHubProjectFields(props: {
   readonly errorId: string;
   readonly repositoryInput: string;
   readonly destinationParent: string;
+  readonly browse: BrowseFolders | undefined;
   readonly directoryName: string;
   readonly finalClonePath: string;
   readonly formError: string | null;
   readonly provisionProgress: string | null;
-  readonly isElectron: boolean;
   readonly isPickingFolder: boolean;
   readonly submitting: boolean;
   readonly onRepositoryChange: (value: string) => void;
@@ -35,7 +36,7 @@ export function CreateGitHubProjectFields(props: {
 
   return (
     <div className="space-y-3">
-      <div className="rounded-xl border border-foreground/10 bg-foreground/[0.025] px-3.5 py-3">
+      <div className="rounded-xl border border-border bg-foreground/[0.025] px-3.5 py-3">
         <p className="text-ui font-medium text-foreground">{t("git:whatYouNeed")}</p>
         <ol className="mt-2.5 space-y-2">
           <GitHubRequirement index={1} title={t("git:general_repository")}>
@@ -64,8 +65,11 @@ export function CreateGitHubProjectFields(props: {
           {t("git:general_repository")}
         </label>
         <InputGroup className={PROJECT_DIALOG_FIELD_CONTROL_CLASS_NAME}>
-          <InputGroupAddon className="w-10 self-stretch border-e border-foreground/12 ps-0">
-            <GitHubIcon className="size-4 text-muted-foreground/70" aria-hidden="true" />
+          <InputGroupAddon className="w-10 self-stretch border-e border-border ps-0">
+            <GitHubIcon
+              className="size-4 text-[var(--color-text-foreground-tertiary)]"
+              aria-hidden="true"
+            />
           </InputGroupAddon>
           <InputGroupInput
             id={props.repositoryInputId}
@@ -91,31 +95,32 @@ export function CreateGitHubProjectFields(props: {
         </label>
         <div className="flex items-center gap-2">
           <InputGroup className={cn(PROJECT_DIALOG_FIELD_CONTROL_CLASS_NAME, "min-w-0 flex-1")}>
-            <InputGroupAddon className="w-10 self-stretch border-e border-foreground/12 ps-0">
-              <FolderIcon className="size-4 text-muted-foreground/70" aria-hidden="true" />
+            <InputGroupAddon className="w-10 self-stretch border-e border-border ps-0">
+              <FolderIcon
+                className="size-4 text-[var(--color-text-foreground-tertiary)]"
+                aria-hidden="true"
+              />
             </InputGroupAddon>
-            <InputGroupInput
+            <FolderPathInput
+              render={<InputGroupInput nativeInput />}
               id={props.destinationParentInputId}
+              browse={props.browse}
               value={props.destinationParent}
               placeholder={t("git:parentFolder")}
-              spellCheck={false}
-              autoCorrect="off"
-              autoCapitalize="off"
-              onChange={(event) => props.onDestinationParentChange(event.target.value)}
-              onKeyDown={props.onSubmitKeyDown}
+              disabled={props.isPickingFolder || props.submitting}
+              onChange={props.onDestinationParentChange}
+              onEnter={props.onSubmitKeyDown}
             />
           </InputGroup>
-          {props.isElectron ? (
-            <Button
-              type="button"
-              variant="outline"
-              className={cn(PROJECT_DIALOG_FIELD_CONTROL_CLASS_NAME, "shrink-0 px-3")}
-              disabled={props.isPickingFolder || props.submitting}
-              onClick={props.onBrowse}
-            >
-              {t("git:addProject_browse")}
-            </Button>
-          ) : null}
+          <Button
+            type="button"
+            variant="outline"
+            className={cn(PROJECT_DIALOG_FIELD_CONTROL_CLASS_NAME, "shrink-0 px-3")}
+            disabled={props.isPickingFolder || props.submitting}
+            onClick={props.onBrowse}
+          >
+            {t("git:addProject_browse")}
+          </Button>
         </div>
       </div>
 
@@ -139,7 +144,7 @@ export function CreateGitHubProjectFields(props: {
           />
         </InputGroup>
         {props.finalClonePath ? (
-          <p className="truncate text-ui-xs text-muted-foreground/70">
+          <p className="truncate text-ui-xs text-[var(--color-text-foreground-tertiary)]">
             {t("git:finalLocation")} {props.finalClonePath}
           </p>
         ) : null}
@@ -163,7 +168,7 @@ function GitHubRequirement(props: {
     <li className="grid grid-cols-[1.25rem_minmax(0,1fr)] gap-2 text-ui-xs leading-4 text-muted-foreground">
       <span
         aria-hidden
-        className="mt-px flex size-4 items-center justify-center rounded-full bg-foreground/7 text-ui-2xs font-semibold text-foreground/70"
+        className="mt-px flex size-4 items-center justify-center rounded-full bg-foreground/7 text-ui-2xs font-semibold text-muted-foreground"
       >
         {props.index}
       </span>

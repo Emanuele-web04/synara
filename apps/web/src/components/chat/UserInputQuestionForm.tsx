@@ -109,7 +109,7 @@ export function UserInputQuestionForm({
     const option = digit >= 1 && digit <= 9 ? activeQuestion.options[digit - 1] : undefined;
     if (!option) return;
     event.preventDefault();
-    handleOptionSelection(activeQuestion.id, option.label);
+    handleOptionSelection(activeQuestion.id, option.value ?? option.label);
   };
   const handleEffectShortcut = useEffectEvent(handleShortcut);
 
@@ -145,7 +145,7 @@ export function UserInputQuestionForm({
       {/* Questions are provider-authored content, so the browser's first-strong
           rule owns the direction of each row instead of the app's LTR surface. */}
       <div className="flex items-start justify-between gap-3 px-2.5" dir="auto">
-        <p className="min-w-0 text-ui-lg font-medium leading-snug text-foreground/90">
+        <p className="min-w-0 text-ui-lg font-medium leading-snug text-foreground">
           {activeQuestion.question}
         </p>
         {showNavigation ? (
@@ -153,7 +153,7 @@ export function UserInputQuestionForm({
           // meaning even when an RTL question mirrors the header row.
           <div
             dir="ltr"
-            className="flex shrink-0 items-center gap-0.5 pt-px text-muted-foreground/70"
+            className="flex shrink-0 items-center gap-0.5 pt-px text-[var(--color-text-foreground-tertiary)]"
           >
             <button
               type="button"
@@ -180,19 +180,20 @@ export function UserInputQuestionForm({
         ) : null}
       </div>
       {activeQuestion.multiSelect ? (
-        <p className="mt-1 px-2.5 text-ui-sm text-muted-foreground/55">
+        <p className="mt-1 px-2.5 text-ui-sm text-[var(--color-text-foreground-tertiary)]">
           {t("chat:composerPendingUserInputPanel_selectOneOrMore")}
         </p>
       ) : null}
       {activeQuestion.options.length > 0 ? (
         <div className="mt-2 space-y-px">
           {activeQuestion.options.map((option, index) => {
-            const isSelected = selectedOptionLabelSet.has(option.label);
+            const optionValue = option.value ?? option.label;
+            const isSelected = selectedOptionLabelSet.has(optionValue);
             const shortcutKey = index < 9 ? index + 1 : null;
             const display = splitRecommendedOptionLabel(option.label);
             return (
               <ComposerChoiceRow
-                key={`${activeQuestion.id}:${option.label}`}
+                key={`${activeQuestion.id}:${optionValue}`}
                 layout="stacked"
                 dir="auto"
                 shortcut={shortcutKey}
@@ -207,7 +208,7 @@ export function UserInputQuestionForm({
                 }
                 selected={isSelected}
                 disabled={isResponding}
-                onSelect={() => handleOptionSelection(activeQuestion.id, option.label)}
+                onSelect={() => handleOptionSelection(activeQuestion.id, optionValue)}
                 trailing={
                   <span className="flex h-5 w-3.5 shrink-0 items-center">
                     {isSelected ? (
@@ -225,7 +226,7 @@ export function UserInputQuestionForm({
           {showKeyHints ? (
             <div
               aria-hidden="true"
-              className="flex min-w-0 flex-1 items-center gap-3 text-ui-xs text-muted-foreground/70"
+              className="flex min-w-0 flex-1 items-center gap-3 text-ui-xs text-[var(--color-text-foreground-tertiary)]"
             >
               <span className="flex items-center gap-1">
                 <Kbd className={HINT_KBD_CLASS_NAME}>
@@ -247,7 +248,7 @@ export function UserInputQuestionForm({
               disabled={isResponding}
               onClick={handleCancel}
               className={cn(
-                "ms-auto rounded-md px-2 py-1 text-ui text-[var(--color-text-foreground-secondary)] transition-colors duration-150 hover:bg-[var(--color-background-button-secondary-hover)] hover:text-[var(--color-text-foreground)]",
+                "ms-auto rounded-md px-2 py-1 text-ui text-muted-foreground transition-colors duration-150 hover:bg-[var(--color-background-button-secondary-hover)] hover:text-[var(--color-text-foreground)]",
                 isResponding && "cursor-not-allowed opacity-50",
               )}
             >

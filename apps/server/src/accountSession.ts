@@ -63,12 +63,7 @@ import type {
   SyncKeyPairingCode,
   SyncKeyPairingRequest,
 } from "@synara/contracts";
-import {
-  AccountApiError,
-  DEFAULT_ACCOUNT_URL,
-  resolveAccountUrl,
-  type AccountClient,
-} from "@synara/shared/account";
+import { AccountApiError, resolveAccountUrl, type AccountClient } from "@synara/shared/account";
 
 import {
   accountApiIssuer,
@@ -105,6 +100,7 @@ import {
 import { createServerAccountClient } from "./accountHttp";
 import { createSignInTiming, type SignInTiming } from "./accountSignInTiming";
 import { nudgeAccountUsageReporter } from "./accountUsageReporterRegistry";
+import { nudgeProEntitlement } from "./proEntitlementRegistry";
 import { isAccountRefusal } from "./accountRefusal";
 import { exponentialBackoffMs, jitterMs } from "./backoff";
 import { noteRemoteAccessGranted, nudgeHostAuthorization } from "./hostConnectivitySignals";
@@ -227,6 +223,8 @@ export interface AccountSessionOptions {
 export interface AccountSession {
   status(): Promise<AccountStatus>;
   billingStatus(): Promise<AccountBillingStatus>;
+  /** Remote access entitlement for desktop-managed SSH hosts (ADR 0017). */
+  remoteEntitlement(): Promise<{ readonly leaseSeconds: number }>;
   billingCheckout(input: AccountBillingCheckoutRequest): Promise<AccountBillingRedirect>;
   billingPortal(): Promise<AccountBillingRedirect>;
   /** Asks the account service to email a 6-digit sign-in code. */
@@ -897,6 +895,8 @@ export function createAccountSession(
       // the reporter's first flush has no watermark and backfills everything.
       // Deferred so its synchronous SQLite cannot delay this sign-in's answer.
       setTimeout(nudgeAccountUsageReporter, SIGN_IN_USAGE_NUDGE_DELAY_MS).unref?.();
+      // And the Synara Pro decision (the design canvas) re-reads this account's subscription.
+      nudgeProEntitlement();
     }
   }
 
@@ -1223,6 +1223,9 @@ export function createAccountSession(
       billingAccessGranted = granted;
       return status;
     },
+    remoteEntitlement() {
+      return withBillingSession((token, client) => client.remoteEntitlement(token));
+    },
     billingCheckout(input) {
       return withBillingSession((token, client) => client.billingCheckout(token, input));
     },
@@ -1300,24 +1303,19 @@ export function createAccountSession(
     async enrollment() {
       await afterEnrollment();
       const stored = await readAccountFile(credentialDir);
-      const { hosts, organizationMemberCount } = await withSession(async (token, client) => {
-        const [listed, memberCount] = await Promise.all([
-          client.listHosts(token),
-          client.countOrganizationMembers(token).catch(() => null),
-        ]);
-        return { hosts: listed.hosts, organizationMemberCount: memberCount };
+      const hostId = stored?.hostId;
+      const discoverabilityAcknowledged =
+        hostId !== undefined && stored?.discoverabilityAcknowledgedByHostId?.[hostId] === true;
+      return withSession(async (token, client) => {
+        const { hosts } = await client.listHosts(token);
+        const host = hostId ? (hosts.find((candidate) => candidate.id === hostId) ?? null) : null;
+        // The count only decides whether a linked host still needs sharing consent.
+        const organizationMemberCount =
+          host && !discoverabilityAcknowledged
+            ? await client.countOrganizationMembers(token).catch(() => null)
+            : null;
+        return { host, organizationMemberCount, discoverabilityAcknowledged };
       });
-      const host = stored?.hostId
-        ? (hosts.find((candidate) => candidate.id === stored.hostId) ?? null)
-        : null;
-      return {
-        host,
-        organizationMemberCount,
-        discoverabilityAcknowledged:
-          (stored?.hostId !== undefined &&
-            stored.discoverabilityAcknowledgedByHostId?.[stored.hostId] === true) ||
-          false,
-      };
     },
 
     unlinkLocalHost() {
@@ -1413,6 +1411,7 @@ export function createAccountSession(
         registrationRefusal = undefined;
         hostSecretsCoordinator = undefined;
       });
+      nudgeProEntitlement({ signedOut: true });
     },
 
     async signOut() {
@@ -1425,6 +1424,8 @@ export function createAccountSession(
       deviceRegistrationAttempt = undefined;
       registrationRefusal = undefined;
       hostSecretsCoordinator = undefined;
+      // Signed out always locks Pro features, before the refresh confirms it.
+      nudgeProEntitlement({ signedOut: true });
     },
 
     isVerificationUrlAllowed(url) {

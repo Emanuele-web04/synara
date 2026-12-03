@@ -24,6 +24,7 @@ import { WORKTREE_BRANCH_PREFIX } from "@synara/shared/git";
 import { parseGitHubRepositoryNameWithOwnerFromPullRequestUrl } from "@synara/shared/githubRepository";
 import {
   autoRuntimeModeSelectionIssue,
+  providerSupportsDelegatedRuntimeMode,
   runtimeModeEscalatesPrivilege,
 } from "@synara/shared/runtimeMode";
 import { Cause, Effect, Option, Semaphore } from "effect";
@@ -32,6 +33,7 @@ import type { ServerConfigShape } from "../config.ts";
 import type { GitCoreShape } from "../git/Services/GitCore.ts";
 import type { OrchestrationEngineShape } from "../orchestration/Services/OrchestrationEngine.ts";
 import type { ProjectionSnapshotQueryShape } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
+import type { ProjectionTurnRepositoryShape } from "../persistence/Services/ProjectionTurns.ts";
 import type { ProviderDiscoveryServiceShape } from "../provider/Services/ProviderDiscoveryService.ts";
 import { runWorktreeSetupScript } from "../worktreeSetup.ts";
 import {
@@ -50,6 +52,8 @@ import {
   makeAgentCreationIds,
   stableGatewayDigest,
 } from "./creationUtils.ts";
+import { activeThreadGoal } from "../provider/goalMode.ts";
+import { MAX_GATEWAY_RESUME_CHAIN, gatewayWakeOperationId } from "./gatewayWake.ts";
 import { mcpToolResultError, mcpToolResultJson, type McpToolCallResult } from "./protocol.ts";
 import {
   AgentGatewayTargetError,
@@ -60,6 +64,11 @@ import { ToolInputError, errorText } from "./toolInput.ts";
 import { GatewayToolError, gatewayToolErrorResult } from "./toolRuntime.ts";
 
 const CREATION_REPLAY_WAIT_MS = 60_000;
+/** Told to the creator with the result, because whether a wave resumes it varies per turn. */
+export const CREATOR_RESUME_NEXT =
+  "Synara resumes this thread with the results once every initial run has finished. Do not wait or poll: finish any other work, then end your turn. Call synara_wait_for_threads only if this same turn must use the results.";
+export const CREATOR_WAIT_NEXT =
+  "This thread will not be resumed for these runs. When their results are required, wait with synara_wait_for_threads until allTerminal.";
 
 function interactionModeForGatewayTarget(target: ModelSelection): ProviderInteractionMode {
   if (target.provider === "opencode" && target.options?.agent === "plan") {
@@ -161,6 +170,8 @@ interface CreationCoordinatorDependencies {
   readonly git: GitCoreShape;
   readonly providerDiscovery: ProviderDiscoveryServiceShape;
   readonly operationRepository: AgentGatewayOperationRepositoryShape;
+  /** Lets a turn started by a wake arm the next one; without it only human turns can. */
+  readonly projectionTurns?: Pick<ProjectionTurnRepositoryShape, "getByTurnId">;
   readonly externalMcpRepository?: ExternalMcpRepositoryShape;
   readonly serverConfig: ServerConfigShape;
   readonly loadProviderAvailabilities: Effect.Effect<
@@ -228,6 +239,7 @@ interface CreationOperationStore {
     readonly requestId: string;
     readonly fingerprint: string;
     readonly requestedCount: number;
+    readonly resumeContextJson?: string;
     readonly planJson: string;
     readonly now: string;
   }) => Effect.Effect<
@@ -238,6 +250,11 @@ interface CreationOperationStore {
     | {
         readonly kind: "concurrency_limited";
         readonly activeCount: number;
+        readonly limit: number;
+      }
+    | {
+        readonly kind: "turn_creation_limit";
+        readonly usedCount: number;
         readonly limit: number;
       },
     Error
@@ -277,6 +294,7 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
     git,
     providerDiscovery,
     operationRepository,
+    projectionTurns,
     externalMcpRepository,
     serverConfig,
     loadProviderAvailabilities,
@@ -310,6 +328,35 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
             if (entry.users === 0 && locks.get(key) === entry) locks.delete(key);
           }),
         ),
+    );
+
+  // How many automatic resumes led to this turn without a human message in between.
+  // An unknown link counts as the limit, so a chain that cannot be verified stops.
+  const resumeChainLength = (callerThreadId: ThreadId, callerTurnId: string) =>
+    Effect.gen(function* () {
+      if (!projectionTurns) return 0;
+      let turnId = callerTurnId;
+      for (let length = 0; length < MAX_GATEWAY_RESUME_CHAIN; length += 1) {
+        const turn = Option.getOrUndefined(
+          yield* projectionTurns.getByTurnId({
+            threadId: callerThreadId,
+            turnId: TurnId.makeUnsafe(turnId),
+          }),
+        );
+        const operationId = gatewayWakeOperationId(turn?.pendingMessageId);
+        if (operationId === null) return length;
+        const operation = yield* operationRepository.getById(operationId);
+        if (operation === null || operation.callerTurnId === null) return MAX_GATEWAY_RESUME_CHAIN;
+        turnId = operation.callerTurnId;
+      }
+      return MAX_GATEWAY_RESUME_CHAIN;
+    }).pipe(
+      // Creation never fails on this lookup: an unreadable chain simply does not arm.
+      Effect.catch((error) =>
+        Effect.logWarning("gateway resume chain lookup failed", { callerThreadId, error }).pipe(
+          Effect.as(MAX_GATEWAY_RESUME_CHAIN),
+        ),
+      ),
     );
 
   const awaitCreationReplay = (
@@ -378,7 +425,8 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
       }
       if (
         (context.kind !== "provider-session" || context.remoteCaller) &&
-        input.threads.some((spec) => spec.notifyCreatorOnComplete)
+        (input.resumeCreatorOnComplete ||
+          input.threads.some((spec) => spec.notifyCreatorOnComplete))
       ) {
         return yield* Effect.fail(
           new GatewayToolError(
@@ -435,6 +483,7 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
                   callerThreadId: context.callerThreadId,
                   callerTurnId: callerTurnId!,
                   operationKind: "create_threads",
+                  ...(context.kind === "provider-session" ? { requestId: input.requestId } : {}),
                 }),
               getById: operationRepository.getById,
               reserve: (reservation) =>
@@ -443,6 +492,7 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
                   callerThreadId: context.callerThreadId,
                   callerTurnId: callerTurnId!,
                   operationKind: "create_threads",
+                  allowAdditionalPlans: context.kind === "provider-session",
                 }),
               markDispatching: operationRepository.markDispatching,
               recordWorktreeCreated: operationRepository.recordWorktreeCreated,
@@ -490,23 +540,6 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
         .pipe(Effect.mapError((error) => new ToolInputError(errorText(error))));
       if (existingOperation !== null) {
         yield* context.assertAuthority();
-        if (
-          context.kind === "provider-session" &&
-          existingOperation.requestId !== input.requestId
-        ) {
-          return yield* Effect.fail(
-            new GatewayToolError(
-              "creation_plan_locked",
-              "This caller turn already committed a different thread-creation plan. A new user turn is required for another plan.",
-              {
-                operationId: existingOperation.operationId,
-                requestId: existingOperation.requestId,
-                requestedCount: existingOperation.requestedCount,
-                status: existingOperation.status,
-              },
-            ),
-          );
-        }
         if (existingOperation.fingerprint !== fingerprint) {
           return yield* Effect.fail(
             new GatewayToolError(
@@ -536,6 +569,51 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
           existingOperation.operationId,
           context.assertAuthority,
         );
+      }
+      let resumeContextJson: string | undefined;
+      // A batch a local thread creates for itself resumes that thread by default.
+      // Hub work, external integrations and other computers keep their own delivery.
+      const creatorOwned = context.kind === "provider-session" && !context.remoteCaller;
+      // Asking only for passive delivery keeps its meaning: the result waits for the next turn.
+      const passiveOnly = input.threads.some((spec) => spec.notifyCreatorOnComplete === true);
+      // An active goal restarts the creator after every turn, so ending the turn early
+      // would only spin it until the batch finishes; it waits within its turn instead.
+      const goalDriven =
+        caller != null && "modelSelection" in caller && Boolean(activeThreadGoal(caller)?.trim());
+      if (input.resumeCreatorOnComplete ?? (creatorOwned && !passiveOnly && !goalDriven)) {
+        // A fresh human request arms a follow-up. A turn that a follow-up started may
+        // arm the next one until the chain reaches its limit; any other turn waits.
+        const local = caller && "modelSelection" in caller ? caller : null;
+        const humanStarted =
+          local !== null &&
+          local.latestHumanMessageAt != null &&
+          local.latestHumanMessageAt === local.latestUserMessageAt &&
+          local.latestTurn !== null &&
+          local.latestHumanMessageAt <= local.latestTurn.requestedAt;
+        const chainLength =
+          local === null || humanStarted || callerTurnId === null
+            ? 0
+            : yield* resumeChainLength(local.id, callerTurnId);
+        const armable =
+          humanStarted || (chainLength > 0 && chainLength < MAX_GATEWAY_RESUME_CHAIN)
+            ? local
+            : null;
+        if (armable) {
+          resumeContextJson = JSON.stringify({
+            provider: armable.modelSelection.provider,
+            instanceId: armable.modelSelection.instanceId,
+            runtimeMode: armable.runtimeMode,
+            latestUserMessageAt: armable.latestUserMessageAt,
+          });
+        } else if (input.resumeCreatorOnComplete) {
+          // The default falls back to waiting; only an explicit request is refused.
+          return yield* Effect.fail(
+            new GatewayToolError(
+              "capability_denied",
+              "Asynchronous continuation can only be armed by a human-started turn or by a turn it resumed, within the resume limit.",
+            ),
+          );
+        }
       }
       if (
         authorizeManagedGoalCreation &&
@@ -641,6 +719,15 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
             return yield* Effect.fail(
               new ToolInputError(
                 `Your thread runs in "${caller!.runtimeMode}" mode, so created threads cannot use higher-privileged "${runtimeMode}".`,
+              ),
+            );
+          }
+          if (!providerSupportsDelegatedRuntimeMode(target.provider, runtimeMode)) {
+            return yield* Effect.fail(
+              new GatewayToolError(
+                "runtime_mode_unavailable",
+                `Provider "${target.provider}" cannot run in "${runtimeMode}" mode. Check compatibleRuntimeModes in synara_capabilities before selecting a target.`,
+                { provider: target.provider, instanceId: target.instanceId, runtimeMode },
               ),
             );
           }
@@ -1019,6 +1106,7 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
               requestId: input.requestId,
               fingerprint,
               requestedCount: prepared.length,
+              ...(resumeContextJson ? { resumeContextJson } : {}),
               planJson: canonicalJson(
                 prepared.map((entry) => ({
                   index: entry.index,
@@ -1052,6 +1140,19 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
               new GatewayToolError(
                 "concurrency_limited",
                 `This integration already has ${reservation.activeCount} active externally created tasks/operations (limit ${reservation.limit}).`,
+              ),
+            );
+          }
+          if (reservation.kind === "turn_creation_limit") {
+            return yield* Effect.fail(
+              new GatewayToolError(
+                "creation_limit_exceeded",
+                `This turn has reserved ${reservation.usedCount} of its ${reservation.limit} delegated task slots.`,
+                {
+                  usedCount: reservation.usedCount,
+                  limit: reservation.limit,
+                  requestedCount: prepared.length,
+                },
               ),
             );
           }
@@ -1326,6 +1427,13 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
             createdCount: results.length,
             threadIds: results.map((entry) => entry.threadId),
             threads: results,
+            ...(creatorOwned
+              ? {
+                  completion: resumeContextJson
+                    ? { resumesCreator: true, next: CREATOR_RESUME_NEXT }
+                    : { resumesCreator: false, next: CREATOR_WAIT_NEXT },
+                }
+              : {}),
           } satisfies SynaraCreateThreadsResult;
           const promptByThreadId = new Map(
             createdThreads.map((entry) => [entry.ids.threadId, entry.spec.prompt]),

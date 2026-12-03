@@ -12,11 +12,12 @@ version, release notes and lockfile are final.
   - Manual publication requires the explicit `publish_release=true` input.
 - Runs lint, typecheck and every test in parallel with native preparation and
   packaging. Packaging starts after exact-source preflight and its portable
-  JavaScript, Cua and icon inputs are ready; it does not wait for `quality` or
-  `server_tests`. Both GitHub and npm publication depend directly on successful
-  `quality`, all `server_tests` shards and native artifact jobs. No tests are
-  removed. Narrow `native`, `icon`, and `js` validation stages cannot publish and
-  omit these full-suite gates.
+  JavaScript is ready. Each native packaging job prepares its Cua input, and
+  only macOS packaging waits for the icon catalog. Native packaging runs
+  independently of `quality` and `server_tests`. Both GitHub and npm publication
+  depend directly on successful `quality`, all `server_tests` shards and native
+  artifact jobs. Narrow `native`, `icon`, and `js` validation stages cannot publish
+  and omit these full-suite gates.
 - Builds portable JavaScript once, verifies its source/lockfile/settings and
   output checksums on each consumer, and stages native dependencies per platform.
 - Builds five artifacts in parallel:
@@ -48,6 +49,7 @@ version, release notes and lockfile are final.
   can restore that verified candidate and skip packaging; see
   [release recovery](#resume-a-failed-release) for the limits.
 - Publishes one versioned GitHub Release with all produced files.
+  - On stable production releases, a non-blocking post-publish step (`scripts/mirror-release-to-r2.ts`) mirrors the five platform installers (`.dmg`, `.exe`, `.AppImage`) to Cloudflare R2 (`synara-releases` → `https://downloads.trysynara.com/releases/<tag>/<file>`), publishes `releases/latest.json` atomically after upload verification, and prunes older mirrored releases beyond the latest two so storage stays within the 10 GB R2 Free Tier. Requires `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` repository secrets; if absent or if R2 fails, GitHub publication still succeeds and `/install` automatically falls back to GitHub Releases.
   - Versions with a suffix after `X.Y.Z` (for example `1.2.3-alpha.1`) are published as GitHub prereleases.
   - A `beta` prerelease identifier (`vX.Y.Z-beta.N`) selects the beta lane: the desktop artifact builds with `--flavor beta`, updater manifests publish under the `beta` channel, and the release never becomes Latest, never bumps `main` versions, and never touches the npm `latest` dist-tag. See [Beta channel](../BETA.md).
   - A `remote` prerelease identifier (`vX.Y.Z-remote.N`) selects **Synara Remote**, a separate early-access app and `remote` update lane. From Remote .14, publication requires macOS ARM64, Windows x64 and Linux x64 artifacts and the three `remote` manifests, with no `latest` aliases. Windows has a dedicated NSIS GUID and Linux a dedicated executable/window class. These releases never become Latest, publish the CLI or alter Stable/Beta data. See [Remote identity](../BETA.md#synara-remote-early-access).
@@ -56,6 +58,7 @@ version, release notes and lockfile are final.
 - Keeps the historical 0.4.x compatibility release unchanged; current stable payloads stay on their own GitHub Latest release.
 - Publishes prerelease installers only on their versioned GitHub prerelease; prereleases never replace the stable `synara` update manifests.
 - Publishes the CLI package (`apps/server`, npm package `@synara/cli`) with OIDC trusted publishing.
+- Attaches `synara-ssh-runtime-<version>-<linux|darwin>-<x64|arm64>.tar.gz` and `.sha256` to every release that builds the server tarball, Beta included. `scripts/build-ssh-runtime.ts` ships the official Node binary for the runner's exact Node version (checked against nodejs.org's SHASUMS256) and installs the packed CLI's production dependencies on native macOS runners or inside `node:<major>-bullseye` on each architecture's runner. The image only compiles; its frozen Node is never shipped. Synara Remote releases build no server tarball, so they publish no SSH runtime, and Remote hides SSH hosts. Desktop-managed SSH hosts copy this archive; a release without it cannot set up SSH hosts.
 - Published macOS artifacts must be signed. Windows publication currently uses
   an explicit version-scoped unsigned exception; otherwise Azure signing is
   required. Build-only runs may produce unsigned artifacts when signing secrets
@@ -264,19 +267,19 @@ rerun the producer, or intentionally bump the `cua-v1` key schema when invalidat
 the whole cache. Never edit provenance to make a hit pass. Packaging re-signs a
 separate staged copy, preserving cached bytes.
 
-Release native preparation starts after exact-source preflight alongside quality
-checks, portable JavaScript and the icon catalog restore. Cua preparation fetches
-only the release commit, except for the paired benchmark, which needs history.
-Packaging also fetches only the release commit. The packaging jobs download
-only their platform's prepared artifact from the same run, recompute the build
-environment key, and repeat executable/provenance verification. Missing artifacts
-or runner drift fail instead of falling back to unrelated binaries. These temporary
-handoff artifacts expire after 30 days; signing credentials are passed only to the
-packaging step. Once preflight and the required prepared inputs pass, packaging
-can run while quality and server tests are still in progress. This can spend
-native compute on a candidate whose tests later fail. Both GitHub and npm
-publication wait directly for the full quality/server-test gates and successful
-native qualification; no tests or release acceptance gates are skipped.
+Portable JavaScript, the icon catalog and quality checks start after exact-source
+preflight. When the portable output and any required icon catalog are ready,
+each macOS and Linux packaging runner restores or builds its exact Cua helper
+and verifies it on that runner. A helper cache miss affects only its platform.
+macOS-only symbol stripping code is included in the macOS Cua key. Packaging
+fetches only the release commit, and signing credentials are passed only to the
+packaging step. The build-only native and paired benchmark stages retain their
+dedicated Cua jobs. The paired benchmark needs full history for its baseline.
+
+Packaging can run while quality and server tests are still in progress. This
+can spend native compute on a candidate whose tests later fail. Both GitHub and
+npm publication wait directly for the full quality and server test gates and
+successful native qualification.
 
 When deploying changes to the cache/provenance logic, run the producer on `main`
 after merge and before the next release: the exact fingerprint changes with that
@@ -325,7 +328,8 @@ backoff follows [Apple's guidance for CloudKit network failures](https://develop
 ### macOS release toolchains
 
 Mac application bundles declare `LSMinimumSystemVersion` 13.0 through electron-builder's
-`mac.minimumSystemVersion`. The bundled Claude and Cua executables require macOS 13;
+`mac.minimumSystemVersion`. The bundled Cua executable requires macOS 13 (desktop builds
+no longer ship the Claude SDK's native CLI; Synara runs the user's installed `claude`);
 the application manifest must not advertise Electron's lower deployment target as the
 requirement for the complete bundle. This applies to signed, unsigned and local ad-hoc
 packages, including DMG and update ZIP payloads.
@@ -507,6 +511,11 @@ Each final release artifact still requires its own live scan. This server scan
 does not replace Windows 11 browser-download qualification, prove that the cloud
 classified a particular installer, or establish that an antivirus download block
 has been fixed.
+
+Windows builds omit the optional native cookie reader for external browser
+profiles. Packaged startup inspects both the extracted resources and the ASAR
+file inventory for the reader before launching the application. Windows users
+can sign in directly in the integrated browser and access Saved logins.
 
 Signing, provenance, and startup smoke alone do not establish Microsoft Defender
 acceptance. For a reported antivirus block, collect the exact artifact hash,

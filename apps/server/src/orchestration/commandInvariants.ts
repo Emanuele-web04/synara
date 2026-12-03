@@ -58,6 +58,18 @@ export function threadHasInFlightTurn(thread: {
   );
 }
 
+/**
+ * True when a Stop, or a stop of the idle session, cancelled `turnId`. Work Synara
+ * would start on its own to follow that turn must not run. The field predates this
+ * use and keeps its usage-limit name.
+ */
+export function threadTurnWasStopped(
+  thread: { readonly usageLimitRecoveryCancelledTurnId?: TurnId | null | undefined },
+  turnId: string,
+): boolean {
+  return thread.usageLimitRecoveryCancelledTurnId === turnId;
+}
+
 export function checkpointRevertActiveTurnDetail(threadId: ThreadId): string {
   return `Thread '${threadId}' has an active turn. Interrupt the current turn before reverting checkpoints.`;
 }

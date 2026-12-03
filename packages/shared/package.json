@@ -12,6 +12,10 @@
       "types": "./src/hostUsage.ts",
       "import": "./src/hostUsage.ts"
     },
+    "./projectImport": {
+      "types": "./src/projectImport.ts",
+      "import": "./src/projectImport.ts"
+    },
     "./backgroundTasks": {
       "types": "./src/backgroundTasks.ts",
       "import": "./src/backgroundTasks.ts"
@@ -103,6 +107,10 @@
     "./githubRepository": {
       "types": "./src/githubRepository.ts",
       "import": "./src/githubRepository.ts"
+    },
+    "./gitlabRepository": {
+      "types": "./src/gitlabRepository.ts",
+      "import": "./src/gitlabRepository.ts"
     },
     "./threadPullRequestLinks": {
       "types": "./src/threadPullRequestLinks.ts",
@@ -440,6 +448,14 @@
       "types": "./src/providerDeliveryBlock.ts",
       "import": "./src/providerDeliveryBlock.ts"
     },
+    "./threadTranscript": {
+      "types": "./src/threadTranscript.ts",
+      "import": "./src/threadTranscript.ts"
+    },
+    "./browserAnnotationPrompt": {
+      "types": "./src/browserAnnotationPrompt.ts",
+      "import": "./src/browserAnnotationPrompt.ts"
+    },
     "./browserAnnotations": {
       "types": "./src/browserAnnotations.ts",
       "import": "./src/browserAnnotations.ts"
@@ -556,6 +572,26 @@
       "types": "./src/nativeLocalizationResources.ts",
       "import": "./src/nativeLocalizationResources.ts"
     },
+    "./designCanvasLayers": {
+      "types": "./src/designCanvasLayers.ts",
+      "import": "./src/designCanvasLayers.ts"
+    },
+    "./designCanvasCode": {
+      "types": "./src/designCanvasCode.ts",
+      "import": "./src/designCanvasCode.ts"
+    },
+    "./designCanvasSvg": {
+      "types": "./src/designCanvasSvg.ts",
+      "import": "./src/designCanvasSvg.ts"
+    },
+    "./designCanvasPages": {
+      "types": "./src/designCanvasPages.ts",
+      "import": "./src/designCanvasPages.ts"
+    },
+    "./designCanvasText": {
+      "types": "./src/designCanvasText.ts",
+      "import": "./src/designCanvasText.ts"
+    },
     "./installerDownloads": {
       "types": "./src/installerDownloads.ts",
       "import": "./src/installerDownloads.ts"
@@ -563,6 +599,10 @@
     "./releaseDownloads": {
       "types": "./src/releaseDownloads.ts",
       "import": "./src/releaseDownloads.ts"
+    },
+    "./sshRuntime": {
+      "types": "./src/sshRuntime.ts",
+      "import": "./src/sshRuntime.ts"
     }
   },
   "scripts": {

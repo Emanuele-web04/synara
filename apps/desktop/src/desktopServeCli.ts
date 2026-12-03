@@ -6,9 +6,11 @@
 import * as ChildProcess from "node:child_process";
 import * as Path from "node:path";
 
+import { CUA_HOST_SOCKET_ENV } from "@synara/shared/cuaDriverProtocol";
 import { SYNARA_DESKTOP_BUNDLE_ID_ENV } from "@synara/shared/desktopIdentity";
 import { DEVICE_HELPER_SOURCE_DIR_ENV } from "@synara/shared/deviceHelperCache";
 import { MIGRATION_RUNTIME_SOURCE_DIGEST_ENV } from "@synara/shared/migrationRecovery";
+import { applyShellEnvironmentHydrationMarker } from "@synara/shared/shell";
 
 const ROOT_VALUE_FLAGS = new Set([
   "--mode",
@@ -39,6 +41,12 @@ const ROOT_BOOLEAN_FLAGS = new Set([
 const DESKTOP_GUI_ONLY_ENV_KEYS = [
   "SYNARA_DESKTOP_PARENT_STDIN",
   "SYNARA_DESKTOP_SHUTDOWN_TOKEN",
+  "SYNARA_BROWSER_HOST_PIPE_PATH",
+  "SYNARA_BROWSER_USE_PIPE_PATH",
+  "SYNARA_BROWSER_HOST_CAPABILITY",
+  "SYNARA_BROWSER_HOST_CAPABILITY_FD",
+  "SYNARA_DESKTOP_UPDATE_IPC",
+  CUA_HOST_SOCKET_ENV,
 ] as const;
 
 function stripDesktopGuiOnlyEnvKeys(
@@ -115,7 +123,7 @@ export function extractDesktopServeCliArgs(
     const equalsIndex = token.indexOf("=");
     if (equalsIndex > 0) {
       const flagName = token.slice(0, equalsIndex);
-      if (ROOT_VALUE_FLAGS.has(flagName)) {
+      if (ROOT_VALUE_FLAGS.has(flagName) || ROOT_BOOLEAN_FLAGS.has(flagName)) {
         index += 1;
         continue;
       }
@@ -139,7 +147,7 @@ export function extractDesktopServeCliArgs(
 export interface BuildDesktopServeEnvInput {
   readonly baseEnv: NodeJS.ProcessEnv;
   readonly backendEntry: string;
-  readonly defaultHomeDir: string;
+  readonly homeDir: string;
   readonly desktopBundleId: string;
   readonly isPackaged: boolean;
   readonly platform?: NodeJS.Platform;
@@ -147,6 +155,9 @@ export interface BuildDesktopServeEnvInput {
   readonly staticDir?: string | null;
   readonly migrationSourceDigest?: string | null;
   readonly compileCacheEnv?: NodeJS.ProcessEnv;
+  readonly accountUrl?: string | undefined;
+  readonly enableRemoteConnections?: boolean;
+  readonly shellEnvironmentHydrated?: boolean;
 }
 
 export function buildDesktopServeEnv(input: BuildDesktopServeEnvInput): NodeJS.ProcessEnv {
@@ -157,34 +168,37 @@ export function buildDesktopServeEnv(input: BuildDesktopServeEnvInput): NodeJS.P
     ELECTRON_RUN_AS_NODE: "1",
     SYNARA_SERVER_ENTRY: input.backendEntry,
     UV_THREADPOOL_SIZE: input.baseEnv.UV_THREADPOOL_SIZE?.trim() || "16",
-    SYNARA_HOME: input.baseEnv.SYNARA_HOME?.trim() || input.defaultHomeDir,
-    [SYNARA_DESKTOP_BUNDLE_ID_ENV]:
-      input.baseEnv[SYNARA_DESKTOP_BUNDLE_ID_ENV]?.trim() || input.desktopBundleId,
+    SYNARA_MODE: "web",
+    SYNARA_HOME: input.homeDir,
+    [SYNARA_DESKTOP_BUNDLE_ID_ENV]: input.desktopBundleId,
   };
+
+  if (input.accountUrl && !input.baseEnv.SYNARA_ACCOUNT_URL?.trim()) {
+    env.SYNARA_ACCOUNT_URL = input.accountUrl;
+  }
+  if (input.enableRemoteConnections && input.baseEnv.SYNARA_REMOTE_CONNECTIONS === undefined) {
+    env.SYNARA_REMOTE_CONNECTIONS = "1";
+  }
 
   if (!input.baseEnv.SYNARA_STATIC_DIR?.trim() && input.staticDir) {
     env.SYNARA_STATIC_DIR = input.staticDir;
   }
 
-  if (input.migrationSourceDigest && !input.baseEnv[MIGRATION_RUNTIME_SOURCE_DIGEST_ENV]?.trim()) {
+  if (input.migrationSourceDigest) {
     env[MIGRATION_RUNTIME_SOURCE_DIGEST_ENV] = input.migrationSourceDigest;
   }
 
   if (input.isPackaged && input.resourcesPath) {
-    if (!input.baseEnv[DEVICE_HELPER_SOURCE_DIR_ENV]?.trim()) {
-      env[DEVICE_HELPER_SOURCE_DIR_ENV] = Path.join(input.resourcesPath, "device-helper");
-    }
-    if (!input.baseEnv.SYNARA_CLOUDFLARED_PATH?.trim()) {
-      env.SYNARA_CLOUDFLARED_PATH = Path.join(
-        input.resourcesPath,
-        "cloudflared",
-        platform === "win32" ? "cloudflared.exe" : "cloudflared",
-      );
-    }
+    env[DEVICE_HELPER_SOURCE_DIR_ENV] = Path.join(input.resourcesPath, "device-helper");
+    env.SYNARA_CLOUDFLARED_PATH = Path.join(
+      input.resourcesPath,
+      "cloudflared",
+      platform === "win32" ? "cloudflared.exe" : "cloudflared",
+    );
   }
 
   stripDesktopGuiOnlyEnvKeys(env, platform);
-  return env;
+  return applyShellEnvironmentHydrationMarker(env, input.shellEnvironmentHydrated === true);
 }
 
 export function resolveDesktopServeExitCode(

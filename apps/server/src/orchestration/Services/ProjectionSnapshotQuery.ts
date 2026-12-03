@@ -15,14 +15,17 @@ import type {
   OrchestrationShellSnapshot,
   OrchestrationThreadDetailSnapshot,
   OrchestrationThread,
+  OrchestrationThreadActivity,
   OrchestrationThreadShell,
   CheckpointRef,
+  EventId,
   ProjectId,
   ProjectKind,
   SpaceId,
   ThreadId,
   ThreadEnvironmentMode,
   TurnId,
+  UsageLimitRecovery,
 } from "@synara/contracts";
 import { ServiceMap } from "effect";
 import type { Effect, Option } from "effect";
@@ -101,6 +104,20 @@ export interface ProjectionGeneratedImageActivityRecord {
   readonly payload: unknown;
 }
 
+/**
+ * Narrow task-lifecycle activity row used to find restart-orphaned tasks across
+ * a thread's full history without being truncated by the thread-detail window.
+ */
+export interface ProjectionTaskLifecycleActivity {
+  readonly id: EventId;
+  readonly threadId: ThreadId;
+  readonly turnId: TurnId | null;
+  readonly kind: string;
+  readonly payload: OrchestrationThreadActivity["payload"];
+  readonly sequence?: number;
+  readonly createdAt: string;
+}
+
 export interface ProjectionFullThreadDiffContext {
   readonly threadId: ThreadId;
   readonly projectId: ProjectId;
@@ -141,6 +158,26 @@ export interface ProjectionThreadShellReadOptions {
    * reply of each thread.
    */
   readonly includeLatestReplyPreview?: boolean;
+}
+
+export interface ProjectionActiveSnoozedThread {
+  readonly id: ThreadId;
+  readonly snoozedUntil: string;
+}
+
+export interface ProjectionActiveSnoozedThreadsSnapshot {
+  readonly snapshotSequence: number;
+  readonly threads: ReadonlyArray<ProjectionActiveSnoozedThread>;
+}
+
+export interface ProjectionActiveUsageLimitRecoveryThread {
+  readonly id: ThreadId;
+  readonly usageLimitRecovery: UsageLimitRecovery;
+}
+
+export interface ProjectionActiveUsageLimitRecoveryThreadsSnapshot {
+  readonly snapshotSequence: number;
+  readonly threads: ReadonlyArray<ProjectionActiveUsageLimitRecoveryThread>;
 }
 
 /**
@@ -210,6 +247,26 @@ export interface ProjectionSnapshotQueryShape {
    */
   readonly listManagedWorktreeThreads: () => Effect.Effect<
     ReadonlyArray<ProjectionManagedWorktreeThread>,
+    ProjectionRepositoryError
+  >;
+
+  /**
+   * Read only live, unarchived threads with an active snooze deadline plus the
+   * projection cursor in one transaction. Used by ThreadSnoozeReactor at startup
+   * to avoid hydrating and decoding the entire workspace shell snapshot.
+   */
+  readonly listActiveSnoozedThreads?: () => Effect.Effect<
+    ProjectionActiveSnoozedThreadsSnapshot,
+    ProjectionRepositoryError
+  >;
+
+  /**
+   * Read only live, unarchived threads with a durable usage-limit recovery wait
+   * plus the projection cursor in one transaction. Used by UsageLimitRecoveryReactor
+   * at startup to avoid hydrating and decoding the entire workspace shell snapshot.
+   */
+  readonly listActiveUsageLimitRecoveryThreads?: () => Effect.Effect<
+    ProjectionActiveUsageLimitRecoveryThreadsSnapshot,
     ProjectionRepositoryError
   >;
 
@@ -289,6 +346,17 @@ export interface ProjectionSnapshotQueryShape {
     ReadonlyArray<ProjectionGeneratedImageActivityRecord>,
     ProjectionRepositoryError
   >;
+
+  /**
+   * Read task-lifecycle activities (`task.started`, `task.updated`,
+   * `task.completed`, and `background_tasks_changed` notices) for the given
+   * threads across their full history, ordered causally per thread.
+   * Discovery can omit progress patches that cannot open or close a task.
+   */
+  readonly listTaskLifecycleActivitiesByThreads: (
+    threadIds: ReadonlyArray<ThreadId>,
+    mode?: "discovery",
+  ) => Effect.Effect<ReadonlyArray<ProjectionTaskLifecycleActivity>, ProjectionRepositoryError>;
 
   /**
    * Read the narrow context needed to diff a whole thread through one checkpoint.

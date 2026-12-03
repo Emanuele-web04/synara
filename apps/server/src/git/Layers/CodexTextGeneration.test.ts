@@ -1448,6 +1448,45 @@ it.layer(CodexTextGenerationTestLayer)("CodexTextGenerationLive", (it) => {
     ),
   );
 
+  it.effect("returns the Workspace isolation reason without launching a title request", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const accountHome = yield* fs.makeTempDirectoryScoped({
+        prefix: "synara-workspace-title-",
+      });
+      const pidMarkerPath = path.join(accountHome, "child.pid");
+      yield* fs.writeFileString(
+        path.join(accountHome, "auth.json"),
+        JSON.stringify({
+          auth_mode: "chatgpt",
+          tokens: {
+            access_token: futureChatgptAccessToken("workspace"),
+            id_token: futureChatgptIdToken("enterprise"),
+            refresh_token: "must-not-be-shared",
+          },
+        }),
+      );
+
+      yield* withFakeCodexEnv(
+        { output: JSON.stringify({ title: "Must not run" }), pidMarkerPath },
+        Effect.gen(function* () {
+          const textGeneration = yield* TextGeneration;
+          const error = yield* textGeneration
+            .generateThreadTitle({
+              cwd: process.cwd(),
+              message: "Investigate the unexpected sign-out.",
+              providerOptions: { codex: { homePath: accountHome } },
+            })
+            .pipe(Effect.flip);
+
+          expect(error.reason).toBe("codex-workspace-config-unverified");
+          expect(yield* fs.exists(pidMarkerPath)).toBe(false);
+        }),
+      );
+    }),
+  );
+
   it.effect("rejects unobservable Codex auth stores before isolated text generation", () =>
     withFakeCodexEnv(
       {

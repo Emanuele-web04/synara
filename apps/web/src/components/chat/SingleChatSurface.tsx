@@ -106,13 +106,17 @@ import {
 } from "./composerPickerStyles";
 import { routeSingleDockPaneOpenRequest } from "./dockPaneOpenRequest";
 import {
+  canvasDockPaneIcons,
+  openCanvasPaneForAgent,
+  useCanvasPaneOpenRequests,
+} from "../canvas/canvasPane";
+import { CanvasDockPaneLocked } from "../canvas/CanvasProLocked";
+import { useDesignCanvasAccess } from "../canvas/designCanvasAccess";
+import {
   selectFloatingBrowserRequested,
   useFloatingBrowserRequestStore,
 } from "./floatingBrowserRequestStore";
-import {
-  pullRequestDetailInputFromPane,
-  pullRequestPaneTabLabel,
-} from "../pullRequest/pullRequestDetail.logic";
+import { pullRequestDetailInputFromPane } from "../pullRequest/pullRequestDetail.logic";
 import { usePullRequestPaneStateIcon } from "../pullRequest/usePullRequestPaneStateIcon";
 import { ChatPaneBody, KeptChatPane } from "./ChatPaneKeepAlive";
 import { SidebarInset } from "../ui/sidebar";
@@ -137,6 +141,7 @@ const EditorWorkspaceView = lazy(() =>
   })),
 );
 const DockTerminalPane = lazy(() => import("./DockTerminalPane"));
+const CanvasDockPane = lazy(() => import("../canvas/CanvasDockPane"));
 const GitPanel = lazy(() => import("./GitPanel"));
 const DockExplorerPane = lazy(() =>
   import("./DockExplorerPane").then((module) => ({
@@ -758,6 +763,20 @@ export function SingleChatSurface(props: {
           }
         : null,
   });
+  // An agent's canvas work opens the canvas beside its chat, like its browser and device work;
+  // never without Synara Pro (the host sends no canvas activity then either).
+  const canvasAccess = useDesignCanvasAccess();
+  useCanvasPaneOpenRequests({
+    onOpenPaneRequested:
+      canvasAccess === "granted"
+        ? (request) =>
+            openCanvasPaneForAgent({
+              currentThreadId: props.threadId,
+              request,
+              requestImmediateHydration: () => requestImmediateDockHydration("canvas"),
+            })
+        : null,
+  });
   const excludedThreadIds = new Set<ThreadId>([props.threadId]);
 
   // Sidechat tab labels only need thread titles, so subscribe to the coarse
@@ -826,10 +845,15 @@ export function SingleChatSurface(props: {
   const pullRequestPaneStateIcon = usePullRequestPaneStateIcon(
     pullRequestPane ? pullRequestDetailInputFromPane(pullRequestPane) : null,
   );
+  // The canvas tab shows when an agent is working on its work, even from behind another tab.
+  const canvasPaneIcons = useMemo(
+    () => (canvasAccess === "granted" ? canvasDockPaneIcons(dockState.panes) : undefined),
+    [canvasAccess, dockState.panes],
+  );
   const paneIconOverrides =
     pullRequestPane && pullRequestPaneStateIcon
-      ? { [pullRequestPane.id]: pullRequestPaneStateIcon }
-      : undefined;
+      ? { ...canvasPaneIcons, [pullRequestPane.id]: pullRequestPaneStateIcon }
+      : canvasPaneIcons;
 
   const createDockSidechat = async () => {
     // Reuse /side so the current model, permissions and workspace stay inherited.
@@ -1013,6 +1037,29 @@ export function SingleChatSurface(props: {
         );
       case "subagents":
         return <SubagentsDockPane hostThreadId={props.threadId} />;
+      case "canvas":
+        // Without Synara Pro the pane shows the locked view; the canvas itself never mounts.
+        if (canvasAccess !== "granted")
+          return (
+            <CanvasDockPaneLocked
+              hostThreadId={props.threadId}
+              paneId={pane.id}
+              pending={canvasAccess === "pending"}
+            />
+          );
+        return pane.canvasWorkId ? (
+          <Suspense
+            fallback={<PanelStateMessage>{t("workspace:designLoading")}</PanelStateMessage>}
+          >
+            <CanvasDockPane
+              hostThreadId={props.threadId}
+              workId={pane.canvasWorkId}
+              pageId={pane.canvasPageId ?? null}
+            />
+          </Suspense>
+        ) : (
+          <RightDockPanePlaceholder kind={pane.kind} />
+        );
       case "backgroundTasks":
         return <BackgroundTasksDockPane hostThreadId={props.threadId} />;
       case "sidechat":

@@ -8,6 +8,7 @@ import {
 } from "@synara/shared/desktopIdentity";
 import { DEVICE_HELPER_SOURCE_DIR_ENV } from "@synara/shared/deviceHelperCache";
 import { MIGRATION_RUNTIME_SOURCE_DIGEST_ENV } from "@synara/shared/migrationRecovery";
+import { SHELL_ENVIRONMENT_HYDRATED_ENV_NAME } from "@synara/shared/shell";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
@@ -45,6 +46,12 @@ describe("extractDesktopServeCliArgs", () => {
         true,
       ),
     ).toEqual(["--home-dir=/tmp/synara-home", "--no-browser", "serve"]);
+    expect(
+      extractDesktopServeCliArgs(
+        ["/opt/synara/synara", "--no-browser=false", "--allow-insecure-remote=true", "serve"],
+        true,
+      ),
+    ).toEqual(["--no-browser=false", "--allow-insecure-remote=true", "serve"]);
   });
 
   it("ignores normal packaged GUI launches and flag values named `serve`", () => {
@@ -94,11 +101,23 @@ describe("buildDesktopServeEnv", () => {
     const env = buildDesktopServeEnv({
       baseEnv: {
         PATH: "/usr/bin",
+        SYNARA_MODE: "desktop",
+        SYNARA_HOME: "/home/alice/.synara",
+        [SYNARA_DESKTOP_BUNDLE_ID_ENV]: "com.emanueledipietro.synara",
         SYNARA_DESKTOP_PARENT_STDIN: "1",
         SYNARA_DESKTOP_SHUTDOWN_TOKEN: "desktop-secret",
+        SYNARA_BROWSER_HOST_PIPE_PATH: "/tmp/other-synara.sock",
+        SYNARA_BROWSER_USE_PIPE_PATH: "/tmp/other-synara.sock",
+        SYNARA_BROWSER_HOST_CAPABILITY: "browser-secret",
+        SYNARA_BROWSER_HOST_CAPABILITY_FD: "3",
+        SYNARA_DESKTOP_UPDATE_IPC: "1",
+        SYNARA_CUA_HOST_SOCKET: "/tmp/other-cua.sock",
+        SYNARA_CLOUDFLARED_PATH: "/custom/cloudflared",
+        [DEVICE_HELPER_SOURCE_DIR_ENV]: "/custom/device-helper",
+        [MIGRATION_RUNTIME_SOURCE_DIGEST_ENV]: "inherited-digest",
       },
       backendEntry: "/opt/synara/resources/app.asar/apps/server/dist/index.mjs",
-      defaultHomeDir: "/home/alice/.synara-beta",
+      homeDir: "/home/alice/.synara-beta",
       desktopBundleId: SYNARA_BETA_BUNDLE_ID,
       isPackaged: true,
       platform: "linux",
@@ -111,6 +130,7 @@ describe("buildDesktopServeEnv", () => {
     expect(env.SYNARA_SERVER_ENTRY).toBe(
       "/opt/synara/resources/app.asar/apps/server/dist/index.mjs",
     );
+    expect(env.SYNARA_MODE).toBe("web");
     expect(env.SYNARA_HOME).toBe("/home/alice/.synara-beta");
     expect(env[SYNARA_DESKTOP_BUNDLE_ID_ENV]).toBe(SYNARA_BETA_BUNDLE_ID);
     expect(env.SYNARA_STATIC_DIR).toBe("/home/alice/.config/synara-beta/static-snapshots/abc");
@@ -119,6 +139,12 @@ describe("buildDesktopServeEnv", () => {
     expect(env.SYNARA_CLOUDFLARED_PATH).toBe("/opt/synara/resources/cloudflared/cloudflared");
     expect(env.SYNARA_DESKTOP_PARENT_STDIN).toBeUndefined();
     expect(env.SYNARA_DESKTOP_SHUTDOWN_TOKEN).toBeUndefined();
+    expect(env.SYNARA_BROWSER_HOST_PIPE_PATH).toBeUndefined();
+    expect(env.SYNARA_BROWSER_USE_PIPE_PATH).toBeUndefined();
+    expect(env.SYNARA_BROWSER_HOST_CAPABILITY).toBeUndefined();
+    expect(env.SYNARA_BROWSER_HOST_CAPABILITY_FD).toBeUndefined();
+    expect(env.SYNARA_DESKTOP_UPDATE_IPC).toBeUndefined();
+    expect(env.SYNARA_CUA_HOST_SOCKET).toBeUndefined();
   });
 
   it("preserves explicit user env overrides", () => {
@@ -130,7 +156,7 @@ describe("buildDesktopServeEnv", () => {
         SYNARA_PORT: "4888",
       },
       backendEntry: "/repo/apps/server/dist/index.mjs",
-      defaultHomeDir: "/home/alice/.synara",
+      homeDir: "/custom/home",
       desktopBundleId: "com.emanueledipietro.synara",
       isPackaged: false,
       staticDir: "/ignored/static",
@@ -140,6 +166,44 @@ describe("buildDesktopServeEnv", () => {
     expect(env.SYNARA_STATIC_DIR).toBe("/custom/static");
     expect(env.SYNARA_AUTH_TOKEN).toBe("my-token");
     expect(env.SYNARA_PORT).toBe("4888");
+  });
+
+  it("adds desktop account defaults, remote opt-in, and the shell hydration marker", () => {
+    const env = buildDesktopServeEnv({
+      baseEnv: {},
+      backendEntry: "/repo/apps/server/dist/index.mjs",
+      homeDir: "/home/alice/.synara",
+      desktopBundleId: "com.emanueledipietro.synara",
+      isPackaged: false,
+      accountUrl: "https://account.example.test",
+      enableRemoteConnections: true,
+      shellEnvironmentHydrated: true,
+    });
+
+    expect(env.SYNARA_ACCOUNT_URL).toBe("https://account.example.test");
+    expect(env.SYNARA_REMOTE_CONNECTIONS).toBe("1");
+    expect(env[SHELL_ENVIRONMENT_HYDRATED_ENV_NAME]).toBe("1");
+  });
+
+  it("preserves account overrides and clears an unearned shell hydration marker", () => {
+    const env = buildDesktopServeEnv({
+      baseEnv: {
+        SYNARA_ACCOUNT_URL: "https://custom-account.example.test",
+        SYNARA_REMOTE_CONNECTIONS: "0",
+        [SHELL_ENVIRONMENT_HYDRATED_ENV_NAME]: "1",
+      },
+      backendEntry: "/repo/apps/server/dist/index.mjs",
+      homeDir: "/home/alice/.synara",
+      desktopBundleId: "com.emanueledipietro.synara",
+      isPackaged: false,
+      accountUrl: "https://account.example.test",
+      enableRemoteConnections: true,
+      shellEnvironmentHydrated: false,
+    });
+
+    expect(env.SYNARA_ACCOUNT_URL).toBe("https://custom-account.example.test");
+    expect(env.SYNARA_REMOTE_CONNECTIONS).toBe("0");
+    expect(env[SHELL_ENVIRONMENT_HYDRATED_ENV_NAME]).toBeUndefined();
   });
 });
 

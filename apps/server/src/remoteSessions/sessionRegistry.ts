@@ -39,6 +39,7 @@ export class RemoteSessionRegistry {
   #billingPolicyRevision = 0;
   #globalBillingPolicy: GlobalBillingPolicy | undefined;
   #admissionGuard: AdmissionGuard | undefined;
+  #controllerAttested = 0;
 
   /** Only authenticated account snapshots/refusals establish this policy. */
   setRemoteBillingEnforced(enforced: boolean): void {
@@ -113,7 +114,23 @@ export class RemoteSessionRegistry {
     }
   }
 
+  /**
+   * A desktop-managed SSH host has no account link: its controlling desktop checks Alto before
+   * each SSH session (ADR 0017). Only the SSH-trusted ingress registers this, and only on a
+   * host that runs no Remote v2 ingress.
+   */
+  registerControllerAttestedAdmission(): () => void {
+    this.#controllerAttested += 1;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.#controllerAttested -= 1;
+    };
+  }
+
   canAdmitRemoteSession(): boolean {
+    if (this.#controllerAttested > 0) return true;
     return (
       !this.remoteBillingEnforced ||
       (this.#admissionGuard?.available() === true &&

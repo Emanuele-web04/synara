@@ -1,5 +1,7 @@
 import { FLOATING_OVERLAY_SURFACE_CLASS_NAME } from "~/surfaceStyles";
 import type { ContextMenuItem } from "@synara/contracts";
+import { createShortcutKbdElement } from "./components/ui/kbd";
+import { formatShortcutLabel } from "./keybindings";
 import { createCentralIconElement } from "./lib/central-icons";
 import { isInlineSvgMenuIcon } from "./lib/nativeMenuIcons";
 
@@ -35,7 +37,8 @@ interface MenuLevel<T extends string> {
  * Imperative DOM-based context menu that matches the app's Base UI menu styling.
  * Shows a positioned dropdown and returns a promise that resolves
  * with the clicked item id, or null if dismissed. Rows with `children` open a
- * flyout submenu on hover or ArrowRight, mirroring the native desktop menu.
+ * flyout submenu on hover or ArrowRight, mirroring the native desktop menu; a row's
+ * `shortcut` shows at its end in the app's key cap, display only.
  */
 export function showContextMenuFallback<T extends string>(
   items: readonly ContextMenuItem<T>[],
@@ -194,8 +197,8 @@ export function showContextMenuFallback<T extends string>(
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = isDestructive
-          ? "flex w-full min-h-7 cursor-default select-none items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-ui text-foreground/86 transition-colors"
-          : "flex w-full min-h-7 cursor-default select-none items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-ui text-foreground/86 transition-colors";
+          ? "flex w-full min-h-7 cursor-default select-none items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-ui text-foreground transition-colors"
+          : "flex w-full min-h-7 cursor-default select-none items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-ui text-foreground transition-colors";
 
         const icon = item.icon ? createMenuIconElement(item.icon) : null;
         if (icon) {
@@ -210,6 +213,11 @@ export function showContextMenuFallback<T extends string>(
           btn.setAttribute("aria-haspopup", "menu");
           const chevron = createCentralIconElement("chevron-right", "ms-auto opacity-60");
           if (chevron) btn.appendChild(chevron);
+        } else if (item.shortcut) {
+          // The key that does the same where the menu opened, as the app's React menus show it.
+          btn.appendChild(
+            createShortcutKbdElement(formatShortcutLabel(item.shortcut), "ms-auto shrink-0"),
+          );
         }
 
         btn.addEventListener("click", () => activate(depth, i));

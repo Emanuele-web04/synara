@@ -39,7 +39,7 @@ export function FeatureSection({ feature, className }: FeatureSectionProps) {
       {hasMedia && (
         <div className="flex flex-col gap-1.5">
           {feature.image !== undefined && (
-            <div className="overflow-hidden rounded-lg border border-border/60 bg-muted/40">
+            <div className="overflow-hidden rounded-lg border border-border bg-muted/40">
               <img
                 src={feature.image}
                 alt={feature.imageAlt ?? ""}
@@ -50,7 +50,7 @@ export function FeatureSection({ feature, className }: FeatureSectionProps) {
             </div>
           )}
           {feature.details !== undefined && (
-            <p className="text-ui leading-relaxed text-muted-foreground/85">{feature.details}</p>
+            <p className="text-ui leading-relaxed text-muted-foreground">{feature.details}</p>
           )}
         </div>
       )}

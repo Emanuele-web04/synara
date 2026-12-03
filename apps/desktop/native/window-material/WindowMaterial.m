@@ -2,7 +2,8 @@
 // Purpose: Node-API addon that sets the macOS window-server background blur radius for a
 //          BrowserWindow, so the translucent shell can show the desktop at any blur amount.
 // Layer: Desktop native (macOS only, loaded in the Electron main process)
-// Exports: setBackgroundBlurRadius(nativeWindowHandle: Buffer, radius: number) => boolean
+// Exports: setBackgroundBlurRadius(nativeWindowHandle: Buffer, radius: number) => boolean,
+//          readScreenLocked() => boolean | null
 //
 // Electron only exposes vibrancy on/off. The adjustable blur behind a window comes from
 // the private CGSSetWindowBackgroundBlurRadius call (the one iTerm2 and Ghostty use).
@@ -12,6 +13,7 @@
 // falls back to plain vibrancy.
 
 #import <AppKit/AppKit.h>
+#import <CoreGraphics/CGSession.h>
 #include <dlfcn.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -31,6 +33,7 @@ extern napi_status napi_get_buffer_info(napi_env env, napi_value value, void** d
                                         size_t* length);
 extern napi_status napi_get_value_int32(napi_env env, napi_value value, int32_t* result);
 extern napi_status napi_get_boolean(napi_env env, bool value, napi_value* result);
+extern napi_status napi_get_null(napi_env env, napi_value* result);
 extern napi_status napi_create_function(napi_env env, const char* utf8name, size_t length,
                                         napi_callback cb, void* data, napi_value* result);
 extern napi_status napi_set_named_property(napi_env env, napi_value object, const char* utf8name,
@@ -94,12 +97,29 @@ static napi_value SetBackgroundBlurRadius(napi_env env, napi_callback_info info)
   return result;
 }
 
+static napi_value ReadScreenLocked(napi_env env, __unused napi_callback_info info) {
+  NSDictionary* session = CFBridgingRelease(CGSessionCopyCurrentDictionary());
+  NSNumber* locked = session[@"CGSSessionScreenIsLocked"];
+  napi_value result = NULL;
+  // An unlocked session can omit the flag. A missing session is a different
+  // result: there is no WindowServer session whose lock state we can report.
+  if (session == nil || (locked != nil && ![locked isKindOfClass:[NSNumber class]])) {
+    napi_get_null(env, &result);
+  } else {
+    napi_get_boolean(env, [locked boolValue], &result);
+  }
+  return result;
+}
+
 __attribute__((visibility("default"))) napi_value napi_register_module_v1(napi_env env,
                                                                          napi_value exports) {
   napi_value fn = NULL;
   if (napi_create_function(env, "setBackgroundBlurRadius", (size_t)-1, SetBackgroundBlurRadius,
                            NULL, &fn) == 0) {
     napi_set_named_property(env, exports, "setBackgroundBlurRadius", fn);
+  }
+  if (napi_create_function(env, "readScreenLocked", (size_t)-1, ReadScreenLocked, NULL, &fn) == 0) {
+    napi_set_named_property(env, exports, "readScreenLocked", fn);
   }
   return exports;
 }

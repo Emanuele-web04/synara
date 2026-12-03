@@ -84,7 +84,10 @@ onboarding handle setup) never need a subscription.
 ### Execution-host policy and manual paid rollout
 
 Alto covers all official Remote ingress, including managed tunnels, LAN/Tailscale,
-SSH forwarding, HTTP/file access, WebSocket sessions and remote UI frames. A
+SSH forwarding, HTTP/file access, WebSocket sessions and remote UI frames.
+Desktop-managed SSH hosts never contact the account API, so the controller enforces
+Alto for them through `GET /v1/remote/entitlement` before every SSH dial and every
+60 seconds while connected (ADR 0017). A
 local-network address, a browser cookie, a legacy pairing or an untagged session
 is not an exemption. Free local desktop admission requires positive local proof:
 the current private startup capability on a loopback-bound desktop process with
@@ -446,7 +449,11 @@ configured or started before the request was forwarded (`Retry-After: 5`). A
 failure after forwarding stays the generic `503`, since its outcome is unknown.
 Upstream `429 rate_limited`, timeouts, other unknown outcomes and lost API
 responses remain distinct: they do not prove that a token was unused. Only
-`401 unauthorized` from the refresh endpoint proves a terminal refusal. Identity
+`401 unauthorized` from the refresh endpoint proves a terminal refusal. Before
+returning the rotated pair, the API verifies the new access token and checks the
+same local session-revocation and account-erasure records used by protected
+routes. A session signed out locally receives `401` while provider delivery is
+still pending. Identity
 metadata or verification-key outages surface as server failures, so they do not
 tell desktop clients to renew a valid session. Invalid or expired access tokens
 still receive `401 unauthorized`.

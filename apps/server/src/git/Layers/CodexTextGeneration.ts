@@ -83,6 +83,7 @@ import {
   CodexTextGenerationAuthError,
   type CodexTextGenerationConfig,
   CodexTextGenerationConfigError,
+  CodexWorkspaceTextGenerationError,
   prepareCodexTextGenerationAuthSnapshot,
   writePrivateFileString,
 } from "./codexTextGenerationIsolation.ts";
@@ -499,6 +500,9 @@ const makeCodexTextGeneration = Effect.gen(function* () {
               cause instanceof CodexTextGenerationAuthError
                 ? cause.message
                 : "Failed to prepare a private Codex auth snapshot for text generation.",
+            ...(cause instanceof CodexWorkspaceTextGenerationError
+              ? { reason: "codex-workspace-config-unverified" as const }
+              : {}),
             cause,
           }),
       });
@@ -906,6 +910,7 @@ const makeCodexTextGeneration = Effect.gen(function* () {
       const { prompt, outputSchemaJson } = buildThreadTitlePrompt({
         message: input.message,
         ...(input.attachments ? { attachments: input.attachments } : {}),
+        ...(input.maxWords !== undefined ? { maxWords: input.maxWords } : {}),
       });
 
       const generated = yield* runCodexJson({
@@ -919,7 +924,7 @@ const makeCodexTextGeneration = Effect.gen(function* () {
       });
 
       return {
-        title: sanitizeGeneratedThreadTitle(generated.title),
+        title: sanitizeGeneratedThreadTitle(generated.title, input.maxWords),
       } satisfies ThreadTitleGenerationResult;
     });
   };

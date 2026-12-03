@@ -39,6 +39,11 @@ import type {
 
 import type { GitCheckoutDirtyWorktreeError, GitCommandError } from "../Errors.ts";
 
+/** Outcome of seeding a worktree's dependency trees (see seedWorktreeDependencies). */
+export type WorktreeDependencySeedResult =
+  | { readonly kind: "skipped"; readonly reason: string }
+  | { readonly kind: "cloned"; readonly cloned: number; readonly failed: number };
+
 export interface ExecuteGitInput {
   readonly operation: string;
   readonly cwd: string;
@@ -385,6 +390,17 @@ export interface GitCoreShape {
       readonly onPhase?: (phase: GitWorktreeSetupPhase) => Effect.Effect<void>;
     },
   ) => Effect.Effect<GitCreateDetachedWorktreeResult, GitCommandError>;
+
+  /**
+   * Best effort, macOS only: clone the source checkout's ignored dependency trees
+   * (node_modules) into a new worktree with APFS clones when every tracked
+   * lockfile matches. Never fails; `onCloneStart` runs only when a clone begins.
+   */
+  readonly seedWorktreeDependencies: (input: {
+    readonly sourceCwd: string;
+    readonly worktreePath: string;
+    readonly onCloneStart?: Effect.Effect<void>;
+  }) => Effect.Effect<WorktreeDependencySeedResult>;
 
   /**
    * Materialize a GitHub pull request head as a local branch without switching checkout.

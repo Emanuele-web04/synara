@@ -37,7 +37,8 @@ env:
   AZURE_TRUSTED_SIGNING_SUBJECT_DN: ${{ secrets.AZURE_TRUSTED_SIGNING_SUBJECT_DN }}
 
 concurrency:
-  group: synara-desktop-release
+  # Build-only diagnostics cannot hold the publishing queue.
+  group: ${{ (github.event_name == 'push' || inputs.publish_release) && 'synara-desktop-release' || 'synara-desktop-build-only' }}
   cancel-in-progress: false
 
 jobs:
@@ -62,7 +63,9 @@ jobs:
       source_tag: ${{ steps.source_provenance.outputs.source_tag }}
       lockfile_sha256: ${{ steps.source_provenance.outputs.lockfile_sha256 }}
       ref: ${{ steps.source_provenance.outputs.source_commit }}
-      matrix: ${{ steps.scope.outputs.matrix }}
+      mac_matrix: ${{ steps.scope.outputs.mac_matrix }}
+      non_mac_matrix: ${{ steps.scope.outputs.non_mac_matrix }}
+      package_non_mac: ${{ steps.scope.outputs.package_non_mac }}
       cua_matrix: ${{ steps.scope.outputs.cua_matrix }}
       prepare_cua: ${{ steps.scope.outputs.prepare_cua }}
       build_icon: ${{ steps.scope.outputs.build_icon }}
@@ -458,14 +461,6 @@ jobs:
         with:
           arch: ${{ matrix.arch }}
           benchmark-baseline: ${{ inputs.cua_benchmark_baseline || '' }}
-      - name: Upload prepared Cua for this candidate
-        if: needs.preflight.outputs.package_artifacts == 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: prepared-cua-${{ matrix.platform }}-${{ matrix.arch }}
-          path: ${{ runner.temp }}/cua-artifact
-          retention-days: 30
-          if-no-files-found: error
       - name: Upload Cua benchmark evidence
         if: ${{ always() && needs.preflight.outputs.benchmark_native == 'true' }}
         uses: actions/upload-artifact@v7
@@ -474,21 +469,20 @@ jobs:
           path: ${{ runner.temp }}/cua-benchmark/evidence
           if-no-files-found: error
 
-  build:
+  build_mac:
     name: Build ${{ matrix.label }}
-    # Tests consume the same source independently; both publishers gate on them.
     # The icon catalog comes from exactly one source: a verified exact restore
     # (compile skipped) or the macOS 26 compile after a successful miss.
-    needs: [preflight, restore_mac_icon, build_mac_icon, build_portable, prepare_cua]
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.package_artifacts == 'true' && (needs.prepare_cua.result == 'success' || (needs.preflight.outputs.prepare_cua == 'false' && needs.prepare_cua.result == 'skipped')) && ((needs.restore_mac_icon.result == 'success' && ((needs.restore_mac_icon.outputs.hit == 'true' && needs.build_mac_icon.result == 'skipped') || (needs.restore_mac_icon.outputs.hit != 'true' && needs.build_mac_icon.result == 'success'))) || (needs.preflight.outputs.build_icon == 'false' && needs.restore_mac_icon.result == 'skipped' && needs.build_mac_icon.result == 'skipped')) && needs.build_portable.result == 'success' }}
+    needs: [preflight, restore_mac_icon, build_mac_icon, build_portable]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.package_artifacts == 'true' && needs.preflight.outputs.build_icon == 'true' && needs.restore_mac_icon.result == 'success' && ((needs.restore_mac_icon.outputs.hit == 'true' && needs.build_mac_icon.result == 'skipped') || (needs.restore_mac_icon.outputs.hit != 'true' && needs.build_mac_icon.result == 'success')) && needs.build_portable.result == 'success' }}
     permissions:
       contents: read
       actions: read
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.preflight.outputs.matrix) }}
+      matrix: ${{ fromJSON(needs.preflight.outputs.mac_matrix) }}
     uses: ./.github/workflows/release-platform.yml
-    with:
+    with: &release_platform_inputs
       runner: ${{ matrix.runner }}
       label: ${{ matrix.label }}
       platform: ${{ matrix.platform }}
@@ -503,11 +497,26 @@ jobs:
       allow_unsigned_windows_publication: ${{ vars.SYNARA_ALLOW_UNSIGNED_WINDOWS_RELEASE == needs.preflight.outputs.version }}
     secrets: inherit
 
+  build:
+    name: Build ${{ matrix.label }}
+    # Non-macOS installers do not consume the Mac icon catalog.
+    needs: [preflight, build_portable]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.package_non_mac == 'true' && needs.build_portable.result == 'success' }}
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.preflight.outputs.non_mac_matrix) }}
+    uses: ./.github/workflows/release-platform.yml
+    with: *release_platform_inputs
+    secrets: inherit
+
   publish_cli:
     name: Publish CLI to npm
     # Prereleases (beta lane) never touch the npm `latest` dist-tag.
     if: ${{ needs.preflight.outputs.publish_release == 'true' && vars.SYNARA_PUBLISH_CLI == '1' && needs.preflight.outputs.is_prerelease == 'false' && needs.quality.result == 'success' && needs.server_tests.result == 'success' }}
-    needs: [preflight, quality, server_tests, build, build_portable]
+    needs: [preflight, quality, server_tests, build_mac, build, build_portable]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -594,10 +603,71 @@ jobs:
           path: release-server/*.tar.gz
           if-no-files-found: error
 
+  build_ssh_runtime:
+    name: Build SSH runtime (${{ matrix.platform }}-${{ matrix.arch }})
+    if: needs.preflight.outputs.build_server == 'true'
+    needs: [preflight, build_server_tarball]
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { platform: linux, arch: x64, runner: ubuntu-24.04 }
+          - { platform: linux, arch: arm64, runner: ubuntu-24.04-arm }
+          - { platform: darwin, arch: x64, runner: macos-15-intel }
+          - { platform: darwin, arch: arm64, runner: macos-15 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.preflight.outputs.ref }}
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: package.json
+
+      - name: Install release script dependencies
+        run: bun install --frozen-lockfile --ignore-scripts --filter @synara/scripts --production
+
+      - name: Download server tarball
+        uses: actions/download-artifact@v8
+        with:
+          name: server-tarball
+          path: release-server
+
+      - name: Build SSH runtime
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          node scripts/build-ssh-runtime.ts \
+            --server-tarball "release-server/synara-server-${VERSION}.tar.gz" \
+            --version "$VERSION" \
+            --arch "${{ matrix.arch }}" \
+            --platform "${{ matrix.platform }}" \
+            --out release-ssh-runtime
+
+      - name: Upload SSH runtime
+        uses: actions/upload-artifact@v7
+        with:
+          name: ssh-runtime-${{ matrix.platform }}-${{ matrix.arch }}
+          retention-days: 30
+          path: release-ssh-runtime/*
+          if-no-files-found: error
+
   release:
     name: Publish GitHub Release
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.publish_release == 'true' && needs.quality.result == 'success' && needs.server_tests.result == 'success' && needs.build.result == 'success' && (needs.build_server_tarball.result == 'success' || (needs.preflight.outputs.build_server == 'false' && needs.build_server_tarball.result == 'skipped')) }}
-    needs: [preflight, quality, server_tests, build, build_server_tarball]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.publish_release == 'true' && needs.quality.result == 'success' && needs.server_tests.result == 'success' && needs.build_mac.result == 'success' && needs.build.result == 'success' && ((needs.build_server_tarball.result == 'success' && needs.build_ssh_runtime.result == 'success') || (needs.preflight.outputs.build_server == 'false' && needs.build_server_tarball.result == 'skipped' && needs.build_ssh_runtime.result == 'skipped')) }}
+    needs:
+      [preflight, quality, server_tests, build_mac, build, build_server_tarball, build_ssh_runtime]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -659,6 +729,14 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: server-tarball
+          path: release-assets
+
+      - name: Download SSH runtimes
+        if: needs.preflight.outputs.build_server == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          pattern: ssh-runtime-*
+          merge-multiple: true
           path: release-assets
 
       - name: Merge macOS updater manifests
@@ -769,7 +847,29 @@ jobs:
             release-assets/*.yml
             release-assets/*.provenance.json
             release-assets/*.tar.gz
+            release-assets/*.tar.gz.sha256
           fail_on_unmatched_files: true
+
+      - name: Mirror stable installers to Cloudflare R2
+        if: needs.preflight.outputs.desktop_flavor == 'production' && needs.preflight.outputs.is_prerelease == 'false'
+        continue-on-error: true
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_R2_ACCOUNT_ID || '56e5b3e566be2fc8ade9b7d0eadf5e35' }}
+          R2_BUCKET: ${{ vars.CLOUDFLARE_R2_RELEASES_BUCKET || 'synara-releases' }}
+          R2_PUBLIC_BASE_URL: ${{ vars.CLOUDFLARE_R2_RELEASES_PUBLIC_URL || 'https://downloads.trysynara.com' }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+        run: |
+          if [[ -z "${R2_ACCESS_KEY_ID}" || -z "${R2_SECRET_ACCESS_KEY}" ]]; then
+            echo "Skipping R2 installer mirror: R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY secrets are not configured."
+            exit 0
+          fi
+          node scripts/mirror-release-to-r2.ts \
+            --tag "$RELEASE_TAG" \
+            --assets-dir release-assets \
+            --releases-url "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${RELEASE_TAG}" \
+            --keep-releases 2
 
       - name: Publish Synara Remote prerelease
         if: needs.preflight.outputs.desktop_flavor == 'remote'

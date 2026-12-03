@@ -5,45 +5,47 @@ import {
   MAX_CACHED_THREAD_DETAIL_SUBSCRIPTIONS,
   getRetainedThreadDetailIdsSnapshot,
   isThreadDetailRetained,
+  isThreadDetailVisible,
   resetRetainedThreadDetailSubscriptionsForTests,
   resolveThreadDetailSubscriptionLeaseIds,
   retainThreadDetailSubscription,
   setVisibleThreadDetailIds,
   shouldReconcileThreadDetailRetention,
   subscribeThreadDetailEvictions,
+  subscribeVisibleThreadDetailIds,
 } from "./threadDetailSubscriptionRetention";
+
+const registerIdleSidebarThread = (threadId: ThreadId) => {
+  useStore.setState({
+    sidebarThreadSummaryById: {
+      ...useStore.getState().sidebarThreadSummaryById,
+      [threadId]: {
+        id: threadId,
+        projectId: "project-1" as never,
+        title: "Idle thread",
+        modelSelection: { provider: "codex", model: "gpt-5.4" },
+        interactionMode: "default",
+        envMode: "local",
+        branch: null,
+        worktreePath: null,
+        session: null,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        archivedAt: null,
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        latestTurn: null,
+        latestUserMessageAt: null,
+        hasPendingApprovals: false,
+        hasPendingUserInput: false,
+        hasActionableProposedPlan: false,
+        hasLiveTailWork: false,
+        pendingBackgroundWorkCount: 0,
+      },
+    },
+  });
+};
 
 describe("threadDetailSubscriptionRetention", () => {
   const initialStoreState = useStore.getState();
-
-  const registerIdleSidebarThread = (threadId: ThreadId) => {
-    useStore.setState({
-      sidebarThreadSummaryById: {
-        ...useStore.getState().sidebarThreadSummaryById,
-        [threadId]: {
-          id: threadId,
-          projectId: "project-1" as never,
-          title: "Idle thread",
-          modelSelection: { provider: "codex", model: "gpt-5.4" },
-          interactionMode: "default",
-          envMode: "local",
-          branch: null,
-          worktreePath: null,
-          session: null,
-          createdAt: "2026-01-01T00:00:00.000Z",
-          archivedAt: null,
-          updatedAt: "2026-01-01T00:00:00.000Z",
-          latestTurn: null,
-          latestUserMessageAt: null,
-          hasPendingApprovals: false,
-          hasPendingUserInput: false,
-          hasActionableProposedPlan: false,
-          hasLiveTailWork: false,
-          pendingBackgroundWorkCount: 0,
-        },
-      },
-    });
-  };
 
   afterEach(() => {
     vi.useRealTimers();
@@ -521,5 +523,52 @@ describe("threadDetailSubscriptionRetention", () => {
     // The lease owner evicts on lease drop precisely because retention disclaims it.
     useStore.getState().evictThreadDetail(threadId);
     expect(useStore.getState().messageByThreadId?.[threadId]).toBeUndefined();
+  });
+
+  it("immediately evicts archived threads instead of keeping detail hydrated for 15 minutes", () => {
+    vi.useFakeTimers();
+    const threadId = ThreadId.makeUnsafe("thread-archived-evict");
+    registerIdleSidebarThread(threadId);
+    useStore.setState({
+      messageIdsByThreadId: { [threadId]: [] },
+      messageByThreadId: { [threadId]: {} },
+    });
+
+    const release = retainThreadDetailSubscription(threadId);
+    release();
+    expect(getRetainedThreadDetailIdsSnapshot()).toEqual([threadId]);
+
+    // Archiving the thread triggers immediate eviction on store reconciliation.
+    const existingSummary = useStore.getState().sidebarThreadSummaryById[threadId]!;
+    useStore.setState({
+      sidebarThreadSummaryById: {
+        ...useStore.getState().sidebarThreadSummaryById,
+        [threadId]: {
+          ...existingSummary,
+          archivedAt: "2026-01-02T00:00:00.000Z",
+        },
+      },
+    });
+
+    expect(getRetainedThreadDetailIdsSnapshot()).toEqual([]);
+    expect(useStore.getState().messageByThreadId?.[threadId]).toBeUndefined();
+  });
+
+  it("notifies visibility subscribers synchronously when switching back to a background thread", () => {
+    const threadA = ThreadId.makeUnsafe("thread-vis-a");
+    const threadB = ThreadId.makeUnsafe("thread-vis-b");
+    const observed: boolean[] = [];
+
+    setVisibleThreadDetailIds([threadA]);
+    const unsubscribe = subscribeVisibleThreadDetailIds(() => {
+      observed.push(isThreadDetailVisible(threadB));
+    });
+
+    setVisibleThreadDetailIds([threadB]);
+    expect(observed).toEqual([true]);
+
+    unsubscribe();
+    setVisibleThreadDetailIds([threadA]);
+    expect(observed).toEqual([true]);
   });
 });
