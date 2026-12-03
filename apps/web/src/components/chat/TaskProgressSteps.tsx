@@ -1,4 +1,4 @@
-import { CheckIcon } from "~/lib/icons";
+import { CircleCheckIcon, CircleDashedIcon } from "~/lib/icons";
 import { LiveStatusSpinner } from "../ui/spinner";
 import { cn } from "~/lib/utils";
 import { useTranslation } from "~/i18n";
@@ -40,11 +40,11 @@ export function TaskProgressSteps({
           >
             <span className="flex size-3.5 items-center justify-center" aria-hidden>
               {step.status === "completed" ? (
-                <CheckIcon className="size-3" />
+                <CircleCheckIcon className="size-3.5" />
               ) : step.status === "inProgress" ? (
-                <LiveStatusSpinner className="size-3" />
+                <LiveStatusSpinner className="size-3.5" />
               ) : (
-                <span className="block size-[7px] rounded-full border border-current" />
+                <CircleDashedIcon className="size-3.5" />
               )}
             </span>
             <span className="tabular-nums" aria-hidden>

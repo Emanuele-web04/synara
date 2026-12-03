@@ -46,6 +46,7 @@ import {
   WebSearchIcon,
   ZapIcon,
 } from "~/lib/icons";
+import { TaskListCard } from "./TaskListCard";
 import { describeLinkChip } from "~/lib/linkChips";
 import { computerToolName, describeComputerToolCall } from "~/lib/computerToolPresentation";
 import { cn } from "~/lib/utils";
@@ -528,7 +529,11 @@ function commandRowDisplay(
   }
   const literal = deriveLiteralCommand(command);
   return literal
-    ? { heading: running ? "chat:runStatus_running" : "chat:ran", object: literal, literal: true }
+    ? {
+        heading: running ? "chat:runStatus_running" : "chat:ran",
+        object: literal,
+        literal: true,
+      }
     : null;
 }
 
@@ -830,6 +835,15 @@ export const TimelineWorkEntryRow = memo(function TimelineWorkEntryRow(props: {
   // above so the early return never changes hook order.
   if (workEntry.backgroundTask) {
     return <BackgroundTaskRow task={workEntry.backgroundTask} fontSizePx={textFontSizePx} />;
+  }
+
+  // A checklist snapshot shows its steps inline instead of a one-line count.
+  if (workEntry.taskList && workEntry.taskList.length > 0) {
+    return (
+      <div className={cn(compact ? "py-0.5" : "py-1")}>
+        <TaskListCard label={capitalizePhrase(workEntry.label)} tasks={workEntry.taskList} />
+      </div>
+    );
   }
 
   // A turn's subagents fold into one entry that renders as the subagent card.
@@ -1241,7 +1255,9 @@ function ProviderContextLifecycleDetails(props: {
         </dt>
         <dd className="text-foreground">
           {info.recapInjected
-            ? t("chat:characters", { value0: info.recapCharacters.toLocaleString(formatLocale) })
+            ? t("chat:characters", {
+                value0: info.recapCharacters.toLocaleString(formatLocale),
+              })
             : t("chat:common_no")}
         </dd>
       </dl>
@@ -1284,7 +1300,10 @@ function providerModelLabel(
           : "",
       })
     : selection.model;
-  return translate("common:symbol9", { value0: displayName, value1: modelLabel });
+  return translate("common:symbol9", {
+    value0: displayName,
+    value1: modelLabel,
+  });
 }
 
 export function ProviderHandoffDetails(props: {
