@@ -123,6 +123,9 @@ export function ComposerEffortBars(props: ComposerEffortBarsProps) {
   return (
     <Tooltip open={isLadderOpen} onOpenChange={setIsLadderOpen}>
       <TooltipTrigger
+        // Open almost at once (like the context meter): the stock delay hid the ladder
+        // before a quick look at the bars could read it.
+        delay={150}
         closeOnClick={false}
         render={
           <span
