@@ -1,0 +1,5 @@
+"NSMicrophoneUsageDescription" = "Synara需要麦克风权限，这样你才能录制语音笔记并转录到聊天编辑器中，如果你开启它，还能用你的声音移动聊天消息轨迹。";
+"NSAudioCaptureUsageDescription" = "Synara读取你Mac音频的音量，用来动画化聊天消息轨迹。音频本身从未被录制。";
+"NSScreenCaptureUsageDescription" = "Synara 捕获您授权用于计算机的窗口。";
+"NSAccessibilityUsageDescription" = "Synara控制您授权用于计算机的窗口。";
+"NSLocalNetworkUsageDescription" = "Synara连接到它在这个Mac上驱动的浏览器，这样代理就可以在后台进行浏览。";

@@ -96,7 +96,27 @@ describe("createDesktopPlatformBuildConfig", () => {
   it("prunes unused Electron locales to the supported UI locales", () => {
     for (const flavor of SYNARA_PACKAGED_DESKTOP_FLAVORS) {
       const config = createDesktopPlatformBuildConfig({ platform: "mac", target: "dir", flavor });
-      assert.deepStrictEqual(config.electronLanguages, ["en-US", "en-GB", "en_GB"]);
+      assert.deepStrictEqual(config.electronLanguages, [
+        "en-US",
+        "en-GB",
+        "en_GB",
+        "it",
+        "pl",
+        "es",
+        "fr",
+        "de",
+        "pt-BR",
+        "ja",
+        "ru",
+        "zh-CN",
+        "zh-TW",
+        "ko",
+        "tr",
+        "es-419",
+        "uk",
+        "th",
+        "ar",
+      ]);
     }
   });
   it("retains TypeScript runtime libraries on every desktop platform", () => {
@@ -233,6 +253,23 @@ describe("createDesktopPlatformBuildConfig", () => {
         from: MAC_ICON_ASSETS_CAR_STAGE_PATH,
         to: MAC_ICON_ASSETS_CAR_BUNDLE_PATH,
       },
+      { from: "apps/desktop/resources/localizations/en.lproj", to: "Resources/en.lproj" },
+      { from: "apps/desktop/resources/localizations/it.lproj", to: "Resources/it.lproj" },
+      { from: "apps/desktop/resources/localizations/pl.lproj", to: "Resources/pl.lproj" },
+      { from: "apps/desktop/resources/localizations/es.lproj", to: "Resources/es.lproj" },
+      { from: "apps/desktop/resources/localizations/fr.lproj", to: "Resources/fr.lproj" },
+      { from: "apps/desktop/resources/localizations/de.lproj", to: "Resources/de.lproj" },
+      { from: "apps/desktop/resources/localizations/pt-BR.lproj", to: "Resources/pt-BR.lproj" },
+      { from: "apps/desktop/resources/localizations/ja.lproj", to: "Resources/ja.lproj" },
+      { from: "apps/desktop/resources/localizations/ru.lproj", to: "Resources/ru.lproj" },
+      { from: "apps/desktop/resources/localizations/zh-Hans.lproj", to: "Resources/zh-Hans.lproj" },
+      { from: "apps/desktop/resources/localizations/zh-Hant.lproj", to: "Resources/zh-Hant.lproj" },
+      { from: "apps/desktop/resources/localizations/ko.lproj", to: "Resources/ko.lproj" },
+      { from: "apps/desktop/resources/localizations/tr.lproj", to: "Resources/tr.lproj" },
+      { from: "apps/desktop/resources/localizations/es-419.lproj", to: "Resources/es-419.lproj" },
+      { from: "apps/desktop/resources/localizations/uk.lproj", to: "Resources/uk.lproj" },
+      { from: "apps/desktop/resources/localizations/th.lproj", to: "Resources/th.lproj" },
+      { from: "apps/desktop/resources/localizations/ar.lproj", to: "Resources/ar.lproj" },
     ]);
     assert.equal(MAC_ICON_ASSETS_CAR_STAGE_PATH, "apps/desktop/resources/Assets.car");
     assert.equal(MAC_ICON_ASSETS_CAR_BUNDLE_PATH, "Resources/Assets.car");

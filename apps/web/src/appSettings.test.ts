@@ -8,6 +8,7 @@ import {
   DEFAULT_MODEL_BY_PROVIDER,
   DEFAULT_SERVER_SETTINGS_VIEW,
   ProviderInstanceId,
+  UI_LOCALES,
 } from "@synara/contracts";
 import { codexAccountInstanceId } from "@synara/shared/providerInstances";
 import { describe, expect, it } from "vitest";
@@ -56,15 +57,18 @@ import {
   serverSettingsToAppSettings,
 } from "./appSettings";
 
-describe("retired interface language preference", () => {
-  it("ignores a stored language choice without resetting other settings", () => {
-    for (const language of ["system", "en", "es", "zh-CN", "fr", 42, null, { code: "es" }]) {
+describe("interface language preference", () => {
+  it("preserves supported choices and normalizes invalid values without resetting other settings", () => {
+    for (const language of ["system", ...UI_LOCALES]) {
       const settings = Schema.decodeUnknownSync(AppSettingsSchema)({
         language,
         chatFontSizePx: 15,
       });
-      expect(settings).not.toHaveProperty("language");
+      expect(settings.language).toBe(language);
       expect(settings.chatFontSizePx).toBe(15);
+    }
+    for (const language of [42, null, { code: "es" }]) {
+      expect(Schema.decodeUnknownSync(AppSettingsSchema)({ language }).language).toBe("system");
     }
   });
 });

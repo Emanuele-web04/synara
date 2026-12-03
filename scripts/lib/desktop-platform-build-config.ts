@@ -240,6 +240,14 @@ export function createDesktopPlatformBuildConfig(
           from: MAC_ICON_ASSETS_CAR_STAGE_PATH,
           to: MAC_ICON_ASSETS_CAR_BUNDLE_PATH,
         },
+        // macOS reads permission explanations from the bundle's language folders.
+        ...UI_LOCALES.map((locale) => {
+          const directory = `${locale === "zh-CN" ? "zh-Hans" : locale === "zh-TW" ? "zh-Hant" : locale}.lproj`;
+          return {
+            from: `apps/desktop/resources/localizations/${directory}`,
+            to: `Resources/${directory}`,
+          };
+        }),
       ],
       mac,
     };
