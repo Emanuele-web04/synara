@@ -8,9 +8,16 @@ export class GitCommandError extends Schema.TaggedErrorClass<GitCommandError>()(
   command: Schema.String,
   cwd: Schema.String,
   detail: Schema.String,
+  /**
+   * The sentence to show a person when git refused on purpose (a branch held by a
+   * worktree, say). Fields above stay the technical record; without this the message
+   * is the command dump.
+   */
+  userMessage: Schema.optional(Schema.String),
   cause: Schema.optional(Schema.Defect),
 }) {
   override get message(): string {
+    if (this.userMessage !== undefined && this.userMessage.length > 0) return this.userMessage;
     return `Git command failed in ${this.operation}: ${this.command} (${this.cwd}) - ${this.detail}`;
   }
 }
