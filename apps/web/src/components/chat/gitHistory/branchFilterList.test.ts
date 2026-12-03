@@ -25,6 +25,7 @@ describe("sortBranchesForHistory", () => {
       branch("feature/unknown"),
       branch("main", { isDefault: true }),
       branch("feature/rebased", { mergeState: "rebase-merged" }),
+      branch("feature/squashed", { mergeState: "squash-merged" }),
       branch("feature/current", { current: true, mergeState: "unmerged" }),
       branch("feature/unmerged", { mergeState: "unmerged" }),
     ];
@@ -36,6 +37,7 @@ describe("sortBranchesForHistory", () => {
       "feature/unknown",
       "old-merged",
       "feature/rebased",
+      "feature/squashed",
     ]);
   });
 

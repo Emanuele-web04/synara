@@ -60,12 +60,14 @@ const GitHandoffThreadMode = Schema.Literals(["local", "worktree"]);
 /**
  * Local-only merge hint for the history branch list. `merged` means the branch tip is an
  * ancestor of the default branch; `rebase-merged` means every commit is patch-equivalent
- * to a commit there (a rebase or cherry-pick); `unmerged` means neither. Squash merges
- * are not detected. Omitted unless the caller asked.
+ * to a commit there (a rebase or cherry-pick); `squash-merged` means merging the branch
+ * into the default would add nothing, because its changes already sit there (a squash
+ * merge); `unmerged` means none of these. Omitted unless the caller asked.
  */
 export const GitBranchMergeState = Schema.Literals([
   "merged",
   "rebase-merged",
+  "squash-merged",
   "unmerged",
   "unknown",
 ]);
@@ -317,8 +319,8 @@ export type GitRunStackedActionInput = typeof GitRunStackedActionInput.Type;
 export const GitListBranchesInput = Schema.Struct({
   cwd: TrimmedNonEmptyStringSchema,
   /**
-   * Add local merge hints (`mergeState`). This runs `git cherry` for unmerged branches,
-   * so only the history pane asks for it.
+   * Add local merge hints (`mergeState`). This runs `git cherry` and, for a branch that
+   * still looks unmerged, a local merge check, so only the history pane asks for it.
    */
   includeMergeState: Schema.optional(Schema.Boolean),
 });

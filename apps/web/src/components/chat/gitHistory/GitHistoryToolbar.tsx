@@ -344,6 +344,11 @@ const MERGE_STATE_BADGES = {
     titleKey: "git:historyMergeStateRebaseMergedHint",
     className: "text-[var(--color-status-merged)]",
   },
+  "squash-merged": {
+    labelKey: "git:historyMergeStateSquashMerged",
+    titleKey: "git:historyMergeStateSquashMergedHint",
+    className: "text-[var(--color-status-merged)]",
+  },
   unmerged: {
     labelKey: "git:historyMergeStateUnmerged",
     titleKey: "git:historyMergeStateUnmergedHint",

@@ -1447,10 +1447,11 @@ it.layer(TestLayer)("git integration", (it) => {
       }),
     );
 
-    // README supports Git 2.29, which has no ahead-behind atom, so a shim that rejects the
-    // atom runs one repository through the older ancestry plus `git cherry` read.
+    // README supports Git 2.29, which has neither the ahead-behind atom nor
+    // `merge-tree --write-tree`, so a shim that rejects both runs one repository through the
+    // older ancestry plus `git cherry` read and leaves the squash hint out.
     it.effect.skipIf(process.platform === "win32")(
-      "falls back to the ancestry read when Git lacks ahead-behind",
+      "falls back when the Git in use lacks ahead-behind and merge-tree",
       () =>
         Effect.gen(function* () {
           const tmp = yield* makeTmpDir();
@@ -1469,13 +1470,35 @@ it.layer(TestLayer)("git integration", (it) => {
           yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: defaultBranch });
           yield* git(tmp, ["merge", "--no-ff", "-m", "merge feature", "feature/merged-in"]);
 
+          // Two commits, so the squash commit's patch matches neither one and `git cherry`
+          // reports them as missing rather than patch-equivalent.
+          yield* (yield* GitCore).createBranch({ cwd: tmp, branch: "feature/squashed" });
+          yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: "feature/squashed" });
+          yield* commitWithDate(
+            tmp,
+            "squashed-a.txt",
+            "a\n",
+            "Fri, 1 Jan 2037 00:00:00 +0000",
+            "squashed a",
+          );
+          yield* commitWithDate(
+            tmp,
+            "squashed-b.txt",
+            "b\n",
+            "Fri, 1 Jan 2037 01:00:00 +0000",
+            "squashed b",
+          );
+          yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: defaultBranch });
+          yield* git(tmp, ["merge", "--squash", "feature/squashed"]);
+          yield* git(tmp, ["commit", "-m", "squash feature/squashed"]);
+
           yield* (yield* GitCore).createBranch({ cwd: tmp, branch: "feature/still-open" });
           yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: "feature/still-open" });
           yield* commitWithDate(
             tmp,
             "still-open.txt",
             "still open\n",
-            "Fri, 1 Jan 2037 00:00:00 +0000",
+            "Sat, 1 Jan 2037 00:00:00 +0000",
             "still open work",
           );
 
@@ -1490,7 +1513,8 @@ it.layer(TestLayer)("git integration", (it) => {
                 "#!/bin/sh",
                 'for arg in "$@"; do',
                 '  case "$arg" in',
-                `    *ahead-behind*) echo rejected >> "${shimDir}/rejected"; echo "fatal: unknown field name: ahead-behind" >&2; exit 128 ;;`,
+                `    *ahead-behind*) echo rejected >> "${shimDir}/ahead-behind"; echo "fatal: unknown field name: ahead-behind" >&2; exit 128 ;;`,
+                `    merge-tree*) echo rejected >> "${shimDir}/merge-tree"; echo "fatal: unknown option" >&2; exit 129 ;;`,
                 "  esac",
                 "done",
                 `exec "${realGit}" "$@"`,
@@ -1518,9 +1542,73 @@ it.layer(TestLayer)("git integration", (it) => {
           expect(stateOf(defaultBranch)).toBe("merged");
           expect(stateOf("feature/merged-in")).toBe("merged");
           expect(stateOf("feature/still-open")).toBe("unmerged");
-          // Proves the run went through the shim instead of the ahead-behind atom.
-          expect(existsSync(path.join(shimDir, "rejected"))).toBe(true);
+          // Without the merge check the squash keeps the `git cherry` answer instead of
+          // claiming a state the Git in use cannot prove.
+          expect(stateOf("feature/squashed")).toBe("unmerged");
+          // Proves both reads went through the shim.
+          expect(existsSync(path.join(shimDir, "ahead-behind"))).toBe(true);
+          expect(existsSync(path.join(shimDir, "merge-tree"))).toBe(true);
         }),
+    );
+
+    it.effect("labels a squash merge after the default branch has moved on", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* initRepoWithCommit(tmp);
+        const defaultBranch = yield* currentBranchName(tmp);
+
+        yield* (yield* GitCore).createBranch({ cwd: tmp, branch: "feature/squashed" });
+        yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: "feature/squashed" });
+        yield* commitWithDate(
+          tmp,
+          "squashed-a.txt",
+          "a\n",
+          "Thu, 1 Jan 2037 00:00:00 +0000",
+          "squash a",
+        );
+        yield* commitWithDate(
+          tmp,
+          "squashed-b.txt",
+          "b\n",
+          "Fri, 1 Jan 2037 00:00:00 +0000",
+          "squash b",
+        );
+
+        yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: defaultBranch });
+        yield* git(tmp, ["merge", "--squash", "feature/squashed"]);
+        yield* git(tmp, ["commit", "-m", "squash feature/squashed"]);
+        // The default's tree no longer matches the branch tip, so only a real merge check
+        // can tell that the branch's work is already here.
+        yield* commitWithDate(
+          tmp,
+          "later.txt",
+          "later\n",
+          "Sat, 1 Jan 2037 00:00:00 +0000",
+          "later work",
+        );
+
+        const readLooseObjects = () =>
+          git(tmp, ["count-objects", "-v"]).pipe(
+            Effect.map(
+              (stdout) =>
+                stdout.split("\n").find((line) => line.startsWith("count: ")) ?? "count: unknown",
+            ),
+          );
+        const before = yield* readLooseObjects();
+        const result = yield* (yield* GitCore).listBranches({
+          cwd: tmp,
+          includeMergeState: true,
+        });
+        const after = yield* readLooseObjects();
+        const stateOf = (name: string) =>
+          result.branches.find((branch) => branch.name === name)?.mergeState;
+
+        expect(stateOf("feature/squashed")).toBe("squash-merged");
+        expect(stateOf(defaultBranch)).toBe("merged");
+        // The merge check writes into a scratch object directory, so a badge read adds
+        // nothing to the repository's object database.
+        expect(after).toBe(before);
+      }),
     );
 
     it.effect("leaves a branch too far ahead to prove without a hint", () =>

@@ -144,7 +144,7 @@ interface BranchFixture {
   current?: boolean;
   isDefault?: boolean;
   lastCommitAt?: string;
-  mergeState?: "merged" | "rebase-merged" | "unmerged" | "unknown";
+  mergeState?: "merged" | "rebase-merged" | "squash-merged" | "unmerged" | "unknown";
 }
 
 /** Replaces the branch list the panel reads, before it mounts. */
@@ -944,6 +944,7 @@ describe("GitHistoryPanel", () => {
       { name: "main", current: true, isDefault: true, mergeState: "merged" },
       { name: "done", mergeState: "merged" },
       { name: "rebased", mergeState: "rebase-merged" },
+      { name: "squashed", mergeState: "squash-merged" },
       { name: "waiting", mergeState: "unmerged" },
       { name: "unread", mergeState: "unknown" },
     ]);
@@ -951,11 +952,19 @@ describe("GitHistoryPanel", () => {
 
     await openBranchList();
 
-    // Current first, then unmerged, then the state that could not be read, then merged
-    // and rebased branches in git's order.
-    expect(listedBranchNames()).toEqual(["main", "waiting", "unread", "done", "rebased"]);
+    // Current first, then unmerged, then the state that could not be read, then merged,
+    // rebased, and squashed branches in git's order.
+    expect(listedBranchNames()).toEqual([
+      "main",
+      "waiting",
+      "unread",
+      "done",
+      "rebased",
+      "squashed",
+    ]);
     expect((await branchRow("waiting")).textContent).toContain("Unmerged");
     expect((await branchRow("rebased")).textContent).toContain("Rebased");
+    expect((await branchRow("squashed")).textContent).toContain("Squashed");
     expect((await branchRow("done")).textContent).toContain("Merged");
     // The default branch is the baseline, so it carries no status word of its own.
     expect((await branchRow("main")).textContent).not.toContain("Merged");

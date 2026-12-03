@@ -49,8 +49,9 @@ export function formatBranchDateFull(
 /**
  * Group order for the history branch list: the checked-out branch, the default branch, then
  * branches git still sees outside the default, then ones whose state could not be read, then
- * merged branches. Merged and rebased branches share a group because both mean "already in
- * the default branch". The sort is stable, so git's recency order survives inside a group.
+ * merged branches. Merged, rebased, and squashed branches share a group because each means
+ * "already in the default branch". The sort is stable, so git's recency order survives
+ * inside a group.
  */
 const HISTORY_BRANCH_GROUP = {
   current: 0,
@@ -73,6 +74,7 @@ function historyBranchGroup(branch: GitBranch, defaultBranch: string | null): nu
       return HISTORY_BRANCH_GROUP.unmerged;
     case "merged":
     case "rebase-merged":
+    case "squash-merged":
       return HISTORY_BRANCH_GROUP.merged;
     default:
       return HISTORY_BRANCH_GROUP.unknown;

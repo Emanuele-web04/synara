@@ -3340,6 +3340,10 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
     const BRANCH_MERGE_MIN_BRANCHES = 40;
     // Git before 2.41 has no ahead-behind atom and keeps the previous fixed bound.
     const BRANCH_MERGE_LEGACY_CHERRY_LIMIT = 40;
+    // One extra merge check per branch is cheap for a shallow repository and slow for one
+    // where every branch conflicts across a deep history. Past this budget the branch keeps
+    // the `unmerged` hint `git cherry` gave it, which is what it had before this check.
+    const BRANCH_MERGE_SQUASH_BUDGET_MS = 5_000;
 
     const readBranchMergeStates = (
       cwd: string,
@@ -3357,10 +3361,13 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           operation: string,
           args: ReadonlyArray<string>,
           timeoutMs: number,
+          env?: Readonly<Record<string, string>>,
         ): Effect.Effect<ExecuteGitResult | null> =>
-          executeGit(operation, cwd, args, { timeoutMs, allowNonZeroExit: true }).pipe(
-            Effect.catch(() => Effect.succeed(null)),
-          );
+          executeGit(operation, cwd, args, {
+            timeoutMs,
+            allowNonZeroExit: true,
+            ...(env ? { env } : {}),
+          }).pipe(Effect.catch(() => Effect.succeed(null)));
 
         const refsResult = yield* runMergeGit(
           "GitCore.listBranches.mergeStateRefs",
@@ -3493,8 +3500,9 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         }
 
         // `git cherry` is exact for a rebase or cherry-pick: a `-` line is a commit whose
-        // patch already exists on the base. It cannot see a squash merge, so the caller must
-        // not read `rebase-merged` as proof of every merge method.
+        // patch already exists on the base. A squash merge leaves the branch's own commits
+        // off the base, so `git cherry` reports them as missing; the merge check below picks
+        // those branches up.
         //
         // Branches are checked cheapest first. The budget never drops below the previous
         // fixed bound, so a deep repository is no worse than before while a shallow one
@@ -3571,6 +3579,109 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           { concurrency: 4 },
         );
         for (const [ref, state] of cherryStates) {
+          states.set(ref, state);
+        }
+
+        // A squash merge leaves the branch's commits off the default branch, so `git cherry`
+        // reports every one of them as missing. Merging the branch into the default and
+        // getting the default's own tree back proves the branch adds no content of its own:
+        // its changes already sit there under a commit that carries no patch-equivalence.
+        //
+        // `--write-tree` writes the merged tree, so the object database is pointed at a
+        // scratch directory with the repository's objects as an alternate. A badge read must
+        // not add objects to the user's repository, and a read-only checkout still answers.
+        // Git before 2.38 has no `--write-tree` form; the branch keeps its `unmerged` hint.
+        const baseRefByCheckedRef = new Map<string, string>();
+        for (const branch of checked) {
+          baseRefByCheckedRef.set(branch.ref, branch.baseRef);
+        }
+        const unmergedRefs = cherryStates
+          .filter(([, state]) => state === "unmerged")
+          .map(([ref]) => ref);
+        const squashStates = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const result = new Map<string, GitBranchMergeState>();
+            // Nothing to prove when every branch is already merged or rebased.
+            if (unmergedRefs.length === 0) return result;
+            const objectsResult = yield* runMergeGit(
+              "GitCore.listBranches.mergeStateObjects",
+              ["rev-parse", "--git-path", "objects"],
+              5_000,
+            );
+            if (objectsResult === null || objectsResult.code !== 0) return result;
+            const objectsPath = path.resolve(cwd, objectsResult.stdout.trim());
+            const scratchDir = yield* fileSystem.makeTempDirectoryScoped({
+              prefix: "synara-git-merge-",
+            });
+            const objectsEnv = {
+              GIT_OBJECT_DIRECTORY: scratchDir,
+              GIT_ALTERNATE_OBJECT_DIRECTORIES: objectsPath,
+            };
+
+            const baseTrees = new Map<string, string>();
+            const deadline = Date.now() + BRANCH_MERGE_SQUASH_BUDGET_MS;
+            const readBaseTree = (baseRef: string): Effect.Effect<string | null> =>
+              Effect.suspend(() => {
+                const cached = baseTrees.get(baseRef);
+                if (cached !== undefined) return Effect.succeed(cached);
+                return runMergeGit(
+                  "GitCore.listBranches.mergeStateBaseTree",
+                  ["rev-parse", `${baseRef}^{tree}`],
+                  5_000,
+                ).pipe(
+                  Effect.map((treeResult) => {
+                    const tree = treeResult?.code === 0 ? treeResult.stdout.trim() : "";
+                    if (tree.length === 0) return null;
+                    baseTrees.set(baseRef, tree);
+                    return tree;
+                  }),
+                );
+              });
+
+            let unsupported = false;
+            const matched = yield* Effect.forEach(
+              unmergedRefs,
+              (ref) =>
+                Effect.gen(function* () {
+                  if (unsupported) return null;
+                  if (Date.now() > deadline) return null;
+                  const baseRef = baseRefByCheckedRef.get(ref);
+                  if (baseRef === undefined) return null;
+                  const baseTree = yield* readBaseTree(baseRef);
+                  if (baseTree === null) return null;
+                  const mergeResult = yield* runMergeGit(
+                    "GitCore.listBranches.mergeStateSquash",
+                    ["merge-tree", "--write-tree", "--no-messages", baseRef, ref],
+                    5_000,
+                    objectsEnv,
+                  );
+                  if (mergeResult === null) return null;
+                  // 1 is a conflict: the branch and the default disagree, so nothing is proven.
+                  // 129 is an older Git without the option; stop asking for the rest.
+                  if (mergeResult.code === 129) {
+                    unsupported = true;
+                    return null;
+                  }
+                  if (mergeResult.code !== 0) return null;
+                  const mergedTree = mergeResult.stdout.split("\n")[0]?.trim() ?? "";
+                  return mergedTree === baseTree ? ([ref, "squash-merged"] as const) : null;
+                }),
+              // A merge writes a tree object in the scratch directory; concurrent writers
+              // use unique temp names, so eight at a time is safe and keeps the extra read
+              // near the cost of the patch check it follows.
+              { concurrency: 8 },
+            );
+            for (const entry of matched) {
+              if (entry !== null) result.set(entry[0], entry[1]);
+            }
+            return result;
+          }),
+        ).pipe(
+          // A missing scratch directory or object path only costs the extra hint; the
+          // branches keep the `unmerged` state `git cherry` already reported.
+          Effect.catch(() => Effect.succeed(new Map<string, GitBranchMergeState>())),
+        );
+        for (const [ref, state] of squashStates) {
           states.set(ref, state);
         }
         return states;
