@@ -2195,6 +2195,7 @@ describe("ProviderCommandReactor", () => {
     await waitFor(
       async () => (await readHarnessThread(harness))?.title === "the app keeps signing me out",
     );
+    await waitFor(() => harness.sendTurn.mock.calls.length > 0);
     expect(harness.generateThreadTitle).toHaveBeenCalledTimes(1);
     expect(harness.sendTurn).toHaveBeenCalledTimes(1);
   });

@@ -6,6 +6,7 @@ import {
   ORCHESTRATION_STREAM_OVERFLOW_CODE,
   PROVIDER_DISPLAY_NAMES,
   ThreadId,
+  type ProjectId,
   type OrchestrationEvent,
   type OrchestrationShellSnapshot,
   type OrchestrationShellStreamEvent,
@@ -70,9 +71,14 @@ const FeedbackDialog = lazy(() =>
 );
 import { SETTINGS_TARGETS } from "../settingsNavigation";
 const ShortcutsDialog = lazy(() => import("../components/ShortcutsDialog"));
-import WhatsNewDialog from "../components/WhatsNewDialog";
+const WhatsNewDialog = lazy(() => import("../components/WhatsNewDialog"));
+const WhatsNewPopoutCard = lazy(() =>
+  import("../whatsNew/WhatsNewPopoutCard").then((module) => ({
+    default: module.WhatsNewPopoutCard,
+  })),
+);
 import { useWhatsNew } from "../whatsNew/useWhatsNew";
-import { WhatsNewPopoutCard } from "../whatsNew/WhatsNewPopoutCard";
+import { readSidebarUiState } from "../components/Sidebar.uiState";
 import { shouldRenderTerminalWorkspace } from "../components/ChatView.logic";
 import { terminalEventDispatcher } from "../components/terminal/terminalEventDispatcher";
 import { Button, dialogActionButtonClassName } from "../components/ui/button";
@@ -203,6 +209,9 @@ import {
 } from "../hooks/useProviderAuthRefreshOnFocus";
 import { useProviderStatusRefresh } from "../hooks/useProviderStatusRefresh";
 import { resolveSplitViewThreadIds, selectSplitView, useSplitViewStore } from "../splitViewStore";
+import { useProjectAgentSummariesStore } from "../components/chat/project/useProjectAgentSummaries";
+import { collectGroupProjectIds } from "../lib/groupProjects";
+import { resolveChatIndexRestoreRoute } from "./-chatIndexRoute.logic";
 import { useRightDockStore } from "../rightDockStore";
 import {
   canvasDockHostId,
@@ -563,23 +572,29 @@ function ProviderModelDiscoveryWarmer() {
   // account-global query across projects.
   const { settings } = useAppSettings();
   const queryClient = useQueryClient();
+  const threadsHydrated = useStore((store) => store.threadsHydrated);
   const ompHidden = !isBetaFeatureOn("omp") || settings.hiddenProviders.includes("omp");
   const ompBinaryPath = settings.ompBinaryPath;
   const ompAgentDir = settings.ompAgentDir;
   useEffect(() => {
-    if (ompHidden) return;
-    // Build options from the two primitive fields the omp query reads:
-    // `settings` is rebuilt every render, so depending on it would re-fire the
-    // query (and its retry chain against a failing binary) on every render.
-    void queryClient.prefetchQuery(
-      providerModelsQueryOptions({
-        provider: "omp",
-        binaryPath: ompBinaryPath || null,
-        agentDir: ompAgentDir || null,
-        priority: "background",
-      }),
-    );
-  }, [queryClient, ompHidden, ompBinaryPath, ompAgentDir]);
+    if (ompHidden || !threadsHydrated) return;
+    // Wait briefly after initial thread hydration so `omp models --json` does
+    // not contend with startup snapshot queries on the server.
+    const timeoutId = window.setTimeout(() => {
+      // Build options from the two primitive fields the omp query reads:
+      // `settings` is rebuilt every render, so depending on it would re-fire the
+      // query (and its retry chain against a failing binary) on every render.
+      void queryClient.prefetchQuery(
+        providerModelsQueryOptions({
+          provider: "omp",
+          binaryPath: ompBinaryPath || null,
+          agentDir: ompAgentDir || null,
+          priority: "background",
+        }),
+      );
+    }, 1_500);
+    return () => window.clearTimeout(timeoutId);
+  }, [queryClient, ompHidden, ompBinaryPath, ompAgentDir, threadsHydrated]);
   return null;
 }
 
@@ -1045,7 +1060,7 @@ function GlobalWhatsNewSurface() {
   }
 
   return (
-    <>
+    <Suspense fallback={null}>
       {isPopoutVisible && (
         <WhatsNewPopoutCard
           entry={currentEntry}
@@ -1054,14 +1069,16 @@ function GlobalWhatsNewSurface() {
           onDismiss={dismissPopout}
         />
       )}
-      <WhatsNewDialog
-        open={isDialogOpen}
-        onOpenChange={onDialogOpenChange}
-        currentEntry={currentEntry}
-        allEntries={allEntries}
-        currentVersion={currentVersion}
-      />
-    </>
+      {isDialogOpen ? (
+        <WhatsNewDialog
+          open={isDialogOpen}
+          onOpenChange={onDialogOpenChange}
+          currentEntry={currentEntry}
+          allEntries={allEntries}
+          currentVersion={currentVersion}
+        />
+      ) : null}
+    </Suspense>
   );
 }
 
@@ -1375,7 +1392,34 @@ function EventRouter() {
     [canvasWorkId, dockStateByThreadId, hostThreadIds, isGitHubInboxRoute, routeSearch.view],
   );
   const retainedThreadIds = useRetainedThreadDetailIds();
+  const threadsHydrated = useStore((store) => store.threadsHydrated);
   const serverThreadIdSet = useMemo(() => new Set(serverThreadIds), [serverThreadIds]);
+  // Pipeline the remembered landing thread's detail subscription alongside
+  // `subscribeShell` when cold-booting onto `/`. Keeping the speculative lease
+  // alive once hydrated (if the thread exists in the shell snapshot) avoids a
+  // drop/resubscribe flicker in the single tick before `RestoreOrCreateChatRoute`
+  // navigates to `/$threadId`.
+  const speculativeRestoredThreadId = useMemo(() => {
+    if (pathname !== "/" || hostThreadIds.length > 0) {
+      return null;
+    }
+    const rememberedThreadId = readSidebarUiState().lastThreadRoute?.threadId?.trim();
+    if (!rememberedThreadId) {
+      return null;
+    }
+    const threadId = ThreadId.makeUnsafe(rememberedThreadId);
+    if (threadsHydrated && !serverThreadIdSet.has(threadId)) {
+      return null;
+    }
+    return threadId;
+  }, [hostThreadIds.length, pathname, serverThreadIdSet, threadsHydrated]);
+  const effectiveVisibleThreadIds = useMemo(
+    () =>
+      speculativeRestoredThreadId
+        ? [...visibleThreadIds, speculativeRestoredThreadId]
+        : visibleThreadIds,
+    [speculativeRestoredThreadId, visibleThreadIds],
+  );
   const sidebarThreadSummaryById = useStore((store) => store.sidebarThreadSummaryById);
   const sidechatThreadIdSet = useMemo(
     () =>
@@ -1390,7 +1434,7 @@ function EventRouter() {
   // streaming update, and an identity-changing lease list would enqueue a no-op
   // subscription reconcile per render onto the serialized subscribe chain.
   const nextSubscribedThreadIds = resolveThreadDetailSubscriptionLeaseIds({
-    visibleThreadIds,
+    visibleThreadIds: effectiveVisibleThreadIds,
     retainedThreadIds,
     serverThreadIds: serverThreadIdSet,
     retentionExcludedThreadIds: sidechatThreadIdSet,
@@ -1988,10 +2032,13 @@ function EventRouter() {
       const refresh = (async () => {
         shellSnapshotSequence = -1;
         pendingShellEvents = [];
-        await api.orchestration
+        // Pipeline shell and active-thread subscriptions concurrently so the
+        // initial transcript streams alongside the sidebar snapshot instead of
+        // waiting an extra round trip.
+        const subscribeShellPromise = api.orchestration
           .subscribeShell()
           .catch(() => loadBootstrapShellSnapshotIfMissing(generation));
-        await enqueueThreadSubscriptionOperation(async () => {
+        const reconcileThreadsPromise = enqueueThreadSubscriptionOperation(async () => {
           threadSnapshotSequenceById.clear();
           threadResumeSeedSequenceById.clear();
           pendingThreadEventsById.clear();
@@ -2023,6 +2070,7 @@ function EventRouter() {
           );
           await reconcileThreadSubscriptions(visibleThreadIdsRef.current);
         });
+        await Promise.all([subscribeShellPromise, reconcileThreadsPromise]);
       })().finally(() => {
         if (scopedSubscriptionRefresh === refresh) {
           scopedSubscriptionRefresh = null;
@@ -2551,6 +2599,64 @@ function EventRouter() {
         flushShellBuffer(item.snapshot.snapshotSequence);
         removeOrphanedTerminalsForCurrentState();
         reconcileMissingSubscribedThreadProjections(promotedDraftThreadIds);
+        // When cold-booting onto `/`, kick off the remembered-thread route
+        // transition in the same tick as shell+thread hydration so React mounts
+        // Sidebar and ChatView in one commit instead of rendering `/` first.
+        if (pathnameRef.current === "/") {
+          const rawSearch = window.location.hash.includes("?")
+            ? window.location.hash.slice(window.location.hash.indexOf("?"))
+            : window.location.search;
+          const splitViewState = useSplitViewStore.getState();
+          const storeState = useStore.getState();
+          const threadIds = storeState.threadIds ?? EMPTY_THREAD_IDS;
+          const lastThreadRoute = readSidebarUiState().lastThreadRoute;
+          if (
+            !new URLSearchParams(rawSearch).has("space") &&
+            splitViewState.hasHydrated &&
+            threadIds.length > 0 &&
+            lastThreadRoute
+          ) {
+            const workspacePaths = useWorkspacePathsStore.getState();
+            const groupProjectIds = collectGroupProjectIds(storeState.projects, workspacePaths);
+            const draftProjectIdByThreadId = new Map<string, ProjectId>();
+            for (const [draftThreadId, draft] of Object.entries(
+              useComposerDraftStore.getState().draftThreadsByThreadId,
+            )) {
+              if (draft.entryPoint === "chat" && draft.promotedTo === undefined) {
+                draftProjectIdByThreadId.set(draftThreadId, draft.projectId);
+              }
+            }
+            const availableSplitViewIds = new Set(
+              Object.keys(splitViewState.splitViewsById).filter(
+                (splitViewId) => splitViewState.splitViewsById[splitViewId],
+              ),
+            );
+            const rememberedSplitView = lastThreadRoute.splitViewId
+              ? splitViewState.splitViewsById[lastThreadRoute.splitViewId]
+              : undefined;
+            const restorableRoute = resolveChatIndexRestoreRoute({
+              lastThreadRoute,
+              availableSplitViewIds,
+              threadIds,
+              sidebarThreadSummaryById: storeState.sidebarThreadSummaryById,
+              groupProjectIds,
+              summariesByProjectId: useProjectAgentSummariesStore.getState().summariesByProjectId,
+              draftProjectIdByThreadId,
+              rememberedSplitViewThreadIds: rememberedSplitView
+                ? resolveSplitViewThreadIds(rememberedSplitView)
+                : undefined,
+              landingSpace: null,
+            });
+            if (restorableRoute) {
+              void navigate({
+                to: "/$threadId",
+                params: { threadId: ThreadId.makeUnsafe(restorableRoute.threadId) },
+                replace: true,
+                search: () => ({ splitViewId: restorableRoute.splitViewId }),
+              });
+            }
+          }
+        }
         return;
       }
 
@@ -2934,18 +3040,21 @@ function EventRouter() {
       }
       invalidateLocalServers();
     });
-    // The channel's initial snapshot may have arrived before this listener was
-    // registered, so seed from the authoritative registry on mount.
-    void api.projects
-      .listDevServers()
-      .then(({ servers }) => {
-        if (disposed) {
-          return;
-        }
-        useProjectRunStore.getState().replaceAll(servers);
-        invalidateLocalServers();
-      })
-      .catch(() => undefined);
+    const seedDevServers = () => {
+      // The channel's initial snapshot may have arrived before this listener was
+      // registered, so seed from the authoritative registry once the primary
+      // orchestration subscriptions have been dispatched.
+      void api.projects
+        .listDevServers()
+        .then(({ servers }) => {
+          if (disposed) {
+            return;
+          }
+          useProjectRunStore.getState().replaceAll(servers);
+          invalidateLocalServers();
+        })
+        .catch(() => undefined);
+    };
     const unsubWelcome = onServerWelcome((payload) => {
       void (async () => {
         setServerWorkspacePaths({
@@ -3104,7 +3213,11 @@ function EventRouter() {
       }
     });
     subscribed = true;
-    void ensureScopedSubscriptions();
+    void ensureScopedSubscriptions().finally(() => {
+      if (!disposed) {
+        seedDevServers();
+      }
+    });
     const unsubscribeVisibleThreads = subscribeVisibleThreadDetailIds(() => {
       if (disposed) return;
       flushPendingBackgroundDomainEvents(true);

@@ -21,7 +21,7 @@ import { makeRemoteAccessManagement } from "./remotePairing/management";
 import { RemoteHostTrustRepository } from "./persistence/Services/RemoteHostTrust";
 import { readAccountCredentials, accountApiIssuer } from "./accountAuth";
 import { EditorDebugService } from "./editor/debugService";
-import { EditorLanguageService } from "./editor/languageService";
+import type { EditorLanguageService } from "./editor/languageService";
 import { requireNativeEditor } from "./editor/nativeEditorGate";
 import { readEventLoopStatus } from "./eventLoopMonitor";
 import { makeGitActionRunner } from "./git/gitActionRunner";
@@ -545,10 +545,36 @@ const makeWsRpcHandlersLayer = () =>
       const projectAgentService = yield* ProjectAgentService;
       const projectAgentRepository = yield* ProjectAgentRepository;
       const config = yield* ServerConfig;
-      const editorLanguages = new EditorLanguageService();
+      // Lazily load the editor language service chunk on first editorIntelligence RPC (~16 ms saved on boot).
+      let editorLanguagesDisposed = false;
+      let editorLanguagesInstance: EditorLanguageService | null = null;
+      let editorLanguagesPromise: Promise<EditorLanguageService> | null = null;
+      const getEditorLanguages = (): Promise<EditorLanguageService> => {
+        if (editorLanguagesInstance) {
+          return Promise.resolve(editorLanguagesInstance);
+        }
+        editorLanguagesPromise ??= import("./editor/languageService").then(
+          ({ EditorLanguageService: EditorLanguageServiceCtor }) => {
+            const service = new EditorLanguageServiceCtor();
+            if (editorLanguagesDisposed) {
+              service.dispose();
+              throw new Error("Language service has been disposed.");
+            }
+            editorLanguagesInstance = service;
+            return service;
+          },
+        );
+        return editorLanguagesPromise;
+      };
       const editorDebug = new EditorDebugService(config.stateDir);
       yield* Effect.addFinalizer(() => Effect.promise(() => editorDebug.dispose()));
-      yield* Effect.addFinalizer(() => Effect.sync(() => editorLanguages.dispose()));
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          editorLanguagesDisposed = true;
+          editorLanguagesInstance?.dispose();
+          editorLanguagesInstance = null;
+        }),
+      );
       const devServerManager = yield* DevServerManager;
       const fileSystem = yield* FileSystem.FileSystem;
       const externalMcp = yield* ExternalMcpService;
@@ -2151,8 +2177,12 @@ const makeWsRpcHandlersLayer = () =>
             Effect.andThen((cwd) =>
               rpcEffect(
                 Effect.tryPromise({
-                  try: (signal) =>
-                    editorLanguages.request(String(clientId), { ...input, cwd }, signal),
+                  try: async (signal) =>
+                    (await getEditorLanguages()).request(
+                      String(clientId),
+                      { ...input, cwd },
+                      signal,
+                    ),
                   catch: (cause) =>
                     cause instanceof Error ? cause : new Error("Language service failed."),
                 }),
