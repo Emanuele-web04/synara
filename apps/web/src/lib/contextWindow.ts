@@ -336,7 +336,7 @@ export function deriveCumulativeCostUsd(
   return foundTurnDelta ? turnDeltaTotal : null;
 }
 
-function formatContextWindowSelectionLabel(value: string | null | undefined): string | null {
+export function formatContextWindowSelectionLabel(value: string | null | undefined): string | null {
   if (typeof value !== "string") {
     return null;
   }
