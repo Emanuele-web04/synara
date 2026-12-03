@@ -90,7 +90,7 @@ async function setup(options: { environmentId?: string } = {}) {
   cleanups.push(stop);
   await writeSshHostRecord(dir, {
     alias: "sandbox",
-    port: forward.port,
+    port: 50_000,
     version: "1.1.0",
     environmentId: options.environmentId ?? "env-host",
     label: "sandbox",

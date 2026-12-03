@@ -1,9 +1,12 @@
 // FILE: sshRuntime.ts
-// Purpose: Names and locates the self-contained Linux runtime that a desktop copies to an
-//          SSH host: the official Node 24 binary plus the packed CLI with Linux dependencies.
+// Purpose: Names and locates the self-contained runtime that a desktop copies to an
+//          SSH host: the official Node 24 binary plus the packed CLI with native dependencies.
 // Layer: Shared release/runtime contract (release script and desktop server agree on it)
 // Exports: SSH_RUNTIME_ARCHES, SshRuntimeArch, sshRuntimeArch, sshRuntimeAssetName,
 //          sshRuntimeReleaseUrl, SSH_RUNTIME_MAX_BYTES
+
+export const SSH_RUNTIME_PLATFORMS = ["linux", "darwin"] as const;
+export type SshRuntimePlatform = (typeof SSH_RUNTIME_PLATFORMS)[number];
 
 export const SSH_RUNTIME_ARCHES = ["x64", "arm64"] as const;
 export type SshRuntimeArch = (typeof SSH_RUNTIME_ARCHES)[number];
@@ -27,8 +30,12 @@ export function sshRuntimeArch(machine: string): SshRuntimeArch | undefined {
   }
 }
 
-export function sshRuntimeAssetName(version: string, arch: SshRuntimeArch): string {
-  return `synara-ssh-runtime-${version}-linux-${arch}.tar.gz`;
+export function sshRuntimeAssetName(
+  version: string,
+  arch: SshRuntimeArch,
+  platform: SshRuntimePlatform,
+): string {
+  return `synara-ssh-runtime-${version}-${platform}-${arch}.tar.gz`;
 }
 
 /** The GitHub release that shipped this desktop version carries its runtime and checksum. */

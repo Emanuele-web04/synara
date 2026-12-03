@@ -5,7 +5,7 @@
 //          Records are scoped to the signed-in account so another account never sees them.
 // Layer: Desktop-managed SSH hosts (controller side)
 // Exports: SshHostRecord, sshHostId, isSshHostId, listSshHostRecords, readSshHostRecord,
-//          writeSshHostRecord, removeSshHostRecord, sshHostAsAccountHost
+//          writeSshHostRecord, mutateSshHostRecord, sshHostAsAccountHost
 
 import { readdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -13,6 +13,7 @@ import { dirname, join } from "node:path";
 import type { AccountHost } from "@synara/contracts";
 import { Schema } from "effect";
 
+import { withCredentialFileLock } from "../accountCredentialLock";
 import type { RemoteAccountBinding } from "../persistence/Services/RemoteHostTrust";
 import { forgetSshRoute, sshRouteFile, SshRoute, writeSshRecordFile } from "./sshTransport";
 
@@ -25,6 +26,7 @@ const Binding = Schema.Struct({
 
 export const SshHostRecord = Schema.Struct({
   ...SshRoute.fields,
+  platform: Schema.optionalKey(Schema.Literals(["darwin", "linux"])),
   environmentId: Schema.String.check(Schema.isMinLength(1)),
   label: Schema.String.check(Schema.isMinLength(1)),
   desired: Schema.Boolean,
@@ -44,7 +46,7 @@ export function isSshHostId(hostId: string): boolean {
   return hostId.startsWith(SSH_HOST_ID_PREFIX);
 }
 
-function sameBinding(left: RemoteAccountBinding, right: RemoteAccountBinding): boolean {
+export function sameBinding(left: RemoteAccountBinding, right: RemoteAccountBinding): boolean {
   return (
     left.controllerEnvironmentId === right.controllerEnvironmentId &&
     left.accountAuthority === right.accountAuthority &&
@@ -102,12 +104,23 @@ export function writeSshHostRecord(baseDir: string, record: SshHostRecord): Prom
   );
 }
 
-export function removeSshHostRecord(
+/** Merge against the latest record under the same lock used by setup, disconnect and forget. */
+export function mutateSshHostRecord(
   baseDir: string,
   binding: RemoteAccountBinding,
   environmentId: string,
-): Promise<void> {
-  return forgetSshRoute(sshRouteFile(baseDir, binding, environmentId));
+  change: (current: SshHostRecord | undefined) => SshHostRecord | undefined,
+): Promise<SshHostRecord | undefined> {
+  const file = sshRouteFile(baseDir, binding, environmentId);
+  return withCredentialFileLock(file, async () => {
+    const current = await readSshHostRecord(baseDir, binding, environmentId);
+    const next = change(current);
+    if (next !== current) {
+      if (next) await writeSshHostRecord(baseDir, next);
+      else await forgetSshRoute(file);
+    }
+    return current;
+  });
 }
 
 /**
@@ -120,7 +133,7 @@ export function sshHostAsAccountHost(record: SshHostRecord): AccountHost {
     id: sshHostId(record.environmentId),
     environmentId: record.environmentId as AccountHost["environmentId"],
     name: record.label,
-    platform: "linux",
+    platform: record.platform ?? "linux",
     kind: "ssh-managed",
     endpoints: [],
     appVersion: record.version,

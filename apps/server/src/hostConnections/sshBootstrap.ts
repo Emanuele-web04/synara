@@ -14,7 +14,22 @@ const FRAME = "SYNARA_SSH_V1 ";
 // A login shell keeps the PATH the user's provider CLIs (claude, codex) are installed on.
 // "ensure" prefers the caller's version and falls back to the one saved with the route, and
 // never restarts a server that is already running: that would stop its agents' work.
-export const startHostScript = String.raw`
+function withHostLock(timeout: number, body: string): string {
+  return `set -eu
+umask 077
+root="$HOME/.synara-ssh/$1"
+mkdir -p "$root"
+body=${quoteExternalMcpShellArgument(body)}
+case "$(uname -s)" in
+  Linux) exec 9>"$root/bootstrap.lock"; flock -w ${timeout} -x 9; exec sh -c "$body" synara-ssh "$@" ;;
+  Darwin) exec lockf -k -t ${timeout} "$root/bootstrap.lock" sh -c "$body" synara-ssh "$@" ;;
+  *) exit 78 ;;
+esac`;
+}
+
+export const startHostScript = withHostLock(
+  15,
+  String.raw`
 set -eu
 umask 077
 scope=$1
@@ -24,13 +39,9 @@ action=$4
 fallback=$version
 [ $# -ge 5 ] && [ -n "$5" ] && fallback=$5
 
-[ "$(uname -s)" = Linux ] && command -v flock >/dev/null || exit 78
-
 root="$HOME/.synara-ssh/$scope"
 state="$root/state"
 mkdir -p "$state"
-exec 9>"$root/bootstrap.lock"
-flock -w 15 -x 9
 
 installed() {
   r="$root/runtime/$1"
@@ -49,14 +60,22 @@ fi
 if [ "$action" = restart ]; then
   old=$(head -n 1 "$root/server.pid" 2>/dev/null || true)
   case "$old" in ''|*[!0-9]*) old= ;; esac
-  if [ -n "$old" ] && kill -0 "$old" 2>/dev/null &&
-     tr '\000' ' ' <"/proc/$old/cmdline" 2>/dev/null | grep -qF -- "$state"; then
+  previous=$(head -n 1 "$root/server.version" 2>/dev/null || true)
+  owns_server() {
+    [ -n "$old" ] && [ -n "$previous" ] || return 1
+    binary="$root/runtime/$previous"
+    case "$(ps -ww -p "$old" -o command= 2>/dev/null)" in
+      "$binary/node/bin/node $binary/cli/dist/index.mjs --home-dir $state --host 127.0.0.1 "*) return 0 ;;
+      *) return 1 ;;
+    esac
+  }
+  if owns_server; then
     kill "$old" 2>/dev/null || true
     for attempt in $(seq 1 20); do
-      kill -0 "$old" 2>/dev/null || break
+      owns_server || break
       sleep 1
     done
-    kill -9 "$old" 2>/dev/null || true
+    if owns_server; then kill -9 "$old"; fi
   fi
   rm -f "$root/server.pid" "$root/server.version"
   action=ensure
@@ -64,6 +83,7 @@ fi
 runtime="$root/runtime/$use"
 node="$runtime/node/bin/node"
 cli="$runtime/cli/dist/index.mjs"
+export PATH="$runtime/node/bin:$PATH"
 touch "$runtime/last-used"
 
 export SYNARA_REMOTE_CONNECTIONS=1
@@ -90,7 +110,19 @@ ready() {
 }
 if ! ready; then
   cd "$HOME"
-  nohup "$node" "$cli" --home-dir "$state" --host 127.0.0.1 --no-browser \
+  # An existing desktop can own its default port on IPv4 even if an IPv6 probe succeeds.
+  # Keep the host's private HTTP listener separate from its forwarded SSH port.
+  local_port=$("$node" -e '
+    const net = require("node:net");
+    const reserve = () => {
+      const probe = net.createServer();
+      probe.listen(0, "127.0.0.1", () => {
+        const port = probe.address().port;
+        probe.close(() => port === Number(process.argv[1]) ? reserve() : console.log(port));
+      });
+    };
+    reserve();' "$port")
+  nohup "$node" "$cli" --home-dir "$state" --host 127.0.0.1 --port "$local_port" --no-browser \
     --no-auto-bootstrap-project-from-cwd --ssh-forward-port "$port" \
     </dev/null >>"$root/server.log" 2>&1 9>&- &
   pid=$!
@@ -115,13 +147,16 @@ running=$(head -n 1 "$root/server.version" 2>/dev/null || true)
 case "$running" in *[!0-9A-Za-z.-]*) running= ;; esac
 [ -n "$running" ] && [ -d "$root/runtime/$running" ] && touch "$root/runtime/$running/last-used"
 installed "$version" && preferred=true || preferred=false
-printf 'SYNARA_SSH_V1 {"running":"%s","preferredInstalled":%s}\n' "$running" "$preferred"
-`;
+printf 'SYNARA_SSH_V1 {"running":"%s","preferredInstalled":%s,"platform":"%s"}\n' "$running" "$preferred" "$(uname -s | tr A-Z a-z)"
+`,
+);
 
 // Unpacks the archive streamed on stdin into a private staging folder, checks that its Node
 // runs here, then swaps it in. Other versions are removed only after 14 days without use
 // (every start touches last-used) and never while the running server came from them.
-export const installRuntimeScript = String.raw`
+export const installRuntimeScript = withHostLock(
+  60,
+  String.raw`
 set -eu
 umask 077
 scope=$1
@@ -129,8 +164,6 @@ version=$2
 
 root="$HOME/.synara-ssh/$scope"
 mkdir -p "$root/runtime"
-exec 9>"$root/bootstrap.lock"
-flock -w 60 -x 9
 
 target="$root/runtime/$version"
 if [ -f "$target/installed" ]; then
@@ -140,7 +173,7 @@ if [ -f "$target/installed" ]; then
 fi
 incoming=$(mktemp -d "$root/runtime/.incoming.XXXXXX")
 trap 'rm -rf "$incoming"' EXIT
-tar -xzf - -C "$incoming" --no-same-owner
+tar --no-same-owner -xzf - -C "$incoming"
 "$incoming/node/bin/node" -e 0 >/dev/null 2>&1 || exit 82
 rm -rf "$target"
 mv "$incoming" "$target"
@@ -158,17 +191,18 @@ for dir in "$root"/runtime/*; do
   fi
 done
 printf 'SYNARA_SSH_V1 true\n'
-`;
+`,
+);
 
 /** Slow uplinks need time: the archive is copied once per version. */
 export const SSH_RUNTIME_UPLOAD_TIMEOUT_MS = 55 * 60_000;
 
 const EXIT_MESSAGES: Readonly<Record<number, string>> = {
-  78: "The SSH host needs Linux with flock.",
+  78: "The SSH host needs macOS or Linux.",
   79: "The Synara runtime isn’t installed on the SSH host. Add the host again.",
   80: "The Synara runtime did not become ready on the SSH host.",
   81: "This Synara runtime does not support SSH setup.",
-  82: "The Synara runtime can’t run on this host. It needs glibc 2.31 or newer on x64 or arm64.",
+  82: "The Synara runtime can’t run on this host. Check that the host supports the bundled Node runtime.",
   255: "Could not connect with OpenSSH. Check the alias, authentication and known host key in your terminal.",
 };
 
@@ -261,7 +295,11 @@ function runSshScript(
   });
 }
 
-const EnsureResult = Schema.Struct({ running: Schema.String, preferredInstalled: Schema.Boolean });
+const EnsureResult = Schema.Struct({
+  running: Schema.String,
+  preferredInstalled: Schema.Boolean,
+  platform: Schema.Literals(["darwin", "linux"]),
+});
 export type SshEnsureResult = typeof EnsureResult.Type;
 
 function runStartScript(
@@ -315,18 +353,23 @@ const probeScript = String.raw`
 scope=$1
 version=$2
 say() { printf 'SYNARA_SSH_PROBE %s=%s\n' "$1" "$2"; }
-say system "$(uname -s 2>/dev/null)"
+system=$(uname -s 2>/dev/null)
+say system "$system"
 say arch "$(uname -m 2>/dev/null)"
-say libc "$(getconf GNU_LIBC_VERSION 2>/dev/null)"
-[ -r /etc/os-release ] && say os "$(sed -n 's/^PRETTY_NAME=//p' /etc/os-release | tr -d '"' | head -n 1)"
-for tool in tar gzip flock mktemp; do
+case "$system" in
+  Darwin) lock=lockf; say os "macOS $(sw_vers -productVersion)" ;;
+  *) lock=flock; say libc "$(getconf GNU_LIBC_VERSION 2>/dev/null)"
+     [ -r /etc/os-release ] && say os "$(sed -n 's/^PRETTY_NAME=//p' /etc/os-release | tr -d '"' | head -n 1)" ;;
+esac
+for tool in tar gzip "$lock" mktemp; do
   command -v "$tool" >/dev/null 2>&1 && say "$tool" yes || say "$tool" no
 done
 [ -f "$HOME/.synara-ssh/$scope/runtime/$version/installed" ] && say installed yes || say installed no
 exit 0
 `;
 
-const PROBE_LINE = /^SYNARA_SSH_PROBE (system|arch|libc|os|tar|gzip|flock|mktemp|installed)=(.*)$/;
+const PROBE_LINE =
+  /^SYNARA_SSH_PROBE (system|arch|libc|os|tar|gzip|flock|lockf|mktemp|installed)=(.*)$/;
 /** The runtime's node-pty is built against Debian 11's glibc. */
 const MIN_GLIBC: readonly [number, number] = [2, 31];
 
@@ -376,13 +419,15 @@ export async function probeSshHost(
     ...(values.get("libc") ? { libc: values.get("libc")! } : {}),
     installed: values.get("installed") === "yes",
   };
-  if (values.get("system") !== "Linux")
+  if (facts.system !== "Linux" && facts.system !== "Darwin")
     return { kind: "ssh-probe", problem: "unsupported-os", ...facts };
   if (!sshRuntimeArch(values.get("arch") ?? ""))
     return { kind: "ssh-probe", problem: "unsupported-arch", ...facts };
-  if (!glibcSupported(values.get("libc")))
+  if (facts.system === "Linux" && !glibcSupported(facts.libc))
     return { kind: "ssh-probe", problem: "unsupported-libc", ...facts };
-  const missing = ["tar", "gzip", "flock", "mktemp"].filter((tool) => values.get(tool) !== "yes");
+  const missing = ["tar", "gzip", facts.system === "Darwin" ? "lockf" : "flock", "mktemp"].filter(
+    (tool) => values.get(tool) !== "yes",
+  );
   return missing.length > 0
     ? { kind: "ssh-probe", problem: "missing-tools", missing, ...facts }
     : { kind: "ssh-probe", ...facts };
@@ -417,6 +462,7 @@ export async function copySshRuntime(options: {
     stateDir: options.stateDir,
     version: route.version,
     arch,
+    platform: probe.system === "Darwin" ? "darwin" : "linux",
     signal,
     ...(onProgress ? { onProgress: (done, total) => onProgress("download", done, total) } : {}),
   });

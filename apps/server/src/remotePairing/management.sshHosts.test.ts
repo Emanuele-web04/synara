@@ -86,6 +86,9 @@ describe("SSH host management without a host link (ADR 0017)", () => {
     await expect(manage({ operation: "add-ssh-host", alias: "sandbox" }, signal())).rejects.toThrow(
       "Alto",
     );
+    await expect(
+      manage({ operation: "copy-ssh-runtime", alias: "sandbox" }, signal()),
+    ).rejects.toThrow("Alto");
     expect(mocks.copySshRuntime).not.toHaveBeenCalled();
     expect(sshHosts.add).not.toHaveBeenCalled();
   });

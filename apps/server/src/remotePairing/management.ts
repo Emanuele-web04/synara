@@ -148,7 +148,7 @@ export function makeRemoteAccessManagement(
       return {
         kind: "ssh-host-versions",
         desktopVersion: serverVersion,
-        hosts: options.sshHosts?.versions() ?? [],
+        hosts: (await options.sshHosts?.versions()) ?? [],
       };
     }
     if (request.operation === "restart-ssh-host") {
@@ -156,6 +156,7 @@ export function makeRemoteAccessManagement(
         throw new Error("Desktop SSH is unavailable.");
       if (request.hostId !== sshHostId(request.environmentId))
         throw new WsRpcError({ message: "This is not an SSH host on this computer." });
+      await options.sshHosts.requireEntitlement(binding);
       // The restart drops the current connection; the caller reconnects.
       options.connections.remove(request.hostId);
       await options.sshHosts.restart(request.hostId, signal);
@@ -171,13 +172,15 @@ export function makeRemoteAccessManagement(
       };
     }
     if (request.operation === "copy-ssh-runtime") {
-      if (!sshControllerEnabled(options.config)) throw new Error("Desktop SSH is unavailable.");
+      if (!sshControllerEnabled(options.config) || !options.sshHosts)
+        throw new Error("Desktop SSH is unavailable.");
       const key = JSON.stringify([JSON.stringify(binding), request.alias]);
       if (sshCopies.has(key))
         throw new WsRpcError({ message: "The runtime is already being copied to this host." });
       const progress: SshCopyProgress = { doneBytes: 0 };
       sshCopies.set(key, progress);
       try {
+        await options.sshHosts.requireEntitlement(binding);
         const scopeKey = sshScopeKey(binding, SERVER_DESKTOP_FLAVOR);
         await copySshRuntime({
           route: newSshRoute(request.alias, scopeKey, serverVersion),
@@ -205,11 +208,12 @@ export function makeRemoteAccessManagement(
         throw new WsRpcError({ message: "Finish the SSH setup already in progress." });
       sshSetups.add(key);
       try {
-        await options.sshHosts.requireEntitlement();
+        await options.sshHosts.requireEntitlement(binding);
         const scopeKey = sshScopeKey(binding, SERVER_DESKTOP_FLAVOR);
         const route = newSshRoute(request.alias, scopeKey, serverVersion);
         await copySshRuntime({ route, scopeKey, stateDir: options.config.stateDir, signal });
         const added = await options.sshHosts.add({
+          binding,
           alias: request.alias,
           route: route.port,
           client: controllerProtocol,

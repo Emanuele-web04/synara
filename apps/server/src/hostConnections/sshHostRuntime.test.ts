@@ -119,10 +119,10 @@ describe("makeSshHostRuntime", () => {
         .catch(() => {});
 
     await dial();
-    expect(ssh.versions()).toEqual([
+    expect(await ssh.versions()).toEqual([
       { hostId: "ssh:env-1", running: "1.0.0", updateReady: false, updating: true },
     ]);
-    await vi.waitFor(() => expect(ssh.versions()[0]?.updating).toBe(false));
+    await vi.waitFor(async () => expect((await ssh.versions())[0]?.updating).toBe(false));
     await dial();
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(bootstrap.copySshRuntime).toHaveBeenCalledTimes(1);
@@ -140,7 +140,7 @@ describe("makeSshHostRuntime", () => {
       "1.1.0",
       expect.any(AbortSignal),
     );
-    expect(ssh.versions()).toEqual([
+    expect(await ssh.versions()).toEqual([
       { hostId: "ssh:env-1", running: "1.1.0", updateReady: false, updating: false },
     ]);
   });
@@ -156,4 +156,41 @@ describe("makeSshHostRuntime", () => {
     expect(await ssh.listHosts()).toEqual([]);
     expect(sshHostId("env-1")).toBe("ssh:env-1");
   });
+});
+
+it("keeps a forgotten host forgotten if the queued upgrade finishes", async () => {
+  await addRecord("env-1");
+  const copy = Promise.withResolvers<void>();
+  bootstrap.ensureSshHost.mockResolvedValue({ running: "1.0.0", preferredInstalled: false });
+  bootstrap.copySshRuntime.mockImplementation(() => copy.promise);
+  bootstrap.readSshCapability.mockRejectedValue(new Error("stop after scheduling"));
+  bootstrap.rotateSshCapability.mockResolvedValue(undefined);
+  const ssh = runtime();
+  await expect(
+    ssh.dial("ssh:env-1", {} as never, AbortSignal.timeout(1000), {
+      start: true,
+      onEntitlementLost: () => {},
+    }),
+  ).rejects.toThrow("stop after scheduling");
+  await vi.waitFor(() => expect(bootstrap.copySshRuntime).toHaveBeenCalled());
+  await ssh.forget("env-1", AbortSignal.timeout(1000));
+  expect(await ssh.listDesired()).toEqual([]);
+  copy.resolve();
+  expect(bootstrap.copySshRuntime.mock.calls[0]?.[0].signal.aborted).toBe(true);
+  await copy.promise;
+  expect(await ssh.listDesired()).toEqual([]);
+});
+
+it("checks Alto again on the next dial after a previous approval", async () => {
+  await addRecord("env-1");
+  const ssh = runtime();
+  await ssh.requireEntitlement(binding);
+  entitlement.mockRejectedValue(new Error("Alto expired"));
+  await expect(
+    ssh.dial("ssh:env-1", {} as never, AbortSignal.timeout(1000), {
+      start: true,
+      onEntitlementLost: () => {},
+    }),
+  ).rejects.toThrow("Alto expired");
+  expect(bootstrap.ensureSshHost).not.toHaveBeenCalled();
 });

@@ -1,5 +1,5 @@
 // FILE: sshRuntime.ts
-// Purpose: Gets the Linux runtime archive that matches this desktop's version, checked against
+// Purpose: Gets the host runtime archive that matches this desktop's version, checked against
 //          the SHA-256 published with the same GitHub release, and caches it so each version
 //          downloads once. The archive is then copied to SSH hosts, which never download it.
 // Layer: Desktop-managed SSH hosts
@@ -15,6 +15,7 @@ import { pipeline } from "node:stream/promises";
 import {
   SSH_RUNTIME_MAX_BYTES,
   type SshRuntimeArch,
+  type SshRuntimePlatform,
   sshRuntimeAssetName,
   sshRuntimeReleaseUrl,
 } from "@synara/shared/sshRuntime";
@@ -60,11 +61,10 @@ async function verifiedCache(file: string): Promise<boolean> {
 async function download(
   file: string,
   version: string,
-  arch: SshRuntimeArch,
+  asset: string,
   signal: AbortSignal,
   progress: Set<SshRuntimeProgress>,
 ): Promise<string> {
-  const asset = sshRuntimeAssetName(version, arch);
   const url = sshRuntimeReleaseUrl(version, asset);
   const expected = readPublishedSha256(await (await fetchOk(`${url}.sha256`, signal)).text());
   if (!expected) throw new Error("The published runtime checksum is malformed.");
@@ -121,10 +121,11 @@ export async function ensureLocalSshRuntime(options: {
   readonly stateDir: string;
   readonly version: string;
   readonly arch: SshRuntimeArch;
+  readonly platform: SshRuntimePlatform;
   readonly signal: AbortSignal;
   readonly onProgress?: SshRuntimeProgress;
 }): Promise<string> {
-  const asset = sshRuntimeAssetName(options.version, options.arch);
+  const asset = sshRuntimeAssetName(options.version, options.arch, options.platform);
   const localDir = process.env.SYNARA_SSH_RUNTIME_DIR?.trim();
   if (localDir) {
     const file = join(localDir, asset);
@@ -141,7 +142,7 @@ export async function ensureLocalSshRuntime(options: {
     const controller = new AbortController();
     const progress = new Set<SshRuntimeProgress>();
     const task = mkdir(directory, { recursive: true, mode: 0o700 })
-      .then(() => download(file, options.version, options.arch, controller.signal, progress))
+      .then(() => download(file, options.version, asset, controller.signal, progress))
       .finally(() => inflight.delete(file));
     shared = { task, controller, progress, waiters: 0 };
     inflight.set(file, shared);

@@ -1,3 +1,4 @@
+import { SidebarProvider } from "./ui/sidebar";
 import "../index.css";
 import {
   ThreadId,
@@ -347,10 +348,12 @@ it("opens independent shells through the plus menu and keeps siblings interactiv
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } });
   const view = await render(
     <QueryClientProvider client={client}>
-      <div style={{ display: "flex", width: 1280, height: 800 }}>
-        <div style={{ flex: 1 }}>Chat</div>
-        <TerminalDock />
-      </div>
+      <SidebarProvider>
+        <div style={{ display: "flex", width: 1280, height: 800 }}>
+          <div style={{ flex: 1 }}>Chat</div>
+          <TerminalDock />
+        </div>
+      </SidebarProvider>
     </QueryClientProvider>,
   );
   const scopeId = dockTerminalThreadId(dockHostId);

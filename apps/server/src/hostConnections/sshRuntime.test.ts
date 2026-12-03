@@ -23,7 +23,7 @@ afterEach(async () => {
 
 describe("ensureLocalSshRuntime", () => {
   const archive = Buffer.from("runtime archive bytes");
-  const asset = sshRuntimeAssetName("1.8.0", "x64");
+  const asset = sshRuntimeAssetName("1.8.0", "x64", "linux");
 
   it("downloads once, checks the published SHA-256 and reuses the verified cache", async () => {
     const fetchMock = vi.fn(async (url: string) =>
@@ -32,7 +32,12 @@ describe("ensureLocalSshRuntime", () => {
         : new Response(archive, { headers: { "content-length": String(archive.byteLength) } }),
     );
     vi.stubGlobal("fetch", fetchMock);
-    const options = { stateDir: root, version: "1.8.0", arch: "x64" as const };
+    const options = {
+      stateDir: root,
+      version: "1.8.0",
+      platform: "linux" as const,
+      arch: "x64" as const,
+    };
 
     const progress = vi.fn();
     const file = await ensureLocalSshRuntime({
@@ -64,7 +69,12 @@ describe("ensureLocalSshRuntime", () => {
         return new Response(archive);
       }),
     );
-    const options = { stateDir: root, version: "1.8.0", arch: "x64" as const };
+    const options = {
+      stateDir: root,
+      version: "1.8.0",
+      platform: "linux" as const,
+      arch: "x64" as const,
+    };
     const first = new AbortController();
     const cancelled = ensureLocalSshRuntime({ ...options, signal: first.signal });
     const kept = ensureLocalSshRuntime({ ...options, signal: AbortSignal.timeout(5_000) });
@@ -85,6 +95,7 @@ describe("ensureLocalSshRuntime", () => {
       ensureLocalSshRuntime({
         stateDir: root,
         version: "1.8.0",
+        platform: "linux",
         arch: "x64",
         signal: AbortSignal.timeout(5_000),
       }),
@@ -101,25 +112,30 @@ describe("ensureLocalSshRuntime", () => {
       ensureLocalSshRuntime({
         stateDir: root,
         version: "1.8.0",
+        platform: "linux",
         arch: "arm64",
         signal: AbortSignal.timeout(5_000),
       }),
     ).rejects.toThrow("no published runtime");
   });
 
-  it("uses a checksum-verified local archive for development builds", async () => {
-    await writeFile(join(root, asset), archive);
-    await writeFile(join(root, `${asset}.sha256`), `${sha256(archive)}  ${asset}\n`);
-    vi.stubEnv("SYNARA_SSH_RUNTIME_DIR", root);
-    const options = { stateDir: root, version: "1.8.0", arch: "x64" as const };
-    await expect(
-      ensureLocalSshRuntime({ ...options, signal: AbortSignal.timeout(5_000) }),
-    ).resolves.toBe(join(root, asset));
-    await writeFile(join(root, asset), "tampered");
-    await expect(
-      ensureLocalSshRuntime({ ...options, signal: AbortSignal.timeout(5_000) }),
-    ).rejects.toThrow("SHA-256");
-  });
+  it.each(["linux", "darwin"] as const)(
+    "uses the verified %s archive for development builds",
+    async (platform) => {
+      const asset = sshRuntimeAssetName("1.8.0", "x64", platform);
+      await writeFile(join(root, asset), archive);
+      await writeFile(join(root, `${asset}.sha256`), `${sha256(archive)}  ${asset}\n`);
+      vi.stubEnv("SYNARA_SSH_RUNTIME_DIR", root);
+      const options = { stateDir: root, version: "1.8.0", platform, arch: "x64" as const };
+      await expect(
+        ensureLocalSshRuntime({ ...options, signal: AbortSignal.timeout(5_000) }),
+      ).resolves.toBe(join(root, asset));
+      await writeFile(join(root, asset), "tampered");
+      await expect(
+        ensureLocalSshRuntime({ ...options, signal: AbortSignal.timeout(5_000) }),
+      ).rejects.toThrow("SHA-256");
+    },
+  );
 });
 
 describe("runtime host checks", () => {
@@ -157,19 +173,14 @@ describe("installRuntimeScript", () => {
 
   async function install(version: string, archive: string) {
     const home = join(root, "home");
-    const bin = join(root, "bin");
     await mkdir(home, { recursive: true });
-    await mkdir(bin, { recursive: true });
-    // macOS has no flock(1); the lock itself is not what this test covers.
-    await writeFile(join(bin, "flock"), "#!/bin/sh\nexit 0\n");
-    await chmod(join(bin, "flock"), 0o755);
     try {
       const stdout = execFileSync(
         "sh",
         ["-c", installRuntimeScript, "synara-ssh", "scope", version],
         {
           input: await readFile(archive),
-          env: { HOME: home, PATH: `${bin}:/usr/bin:/bin` },
+          env: { HOME: home, PATH: "/usr/bin:/bin" },
           encoding: "utf8",
         },
       );
@@ -228,16 +239,10 @@ describe("startHostScript ensure", () => {
 
   async function ensure(preferred: string, fallback: string) {
     const home = join(root, "home");
-    const bin = join(root, "bin");
-    await mkdir(bin, { recursive: true });
-    await writeFile(join(bin, "flock"), "#!/bin/sh\nexit 0\n");
-    await writeFile(join(bin, "uname"), "#!/bin/sh\necho Linux\n");
-    await chmod(join(bin, "flock"), 0o755);
-    await chmod(join(bin, "uname"), 0o755);
     const stdout = execFileSync(
       "sh",
       ["-c", startHostScript, "synara-ssh", "scope", preferred, "50000", "ensure", fallback],
-      { env: { HOME: home, PATH: `${bin}:/usr/bin:/bin` }, encoding: "utf8" },
+      { env: { HOME: home, PATH: "/usr/bin:/bin" }, encoding: "utf8" },
     );
     return JSON.parse(stdout.trim().replace(/^SYNARA_SSH_V1 /, "")) as unknown;
   }
@@ -249,11 +254,13 @@ describe("startHostScript ensure", () => {
     await writeFile(join(home, ".synara-ssh", "scope", "server.version"), "1.0.0\n");
 
     expect(await ensure("1.1.0", "1.0.0")).toEqual({
+      platform: process.platform,
       running: "1.0.0",
       preferredInstalled: false,
     });
     await fakeRuntime(home, "1.1.0");
     expect(await ensure("1.1.0", "1.0.0")).toEqual({
+      platform: process.platform,
       running: "1.0.0",
       preferredInstalled: true,
     });
@@ -270,12 +277,6 @@ describe("startHostScript restart", () => {
     await chmod(join(runtime, "node", "bin", "node"), 0o755);
     await writeFile(join(runtime, "cli", "dist", "index.mjs"), "");
     await writeFile(join(runtime, "installed"), "");
-    const bin = join(root, "bin");
-    await mkdir(bin, { recursive: true });
-    await writeFile(join(bin, "flock"), "#!/bin/sh\nexit 0\n");
-    await writeFile(join(bin, "uname"), "#!/bin/sh\necho Linux\n");
-    await chmod(join(bin, "flock"), 0o755);
-    await chmod(join(bin, "uname"), 0o755);
     // An unrelated process that happens to hold the recorded pid.
     const bystander = spawn("sleep", ["30"], { stdio: "ignore" });
     try {
@@ -283,7 +284,7 @@ describe("startHostScript restart", () => {
       const stdout = execFileSync(
         "sh",
         ["-c", startHostScript, "synara-ssh", "scope", "1.1.0", "50000", "restart", "1.0.0"],
-        { env: { HOME: home, PATH: `${bin}:/usr/bin:/bin` }, encoding: "utf8" },
+        { env: { HOME: home, PATH: "/usr/bin:/bin" }, encoding: "utf8" },
       );
       expect(stdout).toContain('"preferredInstalled":true');
       expect(bystander.exitCode).toBeNull();

@@ -507,9 +507,16 @@ const makeServerProgram = (input: CliInput) =>
       storedAccount?.remoteBillingPolicy?.apiIssuer === accountApiIssuer(billingAuthority) &&
         storedAccount.remoteBillingPolicy.enforced === true,
     );
+    const sshCapabilityFile = process.env.SYNARA_SSH_CAPABILITY_FILE?.trim();
+    const trustedSshIngress =
+      process.env.SYNARA_SSH_TRUSTED_HOST === "1" &&
+      sshCapabilityFile &&
+      config.sshForwardPort !== undefined
+        ? { port: config.sshForwardPort, capabilityFile: sshCapabilityFile }
+        : undefined;
     if (
       config.remoteBillingPolicyRequired === true ||
-      !remoteConnectionsUnavailableReason(config.stateDir)
+      (!trustedSshIngress && !remoteConnectionsUnavailableReason(config.stateDir))
     ) {
       // Restore deployment policy before serving. The bounded public refresh runs asynchronously.
       const policy = yield* Effect.promise(() =>
@@ -565,18 +572,12 @@ const makeServerProgram = (input: CliInput) =>
     }
 
     yield* start;
-    const sshCapabilityFile = process.env.SYNARA_SSH_CAPABILITY_FILE?.trim();
-    if (
-      process.env.SYNARA_SSH_TRUSTED_HOST === "1" &&
-      sshCapabilityFile &&
-      config.sshForwardPort !== undefined
-    ) {
+    if (trustedSshIngress) {
       // A desktop-managed SSH host trusts SSH and never links to the account (ADR 0017).
       const { environmentId } = yield* (yield* ServerEnvironment).getDescriptor;
       const stopSshIngress = yield* Effect.tryPromise(() =>
         startSshTrustedIngress({
-          port: config.sshForwardPort!,
-          capabilityFile: sshCapabilityFile,
+          ...trustedSshIngress,
           environmentId,
           listeningPort: config.port,
           localSessions,

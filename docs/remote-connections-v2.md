@@ -67,17 +67,16 @@ disables agent forwarding.
 
 Setup runs in four visible steps. **Connect over SSH** and **Check the host** run a read-only
 probe that changes nothing on the host and names one fix per problem: an unknown or changed
-host key, failed authentication, an unreachable host, or a host that is not Linux on x64/arm64
-with glibc 2.31 or newer (Ubuntu 20.04, Debian 11 and later; musl distributions such as Alpine
-are not supported), or that lacks `tar`, `gzip`, `flock` or `mktemp`. **Copy Synara runtime**
+host key, failed authentication, an unreachable host, or an unsupported operating system or CPU.
+The runtime supports macOS and Linux on x64 and arm64. Linux needs glibc 2.31 or newer and
+`flock`. macOS uses the system `lockf`. Both require `tar`, `gzip` and `mktemp`. **Copy Synara runtime**
 copies the runtime with download and upload progress, and **Connect this Mac** records the host on this desktop and opens it in the window. If only
 connecting fails, **Try again** reconnects without repeating setup.
 
 The host does not need Node.js, npm, a compiler or registry access. Each release publishes
-`synara-ssh-runtime-<version>-linux-<x64|arm64>.tar.gz` and its `.sha256`: the official Node
+`synara-ssh-runtime-<version>-<linux|darwin>-<x64|arm64>.tar.gz` and its `.sha256`: the official Node
 binary for the release runner's exact Node version (checked against nodejs.org's SHASUMS256)
-and the CLI with Linux production dependencies, whose native modules are compiled in a
-Debian 11 image. The desktop downloads the archive matching its own version from that GitHub
+and the CLI with native production dependencies built on a matching Mac or in a Linux Debian 11 image. The desktop downloads the archive matching its own version from that GitHub
 release, checks it against the published SHA-256 and caches it in its state directory. A
 verified cache is reused without the network, so adding further hosts works offline. The copy
 runs as its own step with download and upload progress, and may take up to 55 minutes on a

@@ -11,13 +11,24 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import {
   SSH_RUNTIME_ARCHES,
+  SSH_RUNTIME_PLATFORMS,
+  type SshRuntimePlatform,
   SSH_RUNTIME_MAX_BYTES,
   type SshRuntimeArch,
   sshRuntimeAssetName,
@@ -30,9 +41,10 @@ import {
 const BUILD_IMAGE_DISTRO = "bullseye";
 const NODE_DIST = "https://nodejs.org/dist";
 
-function run(command: string, args: readonly string[], cwd?: string): string {
+function run(command: string, args: readonly string[], cwd?: string, env = process.env): string {
   return execFileSync(command, args, {
     cwd,
+    env,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "inherit"],
   });
@@ -49,27 +61,24 @@ export function nodeReleaseDigest(shasums: string, fileName: string): string | u
   return undefined;
 }
 
-async function download(url: string): Promise<Uint8Array> {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`GET ${url} failed with HTTP ${response.status}.`);
-  return new Uint8Array(await response.arrayBuffer());
-}
-
 /** Writes the official `bin/node` and its LICENSE into `<stage>/node`. */
-async function stageOfficialNode(stage: string, nodeVersion: string, arch: SshRuntimeArch) {
-  const dist = `node-v${nodeVersion}-linux-${arch}`;
-  const fileName = `${dist}.tar.xz`;
-  const shasums = new TextDecoder().decode(
-    await download(`${NODE_DIST}/v${nodeVersion}/SHASUMS256.txt`),
-  );
-  const expected = nodeReleaseDigest(shasums, fileName);
+function stageOfficialNode(
+  stage: string,
+  nodeVersion: string,
+  arch: SshRuntimeArch,
+  platform: SshRuntimePlatform,
+) {
+  const dist = `node-v${nodeVersion}-${platform}-${arch}`;
+  const fileName = `${dist}.tar.${platform === "darwin" ? "gz" : "xz"}`;
+  const release = `${NODE_DIST}/v${nodeVersion}`;
+  const curl = ["--fail", "--silent", "--show-error", "--location", "--retry", "3"];
+  const expected = nodeReleaseDigest(run("curl", [...curl, `${release}/SHASUMS256.txt`]), fileName);
   if (!expected) throw new Error(`SHASUMS256.txt for Node ${nodeVersion} lists no ${fileName}.`);
-  const archive = await download(`${NODE_DIST}/v${nodeVersion}/${fileName}`);
-  if (sha256(archive) !== expected)
-    throw new Error(`${fileName} does not match the SHA-256 nodejs.org publishes.`);
   const archivePath = join(stage, fileName);
-  writeFileSync(archivePath, archive);
-  run("tar", ["-xJf", archivePath, "-C", stage, `${dist}/bin/node`, `${dist}/LICENSE`]);
+  run("curl", [...curl, "--output", archivePath, `${release}/${fileName}`]);
+  if (sha256(readFileSync(archivePath)) !== expected)
+    throw new Error(`${fileName} does not match the SHA-256 nodejs.org publishes.`);
+  run("tar", ["-xf", archivePath, "-C", stage, `${dist}/bin/node`, `${dist}/LICENSE`]);
   mkdirSync(join(stage, "node", "bin"), { recursive: true });
   run("mv", [join(stage, dist, "bin", "node"), join(stage, "node", "bin", "node")]);
   run("mv", [join(stage, dist, "LICENSE"), join(stage, "node", "LICENSE")]);
@@ -81,6 +90,7 @@ export async function buildSshRuntime(options: {
   readonly serverTarball: string;
   readonly version: string;
   readonly arch: SshRuntimeArch;
+  readonly platform: SshRuntimePlatform;
   readonly nodeVersion: string;
   readonly outDir: string;
 }): Promise<string> {
@@ -89,37 +99,71 @@ export async function buildSshRuntime(options: {
     const cli = join(stage, "cli");
     mkdirSync(cli);
     run("tar", ["-xzf", resolve(options.serverTarball), "-C", cli]);
-    await stageOfficialNode(stage, options.nodeVersion, options.arch);
-    const image = `node:${options.nodeVersion.split(".")[0]}-${BUILD_IMAGE_DISTRO}`;
-    const uid = process.getuid?.() ?? 0;
-    const gid = process.getgid?.() ?? 0;
-    // Install on the target CPU, then smoke-test with the Node binary that ships.
-    run("docker", [
-      "run",
-      "--rm",
-      "--platform",
-      `linux/${options.arch === "x64" ? "amd64" : "arm64"}`,
-      "-v",
-      `${stage}:/runtime`,
-      "-w",
-      "/runtime/cli",
-      image,
-      "sh",
-      "-euc",
-      [
-        "npm install --omit=dev --no-audit --no-fund --no-package-lock",
-        "/runtime/node/bin/node -e \"require('node-pty')\"",
-        "/runtime/node/bin/node dist/index.mjs --version",
-        `chown -R ${uid}:${gid} /runtime`,
-      ].join("\n"),
-    ]);
+    stageOfficialNode(stage, options.nodeVersion, options.arch, options.platform);
+    if (options.platform === "darwin") {
+      if (process.platform !== "darwin" || process.arch !== options.arch)
+        throw new Error("Build the macOS SSH runtime on a matching native Mac runner.");
+      const bin = join(stage, "node", "bin");
+      const env = {
+        ...process.env,
+        PATH: `${bin}:${process.env.PATH}`,
+        SYNARA_NODE_PTY_SMOKE_REQUIRE_ROOT: cli,
+      };
+      run(
+        "npm",
+        ["install", "--omit=dev", "--no-audit", "--no-fund", "--no-package-lock"],
+        cli,
+        env,
+      );
+      // npm ships node-pty's prebuilt Mac spawn-helper without its executable bit.
+      const helper = join(
+        cli,
+        "node_modules",
+        "node-pty",
+        "prebuilds",
+        `darwin-${options.arch}`,
+        "spawn-helper",
+      );
+      if (existsSync(helper)) chmodSync(helper, 0o755);
+      run(
+        join(bin, "node"),
+        [fileURLToPath(new URL("./node-pty-smoke.mjs", import.meta.url))],
+        cli,
+        env,
+      );
+      run(join(bin, "node"), ["dist/index.mjs", "--version"], cli, env);
+    } else {
+      const image = `node:${options.nodeVersion.split(".")[0]}-${BUILD_IMAGE_DISTRO}`;
+      const uid = process.getuid?.() ?? 0;
+      const gid = process.getgid?.() ?? 0;
+      // Install on the target CPU, then smoke-test with the Node binary that ships.
+      run("docker", [
+        "run",
+        "--rm",
+        "--platform",
+        `linux/${options.arch === "x64" ? "amd64" : "arm64"}`,
+        "-v",
+        `${stage}:/runtime`,
+        "-w",
+        "/runtime/cli",
+        image,
+        "sh",
+        "-euc",
+        [
+          "npm install --omit=dev --no-audit --no-fund --no-package-lock",
+          "/runtime/node/bin/node -e \"require('node-pty')\"",
+          "/runtime/node/bin/node dist/index.mjs --version",
+          `chown -R ${uid}:${gid} /runtime`,
+        ].join("\n"),
+      ]);
+    }
     writeFileSync(
       join(stage, "runtime.json"),
-      `${JSON.stringify({ version: options.version, arch: options.arch, node: options.nodeVersion })}\n`,
+      `${JSON.stringify({ version: options.version, platform: options.platform, arch: options.arch, node: options.nodeVersion })}\n`,
     );
 
     mkdirSync(options.outDir, { recursive: true });
-    const assetName = sshRuntimeAssetName(options.version, options.arch);
+    const assetName = sshRuntimeAssetName(options.version, options.arch, options.platform);
     const asset = join(options.outDir, assetName);
     run("tar", ["-czf", asset, "-C", stage, "runtime.json", "node", "cli"]);
     const bytes = readFileSync(asset);
@@ -140,13 +184,20 @@ if (import.meta.main) {
       "server-tarball": { type: "string" },
       version: { type: "string" },
       arch: { type: "string" },
+      platform: { type: "string", default: "linux" },
       out: { type: "string", default: "release-ssh-runtime" },
     },
   });
   const arch = values.arch as SshRuntimeArch;
-  if (!values["server-tarball"] || !values.version || !SSH_RUNTIME_ARCHES.includes(arch)) {
+  const platform = values.platform as SshRuntimePlatform;
+  if (
+    !SSH_RUNTIME_PLATFORMS.includes(platform) ||
+    !values["server-tarball"] ||
+    !values.version ||
+    !SSH_RUNTIME_ARCHES.includes(arch)
+  ) {
     console.error(
-      "Usage: build-ssh-runtime.ts --server-tarball <file> --version <X.Y.Z> --arch <x64|arm64> [--out <dir>]",
+      "Usage: build-ssh-runtime.ts --server-tarball <file> --version <X.Y.Z> --arch <x64|arm64> [--platform <linux|darwin>] [--out <dir>]",
     );
     process.exit(2);
   }
@@ -154,6 +205,7 @@ if (import.meta.main) {
     serverTarball: values["server-tarball"],
     version: values.version,
     arch,
+    platform,
     // The runner's Node comes from package.json via setup-node, so releases track its patches.
     nodeVersion: process.versions.node,
     outDir: values.out!,

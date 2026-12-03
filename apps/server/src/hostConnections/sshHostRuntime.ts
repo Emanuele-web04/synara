@@ -7,6 +7,7 @@
 // Layer: Desktop-managed SSH hosts (controller side)
 // Exports: makeSshHostRuntime, SshHostRuntime, SSH_UPGRADE_DELAY_MS, SSH_ENTITLEMENT_RECHECK_MS
 
+import { setTimeout as delay } from "node:timers/promises";
 import type {
   AccountHost,
   DesiredHostConnection,
@@ -37,18 +38,24 @@ import {
   isSshHostId,
   listSshHostRecords,
   readSshHostRecord,
-  removeSshHostRecord,
+  mutateSshHostRecord,
+  sameBinding,
   type SshHostRecord,
   sshHostAsAccountHost,
   sshHostId,
-  writeSshHostRecord,
 } from "./sshHostRecords";
 import {
   sshCapabilityHeader,
   SSH_TRUSTED_RPC_PATH,
   SSH_TRUSTED_SESSION_SECONDS,
 } from "./sshTrustedProtocol";
-import { openSshStream, sshControllerEnabled, sshScopeKey, type SshRoute } from "./sshTransport";
+import {
+  openSshStream,
+  sshControllerEnabled,
+  sshRouteFile,
+  sshScopeKey,
+  type SshRoute,
+} from "./sshTransport";
 
 /** Wait before copying an update so it does not compete with the session that just opened. */
 export const SSH_UPGRADE_DELAY_MS = 60_000;
@@ -78,6 +85,7 @@ export interface SshHostRuntime {
   readonly resourcePool: (hostId: string, session: DialedSession) => Promise<RemoteResourcePool>;
   /** Record a host after setup. The first dial confirms its environment id. */
   readonly add: (input: {
+    readonly binding?: RemoteAccountBinding;
     readonly alias: string;
     readonly route: SshHostRecord["port"];
     readonly client: WsBootstrapNegotiateInput;
@@ -85,10 +93,10 @@ export interface SshHostRuntime {
   }) => Promise<{ readonly hostId: string; readonly environmentId: string }>;
   /** Forget a host and rotate its capability so a copy read earlier stops working. */
   readonly forget: (environmentId: string, signal: AbortSignal) => Promise<void>;
-  readonly versions: () => readonly SshHostVersionStatus[];
+  readonly versions: () => Promise<readonly SshHostVersionStatus[]>;
   readonly restart: (hostId: string, signal: AbortSignal) => Promise<void>;
   /** Fails unless the signed-in account may use remote access now. */
-  readonly requireEntitlement: () => Promise<void>;
+  readonly requireEntitlement: (expected: RemoteAccountBinding) => Promise<void>;
 }
 
 export function makeSshHostRuntime(options: {
@@ -101,10 +109,23 @@ export function makeSshHostRuntime(options: {
 }): SshHostRuntime {
   const { config, desktopVersion } = options;
   const running = new Map<string, SshEnsureResult>();
-  const updating = new Set<string>();
+  const updating = new Map<string, AbortController>();
   // An upgrade that failed (no published runtime, unsupported host) is not retried this session.
   const failedUpgrades = new Set<string>();
-  let entitledUntil = 0;
+  const recordKey = (entry: SshHostRecord) =>
+    sshRouteFile(config.secretsDir, entry.binding, entry.environmentId);
+  const update = (
+    original: SshHostRecord,
+    patch: Partial<Pick<SshHostRecord, "desired" | "version">>,
+  ) =>
+    mutateSshHostRecord(config.secretsDir, original.binding, original.environmentId, (latest) =>
+      latest &&
+      latest.addedAt === original.addedAt &&
+      latest.alias === original.alias &&
+      latest.port === original.port
+        ? { ...latest, ...patch }
+        : latest,
+    );
 
   const binding = async () => {
     if (!sshControllerEnabled(config)) throw new Error("Desktop SSH is unavailable.");
@@ -127,33 +148,50 @@ export function makeSshHostRuntime(options: {
     return { record: found, binding: current };
   };
 
-  const requireEntitlement = async () => {
-    if (Date.now() < entitledUntil) return;
-    const { leaseSeconds } = await options.remoteEntitlement();
-    entitledUntil = Date.now() + Math.min(leaseSeconds, 300) * 1_000;
+  const assertBinding = async (expected: RemoteAccountBinding) => {
+    if (!sameBinding(expected, await binding()))
+      throw new RemoteHostTrustError("The signed-in account changed during SSH setup.");
+  };
+  const requireEntitlement = async (expected: RemoteAccountBinding) => {
+    await assertBinding(expected);
+    await options.remoteEntitlement();
+    await assertBinding(expected);
   };
 
-  const upgradeLater = (hostId: string, current: SshHostRecord, scope: string) => {
-    const attempt = `${hostId}@${desktopVersion}`;
-    if (updating.has(hostId) || failedUpgrades.has(attempt)) return;
-    updating.add(hostId);
-    const upgraded = { ...current, version: desktopVersion };
-    const timer = setTimeout(() => {
-      void copySshRuntime({
-        route: upgraded,
+  const upgradeLater = (current: SshHostRecord, scope: string) => {
+    const key = recordKey(current);
+    const attempt = key + current.addedAt;
+    if (updating.has(key) || failedUpgrades.has(attempt)) return;
+    const controller = new AbortController();
+    updating.set(key, controller);
+    const copy = async () => {
+      await delay(options.upgradeDelayMs ?? SSH_UPGRADE_DELAY_MS, undefined, {
+        signal: controller.signal,
+        ref: false,
+      });
+      await requireEntitlement(current.binding);
+      await copySshRuntime({
+        route: { ...current, version: desktopVersion },
         scopeKey: scope,
         stateDir: config.stateDir,
-        signal: AbortSignal.timeout(SSH_RUNTIME_UPLOAD_TIMEOUT_MS),
+        signal: AbortSignal.any([
+          controller.signal,
+          AbortSignal.timeout(SSH_RUNTIME_UPLOAD_TIMEOUT_MS),
+        ]),
+      });
+      controller.signal.throwIfAborted();
+      await update(current, { version: desktopVersion });
+      const status = running.get(key);
+      if (status && !controller.signal.aborted)
+        running.set(key, { ...status, preferredInstalled: true });
+    };
+    void copy()
+      .catch(() => {
+        if (!controller.signal.aborted) failedUpgrades.add(attempt);
       })
-        .then(async () => {
-          await writeSshHostRecord(config.secretsDir, upgraded);
-          const status = running.get(hostId);
-          if (status) running.set(hostId, { ...status, preferredInstalled: true });
-        })
-        .catch(() => failedUpgrades.add(attempt))
-        .finally(() => updating.delete(hostId));
-    }, options.upgradeDelayMs ?? SSH_UPGRADE_DELAY_MS);
-    timer.unref?.();
+      .finally(() => {
+        if (updating.get(key) === controller) updating.delete(key);
+      });
   };
 
   /** Open the bridged session over a fresh `ssh -W` stream with a freshly read capability. */
@@ -209,13 +247,14 @@ export function makeSshHostRuntime(options: {
 
   const session = (
     opened: Awaited<ReturnType<typeof openSession>>,
-    route: SshRoute,
+    route: SshHostRecord,
     onEntitlementLost: () => void,
   ): DialedSession => {
     // Re-check Alto while connected; a refusal closes the session (ADR 0017).
     const recheck = setInterval(() => {
-      entitledUntil = 0;
-      void requireEntitlement().catch(onEntitlementLost);
+      void requireEntitlement(route.binding).catch(() => {
+        if (opened.socket.readyState === WebSocket.OPEN) onEntitlementLost();
+      });
     }, options.entitlementRecheckMs ?? SSH_ENTITLEMENT_RECHECK_MS);
     recheck.unref?.();
     opened.socket.once("close", () => clearInterval(recheck));
@@ -253,19 +292,17 @@ export function makeSshHostRuntime(options: {
         })),
     setDesired: async (hostId, desired) => {
       const { record: found } = await record(hostId);
-      if (found.desired !== desired)
-        await writeSshHostRecord(config.secretsDir, { ...found, desired });
+      await update(found, { desired });
     },
     dial: async (hostId, client, signal, dialOptions) => {
       const { record: found, binding: current } = await record(hostId);
-      await requireEntitlement();
+      await requireEntitlement(current);
       const scope = scopeKey(current);
       if (dialOptions.start) {
         const started = await ensureSshHost(found, scope, desktopVersion, signal);
-        running.set(hostId, started);
-        if (!started.preferredInstalled) upgradeLater(hostId, found, scope);
-        else if (found.version !== desktopVersion)
-          await writeSshHostRecord(config.secretsDir, { ...found, version: desktopVersion });
+        running.set(recordKey(found), started);
+        if (!started.preferredInstalled) upgradeLater(found, scope);
+        else if (found.version !== desktopVersion) await update(found, { version: desktopVersion });
       }
       const opened = await openSession(found, scope, client, signal);
       if (opened.environmentId !== found.environmentId) {
@@ -273,6 +310,12 @@ export function makeSshHostRuntime(options: {
         throw new RemoteHostTrustError(
           "A different Synara runtime answered on this SSH host. Add the host again.",
         );
+      }
+      try {
+        await assertBinding(current);
+      } catch (error) {
+        opened.socket.terminate();
+        throw error;
       }
       return session(opened, found, dialOptions.onEntitlementLost);
     },
@@ -292,48 +335,68 @@ export function makeSshHostRuntime(options: {
         },
       });
     },
-    add: async ({ alias, route, client, signal }) => {
-      const current = await binding();
-      await requireEntitlement();
+    add: async ({ alias, route, client, signal, binding: expected }) => {
+      const current = expected ?? (await binding());
+      await requireEntitlement(current);
       const scope = scopeKey(current);
       const draft = { alias, port: route, version: desktopVersion };
       const started = await ensureSshHost(draft, scope, desktopVersion, signal);
       const opened = await openSession(draft, scope, client, signal);
       opened.socket.close(1000, "SSH host recorded");
       const now = new Date().toISOString();
-      const existing = await readSshHostRecord(config.secretsDir, current, opened.environmentId);
-      await writeSshHostRecord(config.secretsDir, {
+      await assertBinding(current);
+      if (opened.environmentId === current.controllerEnvironmentId)
+        throw new RemoteHostTrustError("Select a different SSH host.");
+      await mutateSshHostRecord(config.secretsDir, current, opened.environmentId, (existing) => ({
         ...draft,
         environmentId: opened.environmentId,
         label: existing?.label ?? alias,
         desired: true,
         addedAt: existing?.addedAt ?? now,
+        platform: started.platform,
         binding: current,
-      });
+      }));
       const hostId = sshHostId(opened.environmentId);
-      running.set(hostId, started);
+      running.set(sshRouteFile(config.secretsDir, current, opened.environmentId), started);
       return { hostId, environmentId: opened.environmentId };
     },
     forget: async (environmentId, signal) => {
       const current = await binding();
-      const found = await readSshHostRecord(config.secretsDir, current, environmentId);
+      const found = await mutateSshHostRecord(
+        config.secretsDir,
+        current,
+        environmentId,
+        () => undefined,
+      );
       if (!found) return;
-      await removeSshHostRecord(config.secretsDir, current, environmentId);
-      running.delete(sshHostId(environmentId));
+      const key = recordKey(found);
+      updating.get(key)?.abort();
+      updating.delete(key);
+      failedUpgrades.delete(key + found.addedAt);
+      running.delete(key);
       // Best effort: an unreachable host keeps its old capability until it is next reachable.
       await rotateSshCapability(found, scopeKey(current), signal).catch(() => {});
     },
-    versions: () =>
-      Array.from(running, ([hostId, status]): SshHostVersionStatus => {
+    versions: async () =>
+      (await records()).flatMap((entry): SshHostVersionStatus[] => {
+        const key = recordKey(entry);
+        const status = running.get(key);
+        if (!status) return [];
+        const hostId = sshHostId(entry.environmentId);
         const updateReady =
           status.preferredInstalled && status.running !== "" && status.running !== desktopVersion;
-        return status.running
-          ? { hostId, running: status.running, updateReady, updating: updating.has(hostId) }
-          : { hostId, updateReady, updating: updating.has(hostId) };
+        return [
+          status.running
+            ? { hostId, running: status.running, updateReady, updating: updating.has(key) }
+            : { hostId, updateReady, updating: updating.has(key) },
+        ];
       }),
     restart: async (hostId, signal) => {
       const { record: found, binding: current } = await record(hostId);
-      running.set(hostId, await restartSshHost(found, scopeKey(current), desktopVersion, signal));
+      running.set(
+        recordKey(found),
+        await restartSshHost(found, scopeKey(current), desktopVersion, signal),
+      );
     },
     requireEntitlement,
   };

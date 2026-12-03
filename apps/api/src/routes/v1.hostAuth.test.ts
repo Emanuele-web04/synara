@@ -1565,7 +1565,7 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
             cancelAtPeriodEnd: false,
             hasSubscription: true,
           });
-        return { billing, provider, paid };
+        return { billing, provider, paid, unpaid: (userId: string) => states.delete(userId) };
       }
 
       it.each([false, true])(
@@ -1596,7 +1596,7 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
       );
 
       it("grants the SSH host remote entitlement only under the remote access policy", async () => {
-        const { billing, paid } = billingFixture();
+        const { billing, paid, unpaid: removeAlto } = billingFixture();
         const enforced = buildApp(undefined, true, { billing, remoteBillingEnforced: true }).app;
         const owner = await signIn();
         const entitlement = (app: typeof enforced) =>
@@ -1606,9 +1606,16 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
         expect(unpaid.status).toBe(403);
         expect(await unpaid.json()).toMatchObject({ error: "subscription_required" });
         paid(owner.userId);
+        await billing.status(owner.userId);
         const admitted = await entitlement(enforced);
         expect(admitted.status).toBe(200);
         expect(await admitted.json()).toEqual({ admitted: true, leaseSeconds: 60 });
+        removeAlto(owner.userId);
+        await billing.status(owner.userId);
+        expect((await entitlement(enforced)).status).toBe(403);
+        paid(owner.userId);
+        await billing.status(owner.userId);
+        expect((await entitlement(enforced)).status).toBe(200);
 
         expect((await entitlement(buildApp(undefined, true).app)).status).toBe(200);
         remoteTestUserIds.splice(remoteTestUserIds.indexOf(owner.userId), 1);

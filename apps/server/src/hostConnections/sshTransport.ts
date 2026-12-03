@@ -232,7 +232,17 @@ export function sshRouteFile(
   environmentId: string,
 ) {
   const key = createHash("sha256")
-    .update(JSON.stringify([binding, environmentId]))
+    .update(
+      JSON.stringify([
+        {
+          controllerEnvironmentId: binding.controllerEnvironmentId,
+          accountAuthority: binding.accountAuthority,
+          userId: binding.userId,
+          organizationId: binding.organizationId,
+        },
+        environmentId,
+      ]),
+    )
     .digest("hex");
   return join(baseDir, "ssh-hosts", `${key}.json`);
 }

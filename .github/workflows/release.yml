@@ -604,17 +604,17 @@ jobs:
           if-no-files-found: error
 
   build_ssh_runtime:
-    name: Build SSH runtime (linux-${{ matrix.arch }})
+    name: Build SSH runtime (${{ matrix.platform }}-${{ matrix.arch }})
     if: needs.preflight.outputs.build_server == 'true'
     needs: [preflight, build_server_tarball]
     strategy:
       fail-fast: true
       matrix:
         include:
-          - arch: x64
-            runner: ubuntu-24.04
-          - arch: arm64
-            runner: ubuntu-24.04-arm
+          - { platform: linux, arch: x64, runner: ubuntu-24.04 }
+          - { platform: linux, arch: arm64, runner: ubuntu-24.04-arm }
+          - { platform: darwin, arch: x64, runner: macos-15-intel }
+          - { platform: darwin, arch: arm64, runner: macos-15 }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     permissions:
@@ -652,12 +652,13 @@ jobs:
             --server-tarball "release-server/synara-server-${VERSION}.tar.gz" \
             --version "$VERSION" \
             --arch "${{ matrix.arch }}" \
+            --platform "${{ matrix.platform }}" \
             --out release-ssh-runtime
 
       - name: Upload SSH runtime
         uses: actions/upload-artifact@v7
         with:
-          name: ssh-runtime-${{ matrix.arch }}
+          name: ssh-runtime-${{ matrix.platform }}-${{ matrix.arch }}
           retention-days: 30
           path: release-ssh-runtime/*
           if-no-files-found: error
