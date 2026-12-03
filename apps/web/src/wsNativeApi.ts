@@ -1043,11 +1043,16 @@ export function createWsNativeApi(): NativeApi {
         controller.request(WS_METHODS.accountOpenVerificationUrl, input),
     },
     hosts: {
-      remoteAccess: (input) =>
+      remoteAccess: (input, options) =>
         controller.request(
           WS_METHODS.hostsRemoteAccess,
           { request: input },
-          { timeoutMs: 11 * 60_000 },
+          {
+            // Copying the SSH runtime over a slow uplink outlasts every other operation; the
+            // server allows 55 minutes for it.
+            timeoutMs: input.operation === "copy-ssh-runtime" ? 60 * 60_000 : 11 * 60_000,
+            ...(options?.signal ? { signal: options.signal } : {}),
+          },
         ),
       listHosts: () => controller.request(WS_METHODS.hostsList),
       updateHost: (input) => controller.request(WS_METHODS.hostsUpdate, input),

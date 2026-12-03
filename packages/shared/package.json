@@ -599,6 +599,10 @@
     "./releaseDownloads": {
       "types": "./src/releaseDownloads.ts",
       "import": "./src/releaseDownloads.ts"
+    },
+    "./sshRuntime": {
+      "types": "./src/sshRuntime.ts",
+      "import": "./src/sshRuntime.ts"
     }
   },
   "scripts": {

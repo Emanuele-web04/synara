@@ -17,7 +17,7 @@ import { accountStateDirectory } from "./accountAuth";
 import { REMOTE_NATIVE_UNAVAILABLE } from "@synara/shared/remoteCapabilities";
 import { AuthControlPlane } from "./auth/Services/AuthControlPlane";
 import { RemoteDeviceTrustRepository } from "./persistence/Services/RemoteDeviceTrust";
-import { makeRemoteAccessManagement } from "./remotePairing/management";
+import { makeRemoteAccessManagement, remotePairingChannel } from "./remotePairing/management";
 import { RemoteHostTrustRepository } from "./persistence/Services/RemoteHostTrust";
 import { readAccountCredentials, accountApiIssuer } from "./accountAuth";
 import { EditorDebugService } from "./editor/debugService";
@@ -293,6 +293,8 @@ import {
 } from "./remoteSessions/sessionRegistry";
 import { HostConnectionRegistryService } from "./hostConnections/registry";
 import { makeHostConnectionsPort } from "./hostConnections/port";
+import { makeSshHostRuntime } from "./hostConnections/sshHostRuntime";
+import { version as serverVersion } from "../package.json" with { type: "json" };
 import { isOwnerRole, projectProviderStatusesForWsSession } from "./wsOwnerOnly";
 import {
   negotiateWsCompatibility,
@@ -1388,9 +1390,28 @@ const makeWsRpcHandlersLayer = () =>
           organizationId: credentials.organizationId,
         };
       };
+      const sshHosts = makeSshHostRuntime({
+        config,
+        desktopVersion: serverVersion,
+        readBinding: readRemoteAccountBinding,
+        remoteEntitlement: () => accountSession.remoteEntitlement(),
+      });
       const hostConnections = makeHostConnectionsPort({
         accountSession,
         registry: hostConnectionRegistry,
+        sshHosts,
+        sshExecutionScope: async (environmentId) => {
+          const binding = await readRemoteAccountBinding();
+          return binding
+            ? {
+                environmentId,
+                channel: remotePairingChannel(),
+                accountAuthority: binding.accountAuthority,
+                userId: binding.userId,
+                organizationId: binding.organizationId,
+              }
+            : undefined;
+        },
         setDesired: async (hostId, desired) => {
           const binding = await readRemoteAccountBinding();
           if (binding) await Effect.runPromise(hostTrust.setDesired(binding, hostId, desired));
@@ -1453,10 +1474,12 @@ const makeWsRpcHandlersLayer = () =>
           hosts: hostTrust,
           account: accountSession,
           connections: hostConnectionRegistry,
+          sshHosts,
         }),
         accountSession,
         remoteSessions,
         hostConnections,
+        sshHosts,
       });
       const tasksEnabled = isServerBetaFeatureEnabled("tasks");
       const tasksUnavailableError = () =>

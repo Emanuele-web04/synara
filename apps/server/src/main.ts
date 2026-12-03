@@ -88,6 +88,8 @@ import { ServerLoggerLive } from "./serverLogger";
 import { ServerSettingsService, withoutNewThreadDefaultsOnlyChanges } from "./serverSettings";
 import { formatHostForUrl, isLoopbackHost, isWildcardHost } from "./startupAccess";
 import { startHostConnectivity } from "./hostConnectivity";
+import { startSshTrustedIngress } from "./hostConnections/sshTrustedIngress";
+import { ServerEnvironment } from "./environment/Services/ServerEnvironment";
 import { remoteTlsIdentityPath } from "./remoteTransport/certificates";
 import { registerRemoteAccessGrantedWake } from "./hostConnectivitySignals";
 import { superviseHostConnectivity } from "./hostConnectivitySupervisor";
@@ -485,9 +487,16 @@ const makeServerProgram = (input: CliInput) =>
     const accountStateDir = accountStateDirectory(config.baseDir, config.devUrl);
     const billingAuthority =
       resolveConfiguredAccountUrl({ env: process.env }) ?? DEFAULT_ACCOUNT_URL;
+    const sshCapabilityFile = process.env.SYNARA_SSH_CAPABILITY_FILE?.trim();
+    const trustedSshIngress =
+      process.env.SYNARA_SSH_TRUSTED_HOST === "1" &&
+      sshCapabilityFile &&
+      config.sshForwardPort !== undefined
+        ? { port: config.sshForwardPort, capabilityFile: sshCapabilityFile }
+        : undefined;
     const shouldStartRemoteBillingPolicy =
       config.remoteBillingPolicyRequired === true ||
-      !remoteConnectionsUnavailableReason(config.stateDir);
+      (!trustedSshIngress && !remoteConnectionsUnavailableReason(config.stateDir));
     // Synara Pro (the design canvas): restore the last confirmation for the signed-in account
     // from disk before serving it, then re-check the subscription in the background.
     const proEntitlement = createProEntitlementMonitor({
@@ -554,10 +563,23 @@ const makeServerProgram = (input: CliInput) =>
     }
 
     yield* start;
-    // Follows the credentials file for the server's lifetime: signing in and
-    // linking this machine starts managed remote connectivity, and unlinking
-    // stops it, with no restart in between.
-    if (!remoteConnectionsUnavailableReason(config.stateDir)) {
+    if (trustedSshIngress) {
+      // A desktop-managed SSH host trusts SSH and never links to the account (ADR 0017).
+      const { environmentId } = yield* (yield* ServerEnvironment).getDescriptor;
+      const stopSshIngress = yield* Effect.tryPromise(() =>
+        startSshTrustedIngress({
+          ...trustedSshIngress,
+          environmentId,
+          listeningPort: config.port,
+          localSessions,
+          remoteSessions,
+        }),
+      );
+      yield* Effect.addFinalizer(() => Effect.promise(stopSshIngress));
+    } else if (!remoteConnectionsUnavailableReason(config.stateDir)) {
+      // Follows the credentials file for the server's lifetime: signing in and
+      // linking this machine starts managed remote connectivity, and unlinking
+      // stops it, with no restart in between.
       const outboundConnections = yield* HostConnectionRegistryService;
       const stopAccountObserver = observeControllerAccount(
         outboundConnections,

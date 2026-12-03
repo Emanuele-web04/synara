@@ -454,8 +454,10 @@ export function createHostKeyRegistry(
         let target = challenge.hostId
           ? (await tx.select().from(hosts).where(eq(hosts.id, challenge.hostId)).limit(1))[0]
           : undefined;
-        // The bound placeholder may have been deleted after start. Resolve
-        // the unique org/environment slot again before deciding to insert.
+        // Deleting an explicitly selected host invalidates its outstanding challenge.
+        if (challenge.hostId && !target)
+          return failed(new HostAuthDomainError(409, "challenge_expired", "Start a new host link"));
+        // Device-code challenges leave the final environment selection to the host.
         target ??= (
           await tx
             .select()
