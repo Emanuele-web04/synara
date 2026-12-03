@@ -602,13 +602,6 @@ jobs:
           src/platformEnvironment.test.ts
           src/migrationRecovery.test.ts
 
-      # A fresh runner's first WMI process query can outlast the observer's 8s
-      # startup budget. Wait for WMI here so the test measures ACP retirement.
-      - name: Warm WMI process provider
-        if: steps.changes.outputs.code == 'true'
-        shell: pwsh
-        run: Get-CimInstance Win32_Process -ErrorAction Stop | Out-Null
-
       # Exercise the real observer's startup deadline without concurrent Vitest workers.
       - name: Test native Windows ACP process retirement
         if: steps.changes.outputs.code == 'true'
