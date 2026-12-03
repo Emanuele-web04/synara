@@ -157,6 +157,7 @@ import { ServerConfig } from "../../config.ts";
 import { buildFileAttachmentsPromptBlock } from "../attachmentProjection.ts";
 import { loadClaudeAgentSdk } from "../claudeAgentSdk.ts";
 import { withClaudeArtifactOptIn } from "../claudeProcessEnv.ts";
+import { readClaudeAutoCompactWindow } from "../claudeAutoCompactWindow.ts";
 import { ClaudeRequestUsage } from "../claudeRequestUsage.ts";
 import {
   CLAUDE_CONTEXT_WINDOW_MAX_TOKENS,
@@ -513,6 +514,9 @@ interface ClaudeSessionContext {
   pendingEdgeBlockRetry?: { readonly turnId: TurnId; fiber?: Fiber.Fiber<void> } | undefined;
   lastKnownContextWindow: number | undefined;
   currentAutoCompactWindow: number | undefined;
+  // The picker's explicit window at spawn (undefined = Auto); restarts compare this,
+  // not the effective window, so Auto resolving to the CLI's 400k never forces one.
+  requestedAutoCompactWindow: number | undefined;
   currentAlwaysThinkingEnabled: boolean | undefined;
   currentEffort: ClaudeApiEffort | null;
   currentUltracode: boolean;
@@ -4250,6 +4254,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           interruptRequestedTurnId: undefined,
           lastKnownContextWindow: context.lastKnownContextWindow,
           currentAutoCompactWindow: context.currentAutoCompactWindow,
+          requestedAutoCompactWindow: context.requestedAutoCompactWindow,
           currentAlwaysThinkingEnabled: undefined,
           currentEffort: context.currentEffort,
           currentUltracode: context.currentUltracode,
@@ -7234,7 +7239,9 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           input.providerOptions?.claudeAgent?.environment,
           input.providerInstanceId,
         );
-        if (input.runtimeMode !== "auto") return { claudeSdkEnv, snapshotSupported: false };
+        if (input.runtimeMode !== "auto") {
+          return { claudeSdkEnv, snapshotSupported: false, installedVersion: undefined };
+        }
         const binaryPath = input.providerOptions?.claudeAgent?.binaryPath ?? "claude";
         const installedVersion = yield* Effect.tryPromise({
           try: () =>
@@ -7264,6 +7271,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           claudeSdkEnv,
           snapshotSupported:
             installedVersion !== null && compareSemverVersions(installedVersion, "2.1.267") >= 0,
+          installedVersion,
         };
       });
 
@@ -7838,11 +7846,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
                   ? "default"
                   : undefined));
         const settings = {
-          // Pass an explicit window override when selected, and leave the
-          // auto-compact switch and defaults to the native Claude profile.
-          ...(requestedAutoCompactWindowTokens !== undefined
-            ? { autoCompactWindow: requestedAutoCompactWindowTokens }
-            : {}),
           ...(typeof thinking === "boolean" ? { alwaysThinkingEnabled: thinking } : {}),
           // Non-max effort lives in the flag-settings layer so later selection
           // changes apply live via applyFlagSettings instead of a restart-and-
@@ -7853,8 +7856,27 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           ...(ultracode ? { ultracode: true } : {}),
         };
         const claudeSubagents = buildClaudeSdkSubagents();
-        const { claudeSdkEnv, snapshotSupported } =
+        const { claudeSdkEnv, snapshotSupported, installedVersion } =
           preflight ?? (yield* resolveClaudeStartPreflight(input));
+        // An explicit window always wins. Auto pins Claude Code's documented 400K Auto,
+        // which SDK sessions may not resolve yet; saved windows stay with Claude Code.
+        const spawnAutoCompactWindowTokens =
+          requestedAutoCompactWindowTokens ??
+          (yield* Effect.promise(() =>
+            readClaudeAutoCompactWindow({
+              model: effectiveClaudeModel,
+              env: claudeSdkEnv,
+              cwd: input.cwd,
+              readCliVersion: () =>
+                installedVersion !== undefined
+                  ? Promise.resolve(installedVersion)
+                  : readClaudeCliVersion({
+                      binaryPath: providerOptions?.binaryPath ?? "claude",
+                      ...(input.cwd ? { cwd: input.cwd } : {}),
+                      env: claudeSdkEnv,
+                    }),
+            }),
+          ));
         const failedStartupProcessOwner = failedStartupProcessOwners.get(threadId);
         if (failedStartupProcessOwner) {
           // A prior createQuery failure may have happened after spawning. Do
@@ -7907,7 +7929,12 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           ...(providerOptions?.maxThinkingTokens !== undefined
             ? { maxThinkingTokens: providerOptions.maxThinkingTokens }
             : {}),
-          settings,
+          settings: {
+            ...(spawnAutoCompactWindowTokens !== undefined
+              ? { autoCompactWindow: spawnAutoCompactWindowTokens }
+              : {}),
+            ...settings,
+          },
           ...(existingResumeSessionId ? { resume: existingResumeSessionId } : {}),
           ...(newSessionId ? { sessionId: newSessionId } : {}),
           includePartialMessages: true,
@@ -8100,12 +8127,13 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             lastKnownContextWindow: resolveClaudeApiModelIdContextWindowMaxTokens(
               apiModelId ?? effectiveClaudeModel,
             ),
-            currentAutoCompactWindow: requestedAutoCompactWindowTokens,
+            currentAutoCompactWindow: spawnAutoCompactWindowTokens,
+            requestedAutoCompactWindow: requestedAutoCompactWindowTokens,
             currentAlwaysThinkingEnabled: thinking,
             currentEffort: effectiveEffort,
             currentUltracode: ultracode,
             currentFastMode: fastMode,
-            lastKnownAutoCompactThreshold: requestedAutoCompactWindowTokens,
+            lastKnownAutoCompactThreshold: spawnAutoCompactWindowTokens,
             contextUsageControlEnabled: true,
             lastKnownTokenUsage: undefined,
             tokenUsageState: "current",
@@ -8178,6 +8206,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
                 config: {
                   ...(modelSelection?.model ? { model: modelSelection.model } : {}),
                   ...(apiModelId ? { apiModelId } : {}),
+                  // The picker's choice (null = Auto); the live budget reports Auto's window.
                   autoCompactWindow: requestedAutoCompactWindowTokens ?? null,
                   ...(input.cwd ? { cwd: input.cwd } : {}),
                   ...(effectiveEffort ? { effort: effectiveEffort } : {}),
@@ -8476,7 +8505,9 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             context.cacheObservation = claudeCacheForModel(context.cacheObservation, apiModelId);
             context.lastKnownContextWindow =
               resolveClaudeApiModelIdContextWindowMaxTokens(apiModelId);
-            context.lastKnownAutoCompactThreshold = requestedAutoCompactWindow;
+            // The window is spawn-fixed, so Auto keeps the one this session started with.
+            context.lastKnownAutoCompactThreshold =
+              requestedAutoCompactWindow ?? context.currentAutoCompactWindow;
           }
           yield* updateResumeCursor(context);
         }
@@ -8776,7 +8807,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           resolveSelectedClaudeAutoCompactWindow(
             selection.model,
             normalizeClaudeModelOptions(selection.model, selection.options)?.autoCompactWindow,
-          ) !== context.currentAutoCompactWindow
+          ) !== context.requestedAutoCompactWindow
         ) {
           return yield* new ProviderAdapterValidationError({
             provider: PROVIDER,

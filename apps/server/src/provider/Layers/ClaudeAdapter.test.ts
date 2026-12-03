@@ -49,6 +49,7 @@ import {
 } from "../../agentGateway/Services/AgentGatewayCredentials.ts";
 import { ServerConfig } from "../../config.ts";
 import { MINIMUM_CLAUDE_AUTO_MODE_CLI_VERSION } from "../claudeCliVersion.ts";
+import { readClaudeAutoCompactWindow } from "../claudeAutoCompactWindow.ts";
 import { claudeCacheForModel } from "../claudeCacheObservation.ts";
 import { ProviderAdapterRequestError, ProviderAdapterValidationError } from "../Errors.ts";
 import {
@@ -766,6 +767,12 @@ async function readFirstPromptMessage(
   return next.value;
 }
 
+// The real reader looks at the developer's own ~/.claude.json; keep spawns independent of it.
+vi.mock("../claudeAutoCompactWindow.ts", () => ({
+  readClaudeAutoCompactWindow: vi.fn(async () => undefined),
+}));
+const readAutoCompactWindowMock = vi.mocked(readClaudeAutoCompactWindow);
+
 function autoCompactWindowFromOptions(options: ClaudeQueryOptions | undefined): number | undefined {
   const settings = options?.settings;
   return settings && typeof settings === "object" ? settings.autoCompactWindow : undefined;
@@ -1418,6 +1425,63 @@ describe("ClaudeAdapterLive", () => {
       assert.include(systemPrompt.append ?? "", SYNARA_HARNESS_POLICY_MARKER);
       // This characterization harness intentionally omits gateway credentials.
       assert.include(systemPrompt.append ?? "", "Synara MCP control is unavailable");
+    }).pipe(
+      Effect.provideService(Random.Random, makeDeterministicRandomService()),
+      Effect.provide(harness.layer),
+    );
+  });
+
+  it.effect("pins Auto to the documented 400k window without forcing a restart", () => {
+    readAutoCompactWindowMock.mockClear();
+    readAutoCompactWindowMock.mockResolvedValueOnce(400_000);
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      const adapter = yield* ClaudeAdapter;
+      yield* adapter.startSession({
+        threadId: THREAD_ID,
+        provider: "claudeAgent",
+        modelSelection: { provider: "claudeAgent", model: "claude-fable-5-1" },
+        runtimeMode: "full-access",
+      });
+      assert.equal(
+        autoCompactWindowFromOptions(harness.getLastCreateQueryInput()?.options),
+        400_000,
+      );
+      // Auto stays Auto: the next turn must not hit the spawn-fixed window guard.
+      yield* adapter.sendTurn({
+        threadId: THREAD_ID,
+        input: "still auto",
+        attachments: [],
+        modelSelection: { provider: "claudeAgent", model: "claude-fable-5-1" },
+      });
+      // ...and resolves Auto's window once, at spawn.
+      assert.equal(readAutoCompactWindowMock.mock.calls.length, 1);
+    }).pipe(
+      Effect.provideService(Random.Random, makeDeterministicRandomService()),
+      Effect.provide(harness.layer),
+    );
+  });
+
+  it.effect("keeps an explicit auto-compact choice over Auto's 400k", () => {
+    readAutoCompactWindowMock.mockClear();
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      const adapter = yield* ClaudeAdapter;
+      yield* adapter.startSession({
+        threadId: THREAD_ID,
+        provider: "claudeAgent",
+        modelSelection: {
+          provider: "claudeAgent",
+          model: "claude-fable-5-1",
+          options: { autoCompactWindow: "1m" },
+        },
+        runtimeMode: "full-access",
+      });
+      assert.equal(
+        autoCompactWindowFromOptions(harness.getLastCreateQueryInput()?.options),
+        1_000_000,
+      );
+      assert.equal(readAutoCompactWindowMock.mock.calls.length, 0);
     }).pipe(
       Effect.provideService(Random.Random, makeDeterministicRandomService()),
       Effect.provide(harness.layer),
