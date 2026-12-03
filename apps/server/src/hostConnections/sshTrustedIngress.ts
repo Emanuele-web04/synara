@@ -86,15 +86,17 @@ export async function startSshTrustedIngress(
   });
 
   const serveResource = async (request: http.IncomingMessage, response: http.ServerResponse) => {
-    let lease: { readonly sessionId: AuthSessionId; readonly token: string } | undefined;
+    let sessionId: AuthSessionId | undefined;
     let unbind: (() => void) | undefined;
     let closed = false;
     const cleanup = () => {
-      if (closed) return;
       closed = true;
       unbind?.();
-      if (lease)
-        void Effect.runPromise(options.localSessions.revoke(lease.sessionId)).catch(() => {});
+      unbind = undefined;
+      if (sessionId !== undefined) {
+        void Effect.runPromise(options.localSessions.revoke(sessionId)).catch(() => {});
+        sessionId = undefined;
+      }
     };
     response.once("close", cleanup);
     try {
@@ -110,6 +112,7 @@ export async function startSshTrustedIngress(
       const route = remoteResourceRoute(reference.resource);
       if (request.method !== route.method) throw new Error("Wrong resource method");
       const headers = resourceRequestHeaders(request.headers, route.maxBodyBytes);
+      if (closed) return;
       const issued = await Effect.runPromise(
         options.localSessions.issue({
           ttl: Duration.minutes(10),
@@ -120,7 +123,7 @@ export async function startSshTrustedIngress(
           client: { label: "Synara SSH desktop resource", deviceType: "unknown" },
         }),
       );
-      lease = { sessionId: issued.sessionId, token: issued.token };
+      sessionId = issued.sessionId;
       if (closed) {
         cleanup();
         return;
@@ -170,6 +173,7 @@ export async function startSshTrustedIngress(
   });
 
   const accept = (socket: import("ws").WebSocket, current: string) => {
+    socket.on("error", () => socket.terminate());
     let removeSession: (() => void) | undefined;
     const fail = (code: number, reason: string) => {
       removeSession?.();

@@ -1,8 +1,11 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import http from "node:http";
+import { once } from "node:events";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { REMOTE_RESOURCE_PATH } from "@synara/shared/remoteResources";
 import { Effect } from "effect";
 import WebSocket, { WebSocketServer } from "ws";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -31,6 +34,7 @@ import { controllerProtocol } from "./dialer";
 import { writeSshHostRecord } from "./sshHostRecords";
 import { makeSshHostRuntime } from "./sshHostRuntime";
 import { startSshTrustedIngress } from "./sshTrustedIngress";
+import { sshCapabilityHeader } from "./sshTrustedProtocol";
 
 const binding = {
   controllerEnvironmentId: "controller",
@@ -70,7 +74,9 @@ async function localServer(): Promise<number> {
   return (server.address() as net.AddressInfo).port;
 }
 
-async function setup(options: { environmentId?: string } = {}) {
+async function setup(
+  options: { environmentId?: string; localSessions?: SessionCredentialServiceShape } = {},
+) {
   const capabilityFile = join(dir, "ssh-capability");
   forward.capability = "c".repeat(43);
   await writeFile(capabilityFile, forward.capability, { mode: 0o600 });
@@ -84,7 +90,7 @@ async function setup(options: { environmentId?: string } = {}) {
     capabilityFile,
     environmentId: "env-host",
     listeningPort: await localServer(),
-    localSessions: sessions(),
+    localSessions: options.localSessions ?? sessions(),
     remoteSessions,
   });
   cleanups.push(stop);
@@ -141,6 +147,70 @@ describe("SSH-trusted host sessions", () => {
     );
     session.socket.send(JSON.stringify({ hello: "host" }));
     expect(await echoed).toBe('{"hello":"host"}');
+  });
+
+  it("releases a connection on a transport error and accepts the next desktop session", async () => {
+    const upgrades = vi.spyOn(WebSocketServer.prototype, "handleUpgrade");
+    const { ssh, remoteSessions } = await setup();
+    const first = await dial(ssh);
+    cleanups.push(() => first.socket.terminate());
+    const ingress = upgrades.mock.contexts.find(
+      (server): server is WebSocketServer =>
+        server instanceof WebSocketServer && server.options.noServer === true,
+    );
+    const accepted = [...ingress!.clients][0]!;
+    const closed = once(first.socket, "close");
+
+    accepted.emit("error", new Error("Connection reset"));
+    await closed;
+    await vi.waitFor(() => expect(remoteSessions.list()).toHaveLength(0));
+    const next = await dial(ssh);
+    cleanups.push(() => next.socket.terminate());
+    expect(next.environmentId).toBe("env-host");
+  });
+
+  it("revokes a resource session that finishes opening after the client disconnects", async () => {
+    const localSessions = sessions();
+    const issuing = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const createServer = vi.spyOn(http, "createServer");
+    const revoke = vi.fn(localSessions.revoke);
+    await setup({
+      localSessions: {
+        ...localSessions,
+        issue: (input) =>
+          Effect.promise(async () => {
+            issuing.resolve();
+            await finish.promise;
+          }).pipe(Effect.andThen(localSessions.issue(input))),
+        revoke,
+      },
+    });
+    const closed = Promise.withResolvers<void>();
+    const ingress: http.Server = createServer.mock.results.at(-1)!.value;
+    ingress.once("request", (_request, response) => response.once("close", closed.resolve));
+    const reference = JSON.stringify({
+      environmentId: "env-host",
+      resource: { kind: "project-favicon", cwd: "/tmp" },
+    });
+    const abort = new AbortController();
+    const request = fetch(
+      `http://127.0.0.1:${forward.port}${REMOTE_RESOURCE_PATH}?${new URLSearchParams({ reference })}`,
+      {
+        signal: abort.signal,
+        headers: { authorization: sshCapabilityHeader(forward.capability) },
+      },
+    );
+
+    try {
+      await issuing.promise;
+      abort.abort();
+      await expect(request).rejects.toThrow();
+      await closed.promise;
+    } finally {
+      finish.resolve();
+    }
+    await vi.waitFor(() => expect(revoke).toHaveBeenCalledExactlyOnceWith("session-1"));
   });
 
   it("refuses a desktop without the current capability, so rotation takes effect at once", async () => {
