@@ -1,0 +1,14 @@
+{
+  "name": "synara-e2e-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "e2e run",
+    "doctor": "e2e doctor"
+  },
+  "devDependencies": {
+    "@e2e-dev/web": "^0.17.2",
+    "e2e": "^0.26.1"
+  }
+}
