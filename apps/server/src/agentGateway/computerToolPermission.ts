@@ -362,6 +362,13 @@ export function isSynaraGatewayToolCall(input: {
   ]);
   if (metadataToolName !== undefined) return isSynaraGatewayToolName(metadataToolName);
 
+  // Devin ACP can omit rawInput entirely on reverse permission requests and
+  // carry only its stable permission rule in `_meta`. The rule is still just a
+  // claimed name, so it must pass the same exact-catalog check as any other
+  // field; non-MCP rules such as `Exec(python3)` fail closed here.
+  const permissionRule = recordString(input.metadata, "cognition.ai/permissionRule");
+  if (permissionRule !== undefined) return isSynaraGatewayToolName(permissionRule);
+
   return false;
 }
 

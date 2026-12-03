@@ -7545,6 +7545,7 @@ const make = Effect.gen(function* () {
     readonly preserveQueuedWork?: boolean;
     readonly threadId: ThreadId;
     readonly turnId?: TurnId | undefined;
+    readonly exactTurnId?: boolean;
     readonly createdAt: string;
     readonly intentionalQuit?: boolean;
     readonly requestedBy?: "user" | "agent" | "system";
@@ -7780,7 +7781,7 @@ const make = Effect.gen(function* () {
     const liveTurnId = yield* resolveLiveProviderTurnId(input.threadId);
     const turnId =
       replayReceipt?.turnId ??
-      liveTurnId ??
+      (input.exactTurnId === true ? input.turnId : liveTurnId) ??
       input.turnId ??
       thread.session?.activeTurnId ??
       undefined;
@@ -8197,7 +8198,7 @@ const make = Effect.gen(function* () {
     });
     if (providerThreadId === null) return;
 
-    yield* providerService
+    const responseExit = yield* providerService
       .respondToRequest({
         threadId: providerThreadId,
         requestId: event.payload.requestId,
@@ -8206,20 +8207,45 @@ const make = Effect.gen(function* () {
           : {}),
         decision: event.payload.decision,
       })
-      .pipe(
-        Effect.asVoid,
-        Effect.catchCause((cause) => {
-          const unknownPendingRequest =
-            isUnavailableInteractionRuntime(cause) || isUnknownPendingApprovalRequestError(cause);
-          return appendInteractionResponseFailure(event, {
-            interactionKind: "approval",
-            detail: unknownPendingRequest
-              ? buildStalePendingRequestFailureDetail("approval", event.payload.requestId)
-              : Cause.pretty(cause),
-            settlementStatus: interactionFailureSettlementStatus(cause, unknownPendingRequest),
-          });
-        }),
-      );
+      .pipe(Effect.exit);
+    if (Exit.isFailure(responseExit)) {
+      const cause = responseExit.cause;
+      const unknownPendingRequest =
+        isUnavailableInteractionRuntime(cause) || isUnknownPendingApprovalRequestError(cause);
+      yield* appendInteractionResponseFailure(event, {
+        interactionKind: "approval",
+        detail: unknownPendingRequest
+          ? buildStalePendingRequestFailureDetail("approval", event.payload.requestId)
+          : Cause.pretty(cause),
+        settlementStatus: interactionFailureSettlementStatus(cause, unknownPendingRequest),
+      });
+      return;
+    }
+
+    if (event.payload.decision !== "cancel") return;
+    const pending = yield* pendingInteractions.getByIdentity({
+      threadId: event.payload.threadId,
+      interactionKind: "approval",
+      requestId: event.payload.requestId,
+    });
+    const cancelledTurnId = Option.getOrUndefined(pending)?.turnId;
+    if (cancelledTurnId === null || cancelledTurnId === undefined) return;
+    // The approval response only resolves that one reverse request. Devin (and
+    // other agents) may continue exploring after it, while the UI explicitly
+    // promises that this action stops the current turn. A late response must
+    // never cancel replacement work, so both the pre-check and the provider
+    // target stay pinned to the persisted approval turn.
+    const liveTurnId = yield* resolveLiveProviderTurnId(event.payload.threadId);
+    if (liveTurnId !== undefined && liveTurnId !== cancelledTurnId) return;
+    yield* interruptProviderTurn({
+      controlRequestId: `approval-cancel:${event.commandId}`,
+      preserveQueuedWork: true,
+      threadId: event.payload.threadId,
+      turnId: cancelledTurnId,
+      exactTurnId: true,
+      createdAt: event.payload.createdAt,
+      requestedBy: "user",
+    });
   });
 
   const processUserInputResponseRequested = Effect.fnUntraced(function* (
