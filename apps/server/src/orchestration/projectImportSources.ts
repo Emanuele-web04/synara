@@ -20,6 +20,7 @@ import {
 } from "@synara/shared/providerInstances";
 import { isWorkspaceRootWithin } from "@synara/shared/threadWorkspace";
 
+import { withoutInheritedCodexImportHome } from "../codexHomePaths";
 import {
   ambientClaudeConfigDir,
   claudeConfigDirForEnvironment,
@@ -102,7 +103,7 @@ function projectImportSourceFor(paths: {
       const source: ProjectImportSource = {
         ...base,
         provider: "codex",
-        environment: { ...process.env, ...codex?.environment },
+        environment: { ...withoutInheritedCodexImportHome(process.env), ...codex?.environment },
       };
       return codex?.homePath ? { ...source, codexHomePath: codex.homePath } : source;
     }

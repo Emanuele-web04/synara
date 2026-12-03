@@ -13,6 +13,7 @@ export interface NativeImportSession {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly archived: boolean;
+  readonly rolloutPath?: string;
 }
 
 export interface NativeProjectImportCatalog {

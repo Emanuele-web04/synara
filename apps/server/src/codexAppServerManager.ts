@@ -1,3 +1,4 @@
+import { rm } from "node:fs/promises";
 import { providerProcessPriorityEnabled } from "./providerProcessPriority";
 import type { ChildProcess, ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -88,6 +89,7 @@ import {
   type AgentGatewaySessionLease,
 } from "./agentGateway/sessionLease.ts";
 import { CodexSessionStartError, isNonFatalCodexErrorMessage } from "./codexErrorClassification.ts";
+import { withoutInheritedCodexImportHome } from "./codexHomePaths.ts";
 import {
   buildCodexAppServerArgs,
   buildCodexProcessLaunchContext,
@@ -99,7 +101,11 @@ import {
   type CodexProcessEnvInput,
   type PreparedCodexAuthTracking,
 } from "./codexProcessEnv.ts";
-import type { ProviderAdapterForkThreadInput } from "./provider/Services/ProviderAdapter.ts";
+import type {
+  ProviderAdapterForkThreadInput,
+  ProviderContinuationLaunchRequirements,
+} from "./provider/Services/ProviderAdapter.ts";
+import { stageCodexImportRollout } from "./provider/codexImportRollout.ts";
 import { withoutProviderCredentialEnvironment } from "./providerChildEnvironment.ts";
 import { resolveCodexServiceTier } from "./codexServiceTier.ts";
 import { classifyTerminalTurnApplicability } from "./provider/terminalTurnApplicability.ts";
@@ -301,7 +307,8 @@ interface CodexPluginReadInput extends Omit<ProviderReadPluginInput, "provider">
   readonly codexOptions?: CodexDiscoveryOptions;
 }
 
-type CodexDiscoveryOptions = NonNullable<ProviderStartOptions["codex"]>;
+type CodexDiscoveryOptions = NonNullable<ProviderStartOptions["codex"]> &
+  ProviderContinuationLaunchRequirements;
 
 export interface CodexSessionInspection {
   readonly session: ProviderSession;
@@ -391,7 +398,7 @@ export interface CodexAppServerSendTurnInput {
 
 type CodexAppServerReviewTarget = ProviderStartReviewInput["target"];
 
-export interface CodexAppServerStartSessionInput {
+export interface CodexAppServerStartSessionInput extends ProviderContinuationLaunchRequirements {
   readonly autoApproveSynaraTools?: boolean;
   readonly threadId: ThreadId;
   readonly provider?: "codex";
@@ -401,7 +408,6 @@ export interface CodexAppServerStartSessionInput {
   readonly model?: string;
   readonly serviceTier?: string;
   readonly resumeCursor?: unknown;
-  readonly expectedCodexContinuationGeneration?: string;
   readonly forkSourceResumeCursor?: unknown;
   readonly providerOptions?: ProviderSessionStartInput["providerOptions"];
   readonly additionalDirectories?: ProviderSessionStartInput["additionalDirectories"];
@@ -1183,6 +1189,10 @@ function normalizeCodexDiscoveryOptions(
     ...(options.shadowHomePath?.trim() ? { shadowHomePath: options.shadowHomePath.trim() } : {}),
     ...(options.accountId?.trim() ? { accountId: options.accountId.trim() } : {}),
     ...(environment ? { environment } : {}),
+    ...(options.codexImportHome ? { codexImportHome: options.codexImportHome } : {}),
+    ...(options.expectedCodexContinuationGeneration
+      ? { expectedCodexContinuationGeneration: options.expectedCodexContinuationGeneration }
+      : {}),
   } satisfies CodexDiscoveryOptions;
   return Object.keys(normalized).length > 0 ? normalized : undefined;
 }
@@ -1238,9 +1248,10 @@ function codexProcessEnvInputForOptions(
 ): CodexProcessEnvInput {
   const accountScoped = Boolean(options?.accountId);
   const explicitProviderEnvironment = options?.environment;
+  const ambientEnvironment = withoutInheritedCodexImportHome(process.env);
   const inheritedEnvironment = accountScoped
-    ? withoutProviderCredentialEnvironment(process.env)
-    : { ...process.env };
+    ? withoutProviderCredentialEnvironment(ambientEnvironment)
+    : ambientEnvironment;
   return {
     env: { ...inheritedEnvironment, ...explicitProviderEnvironment },
     ...(explicitProviderEnvironment ? { explicitProviderEnvironment } : {}),
@@ -1252,6 +1263,7 @@ function codexProcessEnvInputForOptions(
     ...(options?.homePath ? { homePath: options.homePath } : {}),
     ...(options?.shadowHomePath ? { shadowHomePath: options.shadowHomePath } : {}),
     ...(options?.accountId ? { accountId: options.accountId } : {}),
+    ...(options?.codexImportHome ? { codexImportHome: options.codexImportHome } : {}),
   };
 }
 
@@ -1368,7 +1380,7 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
   // pipe in thread config, so renewing them does not require a new process env.
   private async buildSessionProcessEnv(
     codexOptions: CodexDiscoveryOptions | undefined,
-    expectedCodexContinuationGeneration?: string,
+    expectedCodexContinuationGeneration = codexOptions?.expectedCodexContinuationGeneration,
   ) {
     const processEnvInput = {
       ...codexProcessEnvInputForOptions(codexOptions),
@@ -1461,7 +1473,10 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
       });
 
       const codexOptions = readCodexProviderOptions(input);
-      const normalizedCodexOptions = normalizeCodexDiscoveryOptions(codexOptions);
+      const normalizedCodexOptions = normalizeCodexDiscoveryOptions({
+        ...codexOptions,
+        ...(input.codexImportHome ? { codexImportHome: input.codexImportHome } : {}),
+      });
       const codexBinaryPath = codexOptions.binaryPath ?? "codex";
       const codexHomePath = codexOptions.homePath;
       const codexShadowHomePath = codexOptions.shadowHomePath;
@@ -1483,6 +1498,7 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
         ...(codexShadowHomePath ? { shadowHomePath: codexShadowHomePath } : {}),
         ...(codexAccountId ? { accountId: codexAccountId } : {}),
         ...(codexEnvironment ? { environment: codexEnvironment } : {}),
+        ...(input.codexImportHome ? { codexImportHome: input.codexImportHome } : {}),
         ...(input.expectedCodexContinuationGeneration
           ? { expectedSharedContinuationGeneration: input.expectedCodexContinuationGeneration }
           : {}),
@@ -2472,6 +2488,7 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
     const now = new Date().toISOString();
     let context: CodexSessionContext | undefined;
     let gatewaySessionLease: AgentGatewaySessionLease | undefined;
+    let snapshot: Awaited<ReturnType<typeof stageCodexImportRollout>> | undefined;
 
     if (!input.expectedCodexContinuationGeneration) {
       throw new Error("Codex native fork requires a verified continuation source generation.");
@@ -2487,6 +2504,17 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
       const sourceProviderThreadId = readResumeCursorThreadId(input.sourceResumeCursor);
       if (!sourceProviderThreadId) {
         throw new Error("Provider fork is missing the source thread resume id.");
+      }
+
+      if (input.codexImportSource) {
+        if (!input.codexImportHome)
+          throw new Error("Synara's Codex import storage is unavailable.");
+        snapshot = await stageCodexImportRollout(
+          input.codexImportSource,
+          sourceProviderThreadId,
+          signal,
+        );
+        signal?.throwIfAborted();
       }
 
       const resolvedCwd = input.cwd ?? ensureIsolatedScratchWorkspace(threadId);
@@ -2512,7 +2540,10 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
       const codexOptions = readCodexProviderOptions(
         input.providerOptions !== undefined ? { providerOptions: input.providerOptions } : {},
       );
-      const normalizedCodexOptions = normalizeCodexDiscoveryOptions(codexOptions);
+      const normalizedCodexOptions = normalizeCodexDiscoveryOptions({
+        ...codexOptions,
+        ...(input.codexImportHome ? { codexImportHome: input.codexImportHome } : {}),
+      });
       const codexBinaryPath = codexOptions.binaryPath ?? "codex";
       const codexHomePath = codexOptions.homePath;
       const codexShadowHomePath = codexOptions.shadowHomePath;
@@ -2535,6 +2566,7 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
         ...(codexShadowHomePath ? { shadowHomePath: codexShadowHomePath } : {}),
         ...(codexAccountId ? { accountId: codexAccountId } : {}),
         ...(codexEnvironment ? { environment: codexEnvironment } : {}),
+        ...(input.codexImportHome ? { codexImportHome: input.codexImportHome } : {}),
         expectedSharedContinuationGeneration: input.expectedCodexContinuationGeneration,
       });
       signal?.throwIfAborted();
@@ -2619,12 +2651,13 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
       signal?.throwIfAborted();
       let lastTurnId: TurnId | undefined;
       if (input.requireCompletedSource) {
-        const source = await this.readImportTurnsPage(
-          context,
-          sourceProviderThreadId,
-          undefined,
-          "notLoaded",
-        );
+        const source = snapshot
+          ? await this.readStagedImportTurns(
+              snapshot.home,
+              resolveExecutable(codexBinaryPath, { env: processLaunch.env }) ?? codexBinaryPath,
+              sourceProviderThreadId,
+            )
+          : await this.readImportTurnsPage(context, sourceProviderThreadId, undefined, "notLoaded");
         const lastTurn = source.turns.at(-1);
         // Historical payloads can omit status. Require affirmative completion
         // evidence instead of treating missing metadata as an idle source.
@@ -2649,6 +2682,7 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
           ? { config: await this.gatewayThreadConfig(context, gatewaySessionLease.connection) }
           : {}),
         threadId: sourceProviderThreadId,
+        ...(snapshot ? { path: snapshot.snapshotPath } : {}),
         excludeTurns: true,
         deferGoalContinuation: true,
         ...(lastTurnId !== undefined ? { lastTurnId } : {}),
@@ -2721,6 +2755,25 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
         gatewaySessionLease?.release();
       }
       throw new Error(message, { cause });
+    } finally {
+      if (snapshot) await rm(snapshot.home, { recursive: true, force: true });
+    }
+  }
+
+  // Let Codex check the last turn against a disposable store populated by the snapshot.
+  private async readStagedImportTurns(home: string, binaryPath: string, threadId: string) {
+    const key = randomUUID();
+    const options = { binaryPath, homePath: home, environment: { SYNARA_HOME: home } };
+    try {
+      const reader = await this.createDiscoverySession(
+        key,
+        home,
+        options,
+        codexAuthFingerprintForOptions(options),
+      );
+      return await this.readImportTurnsPage(reader, threadId, undefined, "notLoaded");
+    } finally {
+      await this.stopDiscoverySession(key);
     }
   }
 
@@ -4082,6 +4135,15 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
     await this.assertSupportedCodexCliVersion({
       binaryPath: codexBinaryPath,
       cwd: normalizedCwd,
+      ...(normalizedCodexOptions?.codexImportHome
+        ? { codexImportHome: normalizedCodexOptions.codexImportHome }
+        : {}),
+      ...(normalizedCodexOptions?.expectedCodexContinuationGeneration
+        ? {
+            expectedSharedContinuationGeneration:
+              normalizedCodexOptions.expectedCodexContinuationGeneration,
+          }
+        : {}),
       ...(normalizedCodexOptions?.homePath ? { homePath: normalizedCodexOptions.homePath } : {}),
       ...(normalizedCodexOptions?.shadowHomePath
         ? { shadowHomePath: normalizedCodexOptions.shadowHomePath }
@@ -5297,6 +5359,7 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
     readonly minimumVersion?: string;
     readonly minimumVersionRequirement?: string;
     readonly expectedSharedContinuationGeneration?: string;
+    readonly codexImportHome?: string;
   }): Promise<string> {
     return assertSupportedCodexCliVersion(input);
   }
@@ -5908,12 +5971,14 @@ async function runCodexCliVersionGate(input: {
   readonly minimumVersion?: string;
   readonly minimumVersionRequirement?: string;
   readonly expectedSharedContinuationGeneration?: string;
+  readonly codexImportHome?: string;
 }): Promise<{ fingerprint: CodexCliBinaryFingerprint | null; version: string }> {
   const codexOptions = normalizeCodexDiscoveryOptions({
     ...(input.homePath ? { homePath: input.homePath } : {}),
     ...(input.shadowHomePath ? { shadowHomePath: input.shadowHomePath } : {}),
     ...(input.accountId ? { accountId: input.accountId } : {}),
     ...(input.environment ? { environment: input.environment } : {}),
+    ...(input.codexImportHome ? { codexImportHome: input.codexImportHome } : {}),
   });
   const env = await buildCodexProcessEnv({
     ...codexProcessEnvInputForOptions(codexOptions),
@@ -5999,6 +6064,7 @@ function codexCliVersionGateKey(
   environment: Readonly<Record<string, string>> | undefined,
   minimumVersion: string | undefined,
   expectedSharedContinuationGeneration: string | undefined,
+  codexImportHome: string | undefined,
 ): string {
   // The installed version depends on the selected binary and provider-instance
   // environment (especially PATH and CODEX_HOME). Hash environment values so
@@ -6020,6 +6086,7 @@ function codexCliVersionGateKey(
       : "",
     minimumVersion ?? "",
     expectedSharedContinuationGeneration ?? "",
+    codexImportHome ?? "",
   ]);
 }
 
@@ -6043,6 +6110,7 @@ async function assertSupportedCodexCliVersion(input: {
   readonly minimumVersion?: string;
   readonly minimumVersionRequirement?: string;
   readonly expectedSharedContinuationGeneration?: string;
+  readonly codexImportHome?: string;
 }): Promise<string> {
   // Prefer an explicit cwd check before spawning. A missing working directory
   // produces ENOENT that is otherwise misreported as a missing Codex binary. This
@@ -6057,6 +6125,7 @@ async function assertSupportedCodexCliVersion(input: {
     input.environment,
     input.minimumVersion,
     input.expectedSharedContinuationGeneration,
+    input.codexImportHome,
   );
   const now = Date.now();
   const existing = codexCliVersionGates.get(key);

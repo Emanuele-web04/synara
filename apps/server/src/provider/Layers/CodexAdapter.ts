@@ -2362,6 +2362,7 @@ const makeCodexAdapter = (options?: CodexAdapterLiveOptions) =>
           : {}),
         ...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
         ...(input.resumeCursor !== undefined ? { resumeCursor: input.resumeCursor } : {}),
+        ...(input.codexImportHome ? { codexImportHome: input.codexImportHome } : {}),
         ...(input.expectedCodexContinuationGeneration
           ? { expectedCodexContinuationGeneration: input.expectedCodexContinuationGeneration }
           : {}),
@@ -2513,7 +2514,13 @@ const makeCodexAdapter = (options?: CodexAdapterLiveOptions) =>
             externalThreadId: input.externalThreadId,
             ...(input.cursor !== undefined ? { cursor: input.cursor } : {}),
             ...(input.cwd ? { cwd: input.cwd } : {}),
-            ...(input.providerOptions?.codex ? { codexOptions: input.providerOptions.codex } : {}),
+            codexOptions: {
+              ...input.providerOptions?.codex,
+              ...(input.codexImportHome ? { codexImportHome: input.codexImportHome } : {}),
+              ...(input.expectedCodexContinuationGeneration
+                ? { expectedCodexContinuationGeneration: input.expectedCodexContinuationGeneration }
+                : {}),
+            },
           }),
         catch: (cause) =>
           toRequestError(ThreadId.makeUnsafe(input.externalThreadId), "thread/turns/list", cause),
