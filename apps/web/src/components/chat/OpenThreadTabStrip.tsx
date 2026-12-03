@@ -44,6 +44,7 @@ import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { DOCK_HEADER_ICON_BUTTON_CLASS } from "./chatHeaderControls";
 import { SurfaceContentTabs } from "./SurfaceContentTabs";
+import { useThreadDetailPrewarm } from "~/threadDetailPrewarm";
 import { useTranslation } from "~/i18n";
 
 const CLOSE_TABS_MENU_ID_PREFIX = "close-tabs:";
@@ -73,6 +74,7 @@ export function OpenThreadTabStrip(props: {
   const pruneThreadTabs = useOpenThreadTabsStore((state) => state.pruneThreadTabs);
   const moveThreadTab = useOpenThreadTabsStore((state) => state.moveThreadTab);
   const activateThreadTab = useActivateThreadTab();
+  const { prewarmThreadDetailForActivation } = useThreadDetailPrewarm();
   const { handleNewThread, projects } = useHandleNewThread();
   const readRouteThreadId = useReadRouteThreadId();
   const [enqueueClose] = useState(createOpenThreadTabCloseQueue);
@@ -257,8 +259,16 @@ export function OpenThreadTabStrip(props: {
             ) : (
               <ProviderIcon provider={tab.provider} className="size-3.5" />
             ),
+          onPointerDown: () => {
+            if (!active) prewarmThreadDetailForActivation(tab.threadId);
+          },
           onSelect: () => {
-            if (!active) selectTab(tab.threadId);
+            if (!active) {
+              // Start warming immediately rather than waiting for the post-paint
+              // optimistic-selection frame before navigation kicks off subscribeThread.
+              prewarmThreadDetailForActivation(tab.threadId);
+              selectTab(tab.threadId);
+            }
           },
           onClose: () => closeTab(tab.threadId, tab.projectId),
           onTitleDoubleClick:
