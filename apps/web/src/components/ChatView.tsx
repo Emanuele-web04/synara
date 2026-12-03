@@ -5197,6 +5197,7 @@ export default function ChatView({
       hideContextWindowLabel={!composerFooterControlsPlan.showContextWindowLabel}
       contextWindowLabel={composerContextWindowLabel}
       showEffortBars={settings.composerEffortBars && composerFooterControlsPlan.showEffortBars}
+      showEffortLabel={settings.composerEffortLabel}
       fastModeNotice={composerFastModeNotice}
       effortControl={settings.composerEffortSlider ? "slider" : "menu"}
       provider={selectedProvider}
