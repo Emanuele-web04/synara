@@ -602,6 +602,15 @@ jobs:
           src/platformEnvironment.test.ts
           src/migrationRecovery.test.ts
 
+      - name: TEMP diagnose Windows process snapshot worker
+        if: steps.changes.outputs.code == 'true'
+        continue-on-error: true
+        shell: bash
+        run: |
+          cd apps/server
+          for i in 1 2; do bun -e "import { createPowerShellProcessSnapshotWorker } from './src/platform/windowsProcessSnapshot.ts'; const w = createPowerShellProcessSnapshotWorker(); const t = Date.now(); const timer = setTimeout(() => { console.log('TIMEOUT after', Date.now() - t); process.exit(0); }, 30000); w.capture().then((m) => console.log('OK parents', m.size, 'ms', Date.now() - t), (e) => console.log('ERR', e.message, 'ms', Date.now() - t)).finally(() => { clearTimeout(timer); w.dispose(); });"; done
+          powershell.exe -NoLogo -NoProfile -NonInteractive -Command "\$PSVersionTable.PSVersion; Measure-Command { Import-Module (Join-Path \$PSHOME 'Modules/CimCmdlets/CimCmdlets.psd1') } | Select-Object TotalMilliseconds; (Get-CimInstance Win32_Process | Where-Object { -not \$_.CommandLine -and -not \$_.Name } | Measure-Object).Count"
+
       # Exercise the real observer's startup deadline without concurrent Vitest workers.
       - name: Test native Windows ACP process retirement
         if: steps.changes.outputs.code == 'true'
