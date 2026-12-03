@@ -83,6 +83,7 @@ import {
   CodexTextGenerationAuthError,
   type CodexTextGenerationConfig,
   CodexTextGenerationConfigError,
+  CodexWorkspaceTextGenerationError,
   prepareCodexTextGenerationAuthSnapshot,
   writePrivateFileString,
 } from "./codexTextGenerationIsolation.ts";
@@ -499,6 +500,9 @@ const makeCodexTextGeneration = Effect.gen(function* () {
               cause instanceof CodexTextGenerationAuthError
                 ? cause.message
                 : "Failed to prepare a private Codex auth snapshot for text generation.",
+            ...(cause instanceof CodexWorkspaceTextGenerationError
+              ? { reason: "codex-workspace-config-unverified" as const }
+              : {}),
             cause,
           }),
       });
