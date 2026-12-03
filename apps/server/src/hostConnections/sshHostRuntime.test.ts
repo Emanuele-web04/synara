@@ -107,7 +107,8 @@ describe("makeSshHostRuntime", () => {
   it("copies a newer runtime once in the background and does not retry a failed copy", async () => {
     await addRecord("env-1");
     bootstrap.ensureSshHost.mockResolvedValue({ running: "1.0.0", preferredInstalled: false });
-    bootstrap.copySshRuntime.mockRejectedValue(new Error("no published runtime"));
+    const upload = Promise.withResolvers<void>();
+    bootstrap.copySshRuntime.mockImplementation(() => upload.promise);
     bootstrap.readSshCapability.mockRejectedValue(new Error("stop after ensure"));
     const ssh = runtime();
     const dial = () =>
@@ -119,12 +120,14 @@ describe("makeSshHostRuntime", () => {
         .catch(() => {});
 
     await dial();
+    await vi.waitFor(() => expect(bootstrap.copySshRuntime).toHaveBeenCalledOnce());
     expect(await ssh.versions()).toEqual([
       { hostId: "ssh:env-1", running: "1.0.0", updateReady: false, updating: true },
     ]);
+    upload.reject(new Error("no published runtime"));
     await vi.waitFor(async () => expect((await ssh.versions())[0]?.updating).toBe(false));
     await dial();
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect((await ssh.versions())[0]?.updating).toBe(false);
     expect(bootstrap.copySshRuntime).toHaveBeenCalledTimes(1);
   });
 
