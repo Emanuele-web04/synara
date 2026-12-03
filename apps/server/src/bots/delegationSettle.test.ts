@@ -288,7 +288,7 @@ describe("evaluateDelegationSettlement", () => {
         assistantMessageId: null,
       });
       const hubWake = turn({
-        turnId: "t3",
+        turnId: "hub-wake-turn",
         pendingMessageId: "hub-wake-1",
         requestedAt: at(200),
         completedAt: at(100),

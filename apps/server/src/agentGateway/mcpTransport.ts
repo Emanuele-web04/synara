@@ -151,8 +151,9 @@ export function makeAgentGatewayMcpTransport(input: {
   // Both discovery methods honor caller visibility and current host entitlements.
   const listableDefinitions = (context: Omit<ToolContext, "jsonRpcRequestId">) =>
     Effect.filter(
-      filterToolsByCapability(input.tools, context.callerCapabilities)
-        .filter((tool) => tool.discoveryOnly !== true && tool.unavailable?.() == null),
+      filterToolsByCapability(input.tools, context.callerCapabilities).filter(
+        (tool) => tool.discoveryOnly !== true && tool.unavailable?.() == null,
+      ),
       (tool) =>
         tool.advertisedTo
           ? tool.advertisedTo(context).pipe(Effect.orElseSucceed(() => false))

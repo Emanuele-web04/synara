@@ -6462,24 +6462,25 @@ export default function ChatView({
   // Started threads: the row under the composer card, inside the grey tray. Permission, branch
   // controls (git threads), then model/effort and the context ring. The footer tiers measure
   // this row.
-  const composerStatusRow = composerStatusBelow && !composerStatusInBar ? (
-    <div
-      ref={composerStatusRowRef}
-      data-chat-composer-status-row=""
-      className="@container flex min-h-8 w-full min-w-0 flex-wrap items-center gap-1 px-0.5 pb-0.5 pt-1"
-    >
-      <RuntimeUsageControls {...runtimeUsageControlsProps} className="shrink-0" />
-      {showTrailingBranchToolbar ? (
-        <BranchToolbar {...branchToolbarProps} className="min-w-0 flex-[1_0_9rem] px-1 py-0" />
-      ) : (
-        <div className="min-w-0 flex-1" />
-      )}
-      <div className="ml-auto flex min-w-0 shrink items-center gap-2 pr-0.5">
-        {composerPickerControls}
-        {composerContextMeter}
+  const composerStatusRow =
+    composerStatusBelow && !composerStatusInBar ? (
+      <div
+        ref={composerStatusRowRef}
+        data-chat-composer-status-row=""
+        className="@container flex min-h-8 w-full min-w-0 flex-wrap items-center gap-1 px-0.5 pb-0.5 pt-1"
+      >
+        <RuntimeUsageControls {...runtimeUsageControlsProps} className="shrink-0" />
+        {showTrailingBranchToolbar ? (
+          <BranchToolbar {...branchToolbarProps} className="min-w-0 flex-[1_0_9rem] px-1 py-0" />
+        ) : (
+          <div className="min-w-0 flex-1" />
+        )}
+        <div className="ml-auto flex min-w-0 shrink items-center gap-2 pr-0.5">
+          {composerPickerControls}
+          {composerContextMeter}
+        </div>
       </div>
-    </div>
-  ) : null;
+    ) : null;
 
   const composerSection = shouldRenderChatPaneContent ? (
     <div
@@ -7564,7 +7565,9 @@ export default function ChatView({
                     <div className="pointer-events-auto">{composerSection}</div>
                   </div>
                   <div className={composerStatusInBar ? "pt-3" : "pb-1.5"} />
-                  {composerStatusTarget ? createPortal(botComposerStatusRow, composerStatusTarget) : null}
+                  {composerStatusTarget
+                    ? createPortal(botComposerStatusRow, composerStatusTarget)
+                    : null}
                 </div>
               </div>
             ) : null}
