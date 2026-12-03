@@ -12,7 +12,6 @@ import { Effect, Layer } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
 import { expect, it, vi } from "vitest";
 
-import { captureWindowsProcessChildrenMap } from "./platform/windowsProcessSnapshot.ts";
 import { AcpSessionRuntime } from "./provider/acp/AcpSessionRuntime.ts";
 
 it.runIf(process.platform === "win32")(
@@ -94,10 +93,6 @@ it.runIf(process.platform === "win32")(
 
     try {
       writeFileSync(scriptPath, fixture);
-      // A fresh CI runner's first PowerShell start can exceed the runtime's
-      // observer startup budget. Pay that one-time cold start here so the
-      // assertions measure ACP retirement, not runner image warm-up.
-      await captureWindowsProcessChildrenMap();
       for (let launch = 0; launch < 2; launch++) {
         const runtimeLayer = AcpSessionRuntime.layer({
           spawn: { command: process.execPath, args: [scriptPath, marker], cwd: root },
