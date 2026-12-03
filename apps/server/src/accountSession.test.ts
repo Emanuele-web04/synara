@@ -283,6 +283,65 @@ function sessionFor(baseDir: string, client: AccountClient) {
   return createAccountSession({ baseDir, accountUrl: ACCOUNT_URL, client });
 }
 
+describe("host enrollment requests", () => {
+  it.each([
+    { state: "the local host is absent", hosts: [], acknowledged: false, memberReads: 0 },
+    { state: "consent was answered", hosts: [linkedHost], acknowledged: true, memberReads: 0 },
+    { state: "consent is pending", hosts: [linkedHost], acknowledged: false, memberReads: 1 },
+  ])(
+    "reads the organization only as needed when $state",
+    async ({ hosts, acknowledged, memberReads }) => {
+      const baseDir = makeBaseDir();
+      await writeAccountCredentials(
+        baseDir,
+        credentials({
+          ...linkedHostFields,
+          discoverabilityAcknowledgedByHostId: { [linkedHost.id]: acknowledged },
+        }),
+      );
+      const listHosts = vi.fn(async () => ({ hosts }));
+      const countOrganizationMembers = vi.fn(async () => 2);
+      const session = sessionFor(baseDir, makeClient({ listHosts, countOrganizationMembers }));
+
+      await expect(session.enrollment()).resolves.toEqual({
+        host: hosts[0] ?? null,
+        discoverabilityAcknowledged: acknowledged,
+        organizationMemberCount: memberReads ? 2 : null,
+      });
+      expect(listHosts).toHaveBeenCalledOnce();
+      expect(countOrganizationMembers).toHaveBeenCalledTimes(memberReads);
+    },
+  );
+
+  it("only sends the member count request with the renewed access token", async () => {
+    const baseDir = makeBaseDir();
+    await writeAccountCredentials(baseDir, credentials({ userId: "user_1", ...linkedHostFields }));
+    const expired = new AccountApiError({ code: "unauthorized", status: 401, message: "Expired" });
+    const listHosts = vi.fn(async (token: string) => {
+      if (token === "access-1") throw expired;
+      return { hosts: [linkedHost] };
+    });
+    const countOrganizationMembers = vi.fn(async (token: string) => {
+      if (token === "access-1") throw expired;
+      return 2;
+    });
+    const refreshAccessToken = vi.fn(async () => ({
+      accessToken: "access-2",
+      refreshToken: "refresh-2",
+      user: { id: "user_1", email: "ada@example.com" },
+    }));
+    const session = sessionFor(
+      baseDir,
+      makeClient({ listHosts, countOrganizationMembers, refreshAccessToken }),
+    );
+
+    await expect(session.enrollment()).resolves.toMatchObject({ organizationMemberCount: 2 });
+    expect(refreshAccessToken).toHaveBeenCalledOnce();
+    expect(listHosts.mock.calls).toEqual([["access-1"], ["access-2"]]);
+    expect(countOrganizationMembers.mock.calls).toEqual([["access-2"]]);
+  });
+});
+
 describe("status", () => {
   it("reports signed out with no credential file, without touching the network", async () => {
     const session = sessionFor(makeBaseDir(), makeClient({}));
