@@ -210,6 +210,7 @@ export const makeAgentGateway = Effect.gen(function* () {
   const projectAgentService = yield* ProjectAgentService;
   // SynBot (Beta): optional so gateway tests and Stable builds run without it.
   const botService = Option.getOrUndefined(yield* Effect.serviceOption(BotService));
+  const synbotOn = () => botService !== undefined && isServerSynbotEnabled();
   const todoService = yield* TodoService;
   const git = yield* GitCore;
   const gitManager = yield* GitManager;
