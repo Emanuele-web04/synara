@@ -20,6 +20,7 @@ import type { RailItemId } from "~/appRail.logic";
 import { useEditorRailStore, type EditorRailItem } from "~/editorRailStore";
 import { createCentralIconComponent } from "~/lib/central-icons";
 import {
+  CanvasIcon,
   ClockIcon,
   CodeReviewIcon,
   FoldersIcon,
@@ -90,6 +91,7 @@ const sameGlyphs = (glyph: RailGlyph): AppRailGlyphs => ({ idle: glyph, active: 
 /** Rail items with one glyph at rest and active: Hugeicons strokes, and SynBot's mark. */
 type SingleGlyphRailItemId =
   | "home"
+  | "canvas"
   | "inbox"
   | "pullRequests"
   | "automations"
@@ -99,6 +101,7 @@ type SingleGlyphRailItemId =
   | "synbot";
 const RAIL_SINGLE_GLYPHS: Record<SingleGlyphRailItemId, AppRailGlyphs> = {
   home: sameGlyphs(HomeIcon),
+  canvas: sameGlyphs(CanvasIcon),
   inbox: sameGlyphs(InboxIcon),
   pullRequests: sameGlyphs(CodeReviewIcon),
   automations: sameGlyphs(ClockIcon),
@@ -171,6 +174,7 @@ export const APP_RAIL_LABEL_KEYS = {
   home: "common:home",
   spaces: "common:spaces",
   inbox: "workspace:inbox",
+  canvas: "workspace:canvasTitle",
   kanban: "workspace:view_kanban",
   tasks: "chat:tasks",
   pullRequests: "workspace:codeReview",

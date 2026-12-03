@@ -11,6 +11,7 @@ import { Button } from "./ui/button";
 import { useAnnouncementSheetSlot, useAnnouncementSheetSlotStore } from "./announcementSheetSlot";
 import { Dialog } from "./ui/dialog";
 import { useTranslation } from "~/i18n";
+import { settleAttempt } from "~/lib/settle";
 
 export const SAFARI_ACCESS_STORAGE_KEY = "synara:safari-access-onboarding:v1";
 const OPEN_EVENT = "synara:safari-access-setup";
@@ -64,13 +65,15 @@ export function SafariAccessSetupButton() {
  */
 export function SafariAccessOnboarding({
   children,
-  startup = false,
+  startup: startupProp,
 }: {
   children?: ReactNode;
   /** The root opts automatic first-launch guidance into startup arbitration. */
   startup?: boolean;
 }) {
   const { t } = useTranslation();
+  // Defaulted in the body: React Compiler cannot lower a default in the props pattern.
+  const startup = startupProp ?? false;
 
   const info = useSafariAccessInfo();
   const [decision, setDecision] = useLocalStorage(SAFARI_ACCESS_STORAGE_KEY, "unseen", Decision);
@@ -111,21 +114,25 @@ export function SafariAccessOnboarding({
     if (busy) return;
     const request = ++generation.current;
     setBusy(true);
-    try {
-      const opened = await window.desktopBridge?.safariAccess?.[action]();
-      if (request !== generation.current) return;
-      setStatus(
-        opened
-          ? action === "openSettings"
-            ? STATUS.settingsOpened
-            : STATUS.appRevealed
-          : STATUS.openFailed,
-      );
-    } catch {
-      if (request === generation.current) setStatus(STATUS.openFailed);
-    } finally {
-      if (request === generation.current) setBusy(false);
-    }
+    await settleAttempt(
+      async () => {
+        const opened = await window.desktopBridge?.safariAccess?.[action]();
+        if (request !== generation.current) return;
+        setStatus(
+          opened
+            ? action === "openSettings"
+              ? STATUS.settingsOpened
+              : STATUS.appRevealed
+            : STATUS.openFailed,
+        );
+      },
+      () => {
+        if (request === generation.current) setStatus(STATUS.openFailed);
+      },
+      () => {
+        if (request === generation.current) setBusy(false);
+      },
+    );
   };
 
   return (
@@ -184,7 +191,7 @@ export function SafariAccessOnboarding({
                 </ol>
               ) : null}
 
-              <p className="text-center text-ui-sm leading-relaxed text-muted-foreground/80">
+              <p className="text-center text-ui-sm leading-relaxed text-[var(--color-text-foreground-tertiary)]">
                 {t("onboarding:fullDiskAccessIsABroadMacOSPermissionThat")}
               </p>
 
@@ -216,7 +223,7 @@ function Step({ n, children }: { n: number; children: ReactNode }) {
     <li className="flex gap-3 text-muted-foreground">
       <span
         aria-hidden
-        className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-muted text-ui-sm font-medium tabular-nums text-foreground/70"
+        className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-muted text-ui-sm font-medium tabular-nums text-muted-foreground"
       >
         {n}
       </span>

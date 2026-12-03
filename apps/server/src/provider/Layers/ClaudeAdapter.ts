@@ -13,7 +13,12 @@ import {
   usageLimitResetAt,
   type UsageLimitWindows,
 } from "../usageLimit.ts";
-import { restoreClaudeImportedCopyDates } from "../claudeImportedCopyDates.ts";
+import { claudeImportCopy } from "../claudeImportCopy.ts";
+import {
+  claudeAccountSessionStore,
+  ambientClaudeConfigDir,
+  readClaudeSessionMessagesInEnvironment,
+} from "../claudeSessionStore.ts";
 /**
  * ClaudeAdapterLive - Scoped live implementation for the Claude Agent provider adapter.
  *
@@ -579,6 +584,12 @@ interface ClaudeSessionContext {
   // failed turn may never get a terminal task message for it; turn end
   // publishes that evidence so the task cannot stay live forever.
   readonly foregroundTasks: Map<string, string | undefined>;
+  // Root only. Steers queued into a live turn that the CLI has not started
+  // reading yet (command uuid -> steered turn id). The CLI reads a queued
+  // message only when it builds its next model request, so a foreground Bash
+  // call or subagent would hold the steer until it returns, often minutes.
+  // While one is pending, that foreground work moves to the background.
+  readonly pendingSteers: Map<string, TurnId>;
   // Root only. Foreground tasks settled at turn end. Late progress from the
   // aborted task is dropped so it cannot mark the task live again.
   readonly turnEndSettledTaskIds: Set<string>;
@@ -853,6 +864,12 @@ function neverResolvingUserMessageStream(): AsyncIterable<SDKUserMessage> {
   };
 }
 
+// Every SDK query must name an executable. The SDK falls back to its bundled
+// platform binary only when this is empty, and desktop builds do not ship it.
+function claudeExecutable(binaryPath: string | null | undefined): string {
+  return nonEmptyTrimmed(binaryPath) ?? "claude";
+}
+
 function claudeDiscoveryKey(input: {
   readonly instanceId?: string | null | undefined;
   readonly binaryPath?: string | null | undefined;
@@ -863,7 +880,7 @@ function claudeDiscoveryKey(input: {
 }): string {
   return JSON.stringify({
     instanceId: input.instanceId?.trim() || null,
-    binaryPath: input.binaryPath?.trim() || "claude",
+    binaryPath: claudeExecutable(input.binaryPath),
     homePath: input.homePath?.trim() || null,
     environment: environmentFingerprint(input.environment),
     cwd: input.includeCwd === false ? null : input.cwd?.trim() || null,
@@ -1675,6 +1692,9 @@ const CLAUDE_CONTEXT_USAGE_TIMEOUT_MS = 1_000;
 // The SDK's interrupt resolves only once the CLI acknowledges it; a wedged CLI
 // would otherwise stall the caller (and the provider command reactor) forever.
 const CLAUDE_INTERRUPT_TIMEOUT = Duration.seconds(10);
+// Moving foreground work aside for a steer is best effort: the steer is already
+// queued, so a wedged CLI must not hold the stream handler that requested it.
+const CLAUDE_STEER_BACKGROUND_TIMEOUT = Duration.seconds(10);
 export const buildEmbeddedClaudeSystemPromptAppend = (
   gatewayControlAvailable: boolean,
   enableComputerControl = false,
@@ -1924,6 +1944,26 @@ function nativeProviderRefs(
       ? { providerItemId: ProviderItemId.makeUnsafe(options.providerItemId) }
       : {}),
   };
+}
+
+// True while a steer queued into the live turn has not reached the model.
+function hasPendingSteer(context: ClaudeSessionContext): boolean {
+  const liveTurnId = context.turnState?.turnId;
+  if (liveTurnId === undefined) return false;
+  for (const steeredTurnId of context.pendingSteers.values()) {
+    if (steeredTurnId === liveTurnId) return true;
+  }
+  return false;
+}
+
+// The CLI reports a queued command's progress by the uuid it was sent with.
+// Once it leaves "queued" the model has the steer (or the CLI dropped it).
+function handleCommandLifecycleMessage(
+  context: ClaudeSessionContext,
+  message: { readonly command_uuid?: unknown; readonly state?: unknown },
+): void {
+  if (typeof message.command_uuid !== "string" || message.state === "queued") return;
+  context.pendingSteers.delete(message.command_uuid);
 }
 
 function extractAssistantTextBlocks(message: SDKMessage): Array<string> {
@@ -3696,6 +3736,9 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
       result?: SDKResultMessage,
     ): Effect.Effect<void> =>
       Effect.gen(function* () {
+        // Only the live turn owns steers. One the CLI still holds runs as its
+        // own next turn, where foreground work no longer delays it.
+        context.pendingSteers.clear();
         // A terminal foreground turn cannot retain its root callbacks once the
         // UI can no longer answer them. Agent callbacks remain actionable until
         // their own task has provider-terminal evidence or the session stops;
@@ -4239,6 +4282,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           taskTurnIds: new Map(),
           terminalTaskIds: new Set(),
           foregroundTasks: new Map(),
+          pendingSteers: new Map(),
           turnEndSettledTaskIds: new Set(),
           settledSubagentToolUseIds: new Map(),
           subagentToolOwners: new Map(),
@@ -4294,26 +4338,43 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
     };
 
     // background_tasks_changed is a level snapshot that usually precedes the
-    // task_started of what it announces, so a brand-new background task is
-    // matched to the still-open tool call that launched it by description.
+    // task_started of what it announces. Prefer the explicit parent_task_id
+    // (a subagent's native task id) when present; otherwise match the still-open
+    // tool call that launched it by description or raw Bash command.
     const resolveBackgroundTaskOwner = (
       root: ClaudeSessionContext,
-      task: { readonly task_id: string; readonly description: string },
+      task: {
+        readonly task_id: string;
+        readonly description: string;
+        readonly parent_task_id?: string;
+      },
     ): ClaudeSessionContext => {
       const known = resolveTaskEventOwner(root, task.task_id);
       if (known.run || known.target !== root) {
         return known.target;
+      }
+      const parentTaskId =
+        typeof task.parent_task_id === "string" ? task.parent_task_id.trim() : "";
+      if (parentTaskId.length > 0) {
+        const parentToolUseId = root.subagentToolUseIdByTaskId.get(parentTaskId);
+        const parentRun =
+          parentToolUseId !== undefined ? root.subagentRunHistory.get(parentToolUseId) : undefined;
+        if (parentRun) {
+          return parentRun.context;
+        }
       }
       const description = task.description.trim();
       if (description.length === 0) {
         return root;
       }
       const launchedBy = (context: ClaudeSessionContext) =>
-        Array.from(context.inFlightTools.values()).some(
-          (tool) =>
-            typeof tool.input.description === "string" &&
-            tool.input.description.trim() === description,
-        );
+        Array.from(context.inFlightTools.values()).some((tool) => {
+          const toolDescription =
+            typeof tool.input.description === "string" ? tool.input.description.trim() : "";
+          const toolCommand =
+            typeof tool.input.command === "string" ? tool.input.command.trim() : "";
+          return toolDescription === description || toolCommand === description;
+        });
       if (launchedBy(root)) {
         return root;
       }
@@ -5490,6 +5551,29 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         return true;
       });
 
+    // Moves foreground work (a Bash call or a subagent) to the background so the
+    // CLI reaches its next model request, where it reads the queued steer. The
+    // work keeps running and reports through task_notification. Without a tool
+    // use id every foreground task moves (the CLI's Ctrl+B). Forked: the steer
+    // is already queued, and a failure only means it waits for the work instead.
+    const releaseForegroundWorkForSteer = (
+      context: ClaudeSessionContext,
+      toolUseId?: string,
+    ): Effect.Effect<void> =>
+      Effect.tryPromise(() => context.query.backgroundTasks(toolUseId)).pipe(
+        Effect.timeoutOption(CLAUDE_STEER_BACKGROUND_TIMEOUT),
+        Effect.catch((error) =>
+          Effect.logWarning("claude.steer.background_failed", {
+            threadId: context.session.threadId,
+            ...(toolUseId !== undefined ? { toolUseId } : {}),
+            detail: toMessage(error, "Claude could not move foreground work to the background."),
+          }),
+        ),
+        Effect.asVoid,
+        Effect.forkIn(adapterScope),
+        Effect.asVoid,
+      );
+
     // Cancels a waiting edge-block retry, optionally only for one turn. True
     // when a retry was waiting: the idle CLI then owes that turn no result.
     const cancelPendingEdgeBlockRetry = (
@@ -6259,6 +6343,10 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
               context.turnState !== undefined
             ) {
               context.foregroundTasks.set(message.task_id, startedOwner.run?.toolUseId);
+              // Work that started after a steer would otherwise hold it until it returns.
+              if (hasPendingSteer(context) && typeof message.tool_use_id === "string") {
+                yield* releaseForegroundWorkForSteer(context, message.tool_use_id);
+              }
             }
             if (message.task_type === "local_workflow") {
               context.liveWorkflowTaskIds.add(message.task_id);
@@ -6465,10 +6553,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
               },
             });
             return;
-          case "commands_changed":
-            // A refreshed slash-command list. supportedCommands() already returns the
-            // latest push, and commands are read on demand, so there is nothing to show.
-            return;
           case "background_tasks_changed": {
             // REPLACE semantics: the payload is the full live background set.
             // Announce only newly backgrounded work with a one-line notice;
@@ -6492,7 +6576,21 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             // Each notice lands on the thread that owns the work: a subagent's
             // background Bash belongs on its child thread, not the main one.
             const ownerByTaskId = new Map(
-              tasks.map((task) => [task.task_id, resolveBackgroundTaskOwner(context, task)]),
+              tasks.map((task) => {
+                const owner = resolveBackgroundTaskOwner(context, task);
+                // Remember non-subagent child ownership before task_started arrives
+                // so a stop or task_updated racing the notice settles on the child thread.
+                if (
+                  owner !== context &&
+                  task.task_type !== "local_agent" &&
+                  owner.subagentRefs?.providerThreadId &&
+                  !context.subagentTaskOwners.has(task.task_id) &&
+                  !context.subagentToolUseIdByTaskId.has(task.task_id)
+                ) {
+                  context.subagentTaskOwners.set(task.task_id, owner.subagentRefs.providerThreadId);
+                }
+                return [task.task_id, owner] as const;
+              }),
             );
             const owners = new Set(announced.map((task) => ownerByTaskId.get(task.task_id)!));
             for (const owner of owners) {
@@ -6728,6 +6826,17 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
 
         yield* ensureThreadId(context, message);
 
+        // Not in the SDK's declared message union yet; it carries no transcript content.
+        const untypedMessage = message as {
+          readonly type: string;
+          readonly command_uuid?: unknown;
+          readonly state?: unknown;
+        };
+        if (untypedMessage.type === "command_lifecycle") {
+          handleCommandLifecycleMessage(context, untypedMessage);
+          return;
+        }
+
         switch (message.type) {
           case "stream_event":
             yield* handleStreamEvent(context, message);
@@ -6875,11 +6984,14 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           }
         }
         // The stopped completions below are published after this bookkeeping is
-        // cleared. Keep each live task's launching tool call, as its own
-        // task_notification would carry, or the parent's card never sees it end.
-        // A live run can be in neither task set: async_launched drops it from
-        // the foreground before background_tasks_changed lists it.
-        const retiredTaskToolUseIds = new Map<string, string | undefined>();
+        // cleared. Keep each live task's launching tool call and owning thread, as
+        // its own task_notification would carry, or the parent/child card never
+        // sees it end. A live run can be in neither task set: async_launched drops
+        // it from the foreground before background_tasks_changed lists it.
+        const retiredTasks = new Map<
+          string,
+          { readonly target: ClaudeSessionContext; readonly toolUseId: string | undefined }
+        >();
         for (const taskId of new Set([
           ...Array.from(context.subagentRuns.values()).flatMap((run) =>
             run.taskId !== undefined ? [run.taskId] : [],
@@ -6887,11 +6999,14 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           ...context.knownBackgroundTaskIds,
           ...context.foregroundTasks.keys(),
         ])) {
-          retiredTaskToolUseIds.set(
-            taskId,
-            resolveTaskEventOwner(context, taskId).run?.toolUseId ??
-              context.foregroundTasks.get(taskId),
-          );
+          const owner = resolveTaskEventOwner(context, taskId);
+          retiredTasks.set(taskId, {
+            // Subagent runs retire on the root (preserving their toolUseId); work
+            // a subagent launched itself (e.g. background Bash) retires on the
+            // child thread where its background notice and start were recorded.
+            target: owner.run ? context : owner.target,
+            toolUseId: owner.run?.toolUseId ?? context.foregroundTasks.get(taskId),
+          });
         }
         // Their launching items carry the state the strip, roster and dock read.
         const retiredBackgroundRuns = Array.from(context.subagentRuns.values())
@@ -6949,22 +7064,23 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         // The live sets still count: a message mid-handling may register a
         // task after the snapshot.
         for (const taskId of new Set([
-          ...retiredTaskToolUseIds.keys(),
+          ...retiredTasks.keys(),
           ...context.knownBackgroundTaskIds,
           ...context.foregroundTasks.keys(),
         ])) {
           if (context.terminalTaskIds.has(taskId)) continue;
           context.terminalTaskIds.add(taskId);
-          const toolUseId =
-            retiredTaskToolUseIds.get(taskId) ?? context.foregroundTasks.get(taskId);
+          const retired = retiredTasks.get(taskId);
+          const target = retired?.target ?? context;
+          const toolUseId = retired?.toolUseId ?? context.foregroundTasks.get(taskId);
           const stamp = yield* makeEventStamp();
-          yield* offerRuntimeEvent(context, {
+          yield* offerRuntimeEvent(target, {
             type: "task.completed",
             eventId: stamp.eventId,
             provider: PROVIDER,
             createdAt: stamp.createdAt,
-            threadId: context.session.threadId,
-            ...(context.taskTurnIds.has(taskId)
+            threadId: target.session.threadId,
+            ...(target === context && context.taskTurnIds.has(taskId)
               ? { turnId: context.taskTurnIds.get(taskId)! }
               : {}),
             payload: {
@@ -6972,7 +7088,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
               status: "stopped",
               ...(toolUseId !== undefined ? { toolUseId } : {}),
             },
-            providerRefs: nativeProviderRefs(context),
+            providerRefs: nativeProviderRefs(target),
           });
         }
         for (const { run, launcher } of retiredBackgroundRuns) {
@@ -7080,6 +7196,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             new ProviderAdapterValidationError({
               provider: PROVIDER,
               operation: "session/reconfigure",
+              reason: "session-busy",
               issue:
                 "Wait for Claude's active turn, shared tasks, approvals and questions to finish before changing session settings.",
             }),
@@ -7721,10 +7838,8 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
                   ? "default"
                   : undefined));
         const settings = {
-          // Pin only explicit non-native overrides. Otherwise Claude Code owns
-          // resolution via server tuning, settings.json, and
-          // CLAUDE_CODE_AUTO_COMPACT_WINDOW.
-          autoCompactEnabled: true,
+          // Pass an explicit window override when selected, and leave the
+          // auto-compact switch and defaults to the native Claude profile.
           ...(requestedAutoCompactWindowTokens !== undefined
             ? { autoCompactWindow: requestedAutoCompactWindowTokens }
             : {}),
@@ -7765,7 +7880,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           ...(input.cwd ? { cwd: input.cwd } : {}),
           // Model identity and the spawn-fixed compaction override are separate settings.
           ...(apiModelId ? { model: apiModelId } : {}),
-          pathToClaudeCodeExecutable: providerOptions?.binaryPath ?? "claude",
+          pathToClaudeCodeExecutable: claudeExecutable(providerOptions?.binaryPath),
           settingSources: [...CLAUDE_SETTING_SOURCES],
           systemPrompt: {
             type: "preset",
@@ -8016,6 +8131,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             taskTurnIds: new Map(),
             terminalTaskIds: new Set(),
             foregroundTasks: new Map(),
+            pendingSteers: new Map(),
             turnEndSettledTaskIds: new Set(),
             settledSubagentToolUseIds: new Map(),
             subagentToolOwners: new Map(),
@@ -8797,13 +8913,20 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
                 : requireOriginalTurn.pipe(Effect.andThen(Effect.failCause(cause))),
             ),
           );
+          // The uuid makes the CLI report when the model reads the steer.
+          const commandUuid = yield* Random.nextUUIDv4;
+          const steerMessage = { ...message, uuid: commandUuid } as SDKUserMessage;
           // The queue is unbounded. Keep ownership validation and admission in
           // one callback so cooperative yielding cannot admit this steer to T2.
-          const enqueued = yield* Effect.sync(() =>
-            originalTurn()
-              ? Queue.offerUnsafe(context.promptQueue, { type: "message", message })
-              : undefined,
-          );
+          const enqueued = yield* Effect.sync(() => {
+            if (!originalTurn()) return undefined;
+            const offered = Queue.offerUnsafe(context.promptQueue, {
+              type: "message",
+              message: steerMessage,
+            });
+            if (offered) context.pendingSteers.set(commandUuid, liveTurnState.turnId);
+            return offered;
+          });
           if (enqueued === undefined) return yield* staleTurnError();
           if (!enqueued)
             return yield* toRequestError(
@@ -8813,6 +8936,10 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             );
           // The steer itself resumes a CLI idle between edge-block retries.
           yield* cancelPendingEdgeBlockRetry(context, liveTurnState.turnId);
+          // Foreground work already running would hold the steer until it returns.
+          if (context.foregroundTasks.size > 0) {
+            yield* releaseForegroundWorkForSteer(context);
+          }
 
           const steerText = input.input?.trim();
           if (steerText) {
@@ -9026,13 +9153,37 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
               "The source Claude session has a turn in flight; Synara will rebuild the fork from its retained transcript.",
           });
         }
-        const claudeOptions = input.providerOptions?.claudeAgent;
+        // An import that continues with another account copies inside the store
+        // holding the original; the caller then moves the copy to its account.
+        const importSource = input.requireCompletedSource ? input.importSource : undefined;
+        const claudeOptions = importSource
+          ? importSource.providerOptions?.claudeAgent
+          : input.providerOptions?.claudeAgent;
+        const storeInstanceId = importSource
+          ? importSource.providerInstanceId
+          : input.modelSelection?.instanceId;
         const requiresScopedSessionStore =
-          (input.modelSelection?.instanceId !== undefined &&
-            input.modelSelection.instanceId !== "claudeAgent") ||
+          (storeInstanceId !== undefined && storeInstanceId !== "claudeAgent") ||
           claudeOptions?.homePath !== undefined ||
           claudeOptions?.environment !== undefined;
-        if (!liveSource && requiresScopedSessionStore) {
+        // An external import reads, copies and re-dates inside the source
+        // account's own store. The SDK only reads process.env, so a store other
+        // than the server's is reached through a short-lived child process with
+        // that account's environment. Ordinary forks keep the refusal below.
+        const importSessionStore =
+          !liveSource && requiresScopedSessionStore && input.requireCompletedSource
+            ? claudeAccountSessionStore(
+                yield* resolveClaudeSdkEnv(
+                  claudeOptions?.homePath,
+                  claudeOptions?.environment,
+                  importSource
+                    ? importSource.providerInstanceId
+                    : (input.providerInstanceId ?? input.modelSelection?.instanceId),
+                ),
+              )
+            : undefined;
+        const scopedEnvironment = importSessionStore?.environment;
+        if (!liveSource && requiresScopedSessionStore && !importSessionStore) {
           return yield* new ProviderAdapterValidationError({
             provider: PROVIDER,
             operation: "forkThread",
@@ -9071,10 +9222,40 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           upToMessageId = boundary.assistantUuid;
         }
         const sourceCwd = liveSource?.session.cwd ?? input.sourceCwd;
+        const importCopy =
+          input.requireCompletedSource && (scopedEnvironment || !options?.forkNativeSession)
+            ? claudeImportCopy({
+                stateDir: serverConfig.stateDir,
+                threadId: input.threadId,
+                sourceConfigDir: importSessionStore?.configDir ?? ambientClaudeConfigDir(),
+                sourceSessionId,
+                sourceCwd,
+                environment: scopedEnvironment ?? process.env,
+              })
+            : undefined;
+        const copyError = (cause: unknown) =>
+          new ProviderAdapterRequestError({
+            provider: PROVIDER,
+            method: "session/fork",
+            detail: toMessage(cause, "Failed to fork the Claude session transcript."),
+            cause,
+          });
+        const recovered = importCopy
+          ? yield* Effect.tryPromise({ try: importCopy.recover, catch: copyError }).pipe(
+              Effect.uninterruptible,
+            )
+          : undefined;
         let importedSourceMessages: ReadonlyArray<SessionMessage> | undefined;
-        if (input.requireCompletedSource) {
+        if (input.requireCompletedSource && !recovered) {
           const messages = yield* Effect.tryPromise({
             try: async () => {
+              if (scopedEnvironment) {
+                return readClaudeSessionMessagesInEnvironment({
+                  sessionId: sourceSessionId,
+                  dir: sourceCwd,
+                  environment: scopedEnvironment,
+                });
+              }
               const readMessages =
                 options?.readNativeSessionMessages ??
                 (await loadClaudeAgentSdk()).getSessionMessages;
@@ -9141,37 +9322,21 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           upToMessageId = lastMessage.uuid;
           importedSourceMessages = completedMessages;
         }
-        const forked = yield* Effect.tryPromise({
-          try: () =>
-            forkNativeSession(sourceSessionId, {
-              ...(sourceCwd ? { dir: sourceCwd } : {}),
-              ...(upToMessageId ? { upToMessageId } : {}),
-            }),
-          catch: (cause) =>
-            new ProviderAdapterRequestError({
-              provider: PROVIDER,
-              method: "session/fork",
-              detail: toMessage(cause, "Failed to fork the Claude session transcript."),
-              cause,
-            }),
-        });
-        if (importedSourceMessages !== undefined) {
-          yield* Effect.tryPromise({
-            try: () =>
-              restoreClaudeImportedCopyDates({
-                sourceSessionId,
-                copiedSessionId: forked.sessionId,
-                sourceMessages: importedSourceMessages!,
-              }),
-            catch: (cause) =>
-              new ProviderAdapterRequestError({
-                provider: PROVIDER,
-                method: "session/fork",
-                detail: toMessage(cause, "Failed to preserve the imported conversation dates."),
-                cause,
-              }),
-          });
-        }
+        const forked =
+          recovered ??
+          (yield* importCopy && upToMessageId && importedSourceMessages
+            ? Effect.tryPromise({
+                try: () => importCopy.prepare(upToMessageId!, importedSourceMessages!),
+                catch: copyError,
+              }).pipe(Effect.uninterruptible)
+            : Effect.tryPromise({
+                try: () =>
+                  forkNativeSession(sourceSessionId, {
+                    ...(sourceCwd ? { dir: sourceCwd } : {}),
+                    ...(upToMessageId ? { upToMessageId } : {}),
+                  }),
+                catch: copyError,
+              }));
         // The SDK fork remaps every message uuid, so the source's resume pin
         // (`resumeSessionAt`) and tracked tasks must not carry into the fork.
         // A live context restarts `turns` at [] on resume, so its length can
@@ -9307,7 +9472,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           prompt: neverResolvingUserMessageStream(),
           options: {
             cwd,
-            pathToClaudeCodeExecutable: binaryPath,
+            pathToClaudeCodeExecutable: claudeExecutable(binaryPath),
             settingSources: [...CLAUDE_SETTING_SOURCES],
             permissionMode: "plan" as PermissionMode,
             persistSession: false,
@@ -9430,7 +9595,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           input.environment,
           input.instanceId,
         );
-        const binaryPath = input.binaryPath ?? "claude";
+        const binaryPath = claudeExecutable(input.binaryPath);
         const pendingKey = JSON.stringify([discoveryKey, enableArtifacts]);
         let discoveryPromise = pendingCommandDiscoveries.get(pendingKey);
         if (!discoveryPromise) {
@@ -9543,7 +9708,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             discoverModelsViaTemporaryProcess(
               input.cwd ?? serverConfig.cwd,
               claudeSdkEnv,
-              input.binaryPath ?? "claude",
+              claudeExecutable(input.binaryPath),
               claudeDiscoveryKey({ ...input, includeCwd: false }),
             ),
           catch: (cause) =>

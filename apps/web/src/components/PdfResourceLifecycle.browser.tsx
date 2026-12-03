@@ -87,6 +87,34 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
+function PdfReloadHarness() {
+  const [revision, setRevision] = useState(0);
+  return (
+    <PdfFilePreview
+      filePath="document.pdf"
+      cwd="/repo"
+      openInTarget={null}
+      cacheKey={revision}
+      onReload={() => setRevision((value) => value + 1)}
+    />
+  );
+}
+
+function ImageHarness() {
+  const [src, setSrc] = useState("a.png");
+  return (
+    <>
+      <button type="button" onClick={() => setSrc("b.png")}>
+        Show B image
+      </button>
+      <button type="button" onClick={() => setSrc("a.png")}>
+        Show A image
+      </button>
+      <LocalImagePreview src={src} cwd="/workspace" alt={src} />
+    </>
+  );
+}
+
 describe("local preview resource generations", () => {
   it("does not revive a destroyed PDF document after A -> B -> A", async () => {
     const firstA = createPdfDocument("first-a");
@@ -138,18 +166,6 @@ describe("local preview resource generations", () => {
   });
 
   it("offers a PDF reload after a read failure and requests a fresh resource", async () => {
-    function PdfReloadHarness() {
-      const [revision, setRevision] = useState(0);
-      return (
-        <PdfFilePreview
-          filePath="document.pdf"
-          cwd="/repo"
-          openInTarget={null}
-          cacheKey={revision}
-          onReload={() => setRevision((value) => value + 1)}
-        />
-      );
-    }
     await render(<PdfReloadHarness />);
     await vi.waitFor(() => expect(fetchRequests.size).toBe(1));
     const initialUrl = [...fetchRequests.keys()][0]!;
@@ -165,21 +181,6 @@ describe("local preview resource generations", () => {
   });
 
   it("renders a fresh image after an errored A -> B -> A transition", async () => {
-    function ImageHarness() {
-      const [src, setSrc] = useState("a.png");
-      return (
-        <>
-          <button type="button" onClick={() => setSrc("b.png")}>
-            Show B image
-          </button>
-          <button type="button" onClick={() => setSrc("a.png")}>
-            Show A image
-          </button>
-          <LocalImagePreview src={src} cwd="/workspace" alt={src} />
-        </>
-      );
-    }
-
     await render(<ImageHarness />);
     document
       .querySelector<HTMLImageElement>(".local-image-preview__img")
@@ -220,36 +221,36 @@ describe("local preview resource generations", () => {
   });
 });
 
+function ToolbarHarness() {
+  const [currentPage, setCurrentPage] = useState(1);
+  return (
+    <>
+      <button type="button" onClick={() => setCurrentPage(2)}>
+        Navigate to 2
+      </button>
+      <button type="button" onClick={() => setCurrentPage(1)}>
+        Navigate to 1
+      </button>
+      <PdfViewerToolbar
+        fileName="document.pdf"
+        currentPage={currentPage}
+        numPages={9}
+        onJumpToPage={setCurrentPage}
+        zoomMode={{ type: "custom", scale: 1 }}
+        scale={1}
+        onZoomIn={vi.fn()}
+        onZoomOut={vi.fn()}
+        onSetScale={vi.fn()}
+        onFitWidth={vi.fn()}
+        onFitPage={vi.fn()}
+        openInTarget={null}
+      />
+    </>
+  );
+}
+
 describe("PDF page draft", () => {
   it("does not revive an old draft when currentPage returns to its base", async () => {
-    function ToolbarHarness() {
-      const [currentPage, setCurrentPage] = useState(1);
-      return (
-        <>
-          <button type="button" onClick={() => setCurrentPage(2)}>
-            Navigate to 2
-          </button>
-          <button type="button" onClick={() => setCurrentPage(1)}>
-            Navigate to 1
-          </button>
-          <PdfViewerToolbar
-            fileName="document.pdf"
-            currentPage={currentPage}
-            numPages={9}
-            onJumpToPage={setCurrentPage}
-            zoomMode={{ type: "custom", scale: 1 }}
-            scale={1}
-            onZoomIn={vi.fn()}
-            onZoomOut={vi.fn()}
-            onSetScale={vi.fn()}
-            onFitWidth={vi.fn()}
-            onFitPage={vi.fn()}
-            openInTarget={null}
-          />
-        </>
-      );
-    }
-
     await render(<ToolbarHarness />);
     await browserPage.getByRole("textbox", { name: "Current page" }).fill("9");
     await browserPage.getByRole("button", { name: "Navigate to 2" }).click();

@@ -233,7 +233,7 @@ export function ProviderAgentRow(props: {
         </div>
 
         <CollapsiblePanel>
-          <div className="mt-2.5 space-y-3 border-t border-border/70 pt-3">
+          <div className="mt-2.5 space-y-3 border-t border-border pt-3">
             {/* A div, not a label: a wrapping label would give the switch its
                 text as the accessible name instead of the provider-specific one. */}
             <div className="flex items-center justify-between gap-3">

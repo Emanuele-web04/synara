@@ -1,3 +1,4 @@
+import { canvasDockHostId } from "~/rightDockStore.logic";
 // FILE: taskCompletion.tsx
 // Purpose: Bridges thread completion and attention-needed events to in-app toasts and OS notifications.
 // Layer: Notification runtime
@@ -17,7 +18,7 @@ import { selectRightDockState, useRightDockStore } from "../rightDockStore";
 import { useStore } from "../store";
 import {
   collectSnoozedThreadIds,
-  createAllThreadsSelector,
+  createNotificationThreadsSelector,
   createSidebarThreadSummariesSelector,
 } from "../storeSelectors";
 import { useTerminalStateStore } from "../terminalStateStore";
@@ -202,6 +203,7 @@ function showThreadToast(
 export function TaskCompletionNotifications() {
   const { settings } = useAppSettings();
   const navigate = useNavigate();
+  const canvasWorkId = useParams({ strict: false, select: (params) => params.workId ?? null });
   const activeThreadId = useParams({
     strict: false,
     select: (params) =>
@@ -212,10 +214,13 @@ export function TaskCompletionNotifications() {
     useMemo(() => selectSplitView(routeSearch.splitViewId ?? null), [routeSearch.splitViewId]),
   );
   const rightDockState = useRightDockStore(
-    useMemo(() => selectRightDockState(activeThreadId), [activeThreadId]),
+    useMemo(
+      () => selectRightDockState(canvasWorkId ? canvasDockHostId(canvasWorkId) : activeThreadId),
+      [activeThreadId, canvasWorkId],
+    ),
   );
-  const [allThreadsSelector] = useState(() => createAllThreadsSelector());
-  const threads = useStore(allThreadsSelector);
+  const [notificationThreadsSelector] = useState(() => createNotificationThreadsSelector());
+  const threads = useStore(notificationThreadsSelector);
   const [sidebarSummariesSelector] = useState(() => createSidebarThreadSummariesSelector());
   const sidebarSummaries = useStore(sidebarSummariesSelector);
   const snoozedThreadIds = useMemo(

@@ -65,6 +65,17 @@ Codes expire after nine minutes (leaving one minute of clock-skew headroom below
 
 ### Diagnosing a rejected pairing code
 
+The host allows up to one minute of forward clock difference when checking the
+phone's signed approval request. The proof must still be unexpired and tied
+to the host's fresh challenge. Keep automatic date and time enabled on both
+devices when diagnosing a pairing refusal.
+
+The host's `server-child.log` records rate-limited pairing failure codes for
+invitations, proof validation, clock skew, approval and handshake timeouts.
+It records the category without pairing codes, proofs or device identifiers.
+Desktop Beta can also report these categories to the Analytics Reliability API
+when product sharing is enabled. See the [reliability runbook](../apps/analytics/RELIABILITY.md).
+
 **Find computer** prepares the controller's device identity before submitting
 the code. Preparation failures appear in the dialog and leave the code unused
 so the user can retry. An account-revoked device key is a separate failure from
@@ -103,6 +114,13 @@ Remote .15 treats the legacy temporary enrollment refusal as unavailable access 
 Remote .16 treats rejected/stale proofs and transient API/proxy failures as retryable checks; they expire the existing authorization lease rather than revoking every paired device. Known ownership denials close admission immediately and only retire local trust after repeated checks spanning at least five minutes. Successful snapshots reset that window. Explicit device revocation and durable tombstones still apply immediately. Proof timestamps are sampled after private-key import, and desktop backends default to a 16-worker libuv pool so blocked filesystem work is less likely to starve DNS/crypto.
 
 Device revocation closes RPC/resources before durable tombstone/ACK. Missing ACK is retried by later snapshots. Host unlink, replaced keys, owner removal and hard proof denial fence old admission. Ordinary network loss retains the allocation. Explicit remote disable retires it, and the account sweeper removes DNS/tunnel resources in bounded batches. Failed cleanup retains resource ownership evidence. Retired names are revisited hourly to catch a provider create that completes after a timeout; cleanup never uses a newer generation's name.
+
+Consecutive failed Remote negotiations grow the controller's per-host cooldown
+to 60 seconds. The negotiation endpoint reports the time remaining in
+`Retry-After` on transient `503` responses, and the renderer waits for it
+before retrying. With older controllers, the renderer's own reconnect delay
+still grows to 60 seconds. A successful reconnect resets the backoff. An
+explicit retry wakes the renderer as soon as the controller verifies the host.
 
 ## Automations on another computer
 

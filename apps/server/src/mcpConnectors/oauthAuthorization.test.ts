@@ -73,7 +73,11 @@ describe("Vercel connector OAuth", () => {
         now: () => now,
       });
     const runtime = makeRuntime();
-    const started = await runtime.connect({ presetId: "vercel" });
+    const proposal = await runtime.proposeAdd({ presetId: "vercel" }, "thread-1");
+    const started = await runtime.resolveProposal(
+      { proposalId: proposal.proposalId, resolution: "accepted" },
+      { pairedDevice: true },
+    );
     const authorization = new URL(started.authorizationUrl!);
     expect(authorization.searchParams.get("scope")).toBe("openid offline_access");
     expect(registrationScope).toBe("openid offline_access");

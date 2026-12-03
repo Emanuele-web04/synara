@@ -8,6 +8,8 @@ import { renderHook } from "vitest-browser-react";
 
 import { isVoiceRecordingCancelledError, useVoiceRecorder } from "./voiceRecorder";
 
+const fakeAudioNode = () => ({ connect: vi.fn(), disconnect: vi.fn() });
+
 describe("useVoiceRecorder", () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -53,7 +55,6 @@ describe("useVoiceRecorder", () => {
 
   it("waits for real signal before going live and drops warm-up silence", async () => {
     let processor!: { onaudioprocess: ((event: unknown) => void) | null };
-    const node = () => ({ connect: vi.fn(), disconnect: vi.fn() });
 
     class FakeAudioContext {
       readonly sampleRate = 24_000;
@@ -61,14 +62,14 @@ describe("useVoiceRecorder", () => {
       readonly resume = vi.fn(async () => undefined);
       readonly close = vi.fn(async () => undefined);
       createMediaStreamSource() {
-        return node();
+        return fakeAudioNode();
       }
       createScriptProcessor() {
-        processor = { ...node(), onaudioprocess: null };
+        processor = { ...fakeAudioNode(), onaudioprocess: null };
         return processor;
       }
       createGain() {
-        return { ...node(), gain: { value: 1 } };
+        return { ...fakeAudioNode(), gain: { value: 1 } };
       }
     }
 
@@ -107,7 +108,6 @@ describe("useVoiceRecorder", () => {
 
   it("returns no clip when the device never delivers audio", async () => {
     let processor!: { onaudioprocess: ((event: unknown) => void) | null };
-    const node = () => ({ connect: vi.fn(), disconnect: vi.fn() });
 
     class SilentAudioContext {
       readonly sampleRate = 24_000;
@@ -115,14 +115,14 @@ describe("useVoiceRecorder", () => {
       readonly resume = vi.fn(async () => undefined);
       readonly close = vi.fn(async () => undefined);
       createMediaStreamSource() {
-        return node();
+        return fakeAudioNode();
       }
       createScriptProcessor() {
-        processor = { ...node(), onaudioprocess: null };
+        processor = { ...fakeAudioNode(), onaudioprocess: null };
         return processor;
       }
       createGain() {
-        return { ...node(), gain: { value: 1 } };
+        return { ...fakeAudioNode(), gain: { value: 1 } };
       }
     }
 

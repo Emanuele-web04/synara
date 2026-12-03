@@ -50,7 +50,74 @@ Connections are directional: pairing a MacBook to a Mini does not automatically 
 Mini to control the MacBook. Each execution host needs its own eligible Synara runtime, account
 registration, reachable endpoint and explicit device approval. The tested setup uses managed
 Cloudflare tunnels. `--ssh-forward-port` exposes a loopback entry point for manually arranged
-SSH forwarding; there is no complete SSH machine/key setup flow or automatic SSH route discovery.
+SSH forwarding.
+
+### Desktop-managed SSH hosts (Beta)
+
+Synara Remote hides and refuses this flow: Remote releases build no server tarball, so they
+publish no SSH runtime to copy.
+
+In **Settings → Connections → SSH**, the **SSH hosts** card lists the SSH hosts this
+installation has paired. **Add host** opens a picker of the concrete aliases in `~/.ssh/config`
+and the files it `Include`s, each with the destination `ssh -G` resolves for it, or accepts an
+alias typed in. Set up the host key and your SSH key or agent in OpenSSH first: Synara runs
+OpenSSH in batch mode, so `ssh <alias>` must work without a password or passphrase prompt.
+Synara uses OpenSSH's configured identity and jump hosts, requires a known host key and
+disables agent forwarding.
+
+Setup runs in four visible steps. **Connect over SSH** and **Check the host** run a read-only
+probe that changes nothing on the host and names one fix per problem: an unknown or changed
+host key, failed authentication, an unreachable host, or an unsupported operating system or CPU.
+The runtime supports macOS and Linux on x64 and arm64. Linux needs glibc 2.31 or newer and
+`flock`. macOS uses the system `lockf`. Both require `tar`, `gzip` and `mktemp`. **Copy Synara runtime**
+copies the runtime with download and upload progress, and **Connect this Mac** records the host on this desktop and opens it in the window. If only
+connecting fails, **Try again** reconnects without repeating setup.
+
+The host does not need Node.js, npm, a compiler or registry access. Each release publishes
+`synara-ssh-runtime-<version>-<linux|darwin>-<x64|arm64>.tar.gz` and its `.sha256`: the official Node
+binary for the release runner's exact Node version (checked against nodejs.org's SHASUMS256)
+and the CLI with native production dependencies built on a matching Mac or in a Linux Debian 11 image. The desktop downloads the archive matching its own version from that GitHub
+release, checks it against the published SHA-256 and caches it in its state directory. A
+verified cache is reused without the network, so adding further hosts works offline. The copy
+runs as its own step with download and upload progress, and may take up to 55 minutes on a
+slow uplink. It streams into `~/.synara-ssh/<scope>/runtime/<version>` for the SSH user.
+Development builds have no published runtime; point `SYNARA_SSH_RUNTIME_DIR` at a folder of
+archives built with `scripts/build-ssh-runtime.ts`. Provider CLIs and credentials are
+configured on the host as needed.
+
+SSH hosts trust SSH instead of linking to the account (ADR 0017). The host never contacts
+Synara's servers and holds no host link, grant or TLS anchor. The desktop reaches the host's
+loopback ingress through `ssh -W` and presents the host's SSH capability, a 0600 file it reads
+over the same verified SSH connection for every session and keeps only in memory. The host
+bridges that session exactly like a Remote v2 client (client role, remote origin, native-only
+surfaces denied). The desktop records each SSH host locally under the signed-in account and
+lists it with the account's computers. Alto is enforced by the desktop: it asks the account
+API for a remote entitlement before every SSH dial and every 60 seconds while connected, and
+closes the session when that is refused. Forgetting the host rotates its capability.
+
+Reconnecting never restarts a server that is already running, because that would stop its
+agents' work. When no server is running, the host starts the connecting desktop's runtime
+version if it is installed, and otherwise the version saved when the host was added. After a
+desktop update, reconnecting copies the new version in the background a minute later, so it
+does not compete with the session that just opened; the host row shows **Copying update…**.
+A copy that fails (for example, a version with no published runtime) is not retried until the
+app restarts. Once the new version is on the host while an older server still runs, the row
+shows **Update ready** with **Restart to update**. After the user confirms that running agents
+will stop, Synara stops the server it started, checking the recorded pid against that
+process's command line so a reused pid is never signalled, and starts the new version.
+
+Every start marks its version as used. Installing a version removes other versions only after
+14 days without use, never the version the running server came from, and nothing at all when
+the running version is not recorded.
+
+Cancelling during the probe or the runtime copy stops setup with nothing recorded. Because
+nothing is linked to the account, a cancelled or failed setup leaves no account state behind.
+
+Synara keeps the SSH alias on the controlling installation. The runtime binds its server and
+SSH ingress to loopback, accepts only capability-authenticated sessions on the ingress, and
+starts no Remote v2 ingress or Cloudflare connector. Disconnecting leaves the host runtime and
+its work running so reconnecting can recover the same workspace. Use **Add host** again from
+another desktop to record the host there too.
 
 The controller allows eight pending/open RPC streams per destination and 32 overall, including
 renderer, renewal and agent-tool streams. These are stream budgets, not a supported computer count.

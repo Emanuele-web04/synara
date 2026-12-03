@@ -9,6 +9,7 @@ import {
   COMPUTER_CONTROL_DENIED_ACTIVITY_KIND,
   COMPUTER_SETUP_REQUIRED_ACTIVITY_KIND,
   INLINE_VISUAL_ACTIVITY_KIND,
+  CANVAS_TURN_ACTIVITY_KIND,
   InlineVisualActivityPayload,
   isToolLifecycleItemType,
   type ModelSelection,
@@ -181,6 +182,8 @@ export interface WorkLogEntry {
   automation?: WorkLogAutomation;
   connectorProposalId?: string;
   synaraThreadCreation?: WorkLogSynaraThreadCreation;
+  // A canvas the turn's agent wrote to; the transcript shows one card per work.
+  canvasTurn?: WorkLogCanvasTurn;
   // Deterministic coordinator-monitor rows (worker settled / stuck /
   // batch roll-up) render as compact centered pills in the coordinator
   // conversation, each carrying a link into the reported thread.
@@ -188,6 +191,8 @@ export interface WorkLogEntry {
   // SynBot (Beta) cards a bot's thread carries: delegations, choice cards, reports, and the
   // "From <bot>" label a bot leaves in a chat it wrote to (see components/synbot/).
   synbotNotice?: WorkLogSynbotNotice;
+  // The provider's checklist snapshot, rendered as an inline card of its steps.
+  taskList?: ReadonlyArray<TaskListTaskSnapshot>;
   // Completion notices and Monitor updates both anchor the response they woke.
   monitorNotification?: {
     taskId: string;
@@ -288,6 +293,13 @@ export interface WorkLogSynaraCreatedThread {
   model: string;
   environment: "local" | "worktree";
   status: string;
+}
+
+export interface WorkLogCanvasTurn {
+  workId: string;
+  workTitle: string;
+  pageId: string;
+  turnId: string | null;
 }
 
 export interface WorkLogSynaraThreadCreation {
@@ -1964,6 +1976,7 @@ export function parseUserInputQuestions(
           return {
             label: optionRecord.label,
             description: optionRecord.description,
+            ...(typeof optionRecord.value === "string" ? { value: optionRecord.value } : {}),
           };
         })
         .filter((option): option is UserInputQuestion["options"][number] => option !== null);
@@ -1972,6 +1985,9 @@ export function parseUserInputQuestions(
         header: question.header,
         question: question.question,
         options,
+        ...(typeof question.customAnswerId === "string" && question.customAnswerId.length > 0
+          ? { customAnswerId: question.customAnswerId }
+          : {}),
         ...(question.multiSelect === true ? { multiSelect: true } : {}),
       };
     })
@@ -1986,6 +2002,10 @@ function formatUserInputAnswer(
   question: UserInputQuestion,
 ): string | null {
   const value = answers?.[question.id] ?? answers?.[question.question];
+  if (value == null && question.customAnswerId) {
+    const custom = answers?.[question.customAnswerId];
+    if (typeof custom === "string") return custom.trim() || null;
+  }
   const parts =
     typeof value === "string"
       ? [value]
@@ -1996,7 +2016,7 @@ function formatUserInputAnswer(
           : [];
   const text = parts
     .filter((part): part is string => typeof part === "string")
-    .map((part) => part.trim())
+    .map((part) => (question.options.find((option) => option.value === part)?.label ?? part).trim())
     .filter((part) => part.length > 0)
     .join(", ");
   return text.length > 0 ? text : null;
@@ -2251,6 +2271,7 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
       const completedCount = tasks.filter((task) => task.status === "completed").length;
       entry.label = `${completedCount} out of ${tasks.length} ${pluralize(tasks.length, "task")} completed`;
       entry.taskListProgress = { completed: completedCount, total: tasks.length };
+      entry.taskList = tasks;
       const inProgressTask = tasks.find((task) => task.status === "inProgress");
       if (inProgressTask) {
         entry.detail = inProgressTask.task;
@@ -2319,6 +2340,18 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
     if (inlineVisual) {
       entry.inlineVisual = inlineVisual;
     }
+  }
+  // Canvas ships in Stable and Beta; without Synara Pro the card renders locked (CanvasTurnCard).
+  if (activity.kind === CANVAS_TURN_ACTIVITY_KIND) {
+    const workId = asTrimmedString(payload?.workId);
+    const pageId = asTrimmedString(payload?.pageId);
+    if (workId && pageId)
+      entry.canvasTurn = {
+        workId,
+        pageId,
+        workTitle: asTrimmedString(payload?.workTitle) ?? "Canvas",
+        turnId: activity.turnId ?? null,
+      };
   }
   if (activity.kind === "synara.threads.created") {
     const synaraThreadCreation = extractWorkLogSynaraThreadCreation(payload);
@@ -2929,6 +2962,7 @@ function mergeDerivedWorkLogEntries(
   const subagents = next.subagents ?? previous.subagents;
   const subagentAction = next.subagentAction ?? previous.subagentAction;
   const synaraThreadCreation = next.synaraThreadCreation ?? previous.synaraThreadCreation;
+  const canvasTurn = next.canvasTurn ?? previous.canvasTurn;
   const collapseKey = next.collapseKey ?? previous.collapseKey;
   const toolName = next.toolName ?? previous.toolName;
   const mcpServer = next.mcpServer ?? previous.mcpServer;
@@ -2970,6 +3004,7 @@ function mergeDerivedWorkLogEntries(
     ...(subagents ? { subagents } : {}),
     ...(subagentAction ? { subagentAction } : {}),
     ...(synaraThreadCreation ? { synaraThreadCreation } : {}),
+    ...(canvasTurn ? { canvasTurn } : {}),
     ...(collapseKey ? { collapseKey } : {}),
     ...(toolName ? { toolName } : {}),
     ...(mcpServer ? { mcpServer } : {}),

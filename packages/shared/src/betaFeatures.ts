@@ -66,7 +66,17 @@ export const NATIVE_EDITOR_BETA_FEATURE = "native-editor";
  */
 export const SYNBOT_BETA_FEATURE = "synbot";
 
-export const BETA_ONLY_FEATURES: readonly BetaOnlyFeature[] = [];
+/**
+ * Canvas (Stable and Beta): the design canvas destination, its chat cards and side pane, the
+ * `canvas.*` RPCs, the `synara_*canvas*` agent tools and the per-turn canvas context. Not a
+ * flavor gate: the server unlocks it per signed-in account with Synara Pro (see
+ * `apps/server/src/designCanvasAccess.ts`).
+ */
+export const DESIGN_CANVAS_BETA_FEATURE = "design-canvas";
+
+export const SSH_HOSTS_BETA_FEATURE = "ssh-hosts";
+
+export const BETA_ONLY_FEATURES: readonly BetaOnlyFeature[] = [SSH_HOSTS_BETA_FEATURE];
 
 /**
  * Whether a Beta-only feature is on for this host. Only the Stable

@@ -1120,5 +1120,21 @@
   "usageLimit_alwaysResume": "Always resume after limits",
   "usageLimit_alwaysResumeDescription": "Default for every chat on this computer",
   "usageLimit_pausedAt": "Paused at the {{provider}} usage limit · {{time}}",
-  "usageLimit_pausedAtNoProvider": "Paused at the usage limit · {{time}}"
+  "usageLimit_pausedAtNoProvider": "Paused at the usage limit · {{time}}",
+  "delegatedThreads_title": "Threads",
+  "delegatedThreads_count_one": "{{count}} thread",
+  "delegatedThreads_count_other": "{{count}} threads",
+  "delegatedThreads_needsYou": "{{count}} needs you",
+  "delegatedThreads_running": "{{count}} running",
+  "delegatedThreads_failed": "{{count}} failed",
+  "delegatedThreads_stopped": "{{count}} stopped",
+  "delegatedThreads_done": "{{count}} done",
+  "delegatedThreads_onHost": "On {{host}}",
+  "delegatedThreads_review": "Review",
+  "delegatedThreads_reviewThread": "Review {{title}}",
+  "delegatedThreadStatus_needsYou": "Needs you",
+  "delegatedThreadStatus_running": "Running",
+  "delegatedThreadStatus_failed": "Failed",
+  "delegatedThreadStatus_stopped": "Stopped",
+  "delegatedThreadStatus_done": "Done"
 }

@@ -24,7 +24,7 @@ export function ProviderInstallFieldControl(props: {
     return (
       <label
         htmlFor={id}
-        className="flex items-start justify-between gap-3 rounded-md border border-border/70 bg-background/60 px-3 py-2"
+        className="flex items-start justify-between gap-3 rounded-md border border-border bg-background/60 px-3 py-2"
       >
         <span className="min-w-0">
           <span className="block text-ui leading-snug font-medium text-foreground">

@@ -1,3 +1,4 @@
+import { WS_SIDECHAT_SOURCE_TRANSCRIPT_CAPABILITY } from "@synara/contracts";
 import {
   remoteMethodUnavailable,
   REMOTE_NATIVE_UNAVAILABLE,
@@ -30,8 +31,6 @@ import {
   type AuthSessionState,
   type AuthWebSocketTokenResult,
   type ExternalMcpCreateIntegrationInput,
-  type ExternalMcpCreateIntegrationResult,
-  type ExternalMcpIntegration,
   type ExternalMcpRefreshPairingInput,
   type ExternalMcpRevokeIntegrationInput,
   type McpConnectorConnectInput,
@@ -52,9 +51,11 @@ import {
   ServerVoiceTranscriptionResult,
   type TerminalEvent,
   ORCHESTRATION_WS_CHANNELS,
+  WS_FILESYSTEM_CREATE_FOLDER_CAPABILITY,
   ORCHESTRATION_WS_METHODS,
   type ContextMenuItem,
   type NativeApi,
+  type ListProjectImportsWireResult,
   ServerConfigUpdatedPayload,
   WS_CHANNELS,
   WS_METHODS,
@@ -71,7 +72,6 @@ import {
   COMPUTER_WS_METHODS,
   type ComputerEvent,
 } from "@synara/contracts";
-import { VOICE_TRANSCRIPTION_UPLOAD_ROUTE_PATH } from "@synara/shared/binaryTransfer";
 import { Schema } from "effect";
 
 import { showConfirmDialogFallback } from "./confirmDialogFallback";
@@ -89,6 +89,7 @@ import {
 import { emitWsCompatibilityIssue, emitWsTransportState } from "./wsTransportEvents";
 import { fetchExecutionResource } from "./lib/wsHttpUrl";
 import type { HostsApi } from "./lib/hosts/api";
+import { normalizeProjectImportCatalog } from "./projectImport/normalizeCatalog";
 
 export type { WsThreadStreamFailure } from "./wsTransport";
 
@@ -407,6 +408,22 @@ export function onServerWelcome(listener: (payload: WsWelcomePayload) => void): 
  * Subscribe to server config update events. Replays the latest update for
  * late subscribers to avoid missing config validation feedback.
  */
+export function readLatestServerConfigSnapshot() {
+  return instance?.transport.getLatestServerConfigSnapshot() ?? null;
+}
+
+export function waitForInitialServerConfigSnapshot(timeoutMs?: number) {
+  return instance?.transport.waitForInitialServerConfigSnapshot(timeoutMs) ?? null;
+}
+
+export function readLatestServerSettingsSnapshot() {
+  return instance?.transport.getLatestServerSettingsSnapshot() ?? null;
+}
+
+export function waitForInitialServerSettingsSnapshot(timeoutMs?: number) {
+  return instance?.transport.waitForInitialServerSettingsSnapshot(timeoutMs) ?? null;
+}
+
 export function onServerConfigUpdated(
   listener: (payload: ServerConfigUpdatedPayload) => void,
 ): () => void {
@@ -595,6 +612,12 @@ export function createWsNativeApi(): NativeApi {
           return showExecutionFolderPicker({
             label: context?.execution.label ?? "this computer",
             browse: (input) => executionRequest(WS_METHODS.filesystemBrowse, input),
+            ...(readWsServerCapabilities()?.includes(WS_FILESYSTEM_CREATE_FOLDER_CAPABILITY)
+              ? {
+                  createFolder: (input) =>
+                    executionRequest(WS_METHODS.filesystemCreateFolder, input),
+                }
+              : {}),
           });
         }
         if (!window.desktopBridge) return null;
@@ -632,15 +655,19 @@ export function createWsNativeApi(): NativeApi {
     },
     editor: {
       debugStart: (input, options) =>
-        transport.request(WS_METHODS.editorDebugStart, input, {
-          ...(options?.signal ? { signal: options.signal } : {}),
-        }),
+        transport.request(
+          WS_METHODS.editorDebugStart,
+          input,
+          options?.signal ? { signal: options.signal } : {},
+        ),
       debugAction: (input) => transport.request(WS_METHODS.editorDebugAction, input),
       debugPoll: (input) => transport.request(WS_METHODS.editorDebugPoll, input),
       intelligence: (input, options) =>
-        transport.request(WS_METHODS.editorIntelligence, input, {
-          ...(options?.signal ? { signal: options.signal } : {}),
-        }),
+        transport.request(
+          WS_METHODS.editorIntelligence,
+          input,
+          options?.signal ? { signal: options.signal } : {},
+        ),
     },
     projects: {
       discoverScripts: (input) => executionRequest(WS_METHODS.projectsDiscoverScripts, input),
@@ -673,6 +700,7 @@ export function createWsNativeApi(): NativeApi {
       onProvisionProgress: projectProvisionProgressListeners.subscribe,
     },
     filesystem: {
+      createFolder: (input) => executionRequest(WS_METHODS.filesystemCreateFolder, input),
       browse: (input) => executionRequest(WS_METHODS.filesystemBrowse, input),
     },
     studio: {
@@ -910,6 +938,10 @@ export function createWsNativeApi(): NativeApi {
       listAgents: (input) => executionRequest(WS_METHODS.providerListAgents, input),
     },
     orchestration: {
+      supportsSidechatSourceTranscript: () =>
+        transport
+          .getCompatibility()
+          ?.capabilities.includes(WS_SIDECHAT_SOURCE_TRANSCRIPT_CAPABILITY) === true,
       getSnapshot: () => executionRequest(ORCHESTRATION_WS_METHODS.getSnapshot),
       getShellSnapshot: () => executionRequest(ORCHESTRATION_WS_METHODS.getShellSnapshot),
       getThreadDetailSnapshot: (input) =>
@@ -924,7 +956,14 @@ export function createWsNativeApi(): NativeApi {
         executionRequest(ORCHESTRATION_WS_METHODS.settleTurnDispatch, input),
       importThread: (input) => executionRequest(ORCHESTRATION_WS_METHODS.importThread, input),
       listProjectImports: (input) =>
-        executionRequest(ORCHESTRATION_WS_METHODS.listProjectImports, input),
+        executionRequest<ListProjectImportsWireResult>(
+          ORCHESTRATION_WS_METHODS.listProjectImports,
+          input,
+        ).then(normalizeProjectImportCatalog),
+      listProjectImportThreads: (input) =>
+        executionRequest(ORCHESTRATION_WS_METHODS.listProjectImportThreads, input),
+      findProjectImportSessions: (input) =>
+        executionRequest(ORCHESTRATION_WS_METHODS.findProjectImportSessions, input),
       importProject: (input) => executionRequest(ORCHESTRATION_WS_METHODS.importProject, input),
       loadProjectImportHistory: (input) =>
         executionRequest(ORCHESTRATION_WS_METHODS.loadProjectImportHistory, input),
@@ -1008,11 +1047,16 @@ export function createWsNativeApi(): NativeApi {
         controller.request(WS_METHODS.accountOpenVerificationUrl, input),
     },
     hosts: {
-      remoteAccess: (input) =>
+      remoteAccess: (input, options) =>
         controller.request(
           WS_METHODS.hostsRemoteAccess,
           { request: input },
-          { timeoutMs: 11 * 60_000 },
+          {
+            // Copying the SSH runtime over a slow uplink outlasts every other operation; the
+            // server allows 55 minutes for it.
+            timeoutMs: input.operation === "copy-ssh-runtime" ? 60 * 60_000 : 11 * 60_000,
+            ...(options?.signal ? { signal: options.signal } : {}),
+          },
         ),
       listHosts: () => controller.request(WS_METHODS.hostsList),
       updateHost: (input) => controller.request(WS_METHODS.hostsUpdate, input),
@@ -1128,6 +1172,33 @@ export function createWsNativeApi(): NativeApi {
       archiveRun: (input) => executionRequest(WS_METHODS.automationArchiveRun, input),
       resolveProposal: (input) => executionRequest(WS_METHODS.automationResolveProposal, input),
       onEvent: automationEventListeners.subscribe,
+    },
+    canvas: {
+      onEvent: (listener) =>
+        transport.subscribe(WS_CHANNELS.canvasEvent, (message) => listener(message.data)),
+      list: (input) => executionRequest(WS_METHODS.canvasList, input),
+      get: (input) => executionRequest(WS_METHODS.canvasGet, input),
+      getAsset: (input) => executionRequest(WS_METHODS.canvasGetAsset, input),
+      copyAssets: (input) => executionRequest(WS_METHODS.canvasCopyAssets, input),
+      create: (input) => executionRequest(WS_METHODS.canvasCreate, input),
+      createFolder: (input) => executionRequest(WS_METHODS.canvasCreateFolder, input),
+      update: (input) => executionRequest(WS_METHODS.canvasUpdate, input),
+      duplicate: (input) => executionRequest(WS_METHODS.canvasDuplicate, input),
+      changePages: (input) => executionRequest(WS_METHODS.canvasChangePages, input),
+      bindChat: (input) => executionRequest(WS_METHODS.canvasBindChat, input),
+      layout: (input) => executionRequest(WS_METHODS.canvasLayout, input),
+      editLayers: (input) => executionRequest(WS_METHODS.canvasEditLayers, input),
+      restoreFrames: (input) => executionRequest(WS_METHODS.canvasRestoreFrames, input),
+      changeComments: (input) => executionRequest(WS_METHODS.canvasChangeComments, input),
+      importImage: (input) => executionRequest(WS_METHODS.canvasImportImage, input),
+      fontCatalog: () => executionRequest(WS_METHODS.canvasFontCatalog, {}),
+      addFont: (input) => executionRequest(WS_METHODS.canvasAddFont, input),
+      turnActivity: (input) => executionRequest(WS_METHODS.canvasTurnActivity, input),
+      restoreTurn: (input) => executionRequest(WS_METHODS.canvasRestoreTurn, input),
+      submitRender: (input) => executionRequest(WS_METHODS.canvasSubmitRender, input),
+      setChatSelection: async (input) => {
+        await executionRequest(WS_METHODS.canvasSetChatSelection, input);
+      },
     },
     todo: {
       list: () => executionRequest(WS_METHODS.todoList, {}),

@@ -181,6 +181,11 @@ export function findUsableProviderStatus(
   return findProviderStatus(usable, provider, preferredInstanceId) ?? usable[0] ?? null;
 }
 
+const providerForStatus = (status: ServerProviderStatus): ProviderKind | null => {
+  const driver = status.driver ?? status.provider;
+  return isProviderKind(driver) ? driver : null;
+};
+
 export function resolveAvailableProviderPreference(input: {
   readonly preferredProvider: ProviderKind;
   readonly statuses: readonly ServerProviderStatus[];
@@ -197,10 +202,6 @@ export function resolveAvailableProviderPreference(input: {
 
   const hiddenProviders = new Set(input.hiddenProviders ?? []);
   const providerOrder = input.providerOrder ?? [];
-  const providerForStatus = (status: ServerProviderStatus): ProviderKind | null => {
-    const driver = status.driver ?? status.provider;
-    return isProviderKind(driver) ? driver : null;
-  };
   const orderedStatuses = input.statuses.toSorted((left, right) => {
     const leftProvider = providerForStatus(left);
     const rightProvider = providerForStatus(right);

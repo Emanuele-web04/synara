@@ -5,11 +5,15 @@
 
 import { fileURLToPath } from "node:url";
 
+import { UI_LOCALES } from "@synara/contracts/uiLocale";
 import {
   SYNARA_BETA_WINDOWS_INSTALLER_GUID,
   SYNARA_STABLE_WINDOWS_INSTALLER_GUID,
 } from "@synara/shared/betaChannel";
-import type { SynaraPackagedDesktopFlavor } from "@synara/shared/desktopIdentity";
+import {
+  synaraDesktopIdentity,
+  type SynaraPackagedDesktopFlavor,
+} from "@synara/shared/desktopIdentity";
 
 import {
   createDesktopBundleFilePatterns,
@@ -66,6 +70,7 @@ export interface DesktopPlatformBuildConfig {
   readonly onNodeModuleFile?: string;
   readonly asarUnpack?: ReadonlyArray<string>;
   readonly dmg?: Record<string, unknown>;
+  readonly electronLanguages?: ReadonlyArray<string>;
   readonly extraFiles?: ReadonlyArray<Record<string, string>>;
   readonly extraResources?: ReadonlyArray<Record<string, string>>;
   readonly files?: ReadonlyArray<string>;
@@ -73,6 +78,14 @@ export interface DesktopPlatformBuildConfig {
   readonly mac?: Record<string, unknown>;
   readonly nsis?: Record<string, unknown>;
   readonly win?: Record<string, unknown>;
+}
+
+const ELECTRON_LOCALE_CODES: Readonly<Record<string, ReadonlyArray<string>>> = {
+  en: ["en-US", "en-GB", "en_GB"],
+};
+
+export function electronLanguagesForFlavor(): string[] {
+  return UI_LOCALES.flatMap((locale) => ELECTRON_LOCALE_CODES[locale] ?? [locale]);
 }
 
 export interface CreateDesktopPlatformBuildConfigInput {
@@ -116,17 +129,13 @@ export function validateDesktopNativeBuildHost(input: DesktopNativeBuildHostInpu
 export function createDesktopPlatformBuildConfig(
   input: CreateDesktopPlatformBuildConfigInput,
 ): DesktopPlatformBuildConfig {
-  const report =
-    process.platform === "linux"
-      ? (process.report.getReport() as { header?: { glibcVersionRuntime?: string } })
-      : undefined;
   const files = createDesktopBundleFilePatterns(input.platform, {
     diagnostics: preserveDependencyDiagnostics(process.env),
-    linuxGlibc: typeof report?.header?.glibcVersionRuntime === "string",
   });
   const connectorResources = { from: "apps/desktop/resources/cloudflared", to: "cloudflared" };
   const nativePackaging = {
     asarUnpack: [...NODE_PTY_ASAR_UNPACK_GLOBS],
+    electronLanguages: electronLanguagesForFlavor(),
     files,
     extraResources: [connectorResources],
     // TypeScript reads these declarations at runtime in the intelligence worker.
@@ -209,6 +218,7 @@ export function createDesktopPlatformBuildConfig(
         MAC_APPSNAP_HELPER_ASAR_EXCLUSION,
         MAC_WINDOW_MATERIAL_ADDON_ASAR_EXCLUSION,
         "!apps/desktop/resources/cua-driver/**",
+        "!apps/desktop/prod-resources/cua-driver/**",
       ],
       extraFiles: [
         { from: "apps/desktop/resources/cua-driver", to: "Resources/cua-driver" },
@@ -236,6 +246,9 @@ export function createDesktopPlatformBuildConfig(
   }
 
   if (input.platform === "linux") {
+    // One name per flavor for the executable, the `.desktop` file, its `Icon=` and
+    // `StartupWMClass`, and the packaged `desktopName` (see desktop-artifact-identity.ts).
+    const linuxName = synaraDesktopIdentity(input.flavor ?? "production").userDataDirectoryName;
     return {
       ...nativePackaging,
       // The driver is spawned by path; an executable inside app.asar cannot
@@ -252,12 +265,12 @@ export function createDesktopPlatformBuildConfig(
       ],
       linux: {
         target: [input.target],
-        executableName: input.flavor === "remote" ? "synara-remote" : "synara",
+        executableName: linuxName,
         icon: "icon.png",
         category: "Development",
         desktop: {
           entry: {
-            StartupWMClass: input.flavor === "remote" ? "synara-remote" : "synara",
+            StartupWMClass: linuxName,
           },
         },
       },

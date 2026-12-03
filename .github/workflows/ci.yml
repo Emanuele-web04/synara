@@ -51,7 +51,7 @@ jobs:
           scope: "static"
 
       - name: Verify CI contracts
-        run: node --test .github/scripts/ci-contracts.test.mjs .github/scripts/ci-audit.test.mjs
+        run: node --test .github/scripts/ci-contracts.test.mjs .github/scripts/ci-audit.test.mjs .github/scripts/pr-labels.test.mjs
 
       # Independent checks share the installed workspace; parallel waits for all
       # of them and fails the lane if any check fails, with separate step logs.
@@ -465,6 +465,10 @@ jobs:
       - name: Wait for the desktop build
         wait: desktop-build
 
+      - name: Check portable bundle size budgets
+        if: steps.changes.outputs.code == 'true'
+        run: bun run bundle-size:check
+
       - name: Build analytics dashboard and bundle Worker
         if: steps.changes.outputs.code == 'true'
         run: |
@@ -481,6 +485,10 @@ jobs:
         run: |
           test -f apps/desktop/dist-electron/preload.js
           grep -nE "desktopBridge|getWsUrl|PICK_FOLDER_CHANNEL|wsUrl" apps/desktop/dist-electron/preload.js
+
+      - name: Verify server performance budgets
+        if: steps.changes.outputs.code == 'true'
+        run: node scripts/check-server-perf-budgets.ts
 
       - name: Enforce job budget
         env:
@@ -594,6 +602,11 @@ jobs:
           src/platformEnvironment.test.ts
           src/migrationRecovery.test.ts
 
+      # Exercise the real observer's startup deadline without concurrent Vitest workers.
+      - name: Test native Windows ACP process retirement
+        if: steps.changes.outputs.code == 'true'
+        run: bun run --cwd apps/server test src/windowsProcessEffect.test.ts
+
       - name: Test Windows server lifecycle and migration recovery
         if: steps.changes.outputs.code == 'true'
         run: >-
@@ -605,7 +618,6 @@ jobs:
           src/processRunner.test.ts
           src/orchestration/projectImportPaths.test.ts
           src/orchestration/projectImportCatalog.test.ts
-          src/windowsProcessEffect.test.ts
           src/persistence/MigrationBackup.test.ts
           src/persistence/Migrations/MigrationReplay.test.ts
 

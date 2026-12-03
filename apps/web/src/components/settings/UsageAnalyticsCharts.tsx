@@ -137,7 +137,9 @@ export function ChartLegend(props: {
             onClick={() => props.onToggle(provider)}
             className={cn(
               "flex h-6 items-center gap-1.5 rounded-md px-1.5 text-ui-sm transition-colors hover:bg-foreground/[0.05] focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
-              shown ? "text-muted-foreground" : "text-muted-foreground/50 line-through",
+              shown
+                ? "text-muted-foreground"
+                : "text-[var(--color-text-foreground-tertiary)] line-through",
             )}
           >
             <span
@@ -245,7 +247,6 @@ function HoverColumns(props: {
   return Array.from({ length: props.count }, (_, index) => (
     <rect
       // Days are positional: the column index is the day.
-      // oxlint-disable-next-line react/no-array-index-key
       key={index}
       x={props.left(index)}
       y={PLOT_TOP}

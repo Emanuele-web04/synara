@@ -34,7 +34,7 @@ export function HubWorkItemCard({
   );
   return (
     <article
-      className="rounded-xl border border-border/70 bg-card/50 px-3 py-2"
+      className="rounded-xl border border-border bg-card/50 px-3 py-2"
       aria-label={t("workspace:work", { value0: item.title })}
     >
       <div className="flex items-center gap-2">

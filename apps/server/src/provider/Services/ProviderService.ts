@@ -1,3 +1,4 @@
+import type { CodexImportSource } from "../codexImportRollout";
 /**
  * ProviderService - Service interface for provider sessions, turns, and checkpoints.
  *
@@ -16,6 +17,7 @@ import type {
   ProviderBackgroundTaskInput,
   ProviderForkThreadInput,
   ProviderForkThreadResult,
+  ProviderInstanceId,
   ProviderInterruptTurnInput,
   ProviderKind,
   ModelSelection,
@@ -194,12 +196,23 @@ export interface ProviderServiceShape {
     readonly threadId: ThreadId;
     readonly provider: "codex" | "claudeAgent";
     readonly externalThreadId: string;
+    readonly codexImportSource?: CodexImportSource;
     readonly sourceCwd: string;
     readonly cwd?: string;
     readonly modelSelection: ModelSelection;
     readonly providerOptions?: ProviderStartOptions;
     readonly runtimeMode: RuntimeMode;
-  }) => Effect.Effect<ProviderForkThreadResult, ProviderServiceError>;
+    /**
+     * Claude only: the account whose store holds the original, when the copy
+     * continues with the `modelSelection` account instead. The copy is made in
+     * the source store and bound to the destination; the caller moves the copy
+     * file into the destination store before it is resumed.
+     */
+    readonly sourceProviderInstanceId?: ProviderInstanceId;
+  }) => Effect.Effect<
+    ProviderForkThreadResult & { readonly codexImportGeneration?: string },
+    ProviderServiceError
+  >;
 
   /**
    * Interrupt a running provider turn.
