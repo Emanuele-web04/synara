@@ -155,10 +155,9 @@ export function ComposerModelMenuTrigger(props: {
           ) : null}
           {label.statusLabel ? (
             <span className={cn("grid", TRIGGER_TRAIT_LABEL_CLASS_NAME)}>
-              <span className="col-start-1 row-start-1 justify-self-start">
-                {label.statusLabel}
-              </span>
-              {/* Size the label to the widest effort so the bars stay under the wheel pointer. */}
+              <span className="col-start-1 row-start-1 justify-self-end">{label.statusLabel}</span>
+              {/* Size the label to the widest effort so the bars stay under the wheel pointer;
+                  end-aligned so the spare room sits before the effort, not before the bars. */}
               {label.effortLevels?.map(({ value, label: effortLabel }) => (
                 <span
                   key={value}
