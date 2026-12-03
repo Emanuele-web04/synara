@@ -285,7 +285,11 @@ describe("canvas side pane", () => {
       expect(paneHeader().querySelector('button[aria-label="Open full size"]')).toBeTruthy();
       const alert = document.querySelector<HTMLElement>('[role="alert"]')!;
       expect(alert.textContent).toContain("Could not load this canvas.");
-      [...alert.querySelectorAll("button")].find((item) => item.textContent === "Retry")!.click();
+      const retry = [...alert.querySelectorAll("button")].find(
+        (item) => item.textContent === "Retry",
+      );
+      if (!retry) throw new Error("The load error offers no Retry button");
+      retry.click();
       expect(shown.refetch).toHaveBeenCalledTimes(1);
     } finally {
       await failed.screen.unmount();

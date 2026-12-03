@@ -274,7 +274,7 @@ function MarginalLineRow({
           </div>
           {row ? (
             <>
-              <button type="button" style={{ width: 40 }}>
+              <button type="button" aria-label="Add" style={{ width: 40 }}>
                 +
               </button>
               <button type="button" className="col-start-3 row-start-1" style={{ width: 40 }}>

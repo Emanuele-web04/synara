@@ -372,9 +372,11 @@ import {
   OrchestrationImportThreadInput,
   OrchestrationImportThreadResult,
   OrchestrationRpcSchemas,
+  OrchestrationShellSnapshot,
   OrchestrationShellStreamItem,
   OrchestrationThreadStreamItem,
 } from "./orchestration";
+
 import {
   ProviderCompactThreadInput,
   ProviderPrewarmThreadInput,
@@ -622,7 +624,7 @@ export const WsOrchestrationGetShellSnapshotRpc = Rpc.make(
   ORCHESTRATION_WS_METHODS.getShellSnapshot,
   {
     payload: OrchestrationRpcSchemas.getShellSnapshot.input,
-    success: OrchestrationRpcSchemas.getShellSnapshot.output,
+    success: OrchestrationShellSnapshot,
     error: WsRpcError,
   },
 );

@@ -18,6 +18,7 @@ import {
 import {
   readAvailableWorkspaceNavigation,
   useWorkspaceSessions,
+  type WorkspaceSession,
 } from "../../lib/hosts/workspaceSessions";
 import { formatClockDuration, type WorkLogSynaraThreadCreation } from "../../session-logic";
 import { useStore } from "../../store";
@@ -47,12 +48,14 @@ function useCreatedThreadOpener(
       readAvailableWorkspaceNavigation(entry),
   );
   if (!session) return undefined;
-  return (threadId) => {
-    // Loaded on click: the transcript must not create the app history at import.
-    void import("../../lib/hosts/workspaceCommands").then(({ openWorkspacePath }) =>
-      openWorkspacePath(session, `/${threadId}`),
-    );
-  };
+  return (threadId) => openCreatedThreadInWorkspace(session, threadId);
+}
+
+function openCreatedThreadInWorkspace(session: WorkspaceSession, threadId: string): void {
+  // Loaded on click: the transcript must not create the app history at import.
+  void import("../../lib/hosts/workspaceCommands").then(({ openWorkspacePath }) =>
+    openWorkspacePath(session, `/${threadId}`),
+  );
 }
 
 /** Live summaries of the created threads; another computer's threads have none here. */
@@ -151,11 +154,11 @@ export const SynaraThreadCreationCard = memo(function SynaraThreadCreationCard({
             {hostLabel ? <span className="ml-2 text-muted-foreground">{hostLabel}</span> : null}
           </span>
           {waveElapsedMs !== null ? (
-            <span className="shrink-0 text-ui-sm tabular-nums text-muted-foreground/80">
+            <span className="shrink-0 text-ui-sm tabular-nums text-[var(--color-text-foreground-tertiary)]">
               {formatClockDuration(waveElapsedMs)}
             </span>
           ) : null}
-          <DisclosureChevron open={open} className="text-muted-foreground/60" />
+          <DisclosureChevron open={open} className="text-[var(--color-text-foreground-tertiary)]" />
         </button>
         {!open && waitingThread && onOpenThread ? (
           <Button

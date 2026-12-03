@@ -1292,7 +1292,8 @@ export function createWorktreeSetupSnapshot(
   const activeIndex = stepDefinitions.findIndex((step) => step.id === activeStepId);
   return {
     steps: stepDefinitions.map((step, index) => ({
-      ...step,
+      id: step.id,
+      label: step.label,
       status: index < activeIndex ? "done" : index === activeIndex ? "active" : "pending",
     })),
   };
@@ -1338,9 +1339,12 @@ export interface WorktreeSetupResolution {
   resolve(action: WorktreeSetupResolutionAction): void;
 }
 
+// Placeholder until the Promise executor (which runs synchronously) installs the real resolver.
+function ignoreWorktreeSetupResolution(): void {}
+
 export function createWorktreeSetupResolution(): WorktreeSetupResolution {
   let action: WorktreeSetupResolutionAction | null = null;
-  let settle: (resolved: WorktreeSetupResolutionAction) => void = () => {};
+  let settle: (resolved: WorktreeSetupResolutionAction) => void = ignoreWorktreeSetupResolution;
   const promise = new Promise<WorktreeSetupResolutionAction>((resolve) => {
     settle = resolve;
   });

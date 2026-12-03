@@ -55,6 +55,7 @@ import * as SqlClient from "effect/unstable/sql/SqlClient";
 import {
   buildCodexProcessEnv,
   isCodexSharedContinuationStatePrepared,
+  prepareCodexHomeOverlay,
   readCodexSharedContinuationGeneration,
 } from "../../codexProcessEnv.ts";
 
@@ -766,7 +767,12 @@ function makeProviderServiceLayer(
   };
 }
 
-const routing = makeProviderServiceLayer();
+const routingImportRoot = fs.mkdtempSync(
+  path.join(os.tmpdir(), "synara-provider-private-imports-"),
+);
+const routingCodexImportHome = path.join(routingImportRoot, "codex-imports");
+const routing = makeProviderServiceLayer({ codexImportHome: routingCodexImportHome });
+afterAll(() => fs.rmSync(routingImportRoot, { recursive: true, force: true }));
 const replacementEvents = new Map<string, ProviderRuntimeEvent>();
 const replacementRouting = makeProviderServiceLayer({
   persistRuntimeEvent: (event) =>
@@ -3549,10 +3555,12 @@ routing.layer("ProviderServiceLive routing", (it) => {
     }),
   );
 
-  it.effect("imports a native copy once and preserves it across runtime stop and retries", () =>
+  it.effect("keeps a Codex import private after a failed provider switch", () =>
     Effect.gen(function* () {
       const provider = yield* ProviderService;
       const directory = yield* ProviderSessionDirectory;
+      const settings = yield* ServerSettingsService;
+      const previousInstances = (yield* settings.getSettings).providerInstances;
       const threadId = asThreadId("external-import-copy");
       const forkCallCount = routing.codex.forkThread.mock.calls.length;
       const starts = routing.codex.startSession.mock.calls.length;
@@ -3560,17 +3568,37 @@ routing.layer("ProviderServiceLive routing", (it) => {
       const codexHome = path.join(importRoot, "codex-home");
       fs.mkdirSync(codexHome, { recursive: true });
       fs.writeFileSync(path.join(codexHome, "config.toml"), "", "utf8");
-      const importEnvironment = { SYNARA_HOME: path.join(importRoot, "synara-runtime") };
+      const importEnvironment = {
+        CODEX_HOME: codexHome,
+        SYNARA_HOME: path.join(importRoot, "synara-runtime"),
+      };
+      yield* settings.updateSettings({
+        providerInstances: {
+          ...previousInstances,
+          codex: {
+            driver: "codex",
+            config: { binaryPath: "/custom/bin/codex" },
+            environment: Object.entries(importEnvironment).map(([name, value]) => ({
+              name,
+              value,
+              sensitive: false,
+            })),
+          },
+        },
+      });
       const input = {
         threadId,
         provider: "codex" as const,
         externalThreadId: "external-original",
+        codexImportSource: {
+          home: codexHome,
+          rolloutPath: path.join(codexHome, "sessions", "source.jsonl"),
+        },
         sourceCwd: "/repo/original",
         cwd: "/repo/original",
         modelSelection: { provider: "codex" as const, model: "gpt-5.4" },
         providerOptions: {
           codex: {
-            homePath: codexHome,
             binaryPath: "/custom/bin/codex",
             environment: importEnvironment,
           },
@@ -3586,14 +3614,13 @@ routing.layer("ProviderServiceLive routing", (it) => {
       const first = yield* provider.importExternalThread!(input);
       const firstBinding = Option.getOrThrow(yield* directory.getBinding(threadId));
       assert.equal(typeof firstBinding.lifecycleGeneration, "string");
-      // The import establishes the account's shared continuation state and
-      // forwards its verified generation to the native fork.
       const importedGeneration = readCodexSharedContinuationGeneration({
-        env: { ...process.env, ...importEnvironment },
-        homePath: codexHome,
+        codexImportHome: routingCodexImportHome,
       });
+      assert.deepEqual(fs.readdirSync(codexHome), ["config.toml"]);
+      assert.equal(first.codexImportGeneration, importedGeneration);
       if (!importedGeneration) {
-        assert.fail("Expected the import to establish a shared continuation generation.");
+        assert.fail("Expected the import to establish a private continuation generation.");
       }
       assert.deepEqual(routing.codex.forkThread.mock.calls.at(-1)?.[0], {
         threadId,
@@ -3608,6 +3635,8 @@ routing.layer("ProviderServiceLive routing", (it) => {
         runtimeMode: input.runtimeMode,
         lifecycleGeneration: firstBinding.lifecycleGeneration,
         expectedCodexContinuationGeneration: importedGeneration,
+        codexImportHome: routingCodexImportHome,
+        codexImportSource: input.codexImportSource,
         requireCompletedSource: true,
       });
       yield* provider.stopRuntimeSession!({ threadId });
@@ -3627,13 +3656,53 @@ routing.layer("ProviderServiceLive routing", (it) => {
       assert.equal(asRuntimePayloadRecord(stopped.runtimePayload).providerInstanceId, "codex");
       assert.match(
         String(asRuntimePayloadRecord(stopped.runtimePayload).continuationIdentity),
-        new RegExp(`^codex:shared-v2:${importedGeneration}:`),
+        new RegExp(`^codex:import-v1:${importedGeneration}:`),
       );
       const mismatch = yield* Effect.result(
         provider.importExternalThread!({ ...input, externalThreadId: "different-source" }),
       );
       assert.equal(mismatch._tag, "Failure");
+      yield* provider.startSession(threadId, {
+        threadId,
+        provider: input.provider,
+        cwd: input.cwd,
+        modelSelection: input.modelSelection,
+        providerOptions: input.providerOptions,
+        runtimeMode: input.runtimeMode,
+      });
+      const resume = routing.codex.startSession.mock.calls.at(-1)?.[0];
+      assert.deepEqual(resume?.resumeCursor, first.resumeCursor);
+      assert.equal(resume?.codexImportHome, routingCodexImportHome);
+      assert.equal(resume?.expectedCodexContinuationGeneration, importedGeneration);
+
+      const replacementError = new ProviderAdapterProcessError({
+        provider: "claudeAgent",
+        threadId,
+        detail: "replacement could not start",
+      });
+      routing.claude.startSession.mockImplementationOnce(() => Effect.fail(replacementError));
+      assertFailure(
+        yield* Effect.result(
+          provider.startSessionWithOutcome!(
+            threadId,
+            { threadId, provider: "claudeAgent", runtimeMode: input.runtimeMode },
+            { abandonOtherProviderContinuation: true },
+          ),
+        ),
+        replacementError,
+      );
+      const restored = Option.getOrThrow(yield* directory.getBinding(threadId));
+      const restoredLaunch = routing.codex.startSession.mock.calls.at(-1)?.[0];
+      assert.deepEqual(restoredLaunch?.providerOptions?.codex?.environment, importEnvironment);
+      assert.equal(restored.provider, "codex");
+      assert.deepEqual(restored.resumeCursor, first.resumeCursor);
+      assert.equal(
+        asRuntimePayloadRecord(restored.runtimePayload).continuationIdentity,
+        asRuntimePayloadRecord(stopped.runtimePayload).continuationIdentity,
+      );
+      assert.deepEqual(fs.readdirSync(codexHome), ["config.toml"]);
       yield* provider.stopSession({ threadId });
+      yield* settings.updateSettings({ providerInstances: previousInstances });
       fs.rmSync(importRoot, { recursive: true, force: true });
     }),
   );
@@ -3654,13 +3723,16 @@ routing.layer("ProviderServiceLive routing", (it) => {
           threadId,
           provider: "codex" as const,
           externalThreadId: "external-original",
+          codexImportSource: {
+            home: codexHome,
+            rolloutPath: path.join(codexHome, "sessions", "source.jsonl"),
+          },
           sourceCwd: "/repo/original",
           modelSelection: { provider: "codex" as const, model: "gpt-5.4" },
           providerOptions: { codex: { homePath: codexHome, environment: importEnvironment } },
           runtimeMode: "full-access" as const,
         };
-        // A fresh Codex home has no shared continuation state until the import
-        // prepares it.
+        // The native account's history remains independent from the import store.
         assert.equal(
           isCodexSharedContinuationStatePrepared({
             env: { ...process.env, ...importEnvironment },
@@ -3685,9 +3757,9 @@ routing.layer("ProviderServiceLive routing", (it) => {
 
         yield* provider.importExternalThread!(input);
         const generation = readCodexSharedContinuationGeneration({
-          env: { ...process.env, ...importEnvironment },
-          homePath: codexHome,
+          codexImportHome: routingCodexImportHome,
         });
+        assert.deepEqual(fs.readdirSync(codexHome), ["config.toml"]);
         assert.match(generation ?? "", /^[0-9a-f-]{36}$/);
         assert.equal(
           routing.codex.forkThread.mock.calls.at(-1)?.[0].expectedCodexContinuationGeneration,
@@ -3696,7 +3768,7 @@ routing.layer("ProviderServiceLive routing", (it) => {
         const binding = Option.getOrThrow(yield* directory.getBinding(threadId));
         assert.match(
           String(asRuntimePayloadRecord(binding.runtimePayload).continuationIdentity),
-          new RegExp(`^codex:shared-v2:${generation}:`),
+          new RegExp(`^codex:import-v1:${generation}:`),
         );
 
         // Retrying after the first binding is discarded prepares the same
@@ -3721,7 +3793,22 @@ routing.layer("ProviderServiceLive routing", (it) => {
       const directory = yield* ProviderSessionDirectory;
       const threadId = asThreadId("external-import-damaged-continuation");
       const fixture = yield* Effect.promise(() => makeSharedCodexContinuationFixture(["imported"]));
-      fs.rmSync(path.join(fixture.homePath, "sessions"), { recursive: true, force: true });
+      yield* Effect.promise(() =>
+        prepareCodexHomeOverlay({
+          codexImportHome: routingCodexImportHome,
+          homePath: fixture.homePath,
+          env: { ...process.env, ...fixture.environment },
+        }),
+      );
+      const sessions = path.join(routingCodexImportHome, "sessions");
+      const held = path.join(fixture.root, "held-sessions");
+      fs.renameSync(sessions, held);
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          fs.renameSync(held, sessions);
+          fs.rmSync(fixture.root, { recursive: true, force: true });
+        }),
+      );
       const forkCallCount = routing.codex.forkThread.mock.calls.length;
 
       const result = yield* Effect.result(
@@ -3729,6 +3816,10 @@ routing.layer("ProviderServiceLive routing", (it) => {
           threadId,
           provider: "codex",
           externalThreadId: "external-original",
+          codexImportSource: {
+            home: fixture.homePath,
+            rolloutPath: path.join(fixture.homePath, "sessions", "source.jsonl"),
+          },
           sourceCwd: "/repo/original",
           modelSelection: { provider: "codex", model: "gpt-5.4" },
           providerOptions: {
@@ -3749,8 +3840,7 @@ routing.layer("ProviderServiceLive routing", (it) => {
       }
       assert.equal(routing.codex.forkThread.mock.calls.length - forkCallCount, 0);
       assert.equal(Option.isNone(yield* directory.getBinding(threadId)), true);
-      fs.rmSync(fixture.root, { recursive: true, force: true });
-    }),
+    }).pipe(Effect.scoped),
   );
 
   it.effect("fails native imports without transcript fallback and retires failed runtimes", () =>
@@ -3773,7 +3863,12 @@ routing.layer("ProviderServiceLive routing", (it) => {
           threadId,
           provider: "codex",
           externalThreadId: "source",
+          codexImportSource: {
+            home: routingImportRoot,
+            rolloutPath: path.join(routingImportRoot, "source.jsonl"),
+          },
           sourceCwd: "/missing/project",
+          providerOptions: { codex: { homePath: routingImportRoot } },
           modelSelection: { provider: "codex", model: "gpt-5.4" },
           runtimeMode: "full-access",
         }),
@@ -3798,7 +3893,12 @@ routing.layer("ProviderServiceLive routing", (it) => {
         threadId,
         provider: "codex",
         externalThreadId: "source",
+        codexImportSource: {
+          home: routingImportRoot,
+          rolloutPath: path.join(routingImportRoot, "source.jsonl"),
+        },
         sourceCwd: "/repo/source",
+        providerOptions: { codex: { homePath: routingImportRoot } },
         modelSelection: { provider: "codex", model: "gpt-5.4" },
         runtimeMode: "full-access",
       }).pipe(Effect.forkChild);
@@ -12076,6 +12176,111 @@ idleLruCap.layer("ProviderServiceLive idle LRU runtime cap", (it) => {
       assert.isTrue(yield* idleLruCap.codex.adapter.hasSession(runningThread));
 
       for (const threadId of [runningThread, idleA, idleB, idleC]) {
+        yield* provider.stopSession({ threadId }).pipe(Effect.ignore);
+      }
+    }),
+  );
+});
+
+const idleLruStartupGrace = makeProviderServiceLayer({
+  runtimeIdleStopMs: 60_000,
+  maxIdleRuntimes: 2,
+  runtimeIdleStartupGraceMs: 1_000,
+});
+idleLruStartupGrace.layer("ProviderServiceLive idle LRU startup grace", (it) => {
+  const startFresh = (threadId: ThreadId) =>
+    Effect.gen(function* () {
+      const provider = yield* ProviderService;
+      yield* provider.startSession(threadId, {
+        provider: "codex",
+        threadId,
+        runtimeMode: "full-access",
+      });
+      yield* idleLruStartupGrace.codex.waitForRuntimeSubscribers();
+      idleLruStartupGrace.codex.updateSession(threadId, (session) => ({
+        ...session,
+        resumeCursor: { resume: `cursor-${threadId}` },
+      }));
+      idleLruStartupGrace.codex.emit({
+        type: "session.started",
+        eventId: asEventId(`grace-started-${threadId}`),
+        provider: "codex",
+        createdAt: new Date().toISOString(),
+        threadId,
+        payload: {},
+      });
+    });
+
+  it.effect("keeps freshly started runtimes warm until their first turn arrives", () =>
+    Effect.gen(function* () {
+      const provider = yield* ProviderService;
+      // A coordinator creates three threads at once: each runtime starts
+      // idle-ready a moment before its first turn is sent.
+      const threads = ["thread-grace-1", "thread-grace-2", "thread-grace-3"].map(asThreadId);
+      for (const threadId of threads) yield* startFresh(threadId);
+
+      yield* sleep(250);
+      for (const threadId of threads) {
+        assert.isTrue(yield* idleLruStartupGrace.codex.adapter.hasSession(threadId));
+      }
+
+      for (const threadId of threads) {
+        yield* provider.stopSession({ threadId }).pipe(Effect.ignore);
+      }
+    }),
+  );
+
+  it.effect("still enforces the cap once the startup grace expires", () =>
+    Effect.gen(function* () {
+      const provider = yield* ProviderService;
+      const threads = ["thread-grace-a", "thread-grace-b", "thread-grace-c"].map(asThreadId);
+      for (const threadId of threads) yield* startFresh(threadId);
+
+      yield* waitUntilEffect(
+        () =>
+          idleLruStartupGrace.codex.adapter.hasSession(threads[0]!).pipe(Effect.map((has) => !has)),
+        3_000,
+        10,
+        "oldest fresh runtime hibernated after the startup grace",
+      );
+      assert.isTrue(yield* idleLruStartupGrace.codex.adapter.hasSession(threads[1]!));
+      assert.isTrue(yield* idleLruStartupGrace.codex.adapter.hasSession(threads[2]!));
+
+      for (const threadId of threads) {
+        yield* provider.stopSession({ threadId }).pipe(Effect.ignore);
+      }
+    }),
+  );
+
+  it.effect("evicts an idle runtime that already ran a turn before a fresh one", () =>
+    Effect.gen(function* () {
+      const provider = yield* ProviderService;
+      const usedThread = asThreadId("thread-grace-used");
+      yield* startFresh(usedThread);
+      idleLruStartupGrace.codex.emit({
+        type: "turn.completed",
+        eventId: asEventId("grace-used-complete"),
+        provider: "codex",
+        createdAt: new Date().toISOString(),
+        threadId: usedThread,
+        turnId: asTurnId("turn-grace-used"),
+        payload: { state: "completed" },
+      });
+      const freshThreads = ["thread-grace-x", "thread-grace-y"].map(asThreadId);
+      for (const threadId of freshThreads) yield* startFresh(threadId);
+
+      yield* waitUntilEffect(
+        () =>
+          idleLruStartupGrace.codex.adapter.hasSession(usedThread).pipe(Effect.map((has) => !has)),
+        500,
+        10,
+        "used idle runtime hibernated before the startup grace expires",
+      );
+      for (const threadId of freshThreads) {
+        assert.isTrue(yield* idleLruStartupGrace.codex.adapter.hasSession(threadId));
+      }
+
+      for (const threadId of [usedThread, ...freshThreads]) {
         yield* provider.stopSession({ threadId }).pipe(Effect.ignore);
       }
     }),

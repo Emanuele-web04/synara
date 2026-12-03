@@ -409,30 +409,33 @@ export function ArchivedSettingsPanel({ active }: { readonly active: boolean }) 
     );
     if (!confirmed) return;
     setIsDeletingAll(true);
-    try {
-      await deleteArchivedThreadsFromClient({
-        api: api.orchestration,
-        threadIds: rootThreadIds.flatMap(collectSubtreeDeletionOrder),
-        removeDeletedThreadFromClientState,
-      });
-      toastManager.add({
-        type: "success",
-        title: t("settings:archivedThreadsDeleted"),
-        description: t("settings:archivedPermanentlyRemoved", {
-          value0: rootThreadIds.length,
-          value1: pluralize(rootThreadIds.length, "thread was", "threads were"),
-        }),
-      });
-    } catch (error) {
-      toastManager.add({
-        type: "error",
-        title: t("settings:couldNotDeleteAllArchivedThreads"),
-        description:
-          error instanceof Error ? error.message : t("settings:unableToDeleteTheThreads"),
-      });
-    } finally {
+    // `.finally` instead of try/finally: React Compiler skips components that use it.
+    await (async () => {
+      try {
+        await deleteArchivedThreadsFromClient({
+          api: api.orchestration,
+          threadIds: rootThreadIds.flatMap(collectSubtreeDeletionOrder),
+          removeDeletedThreadFromClientState,
+        });
+        toastManager.add({
+          type: "success",
+          title: t("settings:archivedThreadsDeleted"),
+          description: t("settings:archivedPermanentlyRemoved", {
+            value0: rootThreadIds.length,
+            value1: pluralize(rootThreadIds.length, "thread was", "threads were"),
+          }),
+        });
+      } catch (error) {
+        toastManager.add({
+          type: "error",
+          title: t("settings:couldNotDeleteAllArchivedThreads"),
+          description:
+            error instanceof Error ? error.message : t("settings:unableToDeleteTheThreads"),
+        });
+      }
+    })().finally(() => {
       setIsDeletingAll(false);
-    }
+    });
   }, [archivedGroups, collectSubtreeDeletionOrder, removeDeletedThreadFromClientState, t]);
 
   const handleContextMenu = useCallback(
@@ -460,7 +463,7 @@ export function ArchivedSettingsPanel({ active }: { readonly active: boolean }) 
   if (archivedGroups.length === 0) {
     return (
       <SettingsEmptyState>
-        <div className="mx-auto mb-3 flex size-11 items-center justify-center rounded-full border border-border/70 bg-background/70 text-muted-foreground">
+        <div className="mx-auto mb-3 flex size-11 items-center justify-center rounded-full border border-border bg-background/70 text-muted-foreground">
           <ArchiveIcon className="size-5" />
         </div>
         <div className="text-ui-lg font-medium text-foreground">

@@ -4,7 +4,15 @@
 // Layer: Chat transcript presentation
 // Depends on: projected-message matching in threadFind.logic (not the DOM list).
 
-import { useDeferredValue, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 
 import { IconButton } from "~/components/ui/icon-button";
 import { DisclosureRegion } from "../ui/DisclosureRegion";
@@ -56,9 +64,12 @@ export function ThreadFindBar({
   const onJumpRef = useRef(onJump);
   const onHighlightChangeRef = useRef(onHighlightChange);
   const onActiveMatchChangeRef = useRef(onActiveMatchChange);
-  onJumpRef.current = onJump;
-  onHighlightChangeRef.current = onHighlightChange;
-  onActiveMatchChangeRef.current = onActiveMatchChange;
+  // Latest callbacks, published before any effect or handler reads them.
+  useLayoutEffect(() => {
+    onJumpRef.current = onJump;
+    onHighlightChangeRef.current = onHighlightChange;
+    onActiveMatchChangeRef.current = onActiveMatchChange;
+  });
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -71,7 +82,9 @@ export function ThreadFindBar({
     () => findThreadMatches(documents, deferredQuery),
     [deferredQuery, documents],
   );
-  matchesRef.current = matches;
+  useLayoutEffect(() => {
+    matchesRef.current = matches;
+  });
   const matchCount = matches.length;
   const safeIndex = matchCount === 0 ? -1 : Math.min(Math.max(activeIndex, 0), matchCount - 1);
   const hasQuery = normalizeFindQuery(deferredQuery).length > 0;
@@ -159,7 +172,8 @@ export function ThreadFindBar({
       onClose();
       return;
     }
-    if (event.key === "Enter") {
+    // An IME composing text owns Enter.
+    if (event.key === "Enter" && !event.nativeEvent.isComposing) {
       event.preventDefault();
       event.stopPropagation();
       handleStep(event.shiftKey ? "previous" : "next");

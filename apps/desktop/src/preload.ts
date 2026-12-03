@@ -20,16 +20,63 @@ const IPC = DESKTOP_IPC_CHANNELS;
 // Live computerPreview.onFrame listeners in this renderer.
 let computerPreviewListenerCount = 0;
 
+interface PreloadBootConfig {
+  readonly windowTranslucency: DesktopWindowTranslucency | null;
+  readonly betaDiagnosticsEnabled: boolean;
+  readonly hasStorageMigrationSnapshot: boolean;
+}
+
+function readPreloadBootConfig(): PreloadBootConfig | null {
+  try {
+    const prefix = "--synara-boot-config=";
+    const rawArg = process.argv.find((arg) => arg.startsWith(prefix));
+    if (!rawArg) return null;
+    const base64 = rawArg.slice(prefix.length).replaceAll("-", "+").replaceAll("_", "/");
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), "=");
+    const parsed = JSON.parse(atob(padded)) as Record<string, unknown>;
+    const translucency =
+      parsed.windowTranslucency === "native" || parsed.windowTranslucency === "compositor"
+        ? parsed.windowTranslucency
+        : null;
+    return {
+      windowTranslucency: translucency,
+      betaDiagnosticsEnabled: parsed.betaDiagnosticsEnabled === true,
+      hasStorageMigrationSnapshot: parsed.hasStorageMigrationSnapshot === true,
+    };
+  } catch {
+    return null;
+  }
+}
+
+const preloadBootConfig = readPreloadBootConfig();
+// The backend URL carries its auth token, so it is never a process argument.
+// Read it once over IPC, then keep it current from the main process's pushes
+// whenever it reserves a new backend endpoint (e.g. after a backend restart).
+let cachedDesktopWsUrl: string | null = null;
+ipcRenderer.on(IPC.wsUrl, (_event, nextUrl: unknown) => {
+  cachedDesktopWsUrl = normalizeDesktopWsUrl(nextUrl);
+});
+
 function getDesktopWsUrl(): string | null {
+  if (cachedDesktopWsUrl !== null) {
+    return cachedDesktopWsUrl;
+  }
   try {
     const ipcWsUrl = normalizeDesktopWsUrl(ipcRenderer.sendSync(IPC.wsUrl));
-    return ipcWsUrl ?? resolveDesktopWsUrlFromEnv(process.env);
+    if (ipcWsUrl !== null) {
+      cachedDesktopWsUrl = ipcWsUrl;
+      return ipcWsUrl;
+    }
+    return resolveDesktopWsUrlFromEnv(process.env);
   } catch {
     return resolveDesktopWsUrlFromEnv(process.env);
   }
 }
 
 function getWindowTranslucency(): DesktopWindowTranslucency | undefined {
+  if (preloadBootConfig !== null) {
+    return preloadBootConfig.windowTranslucency ?? undefined;
+  }
   try {
     const value: unknown = ipcRenderer.sendSync(IPC.windowTranslucency);
     return value === "native" || value === "compositor" ? value : undefined;
@@ -42,7 +89,11 @@ const windowTranslucency = getWindowTranslucency();
 
 function getBetaDiagnosticsBridge(): DesktopBridge["betaDiagnostics"] {
   try {
-    if (ipcRenderer.sendSync(IPC.betaDiagnostics.enabled) !== true) return undefined;
+    const enabled =
+      preloadBootConfig !== null
+        ? preloadBootConfig.betaDiagnosticsEnabled
+        : ipcRenderer.sendSync(IPC.betaDiagnostics.enabled) === true;
+    if (!enabled) return undefined;
     return {
       rendererReady: () => ipcRenderer.send(IPC.betaDiagnostics.rendererReady),
       reportError: (error) => ipcRenderer.send(IPC.betaDiagnostics.reportError, error),
@@ -289,7 +340,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.send(IPC.quitConfirmationResponse, parsed);
   },
   getZoomFactor: () => {
-    const factor = ipcRenderer.sendSync(IPC.zoomFactor);
+    const factor = webFrame.getZoomFactor();
     return typeof factor === "number" && Number.isFinite(factor) && factor > 0 ? factor : 1;
   },
   onZoomFactorChange: (listener) => {
@@ -383,7 +434,10 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     },
   },
   storageMigration: {
-    readSnapshot: () => ipcRenderer.sendSync(IPC.storageMigration.read),
+    readSnapshot: () =>
+      preloadBootConfig !== null && !preloadBootConfig.hasStorageMigrationSnapshot
+        ? null
+        : ipcRenderer.sendSync(IPC.storageMigration.read),
     acknowledgeSnapshot: () => ipcRenderer.invoke(IPC.storageMigration.acknowledge),
   },
   server: {

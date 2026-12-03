@@ -65,7 +65,7 @@
     },
     "apps/desktop": {
       "name": "@synara/desktop",
-      "version": "1.7.0",
+      "version": "1.7.5",
       "dependencies": {
         "betterwright": "2.7.3",
         "electron": "43.8.12",
@@ -172,7 +172,7 @@
     },
     "apps/server": {
       "name": "@synara/cli",
-      "version": "1.7.0",
+      "version": "1.7.5",
       "bin": {
         "synara": "dist/index.mjs",
         "synara-compact-database": "dist/compactDatabase.mjs",
@@ -225,7 +225,7 @@
     },
     "apps/web": {
       "name": "@synara/web",
-      "version": "1.7.0",
+      "version": "1.7.5",
       "dependencies": {
         "@base-ui/react": "^1.5.0",
         "@dnd-kit/core": "^6.3.1",
@@ -304,7 +304,7 @@
     },
     "packages/contracts": {
       "name": "@synara/contracts",
-      "version": "1.7.0",
+      "version": "1.7.5",
       "dependencies": {
         "effect": "catalog:",
       },

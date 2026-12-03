@@ -15,6 +15,7 @@ export const ProjectImportHistoryState = Schema.Struct({
   provider: ProjectImportProvider,
   providerInstanceId: ProviderInstanceId,
   nativeId: Schema.String,
+  codexImportGeneration: Schema.optional(Schema.String),
   sourceHome: Schema.String,
   sourceCwd: Schema.String,
   sourceCreatedAt: IsoDateTime,

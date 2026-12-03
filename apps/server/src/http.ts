@@ -47,6 +47,7 @@ import {
   type CodexGeneratedImageHomeCandidate,
   enabledCodexProviderInstanceIdsFromSettings,
 } from "./codexGeneratedImages.ts";
+import { resolveCodexImportHome } from "./codexHomePaths.ts";
 import { ServerConfig, type ServerConfigShape } from "./config";
 import { writeFileStringAtomically } from "./atomicWrite";
 import { GitCore } from "./git/Services/GitCore";
@@ -978,7 +979,10 @@ export const localImageEffectRouteLayer = HttpRouter.add(
     const codexSettingsScope = Option.isSome(settingsService)
       ? yield* settingsService.value.getSettings.pipe(
           Effect.map((settings) => ({
-            configuredHomePaths: codexConfiguredHomePathsFromSettings(settings),
+            configuredHomePaths: codexConfiguredHomePathsFromSettings(
+              settings,
+              resolveCodexImportHome(config.stateDir),
+            ),
             enabledProviderInstanceIds: enabledCodexProviderInstanceIdsFromSettings(settings),
           })),
           Effect.catch(() => Effect.succeed(null)),

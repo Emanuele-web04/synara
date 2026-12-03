@@ -385,11 +385,23 @@ export function formatNextRun(
   });
 }
 
+const WEEKDAY_LABEL_FORMAT = new Intl.DateTimeFormat("en", { weekday: "short", timeZone: "UTC" });
+const PROMPT_LIMIT_NUMBER_FORMAT = new Intl.NumberFormat("en-US");
+const localeNumberFormats = new Map<string, Intl.NumberFormat>();
+
+/** Formats an integer for the given locale; formatters are cached per locale. */
+function formatLocaleNumber(locale: string, value: number): string {
+  let format = localeNumberFormats.get(locale);
+  if (!format) {
+    format = new Intl.NumberFormat(locale);
+    localeNumberFormats.set(locale, format);
+  }
+  return format.format(value);
+}
+
 export function weekdayLabel(value: number): string {
   const day = Number.isInteger(value) && value >= 0 && value <= 6 ? value : 0;
-  return new Intl.DateTimeFormat("en", { weekday: "short", timeZone: "UTC" }).format(
-    new Date(Date.UTC(2026, 9, 4 + day)),
-  );
+  return WEEKDAY_LABEL_FORMAT.format(new Date(Date.UTC(2026, 9, 4 + day)));
 }
 
 // --- Thread automation lookups ---------------------------------------------
@@ -620,7 +632,8 @@ export function automationFastIntervalLimitMessage(form: AutomationFormState): s
     (maxIterations === null || maxIterations > DEFAULT_AUTOMATION_FAST_INTERVAL_MAX_ITERATIONS)
   ) {
     return t("automation:intervalsUnderOneMinuteNeedMaxIterationsSetTo", {
-      amount: new Intl.NumberFormat(getFormatLocale()).format(
+      amount: formatLocaleNumber(
+        getFormatLocale(),
         DEFAULT_AUTOMATION_FAST_INTERVAL_MAX_ITERATIONS,
       ),
     });
@@ -745,7 +758,7 @@ export function automationNameError(name: string): string | null {
   if (!trimmed) return t("automation:addAName");
   if (trimmed.length > AUTOMATION_NAME_MAX_LENGTH) {
     return t("automation:nameMustBeCharactersOrFewer", {
-      amount: new Intl.NumberFormat(getFormatLocale()).format(AUTOMATION_NAME_MAX_LENGTH),
+      amount: formatLocaleNumber(getFormatLocale(), AUTOMATION_NAME_MAX_LENGTH),
     });
   }
   return null;
@@ -783,7 +796,7 @@ export function automationPromptError(prompt: string): string | null {
   if (!trimmed) return t("automation:addAPrompt");
   if (trimmed.length > AUTOMATION_PROMPT_MAX_LENGTH) {
     return t("automation:promptMustBeCharactersOrFewer", {
-      amount: new Intl.NumberFormat("en-US").format(AUTOMATION_PROMPT_MAX_LENGTH),
+      amount: PROMPT_LIMIT_NUMBER_FORMAT.format(AUTOMATION_PROMPT_MAX_LENGTH),
     });
   }
   return null;

@@ -98,11 +98,10 @@ function OnboardingFlow(props: {
   // pull that step out from under the user.
   const accountState = account.status?.state;
   const [offerAccount, setOfferAccount] = useState<boolean | null>(null);
-  useEffect(() => {
-    if (offerAccount === null && accountState !== undefined) {
-      setOfferAccount(accountState !== "signed-in");
-    }
-  }, [accountState, offerAccount]);
+  // Latched during render (not in an effect) so the first known status picks the steps.
+  if (offerAccount === null && accountState !== undefined) {
+    setOfferAccount(accountState !== "signed-in");
+  }
   const signedIn = accountState === "signed-in";
   // A first sign-in still owes a profile; the account step collects it in place of the
   // old stacked modal.
@@ -175,7 +174,7 @@ function OnboardingFlow(props: {
   const header = (
     <header
       className={cn(
-        "drag-region relative z-20 flex shrink-0 items-center gap-2.5 border-b border-foreground/8 bg-background ps-5 pe-6",
+        "drag-region relative z-20 flex shrink-0 items-center gap-2.5 border-b border-border bg-background ps-5 pe-6",
         CHAT_SURFACE_HEADER_HEIGHT_CLASS,
         isElectron && hasLeadingWindowControls && DESKTOP_TOP_BAR_TRAFFIC_LIGHT_GUTTER_CLASS,
         windowControlsGutterClassName,

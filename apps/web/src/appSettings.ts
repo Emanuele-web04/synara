@@ -1139,10 +1139,11 @@ export function getProviderInstanceOptions(
     });
   }
 
+  const disabledProviders = new Set(settings.disabledProviders);
   return Array.from(optionsById.values())
     .map((option) => ({
       ...option,
-      enabled: option.enabled && !settings.disabledProviders?.includes(option.provider),
+      enabled: option.enabled && !disabledProviders.has(option.provider),
     }))
     .toSorted((left, right) => {
       const providerDelta =
@@ -2867,6 +2868,9 @@ function resolveAppSettings(
 
 let lastNormalizedLocalSettingsRef: AppSettings | null = null;
 let lastNormalizedMigrationCompleted: boolean | null = null;
+// Shared seed for every hook's mutation queue, so the ref initializer does not allocate
+// a throwaway promise on each render.
+const SETTLED_SERVER_SETTINGS_MUTATION: Promise<void> = Promise.resolve();
 
 export function useAppSettings() {
   const queryClient = useQueryClient();
@@ -2877,7 +2881,7 @@ export function useAppSettings() {
     AppSettingsSchema,
   );
   const normalizedStoredSettingsRef = useRef(false);
-  const serverSettingsMutationQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const serverSettingsMutationQueueRef = useRef<Promise<void>>(SETTLED_SERVER_SETTINGS_MUTATION);
   const pendingServerSettingsMigrationPatchRef = useRef<ServerUpdateSettingsInput | null>(null);
   const enqueueServerSettingsMutation = useCallback(
     <Result>(mutation: () => Promise<Result>): Promise<Result> => {

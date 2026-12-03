@@ -330,6 +330,9 @@ describe("composerPredictionStore", () => {
   });
 });
 
+const after = (attempts: number) =>
+  nextComposerPredictionRequest({ entry: { status: "unavailable", attempts }, settled: false });
+
 describe("nextComposerPredictionRequest", () => {
   it("asks at once for a new key", () => {
     expect(nextComposerPredictionRequest({ entry: undefined, settled: false })).toEqual({
@@ -340,8 +343,6 @@ describe("nextComposerPredictionRequest", () => {
 
   it("retries an unanswered key after 2, 5, and 15 seconds, then stops", () => {
     expect(COMPOSER_PREDICTION_RETRY_DELAYS_MS).toEqual([2_000, 5_000, 15_000]);
-    const after = (attempts: number) =>
-      nextComposerPredictionRequest({ entry: { status: "unavailable", attempts }, settled: false });
     expect(after(1)).toEqual({ attempt: 2, delayMs: 2_000 });
     expect(after(2)).toEqual({ attempt: 3, delayMs: 5_000 });
     expect(after(3)).toEqual({ attempt: 4, delayMs: 15_000 });

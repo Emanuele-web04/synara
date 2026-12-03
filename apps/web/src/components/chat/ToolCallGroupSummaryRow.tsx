@@ -23,8 +23,8 @@ import {
   PencilIcon,
   SearchIcon,
   TerminalIcon,
+  ToolGroupMixedIcon,
   WebSearchIcon,
-  WorkingIcon,
 } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { MUTED_LABEL_TEXT_CLASS_NAME } from "~/surfaceStyles";
@@ -41,9 +41,9 @@ import {
   workEntryLeftIcon,
 } from "./TimelineWorkEntryRow";
 
-// One glyph per kind, matching the expanded rows; a mixed group wears the
-// working hammer. Tool calls and uncategorized calls keep their first entry's
-// own mark (MCP server, Synara, browser).
+// One glyph per kind, matching the expanded rows; a mixed group wears the layers. Tool
+// calls and uncategorized calls keep their first entry's own mark (MCP server, Synara,
+// browser).
 function summaryIcon(summary: ToolCallGroupSummary): LucideIcon {
   switch (summary.iconCategory) {
     case "read":
@@ -63,7 +63,7 @@ function summaryIcon(summary: ToolCallGroupSummary): LucideIcon {
     case "fetch":
       return GlobeIcon;
     case "mixed":
-      return WorkingIcon;
+      return ToolGroupMixedIcon;
     case "tool":
     case "other":
       return workEntryLeftIcon(summary.iconEntry);
@@ -133,12 +133,11 @@ export function ToolCallGroupSummaryRow(props: {
   const { summary, open, onToggle, fontSizePx, renderChildren } = props;
   const [keepChildrenMounted, setKeepChildrenMounted] = useState(open);
 
+  // Opening keeps the children mounted at once; only the delayed unmount needs a timer.
+  if (open && !keepChildrenMounted) setKeepChildrenMounted(true);
+
   useEffect(() => {
-    if (open) {
-      setKeepChildrenMounted(true);
-      return;
-    }
-    if (!keepChildrenMounted) return;
+    if (open || !keepChildrenMounted) return;
     const cleanup = window.setTimeout(
       () => setKeepChildrenMounted(false),
       DISCLOSURE_TRANSITION_MS + DISCLOSURE_CLEANUP_BUFFER_MS,
@@ -181,7 +180,7 @@ export function ToolCallGroupSummaryRow(props: {
           ) : null}
         </span>
         {/* One step quieter than the label, matching the per-row disclosure chevron. */}
-        <DisclosureChevron open={open} className="text-muted-foreground/70" />
+        <DisclosureChevron open={open} className="text-[var(--color-text-foreground-tertiary)]" />
       </button>
       <DisclosureRegion open={open}>
         {shouldRenderChildren ? renderChildren() : null}

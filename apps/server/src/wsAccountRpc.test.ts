@@ -58,6 +58,7 @@ function spySession(): { session: AccountSession; calls: () => string[] } {
     };
   const session: AccountSession = {
     status: record("status", { state: "signed-out" as const }),
+    remoteEntitlement: record("remoteEntitlement", { leaseSeconds: 60 }),
     billingStatus: record("billingStatus", {
       provider: "polar",
       environment: "sandbox",

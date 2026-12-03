@@ -518,9 +518,10 @@ describe("project import dialog", () => {
   );
 
   it("keeps the dialog open during a durable import and permits closing afterwards", async () => {
-    const { ProjectImportDialog } = await import("../projectImport/ProjectImportDialog");
-    const { useProjectImportDialogStore } =
-      await import("../projectImport/projectImportDialogStore");
+    const [{ ProjectImportDialog }, { useProjectImportDialogStore }] = await Promise.all([
+      import("../projectImport/ProjectImportDialog"),
+      import("../projectImport/projectImportDialogStore"),
+    ]);
     let finishImport: ((value: typeof imported) => void) | undefined;
     api.importProject.mockImplementationOnce(
       () =>

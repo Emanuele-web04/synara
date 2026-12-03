@@ -651,15 +651,19 @@ export function createWsNativeApi(): NativeApi {
     },
     editor: {
       debugStart: (input, options) =>
-        transport.request(WS_METHODS.editorDebugStart, input, {
-          ...(options?.signal ? { signal: options.signal } : {}),
-        }),
+        transport.request(
+          WS_METHODS.editorDebugStart,
+          input,
+          options?.signal ? { signal: options.signal } : {},
+        ),
       debugAction: (input) => transport.request(WS_METHODS.editorDebugAction, input),
       debugPoll: (input) => transport.request(WS_METHODS.editorDebugPoll, input),
       intelligence: (input, options) =>
-        transport.request(WS_METHODS.editorIntelligence, input, {
-          ...(options?.signal ? { signal: options.signal } : {}),
-        }),
+        transport.request(
+          WS_METHODS.editorIntelligence,
+          input,
+          options?.signal ? { signal: options.signal } : {},
+        ),
     },
     projects: {
       discoverScripts: (input) => executionRequest(WS_METHODS.projectsDiscoverScripts, input),
@@ -1065,11 +1069,16 @@ export function createWsNativeApi(): NativeApi {
         controller.request(WS_METHODS.accountOpenVerificationUrl, input),
     },
     hosts: {
-      remoteAccess: (input) =>
+      remoteAccess: (input, options) =>
         controller.request(
           WS_METHODS.hostsRemoteAccess,
           { request: input },
-          { timeoutMs: 11 * 60_000 },
+          {
+            // Copying the SSH runtime over a slow uplink outlasts every other operation; the
+            // server allows 55 minutes for it.
+            timeoutMs: input.operation === "copy-ssh-runtime" ? 60 * 60_000 : 11 * 60_000,
+            ...(options?.signal ? { signal: options.signal } : {}),
+          },
         ),
       listHosts: () => controller.request(WS_METHODS.hostsList),
       updateHost: (input) => controller.request(WS_METHODS.hostsUpdate, input),

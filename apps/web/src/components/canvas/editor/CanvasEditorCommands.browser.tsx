@@ -80,6 +80,17 @@ const lastEdit = () => native.canvas.editLayers.mock.calls.at(-1)![0].edit;
 const lastStyles = () =>
   lastEdit().operations.find((operation: { type: string }) => operation.type === "set_styles")
     ?.styles;
+const spelledShortcut = (item: ContextMenuItem<string>) =>
+  item.shortcut && formatShortcutLabel(item.shortcut);
+/** The menu rows' keys as the menu shows them (spelled for the platform), by row id. */
+const menuRowKeys = (items: ContextMenuItem<string>[]) => {
+  const shown: Record<string, string | undefined> = {};
+  for (const item of items) {
+    shown[item.children ? `${item.id}/parent` : item.id] = spelledShortcut(item);
+    for (const child of item.children ?? []) shown[child.id] = spelledShortcut(child);
+  }
+  return shown;
+};
 const menuItems = (call = -1) =>
   native.contextMenu.show.mock.calls.at(call)![0] as ContextMenuItem<string>[];
 const rightClick = (target: Element, x: number, y: number) =>
@@ -149,9 +160,13 @@ describe("canvas editor commands", () => {
   it("clicks a 100 × 100 box centred on the press; Shift squares, Alt draws from the centre", async () => {
     serveCanvas(native, work());
     const { screen, root } = await mountCanvas(work());
-    const insertedHtml = () =>
-      lastEdit().operations.find((operation: { type: string }) => operation.type === "insert_html")
-        .html as string;
+    const insertedHtml = () => {
+      const insert = lastEdit().operations.find(
+        (operation: { type: string }) => operation.type === "insert_html",
+      );
+      if (!insert) throw new Error("The last edit inserted no HTML");
+      return insert.html as string;
+    };
     const drag = async (from: [number, number], to: [number, number], init = {}) => {
       useCanvasEditorStore.getState().setTool("rectangle");
       await nextFrame();
@@ -321,17 +336,6 @@ describe("canvas editor commands", () => {
   it("names each menu row's key, spelled for the platform, and keeps parent rows without one", async () => {
     serveCanvas(native, work());
     const { screen, root, layer } = await mountCanvas(work());
-    /** The rows' keys as the menu shows them, by row id. */
-    const keys = (items: ContextMenuItem<string>[]) => {
-      const shown: Record<string, string | undefined> = {};
-      const spelled = (item: ContextMenuItem<string>) =>
-        item.shortcut && formatShortcutLabel(item.shortcut);
-      for (const item of items) {
-        shown[item.children ? `${item.id}/parent` : item.id] = spelled(item);
-        for (const child of item.children ?? []) shown[child.id] = spelled(child);
-      }
-      return shown;
-    };
     const spell = (mac: string, other: string) => (isMac ? mac : other);
     try {
       select([layerItem("badge")]);
@@ -340,7 +344,7 @@ describe("canvas editor commands", () => {
       const box = layer("badge")!.getBoundingClientRect();
       rightClick(root, box.left + 10, box.top + 10);
       await vi.waitFor(() => expect(native.contextMenu.show).toHaveBeenCalledTimes(1));
-      expect(keys(menuItems())).toMatchObject({
+      expect(menuRowKeys(menuItems())).toMatchObject({
         rename: spell("⌘R", "Ctrl+R"),
         copy: spell("⌘C", "Ctrl+C"),
         "paste/parent": undefined,
@@ -371,7 +375,7 @@ describe("canvas editor commands", () => {
       const empty = viewportPoint(root, 500, 300);
       rightClick(root, empty.x, empty.y);
       await vi.waitFor(() => expect(native.contextMenu.show).toHaveBeenCalledTimes(2));
-      expect(keys(menuItems())).toEqual({
+      expect(menuRowKeys(menuItems())).toEqual({
         paste: spell("⌘V", "Ctrl+V"),
         "next-frame/parent": undefined,
         "next-frame": "N",

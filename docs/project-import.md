@@ -18,6 +18,8 @@ Claude Code's `CLAUDE_CONFIG_DIR`, are respected. Cloud-only conversations are n
   appended to, moved, or deleted.
 - By default the copy continues with the account (provider instance) whose history store it was
   found in. Another account can be chosen where one is possible (see below).
+- Synara stores new Codex copies in its own server data. Imports and later turns use that copy
+  without adding conversations to the source Codex history.
 - Imported copies start in approval-required mode.
 - Imports are idempotent. Importing the same conversation again returns the existing Synara chat.
 
@@ -35,7 +37,9 @@ The account a copy continues with can differ from the account it was found in:
   under the same project folder name, keeping its session ID. A rename is used on the same file
   system; otherwise the copy is written, flushed and verified before it leaves the source store.
 - **Codex:** only enabled accounts that read the same history store (the same base `CODEX_HOME`).
-  Nothing is moved. Other Codex accounts are refused with an error naming both stores.
+  The selected account supplies the Codex settings and authentication. The copy and its
+  continuation stay in Synara's storage. Other Codex accounts are refused with an error naming
+  both stores.
 
 The original conversation never moves and is never resumed. Credentials are not read or copied. The
 native copy is bound to the chosen account before it moves, so it stays hidden from discovery in
@@ -157,6 +161,7 @@ saved initial display page in the destination chosen for the first attempt. Pend
 accept new messages until the native copy, initial page, and runtime cleanup finish successfully.
 
 Import does not submit a model turn, and a copied Codex goal is not automatically resumed.
+Earlier Codex imports still use the native copies saved by those versions.
 
 ## Imported history
 

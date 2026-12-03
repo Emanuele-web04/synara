@@ -51,9 +51,16 @@ import {
 import { createFileStringExclusively, writeFileStringAtomically } from "./atomicWrite";
 import { makeCanvasTurnHistory, type CanvasTurnCaller } from "./canvasTurnHistory";
 import { requireDesignCanvas } from "./designCanvasAccess";
-import { editDesignFrame, putDesignFrame, validateDesignFrame } from "./designCanvasFrames";
 import type { DesignLayerEditOptions } from "./designCanvasLayers";
 import { readAuthorizedFileBytes } from "./workspace/readAuthorizedFileBytes";
+
+// Lazily load designCanvasFrames (which brings in parse5, postcss, css-select, css-what)
+// so design-canvas HTML/CSS tooling stays off server cold-start (~82 ms saved on boot).
+let designCanvasFramesModulePromise: Promise<typeof import("./designCanvasFrames")> | null = null;
+function loadDesignCanvasFrames(): Promise<typeof import("./designCanvasFrames")> {
+  designCanvasFramesModulePromise ??= import("./designCanvasFrames");
+  return designCanvasFramesModulePromise;
+}
 
 /** The document plus its asset bytes. */
 const MAX_WORK_BYTES = 8 * 1024 * 1024;
@@ -305,13 +312,19 @@ export function makeCanvasLibraryStore(stateDir: string) {
     const metadata = resource.assets ?? [];
     if (new Set(metadata.map((asset) => asset.id)).size !== metadata.length)
       throw new Error("Duplicate canvas asset ID.");
+    const hasAnyFrames = resource.pages.some((page) => page.frames.length > 0);
+    const validateDesignFrame = hasAnyFrames
+      ? (await loadDesignCanvasFrames()).validateDesignFrame
+      : null;
     for (const page of resource.pages) {
       if (
         new Set(page.frames.map((frame) => frame.id)).size !== page.frames.length ||
         new Set(page.comments.map((thread) => thread.id)).size !== page.comments.length
       )
         throw new Error("Duplicate canvas object ID.");
-      page.frames.forEach(validateDesignFrame);
+      if (validateDesignFrame) {
+        page.frames.forEach(validateDesignFrame);
+      }
     }
     return { resource, assets };
   };
@@ -1093,6 +1106,7 @@ export function makeCanvasLibraryStore(stateDir: string) {
       authorize?: () => Promise<void>,
       caller?: CanvasTurnCaller,
     ) => {
+      const { putDesignFrame } = await loadDesignCanvasFrames();
       const { work, result } = await mutate(
         input.workId,
         (current) => {
@@ -1116,6 +1130,7 @@ export function makeCanvasLibraryStore(stateDir: string) {
       caller?: CanvasTurnCaller,
       options?: DesignLayerEditOptions,
     ) => {
+      const { editDesignFrame } = await loadDesignCanvasFrames();
       const { work, result } = await mutate(
         input.workId,
         (current) => {
@@ -1159,8 +1174,9 @@ export function makeCanvasLibraryStore(stateDir: string) {
       };
     },
     /** Undo of frame deletion or creation: exact frames come back with fresh revisions. */
-    restoreFrames: async (input: CanvasRestoreFramesInput, authorize?: () => Promise<void>) =>
-      (
+    restoreFrames: async (input: CanvasRestoreFramesInput, authorize?: () => Promise<void>) => {
+      const { validateDesignFrame } = await loadDesignCanvasFrames();
+      return (
         await mutate(
           input.workId,
           (work) => ({
@@ -1194,7 +1210,8 @@ export function makeCanvasLibraryStore(stateDir: string) {
           }),
           authorize,
         )
-      ).work,
+      ).work;
+    },
     changeComments: async (
       input: CanvasCommentChangeInput,
       author: CanvasCommentAuthor,

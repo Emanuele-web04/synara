@@ -85,7 +85,7 @@ export function EnvironmentActionsSection({
           </IconButton>
         </div>
         {scripts.length === 0 ? (
-          <p className="px-2 pb-1 text-ui-sm leading-snug text-[var(--color-text-foreground-secondary)]">
+          <p className="px-2 pb-1 text-ui-sm leading-snug text-muted-foreground">
             {t("workspace:noProjectActions")}
           </p>
         ) : (
@@ -97,7 +97,7 @@ export function EnvironmentActionsSection({
                 trailing={
                   <>
                     {script.runOnWorktreeCreate ? (
-                      <span className="text-[var(--color-text-foreground-secondary)]">
+                      <span className="text-muted-foreground">
                         {t("workspace:projectActionSetup")}
                       </span>
                     ) : null}

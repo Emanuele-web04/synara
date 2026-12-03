@@ -103,9 +103,7 @@ function EnvironmentUsageAccountRow({
                 <span className="flex flex-col items-end gap-0.5 text-ui-xs leading-none">
                   {summary.rows.map((row) => (
                     <span key={row.id} className="flex items-baseline gap-1.5">
-                      <span className="text-[var(--color-text-foreground-secondary)]">
-                        {row.label}
-                      </span>
+                      <span className="text-muted-foreground">{row.label}</span>
                       <span className="min-w-7 text-right text-[var(--color-text-foreground)]">
                         {row.remainingLabel}
                       </span>
@@ -113,9 +111,7 @@ function EnvironmentUsageAccountRow({
                   ))}
                 </span>
               ) : warning ? null : (
-                <span className="text-ui-xs text-[var(--color-text-foreground-secondary)]">
-                  {summary.statusLabel}
-                </span>
+                <span className="text-ui-xs text-muted-foreground">{summary.statusLabel}</span>
               )}
               <EnvironmentRowChevron />
             </span>

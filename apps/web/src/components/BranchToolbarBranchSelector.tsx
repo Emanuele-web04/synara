@@ -540,7 +540,9 @@ export function BranchToolbarBranchSelector({
     );
   }, []);
 
-  const discardStashFromDialog = useCallback(() => {
+  // Plain function: `runBranchAction` is a new closure every render, so a useCallback here
+  // never kept a stable identity anyway.
+  const discardStashFromDialog = () => {
     const dialog = stashDiscardDialog;
     const api = readNativeApi();
     if (!dialog || !api || isDroppingStash) return;
@@ -557,7 +559,7 @@ export function BranchToolbarBranchSelector({
       },
       { refreshCwds: [dialog.cwd] },
     );
-  }, [isDroppingStash, runBranchAction, stashDiscardDialog]);
+  };
 
   const selectBranch = (branch: GitBranch) => {
     const api = readNativeApi();
@@ -841,7 +843,9 @@ export function BranchToolbarBranchSelector({
             <div className="flex items-center justify-between gap-2">
               <span className="truncate">{itemValue}</span>
               {badge && (
-                <span className="shrink-0 text-ui-xs text-muted-foreground/45">{badge}</span>
+                <span className="shrink-0 text-ui-xs text-[var(--color-text-foreground-tertiary)]">
+                  {badge}
+                </span>
               )}
             </div>
             {currentBranchChangeSummary ? (

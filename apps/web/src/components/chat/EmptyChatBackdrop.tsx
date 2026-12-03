@@ -713,7 +713,7 @@ export function EmptyChatBackdrop(props: { style: EmptyChatBackdropStyle; intens
         gradient = buildGradientField(cols, rows, zones, levels.quietFloor);
         density = new Uint8Array(cols * rows);
       } else {
-        scenePromise ??= loadImage(SCENE_SRC);
+        if (scenePromise == null) scenePromise = loadImage(SCENE_SRC);
         const scene = await scenePromise;
         if (disposed || !scene) return;
         const zones = measureQuietZones(host, container.getBoundingClientRect());

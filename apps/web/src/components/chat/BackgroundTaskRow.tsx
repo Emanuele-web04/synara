@@ -68,7 +68,7 @@ export function BackgroundTaskRow(props: { task: WorkLogBackgroundTask; fontSize
             type="button"
             variant="ghost"
             size="xs"
-            className="shrink-0 text-foreground/80"
+            className="shrink-0 text-muted-foreground"
             onClick={() => onStop(task.taskId)}
             aria-label={t("chat:stopBackgroundTask", { value0: subject })}
           >

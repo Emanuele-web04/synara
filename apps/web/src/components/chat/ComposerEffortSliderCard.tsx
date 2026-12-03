@@ -151,7 +151,7 @@ export function ComposerEffortSliderCard(props: ComposerEffortSliderCardProps) {
                 disabled={!canReset}
                 className={cn(
                   CARD_ICON_BUTTON_CLASS_NAME,
-                  "text-muted-foreground/70 hover:text-[var(--color-text-foreground)]",
+                  "text-[var(--color-text-foreground-tertiary)] hover:text-[var(--color-text-foreground)]",
                 )}
                 onClick={handleReset}
               />
@@ -180,7 +180,7 @@ export function ComposerEffortSliderCard(props: ComposerEffortSliderCardProps) {
         />
       </div>
       {ultrathinkPromptControlled ? (
-        <div className="px-1 pt-1 text-muted-foreground/80 text-ui leading-snug">
+        <div className="px-1 pt-1 text-[var(--color-text-foreground-tertiary)] text-ui leading-snug">
           {t("chat:traitsPicker_removeUltrathink")}
         </div>
       ) : null}

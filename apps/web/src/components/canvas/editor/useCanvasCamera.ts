@@ -162,8 +162,8 @@ export function useCanvasCameraCommands(element: () => HTMLElement | null) {
  * this client has not opened before.
  */
 export function useCanvasViewportCamera({
-  root,
-  world,
+  root: rootRef,
+  world: worldRef,
   pausedWheel,
 }: {
   root: RefObject<HTMLElement | null>;
@@ -176,8 +176,8 @@ export function useCanvasViewportCamera({
 
   useLayoutEffect(() => {
     const apply = (view: DesignViewport) => {
-      const element = root.current;
-      const content = world.current;
+      const element = rootRef.current;
+      const content = worldRef.current;
       if (!element || !content) return;
       content.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`;
       element.style.setProperty("--canvas-x", `${view.x}px`);
@@ -186,10 +186,10 @@ export function useCanvasViewportCamera({
     };
     apply(camera.get());
     return camera.subscribe(apply);
-  }, [camera, root, world]);
+  }, [camera, rootRef, worldRef]);
 
   useEffect(() => {
-    const element = root.current!;
+    const element = rootRef.current!;
     let settle: ReturnType<typeof setTimeout> | undefined;
     // A pinch arrives as ctrl+wheel without the Ctrl key being down; they are told apart.
     let ctrlDown = false;
@@ -236,7 +236,7 @@ export function useCanvasViewportCamera({
       clearTimeout(settle);
       camera.commit();
     };
-  }, [camera, pausedWheel, root]);
+  }, [camera, pausedWheel, rootRef]);
 
   // A page this client has not placed yet: its frames are fitted on the first visit;
   // an empty page centres the origin at 100% and fits once its first frames arrive. It runs
@@ -251,10 +251,12 @@ export function useCanvasViewportCamera({
     until: number;
   } | null>(null);
   const framesRef = useRef(savedFrames);
-  framesRef.current = savedFrames;
+  useLayoutEffect(() => {
+    framesRef.current = savedFrames;
+  });
   useLayoutEffect(() => {
     if (cameraPlaced) return;
-    const element = root.current;
+    const element = rootRef.current;
     if (!element) return;
     const place = () => {
       // A pane that is still opening has no size yet; place the camera once it has one.
@@ -283,13 +285,13 @@ export function useCanvasViewportCamera({
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [cameraPlaced, root, savedFrames, setViewport]);
+  }, [cameraPlaced, rootRef, savedFrames, setViewport]);
 
   // The first fit can land while the canvas is still taking its size: a side pane that is
   // opening, or whose inspector appears once the pane is measured. Until the canvas has kept one
   // size for a moment, and unless the camera was moved meanwhile, each new size fits again.
   useEffect(() => {
-    const element = root.current;
+    const element = rootRef.current;
     if (!element) return;
     const observer = new ResizeObserver(() => {
       const state = settling.current;
@@ -313,5 +315,5 @@ export function useCanvasViewportCamera({
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [camera, root, setViewport]);
+  }, [camera, rootRef, setViewport]);
 }

@@ -100,6 +100,286 @@ describe("deriveSubagentTaskEnds", () => {
   });
 });
 
+const progress = (id: string, toolUseId: string, title: string) =>
+  makeActivity({
+    id,
+    createdAt: "2026-02-23T00:00:01.000Z",
+    kind: "task.progress",
+    summary: "Subagent progress",
+    tone: "info",
+    payload: {
+      taskId: `task-${toolUseId}`,
+      detail: "Running sleep",
+      toolUseId,
+      subagentTitle: title,
+    },
+  });
+
+const collabPayload = (status: string, extra: Record<string, unknown> = {}) => ({
+  itemType: "collab_agent_tool_call",
+  status,
+  title: "Subagent task",
+  data: {
+    toolCallId: "toolu_background",
+    toolName: "Agent",
+    input: { description: "Background job", run_in_background: true },
+    receiverThreadId: "toolu_background",
+    nickname: "Background job",
+    background: true,
+    ...extra,
+  },
+});
+
+const waitPayload = (status: string) => ({
+  itemType: "collab_agent_tool_call",
+  status,
+  data: {
+    item: {
+      type: "collabAgentToolCall",
+      id: "call_wait_1",
+      tool: "wait",
+      status,
+      receiverThreadIds: [],
+      agentsStates: {},
+    },
+  },
+});
+
+const heartbeat = (
+  id: string,
+  createdAt: string,
+  toolUseId: string,
+  toolName: string,
+  elapsedSeconds: number,
+  lastActivityAt?: string,
+) =>
+  makeActivity({
+    id,
+    createdAt,
+    kind: "tool.updated",
+    summary: toolName,
+    payload: {
+      itemType: "mcp_tool_call",
+      title: "MCP tool call",
+      data: { toolUseId, toolName, elapsedSeconds },
+      ...(lastActivityAt ? { lastActivityAt } : {}),
+    },
+  });
+
+const toolRows = (
+  itemType: string,
+  title: string,
+  toolCallId: string,
+  toolName: string,
+  input: Record<string, string>,
+) => [
+  makeActivity({
+    id: `${toolCallId}-start`,
+    createdAt: "2026-11-15T14:52:01.000Z",
+    kind: "tool.started",
+    summary: `${title} started`,
+    payload: { itemType, status: "inProgress", title, data: { toolCallId, toolName } },
+  }),
+  makeActivity({
+    id: `${toolCallId}-input`,
+    createdAt: "2026-11-15T14:52:02.000Z",
+    kind: "tool.updated",
+    summary: title,
+    payload: { itemType, status: "inProgress", title, data: { toolCallId, toolName, input } },
+  }),
+];
+
+const read = (id: string, data: Record<string, Schema.Json>, itemTitle = "Read") =>
+  makeActivity({
+    id,
+    kind: "tool.completed",
+    summary: itemTitle,
+    payload: { itemType: "dynamic_tool_call", title: itemTitle, data },
+  });
+
+// ACP providers (Grok, Devin, Droid, OMP) restart their tool-call ids every
+// turn; the server scopes the runtime item id and marks the raw id as
+// `providerToolCallId`, but activity data still carries the raw `toolCallId`.
+const call = (id: string, turnId: string, sequence: number, kind: string, command: string) =>
+  makeActivity({
+    id,
+    createdAt: `2026-02-23T00:00:${String(sequence).padStart(2, "0")}.000Z`,
+    sequence,
+    turnId,
+    kind,
+    summary: "Ran command",
+    payload: {
+      itemType: "command_execution",
+      title: "Ran command",
+      data: { toolCallId: "call-1", providerToolCallId: "call-1", command },
+    },
+  });
+
+const warning = (id: string, message: string, extra: Record<string, unknown> = {}) =>
+  makeActivity({
+    id,
+    kind: "runtime.warning",
+    summary: "Runtime warning",
+    tone: "info",
+    payload: { message, ...extra },
+  });
+
+const taskListActivity = (
+  id: string,
+  createdAt: string,
+  sequence: number,
+  tasks: Array<{ task: string; status: string }>,
+) =>
+  makeActivity({
+    id,
+    createdAt,
+    sequence,
+    kind: "turn.tasks.updated",
+    summary: "Tasks updated",
+    tone: "info",
+    turnId: "turn-1",
+    payload: { tasks },
+  });
+
+const monitorEvent = (id: string, at: string) =>
+  makeActivity({
+    id,
+    createdAt: at,
+    kind: "runtime.warning",
+    summary: "Monitor event",
+    tone: "info",
+    turnId: "turn-bg",
+    payload: {
+      message: "CI checks: pass",
+      nativeEventType: "monitor_event",
+      data: { type: "system", subtype: "monitor_event", task_id: "monitor-ci", name: "CI" },
+    },
+  });
+
+const turnCompleted = (at: string) =>
+  makeActivity({
+    id: `turn-bg-completed-${at}`,
+    createdAt: at,
+    kind: "turn.completed",
+    summary: "Turn completed",
+    tone: "info",
+    turnId: "turn-bg",
+    payload: { state: "completed" },
+  });
+
+const taskCompleted = (
+  taskId: string,
+  status: string,
+  detail: string,
+  at: string,
+  reconcilesStop = false,
+) =>
+  makeActivity({
+    id: `${taskId}-${status}`,
+    createdAt: at,
+    kind: "task.completed",
+    summary: "Task completed",
+    tone: "info",
+    turnId: "turn-bg",
+    payload: { taskId, status, detail, ...(reconcilesStop ? { reconcilesStop: true } : {}) },
+  });
+
+const taskStarted = (taskId: string, toolUseId: string, at: string) =>
+  makeActivity({
+    id: `${taskId}-started`,
+    createdAt: at,
+    kind: "task.started",
+    summary: "local_bash task started",
+    tone: "info",
+    turnId: "turn-bg",
+    payload: { taskId, taskType: "local_bash", toolUseId, detail: `Run ${taskId}` },
+  });
+
+// Shapes recorded from a real Claude session: the Bash call that launches
+// the task, the "Moved to background" notice, and the task lifecycle.
+const launchCall = (id: string, toolUseId: string, command: string, at: string) =>
+  makeActivity({
+    id,
+    createdAt: at,
+    kind: "tool.completed",
+    summary: "Command run",
+    tone: "tool",
+    turnId: "turn-bg",
+    payload: {
+      itemType: "command_execution",
+      status: "completed",
+      title: "Command run",
+      detail: `Bash: ${command}`,
+      data: {
+        toolCallId: toolUseId,
+        toolName: "Bash",
+        input: { command, description: `Run ${command}`, run_in_background: true },
+      },
+    },
+  });
+
+const unmapped = (id: string, payload: Record<string, unknown>) =>
+  makeActivity({
+    id,
+    kind: "provider.event.unmapped",
+    summary: "item/future/completed",
+    payload: { nativeEventType: "item/future/completed", ...payload },
+  });
+
+const retry = (id: string, attempt: number, error = "overloaded") =>
+  makeActivity({
+    id,
+    kind: "runtime.warning",
+    summary: "Runtime warning",
+    payload: {
+      message: `Request retry ${attempt}/3 in 2s (HTTP 503).`,
+      data: { type: "system", subtype: "api_retry", attempt, max_retries: 3, error },
+    },
+  });
+
+const startupWarning = (name: string, error: string) =>
+  makeActivity({
+    id: name,
+    kind: "runtime.warning",
+    summary: "Runtime warning",
+    payload: {
+      message: `MCP server "${name}" failed to start: ${error}`,
+      data: { name, status: "failed", error },
+    },
+  });
+
+const stderr = (id: string, message: string, nativeEventType?: string) =>
+  makeActivity({
+    id,
+    kind: "runtime.warning",
+    summary: "Runtime warning",
+    payload: { message, ...(nativeEventType ? { nativeEventType } : {}) },
+  });
+
+const utcSecondIso = (second: number) => new Date(Date.UTC(2026, 8, 8, 0, 0, second)).toISOString();
+
+const backgroundNotice = (id: string, tasks: Array<[string, string]>, at: string) =>
+  makeActivity({
+    id,
+    createdAt: at,
+    kind: "runtime.warning",
+    summary: "Moved to background",
+    tone: "info",
+    turnId: "turn-bg",
+    payload: {
+      message: tasks.map(([, description]) => description).join(", "),
+      nativeEventType: "background_tasks_changed",
+      data: {
+        subtype: "background_tasks_changed",
+        tasks: tasks.map(([taskId, description]) => ({
+          task_id: taskId,
+          task_type: "local_bash",
+          description,
+        })),
+      },
+    },
+  });
+
 describe("deriveWorkLogEntries", () => {
   it("keeps a rejected child message visible after the child turn completes", () => {
     const activity = makeActivity({
@@ -750,13 +1030,6 @@ describe("deriveWorkLogEntries", () => {
   });
 
   it("keeps Codex stderr out of the transcript and preserves other providers' warnings", () => {
-    const stderr = (id: string, message: string, nativeEventType?: string) =>
-      makeActivity({
-        id,
-        kind: "runtime.warning",
-        summary: "Runtime warning",
-        payload: { message, ...(nativeEventType ? { nativeEventType } : {}) },
-      });
     const entries = deriveWorkLogEntries(
       [
         stderr("codex-structured-error", "Quota exceeded", "codex.process/stderr"),
@@ -770,16 +1043,6 @@ describe("deriveWorkLogEntries", () => {
   });
 
   it("hides saved Codex MCP startup warnings while keeping failed tool calls", () => {
-    const startupWarning = (name: string, error: string) =>
-      makeActivity({
-        id: name,
-        kind: "runtime.warning",
-        summary: "Runtime warning",
-        payload: {
-          message: `MCP server "${name}" failed to start: ${error}`,
-          data: { name, status: "failed", error },
-        },
-      });
     const entries = deriveWorkLogEntries(
       [
         startupWarning("stripe", mcpOAuthStartupError("stripe")),
@@ -806,16 +1069,6 @@ describe("deriveWorkLogEntries", () => {
   });
 
   it("hides stored Claude warnings the adapter now only logs", () => {
-    const retry = (id: string, attempt: number, error = "overloaded") =>
-      makeActivity({
-        id,
-        kind: "runtime.warning",
-        summary: "Runtime warning",
-        payload: {
-          message: `Request retry ${attempt}/3 in 2s (HTTP 503).`,
-          data: { type: "system", subtype: "api_retry", attempt, max_retries: 3, error },
-        },
-      });
     const entries = deriveWorkLogEntries(
       [
         makeActivity({
@@ -863,13 +1116,6 @@ describe("deriveWorkLogEntries", () => {
   });
 
   it("does not expose unmapped diagnostic data or generic raw tool output as a transcript preview", () => {
-    const unmapped = (id: string, payload: Record<string, unknown>) =>
-      makeActivity({
-        id,
-        kind: "provider.event.unmapped",
-        summary: "item/future/completed",
-        payload: { nativeEventType: "item/future/completed", ...payload },
-      });
     const entries = deriveWorkLogEntries(
       [
         unmapped("unmapped-provider-event", {
@@ -974,106 +1220,13 @@ describe("deriveWorkLogEntries", () => {
   });
 
   describe("background command rows", () => {
-    // Shapes recorded from a real Claude session: the Bash call that launches
-    // the task, the "Moved to background" notice, and the task lifecycle.
-    const launchCall = (id: string, toolUseId: string, command: string, at: string) =>
-      makeActivity({
-        id,
-        createdAt: at,
-        kind: "tool.completed",
-        summary: "Command run",
-        tone: "tool",
-        turnId: "turn-bg",
-        payload: {
-          itemType: "command_execution",
-          status: "completed",
-          title: "Command run",
-          detail: `Bash: ${command}`,
-          data: {
-            toolCallId: toolUseId,
-            toolName: "Bash",
-            input: { command, description: `Run ${command}`, run_in_background: true },
-          },
-        },
-      });
-    const notice = (id: string, tasks: Array<[string, string]>, at: string) =>
-      makeActivity({
-        id,
-        createdAt: at,
-        kind: "runtime.warning",
-        summary: "Moved to background",
-        tone: "info",
-        turnId: "turn-bg",
-        payload: {
-          message: tasks.map(([, description]) => description).join(", "),
-          nativeEventType: "background_tasks_changed",
-          data: {
-            subtype: "background_tasks_changed",
-            tasks: tasks.map(([taskId, description]) => ({
-              task_id: taskId,
-              task_type: "local_bash",
-              description,
-            })),
-          },
-        },
-      });
-    const taskStarted = (taskId: string, toolUseId: string, at: string) =>
-      makeActivity({
-        id: `${taskId}-started`,
-        createdAt: at,
-        kind: "task.started",
-        summary: "local_bash task started",
-        tone: "info",
-        turnId: "turn-bg",
-        payload: { taskId, taskType: "local_bash", toolUseId, detail: `Run ${taskId}` },
-      });
-    const taskCompleted = (
-      taskId: string,
-      status: string,
-      detail: string,
-      at: string,
-      reconcilesStop = false,
-    ) =>
-      makeActivity({
-        id: `${taskId}-${status}`,
-        createdAt: at,
-        kind: "task.completed",
-        summary: "Task completed",
-        tone: "info",
-        turnId: "turn-bg",
-        payload: { taskId, status, detail, ...(reconcilesStop ? { reconcilesStop: true } : {}) },
-      });
-    const turnCompleted = (at: string) =>
-      makeActivity({
-        id: `turn-bg-completed-${at}`,
-        createdAt: at,
-        kind: "turn.completed",
-        summary: "Turn completed",
-        tone: "info",
-        turnId: "turn-bg",
-        payload: { state: "completed" },
-      });
-    const monitorEvent = (id: string, at: string) =>
-      makeActivity({
-        id,
-        createdAt: at,
-        kind: "runtime.warning",
-        summary: "Monitor event",
-        tone: "info",
-        turnId: "turn-bg",
-        payload: {
-          message: "CI checks: pass",
-          nativeEventType: "monitor_event",
-          data: { type: "system", subtype: "monitor_event", task_id: "monitor-ci", name: "CI" },
-        },
-      });
     const options = { visibleTurnIds: new Set([TurnId.makeUnsafe("turn-bg")]) };
 
     it("replaces the launch call and notice with one running row", () => {
       const entries = deriveWorkLogEntries(
         [
           launchCall("launch", "toolu_1", "sleep 20 && echo done", "2026-10-10T00:09:57.641Z"),
-          notice("moved", [["task-1", "Sleep 20 seconds"]], "2026-10-10T00:09:57.642Z"),
+          backgroundNotice("moved", [["task-1", "Sleep 20 seconds"]], "2026-10-10T00:09:57.642Z"),
           taskStarted("task-1", "toolu_1", "2026-10-10T00:09:57.643Z"),
         ],
         undefined,
@@ -1129,7 +1282,7 @@ describe("deriveWorkLogEntries", () => {
       const activities = [
         launchCall("launch-a", "toolu_a", "sleep 4 && echo a", "2026-10-10T00:15:20.000Z"),
         launchCall("launch-b", "toolu_b", "false", "2026-10-10T00:15:20.100Z"),
-        notice(
+        backgroundNotice(
           "moved",
           [
             ["task-a", "a"],
@@ -1162,7 +1315,7 @@ describe("deriveWorkLogEntries", () => {
           launchCall("launch-a", "toolu_a", "sleep 4 && echo a", "2026-10-10T00:15:20.000Z"),
           launchCall("launch-b", "toolu_b", "false", "2026-10-10T00:15:20.100Z"),
           launchCall("launch-c", "toolu_c", "sleep 120 && echo c", "2026-10-10T00:15:20.200Z"),
-          notice(
+          backgroundNotice(
             "moved",
             [
               ["task-a", "a"],
@@ -1229,7 +1382,7 @@ describe("deriveWorkLogEntries", () => {
       const entries = deriveWorkLogEntries(
         [
           launchCall("launch", "toolu_a", "bun run build", "2026-10-10T00:15:20.000Z"),
-          notice("moved", [["task-a", "Build"]], "2026-10-10T00:15:20.100Z"),
+          backgroundNotice("moved", [["task-a", "Build"]], "2026-10-10T00:15:20.100Z"),
           taskStarted("task-a", "toolu_a", "2026-10-10T00:15:20.200Z"),
           turnCompleted("2026-10-10T00:15:21.000Z"),
           makeActivity({
@@ -1261,7 +1414,7 @@ describe("deriveWorkLogEntries", () => {
         const entries = deriveWorkLogEntries(
           [
             launchCall("launch", "toolu_a", "bun run build", "2026-10-10T00:15:20.000Z"),
-            notice("moved", [["task-a", "Build"]], "2026-10-10T00:15:20.100Z"),
+            backgroundNotice("moved", [["task-a", "Build"]], "2026-10-10T00:15:20.100Z"),
             taskStarted("task-a", "toolu_a", "2026-10-10T00:15:20.200Z"),
             turnCompleted("2026-10-10T00:15:21.000Z"),
             makeActivity({
@@ -1368,7 +1521,7 @@ describe("deriveWorkLogEntries", () => {
       const entries = deriveWorkLogEntries(
         [
           launchCall("launch-a", "toolu_a", "bun run dev", "2026-10-10T00:15:20.000Z"),
-          notice("moved", [["task-a", "dev server"]], "2026-10-10T00:15:20.100Z"),
+          backgroundNotice("moved", [["task-a", "dev server"]], "2026-10-10T00:15:20.100Z"),
           taskStarted("task-a", "toolu_a", "2026-10-10T00:15:20.101Z"),
           monitorEvent("monitor-mid-turn", "2026-10-10T00:15:30.000Z"),
           // The agent stops its own server before the turn ends.
@@ -1404,7 +1557,7 @@ describe("deriveWorkLogEntries", () => {
     it("anchors the row at the notice when the launching call is not visible", () => {
       const entries = deriveWorkLogEntries(
         [
-          notice("moved", [["task-1", "Build docs"]], "2026-10-10T00:09:57.642Z"),
+          backgroundNotice("moved", [["task-1", "Build docs"]], "2026-10-10T00:09:57.642Z"),
           taskStarted("task-1", "toolu_hidden", "2026-10-10T00:09:57.643Z"),
         ],
         undefined,
@@ -1421,7 +1574,7 @@ describe("deriveWorkLogEntries", () => {
         const entries = deriveWorkLogEntries(
           [
             launchCall("launch", "toolu_1", "sleep 20", "2026-10-10T00:09:57.641Z"),
-            notice("moved", [["task-1", "Sleep"]], "2026-10-10T00:09:57.642Z"),
+            backgroundNotice("moved", [["task-1", "Sleep"]], "2026-10-10T00:09:57.642Z"),
             taskStarted("task-1", "toolu_1", "2026-10-10T00:09:57.643Z"),
             makeActivity({
               id: "launch-agent",
@@ -1633,22 +1786,6 @@ describe("deriveWorkLogEntries", () => {
   );
 
   it("collapses task-list snapshots into one progressing row per turn", () => {
-    const taskListActivity = (
-      id: string,
-      createdAt: string,
-      sequence: number,
-      tasks: Array<{ task: string; status: string }>,
-    ) =>
-      makeActivity({
-        id,
-        createdAt,
-        sequence,
-        kind: "turn.tasks.updated",
-        summary: "Tasks updated",
-        tone: "info",
-        turnId: "turn-1",
-        payload: { tasks },
-      });
     const activities: OrchestrationThreadActivity[] = [
       taskListActivity("tasks-1", "2026-02-23T00:00:01.000Z", 1, [
         { task: "Implement inline editing", status: "inProgress" },
@@ -2365,14 +2502,6 @@ describe("deriveWorkLogEntries", () => {
   });
 
   it("omits persisted Codex diagnostic noise while retaining errors and retry notices", () => {
-    const warning = (id: string, message: string, extra: Record<string, unknown> = {}) =>
-      makeActivity({
-        id,
-        kind: "runtime.warning",
-        summary: "Runtime warning",
-        tone: "info",
-        payload: { message, ...extra },
-      });
     const noise = diagnostic("WARN", { message: "ignoring interface.icon_small" });
     const entries = deriveWorkLogEntries(
       [
@@ -2931,7 +3060,6 @@ describe("deriveWorkLogEntries", () => {
     (_state, terminalKind, terminalTone) => {
       const oldTurn = TurnId.makeUnsafe("turn-1");
       const activeTurn = TurnId.makeUnsafe("turn-2");
-      const at = (second: number) => new Date(Date.UTC(2026, 8, 8, 0, 0, second)).toISOString();
       const tool = (
         id: string,
         second: number,
@@ -2940,7 +3068,7 @@ describe("deriveWorkLogEntries", () => {
       ) =>
         makeActivity({
           id,
-          createdAt: at(second),
+          createdAt: utcSecondIso(second),
           sequence: second,
           kind,
           ...(turnId !== null ? { turnId } : {}),
@@ -2951,7 +3079,7 @@ describe("deriveWorkLogEntries", () => {
         tool("tool-start", 1, "tool.started", oldTurn),
         makeActivity({
           id: "turn-terminal",
-          createdAt: at(2),
+          createdAt: utcSecondIso(2),
           sequence: 2,
           turnId: oldTurn,
           kind: terminalKind,
@@ -2962,49 +3090,32 @@ describe("deriveWorkLogEntries", () => {
         // Some provider updates omit ownership; retain the latest known turn.
         tool("tool-turnless-progress", 5, "tool.updated", null),
       ];
-      const options = { activeTurnId: activeTurn, activeTurnStartedAt: at(3) };
+      const options = { activeTurnId: activeTurn, activeTurnStartedAt: utcSecondIso(3) };
       const findTool = (input: OrchestrationThreadActivity[]) =>
         deriveWorkLogEntries(input, undefined, options).find((entry) => entry.id === "tool-start");
       const running = findTool(activities);
       expect(running).toMatchObject({
         id: "tool-start",
-        createdAt: at(1),
+        createdAt: utcSecondIso(1),
         sequence: 1,
         turnId: activeTurn,
         toolStatus: "running",
-        liveActivity: { state: "running_tool", lastActivityAt: at(5) },
+        liveActivity: { state: "running_tool", lastActivityAt: utcSecondIso(5) },
       });
 
       const completed = findTool([...activities, tool("tool-complete", 6, "tool.completed", null)]);
       expect(completed).toMatchObject({
         id: "tool-start",
-        createdAt: at(1),
+        createdAt: utcSecondIso(1),
         sequence: 1,
         turnId: activeTurn,
         toolStatus: "completed",
-        liveActivity: { state: "completed", lastActivityAt: at(6) },
+        liveActivity: { state: "completed", lastActivityAt: utcSecondIso(6) },
       });
     },
   );
 
   it("keeps per-turn provider tool ids from merging calls of different turns", () => {
-    // ACP providers (Grok, Devin, Droid, OMP) restart their tool-call ids every
-    // turn; the server scopes the runtime item id and marks the raw id as
-    // `providerToolCallId`, but activity data still carries the raw `toolCallId`.
-    const call = (id: string, turnId: string, sequence: number, kind: string, command: string) =>
-      makeActivity({
-        id,
-        createdAt: `2026-02-23T00:00:${String(sequence).padStart(2, "0")}.000Z`,
-        sequence,
-        turnId,
-        kind,
-        summary: "Ran command",
-        payload: {
-          itemType: "command_execution",
-          title: "Ran command",
-          data: { toolCallId: "call-1", providerToolCallId: "call-1", command },
-        },
-      });
     const entries = deriveWorkLogEntries(
       [
         call("turn-1-start", "turn-1", 1, "tool.started", "ls"),
@@ -4246,13 +4357,6 @@ describe("deriveWorkLogEntries", () => {
   });
 
   it("extracts read targets from rawInput, ACP locations and root-level names, but not arbitrary rawOutput strings", () => {
-    const read = (id: string, data: Record<string, Schema.Json>, itemTitle = "Read") =>
-      makeActivity({
-        id,
-        kind: "tool.completed",
-        summary: itemTitle,
-        payload: { itemType: "dynamic_tool_call", title: itemTitle, data },
-      });
     const entriesById = new Map(
       deriveWorkLogEntries(
         [
@@ -4504,48 +4608,6 @@ describe("deriveWorkLogEntries", () => {
   });
 
   describe("Claude tool heartbeats", () => {
-    const toolRows = (
-      itemType: string,
-      title: string,
-      toolCallId: string,
-      toolName: string,
-      input: Record<string, string>,
-    ) => [
-      makeActivity({
-        id: `${toolCallId}-start`,
-        createdAt: "2026-11-15T14:52:01.000Z",
-        kind: "tool.started",
-        summary: `${title} started`,
-        payload: { itemType, status: "inProgress", title, data: { toolCallId, toolName } },
-      }),
-      makeActivity({
-        id: `${toolCallId}-input`,
-        createdAt: "2026-11-15T14:52:02.000Z",
-        kind: "tool.updated",
-        summary: title,
-        payload: { itemType, status: "inProgress", title, data: { toolCallId, toolName, input } },
-      }),
-    ];
-    const heartbeat = (
-      id: string,
-      createdAt: string,
-      toolUseId: string,
-      toolName: string,
-      elapsedSeconds: number,
-      lastActivityAt?: string,
-    ) =>
-      makeActivity({
-        id,
-        createdAt,
-        kind: "tool.updated",
-        summary: toolName,
-        payload: {
-          itemType: "mcp_tool_call",
-          title: "MCP tool call",
-          data: { toolUseId, toolName, elapsedSeconds },
-          ...(lastActivityAt ? { lastActivityAt } : {}),
-        },
-      });
     const command = () =>
       toolRows("command_execution", "Command run", "bash-call", "Bash", {
         command: "until [ -f done ]; do sleep 10; done && gh pr checks 2156",
@@ -5451,20 +5513,6 @@ describe("deriveWorkLogEntries", () => {
   });
 
   it("folds Codex wait and subagent-settled collab calls into subagent state", () => {
-    const waitPayload = (status: string) => ({
-      itemType: "collab_agent_tool_call",
-      status,
-      data: {
-        item: {
-          type: "collabAgentToolCall",
-          id: "call_wait_1",
-          tool: "wait",
-          status,
-          receiverThreadIds: [],
-          agentsStates: {},
-        },
-      },
-    });
     const activities: OrchestrationThreadActivity[] = [
       makeActivity({
         id: "wait-start",
@@ -5489,20 +5537,6 @@ describe("deriveWorkLogEntries", () => {
   });
 
   it("takes a background subagent's late final state over its launch completion", () => {
-    const collabPayload = (status: string, extra: Record<string, unknown> = {}) => ({
-      itemType: "collab_agent_tool_call",
-      status,
-      title: "Subagent task",
-      data: {
-        toolCallId: "toolu_background",
-        toolName: "Agent",
-        input: { description: "Background job", run_in_background: true },
-        receiverThreadId: "toolu_background",
-        nickname: "Background job",
-        background: true,
-        ...extra,
-      },
-    });
     const entries = deriveWorkLogEntries(
       [
         makeActivity({
@@ -5533,20 +5567,6 @@ describe("deriveWorkLogEntries", () => {
   });
 
   it("records a subagent's final outcome on its progress rows", () => {
-    const progress = (id: string, toolUseId: string, title: string) =>
-      makeActivity({
-        id,
-        createdAt: "2026-02-23T00:00:01.000Z",
-        kind: "task.progress",
-        summary: "Subagent progress",
-        tone: "info",
-        payload: {
-          taskId: `task-${toolUseId}`,
-          detail: "Running sleep",
-          toolUseId,
-          subagentTitle: title,
-        },
-      });
     const activities: OrchestrationThreadActivity[] = [
       progress("progress-stopped", "toolu_stopped", "Waiter A"),
       progress("progress-failed", "toolu_failed", "Waiter B"),
@@ -5961,6 +5981,31 @@ describe("deriveWorkLogEntries", () => {
   });
 });
 
+const tool = (id: string, turnId: TurnId, createdAt: string, sequence: number) => ({
+  id,
+  turnId,
+  sequence,
+  createdAt: `2026-10-09T19:49:${createdAt}Z`,
+  tone: "tool" as const,
+  label: id,
+});
+
+const message = (
+  id: string,
+  role: "user" | "assistant",
+  turnId: TurnId,
+  createdAt: string,
+): ChatMessage => ({
+  id: MessageId.makeUnsafe(id),
+  role,
+  text: id,
+  turnId,
+  createdAt: `2026-10-09T19:49:${createdAt}Z`,
+  streaming: false,
+});
+
+const octoberEighthAt = (time: string) => `2026-10-08T${time}Z`;
+
 describe("deriveTimelineEntries", () => {
   it.each(["adjacent", "reply-between", "different-outcome"] as const)(
     "preserves Monitor wake boundaries while avoiding a duplicate terminal notice: %s",
@@ -6125,14 +6170,13 @@ describe("deriveTimelineEntries", () => {
     // lower although the row is the latest one of the block.
     const questionTurnId = TurnId.makeUnsafe("question-turn");
     const backgroundTurnId = TurnId.makeUnsafe("background-subagent-turn");
-    const at = (time: string) => `2026-10-08T${time}Z`;
     const entries = deriveTimelineEntries(
       [
         {
           id: MessageId.makeUnsafe("request"),
           role: "user",
           text: "Do steps 8 and 9",
-          createdAt: at("09:40:09.000"),
+          createdAt: octoberEighthAt("09:40:09.000"),
           streaming: false,
         },
         {
@@ -6140,7 +6184,7 @@ describe("deriveTimelineEntries", () => {
           role: "assistant",
           turnId: questionTurnId,
           text: "Starting step 8",
-          createdAt: at("09:42:23.000"),
+          createdAt: octoberEighthAt("09:42:23.000"),
           streaming: false,
         },
         {
@@ -6148,7 +6192,7 @@ describe("deriveTimelineEntries", () => {
           role: "assistant",
           turnId: backgroundTurnId,
           text: "Steps 8 and 9 are done",
-          createdAt: at("09:57:07.000"),
+          createdAt: octoberEighthAt("09:57:07.000"),
           streaming: false,
         },
       ],
@@ -6157,7 +6201,7 @@ describe("deriveTimelineEntries", () => {
         {
           id: "question",
           turnId: questionTurnId,
-          createdAt: at("09:40:20.239"),
+          createdAt: octoberEighthAt("09:40:20.239"),
           sequence: 155_732,
           tone: "info",
           label: "Asked a question",
@@ -6165,7 +6209,7 @@ describe("deriveTimelineEntries", () => {
         {
           id: "answer",
           turnId: questionTurnId,
-          createdAt: at("09:40:48.588"),
+          createdAt: octoberEighthAt("09:40:48.588"),
           sequence: 155_739,
           tone: "info",
           label: "Answered",
@@ -6173,7 +6217,7 @@ describe("deriveTimelineEntries", () => {
         {
           id: "tool",
           turnId: questionTurnId,
-          createdAt: at("09:44:00.000"),
+          createdAt: octoberEighthAt("09:44:00.000"),
           sequence: 156_000,
           tone: "tool",
           label: "Ran command",
@@ -6181,7 +6225,7 @@ describe("deriveTimelineEntries", () => {
         {
           id: "checkpoint-baseline-skipped",
           turnId: backgroundTurnId,
-          createdAt: at("09:57:12.611"),
+          createdAt: octoberEighthAt("09:57:12.611"),
           sequence: 145_293,
           tone: "info",
           label: "Checkpoint baseline unavailable for this turn",
@@ -6350,27 +6394,6 @@ describe("deriveTimelineEntries", () => {
     const turn1 = TurnId.makeUnsafe("turn-1");
     const turn2 = TurnId.makeUnsafe("turn-2");
     const turn3 = TurnId.makeUnsafe("turn-3");
-    const message = (
-      id: string,
-      role: "user" | "assistant",
-      turnId: TurnId,
-      createdAt: string,
-    ): ChatMessage => ({
-      id: MessageId.makeUnsafe(id),
-      role,
-      text: id,
-      turnId,
-      createdAt: `2026-10-09T19:49:${createdAt}Z`,
-      streaming: false,
-    });
-    const tool = (id: string, turnId: TurnId, createdAt: string, sequence: number) => ({
-      id,
-      turnId,
-      sequence,
-      createdAt: `2026-10-09T19:49:${createdAt}Z`,
-      tone: "tool" as const,
-      label: id,
-    });
     const entries = deriveTimelineEntries(
       [
         message("request-1", "user", turn1, "02.121"),

@@ -203,7 +203,7 @@ export function ChatPaneKeepAliveProvider({ children }: { children: ReactNode })
       release: (pane) => {
         // Runs before React removes the surface's DOM, so the host is still attached and
         // can be moved out intact for the next slot to pick up.
-        pane.scrollOffsets ??= captureScrollOffsets(pane.host);
+        if (pane.scrollOffsets == null) pane.scrollOffsets = captureScrollOffsets(pane.host);
         const activeElement = document.activeElement;
         if (activeElement instanceof HTMLElement && pane.host.contains(activeElement)) {
           const currentSelection = document.getSelection();

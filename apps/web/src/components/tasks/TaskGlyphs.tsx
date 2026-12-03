@@ -13,13 +13,16 @@ import type { TaskStatusKind } from "./tasks.logic";
 // One row per status: the glyph's ink, and the pill classes for statuses that name an
 // agent's activity (nothing for plain or done to-dos, which have no chip).
 const STATUS_TONE: Record<TaskStatusKind, { glyph: string; chip?: string }> = {
-  todo: { glyph: "text-muted-foreground/55" },
-  starting: { glyph: "text-muted-foreground/70", chip: "bg-muted text-muted-foreground" },
+  todo: { glyph: "text-[var(--color-text-foreground-tertiary)]" },
+  starting: {
+    glyph: "text-[var(--color-text-foreground-tertiary)]",
+    chip: "bg-muted text-muted-foreground",
+  },
   running: { glyph: "text-info", chip: "bg-info/12 text-info" },
   needs: { glyph: "text-warning", chip: "bg-warning/14 text-warning" },
   review: { glyph: "text-status-merged", chip: "bg-status-merged/14 text-status-merged" },
   stopped: { glyph: "text-status-failure", chip: "bg-status-failure/12 text-status-failure" },
-  done: { glyph: "text-muted-foreground/60" },
+  done: { glyph: "text-[var(--color-text-foreground-tertiary)]" },
 };
 
 /** The pill naming what a delegated agent is doing; nothing for plain or done to-dos. */
@@ -146,7 +149,7 @@ export function TaskPriorityGlyph({
     return (
       <svg
         viewBox="0 0 16 16"
-        className={cn("size-3.5 shrink-0 text-muted-foreground/45", className)}
+        className={cn("size-3.5 shrink-0 text-[var(--color-text-foreground-tertiary)]", className)}
         aria-hidden
       >
         <path

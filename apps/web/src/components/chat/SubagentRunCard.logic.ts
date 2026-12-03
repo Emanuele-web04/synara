@@ -421,7 +421,7 @@ export function firstLinePreview(text: string | null | undefined): string | null
         .replace(/\s+/g, " ")
         .trim(),
     )
-    .find((candidate) => candidate.length > 0 && !/^```/.test(candidate));
+    .find((candidate) => candidate.length > 0 && !candidate.startsWith("```"));
   if (!line) {
     return null;
   }
