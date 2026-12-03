@@ -36,7 +36,12 @@ import { SearchInput } from "../../ui/search-input";
 import { Switch } from "../../ui/switch";
 import { Popover, PopoverPopup, PopoverTrigger } from "../../ui/popover";
 import { ComposerPickerMenuPopup } from "../ComposerPickerMenuPopup";
-import { branchMatchesFilter, formatBranchDate, formatBranchDateFull } from "./branchFilterList";
+import {
+  branchMatchesFilter,
+  formatBranchDate,
+  formatBranchDateFull,
+  sortBranchesForHistory,
+} from "./branchFilterList";
 
 export interface GitWorktreeOption {
   path: string;
@@ -98,6 +103,8 @@ export function GitHistoryToolbar(props: {
   hiddenWorktreeCount: number;
   /** Local branches, plus remote branches while "Show remote branches" is on. */
   candidateBranches: ReadonlyArray<GitBranch>;
+  /** The repository default branch, used to order and label the branch list. */
+  defaultBranch: string | null;
   /** The ref names the graph walks; every branch not in this set is off. */
   selectedBranches: readonly string[];
   /** Swatch colour per branch, the colour of its lane in the graph. */
@@ -176,6 +183,7 @@ export function GitHistoryToolbar(props: {
       <div className="flex min-w-0 items-center gap-1">
         <BranchScopePopover
           branches={props.candidateBranches}
+          defaultBranch={props.defaultBranch}
           selectedBranches={props.selectedBranches}
           selectedSet={selectedSet}
           branchColors={props.branchColors}
@@ -322,6 +330,28 @@ export function GitHistoryToolbar(props: {
 }
 
 /**
+ * Short status word and hover explanation per merge hint. `unknown` has no badge: a missing
+ * or capped check should read as "no information", not as a claim about the branch.
+ */
+const MERGE_STATE_BADGES = {
+  merged: {
+    labelKey: "git:historyMergeStateMerged",
+    titleKey: "git:historyMergeStateMergedHint",
+    className: "text-[var(--color-status-merged)]",
+  },
+  "rebase-merged": {
+    labelKey: "git:historyMergeStateRebaseMerged",
+    titleKey: "git:historyMergeStateRebaseMergedHint",
+    className: "text-[var(--color-status-merged)]",
+  },
+  unmerged: {
+    labelKey: "git:historyMergeStateUnmerged",
+    titleKey: "git:historyMergeStateUnmergedHint",
+    className: "text-muted-foreground",
+  },
+} as const;
+
+/**
  * The branch scope: one trigger that names what the graph walks (the first selected branch,
  * "+N" for the rest, and their lane colours), opening the list where branches are toggled.
  * It replaces the chip bar and the count/reset line, which took two rows of the pane.
@@ -332,6 +362,7 @@ export function GitHistoryToolbar(props: {
  */
 function BranchScopePopover(props: {
   branches: ReadonlyArray<GitBranch>;
+  defaultBranch: string | null;
   selectedBranches: readonly string[];
   selectedSet: ReadonlySet<string>;
   branchColors: ReadonlyMap<string, string>;
@@ -355,15 +386,29 @@ function BranchScopePopover(props: {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const sections = useMemo(() => {
-    const rows = props.branches
+    const rows = sortBranchesForHistory(props.branches, props.defaultBranch)
       .filter((branch) => branchMatchesFilter(branch.name, filter))
-      .map((branch) => ({
-        branch,
-        date: formatBranchDate(branch.lastCommitAt, props.timestampFormat, formatLocale),
-        // The compact label matches the commit rows, so the row's hover title carries the
-        // exact date.
-        fullDate: formatBranchDateFull(branch.lastCommitAt, formatLocale),
-      }));
+      .map((branch) => {
+        const mergeState = branch.mergeState;
+        const isDefaultBranch =
+          branch.isDefault ||
+          branch.name === props.defaultBranch ||
+          (branch.isRemote === true &&
+            props.defaultBranch !== null &&
+            branch.name.endsWith(`/${props.defaultBranch}`));
+        const badge =
+          mergeState !== undefined && mergeState !== "unknown" && !isDefaultBranch
+            ? MERGE_STATE_BADGES[mergeState]
+            : null;
+        return {
+          branch,
+          badge,
+          date: formatBranchDate(branch.lastCommitAt, props.timestampFormat, formatLocale),
+          // The compact label matches the commit rows, so the row's hover title carries the
+          // exact date.
+          fullDate: formatBranchDateFull(branch.lastCommitAt, formatLocale),
+        };
+      });
     return [
       {
         key: "local",
@@ -376,7 +421,7 @@ function BranchScopePopover(props: {
         rows: rows.filter((row) => row.branch.isRemote === true),
       },
     ].filter((section) => section.rows.length > 0);
-  }, [props.branches, props.timestampFormat, filter, formatLocale, t]);
+  }, [props.branches, props.defaultBranch, props.timestampFormat, filter, formatLocale, t]);
 
   const primaryName = props.selectedBranches[0] ?? null;
   const primaryBranch = primaryName
@@ -467,7 +512,7 @@ function BranchScopePopover(props: {
               <span className="px-1.5 pt-1.5 pb-1 text-ui-2xs font-medium tracking-wide text-muted-foreground uppercase">
                 {section.label}
               </span>
-              {section.rows.map(({ branch, date, fullDate }) => {
+              {section.rows.map(({ branch, badge, date, fullDate }) => {
                 const selected = props.selectedSet.has(branch.name);
                 const color = props.branchColors.get(branch.name);
                 return (
@@ -498,6 +543,14 @@ function BranchScopePopover(props: {
                       {branch.current ? (
                         <span className="shrink-0 text-ui-2xs font-semibold text-[var(--color-status-open)]">
                           {t("git:historyHeadBadge")}
+                        </span>
+                      ) : null}
+                      {badge ? (
+                        <span
+                          title={t(badge.titleKey)}
+                          className={cn("shrink-0 text-ui-2xs font-medium", badge.className)}
+                        >
+                          {t(badge.labelKey)}
                         </span>
                       ) : null}
                       {props.droppedBranch === branch.name ? (

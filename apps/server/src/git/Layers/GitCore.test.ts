@@ -2,6 +2,7 @@
 // Purpose: Exercises GitCore repository operations, branch/worktree flows, and status summaries.
 // Layer: Server Git service tests
 // Depends on: Effect test layers plus real temporary Git repositories.
+import { execFileSync } from "node:child_process";
 import * as fsSync from "node:fs";
 import { existsSync } from "node:fs";
 import os from "node:os";
@@ -1296,6 +1297,258 @@ it.layer(TestLayer)("git integration", (it) => {
         expect(remoteBranch?.lastCommitAt).toBe("2038-01-01T00:00:00Z");
         // Different dates prove each branch reads its own row, not one shared value.
         expect(localBranch?.lastCommitAt).not.toBe(remoteBranch?.lastCommitAt);
+      }),
+    );
+
+    it.effect("adds merge hints only when includeMergeState is set", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* initRepoWithCommit(tmp);
+        const defaultBranch = yield* currentBranchName(tmp);
+
+        yield* (yield* GitCore).createBranch({ cwd: tmp, branch: "feature/merged" });
+        yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: "feature/merged" });
+        yield* commitWithDate(
+          tmp,
+          "merged.txt",
+          "merged change\n",
+          "Thu, 1 Jan 2037 00:00:00 +0000",
+          "merged work",
+        );
+        yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: defaultBranch });
+        yield* git(tmp, ["merge", "--no-ff", "-m", "merge feature", "feature/merged"]);
+
+        yield* (yield* GitCore).createBranch({ cwd: tmp, branch: "feature/rebased" });
+        yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: "feature/rebased" });
+        yield* commitWithDate(
+          tmp,
+          "rebased.txt",
+          "rebased change\n",
+          "Fri, 1 Jan 2037 00:00:00 +0000",
+          "rebased work",
+        );
+        const rebasedSha = yield* git(tmp, ["rev-parse", "HEAD"]);
+        yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: defaultBranch });
+        // A cherry-pick proves the branch's patch is already on the default branch without
+        // making the branch tip an ancestor, which is the rebase-merged shape.
+        yield* git(tmp, ["cherry-pick", rebasedSha]);
+
+        yield* (yield* GitCore).createBranch({ cwd: tmp, branch: "feature/unmerged" });
+        yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: "feature/unmerged" });
+        yield* commitWithDate(
+          tmp,
+          "unmerged.txt",
+          "unmerged change\n",
+          "Sat, 1 Jan 2037 00:00:00 +0000",
+          "unmerged work",
+        );
+
+        const withoutHints = yield* (yield* GitCore).listBranches({ cwd: tmp });
+        expect(withoutHints.branches.every((branch) => branch.mergeState === undefined)).toBe(true);
+
+        const result = yield* (yield* GitCore).listBranches({
+          cwd: tmp,
+          includeMergeState: true,
+        });
+        const stateOf = (name: string) =>
+          result.branches.find((branch) => branch.name === name)?.mergeState;
+
+        expect(stateOf(defaultBranch)).toBe("merged");
+        expect(stateOf("feature/merged")).toBe("merged");
+        expect(stateOf("feature/rebased")).toBe("rebase-merged");
+        expect(stateOf("feature/unmerged")).toBe("unmerged");
+      }),
+    );
+
+    it.effect("reads merge state for fetched remote branches", () =>
+      Effect.gen(function* () {
+        const remote = yield* makeTmpDir();
+        const tmp = yield* makeTmpDir();
+
+        yield* git(remote, ["init", "--bare"]);
+        yield* initRepoWithCommit(tmp);
+        const defaultBranch = yield* currentBranchName(tmp);
+        yield* git(tmp, ["remote", "add", "origin", remote]);
+        yield* git(tmp, ["push", "-u", "origin", defaultBranch]);
+
+        yield* git(tmp, ["checkout", "-b", "feature/remote-merged"]);
+        yield* commitWithDate(
+          tmp,
+          "remote-merged.txt",
+          "remote merged\n",
+          "Thu, 1 Jan 2037 00:00:00 +0000",
+          "remote merged work",
+        );
+        yield* git(tmp, ["push", "-u", "origin", "feature/remote-merged"]);
+        yield* git(tmp, ["checkout", defaultBranch]);
+        yield* git(tmp, ["merge", "--no-ff", "-m", "merge remote", "feature/remote-merged"]);
+        yield* git(tmp, ["push", "origin", defaultBranch]);
+
+        yield* git(tmp, ["checkout", "-b", "feature/remote-unmerged"]);
+        yield* commitWithDate(
+          tmp,
+          "remote-unmerged.txt",
+          "remote unmerged\n",
+          "Fri, 1 Jan 2037 00:00:00 +0000",
+          "remote unmerged work",
+        );
+        yield* git(tmp, ["push", "-u", "origin", "feature/remote-unmerged"]);
+        yield* git(tmp, ["checkout", defaultBranch]);
+        yield* git(tmp, ["branch", "-D", "feature/remote-merged", "feature/remote-unmerged"]);
+
+        const result = yield* (yield* GitCore).listBranches({
+          cwd: tmp,
+          includeMergeState: true,
+        });
+        const stateOf = (name: string) =>
+          result.branches.find((branch) => branch.name === name)?.mergeState;
+
+        expect(stateOf("origin/feature/remote-merged")).toBe("merged");
+        expect(stateOf("origin/feature/remote-unmerged")).toBe("unmerged");
+      }),
+    );
+
+    it.effect("labels unmerged branches past the legacy forty-branch bound", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* initRepoWithCommit(tmp);
+        const defaultBranch = yield* currentBranchName(tmp);
+
+        yield* (yield* GitCore).createBranch({ cwd: tmp, branch: "feature/topic-base" });
+        yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: "feature/topic-base" });
+        yield* commitWithDate(
+          tmp,
+          "topic.txt",
+          "topic change\n",
+          "Thu, 1 Jan 2037 00:00:00 +0000",
+          "topic work",
+        );
+        // Forty-five more refs on the same unmerged commit: the previous fixed bound of
+        // forty would have left the tail of this list unlabelled.
+        const topicBranches = Array.from(
+          { length: 45 },
+          (_value, index) => `feature/topic-${String(index).padStart(2, "0")}`,
+        );
+        yield* Effect.forEach(topicBranches, (name) => git(tmp, ["branch", name]), {
+          discard: true,
+        });
+
+        const result = yield* (yield* GitCore).listBranches({
+          cwd: tmp,
+          includeMergeState: true,
+        });
+        const stateOf = (name: string) =>
+          result.branches.find((branch) => branch.name === name)?.mergeState;
+
+        expect(stateOf(defaultBranch)).toBe("merged");
+        for (const name of ["feature/topic-base", ...topicBranches]) {
+          expect(stateOf(name)).toBe("unmerged");
+        }
+      }),
+    );
+
+    // README supports Git 2.29, which has no ahead-behind atom, so a shim that rejects the
+    // atom runs one repository through the older ancestry plus `git cherry` read.
+    it.effect.skipIf(process.platform === "win32")(
+      "falls back to the ancestry read when Git lacks ahead-behind",
+      () =>
+        Effect.gen(function* () {
+          const tmp = yield* makeTmpDir();
+          yield* initRepoWithCommit(tmp);
+          const defaultBranch = yield* currentBranchName(tmp);
+
+          yield* (yield* GitCore).createBranch({ cwd: tmp, branch: "feature/merged-in" });
+          yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: "feature/merged-in" });
+          yield* commitWithDate(
+            tmp,
+            "merged-in.txt",
+            "merged in\n",
+            "Thu, 1 Jan 2037 00:00:00 +0000",
+            "merged in work",
+          );
+          yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: defaultBranch });
+          yield* git(tmp, ["merge", "--no-ff", "-m", "merge feature", "feature/merged-in"]);
+
+          yield* (yield* GitCore).createBranch({ cwd: tmp, branch: "feature/still-open" });
+          yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: "feature/still-open" });
+          yield* commitWithDate(
+            tmp,
+            "still-open.txt",
+            "still open\n",
+            "Fri, 1 Jan 2037 00:00:00 +0000",
+            "still open work",
+          );
+
+          const realGit = execFileSync("sh", ["-c", "command -v git"], {
+            encoding: "utf8",
+          }).trim();
+          const shimDir = yield* makeTmpDir();
+          yield* Effect.promise(() =>
+            fs.writeFile(
+              path.join(shimDir, "git"),
+              [
+                "#!/bin/sh",
+                'for arg in "$@"; do',
+                '  case "$arg" in',
+                `    *ahead-behind*) echo rejected >> "${shimDir}/rejected"; echo "fatal: unknown field name: ahead-behind" >&2; exit 128 ;;`,
+                "  esac",
+                "done",
+                `exec "${realGit}" "$@"`,
+                "",
+              ].join("\n"),
+              { mode: 0o755 },
+            ),
+          );
+          const originalPath = process.env.PATH;
+          process.env.PATH = [shimDir, originalPath ?? ""].filter(Boolean).join(path.delimiter);
+
+          const result = yield* (yield* GitCore)
+            .listBranches({ cwd: tmp, includeMergeState: true })
+            .pipe(
+              Effect.ensuring(
+                Effect.sync(() => {
+                  if (originalPath === undefined) delete process.env.PATH;
+                  else process.env.PATH = originalPath;
+                }),
+              ),
+            );
+          const stateOf = (name: string) =>
+            result.branches.find((branch) => branch.name === name)?.mergeState;
+
+          expect(stateOf(defaultBranch)).toBe("merged");
+          expect(stateOf("feature/merged-in")).toBe("merged");
+          expect(stateOf("feature/still-open")).toBe("unmerged");
+          // Proves the run went through the shim instead of the ahead-behind atom.
+          expect(existsSync(path.join(shimDir, "rejected"))).toBe(true);
+        }),
+    );
+
+    it.effect("leaves a branch too far ahead to prove without a hint", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* initRepoWithCommit(tmp);
+        const defaultBranch = yield* currentBranchName(tmp);
+
+        // Empty plumbing commits reach the ahead limit without paying for a checkout and
+        // a file write per commit.
+        const tree = yield* git(tmp, ["rev-parse", `${defaultBranch}^{tree}`]);
+        let parent = yield* git(tmp, ["rev-parse", defaultBranch]);
+        for (let index = 0; index < 205; index += 1) {
+          parent = yield* git(tmp, ["commit-tree", tree, "-p", parent, "-m", `long ${index}`]);
+        }
+        yield* git(tmp, ["update-ref", "refs/heads/feature/diverged", parent]);
+
+        // Proving a long unique history patch-equivalent costs seconds per branch, so the
+        // hint stops at the ahead limit instead of running `git cherry` for it.
+        const result = yield* (yield* GitCore).listBranches({
+          cwd: tmp,
+          includeMergeState: true,
+        });
+        const stateOf = (name: string) =>
+          result.branches.find((branch) => branch.name === name)?.mergeState;
+
+        expect(stateOf(defaultBranch)).toBe("merged");
+        expect(stateOf("feature/diverged")).toBe("unknown");
       }),
     );
   });

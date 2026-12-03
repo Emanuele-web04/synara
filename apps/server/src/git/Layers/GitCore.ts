@@ -35,6 +35,7 @@ import {
   GIT_READ_FILE_AT_REV_MAX_BYTES,
   type GitBlameLineResult,
   type GitBranch,
+  type GitBranchMergeState,
   type GitRecentCommit,
 } from "@synara/contracts";
 import { isTemporaryWorktreeBranch } from "@synara/shared/git";
@@ -376,6 +377,26 @@ function parseBranchLine(line: string): { name: string; current: boolean } | nul
     name,
     current: trimmed.startsWith("* "),
   };
+}
+
+/**
+ * `%(ahead-behind:<base>)` prints `<ahead> <behind>` per ref, so one `for-each-ref` call
+ * reports how much work a rebase check would cost for every branch at once.
+ */
+function parseAheadCounts(stdout: string): Map<string, number> {
+  const aheadByRef = new Map<string, number>();
+  for (const line of stdout.split("\n")) {
+    const trimmed = line.trim();
+    if (trimmed.length === 0) continue;
+    const separator = trimmed.indexOf("\t");
+    if (separator <= 0) continue;
+    const ref = trimmed.slice(0, separator);
+    const ahead = Number.parseInt(trimmed.slice(separator + 1).trim(), 10);
+    if (Number.isSafeInteger(ahead)) {
+      aheadByRef.set(ref, ahead);
+    }
+  }
+  return aheadByRef;
 }
 
 function parseRecentCommitLines(stdout: string): ReadonlyArray<GitRecentCommit> {
@@ -3307,6 +3328,254 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         Effect.map((trimmed) => (trimmed.length > 0 ? trimmed : null)),
       );
 
+    // A merge hint runs `git cherry`, which diffs every commit the branch has outside the
+    // default plus the default's own history. Cost therefore grows with `base commits +
+    // ahead commits` per branch, not just with the number of branches. The limits below
+    // bound that work: `%(ahead-behind:...)` reports the counts for every ref in one cheap
+    // call, so current branches are labelled and long-diverged history stays unlabelled
+    // instead of stalling the branch list.
+    const BRANCH_MERGE_CHERRY_LIMIT = 300;
+    const BRANCH_MERGE_AHEAD_LIMIT = 200;
+    const BRANCH_MERGE_WORK_BUDGET = 120_000;
+    const BRANCH_MERGE_MIN_BRANCHES = 40;
+    // Git before 2.41 has no ahead-behind atom and keeps the previous fixed bound.
+    const BRANCH_MERGE_LEGACY_CHERRY_LIMIT = 40;
+
+    const readBranchMergeStates = (
+      cwd: string,
+      branches: ReadonlyArray<{ readonly ref: string; readonly remoteName?: string }>,
+      defaultBranch: string | null,
+      remoteNames: ReadonlyArray<string>,
+    ): Effect.Effect<ReadonlyMap<string, GitBranchMergeState>> =>
+      Effect.gen(function* () {
+        const states = new Map<string, GitBranchMergeState>();
+        if (branches.length === 0) {
+          return states;
+        }
+
+        const runMergeGit = (
+          operation: string,
+          args: ReadonlyArray<string>,
+          timeoutMs: number,
+        ): Effect.Effect<ExecuteGitResult | null> =>
+          executeGit(operation, cwd, args, { timeoutMs, allowNonZeroExit: true }).pipe(
+            Effect.catch(() => Effect.succeed(null)),
+          );
+
+        const refsResult = yield* runMergeGit(
+          "GitCore.listBranches.mergeStateRefs",
+          ["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes"],
+          5_000,
+        );
+        if (refsResult === null || refsResult.code !== 0) {
+          return states;
+        }
+        const existingRefs = new Set(
+          refsResult.stdout
+            .split("\n")
+            .map((line) => line.trim())
+            .filter((line) => line.length > 0),
+        );
+
+        // A repository whose `origin/HEAD` is unset has no reported default, so the
+        // conventional names still give the hint a base when one of them exists locally.
+        const localDefaultRefs = [
+          ...(defaultBranch === null ? [] : [`refs/heads/${defaultBranch}`]),
+          "refs/heads/main",
+          "refs/heads/master",
+        ];
+        const remoteNameCandidates = [
+          ...new Set([
+            ...remoteNames,
+            ...branches.flatMap((branch) => (branch.remoteName ? [branch.remoteName] : [])),
+          ]),
+        ];
+        const remoteDefaultRefs = remoteNameCandidates.flatMap((remoteName) =>
+          [...new Set([...(defaultBranch === null ? [] : [defaultBranch]), "main", "master"])].map(
+            (name) => `refs/remotes/${remoteName}/${name}`,
+          ),
+        );
+        const resolveBaseRef = (branch: { readonly remoteName?: string }): string | null => {
+          // A remote branch is compared with its own remote's default, a local branch with
+          // the local default; each falls back to the other when the preferred one is gone.
+          const candidates = branch.remoteName
+            ? [
+                ...remoteDefaultRefs.filter((ref) =>
+                  ref.startsWith(`refs/remotes/${branch.remoteName}/`),
+                ),
+                ...localDefaultRefs,
+                ...remoteDefaultRefs,
+              ]
+            : [...localDefaultRefs, ...remoteDefaultRefs];
+          return candidates.find((ref) => existingRefs.has(ref)) ?? null;
+        };
+
+        const byBaseRef = new Map<
+          string,
+          Array<{ readonly ref: string; readonly remoteName?: string }>
+        >();
+        for (const branch of branches) {
+          const baseRef = resolveBaseRef(branch);
+          if (baseRef === null) {
+            states.set(branch.ref, "unknown");
+            continue;
+          }
+          const group = byBaseRef.get(baseRef) ?? [];
+          group.push(branch);
+          byBaseRef.set(baseRef, group);
+        }
+
+        const pendingByAhead: Array<{
+          readonly ref: string;
+          readonly baseRef: string;
+          readonly ahead: number;
+        }> = [];
+        const legacyPending: Array<{ readonly ref: string; readonly baseRef: string }> = [];
+        for (const [baseRef, group] of byBaseRef) {
+          // One call reports the ancestry (ahead 0) and the commit count a rebase check
+          // would have to diff for every other branch.
+          const aheadResult = yield* runMergeGit(
+            "GitCore.listBranches.mergeStateAhead",
+            [
+              "for-each-ref",
+              `--format=%(refname)%09%(ahead-behind:${baseRef})`,
+              "refs/heads",
+              "refs/remotes",
+            ],
+            5_000,
+          );
+          if (aheadResult !== null && aheadResult.code === 0) {
+            const aheadByRef = parseAheadCounts(aheadResult.stdout);
+            for (const branch of group) {
+              const ahead = aheadByRef.get(branch.ref);
+              if (ahead === undefined) {
+                states.set(branch.ref, "unknown");
+              } else if (ahead === 0) {
+                states.set(branch.ref, "merged");
+              } else if (ahead > BRANCH_MERGE_AHEAD_LIMIT) {
+                // Proving a branch with a long unique history is patch-equivalent costs
+                // seconds per branch; no badge is more honest than a wrong one.
+                states.set(branch.ref, "unknown");
+              } else {
+                pendingByAhead.push({ ref: branch.ref, baseRef, ahead });
+              }
+            }
+            continue;
+          }
+
+          // Older Git, or a ref the atom cannot resolve: fall back to the previous
+          // two-step read with its fixed bound.
+          const mergedResult = yield* runMergeGit(
+            "GitCore.listBranches.mergeStateAncestry",
+            [
+              "for-each-ref",
+              `--merged=${baseRef}`,
+              "--format=%(refname)",
+              "refs/heads",
+              "refs/remotes",
+            ],
+            5_000,
+          );
+          if (mergedResult === null || mergedResult.code !== 0) {
+            for (const branch of group) states.set(branch.ref, "unknown");
+            continue;
+          }
+          const mergedRefs = new Set(
+            mergedResult.stdout
+              .split("\n")
+              .map((line) => line.trim())
+              .filter((line) => line.length > 0),
+          );
+          for (const branch of group) {
+            if (mergedRefs.has(branch.ref)) states.set(branch.ref, "merged");
+            else legacyPending.push({ ref: branch.ref, baseRef });
+          }
+        }
+
+        // `git cherry` is exact for a rebase or cherry-pick: a `-` line is a commit whose
+        // patch already exists on the base. It cannot see a squash merge, so the caller must
+        // not read `rebase-merged` as proof of every merge method.
+        //
+        // Branches are checked cheapest first. The budget never drops below the previous
+        // fixed bound, so a deep repository is no worse than before while a shallow one
+        // labels far more branches.
+        const baseCommitsByRef = new Map<string, number>();
+        const readBaseCommits = (baseRef: string): Effect.Effect<number> =>
+          Effect.suspend(() => {
+            const cached = baseCommitsByRef.get(baseRef);
+            if (cached !== undefined) {
+              return Effect.succeed(cached);
+            }
+            return runMergeGit(
+              "GitCore.listBranches.mergeStateBaseSize",
+              ["rev-list", "--count", baseRef],
+              5_000,
+            ).pipe(
+              Effect.map((result) => {
+                const parsed =
+                  result === null ? Number.NaN : Number.parseInt(result.stdout.trim(), 10);
+                const count = Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 0;
+                baseCommitsByRef.set(baseRef, count);
+                return count;
+              }),
+            );
+          });
+
+        const checked: Array<{ readonly ref: string; readonly baseRef: string }> =
+          legacyPending.slice(0, BRANCH_MERGE_LEGACY_CHERRY_LIMIT);
+        for (const skipped of legacyPending.slice(BRANCH_MERGE_LEGACY_CHERRY_LIMIT)) {
+          states.set(skipped.ref, "unknown");
+        }
+        pendingByAhead.sort((left, right) => left.ahead - right.ahead);
+        let spent = 0;
+        for (const branch of pendingByAhead) {
+          if (checked.length >= BRANCH_MERGE_CHERRY_LIMIT) {
+            states.set(branch.ref, "unknown");
+            continue;
+          }
+          const baseCommits = yield* readBaseCommits(branch.baseRef);
+          const budget = Math.max(
+            BRANCH_MERGE_WORK_BUDGET,
+            BRANCH_MERGE_MIN_BRANCHES * baseCommits,
+          );
+          const cost = baseCommits + branch.ahead;
+          if (checked.length > 0 && spent + cost > budget) {
+            states.set(branch.ref, "unknown");
+            continue;
+          }
+          spent += cost;
+          checked.push({ ref: branch.ref, baseRef: branch.baseRef });
+        }
+        const cherryStates = yield* Effect.forEach(
+          checked,
+          (branch) =>
+            runMergeGit(
+              "GitCore.listBranches.mergeStateCherry",
+              ["cherry", branch.baseRef, branch.ref],
+              5_000,
+            ).pipe(
+              Effect.map((result): readonly [string, GitBranchMergeState] => {
+                if (result === null || result.code !== 0) {
+                  return [branch.ref, "unknown"];
+                }
+                const lines = result.stdout
+                  .split("\n")
+                  .map((line) => line.trim())
+                  .filter((line) => line.length > 0);
+                if (lines.some((line) => line.startsWith("+"))) {
+                  return [branch.ref, "unmerged"];
+                }
+                return [branch.ref, lines.length > 0 ? "rebase-merged" : "merged"];
+              }),
+            ),
+          { concurrency: 4 },
+        );
+        for (const [ref, state] of cherryStates) {
+          states.set(ref, state);
+        }
+        return states;
+      });
+
     const listBranches: GitCoreShape["listBranches"] = (input) =>
       Effect.gen(function* () {
         const branchRecencyPromise = readBranchRecencyAndDates(input.cwd).pipe(
@@ -3530,7 +3799,28 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
                 })
             : [];
 
-        const branches = [...localBranches, ...remoteBranches];
+        const mergeStates =
+          input.includeMergeState === true
+            ? yield* readBranchMergeStates(
+                input.cwd,
+                [
+                  ...localBranches.map((branch) => ({ ref: `refs/heads/${branch.name}` })),
+                  ...remoteBranches.map((branch) => ({
+                    ref: `refs/remotes/${branch.name}`,
+                    ...(branch.remoteName ? { remoteName: branch.remoteName } : {}),
+                  })),
+                ],
+                defaultBranch,
+                remoteNames,
+              )
+            : null;
+
+        const branches = [...localBranches, ...remoteBranches].map((branch) => {
+          const mergeState = mergeStates?.get(
+            branch.isRemote === true ? `refs/remotes/${branch.name}` : `refs/heads/${branch.name}`,
+          );
+          return mergeState ? { ...branch, mergeState } : branch;
+        });
 
         return {
           branches,

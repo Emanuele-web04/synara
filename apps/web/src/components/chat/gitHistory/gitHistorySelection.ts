@@ -1,17 +1,27 @@
 // FILE: gitHistorySelection.ts
 // Purpose: Pure rules for the Git Graph's branch selection: the default set (current
-//          branch plus its upstream), the lane budget, the drop that keeps a ninth
-//          branch from widening the graph past the budget, and the filtering that keeps
-//          the stored set valid as branches come and go.
+//          branch plus its upstream), the lane budget, the drop that keeps one more branch
+//          from widening the graph past the budget, and the filtering that keeps the
+//          stored set valid as branches come and go.
 // Layer: Git history UI helper
-// Exports: GIT_HISTORY_BRANCH_BUDGET, GIT_HISTORY_SELECTION_STORAGE_KEY,
-//          computeDefaultBranchSelection, sanitizeBranchSelection, toggleBranchSelection
+// Exports: GIT_HISTORY_BRANCH_BUDGET, GIT_HISTORY_DEFAULT_BRANCH_COUNT,
+//          GIT_HISTORY_SELECTION_STORAGE_KEY, computeDefaultBranchSelection,
+//          sanitizeBranchSelection, toggleBranchSelection
 
 /**
  * How many branches the graph walks at once. The palette hands out 24 distinct colours, so a
  * full selection still keeps one hue per branch.
  */
 export const GIT_HISTORY_BRANCH_BUDGET = 24;
+
+/**
+ * How many refs the smart default walks before the reader narrows it: the current branch,
+ * its upstream, the default branch, then the most recent unmerged branches until the set
+ * reaches this count. Ten lanes show every branch of a repository smaller than that, so the
+ * merge badges are visible without opening the filter, while leaving more than half the
+ * palette free. A paged `git log` costs the same at ten refs as at five.
+ */
+export const GIT_HISTORY_DEFAULT_BRANCH_COUNT = 10;
 
 /**
  * The pane persists no other view state, so the branch selection is the one thing it
@@ -54,6 +64,8 @@ export function computeDefaultBranchSelection(input: {
   currentBranch: string | null;
   upstreamBranch: string | null;
   defaultBranch: string | null;
+  /** Branches to fill the default count with, most relevant first. */
+  extraBranches?: readonly string[];
   budget?: number;
 }): string[] {
   const budget = Math.max(1, input.budget ?? GIT_HISTORY_BRANCH_BUDGET);
@@ -77,6 +89,14 @@ export function computeDefaultBranchSelection(input: {
   // remote tracking branch. It is added before the budget is applied, so it survives a full
   // selection.
   for (const name of defaultBranchNamesFor(input.candidates, input.defaultBranch)) add(name);
+
+  // The remaining lanes go to unmerged branches: a branch that still has commits outside
+  // the default is the one a reader is most likely to be looking for. `add` dedupes, so an
+  // extra that is already the current or default branch costs no lane.
+  for (const name of input.extraBranches ?? []) {
+    if (selection.length >= GIT_HISTORY_DEFAULT_BRANCH_COUNT) break;
+    add(name);
+  }
 
   return selection.slice(0, budget);
 }

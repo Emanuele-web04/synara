@@ -57,6 +57,20 @@ export type GitPullRequestMergeability = typeof GitPullRequestMergeability.Type;
 const GitPreparePullRequestThreadMode = Schema.Literals(["local", "worktree"]);
 const GitHandoffThreadMode = Schema.Literals(["local", "worktree"]);
 
+/**
+ * Local-only merge hint for the history branch list. `merged` means the branch tip is an
+ * ancestor of the default branch; `rebase-merged` means every commit is patch-equivalent
+ * to a commit there (a rebase or cherry-pick); `unmerged` means neither. Squash merges
+ * are not detected. Omitted unless the caller asked.
+ */
+export const GitBranchMergeState = Schema.Literals([
+  "merged",
+  "rebase-merged",
+  "unmerged",
+  "unknown",
+]);
+export type GitBranchMergeState = typeof GitBranchMergeState.Type;
+
 export const GitBranch = Schema.Struct({
   name: TrimmedNonEmptyStringSchema,
   isRemote: Schema.optional(Schema.Boolean),
@@ -74,6 +88,8 @@ export const GitBranch = Schema.Struct({
    * without any commit has none. Display only, for the history pane.
    */
   lastCommitAt: Schema.optional(Schema.String),
+  /** Set only when `listBranches` was asked for merge hints. */
+  mergeState: Schema.optional(GitBranchMergeState),
 });
 export type GitBranch = typeof GitBranch.Type;
 
@@ -300,6 +316,11 @@ export type GitRunStackedActionInput = typeof GitRunStackedActionInput.Type;
 
 export const GitListBranchesInput = Schema.Struct({
   cwd: TrimmedNonEmptyStringSchema,
+  /**
+   * Add local merge hints (`mergeState`). This runs `git cherry` for unmerged branches,
+   * so only the history pane asks for it.
+   */
+  includeMergeState: Schema.optional(Schema.Boolean),
 });
 export type GitListBranchesInput = typeof GitListBranchesInput.Type;
 

@@ -1,9 +1,11 @@
 // FILE: branchFilterList.ts
-// Purpose: Pure rules for the filter popover's branch checklist: the local name filter
-//          and the compact date shown next to each branch.
+// Purpose: Pure rules for the filter popover's branch checklist: the local name filter,
+//          the compact date shown next to each branch, and the order branches appear in.
 // Layer: Git history UI helper
-// Exports: branchMatchesFilter, formatBranchDate, formatBranchDateFull
+// Exports: branchMatchesFilter, formatBranchDate, formatBranchDateFull,
+//          sortBranchesForHistory
 
+import type { GitBranch } from "@synara/contracts";
 import type { TimestampFormat } from "~/appSettings";
 import { formatHistoryTimestamp, formatShortDateTimestamp } from "~/timestampFormat";
 import { getFormatLocale } from "~/i18n";
@@ -42,4 +44,48 @@ export function formatBranchDateFull(
   // otherwise print "Invalid Date" straight into the row.
   if (Number.isNaN(new Date(isoDate).getTime())) return null;
   return formatShortDateTimestamp(isoDate, "locale", locale);
+}
+
+/**
+ * Group order for the history branch list: the checked-out branch, the default branch, then
+ * branches git still sees outside the default, then ones whose state could not be read, then
+ * merged branches. Merged and rebased branches share a group because both mean "already in
+ * the default branch". The sort is stable, so git's recency order survives inside a group.
+ */
+const HISTORY_BRANCH_GROUP = {
+  current: 0,
+  default: 1,
+  unmerged: 2,
+  unknown: 3,
+  merged: 4,
+} as const;
+
+function historyBranchGroup(branch: GitBranch, defaultBranch: string | null): number {
+  if (branch.current) return HISTORY_BRANCH_GROUP.current;
+  const isDefault =
+    branch.isDefault ||
+    (defaultBranch !== null &&
+      (branch.name === defaultBranch ||
+        (branch.isRemote === true && branch.name.endsWith(`/${defaultBranch}`))));
+  if (isDefault) return HISTORY_BRANCH_GROUP.default;
+  switch (branch.mergeState) {
+    case "unmerged":
+      return HISTORY_BRANCH_GROUP.unmerged;
+    case "merged":
+    case "rebase-merged":
+      return HISTORY_BRANCH_GROUP.merged;
+    default:
+      return HISTORY_BRANCH_GROUP.unknown;
+  }
+}
+
+/** Orders the history branch list so the branches still in flight come first. */
+export function sortBranchesForHistory(
+  branches: readonly GitBranch[],
+  defaultBranch: string | null,
+): GitBranch[] {
+  return branches.toSorted(
+    (left, right) =>
+      historyBranchGroup(left, defaultBranch) - historyBranchGroup(right, defaultBranch),
+  );
 }

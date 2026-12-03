@@ -50,7 +50,10 @@ export const gitQueryKeys = {
   pullRequests: ["git", "pull-request"] as const,
   githubRepository: (cwd: string | null) => ["git", "github-repository", cwd] as const,
   status: (cwd: string | null) => ["git", "status", cwd] as const,
-  branches: (cwd: string | null) => ["git", "branches", cwd] as const,
+  branches: (cwd: string | null, includeMergeState = false) =>
+    includeMergeState
+      ? (["git", "branches", cwd, "merge-state"] as const)
+      : (["git", "branches", cwd] as const),
   recentCommits: (cwd: string | null, limit: number) =>
     ["git", "recent-commits", cwd, limit] as const,
   commitHistory: (
@@ -280,7 +283,6 @@ async function refreshGitAvailability(
     }),
     queryClient.invalidateQueries({
       queryKey: gitQueryKeys.branches(cwd),
-      exact: true,
       refetchType: "none",
     }),
     queryClient.invalidateQueries({
@@ -297,7 +299,10 @@ async function refreshGitAvailability(
       ? refetchFreshGitQueries(queryClient, gitQueryKeys.githubRepository(cwd))
       : undefined,
     refetchFreshGitQueries(queryClient, gitQueryKeys.status(cwd)),
-    refetchFreshGitQueries(queryClient, gitQueryKeys.branches(cwd)),
+    ...queryClient
+      .getQueryCache()
+      .findAll({ queryKey: gitQueryKeys.branches(cwd), type: "active" })
+      .map((query) => refetchFreshGitQueries(queryClient, query.queryKey)),
     ...queryClient
       .getQueryCache()
       .findAll({ queryKey: ["git", "recent-commits", cwd] as const, type: "active" })
@@ -733,13 +738,17 @@ export function gitCommitDiffQueryOptions(input: {
   });
 }
 
-export function gitBranchesQueryOptions(cwd: string | null) {
+export function gitBranchesQueryOptions(
+  cwd: string | null,
+  options?: { readonly includeMergeState?: boolean },
+) {
+  const includeMergeState = options?.includeMergeState === true;
   return queryOptions({
-    queryKey: gitQueryKeys.branches(cwd),
+    queryKey: gitQueryKeys.branches(cwd, includeMergeState),
     queryFn: async () => {
       const api = ensureNativeApi();
       if (!cwd) throw new Error("Git branches are unavailable.");
-      return api.git.listBranches({ cwd });
+      return api.git.listBranches(includeMergeState ? { cwd, includeMergeState: true } : { cwd });
     },
     enabled: cwd !== null,
     staleTime: GIT_BRANCHES_STALE_TIME_MS,

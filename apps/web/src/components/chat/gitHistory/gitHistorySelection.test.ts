@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   GIT_HISTORY_BRANCH_BUDGET,
+  GIT_HISTORY_DEFAULT_BRANCH_COUNT,
   computeDefaultBranchSelection,
   sanitizeBranchSelection,
   toggleBranchSelection,
@@ -64,6 +65,62 @@ describe("computeDefaultBranchSelection", () => {
         defaultBranch: null,
       }),
     ).toEqual(["origin/main", "main"]);
+  });
+
+  it("fills the default set with unmerged branches past the current and default refs", () => {
+    expect(
+      computeDefaultBranchSelection({
+        candidates: ["main", "origin/main", "feature/a", "feature/b", "feature/c"],
+        currentBranch: "main",
+        upstreamBranch: "origin/main",
+        defaultBranch: "main",
+        extraBranches: ["feature/a", "feature/b", "feature/c"],
+      }),
+    ).toEqual(["main", "origin/main", "feature/a", "feature/b", "feature/c"]);
+  });
+
+  it("stops the default set at the default count", () => {
+    const extras = Array.from({ length: 20 }, (_value, index) => `feature/${index}`);
+    const selection = computeDefaultBranchSelection({
+      candidates: ["main", "origin/main", ...extras],
+      currentBranch: "main",
+      upstreamBranch: "origin/main",
+      defaultBranch: "main",
+      extraBranches: extras,
+    });
+
+    expect(selection).toHaveLength(GIT_HISTORY_DEFAULT_BRANCH_COUNT);
+    expect(selection).toEqual([
+      "main",
+      "origin/main",
+      ...extras.slice(0, GIT_HISTORY_DEFAULT_BRANCH_COUNT - 2),
+    ]);
+  });
+
+  it("does not fill past the default count or the budget", () => {
+    const extras = ["feature/a", "feature/b", "feature/c"];
+    expect(
+      computeDefaultBranchSelection({
+        candidates: ["main", "origin/main", ...extras],
+        currentBranch: "main",
+        upstreamBranch: "origin/main",
+        defaultBranch: "main",
+        budget: 3,
+        extraBranches: extras,
+      }),
+    ).toEqual(["main", "origin/main", "feature/a"]);
+  });
+
+  it("ignores extras that are not candidates or already selected", () => {
+    expect(
+      computeDefaultBranchSelection({
+        candidates: ["main", "feature/a"],
+        currentBranch: "main",
+        upstreamBranch: null,
+        defaultBranch: "main",
+        extraBranches: ["main", "gone", "feature/a"],
+      }),
+    ).toEqual(["main", "feature/a"]);
   });
 });
 

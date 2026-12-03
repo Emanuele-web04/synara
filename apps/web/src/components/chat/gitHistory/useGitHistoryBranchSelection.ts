@@ -45,6 +45,8 @@ export function useGitHistoryBranchSelection(input: {
   currentBranch: string | null;
   upstreamBranch: string | null;
   defaultBranch: string | null;
+  /** Branches that fill the default count after the smart picks, most relevant first. */
+  extraBranches?: readonly string[];
   budget?: number;
 }): GitHistoryBranchSelection {
   const budget = input.budget ?? GIT_HISTORY_BRANCH_BUDGET;
@@ -87,9 +89,19 @@ export function useGitHistoryBranchSelection(input: {
       currentBranch,
       upstreamBranch,
       defaultBranch,
+      ...(input.extraBranches ? { extraBranches: input.extraBranches } : {}),
       budget,
     });
-  }, [budget, candidates, currentBranch, cwd, defaultBranch, selectionByRepo, upstreamBranch]);
+  }, [
+    budget,
+    candidates,
+    currentBranch,
+    cwd,
+    defaultBranch,
+    input.extraBranches,
+    selectionByRepo,
+    upstreamBranch,
+  ]);
 
   const apply = useCallback(
     (next: readonly string[], nextDropped: string | null) => {

@@ -144,6 +144,7 @@ interface BranchFixture {
   current?: boolean;
   isDefault?: boolean;
   lastCommitAt?: string;
+  mergeState?: "merged" | "rebase-merged" | "unmerged" | "unknown";
 }
 
 /** Replaces the branch list the panel reads, before it mounts. */
@@ -157,6 +158,7 @@ function setBranches(branches: BranchFixture[]) {
       isDefault: entry.isDefault === true,
       worktreePath: null,
       ...(entry.lastCommitAt ? { lastCommitAt: entry.lastCommitAt } : {}),
+      ...(entry.mergeState ? { mergeState: entry.mergeState } : {}),
     })),
     isRepo: true,
     hasOriginRemote: true,
@@ -934,6 +936,30 @@ describe("GitHistoryPanel", () => {
     await openBranchList();
     const checklist = document.querySelector('[role="group"][aria-label="Filter branches"]')!;
     expect(checklist.querySelectorAll("[data-branch-checklist-item]").length).toBe(26);
+    await screen.unmount();
+  });
+
+  it("lists unmerged branches first and labels each merge state", async () => {
+    setBranches([
+      { name: "main", current: true, isDefault: true, mergeState: "merged" },
+      { name: "done", mergeState: "merged" },
+      { name: "rebased", mergeState: "rebase-merged" },
+      { name: "waiting", mergeState: "unmerged" },
+      { name: "unread", mergeState: "unknown" },
+    ]);
+    const screen = await mount();
+
+    await openBranchList();
+
+    // Current first, then unmerged, then the state that could not be read, then merged
+    // and rebased branches in git's order.
+    expect(listedBranchNames()).toEqual(["main", "waiting", "unread", "done", "rebased"]);
+    expect((await branchRow("waiting")).textContent).toContain("Unmerged");
+    expect((await branchRow("rebased")).textContent).toContain("Rebased");
+    expect((await branchRow("done")).textContent).toContain("Merged");
+    // The default branch is the baseline, so it carries no status word of its own.
+    expect((await branchRow("main")).textContent).not.toContain("Merged");
+
     await screen.unmount();
   });
 

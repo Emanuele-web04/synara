@@ -254,7 +254,7 @@ export function GitHistoryPanel(props: {
   }, [props.activeCwd]);
 
   const worktreesQuery = useQuery(serverWorktreesQueryOptions());
-  const branchesQuery = useQuery(gitBranchesQueryOptions(viewCwd));
+  const branchesQuery = useQuery(gitBranchesQueryOptions(viewCwd, { includeMergeState: true }));
   const localBranches = useMemo(
     () => (branchesQuery.data?.branches ?? []).filter((branch) => branch.isRemote !== true),
     [branchesQuery.data],
@@ -286,6 +286,15 @@ export function GitHistoryPanel(props: {
     () => candidateBranches.map((branch) => branch.name),
     [candidateBranches],
   );
+  // The smart default fills its remaining lanes with unmerged branches, the ones a reader is
+  // most likely to be looking for. The query already orders branches by tip recency.
+  const defaultSelectionExtras = useMemo(
+    () =>
+      candidateBranches
+        .filter((branch) => branch.mergeState === "unmerged")
+        .map((branch) => branch.name),
+    [candidateBranches],
+  );
   // The selected refs are what the graph walks; `git log <refs...>` keeps every lane a
   // chosen branch. The status read supplies the current branch's upstream, which the
   // default selection follows. The pane persists the selection per repository.
@@ -304,9 +313,10 @@ export function GitHistoryPanel(props: {
     // `main`/`master` stays near the front so it is never the branch dropped for the budget,
     // and so "show all" always includes it.
     for (const name of defaultBranchNamesFor(candidateNames, defaultBranch)) push(name);
+    for (const name of defaultSelectionExtras) push(name);
     for (const name of candidateNames) push(name);
     return ordered;
-  }, [candidateNames, currentBranch, defaultBranch, upstreamBranch]);
+  }, [candidateNames, currentBranch, defaultBranch, defaultSelectionExtras, upstreamBranch]);
   const branchSelection = useGitHistoryBranchSelection({
     cwd: viewCwd,
     candidates: candidateNames,
@@ -314,6 +324,7 @@ export function GitHistoryPanel(props: {
     currentBranch,
     upstreamBranch,
     defaultBranch,
+    extraBranches: defaultSelectionExtras,
   });
   const selectedBranches = branchSelection.selected;
 
@@ -457,8 +468,9 @@ export function GitHistoryPanel(props: {
         currentBranch,
         upstreamBranch,
         defaultBranch,
+        extraBranches: defaultSelectionExtras,
       }),
-    [candidateNames, currentBranch, defaultBranch, upstreamBranch],
+    [candidateNames, currentBranch, defaultBranch, defaultSelectionExtras, upstreamBranch],
   );
   const canResetBranches =
     selectedBranches.length !== defaultBranchSelection.length ||
@@ -887,6 +899,7 @@ export function GitHistoryPanel(props: {
         onShowAllWorktreesChange={setShowAllWorktrees}
         hiddenWorktreeCount={hiddenWorktreeCount}
         candidateBranches={candidateBranches}
+        defaultBranch={defaultBranch}
         selectedBranches={selectedBranches}
         branchColors={branchColors}
         droppedBranch={branchSelection.dropped}
