@@ -69,7 +69,7 @@ import {
   GoalIcon,
   MessageDeliveryCheckIcon,
   type LucideIcon,
-  NewThreadIcon,
+  PencilIcon,
   PinIcon,
   SteerIcon,
   Undo2Icon,
@@ -2315,7 +2315,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                             )}
                             onClick={() => startUserMessageEdit(row.message.id)}
                           >
-                            <NewThreadIcon className={MESSAGE_ACTION_ICON_CLASS_NAME} />
+                            <PencilIcon className={MESSAGE_ACTION_ICON_CLASS_NAME} />
                           </MessageActionButton>
                         )}
                         {canRevertAgentWork ? (
