@@ -24,6 +24,7 @@ import {
   type CodexHomePathsInput,
   resolveActiveCodexHomeWritePath,
   resolveCodexHomeAllowlistCandidates,
+  withoutInheritedCodexImportHome,
 } from "./codexHomePaths.ts";
 
 export { CODEX_GENERATED_IMAGE_ARTIFACT_KIND };
@@ -106,7 +107,7 @@ function codexHomePathsInputFromContext(
     ...(context.codexImportHome ? { codexImportHome: context.codexImportHome } : {}),
     // The child runs with the instance environment layered over the server's,
     // so the write-home decision must see the same merged view.
-    ...(context.environment ? { env: { ...process.env, ...context.environment } } : {}),
+    env: { ...withoutInheritedCodexImportHome(process.env), ...context.environment },
   };
 }
 

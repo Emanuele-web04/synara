@@ -3653,9 +3653,57 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
               const previousModelSelection = readPersistedModelSelection(
                 persistedBinding.runtimePayload,
               );
-              const previousProviderOptions = readPersistedProviderOptions(
+              let previousProviderOptions = readPersistedProviderOptions(
                 persistedBinding.runtimePayload,
               );
+              const previousImportHome = codexImportHomeForBinding(persistedBinding);
+              const previousContinuationIdentity = readPersistedContinuationIdentity(
+                persistedBinding.runtimePayload,
+              );
+              const previousCodexGeneration = codexSharedContinuationGeneration(
+                previousContinuationIdentity,
+              );
+              if (previousSessionLive && previousImportHome) {
+                // Rehydrate the account environment before stopping its live runtime.
+                const operation = "ProviderService.startSession";
+                previousProviderOptions = yield* Effect.gen(function* () {
+                  const previousResolved = yield* resolveLaunchProviderInstance({
+                    operation,
+                    provider: "codex",
+                    providerInstanceId: providerInstanceIdFromBinding(persistedBinding),
+                    modelSelection: previousModelSelection,
+                    providerOptions: previousProviderOptions,
+                  });
+                  if (
+                    !persistedLaunchMatchesExactly({
+                      binding: persistedBinding,
+                      provider: "codex",
+                      providerInstanceId: previousResolved.instance.instanceId,
+                      providerOptions: previousResolved.providerOptions,
+                      credentialsFingerprintKey,
+                    })
+                  ) {
+                    return yield* toValidationError(
+                      operation,
+                      "The imported Codex runtime's account settings changed. Restore the account settings before switching providers.",
+                    );
+                  }
+                  yield* prepareContinuationIdentityForCompatibility({
+                    operation,
+                    provider: "codex",
+                    providerOptions: previousResolved.providerOptions,
+                    persistedIdentity: previousContinuationIdentity,
+                    codexImportHome: previousImportHome,
+                  });
+                  return previousResolved.providerOptions;
+                }).pipe(
+                  Effect.onExit((exit) =>
+                    Exit.isFailure(exit)
+                      ? Effect.sync(() => scheduleRuntimeIdleStop(threadId))
+                      : Effect.void,
+                  ),
+                );
+              }
               const previousProviderCredentialsFingerprint = readPersistedCredentialsFingerprint(
                 persistedBinding.runtimePayload,
               );
@@ -3693,13 +3741,6 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                           yield* adapter.stopSession(threadId);
                         }
                         if (!previousSessionLive) return;
-                        const previousImportHome = codexImportHomeForBinding(persistedBinding);
-                        const previousContinuationIdentity = readPersistedContinuationIdentity(
-                          persistedBinding.runtimePayload,
-                        );
-                        const previousCodexGeneration = codexSharedContinuationGeneration(
-                          previousContinuationIdentity,
-                        );
                         const restored = yield* previousAdapter.startSession({
                           ...(previousImportHome ? { codexImportHome: previousImportHome } : {}),
                           ...(previousImportHome && previousCodexGeneration

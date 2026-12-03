@@ -7,7 +7,11 @@ import path from "node:path";
 
 import type { ProviderKind, ProviderStartOptions } from "@synara/contracts";
 
-import { resolveActiveCodexHomeWritePath, resolveBaseCodexHomePath } from "../codexHomePaths.ts";
+import {
+  resolveActiveCodexHomeWritePath,
+  resolveBaseCodexHomePath,
+  withoutInheritedCodexImportHome,
+} from "../codexHomePaths.ts";
 import { resolveCodexPathIdentity } from "../codexPathIdentity.ts";
 import {
   prepareCodexHomeOverlay,
@@ -30,7 +34,7 @@ function codexContinuationInput(options: ProviderStartOptions | undefined): Pick
 } {
   const codex = options?.codex;
   const input = {
-    env: { ...process.env, ...codex?.environment },
+    env: { ...withoutInheritedCodexImportHome(process.env), ...codex?.environment },
     ...(codex?.environment ? { explicitProviderEnvironment: codex.environment } : {}),
     ...(codex?.homePath ? { homePath: codex.homePath } : {}),
     ...(codex?.shadowHomePath ? { shadowHomePath: codex.shadowHomePath } : {}),

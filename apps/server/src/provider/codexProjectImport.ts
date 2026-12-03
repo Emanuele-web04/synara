@@ -5,7 +5,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 
-import { resolveBaseCodexHomePath } from "../codexHomePaths";
+import { resolveBaseCodexHomePath, withoutInheritedCodexImportHome } from "../codexHomePaths";
 import type {
   NativeImportProject,
   NativeImportSession,
@@ -68,7 +68,10 @@ export async function resolveCodexProjectImportHome(
   input: CodexProjectImportInput = {},
 ): Promise<string> {
   const home = await realpathIfPresent(
-    resolveBaseCodexHomePath(input.env ?? process.env, input.homePath),
+    resolveBaseCodexHomePath(
+      withoutInheritedCodexImportHome(input.env ?? process.env),
+      input.homePath,
+    ),
   );
   try {
     // Synara's overlay links this file to the original home. Keep one provenance identity.
@@ -312,10 +315,10 @@ export async function discoverCodexProjects(
 ): Promise<NativeProjectImportCatalog> {
   let database: ReadonlyDatabase | undefined;
   try {
-    const env = input.env ?? process.env;
+    const env = withoutInheritedCodexImportHome(input.env ?? process.env);
     const configuredHome = path.resolve(resolveBaseCodexHomePath(env, input.homePath));
     const home = await realpathIfPresent(configuredHome);
-    const sourceHome = await resolveCodexProjectImportHome(input);
+    const sourceHome = await resolveCodexProjectImportHome({ ...input, env });
     const state = await readDesktopState(home);
     const sqliteHome = await realpathIfPresent(env.CODEX_SQLITE_HOME?.trim() || sourceHome);
     const dbPath = await findStateDatabase(sqliteHome);

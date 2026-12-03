@@ -23,6 +23,7 @@ import {
   resolveCodexImportOverlayPath,
   resolveSynaraCodexHomeOverlayPath,
   SYNARA_CODEX_HOME_OVERLAY_DIR,
+  withoutInheritedCodexImportHome,
 } from "./codexHomePaths.ts";
 import {
   codexAuthFs,
@@ -820,7 +821,7 @@ function* optionalCodexEntryStatIo(entryPath: string): CodexAuthIo<BigIntStats |
 function* resolveCodexProcessSourceEnvironmentIo(
   input: CodexSourceHomeInput,
 ): CodexAuthIo<NodeJS.ProcessEnv> {
-  const env = { ...(input.env ?? process.env) };
+  const env = { ...withoutInheritedCodexImportHome(input.env ?? process.env) };
   const accountId = input.accountId?.trim();
   const sourceHint = env[CODEX_SQLITE_HOME_ENV_NAME]?.trim();
   if (

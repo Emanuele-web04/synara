@@ -89,6 +89,7 @@ import {
   type AgentGatewaySessionLease,
 } from "./agentGateway/sessionLease.ts";
 import { CodexSessionStartError, isNonFatalCodexErrorMessage } from "./codexErrorClassification.ts";
+import { withoutInheritedCodexImportHome } from "./codexHomePaths.ts";
 import {
   buildCodexAppServerArgs,
   buildCodexProcessLaunchContext,
@@ -1247,9 +1248,10 @@ function codexProcessEnvInputForOptions(
 ): CodexProcessEnvInput {
   const accountScoped = Boolean(options?.accountId);
   const explicitProviderEnvironment = options?.environment;
+  const ambientEnvironment = withoutInheritedCodexImportHome(process.env);
   const inheritedEnvironment = accountScoped
-    ? withoutProviderCredentialEnvironment(process.env)
-    : { ...process.env };
+    ? withoutProviderCredentialEnvironment(ambientEnvironment)
+    : ambientEnvironment;
   return {
     env: { ...inheritedEnvironment, ...explicitProviderEnvironment },
     ...(explicitProviderEnvironment ? { explicitProviderEnvironment } : {}),

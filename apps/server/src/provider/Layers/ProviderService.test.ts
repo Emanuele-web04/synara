@@ -3559,6 +3559,8 @@ routing.layer("ProviderServiceLive routing", (it) => {
     Effect.gen(function* () {
       const provider = yield* ProviderService;
       const directory = yield* ProviderSessionDirectory;
+      const settings = yield* ServerSettingsService;
+      const previousInstances = (yield* settings.getSettings).providerInstances;
       const threadId = asThreadId("external-import-copy");
       const forkCallCount = routing.codex.forkThread.mock.calls.length;
       const starts = routing.codex.startSession.mock.calls.length;
@@ -3566,7 +3568,24 @@ routing.layer("ProviderServiceLive routing", (it) => {
       const codexHome = path.join(importRoot, "codex-home");
       fs.mkdirSync(codexHome, { recursive: true });
       fs.writeFileSync(path.join(codexHome, "config.toml"), "", "utf8");
-      const importEnvironment = { SYNARA_HOME: path.join(importRoot, "synara-runtime") };
+      const importEnvironment = {
+        CODEX_HOME: codexHome,
+        SYNARA_HOME: path.join(importRoot, "synara-runtime"),
+      };
+      yield* settings.updateSettings({
+        providerInstances: {
+          ...previousInstances,
+          codex: {
+            driver: "codex",
+            config: { binaryPath: "/custom/bin/codex" },
+            environment: Object.entries(importEnvironment).map(([name, value]) => ({
+              name,
+              value,
+              sensitive: false,
+            })),
+          },
+        },
+      });
       const input = {
         threadId,
         provider: "codex" as const,
@@ -3580,7 +3599,6 @@ routing.layer("ProviderServiceLive routing", (it) => {
         modelSelection: { provider: "codex" as const, model: "gpt-5.4" },
         providerOptions: {
           codex: {
-            homePath: codexHome,
             binaryPath: "/custom/bin/codex",
             environment: importEnvironment,
           },
@@ -3674,6 +3692,8 @@ routing.layer("ProviderServiceLive routing", (it) => {
         replacementError,
       );
       const restored = Option.getOrThrow(yield* directory.getBinding(threadId));
+      const restoredLaunch = routing.codex.startSession.mock.calls.at(-1)?.[0];
+      assert.deepEqual(restoredLaunch?.providerOptions?.codex?.environment, importEnvironment);
       assert.equal(restored.provider, "codex");
       assert.deepEqual(restored.resumeCursor, first.resumeCursor);
       assert.equal(
@@ -3682,6 +3702,7 @@ routing.layer("ProviderServiceLive routing", (it) => {
       );
       assert.deepEqual(fs.readdirSync(codexHome), ["config.toml"]);
       yield* provider.stopSession({ threadId });
+      yield* settings.updateSettings({ providerInstances: previousInstances });
       fs.rmSync(importRoot, { recursive: true, force: true });
     }),
   );

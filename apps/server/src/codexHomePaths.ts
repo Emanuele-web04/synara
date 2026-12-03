@@ -16,10 +16,11 @@ import { expandProviderAccountHomePath } from "./providerAccountHomePath.ts";
 
 export const SYNARA_CODEX_HOME_OVERLAY_DIR = "codex-home-overlay";
 export const SYNARA_CODEX_HOME_ACCOUNT_OVERLAYS_DIR = "accounts";
+const CODEX_IMPORT_HOME_NAME = "codex-imports";
 
 /** Native history created by external Codex imports lives under this server's state. */
 export function resolveCodexImportHome(stateDir: string): string {
-  return path.join(stateDir, "codex-imports");
+  return path.join(stateDir, CODEX_IMPORT_HOME_NAME);
 }
 
 /** Each account uses its own config and auth overlay over Synara's import store. */
@@ -34,6 +35,23 @@ export function resolveCodexImportOverlayPath(
     .update(authoritativeAuthFilePath)
     .digest("hex");
   return path.join(importHome, "overlays", accountKey);
+}
+
+/** A nested Synara must never use the parent instance's private Codex history as an account. */
+export function withoutInheritedCodexImportHome(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const overlay = env.CODEX_HOME?.trim();
+  const sqliteHome = env.CODEX_SQLITE_HOME?.trim();
+  if (
+    !overlay ||
+    !sqliteHome ||
+    path.basename(sqliteHome) !== CODEX_IMPORT_HOME_NAME ||
+    path.dirname(path.resolve(overlay)) !== path.resolve(sqliteHome, "overlays") ||
+    !/^[a-f0-9]{64}$/.test(path.basename(overlay))
+  ) {
+    return env;
+  }
+  const { CODEX_HOME: _overlay, CODEX_SQLITE_HOME: _sqliteHome, ...accountEnv } = env;
+  return accountEnv;
 }
 
 export interface CodexHomePathsInput {
