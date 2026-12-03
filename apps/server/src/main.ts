@@ -72,7 +72,6 @@ import { Open } from "./open";
 import { ServerAuth } from "./auth/Services/ServerAuth";
 import { SessionCredentialService } from "./auth/Services/SessionCredentialService";
 import * as SqlitePersistence from "./persistence/Layers/Sqlite";
-import { ProviderRuntimeEventRepositoryLive } from "./persistence/Layers/ProviderRuntimeEvents";
 import { makeServerApplicationLayers } from "./serverLayers";
 import { startServerMemoryDiagnostics } from "./memoryDiagnostics";
 import { resumeProviderUsageScans, stopProviderUsageScans } from "./providerUsageSnapshot";
@@ -447,25 +446,13 @@ const ServerConfigLive = (input: CliInput) =>
 
 const LayerLive = (input: CliInput) => {
   const { runtimeServicesLayer, providerLayer } = makeServerApplicationLayers();
-  const providerSessionReaperLayer = ProviderSessionReaperLive.pipe(
-    // The reaper coordinates orchestration state with live provider sessions,
-    // so it belongs at the top level where both layers are available.
-    Layer.provideMerge(runtimeServicesLayer),
-    Layer.provideMerge(providerLayer),
-  );
-  const providerRuntimeReconcilerLayer = ProviderRuntimeReconcilerLive.pipe(
-    Layer.provide(ProviderRuntimeEventRepositoryLive),
-    Layer.provideMerge(runtimeServicesLayer),
-    Layer.provideMerge(providerLayer),
-  );
-  return Layer.empty.pipe(
-    Layer.provideMerge(runtimeServicesLayer),
-    Layer.provideMerge(providerLayer),
-    Layer.provideMerge(providerSessionReaperLayer),
-    Layer.provideMerge(providerRuntimeReconcilerLayer),
-    Layer.provideMerge(SqlitePersistence.layerConfig),
-    Layer.provideMerge(ServerLoggerLive),
+  const infraLayer = Layer.mergeAll(SqlitePersistence.layerConfig, ServerLoggerLive).pipe(
     Layer.provideMerge(ServerConfigLive(input)),
+  );
+  const applicationLayer = runtimeServicesLayer.pipe(Layer.provideMerge(providerLayer));
+  return Layer.mergeAll(ProviderSessionReaperLive, ProviderRuntimeReconcilerLive).pipe(
+    Layer.provideMerge(applicationLayer),
+    Layer.provideMerge(infraLayer),
   );
 };
 
@@ -497,16 +484,9 @@ const makeServerProgram = (input: CliInput) =>
     yield* cliConfig.fixPath;
 
     const config = yield* ServerConfig;
-    // Restore policy before opening HTTP; a restart never turns a known paid policy off.
-    const storedAccount = yield* Effect.promise(() =>
-      readAccountFile(accountStateDirectory(config.baseDir, config.devUrl)),
-    );
+    const accountStateDir = accountStateDirectory(config.baseDir, config.devUrl);
     const billingAuthority =
       resolveConfiguredAccountUrl({ env: process.env }) ?? DEFAULT_ACCOUNT_URL;
-    remoteSessions.setRemoteBillingEnforced(
-      storedAccount?.remoteBillingPolicy?.apiIssuer === accountApiIssuer(billingAuthority) &&
-        storedAccount.remoteBillingPolicy.enforced === true,
-    );
     const sshCapabilityFile = process.env.SYNARA_SSH_CAPABILITY_FILE?.trim();
     const trustedSshIngress =
       process.env.SYNARA_SSH_TRUSTED_HOST === "1" &&
@@ -514,31 +494,42 @@ const makeServerProgram = (input: CliInput) =>
       config.sshForwardPort !== undefined
         ? { port: config.sshForwardPort, capabilityFile: sshCapabilityFile }
         : undefined;
-    if (
+    const shouldStartRemoteBillingPolicy =
       config.remoteBillingPolicyRequired === true ||
-      (!trustedSshIngress && !remoteConnectionsUnavailableReason(config.stateDir))
-    ) {
-      // Restore deployment policy before serving. The bounded public refresh runs asynchronously.
-      const policy = yield* Effect.promise(() =>
-        startRemoteBillingPolicy({
-          stateDir: accountStateDirectory(config.baseDir, config.devUrl),
-          accountUrl: billingAuthority,
-          required: config.remoteBillingPolicyRequired === true,
-          remoteSessions,
-          // Without an auth token, a loopback server lets each local request in
-          // only while the policy is off (isLegacyTokenAuthorized), so it keeps polling.
-          pollWhileIdle: !config.authToken && isLoopbackHost(config.host) && !config.publicUrl,
-        }),
-      );
-      yield* Effect.addFinalizer(() => Effect.promise(() => policy.stop()));
-    }
+      (!trustedSshIngress && !remoteConnectionsUnavailableReason(config.stateDir));
     // Synara Pro (the design canvas): restore the last confirmation for the signed-in account
     // from disk before serving it, then re-check the subscription in the background.
     const proEntitlement = createProEntitlementMonitor({
-      stateDir: accountStateDirectory(config.baseDir, config.devUrl),
+      stateDir: accountStateDir,
       ...accountProBillingSource({ baseDir: config.baseDir, devUrl: config.devUrl }),
     });
-    yield* Effect.promise(() => proEntitlement.start());
+    // Restore billing policy and Pro entitlement concurrently before opening HTTP;
+    // keep the account hint applied before startRemoteBillingPolicy starts polling.
+    const [policy] = yield* Effect.promise(() =>
+      Promise.all([
+        (async () => {
+          const storedAccount = await readAccountFile(accountStateDir);
+          remoteSessions.setRemoteBillingEnforced(
+            storedAccount?.remoteBillingPolicy?.apiIssuer === accountApiIssuer(billingAuthority) &&
+              storedAccount.remoteBillingPolicy.enforced === true,
+          );
+          if (!shouldStartRemoteBillingPolicy) return null;
+          return startRemoteBillingPolicy({
+            stateDir: accountStateDir,
+            accountUrl: billingAuthority,
+            required: config.remoteBillingPolicyRequired === true,
+            remoteSessions,
+            // Without an auth token, a loopback server lets each local request in
+            // only while the policy is off (isLegacyTokenAuthorized), so it keeps polling.
+            pollWhileIdle: !config.authToken && isLoopbackHost(config.host) && !config.publicUrl,
+          });
+        })(),
+        proEntitlement.start(),
+      ]),
+    );
+    if (policy) {
+      yield* Effect.addFinalizer(() => Effect.promise(() => policy.stop()));
+    }
     registerProEntitlement(proEntitlement);
     yield* Effect.addFinalizer(() =>
       Effect.promise(async () => {

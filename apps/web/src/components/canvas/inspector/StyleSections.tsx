@@ -169,14 +169,15 @@ export const BLEND_MODES = [
   ["luminosity", "workspace:canvasInspectorBlendLuminosity"],
 ] as const;
 
+const opacityValue = (percent: number) =>
+  percent >= 100 ? null : formatNumber(Math.max(0, percent) / 100, 3);
+
 export function BlendingSection({ model }: { model: InspectorModel }) {
   const { t } = useTranslation();
   const opacity = mixedNumber(
     model.value((target) => Math.round((Number(target.computed.opacity) || 0) * 100)),
   );
   const blend = model.value((target) => target.computed["mix-blend-mode"]);
-  const opacityValue = (percent: number) =>
-    percent >= 100 ? null : formatNumber(Math.max(0, percent) / 100, 3);
   return (
     <InspectorSection title={t("workspace:canvasInspectorBlending")}>
       <InspectorRow>
@@ -281,6 +282,9 @@ const borderLonghands = (target: InspectorTarget): StylePatch =>
     }),
   );
 
+const nulls = (suffix: "style" | "color") =>
+  Object.fromEntries(SIDES.map((side) => [`border-${side}-${suffix}`, null]));
+
 export function BorderSection({ model }: { model: InspectorModel }) {
   const { t } = useTranslation();
   const sidesOf = (target: InspectorTarget) => borderSides(borderWidths(target));
@@ -297,8 +301,6 @@ export function BorderSection({ model }: { model: InspectorModel }) {
   );
   const sides = model.value(sidesOf);
   const sideValue = single(sides);
-  const nulls = (suffix: "style" | "color") =>
-    Object.fromEntries(SIDES.map((side) => [`border-${side}-${suffix}`, null]));
   const addBorder = () =>
     void model.commit({
       ...BORDER_RESET,

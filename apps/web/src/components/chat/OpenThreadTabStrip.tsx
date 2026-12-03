@@ -124,10 +124,10 @@ export function OpenThreadTabStrip(props: {
   const closeTab = (threadId: ThreadId, projectId: ProjectId) => {
     cancelTabSelection();
     void enqueueClose(() => {
-      const openThreadIds = useOpenThreadTabsStore.getState().threadIds;
+      const openThreadIds = new Set(useOpenThreadTabsStore.getState().threadIds);
       return closeOpenThreadTab({
         // The tabs as clicked, minus any an earlier queued close has since dropped.
-        tabs: tabs.filter((tab) => openThreadIds.includes(tab.threadId)),
+        tabs: tabs.filter((tab) => openThreadIds.has(tab.threadId)),
         closedThreadId: threadId,
         activeThreadId: readRouteThreadId(),
         closeTab: closeThreadTab,
@@ -185,11 +185,11 @@ export function OpenThreadTabStrip(props: {
   const closeTabsInScope = (anchorThreadId: ThreadId, scope: OpenThreadTabCloseScope) => {
     cancelTabSelection();
     void enqueueClose(() => {
-      const openThreadIds = useOpenThreadTabsStore.getState().threadIds;
+      const openThreadIds = new Set(useOpenThreadTabsStore.getState().threadIds);
       return closeOpenThreadTabs({
         closedThreadIds: resolveOpenThreadTabsInCloseScope(
           // The tabs as right-clicked, minus any an earlier queued close has since dropped.
-          tabs.filter((tab) => openThreadIds.includes(tab.threadId)),
+          tabs.filter((tab) => openThreadIds.has(tab.threadId)),
           anchorThreadId,
           scope,
         ),

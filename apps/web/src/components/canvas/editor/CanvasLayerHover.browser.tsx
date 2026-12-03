@@ -22,8 +22,10 @@ vi.mock("../../../nativeApi", async (importOriginal) => ({
 // Counts each layers panel row's renders, by its row key.
 const rowRenders = vi.hoisted(() => new Map<string, number>());
 vi.mock("../../ui/TreeRow", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../ui/TreeRow")>();
-  const { createElement } = await import("react");
+  const [actual, { createElement }] = await Promise.all([
+    importOriginal<typeof import("../../ui/TreeRow")>(),
+    import("react"),
+  ]);
   return {
     ...actual,
     TreeRow: (props: Parameters<typeof actual.TreeRow>[0]) => {

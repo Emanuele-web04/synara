@@ -282,7 +282,7 @@ export function AdvancedSettingsPanel(props: { active: boolean; resetEpoch: numb
           }
         >
           {shouldOfferRecoveryTools ? (
-            <div className="mt-3 border-t border-border/70 pt-3">
+            <div className="mt-3 border-t border-border pt-3">
               <button
                 type="button"
                 className={cn(

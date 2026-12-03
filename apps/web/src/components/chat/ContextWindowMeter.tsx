@@ -65,7 +65,7 @@ export function ContextWindowMeter(props: {
                   fill="none"
                   stroke="currentColor"
                   strokeWidth="2"
-                  className="text-muted-foreground/25 dark:text-muted-foreground/40"
+                  className="text-[var(--color-text-foreground-tertiary)] dark:text-[var(--color-text-foreground-tertiary)]"
                 />
                 <circle
                   cx="8"
@@ -158,7 +158,7 @@ export function ContextWindowMeter(props: {
             <ClaudeCacheDetails observation={usage.claudeCache ?? undefined} nowMs={nowMs} />
           ) : null}
           {props.compactAction ? (
-            <div className="max-w-72 space-y-1.5 border-t border-border/50 pt-2">
+            <div className="max-w-72 space-y-1.5 border-t border-[color:var(--color-border-light)] pt-2">
               <Button
                 type="button"
                 variant="outline"

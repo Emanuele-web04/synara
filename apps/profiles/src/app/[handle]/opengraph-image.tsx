@@ -122,7 +122,7 @@ export default async function OgImage({ params }: Params) {
 
   const avatar = await drawableAvatar(profile.avatarUrl);
   const columns = heatmapColumns(profile);
-  const topModel = [...profile.models].sort((a, b) => b.tokens - a.tokens)[0]?.model ?? "—";
+  const topModel = profile.models.toSorted((a, b) => b.tokens - a.tokens)[0]?.model ?? "—";
   const stats = [
     { value: formatCompact(profile.lifetimeTokens), label: "lifetime tokens" },
     { value: profile.peakDay ? formatCompact(profile.peakDay.tokens) : "—", label: "peak day" },

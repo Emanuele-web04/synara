@@ -74,16 +74,22 @@ export const ProviderInstancePicker = memo(function ProviderInstancePicker(
   );
   const triggerLabel = t("chat:account", { value0: selectedLabel });
 
+  const {
+    selectionLocked,
+    selectedProviderInstanceId,
+    onProviderInstanceChange,
+    onSelectionCommitted,
+  } = props;
   const handleInstanceChange = useCallback(
     (value: string) => {
-      if (!value || props.selectionLocked || value === props.selectedProviderInstanceId) {
+      if (!value || selectionLocked || value === selectedProviderInstanceId) {
         return;
       }
-      props.onProviderInstanceChange(value as ProviderInstanceId);
+      onProviderInstanceChange(value as ProviderInstanceId);
       setOpen(false);
-      props.onSelectionCommitted?.();
+      onSelectionCommitted?.();
     },
-    [props],
+    [selectionLocked, selectedProviderInstanceId, onProviderInstanceChange, onSelectionCommitted],
   );
 
   return (

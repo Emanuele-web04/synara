@@ -155,7 +155,9 @@ export const ChangesIcon = centralIconWrapper("changes");
 export const KEYBINDINGS_ICON_NAME = "shortcut";
 export const KeyboardIcon: LucideIcon = centralIconWrapper(KEYBINDINGS_ICON_NAME);
 export const COPY_ICON_NAME = "square-behind-square-6";
-export const CopyIcon = centralIconWrapper(COPY_ICON_NAME);
+// The in-app copy glyph is the mirrored Hugeicons copy; COPY_ICON_NAME stays the Central name
+// native context menus resolve by name.
+export { Copy01MirroredIcon as CopyIcon } from "./hugeicons";
 export const LightbulbIcon = adaptIcon(IconBulb);
 export const LinkIcon = centralIconWrapper("chain-link-3");
 // Pull request menu glyphs: a text page for "View PR", the Central GitHub mark for the
@@ -372,8 +374,12 @@ export {
   FolderAddIcon,
   FolderClosedIcon as FolderIcon,
   BookOpen01Icon as BookIcon,
-  // Transcript file reads (rows and collapsed read groups) wear the open book.
-  BookOpen01Icon as FileReadIcon,
+  // Transcript file reads (rows and collapsed read groups) wear the page.
+  File01Icon as FileReadIcon,
+  // A transcript tool-call group that mixes kinds.
+  Layers01Icon as ToolGroupMixedIcon,
+  // Generic (dynamic) tool-call rows in the transcript.
+  ToolsIcon as ToolCallIcon,
   GiftIcon,
   MessageEdit01Icon as FeedbackIcon,
   SlidersHorizontalIcon as CustomizeIcon,
@@ -505,6 +511,8 @@ export {
   SparklesIcon,
   Archive02Icon as ArchiveBoxIcon,
   File02Icon as PageIcon,
+  // Attached files and pasted-text cards in the composer and transcript.
+  File02Icon as AttachedFileIcon,
   Delete02Icon as DeleteIcon,
   PencilEdit02Icon as RenameIcon,
   // Open the docked canvas at full size, and back to the chat's pane: diagonal arrows, unlike

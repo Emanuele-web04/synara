@@ -5,8 +5,10 @@
 //        browser no longer polls /api/installer-count every 30s; the value the
 //        page was rendered with is the value to show.
 
+const installerCountFormat = new Intl.NumberFormat("en-US");
+
 function formatInstallerCount(count: number): string {
-  return new Intl.NumberFormat("en-US").format(count);
+  return installerCountFormat.format(count);
 }
 
 type InstallerCountProps = {

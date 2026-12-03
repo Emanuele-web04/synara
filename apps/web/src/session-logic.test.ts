@@ -322,29 +322,31 @@ describe("deriveActiveBackgroundTasksState", () => {
   });
 });
 
+const completed = (taskId: string, status = "completed") =>
+  makeActivity({
+    id: `done-${taskId}`,
+    createdAt: "2026-02-23T00:01:00.000Z",
+    kind: "task.completed",
+    summary: "Task completed",
+    tone: "info",
+    payload: { taskId, status },
+  });
+
+const movedToBackground = (taskId: string) =>
+  makeActivity({
+    id: `moved-${taskId}`,
+    createdAt: "2026-02-23T00:00:01.000Z",
+    kind: "runtime.warning",
+    summary: "Moved to background",
+    tone: "info",
+    turnId: "turn-1",
+    payload: {
+      nativeEventType: "background_tasks_changed",
+      data: { tasks: [{ task_id: taskId, task_type: "local_agent", description: taskId }] },
+    },
+  });
+
 describe("countOutstandingBackgroundWork", () => {
-  const movedToBackground = (taskId: string) =>
-    makeActivity({
-      id: `moved-${taskId}`,
-      createdAt: "2026-02-23T00:00:01.000Z",
-      kind: "runtime.warning",
-      summary: "Moved to background",
-      tone: "info",
-      turnId: "turn-1",
-      payload: {
-        nativeEventType: "background_tasks_changed",
-        data: { tasks: [{ task_id: taskId, task_type: "local_agent", description: taskId }] },
-      },
-    });
-  const completed = (taskId: string, status = "completed") =>
-    makeActivity({
-      id: `done-${taskId}`,
-      createdAt: "2026-02-23T00:01:00.000Z",
-      kind: "task.completed",
-      summary: "Task completed",
-      tone: "info",
-      payload: { taskId, status },
-    });
   const activities = [
     movedToBackground("agent-a"),
     movedToBackground("agent-b"),
@@ -374,6 +376,17 @@ describe("countOutstandingBackgroundWork", () => {
   });
 });
 
+const running = (
+  activities: OrchestrationThreadActivity[],
+  liveTurnId: string | null = null,
+  sessionStatus: Parameters<typeof deriveRunningSubagentTasks>[0]["sessionStatus"] = "ready",
+) =>
+  deriveRunningSubagentTasks({
+    activities,
+    liveTurnId: liveTurnId ? TurnId.makeUnsafe(liveTurnId) : null,
+    sessionStatus,
+  });
+
 describe("deriveRunningSubagentTasks", () => {
   let sequence = 0;
   const task = (
@@ -388,16 +401,6 @@ describe("deriveRunningSubagentTasks", () => {
       tone: "info",
       turnId,
       payload,
-    });
-  const running = (
-    activities: OrchestrationThreadActivity[],
-    liveTurnId: string | null = null,
-    sessionStatus: Parameters<typeof deriveRunningSubagentTasks>[0]["sessionStatus"] = "ready",
-  ) =>
-    deriveRunningSubagentTasks({
-      activities,
-      liveTurnId: liveTurnId ? TurnId.makeUnsafe(liveTurnId) : null,
-      sessionStatus,
     });
 
   it("keeps a backgrounded OpenCode subagent after its turn until it ends", () => {
@@ -501,50 +504,50 @@ describe("session runtime liveness", () => {
   });
 });
 
+function pendingWork(
+  activities: OrchestrationThreadActivity[],
+  overrides?: {
+    latestTurnId?: string | null;
+    orchestrationStatus?: "idle" | "ready" | "running" | "stopped" | "error" | null;
+  },
+) {
+  const latestTurnId = overrides?.latestTurnId === undefined ? "turn-1" : overrides.latestTurnId;
+  const orchestrationStatus =
+    overrides?.orchestrationStatus === undefined ? "ready" : overrides.orchestrationStatus;
+  return derivePendingBackgroundWork({
+    activities,
+    latestTurn: latestTurnId ? { turnId: TurnId.makeUnsafe(latestTurnId) } : null,
+    session: orchestrationStatus ? { orchestrationStatus } : null,
+  });
+}
+
+function backgroundedTaskActivities(
+  taskId: string,
+  turnId = "turn-1",
+): OrchestrationThreadActivity[] {
+  return [
+    makeActivity({
+      id: `${taskId}-started`,
+      createdAt: "2026-02-23T00:00:01.000Z",
+      kind: "task.started",
+      summary: "Subagent task started",
+      tone: "info",
+      turnId,
+      payload: { taskId, taskType: "subagent" },
+    }),
+    makeActivity({
+      id: `${taskId}-backgrounded`,
+      createdAt: "2026-02-23T00:00:02.000Z",
+      kind: "task.updated",
+      summary: "Task moved to background",
+      tone: "info",
+      turnId,
+      payload: { taskId, status: "running", isBackgrounded: true },
+    }),
+  ];
+}
+
 describe("derivePendingBackgroundWork", () => {
-  function backgroundedTaskActivities(
-    taskId: string,
-    turnId = "turn-1",
-  ): OrchestrationThreadActivity[] {
-    return [
-      makeActivity({
-        id: `${taskId}-started`,
-        createdAt: "2026-02-23T00:00:01.000Z",
-        kind: "task.started",
-        summary: "Subagent task started",
-        tone: "info",
-        turnId,
-        payload: { taskId, taskType: "subagent" },
-      }),
-      makeActivity({
-        id: `${taskId}-backgrounded`,
-        createdAt: "2026-02-23T00:00:02.000Z",
-        kind: "task.updated",
-        summary: "Task moved to background",
-        tone: "info",
-        turnId,
-        payload: { taskId, status: "running", isBackgrounded: true },
-      }),
-    ];
-  }
-
-  function pendingWork(
-    activities: OrchestrationThreadActivity[],
-    overrides?: {
-      latestTurnId?: string | null;
-      orchestrationStatus?: "idle" | "ready" | "running" | "stopped" | "error" | null;
-    },
-  ) {
-    const latestTurnId = overrides?.latestTurnId === undefined ? "turn-1" : overrides.latestTurnId;
-    const orchestrationStatus =
-      overrides?.orchestrationStatus === undefined ? "ready" : overrides.orchestrationStatus;
-    return derivePendingBackgroundWork({
-      activities,
-      latestTurn: latestTurnId ? { turnId: TurnId.makeUnsafe(latestTurnId) } : null,
-      session: orchestrationStatus ? { orchestrationStatus } : null,
-    });
-  }
-
   it("counts only isBackgrounded tasks created by the latest turn", () => {
     const activities = [
       ...backgroundedTaskActivities("task-b", "turn-2"),

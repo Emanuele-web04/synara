@@ -300,7 +300,7 @@ export function WorkspaceThreadActions({
       isSnoozed={thread.snoozedUntil != null}
       disabled={!online}
       archiveDisabled={Boolean(thread.parentThreadId)}
-      toneClassName="text-muted-foreground/42"
+      toneClassName="text-[var(--color-text-foreground-tertiary)]"
       onTogglePinned={() =>
         runQuickAction((actions) => actions.setThreadPinned(thread.id, thread.isPinned !== true))
       }

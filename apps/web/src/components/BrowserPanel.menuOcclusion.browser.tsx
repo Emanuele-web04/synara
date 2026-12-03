@@ -1,4 +1,3 @@
-import { SidebarProvider } from "./ui/sidebar";
 import "../index.css";
 
 import {
@@ -24,6 +23,7 @@ import {
   MenuSubTrigger,
   MenuTrigger,
 } from "./ui/menu";
+import { SidebarProvider } from "./ui/sidebar";
 
 const api = vi.hoisted(() => ({
   browser: {
@@ -89,43 +89,41 @@ function lastBounds() {
 
 function DockFixture({ onAdd }: { onAdd: (kind: string) => void }) {
   return (
-    <SidebarProvider>
-      <div className="flex h-screen w-screen">
-        <button className="flex-1" type="button">
-          Outside menu
-        </button>
-        <RightDock
-          state={{
-            open: true,
-            activePaneId: "browser",
-            panes: [
-              {
-                id: "browser",
-                kind: "browser",
-                threadId,
-                diffTurnId: null,
-                diffFilePath: null,
-                filePath: null,
-                pullRequestProjectId: null,
-                pullRequestRepository: null,
-                pullRequestNumber: null,
-                pullRequestInitialTab: null,
-              },
-            ],
-          }}
-          minWidth={320}
-          defaultWidth="50vw"
-          shouldAcceptWidth={() => true}
-          addMenuKinds={["terminal", "browser", "explorer", "sidechat"]}
-          onClosePane={() => {}}
-          onCollapse={() => {}}
-          onOpenChange={() => {}}
-          onAddPane={onAdd}
-          renderPane={() => (
-            <BrowserPanel mode="sidebar" threadId={threadId} onClosePanel={() => {}} />
-          )}
-        />
-      </div>
+    <SidebarProvider className="h-screen w-screen">
+      <button className="flex-1" type="button">
+        Outside menu
+      </button>
+      <RightDock
+        state={{
+          open: true,
+          activePaneId: "browser",
+          panes: [
+            {
+              id: "browser",
+              kind: "browser",
+              threadId,
+              diffTurnId: null,
+              diffFilePath: null,
+              filePath: null,
+              pullRequestProjectId: null,
+              pullRequestRepository: null,
+              pullRequestNumber: null,
+              pullRequestInitialTab: null,
+            },
+          ],
+        }}
+        minWidth={320}
+        defaultWidth="50vw"
+        shouldAcceptWidth={() => true}
+        addMenuKinds={["terminal", "browser", "explorer", "sidechat"]}
+        onClosePane={() => {}}
+        onCollapse={() => {}}
+        onOpenChange={() => {}}
+        onAddPane={onAdd}
+        renderPane={() => (
+          <BrowserPanel mode="sidebar" threadId={threadId} onClosePanel={() => {}} />
+        )}
+      />
     </SidebarProvider>
   );
 }

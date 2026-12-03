@@ -1,4 +1,3 @@
-import { SidebarProvider } from "./ui/sidebar";
 import "../index.css";
 import {
   ThreadId,
@@ -27,6 +26,7 @@ import TerminalViewport from "./terminal/TerminalViewport";
 import { Menu, MenuPopupBase, MenuTrigger } from "./ui/menu";
 import { PickerPanelShell } from "./chat/PickerPanelShell";
 import { Dialog, DialogPopup } from "./ui/dialog";
+import { SidebarProvider } from "./ui/sidebar";
 
 const api = vi.hoisted(() => ({
   terminal: {
@@ -56,6 +56,8 @@ afterEach(() => {
   api.terminal.close.mockReset();
 });
 
+function noop() {}
+
 function panel(threadId: ThreadId, isVisible: boolean) {
   return (
     <div style={{ width: 720, height: 420 }}>
@@ -78,7 +80,6 @@ function panel(threadId: ThreadId, isVisible: boolean) {
 
 it("keeps an open picker focused when the terminal becomes ready late", async () => {
   const threadId = ThreadId.makeUnsafe("late-terminal-picker");
-  const onQueryChange = () => {};
   const content = (cwd: string, focusRequestId = 0) => (
     <div style={{ width: 720, height: 420 }}>
       <Menu>
@@ -86,7 +87,7 @@ it("keeps an open picker focused when the terminal becomes ready late", async ()
         <MenuPopupBase>
           <PickerPanelShell
             query=""
-            onQueryChange={onQueryChange}
+            onQueryChange={noop}
             searchPlaceholder="Search models"
             autoFocusSearch
           >
@@ -256,7 +257,7 @@ it("keeps a reopened shell alive when cleanup of the exited shell finishes later
   const threadId = ThreadId.makeUnsafe("reopened-shell");
   const view = await render(panel(threadId, true));
   await expect.poll(() => api.terminal.open.mock.calls.length).toBe(1);
-  let finishClose = () => {};
+  let finishClose: () => void = noop;
   const pendingClose = new Promise<void>((resolve) => {
     finishClose = resolve;
   });
@@ -291,9 +292,14 @@ it("keeps a reopened shell alive when cleanup of the exited shell finishes later
 const dockHostId = ThreadId.makeUnsafe("multiple-dock-terminals");
 const dockProjectId = ProjectId.makeUnsafe("terminal-project");
 
+// Read actions at call time: calling `getState()` on the hook during render is
+// not a hook call and would make React Compiler skip this component.
+function dockStore() {
+  return useRightDockStore.getState();
+}
+
 function TerminalDock() {
   const state = useRightDockStore(selectRightDockState(dockHostId));
-  const store = useRightDockStore.getState();
   return (
     <RightDock
       state={state}
@@ -301,24 +307,24 @@ function TerminalDock() {
       defaultWidth="50vw"
       shouldAcceptWidth={() => true}
       addMenuKinds={["terminal"]}
-      onSelectPane={(paneId) => store.setActivePane(dockHostId, paneId)}
+      onSelectPane={(paneId) => dockStore().setActivePane(dockHostId, paneId)}
       onClosePane={(paneId) => {
         void closeTerminalSurface(dockTerminalThreadId(dockHostId), false, paneId).then(
           (closed) => {
-            if (closed) store.closePane(dockHostId, paneId);
+            if (closed) dockStore().closePane(dockHostId, paneId);
           },
         );
       }}
-      onCollapse={() => store.setDockOpen(dockHostId, false)}
-      onOpenChange={(open) => store.setDockOpen(dockHostId, open)}
-      onAddPane={(kind) => store.openPane(dockHostId, { kind })}
+      onCollapse={() => dockStore().setDockOpen(dockHostId, false)}
+      onOpenChange={(open) => dockStore().setDockOpen(dockHostId, open)}
+      onAddPane={(kind) => dockStore().openPane(dockHostId, { kind })}
       renderPane={(pane, context) => (
         <DockTerminalPane
           hostThreadId={dockHostId}
           paneId={pane.id}
           projectId={dockProjectId}
           isActive={context.isVisible}
-          onClosePanel={() => store.closePane(dockHostId, pane.id)}
+          onClosePanel={() => dockStore().closePane(dockHostId, pane.id)}
         />
       )}
     />

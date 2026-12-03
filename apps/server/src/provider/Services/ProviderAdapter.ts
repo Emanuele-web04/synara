@@ -1,3 +1,4 @@
+import type { CodexImportSource } from "../codexImportRollout";
 /**
  * ProviderAdapter - Provider-specific runtime adapter contract.
  *
@@ -140,12 +141,27 @@ export interface ProviderGeneratedImageHomePathsInput {
 /** Server-internal launch guard; deliberately not part of the public contracts schema. */
 export interface ProviderContinuationLaunchRequirements {
   readonly expectedCodexContinuationGeneration?: string;
+  readonly codexImportHome?: string;
 }
 
 export type ProviderAdapterSessionStartInput = ProviderSessionStartInput &
   ProviderContinuationLaunchRequirements;
+/**
+ * Server-internal: an external import whose copy continues with another account
+ * is copied inside the account whose store holds the original. Never part of the
+ * public contracts schema.
+ */
+export interface ProviderImportSourceStore {
+  readonly codexImportSource?: CodexImportSource;
+  readonly importSource?: {
+    readonly providerInstanceId: ProviderInstanceId;
+    readonly providerOptions?: ProviderStartOptions | undefined;
+  };
+}
+
 export type ProviderAdapterForkThreadInput = ProviderForkThreadInput &
-  ProviderContinuationLaunchRequirements;
+  ProviderContinuationLaunchRequirements &
+  ProviderImportSourceStore;
 
 export interface ProviderAdapterShape<TError> {
   /**
@@ -318,13 +334,15 @@ export interface ProviderAdapterShape<TError> {
   }) => Effect.Effect<ProviderThreadSnapshot, TError>;
 
   /** Display history only; never used to reconstruct native model context. */
-  readonly readExternalThreadPage?: (input: {
-    readonly externalThreadId: string;
-    readonly cursor?: string;
-    readonly cwd?: string;
-    readonly providerOptions?: ProviderStartOptions;
-    readonly providerInstanceId?: ProviderInstanceId;
-  }) => Effect.Effect<ProviderThreadHistoryPage, TError>;
+  readonly readExternalThreadPage?: (
+    input: {
+      readonly externalThreadId: string;
+      readonly cursor?: string;
+      readonly cwd?: string;
+      readonly providerOptions?: ProviderStartOptions;
+      readonly providerInstanceId?: ProviderInstanceId;
+    } & ProviderContinuationLaunchRequirements,
+  ) => Effect.Effect<ProviderThreadHistoryPage, TError>;
 
   /**
    * Roll back a provider thread by N turns.

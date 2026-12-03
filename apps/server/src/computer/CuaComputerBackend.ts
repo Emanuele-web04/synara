@@ -5,7 +5,7 @@ import {
   type CuaActionDiagnostics,
 } from "@synara/shared/cuaActionDiagnostics";
 import { ComputerSpaceError } from "./ComputerSpaceBroker.ts";
-import { COMPUTER_WINDOW_LIST_MAX_LENGTH } from "@synara/contracts";
+import { COMPUTER_APP_LIST_MAX_LENGTH, COMPUTER_WINDOW_LIST_MAX_LENGTH } from "@synara/contracts";
 import type {
   ComputerAccessibilityTreeApp,
   ComputerAccessibilityTreeWindow,
@@ -51,6 +51,7 @@ import {
   assertComputerClipboardWriteFits,
   type ComputerBackend,
   type ComputerBackendActionResult,
+  type ComputerBackendState,
   type ComputerBrowserBackend,
   type ComputerBrowserCall,
   type ComputerBrowserCallResult,
@@ -77,10 +78,13 @@ import {
   currentComputerCall,
   timedComputerLeg,
 } from "./computerCallContext.ts";
+import { rectContainsPoint, rectsOverlap } from "./computerGeometry.ts";
 import { jpegDimensions } from "../jpegHeader.ts";
 import { pngDimensions } from "../pngHeader.ts";
 import {
+  observedComputerTargetGeneration,
   observedComputerTargetNode,
+  observedScrollViewport,
   registerNativeComputerElement,
 } from "./computerElementIdentity.ts";
 
@@ -304,6 +308,12 @@ export class CuaComputerBackend implements ComputerBackend {
       (this.hostPlatform ?? process.platform) === "darwin" && (this.driverNativeRevision ?? 0) >= 36
     );
   }
+  get supportsForegroundAppMenu(): boolean {
+    return this.hostPlatform === "darwin" && (this.driverNativeRevision ?? 0) >= 42;
+  }
+  private get supportsVerifiedScrollViewport(): boolean {
+    return this.hostPlatform === "darwin" && (this.driverNativeRevision ?? 0) >= 41;
+  }
   readonly computerId = DEFAULT_COMPUTER_ID;
   // The AXPress/meta-key dialect is macOS semantics; Windows and Linux
   // drivers speak the generic desktop dialect (press, ctrl+chords). The
@@ -315,6 +325,7 @@ export class CuaComputerBackend implements ComputerBackend {
   private readonly endpoint: string | undefined;
   private readonly capability: string | undefined;
   private windows: readonly ComputerWindow[] = [];
+  private windowListIncomplete = false;
   private size: ComputerScreenSize = { width: 1, height: 1 };
   private permissions: ComputerPermission[] = [];
   private currentAvailability: ComputerAvailability = {
@@ -900,6 +911,7 @@ export class CuaComputerBackend implements ComputerBackend {
         })
       ).structuredContent ?? {};
     if (!Array.isArray(data.windows)) throw new Error("Invalid Cua window list.");
+    this.windowListIncomplete = data.truncated !== undefined && data.truncated !== false;
     const rows = data.windows
       .map(record)
       .sort((a, b) => (number(b.z_index) || 0) - (number(a.z_index) || 0));
@@ -958,7 +970,7 @@ export class CuaComputerBackend implements ComputerBackend {
           },
         ];
       })
-      .slice(0, 512);
+      .slice(0, COMPUTER_WINDOW_LIST_MAX_LENGTH);
     return this.windows;
   }
   async listSpaces() {
@@ -975,9 +987,53 @@ export class CuaComputerBackend implements ComputerBackend {
     return cuaSpaceInventory(result);
   }
 
-  async listWindows() {
-    await this.refresh();
+  async listWindows(options?: { readonly fresh?: boolean; readonly requireComplete?: boolean }) {
+    // A refresh already in flight may have enumerated windows before the launch.
+    if (options?.fresh && this.snapshot) await this.snapshot;
+    const refresh = this.refresh();
+    const readingInventory = refresh === this.snapshot;
+    await refresh;
+    if (options?.fresh) {
+      if (this.currentAvailability.kind !== "available") return [];
+      if (!readingInventory) await this.readWindows();
+    }
+    if (options?.requireComplete && this.windowListIncomplete)
+      throw new ComputerBackendError(
+        "The window inventory is incomplete. Inspect computer_list_windows for an exact window_id.",
+      );
     return this.windows;
+  }
+  async readAppWindow(pid: number, bundleId: string): Promise<string | undefined> {
+    await this.refresh();
+    if (
+      this.currentAvailability.kind !== "available" ||
+      this.hostPlatform !== "darwin" ||
+      (this.driverNativeRevision ?? 0) < 37
+    )
+      return undefined;
+    const canReadMainWindow = (this.driverNativeRevision ?? 0) >= 45;
+    const { windows, truncated, app_window_id } =
+      (
+        await this.call("list_windows", {
+          pid,
+          ...(canReadMainWindow
+            ? { app_window_bundle_id: bundleId }
+            : { include_keyboard_focus: true }),
+        })
+      ).structuredContent ?? {};
+    if (!Array.isArray(windows) || (truncated !== undefined && truncated !== false))
+      return undefined;
+    const observed = windows
+      .map(record)
+      .filter((window) =>
+        canReadMainWindow ? window.window_id === app_window_id : window.keyboard_focused === true,
+      );
+    const window = observed[0];
+    if (observed.length !== 1 || window === undefined || window.pid !== pid) return undefined;
+    const id = window.window_id;
+    return typeof id === "number" && Number.isSafeInteger(id) && id > 0
+      ? `cua:${pid}:${id}`
+      : undefined;
   }
   async getScreenSize() {
     await this.refresh();
@@ -1245,8 +1301,11 @@ export class CuaComputerBackend implements ComputerBackend {
     includeScreenshot?: boolean;
     includeTree?: boolean;
     windowId?: string;
+    expectedWindowTitle?: string;
     reuseRecentTree?: boolean;
-  }): Promise<ComputerState> {
+  }): Promise<ComputerBackendState> {
+    if (options.expectedWindowTitle !== undefined && !options.windowId)
+      throw new ComputerBackendError("Verifying a window title requires an exact window ID.");
     // Focus metadata is optional observation work, never part of each input's
     // cheap WindowServer identity/geometry revalidation.
     await this.refresh(
@@ -1274,13 +1333,24 @@ export class CuaComputerBackend implements ComputerBackend {
     // verifies PID/window ownership, so a second desktop enumeration buys nothing.
     const { pid, window_id, window } = await this.target(options.windowId, false);
     state = { ...state, windows: [window] };
-    if (!options.includeTree && !options.includeScreenshot) return state;
-    if (options.includeTree && options.reuseRecentTree && !options.includeScreenshot) {
+    if (
+      !options.includeTree &&
+      !options.includeScreenshot &&
+      options.expectedWindowTitle === undefined
+    )
+      return state;
+    if (
+      options.includeTree &&
+      options.reuseRecentTree &&
+      !options.includeScreenshot &&
+      options.expectedWindowTitle === undefined
+    ) {
       const cached = this.recentTrees.get(options.windowId);
       if (cached && Date.now() - cached.at < RECENT_TREE_TTL_MS)
         return {
           ...state,
           root: cached.root,
+          reusedTree: true,
           accessibility: { status: "partial", unavailableWindowIds: [] },
         };
     }
@@ -1311,6 +1381,44 @@ export class CuaComputerBackend implements ComputerBackend {
       throw error;
     }
     const data = result.structuredContent ?? {};
+    if (
+      options.expectedWindowTitle !== undefined &&
+      data.window_title !== options.expectedWindowTitle
+    ) {
+      throw new CuaActionError(
+        "The native observation could not confirm the requested window title. Inspect the current windows before continuing.",
+        "not-dispatched",
+        "stale_target",
+      );
+    }
+    const image = wantsPixels ? this.previewImage(result, window.id) : undefined;
+    // AX and pixels must share this exact on-screen observation. The previous
+    // list_windows bounds can differ when the window moved during the read.
+    const scrollViewport =
+      image &&
+      "screenshot" in image &&
+      data.window_is_on_screen === true &&
+      data.window_on_current_space === true &&
+      data.screenshot_frame_freshness === "captured_current_space"
+        ? image.screenshot.region
+        : undefined;
+    const generation =
+      this.supportsVerifiedScrollViewport && typeof data._synara_scroll_generation === "string"
+        ? data._synara_scroll_generation
+        : undefined;
+    const scrollObservation =
+      scrollViewport &&
+      generation &&
+      this.desktopEpoch !== undefined &&
+      data.screenshot_frame_valid === true &&
+      typeof data.snapshot_id === "string" &&
+      /^s[0-9a-f]{8}$/.test(data.snapshot_id)
+        ? {
+            bounds: scrollViewport,
+            desktopEpoch: this.desktopEpoch,
+            snapshotId: data.snapshot_id,
+          }
+        : undefined;
     const children: ComputerUiNode[] = [];
     if (Array.isArray(data.elements))
       for (const value of data.elements.slice(0, 1024)) {
@@ -1334,7 +1442,33 @@ export class CuaComputerBackend implements ComputerBackend {
         };
         if (typeof element.element_token === "string") {
           this.elementTokens.set(node, element.element_token);
-          registerNativeComputerElement(node, element.element_token);
+          const clippedBounds =
+            scrollViewport &&
+            node.role === "AXTextArea" &&
+            node.activationPoint &&
+            rectsOverlap(scrollViewport, frame) &&
+            !rectContainsPoint(scrollViewport, node.activationPoint)
+              ? scrollViewport
+              : undefined;
+          // The native token contains the snapshot handle and the row's index. Only
+          // this same current-Space packet can authorize a clipped document scroll.
+          const index = number(element.element_index);
+          const verifiedViewport =
+            clippedBounds &&
+            scrollObservation &&
+            Number.isSafeInteger(index) &&
+            index >= 0 &&
+            element.element_token === `${scrollObservation.snapshotId}:${index}` &&
+            element.in_web_content !== true &&
+            frame.height > clippedBounds.height &&
+            node.activationPoint &&
+            node.activationPoint.x >= clippedBounds.x &&
+            node.activationPoint.x < clippedBounds.x + clippedBounds.width;
+          registerNativeComputerElement(
+            node,
+            { token: element.element_token, generation },
+            verifiedViewport ? scrollObservation : clippedBounds ? null : undefined,
+          );
           if (element.in_web_content === true) this.webContentElements.add(node);
           if (Array.isArray(element.actions))
             this.elementActions.set(
@@ -1362,14 +1496,20 @@ export class CuaComputerBackend implements ComputerBackend {
     this.recentTrees.set(options.windowId, { at: Date.now(), root });
     while (this.recentTrees.size > 8)
       this.recentTrees.delete(this.recentTrees.keys().next().value!);
-    const image = options.includeScreenshot ? this.previewImage(result, window.id) : undefined;
     if (image && "screenshot" in image) {
       if (image.screenshot.region) this.observedGeometry.set(window.id, image.screenshot.region);
     }
+    const readOnlyText = Array.isArray(data.read_only_text)
+      ? data.read_only_text
+          .slice(0, 12)
+          .map((value) => text(value, 120).trim())
+          .filter(Boolean)
+      : [];
     return {
       ...state,
       root,
       accessibility: { status: "partial", unavailableWindowIds: [] },
+      ...(readOnlyText.length ? { readOnlyText } : {}),
       ...(image && "screenshot" in image ? { screenshot: image.screenshot } : {}),
       ...(image && "previewNote" in image ? { previewNote: image.previewNote } : {}),
     };
@@ -1410,8 +1550,20 @@ export class CuaComputerBackend implements ComputerBackend {
     windowId?: string,
     point?: ComputerPoint,
     preparedBounds?: ComputerRect,
+    preparedEpoch?: number,
   ): Promise<ComputerBackendActionResult> {
     const { pid, window_id, window, baseline } = await this.target(windowId);
+    if (
+      (typeof args._synara_scroll_generation === "string" &&
+        !this.supportsVerifiedScrollViewport) ||
+      (args.require_visible_scroll_area === true &&
+        (baseline !== preparedEpoch || window.onCurrentSpace !== true))
+    )
+      throw new CuaActionError(
+        "The observed window or driver changed. Obtain a fresh window observation.",
+        "not-dispatched",
+        "stale_target",
+      );
     // `select_text` shares the lane with semantic text writes on the same
     // window for a harder reason than convenience: the native semantic lease
     // is per (pid, window) and refuses a second concurrent lease, so a
@@ -1646,12 +1798,15 @@ export class CuaComputerBackend implements ComputerBackend {
     const bounds = window.bounds!;
     if (preparedBounds && !sameRect(preparedBounds, bounds))
       throw new CuaActionError(
-        "Target moved after drag preparation; obtain a new screenshot.",
+        "Target moved after preparation; obtain a new screenshot.",
         "not-dispatched",
         "stale_geometry",
       );
     const observed = this.observedGeometry.get(window.id);
-    if (point && (!observed || !sameRect(observed, bounds)))
+    if (
+      (point || args.require_visible_scroll_area === true) &&
+      (!observed || !sameRect(observed, bounds))
+    )
       throw new CuaActionError(
         "Window geometry changed since observation; obtain a new screenshot.",
         "not-dispatched",
@@ -1681,8 +1836,17 @@ export class CuaComputerBackend implements ComputerBackend {
         y < 0 ||
         x >= bounds.width ||
         y >= bounds.height
-      )
+      ) {
+        // AX text documents can extend far past their visible scroll area.
+        // The token's wheel fallback uses this same midpoint inside the driver.
+        if (name === "scroll" && typeof args.element_token === "string")
+          throw new CuaActionError(
+            "The scroll element's center is outside the target window. Call computer_get_state with this window_id and include_screenshot:true. If the intended scroll area is visible, call computer_scroll with x/y inside that area, the fresh screenshot_id and the same window_id. Omit ref, label and role.",
+            "not-dispatched",
+            "computer_target_offscreen",
+          );
         throw new CuaActionError("Point is outside the target window.", "not-dispatched");
+      }
       pixel = { x, y, ...(!linux ? { coordinate_space: "window_points" } : {}) };
     }
     assertDesktopOperationActive();
@@ -1723,14 +1887,17 @@ export class CuaComputerBackend implements ComputerBackend {
       this.snapshotAt = 0;
     }
     const data = result.structuredContent ?? {};
+    const exactSemanticTyping = name === "type_text" && nativeArgs.semantic_only === true;
     // Cua 0.24 publishes ActionResult, replacing internal `path` with `route`
-    // and delivery metadata. Confirmed effects require its public evidence.
+    // and delivery metadata. Exact typing requires r49's selection-bound readback.
     const confirmed =
       data.effect === "confirmed" &&
+      (!exactSemanticTyping || (this.driverNativeRevision ?? 0) >= 49) &&
       Array.isArray(data.evidence) &&
-      data.evidence.some((item) =>
-        ["value_readback", "window_change"].includes(text(record(item).kind)),
-      );
+      data.evidence.some((item) => {
+        const kind = text(record(item).kind);
+        return kind === "value_readback" || (!exactSemanticTyping && kind === "window_change");
+      });
     const mode = text(record(data.delivery).mode, 32) || "unknown";
     // Most tools report `route`; a few (scroll among them) still report `path`.
     const route = text(data.route, 64) || text(data.path, 64);
@@ -1941,7 +2108,33 @@ export class CuaComputerBackend implements ComputerBackend {
             delta_y: ticksY ? wheelSign * Math.sign(dy) * ticksY : 0,
             ...(mods ? { modifiers: mods } : {}),
           };
-    const result = await this.input("scroll", args, w, p);
+    const generation = target && observedComputerTargetGeneration(target.target);
+    if (generation) args._synara_scroll_generation = generation;
+    const viewport = target && observedScrollViewport(target.target);
+    if (
+      viewport &&
+      (!w ||
+        target?.node.windowId !== w ||
+        observedComputerTargetNode(target.target) !== target.node)
+    )
+      throw new CuaActionError(
+        "The observed scroll ref belongs to a different window or element.",
+        "not-dispatched",
+        "stale_target",
+      );
+    const result = viewport
+      ? await this.input(
+          "scroll",
+          {
+            ...args,
+            require_visible_scroll_area: true,
+          },
+          w,
+          undefined,
+          viewport.bounds,
+          viewport.desktopEpoch,
+        )
+      : await this.input("scroll", args, w, p);
     return {
       ...result,
       scrollDelta: {
@@ -1951,6 +2144,7 @@ export class CuaComputerBackend implements ComputerBackend {
     };
   }
   typeText(value: string, w?: string, target?: ComputerResolvedTarget) {
+    const foreground = desktopDeliveryMode() === "foreground";
     const token = target ? this.elementTokens.get(target.node) : undefined;
     if (target && (!token || !target.node.windowId))
       throw new CuaActionError(
@@ -1958,7 +2152,7 @@ export class CuaComputerBackend implements ComputerBackend {
         "not-dispatched",
         "stale_target",
       );
-    if (token && this.webContentElements.has(target!.node)) {
+    if (!foreground && token && this.webContentElements.has(target!.node)) {
       if (observedComputerTargetNode(target!.target)) {
         if ((this.driverNativeRevision ?? 0) < 37)
           throw new CuaActionError(
@@ -1990,12 +2184,16 @@ export class CuaComputerBackend implements ComputerBackend {
       "type_text",
       {
         text: value,
-        ...(token
-          ? { element_token: token, semantic_only: true, ...(macos ? { delay_ms: 0 } : {}) }
-          : macos && desktopDeliveryMode() !== "foreground"
-            ? { delay_ms: 10 }
-            : // Approved foreground delivery is visible typing by request.
-              { force_synthetic: true }),
+        ...(token ? { element_token: token } : {}),
+        // Native semantic-only insertion refuses foreground delivery even with
+        // a valid token. Keep the target and use the approved keyboard route.
+        ...(foreground
+          ? { force_synthetic: true }
+          : token
+            ? { semantic_only: true, ...(macos ? { delay_ms: 0 } : {}) }
+            : macos
+              ? { delay_ms: 10 }
+              : { force_synthetic: true }),
       },
       target?.node.windowId ?? w,
     );
@@ -2389,7 +2587,7 @@ export class CuaComputerBackend implements ComputerBackend {
         ...(lastUsed ? { lastUsed } : {}),
       });
     }
-    return apps.slice(0, 1_024);
+    return apps.slice(0, COMPUTER_APP_LIST_MAX_LENGTH);
   }
   async setWindowFrame(
     windowId: string,
@@ -2455,16 +2653,10 @@ export class CuaComputerBackend implements ComputerBackend {
     // Two routes, one potentially activating driver tool. The manager gates
     // both on visible-use authorization. The windowless form names only the
     // application's AXMenuBar, so its result must not fabricate a window id.
-    let result: CuaToolResult;
-    let windowId: string | undefined;
+    let nativeTarget: { pid: number; window_id?: number };
     if ("windowId" in target) {
       const resolved = await this.target(target.windowId);
-      windowId = resolved.window.id;
-      result = await this.call(
-        "invoke_menu",
-        { pid: resolved.pid, window_id: resolved.window_id, path: [...path] },
-        true,
-      );
+      nativeTarget = { pid: resolved.pid, window_id: resolved.window_id };
     } else {
       if (!Number.isSafeInteger(target.pid) || target.pid <= 0)
         throw new CuaActionError(
@@ -2472,15 +2664,36 @@ export class CuaComputerBackend implements ComputerBackend {
           "not-dispatched",
           "invalid_arguments",
         );
-      result = await this.call("invoke_menu", { pid: target.pid, path: [...path] }, true);
+      nativeTarget = { pid: target.pid };
+    }
+    let result: CuaToolResult;
+    try {
+      const foregroundMenu =
+        "pid" in target &&
+        target.foregroundBundle &&
+        desktopDeliveryMode() === "foreground" &&
+        this.supportsForegroundAppMenu
+          ? {
+              foreground_menu_bundle: target.foregroundBundle,
+              ...(target.previousWindowId
+                ? { foreground_restore_window: target.previousWindowId }
+                : {}),
+            }
+          : {};
+      result = await this.call(
+        "invoke_menu",
+        { ...nativeTarget, ...foregroundMenu, path: [...path] },
+        true,
+      );
+    } finally {
+      // Even a lost reply can follow a window opening or closing. The
+      // foreground restore must observe that change without retrying the menu.
+      this.snapshotAt = 0;
     }
     const data = result.structuredContent ?? {};
     const confirmed = data.effect === "confirmed";
-    // A menu command can open or close windows (a Save dialog, a Quit), so any
-    // earlier observation of the desktop no longer describes it.
-    this.snapshotAt = 0;
     return {
-      ...(windowId !== undefined ? { windowId } : {}),
+      ...("windowId" in target ? { windowId: target.windowId } : {}),
       deliveryPath: `cua-${text(data.route, 64) || "menu"}-${text(record(data.delivery).mode, 32) || "background"}`,
       verified: confirmed
         ? "confirmed"
@@ -2764,9 +2977,12 @@ export class CuaComputerBackend implements ComputerBackend {
         ...(Number.isInteger(zIndex) && zIndex >= 0 ? { zIndex } : {}),
       });
     }
-    const truncated = apps.length > 1_024 || windows.length > COMPUTER_WINDOW_LIST_MAX_LENGTH;
+    const truncated =
+      (data.truncated !== undefined && data.truncated !== false) ||
+      apps.length > COMPUTER_APP_LIST_MAX_LENGTH ||
+      windows.length > COMPUTER_WINDOW_LIST_MAX_LENGTH;
     return {
-      apps: apps.slice(0, 1_024),
+      apps: apps.slice(0, COMPUTER_APP_LIST_MAX_LENGTH),
       windows: windows.slice(0, COMPUTER_WINDOW_LIST_MAX_LENGTH),
       truncated,
     };

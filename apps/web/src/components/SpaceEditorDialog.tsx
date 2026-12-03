@@ -47,6 +47,53 @@ export interface SpaceEditorValue {
  */
 export type SpaceEditorMode = "create" | "edit" | "void";
 
+/**
+ * The form fields, seeded on the closed -> open transition only. Seeding happens during
+ * render so the first open frame already shows the seeded values. `initialValue` is
+ * recomputed from the live snapshot every render, so seeding whenever it changes would let
+ * a rename from another window overwrite the name the user is part-way through typing.
+ */
+function useSpaceEditorFields(
+  open: boolean,
+  mode: SpaceEditorMode,
+  initialValue: SpaceEditorValue | undefined,
+  defaultIcon: SpaceIconValue,
+) {
+  const [name, setName] = useState("");
+  const [icon, setIcon] = useState<SpaceIconValue>(defaultIcon);
+  /**
+   * In create mode the icon tracks the name (`suggestSpaceIcon`) until the user taps
+   * the grid, which pins their choice. Editing starts pinned: a rename must never
+   * silently swap an icon someone already chose.
+   */
+  const [iconPinned, setIconPinned] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [seededOpen, setSeededOpen] = useState(false);
+  if (open !== seededOpen) {
+    setSeededOpen(open);
+    if (open) {
+      setName(initialValue?.name ?? "");
+      setIcon(initialValue?.icon ?? defaultIcon);
+      setIconPinned(mode !== "create");
+      setSubmitting(false);
+      setSubmitError(null);
+    }
+  }
+  return {
+    name,
+    setName,
+    icon,
+    setIcon,
+    iconPinned,
+    setIconPinned,
+    submitting,
+    setSubmitting,
+    submitError,
+    setSubmitError,
+  };
+}
+
 export function SpaceEditorDialog(props: {
   open: boolean;
   mode: SpaceEditorMode;
@@ -61,40 +108,31 @@ export function SpaceEditorDialog(props: {
   const isVoid = props.mode === "void";
   const iconOptions = isVoid ? VOID_SPACE_ICON_OPTIONS : SPACE_ICON_OPTIONS;
   const defaultIcon: SpaceIconValue = isVoid ? DEFAULT_VOID_SPACE_ICON : DEFAULT_SPACE_ICON;
-  const [name, setName] = useState("");
-  const [icon, setIcon] = useState<SpaceIconValue>(defaultIcon);
-  /**
-   * In create mode the icon tracks the name (`suggestSpaceIcon`) until the user taps
-   * the grid, which pins their choice. Editing starts pinned: a rename must never
-   * silently swap an icon someone already chose.
-   */
-  const [iconPinned, setIconPinned] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
+  const {
+    name,
+    setName,
+    icon,
+    setIcon,
+    iconPinned,
+    setIconPinned,
+    submitting,
+    setSubmitting,
+    submitError,
+    setSubmitError,
+  } = useSpaceEditorFields(props.open, props.mode, props.initialValue, defaultIcon);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
-  const openedRef = useRef(false);
   const fieldId = useId();
   const nameInputId = `${fieldId}-name`;
   const nameErrorId = `${fieldId}-name-error`;
   const iconLegendId = `${fieldId}-icon-legend`;
 
   useEffect(() => {
-    // Seed on the closed -> open transition only. `initialValue` is recomputed from the
-    // live snapshot every render, so seeding whenever it changes would let a rename from
-    // another window overwrite the name the user is part-way through typing here.
-    if (props.open === openedRef.current) return;
-    openedRef.current = props.open;
     if (!props.open) return;
-    setName(props.initialValue?.name ?? "");
-    setIcon(props.initialValue?.icon ?? defaultIcon);
-    setIconPinned(props.mode !== "create");
-    setSubmitting(false);
-    setSubmitError(null);
     // Deferred a frame: the dialog moves focus itself on open, so selecting the name
     // has to happen after that lands or it is immediately undone. Matches PickerPanelShell.
     const frame = requestAnimationFrame(() => nameInputRef.current?.select());
     return () => cancelAnimationFrame(frame);
-  }, [defaultIcon, props.initialValue?.icon, props.initialValue?.name, props.mode, props.open]);
+  }, [props.open]);
 
   const trimmedName = name.trim();
   const duplicateName = props.existingNames.some(
@@ -165,6 +203,9 @@ export function SpaceEditorDialog(props: {
                 if (!iconPinned) setIcon(suggestSpaceIcon(event.target.value));
               }}
               onKeyDown={(event) => {
+                // keyCode 229: Safari reports the composition-ending Enter after `isComposing` clears.
+                if (event.nativeEvent.isComposing) return;
+                if (event.keyCode === 229) return;
                 if (event.key === "Enter") {
                   event.preventDefault();
                   void submit();
@@ -210,7 +251,7 @@ export function SpaceEditorDialog(props: {
                     className={cn(
                       ICON_CELL_CLASS_NAME,
                       selected
-                        ? "border-foreground/25 bg-foreground/9 text-foreground"
+                        ? "border-[color:var(--color-border-heavy)] bg-foreground/9 text-foreground"
                         : "border-transparent bg-foreground/3",
                     )}
                   >

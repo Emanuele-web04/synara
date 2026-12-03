@@ -173,21 +173,49 @@ async function expectTailRunSettled(label = "Ran 2 commands"): Promise<HTMLButto
   return trigger;
 }
 
+const reasoning = (id: string): Extract<TimelineEntry, { kind: "work" }>["entry"] => ({
+  id,
+  createdAt: "2026-03-17T19:12:28.000Z",
+  activityKind: "task.progress",
+  label: "Reasoning trace",
+  detail: "Checking the provider boundary.",
+  tone: "tool",
+  toolCallId: id,
+});
+
+const message = (id: string, role: "user" | "assistant", text: string, at: string) => ({
+  id,
+  kind: "message" as const,
+  createdAt: at,
+  message: {
+    id: MessageId.makeUnsafe(id),
+    role,
+    text,
+    createdAt: at,
+    streaming: false,
+    ...(role === "assistant" ? { completedAt: at } : {}),
+  },
+});
+
+const statusEntry = (id: string, preview: string): TimelineEntry => ({
+  id,
+  kind: "work",
+  createdAt: "2026-03-17T19:12:28.000Z",
+  entry: {
+    id,
+    createdAt: "2026-03-17T19:12:28.000Z",
+    label: "Reasoning summary",
+    tone: "tool",
+    preview,
+  },
+});
+
 describe("MessagesTimeline tool group collapse", () => {
   afterEach(() => {
     document.body.innerHTML = "";
   });
 
   it("keeps one Codex tool summary across reasoning updates while a command runs", async () => {
-    const reasoning = (id: string): Extract<TimelineEntry, { kind: "work" }>["entry"] => ({
-      id,
-      createdAt: "2026-03-17T19:12:28.000Z",
-      activityKind: "task.progress",
-      label: "Reasoning trace",
-      detail: "Checking the provider boundary.",
-      tone: "tool",
-      toolCallId: id,
-    });
     const workEntries = deriveAgentActivityTimelineState(
       [
         commandEntry("first", "bun run lint").entry,
@@ -355,19 +383,6 @@ describe("MessagesTimeline tool group collapse", () => {
   });
 
   it("ends a reply a background task carried on once, with a Resumed line between", async () => {
-    const message = (id: string, role: "user" | "assistant", text: string, at: string) => ({
-      id,
-      kind: "message" as const,
-      createdAt: at,
-      message: {
-        id: MessageId.makeUnsafe(id),
-        role,
-        text,
-        createdAt: at,
-        streaming: false,
-        ...(role === "assistant" ? { completedAt: at } : {}),
-      },
-    });
     const wakeAt = "2026-03-17T19:12:10.000Z";
     const entries: TimelineEntry[] = [
       message("request", "user", "Run the suite", "2026-03-17T19:12:00.000Z"),
@@ -610,18 +625,6 @@ describe("MessagesTimeline tool group collapse", () => {
 
   it("wears a Codex status only while it is the newest entry, and a running call over it", async () => {
     const host = createTimelineHost();
-    const statusEntry = (id: string, preview: string): TimelineEntry => ({
-      id,
-      kind: "work",
-      createdAt: "2026-03-17T19:12:28.000Z",
-      entry: {
-        id,
-        createdAt: "2026-03-17T19:12:28.000Z",
-        label: "Reasoning summary",
-        tone: "tool",
-        preview,
-      },
-    });
     const [firstCommand, lastCommand] = LIVE_COMMANDS as [string, string];
     const entries = [
       assistantEntry("narration", "Checking the integrations.", true),

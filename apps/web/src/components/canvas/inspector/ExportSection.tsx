@@ -49,6 +49,7 @@ import {
 import { canvasShortcutLabelFor } from "../editor/canvasShortcuts";
 import { selectionName, type InspectorModel } from "./useInspectorModel";
 import { ComposerPickerMenuPopup } from "../../chat/ComposerPickerMenuPopup";
+import { settleAfter } from "~/lib/settle";
 
 const FORMAT_LABELS: Record<CanvasExportFormat, string> = {
   png: "PNG",
@@ -88,11 +89,7 @@ export function ExportSection({ model }: { model: InspectorModel }) {
   const run = async (kind: "files" | "pdf", task: () => Promise<unknown>) => {
     if (pending) return;
     setPending(kind);
-    try {
-      await task();
-    } finally {
-      setPending(null);
-    }
+    await settleAfter(task, () => setPending(null));
   };
   const single = items.length === 1 ? items[0]! : null;
   const formats = (Object.keys(FORMAT_LABELS) as CanvasExportFormat[])
@@ -390,7 +387,10 @@ function ExportRowSettings({
                   if (suffix !== null) commitSuffix(event.target.value);
                 }}
                 onKeyDown={(event) => {
-                  if (event.key === "Enter") commitSuffix(event.currentTarget.value);
+                  // An IME composing text owns its keys, Enter included.
+                  if (event.nativeEvent.isComposing) return;
+                  if (event.key === "Enter" && event.keyCode !== 229)
+                    commitSuffix(event.currentTarget.value);
                 }}
               />
             </span>

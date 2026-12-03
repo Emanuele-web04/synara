@@ -49,8 +49,9 @@ function render(
 
 describe("ProviderUsageSettingsPanel", () => {
   it("does not let globally disabled saved accounts use the visible account limit", () => {
-    appSettings.disabledProviders = ["codex", "claudeAgent"];
-    appSettings.railUsageProviders = ["codex", "claudeAgent"];
+    const saved = ["codex", "claudeAgent", "cursor", "antigravity"];
+    appSettings.disabledProviders = saved;
+    appSettings.railUsageProviders = saved;
     try {
       const markup = render([]);
       const switchMarkup = markup.match(
@@ -58,7 +59,7 @@ describe("ProviderUsageSettingsPanel", () => {
       )?.[0];
       expect(switchMarkup).toBeDefined();
       expect(switchMarkup).not.toMatch(/\sdata-disabled=/u);
-      expect(appSettings.railUsageProviders).toEqual(["codex", "claudeAgent"]);
+      expect(appSettings.railUsageProviders).toEqual(saved);
     } finally {
       appSettings.disabledProviders = [];
       appSettings.railUsageProviders = [];

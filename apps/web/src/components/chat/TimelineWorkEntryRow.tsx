@@ -34,7 +34,7 @@ import {
   FileReadIcon,
   GitHubIcon,
   GlobeIcon,
-  HammerIcon,
+  ToolCallIcon,
   HandoffIcon,
   HistoryIcon,
   type LucideIcon,
@@ -133,25 +133,25 @@ function workToneIcon(tone: TimelineWorkEntry["tone"]): {
   if (tone === "error") {
     return {
       icon: CircleAlertIcon,
-      className: "text-muted-foreground/50",
+      className: "text-[var(--color-text-foreground-tertiary)]",
     };
   }
   if (tone === "thinking") {
     return {
       icon: BotIcon,
-      className: "text-muted-foreground/40",
+      className: "text-[var(--color-text-foreground-tertiary)]",
     };
   }
   if (tone === "info") {
     return {
       icon: CheckIcon,
-      className: "text-muted-foreground/50",
+      className: "text-[var(--color-text-foreground-tertiary)]",
     };
   }
   // Generic tool calls with no recognizable kind read as "consulted something".
   return {
     icon: BookOpenIcon,
-    className: "text-muted-foreground/45",
+    className: "text-[var(--color-text-foreground-tertiary)]",
   };
 }
 
@@ -370,7 +370,7 @@ function workEntryIcon(workEntry: TimelineWorkEntry): LucideIcon {
     case "mcp_tool_call":
       return SkillCubeIcon;
     case "dynamic_tool_call":
-      return HammerIcon;
+      return ToolCallIcon;
     case "collab_agent_tool_call":
       return AgentTaskIcon;
   }
@@ -629,12 +629,16 @@ function commandTooltipContent(command: string, displayText: string) {
     <div className="max-w-96 whitespace-pre-wrap leading-tight">
       <div className="space-y-2">
         <div className="space-y-0.5">
-          <div className="text-muted-foreground/70">{t("chat:timeline_summaryLabel")}</div>
+          <div className="text-[var(--color-text-foreground-tertiary)]">
+            {t("chat:timeline_summaryLabel")}
+          </div>
           <div>{displayText}</div>
         </div>
         <div className="space-y-0.5">
-          <div className="text-muted-foreground/70">{t("chat:timeline_rawCall")}</div>
-          <code className="block whitespace-pre-wrap break-words font-chat-code text-chat-code text-foreground/92">
+          <div className="text-[var(--color-text-foreground-tertiary)]">
+            {t("chat:timeline_rawCall")}
+          </div>
+          <code className="block whitespace-pre-wrap break-words font-chat-code text-chat-code text-foreground">
             {command}
           </code>
         </div>
@@ -1211,23 +1215,31 @@ function ProviderContextLifecycleDetails(props: {
     info.provider;
   return (
     <div className="space-y-3" data-provider-context-lifecycle-details="true">
-      <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1.5 rounded-lg border border-border/45 bg-background/60 px-3 py-2.5 text-ui-sm">
-        <dt className="text-muted-foreground/56">{t("workspace:models_customModelProvider")}</dt>
-        <dd className="text-foreground/84">{provider}</dd>
-        <dt className="text-muted-foreground/56">{t("chat:previousHistory")}</dt>
-        <dd className="text-foreground/84">
+      <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1.5 rounded-lg border border-[color:var(--color-border-light)] bg-background/60 px-3 py-2.5 text-ui-sm">
+        <dt className="text-[var(--color-text-foreground-tertiary)]">
+          {t("workspace:models_customModelProvider")}
+        </dt>
+        <dd className="text-foreground">{provider}</dd>
+        <dt className="text-[var(--color-text-foreground-tertiary)]">
+          {t("chat:previousHistory")}
+        </dt>
+        <dd className="text-foreground">
           {info.nativeHistory === "available" ? t("chat:available") : t("chat:lost")}
         </dd>
-        <dt className="text-muted-foreground/56">{t("chat:sessionRestarted")}</dt>
-        <dd className="text-foreground/84">
+        <dt className="text-[var(--color-text-foreground-tertiary)]">
+          {t("chat:sessionRestarted")}
+        </dt>
+        <dd className="text-foreground">
           {info.sessionRestarted ? t("chat:common_yes") : t("chat:common_no")}
         </dd>
-        <dt className="text-muted-foreground/56">{t("chat:why")}</dt>
-        <dd className="text-foreground/84">
+        <dt className="text-[var(--color-text-foreground-tertiary)]">{t("chat:why")}</dt>
+        <dd className="text-foreground">
           {providerContextLifecycleReasonLabel(info.restartReason)}
         </dd>
-        <dt className="text-muted-foreground/56">{t("chat:summaryIncluded")}</dt>
-        <dd className="text-foreground/84">
+        <dt className="text-[var(--color-text-foreground-tertiary)]">
+          {t("chat:summaryIncluded")}
+        </dt>
+        <dd className="text-foreground">
           {info.recapInjected
             ? t("chat:characters", { value0: info.recapCharacters.toLocaleString(formatLocale) })
             : t("chat:common_no")}
@@ -1235,17 +1247,17 @@ function ProviderContextLifecycleDetails(props: {
       </dl>
       {info.recapPreview ? (
         <section className="space-y-2">
-          <h3 className="text-ui-sm font-medium text-muted-foreground/56">
+          <h3 className="text-ui-sm font-medium text-[var(--color-text-foreground-tertiary)]">
             {t("chat:summaryPreview")}
           </h3>
           <pre
-            className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border/45 bg-background/60 px-3 py-2.5 font-chat-code text-chat-code leading-relaxed text-foreground/84"
+            className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-[color:var(--color-border-light)] bg-background/60 px-3 py-2.5 font-chat-code text-chat-code leading-relaxed text-foreground"
             data-session-context-recap-preview="true"
           >
             {info.recapPreview}
           </pre>
           {info.recapPreviewTruncated ? (
-            <p className="text-ui-xs text-muted-foreground/56">
+            <p className="text-ui-xs text-[var(--color-text-foreground-tertiary)]">
               {t("chat:showingAShortPreviewOfTheSummarySentWith")}
             </p>
           ) : null}
@@ -1283,26 +1295,30 @@ export function ProviderHandoffDetails(props: {
   const { info } = props;
   return (
     <div className="space-y-3" data-provider-handoff-details="true">
-      <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1.5 rounded-lg border border-border/45 bg-background/60 px-3 py-2.5 text-ui-sm">
-        <dt className="text-muted-foreground/56">{t("chat:from")}</dt>
-        <dd className="text-foreground/84">
+      <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1.5 rounded-lg border border-[color:var(--color-border-light)] bg-background/60 px-3 py-2.5 text-ui-sm">
+        <dt className="text-[var(--color-text-foreground-tertiary)]">{t("chat:from")}</dt>
+        <dd className="text-foreground">
           {providerModelLabel(info.sourceModelSelection, info.sourceFastModeNotice, t)}
         </dd>
-        <dt className="text-muted-foreground/56">{t("chat:to")}</dt>
-        <dd className="text-foreground/84">
+        <dt className="text-[var(--color-text-foreground-tertiary)]">{t("chat:to")}</dt>
+        <dd className="text-foreground">
           {providerModelLabel(info.targetModelSelection, info.targetFastModeNotice, t)}
         </dd>
         {info.status === "failed" ? (
           <>
-            <dt className="text-muted-foreground/56">{t("chat:providerUsage_error")}</dt>
-            <dd className="text-foreground/84">
+            <dt className="text-[var(--color-text-foreground-tertiary)]">
+              {t("chat:providerUsage_error")}
+            </dt>
+            <dd className="text-foreground">
               {info.failureDetail ?? t("chat:theSessionDidNotStart")}
             </dd>
           </>
         ) : (
           <>
-            <dt className="text-muted-foreground/56">{t("chat:traitsPicker_context")}</dt>
-            <dd className="text-foreground/84">
+            <dt className="text-[var(--color-text-foreground-tertiary)]">
+              {t("chat:traitsPicker_context")}
+            </dt>
+            <dd className="text-foreground">
               {info.contextText
                 ? t("chat:characters", {
                     value0: info.contextText.length.toLocaleString(formatLocale),
@@ -1314,16 +1330,16 @@ export function ProviderHandoffDetails(props: {
       </dl>
       {info.status === "completed" && info.contextText ? (
         <section className="space-y-2">
-          <h3 className="text-ui-sm font-medium text-muted-foreground/56">
+          <h3 className="text-ui-sm font-medium text-[var(--color-text-foreground-tertiary)]">
             {t("chat:transferredContext")}
           </h3>
           <pre
-            className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border/45 bg-background/60 px-3 py-2.5 font-chat-code text-chat-code leading-relaxed text-foreground/84"
+            className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-[color:var(--color-border-light)] bg-background/60 px-3 py-2.5 font-chat-code text-chat-code leading-relaxed text-foreground"
             data-provider-handoff-context="true"
           >
             {info.contextText}
           </pre>
-          <p className="text-ui-xs text-muted-foreground/56">
+          <p className="text-ui-xs text-[var(--color-text-foreground-tertiary)]">
             {t("chat:sentAheadOfYourNextMessageSoTheNew")}
           </p>
         </section>
@@ -1407,7 +1423,7 @@ function ToolDetailsDisclosure(props: {
       {props.children}
       <DisclosureChevron
         open={open}
-        className="text-muted-foreground/70 group-hover/tool-row:text-foreground group-hover/file-row:text-foreground group-focus-visible/tool-row:text-foreground group-focus-visible/file-row:text-foreground"
+        className="text-[var(--color-text-foreground-tertiary)] group-hover/tool-row:text-foreground group-hover/file-row:text-foreground group-focus-visible/tool-row:text-foreground group-focus-visible/file-row:text-foreground"
       />
     </button>
   );

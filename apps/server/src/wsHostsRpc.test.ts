@@ -244,7 +244,7 @@ describe("hosts RPC owner boundary", () => {
 });
 
 describe("hosts enrollment", () => {
-  it("persists a successful discoverability answer per local host", async () => {
+  it("persists discoverability consent and stops reading the member count", async () => {
     const baseDir = await makeBaseDir();
     await writeAccountCredentials(baseDir, {
       accountUrl: "https://accounts.example.com",
@@ -273,13 +273,19 @@ describe("hosts enrollment", () => {
       createdAt: "2026-01-01T00:00:00.000Z",
       lastSeenAt: "2026-01-01T00:00:00.000Z",
     };
+    const countOrganizationMembers = vi.fn(() => Promise.resolve(2));
     const client = {
       updateHost: vi.fn(() => Promise.resolve(host)),
       listHosts: vi.fn(() => Promise.resolve({ hosts: [host] })),
-      countOrganizationMembers: vi.fn(() => Promise.resolve(2)),
+      countOrganizationMembers,
     } as unknown as AccountClient;
     const accountSession = createAccountSession({ baseDir, client });
 
+    await expect(accountSession.enrollment()).resolves.toMatchObject({
+      host,
+      organizationMemberCount: 2,
+      discoverabilityAcknowledged: false,
+    });
     await accountSession.updateHost({ hostId: "host_1", discoverable: false });
 
     expect(await readAccountFile(baseDir)).toMatchObject({
@@ -287,9 +293,10 @@ describe("hosts enrollment", () => {
     });
     await expect(accountSession.enrollment()).resolves.toMatchObject({
       host,
-      organizationMemberCount: 2,
+      organizationMemberCount: null,
       discoverabilityAcknowledged: true,
     });
+    expect(countOrganizationMembers).toHaveBeenCalledOnce();
   });
 
   it("returns a null organization member count when the account provider fails", async () => {

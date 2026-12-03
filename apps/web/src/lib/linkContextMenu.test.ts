@@ -29,14 +29,14 @@ describe("parseGitHubItemUrl", () => {
   });
 });
 
-describe("resolveGitHubItemClickOpener", () => {
-  const actions = (githubLinkOpenTarget?: ChatLinkActions["githubLinkOpenTarget"]) =>
-    ({
-      openInBrowserPanel: vi.fn(),
-      openGitHubItem: vi.fn(),
-      githubLinkOpenTarget,
-    }) satisfies ChatLinkActions;
+const actions = (githubLinkOpenTarget?: ChatLinkActions["githubLinkOpenTarget"]) =>
+  ({
+    openInBrowserPanel: vi.fn(),
+    openGitHubItem: vi.fn(),
+    githubLinkOpenTarget,
+  }) satisfies ChatLinkActions;
 
+describe("resolveGitHubItemClickOpener", () => {
   it("opens in the app by default", () => {
     const linkActions = actions();
     expect(resolveGitHubItemClickOpener(ISSUE_URL, linkActions)).toBe(linkActions.openGitHubItem);

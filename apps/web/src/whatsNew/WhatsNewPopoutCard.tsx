@@ -133,7 +133,7 @@ export function WhatsNewPopoutCard({
           }}
           className={cn(
             "absolute end-2.5 top-2.5 z-10 inline-flex size-7 items-center justify-center rounded-full",
-            "text-muted-foreground/80 transition-colors",
+            "text-[var(--color-text-foreground-tertiary)] transition-colors",
             "hover:bg-[var(--sidebar-accent)] hover:text-foreground",
             "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
           )}
@@ -177,7 +177,7 @@ export function WhatsNewPopoutCard({
             {primaryFeatureTitle ?? t("common:whatSNewInV", { value0: currentVersion })}
           </p>
           {primaryFeatureDescription !== undefined && (
-            <p className="mt-1.5 line-clamp-2 text-ui leading-relaxed text-muted-foreground/90">
+            <p className="mt-1.5 line-clamp-2 text-ui leading-relaxed text-muted-foreground">
               {primaryFeatureDescription}
             </p>
           )}

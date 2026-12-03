@@ -465,6 +465,19 @@ function AskAgentChip({ disabled, onClick }: { disabled: boolean; onClick: () =>
   );
 }
 
+/**
+ * Holds `busy` while `task` runs and clears it however the task ends. Kept outside the
+ * components: React Compiler cannot lower try/finally.
+ */
+async function whileBusy(setBusy: (busy: boolean) => void, task: () => Promise<void>) {
+  setBusy(true);
+  try {
+    await task();
+  } finally {
+    setBusy(false);
+  }
+}
+
 /** The comment bubble: one line beside the pending pin, with Ask agent and send. */
 function NewCommentComposer({ pending, onDone }: { pending: Pending; onDone: () => void }) {
   const { t } = useTranslation();
@@ -475,27 +488,26 @@ function NewCommentComposer({ pending, onDone }: { pending: Pending; onDone: () 
   const submit = async (ask: boolean) => {
     const value = text.trim();
     if (!value || busy || (ask && !editor.onAskAgent)) return;
-    setBusy(true);
     const threadId = canvasId("comment");
-    try {
-      await change({
-        type: "create",
-        threadId,
-        messageId: canvasId("message"),
-        frameId: pending.frameId,
-        layerId: pending.layerId,
-        x: Math.round(pending.x),
-        y: Math.round(pending.y),
-        text: value,
-      });
-      if (ask) askAgent(editor, threadId, pending, value);
-      editor.openComment({ threadId });
-      onDone();
-    } catch (cause) {
-      fail(cause);
-    } finally {
-      setBusy(false);
-    }
+    await whileBusy(setBusy, async () => {
+      try {
+        await change({
+          type: "create",
+          threadId,
+          messageId: canvasId("message"),
+          frameId: pending.frameId,
+          layerId: pending.layerId,
+          x: Math.round(pending.x),
+          y: Math.round(pending.y),
+          text: value,
+        });
+        if (ask) askAgent(editor, threadId, pending, value);
+        editor.openComment({ threadId });
+        onDone();
+      } catch (cause) {
+        fail(cause);
+      }
+    });
   };
   const empty = !text.trim();
   return (
@@ -582,8 +594,7 @@ function CommentThreadCard({
   const send = async (withAgent: boolean) => {
     const text = reply.trim();
     if (busy || (withAgent ? !canAsk : !text)) return;
-    setBusy(true);
-    try {
+    await whileBusy(setBusy, async () => {
       if (text) {
         const saved = await actions.run({
           type: "reply",
@@ -595,9 +606,7 @@ function CommentThreadCard({
         setReply("");
       }
       if (withAgent) ask(text || undefined);
-    } finally {
-      setBusy(false);
-    }
+    });
   };
   const mac = isMacNavigatorPlatform();
   return (

@@ -89,11 +89,31 @@ vi.mock("@xterm/addon-fit", () => ({
     dispose = vi.fn();
   },
 }));
-vi.mock("@xterm/addon-clipboard", () => ({ ClipboardAddon: class {} }));
-vi.mock("@xterm/addon-image", () => ({ ImageAddon: class {} }));
-vi.mock("@xterm/addon-search", () => ({ SearchAddon: class {} }));
-vi.mock("@xterm/addon-unicode11", () => ({ Unicode11Addon: class {} }));
-vi.mock("@xterm/addon-ligatures", () => ({ LigaturesAddon: class {} }));
+vi.mock("@xterm/addon-clipboard", () => ({
+  ClipboardAddon: class {
+    dispose = vi.fn();
+  },
+}));
+vi.mock("@xterm/addon-image", () => ({
+  ImageAddon: class {
+    dispose = vi.fn();
+  },
+}));
+vi.mock("@xterm/addon-search", () => ({
+  SearchAddon: class {
+    dispose = vi.fn();
+  },
+}));
+vi.mock("@xterm/addon-unicode11", () => ({
+  Unicode11Addon: class {
+    dispose = vi.fn();
+  },
+}));
+vi.mock("@xterm/addon-ligatures", () => ({
+  LigaturesAddon: class {
+    dispose = vi.fn();
+  },
+}));
 vi.mock("@xterm/addon-webgl", () => ({
   WebglAddon: class {
     onContextLoss = vi.fn();

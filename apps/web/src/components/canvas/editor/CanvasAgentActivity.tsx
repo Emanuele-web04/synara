@@ -14,6 +14,7 @@ import type { DesignFrame } from "@synara/contracts";
 import {
   memo,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -54,14 +55,15 @@ const reducedMotion = () =>
 export function useFadePresence(active: boolean, ms = AGENT_FADE_MS) {
   const [mounted, setMounted] = useState(active);
   const [visible, setVisible] = useState(active);
+  // Adjusted while rendering: `mounted` remembers it was shown, `visible` drops at once.
+  if (active && !mounted) setMounted(true);
+  if (!active && visible) setVisible(false);
   useEffect(() => {
     if (active) {
-      setMounted(true);
       // One frame at opacity 0 first, so the fade in runs.
       const id = requestAnimationFrame(() => setVisible(true));
       return () => cancelAnimationFrame(id);
     }
-    setVisible(false);
     const timer = setTimeout(() => setMounted(false), ms);
     return () => clearTimeout(timer);
   }, [active, ms]);
@@ -119,11 +121,10 @@ export const CanvasAgentOutlines = memo(function CanvasAgentOutlines({
 }) {
   // Frames stay listed while their outline fades out.
   const [listed, setListed] = useState<ReadonlySet<string>>(agentFrames);
+  // A new agent frame is listed in the same render it arrives.
+  const missing = [...agentFrames].filter((id) => !listed.has(id));
+  if (missing.length) setListed(new Set([...listed, ...missing]));
   useEffect(() => {
-    setListed((current) => {
-      const missing = [...agentFrames].filter((id) => !current.has(id));
-      return missing.length ? new Set([...current, ...missing]) : current;
-    });
     const timer = setTimeout(
       () =>
         setListed((current) => {
@@ -355,7 +356,9 @@ export function CanvasAgentReveals({
   viewport: RefObject<HTMLElement | null>;
 }) {
   const latest = useRef(editor);
-  latest.current = editor;
+  useLayoutEffect(() => {
+    latest.current = editor;
+  });
   useEffect(() => {
     const seen = new Map<string, number>();
     const flash = (frameId: string, layerId: string, kind: CanvasAgentActivityKind) => {
