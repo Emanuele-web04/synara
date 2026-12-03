@@ -49,7 +49,7 @@ describe("WS RPC contracts", () => {
     expect(WsFeatureRpcGroup.requests.has("projectAgent.getOverview")).toBe(false);
   });
 
-  it("fast-decodes complete snapshots and falls back to strict defaults on partial wire items", () => {
+  it("applies wire defaults and round-trips complete snapshots", () => {
     const shellCodec = Schema.toCodecJson(WsOrchestrationSubscribeShellRpc.successSchema.success);
     const partialShell = {
       kind: "snapshot",
@@ -77,7 +77,6 @@ describe("WS RPC contracts", () => {
       expect(decoded.snapshot.projects[0]?.kind).toBe("project");
       expect(decoded.snapshot.projects[0]?.isPinned).toBe(false);
       expect(decoded.snapshot.projects[0]?.additionalFolders).toEqual([]);
-      // Round-tripping the now-complete snapshot hits the O(n) fast path.
       const encoded = Schema.encodeSync(shellCodec)(decoded);
       expect(Schema.decodeUnknownSync(shellCodec)(encoded)).toEqual(decoded);
     }
@@ -86,7 +85,23 @@ describe("WS RPC contracts", () => {
     expect(() => Schema.decodeUnknownSync(threadCodec)({ kind: "invalid" })).toThrow();
   });
 
-  it("sends legacy model selections through the strict migration", () => {
+  it("validates nested spaces in shell snapshots", () => {
+    const shellCodec = Schema.toCodecJson(WsOrchestrationSubscribeShellRpc.successSchema.success);
+    expect(() =>
+      Schema.decodeUnknownSync(shellCodec)({
+        kind: "snapshot",
+        snapshot: {
+          snapshotSequence: 1,
+          spaces: [{}],
+          projects: [],
+          threads: [],
+          updatedAt: "2026-01-01T00:00:00.000Z",
+        },
+      }),
+    ).toThrow();
+  });
+
+  it("normalizes legacy model selections in snapshots", () => {
     const shellCodec = Schema.toCodecJson(WsOrchestrationSubscribeShellRpc.successSchema.success);
     const decoded = Schema.decodeUnknownSync(shellCodec)({
       kind: "snapshot",
@@ -117,7 +132,7 @@ describe("WS RPC contracts", () => {
     ).toEqual(expect.objectContaining({ provider: "opencode" }));
   });
 
-  it("encodes items other than complete snapshots with the strict schema", () => {
+  it("rejects malformed live items during encoding", () => {
     const shellCodec = Schema.toCodecJson(WsOrchestrationSubscribeShellRpc.successSchema.success);
     const threadCodec = Schema.toCodecJson(WsOrchestrationSubscribeThreadRpc.successSchema.success);
     // A malformed live item must fail on the server instead of reaching clients as-is.

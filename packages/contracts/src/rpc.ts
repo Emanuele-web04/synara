@@ -52,7 +52,7 @@ import {
   EditorDebugPollInput,
   EditorDebugSnapshot,
 } from "./editorDebug";
-import { Effect, Schema, SchemaTransformation } from "effect";
+import { Schema } from "effect";
 import { EditorIntelligenceInput, EditorIntelligenceResult } from "./editorIntelligence";
 import * as Rpc from "effect/unstable/rpc/Rpc";
 import * as RpcGroup from "effect/unstable/rpc/RpcGroup";
@@ -347,224 +347,8 @@ import {
   OrchestrationShellSnapshot,
   OrchestrationShellStreamItem,
   OrchestrationThreadStreamItem,
-  ProviderKind,
 } from "./orchestration";
 
-// ── Fast wire codecs for large orchestration snapshots ────────────────────────
-// Shell snapshots (300+ threads) and thread detail snapshots (hundreds of
-// messages/activities) are already validated at persistence boundaries and carry
-// plain JSON primitives with no runtime transformations. Running Effect's full
-// nested Schema interpreter on both server encode and client decode adds
-// ~120 ms to startup. Verify every defaulted field in O(n) property checks on
-// decode, falling back lazily to the strict Effect Schema whenever a partial or
-// older-server payload omits a field (and for all small live events).
-
-const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
-
-const isProviderKind = Schema.is(ProviderKind);
-
-// Only an already-normalized selection skips the strict decode: a legacy provider name,
-// an untrimmed instance id or an empty model needs the migration `ModelSelection` applies.
-const isCompleteModelSelection = (value: unknown): boolean =>
-  isPlainRecord(value) &&
-  isProviderKind(value.provider) &&
-  typeof value.instanceId === "string" &&
-  value.instanceId.length > 0 &&
-  value.instanceId.trim() === value.instanceId &&
-  typeof value.model === "string" &&
-  value.model.trim().length > 0;
-
-const isCompleteProjectShell = (value: unknown): boolean =>
-  isPlainRecord(value) &&
-  typeof value.id === "string" &&
-  typeof value.kind === "string" &&
-  typeof value.title === "string" &&
-  typeof value.workspaceRoot === "string" &&
-  (value.defaultModelSelection === null || isCompleteModelSelection(value.defaultModelSelection)) &&
-  Array.isArray(value.scripts) &&
-  typeof value.isPinned === "boolean" &&
-  value.spaceId !== undefined &&
-  Array.isArray(value.additionalFolders) &&
-  typeof value.createdAt === "string" &&
-  typeof value.updatedAt === "string";
-
-const isCompleteSession = (value: unknown): boolean =>
-  value === null ||
-  (isPlainRecord(value) &&
-    typeof value.threadId === "string" &&
-    typeof value.status === "string" &&
-    typeof value.runtimeMode === "string");
-
-const isCompleteThreadCommon = (value: unknown): value is Record<string, unknown> =>
-  isPlainRecord(value) &&
-  typeof value.id === "string" &&
-  typeof value.projectId === "string" &&
-  typeof value.title === "string" &&
-  isCompleteModelSelection(value.modelSelection) &&
-  typeof value.runtimeMode === "string" &&
-  typeof value.interactionMode === "string" &&
-  typeof value.envMode === "string" &&
-  value.workingDirectory !== undefined &&
-  value.associatedWorktreePath !== undefined &&
-  value.associatedWorktreeBranch !== undefined &&
-  value.associatedWorktreeRef !== undefined &&
-  typeof value.createBranchFlowCompleted === "boolean" &&
-  typeof value.isPinned === "boolean" &&
-  value.parentThreadId !== undefined &&
-  value.creationSource !== undefined &&
-  value.sourceThreadId !== undefined &&
-  value.sourceTurnId !== undefined &&
-  value.gatewayOperationId !== undefined &&
-  value.gatewayOperationIndex !== undefined &&
-  value.subagentAgentId !== undefined &&
-  value.subagentNickname !== undefined &&
-  value.subagentRole !== undefined &&
-  value.forkSourceThreadId !== undefined &&
-  value.sidechatSourceThreadId !== undefined &&
-  value.sidechatContext !== undefined &&
-  value.sidechatLastActivityAt !== undefined &&
-  value.sidechatExpiredAt !== undefined &&
-  value.lastKnownPr !== undefined &&
-  Array.isArray(value.pullRequests) &&
-  value.archivedAt !== undefined &&
-  value.settledAt !== undefined &&
-  value.snoozedUntil !== undefined &&
-  value.snoozeReminderAt !== undefined &&
-  value.handoff !== undefined &&
-  isCompleteSession(value.session) &&
-  typeof value.createdAt === "string" &&
-  typeof value.updatedAt === "string";
-
-const isCompleteShellSnapshot = (value: unknown): value is OrchestrationShellSnapshot => {
-  if (
-    !isPlainRecord(value) ||
-    typeof value.snapshotSequence !== "number" ||
-    !Array.isArray(value.spaces) ||
-    !Array.isArray(value.projects) ||
-    !Array.isArray(value.threads) ||
-    typeof value.updatedAt !== "string"
-  ) {
-    return false;
-  }
-  for (let i = 0; i < value.projects.length; i += 1) {
-    if (!isCompleteProjectShell(value.projects[i])) return false;
-  }
-  for (let i = 0; i < value.threads.length; i += 1) {
-    if (!isCompleteThreadCommon(value.threads[i])) return false;
-  }
-  return true;
-};
-
-const isCompleteShellSnapshotStreamItem = (value: unknown): value is OrchestrationShellStreamItem =>
-  isPlainRecord(value) && value.kind === "snapshot" && isCompleteShellSnapshot(value.snapshot);
-
-const isCompleteThreadDetail = (value: unknown): boolean => {
-  if (
-    !isCompleteThreadCommon(value) ||
-    value.deletedAt === undefined ||
-    !Array.isArray(value.messages) ||
-    !Array.isArray(value.proposedPlans) ||
-    !Array.isArray(value.activities) ||
-    !Array.isArray(value.checkpoints)
-  ) {
-    return false;
-  }
-  for (let i = 0; i < value.messages.length; i += 1) {
-    const message = value.messages[i];
-    if (!isPlainRecord(message) || typeof message.source !== "string") return false;
-  }
-  for (let i = 0; i < value.proposedPlans.length; i += 1) {
-    const plan = value.proposedPlans[i];
-    if (
-      !isPlainRecord(plan) ||
-      plan.implementedAt === undefined ||
-      plan.implementationThreadId === undefined
-    ) {
-      return false;
-    }
-  }
-  return true;
-};
-
-const isCompleteThreadSnapshotStreamItem = (
-  value: unknown,
-): value is OrchestrationThreadStreamItem =>
-  isPlainRecord(value) &&
-  value.kind === "snapshot" &&
-  isPlainRecord(value.snapshot) &&
-  typeof value.snapshot.snapshotSequence === "number" &&
-  typeof value.snapshot.updatedAt === "string" &&
-  isCompleteThreadDetail(value.snapshot.thread);
-
-function makeFastWireSchema<T extends object>(options: {
-  readonly isComplete: (value: unknown) => value is T;
-  readonly getStrictSchema: () => Schema.Top & { readonly Type: T };
-}): Schema.Codec<T, T, never, never> {
-  // Everything that is not a complete snapshot (live events, replay items, partial or
-  // older-server payloads) goes through the same JSON codec the strict schema would use.
-  let strictCodec: Schema.Codec<T, unknown> | undefined;
-  const getStrictCodec = () =>
-    (strictCodec ??= Schema.toCodecJson(
-      options.getStrictSchema() as unknown as Schema.Codec<T, unknown>,
-    ) as Schema.Codec<T, unknown>);
-  let strictDecoder: ((input: unknown) => Effect.Effect<T, Schema.SchemaError>) | undefined;
-  let strictEncoder: ((input: T) => Effect.Effect<unknown, Schema.SchemaError>) | undefined;
-  const decodeValue = (raw: unknown) => {
-    if (options.isComplete(raw)) {
-      return Effect.succeed(raw);
-    }
-    strictDecoder ??= Schema.decodeUnknownEffect(getStrictCodec());
-    return strictDecoder(raw).pipe(Effect.mapError((error) => error.issue));
-  };
-  const encodeValue = (value: T) => {
-    if (options.isComplete(value)) {
-      return Effect.succeed(value);
-    }
-    strictEncoder ??= Schema.encodeEffect(getStrictCodec());
-    return strictEncoder(value).pipe(Effect.mapError((error) => error.issue));
-  };
-  return Schema.declare<T>((value): value is T => isPlainRecord(value), {
-    toCodecJson: () =>
-      Schema.link<T>()(
-        Schema.Any,
-        SchemaTransformation.transformOrFail({
-          decode: decodeValue,
-          encode: encodeValue,
-        }),
-      ),
-  });
-}
-
-const OrchestrationShellSnapshotWire: Schema.Codec<
-  OrchestrationShellSnapshot,
-  OrchestrationShellSnapshot,
-  never,
-  never
-> = makeFastWireSchema({
-  isComplete: isCompleteShellSnapshot,
-  getStrictSchema: () => OrchestrationShellSnapshot,
-});
-
-const OrchestrationShellStreamItemWire: Schema.Codec<
-  OrchestrationShellStreamItem,
-  OrchestrationShellStreamItem,
-  never,
-  never
-> = makeFastWireSchema({
-  isComplete: isCompleteShellSnapshotStreamItem,
-  getStrictSchema: () => OrchestrationShellStreamItem,
-});
-
-const OrchestrationThreadStreamItemWire: Schema.Codec<
-  OrchestrationThreadStreamItem,
-  OrchestrationThreadStreamItem,
-  never,
-  never
-> = makeFastWireSchema({
-  isComplete: isCompleteThreadSnapshotStreamItem,
-  getStrictSchema: () => OrchestrationThreadStreamItem,
-});
 import {
   ProviderCompactThreadInput,
   ProviderPrewarmThreadInput,
@@ -812,7 +596,7 @@ export const WsOrchestrationGetShellSnapshotRpc = Rpc.make(
   ORCHESTRATION_WS_METHODS.getShellSnapshot,
   {
     payload: OrchestrationRpcSchemas.getShellSnapshot.input,
-    success: OrchestrationShellSnapshotWire,
+    success: OrchestrationShellSnapshot,
     error: WsRpcError,
   },
 );
@@ -897,7 +681,7 @@ export const WsOrchestrationPrepareQuitResumeRpc = Rpc.make(
 
 export const WsOrchestrationSubscribeShellRpc = Rpc.make(ORCHESTRATION_WS_METHODS.subscribeShell, {
   payload: OrchestrationRpcSchemas.subscribeShell.input,
-  success: OrchestrationShellStreamItemWire,
+  success: OrchestrationShellStreamItem,
   error: WsRpcError,
   stream: true,
 });
@@ -915,7 +699,7 @@ export const WsOrchestrationSubscribeThreadRpc = Rpc.make(
   ORCHESTRATION_WS_METHODS.subscribeThread,
   {
     payload: OrchestrationRpcSchemas.subscribeThread.input,
-    success: OrchestrationThreadStreamItemWire,
+    success: OrchestrationThreadStreamItem,
     error: WsRpcError,
     stream: true,
   },
