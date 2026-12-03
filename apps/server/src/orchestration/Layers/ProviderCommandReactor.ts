@@ -5404,12 +5404,21 @@ const make = Effect.gen(function* () {
     };
     const nextTitle = yield* textGeneration.generateThreadTitle(titleGenerationInput).pipe(
       Effect.map((generated) => generated.title),
-      Effect.catch((error) =>
-        Effect.logWarning("provider command reactor failed to generate thread title", {
+      Effect.catch((error) => {
+        if (error.reason === "codex-workspace-config-unverified") {
+          // Use the task text locally when managed configuration precludes an isolated model call.
+          const task = titleSeed
+            .replace(/^(?:(?:can|could|would)\s+you\s+(?:please\s+)?|please\s+)?help\s+me\s+/iu, "")
+            .replace(/^(?:figure\s+out|find\s+out|understand)\s+(?:why|how)\s+/iu, "");
+          return Effect.succeed(
+            buildPromptThreadTitleFallback(task || titleSeed, threadTitleMaxWords),
+          );
+        }
+        return Effect.logWarning("provider command reactor failed to generate thread title", {
           ...textGenerationLogContext,
           reason: error.message,
-        }).pipe(Effect.as(fallbackTitle)),
-      ),
+        }).pipe(Effect.as(fallbackTitle));
+      }),
     );
 
     if (nextTitle === currentTitle) {
