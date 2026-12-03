@@ -431,7 +431,7 @@ function ProviderSignInAttempt(
         </div>
       ) : (
         <>
-          <ol className="flex flex-col border-t border-foreground/8 px-8">
+          <ol className="flex flex-col border-t border-border px-8">
             <SignInStep state={started ? "done" : "current"}>
               <span className="flex-1 truncate">
                 {output.url
@@ -478,9 +478,9 @@ function ProviderSignInAttempt(
           {output.asksForCode && !exited ? (
             <form
               onSubmit={submitCode}
-              className="flex flex-col gap-2 border-t border-foreground/8 bg-foreground/[0.02] px-8 pt-4 pb-5"
+              className="flex flex-col gap-2 border-t border-border bg-foreground/[0.02] px-8 pt-4 pb-5"
             >
-              <label htmlFor="provider-sign-in-code" className="text-ui-sm text-foreground/80">
+              <label htmlFor="provider-sign-in-code" className="text-ui-sm text-muted-foreground">
                 {t("settings:signInFlow_codeLabel")}
               </label>
               <span className="flex gap-2">
@@ -503,7 +503,7 @@ function ProviderSignInAttempt(
           ) : null}
 
           {phase !== "waiting" ? (
-            <div className="flex gap-2 border-t border-foreground/8 px-8 py-4">
+            <div className="flex gap-2 border-t border-border px-8 py-4">
               {phase === "unverified" ? (
                 <Button className="flex-1" disabled={closing} onClick={() => void close()}>
                   {t("git:detail_done")}
@@ -533,10 +533,7 @@ function ProviderSignInAttempt(
       )}
 
       {problem || statusProblem ? (
-        <p
-          role="alert"
-          className="border-t border-foreground/8 px-8 py-3 text-ui-sm text-destructive"
-        >
+        <p role="alert" className="border-t border-border px-8 py-3 text-ui-sm text-destructive">
           {problem ?? statusProblem}
         </p>
       ) : null}
@@ -544,7 +541,7 @@ function ProviderSignInAttempt(
       {/* The terminal is the login itself, so it stays mounted while collapsed. */}
       <div
         className={cn(
-          "flex items-center justify-between gap-3 border-t border-foreground/8 px-8 py-3",
+          "flex items-center justify-between gap-3 border-t border-border px-8 py-3",
           phase === "connected" && "hidden",
         )}
       >
@@ -616,7 +613,7 @@ function ProviderSignInAttempt(
 }
 
 const LINK_TILE_CLASS_NAME =
-  "flex size-14 items-center justify-center rounded-2xl border border-foreground/10 bg-foreground/[0.04]";
+  "flex size-14 items-center justify-center rounded-2xl border border-border bg-foreground/[0.04]";
 
 const STEP_LINK_CLASS_NAME =
   "shrink-0 cursor-pointer text-ui-sm text-info-foreground transition-opacity hover:opacity-75 motion-reduce:transition-none";
@@ -633,9 +630,9 @@ function SignInStep(props: {
     <li
       aria-current={state === "current" ? "step" : undefined}
       className={cn(
-        "flex h-13 items-center gap-3 border-foreground/8 text-ui not-first:border-t",
+        "flex h-13 items-center gap-3 border-border text-ui not-first:border-t",
         state === "upcoming" && "text-muted-foreground",
-        state === "done" && "text-foreground/80",
+        state === "done" && "text-muted-foreground",
         state === "current" && "font-medium text-foreground",
         state === "warning" && "font-medium text-warning",
       )}
@@ -646,7 +643,7 @@ function SignInStep(props: {
           "flex size-5.5 shrink-0 items-center justify-center rounded-full text-ui-xs",
           state === "done" && "bg-success/15 text-success",
           state === "warning" && "border-2 border-warning/60",
-          state === "upcoming" && "border border-foreground/20 font-normal",
+          state === "upcoming" && "border border-[color:var(--color-border-heavy)] font-normal",
         )}
       >
         {state === "done" ? <CheckIcon className="size-3" /> : null}

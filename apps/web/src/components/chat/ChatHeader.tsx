@@ -616,10 +616,12 @@ export function ChatHeader({
   const renderBreadcrumbLinks = (breadcrumbs: typeof threadBreadcrumbs) =>
     breadcrumbs.map((breadcrumb, index) => (
       <React.Fragment key={breadcrumb.threadId}>
-        {index > 0 ? <span className="shrink-0 text-muted-foreground/35">/</span> : null}
+        {index > 0 ? (
+          <span className="shrink-0 text-[var(--color-text-foreground-tertiary)]">/</span>
+        ) : null}
         <button
           type="button"
-          className="min-w-0 truncate transition-colors hover:text-foreground/80"
+          className="min-w-0 truncate transition-colors hover:text-muted-foreground"
           title={breadcrumb.title}
           onClick={() => onNavigateToThread(breadcrumb.threadId)}
         >
@@ -653,9 +655,9 @@ export function ChatHeader({
             {!minimalChrome && inlineThreadBreadcrumbs.length > 0 ? (
               // Inline lineage for a subagent thread: the tabs own the row, so its
               // parents sit ahead of them instead of stacked above the title.
-              <div className="flex min-w-0 max-w-[30%] shrink-0 items-center gap-1 overflow-hidden text-ui-sm text-muted-foreground/55">
+              <div className="flex min-w-0 max-w-[30%] shrink-0 items-center gap-1 overflow-hidden text-ui-sm text-[var(--color-text-foreground-tertiary)]">
                 {renderBreadcrumbLinks(inlineThreadBreadcrumbs)}
-                <span className="shrink-0 text-muted-foreground/35">/</span>
+                <span className="shrink-0 text-[var(--color-text-foreground-tertiary)]">/</span>
               </div>
             ) : null}
             {threadTabs}
@@ -676,7 +678,7 @@ export function ChatHeader({
               )}
             >
               {threadBreadcrumbs.length > 0 ? (
-                <div className="flex min-w-0 items-center gap-1 overflow-hidden text-ui-sm text-muted-foreground/55">
+                <div className="flex min-w-0 items-center gap-1 overflow-hidden text-ui-sm text-[var(--color-text-foreground-tertiary)]">
                   {renderBreadcrumbLinks(threadBreadcrumbs)}
                 </div>
               ) : null}
@@ -699,7 +701,10 @@ export function ChatHeader({
                       />
                       <span className="truncate font-system-ui text-ui">{projectCrumb.name}</span>
                     </span>
-                    <span aria-hidden className="shrink-0 text-ui text-muted-foreground/35">
+                    <span
+                      aria-hidden
+                      className="shrink-0 text-ui text-[var(--color-text-foreground-tertiary)]"
+                    >
                       /
                     </span>
                   </>

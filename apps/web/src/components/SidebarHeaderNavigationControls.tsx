@@ -40,7 +40,7 @@ export function SidebarLeadingControls({ className }: { className?: string }) {
   return (
     <div className={cn(LEADING_CONTROLS_CLASS, className)}>
       <SidebarTrigger
-        className="size-7 shrink-0 text-muted-foreground/75 hover:text-foreground"
+        className="size-7 shrink-0 text-[var(--color-text-foreground-tertiary)] hover:text-foreground"
         aria-label={t("workspace:sidebar_toggleThreadSidebar")}
       />
       <AppNavigationButtons className="ms-0" />

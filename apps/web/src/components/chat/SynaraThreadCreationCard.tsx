@@ -154,11 +154,11 @@ export const SynaraThreadCreationCard = memo(function SynaraThreadCreationCard({
             {hostLabel ? <span className="ml-2 text-muted-foreground">{hostLabel}</span> : null}
           </span>
           {waveElapsedMs !== null ? (
-            <span className="shrink-0 text-ui-sm tabular-nums text-muted-foreground/80">
+            <span className="shrink-0 text-ui-sm tabular-nums text-[var(--color-text-foreground-tertiary)]">
               {formatClockDuration(waveElapsedMs)}
             </span>
           ) : null}
-          <DisclosureChevron open={open} className="text-muted-foreground/60" />
+          <DisclosureChevron open={open} className="text-[var(--color-text-foreground-tertiary)]" />
         </button>
         {!open && waitingThread && onOpenThread ? (
           <Button

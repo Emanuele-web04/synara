@@ -120,7 +120,7 @@ const BROWSER_ACTION_MENU_PANEL_CLASS_NAME = "w-52 min-w-52";
 const BROWSER_ACTION_MENU_ITEM_CLASS_NAME =
   "text-[var(--color-text-foreground)] data-highlighted:text-[var(--color-text-foreground)]";
 const BROWSER_ACTION_MENU_ICON_CLASS_NAME =
-  "inline-flex size-3.5 shrink-0 items-center justify-center text-[var(--color-text-foreground-secondary)] [&>svg]:size-3.5 [&>[data-slot=central-icon]]:size-3.5";
+  "inline-flex size-3.5 shrink-0 items-center justify-center text-muted-foreground [&>svg]:size-3.5 [&>[data-slot=central-icon]]:size-3.5";
 const EMPTY_BROWSER_ANNOTATIONS: readonly BrowserAnnotationDraft[] = [];
 const NATIVE_BROWSER_OBSCURING_OVERLAY_SELECTOR = [
   NATIVE_SURFACE_MENU_OVERLAY_SELECTOR,
@@ -436,7 +436,7 @@ function BrowserRuntimePreview(props: { title: string; detail: string }) {
       role="status"
       aria-live="polite"
     >
-      <div className="w-full max-w-sm rounded-xl border border-border/60 bg-card/70 p-4 shadow-sm">
+      <div className="w-full max-w-sm rounded-xl border border-border bg-card/70 p-4 shadow-sm">
         <div className="mb-4 flex items-center gap-3">
           <Skeleton className="size-9 rounded-lg" />
           <div className="min-w-0 flex-1 space-y-2">

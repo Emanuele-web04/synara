@@ -638,7 +638,7 @@ function CodeInput(props: {
       className={cn(
         "relative flex cursor-text",
         bar
-          ? "h-14 overflow-hidden rounded-[14px] border border-foreground/12 bg-background"
+          ? "h-14 overflow-hidden rounded-[14px] border border-border bg-background"
           : "justify-center gap-2",
         bar && entry.error !== null && "border-destructive/60",
         bar && submitting && "opacity-64",
@@ -673,7 +673,7 @@ function CodeInput(props: {
             className={cn(
               "flex flex-1 items-center justify-center border-e font-mono text-ui-xl font-medium last:border-e-0",
               // The wider rule after the third digit splits the code as it is read.
-              index === 2 ? "border-foreground/20" : "border-foreground/8",
+              index === 2 ? "border-[color:var(--color-border-heavy)]" : "border-border",
               active &&
                 "bg-[var(--sign-in-accent)]/8 shadow-[inset_0_0_0_1.5px_var(--sign-in-accent)]",
             )}
@@ -690,7 +690,7 @@ function CodeInput(props: {
             aria-hidden
             className={cn(
               "flex h-[46px] w-10 items-center justify-center rounded-[10px] border bg-background font-mono text-lg font-medium",
-              active ? "border-foreground/30" : "border-foreground/12",
+              active ? "border-[color:var(--color-border-heavy)]" : "border-border",
               submitting && "opacity-64",
             )}
           >

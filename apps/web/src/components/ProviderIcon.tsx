@@ -54,7 +54,7 @@ const OpenCodeProviderIcon = ({
         name="opencode"
         label={centralIconLabel}
         title={title}
-        className={cn(className, "hidden dark:inline-block dark:text-foreground/90")}
+        className={cn(className, "hidden dark:inline-block dark:text-foreground")}
         style={style}
       />
     </>

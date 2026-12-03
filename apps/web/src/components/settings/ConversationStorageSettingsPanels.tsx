@@ -463,7 +463,7 @@ export function ArchivedSettingsPanel({ active }: { readonly active: boolean }) 
   if (archivedGroups.length === 0) {
     return (
       <SettingsEmptyState>
-        <div className="mx-auto mb-3 flex size-11 items-center justify-center rounded-full border border-border/70 bg-background/70 text-muted-foreground">
+        <div className="mx-auto mb-3 flex size-11 items-center justify-center rounded-full border border-border bg-background/70 text-muted-foreground">
           <ArchiveIcon className="size-5" />
         </div>
         <div className="text-ui-lg font-medium text-foreground">

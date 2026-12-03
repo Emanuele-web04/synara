@@ -350,7 +350,7 @@ export const ProjectPicker = memo(function ProjectPicker({
         {selectedFolderOption.primaryLabel}
       </span>
       {selectedFolderOption.secondaryLabel ? (
-        <span className="min-w-0 truncate text-muted-foreground/60 text-ui leading-snug">
+        <span className="min-w-0 truncate text-[var(--color-text-foreground-tertiary)] text-ui leading-snug">
           {selectedFolderOption.secondaryLabel}
         </span>
       ) : null}
@@ -574,7 +574,7 @@ export const ProjectPicker = memo(function ProjectPicker({
       >
         <div className="flex min-w-0 items-center gap-2">
           {folder.projectId ? (
-            <span className="relative inline-flex size-3.5 shrink-0 items-center justify-center text-muted-foreground/70">
+            <span className="relative inline-flex size-3.5 shrink-0 items-center justify-center text-[var(--color-text-foreground-tertiary)]">
               <ProjectSidebarIcon
                 cwd={folder.cwd}
                 expanded={false}
@@ -587,7 +587,7 @@ export const ProjectPicker = memo(function ProjectPicker({
           )}
           <span className="min-w-0 truncate">{folder.primaryLabel}</span>
           {folder.secondaryLabel ? (
-            <span className="min-w-0 truncate text-muted-foreground/60 text-ui leading-snug">
+            <span className="min-w-0 truncate text-[var(--color-text-foreground-tertiary)] text-ui leading-snug">
               {folder.secondaryLabel}
             </span>
           ) : null}

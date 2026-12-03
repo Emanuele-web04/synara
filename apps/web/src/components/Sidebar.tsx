@@ -669,7 +669,7 @@ const PROJECT_CONTEXT_MENU_ITEM_CLASS_NAME = SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAM
 const PROJECT_CONTEXT_MENU_ICON_CLASS_NAME = SIDEBAR_CONTEXT_MENU_ICON_CLASS_NAME;
 
 // Same gap and tone as the Chats header chevron.
-const PROJECT_ROW_CHEVRON_CLASS_NAME = "-ml-1 text-muted-foreground/79";
+const PROJECT_ROW_CHEVRON_CLASS_NAME = "-ml-1 text-[var(--color-text-foreground-tertiary)]";
 
 function ProjectContextMenuIcon({ icon }: { icon: LucideIcon }) {
   return <SidebarContextMenuIcon icon={icon} />;
@@ -775,7 +775,7 @@ function threadRowStatusSlotClassName(toneClassName?: string): string {
     // Nudge the timestamp a hair above the meta scale while still tracking the user's
     // typography setting (the CSS var is always set; the 11px is just an SSR fallback).
     "text-[length:calc(var(--app-font-size-ui-meta,11px)+0.5px)]",
-    toneClassName ?? "text-muted-foreground/38",
+    toneClassName ?? "text-[var(--color-text-foreground-tertiary)]",
   );
 }
 
@@ -835,7 +835,11 @@ function resolveThreadRowMetaChips(input: {
         <SidebarGlyph
           icon={ClockIcon}
           variant="meta"
-          className={anyEnabled ? "text-muted-foreground/55" : "text-muted-foreground/40"}
+          className={
+            anyEnabled
+              ? "text-[var(--color-text-foreground-tertiary)]"
+              : "text-[var(--color-text-foreground-tertiary)]"
+          }
         />
       ),
     });
@@ -847,7 +851,11 @@ function resolveThreadRowMetaChips(input: {
       id: "handoff",
       tooltip: handoffBadgeLabel,
       icon: (
-        <SidebarGlyph icon={GitBranchIcon} variant="meta" className="text-muted-foreground/55" />
+        <SidebarGlyph
+          icon={GitBranchIcon}
+          variant="meta"
+          className="text-[var(--color-text-foreground-tertiary)]"
+        />
       ),
     });
   }
@@ -871,7 +879,7 @@ function resolveThreadRowMetaChips(input: {
     chips.push({
       id: "worktree",
       tooltip: worktreeBadgeLabel,
-      icon: <WorktreeBadgeGlyph className="text-muted-foreground/55" />,
+      icon: <WorktreeBadgeGlyph className="text-[var(--color-text-foreground-tertiary)]" />,
     });
   }
 
@@ -1073,9 +1081,7 @@ function SidebarHelpMenu({
                 <span className="min-w-0 flex-1 truncate">
                   {entry.features[0]?.title ?? t("workspace:version", { value0: entry.version })}
                 </span>
-                <span className="shrink-0 text-[var(--color-text-foreground-secondary)] tabular-nums">
-                  {entry.date}
-                </span>
+                <span className="shrink-0 text-muted-foreground tabular-nums">{entry.date}</span>
               </MenuItem>
             ))}
             <MenuItem
@@ -1293,7 +1299,7 @@ export function SidebarActivityBellButton({
           SIDEBAR_ROW_FOCUS_CLASS_NAME,
           active
             ? "bg-[color-mix(in_srgb,var(--color-text-accent)_15%,transparent)] text-[var(--color-text-accent)]"
-            : "sidebar-icon-button text-muted-foreground/75 hover:text-foreground",
+            : "sidebar-icon-button text-[var(--color-text-foreground-tertiary)] hover:text-foreground",
         )}
       >
         <BellIcon className={sidebarGlyphClass("leading")} />
@@ -1349,7 +1355,7 @@ export function SidebarSurfacePicker({
         }
       >
         <span className={SIDEBAR_PANEL_TITLE_CLASS_NAME}>{t(activeCopy.title)}</span>
-        <DisclosureChevron open className="text-muted-foreground/70" />
+        <DisclosureChevron open className="text-[var(--color-text-foreground-tertiary)]" />
       </MenuTrigger>
       <ComposerPickerMenuPopup
         align="start"
@@ -6426,7 +6432,7 @@ export default function Sidebar() {
                   // While shortcut hints show, the project name yields width before the title.
                   <span
                     className={cn(
-                      "min-w-0 max-w-[40%] truncate text-right text-ui-meta text-muted-foreground/38",
+                      "min-w-0 max-w-[40%] truncate text-right text-ui-meta text-[var(--color-text-foreground-tertiary)]",
                       threadJumpLabel ? "shrink-[2]" : "shrink-0",
                     )}
                   >
@@ -6441,10 +6447,10 @@ export default function Sidebar() {
                 rightMetaChips,
                 prChip,
                 threadStatus,
-                timestampToneClassName: "text-muted-foreground/38",
+                timestampToneClassName: "text-[var(--color-text-foreground-tertiary)]",
                 hoverActions: renderThreadHoverActions({
                   threadId: thread.id,
-                  toneClassName: "text-muted-foreground/42",
+                  toneClassName: "text-[var(--color-text-foreground-tertiary)]",
                   isPinned: true,
                 }),
               })}
@@ -6528,8 +6534,8 @@ export default function Sidebar() {
       temporaryThreadIds[thread.id] === true ||
       draftThreadsByThreadId[thread.id]?.isTemporary === true;
     const secondaryMetaClass = isHighlighted
-      ? "text-foreground/54 dark:text-foreground/64"
-      : "text-muted-foreground/34";
+      ? "text-muted-foreground dark:text-muted-foreground"
+      : "text-[var(--color-text-foreground-tertiary)]";
     const rightMetaChips = resolveThreadRowMetaChips({
       thread,
       includeHandoffBadge: !isTemporaryThread,
@@ -6649,7 +6655,7 @@ export default function Sidebar() {
                     <Tooltip>
                       <TooltipTrigger
                         render={
-                          <span className="inline-flex shrink-0 items-center text-muted-foreground/55">
+                          <span className="inline-flex shrink-0 items-center text-[var(--color-text-foreground-tertiary)]">
                             <TemporaryThreadIcon />
                           </span>
                         }
@@ -6658,7 +6664,7 @@ export default function Sidebar() {
                     </Tooltip>
                   </div>
                 ) : projectContextLabel ? (
-                  <span className="min-w-0 max-w-[40%] shrink truncate pl-1 pr-1 text-ui-meta text-muted-foreground/38">
+                  <span className="min-w-0 max-w-[40%] shrink truncate pl-1 pr-1 text-ui-meta text-[var(--color-text-foreground-tertiary)]">
                     {projectContextLabel}
                   </span>
                 ) : undefined
@@ -8684,7 +8690,7 @@ export default function Sidebar() {
                         </span>
                         <DisclosureChevron
                           open={chatSectionExpanded}
-                          className="text-muted-foreground/79"
+                          className="text-[var(--color-text-foreground-tertiary)]"
                         />
                       </div>
                     </SidebarMenuButton>
@@ -8733,7 +8739,7 @@ export default function Sidebar() {
                             ),
                           )
                         ) : (
-                          <div className="px-2 py-2 text-ui text-muted-foreground/48">
+                          <div className="px-2 py-2 text-ui text-[var(--color-text-foreground-tertiary)]">
                             {t("workspace:emptyStates_noChats")}
                           </div>
                         )}
@@ -9129,7 +9135,7 @@ export default function Sidebar() {
           <DialogPanel className="space-y-2">
             <label
               htmlFor="project-run-command-input"
-              className="block text-ui-xs font-medium text-[var(--color-text-foreground-secondary)]"
+              className="block text-ui-xs font-medium text-muted-foreground"
             >
               {t("workspace:scripts_command")}
             </label>

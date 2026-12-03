@@ -367,7 +367,7 @@ function ShortcutRecorder({
             ))}
           </>
         ) : (
-          <span className="text-ui font-medium text-muted-foreground/70">
+          <span className="text-ui font-medium text-[var(--color-text-foreground-tertiary)]">
             {t("settings:typeAShortcut")}
           </span>
         )}
@@ -413,7 +413,7 @@ function ShortcutRecorder({
           ) : (
             <>
               <CircleCheckIcon className="mt-px size-3.5 shrink-0 text-success" />
-              <span className="text-foreground/85">
+              <span className="text-foreground">
                 {shortcutLabel(recorded)} {t("settings:isAvailable")}
               </span>
             </>

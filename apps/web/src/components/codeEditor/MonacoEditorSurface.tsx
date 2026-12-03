@@ -1081,7 +1081,7 @@ export default function MonacoEditorSurface(props: SurfaceProps) {
         data-testid="synara-editor-surface"
       />
       {problemCount > 0 ? (
-        <div className="flex h-7 shrink-0 items-center gap-3 border-t border-border/65 px-3 text-ui-sm text-muted-foreground">
+        <div className="flex h-7 shrink-0 items-center gap-3 border-t border-border px-3 text-ui-sm text-muted-foreground">
           {problems.errors > 0 ? (
             <span className="flex items-center gap-1.5">
               <StatusDot className="bg-destructive" />

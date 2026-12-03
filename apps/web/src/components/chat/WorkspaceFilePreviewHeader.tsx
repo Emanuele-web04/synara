@@ -182,7 +182,7 @@ function CollapsingPathBreadcrumb(props: {
   const crumbChevron = (
     <ChevronRightIcon
       aria-hidden="true"
-      className="mx-0.5 size-3 shrink-0 text-muted-foreground/40"
+      className="mx-0.5 size-3 shrink-0 text-[var(--color-text-foreground-tertiary)]"
     />
   );
 
@@ -214,13 +214,13 @@ function CollapsingPathBreadcrumb(props: {
 
       {showEllipsisCrumb ? (
         <span className="flex shrink-0 items-center" title={filePath}>
-          <span className="text-muted-foreground/80">…</span>
+          <span className="text-[var(--color-text-foreground-tertiary)]">…</span>
           {crumbChevron}
         </span>
       ) : null}
       {visiblePrefix.map((segment) => (
         <Fragment key={segment.key}>
-          <span className="shrink-0 whitespace-nowrap text-muted-foreground/80">
+          <span className="shrink-0 whitespace-nowrap text-[var(--color-text-foreground-tertiary)]">
             {segment.name}
           </span>
           {crumbChevron}
@@ -306,12 +306,12 @@ export const WorkspaceFilePreviewHeader = function WorkspaceFilePreviewHeader(
       />
 
       {props.truncated ? (
-        <span className="hidden shrink-0 text-ui-xs text-muted-foreground/70 @sm/header-actions:inline">
+        <span className="hidden shrink-0 text-ui-xs text-[var(--color-text-foreground-tertiary)] @sm/header-actions:inline">
           {t("workspace:workspaceFilePreviewHeader_shownPartially")}
         </span>
       ) : props.readOnlyReason ? (
         <span
-          className="hidden max-w-32 shrink-0 truncate text-ui-xs text-muted-foreground/70 @sm/header-actions:inline"
+          className="hidden max-w-32 shrink-0 truncate text-ui-xs text-[var(--color-text-foreground-tertiary)] @sm/header-actions:inline"
           title={props.readOnlyReason}
         >
           {t("workspace:readOnly")}

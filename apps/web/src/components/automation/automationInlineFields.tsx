@@ -51,7 +51,7 @@ export function DetailGroup({
 }) {
   return (
     <section className="space-y-0.5">
-      <h2 className="px-1.5 pb-1 text-ui leading-snug font-medium text-muted-foreground/70">
+      <h2 className="px-1.5 pb-1 text-ui leading-snug font-medium text-[var(--color-text-foreground-tertiary)]">
         {title}
       </h2>
       <div className="flex flex-col">{children}</div>

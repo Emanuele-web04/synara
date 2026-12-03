@@ -169,7 +169,10 @@ export default function CanvasDockPane({
                   className="pe-1"
                   reload={reload}
                 />
-                <span aria-hidden="true" className="font-normal text-muted-foreground/60">
+                <span
+                  aria-hidden="true"
+                  className="font-normal text-[var(--color-text-foreground-tertiary)]"
+                >
                   /
                 </span>
                 <CanvasPageMenu

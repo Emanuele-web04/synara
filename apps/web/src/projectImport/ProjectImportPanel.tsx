@@ -408,13 +408,13 @@ export function ProjectImportPanel(props: {
   return (
     <div className="flex min-h-0 flex-1 flex-col text-ui">
       {props.header ? (
-        <div className="flex shrink-0 items-baseline gap-3 border-b border-foreground/8 px-6 py-4 pe-14">
+        <div className="flex shrink-0 items-baseline gap-3 border-b border-border px-6 py-4 pe-14">
           {props.header(summary)}
         </div>
       ) : null}
       <div className="flex min-h-0 flex-1 max-sm:flex-col">
         <ProjectImportSourcesRail
-          className="shrink-0 border-foreground/8 max-sm:max-h-44 max-sm:border-b sm:w-[300px] sm:border-e"
+          className="shrink-0 border-border max-sm:max-h-44 max-sm:border-b sm:w-[300px] sm:border-e"
           sources={catalog?.sources ?? []}
           checked={checkedSources}
           onCheckedChange={(providerInstanceId, checked) =>
@@ -526,7 +526,7 @@ export function ProjectImportPanel(props: {
           </div>
         </section>
       </div>
-      <footer className="flex shrink-0 flex-col gap-2.5 border-t border-foreground/8 px-6 py-3">
+      <footer className="flex shrink-0 flex-col gap-2.5 border-t border-border px-6 py-3">
         <ProjectImportRunStatus run={run} />
         <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2">
           <div className="min-w-0 flex-1 basis-64">

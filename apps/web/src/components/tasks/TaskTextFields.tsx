@@ -112,7 +112,7 @@ export function TaskTextFields({
         onFocus={() => focusField("notes")}
         onChange={(event) => setNotes(event.target.value)}
         onBlur={commitNotes}
-        className="font-system-ui field-sizing-content min-h-5 w-full resize-none bg-transparent text-ui-sm leading-relaxed text-muted-foreground outline-none placeholder:text-muted-foreground/70 focus:text-foreground"
+        className="font-system-ui field-sizing-content min-h-5 w-full resize-none bg-transparent text-ui-sm leading-relaxed text-muted-foreground outline-none placeholder:text-[var(--color-text-foreground-tertiary)] focus:text-foreground"
       />
     </div>
   );

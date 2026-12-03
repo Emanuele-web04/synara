@@ -299,7 +299,7 @@ export function ProjectActionDialog({
                   onChange={(event) => setCommand(event.target.value)}
                 />
               </div>
-              <label className="flex items-center justify-between gap-3 rounded-md border border-border/70 px-3 py-2 text-ui leading-snug">
+              <label className="flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2 text-ui leading-snug">
                 <span>{t("common:runAutomaticallyOnWorktreeCreation")}</span>
                 <Switch
                   checked={runOnWorktreeCreate}

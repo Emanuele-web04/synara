@@ -112,7 +112,7 @@ export function ProjectImportSourcesRail(props: {
           );
         })}
       </ul>
-      <div className="flex shrink-0 items-center gap-1.5 border-t border-foreground/8 px-5 py-3 text-ui-sm text-muted-foreground">
+      <div className="flex shrink-0 items-center gap-1.5 border-t border-border px-5 py-3 text-ui-sm text-muted-foreground">
         {props.scanning ? (
           <>
             <LoaderCircleIcon className="size-3.5 animate-spin" aria-hidden />
