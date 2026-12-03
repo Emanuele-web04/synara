@@ -81,6 +81,12 @@ export function ComposerModelMenuTrigger(props: {
   // The label only plays its entry once it has actually been covered, never on mount.
   const [hasShownPlaceholder, setHasShownPlaceholder] = useState(false);
   if (freezesLabel && !hasShownPlaceholder) setHasShownPlaceholder(true);
+  // The effort name replays the label entry each time it changes, never on mount.
+  const [initialStatusLabel] = useState(label.statusLabel);
+  const [hasStatusLabelChanged, setHasStatusLabelChanged] = useState(false);
+  if (!hasStatusLabelChanged && label.statusLabel !== initialStatusLabel) {
+    setHasStatusLabelChanged(true);
+  }
   const ProviderIcon = PROVIDER_ICON_COMPONENT_BY_PROVIDER[props.provider];
   const hiddenTriggerTitle = [
     props.accountLabel,
@@ -95,7 +101,9 @@ export function ComposerModelMenuTrigger(props: {
       variant="chrome"
       disabled={props.disabled ?? false}
       className={cn(
-        "min-w-0 max-w-full shrink justify-start gap-1.5 whitespace-nowrap px-2 sm:px-2.5 [&_svg]:mx-0",
+        "min-w-0 max-w-full shrink justify-start gap-1.5 whitespace-nowrap [&_svg]:mx-0",
+        // Effort bars follow the label like one more word, so the trailing padding goes.
+        props.effortLevels ? "ps-2 pe-0.5 sm:ps-2.5" : "px-2 sm:px-2.5",
         COMPOSER_PICKER_TRIGGER_TEXT_CLASS_NAME,
         COMPOSER_TOOLBAR_CAPSULE_HOVER_CLASS_NAME,
       )}
@@ -154,18 +162,16 @@ export function ComposerModelMenuTrigger(props: {
             />
           ) : null}
           {label.statusLabel ? (
-            <span className={cn("grid", TRIGGER_TRAIT_LABEL_CLASS_NAME)}>
-              <span className="col-start-1 row-start-1 justify-self-end">{label.statusLabel}</span>
-              {/* Size the label to the widest effort so the bars stay under the wheel pointer;
-                  end-aligned so the spare room sits before the effort, not before the bars. */}
-              {label.effortLevels?.map(({ value, label: effortLabel }) => (
-                <span
-                  key={value}
-                  aria-hidden="true"
-                  data-label={effortLabel}
-                  className="invisible col-start-1 row-start-1 before:content-[attr(data-label)]"
-                />
-              ))}
+            // The trigger's group is right-anchored, so a wider effort grows it leftward
+            // and the bars stay under a stationary wheel pointer without reserved width.
+            <span
+              key={label.statusLabel}
+              className={cn(
+                TRIGGER_TRAIT_LABEL_CLASS_NAME,
+                hasStatusLabelChanged && "composer-trigger-label-enter",
+              )}
+            >
+              {label.statusLabel}
             </span>
           ) : null}
           {label.contextWindowLabel ? (
