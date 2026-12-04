@@ -2052,7 +2052,9 @@ const make = Effect.gen(function* () {
           thread.session?.runtimeMode ??
           DEFAULT_RUNTIME_MODE,
         activeTurnId: null,
-        lastError: input.detail,
+        // Provider errors often arrive with a multi-line inline stack trace;
+        // the transcript shows only the readable first line, full causes stay in logs.
+        lastError: sanitizeUserFacingErrorMessage(input.detail, "Provider session error"),
         updatedAt: input.createdAt,
       },
       ...(input.expectedSession !== undefined ? { expectedSession: input.expectedSession } : {}),
