@@ -4,12 +4,15 @@
 // Exports: Settings route component for `/settings`
 
 import type { ProviderKind } from "@synara/contracts";
-import { createFileRoute, useNavigate, useSearch } from "@tanstack/react-router";
+import { createFileRoute, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
+
+import { XIcon } from "~/lib/icons";
 
 import { useAppSettings } from "../appSettings";
 import { APP_VERSION } from "../branding";
 import { RouteInsetSurface } from "../components/RouteInsetSurface";
+import { IconButton } from "../components/ui/icon-button";
 import ReleaseHistoryDialog from "../components/ReleaseHistoryDialog";
 import { SidebarHeaderNavigationControls } from "../components/SidebarHeaderNavigationControls";
 import {
@@ -98,6 +101,14 @@ function SettingsRouteView() {
       : null;
   const activeSectionItem = SETTINGS_NAV_ITEMS.find((item) => item.id === activeSection)!;
   const navigate = useNavigate();
+  const router = useRouter();
+  const closeSettings = () => {
+    if (window.history.length > 1) {
+      router.history.back();
+    } else {
+      void navigate({ to: "/" });
+    }
+  };
   const contentScrollRef = useRef<HTMLDivElement>(null);
   const openAccount = (instanceId: string | null) => {
     void navigate({
@@ -235,6 +246,16 @@ function SettingsRouteView() {
         >
           <div className="pointer-events-auto">
             <SidebarHeaderNavigationControls />
+          </div>
+          <div className="pointer-events-auto ml-auto">
+            <IconButton
+              label={t("common:app_close")}
+              tooltip={t("common:app_close")}
+              tooltipSide="bottom"
+              onClick={closeSettings}
+            >
+              <XIcon />
+            </IconButton>
           </div>
         </div>
         <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">

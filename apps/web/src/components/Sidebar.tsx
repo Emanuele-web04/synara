@@ -1438,7 +1438,11 @@ export function SidebarSurfacePicker({
 /** Pinned rows sit flush (`px-2`), with no gutter before the glyph. */
 const PINNED_ROW_PADDING_PX = 8;
 
-function renderListSectionHeader(label: string, toolbar: ReactNode) {
+function renderListSectionHeader(
+  label: string,
+  toolbar: ReactNode,
+  options?: { revealOnHover?: boolean },
+) {
   return (
     <div className="group/project-header relative my-1">
       <div
@@ -1449,7 +1453,7 @@ function renderListSectionHeader(label: string, toolbar: ReactNode) {
       >
         <span className="truncate">{label}</span>
       </div>
-      <SidebarSectionToolbar placement="overlay" revealOnHover>
+      <SidebarSectionToolbar placement="overlay" revealOnHover={options?.revealOnHover ?? true}>
         {toolbar}
       </SidebarSectionToolbar>
     </div>
@@ -8679,6 +8683,7 @@ export default function Sidebar() {
                             tooltipSide="right"
                           />
                         </>,
+                        { revealOnHover: false },
                       )}
 
                       {isManualProjectSorting ? (
