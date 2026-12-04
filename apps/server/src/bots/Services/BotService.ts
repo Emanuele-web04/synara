@@ -12,6 +12,8 @@ import type {
   BotMergeProof,
   BotSettings,
   BotStreamEvent,
+  BotsApplyLocalInput,
+  BotsApplyLocalResult,
   BotsCancelDelegationInput,
   BotsCardActionInput,
   BotsCardActionResult,
@@ -90,6 +92,9 @@ export interface BotServiceShape {
   readonly updateBranch: (
     input: BotsUpdateBranchInput,
   ) => Effect.Effect<BotMergeProof, BotServiceError>;
+  readonly applyLocal: (
+    input: BotsApplyLocalInput,
+  ) => Effect.Effect<BotsApplyLocalResult, BotServiceError>;
   /** Stops every bot, or with `botId` only that bot (its turn, tasks and the work handed to it). */
   readonly stopAll: (input?: BotsStopAllInput) => Effect.Effect<BotsStopAllResult, BotServiceError>;
   readonly streamEvents: () => Stream.Stream<BotStreamEvent, BotServiceError>;

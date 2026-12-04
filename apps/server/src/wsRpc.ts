@@ -3690,6 +3690,11 @@ const makeWsRpcHandlersLayer = () =>
             withBots((bots) => bots.updateBranch(input)),
             "Failed to update the branch",
           ),
+        [WS_METHODS.botsApplyLocal]: (input) =>
+          rpcEffect(
+            withBots((bots) => bots.applyLocal(input)),
+            "Failed to apply the task locally",
+          ),
         [WS_METHODS.botsStopAll]: (input) =>
           rpcEffect(
             withBots((bots) => bots.stopAll(input)),

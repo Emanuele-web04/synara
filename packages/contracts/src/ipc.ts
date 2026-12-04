@@ -214,6 +214,8 @@ import type {
   BotsStopAllResult,
   BotsSuggestInput,
   BotsSuggestResult,
+  BotsApplyLocalInput,
+  BotsApplyLocalResult,
   BotsUpdateBranchInput,
   BotsUpdateInput,
   BotsUpdateSettingsInput,
@@ -1802,6 +1804,7 @@ export interface NativeApi {
     mergeProof: (input: BotsMergeProofInput) => Promise<BotMergeProof>;
     merge: (input: BotsMergeInput) => Promise<BotsMergeResult>;
     updateBranch: (input: BotsUpdateBranchInput) => Promise<BotMergeProof>;
+    applyLocal: (input: BotsApplyLocalInput) => Promise<BotsApplyLocalResult>;
     stopAll: (input?: BotsStopAllInput) => Promise<BotsStopAllResult>;
     onEvent: (callback: (event: BotStreamEvent) => void) => () => void;
   };

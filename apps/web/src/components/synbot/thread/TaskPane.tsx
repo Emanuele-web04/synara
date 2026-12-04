@@ -9,9 +9,11 @@
 // Exports: TaskPane
 
 import type { Bot, HubWorkItem, ThreadId } from "@synara/contracts";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 import { useTranslation } from "~/i18n";
+import { readNativeApi } from "~/nativeApi";
+import { toastManager } from "../../ui/toast";
 import type { SplitViewPanePanelState } from "~/splitViewStore";
 import { useStore } from "~/store";
 import { retainThreadDetailSubscription } from "~/threadDetailSubscriptionRetention";
@@ -19,7 +21,7 @@ import { retainThreadDetailSubscription } from "~/threadDetailSubscriptionRetent
 import { DeferredChatView, noopChatSurfaceAction } from "../../chat/ChatThreadSurfacePrimitives";
 import { BotFace, taskMood } from "../BotFace";
 import { Backdrop } from "../kit/Backdrop";
-import { Chip, IconButton, Pane, Strip, Text } from "../kit/controls";
+import { CapsuleButton, Chip, IconButton, Pane, Strip, Text } from "../kit/controls";
 import { useOpenTask } from "../synbotNav";
 import { useTimeAgo } from "./CardParts";
 import { useEmbeddedChatPanels, useOpenThreadLink } from "./chatLinks";
@@ -53,6 +55,7 @@ export function TaskPane({
     (state) => task?.title ?? state.threadShellById?.[threadId]?.title ?? t("synbot:task"),
   );
   const pr = useStore((state) => state.threadShellById?.[threadId]?.lastKnownPr?.url ?? null);
+  const branch = useStore((state) => state.threadShellById?.[threadId]?.branch ?? null);
   const when = useTimeAgo(task?.createdAt ?? null);
   const { openTurnDiff, openBrowserUrl } = useEmbeddedChatPanels(threadId);
   const openThreadLink = useOpenThreadLink();
@@ -94,6 +97,11 @@ export function TaskPane({
           <ProofCard threadId={threadId} prUrl={pr} taskState={task?.state ?? null} />
         </div>
       ) : null}
+      {!pr && task?.state === "completed" && branch ? (
+        <div className="task-pane__proof">
+          <ApplyLocalRow threadId={threadId} />
+        </div>
+      ) : null}
       <div className="task-pane__chat">
         <DeferredChatView
           key={threadId}
@@ -112,5 +120,55 @@ export function TaskPane({
         />
       </div>
     </Pane>
+  );
+}
+
+/**
+ * The local counterpart of the merge proof: a finished task whose project has no pull
+ * request merges its branch straight into the project checkout. The server refuses a dirty
+ * tree, a running turn and conflicts; every outcome surfaces as a toast here.
+ */
+function ApplyLocalRow({ threadId }: { readonly threadId: ThreadId }) {
+  const { t } = useTranslation();
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
+  if (done) {
+    return <Chip tone="good">{t("synbot:apply_localMerged")}</Chip>;
+  }
+  const apply = () => {
+    const api = readNativeApi();
+    if (!api || busy) return;
+    setBusy(true);
+    void api.bots
+      .applyLocal({ threadId })
+      .then((result) => {
+        if (result.outcome === "refused") {
+          toastManager.add({
+            type: "error",
+            title: t("synbot:apply_localFailed"),
+            description: result.message ?? "",
+          });
+          return;
+        }
+        if (result.outcome === "uptodate") {
+          toastManager.add({ type: "info", title: t("synbot:apply_localUpToDate") });
+          return;
+        }
+        setDone(true);
+        toastManager.add({ type: "success", title: t("synbot:apply_localMerged") });
+      })
+      .catch((error: unknown) =>
+        toastManager.add({
+          type: "error",
+          title: t("synbot:apply_localFailed"),
+          description: error instanceof Error ? error.message : String(error),
+        }),
+      )
+      .finally(() => setBusy(false));
+  };
+  return (
+    <CapsuleButton kind="primary" compact disabled={busy} onClick={apply}>
+      {busy ? t("synbot:apply_localApplying") : t("synbot:apply_local")}
+    </CapsuleButton>
   );
 }

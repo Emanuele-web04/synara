@@ -118,6 +118,8 @@ import {
   BotsEnsureMainInput,
   BotsListInput,
   BotsMergeInput,
+  BotsApplyLocalInput,
+  BotsApplyLocalResult,
   BotsMergeProofInput,
   BotsMergeResult,
   BotsRemoveInput,
@@ -3137,6 +3139,11 @@ export const WsBotsUpdateBranchRpc = Rpc.make(WS_METHODS.botsUpdateBranch, {
   success: BotMergeProof,
   error: WsRpcError,
 });
+export const WsBotsApplyLocalRpc = Rpc.make(WS_METHODS.botsApplyLocal, {
+  payload: BotsApplyLocalInput,
+  success: BotsApplyLocalResult,
+  error: WsRpcError,
+});
 export const WsBotsStopAllRpc = Rpc.make(WS_METHODS.botsStopAll, {
   payload: BotsStopAllInput,
   success: BotsStopAllResult,
@@ -3162,6 +3169,7 @@ export const WsBotsRpcGroup = RpcGroup.make(
   WsBotsMergeProofRpc,
   WsBotsMergeRpc,
   WsBotsUpdateBranchRpc,
+  WsBotsApplyLocalRpc,
   WsBotsStopAllRpc,
   WsSubscribeBotsEventsRpc,
 );

@@ -613,6 +613,7 @@ export const WS_METHODS = {
   botsMergeProof: "bots.mergeProof",
   botsMerge: "bots.merge",
   botsUpdateBranch: "bots.updateBranch",
+  botsApplyLocal: "bots.applyLocal",
   botsStopAll: "bots.stopAll",
   subscribeBotsEvents: "bots.subscribe",
 } as const;

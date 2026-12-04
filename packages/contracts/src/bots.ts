@@ -471,6 +471,21 @@ export type BotsMergeResult = typeof BotsMergeResult.Type;
 export const BotsUpdateBranchInput = Schema.Struct({ threadId: ThreadId });
 export type BotsUpdateBranchInput = typeof BotsUpdateBranchInput.Type;
 
+/**
+ * Local apply: a task whose project has no pull request (no remote, local-only work) still
+ * needs a way into the project checkout. The server merges the task's branch in the main
+ * checkout, refusing a dirty tree or conflicts instead of improvising around them.
+ */
+export const BotsApplyLocalInput = Schema.Struct({ threadId: ThreadId });
+export type BotsApplyLocalInput = typeof BotsApplyLocalInput.Type;
+
+export const BotsApplyLocalResult = Schema.Struct({
+  outcome: Schema.Literals(["merged", "uptodate", "refused"]),
+  message: Schema.optional(Schema.String),
+  conflictingFiles: Schema.optional(Schema.Array(Schema.String)),
+});
+export type BotsApplyLocalResult = typeof BotsApplyLocalResult.Type;
+
 /** Stops every bot, or with `botId` only that bot, or with `taskId` only that task. */
 export const BotsStopAllInput = Schema.Struct({
   botId: Schema.optional(ProjectId),

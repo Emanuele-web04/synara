@@ -2454,6 +2454,101 @@ const make = Effect.gen(function* () {
       return (yield* computeProof(input.threadId)).proof;
     });
 
+  // ── Local apply ────────────────────────────────────────────────────
+
+  // A task on a project without a pull request (no remote, local-only work) still owes the
+  // user a way into the checkout. The merge runs in the main checkout, never the worktree,
+  // and refuses anything ambiguous — a dirty tree, a running turn, conflicts — instead of
+  // improvising around the user's uncommitted state.
+  const applyLocal: BotServiceShape["applyLocal"] = (input) =>
+    Effect.gen(function* () {
+      yield* requireEnabled;
+      const shell = yield* snapshotQuery
+        .getThreadShellById(input.threadId)
+        .pipe(Effect.mapError(toServiceError("Could not load the task.")));
+      if (Option.isNone(shell)) return yield* Effect.fail(fail("Task was not found.", "not-found"));
+      const thread = shell.value;
+      const branch = thread.branch;
+      if (!branch) {
+        return {
+          outcome: "refused" as const,
+          message: "This task has no branch to apply.",
+        };
+      }
+      if (thread.session?.activeTurnId) {
+        return {
+          outcome: "refused" as const,
+          message: "The task is still running; wait for it to finish.",
+        };
+      }
+      if (thread.lastKnownPr) {
+        return {
+          outcome: "refused" as const,
+          message: "This task has a pull request; merge it through the proof instead.",
+        };
+      }
+      const project = yield* snapshotQuery
+        .getProjectShellById(thread.projectId)
+        .pipe(Effect.mapError(toServiceError("Could not load the project.")));
+      if (Option.isNone(project))
+        return yield* Effect.fail(fail("Project was not found.", "not-found"));
+      const cwd = project.value.workspaceRoot;
+      const run = (operation: string, args: string[], allowNonZeroExit = false) =>
+        git
+          .execute({ operation, cwd, args, allowNonZeroExit, timeoutMs: 30_000 })
+          .pipe(Effect.mapError(toServiceError("Git could not apply the task.")));
+
+      const dirty = yield* run("synbot.applyLocal.status", ["status", "--porcelain"]);
+      if (dirty.stdout.trim().length > 0) {
+        return {
+          outcome: "refused" as const,
+          message:
+            "The project checkout has uncommitted changes. Commit or stash them before applying.",
+        };
+      }
+      const ancestry = yield* run(
+        "synbot.applyLocal.ancestry",
+        ["merge-base", "--is-ancestor", branch, "HEAD"],
+        true,
+      );
+      if (ancestry.code === 0) {
+        return { outcome: "uptodate" as const, message: "The branch is already applied." };
+      }
+      const verify = yield* run(
+        "synbot.applyLocal.verify",
+        ["rev-parse", "--verify", branch],
+        true,
+      );
+      if (verify.code !== 0) {
+        return { outcome: "refused" as const, message: `Branch ${branch} no longer exists.` };
+      }
+      const merged = yield* run("synbot.applyLocal.merge", ["merge", "--no-edit", branch], true);
+      if (merged.code === 0) {
+        return { outcome: "merged" as const };
+      }
+      // Leave the checkout exactly as found: a conflicted merge in progress is worse than none.
+      const conflicts = yield* run(
+        "synbot.applyLocal.conflicts",
+        ["diff", "--name-only", "--diff-filter=U"],
+        true,
+      );
+      const conflictingFiles = conflicts.stdout
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0);
+      yield* run("synbot.applyLocal.abort", ["merge", "--abort"], true).pipe(
+        Effect.catch(() => Effect.void),
+      );
+      return {
+        outcome: "refused" as const,
+        message:
+          conflictingFiles.length > 0
+            ? `The branch conflicts with the project in ${conflictingFiles.length} file${conflictingFiles.length === 1 ? "" : "s"}.`
+            : "Git refused the merge.",
+        ...(conflictingFiles.length > 0 ? { conflictingFiles } : {}),
+      };
+    });
+
   // ── Stop all ───────────────────────────────────────────────────────
 
   const stopAll: BotServiceShape["stopAll"] = (input) =>
@@ -2676,6 +2771,7 @@ const make = Effect.gen(function* () {
     mergeProof,
     merge,
     updateBranch,
+    applyLocal,
     stopAll,
     streamEvents,
     resolveCaller,
