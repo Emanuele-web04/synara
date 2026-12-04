@@ -94,7 +94,7 @@ export async function dispatchThreadQuickReview(input: {
       projectId: sourceThread.projectId,
       title: buildQuickReviewThreadTitle(sourceThread),
       modelSelection: reviewModelSelection,
-      runtimeMode: "approval-required",
+      runtimeMode: "auto",
       interactionMode: "default",
       envMode: sourceThread.envMode ?? (sourceThread.worktreePath ? "worktree" : "local"),
       branch: sourceThread.branch,
@@ -120,7 +120,7 @@ export async function dispatchThreadQuickReview(input: {
       text: QUICK_REVIEW_PROMPT,
       attachments: [],
     },
-    runtimeMode: "approval-required",
+    runtimeMode: "auto",
     interactionMode: "default",
     createdAt: new Date().toISOString(),
   });

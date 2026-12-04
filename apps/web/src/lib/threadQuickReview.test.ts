@@ -118,7 +118,7 @@ describe("dispatchThreadQuickReview", () => {
         ...sourceThread.modelSelection,
         options: { agentType: "review" },
       },
-      runtimeMode: "approval-required",
+      runtimeMode: "auto",
       interactionMode: "default",
       envMode: "worktree",
       branch: "synara/fix-parser",
@@ -133,7 +133,7 @@ describe("dispatchThreadQuickReview", () => {
     expect(turnCommand).toMatchObject({
       type: "thread.turn.start",
       threadId: nextThreadId,
-      runtimeMode: "approval-required",
+      runtimeMode: "auto",
       interactionMode: "default",
     });
     expect((turnCommand.message as { text: string }).text).toBe(QUICK_REVIEW_PROMPT);
@@ -156,9 +156,9 @@ describe("dispatchThreadQuickReview", () => {
 
     const createCommand = dispatchCommand.mock.calls[0]?.[0] as Record<string, unknown>;
     const turnCommand = dispatchCommand.mock.calls[1]?.[0] as Record<string, unknown>;
-    expect(createCommand.runtimeMode).toBe("approval-required");
+    expect(createCommand.runtimeMode).toBe("auto");
     expect(createCommand.interactionMode).toBe("default");
-    expect(turnCommand.runtimeMode).toBe("approval-required");
+    expect(turnCommand.runtimeMode).toBe("auto");
     expect(turnCommand.interactionMode).toBe("default");
     expect(createCommand.modelSelection).toMatchObject({
       options: { speed: "ultrafast", agentType: "review" },
