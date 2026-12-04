@@ -16,6 +16,7 @@ import { DISCLOSURE_CLEANUP_BUFFER_MS, DISCLOSURE_TRANSITION_MS } from "~/lib/di
 import {
   BackgroundTrayIcon,
   BotIcon,
+  FastContextIcon,
   FileReadIcon,
   GlobeIcon,
   type LucideIcon,
@@ -50,6 +51,8 @@ function summaryIcon(summary: ToolCallGroupSummary): LucideIcon {
       return FileReadIcon;
     case "search":
       return SearchIcon;
+    case "fast-context":
+      return FastContextIcon;
     case "web-search":
       return WebSearchIcon;
     case "command":
