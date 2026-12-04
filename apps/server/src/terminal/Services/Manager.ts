@@ -58,6 +58,8 @@ export interface TerminalSessionState {
   managedAgentObserved: boolean;
   runtimeEnv: Record<string, string> | null;
   providerAuthInstanceId?: string;
+  /** The sign-in CLI only prints its link; the client opens it. */
+  clientOpensSignInLink?: boolean;
   /** Buffered shell input used to detect canonical CLI commands at submit time. */
   pendingInputBuffer: string;
   /** Live terminal-mode mirror used to replay input modes after renderer reattach. */

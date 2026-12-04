@@ -11,7 +11,6 @@ import { spawnProcess as spawnPlatformProcess } from "@synara/shared/processRunt
 
 import { buildProviderChildEnvironment } from "../providerChildEnvironment.ts";
 import { capHistoryBytes } from "../terminal/terminalHistory.ts";
-import { silentBrowserOpeners, withBrowserOpeners } from "./browserOpeners.ts";
 import { teardownChildProcessTree } from "./supervisedProcessTeardown.ts";
 
 const PROVIDER = "antigravity" as const;
@@ -113,21 +112,21 @@ export async function runAntigravityHelperProcess(
   stderr: string;
   code: number;
 }> {
-  const env = buildProviderChildEnvironment({
-    provider: PROVIDER,
-    baseEnv: options.baseEnvironment ?? process.env,
-    ...(options.environment ? { overrides: options.environment } : {}),
-  });
-  // A signed-out agy opens Google's sign-in page from any command, so a check that runs every
-  // few seconds would keep opening browser windows.
-  const openers = await silentBrowserOpeners();
   return await new Promise((resolve, reject) => {
     const child = spawnPlatformProcess(command, args, {
       cwd: options.cwd,
-      env: openers ? withBrowserOpeners(env, openers) : env,
-      stdio: ["ignore", "pipe", "pipe"],
+      env: buildProviderChildEnvironment({
+        provider: PROVIDER,
+        baseEnv: options.baseEnvironment ?? process.env,
+        ...(options.environment ? { overrides: options.environment } : {}),
+      }),
+      // A signed-out agy whose stdin is /dev/null takes it for a terminal: it opens Google's
+      // sign-in page and waits a minute. On a closed pipe it reports the missing sign-in at once.
+      stdio: ["pipe", "pipe", "pipe"],
       requireExecutable: true,
     }) as AntigravityChildProcess;
+    child.stdin?.on("error", () => undefined);
+    child.stdin?.end();
     const output = createBoundedProcessOutput();
     let settled = false;
     let stopping = false;
