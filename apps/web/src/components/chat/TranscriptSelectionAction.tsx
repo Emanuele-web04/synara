@@ -12,6 +12,7 @@ interface TranscriptSelectionActionProps {
   top: number;
   placement: "top" | "bottom";
   onAddToChat: () => void;
+  onReply?: (() => void) | undefined;
   onAddToSide?: (() => void) | undefined;
   onAddToNewChat?: (() => void) | undefined;
   sideDisabled?: boolean | undefined;
@@ -66,6 +67,13 @@ export function TranscriptSelectionAction(props: TranscriptSelectionActionProps)
       {/* Sized to its labels and centered in the layout's slot, so labels never clip
           regardless of font size or which actions are present. */}
       <div className="pointer-events-auto inline-flex w-max max-w-[calc(100vw-16px)] shrink-0 items-center divide-x divide-[var(--color-border)] overflow-hidden rounded-lg border border-[color:var(--color-border)] bg-[var(--color-background-elevated-primary-opaque)] shadow-md">
+        {props.onReply ? (
+          <TranscriptSelectionToolbarButton
+            label={t("chat:replyWithQuote")}
+            onClick={props.onReply}
+            disabled={props.disabled}
+          />
+        ) : null}
         <TranscriptSelectionToolbarButton
           label={t("chat:addToChat")}
           onClick={props.onAddToChat}
