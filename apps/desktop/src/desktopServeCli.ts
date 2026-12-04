@@ -22,6 +22,8 @@ const ROOT_VALUE_FLAGS = new Set([
   "--ssh-forward-port",
   "--auth-token",
   "--token",
+  "--completions",
+  "--log-level",
 ]);
 
 const ROOT_BOOLEAN_FLAGS = new Set([
@@ -36,33 +38,86 @@ const ROOT_BOOLEAN_FLAGS = new Set([
   "--log-websocket-events",
   "--no-log-websocket-events",
   "--log-ws-events",
+  "--no-log-ws-events",
+  "--help",
+  "-h",
+  "--version",
 ]);
 
-const DESKTOP_GUI_ONLY_ENV_KEYS = [
+const DESKTOP_BACKEND_AUTHORITY_MARKERS = [
   "SYNARA_DESKTOP_PARENT_STDIN",
   "SYNARA_DESKTOP_SHUTDOWN_TOKEN",
+  "SYNARA_DESKTOP_UPDATE_IPC",
+] as const;
+
+const DESKTOP_GUI_CONNECTION_ENV_KEYS = [
   "SYNARA_BROWSER_HOST_PIPE_PATH",
   "SYNARA_BROWSER_USE_PIPE_PATH",
   "SYNARA_BROWSER_HOST_CAPABILITY",
-  "SYNARA_BROWSER_HOST_CAPABILITY_FD",
-  "SYNARA_DESKTOP_UPDATE_IPC",
   CUA_HOST_SOCKET_ENV,
 ] as const;
+
+function deleteEnvKeyCaselessly(
+  env: Record<string, string | undefined>,
+  key: string,
+  platform: NodeJS.Platform,
+): void {
+  if (platform === "win32") {
+    const target = key.toUpperCase();
+    for (const existingKey of Object.keys(env)) {
+      if (existingKey.toUpperCase() === target) {
+        delete env[existingKey];
+      }
+    }
+  } else {
+    delete env[key];
+  }
+}
+
+function hasEnvKeyCaselessly(
+  env: Record<string, string | undefined>,
+  key: string,
+  platform: NodeJS.Platform,
+): boolean {
+  if (platform !== "win32") {
+    return env[key] !== undefined;
+  }
+  const target = key.toUpperCase();
+  return Object.keys(env).some((existingKey) => existingKey.toUpperCase() === target);
+}
+
+function envValueCaselessly(
+  env: Record<string, string | undefined>,
+  key: string,
+  platform: NodeJS.Platform,
+): string | undefined {
+  if (platform !== "win32") {
+    return env[key];
+  }
+  const target = key.toUpperCase();
+  const existingKey = Object.keys(env).find((candidate) => candidate.toUpperCase() === target);
+  return existingKey === undefined ? undefined : env[existingKey];
+}
 
 function stripDesktopGuiOnlyEnvKeys(
   env: Record<string, string | undefined>,
   platform: NodeJS.Platform,
 ): void {
-  for (const key of DESKTOP_GUI_ONLY_ENV_KEYS) {
-    if (platform === "win32") {
-      const target = key.toUpperCase();
-      for (const existingKey of Object.keys(env)) {
-        if (existingKey.toUpperCase() === target) {
-          delete env[existingKey];
-        }
-      }
-    } else {
-      delete env[key];
+  const inheritedDesktopAuthority = DESKTOP_BACKEND_AUTHORITY_MARKERS.some((key) =>
+    hasEnvKeyCaselessly(env, key, platform),
+  );
+
+  for (const key of DESKTOP_BACKEND_AUTHORITY_MARKERS) {
+    deleteEnvKeyCaselessly(env, key, platform);
+  }
+  deleteEnvKeyCaselessly(env, "SYNARA_BROWSER_HOST_CAPABILITY_FD", platform);
+
+  const hasExplicitCapability = Boolean(
+    envValueCaselessly(env, "SYNARA_BROWSER_HOST_CAPABILITY", platform)?.trim(),
+  );
+  if (inheritedDesktopAuthority && !hasExplicitCapability) {
+    for (const key of DESKTOP_GUI_CONNECTION_ENV_KEYS) {
+      deleteEnvKeyCaselessly(env, key, platform);
     }
   }
 }
@@ -156,7 +211,6 @@ export interface BuildDesktopServeEnvInput {
   readonly migrationSourceDigest?: string | null;
   readonly compileCacheEnv?: NodeJS.ProcessEnv;
   readonly accountUrl?: string | undefined;
-  readonly enableRemoteConnections?: boolean;
   readonly shellEnvironmentHydrated?: boolean;
 }
 
@@ -176,10 +230,9 @@ export function buildDesktopServeEnv(input: BuildDesktopServeEnvInput): NodeJS.P
   if (input.accountUrl && !input.baseEnv.SYNARA_ACCOUNT_URL?.trim()) {
     env.SYNARA_ACCOUNT_URL = input.accountUrl;
   }
-  if (input.enableRemoteConnections && input.baseEnv.SYNARA_REMOTE_CONNECTIONS === undefined) {
-    env.SYNARA_REMOTE_CONNECTIONS = "1";
+  if (!input.baseEnv.SYNARA_REMOTE_CONNECTIONS?.trim()) {
+    env.SYNARA_REMOTE_CONNECTIONS = "0";
   }
-
   if (!input.baseEnv.SYNARA_STATIC_DIR?.trim() && input.staticDir) {
     env.SYNARA_STATIC_DIR = input.staticDir;
   }
@@ -226,6 +279,7 @@ export interface RunDesktopServeCliInput {
   readonly env: NodeJS.ProcessEnv;
   readonly onExit: (exitCode: number) => void;
   readonly onErrorMessage?: (message: string) => void;
+  readonly signalHandlersReady?: Promise<unknown>;
 }
 
 export function runDesktopServeCli(input: RunDesktopServeCliInput): ChildProcess.ChildProcess {
@@ -236,6 +290,7 @@ export function runDesktopServeCli(input: RunDesktopServeCliInput): ChildProcess
       cwd: input.cwd,
       env: input.env,
       stdio: "inherit",
+      detached: process.platform !== "win32",
     },
   );
 
@@ -243,7 +298,11 @@ export function runDesktopServeCli(input: RunDesktopServeCliInput): ChildProcess
   const forwardSignal = (signal: NodeJS.Signals) => {
     if (child.exitCode === null && child.signalCode === null) {
       try {
-        child.kill(signal);
+        if (process.platform !== "win32" && child.pid !== undefined) {
+          process.kill(-child.pid, signal);
+        } else {
+          child.kill(signal);
+        }
       } catch {
         // Child exited concurrently.
       }
@@ -251,14 +310,35 @@ export function runDesktopServeCli(input: RunDesktopServeCliInput): ChildProcess
   };
   const onSigint = () => forwardSignal("SIGINT");
   const onSigterm = () => forwardSignal("SIGTERM");
+  const onSighup = () => forwardSignal("SIGHUP");
+  const handlesSighup = process.platform !== "win32";
+  let signalHandlersInstalled = false;
 
-  const cleanup = () => {
-    process.off("SIGINT", onSigint);
-    process.off("SIGTERM", onSigterm);
+  const installSignalHandlers = () => {
+    if (settled || signalHandlersInstalled) return;
+    signalHandlersInstalled = true;
+    process.on("SIGINT", onSigint);
+    process.on("SIGTERM", onSigterm);
+    if (handlesSighup) {
+      process.on("SIGHUP", onSighup);
+    }
   };
 
-  process.on("SIGINT", onSigint);
-  process.on("SIGTERM", onSigterm);
+  const cleanup = () => {
+    if (!signalHandlersInstalled) return;
+    signalHandlersInstalled = false;
+    process.off("SIGINT", onSigint);
+    process.off("SIGTERM", onSigterm);
+    if (handlesSighup) {
+      process.off("SIGHUP", onSighup);
+    }
+  };
+
+  if (input.signalHandlersReady) {
+    void input.signalHandlersReady.then(installSignalHandlers, installSignalHandlers);
+  } else {
+    installSignalHandlers();
+  }
 
   child.once("error", (error) => {
     if (settled) return;

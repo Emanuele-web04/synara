@@ -116,6 +116,7 @@ import {
   extractDesktopServeCliArgs,
   runDesktopServeCli,
 } from "./desktopServeCli";
+import { prepareDesktopServeStaticRoot, type ServedStaticRoot } from "./desktopServeStaticRoot";
 import {
   retainLiveBackendAfterShutdownFailure,
   requireWindowsBackendExit,
@@ -131,6 +132,7 @@ import {
   isBundleSwapped,
   isWatchableBundlePath,
   type BundleSignature,
+  BundleChangedDuringStartupError,
 } from "./bundleSwapDetection";
 import {
   isBackendStartupReadyResponse,
@@ -1833,33 +1835,9 @@ function resolveDesktopStaticDir(): string | null {
   return null;
 }
 
-interface ServedStaticRoot {
-  readonly dir: string;
-  /** True when serving a real-disk snapshot instead of reading through the asar. */
-  readonly snapshotted: boolean;
-}
-
 interface BundleIdentity {
   readonly path: string;
   readonly signature: BundleSignature | null;
-}
-
-class BundleChangedDuringStartupError extends Error {
-  readonly bundlePath: string;
-  readonly baseline: BundleSignature | null;
-  readonly current: BundleSignature | null;
-
-  constructor(input: {
-    bundlePath: string;
-    baseline: BundleSignature | null;
-    current: BundleSignature | null;
-  }) {
-    super("The packaged application changed while its static assets were being prepared.");
-    this.name = "BundleChangedDuringStartupError";
-    this.bundlePath = input.bundlePath;
-    this.baseline = input.baseline;
-    this.current = input.current;
-  }
 }
 
 let servedStaticRootCache: ServedStaticRoot | null | undefined;
@@ -6869,16 +6847,22 @@ function launchDesktopServeCli(serveArgs: ReadonlyArray<string>): void {
     return;
   }
 
-  let servedStaticRoot: ServedStaticRoot | null = null;
-  if (!process.env.SYNARA_STATIC_DIR?.trim()) {
-    try {
-      servedStaticRoot = resolveServedStaticRoot();
-    } catch (error) {
-      safeConsoleError(
-        `[desktop] Failed to prepare static asset snapshot for serve: ${formatErrorMessage(error)}`,
+  const staticRoot = prepareDesktopServeStaticRoot({
+    configuredStaticDir: process.env.SYNARA_STATIC_DIR,
+    resolveServedStaticRoot,
+    onBundleChanged: (error) => {
+      process.stderr.write(
+        `Synara cannot serve this launch because the packaged application changed during startup: ${error.message}\n`,
       );
-    }
+      app.exit(1);
+    },
+    onWarning: safeConsoleError,
+    formatErrorMessage,
+  });
+  if (!staticRoot.shouldLaunch) {
+    return;
   }
+  const servedStaticRoot = staticRoot.servedStaticRoot;
 
   const stableAccountUrl = resolvePackagedStableAccountUrl();
   const env = buildDesktopServeEnv({
@@ -6892,7 +6876,6 @@ function launchDesktopServeCli(serveArgs: ReadonlyArray<string>): void {
     migrationSourceDigest: embeddedDesktopMigrationRuntimeSourceDigest(),
     compileCacheEnv: backendCompileCacheEnv(process.env, backendCompileCacheDir()),
     accountUrl: resolveDesktopBackendAccountUrl(stableAccountUrl),
-    enableRemoteConnections: shouldOptIntoStableRemoteConnections(stableAccountUrl),
     shellEnvironmentHydrated: shellEnvironmentSync.pathHydrated,
   });
 
@@ -6904,6 +6887,7 @@ function launchDesktopServeCli(serveArgs: ReadonlyArray<string>): void {
     cwd: process.cwd(),
     env,
     onExit: (exitCode) => app.exit(exitCode),
+    signalHandlersReady: app.whenReady(),
     onErrorMessage: (message) => {
       process.stderr.write(`${message}\n`);
     },

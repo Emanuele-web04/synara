@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import * as FS from "node:fs";
 import * as OS from "node:os";
 import * as Path from "node:path";
@@ -54,6 +55,25 @@ describe("extractDesktopServeCliArgs", () => {
     ).toEqual(["--no-browser=false", "--allow-insecure-remote=true", "serve"]);
   });
 
+  it("extracts global CLI flags and boolean aliases before `serve`", () => {
+    expect(
+      extractDesktopServeCliArgs(["/opt/synara/synara", "--log-level", "debug", "serve"], true),
+    ).toEqual(["--log-level", "debug", "serve"]);
+    expect(
+      extractDesktopServeCliArgs(["/opt/synara/synara", "--log-level=debug", "serve"], true),
+    ).toEqual(["--log-level=debug", "serve"]);
+    expect(
+      extractDesktopServeCliArgs(["/opt/synara/synara", "--no-log-ws-events", "serve"], true),
+    ).toEqual(["--no-log-ws-events", "serve"]);
+    expect(
+      extractDesktopServeCliArgs(["/opt/synara/synara", "--completions", "bash", "serve"], true),
+    ).toEqual(["--completions", "bash", "serve"]);
+    expect(extractDesktopServeCliArgs(["/opt/synara/synara", "--version", "serve"], true)).toEqual([
+      "--version",
+      "serve",
+    ]);
+  });
+
   it("ignores normal packaged GUI launches and flag values named `serve`", () => {
     expect(extractDesktopServeCliArgs(["/opt/synara/synara"], true)).toBeNull();
     expect(
@@ -108,7 +128,6 @@ describe("buildDesktopServeEnv", () => {
         SYNARA_DESKTOP_SHUTDOWN_TOKEN: "desktop-secret",
         SYNARA_BROWSER_HOST_PIPE_PATH: "/tmp/other-synara.sock",
         SYNARA_BROWSER_USE_PIPE_PATH: "/tmp/other-synara.sock",
-        SYNARA_BROWSER_HOST_CAPABILITY: "browser-secret",
         SYNARA_BROWSER_HOST_CAPABILITY_FD: "3",
         SYNARA_DESKTOP_UPDATE_IPC: "1",
         SYNARA_CUA_HOST_SOCKET: "/tmp/other-cua.sock",
@@ -168,7 +187,74 @@ describe("buildDesktopServeEnv", () => {
     expect(env.SYNARA_PORT).toBe("4888");
   });
 
-  it("adds desktop account defaults, remote opt-in, and the shell hydration marker", () => {
+  it("preserves explicitly configured standalone computer-use wiring", () => {
+    const env = buildDesktopServeEnv({
+      baseEnv: {
+        SYNARA_CUA_HOST_SOCKET: "/tmp/standalone-cua.sock",
+        SYNARA_BROWSER_HOST_PIPE_PATH: "/tmp/standalone-browser.sock",
+        SYNARA_BROWSER_USE_PIPE_PATH: "/tmp/standalone-browser.sock",
+        SYNARA_BROWSER_HOST_CAPABILITY: "explicit-standalone-capability-32-bytes",
+        SYNARA_BROWSER_HOST_CAPABILITY_FD: "3",
+      },
+      backendEntry: "/repo/apps/server/dist/index.mjs",
+      homeDir: "/home/alice/.synara",
+      desktopBundleId: "com.emanueledipietro.synara",
+      isPackaged: false,
+    });
+
+    expect(env.SYNARA_CUA_HOST_SOCKET).toBe("/tmp/standalone-cua.sock");
+    expect(env.SYNARA_BROWSER_HOST_PIPE_PATH).toBe("/tmp/standalone-browser.sock");
+    expect(env.SYNARA_BROWSER_USE_PIPE_PATH).toBe("/tmp/standalone-browser.sock");
+    expect(env.SYNARA_BROWSER_HOST_CAPABILITY).toBe("explicit-standalone-capability-32-bytes");
+    expect(env.SYNARA_BROWSER_HOST_CAPABILITY_FD).toBeUndefined();
+  });
+
+  it("treats a direct capability inside a desktop shell as explicit standalone wiring", () => {
+    const env = buildDesktopServeEnv({
+      baseEnv: {
+        SYNARA_DESKTOP_SHUTDOWN_TOKEN: "desktop-secret",
+        SYNARA_CUA_HOST_SOCKET: "/tmp/standalone-cua.sock",
+        SYNARA_BROWSER_HOST_PIPE_PATH: "/tmp/standalone-browser.sock",
+        SYNARA_BROWSER_USE_PIPE_PATH: "/tmp/standalone-browser.sock",
+        synara_browser_host_capability: "explicit-standalone-capability-32-bytes",
+      },
+      backendEntry: "C:\\Synara\\server.mjs",
+      homeDir: "C:\\Users\\alice\\.synara",
+      desktopBundleId: "com.emanueledipietro.synara",
+      isPackaged: true,
+      platform: "win32",
+    });
+
+    expect(env.SYNARA_DESKTOP_SHUTDOWN_TOKEN).toBeUndefined();
+    expect(env.SYNARA_CUA_HOST_SOCKET).toBe("/tmp/standalone-cua.sock");
+    expect(env.SYNARA_BROWSER_HOST_PIPE_PATH).toBe("/tmp/standalone-browser.sock");
+    expect(env.SYNARA_BROWSER_USE_PIPE_PATH).toBe("/tmp/standalone-browser.sock");
+    expect(env.synara_browser_host_capability).toBe("explicit-standalone-capability-32-bytes");
+  });
+
+  it("strips inherited desktop computer-use authority case-insensitively on Windows", () => {
+    const env = buildDesktopServeEnv({
+      baseEnv: {
+        synara_desktop_shutdown_token: "desktop-secret",
+        SyNaRa_CuA_HoSt_SoCkEt: "/pipe/desktop-cua",
+        SYNARA_BROWSER_HOST_PIPE_PATH: "/pipe/desktop-browser",
+        SYNARA_BROWSER_USE_PIPE_PATH: "/pipe/desktop-browser",
+      },
+      backendEntry: "C:\\Synara\\server.mjs",
+      homeDir: "C:\\Users\\alice\\.synara",
+      desktopBundleId: "com.emanueledipietro.synara",
+      isPackaged: true,
+      platform: "win32",
+    });
+
+    expect(env.synara_desktop_shutdown_token).toBeUndefined();
+    expect(env.SyNaRa_CuA_HoSt_SoCkEt).toBeUndefined();
+    expect(env.SYNARA_BROWSER_HOST_PIPE_PATH).toBeUndefined();
+    expect(env.SYNARA_BROWSER_USE_PIPE_PATH).toBeUndefined();
+    expect(env.SYNARA_BROWSER_HOST_CAPABILITY).toBeUndefined();
+  });
+
+  it("adds desktop account defaults and the shell hydration marker without opting into remote connections", () => {
     const env = buildDesktopServeEnv({
       baseEnv: {},
       backendEntry: "/repo/apps/server/dist/index.mjs",
@@ -176,12 +262,11 @@ describe("buildDesktopServeEnv", () => {
       desktopBundleId: "com.emanueledipietro.synara",
       isPackaged: false,
       accountUrl: "https://account.example.test",
-      enableRemoteConnections: true,
       shellEnvironmentHydrated: true,
     });
 
     expect(env.SYNARA_ACCOUNT_URL).toBe("https://account.example.test");
-    expect(env.SYNARA_REMOTE_CONNECTIONS).toBe("1");
+    expect(env.SYNARA_REMOTE_CONNECTIONS).toBe("0");
     expect(env[SHELL_ENVIRONMENT_HYDRATED_ENV_NAME]).toBe("1");
   });
 
@@ -197,13 +282,24 @@ describe("buildDesktopServeEnv", () => {
       desktopBundleId: "com.emanueledipietro.synara",
       isPackaged: false,
       accountUrl: "https://account.example.test",
-      enableRemoteConnections: true,
       shellEnvironmentHydrated: false,
     });
 
     expect(env.SYNARA_ACCOUNT_URL).toBe("https://custom-account.example.test");
     expect(env.SYNARA_REMOTE_CONNECTIONS).toBe("0");
     expect(env[SHELL_ENVIRONMENT_HYDRATED_ENV_NAME]).toBeUndefined();
+  });
+
+  it("preserves an explicit remote-connections environment choice", () => {
+    const env = buildDesktopServeEnv({
+      baseEnv: { SYNARA_REMOTE_CONNECTIONS: "1" },
+      backendEntry: "/repo/apps/server/dist/index.mjs",
+      homeDir: "/home/alice/.synara",
+      desktopBundleId: "com.emanueledipietro.synara",
+      isPackaged: false,
+    });
+
+    expect(env.SYNARA_REMOTE_CONNECTIONS).toBe("1");
   });
 });
 
@@ -265,4 +361,217 @@ describe("runDesktopServeCli", () => {
     expect(FS.realpathSync(recorded.cwd)).toBe(FS.realpathSync(dir));
     expect(recorded.runAsNode).toBe("1");
   });
+
+  it("reports spawn failure and removes the process signal handlers", async () => {
+    const dir = FS.mkdtempSync(Path.join(OS.tmpdir(), "synara-desktop-serve-cli-"));
+    tempDirs.push(dir);
+    const beforeSigint = process.listenerCount("SIGINT");
+    const beforeSigterm = process.listenerCount("SIGTERM");
+    const beforeSighup = process.listenerCount("SIGHUP");
+    const messages: string[] = [];
+
+    const exitCode = await new Promise<number>((resolve) => {
+      runDesktopServeCli({
+        execPath: Path.join(dir, "missing-node"),
+        nodeArgs: [],
+        backendEntry: Path.join(dir, "missing-server.mjs"),
+        serveArgs: ["serve"],
+        cwd: dir,
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+        onExit: resolve,
+        onErrorMessage: (message) => messages.push(message),
+      });
+    });
+
+    expect(exitCode).toBe(1);
+    expect(messages[0]).toContain("Failed to start Synara server:");
+    expect(process.listenerCount("SIGINT")).toBe(beforeSigint);
+    expect(process.listenerCount("SIGTERM")).toBe(beforeSigterm);
+    expect(process.listenerCount("SIGHUP")).toBe(beforeSighup);
+  });
+
+  it("removes process signal handlers after the child exits", async () => {
+    const dir = FS.mkdtempSync(Path.join(OS.tmpdir(), "synara-desktop-serve-cli-"));
+    tempDirs.push(dir);
+    const entryFile = Path.join(dir, "fake-server.mjs");
+    FS.writeFileSync(entryFile, "process.exit(0);\n");
+    const beforeSigint = process.listenerCount("SIGINT");
+    const beforeSigterm = process.listenerCount("SIGTERM");
+    const beforeSighup = process.listenerCount("SIGHUP");
+
+    const exitCode = await new Promise<number>((resolve) => {
+      runDesktopServeCli({
+        execPath: process.execPath,
+        nodeArgs: [],
+        backendEntry: entryFile,
+        serveArgs: ["serve"],
+        cwd: dir,
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+        onExit: resolve,
+      });
+    });
+
+    expect(exitCode).toBe(0);
+    expect(process.listenerCount("SIGINT")).toBe(beforeSigint);
+    expect(process.listenerCount("SIGTERM")).toBe(beforeSigterm);
+    expect(process.listenerCount("SIGHUP")).toBe(beforeSighup);
+  });
+
+  it("defers signal registration until the host runtime is ready", async () => {
+    const dir = FS.mkdtempSync(Path.join(OS.tmpdir(), "synara-desktop-serve-cli-"));
+    tempDirs.push(dir);
+    const readyFile = Path.join(dir, "ready");
+    const entryFile = Path.join(dir, "fake-server.mjs");
+    FS.writeFileSync(
+      entryFile,
+      [
+        'import fs from "node:fs";',
+        `fs.writeFileSync(${JSON.stringify(readyFile)}, "ready");`,
+        "setTimeout(() => process.exit(2), 5000);",
+      ].join("\n"),
+    );
+    const beforeSigint = process.listenerCount("SIGINT");
+    const beforeSigterm = process.listenerCount("SIGTERM");
+    const beforeSighup = process.listenerCount("SIGHUP");
+    let markHostReady!: () => void;
+    const hostReady = new Promise<void>((resolve) => {
+      markHostReady = resolve;
+    });
+
+    let child: ReturnType<typeof runDesktopServeCli> | undefined;
+    const exitPromise = new Promise<number>((resolve) => {
+      child = runDesktopServeCli({
+        execPath: process.execPath,
+        nodeArgs: [],
+        backendEntry: entryFile,
+        serveArgs: ["serve"],
+        cwd: dir,
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+        onExit: resolve,
+        signalHandlersReady: hostReady,
+      });
+    });
+
+    const deadline = Date.now() + 3000;
+    while (!FS.existsSync(readyFile) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    expect(FS.existsSync(readyFile)).toBe(true);
+    expect(process.listenerCount("SIGINT")).toBe(beforeSigint);
+    expect(process.listenerCount("SIGTERM")).toBe(beforeSigterm);
+    expect(process.listenerCount("SIGHUP")).toBe(beforeSighup);
+
+    markHostReady();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(process.listenerCount("SIGINT")).toBe(beforeSigint + 1);
+    expect(process.listenerCount("SIGTERM")).toBe(beforeSigterm + 1);
+    expect(process.listenerCount("SIGHUP")).toBe(
+      process.platform === "win32" ? beforeSighup : beforeSighup + 1,
+    );
+
+    child?.kill("SIGTERM");
+    expect(await exitPromise).toBeTypeOf("number");
+    expect(process.listenerCount("SIGINT")).toBe(beforeSigint);
+    expect(process.listenerCount("SIGTERM")).toBe(beforeSigterm);
+    expect(process.listenerCount("SIGHUP")).toBe(beforeSighup);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "maps child termination by an unhandled non-interrupt signal to a generic failure",
+    async () => {
+      const dir = FS.mkdtempSync(Path.join(OS.tmpdir(), "synara-desktop-serve-cli-"));
+      tempDirs.push(dir);
+      const entryFile = Path.join(dir, "fake-server.mjs");
+      FS.writeFileSync(entryFile, 'process.kill(process.pid, "SIGHUP");\n');
+
+      const exitCode = await new Promise<number>((resolve) => {
+        runDesktopServeCli({
+          execPath: process.execPath,
+          nodeArgs: [],
+          backendEntry: entryFile,
+          serveArgs: ["serve"],
+          cwd: dir,
+          env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+          onExit: resolve,
+        });
+      });
+
+      expect(exitCode).toBe(1);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "forwards each terminal SIGINT exactly once to the server process group",
+    async () => {
+      const dir = FS.mkdtempSync(Path.join(OS.tmpdir(), "synara-desktop-serve-cli-"));
+      tempDirs.push(dir);
+      const readyFile = Path.join(dir, "ready");
+      const countFile = Path.join(dir, "sigint-count");
+      const entryFile = Path.join(dir, "fake-server.mjs");
+      const runnerFile = Path.join(dir, "runner.ts");
+      const modulePath = Path.join(process.cwd(), "src", "desktopServeCli.ts");
+      FS.writeFileSync(
+        entryFile,
+        [
+          'import fs from "node:fs";',
+          "let count = 0;",
+          'process.on("SIGINT", () => {',
+          "  count += 1;",
+          `  fs.writeFileSync(${JSON.stringify(countFile)}, String(count));`,
+          "  if (count === 2) setTimeout(() => process.exit(0), 50);",
+          "});",
+          `fs.writeFileSync(${JSON.stringify(readyFile)}, "ready");`,
+          "setTimeout(() => process.exit(2), 5000);",
+        ].join("\n"),
+      );
+      FS.writeFileSync(
+        runnerFile,
+        [
+          `import { runDesktopServeCli } from ${JSON.stringify(modulePath)};`,
+          "runDesktopServeCli({",
+          "  execPath: process.execPath,",
+          "  nodeArgs: [],",
+          `  backendEntry: ${JSON.stringify(entryFile)},`,
+          '  serveArgs: ["serve"],',
+          `  cwd: ${JSON.stringify(dir)},`,
+          '  env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },',
+          "  onExit: (code) => process.exit(code),",
+          "  onErrorMessage: (message) => console.error(message),",
+          "});",
+        ].join("\n"),
+      );
+
+      const bunExecutable = process.versions.bun ? process.execPath : "bun";
+      const runner = spawn(bunExecutable, [runnerFile], {
+        cwd: process.cwd(),
+        detached: true,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let runnerStderr = "";
+      runner.stderr.on("data", (chunk) => {
+        runnerStderr += chunk.toString();
+      });
+      const runnerExit = new Promise<number | null>((resolve) => {
+        runner.once("exit", (code) => resolve(code));
+      });
+
+      const deadline = Date.now() + 3000;
+      while (!FS.existsSync(readyFile) && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      expect(FS.existsSync(readyFile)).toBe(true);
+      expect(runner.pid).toBeTypeOf("number");
+      process.kill(-runner.pid!, "SIGINT");
+
+      while (!FS.existsSync(countFile) && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      expect(FS.readFileSync(countFile, "utf8")).toBe("1");
+
+      process.kill(-runner.pid!, "SIGINT");
+      expect(await runnerExit).toBe(0);
+      expect(FS.readFileSync(countFile, "utf8")).toBe("2");
+      expect(runnerStderr).toBe("");
+    },
+  );
 });
