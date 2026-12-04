@@ -35,6 +35,7 @@ const props = () => ({
   onAdvance: vi.fn(),
   onPrevious: vi.fn(),
   onCancel: vi.fn(),
+  onHide: vi.fn(),
 });
 
 describe("shared question form with blocking prompts", () => {
@@ -105,6 +106,23 @@ describe("shared question form with blocking prompts", () => {
     await expect.element(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
     await new Promise((resolve) => setTimeout(resolve, 250));
     expect(callbacks.onAdvance).not.toHaveBeenCalled();
+  });
+
+  it("hides the question without answering or cancelling it", async () => {
+    const callbacks = props();
+    const screen = await render(<ComposerPendingUserInputPanel {...callbacks} />);
+    await screen.getByRole("button", { name: /Second/ }).click();
+    await screen.getByRole("button", { name: "Hide question" }).click();
+    expect(callbacks.onHide).toHaveBeenCalledOnce();
+    expect(callbacks.onCancel).not.toHaveBeenCalled();
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(callbacks.onAdvance).not.toHaveBeenCalled();
+  });
+
+  it("disables hide while a response is being submitted", async () => {
+    const callbacks = props();
+    const screen = await render(<ComposerPendingUserInputPanel {...callbacks} isResponding />);
+    await expect.element(screen.getByRole("button", { name: "Hide question" })).toBeDisabled();
   });
 
   it("does not consume shortcuts from an open async form", async () => {
