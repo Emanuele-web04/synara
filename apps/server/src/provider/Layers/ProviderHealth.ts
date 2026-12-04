@@ -156,6 +156,8 @@ type ProviderStatuses = ReadonlyArray<ServerProviderStatus>;
 const DISABLED_PROVIDER_STATUS_MESSAGE = "Provider is disabled in Synara settings.";
 // `agy acp`, which Synara drives Antigravity through, shipped in 1.5.0.
 const MINIMUM_ANTIGRAVITY_CLI_VERSION = "1.5.0";
+/** What `agy models` prints when agy has no Google sign-in and no API key. */
+const ANTIGRAVITY_SIGNED_OUT_PATTERN = /\bplease sign in\b|\bnot signed in\b|\bnot logged in\b/i;
 
 const PROVIDERS = [
   CODEX_PROVIDER,
@@ -2262,6 +2264,28 @@ export const checkAntigravityProviderStatus = (
         version: parsedVersion,
         checkedAt,
         message: "Antigravity CLI is installed, authenticated, and returned available models.",
+      } satisfies ServerProviderStatus;
+    }
+    // A signed-out agy 1.5 exits 1 with "Please sign in to view available models." Only that
+    // answer is a missing login; timeouts and other failures stay unverified.
+    if (
+      Result.isSuccess(models) &&
+      Option.isSome(models.success) &&
+      models.success.value.code !== 0 &&
+      ANTIGRAVITY_SIGNED_OUT_PATTERN.test(
+        `${models.success.value.stdout}\n${models.success.value.stderr}`,
+      )
+    ) {
+      return {
+        provider: ANTIGRAVITY_PROVIDER,
+        instanceId: ANTIGRAVITY_PROVIDER,
+        driver: ANTIGRAVITY_PROVIDER,
+        status: "error",
+        available: true,
+        authStatus: "unauthenticated",
+        version: parsedVersion,
+        checkedAt,
+        message: "Antigravity CLI is not signed in. Sign in with Google and try again.",
       } satisfies ServerProviderStatus;
     }
     return {

@@ -65,6 +65,7 @@ export function providerCliCommandName(input: {
 // Pi-family /login is a TUI command: never pass it as a model prompt argument.
 // `flow` says how much of the login Synara can guide: a "browser" login prints a link and
 // finishes in the browser, an "interactive" one asks questions in the terminal itself.
+// `pastesCode` marks a browser login that always ends with a code pasted back into Synara.
 export const PROVIDER_AUTHENTICATION = {
   codex: {
     flow: "browser",
@@ -88,11 +89,14 @@ export const PROVIDER_AUTHENTICATION = {
     instructions:
       "Choose your Devin or Windsurf login and follow the browser or enterprise sign-in prompts.",
   },
+  // `agy acp --login` is agy's own Google login for ACP clients: it opens Google's page,
+  // prints the same link, reads the code (or the page's address) from stdin, then exits.
+  // It writes the sign-in terminal `agy` and Synara's sessions both read.
   antigravity: {
-    flow: "interactive",
-    args: [],
-    instructions:
-      "Follow Antigravity's sign-in prompts. Your browser or system credential store may ask for approval.",
+    flow: "browser",
+    args: ["acp", "--login"],
+    instructions: "Sign in with Google in the browser, then paste the code the page shows.",
+    pastesCode: true,
   },
   grok: {
     flow: "browser",
@@ -130,5 +134,6 @@ export const PROVIDER_AUTHENTICATION = {
     readonly args: readonly string[];
     readonly instructions: string;
     readonly interactiveCommand?: string;
+    readonly pastesCode?: true;
   }
 >;

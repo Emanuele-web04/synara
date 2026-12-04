@@ -807,12 +807,21 @@ appropriate machine. Synara never submits browser credentials or accepts consent
 | Claude        | `claude auth login`             | Login method, browser/Apple/organization authorization      |
 | Cursor        | `cursor-agent login`            | Cursor browser authorization                                |
 | Devin         | `devin auth login`              | Devin/Windsurf/enterprise login selection and authorization |
-| Antigravity   | `agy`                           | Startup sign-in and any system credential-store consent     |
+| Antigravity   | `agy acp --login`               | Google sign-in, then paste the code into Synara             |
 | Grok          | `grok login`                    | Browser or displayed authorization steps                    |
 | Factory Droid | `droid`                         | Startup prompts and browser/device pairing                  |
 | OpenCode      | `opencode auth login`           | Model provider selection and OAuth or API-key onboarding    |
 | Pi            | `pi`, then **Sign-in options**  | Startup prompts followed by model provider selection        |
 | Oh My Pi      | `omp`, then **Sign-in options** | Startup prompts followed by OAuth/key selection             |
+
+Antigravity's login opens Google's page and asks for the code it shows. Paste the code, or the
+address of the page it lands on, into the sign-in window. The **Antigravity** row in **Settings →
+Agents** offers **Sign in** while agy has no confirmed login, and **Install** while agy is missing.
+
+When an account has its own home directory, its login still opens the sign-in page in your
+browser with your own home. Synara puts a small opener ahead of `open` and `xdg-open` on the
+login's `PATH` for this, because a browser started with the account's home cannot reach your
+keychain or browser profile. Windows logins are unchanged.
 
 Pi-family **Sign-in options** sends the native `/login` TUI command after you have completed startup
 prompts. It is never passed as a model prompt. OpenCode accounts configured for an external server
