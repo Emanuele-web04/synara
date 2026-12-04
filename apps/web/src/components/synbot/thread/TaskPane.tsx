@@ -97,7 +97,7 @@ export function TaskPane({
           <ProofCard threadId={threadId} prUrl={pr} taskState={task?.state ?? null} />
         </div>
       ) : null}
-      {!pr && task?.state === "completed" && branch ? (
+      {!pr && branch ? (
         <div className="task-pane__proof">
           <ApplyLocalRow threadId={threadId} />
         </div>
