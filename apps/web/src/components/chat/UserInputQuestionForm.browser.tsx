@@ -35,6 +35,7 @@ const props = () => ({
   onAdvance: vi.fn(),
   onPrevious: vi.fn(),
   onCancel: vi.fn(),
+  onHide: vi.fn(),
 });
 
 describe("shared question form with blocking prompts", () => {
@@ -107,6 +108,23 @@ describe("shared question form with blocking prompts", () => {
     expect(callbacks.onAdvance).not.toHaveBeenCalled();
   });
 
+  it("hides the question without answering or cancelling it", async () => {
+    const callbacks = props();
+    const screen = await render(<ComposerPendingUserInputPanel {...callbacks} />);
+    await screen.getByRole("button", { name: /Second/ }).click();
+    await screen.getByRole("button", { name: "Hide question" }).click();
+    expect(callbacks.onHide).toHaveBeenCalledOnce();
+    expect(callbacks.onCancel).not.toHaveBeenCalled();
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(callbacks.onAdvance).not.toHaveBeenCalled();
+  });
+
+  it("disables hide while a response is being submitted", async () => {
+    const callbacks = props();
+    const screen = await render(<ComposerPendingUserInputPanel {...callbacks} isResponding />);
+    await expect.element(screen.getByRole("button", { name: "Hide question" })).toBeDisabled();
+  });
+
   it("does not consume shortcuts from an open async form", async () => {
     const callbacks = props();
     const screen = await render(
@@ -166,6 +184,11 @@ it("lays out Arabic and Hebrew questions from the right while keeping navigation
   expect(getComputedStyle(screen.getByRole("button", { name: "Cancel" }).element()).direction).toBe(
     "ltr",
   );
+  // The hide control sits in the same LTR navigation cluster, after "next", so an RTL
+  // question never mirrors the chevrons or the collapse affordance.
+  const hide = screen.getByRole("button", { name: "Hide question" }).element();
+  expect(getComputedStyle(hide).direction).toBe("ltr");
+  expect(hide.getBoundingClientRect().left).toBeGreaterThan(next.getBoundingClientRect().left);
 
   await screen.rerender(
     <ComposerPendingUserInputPanel
