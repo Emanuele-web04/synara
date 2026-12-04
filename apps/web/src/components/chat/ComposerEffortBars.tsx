@@ -46,7 +46,7 @@ type ComposerEffortBarsProps = {
 const MIN_BAR_HEIGHT_PERCENT = 40;
 const LEVEL_INDEX_ATTRIBUTE = "data-effort-level-index";
 
-// The picker resolves the ladder once for both the bars and the adjacent label width.
+// The picker resolves the ladder and renders these bars right after its model trigger.
 export function ComposerEffortBars(props: ComposerEffortBarsProps) {
   const { t } = useTranslation();
   const { provider, selection, prompt, ladder } = props;
@@ -142,8 +142,12 @@ export function ComposerEffortBars(props: ComposerEffortBarsProps) {
             onKeyDown={handleKeyDown}
             onPointerMove={handlePointerMove}
             onPointerLeave={handlePointerLeave}
+            // Each outer bar sits 3.5px inside this box (px-0.5 plus half of its 6px column
+            // around the 3px bar). The margins cancel that inset, and on the start side also
+            // the model trigger's 4px end padding and 1px border (`hasTrailingEffortBars`),
+            // so the label, the bars and the next control are all one cluster gap apart.
             className={cn(
-              "-ms-1 inline-flex h-7 shrink-0 cursor-default items-stretch rounded-md px-0.5 outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--color-border-focus)]/60",
+              "-ms-[8.5px] -me-[3.5px] inline-flex h-7 shrink-0 cursor-default items-stretch rounded-md px-0.5 outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--color-border-focus)]/60",
               COMPOSER_MUTED_ACCENT_TEXT_CLASS_NAME,
             )}
           />
