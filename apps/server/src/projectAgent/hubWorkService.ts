@@ -109,7 +109,7 @@ export interface HubWorkService {
     readonly summary?: string;
   }) => Effect.Effect<HubWorkRecord, ProjectAgentServiceError>;
   readonly cancel: (
-    input: { readonly workItemId: string },
+    input: { readonly workItemId: string; readonly queuedOnly?: boolean },
     principal: ProjectAgentPrincipal,
   ) => Effect.Effect<HubWorkRecord, ProjectAgentServiceError>;
   readonly list: (
@@ -646,6 +646,9 @@ export function makeHubWorkService(dependencies: HubWorkDependencies): HubWorkSe
         if (principal.kind !== "user" && principal.kind !== "coordinator")
           return yield* Effect.fail(fail("Only the user or coordinator can cancel queued work."));
         if (record.state === "cancelled") return record;
+        // SynBot Stop preserves a worker that finished while the stop was being processed.
+        if (input.queuedOnly && record.state !== "queued")
+          return yield* Effect.fail(fail("This task is no longer queued.", "conflict"));
         if (record.state !== "queued" && record.state !== "idle")
           return yield* Effect.fail(
             fail("Stop the active worker before cancelling this task.", "conflict"),

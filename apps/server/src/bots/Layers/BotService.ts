@@ -134,10 +134,9 @@ const STREAM_ALTO_RECHECK_MS = 5 * 60_000;
 const ACTIVE_ITEM_STATES = new Set(["queued", "starting", "working"]);
 /** The answers that turn a card down without doing anything. */
 const DISMISS_OPTION_IDS = new Set(["dismiss", "not-now"]);
-const QUEUED_ITEM_STATES = new Set(["queued", "idle"]);
 /** A task whose worker these states hold is stopped by interrupting that worker's turn; a
  * worker waiting on the user (an approval or a question) is mid-turn too. */
-const INTERRUPTIBLE_ITEM_STATES = new Set([...ACTIVE_ITEM_STATES, "waiting"]);
+const INTERRUPTIBLE_ITEM_STATES = new Set(["starting", "working", "waiting"]);
 /** Saved but never delivered: sent without a start, or still waiting for the user's Start. */
 /** The delegations a thread's event concerns: those to or from it; all of them for a sweep. */
 const relevantTo = (records: readonly BotDelegationRecord[], threadId: ThreadId | undefined) =>
@@ -1817,9 +1816,9 @@ const make = Effect.gen(function* () {
             yield* interruptThread(item.workerThreadId, "cancel-delegation").pipe(
               Effect.catch(() => Effect.void),
             );
-          } else if (QUEUED_ITEM_STATES.has(item.state)) {
+          } else if (item.state === "queued") {
             yield* hubWork
-              .cancel({ workItemId: item.id }, USER)
+              .cancel({ workItemId: item.id, queuedOnly: true }, USER)
               .pipe(Effect.catch(() => Effect.void));
           }
         }
@@ -2478,9 +2477,9 @@ const make = Effect.gen(function* () {
         if (item.workerThreadId && INTERRUPTIBLE_ITEM_STATES.has(item.state)) {
           yield* interruptThread(item.workerThreadId, "stop-all");
           interruptedSet.add(item.workerThreadId);
-        } else if (QUEUED_ITEM_STATES.has(item.state)) {
+        } else if (item.state === "queued") {
           yield* hubWork
-            .cancel({ workItemId: item.id }, USER)
+            .cancel({ workItemId: item.id, queuedOnly: true }, USER)
             .pipe(Effect.mapError(toServiceError("Could not cancel the task.", "conflict")));
           cancelledTaskIds.push(item.id);
         } else if (INTERRUPTIBLE_ITEM_STATES.has(item.state)) {
@@ -2570,8 +2569,8 @@ const make = Effect.gen(function* () {
               );
               interruptedSet.add(item.workerThreadId);
             }
-          } else if (QUEUED_ITEM_STATES.has(item.state)) {
-            yield* hubWork.cancel({ workItemId: item.id }, USER).pipe(
+          } else if (item.state === "queued") {
+            yield* hubWork.cancel({ workItemId: item.id, queuedOnly: true }, USER).pipe(
               Effect.tap(() => Effect.sync(() => cancelledTaskIds.push(item.id))),
               Effect.catch(() => Effect.void),
             );

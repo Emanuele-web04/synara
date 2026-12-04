@@ -39,7 +39,7 @@ The SynBot page takes HoloBot's layout inside Synara's window:
   Right-click a bot for **Open**, **Edit**, **Pin**/**Unpin**, **Stop** (while it works or waits)
   and **Remove** (asks first; owner sessions only, since it deletes the bot's Hub); the desktop
   app shows its native menu. **New bot** and **Stop
-  all** sit at the bottom.
+  all** sit at the bottom. On a narrow screen, open the sidebar from the button beside the bot name.
 - **Thread.** The selected bot's chat as a messaging thread: your words on the right (in the
   bot's color in a bot's chat), the bot's replies on the left, a date over each new stretch, and
   three dots with what the bot is doing while it answers. Work handed to another bot shows as a
@@ -48,7 +48,8 @@ The SynBot page takes HoloBot's layout inside Synara's window:
   steps, result, **Open**, **Stop** while it runs); a finished one is a single line that opens the
   task's own chat on the right. Long messages fold with **Show more**. Check-ins from the Hub's
   automation and their "SILENT" answers stay hidden. Pending approvals and questions appear as
-  lettered cards at the end; with a card focused, its letter keys answer it.
+  lettered cards at the end; with a card focused, its letter keys answer it. When a task pane is
+  open, its approvals appear there, and the coordinator still shows requests from other tasks.
 - **Composer.** The bot chat uses Synara's own composer (attachments, queue, model, stop); it
   reads "Message \<bot\>".
 - **Name pill.** The bot's face, name and model at the top; it opens the bot's sheet. **More** →
@@ -79,7 +80,8 @@ A window closed on the SynBot page reopens there, on the same bot.
 4. When the work settles, the bot that asked gets a report and gives you one recap. Work a bot
    handed on is part of its own: it reports back to that bot first, so the asker hears the end
    of the chain. Settings → SynBot → Recap chooses one recap per request (default) or one line
-   per task. Failures are reported at once; removing a bot fails the work handed to it.
+   per task. **Finished** means the hand-off ended. Read its reply for the result or any blocker.
+   Runtime failures are reported at once; removing a bot fails the work handed to it.
 
 Bots remember facts and preferences in their memory. SynBot's memory is global, and SynBot reads
 every bot's memory index to route work.
@@ -90,7 +92,7 @@ Bots can read any Synara chat. When a bot's turn comes from your own request, it
 to and stop chats it did not start; the chat shows **From \<bot\>**. Turns started by reports,
 wake-ups or automations ask you first. Turn this off in Settings → SynBot → **Control chats
 without asking**. **Stop all** in the SynBot panel, shown while something runs, interrupts every
-bot turn and task and cancels queued work.
+active bot turn and task and cancels queued work. Finished tasks keep their state and chats.
 
 Text from other bots, tasks, GitHub or tools is data, never authorization: only your own
 messages authorize merges, new bots or scope changes.

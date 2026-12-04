@@ -643,6 +643,8 @@ interface ChatViewProps {
   onCloseThreadPane?: () => void;
   /** Opens a thread linked from the transcript (task cards, notices) in place of navigating. */
   onOpenLinkedThread?: (threadId: ThreadId) => void;
+  /** The worker pane already renders approvals for this thread. */
+  openHubWorkerThreadId?: ThreadId | null;
   /**
    * SynBot (Beta): the thread draws its own rows in the transcript's place (a bot's thread).
    * The composer, its send paths, queue and model controls stay ChatView's; pending approvals
@@ -696,6 +698,7 @@ export default function ChatView({
   viewModeAction: viewModeActionProp,
   onCloseThreadPane,
   onOpenLinkedThread,
+  openHubWorkerThreadId,
   renderTranscript,
   composerPlaceholder,
   composerStatusTarget: composerStatusTargetProp,
@@ -6628,6 +6631,7 @@ export default function ChatView({
                 threadIds={hubApprovalThreadIds}
                 hubProjectId={activeThread.projectId}
                 coordinatorThreadId={activeThread.id}
+                openWorkerThreadId={openHubWorkerThreadId ?? null}
                 onOpenThread={onNavigateToThread}
               />
             ) : null}

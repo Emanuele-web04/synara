@@ -10,13 +10,18 @@ import { useCallback } from "react";
 
 import { synbotPageSearch } from "~/synbot/synbotNotifications.logic";
 
+import { useOptionalSidebar } from "../ui/sidebar";
+
 /** Opens `bot`'s thread (SynBot's is the page without `?bot`). */
 export function useOpenBot() {
   const navigate = useNavigate();
+  const setOpenMobile = useOptionalSidebar()?.setOpenMobile;
   return useCallback(
-    (bot: Pick<Bot, "id" | "kind">) =>
-      void navigate({ to: "/synbot", search: synbotPageSearch(bot) }),
-    [navigate],
+    (bot: Pick<Bot, "id" | "kind">) => {
+      setOpenMobile?.(false);
+      void navigate({ to: "/synbot", search: synbotPageSearch(bot) });
+    },
+    [navigate, setOpenMobile],
   );
 }
 

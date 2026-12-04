@@ -24,11 +24,13 @@ export function HubPendingApprovals({
   threadIds,
   hubProjectId,
   coordinatorThreadId,
+  openWorkerThreadId,
   onOpenThread,
 }: {
   threadIds: readonly ThreadId[];
   hubProjectId?: ProjectId;
   coordinatorThreadId?: ThreadId;
+  openWorkerThreadId?: ThreadId | null;
   onOpenThread: (threadId: ThreadId) => void;
 }) {
   const { t } = useTranslation();
@@ -50,6 +52,7 @@ export function HubPendingApprovals({
       ].filter(
         (id) =>
           id !== coordinatorThreadId &&
+          id !== openWorkerThreadId &&
           (state.sidebarThreadSummaryById[id]?.hasPendingApprovals ??
             state.threadShellById?.[id]?.hasPendingApprovals),
       ),

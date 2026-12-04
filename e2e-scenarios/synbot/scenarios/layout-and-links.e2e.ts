@@ -11,7 +11,7 @@ test("SynBot survives a reload on its own URL", async ({ synbot, browser, app })
   expect(await browser.url()).toContain("/synbot");
 });
 
-test("SynBot at phone width has no horizontal scroll and keeps the composer usable", async ({
+test("SynBot at phone width keeps the composer usable and lets you switch bots", async ({
   synbot,
   browser,
   screen,
@@ -29,8 +29,13 @@ test("SynBot at phone width has no horizontal scroll and keeps the composer usab
   );
   expect(overflow).toBeLessThanOrEqual(0);
   await expect(screen.getByTestId("composer-editor")).toBeVisible();
-  await synbot.open(bot);
-  await new Promise((resolve) => setTimeout(resolve, 1_000));
+  await screen.getByRole("button", "Toggle thread sidebar").tap();
+  const botList = screen.getByRole("dialog", "Sidebar").getByRole("navigation", "My bots");
+  await expect(botList).toBeVisible();
+  await app.screenshot("phone-bot-list");
+  await botList.getByRole("button", new RegExp(`^${bot.name} `)).tap();
+  await expect(botList).not.toBeVisible();
+  await expect(browser.locator(".thread-pill__name")).toHaveText(bot.name);
   await app.screenshot("phone-bot");
   // The chat's controls (approval, engine) sit whole beside the name pill, not clipped.
   const clipped = await browser.evaluate(() => {

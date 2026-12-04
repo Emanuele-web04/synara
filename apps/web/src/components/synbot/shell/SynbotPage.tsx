@@ -172,7 +172,7 @@ export default function SynbotPage() {
   } else {
     content = (
       <>
-        <ThreadPane key={bot.id} bot={bot} />
+        <ThreadPane key={bot.id} bot={bot} openWorkerThreadId={taskThreadId} />
         {taskThreadId ? (
           <>
             {taskOver ? (

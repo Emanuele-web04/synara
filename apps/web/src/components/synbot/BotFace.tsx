@@ -35,7 +35,7 @@ export function taskMood(state: HubWorkState): MascotMood {
   }
 }
 
-/** What the receiving bot of a hand-off shows: waiting on Start, running, or done. */
+/** Animate hand-offs while they are pending or running; settlement alone has no verdict. */
 export function delegationMood(state: BotDelegationState): MascotMood {
   switch (state) {
     case "awaiting-start":
@@ -44,8 +44,6 @@ export function delegationMood(state: BotDelegationState): MascotMood {
     case "sent":
     case "working":
       return "working";
-    case "completed":
-      return "done";
     default:
       return "idle";
   }

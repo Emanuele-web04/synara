@@ -651,7 +651,7 @@ const interruptedThreads = (world: World) =>
     command.type === "thread.turn.interrupt" ? [command.threadId] : [],
   );
 
-it.effect("stops a bot's tasks, the one waiting on the user included", () => {
+it.effect("stops active tasks, including approvals, and preserves finished worker chats", () => {
   const world = makeWorld();
   return Effect.gen(function* () {
     yield* seed;
@@ -666,6 +666,11 @@ it.effect("stops a bot's tasks, the one waiting on the user included", () => {
         frontendTask("work-waiting", 0, "waiting", waitingWorker),
         frontendTask("work-working", 1, "working", workingWorker),
         frontendTask("work-done", 2, "completed", ThreadId.makeUnsafe("worker-done")),
+        {
+          ...frontendTask("work-finished", 3, "idle", ThreadId.makeUnsafe("worker-finished")),
+          admittedAt: null,
+          slotHeld: false,
+        },
       ],
     });
     const bots = yield* BotService;
@@ -676,6 +681,12 @@ it.effect("stops a bot's tasks, the one waiting on the user included", () => {
     const stopped = yield* bots.stopAll({ botId: FRONTEND.projectId });
     assert.sameMembers([...stopped.interruptedThreadIds], [waitingWorker, workingWorker]);
     assert.sameMembers(interruptedThreads(world), [waitingWorker, workingWorker]);
+    assert.deepStrictEqual(stopped.cancelledTaskIds, []);
+    const after = yield* bots.snapshot();
+    assert.strictEqual(
+      after.tasks.find(({ task }) => task.id === "work-finished")?.task.state,
+      "idle",
+    );
   }).pipe(Effect.provide(makeLayer(world)));
 });
 

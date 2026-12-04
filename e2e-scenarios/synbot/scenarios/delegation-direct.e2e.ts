@@ -11,11 +11,11 @@ test("SynBot hands a request to a bot, which answers directly, and recaps once",
     rules: [
       {
         match: "SynBot report for work you delegated",
-        steps: [{ say: "Recap: Frontend finished DELEG-1." }],
+        steps: [{ say: "Recap: Frontend could not verify DELEG-1." }],
       },
       {
         match: `You are ${frontend.name}, a SynBot bot.*SynBot delegation`,
-        steps: [{ say: "Frontend result: DELEG-1 is done." }],
+        steps: [{ say: "Frontend result: I could not verify DELEG-1." }],
       },
       {
         match: "You are SynBot, the main SynBot bot.*DELEG-1",
@@ -55,8 +55,10 @@ test("SynBot hands a request to a bot, which answers directly, and recaps once",
   // One report card and one recap in SynBot's chat.
   const report = browser.locator("article.report").filter({ hasText: frontend.name });
   await expect(report.first()).toBeVisible({ timeout: 90_000 });
-  await expect(report.first()).toContainText("All done");
-  await expect(screen.getByText("Recap: Frontend finished DELEG-1.").last()).toBeVisible({
+  await expect(report.first()).toContainText("Hand-offs ended");
+  await expect(report.first()).toContainText("I could not verify DELEG-1.");
+  await expect(report.first()).not.toContainText("All done");
+  await expect(screen.getByText("Recap: Frontend could not verify DELEG-1.").last()).toBeVisible({
     timeout: 60_000,
   });
   await app.screenshot("report-and-recap");
@@ -72,6 +74,8 @@ test("SynBot hands a request to a bot, which answers directly, and recaps once",
 
   // The frontend bot's own chat shows its answer.
   await synbot.open(frontend);
-  await expect(screen.getByText("Frontend result: DELEG-1 is done.").last()).toBeVisible();
+  await expect(
+    screen.getByText("Frontend result: I could not verify DELEG-1.").last(),
+  ).toBeVisible();
   await app.screenshot("frontend-chat");
 });

@@ -15,7 +15,7 @@
 // Layer: SynBot thread UI
 // Exports: ThreadPane
 
-import type { Bot, ModelSelection } from "@synara/contracts";
+import type { Bot, ModelSelection, ThreadId } from "@synara/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { describeErrorMessage } from "@synara/shared/errorMessages";
@@ -27,6 +27,7 @@ import { useSynbotStore } from "~/synbot/synbotStore";
 
 import { DeferredChatView, noopChatSurfaceAction } from "../../chat/ChatThreadSurfacePrimitives";
 import type { ChatTranscriptSlotInput } from "../../chat/chatTranscriptSlot";
+import { SidebarTrigger } from "../../ui/sidebar";
 import { toastManager } from "../../ui/toast";
 import { BotFace, botMood } from "../BotFace";
 import { useBotEditor } from "../editor/botEditorStore";
@@ -124,15 +125,21 @@ function TopBar({
     <Strip
       className="thread-strip"
       leading={
-        <button
-          type="button"
-          className="thread-pill"
-          title={t("synbot:editBot", { name: bot.name })}
-          onClick={() => openEdit(bot.id)}
-        >
-          <BotFace bot={bot} size="pill" mood={answering ? "working" : botMood(bot.status)} />
-          <span className="thread-pill__name">{bot.name}</span>
-        </button>
+        <>
+          <SidebarTrigger
+            aria-label={t("workspace:sidebar_toggleThreadSidebar")}
+            className="size-11 shrink-0 md:hidden"
+          />
+          <button
+            type="button"
+            className="thread-pill"
+            title={t("synbot:editBot", { name: bot.name })}
+            onClick={() => openEdit(bot.id)}
+          >
+            <BotFace bot={bot} size="pill" mood={answering ? "working" : botMood(bot.status)} />
+            <span className="thread-pill__name">{bot.name}</span>
+          </button>
+        </>
       }
       trailing={
         <>
@@ -152,7 +159,13 @@ const EMBEDDED_PANEL_STATE: SplitViewPanePanelState = {
   lastOpenPanel: "browser",
 };
 
-export function ThreadPane({ bot }: { readonly bot: Bot }) {
+export function ThreadPane({
+  bot,
+  openWorkerThreadId,
+}: {
+  readonly bot: Bot;
+  readonly openWorkerThreadId: ThreadId | null;
+}) {
   const { t } = useTranslation();
   const pane = useRef<HTMLElement>(null);
   const top = useRef<HTMLDivElement>(null);
@@ -197,6 +210,7 @@ export function ThreadPane({ bot }: { readonly bot: Bot }) {
           onOpenBrowserUrl={openBrowserUrl}
           onOpenTurnDiff={openTurnDiff}
           onOpenLinkedThread={openThreadLink}
+          openHubWorkerThreadId={openWorkerThreadId}
           renderTranscript={renderTranscript}
           composerPlaceholder={t("synbot:placeholder", { name: bot.name })}
           composerStatusTarget={controls}

@@ -1,6 +1,6 @@
 // FILE: stateWords.ts
 // Purpose: One state vocabulary for every card in a bot's thread (the task, the hand-off, the
-//          report): Working, Waiting for you, Done, Failed, Stopped (plus Queued and Starting
+//          report): Working, Waiting for you, Finished or Done, Failed, Stopped (plus Queued and Starting
 //          for a task, and Waiting for your Start for a hand-off; the words are the synbot
 //          catalog's delegation_* and task_* keys), each with its chip tone; and a queued task's
 //          reason in the user's words (the server's known reasons, else "Queued").
@@ -35,10 +35,9 @@ export function delegationTone(state: BotDelegationState): Tone {
     case "sent":
     case "working":
       return "active";
-    case "completed":
-      return "good";
     case "failed":
       return "bad";
+    case "completed":
     case "cancelled":
       return "muted";
   }

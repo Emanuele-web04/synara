@@ -196,10 +196,10 @@ interface ReportLine {
   readonly resultSummary: string | null;
 }
 
-/** How a report's hand-offs ended: all done, some failed, or some still going. */
-function reportOutcome(states: readonly BotDelegationState[]): "done" | "failed" | "going" {
-  if (states.some((state) => !BOT_DELEGATION_TERMINAL_STATES.has(state))) return "going";
-  return states.some((state) => state === "failed") ? "failed" : "done";
+/** Settlement records whether the hand-off ended, without judging its reply as successful. */
+function reportOutcome(states: readonly BotDelegationState[]): "completed" | "failed" | "working" {
+  if (states.some((state) => !BOT_DELEGATION_TERMINAL_STATES.has(state))) return "working";
+  return states.some((state) => state === "failed") ? "failed" : "completed";
 }
 
 /** The report that woke the requester: a head (the asking bot, "Report · 2 hand-offs", when,
@@ -243,8 +243,8 @@ function ReportCard({ notice }: { readonly notice: BotReportNotice }) {
     delegations.find((delegation) => delegation.fromBotId)?.fromBotId ?? null,
   );
   const outcomeLabel =
-    outcome === "done"
-      ? t("synbot:reportAllDone")
+    outcome === "completed"
+      ? t("synbot:reportFinished")
       : outcome === "failed"
         ? t("synbot:reportFailed", { count: failed })
         : t("synbot:reportGoing");
@@ -256,14 +256,7 @@ function ReportCard({ notice }: { readonly notice: BotReportNotice }) {
         title={t("synbot:reportHandoffs", { count: notice.delegationIds.length })}
         sub={when}
         status={
-          <StatusChip
-            tone={outcome === "done" ? "good" : outcome === "failed" ? "bad" : "active"}
-            label={t(
-              delegationStateKey(
-                outcome === "done" ? "completed" : outcome === "failed" ? "failed" : "working",
-              ),
-            )}
-          />
+          <StatusChip tone={delegationTone(outcome)} label={t(delegationStateKey(outcome))} />
         }
       />
       <ol className="timeline">
@@ -306,9 +299,7 @@ function ReportCard({ notice }: { readonly notice: BotReportNotice }) {
         })}
         <li className="timeline__item timeline__item--end">
           <span className="timeline__rail" aria-hidden>
-            {outcome === "done" ? (
-              <StatusMark shape="check" tone="good" />
-            ) : outcome === "failed" ? (
+            {outcome === "failed" ? (
               <StatusMark shape="cross" tone="bad" />
             ) : (
               <StatusMark shape="dot" />
