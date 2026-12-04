@@ -356,6 +356,13 @@ function readNativeToolName(rawInput: unknown): unknown {
     : undefined;
 }
 
+function readInferenceToolName(
+  metadata: Record<string, unknown> | null | undefined,
+): string | undefined {
+  const value = metadata?.["cognition.ai/inferenceToolName"];
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+}
+
 function inferToolKindFromProviderTitle(title: string | undefined): string | undefined {
   const normalized = title?.toLowerCase().replace(/\s+/g, " ").trim();
   switch (normalized) {
@@ -496,7 +503,11 @@ function makeToolCallState(
     title && title.toLowerCase() !== "terminal" && title.toLowerCase() !== "tool call"
       ? title
       : undefined;
+  const inferenceToolName = readInferenceToolName(input.metadata);
   const data: Record<string, unknown> = { toolCallId };
+  if (inferenceToolName) {
+    data.inferenceToolName = inferenceToolName;
+  }
   if (kind) {
     data.kind = kind;
   }

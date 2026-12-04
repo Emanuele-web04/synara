@@ -3817,10 +3817,12 @@ function extractToolName(payload: Record<string, unknown> | null): string | null
   const itemInvocation = asRecord(item?.invocation);
   // ACP adapters keep the provider-native name in rawInput (e.g. Grok's
   // `read_file` / `bash`); they only promote Computer names to data.toolName.
+  // Devin's inference-only tools instead arrive through ACP extension metadata.
   const rawInput = asRecord(data?.rawInput);
   const candidates = [
     payload?.toolName,
     data?.toolName,
+    data?.inferenceToolName,
     data?.tool,
     rawInput?._toolName,
     rawInput?.toolName,

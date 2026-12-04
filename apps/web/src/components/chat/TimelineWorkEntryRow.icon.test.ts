@@ -86,6 +86,17 @@ describe("workEntryLeftIcon read/search glyphs", () => {
         }),
       ).displayText,
     ).toBe("Searching with fast context for spawn arguments");
+
+    expect(
+      workEntryDisplayParts(
+        entry({
+          itemType: "dynamic_tool_call",
+          toolName: "find_code_context",
+          toolTitle: "Searched for spawn arguments",
+          toolStatus: "completed",
+        }),
+      ).displayText,
+    ).toBe("Searched with fast context for spawn arguments");
   });
 
   it("wears the magnifier for native search names across providers", () => {

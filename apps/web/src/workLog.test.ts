@@ -5163,6 +5163,32 @@ describe("deriveWorkLogEntries", () => {
     });
   });
 
+  it("uses ACP inference-tool metadata as the native tool name", () => {
+    const entries = deriveWorkLogEntries(
+      [
+        makeActivity({
+          id: "fast-context-activity",
+          kind: "tool.completed",
+          summary: "Fast Context: Searched for spawn arguments",
+          payload: {
+            itemType: "dynamic_tool_call",
+            title: "Fast Context: Searched for spawn arguments",
+            status: "completed",
+            data: {
+              toolCallId: "fast-context-1",
+              inferenceToolName: "find_code_context",
+            },
+          },
+        }),
+      ],
+      undefined,
+    );
+    expect(entries[0]).toMatchObject({
+      itemType: "dynamic_tool_call",
+      toolName: "find_code_context",
+    });
+  });
+
   it.each(["_toolName", "toolName", "tool_name"] as const)(
     "surfaces the ACP native tool name from rawInput.%s",
     (nameKey) => {

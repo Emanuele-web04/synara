@@ -59,8 +59,10 @@ export function isFastContextToolCall(input: FastContextToolCallInput): boolean 
 /** The query a Devin fast-context row searched for, without its lifecycle verb. */
 export function deriveFastContextToolTarget(input: FastContextToolCallInput): string | null {
   const title = fastContextTitle(input).trim();
-  if (!FAST_CONTEXT_TITLE_PREFIX.test(title)) return null;
-  const body = title.replace(FAST_CONTEXT_TITLE_PREFIX, "").trim();
+  const normalizedName = input.toolName?.toLowerCase().replace(/[^a-z]/g, "");
+  const prefixed = FAST_CONTEXT_TITLE_PREFIX.test(title);
+  if (!prefixed && normalizedName !== "findcodecontext") return null;
+  const body = (prefixed ? title.replace(FAST_CONTEXT_TITLE_PREFIX, "") : title).trim();
   const match = /^(?:searched|searching|found|finding)\s+for\s+(.+)$/i.exec(body);
   const target = match?.[1]?.trim();
   return target ? target : null;

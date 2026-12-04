@@ -201,6 +201,39 @@ describe("AcpRuntimeModel", () => {
     });
   });
 
+  it("projects Devin inference-tool metadata as a stable native tool name", () => {
+    const created = parseSessionUpdateEvent({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "fast-context-1",
+        title: "Fast Context: Searched for spawn arguments",
+        kind: "search",
+        status: "in_progress",
+        _meta: { "cognition.ai/inferenceToolName": "find_code_context" },
+      },
+    } satisfies Acp.SessionNotification).events[0];
+    expect(created?._tag).toBe("ToolCallUpdated");
+    if (created?._tag !== "ToolCallUpdated") throw new Error("Expected tool call event");
+    expect(created.toolCall.data.inferenceToolName).toBe("find_code_context");
+
+    const completed = parseSessionUpdateEvent({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "fast-context-1",
+        title: "Searched for spawn arguments",
+        kind: "search",
+        status: "completed",
+      },
+    } satisfies Acp.SessionNotification).events[0];
+    expect(completed?._tag).toBe("ToolCallUpdated");
+    if (completed?._tag !== "ToolCallUpdated") throw new Error("Expected tool call update");
+    expect(mergeToolCallState(created.toolCall, completed.toolCall).data.inferenceToolName).toBe(
+      "find_code_context",
+    );
+  });
+
   it.each(["_toolName", "toolName", "tool_name"] as const)(
     "projects the authoritative %s Computer name on initial calls and updates",
     (nameKey) => {
