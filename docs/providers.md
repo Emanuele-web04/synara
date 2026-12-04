@@ -890,14 +890,20 @@ code instead, paste the code, or the address of the page it lands on, into the s
 **Antigravity** row in **Settings → Agents** offers **Sign in** while agy has no confirmed login, and
 **Install** while agy is missing.
 
-When an account has its own home directory, its login still opens the sign-in page in your
-browser with your own home. Synara puts a small opener ahead of `open` and `xdg-open` on the
-login's `PATH` for this, because a browser started with the account's home cannot reach your
-keychain or browser profile. Windows logins are unchanged.
+An additional Antigravity account keeps its sign-in in agy's file store. Its login runs as if over
+SSH, so agy prints the link instead of opening a browser, and Synara opens it for you. The default
+account keeps the OS keychain, which agy leaves for a file over SSH, so agy opens its page itself,
+with your own home. Windows logins are unchanged.
 
-A signed-out agy opens Google's sign-in page from any command, so the usage and model checks
-Synara runs in the background get openers that open nothing. A signed-out account shows that
-it needs sign-in instead of opening a browser window on every check.
+When another provider's account has its own home directory, its login still opens the sign-in
+page in your browser with your own home. Synara puts a small opener ahead of `open` and
+`xdg-open` on the login's `PATH` for this, because a browser started with the account's home
+cannot reach your keychain or browser profile.
+
+A signed-out agy whose input looks like a terminal opens Google's sign-in page from any command.
+The usage and model checks Synara runs in the background give agy a closed pipe as input, so a
+signed-out account reports that it needs sign-in instead of opening a browser window on every
+check.
 
 Pi-family **Sign-in options** sends the native `/login` TUI command after you have completed startup
 prompts. It is never passed as a model prompt. OpenCode accounts configured for an external server

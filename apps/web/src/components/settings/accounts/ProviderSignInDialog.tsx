@@ -131,6 +131,9 @@ function ProviderSignInAttempt(
 
   const [runtimeStatus, setRuntimeStatus] = useState<TerminalRuntimeStatus>("connecting");
   const [output, setOutput] = useState<ProviderSignInOutput>(NO_OUTPUT);
+  // Set by the server when the CLI only prints its link, so this window opens it.
+  const [opensLink, setOpensLink] = useState(false);
+  const linkOpened = useRef(false);
   const [authCheck, setAuthCheck] = useState<AuthCheck>("unchecked");
   const [account, setAccount] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
@@ -168,9 +171,22 @@ function ProviderSignInAttempt(
     return api.terminal.onEvent((event) => {
       if (event.threadId !== session.threadId || event.terminalId !== session.terminalId) return;
       if (event.type === "output") read(event.data);
-      else if (event.type === "started" || event.type === "restarted") read(event.snapshot.history);
+      else if (event.type === "started" || event.type === "restarted") {
+        setOpensLink(event.snapshot.clientOpensSignInLink === true);
+        read(event.snapshot.history);
+      }
     });
   }, [provider, session]);
+
+  // Open the link once the code prompt follows it: by then the link line is complete.
+  useEffect(() => {
+    const url = output.url;
+    if (!opensLink || !url || !output.asksForCode || linkOpened.current) return;
+    linkOpened.current = true;
+    void ensureNativeApi()
+      .shell.openExternal(url)
+      .catch(() => undefined);
+  }, [opensLink, output.url, output.asksForCode]);
 
   const checkStatus = useCallback(() => {
     if (checkInFlight.current) return checkInFlight.current;
