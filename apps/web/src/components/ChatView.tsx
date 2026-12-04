@@ -1,4 +1,3 @@
-import { openCanvasPane } from "./canvas/canvasPane";
 import { CanvasSelectionCard, useCanvasSelectionCard } from "./canvas/CanvasSelectionChip";
 import { type LegendListRef } from "@legendapp/list/react";
 import {
@@ -701,7 +700,7 @@ export default function ChatView({
   } = useComposerOverlayHeight();
   const composerTranscriptInsetPx = composerTranscriptBottomInsetPx(composerOverlayHeightPx);
   const navigate = useNavigate();
-  // Without Synara Pro the header's Canvas button opens the locked view instead.
+  // `/design` waits for the host's answer; without Synara Pro it opens the locked view instead.
   const designCanvasAccess = useDesignCanvasAccess();
   const { handleNewThread } = useHandleNewThread();
   const { handleNewChat } = useHandleNewChat();
@@ -2625,6 +2624,8 @@ export default function ChatView({
     isServerThread &&
     activeThread !== undefined &&
     threadExportBlockedReason(activeThread) === null;
+  // Dock sidechats (the canvas's own chat among them) have no dock to open a design beside.
+  const canOfferDesignCommand = designCanvasAccess !== "pending" && !hideHeader;
   // Connectors are mentionable only where the session receives them.
   const connectorsMentionable =
     MCP_CONNECTORS_ON && providerSupportsMcpConnectors(selectedProvider);
@@ -2657,6 +2658,7 @@ export default function ChatView({
     canOfferForkCommand,
     canOfferSideCommand,
     canOfferExportCommand,
+    canOfferDesignCommand,
     providerArtifacts,
     dynamicAgents,
     threadMentionSources: {
@@ -5385,6 +5387,9 @@ export default function ChatView({
     canExecuteSideCommand,
     sidechatTargetProviders: sidechatTargetProviders,
     canOfferExportCommand,
+    canOfferDesignCommand,
+    designCanvasLocked: designCanvasAccess === "locked",
+    openDesignLibrary: () => void navigate({ to: "/canvas" }),
     supportsTextNativeReviewCommand,
     fastModeEnabled,
     providerNativeCommands,
@@ -6974,34 +6979,6 @@ export default function ChatView({
         )}
       >
         <ChatHeader
-          onOpenDesignCanvas={
-            designCanvasAccess === "locked"
-              ? () => void navigate({ to: "/canvas" })
-              : designCanvasAccess === "granted"
-                ? () => {
-                    const api = readNativeApi();
-                    if (!api) return;
-                    // The chat's latest canvas opens beside it; with none, pick or create one.
-                    void api.canvas
-                      .list({ threadId: activeThread.id, limit: 1 })
-                      .then(async (linked) => {
-                        const work = linked.works[0];
-                        if (!work) {
-                          await navigate({ to: "/canvas" });
-                          return;
-                        }
-                        const document = await api.canvas.get({ workId: work.id });
-                        const page = document.chats.find(
-                          (chat) => chat.threadId === activeThread.id,
-                        )?.pageId;
-                        openCanvasPane(activeThread.id, work.id, page);
-                      })
-                      .catch(() => {
-                        void navigate({ to: "/canvas" });
-                      });
-                  }
-                : undefined
-          }
           activeThreadId={activeThread.id}
           activeThreadTitle={activeThreadDisplayTitle}
           activeThreadEntryPoint={terminalState.entryPoint}

@@ -733,6 +733,11 @@ allows Artifacts. While Artifacts are off or unavailable, the composer marks bot
 warning that explains what is missing. Published pages are hosted on claude.ai; Claude returns the
 link in its reply.
 
+Where the composer offers Synara Design, Synara's own `/design` takes the name: it hides Claude's
+`/design` from the menu and a typed `/design <brief>` asks the agent for a new Synara Design
+instead. Claude's `/design` remains on surfaces without Synara's (dock chats, Kanban, and while
+Synara Design access is still loading); `/slides` is unaffected.
+
 ## Provider profiles and terminal commands
 
 Provider settings can define multiple independently routed instances of any supported provider.

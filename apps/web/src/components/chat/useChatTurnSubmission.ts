@@ -550,16 +550,19 @@ export function useChatTurnSubmission({
         // Provider mentions are structured turn metadata, and automation definitions persist text only.
         selectedComposerMentionsForSend.length === 0;
       const hasPromptOnlySendableContent = hasNoStructuredComposerContext;
-      if (hasPromptOnlySendableContent) {
-        const handledSlashCommand =
-          await lateSendHandlers.handleStandaloneSlashCommand(trimmedPromptForSend);
-        if (handledSlashCommand) {
-          // A slash command (e.g. /clear) consumes the composer, so abandon any in-progress
-          // automation setup rather than leaving a stale banner/request behind.
-          pendingAutomationConversationRef.current = null;
-          setPendingAutomationConversation(null);
-          return true;
-        }
+      const handledSlashCommand = await lateSendHandlers.handleStandaloneSlashCommand(
+        trimmedPromptForSend,
+        { promptOnly: hasPromptOnlySendableContent },
+      );
+      if (typeof handledSlashCommand === "object") {
+        promptForSend = handledSlashCommand.prompt;
+        trimmedPromptForSend = handledSlashCommand.prompt.trim();
+      } else if (handledSlashCommand) {
+        // A slash command (e.g. /clear) consumes the composer, so abandon any in-progress
+        // automation setup rather than leaving a stale banner/request behind.
+        pendingAutomationConversationRef.current = null;
+        setPendingAutomationConversation(null);
+        return true;
       }
       const sourceProposedPlanForSend =
         queuedChatTurn?.sourceProposedPlan ??
