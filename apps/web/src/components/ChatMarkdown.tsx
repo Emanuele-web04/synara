@@ -1849,14 +1849,20 @@ const MARKDOWN_COMPONENTS: Components = {
     );
   },
   code: function MarkdownInlineCode({ node, className, children, ...props }) {
-    const { knownAbsoluteFilePaths, cwd, resolvedTheme, usesAutomaticBlockDirection } =
-      useContext(MarkdownRenderContext)!;
+    const {
+      knownAbsoluteFilePaths,
+      cwd,
+      resolvedTheme,
+      usesAutomaticBlockDirection,
+      isInsideLink,
+    } = useContext(MarkdownRenderContext)!;
     const sourceText = useContext(MarkdownSourceTextContext);
     // Fenced blocks carry a `language-*` class and are rendered by `pre`;
     // only inline code (no class) that names a file becomes an openable
     // mention chip. Absolute local paths chip immediately. Relative names
     // chip only when that file actually exists in the chat workspace.
-    if (!className) {
+    // An authored link already handles activation for its inline code label.
+    if (!className && !isInsideLink) {
       const filePath = inlineCodeFilePath(nodeToPlainText(children));
       if (filePath) {
         const nodeStart = node?.position?.start?.offset ?? 0;
