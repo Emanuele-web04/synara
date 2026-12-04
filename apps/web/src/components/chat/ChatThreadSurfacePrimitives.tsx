@@ -142,6 +142,12 @@ export function DeferredChatView(props: {
     onClick: () => void;
   } | null;
   onCloseThreadPane?: () => void;
+  onOpenLinkedThread?: (threadId: ThreadId) => void;
+  renderTranscript?: ComponentProps<typeof ChatView>["renderTranscript"];
+  openHubWorkerThreadId?: ThreadId | null;
+  composerPlaceholder?: string;
+  composerStatusTarget?: HTMLElement | null;
+  composerSendUnderlay?: ReactNode;
   onMounted?: () => void;
 }) {
   const onMounted = props.onMounted ?? noopChatSurfaceAction;
@@ -189,6 +195,14 @@ export function DeferredChatView(props: {
       {...(props.onSplitSurface ? { onSplitSurface: props.onSplitSurface } : {})}
       {...(props.viewModeAction !== undefined ? { viewModeAction: props.viewModeAction } : {})}
       {...(props.onCloseThreadPane ? { onCloseThreadPane: props.onCloseThreadPane } : {})}
+      {...(props.onOpenLinkedThread ? { onOpenLinkedThread: props.onOpenLinkedThread } : {})}
+      openHubWorkerThreadId={props.openHubWorkerThreadId ?? null}
+      {...(props.renderTranscript ? { renderTranscript: props.renderTranscript } : {})}
+      {...(props.composerPlaceholder ? { composerPlaceholder: props.composerPlaceholder } : {})}
+      {...(props.composerStatusTarget !== undefined
+        ? { composerStatusTarget: props.composerStatusTarget }
+        : {})}
+      {...(props.composerSendUnderlay ? { composerSendUnderlay: props.composerSendUnderlay } : {})}
     />
   );
 }

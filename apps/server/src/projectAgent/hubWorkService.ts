@@ -56,6 +56,11 @@ export interface HubWorkSubmitInput {
   readonly callerTurnId?: TurnId;
   readonly requestId: string;
   readonly sourceMessages: readonly HubWorkSourceMessage[];
+  /**
+   * SynBot: message ids the server resolved through a delegation from another bot's chat.
+   * Those sources may live in that chat instead of this coordinator's (never model-supplied).
+   */
+  readonly delegatedSourceMessageIds?: ReadonlySet<string>;
   readonly tasks: readonly {
     readonly spec: HubWorkRecord["creationSpec"];
     readonly title?: string;
@@ -104,7 +109,7 @@ export interface HubWorkService {
     readonly summary?: string;
   }) => Effect.Effect<HubWorkRecord, ProjectAgentServiceError>;
   readonly cancel: (
-    input: { readonly workItemId: string },
+    input: { readonly workItemId: string; readonly queuedOnly?: boolean },
     principal: ProjectAgentPrincipal,
   ) => Effect.Effect<HubWorkRecord, ProjectAgentServiceError>;
   readonly list: (
@@ -215,7 +220,11 @@ export function makeHubWorkService(dependencies: HubWorkDependencies): HubWorkSe
           return yield* Effect.fail(fail("The hub work plan has no tasks.", "invalid"));
         if (
           input.sourceMessages.length === 0 ||
-          input.sourceMessages.some((message) => message.threadId !== config.coordinatorThreadId)
+          input.sourceMessages.some(
+            (message) =>
+              message.threadId !== config.coordinatorThreadId &&
+              !input.delegatedSourceMessageIds?.has(message.messageId),
+          )
         ) {
           return yield* Effect.fail(
             fail("Hub work requires original messages from this coordinator conversation."),
@@ -637,6 +646,9 @@ export function makeHubWorkService(dependencies: HubWorkDependencies): HubWorkSe
         if (principal.kind !== "user" && principal.kind !== "coordinator")
           return yield* Effect.fail(fail("Only the user or coordinator can cancel queued work."));
         if (record.state === "cancelled") return record;
+        // SynBot Stop preserves a worker that finished while the stop was being processed.
+        if (input.queuedOnly && record.state !== "queued")
+          return yield* Effect.fail(fail("This task is no longer queued.", "conflict"));
         if (record.state !== "queued" && record.state !== "idle")
           return yield* Effect.fail(
             fail("Stop the active worker before cancelling this task.", "conflict"),

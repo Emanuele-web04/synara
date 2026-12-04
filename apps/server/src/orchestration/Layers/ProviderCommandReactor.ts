@@ -168,6 +168,7 @@ import { ProviderDiscoveryService } from "../../provider/Services/ProviderDiscov
 import { ProviderHealth } from "../../provider/Services/ProviderHealth.ts";
 import { isServerGroupsEnabled } from "../../projectAgent/groupsBetaGate.ts";
 import { ProjectAgentService } from "../../projectAgent/Services/ProjectAgentService.ts";
+import { BotService } from "../../bots/Services/BotService.ts";
 import { ProjectAgentRepository } from "../../persistence/Services/ProjectAgentRepository.ts";
 import { resolveProviderDispatchAttachments } from "../../provider/providerAttachmentPaths.ts";
 import { OrchestrationEventDeliveryRepositoryLive } from "../../persistence/Layers/OrchestrationEventDeliveries.ts";
@@ -1141,6 +1142,8 @@ const make = Effect.gen(function* () {
   // layer environment, so per-turn serviceOption lookups would see an empty
   // context.
   const projectAgentService = yield* Effect.serviceOption(ProjectAgentService);
+  // SynBot (Beta): a bot chat's turn also gets its `<synbot_bot>` section.
+  const botService = yield* Effect.serviceOption(BotService);
   const providerHealth = yield* ProviderHealth;
   const pendingInteractions = yield* ProjectionPendingInteractionRepository;
   const projectionThreadActivityRepository = yield* ProjectionThreadActivityRepository;
@@ -2049,7 +2052,9 @@ const make = Effect.gen(function* () {
           thread.session?.runtimeMode ??
           DEFAULT_RUNTIME_MODE,
         activeTurnId: null,
-        lastError: input.detail,
+        // Provider errors often arrive with a multi-line inline stack trace;
+        // the transcript shows only the readable first line, full causes stay in logs.
+        lastError: sanitizeUserFacingErrorMessage(input.detail, "Provider session error"),
         updatedAt: input.createdAt,
       },
       ...(input.expectedSession !== undefined ? { expectedSession: input.expectedSession } : {}),
@@ -3718,11 +3723,20 @@ const make = Effect.gen(function* () {
         }
       }
     }
-    const projectContextPacket = yield* (
+    const hubContextPacket = yield* (
       Option.isSome(projectAgentService)
         ? projectAgentService.value.formatContextPacketForTurn(input.threadId)
         : Effect.succeed("")
     ).pipe(Effect.catch(() => Effect.succeed("")));
+    const botContextSection = Option.isSome(botService)
+      ? yield* botService.value.formatContextForTurn({
+          threadId: input.threadId,
+          messageId: input.messageId,
+        })
+      : "";
+    const projectContextPacket = [hubContextPacket, botContextSection]
+      .filter((block) => block.trim().length > 0)
+      .join("\n\n");
     // A multi-folder project lists its folders as ambient context too, so every input
     // budget below already reserves room for it.
     // A worktree chat edits the primary folder in its worktree, so point the model there.
@@ -7533,6 +7547,7 @@ const make = Effect.gen(function* () {
     readonly preserveQueuedWork?: boolean;
     readonly threadId: ThreadId;
     readonly turnId?: TurnId | undefined;
+    readonly exactTurnId?: boolean;
     readonly createdAt: string;
     readonly intentionalQuit?: boolean;
     readonly requestedBy?: "user" | "agent" | "system";
@@ -7768,7 +7783,7 @@ const make = Effect.gen(function* () {
     const liveTurnId = yield* resolveLiveProviderTurnId(input.threadId);
     const turnId =
       replayReceipt?.turnId ??
-      liveTurnId ??
+      (input.exactTurnId === true ? input.turnId : liveTurnId) ??
       input.turnId ??
       thread.session?.activeTurnId ??
       undefined;
@@ -8185,7 +8200,7 @@ const make = Effect.gen(function* () {
     });
     if (providerThreadId === null) return;
 
-    yield* providerService
+    const responseExit = yield* providerService
       .respondToRequest({
         threadId: providerThreadId,
         requestId: event.payload.requestId,
@@ -8194,20 +8209,45 @@ const make = Effect.gen(function* () {
           : {}),
         decision: event.payload.decision,
       })
-      .pipe(
-        Effect.asVoid,
-        Effect.catchCause((cause) => {
-          const unknownPendingRequest =
-            isUnavailableInteractionRuntime(cause) || isUnknownPendingApprovalRequestError(cause);
-          return appendInteractionResponseFailure(event, {
-            interactionKind: "approval",
-            detail: unknownPendingRequest
-              ? buildStalePendingRequestFailureDetail("approval", event.payload.requestId)
-              : Cause.pretty(cause),
-            settlementStatus: interactionFailureSettlementStatus(cause, unknownPendingRequest),
-          });
-        }),
-      );
+      .pipe(Effect.exit);
+    if (Exit.isFailure(responseExit)) {
+      const cause = responseExit.cause;
+      const unknownPendingRequest =
+        isUnavailableInteractionRuntime(cause) || isUnknownPendingApprovalRequestError(cause);
+      yield* appendInteractionResponseFailure(event, {
+        interactionKind: "approval",
+        detail: unknownPendingRequest
+          ? buildStalePendingRequestFailureDetail("approval", event.payload.requestId)
+          : Cause.pretty(cause),
+        settlementStatus: interactionFailureSettlementStatus(cause, unknownPendingRequest),
+      });
+      return;
+    }
+
+    if (event.payload.decision !== "cancel") return;
+    const pending = yield* pendingInteractions.getByIdentity({
+      threadId: event.payload.threadId,
+      interactionKind: "approval",
+      requestId: event.payload.requestId,
+    });
+    const cancelledTurnId = Option.getOrUndefined(pending)?.turnId;
+    if (cancelledTurnId === null || cancelledTurnId === undefined) return;
+    // The approval response only resolves that one reverse request. Devin (and
+    // other agents) may continue exploring after it, while the UI explicitly
+    // promises that this action stops the current turn. A late response must
+    // never cancel replacement work, so both the pre-check and the provider
+    // target stay pinned to the persisted approval turn.
+    const liveTurnId = yield* resolveLiveProviderTurnId(event.payload.threadId);
+    if (liveTurnId !== undefined && liveTurnId !== cancelledTurnId) return;
+    yield* interruptProviderTurn({
+      controlRequestId: `approval-cancel:${event.commandId}`,
+      preserveQueuedWork: true,
+      threadId: event.payload.threadId,
+      turnId: cancelledTurnId,
+      exactTurnId: true,
+      createdAt: event.payload.createdAt,
+      requestedBy: "user",
+    });
   });
 
   const processUserInputResponseRequested = Effect.fnUntraced(function* (
