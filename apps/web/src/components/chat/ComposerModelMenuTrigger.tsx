@@ -24,7 +24,6 @@ import {
 } from "./composerPickerStyles";
 import { getProviderIconClassName } from "./ProviderModelPicker";
 import { useTranslation } from "~/i18n";
-import type { ComposerOrderedEffortLadder } from "./composerTraits";
 
 // Effort and context window ("High", "1M") share one muted tone after the model name.
 const TRIGGER_TRAIT_LABEL_CLASS_NAME = cn("shrink-0", COMPOSER_MUTED_ACCENT_TEXT_CLASS_NAME);
@@ -41,7 +40,9 @@ export function ComposerModelMenuTrigger(props: {
   accountAccentColor?: string | undefined;
   modelLabel: string;
   statusLabel: string | null;
-  effortLevels?: ComposerOrderedEffortLadder["levels"] | undefined;
+  /** The effort bars sit right after the trigger: its end padding shrinks so the label
+   *  keeps the cluster's gap to the first bar instead of padding plus gap. */
+  hasTrailingEffortBars?: boolean | undefined;
   contextWindowLabel?: string | null | undefined;
   showsFastBadge: boolean;
   /** Codex Ultrafast is on; its stacked bolt replaces the Fast badge. */
@@ -69,7 +70,6 @@ export function ComposerModelMenuTrigger(props: {
   const liveLabel = {
     modelLabel: props.modelLabel,
     statusLabel: props.statusLabel,
-    effortLevels: props.effortLevels,
     contextWindowLabel: props.contextWindowLabel,
     showsFastBadge: props.showsFastBadge,
     showsUltrafastBadge: props.showsUltrafastBadge ?? false,
@@ -96,6 +96,7 @@ export function ComposerModelMenuTrigger(props: {
       disabled={props.disabled ?? false}
       className={cn(
         "min-w-0 max-w-full shrink justify-start gap-1.5 whitespace-nowrap px-2 sm:px-2.5 [&_svg]:mx-0",
+        props.hasTrailingEffortBars && "pe-1 sm:pe-1",
         COMPOSER_PICKER_TRIGGER_TEXT_CLASS_NAME,
         COMPOSER_TOOLBAR_CAPSULE_HOVER_CLASS_NAME,
       )}
@@ -153,21 +154,10 @@ export function ComposerModelMenuTrigger(props: {
               className="size-3.5 shrink-0 text-[var(--color-text-foreground)] opacity-100"
             />
           ) : null}
+          {/* Natural width: the footer cluster is end-anchored, so a longer effort name grows
+              the trigger toward the start and the bars after it stay under the wheel pointer. */}
           {label.statusLabel ? (
-            <span className={cn("grid", TRIGGER_TRAIT_LABEL_CLASS_NAME)}>
-              <span className="col-start-1 row-start-1 justify-self-start">
-                {label.statusLabel}
-              </span>
-              {/* Size the label to the widest effort so the bars stay under the wheel pointer. */}
-              {label.effortLevels?.map(({ value, label: effortLabel }) => (
-                <span
-                  key={value}
-                  aria-hidden="true"
-                  data-label={effortLabel}
-                  className="invisible col-start-1 row-start-1 before:content-[attr(data-label)]"
-                />
-              ))}
-            </span>
+            <span className={TRIGGER_TRAIT_LABEL_CLASS_NAME}>{label.statusLabel}</span>
           ) : null}
           {label.contextWindowLabel ? (
             <span
