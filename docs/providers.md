@@ -885,6 +885,16 @@ appropriate machine. Synara never submits browser credentials or accepts consent
 | Pi            | `pi`, then **Sign-in options**  | Startup prompts followed by model provider selection        |
 | Oh My Pi      | `omp`, then **Sign-in options** | Startup prompts followed by OAuth/key selection             |
 
+Antigravity's login opens Google's page in your browser. When agy prints the link and asks for a
+code instead, paste the code, or the address of the page it lands on, into the sign-in window. The
+**Antigravity** row in **Settings → Agents** offers **Sign in** while agy has no confirmed login, and
+**Install** while agy is missing.
+
+When an account has its own home directory, its login still opens the sign-in page in your
+browser with your own home. Synara puts a small opener ahead of `open` and `xdg-open` on the
+login's `PATH` for this, because a browser started with the account's home cannot reach your
+keychain or browser profile. Windows logins are unchanged.
+
 Pi-family **Sign-in options** sends the native `/login` TUI command after you have completed startup
 prompts. It is never passed as a model prompt. OpenCode accounts configured for an external server
 must authenticate on that server; Synara reports this instead of changing a local account.

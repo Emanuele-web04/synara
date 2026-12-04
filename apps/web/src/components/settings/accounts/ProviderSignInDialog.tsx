@@ -29,7 +29,11 @@ import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useRefreshProviderStatusesNow } from "~/hooks/useProviderStatusRefresh";
 import { useTranslation } from "~/i18n";
 import { CheckIcon } from "~/lib/icons";
-import { parseProviderSignInOutput, type ProviderSignInOutput } from "~/lib/providerSignInOutput";
+import {
+  parseProviderSignInOutput,
+  readProviderSignInCode,
+  type ProviderSignInOutput,
+} from "~/lib/providerSignInOutput";
 import { serverConfigQueryOptions, serverQueryKeys } from "~/lib/serverReactQuery";
 import { cn } from "~/lib/utils";
 import { ensureNativeApi, readNativeApi } from "~/nativeApi";
@@ -122,6 +126,8 @@ function ProviderSignInAttempt(
   const method = PROVIDER_AUTHENTICATION[provider];
   const interactive = method.flow === "interactive";
   const interactiveCommand = "interactiveCommand" in method ? method.interactiveCommand : null;
+  // The login always ends with a code pasted here, so the browser alone never finishes it.
+  const pastesCode = "pastesCode" in method && method.pastesCode === true;
 
   const [runtimeStatus, setRuntimeStatus] = useState<TerminalRuntimeStatus>("connecting");
   const [output, setOutput] = useState<ProviderSignInOutput>(NO_OUTPUT);
@@ -148,7 +154,7 @@ function ProviderSignInAttempt(
     let buffer = "";
     const read = (chunk: string) => {
       buffer = (buffer + chunk).slice(-OUTPUT_BUFFER_CHARACTERS);
-      const next = parseProviderSignInOutput(buffer);
+      const next = parseProviderSignInOutput(buffer, provider);
       // Keep the first link through repaints, but extend it when another PTY chunk completes it.
       setOutput((previous) => {
         const url =
@@ -164,7 +170,7 @@ function ProviderSignInAttempt(
       if (event.type === "output") read(event.data);
       else if (event.type === "started" || event.type === "restarted") read(event.snapshot.history);
     });
-  }, [session]);
+  }, [provider, session]);
 
   const checkStatus = useCallback(() => {
     if (checkInFlight.current) return checkInFlight.current;
@@ -322,8 +328,13 @@ function ProviderSignInAttempt(
 
   const submitCode = (event: FormEvent) => {
     event.preventDefault();
-    const value = code.trim();
-    if (value.length === 0) return;
+    if (code.trim().length === 0) return;
+    const value = readProviderSignInCode(provider, code);
+    if (value === null) {
+      setProblem(t("settings:signInFlow_codeRejected"));
+      return;
+    }
+    setProblem(null);
     setCode("");
     void sendToLogin(`${value}\r`).then((sent) => {
       if (sent) void checkStatus();
@@ -356,7 +367,11 @@ function ProviderSignInAttempt(
     failed: t("settings:signInFlow_titleFailed"),
   }[phase];
   const body = {
-    waiting: interactive ? method.instructions : t("settings:signInFlow_bodyBrowser"),
+    waiting: interactive
+      ? method.instructions
+      : pastesCode
+        ? t("settings:signInFlow_bodyBrowserCode")
+        : t("settings:signInFlow_bodyBrowser"),
     connected: account
       ? t("settings:signInFlow_bodyConnectedAs", { account, provider: accountLabel })
       : t("settings:signInFlow_bodyConnected", { provider: accountLabel }),
@@ -379,7 +394,9 @@ function ProviderSignInAttempt(
         ? t("settings:signInFlow_stepChecking")
         : interactive
           ? t("settings:signInFlow_stepWaitingPrompts")
-          : t("settings:signInFlow_stepWaitingBrowser")
+          : pastesCode
+            ? t("settings:signInFlow_stepWaitingCode")
+            : t("settings:signInFlow_stepWaitingBrowser")
       : phase === "stalled"
         ? t("settings:signInFlow_stepNoApproval")
         : t("settings:signInFlow_stepNotConnected");
@@ -481,7 +498,9 @@ function ProviderSignInAttempt(
               className="flex flex-col gap-2 border-t border-border bg-foreground/[0.02] px-8 pt-4 pb-5"
             >
               <label htmlFor="provider-sign-in-code" className="text-ui-sm text-muted-foreground">
-                {t("settings:signInFlow_codeLabel")}
+                {pastesCode
+                  ? t("settings:signInFlow_codeLabelRequired")
+                  : t("settings:signInFlow_codeLabel")}
               </label>
               <span className="flex gap-2">
                 <Input

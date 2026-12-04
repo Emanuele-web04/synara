@@ -1,4 +1,5 @@
 // Authentication launch proof uses disposable CLI fixtures; it never signs in to real providers.
+import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -89,6 +90,55 @@ process.stdin.once('data', () => { fs.mkdirSync(home, { recursive: true }); fs.w
   };
   return { root, homeDir, stateDir, instanceId, settings, baseEnv };
 }
+
+it.skipIf(process.platform === "win32")(
+  "opens an isolated account's sign-in page with the server's own home",
+  async () => {
+    const input = fixture("antigravity");
+    const patch = prepareProviderAuthenticationSettings(input);
+    const settings = patch ? applyServerSettingsPatch(input.settings, patch) : input.settings;
+    // The platform opener the login reaches on PATH records what it was started with.
+    const realOpeners = path.join(input.root, "real openers");
+    const record = path.join(input.root, "opened.json");
+    mkdirSync(realOpeners);
+    writeFileSync(
+      path.join(realOpeners, "open"),
+      `#!${process.execPath}
+require('node:fs').writeFileSync(${JSON.stringify(record)}, JSON.stringify({
+  argv: process.argv.slice(2),
+  home: process.env.HOME,
+  xdgConfig: process.env.XDG_CONFIG_HOME ?? null,
+  internal: Object.keys(process.env).filter((key) => key.startsWith('SYNARA_BROWSER_OPENER_')),
+}));
+`,
+      { mode: 0o755 },
+    );
+    const baseEnv = {
+      ...input.baseEnv,
+      PATH: `${realOpeners}${path.delimiter}${input.baseEnv.PATH}`,
+    };
+
+    const launch = await resolveProviderAuthenticationLaunch({ ...input, settings, baseEnv });
+    expect(launch.env.HOME).not.toBe(input.homeDir);
+    const link = "https://accounts.google.com/o/oauth2/auth?state=a'b c&x=$HOME";
+    execFileSync("open", [link], { env: launch.env });
+
+    expect(JSON.parse(readFileSync(record, "utf8"))).toEqual({
+      argv: [link],
+      home: input.homeDir,
+      xdgConfig: null,
+      internal: [],
+    });
+  },
+);
+
+it("leaves the openers alone for a login that runs in the server's own home", async () => {
+  const input = fixture("codex");
+  const launch = await resolveProviderAuthenticationLaunch(input);
+
+  expect(launch.env.HOME).toBe(input.homeDir);
+  expect(launch.env.PATH).not.toContain("browser-openers");
+});
 
 async function until(predicate: () => boolean) {
   const deadline = Date.now() + 5000;

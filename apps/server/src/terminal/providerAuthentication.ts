@@ -2,6 +2,7 @@
 // Purpose: Resolve authentication in the same account environment used by managed sessions.
 // Layer: Provider/terminal runtime boundary
 
+import { chmod, mkdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { ServerSettings, ServerSettingsPatch } from "@synara/contracts";
 import { PROVIDER_AUTHENTICATION } from "@synara/shared/providerCliProfiles";
@@ -22,6 +23,76 @@ export interface ProviderAuthenticationLaunch {
   readonly args: readonly string[];
   readonly env: NodeJS.ProcessEnv;
   readonly cwd: string;
+}
+
+// A login opens its sign-in page by running the platform's opener from PATH, and the browser it
+// starts inherits the login's environment. On an account with its own HOME that browser cannot
+// reach the user's keychain or profile: Chromium browsers then offer to reset their Safe Storage
+// key, which deletes saved passwords. agy has no setting that stops it opening the page, so the
+// login gets openers that put the server's own home environment back and hand the link on.
+const BROWSER_OPENER_COMMANDS = [
+  "open",
+  "xdg-open",
+  "x-www-browser",
+  "www-browser",
+  "sensible-browser",
+] as const;
+const ISOLATED_HOME_KEYS = [
+  "HOME",
+  "XDG_CACHE_HOME",
+  "XDG_CONFIG_HOME",
+  "XDG_DATA_HOME",
+  "XDG_STATE_HOME",
+] as const;
+const OPENER_ENV_PREFIX = "SYNARA_BROWSER_OPENER_";
+
+const BROWSER_OPENER_SCRIPT = [
+  "#!/bin/sh",
+  "# Synara: open a sign-in link with the user's own home, not the account's isolated one.",
+  ...ISOLATED_HOME_KEYS.map(
+    (key) =>
+      `if [ -n "\${${OPENER_ENV_PREFIX}${key}+x}" ]; then ${key}=\$${OPENER_ENV_PREFIX}${key}; export ${key}; else unset ${key}; fi`,
+  ),
+  `PATH=\$${OPENER_ENV_PREFIX}PATH; export PATH`,
+  `unset ${[...ISOLATED_HOME_KEYS, "PATH"].map((key) => `${OPENER_ENV_PREFIX}${key}`).join(" ")}`,
+  'exec "${0##*/}" "$@"',
+  "",
+].join("\n");
+
+async function writeBrowserOpeners(directory: string): Promise<void> {
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await chmod(directory, 0o700);
+  for (const command of BROWSER_OPENER_COMMANDS) {
+    const target = path.join(directory, command);
+    // Another login may be running one of these openers: replace them whole.
+    const staged = `${target}.${process.pid}.${Date.now()}.tmp`;
+    await writeFile(staged, BROWSER_OPENER_SCRIPT, { mode: 0o700 });
+    await chmod(staged, 0o700);
+    await rename(staged, target);
+  }
+}
+
+/**
+ * Routes the login's browser openers through ones that restore the server's home environment.
+ * Only a login whose HOME is not the server's own needs them; Windows openers are not on PATH.
+ */
+async function withUserHomeBrowserOpeners(input: {
+  readonly env: NodeJS.ProcessEnv;
+  readonly baseEnv: NodeJS.ProcessEnv;
+  readonly stateDir: string;
+}): Promise<NodeJS.ProcessEnv> {
+  if (process.platform === "win32" || input.env.HOME === input.baseEnv.HOME) return input.env;
+  const directory = path.join(input.stateDir, "provider-auth", "browser-openers");
+  await writeBrowserOpeners(directory);
+  const env: NodeJS.ProcessEnv = { ...input.env };
+  for (const key of ISOLATED_HOME_KEYS) {
+    const value = input.baseEnv[key];
+    if (value === undefined) delete env[`${OPENER_ENV_PREFIX}${key}`];
+    else env[`${OPENER_ENV_PREFIX}${key}`] = value;
+  }
+  env[`${OPENER_ENV_PREFIX}PATH`] = input.env.PATH ?? "";
+  env.PATH = input.env.PATH ? `${directory}${path.delimiter}${input.env.PATH}` : directory;
+  return env;
 }
 
 export function prepareProviderAuthenticationSettings(input: {
@@ -169,7 +240,11 @@ export async function resolveProviderAuthenticationLaunch(input: {
   return {
     command: profile.targetPath,
     args,
-    env,
+    env: await withUserHomeBrowserOpeners({
+      env,
+      baseEnv: input.baseEnv,
+      stateDir: input.stateDir,
+    }),
     cwd,
   };
 }
