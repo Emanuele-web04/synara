@@ -17,6 +17,7 @@ import {
 } from "./usageAnalyticsStats";
 import type { TranscriptUsageReader } from "./transcriptUsage";
 import type { TranscriptRecord } from "./transcriptUsageParsers";
+import type { StatsGetUsageAnalyticsResult } from "@synara/contracts";
 import type { UsagePricingSource } from "./usagePricing";
 
 const NOW = Date.parse("2026-09-30T19:00:00.000Z");
@@ -36,6 +37,18 @@ const PRICING: UsagePricingSource = {
           cacheRead: 1e-7,
           cacheWrite: 1e-6,
           cacheWrite1h: 1e-6,
+          tiers: [],
+          fastMultiplier: 1,
+        },
+      ],
+      [
+        "gemini-4-neon",
+        {
+          input: 3e-6,
+          output: 1.5e-5,
+          cacheRead: 1.5e-7,
+          cacheWrite: 3e-6,
+          cacheWrite1h: 3e-6,
           tiers: [],
           fastMultiplier: 1,
         },
@@ -524,5 +537,246 @@ describe("UsageAnalyticsQuery on this Mac", () => {
       expect.arrayContaining([{ projectId: "folder:tool", title: "tool" }]),
     );
     expect(result.tokens.filter((row) => row.projectId === "folder:tool")).toHaveLength(2);
+  });
+});
+
+/** Antigravity's totals in a result. */
+const agyTotals = (result: StatsGetUsageAnalyticsResult) => ({
+  tokens: result.tokens
+    .filter((row) => row.provider === "antigravity")
+    .reduce((sum, row) => sum + row.tokens, 0),
+  turns: result.turns
+    .filter((row) => row.provider === "antigravity")
+    .reduce((sum, row) => sum + row.turns, 0),
+  estimatedUsd: result.costs
+    .filter((row) => row.provider === "antigravity" && row.source === "estimated")
+    .reduce((sum, row) => sum + row.costUsd, 0),
+});
+
+describe("UsageAnalyticsQuery with agy's own records", () => {
+  // Two Antigravity threads report their context size. agy recorded what the first
+  // one processed; the second one's conversation is not on this machine.
+  const seedAntigravity = Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      INSERT INTO projection_projects (
+        project_id, title, workspace_root, scripts_json, kind, created_at, updated_at, deleted_at
+      )
+      VALUES ('project-app', 'App', '/work/app', '{}', 'project',
+        '2026-09-01T09:00:00.000Z', '2026-09-01T09:00:00.000Z', NULL)
+    `;
+    yield* sql`
+      INSERT INTO projection_threads (
+        thread_id, project_id, title, model_selection_json, runtime_mode,
+        interaction_mode, env_mode, created_at, updated_at, deleted_at
+      )
+      VALUES
+        ('thread-agy', 'project-app', 'Agy', '{"provider":"antigravity","model":"gemini-4-neon"}',
+          'full-access', 'default', 'local',
+          '2026-09-30T09:00:00.000Z', '2026-09-30T11:00:00.000Z', NULL),
+        ('thread-agy-elsewhere', 'project-app', 'Agy elsewhere',
+          '{"provider":"antigravity","model":"gemini-4-neon"}', 'full-access', 'default', 'local',
+          '2026-09-30T09:00:00.000Z', '2026-09-30T11:00:00.000Z', NULL)
+    `;
+    yield* sql`
+      INSERT INTO provider_session_runtime (
+        thread_id, provider_name, adapter_key, runtime_mode, status, last_seen_at,
+        resume_cursor_json, runtime_payload_json
+      )
+      VALUES
+        ('thread-agy', 'antigravity', 'antigravity', 'full-access', 'running',
+          '2026-09-30T11:00:00.000Z', '"conv-1"', NULL),
+        ('thread-agy-elsewhere', 'antigravity', 'antigravity', 'full-access', 'running',
+          '2026-09-30T11:00:00.000Z', '{"sessionId":"conv-elsewhere"}', NULL)
+    `;
+    yield* sql`
+      INSERT INTO orchestration_events (
+        event_id, aggregate_kind, stream_id, stream_version, event_type,
+        occurred_at, actor_kind, payload_json, metadata_json
+      )
+      VALUES ('e-a1', 'thread', 'thread-agy', 1, 'thread.turn-start-requested',
+        '2026-09-30T10:00:00.000Z', 'client',
+        '{"threadId":"thread-agy","messageId":"m-a1","modelSelection":{"provider":"antigravity","model":"gemini-4-neon"}}',
+        '{}')
+    `;
+    yield* sql`
+      INSERT INTO projection_turns (
+        thread_id, turn_id, pending_message_id, state, requested_at, started_at, completed_at,
+        checkpoint_files_json
+      )
+      VALUES ('thread-agy', 'turn-a1', 'm-a1', 'completed', '2026-09-30T10:00:00.000Z',
+        '2026-09-30T10:00:00.000Z', '2026-09-30T10:01:00.000Z', '[]')
+    `;
+    yield* sql`
+      INSERT INTO projection_thread_activities (
+        activity_id, thread_id, turn_id, tone, kind, summary, payload_json, sequence, created_at
+      )
+      VALUES
+        ('a-1', 'thread-agy', 'turn-a1', 'info', 'context-window.updated', 'tokens',
+          '{"provider":"antigravity","usedTokens":800}', 1, '2026-09-30T10:00:30.000Z'),
+        ('a-2', 'thread-agy', 'turn-a1', 'info', 'turn.completed', 'done',
+          '{"state":"completed"}', 2, '2026-09-30T10:01:00.000Z'),
+        ('b-1', 'thread-agy-elsewhere', NULL, 'info', 'context-window.updated', 'tokens',
+          '{"provider":"antigravity","usedTokens":500}', 1, '2026-09-30T10:30:00.000Z')
+    `;
+  });
+
+  const agyTurn: TranscriptRecord = {
+    kind: "turn",
+    provider: "antigravity",
+    timestampMs: Date.parse("2026-09-30T10:00:00.000Z"),
+    model: "gemini-4-neon",
+    cwd: "/work/app",
+    dedupeKey: "antigravity-turn:conv-1:0:0",
+  };
+  const agyUsage = (timestamp: string, dedupeKey: string) =>
+    usage({
+      provider: "antigravity",
+      timestampMs: Date.parse(timestamp),
+      model: "gemini-4-neon",
+      priceModel: "gemini-4-neon",
+      cwd: "/work/app",
+      tokens: {
+        inputTokens: 1_000,
+        cacheReadTokens: 4_000,
+        cacheWrite5mTokens: 0,
+        cacheWrite1hTokens: 0,
+        outputTokens: 100,
+      },
+      dedupeKey,
+    });
+  const CONVERSATION = [
+    agyTurn,
+    agyUsage("2026-09-29T23:00:00.000Z", "antigravity:before"),
+    agyUsage("2026-09-30T10:00:05.000Z", "antigravity:r1"),
+  ];
+  const AGY_COST = 1_000 * 3e-6 + 4_000 * 1.5e-7 + 100 * 1.5e-5;
+
+  it("counts an Antigravity thread's tokens from agy's record of its conversation", async () => {
+    const requested: string[] = [];
+    const result = await runTest(
+      Effect.gen(function* () {
+        yield* seedAntigravity;
+        const query = yield* makeUsageAnalyticsQuery({
+          pricing: PRICING,
+          sessionFiles: {
+            scan: async () => ({ files: [] }),
+            readAntigravityConversations: async (ids) => {
+              requested.push(...ids);
+              return new Map(ids.has("conv-1") ? [["conv-1", CONVERSATION]] : []);
+            },
+          },
+        });
+        return yield* query.getUsageAnalytics(WINDOW);
+      }),
+    );
+
+    expect(requested.toSorted()).toEqual(["conv-1", "conv-elsewhere"]);
+    expect(result.sessionFileProviders).toEqual([]);
+    expect(result.unavailableProviders).toEqual([]);
+    // The first thread's 800 context tokens become agy's 5,100; the second keeps its 500.
+    expect(result.tokens.filter((row) => row.provider === "antigravity")).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          hour: "2026-09-30T10:00:00.000Z",
+          model: "gemini-4-neon",
+          projectId: "project-app",
+          origin: "user",
+          tokens: 5_100,
+          cacheReadTokens: 4_000,
+        }),
+      ]),
+    );
+    expect(agyTotals(result)).toEqual({
+      tokens: 5_600,
+      turns: 1,
+      estimatedUsd: expect.any(Number),
+    });
+    expect(agyTotals(result).estimatedUsd).toBeCloseTo(AGY_COST, 10);
+  });
+
+  it("keeps Synara's rows when agy has no record of the conversation", async () => {
+    const result = await runTest(
+      Effect.gen(function* () {
+        yield* seedAntigravity;
+        const query = yield* makeUsageAnalyticsQuery({
+          pricing: PRICING,
+          sessionFiles: {
+            scan: async () => ({ files: [] }),
+            readAntigravityConversations: async () => new Map(),
+          },
+        });
+        return yield* query.getUsageAnalytics(WINDOW);
+      }),
+    );
+
+    expect(agyTotals(result)).toEqual({ tokens: 1_300, turns: 1, estimatedUsd: 0 });
+  });
+
+  it("adds agy's own sessions on this Mac to Synara's Antigravity chats", async () => {
+    const terminalTurn: TranscriptRecord = {
+      ...agyTurn,
+      cwd: "/elsewhere/tool",
+      dedupeKey: "antigravity-turn:conv-terminal:0:0",
+    };
+    const TERMINAL = [
+      terminalTurn,
+      { ...agyUsage("2026-09-30T12:00:00.000Z", "antigravity:t1"), cwd: "/elsewhere/tool" },
+    ];
+    const onThisMac = (
+      files: ReadonlyArray<ReadonlyArray<TranscriptRecord>>,
+      sessionIds: ReadonlyArray<string>,
+    ) =>
+      runTest(
+        Effect.gen(function* () {
+          yield* seedAntigravity;
+          const query = yield* makeUsageAnalyticsQuery({
+            pricing: PRICING,
+            sessionFiles: {
+              scan: async () => ({ files, sessionIds }),
+              readAntigravityConversations: async (ids) =>
+                new Map(
+                  files.flatMap((records, index) => {
+                    const id = sessionIds[index]!;
+                    return ids.has(id) && records.some((record) => record.kind === "usage")
+                      ? [[id, records] as const]
+                      : [];
+                  }),
+                ),
+            },
+          });
+          return yield* query.getUsageAnalytics({ ...WINDOW, scope: "mac" });
+        }),
+      );
+
+    // conv-1 is the first chat's; the second chat's conversation is not on this Mac, so
+    // it keeps Synara's 500. The terminal session adds its tokens and its prompt.
+    const read = await onThisMac([CONVERSATION, TERMINAL], ["conv-1", "conv-terminal"]);
+    expect(read.sessionFileProviders).toEqual(["antigravity"]);
+    expect(agyTotals(read)).toEqual({
+      tokens: 5_100 + 500 + 5_100,
+      turns: 2,
+      estimatedUsd: expect.any(Number),
+    });
+    expect(agyTotals(read).estimatedUsd).toBeCloseTo(2 * AGY_COST, 10);
+    expect(read.tokens).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          provider: "antigravity",
+          projectId: "folder:tool",
+          tokens: 5_100,
+        }),
+        expect.objectContaining({
+          provider: "antigravity",
+          projectId: "project-app",
+          tokens: 5_100,
+        }),
+      ]),
+    );
+
+    // Prompts without usage: agy's format may have changed, so only Synara's rows count.
+    const unread = await onThisMac([[agyTurn], [terminalTurn]], ["conv-1", "conv-terminal"]);
+    expect(unread.sessionFileProviders).toEqual([]);
+    expect(agyTotals(unread)).toEqual({ tokens: 1_300, turns: 1, estimatedUsd: 0 });
   });
 });

@@ -5,9 +5,12 @@
 // reports one (Claude's SDK, Cursor, OpenCode); otherwise (Codex) the tokens are
 // priced at API list prices (usagePricing.ts). The "This Mac" scope reads Claude
 // Code and Codex from their own session files instead (transcriptUsage.ts), so
-// sessions run outside Synara count too. The client buckets the rows into its
-// own local days and hours. Shares the token SQL with profileStats.ts and the
-// model naming with recapStats.ts. Available in all builds.
+// sessions run outside Synara count too, and adds the agy conversations Synara did
+// not start. Antigravity reports only its context size to Synara, so both scopes take
+// each of its threads' tokens from agy's own record of that conversation when this
+// machine has it. The client buckets the rows into its own local days and hours.
+// Shares the token SQL with profileStats.ts and the model naming with recapStats.ts.
+// Available in all builds.
 // Layer: server stats query service (SqlClient).
 
 import {
@@ -43,7 +46,7 @@ import {
   type TranscriptScan,
   type TranscriptUsageReader,
 } from "./transcriptUsage";
-import { transcriptTokenTotal } from "./transcriptUsageParsers";
+import { type TranscriptRecord, transcriptTokenTotal } from "./transcriptUsageParsers";
 import {
   makeUsagePricingSource,
   type PriceTable,
@@ -73,6 +76,8 @@ interface TokenHourRow {
   readonly splitCacheTokens: number;
   readonly outputTokens: number;
   readonly cacheWriteTokens: number;
+  /** The agy conversation of an Antigravity thread, from its resume cursor. */
+  readonly conversationId?: string | null;
 }
 
 interface TurnHourRow {
@@ -94,6 +99,18 @@ interface CostHourRow {
   readonly title: string | null;
   readonly costUsd: number;
   readonly turns: number;
+}
+
+/** Rows read from providers' own session files. */
+export interface SessionFileRows {
+  /** Providers whose session files replace Synara's rows for them. */
+  readonly providers: ReadonlyArray<ProviderKind>;
+  /** Providers with rows from session files, listed as such ("This Mac" only). */
+  readonly listedProviders: ReadonlyArray<ProviderKind>;
+  readonly tokens: ReadonlyArray<StatsUsageAnalyticsTokenRow>;
+  readonly turns: ReadonlyArray<StatsUsageAnalyticsTurnRow>;
+  readonly costs: ReadonlyArray<StatsUsageAnalyticsCostRow>;
+  readonly projects: ReadonlyArray<StatsUsageAnalyticsProject>;
 }
 
 // ── Pure helpers ───────────────────────────────────────────────────────
@@ -210,7 +227,7 @@ export function buildUsageAnalytics(input: {
   readonly prices: PriceTable;
   readonly nowMs: number;
   readonly scope?: StatsUsageAnalyticsScope;
-  readonly sessionFiles?: ReturnType<typeof buildTranscriptRows>;
+  readonly sessionFiles?: SessionFileRows;
 }): StatsGetUsageAnalyticsResult {
   const files = input.sessionFiles;
   const projects = new Map<string, StatsUsageAnalyticsProject>();
@@ -291,6 +308,10 @@ export function buildUsageAnalytics(input: {
     );
   }
 
+  for (const row of files?.tokens ?? []) {
+    if (row.provider !== "unknown") providersWithTokens.add(row.provider);
+  }
+
   const turns = new Map<string, Mutable<StatsUsageAnalyticsTurnRow>>();
   const providersWithCompletedTurns = new Set<ProviderKind>();
   for (const row of input.turnRows) {
@@ -350,7 +371,7 @@ export function buildUsageAnalytics(input: {
     costs: [...costs.values(), ...(files?.costs ?? [])],
     pricing: { status: input.prices.status, fetchedAt: input.prices.fetchedAt },
     scope: input.scope ?? "synara",
-    sessionFileProviders: [...(files?.providers ?? [])].toSorted(),
+    sessionFileProviders: [...(files?.listedProviders ?? [])].toSorted(),
     projects: [
       ...new Map(
         [...projects.values(), ...(files?.projects ?? [])].map((project) => [
@@ -405,8 +426,14 @@ function utcHour(timestampMs: number): string {
   return new Date(Math.floor(timestampMs / quarter) * quarter).toISOString();
 }
 
+/** The Synara thread a session file belongs to. */
+export interface SessionFileContext {
+  readonly project: StatsUsageAnalyticsProject | null;
+  readonly origin: StatsUsageAnalyticsOrigin;
+}
+
 /**
- * Rows for the usage and turns in Claude Code's and Codex's own session files,
+ * Rows for the usage and turns in Claude Code's, Codex's and agy's own session files,
  * de-duplicated across files and priced per response.
  */
 export function buildTranscriptRows(input: {
@@ -414,7 +441,11 @@ export function buildTranscriptRows(input: {
   readonly window: AnalyticsWindow;
   readonly prices: PriceTable;
   readonly projectRoots: ReadonlyArray<ProjectRoot>;
-}) {
+  /** Per file, the thread it belongs to; such a file's project and origin are its thread's. */
+  readonly fileContexts?: ReadonlyArray<SessionFileContext | undefined>;
+  /** Providers whose session files add to Synara's rows instead of replacing them. */
+  readonly additive?: ReadonlySet<ProviderKind>;
+}): SessionFileRows {
   const fromMs = Date.parse(input.window.from);
   const toMs = Date.parse(input.window.to);
   const seen = new Set<string>();
@@ -447,14 +478,20 @@ export function buildTranscriptRows(input: {
     return row;
   };
 
-  for (const file of input.scan.files) {
+  for (const [fileIndex, file] of input.scan.files.entries()) {
+    const context = input.fileContexts?.[fileIndex];
+    if (context?.project && !projects.has(context.project.projectId)) {
+      projects.set(context.project.projectId, context.project);
+    }
+    const projectOf = (cwd: string) =>
+      context ? (context.project?.projectId ?? null) : projectIdFor(cwd);
     // A Claude prompt names no model; it takes the model of the response after it.
     let waiting: Array<{ hour: string; cwd: string }> = [];
     let lastModel = "unknown";
     const settle = (rawModel: string) => {
       const model = recapModelName("claudeAgent", rawModel);
       for (const turn of waiting)
-        turnRow(turn.hour, "claudeAgent", model, projectIdFor(turn.cwd)).turns += 1;
+        turnRow(turn.hour, "claudeAgent", model, projectOf(turn.cwd)).turns += 1;
       waiting = [];
     };
     for (const record of file) {
@@ -475,12 +512,12 @@ export function buildTranscriptRows(input: {
             hour,
             record.provider,
             recapModelName(record.provider, record.model),
-            projectIdFor(record.cwd),
+            projectOf(record.cwd),
           ).turns += 1;
         continue;
       }
       const model = recapModelName(record.provider, record.model);
-      const projectId = projectIdFor(record.cwd);
+      const projectId = projectOf(record.cwd);
       if (record.failed) {
         turnRow(hour, record.provider, model, projectId).failedTurns += 1;
         continue;
@@ -489,12 +526,14 @@ export function buildTranscriptRows(input: {
       if (total <= 0) continue;
       const cost = priceTranscriptUsage(input.prices.table, record);
       const tokenKey = [hour, record.provider, model, projectId ?? ""].join("\u0000");
-      const tokenRow = tokens.get(tokenKey) ?? {
+      const origin = context?.origin ?? null;
+      const tokenRowKey = `${tokenKey}\u0000${origin ?? ""}`;
+      const tokenRow = tokens.get(tokenRowKey) ?? {
         hour,
         provider: record.provider,
         model,
         projectId,
-        origin: null,
+        origin,
         tokens: 0,
         cacheReadTokens: 0,
         unpricedTokens: 0,
@@ -503,7 +542,7 @@ export function buildTranscriptRows(input: {
       tokenRow.tokens += total;
       tokenRow.cacheReadTokens += record.tokens.cacheReadTokens;
       if (cost === null) tokenRow.unpricedTokens += total;
-      tokens.set(tokenKey, tokenRow);
+      tokens.set(tokenRowKey, tokenRow);
       if (cost !== null && cost > 0) {
         const source = record.reportedCostUsd === null ? "estimated" : "reported";
         const costKey = `${tokenKey}\u0000${source}`;
@@ -525,17 +564,103 @@ export function buildTranscriptRows(input: {
 
   // An error can land in an hour whose prompt was in the hour before.
   for (const row of turns.values()) row.turns = Math.max(row.turns, row.failedTurns);
-  // An empty or unreadable transcript directory cannot replace Synara's data.
-  const providers = new Set<ProviderKind>();
-  for (const rows of [tokens.values(), turns.values()]) {
-    for (const row of rows) if (row.provider !== "unknown") providers.add(row.provider);
+  // An empty or unreadable transcript directory cannot replace Synara's data. Nor can
+  // agy prompts without usage: its databases are undocumented, and a format this
+  // reader no longer understands shows up as conversations without tokens.
+  const listed = new Set<ProviderKind>();
+  for (const row of [...tokens.values(), ...turns.values()]) {
+    if (row.provider === "unknown") continue;
+    if ("tokens" in row || row.provider !== "antigravity") listed.add(row.provider);
   }
+  const kept = <Row extends { readonly provider: ProviderKind | "unknown" }>(
+    rows: Iterable<Row>,
+  ): Row[] => [...rows].filter((row) => row.provider !== "unknown" && listed.has(row.provider));
   return {
-    providers: [...providers].toSorted(),
-    tokens: [...tokens.values()],
-    turns: [...turns.values()],
-    costs: [...costs.values()],
+    providers: [...listed].filter((provider) => !input.additive?.has(provider)).toSorted(),
+    listedProviders: [...listed].toSorted(),
+    tokens: kept(tokens.values()),
+    turns: kept(turns.values()),
+    costs: kept(costs.values()),
     projects: [...projects.values()],
+  };
+}
+
+const isAntigravityRow = (row: Pick<TokenHourRow, "provider">) =>
+  normalizeProviderKind(row.provider) === "antigravity";
+
+/** The agy conversations behind the Antigravity rows. */
+export function antigravityConversationIds(
+  tokenRows: ReadonlyArray<TokenHourRow>,
+): ReadonlySet<string> {
+  const ids = new Set<string>();
+  for (const row of tokenRows) {
+    const id = nonEmptyString(row.conversationId ?? null);
+    if (id && isAntigravityRow(row)) ids.add(id);
+  }
+  return ids;
+}
+
+/**
+ * The "Synara" scope with agy's own counts: rows of Antigravity threads whose
+ * conversation this machine has are replaced by that conversation's usage, under the
+ * thread's project and its most used origin. Turns stay Synara's own. A provider that
+ * reports its own cost keeps it, so its usage is not priced again.
+ */
+export function replaceAntigravityRows(input: {
+  readonly tokenRows: ReadonlyArray<TokenHourRow>;
+  readonly conversations: ReadonlyMap<string, ReadonlyArray<TranscriptRecord>>;
+  readonly window: AnalyticsWindow;
+  readonly prices: PriceTable;
+  readonly reporting: ReadonlySet<string>;
+}): {
+  readonly tokenRows: ReadonlyArray<TokenHourRow>;
+  readonly sessionFiles: SessionFileRows;
+} {
+  const kept: TokenHourRow[] = [];
+  const threads = new Map<
+    string,
+    { project: StatsUsageAnalyticsProject | null; origins: Map<StatsUsageAnalyticsOrigin, number> }
+  >();
+  for (const row of input.tokenRows) {
+    const id = nonEmptyString(row.conversationId ?? null);
+    if (!id || !isAntigravityRow(row) || !input.conversations.has(id)) {
+      kept.push(row);
+      continue;
+    }
+    const thread = threads.get(id) ?? { project: null, origins: new Map() };
+    const projectId = nonEmptyString(row.projectId);
+    const title = nonEmptyString(row.title);
+    if (!thread.project && projectId && title) thread.project = { projectId, title };
+    const origin = analyticsOrigin(row.origin);
+    thread.origins.set(origin, (thread.origins.get(origin) ?? 0) + Math.max(0, num(row.tokens)));
+    threads.set(id, thread);
+  }
+  const files: Array<ReadonlyArray<TranscriptRecord>> = [];
+  const fileContexts: SessionFileContext[] = [];
+  for (const [id, thread] of threads) {
+    files.push(input.conversations.get(id) ?? []);
+    const [origin] = [...thread.origins].reduce((best, entry) =>
+      entry[1] > best[1] ? entry : best,
+    );
+    fileContexts.push({ project: thread.project, origin });
+  }
+  const rows = buildTranscriptRows({
+    scan: { files },
+    window: input.window,
+    prices: input.prices,
+    projectRoots: [],
+    fileContexts,
+  });
+  return {
+    tokenRows: kept,
+    sessionFiles: {
+      providers: [],
+      listedProviders: [],
+      tokens: rows.tokens,
+      turns: [],
+      costs: rows.costs.filter((row) => !input.reporting.has(row.provider)),
+      projects: rows.projects,
+    },
   };
 }
 
@@ -558,6 +683,10 @@ export class UsageAnalyticsQuery extends ServiceMap.Service<
   UsageAnalyticsQuery,
   UsageAnalyticsQueryShape
 >()("synara/usageAnalyticsStats/UsageAnalyticsQuery") {}
+
+// agy's conversations add to Synara's rows: an account with its own home folder keeps its
+// conversations where they are not read, so its chats keep Synara's figure.
+const ADDITIVE_SESSION_FILES: ReadonlySet<ProviderKind> = new Set(["antigravity"]);
 
 const NOT_NEEDED: PriceTable = { table: new Map(), status: "unavailable", fetchedAt: null };
 const NO_PRICES: UsagePricingSource = { load: async () => NOT_NEEDED };
@@ -642,6 +771,25 @@ export const makeUsageAnalyticsQuery = (
           AND created_at < ${window.to}
       ),
       ${tokenDeltaCtes(sql, { threadIdsQuery: sql`SELECT thread_id FROM analytics_threads` })},
+      -- An Antigravity thread's resume cursor is its agy conversation ID: a JSON
+      -- string, or an object in older rows (see readAntigravityResumeSessionId).
+      agy_conversations AS (
+        SELECT
+          thread_id,
+          CASE json_type(resume_cursor_json)
+            WHEN 'text' THEN json_extract(resume_cursor_json, '$')
+            WHEN 'object' THEN COALESCE(
+              json_extract(resume_cursor_json, '$.sessionId'),
+              json_extract(resume_cursor_json, '$.conversationId'),
+              json_extract(resume_cursor_json, '$.providerThreadId'),
+              json_extract(resume_cursor_json, '$.id')
+            )
+          END AS conversation_id
+        FROM provider_session_runtime
+        WHERE provider_name = 'antigravity'
+          AND json_valid(resume_cursor_json)
+          AND thread_id IN (SELECT thread_id FROM analytics_threads)
+      ),
       analytics_token_rows AS (
         SELECT
           r.created_at AS created_at,
@@ -653,9 +801,11 @@ export const makeUsageAnalyticsQuery = (
           r.cache_tokens AS cache_tokens,
           r.output_tokens AS output_tokens,
           r.cache_write_tokens AS cache_write_tokens,
-          r.split_cache_tokens AS split_cache_tokens
+          r.split_cache_tokens AS split_cache_tokens,
+          agy.conversation_id AS conversation_id
         FROM token_delta_rows r
         JOIN projection_threads t ON t.thread_id = r.thread_id
+        LEFT JOIN agy_conversations agy ON agy.thread_id = r.thread_id
         WHERE r.created_at >= ${window.from} AND r.created_at < ${window.to}
         UNION ALL
         -- The deletion archive keeps totals only, so its cache share is unknown.
@@ -669,6 +819,7 @@ export const makeUsageAnalyticsQuery = (
           0,
           NULL,
           NULL,
+          NULL,
           NULL
         FROM profile_stats_deleted_tokens d
         LEFT JOIN profile_stats_deleted_threads dt ON dt.thread_id = d.thread_id
@@ -678,7 +829,7 @@ export const makeUsageAnalyticsQuery = (
         UNION ALL
         SELECT
           d.created_at, d.dispatch_origin, d.provider, d.model, d.project_id, d.tokens,
-          0, NULL, NULL, NULL
+          0, NULL, NULL, NULL, NULL
         FROM usage_analytics_deleted_tokens d
         WHERE d.created_at >= ${window.from} AND d.created_at < ${window.to}
       )
@@ -696,10 +847,11 @@ export const makeUsageAnalyticsQuery = (
           AS splitCacheTokens,
         SUM(COALESCE(r.output_tokens, 0)) AS outputTokens,
         SUM(CASE WHEN r.output_tokens IS NOT NULL THEN COALESCE(r.cache_write_tokens, 0) ELSE 0 END)
-          AS cacheWriteTokens
+          AS cacheWriteTokens,
+        r.conversation_id AS conversationId
       FROM analytics_token_rows r
       ${realProjectJoin("r.project_id")}
-      GROUP BY hour, r.origin, r.provider, r.model, p.project_id, p.title
+      GROUP BY hour, r.origin, r.provider, r.model, p.project_id, p.title, r.conversation_id
     `;
 
     // Turns requested in the window. Subagent (provider-native child) threads are
@@ -874,11 +1026,20 @@ export const makeUsageAnalyticsQuery = (
           scope === "mac"
             ? yield* Effect.promise(() => sessionFiles.scan(Date.parse(window.from)))
             : null;
+        // Synara's Antigravity chats take agy's counts in both scopes.
+        const conversationIds = antigravityConversationIds(rows.tokenRows);
+        const readConversations = sessionFiles.readAntigravityConversations;
+        const conversations =
+          conversationIds.size > 0 && readConversations
+            ? yield* Effect.promise(() => readConversations(conversationIds))
+            : new Map<string, ReadonlyArray<TranscriptRecord>>();
+        const reporting = reportingProviders(rows.costRows);
         // The price list is only needed, and only downloaded, when something
         // without a reported cost has tokens to price.
         const prices =
-          needsPrices(rows.tokenRows, reportingProviders(rows.costRows)) ||
-          (scan !== null && scanNeedsPrices(scan))
+          needsPrices(rows.tokenRows, reporting) ||
+          (scan !== null && scanNeedsPrices(scan)) ||
+          conversations.size > 0
             ? yield* Effect.promise(() => pricing.load())
             : NOT_NEEDED;
         const projectRoots: ProjectRoot[] = [];
@@ -891,15 +1052,54 @@ export const makeUsageAnalyticsQuery = (
             project: root.kind === "project" && title ? { projectId: root.projectId, title } : null,
           });
         }
+        const replaced =
+          conversations.size > 0
+            ? replaceAntigravityRows({
+                tokenRows: rows.tokenRows,
+                conversations,
+                window,
+                prices,
+                reporting,
+              })
+            : null;
+        let files = replaced?.sessionFiles;
+        if (scan) {
+          // On this Mac, agy adds the conversations Synara did not start; its own chats
+          // are counted above, with Synara's figure where agy has no record of them.
+          const others = scan.files.filter((_, index) => {
+            const id = scan.sessionIds?.[index];
+            return !id || !conversationIds.has(id);
+          });
+          const fromScan = buildTranscriptRows({
+            scan: { files: others },
+            window,
+            prices,
+            projectRoots,
+            additive: ADDITIVE_SESSION_FILES,
+          });
+          files = replaced
+            ? {
+                ...fromScan,
+                listedProviders: [
+                  ...new Set([
+                    ...fromScan.listedProviders,
+                    ...(replaced.sessionFiles.tokens.length > 0 ? ["antigravity" as const] : []),
+                  ]),
+                ],
+                tokens: [...fromScan.tokens, ...replaced.sessionFiles.tokens],
+                costs: [...fromScan.costs, ...replaced.sessionFiles.costs],
+                projects: [...fromScan.projects, ...replaced.sessionFiles.projects],
+              }
+            : fromScan;
+        }
         return buildUsageAnalytics({
           window,
           ...rows,
+          tokenRows: replaced?.tokenRows ?? rows.tokenRows,
           prices,
           nowMs: now(),
           scope,
-          ...(scan
-            ? { sessionFiles: buildTranscriptRows({ scan, window, prices, projectRoots }) }
-            : {}),
+          ...(files ? { sessionFiles: files } : {}),
         });
       });
 
@@ -912,7 +1112,9 @@ export const UsageAnalyticsQueryLive = Layer.effect(
     const config = yield* ServerConfig;
     return yield* makeUsageAnalyticsQuery({
       pricing: makeUsagePricingSource({ stateDir: config.stateDir }),
-      sessionFiles: makeTranscriptUsageReader(defaultTranscriptRoots(config.homeDir)),
+      sessionFiles: makeTranscriptUsageReader(
+        defaultTranscriptRoots(config.homeDir, config.stateDir),
+      ),
     });
   }),
 );

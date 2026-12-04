@@ -895,6 +895,10 @@ browser with your own home. Synara puts a small opener ahead of `open` and `xdg-
 login's `PATH` for this, because a browser started with the account's home cannot reach your
 keychain or browser profile. Windows logins are unchanged.
 
+A signed-out agy opens Google's sign-in page from any command, so the usage and model checks
+Synara runs in the background get openers that open nothing. A signed-out account shows that
+it needs sign-in instead of opening a browser window on every check.
+
 Pi-family **Sign-in options** sends the native `/login` TUI command after you have completed startup
 prompts. It is never passed as a model prompt. OpenCode accounts configured for an external server
 must authenticate on that server; Synara reports this instead of changing a local account.
@@ -918,6 +922,17 @@ available to managed sessions and the selected login process, and are never writ
 
 Antigravity account limits appear in **Settings → Usage**. Synara runs the official CLI quota
 report in the background with the selected account, using the sign-in already managed by Antigravity.
+
+**Settings → Usage → Analytics** counts Antigravity from the conversation databases agy keeps
+under `~/.gemini/antigravity-cli/conversations`, read-only, including the homes Synara keeps for
+other accounts. Each request's input, cache-read and output tokens and its model come from there:
+agy only reports its context size to Synara, which undercounts. Both scopes count Synara's own
+Antigravity chats this way; a chat whose conversation is not on this machine, such as one from an
+account with a custom home folder, keeps Synara's figure. **This Mac** also adds the agy sessions
+Synara did not start, such as ones run in a terminal. agy reports no cost, so tokens are priced at
+Google's API list prices (LiteLLM) and shown as estimated; a model without a list price shows
+**No price** in the Cost view. The database format is agy's own and undocumented; a format Synara
+cannot read leaves Synara's own figures in place.
 
 On macOS, managed Claude accounts keep the system home and username for Keychain access.
 Separate `CLAUDE_CONFIG_DIR` and `CLAUDE_SECURESTORAGE_CONFIG_DIR` values isolate each account;

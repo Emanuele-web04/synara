@@ -2,7 +2,6 @@
 // Purpose: Resolve authentication in the same account environment used by managed sessions.
 // Layer: Provider/terminal runtime boundary
 
-import { chmod, mkdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { ServerSettings, ServerSettingsPatch } from "@synara/contracts";
 import { PROVIDER_AUTHENTICATION } from "@synara/shared/providerCliProfiles";
@@ -12,6 +11,7 @@ import {
   providerCredentialKeysFor,
 } from "../providerChildEnvironment";
 import { expandProviderAccountHomePath } from "../providerAccountHomePath";
+import { withBrowserOpeners, writeBrowserOpeners } from "../provider/browserOpeners";
 import { providerHomeEnvironment } from "../provider/providerProcessEnv";
 import { ensurePrivateDirectorySync } from "../privatePathPermissions";
 import { runProcess } from "../processRunner";
@@ -30,46 +30,32 @@ export interface ProviderAuthenticationLaunch {
 // reach the user's keychain or profile: Chromium browsers then offer to reset their Safe Storage
 // key, which deletes saved passwords. agy has no setting that stops it opening the page, so the
 // login gets openers that put the server's own home environment back and hand the link on.
-const BROWSER_OPENER_COMMANDS = [
-  "open",
-  "xdg-open",
-  "x-www-browser",
-  "www-browser",
-  "sensible-browser",
-] as const;
-const ISOLATED_HOME_KEYS = [
+// The values live in the openers themselves: the terminal drops SYNARA_* variables, and the
+// login's own environment is the isolated one.
+const RESTORED_KEYS = [
   "HOME",
   "XDG_CACHE_HOME",
   "XDG_CONFIG_HOME",
   "XDG_DATA_HOME",
   "XDG_STATE_HOME",
+  "PATH",
 ] as const;
-const OPENER_ENV_PREFIX = "SYNARA_BROWSER_OPENER_";
 
-const BROWSER_OPENER_SCRIPT = [
-  "#!/bin/sh",
-  "# Synara: open a sign-in link with the user's own home, not the account's isolated one.",
-  ...ISOLATED_HOME_KEYS.map(
-    (key) =>
-      `if [ -n "\${${OPENER_ENV_PREFIX}${key}+x}" ]; then ${key}=\$${OPENER_ENV_PREFIX}${key}; export ${key}; else unset ${key}; fi`,
-  ),
-  `PATH=\$${OPENER_ENV_PREFIX}PATH; export PATH`,
-  `unset ${[...ISOLATED_HOME_KEYS, "PATH"].map((key) => `${OPENER_ENV_PREFIX}${key}`).join(" ")}`,
-  'exec "${0##*/}" "$@"',
-  "",
-].join("\n");
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", `'\\''`)}'`;
+}
 
-async function writeBrowserOpeners(directory: string): Promise<void> {
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  await chmod(directory, 0o700);
-  for (const command of BROWSER_OPENER_COMMANDS) {
-    const target = path.join(directory, command);
-    // Another login may be running one of these openers: replace them whole.
-    const staged = `${target}.${process.pid}.${Date.now()}.tmp`;
-    await writeFile(staged, BROWSER_OPENER_SCRIPT, { mode: 0o700 });
-    await chmod(staged, 0o700);
-    await rename(staged, target);
-  }
+function browserOpenerScript(restored: NodeJS.ProcessEnv): string {
+  return [
+    "#!/bin/sh",
+    "# Synara: open a sign-in link with the user's own home, not the account's isolated one.",
+    ...RESTORED_KEYS.map((key) => {
+      const value = restored[key];
+      return value === undefined ? `unset ${key}` : `${key}=${shellQuote(value)}; export ${key}`;
+    }),
+    'exec "${0##*/}" "$@"',
+    "",
+  ].join("\n");
 }
 
 /**
@@ -83,16 +69,11 @@ async function withUserHomeBrowserOpeners(input: {
 }): Promise<NodeJS.ProcessEnv> {
   if (process.platform === "win32" || input.env.HOME === input.baseEnv.HOME) return input.env;
   const directory = path.join(input.stateDir, "provider-auth", "browser-openers");
-  await writeBrowserOpeners(directory);
-  const env: NodeJS.ProcessEnv = { ...input.env };
-  for (const key of ISOLATED_HOME_KEYS) {
-    const value = input.baseEnv[key];
-    if (value === undefined) delete env[`${OPENER_ENV_PREFIX}${key}`];
-    else env[`${OPENER_ENV_PREFIX}${key}`] = value;
-  }
-  env[`${OPENER_ENV_PREFIX}PATH`] = input.env.PATH ?? "";
-  env.PATH = input.env.PATH ? `${directory}${path.delimiter}${input.env.PATH}` : directory;
-  return env;
+  await writeBrowserOpeners(
+    directory,
+    browserOpenerScript({ ...input.baseEnv, PATH: input.baseEnv.PATH ?? input.env.PATH }),
+  );
+  return withBrowserOpeners(input.env, directory);
 }
 
 export function prepareProviderAuthenticationSettings(input: {

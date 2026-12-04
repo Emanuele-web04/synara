@@ -214,7 +214,7 @@ export function UsageAnalyticsPanel({
             title="No usage in this period"
             description={
               scope === "mac"
-                ? `Chats in Synara and Claude Code or Codex sessions on ${deviceScope.inlineLabel} show up here.`
+                ? `Chats in Synara and Claude Code, Codex or Antigravity sessions on ${deviceScope.inlineLabel} show up here.`
                 : "Chats you run in Synara show up here as they use tokens."
             }
           />
@@ -249,6 +249,14 @@ function UsageAnalyticsBody(props: {
     metric === "cost" ? amount.costUsd : amount.tokens;
   const total = valueOf(view.totals);
   const providers = view.providers.filter((provider) => valueOf(provider) > 0);
+  // In Cost, a provider whose tokens have no API price stays listed, marked as such.
+  const unpricedProviders =
+    metric === "cost"
+      ? view.providers.filter(
+          (provider) =>
+            provider.costUsd <= 0 && provider.tokens > 0 && provider.provider !== "unknown",
+        )
+      : [];
   const legendProviders = providers.map((provider) => provider.provider);
   const seriesProviders = legendProviders.filter((provider) => !hidden.has(provider));
   const toggleProvider = (provider: UsageAnalyticsProvider) =>
@@ -259,7 +267,12 @@ function UsageAnalyticsBody(props: {
       return next;
     });
   const legend = (
-    <ChartLegend providers={legendProviders} hidden={hidden} onToggle={toggleProvider} />
+    <ChartLegend
+      providers={legendProviders}
+      unpriced={unpricedProviders.map((provider) => provider.provider)}
+      hidden={hidden}
+      onToggle={toggleProvider}
+    />
   );
   const peakDay = view.days.reduce<(typeof view.days)[number] | null>(
     (best, day) => (!best || valueOf(day) > valueOf(best) ? day : best),
@@ -344,6 +357,17 @@ function UsageAnalyticsBody(props: {
                   percent={percentOf(valueOf(provider), total)}
                   stat={`${format(valueOf(provider))} · ${percentOf(valueOf(provider), total)}%`}
                   barColor={PROVIDER_SERIES_COLOR[provider.provider]}
+                />
+              ))}
+              {unpricedProviders.map((provider) => (
+                <ModelUsageRow
+                  key={provider.provider}
+                  icon={<ProviderMark provider={provider.provider} />}
+                  model={providerLabel(provider.provider)}
+                  detail={`${formatNumber(provider.turns)} turns`}
+                  percent={0}
+                  stat="No price"
+                  barColor="transparent"
                 />
               ))}
             </ul>

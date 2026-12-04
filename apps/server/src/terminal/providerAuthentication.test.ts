@@ -1,6 +1,6 @@
 // Authentication launch proof uses disposable CLI fixtures; it never signs in to real providers.
-import { execFileSync } from "node:child_process";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -104,12 +104,14 @@ it.skipIf(process.platform === "win32")(
     writeFileSync(
       path.join(realOpeners, "open"),
       `#!${process.execPath}
-require('node:fs').writeFileSync(${JSON.stringify(record)}, JSON.stringify({
+const fs = require('node:fs');
+fs.writeFileSync(${JSON.stringify(`${record}.tmp`)}, JSON.stringify({
   argv: process.argv.slice(2),
   home: process.env.HOME,
   xdgConfig: process.env.XDG_CONFIG_HOME ?? null,
-  internal: Object.keys(process.env).filter((key) => key.startsWith('SYNARA_BROWSER_OPENER_')),
+  path: process.env.PATH,
 }));
+fs.renameSync(${JSON.stringify(`${record}.tmp`)}, ${JSON.stringify(record)});
 `,
       { mode: 0o755 },
     );
@@ -117,17 +119,42 @@ require('node:fs').writeFileSync(${JSON.stringify(record)}, JSON.stringify({
       ...input.baseEnv,
       PATH: `${realOpeners}${path.delimiter}${input.baseEnv.PATH}`,
     };
-
-    const launch = await resolveProviderAuthenticationLaunch({ ...input, settings, baseEnv });
-    expect(launch.env.HOME).not.toBe(input.homeDir);
+    const resolved = await resolveProviderAuthenticationLaunch({ ...input, settings, baseEnv });
+    expect(resolved.env.HOME).not.toBe(input.homeDir);
+    // The login opens its page the way agy does, from inside the terminal Synara gives it.
     const link = "https://accounts.google.com/o/oauth2/auth?state=a'b c&x=$HOME";
-    execFileSync("open", [link], { env: launch.env });
+    const launch = { ...resolved, command: "/bin/sh", args: ["-c", 'open "$1"', "sh", link] };
+
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const manager = new TerminalManagerRuntime({
+            logsDir: path.join(input.root, "logs"),
+            ptyAdapter: yield* PtyAdapter,
+            providerAuthResolver: async () => launch,
+          });
+          const open = {
+            threadId: "auth-fixture",
+            terminalId: "login",
+            cwd: input.root,
+            providerAuthInstanceId: input.instanceId,
+          };
+          try {
+            yield* Effect.promise(() => manager.open(open));
+            yield* Effect.promise(() => until(() => existsSync(record)));
+            yield* Effect.promise(() => manager.close({ ...open, deleteHistory: true }));
+          } finally {
+            yield* Effect.sync(() => manager.dispose());
+          }
+        }),
+      ).pipe(Effect.provide(Layer.provide(NodePtyLive, NodeServices.layer))),
+    );
 
     expect(JSON.parse(readFileSync(record, "utf8"))).toEqual({
       argv: [link],
       home: input.homeDir,
       xdgConfig: null,
-      internal: [],
+      path: baseEnv.PATH,
     });
   },
 );
