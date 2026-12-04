@@ -184,6 +184,11 @@ it("lays out Arabic and Hebrew questions from the right while keeping navigation
   expect(getComputedStyle(screen.getByRole("button", { name: "Cancel" }).element()).direction).toBe(
     "ltr",
   );
+  // The hide control sits in the same LTR navigation cluster, after "next", so an RTL
+  // question never mirrors the chevrons or the collapse affordance.
+  const hide = screen.getByRole("button", { name: "Hide question" }).element();
+  expect(getComputedStyle(hide).direction).toBe("ltr");
+  expect(hide.getBoundingClientRect().left).toBeGreaterThan(next.getBoundingClientRect().left);
 
   await screen.rerender(
     <ComposerPendingUserInputPanel

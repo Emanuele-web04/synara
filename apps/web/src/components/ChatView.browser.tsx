@@ -5360,7 +5360,9 @@ describe("ChatView transcript geometry (full app)", () => {
     const question = {
       id: "question",
       header: "Question 1",
-      question: "Which direction should the migration take?",
+      // Provider-authored RTL text: the card and the hidden capsule must both resolve
+      // direction from the content, not from the app's LTR shell.
+      question: "في أي اتجاه يجب أن تسير الهجرة؟",
       multiSelect: true,
       options: [
         { label: "Choice 1", description: "Forward" },
@@ -5418,6 +5420,7 @@ describe("ChatView transcript geometry (full app)", () => {
     try {
       setThreadDetailResumeCursor(THREAD_ID, snapshot.snapshotSequence);
       await expect.element(page.getByText(question.question)).toBeVisible();
+      expect(getComputedStyle(page.getByText(question.question).element()).direction).toBe("rtl");
       await page.getByRole("button", { name: /Choice 1/ }).click();
       const draftAnswers = () =>
         useComposerDraftStore.getState().draftsByThreadId[THREAD_ID]?.pendingUserInputDrafts?.[
@@ -5437,6 +5440,12 @@ describe("ChatView transcript geometry (full app)", () => {
         .not.toBeInTheDocument();
       await expect.element(page.getByRole("button", { name: /Choice 1/ })).not.toBeInTheDocument();
       await expect.element(page.getByRole("button", { name: "Show question" })).toBeVisible();
+      // The capsule keeps the app's LTR chrome while its label follows the Arabic
+      // question, so the truncation ellipsis lands on the label's logical end.
+      const capsule = page.getByTestId("composer-pending-question-capsule").element();
+      expect(getComputedStyle(capsule).direction).toBe("ltr");
+      expect(getComputedStyle(capsule.querySelector('span[dir="auto"]')!).direction).toBe("rtl");
+      expect(capsule.textContent).toContain(question.question);
       expect(dispatchCommand).not.toHaveBeenCalled();
       expect(draftAnswers()).toEqual({
         question: { customAnswer: "", selectedOptionLabels: ["Choice 1"] },

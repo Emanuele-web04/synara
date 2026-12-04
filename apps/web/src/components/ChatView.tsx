@@ -6569,6 +6569,7 @@ export default function ChatView({
                   onClick={() => setCollapsedPendingUserInputKey(null)}
                   ariaLabel={t("chat:composerPendingUserInputPanel_showQuestion")}
                   title={activePendingQuestion?.question}
+                  contentDir="auto"
                   testId="composer-pending-question-capsule"
                 >
                   {activePendingQuestion?.question ??
