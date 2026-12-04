@@ -726,7 +726,7 @@ still use the native task-list tools keep working as before.
 
 Claude Code keeps [Artifacts](https://code.claude.com/docs/en/artifacts) off by default for Agent
 SDK sessions, so `/design` and `/slides` cannot publish until the host opts in. Turn on **Settings →
-Providers → Claude → Artifacts, /design and /slides** and start a new session; Synara then launches
+Providers → Claude → Artifacts and /slides** and start a new session; Synara then launches
 Claude with `CLAUDE_CODE_ARTIFACT=1`. Claude's own requirements still apply: a claude.ai login on a
 Pro, Max, Team, or Enterprise plan, Claude Code 2.1.234 or later, and an organization policy that
 allows Artifacts. While Artifacts are off or unavailable, the composer marks both commands with a
