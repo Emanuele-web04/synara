@@ -114,9 +114,12 @@ describe("dispatchThreadQuickReview", () => {
       threadId: nextThreadId,
       projectId: sourceThread.projectId,
       title: "Review: Fix the parser",
-      modelSelection: sourceThread.modelSelection,
-      runtimeMode: sourceThread.runtimeMode,
-      interactionMode: sourceThread.interactionMode,
+      modelSelection: {
+        ...sourceThread.modelSelection,
+        options: { agentType: "review" },
+      },
+      runtimeMode: "approval-required",
+      interactionMode: "default",
       envMode: "worktree",
       branch: "synara/fix-parser",
       worktreePath: "/tmp/project/.worktrees/fix-parser",
@@ -130,10 +133,36 @@ describe("dispatchThreadQuickReview", () => {
     expect(turnCommand).toMatchObject({
       type: "thread.turn.start",
       threadId: nextThreadId,
-      runtimeMode: sourceThread.runtimeMode,
-      interactionMode: sourceThread.interactionMode,
+      runtimeMode: "approval-required",
+      interactionMode: "default",
     });
     expect((turnCommand.message as { text: string }).text).toBe(QUICK_REVIEW_PROMPT);
+  });
+
+  it("does not inherit full-access or plan interaction mode from the source thread", async () => {
+    const { api, dispatchCommand } = makeApi();
+    const sourceThread = makeSourceThread({
+      runtimeMode: "full-access",
+      interactionMode: "plan",
+      modelSelection: {
+        provider: "devin",
+        instanceId: "devin",
+        model: "devin",
+        options: { speed: "ultrafast" },
+      },
+    });
+
+    await dispatchThreadQuickReview({ api, sourceThread });
+
+    const createCommand = dispatchCommand.mock.calls[0]?.[0] as Record<string, unknown>;
+    const turnCommand = dispatchCommand.mock.calls[1]?.[0] as Record<string, unknown>;
+    expect(createCommand.runtimeMode).toBe("approval-required");
+    expect(createCommand.interactionMode).toBe("default");
+    expect(turnCommand.runtimeMode).toBe("approval-required");
+    expect(turnCommand.interactionMode).toBe("default");
+    expect(createCommand.modelSelection).toMatchObject({
+      options: { speed: "ultrafast", agentType: "review" },
+    });
   });
 
   it("derives the worktree env mode from the worktree path when the source has none recorded", async () => {

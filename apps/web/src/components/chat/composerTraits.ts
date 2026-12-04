@@ -12,6 +12,7 @@ import {
 import {
   currentDevinPairing,
   DEVIN_SPEED_VALUES,
+  DEVIN_THOUGHT_LEVEL_VALUES,
   devinPairingDisplayLabel,
   devinPairingLegacySpeed,
   getDevinPairingModel,
@@ -245,7 +246,7 @@ export function getComposerTraitSelection(
   const thinkingDescriptor = asBooleanDescriptor(
     descriptors.find((descriptor) => descriptor.id === "thinking"),
   );
-  const effortLevels = selectOptions(primarySelectDescriptor);
+  const discoveredEffortLevels = selectOptions(primarySelectDescriptor);
   const contextWindowOptions = selectOptions(contextWindowDescriptor);
   const defaultEffort =
     primarySelectDescriptor?.options.find((option) => option.isDefault)?.id ??
@@ -306,6 +307,34 @@ export function getComposerTraitSelection(
   const persistedLegacyEffort =
     typeof persistedLegacyEffortRaw === "string" ? trimOrNull(persistedLegacyEffortRaw) : null;
   const legacyPairingEffort = legacyPairingVariant?.parts.effort;
+  const pairingLead = pairingSelection?.parts.lead;
+  const pairingSupportedThoughtLevels = new Set(
+    pairing && pairingLead
+      ? pairing.variants
+          .filter(
+            (variant) =>
+              variant.parts.lead === pairingLead && isDevinThoughtLevel(variant.parts.effort),
+          )
+          .map((variant) => variant.parts.effort)
+      : [],
+  );
+  const pairingThoughtLevels = pairing
+    ? DEVIN_THOUGHT_LEVEL_VALUES.filter((value) => pairingSupportedThoughtLevels.has(value)).map(
+        (value) =>
+          discoveredEffortLevels.find((option) => option.value === value) ?? {
+            value,
+            label:
+              value === "xhigh"
+                ? translate("chat:effortExtraHigh")
+                : value === "none"
+                  ? translate("chat:none")
+                  : value === "minimal"
+                    ? translate("chat:effortMinimal")
+                    : `${value.charAt(0).toUpperCase()}${value.slice(1)}`,
+          },
+      )
+    : [];
+  const canonicalPairingEffort = pairingSelection?.parts.effort;
   const pairingThoughtLevel = pairing
     ? persistedThoughtLevel && isDevinThoughtLevel(persistedThoughtLevel)
       ? persistedThoughtLevel
@@ -313,7 +342,9 @@ export function getComposerTraitSelection(
         ? persistedLegacyEffort
         : legacyPairingEffort && isDevinThoughtLevel(legacyPairingEffort)
           ? legacyPairingEffort
-          : effort
+          : canonicalPairingEffort && isDevinThoughtLevel(canonicalPairingEffort)
+            ? canonicalPairingEffort
+            : effort
     : null;
   const persistedSpeedRaw = (modelOptions as Record<string, unknown> | null | undefined)?.speed;
   const persistedSpeed =
@@ -360,7 +391,8 @@ export function getComposerTraitSelection(
     promptInjectedValues,
     defaultEffort,
     effort,
-    effortLevels,
+    effortLevels: pairing ? pairingThoughtLevels : discoveredEffortLevels,
+    pairingThoughtLevels,
     thinkingEnabled,
     fastModeEnabled,
     supportsUltrafastMode,

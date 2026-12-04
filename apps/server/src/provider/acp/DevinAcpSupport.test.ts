@@ -565,9 +565,9 @@ describe("buildDevinAcpSpawnInput", () => {
       {},
     );
 
-    expect(configured.env).toMatchObject({ DEVIN_SANDBOX: "1", DEVIN_VERBOSITY: "3" });
+    expect(configured.env).toMatchObject({ DEVIN_SANDBOX: "true", DEVIN_VERBOSITY: "3" });
     expect(unconfigured.env).toBeDefined();
-    expect(unconfigured.env!.DEVIN_SANDBOX).toBeUndefined();
+    expect(unconfigured.env!.DEVIN_SANDBOX).toBe("false");
     expect(unconfigured.env!.DEVIN_VERBOSITY).toBeUndefined();
   });
 

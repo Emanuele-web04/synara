@@ -494,7 +494,9 @@ export function buildDevinAcpSpawnInput(
     ...(apiServerUrl ? { WINDSURF_API_SERVER_URL: apiServerUrl } : {}),
     // `devin acp` accepts neither `--sandbox` nor `--verbosity`; the CLI reads
     // both from the environment.
-    ...(devinSettings?.sandbox === true ? { DEVIN_SANDBOX: "1" } : {}),
+    ...(devinSettings?.sandbox !== undefined
+      ? { DEVIN_SANDBOX: devinSettings.sandbox ? "true" : "false" }
+      : {}),
     ...(devinSettings?.verbosity !== undefined
       ? { DEVIN_VERBOSITY: DEVIN_VERBOSITY_LEVELS[devinSettings.verbosity] ?? "1" }
       : {}),

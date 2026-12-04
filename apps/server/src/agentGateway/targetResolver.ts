@@ -259,6 +259,7 @@ const PROVIDER_TARGET_OPTION_RULES = {
   devin: defineProviderOptionConfig<"devin">({
     primaryOptionKey: "modelVariant",
     options: {
+      agentType: providerOptionRule("string", ["default", "review", "codemap", "summarizer"]),
       fastMode: providerOptionRule("boolean", [], "model-discovery", {
         advertised: false,
         validation: { kind: "boolean-capability", capability: "supportsFastMode" },

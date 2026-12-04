@@ -167,6 +167,9 @@ export const DroidModelOptions = Schema.Struct({
 export type DroidModelOptions = typeof DroidModelOptions.Type;
 
 export const DevinModelOptions = Schema.Struct({
+  // Per-thread specialized worker. Unlike instance start options, this is safe for
+  // callers such as Quick Review to select without exposing process or environment policy.
+  agentType: Schema.optional(Schema.Literals(["default", "review", "codemap", "summarizer"])),
   reasoningEffort: Schema.optional(TrimmedNonEmptyString),
   fastMode: Schema.optional(Schema.Boolean),
   thinking: Schema.optional(Schema.Boolean),

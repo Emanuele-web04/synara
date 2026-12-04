@@ -55,7 +55,15 @@ const PAIRING_SPEED_LABELS: Readonly<Record<DevinPairingSpeed, string>> = {
 };
 
 /** ACP config values Devin currently advertises for its independent thought-level axis. */
-export const DEVIN_THOUGHT_LEVEL_VALUES = ["low", "medium", "high", "xhigh", "max"] as const;
+export const DEVIN_THOUGHT_LEVEL_VALUES = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const;
 /** ACP config values Devin currently advertises for its independent speed axis. */
 export const DEVIN_SPEED_VALUES = ["standard", "ultrafast"] as const;
 

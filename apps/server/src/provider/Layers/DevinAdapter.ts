@@ -45,6 +45,8 @@ import {
 import {
   DEVIN_SPEED_VALUES,
   DEVIN_THOUGHT_LEVEL_VALUES,
+  devinPairingLegacySpeed,
+  getDevinPairingModel,
   isDevinThoughtLevel,
   resolveCanonicalDevinPairingVariant,
 } from "@synara/shared/devinFusionPairing";
@@ -480,6 +482,9 @@ interface DevinSessionContext extends SynaraHarnessPolicyDeliveryState {
   // after pruning so only one previous turn's mappings survive.
   lastSettledTurnId: TurnId | undefined;
   lastPlanFingerprint: string | undefined;
+  // Nonempty file content observed before the active plan turn prompted. `null`
+  // means no readable prior plan; reused content is stale and must not be re-emitted.
+  turnStartPlanMarkdown: string | null | undefined;
   // Validated `cognition.ai/planFilePath` captured from session setup metadata.
   // Devin's harness maintains the plan markdown at this path during plan-mode
   // turns; the file is the primary proposed-plan source at turn settle.
@@ -816,7 +821,7 @@ function readDevinProviderStartOptions(providerOptions: unknown):
     permissionMode === "dangerous"
       ? { permissionMode }
       : {}),
-    ...(devin.sandbox === true ? { sandbox: true } : {}),
+    ...(typeof devin.sandbox === "boolean" ? { sandbox: devin.sandbox } : {}),
     ...(refusalFallback && refusalFallback.length > 0 ? { refusalFallback } : {}),
     ...(verbosity === "quiet" ||
     verbosity === "compact" ||
@@ -1457,14 +1462,12 @@ export function mergeDevinModelDescriptors(
                   id: "thought_level",
                   label: "Thinking",
                   type: "select" as const,
-                  currentValue: "max",
                   options: DEVIN_THOUGHT_LEVEL_VALUES.map((value) => ({
                     id: value,
                     label:
                       value === "xhigh"
                         ? "Extra High"
                         : `${value.charAt(0).toUpperCase()}${value.slice(1)}`,
-                    ...(value === "max" ? { isDefault: true as const } : {}),
                   })),
                 },
                 {
@@ -1594,6 +1597,177 @@ function buildDevinPromptParts(input: {
 // through the shared resolver. Concrete variants, selection slugs, and explicit
 // config remain candidates; reasoning-effort labels are never used as model
 // identifiers.
+const DEVIN_LEGACY_SPEED_SUFFIXES = ["ultrafast", "lightning", "priority", "fast"] as const;
+const DEVIN_LEGACY_EFFORT_SUFFIXES = [
+  "minimal",
+  "medium",
+  "xhigh",
+  "high",
+  "low",
+  "none",
+  "max",
+] as const;
+
+function stripDevinLegacyModelUid(uid: string):
+  | {
+      readonly family: string;
+      readonly effort?: string;
+      readonly fastMode?: boolean;
+      readonly thinking?: boolean;
+    }
+  | undefined {
+  let core = uid.trim().replaceAll(".", "-");
+  if (!core) return undefined;
+  let fastMode: boolean | undefined;
+  let thinking: boolean | undefined;
+  let effort: string | undefined;
+
+  for (const suffix of DEVIN_LEGACY_SPEED_SUFFIXES) {
+    const tail = `-${suffix}`;
+    if (core.endsWith(tail) && core.length > tail.length) {
+      core = core.slice(0, -tail.length);
+      fastMode = true;
+      break;
+    }
+  }
+  if (core.endsWith("-thinking") && core.length > "-thinking".length) {
+    core = core.slice(0, -"-thinking".length);
+    thinking = true;
+  }
+  for (const candidate of DEVIN_LEGACY_EFFORT_SUFFIXES) {
+    const tail = `-${candidate}`;
+    if (core.endsWith(tail) && core.length > tail.length) {
+      core = core.slice(0, -tail.length);
+      effort = candidate;
+      break;
+    }
+  }
+  if (core === uid.trim().replaceAll(".", "-")) return undefined;
+  return {
+    family: core,
+    ...(effort !== undefined ? { effort } : {}),
+    ...(fastMode !== undefined ? { fastMode } : {}),
+    ...(thinking !== undefined ? { thinking } : {}),
+  };
+}
+
+function liveDevinPairingModel(
+  enumValues: ReadonlyArray<string>,
+  additionalUids: ReadonlyArray<string> = [],
+): ProviderModelDescriptor {
+  return {
+    slug: "fusion",
+    name: "Fusion",
+    modelVariants: [...enumValues, ...additionalUids].map((model) => ({ model })),
+  };
+}
+
+function liveEnumFamilyUid(
+  enumValues: ReadonlyArray<string>,
+  uidFamily: string,
+): string | undefined {
+  if (enumValues.includes(uidFamily)) return uidFamily;
+  const mediumUid = `${uidFamily}-medium`;
+  if (enumValues.includes(mediumUid)) return mediumUid;
+  return enumValues
+    .filter((value) => value.startsWith(`${uidFamily}-`))
+    .sort((left, right) => left.length - right.length)[0];
+}
+
+/**
+ * Migrates legacy discovery-matrix selections onto Devin's current live model+config
+ * axes. The input selection is never mutated: embedded fusion/matrix effort and speed
+ * become explicit config-axis values only when the user has not already supplied them.
+ */
+export function normalizeDevinLiveSessionSelection(input: {
+  readonly enumValues: ReadonlyArray<string>;
+  readonly selection: { readonly model: string; readonly options?: DevinModelOptions | undefined };
+}): { readonly model: string; readonly options?: DevinModelOptions | undefined } {
+  const { enumValues, selection } = input;
+  const options = selection.options;
+  let model = selection.model;
+  let modelVariant = trimOrNull(options?.modelVariant);
+  let reasoningEffort = trimOrNull(options?.reasoningEffort);
+  let thoughtLevel = trimOrNull(options?.thought_level);
+  let speed = trimOrNull(options?.speed);
+  let fastMode = options?.fastMode;
+  let thinking = options?.thinking;
+
+  const inheritLegacyParts = (parts: {
+    readonly effort?: string | undefined;
+    readonly fastMode?: boolean | undefined;
+    readonly thinking?: boolean | undefined;
+  }) => {
+    if (
+      thoughtLevel === null &&
+      reasoningEffort === null &&
+      parts.effort !== undefined &&
+      isDevinThoughtLevel(parts.effort)
+    ) {
+      reasoningEffort = parts.effort;
+    }
+    if (speed === null && fastMode === undefined && parts.fastMode === true) {
+      fastMode = true;
+    }
+    if (thinking === undefined && parts.thinking !== undefined) thinking = parts.thinking;
+  };
+
+  if (modelVariant?.includes("-sidekick-")) {
+    const runtimeModel = liveDevinPairingModel(enumValues, [modelVariant]);
+    const pairing = getDevinPairingModel(runtimeModel);
+    const raw = pairing?.variants.find((variant) => variant.uid === modelVariant);
+    const canonical = resolveCanonicalDevinPairingVariant(runtimeModel, modelVariant);
+    if (canonical !== undefined) modelVariant = canonical;
+    if (raw && raw.canonical !== true) {
+      if (
+        thoughtLevel === null &&
+        reasoningEffort === null &&
+        isDevinThoughtLevel(raw.parts.effort)
+      ) {
+        reasoningEffort = raw.parts.effort;
+      }
+      if (speed === null && fastMode === undefined) {
+        speed = devinPairingLegacySpeed(raw.parts);
+      }
+    }
+  } else if (modelVariant !== null && !enumValues.includes(modelVariant)) {
+    const legacy = stripDevinLegacyModelUid(modelVariant);
+    if (legacy) inheritLegacyParts(legacy);
+  }
+
+  const uidModel = model.replaceAll(".", "-");
+  if (!enumValues.includes(uidModel)) {
+    const legacy = stripDevinLegacyModelUid(model);
+    if (legacy && liveEnumFamilyUid(enumValues, legacy.family) !== undefined) {
+      model = legacy.family;
+      inheritLegacyParts(legacy);
+    }
+  }
+
+  return {
+    model,
+    ...(options !== undefined ||
+    modelVariant !== null ||
+    reasoningEffort !== null ||
+    thoughtLevel !== null ||
+    speed !== null ||
+    fastMode !== undefined ||
+    thinking !== undefined
+      ? {
+          options: {
+            ...options,
+            ...(modelVariant !== null ? { modelVariant } : {}),
+            ...(reasoningEffort !== null ? { reasoningEffort } : {}),
+            ...(thoughtLevel !== null ? { thought_level: thoughtLevel } : {}),
+            ...(speed !== null ? { speed } : {}),
+            ...(fastMode !== undefined ? { fastMode } : {}),
+            ...(thinking !== undefined ? { thinking } : {}),
+          },
+        }
+      : {}),
+  };
+}
+
 // The live session's `model` config enum is authoritative for in-session
 // switches and it is NOT composable by rule: most families carry exactly one
 // entry ('swe-2-1-medium'), some are bare ('glm-5-2'), some bake a tier
@@ -1607,26 +1781,26 @@ export function resolveDevinLiveSessionModelUid(input: {
   const { enumValues, selection } = input;
   if (enumValues.length === 0) return undefined;
   const explicitVariant = trimOrNull(selection.options?.modelVariant);
+  if (explicitVariant !== null && explicitVariant.includes("-sidekick-")) {
+    const canonical = resolveCanonicalDevinPairingVariant(
+      liveDevinPairingModel(enumValues, [explicitVariant]),
+      explicitVariant,
+    );
+    // Fusion family fallback is never safe: every value names a different
+    // lead+sidekick pair, so an unmigratable pin must fail rather than run the
+    // wrong agents.
+    return canonical !== undefined && enumValues.includes(canonical) ? canonical : undefined;
+  }
   if (explicitVariant !== null && enumValues.includes(explicitVariant)) {
     return explicitVariant;
   }
   // Canonical slugs keep dots in the version position ('swe-2.1',
   // 'gpt-5.6-sol'); enum uids are dash-only ('swe-2-1-medium').
   const uidFamily = selection.model.replaceAll(".", "-");
-  if (enumValues.includes(uidFamily)) {
-    return uidFamily;
-  }
-  const mediumUid = `${uidFamily}-medium`;
-  if (enumValues.includes(mediumUid)) {
-    return mediumUid;
-  }
-  // Remaining family members share the '<family>-' prefix. Shorter uids are
-  // the base variants of the family itself; longer ones belong to deeper
-  // sub-families ('swe-2-flash-…' is not a variant of plain 'swe-2').
-  const candidates = enumValues
-    .filter((value) => value.startsWith(`${uidFamily}-`))
-    .sort((left, right) => left.length - right.length);
-  return candidates[0];
+  const direct = liveEnumFamilyUid(enumValues, uidFamily);
+  if (direct !== undefined) return direct;
+  const legacy = stripDevinLegacyModelUid(selection.model);
+  return legacy ? liveEnumFamilyUid(enumValues, legacy.family) : undefined;
 }
 
 export function resolveDevinStartModel<E, R>(input: {
@@ -1760,7 +1934,13 @@ export function applyDevinModelConfigOptions(input: {
     const explicitThoughtLevel =
       trimOrNull(input.options?.thought_level) ??
       (legacyEffort !== null && isDevinThoughtLevel(legacyEffort) ? legacyEffort : null);
-    const explicitSpeed = trimOrNull(input.options?.speed);
+    const explicitSpeed =
+      trimOrNull(input.options?.speed) ??
+      (input.options?.fastMode === true
+        ? "ultrafast"
+        : input.options?.fastMode === false
+          ? "standard"
+          : null);
     const desired = [
       ["thought_level", explicitThoughtLevel],
       ["speed", explicitSpeed],
@@ -2221,7 +2401,11 @@ export function makeDevinAdapter(
         if (ctx.planFilePath !== undefined) {
           const fileResult = yield* readDevinPlanFile(ctx.planFilePath);
           fileReadStatus = fileResult.status;
-          if (fileResult.status === "ok" && fileResult.planMarkdown.trim().length > 0) {
+          if (
+            fileResult.status === "ok" &&
+            fileResult.planMarkdown.trim().length > 0 &&
+            fileResult.planMarkdown !== ctx.turnStartPlanMarkdown
+          ) {
             planMarkdown = fileResult.planMarkdown;
             source = "file";
           }
@@ -2906,9 +3090,11 @@ export function makeDevinAdapter(
             ...(providerDevinOptions?.processModel !== undefined
               ? { processModel: providerDevinOptions.processModel }
               : {}),
-            ...(providerDevinOptions?.agentType !== undefined
-              ? { agentType: providerDevinOptions.agentType }
-              : {}),
+            ...(devinModelSelection?.options?.agentType !== undefined
+              ? { agentType: devinModelSelection.options.agentType }
+              : providerDevinOptions?.agentType !== undefined
+                ? { agentType: providerDevinOptions.agentType }
+                : {}),
             ...(providerDevinOptions?.sandbox === true ? { sandbox: true } : {}),
             ...(providerDevinOptions?.refusalFallback !== undefined
               ? { refusalFallback: providerDevinOptions.refusalFallback }
@@ -3383,6 +3569,7 @@ export function makeDevinAdapter(
             activePromptResolved: false,
             lastSettledTurnId: undefined,
             lastPlanFingerprint: undefined,
+            turnStartPlanMarkdown: undefined,
             planFilePath: readDevinPlanFilePathFromSessionMeta(started.sessionSetupResult._meta),
             activePlanResponseText: "",
             activeNativeModel: nativeModel,
@@ -4434,11 +4621,18 @@ export function makeDevinAdapter(
           const liveModelOption = liveConfigOptions.find((candidate) => candidate.id === "model");
           const liveEnumValues =
             liveModelOption !== undefined ? collectSessionConfigOptionValues(liveModelOption) : [];
+          const effectiveTurnModelSelection =
+            liveEnumValues.length > 0
+              ? normalizeDevinLiveSessionSelection({
+                  enumValues: liveEnumValues,
+                  selection: turnModelSelection,
+                })
+              : turnModelSelection;
           const liveResolved =
             liveEnumValues.length > 0
               ? resolveDevinLiveSessionModelUid({
                   enumValues: liveEnumValues,
-                  selection: turnModelSelection,
+                  selection: effectiveTurnModelSelection,
                 })
               : undefined;
           if (liveEnumValues.length > 0 && liveResolved === undefined) {
@@ -4452,7 +4646,7 @@ export function makeDevinAdapter(
             liveResolved ??
             (yield* resolveDevinStartModel({
               explicitModel: undefined,
-              modelSelection: turnModelSelection,
+              modelSelection: effectiveTurnModelSelection,
               discoverModels: () =>
                 discoverDevinModels(ctx.discoveryBinaryPath, {
                   ...(ctx.session.providerInstanceId
@@ -4486,7 +4680,7 @@ export function makeDevinAdapter(
           }
           yield* applyDevinModelConfigOptions({
             runtime: ctx.acp,
-            options: turnModelSelection.options,
+            options: effectiveTurnModelSelection.options,
             operation: "sendTurn",
           });
         }
@@ -4602,6 +4796,12 @@ export function makeDevinAdapter(
           if (!retainedPolicyTurns.has(id)) ctx.turnInteractionModes.delete(id);
         ctx.turnInteractionModes.set(turnId, interactionMode);
         ctx.activeInteractionMode = interactionMode;
+        const turnStartPlanFile =
+          interactionMode === "plan" && ctx.planFilePath !== undefined
+            ? yield* readDevinPlanFile(ctx.planFilePath)
+            : undefined;
+        ctx.turnStartPlanMarkdown =
+          turnStartPlanFile?.status === "ok" ? turnStartPlanFile.planMarkdown : null;
         ctx.lastPlanFingerprint = undefined;
         ctx.activePlanResponseText = "";
         ctx.lastTurnActivityAt = Date.now();

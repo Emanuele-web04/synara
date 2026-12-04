@@ -50,6 +50,7 @@ import {
   makeCachedDevinModelDiscovery,
   mergeDevinModelDescriptors,
   makeDevinAdapterLive,
+  normalizeDevinLiveSessionSelection,
   parseDevinCliModelList,
   pruneDevinToolCallTurnIds,
   resolveDevinAdapterTimeouts,
@@ -2406,6 +2407,7 @@ describe("resolveDevinLiveSessionModelUid", () => {
     "glm-5-2",
     "kimi-k2-6",
     "fusion-claude-opus-5-5-medium-sidekick-swe-2-1-medium",
+    "fusion-gpt-6-2-astra-high-sidekick-gpt-6-luna-high",
   ];
 
   it("resolves a sparse selection to the family's -medium enum entry", () => {
@@ -2488,6 +2490,59 @@ describe("resolveDevinLiveSessionModelUid", () => {
         },
       }),
     ).toBe("fusion-claude-opus-5-5-medium-sidekick-swe-2-1-medium");
+  });
+
+  it("canonicalizes a legacy fusion matrix pin instead of falling back to another pairing", () => {
+    const selection = normalizeDevinLiveSessionSelection({
+      enumValues: LIVE_ENUM,
+      selection: {
+        model: "fusion",
+        options: {
+          modelVariant: "fusion-gpt-6-2-astra-high-fast-sidekick-gpt-6-luna-high",
+        },
+      },
+    });
+
+    expect(selection).toEqual({
+      model: "fusion",
+      options: {
+        modelVariant: "fusion-gpt-6-2-astra-high-sidekick-gpt-6-luna-high",
+        reasoningEffort: "high",
+        speed: "ultrafast",
+      },
+    });
+    expect(resolveDevinLiveSessionModelUid({ enumValues: LIVE_ENUM, selection })).toBe(
+      "fusion-gpt-6-2-astra-high-sidekick-gpt-6-luna-high",
+    );
+  });
+
+  it("fails closed for a fusion pin whose pair is absent instead of choosing another pair", () => {
+    expect(
+      resolveDevinLiveSessionModelUid({
+        enumValues: LIVE_ENUM,
+        selection: {
+          model: "fusion",
+          options: {
+            modelVariant: "fusion-claude-fable-5-2-medium-fast-sidekick-gpt-6-luna-high",
+          },
+        },
+      }),
+    ).toBeUndefined();
+  });
+
+  it("resolves a concrete legacy model id to its live family uid", () => {
+    const selection = normalizeDevinLiveSessionSelection({
+      enumValues: LIVE_ENUM,
+      selection: { model: "gpt-5.6-sol-low-priority" },
+    });
+
+    expect(selection).toEqual({
+      model: "gpt-5-6-sol",
+      options: { reasoningEffort: "low", fastMode: true },
+    });
+    expect(resolveDevinLiveSessionModelUid({ enumValues: LIVE_ENUM, selection })).toBe(
+      "gpt-5-6-sol-medium",
+    );
   });
 
   it("returns undefined for a family the session does not offer", () => {
@@ -6036,6 +6091,44 @@ describe("Devin independent model config axes", () => {
       }),
     );
     expect(writes).toEqual([["thought_level", "high"]]);
+  });
+
+  it("maps legacy fastMode onto the independent speed axis", async () => {
+    const writes: Array<[string, string]> = [];
+    const runtime = {
+      getConfigOptions: Effect.succeed([
+        {
+          id: "speed",
+          type: "select",
+          currentValue: "standard",
+          options: [{ value: "standard" }, { value: "ultrafast" }],
+        },
+      ] as never),
+      setConfigOption: (configId: string, value: string) =>
+        Effect.sync(() => {
+          writes.push([configId, value]);
+          return { configOptions: [] };
+        }),
+    } as never;
+
+    await Effect.runPromise(
+      applyDevinModelConfigOptions({
+        runtime,
+        options: { fastMode: true },
+        operation: "test",
+      }),
+    );
+    expect(writes).toEqual([["speed", "ultrafast"]]);
+
+    writes.length = 0;
+    await Effect.runPromise(
+      applyDevinModelConfigOptions({
+        runtime,
+        options: { fastMode: false },
+        operation: "test",
+      }),
+    );
+    expect(writes).toEqual([["speed", "standard"]]);
   });
 
   it("rejects values the live session does not advertise", async () => {

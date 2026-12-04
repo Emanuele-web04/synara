@@ -74,6 +74,18 @@ export async function dispatchThreadQuickReview(input: {
     associatedWorktreeRef: sourceThread.associatedWorktreeRef,
   });
 
+  const sourceModelSelection = sourceThread.modelSelection;
+  if (sourceModelSelection.provider !== "devin") {
+    throw new Error("Quick Review is available only for Devin threads.");
+  }
+  const reviewModelSelection = {
+    ...sourceModelSelection,
+    options: {
+      ...sourceModelSelection.options,
+      agentType: "review" as const,
+    },
+  };
+
   const promotion = await promoteThreadCreate(
     {
       type: "thread.create",
@@ -81,9 +93,9 @@ export async function dispatchThreadQuickReview(input: {
       threadId: nextThreadId,
       projectId: sourceThread.projectId,
       title: buildQuickReviewThreadTitle(sourceThread),
-      modelSelection: sourceThread.modelSelection,
-      runtimeMode: sourceThread.runtimeMode,
-      interactionMode: sourceThread.interactionMode,
+      modelSelection: reviewModelSelection,
+      runtimeMode: "approval-required",
+      interactionMode: "default",
       envMode: sourceThread.envMode ?? (sourceThread.worktreePath ? "worktree" : "local"),
       branch: sourceThread.branch,
       worktreePath: sourceThread.worktreePath,
@@ -108,8 +120,8 @@ export async function dispatchThreadQuickReview(input: {
       text: QUICK_REVIEW_PROMPT,
       attachments: [],
     },
-    runtimeMode: sourceThread.runtimeMode,
-    interactionMode: sourceThread.interactionMode,
+    runtimeMode: "approval-required",
+    interactionMode: "default",
     createdAt: new Date().toISOString(),
   });
   return nextThreadId;

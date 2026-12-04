@@ -428,6 +428,32 @@ describe("Devin Fusion pairing traits", () => {
     expect(resolveComposerTraitStatusLabel(selection)).toBe("Claude Opus 5.5 + SWE-2 Medium");
   });
 
+  it("uses the selected lead's canonical effort as the unedited thought-level default", () => {
+    const selection = getComposerTraitSelection(
+      "devin",
+      "fusion",
+      "",
+      {
+        modelVariant: "fusion-claude-opus-5-5-medium-sidekick-swe-2-medium",
+      },
+      runtimeModel,
+    );
+    expect(selection.pairingThoughtLevel).toBe("medium");
+  });
+
+  it("offers only thought levels represented by the selected lead's variants", () => {
+    const selection = getComposerTraitSelection(
+      "devin",
+      "fusion",
+      "",
+      {
+        modelVariant: "fusion-claude-opus-5-5-medium-sidekick-swe-2-medium",
+      },
+      runtimeModel,
+    );
+    expect(selection.effortLevels.map((level) => level.value)).toEqual(["medium", "high"]);
+  });
+
   it("migrates legacy matrix traits onto independent config axes", () => {
     const selection = getComposerTraitSelection(
       "devin",
