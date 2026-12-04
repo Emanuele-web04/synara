@@ -105,13 +105,16 @@ function BotChoiceCard({
       ) : null}
       {pair ? (
         <Pair buttons={rows} disabled={pending !== null} onPick={pick} />
-      ) : rows.length > 0 ? (
-        <ChoiceRows rows={rows} open={open} disabled={pending !== null} onPick={pick} />
-      ) : chosen ? (
+      ) : chosen !== null ? (
+        // Answered: one quiet confirmation line reads as done. Rendering the pick as a
+        // disabled button instead looked exactly like the unanswered card, so a created
+        // bot left the user guessing whether anything had happened.
         <p className="choice__chosen">
           <Icon name="check" size="sm" />
           {chosen.label}
         </p>
+      ) : rows.length > 0 ? (
+        <ChoiceRows rows={rows} open={open} disabled={pending !== null} onPick={pick} />
       ) : null}
     </div>
   );
