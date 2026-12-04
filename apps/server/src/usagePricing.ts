@@ -154,8 +154,16 @@ export function lookupRate(table: RateTable, model: string): ModelRate | null {
   const bracket = key.indexOf("[");
   if (bracket !== -1) key = key.slice(0, bracket);
   if (!key || UNPRICEABLE.has(bareName(key))) return null;
-  // A dated snapshot (`…-20260101`) falls back to the undated name.
-  return table.get(key) ?? table.get(key.replace(/-\d{8}$/u, "")) ?? null;
+  // A dated snapshot (`…-20260101`) falls back to the undated name. A Gemini model
+  // that resellers list at different prices has no bare name; it takes the price of
+  // Google's own API (LiteLLM's `gemini/` entries).
+  const undated = key.replace(/-\d{8}$/u, "");
+  return (
+    table.get(key) ??
+    table.get(undated) ??
+    (undated.startsWith("gemini-") ? table.get(`gemini/${undated}`) : undefined) ??
+    null
+  );
 }
 
 /** The tokens at list price, or null when the model has no price. */
@@ -180,7 +188,7 @@ export function priceTranscriptUsage(
   usage: TranscriptUsageRecord,
 ): number | null {
   if (usage.reportedCostUsd !== null) return usage.reportedCostUsd;
-  const rate = lookupRate(table, usage.model);
+  const rate = lookupRate(table, usage.priceModel ?? usage.model);
   if (!rate) return null;
   const prompt = transcriptPromptTokens(usage.tokens);
   let rates: Rates = rate;

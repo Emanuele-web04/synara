@@ -67,7 +67,7 @@ describe("UsageAnalyticsPanel", () => {
     expect(markup).toContain("This Device");
     expect(markup).not.toContain("This Mac");
     expect(markup).toContain(
-      "Chats in Synara and Claude Code or Codex sessions on this device show up here.",
+      "Chats in Synara and Claude Code, Codex or Antigravity sessions on this device show up here.",
     );
   });
 
@@ -122,6 +122,44 @@ describe("UsageAnalyticsPanel", () => {
     expect(markup).not.toContain("on this Mac");
   });
 
+  it("keeps a provider whose tokens have no price in the cost view", () => {
+    const window = defaultWindow();
+    const activeHour = new Date(window.to.getTime() - 3_600_000).toISOString();
+    const tokens = (provider: "claudeAgent" | "antigravity", model: string, unpriced: number) => ({
+      hour: activeHour,
+      provider,
+      model,
+      projectId: null,
+      origin: null,
+      tokens: 1200,
+      cacheReadTokens: 0,
+      unpricedTokens: unpriced,
+      unsplitTokens: 0,
+    });
+
+    const markup = renderPanel(
+      "synara",
+      makeResult("synara", {
+        tokens: [tokens("claudeAgent", "claude-opus", 0), tokens("antigravity", "gemini-9", 1200)],
+        costs: [
+          {
+            hour: activeHour,
+            provider: "claudeAgent",
+            model: "claude-opus",
+            projectId: null,
+            source: "reported",
+            costUsd: 0.42,
+            turns: 1,
+          },
+        ],
+      }),
+    );
+
+    expect(markup).toContain("API cost");
+    expect(markup).toContain("No price");
+    expect(markup).toContain("Antigravity · no price");
+  });
+
   it("keeps This Mac copy on macOS platforms", () => {
     vi.stubGlobal("navigator", { platform: "MacIntel" });
 
@@ -130,7 +168,7 @@ describe("UsageAnalyticsPanel", () => {
     expect(markup).toContain("This Mac");
     expect(markup).not.toContain("This Device");
     expect(markup).toContain(
-      "Chats in Synara and Claude Code or Codex sessions on this Mac show up here.",
+      "Chats in Synara and Claude Code, Codex or Antigravity sessions on this Mac show up here.",
     );
   });
 });

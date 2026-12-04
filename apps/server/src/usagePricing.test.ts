@@ -45,6 +45,9 @@ const DOCUMENT = {
   "a/conflict": { input_cost_per_token: 1e-6, output_cost_per_token: 2e-6 },
   "b/conflict": { input_cost_per_token: 3e-6, output_cost_per_token: 4e-6 },
   "no-output": { input_cost_per_token: 1e-6 },
+  // Resellers list this model at their own prices, so it has no bare alias.
+  "gemini/gemini-4-argon": { input_cost_per_token: 4e-6, output_cost_per_token: 2e-5 },
+  "reseller/gemini-4-argon": { input_cost_per_token: 5e-6, output_cost_per_token: 2.5e-5 },
 };
 
 /** A document big enough to pass the loader's sanity check. */
@@ -94,6 +97,11 @@ describe("lookupRate", () => {
     expect(lookupRate(table, "Claude-Opus-5-5")).not.toBeNull();
     expect(lookupRate(table, "claude-opus-5-5[1m]")).not.toBeNull();
     expect(lookupRate(table, "claude-opus-5-5-20260301")).not.toBeNull();
+  });
+
+  it("prices a Gemini model without one agreed price at Google's own API price", () => {
+    expect(table.has("gemini-4-argon")).toBe(false);
+    expect(lookupRate(table, "gemini-4-argon")).toMatchObject({ input: 4e-6, output: 2e-5 });
   });
 
   it("never prices synthetic messages or bare family names", () => {
