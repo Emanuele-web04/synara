@@ -700,10 +700,7 @@ export type GitUnstageFilesInput = typeof GitUnstageFilesInput.Type;
  * Discard all working-tree and index changes for the given paths: tracked files go back
  * to HEAD, and paths that only exist in the index or the working tree are removed.
  */
-export const GitDiscardFilesInput = Schema.Struct({
-  cwd: TrimmedNonEmptyStringSchema,
-  paths: Schema.Array(TrimmedNonEmptyStringSchema).check(Schema.isMinLength(1)),
-});
+export const GitDiscardFilesInput = GitStageFilesInput;
 export type GitDiscardFilesInput = typeof GitDiscardFilesInput.Type;
 
 // RPC Results
