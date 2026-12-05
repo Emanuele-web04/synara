@@ -6300,6 +6300,28 @@ it.layer(TestLayer)("git integration", (it) => {
       }),
     );
 
+    it.effect("refuses to restore a file over a working-tree directory", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* initRepoWithCommit(tmp);
+        const core = yield* GitCore;
+        const filePath = path.join(tmp, "src");
+
+        yield* writeTextFile(filePath, "tracked file\n");
+        yield* git(tmp, ["add", "src"]);
+        yield* git(tmp, ["commit", "-m", "add src file"]);
+        // `git restore` would delete the directory and write the file in its place.
+        yield* Effect.promise(() => fs.rm(filePath));
+        yield* Effect.promise(() => fs.mkdir(filePath, { recursive: true }));
+        yield* writeTextFile(path.join(filePath, "inner.txt"), "inner\n");
+
+        const failed = yield* Effect.exit(core.discardFiles(tmp, ["src"]));
+
+        expect(Exit.isFailure(failed)).toBe(true);
+        expect(yield* readTextFile(path.join(filePath, "inner.txt"))).toBe("inner\n");
+      }),
+    );
+
     it.effect("restores a submodule checkout to the recorded commit", () =>
       Effect.gen(function* () {
         const superRepo = yield* makeTmpDir();

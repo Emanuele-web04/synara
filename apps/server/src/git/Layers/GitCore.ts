@@ -5473,6 +5473,36 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           }
 
           if (headMode !== undefined && HEAD_BLOB_MODES.has(headMode)) {
+            // `git restore` deletes a working-tree directory when the tracked path
+            // is a file, which silently discards everything inside it. Refuse so
+            // the caller removes or moves the directory before retrying.
+            const isDirectory = yield* Effect.tryPromise({
+              try: () =>
+                nodeFs.lstat(nodePath.join(cwd, filePath)).then(
+                  (stat) => stat.isDirectory(),
+                  (error: NodeJS.ErrnoException) => {
+                    if (error.code === "ENOENT" || error.code === "ENOTDIR") return false;
+                    throw error;
+                  },
+                ),
+              catch: (cause) =>
+                createGitCommandError(
+                  "GitCore.discardFiles.restore",
+                  cwd,
+                  ["restore", "--source=HEAD", "--staged", "--worktree", "--", literal],
+                  String(cause),
+                ),
+            });
+            if (isDirectory) {
+              return yield* Effect.fail(
+                createGitCommandError(
+                  "GitCore.discardFiles.restore",
+                  cwd,
+                  ["restore", "--source=HEAD", "--staged", "--worktree", "--", literal],
+                  `Cannot restore file "${filePath}" over a directory. Remove or move the directory first, then retry.`,
+                ),
+              );
+            }
             // Restore both the index and the working tree to HEAD.
             yield* runGit("GitCore.discardFiles.restore", cwd, [
               "restore",
