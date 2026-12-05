@@ -245,6 +245,7 @@ export const GitGraphCommitRow = memo(function GitGraphCommitRow(props: {
         {row.parentLanes.map((parentLane) => (
           <path
             key={`parent-${parentLane}`}
+            data-git-parent-edge={parentLane}
             d={buildCurve(row.lane, parentLane, mid, height, laneWidth)}
             // The edge into a merged branch carries that branch's colour. A commit's own
             // first-parent join keeps the commit's colour, so a branch is not painted with

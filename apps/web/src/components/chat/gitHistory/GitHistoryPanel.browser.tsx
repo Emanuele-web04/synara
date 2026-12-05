@@ -77,6 +77,7 @@ vi.mock("~/nativeApi", () => {
 vi.mock("../../ui/toast", () => ({ toastManager: { add: harness.toastAdd } }));
 
 import { GitHistoryPanel } from "./GitHistoryPanel";
+import { gitGraphLaneColor } from "./gitBranchColors";
 import { GIT_HISTORY_SELECTION_STORAGE_KEY } from "./gitHistorySelection";
 import { GIT_HISTORY_GROUP_BY_MERGE_STATE_STORAGE_KEY } from "./useGitHistoryBranchGrouping";
 import { GIT_GRAPH_LANE_WIDTH, GIT_GRAPH_ROW_HEIGHT } from "./gitGraphLayout";
@@ -724,6 +725,60 @@ describe("GitHistoryPanel", () => {
     await vi.waitFor(() =>
       expect(document.querySelector(`[data-git-graph-dot-center="${qSha}"]`)).not.toBeNull(),
     );
+    await screen.unmount();
+  });
+
+  it("keeps the first parent edge on the commit's colour across a lane handoff", async () => {
+    const aSha = "a".repeat(40);
+    const bSha = "b".repeat(40);
+    const cSha = "c".repeat(40);
+    const dSha = "d".repeat(40);
+    const eSha = "e".repeat(40);
+    const fSha = "f".repeat(40);
+    harness.listCommitHistory.mockResolvedValue({
+      commits: [
+        { ...commit, sha: aSha, subject: "tip", parents: [bSha], refs: [] },
+        { ...commit, sha: bSha, subject: "branch", parents: [cSha, dSha], refs: [] },
+        { ...commit, sha: dSha, subject: "side", parents: [cSha], refs: [] },
+        { ...commit, sha: cSha, subject: "join", parents: [eSha], refs: [] },
+        { ...commit, sha: eSha, subject: "middle", parents: [fSha], refs: [] },
+        { ...commit, sha: fSha, subject: "root", parents: [], refs: [] },
+      ],
+      hasMore: false,
+    });
+    const screen = await mount();
+
+    const dDot = `[data-git-graph-dot="${dSha}"]`;
+    await vi.waitFor(() => expect(document.querySelector(dDot)).not.toBeNull());
+    // `d` sits on lane 1 (colour 1); its first parent `c` already waits on lane 0 (colour 0),
+    // so the edge down to it must keep `d`'s own colour, not the waiting lane's.
+    const parentEdge = document
+      .querySelector(dDot)
+      ?.closest("button")
+      ?.querySelector('[data-git-parent-edge="0"]');
+    expect(parentEdge?.getAttribute("stroke")).toBe(gitGraphLaneColor(1));
+    expect(parentEdge?.getAttribute("stroke")).not.toBe(gitGraphLaneColor(0));
+    await screen.unmount();
+  });
+
+  it("marks a lane handoff into the dot column as a junction", async () => {
+    const dSha = "d".repeat(40);
+    const eSha = "e".repeat(40);
+    const fSha = "f".repeat(40);
+    harness.listCommitHistory.mockResolvedValue({
+      commits: [
+        { ...commit, sha: dSha, subject: "merge", parents: [eSha, fSha], refs: [] },
+        { ...commit, sha: eSha, subject: "first parent", parents: [], refs: [] },
+        { ...commit, sha: fSha, subject: "second parent", parents: [], refs: [] },
+      ],
+      hasMore: false,
+    });
+    const screen = await mount();
+
+    // `e` is neither a merge nor a fork: the `f` lane shifts into the column `e` vacates.
+    const eDot = `[data-git-graph-dot="${eSha}"]`;
+    await vi.waitFor(() => expect(document.querySelector(eDot)).not.toBeNull());
+    expect(document.querySelector(`[data-git-graph-dot-center="${eSha}"]`)).not.toBeNull();
     await screen.unmount();
   });
 
