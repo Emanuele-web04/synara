@@ -6337,6 +6337,49 @@ it.layer(TestLayer)("git integration", (it) => {
       }),
     );
 
+    it.effect("refuses to discard a submodule with a dirty checkout", () =>
+      Effect.gen(function* () {
+        const superRepo = yield* makeTmpDir();
+        const sub = yield* makeTmpDir();
+        yield* initRepoWithCommit(superRepo);
+        yield* initRepoWithCommit(sub);
+
+        yield* writeTextFile(path.join(sub, "next.txt"), "next\n");
+        yield* git(sub, ["add", "."]);
+        yield* git(sub, ["commit", "-m", "next"]);
+        const nextCommit = yield* git(sub, ["rev-parse", "HEAD"]);
+        const recordedCommit = yield* git(sub, ["rev-parse", "HEAD~1"]);
+        yield* git(sub, ["checkout", "--quiet", recordedCommit]);
+
+        const added = yield* Effect.exit(
+          git(superRepo, ["-c", "protocol.file.allow=always", "submodule", "add", sub, "sub"]),
+        );
+        expect(Exit.isSuccess(added)).toBe(true);
+        yield* git(superRepo, ["commit", "-m", "add submodule"]);
+
+        const module = path.join(superRepo, "sub");
+        const tracked = path.join(module, "README.md");
+        yield* writeTextFile(tracked, "dirty\n");
+        // The test helper trims stdout, so the worktree-space column is gone.
+        expect(yield* git(superRepo, ["status", "--porcelain"])).toBe("M sub");
+        // The inner edit never enters the superproject diff; only the gitlink shows.
+        expect(yield* git(superRepo, ["diff", "--name-only"])).toBe("sub");
+
+        const core = yield* GitCore;
+        const failed = yield* Effect.exit(core.discardFiles(superRepo, ["sub"]));
+        expect(Exit.isFailure(failed)).toBe(true);
+        expect(yield* readTextFile(tracked)).toBe("dirty\n");
+
+        // Clearing the inner edit lets the recursive restore move the checkout
+        // again, so the clean path keeps working.
+        yield* git(module, ["restore", "--", "README.md"]);
+        yield* git(module, ["checkout", "--quiet", nextCommit]);
+        yield* core.discardFiles(superRepo, ["sub"]);
+        expect(yield* git(module, ["rev-parse", "HEAD"])).toBe(recordedCommit);
+        expect(yield* git(superRepo, ["status", "--porcelain"])).toBe("");
+      }),
+    );
+
     it.effect("restores a gitlink deleted from the index", () =>
       Effect.gen(function* () {
         const superRepo = yield* makeTmpDir();
