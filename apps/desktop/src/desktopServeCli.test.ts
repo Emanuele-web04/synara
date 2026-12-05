@@ -301,6 +301,37 @@ describe("buildDesktopServeEnv", () => {
 
     expect(env.SYNARA_REMOTE_CONNECTIONS).toBe("1");
   });
+
+  it("canonicalizes mixed-case Windows overrides instead of shadowing them", () => {
+    const env = buildDesktopServeEnv({
+      baseEnv: {
+        synara_account_url: "https://custom-account.example.test",
+        synara_remote_connections: "1",
+        synara_static_dir: "C:\\Synara\\custom-static",
+        uv_threadpool_size: "24",
+        synara_path_hydrated: "1",
+      },
+      backendEntry: "C:\\Synara\\server.mjs",
+      homeDir: "C:\\Users\\alice\\.synara",
+      desktopBundleId: "com.emanueledipietro.synara",
+      isPackaged: true,
+      platform: "win32",
+      accountUrl: "https://desktop-account.example.test",
+      staticDir: "C:\\Users\\alice\\.synara\\static-snapshot",
+      shellEnvironmentHydrated: false,
+    });
+
+    expect(env.SYNARA_ACCOUNT_URL).toBe("https://custom-account.example.test");
+    expect(env.SYNARA_REMOTE_CONNECTIONS).toBe("1");
+    expect(env.SYNARA_STATIC_DIR).toBe("C:\\Synara\\custom-static");
+    expect(env.UV_THREADPOOL_SIZE).toBe("24");
+    expect(env.synara_account_url).toBeUndefined();
+    expect(env.synara_remote_connections).toBeUndefined();
+    expect(env.synara_static_dir).toBeUndefined();
+    expect(env.uv_threadpool_size).toBeUndefined();
+    expect(env.synara_path_hydrated).toBeUndefined();
+    expect(env[SHELL_ENVIRONMENT_HYDRATED_ENV_NAME]).toBeUndefined();
+  });
 });
 
 describe("resolveDesktopServeExitCode", () => {
@@ -417,26 +448,14 @@ describe("runDesktopServeCli", () => {
     expect(process.listenerCount("SIGHUP")).toBe(beforeSighup);
   });
 
-  it("defers signal registration until the host runtime is ready", async () => {
+  it("registers signal handlers immediately so early signals cannot orphan the server", async () => {
     const dir = FS.mkdtempSync(Path.join(OS.tmpdir(), "synara-desktop-serve-cli-"));
     tempDirs.push(dir);
-    const readyFile = Path.join(dir, "ready");
     const entryFile = Path.join(dir, "fake-server.mjs");
-    FS.writeFileSync(
-      entryFile,
-      [
-        'import fs from "node:fs";',
-        `fs.writeFileSync(${JSON.stringify(readyFile)}, "ready");`,
-        "setTimeout(() => process.exit(2), 5000);",
-      ].join("\n"),
-    );
+    FS.writeFileSync(entryFile, "setTimeout(() => process.exit(2), 5000);\n");
     const beforeSigint = process.listenerCount("SIGINT");
     const beforeSigterm = process.listenerCount("SIGTERM");
     const beforeSighup = process.listenerCount("SIGHUP");
-    let markHostReady!: () => void;
-    const hostReady = new Promise<void>((resolve) => {
-      markHostReady = resolve;
-    });
 
     let child: ReturnType<typeof runDesktopServeCli> | undefined;
     const exitPromise = new Promise<number>((resolve) => {
@@ -448,21 +467,9 @@ describe("runDesktopServeCli", () => {
         cwd: dir,
         env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
         onExit: resolve,
-        signalHandlersReady: hostReady,
       });
     });
 
-    const deadline = Date.now() + 3000;
-    while (!FS.existsSync(readyFile) && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-    expect(FS.existsSync(readyFile)).toBe(true);
-    expect(process.listenerCount("SIGINT")).toBe(beforeSigint);
-    expect(process.listenerCount("SIGTERM")).toBe(beforeSigterm);
-    expect(process.listenerCount("SIGHUP")).toBe(beforeSighup);
-
-    markHostReady();
-    await new Promise((resolve) => setImmediate(resolve));
     expect(process.listenerCount("SIGINT")).toBe(beforeSigint + 1);
     expect(process.listenerCount("SIGTERM")).toBe(beforeSigterm + 1);
     expect(process.listenerCount("SIGHUP")).toBe(
@@ -470,7 +477,7 @@ describe("runDesktopServeCli", () => {
     );
 
     child?.kill("SIGTERM");
-    expect(await exitPromise).toBeTypeOf("number");
+    expect(await exitPromise).toBe(143);
     expect(process.listenerCount("SIGINT")).toBe(beforeSigint);
     expect(process.listenerCount("SIGTERM")).toBe(beforeSigterm);
     expect(process.listenerCount("SIGHUP")).toBe(beforeSighup);

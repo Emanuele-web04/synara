@@ -403,6 +403,8 @@ if (
 // baseline, so a replacement during startup cannot silently become "normal."
 const startupBundleIdentity = captureStartupBundleIdentity();
 
+const desktopServeArgs = extractDesktopServeCliArgs(process.argv, app.isPackaged);
+
 // Deliberately still on the pre-`whenReady()` path. On posix it is normally a cache read
 // (see `createCachedLoginShellEnvironmentReader`); only a first launch, a changed shell
 // startup file, or an aged-out entry pays the ~1s login-shell probe again.
@@ -414,7 +416,10 @@ const startupBundleIdentity = captureStartupBundleIdentity();
 // silently relocate an existing user's profile and data directory.
 // (The probe also carries PATH, SSH_AUTH_SOCK and HOMEBREW_* for later provider spawns.
 // APPDATA on Windows is inherited from the process env, not hydrated here.)
-const shellEnvironmentSync = syncShellEnvironment();
+const shellEnvironmentSync =
+  desktopServeArgs && process.platform !== "win32"
+    ? { pathHydrated: true }
+    : syncShellEnvironment();
 
 const IPC = DESKTOP_IPC_CHANNELS;
 const MAX_CLIPBOARD_IMAGE_DATA_URL_LENGTH = 16 * 1024 * 1024;
@@ -490,7 +495,6 @@ const DESKTOP_BROWSER_HOST_CAPABILITY_FD = 3;
 // Electron's single-instance lock is scoped through userData on Windows/Linux.
 // Set the flavor-specific profile first so Stable, Dev, and Canary never contend
 // for the same lock even when they use the same Electron executable.
-const desktopServeArgs = extractDesktopServeCliArgs(process.argv, app.isPackaged);
 const userDataPath = resolveUserDataPath();
 app.setPath("userData", userDataPath);
 const hasSingleInstanceLock = desktopServeArgs === null && app.requestSingleInstanceLock();
@@ -6887,7 +6891,6 @@ function launchDesktopServeCli(serveArgs: ReadonlyArray<string>): void {
     cwd: process.cwd(),
     env,
     onExit: (exitCode) => app.exit(exitCode),
-    signalHandlersReady: app.whenReady(),
     onErrorMessage: (message) => {
       process.stderr.write(`${message}\n`);
     },
@@ -7278,7 +7281,7 @@ app.on("before-quit", (event) => {
   void confirmRunningChatsThenQuit("before-quit");
 });
 
-if (hasSingleInstanceLock) {
+if (desktopServeArgs === null && hasSingleInstanceLock) {
   // Spawn the backend child in parallel with Chromium/AppKit `whenReady()` so
   // server startup overlaps with Electron shell initialization (~130-160 ms).
   startEarlyBackendIfEligible();

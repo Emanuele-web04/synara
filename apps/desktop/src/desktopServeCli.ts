@@ -10,7 +10,10 @@ import { CUA_HOST_SOCKET_ENV } from "@synara/shared/cuaDriverProtocol";
 import { SYNARA_DESKTOP_BUNDLE_ID_ENV } from "@synara/shared/desktopIdentity";
 import { DEVICE_HELPER_SOURCE_DIR_ENV } from "@synara/shared/deviceHelperCache";
 import { MIGRATION_RUNTIME_SOURCE_DIGEST_ENV } from "@synara/shared/migrationRecovery";
-import { applyShellEnvironmentHydrationMarker } from "@synara/shared/shell";
+import {
+  applyShellEnvironmentHydrationMarker,
+  SHELL_ENVIRONMENT_HYDRATED_ENV_NAME,
+} from "@synara/shared/shell";
 
 const ROOT_VALUE_FLAGS = new Set([
   "--mode",
@@ -97,6 +100,16 @@ function envValueCaselessly(
   const target = key.toUpperCase();
   const existingKey = Object.keys(env).find((candidate) => candidate.toUpperCase() === target);
   return existingKey === undefined ? undefined : env[existingKey];
+}
+
+function setEnvKeyCaselessly(
+  env: Record<string, string | undefined>,
+  key: string,
+  value: string,
+  platform: NodeJS.Platform,
+): void {
+  deleteEnvKeyCaselessly(env, key, platform);
+  env[key] = value;
 }
 
 function stripDesktopGuiOnlyEnvKeys(
@@ -219,22 +232,42 @@ export function buildDesktopServeEnv(input: BuildDesktopServeEnvInput): NodeJS.P
   const env: NodeJS.ProcessEnv = {
     ...input.baseEnv,
     ...input.compileCacheEnv,
-    ELECTRON_RUN_AS_NODE: "1",
-    SYNARA_SERVER_ENTRY: input.backendEntry,
-    UV_THREADPOOL_SIZE: input.baseEnv.UV_THREADPOOL_SIZE?.trim() || "16",
-    SYNARA_MODE: "web",
-    SYNARA_HOME: input.homeDir,
-    [SYNARA_DESKTOP_BUNDLE_ID_ENV]: input.desktopBundleId,
   };
 
-  if (input.accountUrl && !input.baseEnv.SYNARA_ACCOUNT_URL?.trim()) {
-    env.SYNARA_ACCOUNT_URL = input.accountUrl;
+  setEnvKeyCaselessly(env, "ELECTRON_RUN_AS_NODE", "1", platform);
+  setEnvKeyCaselessly(env, "SYNARA_SERVER_ENTRY", input.backendEntry, platform);
+  setEnvKeyCaselessly(
+    env,
+    "UV_THREADPOOL_SIZE",
+    envValueCaselessly(input.baseEnv, "UV_THREADPOOL_SIZE", platform)?.trim() || "16",
+    platform,
+  );
+  setEnvKeyCaselessly(env, "SYNARA_MODE", "web", platform);
+  setEnvKeyCaselessly(env, "SYNARA_HOME", input.homeDir, platform);
+  setEnvKeyCaselessly(env, SYNARA_DESKTOP_BUNDLE_ID_ENV, input.desktopBundleId, platform);
+
+  const inheritedAccountUrl = envValueCaselessly(input.baseEnv, "SYNARA_ACCOUNT_URL", platform);
+  if (inheritedAccountUrl?.trim()) {
+    setEnvKeyCaselessly(env, "SYNARA_ACCOUNT_URL", inheritedAccountUrl, platform);
+  } else if (input.accountUrl) {
+    setEnvKeyCaselessly(env, "SYNARA_ACCOUNT_URL", input.accountUrl, platform);
   }
-  if (!input.baseEnv.SYNARA_REMOTE_CONNECTIONS?.trim()) {
-    env.SYNARA_REMOTE_CONNECTIONS = "0";
-  }
-  if (!input.baseEnv.SYNARA_STATIC_DIR?.trim() && input.staticDir) {
-    env.SYNARA_STATIC_DIR = input.staticDir;
+  const inheritedRemoteConnections = envValueCaselessly(
+    input.baseEnv,
+    "SYNARA_REMOTE_CONNECTIONS",
+    platform,
+  );
+  setEnvKeyCaselessly(
+    env,
+    "SYNARA_REMOTE_CONNECTIONS",
+    inheritedRemoteConnections?.trim() || "0",
+    platform,
+  );
+  const inheritedStaticDir = envValueCaselessly(input.baseEnv, "SYNARA_STATIC_DIR", platform);
+  if (inheritedStaticDir?.trim()) {
+    setEnvKeyCaselessly(env, "SYNARA_STATIC_DIR", inheritedStaticDir, platform);
+  } else if (input.staticDir) {
+    setEnvKeyCaselessly(env, "SYNARA_STATIC_DIR", input.staticDir, platform);
   }
 
   if (input.migrationSourceDigest) {
@@ -251,6 +284,7 @@ export function buildDesktopServeEnv(input: BuildDesktopServeEnvInput): NodeJS.P
   }
 
   stripDesktopGuiOnlyEnvKeys(env, platform);
+  deleteEnvKeyCaselessly(env, SHELL_ENVIRONMENT_HYDRATED_ENV_NAME, platform);
   return applyShellEnvironmentHydrationMarker(env, input.shellEnvironmentHydrated === true);
 }
 
@@ -279,7 +313,6 @@ export interface RunDesktopServeCliInput {
   readonly env: NodeJS.ProcessEnv;
   readonly onExit: (exitCode: number) => void;
   readonly onErrorMessage?: (message: string) => void;
-  readonly signalHandlersReady?: Promise<unknown>;
 }
 
 export function runDesktopServeCli(input: RunDesktopServeCliInput): ChildProcess.ChildProcess {
@@ -334,11 +367,7 @@ export function runDesktopServeCli(input: RunDesktopServeCliInput): ChildProcess
     }
   };
 
-  if (input.signalHandlersReady) {
-    void input.signalHandlersReady.then(installSignalHandlers, installSignalHandlers);
-  } else {
-    installSignalHandlers();
-  }
+  installSignalHandlers();
 
   child.once("error", (error) => {
     if (settled) return;
