@@ -412,6 +412,16 @@ function parseRecentCommitLines(stdout: string): ReadonlyArray<GitRecentCommit> 
   return commits;
 }
 
+/** Git modes whose HEAD entry is a blob: a regular file or a symlink. */
+const HEAD_BLOB_MODES = new Set(["100644", "100755", "120000"]);
+
+/** The file mode of the first `git ls-tree -z` entry, or undefined when empty. */
+function parseTreeEntryMode(stdout: string): string | undefined {
+  const entry = stdout.split("\0")[0];
+  if (entry === undefined || entry.length === 0) return undefined;
+  return entry.split(" ")[0];
+}
+
 /**
  * `git diff --cached --name-status -z -M` prints `R<score>\0<old>\0<new>\0` for
  * a rename and `<status>\0<path>\0` otherwise. Map each rename target to the
@@ -5357,39 +5367,22 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         for (const filePath of discardPaths) {
           // Match each path literally so a name like `[id].tsx` is not a glob.
           const literal = `:(literal)${filePath}`;
-          // A HEAD entry can be a blob, a tree, or (via a missing object) a
-          // gitlink. Only blobs are restorable files; a tree means the path is a
-          // directory in HEAD, not a tracked file.
-          const headType = headExists
-            ? yield* executeGit(
-                "GitCore.discardFiles.headType",
-                cwd,
-                ["cat-file", "-t", `HEAD:${filePath}`],
-                { allowNonZeroExit: true },
-              ).pipe(Effect.map((result) => (result.code === 0 ? result.stdout.trim() : undefined)))
+          // Read the HEAD tree entry mode instead of asking `cat-file -t` for the
+          // object: `HEAD:<path>` cannot resolve a gitlink whose commit object
+          // lives only in the submodule. A tree means the path is a directory in
+          // HEAD, not a tracked file, so it falls through to untracked handling.
+          const headMode = headExists
+            ? yield* runGitStdout("GitCore.discardFiles.headMode", cwd, [
+                "ls-tree",
+                "-z",
+                "HEAD",
+                "--",
+                literal,
+              ]).pipe(Effect.map((stdout) => parseTreeEntryMode(stdout)))
             : undefined;
 
-          if (headType === "blob") {
-            // Restore both the index and the working tree to HEAD.
-            yield* runGit("GitCore.discardFiles.restore", cwd, [
-              "restore",
-              "--source=HEAD",
-              "--staged",
-              "--worktree",
-              "--",
-              literal,
-            ]);
-            continue;
-          }
-
-          const indexMode = yield* runGitStdout("GitCore.discardFiles.indexMode", cwd, [
-            "ls-files",
-            "--stage",
-            "--",
-            literal,
-          ]).pipe(Effect.map((stdout) => stdout.split("\n")[0]?.split(" ")[0]));
-
-          if (indexMode === "160000") {
+          if (headMode === "160000") {
+            // Restore the gitlink even when the index lost it (a staged deletion).
             // A submodule's commit object lives in its own repository, so restore
             // with the submodule recursion that moves the checkout to that commit.
             yield* runGit("GitCore.discardFiles.restoreSubmodule", cwd, [
@@ -5398,6 +5391,19 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
               "--staged",
               "--worktree",
               "--recurse-submodules",
+              "--",
+              literal,
+            ]);
+            continue;
+          }
+
+          if (headMode !== undefined && HEAD_BLOB_MODES.has(headMode)) {
+            // Restore both the index and the working tree to HEAD.
+            yield* runGit("GitCore.discardFiles.restore", cwd, [
+              "restore",
+              "--source=HEAD",
+              "--staged",
+              "--worktree",
               "--",
               literal,
             ]);
@@ -5413,13 +5419,14 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
 
           if (trackedInIndex) {
             // A path that only exists in the index was added; unstage it first so the
-            // working-tree copy is untracked, then remove that copy.
+            // working-tree copy is untracked, then remove that copy. `-f` also
+            // unstages a gitlink whose checkout differs from the recorded commit.
             yield* runGit(
               "GitCore.discardFiles.unstageNewFile",
               cwd,
               headExists
                 ? ["reset", "-q", "HEAD", "--", literal]
-                : ["rm", "--cached", "-q", "--", literal],
+                : ["rm", "--cached", "-q", "-f", "--", literal],
             );
           }
           yield* runGit("GitCore.discardFiles.removeUntracked", cwd, [

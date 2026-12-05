@@ -6335,6 +6335,55 @@ it.layer(TestLayer)("git integration", (it) => {
       }),
     );
 
+    it.effect("restores a gitlink deleted from the index", () =>
+      Effect.gen(function* () {
+        const superRepo = yield* makeTmpDir();
+        const sub = yield* makeTmpDir();
+        yield* initRepoWithCommit(superRepo);
+        yield* initRepoWithCommit(sub);
+
+        yield* writeTextFile(path.join(sub, "next.txt"), "next\n");
+        yield* git(sub, ["add", "."]);
+        yield* git(sub, ["commit", "-m", "next"]);
+        const recordedCommit = yield* git(sub, ["rev-parse", "HEAD~1"]);
+        yield* git(sub, ["checkout", "--quiet", recordedCommit]);
+
+        yield* git(superRepo, ["-c", "protocol.file.allow=always", "submodule", "add", sub, "sub"]);
+        yield* git(superRepo, ["commit", "-m", "add submodule"]);
+        yield* git(superRepo, ["rm", "--cached", "sub"]);
+
+        const stagedDeletion = yield* git(superRepo, ["status", "--porcelain"]);
+        expect(stagedDeletion.split("\n")).toEqual(["D  sub", "?? sub/"]);
+
+        const core = yield* GitCore;
+        yield* core.discardFiles(superRepo, ["sub"]);
+
+        expect(yield* git(superRepo, ["status", "--porcelain"])).toBe("");
+        expect(yield* git(path.join(superRepo, "sub"), ["rev-parse", "HEAD"])).toBe(recordedCommit);
+      }),
+    );
+
+    it.effect("discards a staged gitlink in a repository without HEAD", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        const sub = yield* makeTmpDir();
+        yield* initRepoWithoutCommit(tmp);
+        yield* initRepoWithCommit(sub);
+        const subCommit = yield* git(sub, ["rev-parse", "HEAD"]);
+
+        yield* git(tmp, ["update-index", "--add", "--cacheinfo", `160000,${subCommit},sub`]);
+        yield* Effect.promise(() => fs.mkdir(path.join(tmp, "sub"), { recursive: true }));
+        yield* writeTextFile(path.join(tmp, "sub", "nested.txt"), "nested\n");
+
+        const core = yield* GitCore;
+        yield* core.discardFiles(tmp, ["sub"]);
+
+        expect(yield* git(tmp, ["ls-files"])).toBe("");
+        expect(existsSync(path.join(tmp, "sub"))).toBe(false);
+        expect(yield* git(tmp, ["status", "--porcelain"])).toBe("");
+      }),
+    );
+
     it.effect("restores a partially staged file to HEAD content", () =>
       Effect.gen(function* () {
         const tmp = yield* makeTmpDir();
