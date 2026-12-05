@@ -342,9 +342,11 @@ describe("GitHistoryPanel", () => {
     });
     const screen = await mount();
 
-    const row = document.querySelector<HTMLElement>('button[title^="Improve project cache"]')!;
-    expect(row).not.toBeNull();
-    const subject = Array.from(row.querySelectorAll("span")).find(
+    const row = page.getByTitle(
+      "Improve project cache warmup and staged orchestration review fixes",
+    );
+    await expect.element(row).toBeVisible();
+    const subject = Array.from(row.element().querySelectorAll("span")).find(
       (span) =>
         span.textContent === "Improve project cache warmup and staged orchestration review fixes",
     )!;
@@ -352,6 +354,14 @@ describe("GitHistoryPanel", () => {
     // subject zero width or one glyph.
     expect(subject).not.toBeUndefined();
     expect(subject.getBoundingClientRect().width).toBeGreaterThan(120);
+    await screen.unmount();
+  });
+
+  it("fades the graph at the scroll edges instead of cutting the lanes", async () => {
+    const screen = await mount();
+
+    const scroller = document.querySelector<HTMLElement>("[data-git-history-scroll]")!;
+    expect(getComputedStyle(scroller).maskImage).toContain("linear-gradient");
     await screen.unmount();
   });
 
@@ -500,6 +510,22 @@ describe("GitHistoryPanel", () => {
     await vi.waitFor(() => expect(branchScopeText()).toBe("main"));
     await openBranchList();
     await expect.element(page.getByText("1 of 24 in the graph")).toBeVisible();
+    await screen.unmount();
+  });
+
+  it("waits for the branch selection before the first history walk", async () => {
+    setBranches([
+      { name: "main", current: true, isDefault: true },
+      { name: "origin/main", isRemote: true, remoteName: "origin" },
+    ]);
+    harness.listCommitHistory.mockClear();
+    const screen = await mount();
+
+    await vi.waitFor(() => expect(harness.listCommitHistory).toHaveBeenCalled());
+    // The all-refs fallback never runs: the first walk already uses the smart selection.
+    expect(harness.listCommitHistory.mock.calls[0]?.[0]).toEqual(
+      expect.objectContaining({ refs: ["main", "origin/main"] }),
+    );
     await screen.unmount();
   });
 

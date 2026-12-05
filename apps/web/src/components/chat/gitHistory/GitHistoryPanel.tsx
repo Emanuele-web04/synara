@@ -355,6 +355,12 @@ export function GitHistoryPanel(props: {
       // falls back to every ref, matching how a commit graph is usually browsed.
       refs: selectedRefs.length > 0 ? selectedRefs : null,
       includeRemoteBranches: showRemoteBranches,
+      // The selection needs the branch list and the current branch's upstream. Walking the
+      // all-refs graph while those reads are pending drew a full graph and then redrew it
+      // when the smart selection landed; staying in the loading state draws only the final
+      // graph. `isLoading` (not `isPending`) keeps a query that is disabled for a missing
+      // cwd from holding the pane in loading forever.
+      enabled: !branchesQuery.isLoading && !statusQuery.isLoading,
     }),
   );
 
@@ -900,11 +906,13 @@ export function GitHistoryPanel(props: {
           // scrollbar appearing after the first page fits cannot change the list's height
           // (which reset the scroll position) or its width (which re-measured the graph).
           // The bottom gutter keeps the room for the graph's sideways scroll track.
-          "min-h-0 overflow-auto px-1.5 [scrollbar-gutter:stable]",
+          // The mask fades the first and last few pixels so lanes cross the viewport edge
+          // instead of ending in a hard cut while the list is scrolled.
+          "min-h-0 overflow-auto px-1.5 [scrollbar-gutter:stable] [-webkit-mask-image:linear-gradient(to_bottom,transparent,black_8px,black_calc(100%_-_8px),transparent)] [mask-image:linear-gradient(to_bottom,transparent,black_8px,black_calc(100%_-_8px),transparent)]",
           selection === null ? "flex-1" : detailExpanded ? "hidden" : "h-[48%] shrink-0",
         )}
       >
-        {historyQuery.isLoading ? (
+        {historyQuery.isPending && viewCwd !== null ? (
           <p className="px-1.5 py-2 text-ui-sm text-muted-foreground/70">
             {t("git:historyLoading")}
           </p>
