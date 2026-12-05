@@ -6181,5 +6181,96 @@ it.layer(TestLayer)("git integration", (it) => {
         expect(yield* git(tmp, ["status", "--porcelain"])).toBe("");
       }),
     );
+
+    it.effect("restores a file whose name looks like a glob", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* initRepoWithCommit(tmp);
+        const core = yield* GitCore;
+        const globFile = path.join(tmp, "[id].tsx");
+
+        yield* writeTextFile(globFile, "original\n");
+        yield* git(tmp, ["add", "--", ":(literal)[id].tsx"]);
+        yield* git(tmp, ["commit", "-m", "add glob file"]);
+        yield* writeTextFile(globFile, "changed\n");
+
+        yield* core.discardFiles(tmp, ["[id].tsx"]);
+
+        expect(yield* readTextFile(globFile)).toBe("original\n");
+        expect(yield* git(tmp, ["status", "--porcelain"])).toBe("");
+      }),
+    );
+
+    it.effect("discards a staged rename by both paths", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* initRepoWithCommit(tmp);
+        const core = yield* GitCore;
+
+        yield* writeTextFile(path.join(tmp, "old.txt"), "old content\n");
+        yield* git(tmp, ["add", "old.txt"]);
+        yield* git(tmp, ["commit", "-m", "add old"]);
+        yield* git(tmp, ["mv", "old.txt", "new.txt"]);
+
+        yield* core.discardFiles(tmp, ["new.txt", "old.txt"]);
+
+        expect(yield* readTextFile(path.join(tmp, "old.txt"))).toBe("old content\n");
+        expect(existsSync(path.join(tmp, "new.txt"))).toBe(false);
+        expect(yield* git(tmp, ["status", "--porcelain"])).toBe("");
+      }),
+    );
+
+    it.effect("restores a deleted tracked file", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* initRepoWithCommit(tmp);
+        const core = yield* GitCore;
+        const readmePath = path.join(tmp, "README.md");
+
+        yield* Effect.promise(() => fs.rm(readmePath));
+
+        yield* core.discardFiles(tmp, ["README.md"]);
+
+        expect(yield* readTextFile(readmePath)).toBe("# test\n");
+        expect(yield* git(tmp, ["status", "--porcelain"])).toBe("");
+      }),
+    );
+
+    it.effect("discards staged and untracked files in a repository without HEAD", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* initRepoWithoutCommit(tmp);
+        const core = yield* GitCore;
+
+        yield* writeTextFile(path.join(tmp, "staged.txt"), "staged\n");
+        yield* git(tmp, ["add", "staged.txt"]);
+        yield* writeTextFile(path.join(tmp, "untracked.txt"), "untracked\n");
+
+        yield* core.discardFiles(tmp, ["staged.txt", "untracked.txt"]);
+
+        expect(existsSync(path.join(tmp, "staged.txt"))).toBe(false);
+        expect(existsSync(path.join(tmp, "untracked.txt"))).toBe(false);
+        expect(yield* git(tmp, ["ls-files"])).toBe("");
+        expect(yield* git(tmp, ["status", "--porcelain"])).toBe("");
+      }),
+    );
+
+    it.effect("restores a partially staged file to HEAD content", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* initRepoWithCommit(tmp);
+        const core = yield* GitCore;
+        const readmePath = path.join(tmp, "README.md");
+
+        yield* writeTextFile(readmePath, "staged\n");
+        yield* git(tmp, ["add", "README.md"]);
+        yield* writeTextFile(readmePath, "working tree\n");
+
+        yield* core.discardFiles(tmp, ["README.md"]);
+
+        expect(yield* readTextFile(readmePath)).toBe("# test\n");
+        expect(yield* git(tmp, ["status", "--porcelain"])).toBe("");
+      }),
+    );
   });
 });

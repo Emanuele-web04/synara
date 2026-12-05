@@ -186,4 +186,23 @@ describe("GitWorkingTreeDetail", () => {
     );
     await screen.unmount();
   });
+
+  it("does not discard when the confirmation is cancelled", async () => {
+    harness.readWorkingTreeDiff.mockResolvedValue({ patch: PATCH, truncated: false });
+    harness.contextMenuShow.mockResolvedValue("discard");
+    harness.confirm.mockResolvedValue(false);
+    const screen = await mount();
+    const row = await vi.waitFor(() => {
+      const element = document.querySelector<HTMLElement>('[data-diff-file-path="a.ts"]');
+      expect(element).not.toBeNull();
+      return element!;
+    });
+    row.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }),
+    );
+
+    await vi.waitFor(() => expect(harness.confirm).toHaveBeenCalled());
+    expect(harness.discardFiles).not.toHaveBeenCalled();
+    await screen.unmount();
+  });
 });
