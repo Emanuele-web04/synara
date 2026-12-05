@@ -11,6 +11,11 @@ import { ModelSelection, ProviderStartOptions } from "./orchestration";
 
 const TrimmedNonEmptyStringSchema = TrimmedNonEmptyString;
 
+// Filesystem paths must keep their exact bytes: a name like `notes ` ends with a
+// significant space, so trimming it would make the server act on a different file.
+// Only the `cwd` wrapper is trimmed; the paths inside it are not.
+const GitFilePathSchema = Schema.String.check(Schema.isNonEmpty());
+
 // Domain Types
 
 export const GitStackedAction = Schema.Literals([
@@ -686,13 +691,13 @@ export type GitInitInput = typeof GitInitInput.Type;
 
 export const GitStageFilesInput = Schema.Struct({
   cwd: TrimmedNonEmptyStringSchema,
-  paths: Schema.Array(TrimmedNonEmptyStringSchema).check(Schema.isMinLength(1)),
+  paths: Schema.Array(GitFilePathSchema).check(Schema.isMinLength(1)),
 });
 export type GitStageFilesInput = typeof GitStageFilesInput.Type;
 
 export const GitUnstageFilesInput = Schema.Struct({
   cwd: TrimmedNonEmptyStringSchema,
-  paths: Schema.Array(TrimmedNonEmptyStringSchema).check(Schema.isMinLength(1)),
+  paths: Schema.Array(GitFilePathSchema).check(Schema.isMinLength(1)),
 });
 export type GitUnstageFilesInput = typeof GitUnstageFilesInput.Type;
 
