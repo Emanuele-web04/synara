@@ -1031,6 +1031,30 @@ function makeGitMutationOptions<TArgs, TResult>(config: {
   });
 }
 
+// Every path mutation (stage, unstage, discard) shares the same shape: reject an
+// empty selection before the call, then invalidate the cwd. Only the key, the
+// message, and the one API call differ.
+function makeGitPathsMutationOptions(config: {
+  cwd: string | null;
+  queryClient: QueryClient;
+  mutationKey: readonly unknown[];
+  unavailableMessage: string;
+  emptySelectionMessage: string;
+  run: (api: NativeApi, cwd: string, paths: readonly string[]) => Promise<{ ok: boolean }>;
+}) {
+  return makeGitMutationOptions<readonly string[], { ok: boolean }>({
+    cwd: config.cwd,
+    queryClient: config.queryClient,
+    mutationKey: config.mutationKey,
+    unavailableMessage: config.unavailableMessage,
+    invalidate: "cwd",
+    run: (api, cwd, paths) => {
+      if (paths.length === 0) throw new Error(config.emptySelectionMessage);
+      return config.run(api, cwd, paths);
+    },
+  });
+}
+
 export function gitInitMutationOptions(input: { cwd: string | null; queryClient: QueryClient }) {
   return makeGitMutationOptions<void, void>({
     cwd: input.cwd,
@@ -1046,16 +1070,13 @@ export function gitStageFilesMutationOptions(input: {
   cwd: string | null;
   queryClient: QueryClient;
 }) {
-  return makeGitMutationOptions<readonly string[], { ok: boolean }>({
+  return makeGitPathsMutationOptions({
     cwd: input.cwd,
     queryClient: input.queryClient,
     mutationKey: gitMutationKeys.stageFiles(input.cwd),
     unavailableMessage: "Staging is unavailable.",
-    invalidate: "cwd",
-    run: (api, cwd, paths) => {
-      if (paths.length === 0) throw new Error("No files selected to stage.");
-      return api.git.stageFiles({ cwd, paths: [...paths] });
-    },
+    emptySelectionMessage: "No files selected to stage.",
+    run: (api, cwd, paths) => api.git.stageFiles({ cwd, paths: [...paths] }),
   });
 }
 
@@ -1063,16 +1084,13 @@ export function gitUnstageFilesMutationOptions(input: {
   cwd: string | null;
   queryClient: QueryClient;
 }) {
-  return makeGitMutationOptions<readonly string[], { ok: boolean }>({
+  return makeGitPathsMutationOptions({
     cwd: input.cwd,
     queryClient: input.queryClient,
     mutationKey: gitMutationKeys.unstageFiles(input.cwd),
     unavailableMessage: "Unstaging is unavailable.",
-    invalidate: "cwd",
-    run: (api, cwd, paths) => {
-      if (paths.length === 0) throw new Error("No files selected to unstage.");
-      return api.git.unstageFiles({ cwd, paths: [...paths] });
-    },
+    emptySelectionMessage: "No files selected to unstage.",
+    run: (api, cwd, paths) => api.git.unstageFiles({ cwd, paths: [...paths] }),
   });
 }
 
@@ -1080,16 +1098,13 @@ export function gitDiscardFilesMutationOptions(input: {
   cwd: string | null;
   queryClient: QueryClient;
 }) {
-  return makeGitMutationOptions<readonly string[], { ok: boolean }>({
+  return makeGitPathsMutationOptions({
     cwd: input.cwd,
     queryClient: input.queryClient,
     mutationKey: gitMutationKeys.discardFiles(input.cwd),
     unavailableMessage: "Discarding changes is unavailable.",
-    invalidate: "cwd",
-    run: (api, cwd, paths) => {
-      if (paths.length === 0) throw new Error("No files selected to discard.");
-      return api.git.discardFiles({ cwd, paths: [...paths] });
-    },
+    emptySelectionMessage: "No files selected to discard.",
+    run: (api, cwd, paths) => api.git.discardFiles({ cwd, paths: [...paths] }),
   });
 }
 
