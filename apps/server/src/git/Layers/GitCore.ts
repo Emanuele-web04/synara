@@ -412,6 +412,30 @@ function parseRecentCommitLines(stdout: string): ReadonlyArray<GitRecentCommit> 
   return commits;
 }
 
+/**
+ * `git diff --cached --name-status -z -M` prints `R<score>\0<old>\0<new>\0` for
+ * a rename and `<status>\0<path>\0` otherwise. Map each rename target to the
+ * path it came from so discarding the target also handles its source.
+ */
+function parseStagedRenameSources(stdout: string): Map<string, string> {
+  const fields = stdout.split("\0");
+  const sources = new Map<string, string>();
+  for (let index = 0; index < fields.length; ) {
+    const status = fields[index++] ?? "";
+    if (status.length === 0) break;
+    if (status.startsWith("R")) {
+      const source = fields[index++] ?? "";
+      const target = fields[index++] ?? "";
+      if (source.length > 0 && target.length > 0) {
+        sources.set(target, source);
+      }
+    } else {
+      index += 1;
+    }
+  }
+  return sources;
+}
+
 function parseRemoteNames(stdout: string): ReadonlyArray<string> {
   return stdout
     .split("\n")
@@ -5307,7 +5331,30 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           { allowNonZeroExit: true },
         ).pipe(Effect.map((result) => result.code === 0));
 
+        const stagedRenames = headExists
+          ? parseStagedRenameSources(
+              yield* runGitStdout("GitCore.discardFiles.stagedRenames", cwd, [
+                "diff",
+                "--cached",
+                "--name-status",
+                "-z",
+                "-M",
+              ]),
+            )
+          : new Map<string, string>();
+
+        // A staged rename target is an index-only add; its source is the HEAD
+        // blob. Include the source (once, after the caller's paths) so a discard
+        // of the target alone leaves both paths clean.
+        const discardPaths = [...paths];
         for (const filePath of paths) {
+          const source = stagedRenames.get(filePath);
+          if (source !== undefined && !discardPaths.includes(source)) {
+            discardPaths.push(source);
+          }
+        }
+
+        for (const filePath of discardPaths) {
           // Match each path literally so a name like `[id].tsx` is not a glob.
           const literal = `:(literal)${filePath}`;
           const trackedInHead = headExists

@@ -6220,6 +6220,26 @@ it.layer(TestLayer)("git integration", (it) => {
       }),
     );
 
+    it.effect("discards a staged rename target by restoring its source", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* initRepoWithCommit(tmp);
+        const core = yield* GitCore;
+
+        yield* writeTextFile(path.join(tmp, "old.txt"), "old content\n");
+        yield* git(tmp, ["add", "old.txt"]);
+        yield* git(tmp, ["commit", "-m", "add old"]);
+        yield* git(tmp, ["mv", "old.txt", "new.txt"]);
+        yield* writeTextFile(path.join(tmp, "new.txt"), "old content\nedited\n");
+
+        yield* core.discardFiles(tmp, ["new.txt"]);
+
+        expect(yield* readTextFile(path.join(tmp, "old.txt"))).toBe("old content\n");
+        expect(existsSync(path.join(tmp, "new.txt"))).toBe(false);
+        expect(yield* git(tmp, ["status", "--porcelain"])).toBe("");
+      }),
+    );
+
     it.effect("restores a deleted tracked file", () =>
       Effect.gen(function* () {
         const tmp = yield* makeTmpDir();
