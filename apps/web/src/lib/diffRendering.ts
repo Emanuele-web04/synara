@@ -327,7 +327,7 @@ function decodeGitQuotedPath(value: string): string | undefined {
   return new TextDecoder().decode(new Uint8Array(bytes));
 }
 
-function readHeaderPath(value: string, prefix: "a/" | "b/"): string | undefined {
+function readHeaderPath(value: string, prefix?: "a/" | "b/"): string | undefined {
   // Git appends a TAB after a path that contains a space, so the TAB marks the
   // end of the name when the header is unquoted.
   const tabIndex = value.indexOf("\t");
@@ -335,13 +335,8 @@ function readHeaderPath(value: string, prefix: "a/" | "b/"): string | undefined 
   if (raw === "/dev/null") return undefined;
   const decoded = raw.startsWith('"') ? decodeGitQuotedPath(raw) : raw;
   if (decoded === undefined) return undefined;
+  if (prefix === undefined) return decoded;
   return decoded.startsWith(prefix) ? decoded.slice(prefix.length) : decoded;
-}
-
-function readRenamePath(value: string): string | undefined {
-  const tabIndex = value.indexOf("\t");
-  const raw = tabIndex === -1 ? value : value.slice(0, tabIndex);
-  return raw.startsWith('"') ? decodeGitQuotedPath(raw) : raw;
 }
 
 /**
@@ -364,8 +359,8 @@ function recoverSegmentPaths(segment: string): {
     if (line.startsWith("@@")) break;
     if (line.startsWith("--- ")) oldPath ??= readHeaderPath(line.slice(4), "a/");
     else if (line.startsWith("+++ ")) newPath ??= readHeaderPath(line.slice(4), "b/");
-    else if (line.startsWith("rename from ")) renameFrom ??= readRenamePath(line.slice(12));
-    else if (line.startsWith("rename to ")) renameTo ??= readRenamePath(line.slice(10));
+    else if (line.startsWith("rename from ")) renameFrom ??= readHeaderPath(line.slice(12));
+    else if (line.startsWith("rename to ")) renameTo ??= readHeaderPath(line.slice(10));
   }
   return { oldPath: oldPath ?? renameFrom, newPath: newPath ?? renameTo };
 }
