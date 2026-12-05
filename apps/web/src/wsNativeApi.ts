@@ -788,6 +788,7 @@ export function createWsNativeApi(): NativeApi {
       init: (input) => executionRequest(WS_METHODS.gitInit, input),
       stageFiles: (input) => executionRequest(WS_METHODS.gitStageFiles, input),
       unstageFiles: (input) => executionRequest(WS_METHODS.gitUnstageFiles, input),
+      discardFiles: (input) => executionRequest(WS_METHODS.gitDiscardFiles, input),
       handoffThread: (input) => executionRequest(WS_METHODS.gitHandoffThread, input),
       resolvePullRequest: (input) => executionRequest(WS_METHODS.gitResolvePullRequest, input),
       pullRequestSnapshot: (input) => executionRequest(WS_METHODS.gitPullRequestSnapshot, input),

@@ -656,6 +656,14 @@ export interface GitCoreShape {
     cwd: string,
     paths: readonly string[],
   ) => Effect.Effect<void, GitCommandError>;
+
+  /**
+   * Discard every working-tree and index change for the provided paths.
+   */
+  readonly discardFiles: (
+    cwd: string,
+    paths: readonly string[],
+  ) => Effect.Effect<void, GitCommandError>;
 }
 
 /**

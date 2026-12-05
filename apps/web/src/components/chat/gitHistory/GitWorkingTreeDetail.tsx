@@ -15,6 +15,7 @@ import {
   summarizeFileDiffStats,
 } from "~/lib/diffRendering";
 import {
+  gitDiscardFilesMutationOptions,
   gitStageFilesMutationOptions,
   gitUnstageFilesMutationOptions,
   gitWorkingTreeDiffQueryOptions,
@@ -51,6 +52,9 @@ export function GitWorkingTreeDetail(props: {
   const unstageMutation = useMutation(
     gitUnstageFilesMutationOptions({ cwd: props.cwd, queryClient }),
   );
+  const discardMutation = useMutation(
+    gitDiscardFilesMutationOptions({ cwd: props.cwd, queryClient }),
+  );
   const isStaged = props.scope === "staged";
   const fileActionLabel = isStaged ? t("git:historyUnstageFile") : t("git:historyStageFile");
 
@@ -69,6 +73,12 @@ export function GitWorkingTreeDetail(props: {
         [
           { id: "toggle-stage" as const, label: fileActionLabel },
           { id: "copy-path" as const, label: t("common:diff_copyPath") },
+          {
+            id: "discard" as const,
+            label: t("git:historyDiscardChanges"),
+            separatorBefore: true,
+            destructive: true,
+          },
         ],
         { x: event.clientX, y: event.clientY },
       );
@@ -80,11 +90,22 @@ export function GitWorkingTreeDetail(props: {
         });
         return;
       }
+      if (action === "discard") {
+        const path = resolveFileDiffPath(fileDiff);
+        const confirmed = await api.dialogs.confirm(
+          t("git:historyDiscardConfirm", { value0: path }),
+        );
+        if (!confirmed) return;
+        discardMutation.mutate(
+          isStaged ? resolveFileDiffIndexPaths(fileDiff) : [resolveFileDiffPath(fileDiff)],
+        );
+        return;
+      }
       if (action !== "toggle-stage") return;
       if (isStaged) unstageMutation.mutate(resolveFileDiffIndexPaths(fileDiff));
       else stageMutation.mutate([resolveFileDiffPath(fileDiff)]);
     },
-    [fileActionLabel, isStaged, props.cwd, stageMutation, unstageMutation, t],
+    [discardMutation, fileActionLabel, isStaged, props.cwd, stageMutation, unstageMutation, t],
   );
   const renderable = useMemo(
     () => getRenderablePatch(query.data?.patch, `git-worktree:${props.scope}:${props.theme}`),

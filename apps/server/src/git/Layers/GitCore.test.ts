@@ -6160,4 +6160,26 @@ it.layer(TestLayer)("git integration", (it) => {
       }),
     );
   });
+
+  describe("discard files", () => {
+    it.effect("restores tracked files and removes staged and untracked files", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* initRepoWithCommit(tmp);
+        const core = yield* GitCore;
+
+        yield* writeTextFile(path.join(tmp, "README.md"), "changed\n");
+        yield* writeTextFile(path.join(tmp, "staged.txt"), "staged\n");
+        yield* git(tmp, ["add", "staged.txt"]);
+        yield* writeTextFile(path.join(tmp, "untracked.txt"), "untracked\n");
+
+        yield* core.discardFiles(tmp, ["README.md", "staged.txt", "untracked.txt"]);
+
+        expect(yield* readTextFile(path.join(tmp, "README.md"))).toBe("# test\n");
+        expect(existsSync(path.join(tmp, "staged.txt"))).toBe(false);
+        expect(existsSync(path.join(tmp, "untracked.txt"))).toBe(false);
+        expect(yield* git(tmp, ["status", "--porcelain"])).toBe("");
+      }),
+    );
+  });
 });

@@ -320,6 +320,8 @@ import {
   GitRemoveWorktreeInput,
   GitResolvePullRequestResult,
   GitRunStackedActionInput,
+  GitDiscardFilesInput,
+  GitDiscardFilesResult,
   GitStageFilesInput,
   GitStageFilesResult,
   GitStashAndCheckoutInput,
@@ -1552,6 +1554,12 @@ export const WsGitUnstageFilesRpc = Rpc.make(WS_METHODS.gitUnstageFiles, {
   error: WsRpcError,
 });
 
+export const WsGitDiscardFilesRpc = Rpc.make(WS_METHODS.gitDiscardFiles, {
+  payload: GitDiscardFilesInput,
+  success: GitDiscardFilesResult,
+  error: WsRpcError,
+});
+
 export const WsGitHandoffThreadRpc = Rpc.make(WS_METHODS.gitHandoffThread, {
   payload: GitHandoffThreadInput,
   success: GitHandoffThreadResult,
@@ -2767,6 +2775,7 @@ export type WsFeatureRpc =
   | typeof WsGitInitRpc
   | typeof WsGitStageFilesRpc
   | typeof WsGitUnstageFilesRpc
+  | typeof WsGitDiscardFilesRpc
   | typeof WsGitHandoffThreadRpc
   | typeof WsGitStashCreateRpc
   | typeof WsGitStashListRpc
@@ -3018,6 +3027,7 @@ const wsApplicationRpcGroup = RpcGroup.make(
   WsGitInitRpc,
   WsGitStageFilesRpc,
   WsGitUnstageFilesRpc,
+  WsGitDiscardFilesRpc,
   WsGitHandoffThreadRpc,
   WsGitStashCreateRpc,
   WsGitStashListRpc,

@@ -423,6 +423,8 @@
   "historyFileRenamed": "Renamed",
   "historyStageFile": "Stage file",
   "historyUnstageFile": "Unstage file",
+  "historyDiscardChanges": "Discard changes",
+  "historyDiscardConfirm": "Discard all staged and unstaged changes to {{value0}}? This cannot be undone.",
   "historyCopySha": "Copy commit SHA",
   "historyShaCopied": "Copied commit SHA.",
   "historyCopyCommitSubject": "Copy commit subject",

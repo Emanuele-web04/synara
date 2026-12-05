@@ -5298,6 +5298,68 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         );
       });
 
+    const discardFiles: GitCoreShape["discardFiles"] = (cwd, paths) =>
+      Effect.gen(function* () {
+        const headExists = yield* executeGit(
+          "GitCore.discardFiles.headExists",
+          cwd,
+          ["rev-parse", "--verify", "HEAD"],
+          { allowNonZeroExit: true },
+        ).pipe(Effect.map((result) => result.code === 0));
+
+        for (const filePath of paths) {
+          // Match each path literally so a name like `[id].tsx` is not a glob.
+          const literal = `:(literal)${filePath}`;
+          const trackedInHead = headExists
+            ? yield* executeGit(
+                "GitCore.discardFiles.headFile",
+                cwd,
+                ["cat-file", "-e", `HEAD:${filePath}`],
+                { allowNonZeroExit: true },
+              ).pipe(Effect.map((result) => result.code === 0))
+            : false;
+
+          if (trackedInHead) {
+            // Restore both the index and the working tree to HEAD.
+            yield* runGit("GitCore.discardFiles.restore", cwd, [
+              "restore",
+              "--source=HEAD",
+              "--staged",
+              "--worktree",
+              "--",
+              literal,
+            ]);
+            continue;
+          }
+
+          const trackedInIndex = yield* executeGit(
+            "GitCore.discardFiles.indexFile",
+            cwd,
+            ["ls-files", "--error-unmatch", "--", literal],
+            { allowNonZeroExit: true },
+          ).pipe(Effect.map((result) => result.code === 0));
+
+          if (trackedInIndex) {
+            // A path that only exists in the index was added; unstage it first so the
+            // working-tree copy is untracked, then remove that copy.
+            yield* runGit(
+              "GitCore.discardFiles.unstageNewFile",
+              cwd,
+              headExists
+                ? ["reset", "-q", "HEAD", "--", literal]
+                : ["rm", "--cached", "-q", "--", literal],
+            );
+          }
+          yield* runGit("GitCore.discardFiles.removeUntracked", cwd, [
+            "clean",
+            "-q",
+            "-f",
+            "--",
+            literal,
+          ]);
+        }
+      });
+
     const historyOps = makeGitHistoryOps({
       executeGit,
       resolveCommitObjectId,
@@ -5364,6 +5426,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
       listLocalBranchNames,
       stageFiles,
       unstageFiles,
+      discardFiles,
     } satisfies GitCoreShape;
   });
 

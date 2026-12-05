@@ -1,0 +1,93 @@
+// FILE: GitWorkingTreeDetail.browser.tsx
+// Purpose: Exercises the working-tree detail's per-file context menu, including discard.
+// Layer: Browser UI test
+
+import "../../../index.css";
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { render } from "vitest-browser-react";
+
+import { GitWorkingTreeDetail } from "./GitWorkingTreeDetail";
+
+const harness = vi.hoisted(() => ({
+  readWorkingTreeDiff: vi.fn(),
+  discardFiles: vi.fn(),
+  stageFiles: vi.fn(),
+  unstageFiles: vi.fn(),
+  contextMenuShow: vi.fn(),
+  confirm: vi.fn(),
+}));
+
+vi.mock("~/nativeApi", () => {
+  const api = {
+    git: {
+      readWorkingTreeDiff: harness.readWorkingTreeDiff,
+      discardFiles: harness.discardFiles,
+      stageFiles: harness.stageFiles,
+      unstageFiles: harness.unstageFiles,
+    },
+    contextMenu: { show: harness.contextMenuShow },
+    dialogs: { confirm: harness.confirm },
+  };
+  return { ensureNativeApi: () => api, readNativeApi: () => api };
+});
+
+const PATCH = [
+  "diff --git a/a.ts b/a.ts",
+  "index 0000001..0000002 100644",
+  "--- a/a.ts",
+  "+++ b/a.ts",
+  "@@ -1,2 +1,2 @@",
+  " const shared = 1;",
+  "-const a = 1;",
+  "+const a = 2;",
+].join("\n");
+
+const clients: QueryClient[] = [];
+
+function mount() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  clients.push(client);
+  return render(
+    <QueryClientProvider client={client}>
+      <GitWorkingTreeDetail
+        cwd="/repo"
+        scope="unstaged"
+        onScopeChange={() => undefined}
+        theme="light"
+        expanded={false}
+        onToggleExpanded={() => undefined}
+      />
+    </QueryClientProvider>,
+  );
+}
+
+afterEach(() => {
+  for (const client of clients.splice(0)) client.clear();
+  vi.clearAllMocks();
+  document.body.innerHTML = "";
+});
+
+describe("GitWorkingTreeDetail", () => {
+  it("discards a file from its context menu after confirmation", async () => {
+    harness.readWorkingTreeDiff.mockResolvedValue({ patch: PATCH, truncated: false });
+    harness.contextMenuShow.mockResolvedValue("discard");
+    harness.confirm.mockResolvedValue(true);
+    harness.discardFiles.mockResolvedValue({ ok: true });
+    const screen = await mount();
+    const row = await vi.waitFor(() => {
+      const element = document.querySelector<HTMLElement>('[data-diff-file-path="a.ts"]');
+      expect(element).not.toBeNull();
+      return element!;
+    });
+    row.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }),
+    );
+
+    await vi.waitFor(() =>
+      expect(harness.discardFiles).toHaveBeenCalledWith({ cwd: "/repo", paths: ["a.ts"] }),
+    );
+    await screen.unmount();
+  });
+});

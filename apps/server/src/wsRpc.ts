@@ -2732,6 +2732,14 @@ const makeWsRpcHandlersLayer = () =>
             ).pipe(Effect.as({ ok: true })),
             "Failed to unstage files",
           ),
+        [WS_METHODS.gitDiscardFiles]: (input) =>
+          rpcEffect(
+            refreshGitStatusAfter(
+              input.cwd,
+              git.withMutation(input.cwd, git.discardFiles(input.cwd, input.paths)),
+            ).pipe(Effect.as({ ok: true })),
+            "Failed to discard files",
+          ),
         [WS_METHODS.gitHandoffThread]: (input) =>
           rpcEffect(
             Effect.gen(function* () {

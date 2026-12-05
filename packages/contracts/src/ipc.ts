@@ -255,6 +255,8 @@ import type {
   GitRunStackedActionResult,
   GitStageFilesInput,
   GitStageFilesResult,
+  GitDiscardFilesInput,
+  GitDiscardFilesResult,
   GitStashAndCheckoutInput,
   GitStashApplyInput,
   GitStashApplyResult,
@@ -1474,6 +1476,7 @@ export interface NativeApi {
     init: (input: GitInitInput) => Promise<void>;
     stageFiles: (input: GitStageFilesInput) => Promise<GitStageFilesResult>;
     unstageFiles: (input: GitUnstageFilesInput) => Promise<GitUnstageFilesResult>;
+    discardFiles: (input: GitDiscardFilesInput) => Promise<GitDiscardFilesResult>;
     handoffThread: (input: GitHandoffThreadInput) => Promise<GitHandoffThreadResult>;
     resolvePullRequest: (input: GitPullRequestRefInput) => Promise<GitResolvePullRequestResult>;
     pullRequestSnapshot: (
