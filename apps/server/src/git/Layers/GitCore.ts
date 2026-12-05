@@ -423,15 +423,18 @@ function parseTreeEntryMode(stdout: string): string | undefined {
 }
 
 /**
- * Whether `git ls-files -z --stage` output has an entry for exactly this path.
- * A directory pathspec also lists descendants, so the exact path must be
- * compared rather than trusting the command's exit code.
+ * The mode of the `git ls-files -z --stage` entry for exactly this path, or
+ * undefined when absent. A directory pathspec also lists descendants, so the
+ * exact path must be compared rather than trusting the command's exit code.
+ * Mode `160000` marks a gitlink, which needs submodule-aware cleanup.
  */
-function hasExactIndexEntry(stdout: string, filePath: string): boolean {
-  return stdout.split("\0").some((entry) => {
+function readExactIndexEntryMode(stdout: string, filePath: string): string | undefined {
+  for (const entry of stdout.split("\0")) {
     const tabIndex = entry.indexOf("\t");
-    return tabIndex !== -1 && entry.slice(tabIndex + 1) === filePath;
-  });
+    if (tabIndex === -1 || entry.slice(tabIndex + 1) !== filePath) continue;
+    return entry.slice(0, entry.indexOf(" "));
+  }
+  return undefined;
 }
 
 /**
@@ -5429,9 +5432,9 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             "--",
             literal,
           ]);
-          const exactInIndex = hasExactIndexEntry(indexEntries, filePath);
+          const exactIndexMode = readExactIndexEntryMode(indexEntries, filePath);
 
-          if (exactInIndex) {
+          if (exactIndexMode !== undefined) {
             // A path that only exists in the index was added; unstage it first so the
             // working-tree copy is untracked, then remove that copy. `-f` also
             // unstages a gitlink whose checkout differs from the recorded commit.
@@ -5443,13 +5446,11 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
                 : ["rm", "--cached", "-q", "-f", "--", literal],
             );
           }
-          yield* runGit("GitCore.discardFiles.removeUntracked", cwd, [
-            "clean",
-            "-q",
-            "-f",
-            "--",
-            literal,
-          ]);
+          // A gitlink's checkout is a nested repository, which a single `-f` clean
+          // skips; the second `-f` is required to remove it.
+          const cleanArgs = ["clean", "-q", "-f"];
+          if (exactIndexMode === "160000") cleanArgs.push("-f");
+          yield* runGit("GitCore.discardFiles.removeUntracked", cwd, [...cleanArgs, "--", literal]);
         }
       });
 

@@ -6403,5 +6403,31 @@ it.layer(TestLayer)("git integration", (it) => {
         expect(yield* git(tmp, ["status", "--porcelain"])).toBe("");
       }),
     );
+
+    it.effect("removes a staged submodule checkout when discarding", () =>
+      Effect.gen(function* () {
+        const superRepo = yield* makeTmpDir();
+        const sub = yield* makeTmpDir();
+        yield* initRepoWithCommit(superRepo);
+        yield* initRepoWithCommit(sub);
+
+        const added = yield* Effect.exit(
+          git(superRepo, ["-c", "protocol.file.allow=always", "submodule", "add", sub, "sm"]),
+        );
+        // Local-path submodules depend on the environment's protocol policy; fail
+        // here so the gitlink path below is never silently skipped.
+        expect(Exit.isSuccess(added)).toBe(true);
+        expect(yield* git(superRepo, ["status", "--porcelain"])).toBe("A  .gitmodules\nA  sm");
+
+        const core = yield* GitCore;
+        yield* core.discardFiles(superRepo, ["sm"]);
+
+        expect(existsSync(path.join(superRepo, "sm"))).toBe(false);
+        expect(yield* git(superRepo, ["ls-files", "--", "sm"])).toBe("");
+        // `.gitmodules` is a separate path, so discarding only the submodule
+        // leaves its staged config entry in place.
+        expect(yield* git(superRepo, ["status", "--porcelain"])).toBe("A  .gitmodules");
+      }),
+    );
   });
 });
