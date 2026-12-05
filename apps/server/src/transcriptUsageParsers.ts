@@ -1,7 +1,8 @@
 // FILE: transcriptUsageParsers.ts
 // Purpose: Pure line parsers for the usage Claude Code and Codex write to their own
 // session files, so Usage → Analytics can count sessions run anywhere on this Mac
-// (the "This Mac" scope), not only Synara's chats.
+// (the "This Mac" scope), not only Synara's chats. Antigravity's records come from its
+// conversation databases instead (antigravityConversationUsage.ts).
 // Layer: server usage parsing (pure, no filesystem).
 
 /** Token counts for one model response. The five parts are disjoint. */
@@ -17,7 +18,7 @@ export interface TranscriptTokenCounts {
   readonly outputTokens: number;
 }
 
-export type TranscriptProvider = "claudeAgent" | "codex";
+export type TranscriptProvider = "claudeAgent" | "codex" | "antigravity";
 
 /** One model response with usage, or one turn the user started. */
 export type TranscriptRecord =
@@ -26,6 +27,8 @@ export type TranscriptRecord =
       readonly provider: TranscriptProvider;
       readonly timestampMs: number;
       readonly model: string;
+      /** The model whose API price applies, when it differs from `model`. */
+      readonly priceModel?: string;
       /** Working directory of the session, for project attribution. */
       readonly cwd: string;
       readonly tokens: TranscriptTokenCounts;

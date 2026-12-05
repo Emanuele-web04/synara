@@ -5,6 +5,7 @@
  * @module antigravityCli
  */
 import type { ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
 
 import type { AntigravityModelOptions, ProviderListModelsResult } from "@synara/contracts";
 import { spawnProcess as spawnPlatformProcess } from "@synara/shared/processRuntime";
@@ -36,6 +37,11 @@ export function readAntigravityResumeSessionId(value: unknown): string | undefin
     if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
   }
   return undefined;
+}
+
+/** Local archive matching without keeping the original provider session id. */
+export function antigravitySessionDigest(sessionId: string): string {
+  return createHash("sha256").update(sessionId).digest("hex");
 }
 
 type BoundedOutputStream = "stdout" | "stderr";
@@ -120,9 +126,13 @@ export async function runAntigravityHelperProcess(
         baseEnv: options.baseEnvironment ?? process.env,
         ...(options.environment ? { overrides: options.environment } : {}),
       }),
-      stdio: ["ignore", "pipe", "pipe"],
+      // A signed-out agy whose stdin is /dev/null takes it for a terminal: it opens Google's
+      // sign-in page and waits a minute. On a closed pipe it reports the missing sign-in at once.
+      stdio: ["pipe", "pipe", "pipe"],
       requireExecutable: true,
     }) as AntigravityChildProcess;
+    child.stdin?.on("error", () => undefined);
+    child.stdin?.end();
     const output = createBoundedProcessOutput();
     let settled = false;
     let stopping = false;
