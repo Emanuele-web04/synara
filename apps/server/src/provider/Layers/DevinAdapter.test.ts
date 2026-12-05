@@ -60,6 +60,7 @@ import {
   resolveDevinToolCallUpdatedTurnId,
   resolveRequestedModeId,
   scopeDevinRuntimeItemIdForTurn,
+  takeDevinSynaraHarnessPolicyTextPart,
 } from "./DevinAdapter.ts";
 
 const asTurnId = (value: string): TurnId => TurnId.makeUnsafe(value);
@@ -6176,5 +6177,19 @@ describe("Devin independent model config axes", () => {
       }),
     );
     expect(Exit.isFailure(exit)).toBe(true);
+  });
+});
+
+describe("Devin fast-context harness policy", () => {
+  it("delivers the fast-context instruction once in the host context", () => {
+    const state: { harnessPolicyDelivered?: boolean } = {};
+    const first = takeDevinSynaraHarnessPolicyTextPart(state, false);
+
+    expect(first?.text).toContain("use Devin fast context (`find_code_context`) first");
+    expect(first?.text.indexOf("use Devin fast context") ?? -1).toBeGreaterThan(-1);
+    expect(first?.text.indexOf("use Devin fast context") ?? 0).toBeLessThan(
+      first?.text.indexOf("</synara_host_context>") ?? 0,
+    );
+    expect(takeDevinSynaraHarnessPolicyTextPart(state, false)).toBeNull();
   });
 });

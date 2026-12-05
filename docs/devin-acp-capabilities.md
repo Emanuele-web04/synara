@@ -83,6 +83,14 @@ behind the `cognition.ai/fastContext` client capability sent in `initialize`
 `cognition.ai/fastContext` JSON meta with the search term. Without it the agent silently
 falls back to plain `grep`. Synara advertises the capability on every Devin session and
 prefixes fast-context tool titles in the transcript.
+
+Operational follow-up (3000.16.16): capability negotiation alone does not make the
+first search proactive. In a seeded probe, the unmodified prompt used ordinary search;
+the same prompt with an explicit fast-context instruction produced `find_code_context`
+updates carrying `cognition.ai/fastContext` metadata. Synara therefore includes that
+instruction once in the private host-context block delivered at the start of each Devin
+session. Local sessions also pass `cognition.ai/persistOnCreate` in `session/new` meta so
+`session/list` can see them before the first resume/share flow.
 | `additionalWorkspaceDirs` / `isLocked` / `lockHolderPid` / `daemon/sessionStatus` | 3000.15.14 | present in session `_meta` | probe | Lock/ownership introspection available for health surfacing. |
 
 ## CLI inventory surface

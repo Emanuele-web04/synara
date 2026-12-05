@@ -2,7 +2,7 @@
 // FILE: devinAcpProbe.ts
 // Purpose: Probes a real `devin acp` subprocess over newline-framed stdio JSON-RPC.
 // Layer: Opt-in provider capability diagnostic; never runs in CI or tests.
-// Usage: bun scripts/devinAcpProbe.ts [--turn] [--timeout-ms <ms>] [report-path]
+// Usage: bun scripts/devinAcpProbe.ts [--turn] [--prompt <text>] [--seed-code] [--timeout-ms <ms>] [report-path]
 
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -31,7 +31,9 @@ JSON is also written there. The human summary is written to stderr so stdout
 remains machine-readable.
 
 Options:
-  --turn              Send one trivial read-only prompt (${JSON.stringify(TURN_PROMPT)})
+  --turn              Send one read-only prompt (default: ${JSON.stringify(TURN_PROMPT)})
+  --prompt <text>     Prompt to send with --turn
+  --seed-code         Seed the temporary cwd with a tiny searchable TypeScript fixture
   --timeout-ms <ms>   Per-step JSON-RPC timeout (default: ${DEFAULT_TIMEOUT_MS})
   --help              Show this help
 
@@ -44,6 +46,8 @@ access is confined to the temporary probe cwd.`;
 
 interface ProbeCliOptions {
   readonly turn: boolean;
+  readonly prompt?: string;
+  readonly seedCode: boolean;
   readonly timeoutMs: number;
   readonly outputPath?: string;
   readonly help: boolean;
@@ -51,6 +55,8 @@ interface ProbeCliOptions {
 
 function parseArgs(argv: ReadonlyArray<string>): ProbeCliOptions {
   let turn = false;
+  let prompt: string | undefined;
+  let seedCode = false;
   let timeoutMs = DEFAULT_TIMEOUT_MS;
   let outputPath: string | undefined;
   let help = false;
@@ -68,6 +74,23 @@ function parseArgs(argv: ReadonlyArray<string>): ProbeCliOptions {
       continue;
     }
     if (arg === "--turn") {
+      turn = true;
+      continue;
+    }
+    if (arg === "--seed-code") {
+      seedCode = true;
+      continue;
+    }
+    if (arg === "--prompt") {
+      const value = argv[index + 1];
+      if (value === undefined) throw new Error("Missing value for --prompt.");
+      prompt = value;
+      turn = true;
+      index += 1;
+      continue;
+    }
+    if (arg.startsWith("--prompt=")) {
+      prompt = arg.slice("--prompt=".length);
       turn = true;
       continue;
     }
@@ -93,6 +116,8 @@ function parseArgs(argv: ReadonlyArray<string>): ProbeCliOptions {
 
   return {
     turn,
+    ...(prompt !== undefined ? { prompt } : {}),
+    seedCode,
     timeoutMs,
     ...(outputPath !== undefined ? { outputPath } : {}),
     help,
@@ -334,6 +359,10 @@ class ProbeEventCollector {
   readonly nonJsonStdoutLines: Array<string> = [];
   readonly orphanResponseIds: Array<unknown> = [];
   readonly availableCommandsBySession = new Map<string, Array<JsonObject>>();
+  readonly toolCallTitles: Array<string> = [];
+  readonly toolCallMetaKeys: Array<Array<string>> = [];
+  readonly toolCallMetaTypes: Array<Record<string, string>> = [];
+  fastContextToolCallCount = 0;
   availableCommandUpdateCount = 0;
   permissionRequestCount = 0;
   permissionSelectedCount = 0;
@@ -353,6 +382,27 @@ class ProbeEventCollector {
     const updateType =
       typeof update.sessionUpdate === "string" ? update.sessionUpdate : "<missing>";
     increment(this.sessionUpdateCounts, updateType);
+
+    if (updateType === "tool_call" || updateType === "tool_call_update") {
+      const title = typeof update.title === "string" ? update.title : "";
+      const meta = asRecord(update._meta);
+      const inferenceToolName =
+        typeof meta["cognition.ai/inferenceToolName"] === "string"
+          ? meta["cognition.ai/inferenceToolName"]
+          : "";
+      const fastContext =
+        meta["cognition.ai/fastContext"] === true ||
+        inferenceToolName === "find_code_context" ||
+        title.toLowerCase().includes("fast context");
+      if (fastContext) this.fastContextToolCallCount += 1;
+      if (title && this.toolCallTitles.length < 100) this.toolCallTitles.push(title);
+      if (this.toolCallMetaKeys.length < 100) {
+        this.toolCallMetaKeys.push(Object.keys(meta).toSorted());
+        this.toolCallMetaTypes.push(
+          Object.fromEntries(Object.entries(meta).map(([key, value]) => [key, valueType(value)])),
+        );
+      }
+    }
 
     if (updateType !== "available_commands_update" || !Array.isArray(update.availableCommands)) {
       return;
@@ -398,6 +448,10 @@ class ProbeEventCollector {
         filesystemWrites: this.filesystemWriteCount,
         simulatedTerminals: this.terminalCreateCount,
       },
+      fastContextToolCalls: this.fastContextToolCallCount,
+      toolCallTitles: this.toolCallTitles,
+      toolCallMetaKeys: this.toolCallMetaKeys,
+      toolCallMetaTypes: this.toolCallMetaTypes,
       nonJsonStdoutLines: this.nonJsonStdoutLines,
       orphanResponseIds: this.orphanResponseIds,
     };
@@ -1053,6 +1107,18 @@ async function runProbe(
   const binary = process.env.SYNARA_DEVIN_PROBE_BINARY?.trim() || "devin";
   const args = ["acp", "--process-model", "in-process"] as const;
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), "synara-devin-acp-probe-")));
+  if (options.seedCode) {
+    writeFileSync(
+      join(cwd, "alpha.ts"),
+      "export function authenticateProbeUser(token: string) {\n  return token === 'probe-token';\n}\n",
+      "utf8",
+    );
+    writeFileSync(
+      join(cwd, "beta.ts"),
+      "import { authenticateProbeUser } from './alpha';\nexport const probeResult = authenticateProbeUser('probe-token');\n",
+      "utf8",
+    );
+  }
   const events = new ProbeEventCollector();
   let tempCwdRemoved = false;
   let tempCleanupError: string | undefined;
@@ -1093,6 +1159,9 @@ async function runProbe(
         _meta: {
           "cognition.ai/subagentSupport": true,
           "cognition.ai/subagentControl": true,
+          "cognition.ai/fastContext": true,
+          "cognition.ai/contextUsage": true,
+          "cognition.ai/sessionStats": true,
         },
       },
     };
@@ -1125,7 +1194,11 @@ async function runProbe(
       sessionNew = await probeRequest(
         connection,
         "session/new",
-        { cwd, mcpServers: [] },
+        {
+          cwd,
+          mcpServers: [],
+          _meta: { "cognition.ai/persistOnCreate": true },
+        },
         options.timeoutMs,
       );
       if (sessionNew.kind === "success") {
@@ -1174,7 +1247,7 @@ async function runProbe(
         turn = await probeRequest(
           connection,
           "session/prompt",
-          { sessionId, prompt: [{ type: "text", text: TURN_PROMPT }] },
+          { sessionId, prompt: [{ type: "text", text: options.prompt ?? TURN_PROMPT }] },
           options.timeoutMs,
         );
         await waitForNotificationQuiescence(events, 100, 1_000);
@@ -1184,7 +1257,7 @@ async function runProbe(
           if (delta > 0) reverseDiff.set(method, delta);
         }
         turnReport = {
-          prompt: TURN_PROMPT,
+          prompt: options.prompt ?? TURN_PROMPT,
           outcome: turn,
           completed: turn.kind === "success",
           stopReason: turn.kind === "success" ? (asRecord(turn.result).stopReason ?? null) : null,

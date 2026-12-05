@@ -180,14 +180,26 @@ import { DevinAdapter, type DevinAdapterShape } from "../Services/DevinAdapter.t
 
 const PROVIDER = "devin" as const;
 
+const DEVIN_FAST_CONTEXT_HARNESS_LINE =
+  "When a turn needs codebase exploration, use Devin fast context (`find_code_context`) first, before ordinary grep/glob/read exploration; do not wait for the user to ask for it.";
+
 export const takeDevinSynaraHarnessPolicyTextPart = (
   state: SynaraHarnessPolicyDeliveryState,
   scopedGatewayConnectionAvailable: boolean,
-) =>
-  takeSynaraHarnessPolicyTextPartForProviderSession(state, {
+) => {
+  const part = takeSynaraHarnessPolicyTextPartForProviderSession(state, {
     provider: PROVIDER,
     scopedGatewayConnectionAvailable,
   });
+  if (part === null) return null;
+  return {
+    ...part,
+    text: part.text.replace(
+      "</synara_host_context>",
+      `${DEVIN_FAST_CONTEXT_HARNESS_LINE}\n</synara_host_context>`,
+    ),
+  };
+};
 
 const DEVIN_RESUME_VERSION = 1 as const;
 
