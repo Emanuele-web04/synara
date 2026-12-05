@@ -74,21 +74,29 @@ function assertInvariants(
     const previous = layout.rows[index - 1];
     expect(row.inputLanes, `${where}: input not carried`).toEqual(previous?.outputLanes ?? []);
 
-    // 2. A commit with no parents empties the lane array.
+    // 2. A root frees only its own lane; lanes still waiting for other branches keep going.
     if (commit.parents.length === 0) {
-      expect(row.outputLanes, `${where}: root kept lanes`).toEqual([]);
+      const waiting = row.inputLanes.filter((lane) => lane.id !== commit.sha);
+      expect(row.outputLanes, `${where}: root dropped a waiting lane`).toEqual(waiting);
     }
 
     const matchingInputs = row.inputLanes.filter((lane) => lane.id === commit.sha);
     const pendingInputs = row.inputLanes.filter((lane) => lane.id !== commit.sha);
     const holdableParents = commit.parents.filter((parent) => canHold(parent, index));
+    const trackedParents = holdableParents.filter((parent) =>
+      row.inputLanes.some(
+        (lane, laneIndex) => lane.id === parent && Math.abs(laneIndex - row.lane) === 1,
+      ),
+    );
+    const newParents = holdableParents.filter((parent) => !trackedParents.includes(parent));
 
     if (commit.parents.length > 0) {
-      // 4. Output = input minus the matched slot(s) plus one node per holdable parent.
+      // 4. Output = input minus the matched slot(s) plus one lane per parent that does not
+      // already have a waiting lane. A tracked parent keeps its existing lane instead.
       expect(
         row.outputLanes.length,
         `${where}: wrong output size pending=${pendingInputs.length} parents=${holdableParents.length}`,
-      ).toBe(pendingInputs.length + holdableParents.length);
+      ).toBe(pendingInputs.length + newParents.length);
 
       // 3. Every output lane is a pending input lane (still waiting), or a holdable parent.
       for (const lane of row.outputLanes) {
@@ -96,11 +104,11 @@ function assertInvariants(
         const fromParent = holdableParents.includes(lane.id);
         expect(fromInput || fromParent, `${where}: lane ${lane.id} has no source`).toBe(true);
       }
-      // Every holdable parent gets a lane; no lane is created for the others (the deviation,
-      // beyond the passthrough a pending input lane may already occupy).
+      // Every holdable parent gets a lane: a new one, or the lane that was already waiting.
       for (const parent of holdableParents) {
         expect(
-          row.outputLanes.some((lane) => lane.id === parent),
+          row.outputLanes.some((lane) => lane.id === parent) ||
+            row.inputLanes.some((lane) => lane.id === parent),
           `${where}: dropped ${parent}`,
         ).toBe(true);
       }
@@ -167,24 +175,24 @@ function assertInvariants(
 
     for (const parent of row.parentLanes) {
       expect(parent, `${where}: parent lane out of range`).toBeLessThan(row.outputLanes.length);
-      expect(parent, `${where}: parent lane on the dot`).not.toBe(row.lane);
       expect(
         commit.parents.includes(row.outputLanes[parent]!.id),
         `${where}: parent lane is not a parent`,
       ).toBe(true);
     }
-    // A merge edge opens beside the dot and pushes the lanes to its right outward, so the
-    // edge never crosses a lane that continues through the row.
-    if (row.continuesBelow) {
-      expect(row.parentLanes, `${where}: parent lanes not beside the dot`).toEqual(
-        row.parentLanes.map((_lane, index) => row.lane + 1 + index),
-      );
-    }
-
-    expect(row.continuesBelow, `${where}: wrong below flag`).toBe(
-      row.outputLanes[row.lane] !== undefined &&
-        commit.parents.includes(row.outputLanes[row.lane]!.id),
+    expect(row.parentLanes, `${where}: parent lanes repeat`).toEqual(
+      [...new Set(row.parentLanes)].sort((left, right) => left - right),
     );
+
+    // `continuesBelow` draws the dot's own lane downward; a deduplicated parent can instead
+    // be reached by a parent edge that happens to land in the same column.
+    if (row.continuesBelow) {
+      expect(
+        row.outputLanes[row.lane] !== undefined &&
+          commit.parents.includes(row.outputLanes[row.lane]!.id),
+        `${where}: below flag without a parent in the dot column`,
+      ).toBe(true);
+    }
 
     // Colours stay in the shared palette.
     for (const lane of [...row.inputLanes, ...row.outputLanes]) {

@@ -81,10 +81,12 @@ describe("layoutGitGraph", () => {
     // The second parent opens its own lane, drawn as a curve out of the dot.
     expect(layout.rows[1]!.parentLanes).toEqual([1]);
     expect(layout.rows[2]!.inputLanes).toEqual([lane("c", 0), lane("d", 1)]);
-    expect(layout.rows[2]!.outputLanes).toEqual([lane("c", 0), lane("c", 1)]);
+    // `d`'s parent `c` already has a lane; reuse it instead of opening a second `c` lane.
+    expect(layout.rows[2]!.outputLanes).toEqual([lane("c", 0)]);
     expect(layout.rows[2]!.lane).toBe(1);
-    expect(layout.rows[3]!.inputLanes).toEqual([lane("c", 0), lane("c", 1)]);
-    expect(layout.rows[3]!.convergingLanes).toEqual([1]);
+    expect(layout.rows[2]!.parentLanes).toEqual([0]);
+    expect(layout.rows[3]!.inputLanes).toEqual([lane("c", 0)]);
+    expect(layout.rows[3]!.convergingLanes).toEqual([]);
     expect(layout.rows[3]!.outputLanes).toEqual([lane("e", 0)]);
     expect(layout.rows[4]!.inputLanes).toEqual([lane("e", 0)]);
     expect(layout.rows[4]!.outputLanes).toEqual([lane("f", 0)]);
@@ -118,9 +120,12 @@ describe("layoutGitGraph", () => {
     expect(layout.rows[3]!.inputLanes).toEqual([lane("e", 0), lane("d", 1)]);
     expect(layout.rows[3]!.outputLanes).toEqual([lane("f", 0), lane("d", 1)]);
     expect(layout.rows[4]!.inputLanes).toEqual([lane("f", 0), lane("d", 1)]);
-    expect(layout.rows[4]!.outputLanes).toEqual([lane("d", 0), lane("d", 1)]);
-    expect(layout.rows[5]!.inputLanes).toEqual([lane("d", 0), lane("d", 1)]);
-    expect(layout.rows[5]!.outputLanes).toEqual([lane("g", 0)]);
+    // `d` already has a lane, so the tip merges into it instead of duplicating the lane.
+    expect(layout.rows[4]!.outputLanes).toEqual([lane("d", 1)]);
+    expect(layout.rows[4]!.lane).toBe(0);
+    expect(layout.rows[4]!.parentLanes).toEqual([0]);
+    expect(layout.rows[5]!.inputLanes).toEqual([lane("d", 1)]);
+    expect(layout.rows[5]!.outputLanes).toEqual([lane("g", 1)]);
   });
 
   /**
@@ -146,8 +151,10 @@ describe("layoutGitGraph", () => {
 
     expect(layout.rows[0]!.outputLanes).toEqual([lane("b", 0), lane("c", 1)]);
     expect(layout.rows[1]!.inputLanes).toEqual([lane("b", 0), lane("c", 1)]);
-    expect(layout.rows[1]!.outputLanes).toEqual([lane("b", 0), lane("b", 1)]);
-    expect(layout.rows[2]!.inputLanes).toEqual([lane("b", 0), lane("b", 1)]);
+    // `c`'s parent `b` already has a lane; the tip merges into it.
+    expect(layout.rows[1]!.outputLanes).toEqual([lane("b", 0)]);
+    expect(layout.rows[1]!.parentLanes).toEqual([0]);
+    expect(layout.rows[2]!.inputLanes).toEqual([lane("b", 0)]);
     expect(layout.rows[2]!.outputLanes).toEqual([lane("d", 0), lane("e", 2)]);
     expect(layout.rows[3]!.inputLanes).toEqual([lane("d", 0), lane("e", 2)]);
     expect(layout.rows[3]!.outputLanes).toEqual([lane("d", 0), lane("f", 2)]);
@@ -194,12 +201,17 @@ describe("layoutGitGraph", () => {
     expect(layout.rows[3]!.inputLanes).toEqual([lane("e", 0), lane("f", 2), lane("d", 1)]);
     expect(layout.rows[3]!.outputLanes).toEqual([lane("e", 0), lane("g", 2), lane("d", 1)]);
     expect(layout.rows[4]!.inputLanes).toEqual([lane("e", 0), lane("g", 2), lane("d", 1)]);
-    expect(layout.rows[4]!.outputLanes).toEqual([lane("g", 0), lane("g", 2), lane("d", 1)]);
-    expect(layout.rows[5]!.inputLanes).toEqual([lane("g", 0), lane("g", 2), lane("d", 1)]);
-    expect(layout.rows[5]!.outputLanes).toEqual([lane("g", 0), lane("g", 2), lane("g", 1)]);
-    expect(layout.rows[6]!.inputLanes).toEqual([lane("g", 0), lane("g", 2), lane("g", 1)]);
-    expect(layout.rows[6]!.convergingLanes).toEqual([1, 2]);
-    expect(layout.rows[6]!.outputLanes).toEqual([lane("h", 0)]);
+    // `g` already has a lane, so `e` merges into it instead of duplicating it.
+    expect(layout.rows[4]!.outputLanes).toEqual([lane("g", 2), lane("d", 1)]);
+    expect(layout.rows[4]!.lane).toBe(0);
+    expect(layout.rows[4]!.parentLanes).toEqual([0]);
+    expect(layout.rows[5]!.inputLanes).toEqual([lane("g", 2), lane("d", 1)]);
+    expect(layout.rows[5]!.outputLanes).toEqual([lane("g", 2)]);
+    expect(layout.rows[5]!.lane).toBe(1);
+    expect(layout.rows[5]!.parentLanes).toEqual([0]);
+    expect(layout.rows[6]!.inputLanes).toEqual([lane("g", 2)]);
+    expect(layout.rows[6]!.convergingLanes).toEqual([]);
+    expect(layout.rows[6]!.outputLanes).toEqual([lane("h", 2)]);
   });
 
   /**
@@ -280,8 +292,10 @@ describe("layoutGitGraph", () => {
     expect(layout.rows[2]!.lane).toBe(1);
     expect(layout.rows[2]!.outputLanes).toEqual([lane("e", 0), lane("d", 1)]);
     expect(layout.rows[3]!.inputLanes).toEqual([lane("e", 0), lane("d", 1)]);
-    expect(layout.rows[3]!.outputLanes).toEqual([lane("e", 0), lane("e", 1)]);
-    expect(layout.rows[4]!.inputLanes).toEqual([lane("e", 0), lane("e", 1)]);
+    // `d`'s parent `e` already waits on lane 0; reuse it instead of duplicating the lane.
+    expect(layout.rows[3]!.outputLanes).toEqual([lane("e", 0)]);
+    expect(layout.rows[3]!.parentLanes).toEqual([0]);
+    expect(layout.rows[4]!.inputLanes).toEqual([lane("e", 0)]);
     expect(layout.rows[4]!.outputLanes).toEqual([lane("f", 0)]);
     expect(layout.rows[5]!.inputLanes).toEqual([lane("f", 0)]);
     expect(layout.rows[5]!.outputLanes).toEqual([lane("g", 0)]);
@@ -315,9 +329,11 @@ describe("layoutGitGraph", () => {
     expect(layout.rows[2]!.inputLanes).toEqual([lane("c", 0), lane("d", 1)]);
     expect(layout.rows[2]!.outputLanes).toEqual([lane("e", 0), lane("d", 1)]);
     expect(layout.rows[3]!.inputLanes).toEqual([lane("e", 0), lane("d", 1)]);
-    expect(layout.rows[3]!.outputLanes).toEqual([lane("e", 0), lane("e", 1)]);
-    expect(layout.rows[4]!.inputLanes).toEqual([lane("e", 0), lane("e", 1)]);
-    expect(layout.rows[4]!.convergingLanes).toEqual([1]);
+    // `d` merges into the lane already waiting for `e`; no duplicate `e` lane remains.
+    expect(layout.rows[3]!.outputLanes).toEqual([lane("e", 0)]);
+    expect(layout.rows[3]!.parentLanes).toEqual([0]);
+    expect(layout.rows[4]!.inputLanes).toEqual([lane("e", 0)]);
+    expect(layout.rows[4]!.convergingLanes).toEqual([]);
     expect(layout.rows[4]!.outputLanes).toEqual([lane("f", 0)]);
     expect(layout.rows[5]!.inputLanes).toEqual([lane("f", 0)]);
     expect(layout.rows[5]!.outputLanes).toEqual([lane("g", 0)]);
@@ -342,13 +358,15 @@ describe("layoutGitGraph deviation", () => {
     expect(layout.rows[1]!.parentLanes).toEqual([]);
   });
 
-  it("frees every lane at a commit with no parents", () => {
-    // A root clears the lane array; that is the only way it shrinks.
+  it("frees only the root's lane and keeps lanes still waiting", () => {
+    // A root removes its own lane; a lane waiting for another branch keeps running, so a
+    // multi-branch walk does not lose a lane at an unrelated root.
     const layout = layoutGitGraph([commit("m", ["a", "b"]), commit("b", []), commit("a", [])]);
 
     expect(layout.rows[0]!.outputLanes).toEqual([lane("a", 0), lane("b", 1)]);
-    expect(layout.rows[1]!.outputLanes).toEqual([]);
-    expect(layout.rows[2]!.inputLanes).toEqual([]);
+    expect(layout.rows[1]!.outputLanes).toEqual([lane("a", 0)]);
+    expect(layout.rows[2]!.inputLanes).toEqual([lane("a", 0)]);
     expect(layout.rows[2]!.lane).toBe(0);
+    expect(layout.rows[2]!.outputLanes).toEqual([]);
   });
 });
