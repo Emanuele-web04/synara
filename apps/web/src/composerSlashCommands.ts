@@ -588,7 +588,7 @@ export function getAvailableComposerSlashCommands(input: {
           "subagents",
           "computer-use",
           ...(input.canOfferExportCommand ? (["export"] as const) : []),
-          "goal",
+          ...(input.provider === "devin" ? [] : (["goal"] as const)),
           "rename",
           "feedback",
           "automation",

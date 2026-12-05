@@ -392,9 +392,9 @@ describe("composerSlashCommands", () => {
       canOfferExportCommand: true,
       providerNativeCommandNames: [],
     };
-    expect(getAvailableComposerSlashCommands({ ...input, provider: "devin" })).toEqual(
-      expect.arrayContaining(["ask", "normal", "smart", "context"]),
-    );
+    const devinCommands = getAvailableComposerSlashCommands({ ...input, provider: "devin" });
+    expect(devinCommands).toEqual(expect.arrayContaining(["ask", "normal", "smart", "context"]));
+    expect(devinCommands).not.toContain("goal");
     for (const provider of ["codex", "opencode", "claudeAgent"] as const) {
       const commands = getAvailableComposerSlashCommands({ ...input, provider });
       expect(commands).not.toContain("ask");
