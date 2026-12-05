@@ -48,6 +48,7 @@ interface ProbeCliOptions {
   readonly turn: boolean;
   readonly prompt?: string;
   readonly seedCode: boolean;
+  readonly shareAfterTurn: boolean;
   readonly timeoutMs: number;
   readonly outputPath?: string;
   readonly help: boolean;
@@ -57,6 +58,7 @@ function parseArgs(argv: ReadonlyArray<string>): ProbeCliOptions {
   let turn = false;
   let prompt: string | undefined;
   let seedCode = false;
+  let shareAfterTurn = false;
   let timeoutMs = DEFAULT_TIMEOUT_MS;
   let outputPath: string | undefined;
   let help = false;
@@ -79,6 +81,11 @@ function parseArgs(argv: ReadonlyArray<string>): ProbeCliOptions {
     }
     if (arg === "--seed-code") {
       seedCode = true;
+      continue;
+    }
+    if (arg === "--share-after-turn") {
+      shareAfterTurn = true;
+      turn = true;
       continue;
     }
     if (arg === "--prompt") {
@@ -118,6 +125,7 @@ function parseArgs(argv: ReadonlyArray<string>): ProbeCliOptions {
     turn,
     ...(prompt !== undefined ? { prompt } : {}),
     seedCode,
+    shareAfterTurn,
     timeoutMs,
     ...(outputPath !== undefined ? { outputPath } : {}),
     help,
@@ -360,6 +368,7 @@ class ProbeEventCollector {
   readonly orphanResponseIds: Array<unknown> = [];
   readonly availableCommandsBySession = new Map<string, Array<JsonObject>>();
   readonly toolCallTitles: Array<string> = [];
+  readonly agentMessageText: Array<string> = [];
   readonly toolCallMetaKeys: Array<Array<string>> = [];
   readonly toolCallMetaTypes: Array<Record<string, string>> = [];
   fastContextToolCallCount = 0;
@@ -382,6 +391,12 @@ class ProbeEventCollector {
     const updateType =
       typeof update.sessionUpdate === "string" ? update.sessionUpdate : "<missing>";
     increment(this.sessionUpdateCounts, updateType);
+
+    if (updateType === "agent_message_chunk") {
+      const content = asRecord(update.content);
+      const text = typeof content.text === "string" ? content.text : "";
+      if (text && this.agentMessageText.join("").length < 8_000) this.agentMessageText.push(text);
+    }
 
     if (updateType === "tool_call" || updateType === "tool_call_update") {
       const title = typeof update.title === "string" ? update.title : "";
@@ -448,6 +463,7 @@ class ProbeEventCollector {
         filesystemWrites: this.filesystemWriteCount,
         simulatedTerminals: this.terminalCreateCount,
       },
+      agentMessageText: this.agentMessageText.join(""),
       fastContextToolCalls: this.fastContextToolCallCount,
       toolCallTitles: this.toolCallTitles,
       toolCallMetaKeys: this.toolCallMetaKeys,
@@ -1251,6 +1267,19 @@ async function runProbe(
           options.timeoutMs,
         );
         await waitForNotificationQuiescence(events, 100, 1_000);
+        if (options.shareAfterTurn) {
+          methodProbeInputs["session/prompt:/share"] = {
+            sessionId,
+            prompt: [{ type: "text", text: "/share" }],
+          };
+          methodProbes["session/prompt:/share"] = await probeRequest(
+            connection,
+            "session/prompt",
+            { sessionId, prompt: [{ type: "text", text: "/share" }] },
+            options.timeoutMs,
+          );
+          await waitForNotificationQuiescence(events, 100, 1_000);
+        }
         const reverseDiff = new Map<string, number>();
         for (const [method, after] of events.reverseRequestCounts) {
           const delta = after - (beforeReverse.get(method) ?? 0);
