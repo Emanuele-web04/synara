@@ -72,8 +72,8 @@ function restoreProperty(
 function fileDiff(path: string): FileDiffMetadata {
   return {
     cacheKey: `diff:${path}`,
-    name: `b/${path}`,
-    prevName: `a/${path}`,
+    name: path,
+    prevName: path,
   } as FileDiffMetadata;
 }
 
