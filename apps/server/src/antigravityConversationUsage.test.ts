@@ -223,6 +223,41 @@ describe("readAntigravityConversation", () => {
     ]);
   });
 
+  it("attributes older generation-only usage to the corresponding prompt model", async () => {
+    const file = path.join(tempRoot(), "conv-generations.db");
+    const writer = writeConversation(file, [
+      { type: PROMPT, metadata: [[8, at("2026-09-30T10:00:00Z")]] },
+      { type: PROMPT, metadata: [[8, at("2026-09-30T10:01:00Z")]] },
+    ]);
+    const insertGeneration = writer.prepare("INSERT INTO gen_metadata VALUES (?, ?)");
+    for (const [index, modelId, time] of [
+      [1, NEON, "2026-09-30T10:00:05Z"],
+      [2, UNLISTED, "2026-09-30T10:01:05Z"],
+    ] as const) {
+      insertGeneration.run(
+        index,
+        encode([
+          [
+            1,
+            [
+              [3, modelId],
+              [4, usage({ modelId, input: 100, responseId: `generation-${index}` })],
+              [9, [[4, at(time)]]],
+            ],
+          ],
+        ]),
+      );
+    }
+    writer.close();
+
+    const records = await readAntigravityConversation({ path: file, fallbackTimestampMs: 0 });
+    const usageModels = tokensOf(records).map((record) => record.model);
+    expect(new Set(usageModels).size).toBe(2);
+    expect(
+      records?.filter((record) => record.kind === "turn").map((record) => record.model),
+    ).toEqual(usageModels);
+  });
+
   it("reads a database agy closed without creating files in its folder", async () => {
     const directory = tempRoot();
     const file = path.join(directory, "conv-closed.db");

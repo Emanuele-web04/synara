@@ -88,6 +88,12 @@ const approvedIdentityLines: readonly ApprovedIdentityLine[] = [
     path: "apps/marketing/src/data/testimonials.ts",
     line: `"I've been using @trySynara for a few hours now. I'm really impressed. I'd already tried ${retiredFirstDisplayName.slice(0, 2)} Chat, Orca, and Terax, but none of them managed to grab my attention quite like Synara did.",`,
   },
+  // The Antigravity reader records the source of its undocumented field and model maps.
+  ...[
+    `// the model ID table and the rate-model rules follow ${retiredFirstName}'s antigravityUsageReader`,
+    `// (github.com/pingdotgg/${retiredFirstName}, MIT License, Copyright (c) ${retiredCompanyDisplayName} Inc.), checked against`,
+    `// From ${retiredFirstName}, which cross-checked them against ccusage and agent-cost-dashboard.`,
+  ].map((line) => ({ path: "apps/server/src/antigravityConversationUsage.ts", line })),
   // Preserve the recorded license provenance; these are exact attribution
   // lines, not permission to reintroduce retired product names in these docs.
   {

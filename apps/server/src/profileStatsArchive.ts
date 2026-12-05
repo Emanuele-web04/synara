@@ -33,6 +33,10 @@ import { PROVIDER_COMMAND_REACTOR_CONSUMER } from "./persistence/Services/Orches
 import { isProviderIntentEventType } from "./orchestration/providerIntentClassification";
 import { THREAD_RETENTION_COMMAND_ID_PREFIX } from "./threadRetention";
 import { claudeTokenActivityCtes } from "./claudeTokenStats";
+import {
+  antigravitySessionDigest,
+  readAntigravityResumeSessionId,
+} from "./provider/antigravityCli";
 
 interface PurgeThreadRow {
   readonly projectId: string | null;
@@ -815,6 +819,18 @@ const makeProfileStatsArchive = Effect.gen(function* () {
         skillRows,
       });
 
+      const [agyRuntime] = yield* sql<{ readonly cursor: string }>`
+        SELECT resume_cursor_json AS cursor
+        FROM provider_session_runtime
+        WHERE thread_id = ${threadId}
+          AND provider_name = 'antigravity'
+          AND json_valid(resume_cursor_json)
+      `;
+      const agySessionId = agyRuntime
+        ? readAntigravityResumeSessionId(JSON.parse(agyRuntime.cursor))
+        : undefined;
+      const agyDigest = agySessionId ? antigravitySessionDigest(agySessionId) : null;
+
       // Snapshot writes are idempotent per thread so an interrupted purge can
       // safely re-run: wipe any partial snapshot before inserting the new one.
       yield* sql`DELETE FROM profile_stats_deleted_threads WHERE thread_id = ${threadId}`;
@@ -866,10 +882,11 @@ const makeProfileStatsArchive = Effect.gen(function* () {
           (row) => sql`
             INSERT INTO profile_stats_deleted_tokens
               (thread_id, created_at, provider, provider_instance_id, model, tokens,
-                token_accounting_version)
+                token_accounting_version, antigravity_session_digest)
             VALUES (${threadId}, ${row.createdAt}, ${row.provider}, ${row.instanceId}, ${row.model},
               ${row.tokens},
-              ${row.provider === "claudeAgent" ? 1 : null})
+              ${row.provider === "claudeAgent" ? 1 : null},
+              ${row.provider === "antigravity" ? agyDigest : null})
           `,
           { concurrency: 1, discard: true },
         );
@@ -889,9 +906,9 @@ const makeProfileStatsArchive = Effect.gen(function* () {
           `,
         })}
         INSERT INTO usage_analytics_deleted_tokens
-          (thread_id, project_id, created_at, dispatch_origin, provider, model, tokens)
+          (thread_id, project_id, created_at, dispatch_origin, provider, model, tokens, antigravity_session_digest)
         SELECT r.thread_id, ${projectId}, r.created_at, r.dispatch_origin, r.provider, r.model,
-          SUM(r.tokens)
+          SUM(r.tokens), CASE WHEN r.provider = 'antigravity' THEN ${agyDigest} END
         FROM token_delta_rows r
         WHERE r.dispatch_origin IN ('automation', 'agent') AND r.tokens > 0
         GROUP BY r.thread_id, r.created_at, r.dispatch_origin, r.provider, r.model
