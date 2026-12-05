@@ -49,7 +49,10 @@ import { GitDeleteStashDialog } from "./GitDeleteStashDialog";
 import { GitStashDialog, type GitStashScope } from "./GitStashDialog";
 import { useGitCommitActions } from "./useGitCommitActions";
 import {
+  GIT_COMMIT_DOT_RADIUS_CHECKED_OUT,
+  GIT_GRAPH_ROW_INSET_PX,
   GIT_HISTORY_DAY_ROW_HEIGHT,
+  GIT_WORKING_TREE_DOT_RADIUS,
   GitCommitFlatRow,
   GitDayHeaderRow,
   GitGraphCommitRow,
@@ -57,6 +60,7 @@ import {
   GitWorkingTreeRow,
   WORKING_TREE_DASH,
   gitGraphColumnWidth,
+  laneCenter,
 } from "./GitGraphRow";
 import { GitWorkingTreeDetail } from "./GitWorkingTreeDetail";
 import { GitHistoryToolbar, type GitWorktreeOption } from "./GitHistoryToolbar";
@@ -539,16 +543,16 @@ export function GitHistoryPanel(props: {
     let rowTop = 0;
     for (const entry of entries) {
       if (entry.kind === "workingTree") {
-        startY = rowTop + GIT_GRAPH_ROW_HEIGHT / 2 + 4.2;
+        startY = rowTop + GIT_GRAPH_ROW_HEIGHT / 2 + GIT_WORKING_TREE_DOT_RADIUS;
       }
       if (entry.kind === "commit" && entry.commit.sha === headRow.sha) {
-        endY = rowTop + GIT_GRAPH_ROW_HEIGHT / 2 - 4.6;
+        endY = rowTop + GIT_GRAPH_ROW_HEIGHT / 2 - GIT_COMMIT_DOT_RADIUS_CHECKED_OUT;
         break;
       }
       rowTop += entry.kind === "day" ? GIT_HISTORY_DAY_ROW_HEIGHT : GIT_GRAPH_ROW_HEIGHT;
     }
     if (startY === null || endY === null || endY <= startY) return null;
-    const x = 4 + headRow.lane * GIT_GRAPH_LANE_WIDTH + GIT_GRAPH_LANE_WIDTH / 2;
+    const x = GIT_GRAPH_ROW_INSET_PX + laneCenter(headRow.lane, GIT_GRAPH_LANE_WIDTH);
     return {
       d: `M ${x} ${startY} L ${x} ${endY}`,
       color: gitGraphLaneColor(headRow.color),

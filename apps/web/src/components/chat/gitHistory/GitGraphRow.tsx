@@ -24,6 +24,22 @@ import {
 /** Height of the day label between two days of commits; shorter than a commit row. */
 export const GIT_HISTORY_DAY_ROW_HEIGHT = 26;
 
+/**
+ * Left inset of a commit row before its graph svg. This matches the row's `pl-1`
+ * class: the working-tree link is an overlay aligned to the list's left edge, so
+ * it must add the same inset before the lane centre.
+ */
+export const GIT_GRAPH_ROW_INSET_PX = 4;
+
+/** Radius of the hollow, dashed dot on the working-tree row. */
+export const GIT_WORKING_TREE_DOT_RADIUS = 4.2;
+
+/** Radius of a commit dot. */
+export const GIT_COMMIT_DOT_RADIUS = 3.4;
+
+/** Radius of the checked-out commit's ring; the working-tree link stops at its edge. */
+export const GIT_COMMIT_DOT_RADIUS_CHECKED_OUT = 4.6;
+
 /** Dash pattern of the line from the working-tree row down to the checked-out commit. */
 export const WORKING_TREE_DASH = "2 3";
 
@@ -58,7 +74,7 @@ export function gitGraphColumnWidth(layout: { readonly laneCount: number }): num
   return gitGraphSvgWidth(Math.min(Math.max(1, layout.laneCount), GIT_GRAPH_COLUMN_LANE_LIMIT));
 }
 
-function laneCenter(lane: number, laneWidth: number): number {
+export function laneCenter(lane: number, laneWidth: number): number {
   return lane * laneWidth + laneWidth / 2;
 }
 
@@ -291,7 +307,7 @@ export const GitGraphCommitRow = memo(function GitGraphCommitRow(props: {
           data-git-graph-dot={commit.sha}
           cx={commitX}
           cy={mid}
-          r={isCheckedOut ? 4.6 : 3.4}
+          r={isCheckedOut ? GIT_COMMIT_DOT_RADIUS_CHECKED_OUT : GIT_COMMIT_DOT_RADIUS}
           fill={isCheckedOut ? "var(--color-background)" : color}
           stroke={isCheckedOut ? color : "none"}
           strokeWidth={isCheckedOut ? 2 : 0}
@@ -460,7 +476,7 @@ export const GitWorkingTreeRow = memo(function GitWorkingTreeRow(props: {
           data-git-working-tree-dot=""
           cx={x}
           cy={mid}
-          r={4.2}
+          r={GIT_WORKING_TREE_DOT_RADIUS}
           fill="var(--color-background)"
           stroke={color}
           strokeWidth={1.5}

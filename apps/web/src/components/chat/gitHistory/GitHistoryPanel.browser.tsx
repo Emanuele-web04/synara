@@ -83,6 +83,13 @@ vi.mock("~/hooks/useCopyToClipboard", () => ({
 }));
 
 import { GitHistoryPanel } from "./GitHistoryPanel";
+import {
+  GIT_COMMIT_DOT_RADIUS_CHECKED_OUT,
+  GIT_GRAPH_ROW_INSET_PX,
+  GIT_HISTORY_DAY_ROW_HEIGHT,
+  GIT_WORKING_TREE_DOT_RADIUS,
+  laneCenter,
+} from "./GitGraphRow";
 import { gitGraphLaneColor } from "./gitBranchColors";
 import { GIT_HISTORY_SELECTION_STORAGE_KEY } from "./gitHistorySelection";
 import { GIT_HISTORY_GROUP_BY_MERGE_STATE_STORAGE_KEY } from "./useGitHistoryBranchGrouping";
@@ -1366,9 +1373,16 @@ describe("GitHistoryPanel", () => {
     const link = document.querySelector("[data-git-working-tree-link]");
     expect(link).not.toBeNull();
     expect(document.querySelectorAll("[data-git-working-tree-link]").length).toBe(1);
-    // Working-tree row (32), one stash row (32), the day header (26), then the checked-out
-    // commit on lane 0: 16 + 4.2 down to 32 + 32 + 26 + 16 - 4.6, on x = 4 + 6.
-    expect(link?.getAttribute("d")).toBe("M 10 20.2 L 10 101.4");
+    // Working-tree row, one stash row, the day header, then the checked-out commit on
+    // lane 0: from the working-tree dot's edge to the checked-out commit ring's edge.
+    const startY = GIT_GRAPH_ROW_HEIGHT / 2 + GIT_WORKING_TREE_DOT_RADIUS;
+    const endY =
+      GIT_GRAPH_ROW_HEIGHT * 2 +
+      GIT_HISTORY_DAY_ROW_HEIGHT +
+      GIT_GRAPH_ROW_HEIGHT / 2 -
+      GIT_COMMIT_DOT_RADIUS_CHECKED_OUT;
+    const x = GIT_GRAPH_ROW_INSET_PX + laneCenter(0, GIT_GRAPH_LANE_WIDTH);
+    expect(link?.getAttribute("d")).toBe(`M ${x} ${startY} L ${x} ${endY}`);
     await screen.unmount();
   });
 
