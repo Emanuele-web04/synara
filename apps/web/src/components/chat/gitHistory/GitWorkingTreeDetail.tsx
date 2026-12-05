@@ -96,7 +96,15 @@ export function GitWorkingTreeDetail(props: {
           t("git:historyDiscardConfirm", { value0: path }),
         );
         if (!confirmed) return;
-        discardMutation.mutate(resolveFileDiffIndexPaths(fileDiff));
+        try {
+          await discardMutation.mutateAsync(resolveFileDiffIndexPaths(fileDiff));
+        } catch (cause) {
+          toastManager.add({
+            type: "error",
+            title: t("git:historyDiscardFailed"),
+            description: cause instanceof Error ? cause.message : String(cause),
+          });
+        }
         return;
       }
       if (action !== "toggle-stage") return;

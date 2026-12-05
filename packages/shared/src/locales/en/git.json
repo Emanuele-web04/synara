@@ -425,6 +425,7 @@
   "historyUnstageFile": "Unstage file",
   "historyDiscardChanges": "Discard changes",
   "historyDiscardConfirm": "Discard all staged and unstaged changes to {{value0}}? This cannot be undone.",
+  "historyDiscardFailed": "Discard changes failed",
   "historyCopySha": "Copy commit SHA",
   "historyShaCopied": "Copied commit SHA.",
   "historyCopyCommitSubject": "Copy commit subject",

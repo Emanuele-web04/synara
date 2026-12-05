@@ -17,6 +17,7 @@ const harness = vi.hoisted(() => ({
   unstageFiles: vi.fn(),
   contextMenuShow: vi.fn(),
   confirm: vi.fn(),
+  toastAdd: vi.fn(),
 }));
 
 vi.mock("~/nativeApi", () => {
@@ -32,6 +33,10 @@ vi.mock("~/nativeApi", () => {
   };
   return { ensureNativeApi: () => api, readNativeApi: () => api };
 });
+
+vi.mock("~/components/ui/toast", () => ({
+  toastManager: { add: harness.toastAdd },
+}));
 
 const PATCH = [
   "diff --git a/a.ts b/a.ts",
@@ -152,6 +157,32 @@ describe("GitWorkingTreeDetail", () => {
         cwd: "/repo",
         paths: ["b/new.txt", "b/old.txt"],
       }),
+    );
+    await screen.unmount();
+  });
+
+  it("reports a failed discard with an error toast", async () => {
+    harness.readWorkingTreeDiff.mockResolvedValue({ patch: PATCH, truncated: false });
+    harness.contextMenuShow.mockResolvedValue("discard");
+    harness.confirm.mockResolvedValue(true);
+    harness.discardFiles.mockRejectedValue(new Error("Unable to create index.lock"));
+    const screen = await mount();
+    const row = await vi.waitFor(() => {
+      const element = document.querySelector<HTMLElement>('[data-diff-file-path="a.ts"]');
+      expect(element).not.toBeNull();
+      return element!;
+    });
+    row.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }),
+    );
+
+    await vi.waitFor(() =>
+      expect(harness.toastAdd).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "error",
+          description: "Unable to create index.lock",
+        }),
+      ),
     );
     await screen.unmount();
   });
