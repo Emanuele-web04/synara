@@ -438,6 +438,22 @@ function readExactIndexEntryMode(stdout: string, filePath: string): string | und
 }
 
 /**
+ * Paths mapped in `.gitmodules` by
+ * `git config -f .gitmodules --get-regexp '^submodule\..*\.path$'`, whose
+ * output is one `submodule.<name>.path <path>` line per submodule.
+ */
+function parseSubmodulePaths(stdout: string): ReadonlyArray<string> {
+  const paths: string[] = [];
+  const marker = ".path ";
+  for (const line of stdout.split("\n")) {
+    const separator = line.lastIndexOf(marker);
+    if (separator === -1) continue;
+    paths.push(line.slice(separator + marker.length));
+  }
+  return paths;
+}
+
+/**
  * `git diff --cached --name-status -z -M` prints `R<score>\0<old>\0<new>\0` for
  * a rename and `<status>\0<path>\0` otherwise. Map each rename target to the
  * path it came from so discarding the target also handles its source.
@@ -5400,7 +5416,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             // Restore the gitlink even when the index lost it (a staged deletion).
             // A submodule's commit object lives in its own repository, so restore
             // with the submodule recursion that moves the checkout to that commit.
-            yield* runGit("GitCore.discardFiles.restoreSubmodule", cwd, [
+            const restoreArgs = [
               "restore",
               "--source=HEAD",
               "--staged",
@@ -5408,7 +5424,30 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
               "--recurse-submodules",
               "--",
               literal,
-            ]);
+            ];
+            // The recursive restore reads the submodule mapping from the working
+            // `.gitmodules`; without that entry it leaves the checkout empty. Fail
+            // before touching the repository so the caller can discard the config
+            // change first and retry.
+            const configuredSubmodulePaths = parseSubmodulePaths(
+              yield* runGitStdout(
+                "GitCore.discardFiles.submodulePaths",
+                cwd,
+                ["config", "-f", ".gitmodules", "--get-regexp", "^submodule\\..*\\.path$"],
+                true,
+              ),
+            );
+            if (!configuredSubmodulePaths.includes(filePath)) {
+              return yield* Effect.fail(
+                createGitCommandError(
+                  "GitCore.discardFiles.restoreSubmodule",
+                  cwd,
+                  restoreArgs,
+                  `.gitmodules has no entry for submodule "${filePath}". Discard the .gitmodules changes first, then retry.`,
+                ),
+              );
+            }
+            yield* runGit("GitCore.discardFiles.restoreSubmodule", cwd, restoreArgs);
             continue;
           }
 

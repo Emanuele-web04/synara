@@ -6429,5 +6429,44 @@ it.layer(TestLayer)("git integration", (it) => {
         expect(yield* git(superRepo, ["status", "--porcelain"])).toBe("A  .gitmodules");
       }),
     );
+
+    it.effect("requires .gitmodules before restoring a removed submodule", () =>
+      Effect.gen(function* () {
+        const superRepo = yield* makeTmpDir();
+        const sub = yield* makeTmpDir();
+        yield* initRepoWithCommit(superRepo);
+        yield* initRepoWithCommit(sub);
+
+        yield* git(superRepo, ["-c", "protocol.file.allow=always", "submodule", "add", sub, "sub"]);
+        yield* git(superRepo, ["commit", "-m", "add submodule"]);
+        // `git rm` stages both the gitlink deletion and the `.gitmodules`
+        // removal; the working config no longer maps `sub`.
+        yield* git(superRepo, ["rm", "sub"]);
+        expect(yield* git(superRepo, ["status", "--porcelain"])).toBe("M  .gitmodules\nD  sub");
+
+        const core = yield* GitCore;
+        const failed = yield* Effect.exit(core.discardFiles(superRepo, ["sub"]));
+
+        // Failing before the restore leaves both the index and worktree intact.
+        expect(Exit.isFailure(failed)).toBe(true);
+        expect(yield* git(superRepo, ["status", "--porcelain"])).toBe("M  .gitmodules\nD  sub");
+
+        // Discarding the config change first makes the submodule mapping
+        // available, so the gitlink restore can populate the checkout.
+        yield* git(superRepo, [
+          "restore",
+          "--source=HEAD",
+          "--staged",
+          "--worktree",
+          "--",
+          ".gitmodules",
+        ]);
+        yield* core.discardFiles(superRepo, ["sub"]);
+
+        expect(yield* git(superRepo, ["status", "--porcelain"])).toBe("");
+        expect((yield* git(superRepo, ["submodule", "status"])).startsWith("-")).toBe(false);
+        expect(existsSync(path.join(superRepo, "sub", "README.md"))).toBe(true);
+      }),
+    );
   });
 });
