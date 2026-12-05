@@ -1238,7 +1238,10 @@ function OpenableFileChip(props: {
         event.preventDefault();
         event.stopPropagation();
         const forceExternalEditor = event.metaKey || event.ctrlKey;
-        openWorkspaceFileReference(forceExternalEditor ? null : opener, props.targetPath);
+        void openWorkspaceFileReference(forceExternalEditor ? null : opener, props.targetPath, {
+          x: event.clientX,
+          y: event.clientY,
+        });
       }}
       onContextMenu={(event) => {
         event.preventDefault();

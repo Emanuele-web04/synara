@@ -155,6 +155,10 @@ import { isGroupContainerKind } from "@synara/shared/projectContainers";
 import { workspaceRootsEqual } from "@synara/shared/threadWorkspace";
 import { WORKSPACE_FILE_WRITE_CONFLICT_CODE } from "@synara/shared/workspaceFileWrite";
 import {
+  LOCAL_PREVIEW_PATH_IS_DIRECTORY_CODE,
+  WORKSPACE_PATH_IS_DIRECTORY_CODE,
+} from "@synara/shared/workspacePathErrors";
+import {
   mergeProviderStartOptions,
   providerStartOptionsFromInstance,
   resolveModelSelectionInstanceId,
@@ -192,7 +196,7 @@ import {
   recordGitHandoffResult,
 } from "./gitHandoffOperations";
 import { DEFAULT_RESOLVED_KEYBINDINGS, Keybindings } from "./keybindings";
-import { createLocalPreviewGrant } from "./localImageFiles";
+import { createLocalPreviewGrant, LocalPreviewPathIsDirectoryError } from "./localImageFiles";
 import { listLocalServers, stopLocalServer } from "./localServerMonitor";
 import {
   archivedWorktreeHasNoOtherOwners,
@@ -261,6 +265,7 @@ import {
   WorkspaceFileConflictError,
   WorkspaceFileDeletedError,
   WorkspaceFileSystem,
+  WorkspacePathIsDirectoryError,
 } from "./workspace/Services/WorkspaceFileSystem";
 import {
   MAX_STREAMS_PER_RPC_CLIENT,
@@ -466,6 +471,20 @@ export function toWsRpcError(cause: unknown, fallbackMessage: string) {
     message: cause instanceof Error && cause.message.length > 0 ? cause.message : fallbackMessage,
     cause,
   });
+}
+
+// A bare `Effect.tryPromise` would replace this message with Effect's generic
+// "An error occurred in Effect.tryPromise", so carry the directory signal and
+// the original failure through the RPC boundary.
+function toLocalPreviewGrantError(cause: unknown) {
+  if (cause instanceof LocalPreviewPathIsDirectoryError) {
+    return new WsRpcError({
+      message: cause.message,
+      code: LOCAL_PREVIEW_PATH_IS_DIRECTORY_CODE,
+      retryable: false,
+    });
+  }
+  return cause instanceof Error ? cause : new Error("Failed to create local file preview grant");
 }
 
 // Process-wide so a subscriber's restart chain survives its own reconnects
@@ -2070,7 +2089,17 @@ const makeWsRpcHandlersLayer = () =>
         [WS_METHODS.projectsSearchLocalEntries]: (input) =>
           rpcEffect(workspaceEntries.searchLocal(input), "Failed to search local entries"),
         [WS_METHODS.projectsReadFile]: (input) =>
-          rpcEffect(workspaceFileSystem.readFile(input), "Failed to read workspace file"),
+          workspaceFileSystem.readFile(input).pipe(
+            Effect.mapError((cause) =>
+              cause instanceof WorkspacePathIsDirectoryError
+                ? new WsRpcError({
+                    message: cause.message,
+                    code: WORKSPACE_PATH_IS_DIRECTORY_CODE,
+                    retryable: false,
+                  })
+                : toWsRpcError(cause, "Failed to read workspace file"),
+            ),
+          ),
         [WS_METHODS.projectsSubscribeFileChange]: (input, { clientId }) =>
           streamAdmission.guard(
             clientId,
@@ -2106,14 +2135,17 @@ const makeWsRpcHandlersLayer = () =>
             })),
             "Failed to resolve file reference outside the workspace",
           ),
+        [WS_METHODS.projectsResolveEntry]: (input) =>
+          rpcEffect(workspaceEntries.resolveEntry(input), "Failed to resolve workspace entry"),
         [WS_METHODS.projectsCreateLocalFilePreviewGrant]: (input) =>
           rpcEffect(
             Effect.gen(function* () {
               // Absolute requests retain their existing explicit-file semantics.
               if (path.isAbsolute(input.path)) {
-                return yield* Effect.tryPromise(() =>
-                  createLocalPreviewGrant({ requestedPath: input.path }),
-                );
+                return yield* Effect.tryPromise({
+                  try: () => createLocalPreviewGrant({ requestedPath: input.path }),
+                  catch: toLocalPreviewGrantError,
+                });
               }
               let workspaceCwd = input.cwd;
               if (input.threadId !== undefined) {
@@ -2139,14 +2171,16 @@ const makeWsRpcHandlersLayer = () =>
                 cwd,
                 requestedPaths: [input.path],
               }).pipe(Effect.provideService(GitCore, git));
-              return yield* Effect.tryPromise(() =>
-                createLocalPreviewGrant({
-                  requestedPath: input.path,
-                  cwd,
-                  homeDir: config.homeDir,
-                  worktreeRoots,
-                }),
-              );
+              return yield* Effect.tryPromise({
+                try: () =>
+                  createLocalPreviewGrant({
+                    requestedPath: input.path,
+                    cwd,
+                    homeDir: config.homeDir,
+                    worktreeRoots,
+                  }),
+                catch: toLocalPreviewGrantError,
+              });
             }),
             "Failed to create local file preview grant",
           ),
