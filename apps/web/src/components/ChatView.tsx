@@ -5422,6 +5422,8 @@ export default function ChatView({
       await handleNewThread(activeProject.id, { entryPoint: "chat" });
     },
     handleInteractionModeChange,
+    handleRuntimeModeChange,
+    openContextBreakdown: () => setIsContextWindowMeterOpen(true),
     openForkTargetPicker: () => {
       setComposerCommandPicker("fork-target");
       setComposerHighlightedItemId("fork-target:worktree");
@@ -6020,6 +6022,7 @@ export default function ChatView({
       <ContextWindowMeter
         usage={runtimeUsageContextWindow}
         showClaudeCache={activeThread?.session?.provider === "claudeAgent"}
+        open={isContextWindowMeterOpen}
         onOpenChange={setIsContextWindowMeterOpen}
         {...(selectedProvider === "claudeAgent" &&
         activeThread?.session?.provider === "claudeAgent" &&
@@ -6725,6 +6728,7 @@ export default function ChatView({
                       <ComposerExtrasPanel
                         panelId={COMPOSER_EXTRAS_PANEL_ID}
                         interactionMode={interactionMode}
+                        showAskMode={selectedProvider === "devin"}
                         supportsFastMode={composerTraitSelection.caps.supportsFastMode}
                         fastModeEnabled={composerTraitSelection.fastModeEnabled}
                         threadId={threadId}

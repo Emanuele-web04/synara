@@ -17,6 +17,7 @@ import {
   ArrowLeftIcon,
   BugIcon,
   CheckIcon,
+  CircleQuestionIcon,
   ChevronRightIcon,
   FastModeIcon,
   GoalIcon,
@@ -42,6 +43,7 @@ const GLYPH = COMPOSER_MENU_PANEL_GLYPH_CLASS_NAME;
 const ROW_FILES = "extras:files";
 const ROW_WINDOW = "extras:window";
 const ROW_GOAL = "extras:goal";
+const ROW_ASK = "extras:mode:ask";
 const ROW_PLAN = "extras:mode:plan";
 const ROW_DEBUG = "extras:mode:debug";
 const ROW_FAST = "extras:fast";
@@ -64,6 +66,7 @@ function windowGlyph(entry: DesktopAppSnapWindowEntry): ReactNode {
 
 export function ComposerExtrasPanel(props: {
   interactionMode: ProviderInteractionMode;
+  showAskMode?: boolean;
   supportsFastMode: boolean;
   fastModeEnabled: boolean;
   threadId?: ThreadId;
@@ -176,6 +179,17 @@ export function ComposerExtrasPanel(props: {
                 title: t("chat:goal"),
                 secondary: "Set a goal to keep pursuing",
               },
+              ...(props.showAskMode
+                ? [
+                    {
+                      id: ROW_ASK,
+                      icon: <CircleQuestionIcon className={GLYPH} />,
+                      title: "Ask mode",
+                      secondary: toggleSecondary("ask mode", props.interactionMode === "ask"),
+                      trailing: props.interactionMode === "ask" ? CHECK : null,
+                    },
+                  ]
+                : []),
               {
                 id: ROW_PLAN,
                 icon: <ListTodoIcon className={GLYPH} />,
@@ -237,8 +251,9 @@ export function ComposerExtrasPanel(props: {
       props.onClose();
       return;
     }
-    if (rowId === ROW_PLAN || rowId === ROW_DEBUG) {
-      const mode: ProviderInteractionMode = rowId === ROW_PLAN ? "plan" : "debug";
+    if (rowId === ROW_ASK || rowId === ROW_PLAN || rowId === ROW_DEBUG) {
+      const mode: ProviderInteractionMode =
+        rowId === ROW_ASK ? "ask" : rowId === ROW_PLAN ? "plan" : "debug";
       props.onInteractionModeChange(props.interactionMode === mode ? "default" : mode);
       props.onClose();
       return;

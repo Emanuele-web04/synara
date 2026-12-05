@@ -2042,6 +2042,27 @@ describe("resolveRequestedModeId", () => {
     ).resolves.toBeUndefined();
   });
 
+  it("maps Ask interaction mode to Devin's native ask mode", async () => {
+    await expect(
+      Effect.runPromise(
+        resolveRequestedModeId({
+          modeState: { currentModeId: "accept-edits", availableModes: devin300067Modes },
+          runtimeMode: "approval-required",
+          interactionMode: "ask",
+        }),
+      ),
+    ).resolves.toBe("ask");
+    await expect(
+      Effect.runPromise(
+        resolveRequestedModeId({
+          modeState: { currentModeId: "ask", availableModes: devin300067Modes },
+          runtimeMode: "approval-required",
+          interactionMode: "ask",
+        }),
+      ),
+    ).resolves.toBeUndefined();
+  });
+
   it("keeps Plan precedence and rejects unrecognized approval modes", async () => {
     await expect(
       Effect.runPromise(

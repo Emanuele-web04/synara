@@ -357,6 +357,7 @@ const DEVIN_COMPACT_OUTCOME_QUIET_MS = 200;
 const DEVIN_COMPACT_OUTCOME_MAX_WAIT_MS = 2_000;
 
 const ACP_PLAN_MODE_ALIASES = ["plan", "architect"] as const;
+const ACP_ASK_MODE_ALIASES = ["ask"] as const;
 const ACP_APPROVAL_MODE_ALIASES = ["accept-edits", "code"] as const;
 const ACP_SMART_MODE_ALIASES = ["smart"] as const;
 const ACP_FULL_ACCESS_MODE_ALIASES = ["bypass", "full access"] as const;
@@ -894,8 +895,8 @@ export function resolveRequestedModeId(input: {
 
     if (!modeState) {
       const requiredBy =
-        interactionMode === "plan"
-          ? "plan interaction mode"
+        interactionMode === "plan" || interactionMode === "ask"
+          ? `${interactionMode} interaction mode`
           : runtimeMode === "approval-required" || runtimeMode === "auto"
             ? `runtime mode "${runtimeMode}"`
             : undefined;
@@ -919,13 +920,15 @@ export function resolveRequestedModeId(input: {
     const aliases =
       interactionMode === "plan"
         ? ACP_PLAN_MODE_ALIASES
-        : runtimeMode === "auto"
-          ? ACP_SMART_MODE_ALIASES
-          : runtimeMode === "approval-required"
-            ? permissionMode === "smart"
-              ? ACP_SMART_MODE_ALIASES
-              : ACP_APPROVAL_MODE_ALIASES
-            : ACP_FULL_ACCESS_MODE_ALIASES;
+        : interactionMode === "ask"
+          ? ACP_ASK_MODE_ALIASES
+          : runtimeMode === "auto"
+            ? ACP_SMART_MODE_ALIASES
+            : runtimeMode === "approval-required"
+              ? permissionMode === "smart"
+                ? ACP_SMART_MODE_ALIASES
+                : ACP_APPROVAL_MODE_ALIASES
+              : ACP_FULL_ACCESS_MODE_ALIASES;
 
     // Restricted modes require a complete id or name from the known aliases.
     const targetMode =
@@ -944,7 +947,9 @@ export function resolveRequestedModeId(input: {
         return undefined;
       }
       const requiredBy =
-        interactionMode === "plan" ? "plan interaction mode" : `runtime mode "${runtimeMode}"`;
+        interactionMode === "plan" || interactionMode === "ask"
+          ? `${interactionMode} interaction mode`
+          : `runtime mode "${runtimeMode}"`;
       return yield* new ProviderAdapterValidationError({
         provider: PROVIDER,
         operation: "resolveRequestedModeId",
@@ -3192,6 +3197,12 @@ export function makeDevinAdapter(
                 // though the CLI ships the fast-context subagent. Verified live
                 // against CLI 3000.15.14 (see docs/devin-acp-capabilities.md).
                 "cognition.ai/fastContext": true,
+                // Ask Devin for structured context/session-stat updates when
+                // available so the composer meter can render a breakdown instead
+                // of scraping slash-command text. Unknown metadata is ignored by
+                // older CLIs.
+                "cognition.ai/contextUsage": true,
+                "cognition.ai/sessionStats": true,
               },
             },
             ...(resumeSessionId ? { resumeSessionId } : {}),

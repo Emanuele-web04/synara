@@ -1,4 +1,6 @@
 {
+  "devinCommandIsHandledOutsideTheChat": "This Devin command is handled outside the chat",
+  "useSynaraSettingsOrProviderControlsForThisCommand": "Use Synara settings or provider controls for this command.",
   "v": "v",
   "5h": "5h",
   "bag": "Bag",

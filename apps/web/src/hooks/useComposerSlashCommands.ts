@@ -23,8 +23,10 @@ import {
   buildGoalSlashCommandPrompt,
   buildSlashReviewComposerPrompt,
   buildSubagentsPrompt,
+  DEVIN_BLOCKED_NATIVE_SLASH_COMMANDS,
   getAvailableComposerSlashCommands,
   hasProviderNativeSlashCommand,
+  parseComposerSlashCommandName,
   parseComposerSlashInvocationForCommands,
   parseFastSlashCommandAction,
   parseForkSlashCommandArgs,
@@ -110,6 +112,8 @@ export function useComposerSlashCommands(input: {
   navigateToThread: (threadId: ThreadId, options?: { splitViewId?: SplitViewId }) => Promise<void>;
   handleClearConversation: () => Promise<void> | void;
   handleInteractionModeChange: (mode: ProviderInteractionMode) => Promise<void> | void;
+  handleRuntimeModeChange: (mode: RuntimeMode) => Promise<void> | void;
+  openContextBreakdown: () => void;
   openForkTargetPicker: () => void;
   openReviewTargetPicker: () => void;
   setComposerDraftProviderModelOptions: (
@@ -166,6 +170,8 @@ export function useComposerSlashCommands(input: {
     navigateToThread,
     handleClearConversation,
     handleInteractionModeChange,
+    handleRuntimeModeChange,
+    openContextBreakdown,
     openForkTargetPicker,
     openReviewTargetPicker,
     setComposerDraftProviderModelOptions,
@@ -922,6 +928,18 @@ export function useComposerSlashCommands(input: {
 
   const handleStandaloneSlashCommand = useCallback(
     async (trimmed: string): Promise<boolean> => {
+      if (selectedProvider === "devin") {
+        const nativeCommand = parseComposerSlashCommandName(trimmed);
+        if (nativeCommand && DEVIN_BLOCKED_NATIVE_SLASH_COMMANDS.has(nativeCommand)) {
+          editorActions.clearComposerSlashDraft();
+          toastManager.add({
+            type: "info",
+            title: t("common:devinCommandIsHandledOutsideTheChat"),
+            description: t("common:useSynaraSettingsOrProviderControlsForThisCommand"),
+          });
+          return true;
+        }
+      }
       const fastSlashAction = parseFastSlashCommandAction(trimmed);
       if (selectedProvider === "claudeAgent" && fastSlashAction !== null) {
         if (await checkClaudeFastSlashCommandAvailability()) {
@@ -961,9 +979,26 @@ export function useComposerSlashCommands(input: {
       if (
         slashInvocation.command === "plan" ||
         slashInvocation.command === "debug" ||
-        slashInvocation.command === "default"
+        slashInvocation.command === "default" ||
+        slashInvocation.command === "ask"
       ) {
         await handleInteractionModeChange(slashInvocation.command);
+        editorActions.clearComposerSlashDraft();
+        return true;
+      }
+      if (slashInvocation.command === "normal") {
+        await handleInteractionModeChange("default");
+        editorActions.clearComposerSlashDraft();
+        return true;
+      }
+      if (slashInvocation.command === "smart") {
+        await handleRuntimeModeChange("auto");
+        editorActions.clearComposerSlashDraft();
+        editorActions.scheduleComposerFocus();
+        return true;
+      }
+      if (slashInvocation.command === "context") {
+        openContextBreakdown();
         editorActions.clearComposerSlashDraft();
         return true;
       }
@@ -1159,6 +1194,8 @@ export function useComposerSlashCommands(input: {
       editorActions,
       handleClearConversation,
       handleInteractionModeChange,
+      handleRuntimeModeChange,
+      openContextBreakdown,
       interactionMode,
       isServerThread,
       openForkTargetPicker,
@@ -1246,8 +1283,40 @@ export function useComposerSlashCommands(input: {
         return;
       }
 
-      if (item.command === "plan" || item.command === "debug" || item.command === "default") {
+      if (
+        item.command === "plan" ||
+        item.command === "debug" ||
+        item.command === "default" ||
+        item.command === "ask"
+      ) {
         void handleInteractionModeChange(item.command);
+        const applied = clearSlashCommandFromComposer();
+        if (wasPromptReplacementApplied(applied)) {
+          editorActions.setComposerHighlightedItemId(null);
+        }
+        return;
+      }
+
+      if (item.command === "normal") {
+        void handleInteractionModeChange("default");
+        const applied = clearSlashCommandFromComposer();
+        if (wasPromptReplacementApplied(applied)) {
+          editorActions.setComposerHighlightedItemId(null);
+        }
+        return;
+      }
+
+      if (item.command === "smart") {
+        void handleRuntimeModeChange("auto");
+        const applied = clearSlashCommandFromComposer();
+        if (wasPromptReplacementApplied(applied)) {
+          editorActions.setComposerHighlightedItemId(null);
+        }
+        return;
+      }
+
+      if (item.command === "context") {
+        openContextBreakdown();
         const applied = clearSlashCommandFromComposer();
         if (wasPromptReplacementApplied(applied)) {
           editorActions.setComposerHighlightedItemId(null);
@@ -1407,6 +1476,8 @@ export function useComposerSlashCommands(input: {
       editorActions,
       handleClearConversation,
       handleInteractionModeChange,
+      handleRuntimeModeChange,
+      openContextBreakdown,
       openForkTargetPicker,
       openFeedbackDialog,
       openReviewTargetPicker,
