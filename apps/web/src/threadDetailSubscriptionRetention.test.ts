@@ -68,6 +68,22 @@ describe("threadDetailSubscriptionRetention", () => {
     expect(getRetainedThreadDetailIdsSnapshot()).toEqual([threadId]);
   });
 
+  it("drops unused cold prewarms but retains a thread that the user opened", () => {
+    const unused = ThreadId.makeUnsafe("unused");
+    const opened = ThreadId.makeUnsafe("opened");
+    registerIdleSidebarThread(unused);
+    registerIdleSidebarThread(opened);
+    const releaseUnused = retainThreadDetailSubscription(unused, { speculative: true });
+    const releasePrewarm = retainThreadDetailSubscription(opened, { speculative: true });
+    const releaseOpen = retainThreadDetailSubscription(opened);
+
+    releaseUnused();
+    releaseOpen();
+    releasePrewarm();
+
+    expect(getRetainedThreadDetailIdsSnapshot()).toEqual([opened]);
+  });
+
   it("makes each retain handle idempotent so one caller cannot release another lease", () => {
     vi.useFakeTimers();
     const threadId = ThreadId.makeUnsafe("thread-idempotent");
@@ -570,5 +586,26 @@ describe("threadDetailSubscriptionRetention", () => {
     unsubscribe();
     setVisibleThreadDetailIds([threadA]);
     expect(observed).toEqual([true]);
+  });
+
+  it("orders retained threads most-recently-accessed first so live leases favor recent switches", () => {
+    const first = ThreadId.makeUnsafe("thread-mru-1");
+    const second = ThreadId.makeUnsafe("thread-mru-2");
+    const third = ThreadId.makeUnsafe("thread-mru-3");
+
+    const releaseFirst = retainThreadDetailSubscription(first);
+    const releaseSecond = retainThreadDetailSubscription(second);
+    const releaseThird = retainThreadDetailSubscription(third);
+
+    expect(getRetainedThreadDetailIdsSnapshot()).toEqual([third, second, first]);
+
+    // Re-retaining the oldest entry promotes it back to the front of the MRU snapshot.
+    const releaseFirstAgain = retainThreadDetailSubscription(first);
+    expect(getRetainedThreadDetailIdsSnapshot()).toEqual([first, third, second]);
+
+    releaseFirst();
+    releaseFirstAgain();
+    releaseSecond();
+    releaseThird();
   });
 });

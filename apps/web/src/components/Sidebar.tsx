@@ -3530,16 +3530,51 @@ export default function Sidebar() {
 
   const { prewarmThreadDetail: prewarmThreadDetailForIntent, prewarmThreadDetailForActivation } =
     useThreadDetailPrewarm();
+  const hoverPrewarmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelHoverPrewarm = useCallback(() => {
+    if (hoverPrewarmTimerRef.current !== null) {
+      clearTimeout(hoverPrewarmTimerRef.current);
+      hoverPrewarmTimerRef.current = null;
+    }
+  }, []);
+  useEffect(() => cancelHoverPrewarm, [cancelHoverPrewarm]);
+
+  const scheduleThreadHoverPrewarm = useCallback(
+    (threadId: ThreadId) => {
+      cancelHoverPrewarm();
+      if (threadId === activeSidebarThreadId) {
+        return;
+      }
+      if (hasThreadDetailResumeCursor(threadId)) {
+        prewarmThreadDetailForIntent(threadId);
+        return;
+      }
+      // Short dwell guard: rapid mouse sweeps across the sidebar fire zero
+      // requests, while pausing briefly before clicking warms the cold thread
+      // before pointerDown even happens.
+      hoverPrewarmTimerRef.current = setTimeout(() => {
+        hoverPrewarmTimerRef.current = null;
+        prewarmThreadDetailForActivation(threadId);
+      }, 120);
+    },
+    [
+      activeSidebarThreadId,
+      cancelHoverPrewarm,
+      prewarmThreadDetailForActivation,
+      prewarmThreadDetailForIntent,
+    ],
+  );
 
   const primeThreadActivation = useCallback(
     (event: ReactPointerEvent<HTMLElement>, threadId: ThreadId) => {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
         return;
       }
+      cancelHoverPrewarm();
       prewarmThreadDetailForActivation(threadId);
       setOptimisticActiveThreadId(threadId);
     },
-    [prewarmThreadDetailForActivation, setOptimisticActiveThreadId],
+    [cancelHoverPrewarm, prewarmThreadDetailForActivation, setOptimisticActiveThreadId],
   );
 
   // Segment-switch counterpart of primeThreadActivation: hovering/clicking a
@@ -3553,10 +3588,10 @@ export default function Sidebar() {
       }
       const target = view === "groups" ? resolveBackToGroupsTarget() : resolveBackToThreadsTarget();
       if (target.kind === "thread") {
-        prewarmThreadDetailForIntent(ThreadId.makeUnsafe(target.threadId));
+        prewarmThreadDetailForActivation(ThreadId.makeUnsafe(target.threadId));
       }
     },
-    [prewarmThreadDetailForIntent, resolveBackToGroupsTarget, resolveBackToThreadsTarget],
+    [prewarmThreadDetailForActivation, resolveBackToGroupsTarget, resolveBackToThreadsTarget],
   );
 
   const copyThreadIdToClipboard = useCopyThreadIdToClipboard();
@@ -4380,7 +4415,7 @@ export default function Sidebar() {
         threadId: sidechatThreadId,
       }),
     openTerminalThreadPage,
-    prewarmThreadDetailForIntent,
+    prewarmThreadDetailForIntent: prewarmThreadDetailForActivation,
     rememberLastThreadRouteNow,
     routeSplitViewId: routeSearch.splitViewId,
     routeThreadId,
@@ -6441,6 +6476,8 @@ export default function Sidebar() {
                 ? { paddingLeft: PINNED_ROW_PADDING_PX + nestDepth * SIDEBAR_CHILD_INDENT_PX }
                 : undefined
             }
+            onMouseEnter={() => scheduleThreadHoverPrewarm(thread.id)}
+            onMouseLeave={cancelHoverPrewarm}
             onPointerDown={(event) => primeThreadActivation(event, thread.id)}
             onClick={(event) => activateThreadRow(thread.id, event.currentTarget)}
             onDoubleClick={(event) => {
@@ -6653,6 +6690,8 @@ export default function Sidebar() {
                 onClick={(event) => {
                   handleThreadClick(event, thread.id, orderedProjectThreadIds);
                 }}
+                onMouseEnter={() => scheduleThreadHoverPrewarm(thread.id)}
+                onMouseLeave={cancelHoverPrewarm}
                 onPointerDown={(event) => primeThreadActivation(event, thread.id)}
                 onDoubleClick={(event) => {
                   event.preventDefault();
