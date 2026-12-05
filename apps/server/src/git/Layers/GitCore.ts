@@ -439,16 +439,16 @@ function readExactIndexEntryMode(stdout: string, filePath: string): string | und
 
 /**
  * Paths mapped in `.gitmodules` by
- * `git config -f .gitmodules --get-regexp '^submodule\..*\.path$'`, whose
- * output is one `submodule.<name>.path <path>` line per submodule.
+ * `git config -z -f .gitmodules --get-regexp '^submodule\..*\.path$'`, whose
+ * output is NUL-separated `submodule.<name>.path\n<path>` records. Splitting on
+ * the first newline keeps a path containing `" <key>.path "` intact.
  */
 function parseSubmodulePaths(stdout: string): ReadonlyArray<string> {
   const paths: string[] = [];
-  const marker = ".path ";
-  for (const line of stdout.split("\n")) {
-    const separator = line.lastIndexOf(marker);
+  for (const record of stdout.split("\0")) {
+    const separator = record.indexOf("\n");
     if (separator === -1) continue;
-    paths.push(line.slice(separator + marker.length));
+    paths.push(record.slice(separator + 1));
   }
   return paths;
 }
@@ -5433,7 +5433,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
               yield* runGitStdout(
                 "GitCore.discardFiles.submodulePaths",
                 cwd,
-                ["config", "-f", ".gitmodules", "--get-regexp", "^submodule\\..*\\.path$"],
+                ["config", "-z", "-f", ".gitmodules", "--get-regexp", "^submodule\\..*\\.path$"],
                 true,
               ),
             );

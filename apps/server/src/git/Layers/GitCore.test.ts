@@ -6380,6 +6380,38 @@ it.layer(TestLayer)("git integration", (it) => {
       }),
     );
 
+    it.effect("restores a submodule whose path contains the config marker", () =>
+      Effect.gen(function* () {
+        const superRepo = yield* makeTmpDir();
+        const sub = yield* makeTmpDir();
+        yield* initRepoWithCommit(superRepo);
+        yield* initRepoWithCommit(sub);
+
+        yield* writeTextFile(path.join(sub, "next.txt"), "next\n");
+        yield* git(sub, ["add", "."]);
+        yield* git(sub, ["commit", "-m", "next"]);
+        const nextCommit = yield* git(sub, ["rev-parse", "HEAD"]);
+        const recordedCommit = yield* git(sub, ["rev-parse", "HEAD~1"]);
+        yield* git(sub, ["checkout", "--quiet", recordedCommit]);
+
+        const added = yield* Effect.exit(
+          git(superRepo, ["-c", "protocol.file.allow=always", "submodule", "add", sub, "a.path b"]),
+        );
+        expect(Exit.isSuccess(added)).toBe(true);
+        yield* git(superRepo, ["commit", "-m", "add submodule"]);
+
+        const module = path.join(superRepo, "a.path b");
+        yield* git(module, ["checkout", "--quiet", nextCommit]);
+        expect(yield* git(superRepo, ["status", "--porcelain"])).not.toBe("");
+
+        const core = yield* GitCore;
+        yield* core.discardFiles(superRepo, ["a.path b"]);
+
+        expect(yield* git(module, ["rev-parse", "HEAD"])).toBe(recordedCommit);
+        expect(yield* git(superRepo, ["status", "--porcelain"])).toBe("");
+      }),
+    );
+
     it.effect("restores a gitlink deleted from the index", () =>
       Effect.gen(function* () {
         const superRepo = yield* makeTmpDir();
