@@ -5357,22 +5357,47 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         for (const filePath of discardPaths) {
           // Match each path literally so a name like `[id].tsx` is not a glob.
           const literal = `:(literal)${filePath}`;
-          const trackedInHead = headExists
+          // A HEAD entry can be a blob, a tree, or (via a missing object) a
+          // gitlink. Only blobs are restorable files; a tree means the path is a
+          // directory in HEAD, not a tracked file.
+          const headType = headExists
             ? yield* executeGit(
-                "GitCore.discardFiles.headFile",
+                "GitCore.discardFiles.headType",
                 cwd,
-                ["cat-file", "-e", `HEAD:${filePath}`],
+                ["cat-file", "-t", `HEAD:${filePath}`],
                 { allowNonZeroExit: true },
-              ).pipe(Effect.map((result) => result.code === 0))
-            : false;
+              ).pipe(Effect.map((result) => (result.code === 0 ? result.stdout.trim() : undefined)))
+            : undefined;
 
-          if (trackedInHead) {
+          if (headType === "blob") {
             // Restore both the index and the working tree to HEAD.
             yield* runGit("GitCore.discardFiles.restore", cwd, [
               "restore",
               "--source=HEAD",
               "--staged",
               "--worktree",
+              "--",
+              literal,
+            ]);
+            continue;
+          }
+
+          const indexMode = yield* runGitStdout("GitCore.discardFiles.indexMode", cwd, [
+            "ls-files",
+            "--stage",
+            "--",
+            literal,
+          ]).pipe(Effect.map((stdout) => stdout.split("\n")[0]?.split(" ")[0]));
+
+          if (indexMode === "160000") {
+            // A submodule's commit object lives in its own repository, so restore
+            // with the submodule recursion that moves the checkout to that commit.
+            yield* runGit("GitCore.discardFiles.restoreSubmodule", cwd, [
+              "restore",
+              "--source=HEAD",
+              "--staged",
+              "--worktree",
+              "--recurse-submodules",
               "--",
               literal,
             ]);

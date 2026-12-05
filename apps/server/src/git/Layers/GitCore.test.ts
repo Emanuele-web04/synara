@@ -6275,6 +6275,66 @@ it.layer(TestLayer)("git integration", (it) => {
       }),
     );
 
+    it.effect("removes an untracked file that collides with a HEAD directory", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* initRepoWithCommit(tmp);
+        const core = yield* GitCore;
+
+        yield* Effect.promise(() => fs.mkdir(path.join(tmp, "src"), { recursive: true }));
+        yield* writeTextFile(path.join(tmp, "src", "a.ts"), "tracked\n");
+        yield* git(tmp, ["add", "."]);
+        yield* git(tmp, ["commit", "-m", "add src"]);
+        yield* Effect.promise(() => fs.rm(path.join(tmp, "src"), { recursive: true, force: true }));
+        yield* writeTextFile(path.join(tmp, "src"), "untracked\n");
+
+        yield* core.discardFiles(tmp, ["src"]);
+
+        expect(existsSync(path.join(tmp, "src"))).toBe(false);
+        expect(existsSync(path.join(tmp, "src", "a.ts"))).toBe(false);
+        // The tracked file under the old directory stays deleted; nothing else changes.
+        expect(yield* git(tmp, ["status", "--porcelain"])).toBe("D src/a.ts");
+      }),
+    );
+
+    it.effect("restores a submodule checkout to the recorded commit", () =>
+      Effect.gen(function* () {
+        const superRepo = yield* makeTmpDir();
+        const sub = yield* makeTmpDir();
+        yield* initRepoWithCommit(superRepo);
+        yield* initRepoWithCommit(sub);
+
+        // Give the module two commits, then check out the first so `submodule add`
+        // records it as the superproject's pinned commit.
+        yield* writeTextFile(path.join(sub, "next.txt"), "next\n");
+        yield* git(sub, ["add", "."]);
+        yield* git(sub, ["commit", "-m", "next"]);
+        const nextCommit = yield* git(sub, ["rev-parse", "HEAD"]);
+        const recordedCommit = yield* git(sub, ["rev-parse", "HEAD~1"]);
+        yield* git(sub, ["checkout", "--quiet", recordedCommit]);
+
+        const added = yield* Effect.exit(
+          git(superRepo, ["-c", "protocol.file.allow=always", "submodule", "add", sub, "sub"]),
+        );
+        if (Exit.isFailure(added)) {
+          // Local-path submodules depend on the environment's protocol policy.
+          return;
+        }
+        yield* git(superRepo, ["commit", "-m", "add submodule"]);
+
+        const module = path.join(superRepo, "sub");
+        yield* git(module, ["checkout", "--quiet", nextCommit]);
+        expect(yield* git(superRepo, ["status", "--porcelain"])).toBe("M sub");
+        expect(yield* git(superRepo, ["diff", "--name-only"])).toBe("sub");
+
+        const core = yield* GitCore;
+        yield* core.discardFiles(superRepo, ["sub"]);
+
+        expect(yield* git(module, ["rev-parse", "HEAD"])).toBe(recordedCommit);
+        expect(yield* git(superRepo, ["status", "--porcelain"])).toBe("");
+      }),
+    );
+
     it.effect("restores a partially staged file to HEAD content", () =>
       Effect.gen(function* () {
         const tmp = yield* makeTmpDir();
