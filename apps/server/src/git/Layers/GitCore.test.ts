@@ -6275,6 +6275,27 @@ it.layer(TestLayer)("git integration", (it) => {
       }),
     );
 
+    it.effect("removes a force-added ignored file when discarding", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* initRepoWithCommit(tmp);
+        const core = yield* GitCore;
+        const ignoredPath = path.join(tmp, "out", "build.bin");
+
+        yield* writeTextFile(path.join(tmp, ".gitignore"), "out/\n");
+        yield* git(tmp, ["add", ".gitignore"]);
+        yield* git(tmp, ["commit", "-m", "ignore out"]);
+        yield* Effect.promise(() => fs.mkdir(path.join(tmp, "out"), { recursive: true }));
+        yield* writeTextFile(ignoredPath, "binary\n");
+        yield* git(tmp, ["add", "-f", "out/build.bin"]);
+
+        yield* core.discardFiles(tmp, ["out/build.bin"]);
+
+        expect(existsSync(ignoredPath)).toBe(false);
+        expect(yield* git(tmp, ["status", "--porcelain"])).toBe("");
+      }),
+    );
+
     it.effect("removes an untracked file that collides with a HEAD directory", () =>
       Effect.gen(function* () {
         const tmp = yield* makeTmpDir();

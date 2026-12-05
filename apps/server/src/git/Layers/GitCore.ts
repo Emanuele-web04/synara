@@ -5537,8 +5537,10 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             );
           }
           // A gitlink's checkout is a nested repository, which a single `-f` clean
-          // skips; the second `-f` is required to remove it.
-          const cleanArgs = ["clean", "-q", "-f"];
+          // skips; the second `-f` is required to remove it. `-x` also removes a
+          // path the user force-added while an ignore rule matches it; the explicit
+          // literal pathspec restricts the clean to the selected path.
+          const cleanArgs = ["clean", "-q", "-f", "-x"];
           if (exactIndexMode === "160000") cleanArgs.push("-f");
           yield* runGit("GitCore.discardFiles.removeUntracked", cwd, [...cleanArgs, "--", literal]);
         }
