@@ -83,13 +83,6 @@ vi.mock("~/hooks/useCopyToClipboard", () => ({
 }));
 
 import { GitHistoryPanel } from "./GitHistoryPanel";
-import {
-  GIT_COMMIT_DOT_RADIUS_CHECKED_OUT,
-  GIT_GRAPH_ROW_INSET_PX,
-  GIT_HISTORY_DAY_ROW_HEIGHT,
-  GIT_WORKING_TREE_DOT_RADIUS,
-  laneCenter,
-} from "./GitGraphRow";
 import { gitGraphLaneColor } from "./gitBranchColors";
 import { GIT_HISTORY_SELECTION_STORAGE_KEY } from "./gitHistorySelection";
 import { GIT_HISTORY_GROUP_BY_MERGE_STATE_STORAGE_KEY } from "./useGitHistoryBranchGrouping";
@@ -1375,7 +1368,15 @@ describe("GitHistoryPanel", () => {
       ],
     });
     harness.listCommitHistory.mockResolvedValue({
-      commits: [{ ...commit, refs: [{ name: "main", kind: "branch", checkedOut: true }] }],
+      commits: [
+        {
+          ...commit,
+          refs: [
+            { name: "HEAD", kind: "head", checkedOut: false },
+            { name: "main", kind: "branch", checkedOut: true },
+          ],
+        },
+      ],
       hasMore: false,
     });
     const screen = await mount();
@@ -1383,19 +1384,40 @@ describe("GitHistoryPanel", () => {
     await expect.element(page.getByTitle("stash@{0}: wip")).toBeVisible();
     // One continuous path over the whole list, not a segment per row: the dash phase and
     // the stash icon cannot cut it.
-    const link = document.querySelector("[data-git-working-tree-link]");
+    const link = document.querySelector<SVGPathElement>("[data-git-working-tree-link]");
     expect(link).not.toBeNull();
     expect(document.querySelectorAll("[data-git-working-tree-link]").length).toBe(1);
-    // Working-tree row, one stash row, the day header, then the checked-out commit on
-    // lane 0: from the working-tree dot's edge to the checked-out commit ring's edge.
-    const startY = GIT_GRAPH_ROW_HEIGHT / 2 + GIT_WORKING_TREE_DOT_RADIUS;
-    const endY =
-      GIT_GRAPH_ROW_HEIGHT * 2 +
-      GIT_HISTORY_DAY_ROW_HEIGHT +
-      GIT_GRAPH_ROW_HEIGHT / 2 -
-      GIT_COMMIT_DOT_RADIUS_CHECKED_OUT;
-    const x = GIT_GRAPH_ROW_INSET_PX + laneCenter(0, GIT_GRAPH_LANE_WIDTH);
-    expect(link?.getAttribute("d")).toBe(`M ${x} ${startY} L ${x} ${endY}`);
+    // Measure the rendered geometry instead of recomputing the overlay's constants, so a
+    // padding or inset mismatch between the rows and the overlay fails here.
+    await vi.waitFor(() => {
+      const overlay = link!.ownerSVGElement;
+      const workingDot = document.querySelector<SVGCircleElement>("[data-git-working-tree-dot]");
+      const headDot = document.querySelector<SVGCircleElement>(
+        `[data-git-graph-dot="${commit.sha}"]`,
+      );
+      expect(overlay).not.toBeNull();
+      expect(workingDot).not.toBeNull();
+      expect(headDot).not.toBeNull();
+
+      const overlayRect = overlay!.getBoundingClientRect();
+      const workingRect = workingDot!.getBoundingClientRect();
+      const headRect = headDot!.getBoundingClientRect();
+      const workingRadius = Number(workingDot!.getAttribute("r"));
+      const headRadius = Number(headDot!.getAttribute("r"));
+      const x = workingRect.left + workingRect.width / 2 - overlayRect.left;
+      const startY = workingRect.top + workingRect.height / 2 - overlayRect.top + workingRadius;
+      const endY = headRect.top + headRect.height / 2 - overlayRect.top - headRadius;
+
+      const numbers = (link!.getAttribute("d") ?? "").match(/-?\d+(?:\.\d+)?/g)?.map(Number) ?? [];
+      expect(numbers).toHaveLength(4);
+      const [lineX, lineStartY, lineEndX, lineEndY] = numbers;
+      const headX = headRect.left + headRect.width / 2 - overlayRect.left;
+      expect(Math.abs(headX - x)).toBeLessThanOrEqual(0.75);
+      expect(Math.abs(lineX! - x)).toBeLessThanOrEqual(0.75);
+      expect(Math.abs(lineEndX! - x)).toBeLessThanOrEqual(0.75);
+      expect(Math.abs(lineStartY! - startY)).toBeLessThanOrEqual(0.75);
+      expect(Math.abs(lineEndY! - endY)).toBeLessThanOrEqual(0.75);
+    });
     await screen.unmount();
   });
 
