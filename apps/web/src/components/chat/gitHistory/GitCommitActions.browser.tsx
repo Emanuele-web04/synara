@@ -44,10 +44,20 @@ const commit: GitHistoryCommit = {
 
 function Harness() {
   const actions = useGitCommitActions({ cwd: "/repo" });
+  const copyGroup = actions.items.find((item) => item.id === "copy");
+  const copySubject = copyGroup?.children?.find((item) => item.id === "copy-subject");
   return (
     <>
       <span data-testid="action-ids">{actions.items.map((item) => item.id).join(",")}</span>
-      <button type="button" onClick={() => void actions.run(commit, "copy-subject")}>
+      <span data-testid="copy-children">
+        {copyGroup?.children?.map((item) => item.id).join(",")}
+      </span>
+      <button
+        type="button"
+        onClick={() => {
+          if (copySubject) void actions.run(commit, copySubject.id);
+        }}
+      >
         Copy subject
       </button>
     </>
@@ -73,11 +83,21 @@ afterEach(() => {
 });
 
 describe("useGitCommitActions", () => {
-  it("copies the commit subject", async () => {
+  it("groups the copy variants under one parent row", async () => {
     const screen = await mount();
 
-    const ids = page.getByTestId("action-ids");
-    await expect.element(ids).toHaveTextContent("copy-subject");
+    await expect
+      .element(page.getByTestId("action-ids"))
+      .toHaveTextContent("checkout,create-branch,create-tag,cherry-pick,revert,copy");
+    await expect
+      .element(page.getByTestId("copy-children"))
+      .toHaveTextContent("copy-subject,copy-sha");
+    await screen.unmount();
+  });
+
+  it("copies the commit subject from the group", async () => {
+    const screen = await mount();
+
     await page.getByRole("button", { name: "Copy subject" }).click();
 
     await vi.waitFor(() => expect(clipboard.copy).toHaveBeenCalledWith(commit.subject, undefined));

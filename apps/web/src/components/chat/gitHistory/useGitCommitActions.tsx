@@ -8,6 +8,7 @@ import { useCallback, useMemo, useState, type ReactNode } from "react";
 
 import type { GitHistoryCommit } from "@synara/contracts";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
+import { contextMenuGroup, type ContextMenuGroupChild } from "~/lib/contextMenuGroup";
 import {
   gitCherryPickCommitMutationOptions,
   gitCheckoutCommitMutationOptions,
@@ -29,22 +30,27 @@ export type GitCommitActionId =
   | "copy-subject"
   | "open-github";
 
+/** Menu row ids: the runnable actions plus the non-runnable group parents. */
+export type GitCommitMenuId = GitCommitActionId | "copy";
+
 export interface GitCommitActionItem {
-  id: GitCommitActionId;
+  id: GitCommitMenuId;
   label: string;
   /** The menu draws a rule above this item. */
   separatorBefore?: boolean;
+  /** A group parent opens a submenu instead of running; only its leaves run. */
+  children?: ReadonlyArray<GitCommitActionItem>;
 }
 
 /**
  * The commit action surface: the menu items to render, the runner for a chosen
- * item, and the create-branch/create-tag dialog the runner may open. One instance
- * is shared by the history list rows and the detail pane so a pending action and
- * an open dialog are never duplicated.
+ * leaf item, and the create-branch/create-tag dialog the runner may open. One
+ * instance is shared by the history list rows and the detail pane so a pending
+ * action and an open dialog are never duplicated.
  */
 export interface GitCommitActions {
   items: ReadonlyArray<GitCommitActionItem>;
-  run: (commit: GitHistoryCommit, action: GitCommitActionId) => Promise<void>;
+  run: (commit: GitHistoryCommit, action: GitCommitMenuId) => Promise<void>;
   pending: boolean;
   dialog: ReactNode;
 }
@@ -66,22 +72,28 @@ export function useGitCommitActions(input: { cwd: string | null }): GitCommitAct
   const repositoryQuery = useQuery(gitGithubRepositoryQueryOptions(input.cwd));
   const repository = repositoryQuery.data?.repository ?? null;
 
-  const items = useMemo<ReadonlyArray<GitCommitActionItem>>(
-    () => [
+  const items = useMemo<ReadonlyArray<GitCommitActionItem>>(() => {
+    const copyItems: ReadonlyArray<ContextMenuGroupChild<GitCommitMenuId>> = [
+      { id: "copy-subject", label: t("git:historyCopyCommitSubject") },
+      { id: "copy-sha", label: t("git:historyCopySha") },
+    ];
+    return [
       { id: "checkout", label: t("git:historyCheckoutCommit") },
       { id: "create-branch", label: t("git:historyCreateBranchHere") },
       { id: "create-tag", label: t("git:historyCreateTagHere") },
       { id: "cherry-pick", label: t("git:historyCherryPick"), separatorBefore: true },
       { id: "revert", label: t("git:historyRevert") },
-      { id: "copy-subject", label: t("git:historyCopyCommitSubject"), separatorBefore: true },
-      { id: "copy-sha", label: t("git:historyCopySha") },
+      ...contextMenuGroup<GitCommitMenuId>(
+        { id: "copy", label: t("git:historyCopy"), separatorBefore: true },
+        copyItems,
+      ),
       ...(repository ? [{ id: "open-github" as const, label: t("git:historyOpenOnGitHub") }] : []),
-    ],
-    [repository],
-  );
+    ];
+  }, [repository]);
 
   const run = useCallback(
-    async (commit: GitHistoryCommit, action: GitCommitActionId) => {
+    async (commit: GitHistoryCommit, action: GitCommitMenuId) => {
+      if (action === "copy") return;
       if (action === "create-branch" || action === "create-tag") {
         setRefDialog({ kind: action === "create-branch" ? "branch" : "tag", commit });
         return;

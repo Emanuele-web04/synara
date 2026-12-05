@@ -831,6 +831,9 @@ export function GitHistoryPanel(props: {
           id: item.id,
           label: item.label,
           ...(item.separatorBefore ? { separatorBefore: true } : {}),
+          ...(item.children
+            ? { children: item.children.map((child) => ({ id: child.id, label: child.label })) }
+            : {}),
         })),
         { x: event.clientX, y: event.clientY },
       );

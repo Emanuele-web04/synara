@@ -13,6 +13,8 @@ import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { serverQueryKeys } from "~/lib/serverReactQuery";
 
+const clipboard = vi.hoisted(() => ({ copy: vi.fn() }));
+
 const harness = vi.hoisted(() => ({
   listBranches: vi.fn(),
   listCommitHistory: vi.fn(),
@@ -75,6 +77,10 @@ vi.mock("~/nativeApi", () => {
   return { readNativeApi: () => api, ensureNativeApi: () => api };
 });
 vi.mock("../../ui/toast", () => ({ toastManager: { add: harness.toastAdd } }));
+vi.mock("~/hooks/useCopyToClipboard", () => ({
+  copyTextToClipboard: clipboard.copy,
+  useCopyToClipboard: () => ({ copyToClipboard: clipboard.copy, isCopied: false }),
+}));
 
 import { GitHistoryPanel } from "./GitHistoryPanel";
 import { gitGraphLaneColor } from "./gitBranchColors";
@@ -248,6 +254,7 @@ beforeEach(async () => {
   harness.contextMenuShow.mockResolvedValue(undefined);
   harness.listWorktrees.mockResolvedValue({ worktrees: [] });
   harness.toastAdd.mockReset();
+  clipboard.copy.mockReset();
 });
 
 afterEach(() => {
@@ -304,6 +311,28 @@ describe("GitHistoryPanel", () => {
     await vi.waitFor(() =>
       expect(harness.cherryPickCommit).toHaveBeenCalledWith({ cwd: "/repo", sha: commit.sha }),
     );
+  });
+
+  it("groups the commit copy actions in one row and runs a child from it", async () => {
+    harness.contextMenuShow.mockResolvedValue("copy-subject");
+    await mount();
+
+    await page.getByTitle("Add feature").click({ button: "right" });
+
+    const items = await vi.waitFor(() => {
+      const shown = harness.contextMenuShow.mock.calls.at(-1)?.[0] as
+        | readonly MenuItemLike[]
+        | undefined;
+      expect(shown).toBeDefined();
+      return shown!;
+    });
+    const copyRow = items.find((item) => item.id === "copy");
+    expect(copyRow?.separatorBefore).toBe(true);
+    expect(copyRow?.children?.map((child) => child.id)).toEqual(["copy-subject", "copy-sha"]);
+    expect(copyRow?.children?.every((child) => child.separatorBefore !== true)).toBe(true);
+    expect(items.some((item) => item.id === "copy-sha" || item.id === "copy-subject")).toBe(false);
+
+    await vi.waitFor(() => expect(clipboard.copy).toHaveBeenCalledWith(commit.subject, undefined));
   });
 
   it("opens the delete dialog from a branch ref context menu", async () => {
@@ -1654,6 +1683,7 @@ describe("GitHistoryPanel", () => {
 
 interface MenuItemLike {
   id: string;
+  separatorBefore?: boolean;
   children?: readonly MenuItemLike[];
 }
 

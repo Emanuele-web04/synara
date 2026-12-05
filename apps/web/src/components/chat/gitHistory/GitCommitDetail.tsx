@@ -21,18 +21,23 @@ import {
 import { formatShortDateTimestamp } from "~/timestampFormat";
 import { useTranslation } from "~/i18n";
 import { PanelStateMessage } from "../PanelStateMessage";
-import { ComposerPickerMenuPopup } from "../ComposerPickerMenuPopup";
+import { ComposerPickerMenuPopup, ComposerPickerMenuSubPopup } from "../ComposerPickerMenuPopup";
 import { DiffTruncationWarning } from "../../DiffTruncationWarning";
 import { CopyTextButton } from "../../ui/copyTextButton";
 import { IconButton } from "../../ui/icon-button";
-import { Menu, MenuItem, MenuSeparator, MenuTrigger } from "../../ui/menu";
+import { Menu, MenuItem, MenuSeparator, MenuSub, MenuSubTrigger, MenuTrigger } from "../../ui/menu";
 import { Skeleton } from "../../ui/skeleton";
 import { Button } from "../../ui/button";
 import { GitAuthorAvatar } from "./GitAuthorAvatar";
 import { GitCommitRefBadges } from "./GitCommitRefBadges";
 import { splitCommitSubject } from "./gitCommitRowText";
 import { GitDiffFileList } from "./GitDiffFileList";
-import { type GitCommitActionId, type GitCommitActions } from "./useGitCommitActions";
+import {
+  type GitCommitActionId,
+  type GitCommitActionItem,
+  type GitCommitActions,
+  type GitCommitMenuId,
+} from "./useGitCommitActions";
 
 const COMMIT_ACTION_ICON_CLASS_NAME = "size-3.5 shrink-0 text-muted-foreground";
 
@@ -99,6 +104,44 @@ export function GitCommitDetail(props: {
     [renderable],
   );
 
+  const renderActionItem = (item: GitCommitActionItem) => {
+    if (item.children) {
+      return (
+        <MenuSub>
+          <MenuSubTrigger disabled={commitActions.pending}>
+            {commitActionIcon(item.id)}
+            <span>{item.label}</span>
+          </MenuSubTrigger>
+          <ComposerPickerMenuSubPopup>
+            {item.children.map((child) => (
+              <MenuItem
+                key={child.id}
+                disabled={commitActions.pending}
+                onClick={() => {
+                  if (commit) void commitActions.run(commit, child.id);
+                }}
+              >
+                {commitActionIcon(child.id)}
+                <span>{child.label}</span>
+              </MenuItem>
+            ))}
+          </ComposerPickerMenuSubPopup>
+        </MenuSub>
+      );
+    }
+    return (
+      <MenuItem
+        disabled={commitActions.pending}
+        onClick={() => {
+          if (commit) void commitActions.run(commit, item.id);
+        }}
+      >
+        {commitActionIcon(item.id)}
+        <span>{item.label}</span>
+      </MenuItem>
+    );
+  };
+
   const actionsMenu = (
     <Menu>
       <MenuTrigger
@@ -117,15 +160,7 @@ export function GitCommitDetail(props: {
         {commitActions.items.map((item) => (
           <Fragment key={item.id}>
             {item.separatorBefore ? <MenuSeparator /> : null}
-            <MenuItem
-              disabled={commitActions.pending}
-              onClick={() => {
-                if (commit) void commitActions.run(commit, item.id);
-              }}
-            >
-              {commitActionIcon(item.id)}
-              <span>{item.label}</span>
-            </MenuItem>
+            {renderActionItem(item)}
           </Fragment>
         ))}
       </ComposerPickerMenuPopup>
@@ -293,7 +328,7 @@ export function GitCommitDetail(props: {
   );
 }
 
-function commitActionIcon(id: GitCommitActionId) {
+function commitActionIcon(id: GitCommitMenuId) {
   switch (id) {
     case "checkout":
       return <GitCommitIcon className={COMMIT_ACTION_ICON_CLASS_NAME} />;
