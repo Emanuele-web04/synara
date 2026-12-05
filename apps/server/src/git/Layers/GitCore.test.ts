@@ -6601,5 +6601,33 @@ it.layer(TestLayer)("git integration", (it) => {
         expect(existsSync(path.join(superRepo, "sub", "README.md"))).toBe(true);
       }),
     );
+
+    it.effect("restores a gitlink mapped only by the index .gitmodules", () =>
+      Effect.gen(function* () {
+        const superRepo = yield* makeTmpDir();
+        const sub = yield* makeTmpDir();
+        yield* initRepoWithCommit(superRepo);
+        yield* initRepoWithCommit(sub);
+
+        const added = yield* Effect.exit(
+          git(superRepo, ["-c", "protocol.file.allow=always", "submodule", "add", sub, "sub"]),
+        );
+        expect(Exit.isSuccess(added)).toBe(true);
+        yield* git(superRepo, ["commit", "-m", "add submodule"]);
+
+        // A staged gitlink deletion and a deleted working `.gitmodules` leave the
+        // mapping only in the index blob.
+        yield* Effect.promise(() => fs.rm(path.join(superRepo, "sub"), { recursive: true }));
+        yield* Effect.promise(() => fs.rm(path.join(superRepo, ".gitmodules")));
+        yield* git(superRepo, ["rm", "--cached", "sub"]);
+        expect(yield* git(superRepo, ["status", "--porcelain"])).toBe("D .gitmodules\nD  sub");
+
+        const core = yield* GitCore;
+        yield* core.discardFiles(superRepo, ["sub"]);
+
+        expect(existsSync(path.join(superRepo, "sub", "README.md"))).toBe(true);
+        expect(yield* git(superRepo, ["status", "--porcelain"])).toBe("D .gitmodules");
+      }),
+    );
   });
 });

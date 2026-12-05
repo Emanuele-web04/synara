@@ -5427,18 +5427,36 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
               literal,
             ];
             // The recursive restore reads the submodule mapping from the working
-            // `.gitmodules`; without that entry it leaves the checkout empty. Fail
-            // before touching the repository so the caller can discard the config
-            // change first and retry.
-            const configuredSubmodulePaths = parseSubmodulePaths(
-              yield* runGitStdout(
-                "GitCore.discardFiles.submodulePaths",
-                cwd,
-                ["config", "-z", "-f", ".gitmodules", "--get-regexp", "^submodule\\..*\\.path$"],
-                true,
+            // `.gitmodules`; without that entry it leaves the checkout empty. Read
+            // the index blob too, because a staged `.gitmodules` deletion removes
+            // the working file while the mapping the restore needs is still in the
+            // index. Fail before touching the repository only when neither has the
+            // entry, so the caller can restore the config first and retry.
+            const configuredSubmodulePaths = new Set<string>([
+              ...parseSubmodulePaths(
+                yield* runGitStdout(
+                  "GitCore.discardFiles.submodulePaths",
+                  cwd,
+                  ["config", "-z", "-f", ".gitmodules", "--get-regexp", "^submodule\\..*\\.path$"],
+                  true,
+                ),
               ),
-            );
-            if (!configuredSubmodulePaths.includes(filePath)) {
+              ...parseSubmodulePaths(
+                yield* runGitStdout(
+                  "GitCore.discardFiles.indexSubmodulePaths",
+                  cwd,
+                  [
+                    "config",
+                    "-z",
+                    "--blob=:.gitmodules",
+                    "--get-regexp",
+                    "^submodule\\..*\\.path$",
+                  ],
+                  true,
+                ),
+              ),
+            ]);
+            if (!configuredSubmodulePaths.has(filePath)) {
               return yield* Effect.fail(
                 createGitCommandError(
                   "GitCore.discardFiles.restoreSubmodule",
