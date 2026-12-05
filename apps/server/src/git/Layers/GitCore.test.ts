@@ -6319,10 +6319,9 @@ it.layer(TestLayer)("git integration", (it) => {
         const added = yield* Effect.exit(
           git(superRepo, ["-c", "protocol.file.allow=always", "submodule", "add", sub, "sub"]),
         );
-        if (Exit.isFailure(added)) {
-          // Local-path submodules depend on the environment's protocol policy.
-          return;
-        }
+        // Local-path submodules depend on the environment's protocol policy; fail
+        // here so the gitlink path below is never silently skipped.
+        expect(Exit.isSuccess(added)).toBe(true);
         yield* git(superRepo, ["commit", "-m", "add submodule"]);
 
         const module = path.join(superRepo, "sub");
