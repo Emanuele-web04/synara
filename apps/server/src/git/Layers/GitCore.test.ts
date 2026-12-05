@@ -5930,6 +5930,21 @@ it.layer(TestLayer)("git integration", (it) => {
       }),
     );
 
+    it.effect("stages a bracketed path without staging glob matches", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* initRepoWithCommit(tmp);
+        yield* writeTextFile(path.join(tmp, "[id].tsx"), "id\n");
+        yield* writeTextFile(path.join(tmp, "i.tsx"), "i\n");
+        yield* writeTextFile(path.join(tmp, "d.tsx"), "d\n");
+
+        yield* (yield* GitCore).stageFiles(tmp, ["[id].tsx"]);
+
+        // As a glob, `[id].tsx` would also match `i.tsx` and `d.tsx`.
+        expect(yield* git(tmp, ["diff", "--cached", "--name-only", "-z"])).toBe("[id].tsx\0");
+      }),
+    );
+
     it.effect("commits and pushes a large diff, then skips when up to date", () =>
       Effect.gen(function* () {
         const tmp = yield* makeTmpDir();

@@ -5338,7 +5338,8 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
       );
 
     const stageFiles: GitCoreShape["stageFiles"] = (cwd, paths) =>
-      runGit("GitCore.stageFiles", cwd, ["add", "--", ...paths]);
+      // Match each path literally so a name like `[id].tsx` is not a glob.
+      runGit("GitCore.stageFiles", cwd, ["add", "--", ...paths.map((path) => `:(literal)${path}`)]);
 
     const unstageFiles: GitCoreShape["unstageFiles"] = (cwd, paths) =>
       Effect.gen(function* () {
