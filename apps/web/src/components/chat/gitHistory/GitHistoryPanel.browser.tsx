@@ -342,6 +342,19 @@ describe("GitHistoryPanel", () => {
     await vi.waitFor(() => expect(clipboard.copy).toHaveBeenCalledWith(commit.subject, undefined));
   });
 
+  it("copies the commit subject from the detail actions submenu", async () => {
+    await mount();
+
+    await page.getByTitle("Add feature").click();
+    await page.getByRole("button", { name: "Commit actions" }).click();
+    await page.getByRole("menuitem", { name: "Copy", exact: true }).hover();
+    const copySubject = page.getByRole("menuitem", { name: "Copy commit subject", exact: true });
+    await expect.element(copySubject).toBeVisible();
+    await copySubject.click();
+
+    await vi.waitFor(() => expect(clipboard.copy).toHaveBeenCalledWith(commit.subject, undefined));
+  });
+
   it("opens the delete dialog from a branch ref context menu", async () => {
     harness.contextMenuShow.mockResolvedValue("delete-branch");
     const screen = await mount();
