@@ -44,6 +44,23 @@ const PATCH = [
   "+const a = 2;",
 ].join("\n");
 
+const PATCH_IN_B_FOLDER = [
+  "diff --git a/b/notes.txt b/b/notes.txt",
+  "index 0000001..0000002 100644",
+  "--- a/b/notes.txt",
+  "+++ b/b/notes.txt",
+  "@@ -1,1 +1,1 @@",
+  "-old",
+  "+new",
+].join("\n");
+
+const RENAME_IN_B_FOLDER = [
+  "diff --git a/b/old.txt b/b/new.txt",
+  "similarity index 100%",
+  "rename from b/old.txt",
+  "rename to b/new.txt",
+].join("\n");
+
 const clients: QueryClient[] = [];
 
 function mount() {
@@ -87,6 +104,54 @@ describe("GitWorkingTreeDetail", () => {
 
     await vi.waitFor(() =>
       expect(harness.discardFiles).toHaveBeenCalledWith({ cwd: "/repo", paths: ["a.ts"] }),
+    );
+    await screen.unmount();
+  });
+
+  it("keeps a real b/ folder when discarding a file", async () => {
+    harness.readWorkingTreeDiff.mockResolvedValue({ patch: PATCH_IN_B_FOLDER, truncated: false });
+    harness.contextMenuShow.mockResolvedValue("discard");
+    harness.confirm.mockResolvedValue(true);
+    harness.discardFiles.mockResolvedValue({ ok: true });
+    const screen = await mount();
+    const row = await vi.waitFor(() => {
+      const element = document.querySelector<HTMLElement>('[data-diff-file-path="b/notes.txt"]');
+      expect(element).not.toBeNull();
+      return element!;
+    });
+    row.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }),
+    );
+
+    await vi.waitFor(() =>
+      expect(harness.discardFiles).toHaveBeenCalledWith({
+        cwd: "/repo",
+        paths: ["b/notes.txt"],
+      }),
+    );
+    await screen.unmount();
+  });
+
+  it("discards both sides of a rename inside a real b/ folder", async () => {
+    harness.readWorkingTreeDiff.mockResolvedValue({ patch: RENAME_IN_B_FOLDER, truncated: false });
+    harness.contextMenuShow.mockResolvedValue("discard");
+    harness.confirm.mockResolvedValue(true);
+    harness.discardFiles.mockResolvedValue({ ok: true });
+    const screen = await mount();
+    const row = await vi.waitFor(() => {
+      const element = document.querySelector<HTMLElement>('[data-diff-file-path="b/new.txt"]');
+      expect(element).not.toBeNull();
+      return element!;
+    });
+    row.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }),
+    );
+
+    await vi.waitFor(() =>
+      expect(harness.discardFiles).toHaveBeenCalledWith({
+        cwd: "/repo",
+        paths: ["b/new.txt", "b/old.txt"],
+      }),
     );
     await screen.unmount();
   });

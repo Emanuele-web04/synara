@@ -129,6 +129,65 @@ const singleFileParser = (cacheKey: string) => (patch: string) => {
   return renderable.files[0]!;
 };
 
+describe("resolveFileDiffPath", () => {
+  const parseSingleFile = singleFileParser("file-path:test");
+
+  it("returns a normal file name as the parser reports it", () => {
+    const file = parseSingleFile(FILE_A_PATCH);
+
+    expect(resolveFileDiffPath(file)).toBe("a.ts");
+  });
+
+  it("returns a plain file name without stripping a folder that starts with b", () => {
+    const file = parseSingleFile(
+      [
+        "diff --git a/b/notes.txt b/b/notes.txt",
+        "index 1111111..2222222 100644",
+        "--- a/b/notes.txt",
+        "+++ b/b/notes.txt",
+        "@@ -1,1 +1,1 @@",
+        "-old",
+        "+new",
+        "",
+      ].join("\n"),
+    );
+
+    expect(resolveFileDiffPath(file)).toBe("b/notes.txt");
+  });
+
+  it("returns a file in a real top-level a/ folder unchanged", () => {
+    const file = parseSingleFile(
+      [
+        "diff --git a/a/notes.txt b/a/notes.txt",
+        "index 1111111..2222222 100644",
+        "--- a/a/notes.txt",
+        "+++ b/a/notes.txt",
+        "@@ -1,1 +1,1 @@",
+        "-old",
+        "+new",
+        "",
+      ].join("\n"),
+    );
+
+    expect(resolveFileDiffPath(file)).toBe("a/notes.txt");
+  });
+
+  it("resolves both sides of a rename inside a real b/ folder", () => {
+    const file = parseSingleFile(
+      [
+        "diff --git a/b/old.txt b/b/new.txt",
+        "similarity index 100%",
+        "rename from b/old.txt",
+        "rename to b/new.txt",
+        "",
+      ].join("\n"),
+    );
+
+    expect(resolveFileDiffPath(file)).toBe("b/new.txt");
+    expect(resolveFileDiffPrevPath(file)).toBe("b/old.txt");
+  });
+});
+
 describe("resolveFileDiffPrevPath", () => {
   const parseSingleFile = singleFileParser("prev-path:test");
 

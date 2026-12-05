@@ -96,9 +96,7 @@ export function GitWorkingTreeDetail(props: {
           t("git:historyDiscardConfirm", { value0: path }),
         );
         if (!confirmed) return;
-        discardMutation.mutate(
-          isStaged ? resolveFileDiffIndexPaths(fileDiff) : [resolveFileDiffPath(fileDiff)],
-        );
+        discardMutation.mutate(resolveFileDiffIndexPaths(fileDiff));
         return;
       }
       if (action !== "toggle-stage") return;

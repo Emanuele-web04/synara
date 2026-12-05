@@ -325,20 +325,18 @@ export function getRenderablePatch(
   }
 }
 
-// Resolve the working-tree-relative path for a parsed file diff, stripping the
-// conventional `a/` / `b/` patch prefixes so callers can match git status paths.
+// Resolve the working-tree-relative path for a parsed file diff. The parser has
+// already removed git's own `a/` / `b/` prefixes, so the name is used as-is:
+// stripping again would eat a real top-level `a/` or `b/` folder.
 export function resolveFileDiffPath(fileDiff: FileDiffMetadata): string {
-  const raw = fileDiff.name ?? fileDiff.prevName ?? "";
-  if (raw.startsWith("a/") || raw.startsWith("b/")) {
-    return raw.slice(2);
-  }
-  return raw;
+  return fileDiff.name ?? fileDiff.prevName ?? "";
 }
 
 // Resolve the pre-change path for a parsed file diff (the old side of a
-// rename/move), stripping the conventional `a/` patch prefix. Returns null for
-// files that were not renamed or moved: the parser also fills `prevName` for
-// added files, where it is `/dev/null` or a copy of the new name.
+// rename/move) exactly as the parser reports it; see `resolveFileDiffPath` for
+// why no prefix stripping happens here. Returns null for files that were not
+// renamed or moved: the parser also fills `prevName` for added files, where it
+// is `/dev/null` or a copy of the new name.
 export function resolveFileDiffPrevPath(fileDiff: FileDiffMetadata): string | null {
   if (
     fileDiff.prevName === undefined ||
@@ -346,11 +344,7 @@ export function resolveFileDiffPrevPath(fileDiff: FileDiffMetadata): string | nu
   ) {
     return null;
   }
-  const raw = fileDiff.prevName;
-  if (raw.startsWith("a/") || raw.startsWith("b/")) {
-    return raw.slice(2);
-  }
-  return raw;
+  return fileDiff.prevName;
 }
 
 // Resolve every index path a parsed file diff touches. A staged rename/move is
