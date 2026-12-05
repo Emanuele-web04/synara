@@ -1337,10 +1337,9 @@ describe("GitHistoryPanel", () => {
     const link = document.querySelector("[data-git-working-tree-link]");
     expect(link).not.toBeNull();
     expect(document.querySelectorAll("[data-git-working-tree-link]").length).toBe(1);
-    const ys = [...(link?.getAttribute("d") ?? "").matchAll(/ [\d.]+ ([\d.]+)/g)].map((match) =>
-      Number(match[1]),
-    );
-    expect(Math.max(...ys) - Math.min(...ys)).toBeGreaterThan(GIT_GRAPH_ROW_HEIGHT);
+    // Working-tree row (32), one stash row (32), the day header (26), then the checked-out
+    // commit on lane 0: 16 + 4.2 down to 32 + 32 + 26 + 16 - 4.6, on x = 4 + 6.
+    expect(link?.getAttribute("d")).toBe("M 10 20.2 L 10 101.4");
     await screen.unmount();
   });
 
