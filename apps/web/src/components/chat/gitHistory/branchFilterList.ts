@@ -1,20 +1,14 @@
 // FILE: branchFilterList.ts
-// Purpose: Pure rules for the filter popover's branch checklist: the local name filter,
-//          the compact date shown next to each branch, and the order branches appear in.
+// Purpose: Pure rules for the branch checklist's rows: the compact date shown next to each
+//          branch and the order rows appear in.
 // Layer: Git history UI helper
-// Exports: branchMatchesFilter, formatBranchDate, formatBranchDateFull,
-//          sortBranchesForHistory
+// Exports: formatBranchDate, formatBranchDateFull, sortBranchEntriesForHistory
 
-import type { GitBranch } from "@synara/contracts";
 import type { TimestampFormat } from "~/appSettings";
 import { formatHistoryTimestamp, formatShortDateTimestamp } from "~/timestampFormat";
 import { getFormatLocale } from "~/i18n";
-
-/** True when the query is blank or appears in the name, case-insensitively. */
-export function branchMatchesFilter(name: string, query: string): boolean {
-  const needle = query.trim().toLowerCase();
-  return needle.length === 0 || name.toLowerCase().includes(needle);
-}
+import type { GitHistoryBranchEntry } from "./gitHistoryBranchEntries";
+import { entryIsDefault } from "./gitHistoryBranchEntries";
 
 /**
  * The branch tip's date in the same compact form the commit rows use — a short date for an
@@ -52,6 +46,10 @@ export function formatBranchDateFull(
  * merged branches. Merged, rebased, and squashed branches share a group because each means
  * "already in the default branch". The sort is stable, so git's recency order survives
  * inside a group.
+ *
+ * With `groupByMergeState` off, only the checked-out and default branches keep their place;
+ * every other row uses git's recency order. A reader who thinks in "what did I touch last"
+ * gets the list they expect, while those two reference rows stay findable.
  */
 const HISTORY_BRANCH_GROUP = {
   current: 0,
@@ -61,15 +59,18 @@ const HISTORY_BRANCH_GROUP = {
   merged: 4,
 } as const;
 
-function historyBranchGroup(branch: GitBranch, defaultBranch: string | null): number {
-  if (branch.current) return HISTORY_BRANCH_GROUP.current;
-  const isDefault =
-    branch.isDefault ||
-    (defaultBranch !== null &&
-      (branch.name === defaultBranch ||
-        (branch.isRemote === true && branch.name.endsWith(`/${defaultBranch}`))));
-  if (isDefault) return HISTORY_BRANCH_GROUP.default;
-  switch (branch.mergeState) {
+/** The single bucket below the pinned rows when merge-state grouping is off. */
+const RECENT_ORDER_GROUP = 2;
+
+function historyBranchEntryGroup(
+  entry: GitHistoryBranchEntry,
+  defaultBranch: string | null,
+  groupByMergeState: boolean,
+): number {
+  if (entry.current) return HISTORY_BRANCH_GROUP.current;
+  if (entryIsDefault(entry, defaultBranch)) return HISTORY_BRANCH_GROUP.default;
+  if (!groupByMergeState) return RECENT_ORDER_GROUP;
+  switch (entry.mergeState) {
     case "unmerged":
       return HISTORY_BRANCH_GROUP.unmerged;
     case "merged":
@@ -81,13 +82,15 @@ function historyBranchGroup(branch: GitBranch, defaultBranch: string | null): nu
   }
 }
 
-/** Orders the history branch list so the branches still in flight come first. */
-export function sortBranchesForHistory(
-  branches: readonly GitBranch[],
+/** Orders the history branch list; merge-state grouping is the default display. */
+export function sortBranchEntriesForHistory(
+  entries: readonly GitHistoryBranchEntry[],
   defaultBranch: string | null,
-): GitBranch[] {
-  return branches.toSorted(
+  groupByMergeState = true,
+): GitHistoryBranchEntry[] {
+  return entries.toSorted(
     (left, right) =>
-      historyBranchGroup(left, defaultBranch) - historyBranchGroup(right, defaultBranch),
+      historyBranchEntryGroup(left, defaultBranch, groupByMergeState) -
+      historyBranchEntryGroup(right, defaultBranch, groupByMergeState),
   );
 }

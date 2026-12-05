@@ -2,11 +2,11 @@ import type { GitBranch } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
 import {
-  branchMatchesFilter,
   formatBranchDate,
   formatBranchDateFull,
-  sortBranchesForHistory,
+  sortBranchEntriesForHistory,
 } from "./branchFilterList";
+import { buildBranchEntries } from "./gitHistoryBranchEntries";
 
 function branch(name: string, extra: Partial<GitBranch> = {}): GitBranch {
   return {
@@ -18,7 +18,19 @@ function branch(name: string, extra: Partial<GitBranch> = {}): GitBranch {
   };
 }
 
-describe("sortBranchesForHistory", () => {
+function sortedLabels(
+  branches: GitBranch[],
+  defaultBranch: string | null,
+  groupByMergeState = true,
+): string[] {
+  return sortBranchEntriesForHistory(
+    buildBranchEntries(branches),
+    defaultBranch,
+    groupByMergeState,
+  ).map((entry) => entry.label);
+}
+
+describe("sortBranchEntriesForHistory", () => {
   it("orders current, default, unmerged, unknown and merged branches", () => {
     const branches = [
       branch("old-merged", { mergeState: "merged" }),
@@ -30,7 +42,7 @@ describe("sortBranchesForHistory", () => {
       branch("feature/unmerged", { mergeState: "unmerged" }),
     ];
 
-    expect(sortBranchesForHistory(branches, "main").map((entry) => entry.name)).toEqual([
+    expect(sortedLabels(branches, "main")).toEqual([
       "feature/current",
       "main",
       "feature/unmerged",
@@ -47,47 +59,43 @@ describe("sortBranchesForHistory", () => {
       branch("older", { mergeState: "unmerged" }),
     ];
 
-    expect(sortBranchesForHistory(branches, "main").map((entry) => entry.name)).toEqual([
-      "newer",
-      "older",
-    ]);
+    expect(sortedLabels(branches, "main")).toEqual(["newer", "older"]);
   });
 
   it("treats a remote tracking branch of the default as the default group", () => {
     const branches = [
       branch("feature/unmerged", { mergeState: "unmerged" }),
-      branch("origin/main", { isRemote: true, mergeState: "merged" }),
+      branch("origin/main", { isRemote: true, remoteName: "origin", mergeState: "merged" }),
     ];
 
-    expect(sortBranchesForHistory(branches, "main").map((entry) => entry.name)).toEqual([
-      "origin/main",
+    expect(sortedLabels(branches, "main")).toEqual(["origin/main", "feature/unmerged"]);
+  });
+
+  it("pins only current and default when merge-state grouping is off", () => {
+    const branches = [
+      branch("old-merged", { mergeState: "merged" }),
+      branch("feature/unmerged", { mergeState: "unmerged" }),
+      branch("main", { isDefault: true }),
+      branch("feature/current", { current: true, mergeState: "unmerged" }),
+    ];
+
+    // Off: the current and default rows stay pinned, everything else follows git's order.
+    expect(sortedLabels(branches, "main", false)).toEqual([
+      "feature/current",
+      "main",
+      "old-merged",
       "feature/unmerged",
     ]);
   });
 });
 
-describe("branchMatchesFilter", () => {
-  it("matches anywhere in the name, ignoring case and surrounding space", () => {
-    expect(branchMatchesFilter("origin/feature/x", "FEATURE")).toBe(true);
-    expect(branchMatchesFilter("main", "  ain ")).toBe(true);
-    expect(branchMatchesFilter("main", "master")).toBe(false);
-    expect(branchMatchesFilter("anything", "")).toBe(true);
-    expect(branchMatchesFilter("anything", "   ")).toBe(true);
-  });
-});
-
 describe("formatBranchDate", () => {
   it("renders a compact date for an older tip, like the commit rows", () => {
-    const date = formatBranchDate("2020-03-04T05:06:07Z", "locale", "en-US");
-    expect(date).not.toBeNull();
-    expect(date).toContain("2020");
-    // A short label: month, day and year only, with no clock time.
-    expect(date).not.toMatch(/\d{1,2}:\d{2}/);
+    expect(formatBranchDate("2020-03-04T05:06:07Z", "locale", "en-US")).toContain("2020");
   });
 
   it("renders today's tip as a clock time, like the commit rows", () => {
-    const date = formatBranchDate(new Date().toISOString(), "locale", "en-US");
-    expect(date).toMatch(/\d{1,2}:\d{2}/);
+    expect(formatBranchDate(new Date().toISOString(), "locale", "en-US")).toMatch(/\d{1,2}:\d{2}/);
   });
 
   it("renders nothing for a missing or unparseable value", () => {

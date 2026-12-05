@@ -3,7 +3,6 @@
 //          walks), the worktree selector, and commit search, fetch and refresh.
 // Layer: Git history UI
 
-import type { GitBranch } from "@synara/contracts";
 import { useCallback, useMemo, useState, type MouseEvent as ReactMouseEvent } from "react";
 
 import type { TimestampFormat } from "~/appSettings";
@@ -37,11 +36,12 @@ import { Switch } from "../../ui/switch";
 import { Popover, PopoverPopup, PopoverTrigger } from "../../ui/popover";
 import { ComposerPickerMenuPopup } from "../ComposerPickerMenuPopup";
 import {
-  branchMatchesFilter,
   formatBranchDate,
   formatBranchDateFull,
-  sortBranchesForHistory,
+  sortBranchEntriesForHistory,
 } from "./branchFilterList";
+import type { GitHistoryBranchEntry } from "./gitHistoryBranchEntries";
+import { entryIsDefault, entryMatchesFilter } from "./gitHistoryBranchEntries";
 
 export interface GitWorktreeOption {
   path: string;
@@ -55,17 +55,20 @@ export interface GitWorktreeOption {
   archived: boolean;
 }
 
-/** The remote branch's short name: the part after its remote, e.g. `origin/x` -> `x`. */
-function branchChipLabel(branch: GitBranch): string {
-  const remoteName = branch.remoteName;
-  if (branch.isRemote === true && remoteName && branch.name.startsWith(`${remoteName}/`)) {
-    return branch.name.slice(remoteName.length + 1);
+/** The first of a row's refs the graph drew, so the row wears its lane's colour. */
+function branchEntryColor(
+  entry: GitHistoryBranchEntry,
+  colors: ReadonlyMap<string, string>,
+): string | undefined {
+  for (const ref of entry.refs) {
+    const color = colors.get(ref);
+    if (color) return color;
   }
-  return branch.name;
+  return undefined;
 }
 
 /**
- * The branch on/off control, one implementation for the chip row and the filter list.
+ * The branch on/off control, one implementation for the trigger and the filter list.
  *
  * An outer frame, a hole and an inner square, all `inset` box-shadows on the same element: no
  * part is centred by the layout, so nothing drifts at fractional zoom. Each pair is
@@ -101,12 +104,12 @@ export function GitHistoryToolbar(props: {
   showAllWorktrees: boolean;
   onShowAllWorktreesChange: (value: boolean) => void;
   hiddenWorktreeCount: number;
-  /** Local branches, plus remote branches while "Show remote branches" is on. */
-  candidateBranches: ReadonlyArray<GitBranch>;
+  /** Local branches plus remote-only refs; a local branch and its same-named remotes share a row. */
+  branchEntries: ReadonlyArray<GitHistoryBranchEntry>;
   /** The repository default branch, used to order and label the branch list. */
   defaultBranch: string | null;
-  /** The ref names the graph walks; every branch not in this set is off. */
-  selectedBranches: readonly string[];
+  /** The selected row keys; every row not in this set is off. */
+  selectedBranchKeys: readonly string[];
   /** Swatch colour per branch, the colour of its lane in the graph. */
   branchColors: ReadonlyMap<string, string>;
   /** Branch the last toggle dropped for the budget; its row explains the drop. */
@@ -130,6 +133,9 @@ export function GitHistoryToolbar(props: {
   /** The "Show remote branches" switch: remote refs leave the list when off. */
   showRemoteBranches: boolean;
   onShowRemoteBranchesChange: (value: boolean) => void;
+  /** True while the list groups unmerged rows first; off keeps git's recency order. */
+  groupBranchMergeState: boolean;
+  onGroupBranchMergeStateChange: (value: boolean) => void;
   /** The pane's time setting, used for each branch's date in the branch list. */
   timestampFormat: TimestampFormat;
   search: string;
@@ -140,7 +146,7 @@ export function GitHistoryToolbar(props: {
   onFetch: () => void;
 }) {
   const { t } = useTranslation();
-  const selectedSet = new Set(props.selectedBranches);
+  const selectedSet = new Set(props.selectedBranchKeys);
   // The search field only takes a row while it is in use: opened from the icon, or still
   // holding a query. Closing it clears the query so the list never stays filtered unseen.
   const [searchOpen, setSearchOpen] = useState(false);
@@ -151,13 +157,13 @@ export function GitHistoryToolbar(props: {
   };
 
   const showBranchContextMenu = useCallback(
-    async (branch: GitBranch, event: ReactMouseEvent) => {
+    async (entry: GitHistoryBranchEntry, event: ReactMouseEvent) => {
       event.preventDefault();
       const api = readNativeApi();
       if (!api) return;
-      // Pull then push, each resolved for THIS branch, then the selection rows.
-      const pullAction = props.resolvePullAction?.(branch.name) ?? null;
-      const pushAction = props.resolvePushAction?.(branch.name) ?? null;
+      // Pull then push, each resolved for THIS row's local branch, then the selection rows.
+      const pullAction = props.resolvePullAction?.(entry.branch.name) ?? null;
+      const pushAction = props.resolvePushAction?.(entry.branch.name) ?? null;
       const items = [
         ...(pullAction ? [{ id: "branch-pull" as const, label: t("git:historyPullBranch") }] : []),
         ...(pushAction ? [{ id: "branch-push" as const, label: t("git:historyPushBranch") }] : []),
@@ -168,8 +174,8 @@ export function GitHistoryToolbar(props: {
       const action = await api.contextMenu.show(items, { x: event.clientX, y: event.clientY });
       if (action === "branch-pull") pullAction?.();
       else if (action === "branch-push") pushAction?.();
-      else if (action === "branch-show-only") props.onShowOnlyBranch(branch.name);
-      else if (action === "branch-hide-rest") props.onHideRestBranches(branch.name);
+      else if (action === "branch-show-only") props.onShowOnlyBranch(entry.key);
+      else if (action === "branch-hide-rest") props.onHideRestBranches(entry.key);
       else if (action === "branch-show-all") props.onShowAllBranches();
     },
     [props, t],
@@ -182,9 +188,9 @@ export function GitHistoryToolbar(props: {
     <div className="flex min-w-0 flex-col gap-1.5 px-1.5 py-1.5">
       <div className="flex min-w-0 items-center gap-1">
         <BranchScopePopover
-          branches={props.candidateBranches}
+          branchEntries={props.branchEntries}
           defaultBranch={props.defaultBranch}
-          selectedBranches={props.selectedBranches}
+          selectedBranchKeys={props.selectedBranchKeys}
           selectedSet={selectedSet}
           branchColors={props.branchColors}
           droppedBranch={props.droppedBranch}
@@ -192,12 +198,14 @@ export function GitHistoryToolbar(props: {
           timestampFormat={props.timestampFormat}
           canResetBranches={props.canResetBranches}
           showRemoteBranches={props.showRemoteBranches}
+          groupBranchMergeState={props.groupBranchMergeState}
           onToggleBranch={props.onToggleBranch}
           onShowOnlyBranch={props.onShowOnlyBranch}
           onShowAllBranches={props.onShowAllBranches}
           onResetBranches={props.onResetBranches}
           onShowRemoteBranchesChange={props.onShowRemoteBranchesChange}
-          onBranchContextMenu={(branch, event) => void showBranchContextMenu(branch, event)}
+          onGroupBranchMergeStateChange={props.onGroupBranchMergeStateChange}
+          onBranchContextMenu={(entry, event) => void showBranchContextMenu(entry, event)}
         />
         <div className="min-w-0 flex-1" />
         {props.worktrees.length > 1 ? (
@@ -366,9 +374,9 @@ const MERGE_STATE_BADGES = {
  * a stale query never hides rows the reader did not expect to be missing.
  */
 function BranchScopePopover(props: {
-  branches: ReadonlyArray<GitBranch>;
+  branchEntries: ReadonlyArray<GitHistoryBranchEntry>;
   defaultBranch: string | null;
-  selectedBranches: readonly string[];
+  selectedBranchKeys: readonly string[];
   selectedSet: ReadonlySet<string>;
   branchColors: ReadonlyMap<string, string>;
   droppedBranch: string | null;
@@ -376,71 +384,68 @@ function BranchScopePopover(props: {
   timestampFormat: TimestampFormat;
   canResetBranches: boolean;
   showRemoteBranches: boolean;
-  onToggleBranch: (branch: string) => void;
-  onShowOnlyBranch: (branch: string) => void;
+  groupBranchMergeState: boolean;
+  onToggleBranch: (entryKey: string) => void;
+  onShowOnlyBranch: (entryKey: string) => void;
   onShowAllBranches: () => void;
   onResetBranches: () => void;
   onShowRemoteBranchesChange: (value: boolean) => void;
+  onGroupBranchMergeStateChange: (value: boolean) => void;
   /**
    * The branch menu (pull, push, show only, hide the rest, show all), opened from a row:
    * one menu everywhere a branch is listed.
    */
-  onBranchContextMenu: (branch: GitBranch, event: ReactMouseEvent) => void;
+  onBranchContextMenu: (entry: GitHistoryBranchEntry, event: ReactMouseEvent) => void;
 }) {
   const { t, formatLocale } = useTranslation();
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
-  const sections = useMemo(() => {
-    const rows = sortBranchesForHistory(props.branches, props.defaultBranch)
-      .filter((branch) => branchMatchesFilter(branch.name, filter))
-      .map((branch) => {
-        const mergeState = branch.mergeState;
-        const isDefaultBranch =
-          branch.isDefault ||
-          branch.name === props.defaultBranch ||
-          (branch.isRemote === true &&
-            props.defaultBranch !== null &&
-            branch.name.endsWith(`/${props.defaultBranch}`));
-        const badge =
-          mergeState !== undefined && mergeState !== "unknown" && !isDefaultBranch
-            ? MERGE_STATE_BADGES[mergeState]
-            : null;
-        return {
-          branch,
-          badge,
-          date: formatBranchDate(branch.lastCommitAt, props.timestampFormat, formatLocale),
-          // The compact label matches the commit rows, so the row's hover title carries the
-          // exact date.
-          fullDate: formatBranchDateFull(branch.lastCommitAt, formatLocale),
-        };
-      });
-    return [
-      {
-        key: "local",
-        label: t("git:historyLocalBranches"),
-        rows: rows.filter((row) => row.branch.isRemote !== true),
-      },
-      {
-        key: "remote",
-        label: t("git:historyRemoteBranches"),
-        rows: rows.filter((row) => row.branch.isRemote === true),
-      },
-    ].filter((section) => section.rows.length > 0);
-  }, [props.branches, props.defaultBranch, props.timestampFormat, filter, formatLocale, t]);
+  const rows = useMemo(
+    () =>
+      sortBranchEntriesForHistory(
+        props.branchEntries,
+        props.defaultBranch,
+        props.groupBranchMergeState,
+      )
+        .filter((entry) => entryMatchesFilter(entry, filter))
+        .map((entry) => {
+          const badge =
+            entry.mergeState !== undefined &&
+            entry.mergeState !== "unknown" &&
+            !entryIsDefault(entry, props.defaultBranch)
+              ? MERGE_STATE_BADGES[entry.mergeState]
+              : null;
+          return {
+            entry,
+            badge,
+            date: formatBranchDate(entry.lastCommitAt, props.timestampFormat, formatLocale),
+            // The compact label matches the commit rows, so the row's hover title carries
+            // the exact date.
+            fullDate: formatBranchDateFull(entry.lastCommitAt, formatLocale),
+          };
+        }),
+    [
+      props.branchEntries,
+      props.defaultBranch,
+      props.groupBranchMergeState,
+      props.timestampFormat,
+      filter,
+      formatLocale,
+    ],
+  );
 
-  const primaryName = props.selectedBranches[0] ?? null;
-  const primaryBranch = primaryName
-    ? props.branches.find((branch) => branch.name === primaryName)
+  const primaryKey = props.selectedBranchKeys[0] ?? null;
+  const primaryEntry = primaryKey
+    ? props.branchEntries.find((entry) => entry.key === primaryKey)
     : undefined;
-  const primaryLabel = primaryBranch
-    ? branchChipLabel(primaryBranch)
-    : (primaryName ?? t("git:historyBranchScopeAll"));
-  const extraCount = Math.max(0, props.selectedBranches.length - 1);
-  const swatches = props.selectedBranches.slice(0, 3).flatMap((name) => {
-    const color = props.branchColors.get(name);
-    return color ? [{ name, color }] : [];
+  const primaryLabel = primaryEntry?.label ?? t("git:historyBranchScopeAll");
+  const extraCount = Math.max(0, props.selectedBranchKeys.length - 1);
+  const swatches = props.selectedBranchKeys.slice(0, 3).flatMap((key) => {
+    const entry = props.branchEntries.find((candidate) => candidate.key === key);
+    const color = entry ? branchEntryColor(entry, props.branchColors) : undefined;
+    return color ? [{ key, color }] : [];
   });
-  const matchCount = sections.reduce((count, section) => count + section.rows.length, 0);
+  const matchCount = rows.length;
 
   return (
     <Popover
@@ -467,7 +472,7 @@ function BranchScopePopover(props: {
           <span aria-hidden="true" className="flex shrink-0 items-center gap-0.5">
             {swatches.map((swatch) => (
               <span
-                key={swatch.name}
+                key={swatch.key}
                 className="size-1.5 rounded-full"
                 style={{ backgroundColor: swatch.color }}
               />
@@ -501,95 +506,102 @@ function BranchScopePopover(props: {
           </div>
           <span className="shrink-0 pr-1 text-ui-2xs text-muted-foreground tabular-nums">
             {t("git:historyBranchSelectionCount", {
-              value0: props.selectedBranches.length,
+              value0: props.selectedBranchKeys.length,
               value1: props.branchBudget,
             })}
           </span>
         </div>
-        {/* A vertical checklist with its own scroll, split into local and remote branches. */}
+        {/* Merge-state grouping orders the checklist; turning it off pins only the current
+            and default branches and keeps git's recency order for the rest. */}
+        <label className="flex cursor-pointer items-center justify-between gap-2 border-b border-border/60 px-2 py-1 text-ui-2xs text-muted-foreground">
+          <span title={t("git:historyBranchGroupByMergeStateHint")}>
+            {t("git:historyBranchGroupByMergeState")}
+          </span>
+          <Switch
+            checked={props.groupBranchMergeState}
+            onCheckedChange={(checked) => props.onGroupBranchMergeStateChange(checked)}
+            aria-label={t("git:historyBranchGroupByMergeState")}
+          />
+        </label>
+        {/* A vertical checklist with its own scroll. A local branch and its same-named
+            remotes are one row, so no branch is listed twice. */}
         <div
           role="group"
           aria-label={t("git:historyBranchFilter")}
           className="max-h-80 overflow-y-auto overscroll-contain p-1"
         >
-          {sections.map((section) => (
-            <div key={section.key} className="flex flex-col">
-              <span className="px-1.5 pt-1.5 pb-1 text-ui-2xs font-medium tracking-wide text-muted-foreground uppercase">
-                {section.label}
-              </span>
-              {section.rows.map(({ branch, badge, date, fullDate }) => {
-                const selected = props.selectedSet.has(branch.name);
-                const color = props.branchColors.get(branch.name);
-                return (
-                  <div
-                    key={`${branch.isRemote === true ? "r" : "l"}:${branch.name}`}
-                    data-branch-checklist-item={branch.name}
-                    onContextMenu={(event) => props.onBranchContextMenu(branch, event)}
-                    className="group/branch flex items-center gap-1 rounded-sm pr-1 hover:bg-[var(--color-background-button-secondary-hover)]"
+          {rows.map(({ entry, badge, date, fullDate }) => {
+            const selected = props.selectedSet.has(entry.key);
+            const ref = entry.refs[0] ?? entry.label;
+            const color = branchEntryColor(entry, props.branchColors);
+            return (
+              <div
+                key={entry.key}
+                data-branch-checklist-item={ref}
+                onContextMenu={(event) => props.onBranchContextMenu(entry, event)}
+                className="group/branch flex items-center gap-1 rounded-sm pr-1 hover:bg-[var(--color-background-button-secondary-hover)]"
+              >
+                <button
+                  type="button"
+                  aria-pressed={selected}
+                  aria-label={t("git:historyBranchToggle", { value0: entry.label })}
+                  onClick={() => props.onToggleBranch(entry.key)}
+                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-sm px-1.5 py-1 text-left text-ui-xs focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none"
+                >
+                  <BranchCheckbox selected={selected} color={color} />
+                  <span
+                    title={entry.refs.join(", ")}
+                    className={cn(
+                      "min-w-0 truncate",
+                      selected ? "text-foreground" : "text-muted-foreground",
+                      entry.current ? "font-medium" : undefined,
+                    )}
                   >
-                    <button
-                      type="button"
-                      aria-pressed={selected}
-                      aria-label={t("git:historyBranchToggle", { value0: branch.name })}
-                      onClick={() => props.onToggleBranch(branch.name)}
-                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-sm px-1.5 py-1 text-left text-ui-xs focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none"
+                    {entry.label}
+                  </span>
+                  {entry.current ? (
+                    <span className="shrink-0 text-ui-2xs font-semibold text-[var(--color-status-open)]">
+                      {t("git:historyHeadBadge")}
+                    </span>
+                  ) : null}
+                  {badge ? (
+                    <span
+                      title={t(badge.titleKey)}
+                      className={cn("shrink-0 text-ui-2xs font-medium", badge.className)}
                     >
-                      <BranchCheckbox selected={selected} color={color} />
-                      <span
-                        title={branch.name}
-                        className={cn(
-                          "min-w-0 truncate",
-                          selected ? "text-foreground" : "text-muted-foreground",
-                          branch.current ? "font-medium" : undefined,
-                        )}
-                      >
-                        {branchChipLabel(branch)}
-                      </span>
-                      {branch.current ? (
-                        <span className="shrink-0 text-ui-2xs font-semibold text-[var(--color-status-open)]">
-                          {t("git:historyHeadBadge")}
-                        </span>
-                      ) : null}
-                      {badge ? (
-                        <span
-                          title={t(badge.titleKey)}
-                          className={cn("shrink-0 text-ui-2xs font-medium", badge.className)}
-                        >
-                          {t(badge.labelKey)}
-                        </span>
-                      ) : null}
-                      {props.droppedBranch === branch.name ? (
-                        <span className="shrink-0 text-ui-2xs text-muted-foreground">
-                          {t("git:historyBranchDroppedChip", { value0: props.branchBudget })}
-                        </span>
-                      ) : null}
-                      {date ? (
-                        <span
-                          data-branch-date={branch.name}
-                          title={fullDate ?? undefined}
-                          className="ml-auto shrink-0 text-ui-timestamp text-muted-foreground tabular-nums group-hover/branch:hidden group-focus-within/branch:hidden"
-                        >
-                          {date}
-                        </span>
-                      ) : null}
-                    </button>
-                    {/* "Only" narrows the graph to this branch; it takes the date's place
-                        on hover so the row keeps one trailing column. */}
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="xs"
-                      title={t("git:historyBranchShowOnly")}
-                      onClick={() => props.onShowOnlyBranch(branch.name)}
-                      className="hidden h-5 shrink-0 px-1.5 text-ui-2xs group-hover/branch:inline-flex group-focus-within/branch:inline-flex"
+                      {t(badge.labelKey)}
+                    </span>
+                  ) : null}
+                  {props.droppedBranch === entry.key ? (
+                    <span className="shrink-0 text-ui-2xs text-muted-foreground">
+                      {t("git:historyBranchDroppedChip", { value0: props.branchBudget })}
+                    </span>
+                  ) : null}
+                  {date ? (
+                    <span
+                      data-branch-date={ref}
+                      title={fullDate ?? undefined}
+                      className="ml-auto shrink-0 text-ui-timestamp text-muted-foreground tabular-nums group-hover/branch:hidden group-focus-within/branch:hidden"
                     >
-                      {t("git:historyBranchOnly")}
-                    </Button>
-                  </div>
-                );
-              })}
-            </div>
-          ))}
+                      {date}
+                    </span>
+                  ) : null}
+                </button>
+                {/* "Only" narrows the graph to this branch; it takes the date's place
+                    on hover so the row keeps one trailing column. */}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  title={t("git:historyBranchShowOnly")}
+                  onClick={() => props.onShowOnlyBranch(entry.key)}
+                  className="hidden h-5 shrink-0 px-1.5 text-ui-2xs group-hover/branch:inline-flex group-focus-within/branch:inline-flex"
+                >
+                  {t("git:historyBranchOnly")}
+                </Button>
+              </div>
+            );
+          })}
           {matchCount === 0 ? (
             <p className="px-1.5 py-1 text-ui-xs text-muted-foreground">
               {t("git:historyBranchFilterNoMatches")}

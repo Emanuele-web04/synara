@@ -333,6 +333,8 @@
   "historyTabHistory": "Git Graph",
   "historyShowRemoteBranches": "Show remote branches",
   "historyRemoteChip": "Remote",
+  "historyBranchGroupByMergeState": "Group by merge state",
+  "historyBranchGroupByMergeStateHint": "Unmerged branches first. Turning this off keeps only the current and default branches on top and sorts the rest by recency.",
   "historyBranchSelectionCount": "{{value0}} of {{value1}} in the graph",
   "historyBranchesNotShown": "{{value0}} branches not shown",
   "historyBranchDroppedChip": "removed · max {{value0}}",

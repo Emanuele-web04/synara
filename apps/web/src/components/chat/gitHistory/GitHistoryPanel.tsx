@@ -60,12 +60,10 @@ import {
 import { GitWorkingTreeDetail } from "./GitWorkingTreeDetail";
 import { GitHistoryToolbar, type GitWorktreeOption } from "./GitHistoryToolbar";
 import { branchColorsFromLayout } from "./gitBranchColors";
-import {
-  GIT_HISTORY_BRANCH_BUDGET,
-  computeDefaultBranchSelection,
-  defaultBranchNamesFor,
-} from "./gitHistorySelection";
+import { GIT_HISTORY_BRANCH_BUDGET } from "./gitHistorySelection";
+import { buildBranchEntries } from "./gitHistoryBranchEntries";
 import { useGitHistoryBranchSelection } from "./useGitHistoryBranchSelection";
+import { useGitHistoryBranchGrouping } from "./useGitHistoryBranchGrouping";
 import {
   GIT_GRAPH_ROW_HEIGHT,
   layoutGitGraph,
@@ -153,6 +151,9 @@ export function GitHistoryPanel(props: {
   // Remote branches stay in the graph by default; turning them off keeps the walk to
   // local refs so a repository with hundreds of agent branches stays readable.
   const [showRemoteBranches, setShowRemoteBranches] = useState(true);
+  // The branch list groups unmerged rows first by default; the switch is global because it
+  // describes how the reader scans a list, not anything about this repository.
+  const [groupBranchMergeState, setGroupBranchMergeState] = useGitHistoryBranchGrouping();
   const worktreeOwnership = useStore(useMemo(() => createWorktreePathOwnershipSelector(), []));
   // Focus mode: the selected commit's details take the pane, and the list returns
   // when the reader collapses them again.
@@ -277,56 +278,28 @@ export function GitHistoryPanel(props: {
     () => branchesQuery.data?.branches.find((branch) => branch.isDefault)?.name ?? null,
     [branchesQuery.data],
   );
-  // The chip bar lists local branches, plus remote branches while the switch is on.
+  // The branch list shows local branches, plus remote branches while the switch is on.
   const candidateBranches = useMemo(
     () => [...localBranches, ...remoteBranches],
     [localBranches, remoteBranches],
   );
-  const candidateNames = useMemo(
-    () => candidateBranches.map((branch) => branch.name),
-    [candidateBranches],
-  );
-  // The smart default fills its remaining lanes with unmerged branches, the ones a reader is
-  // most likely to be looking for. The query already orders branches by tip recency.
-  const defaultSelectionExtras = useMemo(
-    () =>
-      candidateBranches
-        .filter((branch) => branch.mergeState === "unmerged")
-        .map((branch) => branch.name),
-    [candidateBranches],
-  );
+  // One row per local branch plus one per remote-only ref. A local branch and its
+  // same-named remotes are one row and walk together, so `main` is listed once while the
+  // graph still shows the remote-only commits.
+  const branchEntries = useMemo(() => buildBranchEntries(candidateBranches), [candidateBranches]);
   // The selected refs are what the graph walks; `git log <refs...>` keeps every lane a
-  // chosen branch. The status read supplies the current branch's upstream, which the
+  // chosen row draws. The status read supplies the current branch's upstream, which the
   // default selection follows. The pane persists the selection per repository.
   const statusQuery = useQuery(gitStatusQueryOptions(viewCwd));
   const upstreamBranch = statusQuery.data?.upstreamBranch ?? null;
-  // Relevance order for the budget: the current branch and its upstream first, then the
-  // repository default, then every other candidate. A full selection drops from the end.
-  const relevanceOrder = useMemo(() => {
-    const candidateSet = new Set(candidateNames);
-    const ordered: string[] = [];
-    const push = (name: string | null) => {
-      if (name && candidateSet.has(name) && !ordered.includes(name)) ordered.push(name);
-    };
-    push(currentBranch);
-    push(upstreamBranch);
-    // `main`/`master` stays near the front so it is never the branch dropped for the budget,
-    // and so "show all" always includes it.
-    for (const name of defaultBranchNamesFor(candidateNames, defaultBranch)) push(name);
-    for (const name of defaultSelectionExtras) push(name);
-    for (const name of candidateNames) push(name);
-    return ordered;
-  }, [candidateNames, currentBranch, defaultBranch, defaultSelectionExtras, upstreamBranch]);
   const branchSelection = useGitHistoryBranchSelection({
     cwd: viewCwd,
-    candidates: candidateNames,
-    relevanceOrder,
+    entries: branchEntries,
     currentBranch,
     upstreamBranch,
     defaultBranch,
-    extraBranches: defaultSelectionExtras,
   });
-  const selectedBranches = branchSelection.selected;
+  const selectedRefs = branchSelection.selectedRefs;
 
   const worktreeEntries = useMemo(() => {
     const branchByPath = new Map<string, string>();
@@ -380,7 +353,7 @@ export function GitHistoryPanel(props: {
       ref: null,
       // Only a non-empty selection narrows the walk; an empty one (no branches at all)
       // falls back to every ref, matching how a commit graph is usually browsed.
-      refs: selectedBranches.length > 0 ? selectedBranches : null,
+      refs: selectedRefs.length > 0 ? selectedRefs : null,
       includeRemoteBranches: showRemoteBranches,
     }),
   );
@@ -460,21 +433,7 @@ export function GitHistoryPanel(props: {
     [commits, layout.rows],
   );
 
-  // The smart default the reset button restores: the current branch and its upstream.
-  const defaultBranchSelection = useMemo(
-    () =>
-      computeDefaultBranchSelection({
-        candidates: candidateNames,
-        currentBranch,
-        upstreamBranch,
-        defaultBranch,
-        extraBranches: defaultSelectionExtras,
-      }),
-    [candidateNames, currentBranch, defaultBranch, defaultSelectionExtras, upstreamBranch],
-  );
-  const canResetBranches =
-    selectedBranches.length !== defaultBranchSelection.length ||
-    selectedBranches.some((name, index) => name !== defaultBranchSelection[index]);
+  const canResetBranches = branchSelection.canReset;
 
   // Staged and unstaged work share one row; the detail switches between the two scopes.
   const workingTree = useMemo(() => {
@@ -898,9 +857,9 @@ export function GitHistoryPanel(props: {
         showAllWorktrees={showAllWorktrees}
         onShowAllWorktreesChange={setShowAllWorktrees}
         hiddenWorktreeCount={hiddenWorktreeCount}
-        candidateBranches={candidateBranches}
+        branchEntries={branchEntries}
         defaultBranch={defaultBranch}
-        selectedBranches={selectedBranches}
+        selectedBranchKeys={branchSelection.selectedKeys}
         branchColors={branchColors}
         droppedBranch={branchSelection.dropped}
         branchBudget={GIT_HISTORY_BRANCH_BUDGET}
@@ -914,6 +873,8 @@ export function GitHistoryPanel(props: {
         onResetBranches={branchSelection.reset}
         showRemoteBranches={showRemoteBranches}
         onShowRemoteBranchesChange={setShowRemoteBranches}
+        groupBranchMergeState={groupBranchMergeState}
+        onGroupBranchMergeStateChange={setGroupBranchMergeState}
         timestampFormat={settings.timestampFormat}
         search={search}
         onSearchChange={setSearch}
