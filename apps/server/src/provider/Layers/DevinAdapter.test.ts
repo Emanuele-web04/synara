@@ -1002,7 +1002,10 @@ describe("Devin adapter lifecycle", () => {
           "cognition.ai/subagentSupport": true,
           "cognition.ai/subagentControl": true,
           "cognition.ai/fastContext": true,
+          "cognition.ai/contextUsage": true,
+          "cognition.ai/sessionStats": true,
         });
+        expect(acpInput?.newSessionMeta).toEqual({ "cognition.ai/persistOnCreate": true });
         expect(acpRequests).toEqual([
           {
             method: "_cognition.ai/subagent/background",

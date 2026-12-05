@@ -3187,6 +3187,11 @@ export function makeDevinAdapter(
             cwd,
             runtimeMode: input.runtimeMode,
             clientInfo: { name: "Synara", version: "0.0.0" },
+            // Devin Desktop persists sessions at creation so native /share and
+            // later resume/open flows have a durable session record. Without
+            // this opt-in a locally spawned ACP session can remain ephemeral
+            // and produce a share link with nothing behind it.
+            newSessionMeta: { "cognition.ai/persistOnCreate": true },
             clientCapabilities: {
               elicitation: { form: {} },
               _meta: {

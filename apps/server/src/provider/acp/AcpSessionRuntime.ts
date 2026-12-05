@@ -397,6 +397,8 @@ export interface AcpSessionRuntimeOptions {
    * and session/resume requests. Grok registers client hooks through it.
    */
   readonly sessionMeta?: Record<string, unknown>;
+  /** Provider-specific metadata attached only to fresh `session/new` requests. */
+  readonly newSessionMeta?: Record<string, unknown>;
   /**
    * Retries one fresh `session/new` when the failure matches the policy (e.g.
    * Grok's eventually-consistent session storage). Never applied to
@@ -1947,7 +1949,9 @@ const makeAcpSessionRuntime = (
               sessionId: options.resumeSessionId,
               cwd: sessionCwd,
               mcpServers,
-              ...(options.sessionMeta ? { _meta: options.sessionMeta } : {}),
+              ...(options.sessionMeta || options.newSessionMeta
+                ? { _meta: { ...options.sessionMeta, ...options.newSessionMeta } }
+                : {}),
             } satisfies Acp.ResumeSessionRequest;
             const supportsResume =
               initializeResult.agentCapabilities?.sessionCapabilities?.resume != null;
