@@ -8,16 +8,17 @@ import { emitWsTransportState } from "../../wsTransportEvents";
 import { ComposerColumnFrame } from "./ComposerColumnFrame";
 import { ComposerTransportNotice } from "./ComposerTransportNotice";
 
+const elapseOutageDelay = async () => {
+  await vi.advanceTimersByTimeAsync(1_500);
+  vi.useRealTimers();
+};
+
 describe("composer transport notice", () => {
   // The notice waits 1.5s before showing an outage. Fake only that timer, then
   // poll with real timers; the delay itself is pinned in composerTransportStatus.test.ts.
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   });
-  const elapseOutageDelay = async () => {
-    await vi.advanceTimersByTimeAsync(1_500);
-    vi.useRealTimers();
-  };
   afterEach(() => {
     emitWsTransportState("open");
     vi.useRealTimers();

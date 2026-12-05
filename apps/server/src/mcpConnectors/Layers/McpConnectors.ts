@@ -106,10 +106,10 @@ export const makeMcpConnectors = (options: { readonly enabled?: boolean } = {}) 
               catch: toConnectorError("Could not propose connector removal."),
             })
           : unavailable,
-      resolveProposal: (input) =>
+      resolveProposal: (input, options) =>
         enabled
           ? Effect.tryPromise({
-              try: () => runtime.resolveProposal(input),
+              try: () => runtime.resolveProposal(input, options),
               catch: toConnectorError(
                 "Could not apply the connector proposal. Check Settings → Connectors.",
               ),

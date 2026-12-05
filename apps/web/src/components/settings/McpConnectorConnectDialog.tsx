@@ -99,13 +99,18 @@ export function McpConnectorConnectDialog(props: {
   const [clientSecret, setClientSecret] = useState("");
   const needsOwnApp = askForOwnApp || target?.requiresOwnApp === true;
 
-  useEffect(() => {
+  // A different connector starts from a clean form. Adjusted during render
+  // (not in an effect) so the old connector's state never paints for the new one.
+  const targetUrl = target?.url;
+  const [formTargetUrl, setFormTargetUrl] = useState(targetUrl);
+  if (formTargetUrl !== targetUrl) {
+    setFormTargetUrl(targetUrl);
     setError(null);
     setWaitingSince(null);
     setAskForOwnApp(false);
     setClientId("");
     setClientSecret("");
-  }, [target?.url]);
+  }
 
   const setupQuery = useQuery({
     queryKey: ["server", "mcpConnectorSetup"],

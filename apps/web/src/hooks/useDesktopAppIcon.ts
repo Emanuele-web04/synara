@@ -2,7 +2,7 @@
 // Purpose: Keep the persisted app-icon preference applied to the native desktop shell.
 // Layer: Web-to-desktop lifecycle bridge
 
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 
 import type { DesktopAppIcon } from "@synara/contracts";
 import { useAppSettings } from "~/appSettings";
@@ -43,8 +43,10 @@ export function useDesktopAppIcon(): void {
   const latestRendererIconRef = useRef(settings.desktopAppIcon);
   const updateSettingsRef = useRef(updateSettings);
   const synchronizerRef = useRef<ReturnType<typeof createDesktopAppIconSynchronizer> | null>(null);
-  latestRendererIconRef.current = settings.desktopAppIcon;
-  updateSettingsRef.current = updateSettings;
+  useLayoutEffect(() => {
+    latestRendererIconRef.current = settings.desktopAppIcon;
+    updateSettingsRef.current = updateSettings;
+  });
 
   useEffect(() => {
     const bridge = window.desktopBridge;

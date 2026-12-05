@@ -132,6 +132,50 @@
 }
 
 @layer components {
+  /* Tool calls a group summary discloses (WORK_ROW_DISCLOSED_CLASS_NAME): one unbroken trunk
+     drops from under the summary's 16px icon and a rounded branch curves off it to each row.
+     Every row draws the straight trunk (::after) from the 14px gap above it down to the next
+     row; the last row stops it where its branch starts. The branch (::before) is a quarter
+     curve plus a short run into the row's first 24px line, painted through an SVG mask: a
+     1px rounded border antialiases lighter than the straight trunk, so the curve's stroke is
+     a touch heavier to read as the same gray and weight. */
+  .work-row-branches {
+    --work-branch-gap: 0.875rem;
+    --work-branch-x: calc(0.5rem - 0.5px - 1.25rem);
+    /* Opaque, so the trunk and a branch curving off it never darken where they meet. */
+    --work-branch-color: var(--color-border-opaque, var(--color-border));
+    padding-left: 1.25rem;
+  }
+  .work-row-branches > * {
+    position: relative;
+  }
+  .work-row-branches > *::before,
+  .work-row-branches > *::after {
+    content: "";
+    position: absolute;
+    left: var(--work-branch-x);
+    pointer-events: none;
+  }
+  .work-row-branches > *::after {
+    top: calc(-1 * var(--work-branch-gap));
+    bottom: 0;
+    border-left: 1px solid var(--work-branch-color);
+  }
+  .work-row-branches > :first-child::after {
+    top: calc(-1 * var(--work-branch-gap) + 0.25rem);
+  }
+  .work-row-branches > :last-child::after {
+    bottom: calc(100% - 0.25rem);
+  }
+  .work-row-branches > *::before {
+    top: 0.25rem;
+    width: 0.5625rem;
+    height: 0.5rem;
+    background: var(--work-branch-color);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 8'%3E%3Cpath d='M0.5 0A7.5 7.5 0 0 0 8 7.5' fill='none' stroke='black' stroke-width='1.35'/%3E%3Cpath d='M7.5 7.5H9' fill='none' stroke='black'/%3E%3C/svg%3E")
+      0 0 / 100% 100% no-repeat;
+  }
+
   /* Empty chat landing over the dithered backdrop (EmptyChatBackdrop.tsx): a soft halo in
      the page background keeps the heading and banner legible over the dots. */
   [data-empty-chat-backdrop-host] [data-empty-chat-backdrop-quiet] {
@@ -1107,6 +1151,22 @@ input {
 
 .dark ::-webkit-scrollbar-thumb:hover {
   background-color: rgba(255, 255, 255, 0.14);
+}
+
+/* Text selection: a light tint of the theme accent with the text keeping its own color, the
+   way native macOS selections look, instead of the system blue. Same accent and strength as
+   the code editor's selection (editorRuntime.ts), so both read as one. It turns neutral grey
+   while the window is in the background, as native selections do. */
+::selection {
+  background-color: color-mix(
+    in srgb,
+    var(--color-text-accent, var(--color-blue-500)) 24%,
+    transparent
+  );
+}
+
+::selection:window-inactive {
+  background-color: color-mix(in srgb, var(--foreground) 10%, transparent);
 }
 
 .turn-chip-strip {
@@ -3376,8 +3436,10 @@ diffs-container {
   background: var(--composer-tray-tone);
 }
 
-/* macOS Electron: leading inset for sidebar toggle + route nav past native traffic lights.
-   Value is driven by --desktop-top-bar-traffic-light-gutter (inverse-scaled on View zoom). */
+/* Electron: leading inset for sidebar toggle + route nav past the window controls at the
+   top-left: macOS traffic lights, or Linux caption buttons a GNOME button layout puts there.
+   Value is driven by --desktop-top-bar-traffic-light-gutter (inverse-scaled on View zoom
+   for the traffic lights). */
 :root[data-runtime="electron"] .desktop-top-bar-traffic-light-gutter {
   padding-left: var(--desktop-top-bar-traffic-light-gutter, 90px) !important;
 }

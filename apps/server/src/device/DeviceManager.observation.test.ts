@@ -291,6 +291,43 @@ describe("DeviceManager observing a late transition", () => {
     expect(observation.changed).toBe(false);
     expect(observation.waitedMs).toBeGreaterThanOrEqual(300);
   });
+
+  it("does not run a second settle after a quiet grace window", async () => {
+    const { manager, elapsed } = await makeManager();
+
+    const started = elapsed();
+    const observation = await manager.observe(DEVICE, async () => {});
+
+    expect(observation.settled).toBe(true);
+    expect(observation.changed).toBe(false);
+    // The grace window already held still for its full length; settling again
+    // would add the start delay and another quiet window on top.
+    expect(elapsed() - started).toBeLessThan(1_000 + 120);
+  });
+
+  it("respects a requested quiet window longer than the change grace", async () => {
+    const { manager } = await makeManager();
+
+    const observation = await manager.observe(DEVICE, async () => {}, { quietMs: 1_500 });
+
+    expect(observation.settled).toBe(true);
+    expect(observation.changed).toBe(false);
+    expect(observation.waitedMs).toBeGreaterThanOrEqual(1_500);
+  });
+
+  it("settles from the read that saw the change instead of waiting the start delay again", async () => {
+    const { backend, manager } = await makeManager();
+
+    const observation = await manager.observe(DEVICE, async () => {
+      await backend.setFocusedValue(DEVICE, "typed");
+    });
+
+    expect(observation.settled).toBe(true);
+    expect(observation.changed).toBe(true);
+    // One read sees the change, then 300 ms of quiet at 100 ms polls, with no
+    // separate 120 ms start delay in between.
+    expect(observation.waitedMs).toBeLessThanOrEqual(400);
+  });
 });
 
 describe("DeviceManager fixed chrome", () => {

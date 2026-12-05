@@ -49,12 +49,16 @@ import type {
 import type { EditorIntelligenceInput, EditorIntelligenceResult } from "./editorIntelligence";
 import { Schema } from "effect";
 import type {
+  FindProjectImportSessionsInput,
+  FindProjectImportSessionsResult,
   LoadProjectImportHistoryInput,
   LoadProjectImportHistoryResult,
   ImportProjectInput,
   ImportProjectResult,
   ListProjectImportsInput,
   ListProjectImportsResult,
+  ListProjectImportThreadsInput,
+  ListProjectImportThreadsResult,
 } from "./projectImport";
 
 import type {
@@ -894,7 +898,24 @@ export interface DesktopCustomTitleBarState {
   supported: boolean;
   preference: boolean;
   active: boolean;
+  /** Electron `roundedCorners` for the frameless window; also fixed at creation. */
+  roundedCornersPreference: boolean;
+  roundedCornersActive: boolean;
   restartRequired: boolean;
+  /**
+   * Linux only: the desktop's window button layout (GNOME `button-layout`), read by
+   * the main process. Absent or `null` when it cannot be read; the renderer then keeps
+   * minimize, maximize, and close on the right.
+   */
+  windowButtonLayout?: DesktopWindowButtonLayout | null;
+}
+
+export type DesktopWindowButton = "minimize" | "maximize" | "close";
+
+/** Caption buttons per side of the title bar, each list in left-to-right order. */
+export interface DesktopWindowButtonLayout {
+  readonly left: ReadonlyArray<DesktopWindowButton>;
+  readonly right: ReadonlyArray<DesktopWindowButton>;
 }
 
 /**
@@ -1158,6 +1179,7 @@ export interface DesktopBridge {
   customTitleBar?: {
     getState: () => Promise<DesktopCustomTitleBarState>;
     setPreference: (enabled: boolean) => Promise<DesktopCustomTitleBarState>;
+    setRoundedCorners: (enabled: boolean) => Promise<DesktopCustomTitleBarState>;
     relaunch: () => Promise<void>;
   };
   /**
@@ -1549,6 +1571,7 @@ export interface NativeApi {
     listAgents: (input: ProviderListAgentsInput) => Promise<ProviderListAgentsResult>;
   };
   orchestration: {
+    supportsSidechatSourceTranscript?: () => boolean;
     getSnapshot: () => Promise<OrchestrationReadModel>;
     getShellSnapshot: () => Promise<OrchestrationShellSnapshot>;
     getThreadDetailSnapshot: (
@@ -1565,6 +1588,12 @@ export interface NativeApi {
       input: OrchestrationImportThreadInput,
     ) => Promise<OrchestrationImportThreadResult>;
     listProjectImports: (input: ListProjectImportsInput) => Promise<ListProjectImportsResult>;
+    listProjectImportThreads: (
+      input: ListProjectImportThreadsInput,
+    ) => Promise<ListProjectImportThreadsResult>;
+    findProjectImportSessions: (
+      input: FindProjectImportSessionsInput,
+    ) => Promise<FindProjectImportSessionsResult>;
     importProject: (input: ImportProjectInput) => Promise<ImportProjectResult>;
     loadProjectImportHistory: (
       input: LoadProjectImportHistoryInput,

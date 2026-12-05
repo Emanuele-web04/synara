@@ -4,7 +4,7 @@
 // Layer: Header action control
 // Depends on: GitActionsControl.logic resolvers and the shared git dialog chrome.
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Checkbox } from "~/components/ui/checkbox";
 import { DiffStat } from "~/components/ui/diff-stat";
 import { getSubmitShortcutKeyShortcuts, SubmitShortcutKbd } from "~/components/ui/kbd";
@@ -61,12 +61,16 @@ export function GitCreatePrDialog({
   const [body, setBody] = useState("");
   const [includeLocalChanges, setIncludeLocalChanges] = useState(true);
 
-  useEffect(() => {
-    if (!open) return;
-    setTitle("");
-    setBody("");
-    setIncludeLocalChanges(true);
-  }, [open]);
+  // Each open starts from a blank form; reset while rendering so the old draft never paints.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
+      setTitle("");
+      setBody("");
+      setIncludeLocalChanges(true);
+    }
+  }
 
   const view = useMemo(() => resolveCreatePrDialogView(context), [context]);
   const execution = useMemo(

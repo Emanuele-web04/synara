@@ -63,9 +63,17 @@ const WINDOW_MATERIAL_OPTIONS = [
 ] as const;
 const COLOR_PICKER_COMMIT_DELAY_MS = 220;
 
+function clearCommitTimer(timerRef: { current: number | null }): void {
+  if (timerRef.current === null) {
+    return;
+  }
+  window.clearTimeout(timerRef.current);
+  timerRef.current = null;
+}
+
 /** Borderless text action in the editor's header chrome (Copy, Import). */
 const EDITOR_TEXT_ACTION_CLASS_NAME = cn(
-  "rounded-md px-2 py-1 text-ui leading-snug text-[var(--color-text-foreground-secondary)]",
+  "rounded-md px-2 py-1 text-ui leading-snug text-muted-foreground",
   ELEVATED_HOVER_SURFACE_RAISED_TEXT_CLASS_NAME,
   FOCUS_RING_CLASS_NAME,
   COARSE_HIT_AREA_TALL_CLASS_NAME,
@@ -160,7 +168,7 @@ export function ThemePackEditor({
               type="button"
               onClick={() => resetThemeVariant(variant)}
               className={cn(
-                "rounded-md px-1.5 py-0.5 text-ui-sm text-[var(--color-text-foreground-secondary)]",
+                "rounded-md px-1.5 py-0.5 text-ui-sm text-muted-foreground",
                 ELEVATED_HOVER_SURFACE_RAISED_TEXT_CLASS_NAME,
               )}
             >
@@ -211,7 +219,7 @@ export function ThemePackEditor({
           </Select>
         </div>
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 pb-3 text-ui-sm text-[var(--color-text-foreground-secondary)]">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 pb-3 text-ui-sm text-muted-foreground">
         <span>{contextLabel}</span>
         {!isActive ? (
           <Button variant="outline" size="xs" onClick={() => setTheme(variant)}>
@@ -427,7 +435,7 @@ function ThemeRow({ label, children }: { label: string; children: React.ReactNod
         "flex min-h-12 items-center justify-between gap-3",
       )}
     >
-      <span className="text-ui leading-snug text-foreground/90">{label}</span>
+      <span className="text-ui leading-snug text-foreground">{label}</span>
       <div className="flex shrink-0 items-center gap-2">{children}</div>
     </div>
   );
@@ -469,19 +477,11 @@ export function ColorPill({
     colorRef.current = color;
   }, [color]);
 
-  const clearCommitTimer = () => {
-    if (commitTimerRef.current === null) {
-      return;
-    }
-    window.clearTimeout(commitTimerRef.current);
-    commitTimerRef.current = null;
-  };
-
   // Explicit undefined check instead of a ref-reading default parameter,
   // which React Compiler does not support yet (it would skip this component).
   const commitColor = (nextInput?: string | null) => {
     const next = nextInput === undefined ? pendingCommitRef.current : nextInput;
-    clearCommitTimer();
+    clearCommitTimer(commitTimerRef);
     pendingCommitRef.current = null;
     if (!next || next === colorRef.current) {
       return;
@@ -491,7 +491,7 @@ export function ColorPill({
 
   const scheduleCommit = (next: string) => {
     pendingCommitRef.current = next;
-    clearCommitTimer();
+    clearCommitTimer(commitTimerRef);
     commitTimerRef.current = window.setTimeout(() => {
       commitColor(next);
     }, COLOR_PICKER_COMMIT_DELAY_MS);
@@ -499,9 +499,9 @@ export function ColorPill({
 
   useEffect(
     () => () => {
-      clearCommitTimer();
+      clearCommitTimer(commitTimerRef);
     },
-    [clearCommitTimer],
+    [],
   );
 
   // Dragging updates only this local preview; the real theme store is committed
@@ -527,7 +527,7 @@ export function ColorPill({
         <button
           type="button"
           onClick={() => {
-            clearCommitTimer();
+            clearCommitTimer(commitTimerRef);
             pendingCommitRef.current = null;
             setDraftHex(null);
             onReset();

@@ -285,7 +285,11 @@ describe("canvas side pane", () => {
       expect(paneHeader().querySelector('button[aria-label="Open full size"]')).toBeTruthy();
       const alert = document.querySelector<HTMLElement>('[role="alert"]')!;
       expect(alert.textContent).toContain("Could not load this canvas.");
-      [...alert.querySelectorAll("button")].find((item) => item.textContent === "Retry")!.click();
+      const retry = [...alert.querySelectorAll("button")].find(
+        (item) => item.textContent === "Retry",
+      );
+      if (!retry) throw new Error("The load error offers no Retry button");
+      retry.click();
       expect(shown.refetch).toHaveBeenCalledTimes(1);
     } finally {
       await failed.screen.unmount();
@@ -462,23 +466,25 @@ describe("canvas dock tab", () => {
   const mountDock = (icons: boolean) =>
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <div style={{ display: "flex", width: 1000, height: 400 }}>
-          <div style={{ flex: 1 }} />
-          <RightDock
-            state={state}
-            minWidth={300}
-            defaultWidth="500px"
-            shouldAcceptWidth={() => true}
-            addMenuKinds={[]}
-            {...(icons ? { paneIconOverrides: canvasDockPaneIcons(state.panes) ?? {} } : {})}
-            onSelectPane={() => {}}
-            onClosePane={() => {}}
-            onCollapse={() => {}}
-            onOpenChange={() => {}}
-            onAddPane={() => {}}
-            renderPane={() => <div />}
-          />
-        </div>
+        <SidebarProvider>
+          <div style={{ display: "flex", width: 1000, height: 400 }}>
+            <div style={{ flex: 1 }} />
+            <RightDock
+              state={state}
+              minWidth={300}
+              defaultWidth="500px"
+              shouldAcceptWidth={() => true}
+              addMenuKinds={[]}
+              {...(icons ? { paneIconOverrides: canvasDockPaneIcons(state.panes) ?? {} } : {})}
+              onSelectPane={() => {}}
+              onClosePane={() => {}}
+              onCollapse={() => {}}
+              onOpenChange={() => {}}
+              onAddPane={() => {}}
+              renderPane={() => <div />}
+            />
+          </div>
+        </SidebarProvider>
       </QueryClientProvider>,
     );
   const tab = dockTab;

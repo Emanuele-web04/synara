@@ -385,7 +385,7 @@ function MenuShortcut({ className, children, ...props }: React.ComponentProps<"k
   return (
     <kbd
       className={cn(
-        "ms-auto font-medium font-sans text-muted-foreground/72 text-ui-xs tracking-widest",
+        "ms-auto font-medium font-sans text-[var(--color-text-foreground-tertiary)] text-ui-xs tracking-widest",
         className,
       )}
       data-slot="menu-shortcut"

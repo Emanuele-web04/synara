@@ -209,8 +209,13 @@ export interface ProjectAgentRepositoryShape {
   readonly listThreadIndex: (
     projectId: ProjectId,
   ) => Effect.Effect<ReadonlyArray<ProjectThreadIndexEntry>, ProjectAgentRepositoryError>;
+  readonly enqueueLateLibraryHandbacks: (
+    projectId: ProjectId,
+    now: string,
+  ) => Effect.Effect<void, ProjectAgentRepositoryError>;
   readonly insertInboxEvent: (
     event: ProjectInboxEvent,
+    checkpointTurnId?: string,
   ) => Effect.Effect<
     { readonly inserted: boolean; readonly event: ProjectInboxEvent },
     ProjectAgentRepositoryError

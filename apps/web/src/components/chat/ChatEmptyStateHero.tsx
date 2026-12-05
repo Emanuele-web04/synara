@@ -18,10 +18,12 @@ export const ChatEmptyStateHero = function ChatEmptyStateHero({
       <SynaraLogo aria-label={t("chat:chat_synaraLogo")} className="size-10" />
 
       <div className="flex flex-col items-center gap-0.5">
-        <h1 className="text-2xl font-semibold text-foreground/90">
-          {t("chat:emptyState_letsBuild")}
-        </h1>
-        {projectName && <span className="text-lg text-muted-foreground/40">{projectName}</span>}
+        <h1 className="text-2xl font-semibold text-foreground">{t("chat:emptyState_letsBuild")}</h1>
+        {projectName && (
+          <span className="text-lg text-[var(--color-text-foreground-tertiary)]">
+            {projectName}
+          </span>
+        )}
       </div>
     </div>
   );

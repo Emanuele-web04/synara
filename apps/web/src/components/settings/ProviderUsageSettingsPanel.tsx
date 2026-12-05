@@ -241,8 +241,9 @@ export function ProviderUsageSettingsPanel() {
         return instance?.enabled === true && instance.driver === snapshot.provider;
       })
     : (usageQuery.data ?? []);
+  const disabledProviders = new Set(settings.disabledProviders);
   const cards = selectVisibleProviderUsageSnapshots(
-    activeSnapshots.filter((snapshot) => !settings.disabledProviders.includes(snapshot.provider)),
+    activeSnapshots.filter((snapshot) => !disabledProviders.has(snapshot.provider)),
   );
 
   const showInitialLoading = usageQuery.isPending && !usageQuery.data;

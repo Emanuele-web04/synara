@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 import {
   useWorkspaceFileEditor,
@@ -53,14 +53,17 @@ export function useWorkspaceFileEditorSession(input: {
 
   useWorkspaceFileEditorSaveShortcut({ enabled, surfaceRef, onSave: save });
 
+  // Latest callbacks, mirrored at commit; the cleanups below report through them.
   const onDirtyChangeRef = useRef(onDirtyChange);
-  onDirtyChangeRef.current = onDirtyChange;
+  const onSavingChangeRef = useRef(onSavingChange);
+  useLayoutEffect(() => {
+    onDirtyChangeRef.current = onDirtyChange;
+    onSavingChangeRef.current = onSavingChange;
+  });
   useEffect(() => {
     onDirtyChangeRef.current?.(dirty);
     return () => onDirtyChangeRef.current?.(false);
   }, [dirty]);
-  const onSavingChangeRef = useRef(onSavingChange);
-  onSavingChangeRef.current = onSavingChange;
   useEffect(() => {
     onSavingChangeRef.current?.(saving);
     return () => onSavingChangeRef.current?.(false);

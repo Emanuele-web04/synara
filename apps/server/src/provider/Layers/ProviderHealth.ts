@@ -906,6 +906,7 @@ function isAccountIsolatedProviderDriver(
   provider: ProviderChildKind,
 ): provider is Extract<ProviderProcessEnvDriver, ProviderChildKind> {
   return (
+    provider === "antigravity" ||
     provider === "cursor" ||
     provider === "grok" ||
     provider === "opencode" ||
@@ -2161,12 +2162,17 @@ export const checkOmpProviderStatus = (
 export const checkAntigravityProviderStatus = (
   binaryPath?: string,
   environment?: Readonly<Record<string, string>>,
+  instanceId?: string,
+  paths?: { readonly homeDir: string; readonly isolationRootDir: string },
 ): Effect.Effect<ServerProviderStatus, never, ChildProcessSpawner.ChildProcessSpawner> =>
   Effect.gen(function* () {
     const checkedAt = new Date().toISOString();
     const executable = nonEmptyTrimmed(binaryPath) ?? "agy";
+    const prepared = tryMakeProviderProbeEnv(ANTIGRAVITY_PROVIDER, environment, instanceId, paths);
+    if (!prepared.ok)
+      return providerHomePreparationFailure(ANTIGRAVITY_PROVIDER, checkedAt, prepared.cause);
     const probeEnv = {
-      ...makeProviderProbeEnv(ANTIGRAVITY_PROVIDER, environment),
+      ...prepared.env,
       NO_BROWSER: "true",
       // Health probes are read-only. Prevent Antigravity from starting its
       // detached updater, which can flash a console on Windows when Synara
@@ -3412,7 +3418,12 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
           case "antigravity":
             return checkProviderInstanceWhenEnabled(
               instance,
-              checkAntigravityProviderStatus(binaryPath, instance.environment),
+              checkAntigravityProviderStatus(
+                binaryPath,
+                providerStartOptionsFromInstance(instance)?.antigravity?.environment,
+                instance.instanceId,
+                { homeDir: serverConfig.homeDir, isolationRootDir: serverConfig.stateDir },
+              ),
             );
           case "grok": {
             const grokOptions = providerStartOptionsFromInstance(instance)?.grok;

@@ -27,6 +27,7 @@ import {
 import { frameRootOf } from "./StyleSections";
 import { resolveCssColor, specifiedValues, type InspectorModel } from "./useInspectorModel";
 import { Button } from "../../ui/button";
+import { settleAfter } from "~/lib/settle";
 
 /** The first ten are listed, then the rest on request. */
 const VISIBLE_COLORS = 10;
@@ -202,14 +203,14 @@ export function SelectionColorsSection({ model }: { model: InspectorModel }) {
           : { type: "set_styles", nodeId: item.layerId, styles: patch },
       );
     }
-    try {
-      await editor.batch(async () => {
-        for (const [frameId, operations] of byFrame)
-          await editor.run({ kind: "edit", frameId, operations });
-      });
-    } finally {
-      setFrozen(null);
-    }
+    await settleAfter(
+      () =>
+        editor.batch(async () => {
+          for (const [frameId, operations] of byFrame)
+            await editor.run({ kind: "edit", frameId, operations });
+        }),
+      () => setFrozen(null),
+    );
   };
 
   return (

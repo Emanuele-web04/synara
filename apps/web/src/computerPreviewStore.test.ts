@@ -189,10 +189,10 @@ describe("notePreviewLayout", () => {
   });
 });
 
-describe("preview floating", () => {
-  const floatingOf = (threadId: ThreadId) =>
-    useComputerPreviewStore.getState().floatingByThreadId[threadId];
+const floatingOf = (threadId: ThreadId) =>
+  useComputerPreviewStore.getState().floatingByThreadId[threadId];
 
+describe("preview floating", () => {
   it("detaches, drags, and re-docks per thread", () => {
     const store = useComputerPreviewStore.getState();
     store.setPreviewFloating(THREAD_A, { x: 100, y: 60 });

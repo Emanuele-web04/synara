@@ -79,40 +79,41 @@ function remoteCapability(fetchResponse: typeof fetch) {
   };
 }
 
+function DraftDialog() {
+  const [open, setOpen] = useState(true);
+  const preview = useExpandedImagePreview();
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogPopup>
+        <DialogTitle>New task</DialogTitle>
+        <input aria-label="Task draft" defaultValue="Keep my draft" />
+        <button
+          type="button"
+          onClick={() =>
+            preview.setExpandedImage({
+              images: [{ src: `${window.location.origin}/synara.png`, name: "Attachment" }],
+              index: 0,
+            })
+          }
+        >
+          Preview attachment
+        </button>
+        <ExpandedImageOverlay
+          expandedImage={preview.expandedImage}
+          onClose={preview.closeExpandedImage}
+          onNavigate={preview.navigateExpandedImage}
+        />
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
 describe("ExpandedImageOverlay", () => {
   beforeEach(() => {
     vi.mocked(readExecutionContext).mockReset();
     vi.mocked(readWorkspaceFrame).mockReset();
   });
   it("consumes Escape for the image before dismissing its owning draft dialog", async () => {
-    function DraftDialog() {
-      const [open, setOpen] = useState(true);
-      const preview = useExpandedImagePreview();
-      return (
-        <Dialog open={open} onOpenChange={setOpen}>
-          <DialogPopup>
-            <DialogTitle>New task</DialogTitle>
-            <input aria-label="Task draft" defaultValue="Keep my draft" />
-            <button
-              type="button"
-              onClick={() =>
-                preview.setExpandedImage({
-                  images: [{ src: `${window.location.origin}/synara.png`, name: "Attachment" }],
-                  index: 0,
-                })
-              }
-            >
-              Preview attachment
-            </button>
-            <ExpandedImageOverlay
-              expandedImage={preview.expandedImage}
-              onClose={preview.closeExpandedImage}
-              onNavigate={preview.navigateExpandedImage}
-            />
-          </DialogPopup>
-        </Dialog>
-      );
-    }
     const screen = await render(<DraftDialog />);
     try {
       await page.getByRole("button", { name: "Preview attachment" }).click();

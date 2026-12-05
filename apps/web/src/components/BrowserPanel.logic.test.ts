@@ -338,12 +338,13 @@ describe("shouldOccludeBrowserWebview", () => {
   });
 });
 
+const isVisible = (element: { id: string }) => element.id !== "hidden";
+const isNonObscuring = (element: { id: string }) => element.id === "toast-portal";
+
 describe("hasObscuringHitStackElementAboveSurface", () => {
   const surface = { id: "viewport" };
   const overlay = { id: "dialog" };
   const underlyingChat = { id: "chat" };
-  const isVisible = (element: { id: string }) => element.id !== "hidden";
-  const isNonObscuring = (element: { id: string }) => element.id === "toast-portal";
   const isSurfaceBoundary = (element: { id: string }) =>
     element.id === surface.id || element.id === "viewport-child";
 

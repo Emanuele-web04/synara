@@ -66,6 +66,9 @@ describe("isInitialModelDiscoveryPending", () => {
   });
 });
 
+const key = (instanceId: string, agentDir: string) =>
+  providerModelsQueryOptions({ provider: "omp", instanceId, agentDir }).queryKey;
+
 describe("providerModelsQueryOptions", () => {
   it("fails fast for Cursor so a missing CLI settles instead of spinning (#103)", async () => {
     const listModels = mockListModels(
@@ -489,8 +492,6 @@ describe("providerModelsQueryOptions", () => {
   });
 
   it("keeps OMP catalogs isolated by provider instance and agent directory", () => {
-    const key = (instanceId: string, agentDir: string) =>
-      providerModelsQueryOptions({ provider: "omp", instanceId, agentDir }).queryKey;
     expect(key("omp_work", "/work")).not.toEqual(key("omp_personal", "/work"));
     expect(key("omp_work", "/work")).not.toEqual(key("omp_work", "/other"));
   });
@@ -507,10 +508,10 @@ describe("providerModelsQueryOptions", () => {
   });
 });
 
-describe("providerCommandsQueryOptions", () => {
-  const keyFor = (provider: "claudeAgent" | "codex", threadId: string) =>
-    hashKey(providerCommandsQueryOptions({ provider, cwd: "/repo", threadId }).queryKey);
+const keyFor = (provider: "claudeAgent" | "codex", threadId: string) =>
+  hashKey(providerCommandsQueryOptions({ provider, cwd: "/repo", threadId }).queryKey);
 
+describe("providerCommandsQueryOptions", () => {
   it("keys Claude commands per thread because a session fixes its Artifact opt-in", () => {
     expect(keyFor("claudeAgent", "thread-a")).not.toBe(keyFor("claudeAgent", "thread-b"));
   });

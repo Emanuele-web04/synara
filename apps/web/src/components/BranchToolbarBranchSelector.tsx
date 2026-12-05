@@ -7,7 +7,7 @@ import type { GitBranch, GitStashInfoResult, GitStatusResult, NativeApi } from "
 import { pluralize } from "~/i18n/pluralize";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ChevronDownIcon, GitBranchIcon, PlusIcon } from "~/lib/icons";
+import { GitBranchIcon, PlusIcon } from "~/lib/icons";
 import {
   type CSSProperties,
   useCallback,
@@ -540,7 +540,9 @@ export function BranchToolbarBranchSelector({
     );
   }, []);
 
-  const discardStashFromDialog = useCallback(() => {
+  // Plain function: `runBranchAction` is a new closure every render, so a useCallback here
+  // never kept a stable identity anyway.
+  const discardStashFromDialog = () => {
     const dialog = stashDiscardDialog;
     const api = readNativeApi();
     if (!dialog || !api || isDroppingStash) return;
@@ -557,7 +559,7 @@ export function BranchToolbarBranchSelector({
       },
       { refreshCwds: [dialog.cwd] },
     );
-  }, [isDroppingStash, runBranchAction, stashDiscardDialog]);
+  };
 
   const selectBranch = (branch: GitBranch) => {
     const api = readNativeApi();
@@ -841,7 +843,9 @@ export function BranchToolbarBranchSelector({
             <div className="flex items-center justify-between gap-2">
               <span className="truncate">{itemValue}</span>
               {badge && (
-                <span className="shrink-0 text-ui-xs text-muted-foreground/45">{badge}</span>
+                <span className="shrink-0 text-ui-xs text-[var(--color-text-foreground-tertiary)]">
+                  {badge}
+                </span>
               )}
             </div>
             {currentBranchChangeSummary ? (
@@ -898,7 +902,6 @@ export function BranchToolbarBranchSelector({
             <span className="min-w-0 max-w-[240px] truncate" title={triggerLabel}>
               {triggerLabel}
             </span>
-            <ChevronDownIcon className="size-3 shrink-0 opacity-60" />
           </>
         )}
       </ComboboxTrigger>

@@ -5,7 +5,7 @@
 //          bottom edge. Enter triggers the primary action unless focus is on a control.
 // Layer: Web UI layout component
 
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useEffectEvent, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
 import { DialogDescription, DialogTitle } from "~/components/ui/dialog";
@@ -20,18 +20,16 @@ export interface OnboardingAction {
 }
 
 /** The column every screen shares, with its side guides. */
-export const ONBOARDING_COLUMN_CLASS_NAME =
-  "mx-auto w-full max-w-[1200px] border-x border-foreground/8";
+export const ONBOARDING_COLUMN_CLASS_NAME = "mx-auto w-full max-w-[1200px] border-x border-border";
 
 const INTERACTIVE_TARGET =
   "input, textarea, select, button, a, [contenteditable=''], [contenteditable='true'], [role='switch'], [role='checkbox'], [role='textbox'], .xterm";
 
 function usePrimaryOnEnter(action: OnboardingAction | undefined) {
-  const actionRef = useRef(action);
-  actionRef.current = action;
+  const readAction = useEffectEvent(() => action);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      const current = actionRef.current;
+      const current = readAction();
       if (!current || current.disabled || current.busy) return;
       if (event.key !== "Enter" || event.defaultPrevented || event.isComposing) return;
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
@@ -107,13 +105,13 @@ export function OnboardingScreen(props: {
         <div className="flex flex-wrap items-end justify-between gap-x-10 gap-y-6">
           <div className="flex max-w-[760px] min-w-0 flex-col gap-4">
             {props.number ? (
-              <span className="text-xl text-foreground/40 tabular-nums">
+              <span className="text-xl text-[var(--color-text-foreground-tertiary)] tabular-nums">
                 {props.number}
                 {props.numberSuffix ? ` · ${props.numberSuffix}` : null}
               </span>
             ) : null}
             <DialogTitle className="font-sans text-[clamp(2.25rem,3.4vw,3rem)] leading-[1.08] font-normal tracking-[-0.035em] text-foreground">
-              <span className="text-foreground/40">{props.lead}</span>
+              <span className="text-[var(--color-text-foreground-tertiary)]">{props.lead}</span>
               <br />
               {props.statement}
             </DialogTitle>

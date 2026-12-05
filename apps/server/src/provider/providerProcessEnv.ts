@@ -4,6 +4,7 @@
 // Exports: provider environment driver types, key mappings, and buildProviderProcessEnv
 
 import { defaultInstanceIdForDriver, type ProviderInstanceId } from "@synara/contracts";
+import { expandProviderAccountHomePath } from "../providerAccountHomePath.ts";
 import { chmodSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import NodePath from "node:path";
@@ -11,6 +12,7 @@ import NodePath from "node:path";
 export type ProviderProcessEnvDriver =
   | "cursor"
   | "gemini"
+  | "antigravity"
   | "grok"
   | "kilo"
   | "opencode"
@@ -279,7 +281,8 @@ export function providerIsolatedHomePath(input: {
   return pathApi.resolve(
     isolationRoot,
     "provider-homes",
-    input.driver,
+    // AGY accounts already store their data under the historical Gemini directory.
+    input.driver === "antigravity" ? "gemini" : input.driver,
     providerInstanceHomeScope(input.driver, input.instanceId),
   );
 }
@@ -361,6 +364,7 @@ function isProviderAccountEnvKey(driver: ProviderProcessEnvDriver, rawKey: strin
   switch (driver) {
     case "cursor":
       return CURSOR_ACCOUNT_ENV_KEYS.has(key) || key.startsWith("CURSOR_");
+    case "antigravity":
     case "gemini":
       return (
         GEMINI_ACCOUNT_ENV_KEYS.has(key) ||
@@ -416,7 +420,15 @@ export function buildProviderProcessEnv(input: {
   const selectedEnvironment =
     input.environment === undefined
       ? undefined
-      : sanitizedSelectedEnvironment(input.environment, platform);
+      : sanitizedSelectedEnvironment(
+          input.driver === "antigravity" && input.environment.HOME
+            ? {
+                ...input.environment,
+                HOME: expandProviderAccountHomePath(input.environment.HOME, input.homeDir),
+              }
+            : input.environment,
+          platform,
+        );
   if (isolatesAccount) {
     for (const key of Object.keys(env)) {
       if (isProviderAccountEnvKey(input.driver, key)) {
@@ -456,6 +468,9 @@ export function buildProviderProcessEnv(input: {
       // Nondefault Cursor accounts must never fall back to the user's global
       // Keychain credential entry, even if a selected environment requests it.
       env.AGENT_CLI_CREDENTIAL_STORE = "file";
+    } else if (input.driver === "antigravity") {
+      // AGY uses its own switch; the Gemini CLI setting does not disable its OS keyring.
+      env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = "true";
     } else if (input.driver === "gemini") {
       env.GEMINI_FORCE_FILE_STORAGE = "true";
       delete env.GEMINI_ENCRYPTED_FILE_STORAGE;

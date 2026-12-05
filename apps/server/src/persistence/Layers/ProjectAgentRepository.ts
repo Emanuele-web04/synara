@@ -1440,19 +1440,87 @@ const makeProjectAgentRepository = Effect.gen(function* () {
           ),
         ),
       ),
-    insertInboxEvent: (event) =>
-      sql<{ readonly inbox_id: string }>`
+    // Some providers continue in a fresh native turn after the initial Hub
+    // settlement. Match a publication to the completed turn that produced it,
+    // since a follow-up may finish before the health scan gets to the report.
+    enqueueLateLibraryHandbacks: (projectId, now) =>
+      sql`
+        WITH deliveries AS (
+          SELECT w.project_id, w.thread_id, w.task_id, MIN(a.sequence) AS first_publication,
+                 MAX(a.created_at) AS last_publication
+          FROM project_agent_activity a
+          JOIN project_agent_managed_workers w
+            ON w.project_id = a.project_id AND w.thread_id = a.actor_thread_id
+          JOIN projection_threads th ON th.thread_id = w.thread_id
+          JOIN projection_turns t ON t.thread_id = th.thread_id
+            AND a.created_at BETWEEN t.started_at AND t.completed_at
+          JOIN projection_thread_sessions s ON s.thread_id = w.thread_id
+          WHERE a.project_id = ${projectId} AND a.actor_kind = 'worker' AND a.kind = 'document-written'
+            AND (json_extract(a.source_json, '$.path') GLOB 'library/*'
+              OR (json_extract(a.source_json, '$') IS NULL AND a.summary GLOB 'Added * to the library from *'))
+            AND th.deleted_at IS NULL AND th.archived_at IS NULL
+            AND t.state = 'completed' AND t.started_without_git_workspace = 0
+            AND (t.checkpoint_status IS NULL OR t.checkpoint_status IN ('missing', 'error'))
+            AND s.active_turn_id IS NULL AND s.status IN ('ready','stopped')
+            AND NOT EXISTS (
+              SELECT 1 FROM projection_turns pending WHERE pending.thread_id = w.thread_id
+                AND pending.turn_id IS NULL AND pending.state = 'pending' AND pending.pending_message_id IS NOT NULL
+            )
+            AND EXISTS (
+              SELECT 1 FROM projection_thread_activities terminal WHERE terminal.thread_id = w.thread_id
+                AND terminal.turn_id = t.turn_id AND terminal.kind = 'turn.completed'
+                AND json_extract(terminal.payload_json, '$.state') = 'completed'
+            )
+          GROUP BY w.project_id, w.thread_id, t.turn_id
+          HAVING w.settled_at IS NULL OR w.settled_at < MAX(a.created_at)
+        )
+        INSERT INTO project_agent_event_inbox
+          (inbox_id, project_id, source_thread_id, source_event_id, event_type, task_id, eligible_wake, created_at)
+        SELECT lower(hex(randomblob(16))), d.project_id, d.thread_id, 'worker-library-handback:' || first.activity_id,
+               'worker.library-handback', d.task_id, 1,
+               CASE WHEN cursor.processed_through_created_at >= ${now}
+                    THEN strftime('%Y-%m-%dT%H:%M:%fZ', cursor.processed_through_created_at, '+0.001 seconds')
+                    ELSE ${now} END
+        FROM deliveries d
+        LEFT JOIN project_agent_cursors cursor ON cursor.project_id = d.project_id
+        JOIN project_agent_activity first ON first.project_id = d.project_id AND first.sequence = d.first_publication
+        WHERE NOT EXISTS (
+          SELECT 1 FROM project_agent_event_inbox notified WHERE notified.project_id = d.project_id
+            AND notified.source_thread_id = d.thread_id AND notified.eligible_wake = 1
+            AND notified.event_type IN ('thread.turn-diff-completed', 'worker.completed', 'worker.library-handback')
+            AND notified.created_at >= d.last_publication
+        )
+        ON CONFLICT (source_event_id) DO NOTHING
+      `.pipe(
+        Effect.mapError(
+          toPersistenceSqlError("ProjectAgentRepository.enqueueLateLibraryHandbacks"),
+        ),
+        Effect.asVoid,
+      ),
+    insertInboxEvent: (event, checkpointTurnId) =>
+      sql<{ readonly inbox_id: string; readonly eligible_wake: number }>`
         INSERT INTO project_agent_event_inbox (
           inbox_id, project_id, source_thread_id, source_event_id, event_type, task_id, eligible_wake, created_at
         ) VALUES (
           ${event.id}, ${event.projectId}, ${event.sourceThreadId}, ${event.sourceEventId},
-          ${event.eventType}, ${event.taskId}, ${event.eligibleWake ? 1 : 0}, ${event.createdAt}
+          ${event.eventType}, ${event.taskId},
+          CASE WHEN ${event.eligibleWake ? 1 : 0} = 0 THEN 0
+               WHEN ${checkpointTurnId ?? null} IS NOT NULL AND EXISTS (
+                 SELECT 1 FROM projection_turns t
+                 JOIN project_agent_activity a ON a.project_id = ${event.projectId} AND a.actor_thread_id = t.thread_id
+                   AND a.created_at BETWEEN t.started_at AND t.completed_at
+                 JOIN project_agent_event_inbox e ON e.source_event_id = 'worker-library-handback:' || a.activity_id
+                 WHERE t.thread_id = ${event.sourceThreadId} AND t.turn_id = ${checkpointTurnId ?? null}
+               ) THEN 0 ELSE 1 END, ${event.createdAt}
         )
         ON CONFLICT (source_event_id) DO NOTHING
-        RETURNING inbox_id
+        RETURNING inbox_id, eligible_wake
       `.pipe(
         Effect.mapError(toPersistenceSqlError("ProjectAgentRepository.insertInboxEvent")),
-        Effect.map((rows) => ({ inserted: rows.length > 0, event })),
+        Effect.map((rows) => ({
+          inserted: rows.length > 0,
+          event: rows[0] ? { ...event, eligibleWake: rows[0].eligible_wake === 1 } : event,
+        })),
       ),
     listInboxAfter: (input) =>
       sql<Record<string, unknown>>`

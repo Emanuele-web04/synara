@@ -209,6 +209,11 @@ export const SynaraCreateThreadsResult = Schema.Struct({
   createdCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   threadIds: Schema.Array(ThreadId),
   threads: Schema.Array(SynaraCreatedThreadResult),
+  // How the creating thread gets the results. Absent for Hub work, external
+  // integrations, and servers that predate default resume.
+  completion: Schema.optional(
+    Schema.Struct({ resumesCreator: Schema.Boolean, next: Schema.String }),
+  ),
 });
 export type SynaraCreateThreadsResult = typeof SynaraCreateThreadsResult.Type;
 
