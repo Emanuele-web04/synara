@@ -46,6 +46,7 @@ const SLASH_COMMANDS_COUNTED_ON_SEND = new Set<string>([
 import type { ComposerCommandItem } from "../components/chat/ComposerCommandMenu";
 import { buildNextProviderOptions } from "../providerModelOptions";
 import { dispatchThreadFork } from "../lib/threadFork";
+import { dispatchThreadQuickReview } from "../lib/threadQuickReview";
 import { type SplitViewId } from "../splitViewStore";
 import { useRightDockStore } from "../rightDockStore";
 import { registerSidechatCreator } from "../lib/sidechatCreatorRegistry";
@@ -93,6 +94,7 @@ export function useComposerSlashCommands(input: {
   canExecuteSideCommand: boolean;
   sidechatTargetProviders: ReadonlyArray<ProviderKind>;
   canOfferExportCommand: boolean;
+  canRunDevinQuickReview: boolean;
   supportsTextNativeReviewCommand: boolean;
   fastModeEnabled: boolean;
   providerNativeCommands: readonly ProviderNativeCommandDescriptor[];
@@ -148,6 +150,7 @@ export function useComposerSlashCommands(input: {
     canExecuteSideCommand,
     sidechatTargetProviders,
     canOfferExportCommand,
+    canRunDevinQuickReview,
     supportsTextNativeReviewCommand,
     fastModeEnabled,
     providerNativeCommands,
@@ -179,6 +182,27 @@ export function useComposerSlashCommands(input: {
     canOfferExportCommand,
     providerNativeCommandNames,
   });
+
+  const runDevinQuickReview = useCallback(async (): Promise<boolean> => {
+    const api = readNativeApi();
+    if (!api || !activeThread) return false;
+    try {
+      const nextThreadId = await dispatchThreadQuickReview({ api, sourceThread: activeThread });
+      syncServerShellSnapshot(await api.orchestration.getShellSnapshot());
+      await navigateToThread(nextThreadId);
+      return true;
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: t("workspace:couldNotStartTheReview"),
+        description:
+          error instanceof Error
+            ? error.message
+            : t("workspace:anErrorOccurredWhileCreatingTheReviewThread"),
+      });
+      return true;
+    }
+  }, [activeThread, navigateToThread, syncServerShellSnapshot, t]);
 
   const compactProviderThread = useCallback(async (): Promise<boolean> => {
     const api = readNativeApi();
@@ -998,6 +1022,15 @@ export function useComposerSlashCommands(input: {
         return true;
       }
       if (slashInvocation.command === "review") {
+        if (
+          selectedProvider === "devin" &&
+          canRunDevinQuickReview &&
+          slashInvocation.args.trim().length === 0
+        ) {
+          editorActions.clearComposerSlashDraft();
+          await runDevinQuickReview();
+          return true;
+        }
         if (selectedProvider === "codex") {
           const normalizedArgs = slashInvocation.args.trim().toLowerCase();
           if (normalizedArgs.length === 0) {
@@ -1131,6 +1164,8 @@ export function useComposerSlashCommands(input: {
       openForkTargetPicker,
       openFeedbackDialog,
       openReviewTargetPicker,
+      runDevinQuickReview,
+      canRunDevinQuickReview,
       persistThreadGoal,
       selectedProvider,
       selectedModelSelection.provider,
@@ -1292,6 +1327,15 @@ export function useComposerSlashCommands(input: {
       }
 
       if (item.command === "review") {
+        if (selectedProvider === "devin" && canRunDevinQuickReview) {
+          const applied = clearSlashCommandFromComposer();
+          if (!wasPromptReplacementApplied(applied)) {
+            return;
+          }
+          editorActions.setComposerHighlightedItemId(null);
+          void runDevinQuickReview();
+          return;
+        }
         if (selectedProvider === "codex") {
           const applied = clearSlashCommandFromComposer();
           if (!wasPromptReplacementApplied(applied)) {
@@ -1366,6 +1410,8 @@ export function useComposerSlashCommands(input: {
       openForkTargetPicker,
       openFeedbackDialog,
       openReviewTargetPicker,
+      runDevinQuickReview,
+      canRunDevinQuickReview,
       selectedProvider,
       supportsTextNativeReviewCommand,
       runExportSlashCommand,

@@ -217,6 +217,7 @@ import {
   type ThreadHandoffTarget,
 } from "../lib/threadHandoff";
 import { FORK_THREAD_TARGET_LABELS } from "../lib/threadFork";
+import { canQuickReviewThread } from "../lib/threadQuickReview";
 import { buildDraftThreadRenameCreateInput, dispatchThreadRename } from "../lib/threadRename";
 import { useProjectEnvironmentStore } from "../projectEnvironmentStore";
 import { proposedPlanTitle } from "../proposedPlan";
@@ -2151,6 +2152,11 @@ export default function ChatView({
     isGroupContainer,
     isCoordinatorThread: isCoordinatorConversation,
   });
+  const canRunDevinQuickReview = Boolean(
+    activeThread &&
+    isServerThread &&
+    canQuickReviewThread({ thread: activeThread, handoffAvailability }),
+  );
   const handoffDisabled = !(
     activeThread &&
     activeProject &&
@@ -5385,6 +5391,7 @@ export default function ChatView({
     canExecuteSideCommand,
     sidechatTargetProviders: sidechatTargetProviders,
     canOfferExportCommand,
+    canRunDevinQuickReview,
     supportsTextNativeReviewCommand,
     fastModeEnabled,
     providerNativeCommands,
