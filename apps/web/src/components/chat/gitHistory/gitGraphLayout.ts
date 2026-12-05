@@ -3,7 +3,9 @@
 //          swimlane model (microsoft/vscode `scmHistory.ts`). One array of lanes is
 //          carried down the walk: each row clones the previous row's output as its
 //          input, reuses the commit's own lane in place for its first parent, copies
-//          every other lane through, and appends a new lane for each further parent.
+//          every other lane through, and inserts a new lane beside the dot for each
+//          further parent, pushing the lanes to its right outward. A merge edge then
+//          never crosses a lane that continues through the row.
 //          A commit that matches no lane keeps every input lane and appends its
 //          parents at the end. A lane is freed only by a commit with no parents;
 //          lanes are never reassigned to another branch and there is no deduplication.
@@ -107,7 +109,7 @@ export function layoutGitGraph(commits: ReadonlyArray<GitGraphCommitInput>): Git
 
     const outputLanes: GitGraphLane[] = [];
     const convergingLanes: number[] = [];
-    const passthrough: GitGraphPassthrough[] = [];
+    const passthrough: Array<{ input: number; output: number }> = [];
     const parentLanes: number[] = [];
     let continuesBelow = false;
     let firstParentAdded = false;
@@ -137,20 +139,30 @@ export function layoutGitGraph(commits: ReadonlyArray<GitGraphCommitInput>): Git
         passthrough.push({ input: index, output });
       });
 
-      // Further parents open new lanes at the end. When the commit matched no lane (a tip)
-      // this loop starts at 0, so the first parent fills the tip's own fresh column.
+      // Further parents open a lane directly beside the dot and push the lanes to its right
+      // one column outward. Appending them at the end instead would draw the merge edge
+      // across every lane in between, which reads as if the branches intersected. A lane
+      // shift is easier to follow than a line crossing another line.
       //
-      // Appending was measured against inserting beside the dot, which shortens each merge
-      // edge but shifts every existing lane one column right on every merge. On a 150-commit
-      // walk of this repository appending crossed 23 lane widths and inserting 9, so appending
-      // wins by not moving the lanes that are already drawn.
+      // A tip, or a commit whose first parent already appeared above, has no column of its
+      // own in the output; its parents still append, because there is no dot column to
+      // anchor an inserted lane.
       for (let index = firstParentAdded ? 1 : 0; index < commit.parents.length; index += 1) {
         const parent = commit.parents[index]!;
         if (!hasLane(parent, position)) continue;
-        const output = outputLanes.length;
-        outputLanes.push({ id: parent, color: nextColor() });
-        if (output === lane) continuesBelow = true;
-        else parentLanes.push(output);
+        if (firstParentAdded) {
+          const output = lane + 1 + parentLanes.length;
+          outputLanes.splice(output, 0, { id: parent, color: nextColor() });
+          for (const edge of passthrough) {
+            if (edge.output >= output) edge.output += 1;
+          }
+          parentLanes.push(output);
+        } else {
+          const output = outputLanes.length;
+          outputLanes.push({ id: parent, color: nextColor() });
+          if (output === lane) continuesBelow = true;
+          else parentLanes.push(output);
+        }
       }
     }
 

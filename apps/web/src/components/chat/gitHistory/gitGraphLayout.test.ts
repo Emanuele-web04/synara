@@ -187,14 +187,17 @@ describe("layoutGitGraph", () => {
     expect(layout.rows[1]!.inputLanes).toEqual([lane("b", 0), lane("c", 1)]);
     expect(layout.rows[1]!.outputLanes).toEqual([lane("b", 0), lane("d", 1)]);
     expect(layout.rows[2]!.inputLanes).toEqual([lane("b", 0), lane("d", 1)]);
-    expect(layout.rows[2]!.outputLanes).toEqual([lane("e", 0), lane("d", 1), lane("f", 2)]);
-    expect(layout.rows[3]!.inputLanes).toEqual([lane("e", 0), lane("d", 1), lane("f", 2)]);
-    expect(layout.rows[3]!.outputLanes).toEqual([lane("e", 0), lane("d", 1), lane("g", 2)]);
-    expect(layout.rows[4]!.inputLanes).toEqual([lane("e", 0), lane("d", 1), lane("g", 2)]);
-    expect(layout.rows[4]!.outputLanes).toEqual([lane("g", 0), lane("d", 1), lane("g", 2)]);
-    expect(layout.rows[5]!.inputLanes).toEqual([lane("g", 0), lane("d", 1), lane("g", 2)]);
-    expect(layout.rows[5]!.outputLanes).toEqual([lane("g", 0), lane("g", 1), lane("g", 2)]);
-    expect(layout.rows[6]!.inputLanes).toEqual([lane("g", 0), lane("g", 1), lane("g", 2)]);
+    // The second parent opens beside the dot and pushes `d` one column right, so the
+    // merge edge never crosses `d`'s lane.
+    expect(layout.rows[2]!.outputLanes).toEqual([lane("e", 0), lane("f", 2), lane("d", 1)]);
+    expect(layout.rows[2]!.parentLanes).toEqual([1]);
+    expect(layout.rows[3]!.inputLanes).toEqual([lane("e", 0), lane("f", 2), lane("d", 1)]);
+    expect(layout.rows[3]!.outputLanes).toEqual([lane("e", 0), lane("g", 2), lane("d", 1)]);
+    expect(layout.rows[4]!.inputLanes).toEqual([lane("e", 0), lane("g", 2), lane("d", 1)]);
+    expect(layout.rows[4]!.outputLanes).toEqual([lane("g", 0), lane("g", 2), lane("d", 1)]);
+    expect(layout.rows[5]!.inputLanes).toEqual([lane("g", 0), lane("g", 2), lane("d", 1)]);
+    expect(layout.rows[5]!.outputLanes).toEqual([lane("g", 0), lane("g", 2), lane("g", 1)]);
+    expect(layout.rows[6]!.inputLanes).toEqual([lane("g", 0), lane("g", 2), lane("g", 1)]);
     expect(layout.rows[6]!.convergingLanes).toEqual([1, 2]);
     expect(layout.rows[6]!.outputLanes).toEqual([lane("h", 0)]);
   });

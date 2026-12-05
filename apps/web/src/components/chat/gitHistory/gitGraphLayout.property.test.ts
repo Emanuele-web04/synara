@@ -105,7 +105,8 @@ function assertInvariants(
         ).toBe(true);
       }
 
-      // Non-matching input lanes are copied through in order, with no compaction.
+      // Non-matching input lanes are copied through in order; an inserted parent lane can
+      // shift their column, but never their order.
       expect(
         isSubsequence(
           pendingInputs.map((lane) => lane.id),
@@ -152,7 +153,6 @@ function assertInvariants(
       expect(row.inputLanes[edge.input]!.id, `${where}: passthrough id changed`).toBe(
         row.outputLanes[edge.output]!.id,
       );
-      expect(edge.output, `${where}: lane moved right`).toBeLessThanOrEqual(edge.input);
       expect(edge.output, `${where}: passthrough out of order`).toBeGreaterThan(lastOutput);
       lastOutput = edge.output;
       passthroughInputs.add(edge.input);
@@ -172,6 +172,13 @@ function assertInvariants(
         commit.parents.includes(row.outputLanes[parent]!.id),
         `${where}: parent lane is not a parent`,
       ).toBe(true);
+    }
+    // A merge edge opens beside the dot and pushes the lanes to its right outward, so the
+    // edge never crosses a lane that continues through the row.
+    if (row.continuesBelow) {
+      expect(row.parentLanes, `${where}: parent lanes not beside the dot`).toEqual(
+        row.parentLanes.map((_lane, index) => row.lane + 1 + index),
+      );
     }
 
     expect(row.continuesBelow, `${where}: wrong below flag`).toBe(
