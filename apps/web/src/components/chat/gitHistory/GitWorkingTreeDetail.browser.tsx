@@ -66,6 +66,19 @@ const RENAME_IN_B_FOLDER = [
   "rename to b/new.txt",
 ].join("\n");
 
+// Git leaves the path unquoted and terminates it with a TAB because the real
+// file name ends with a space that must reach the discard request unchanged.
+const PATCH_WITH_TRAILING_SPACE = [
+  "diff --git a/notes  b/notes ",
+  "new file mode 100644",
+  "index 0000000..c1b0730",
+  "--- /dev/null",
+  "+++ b/notes \t",
+  "@@ -0,0 +1 @@",
+  "+x",
+  "\\ No newline at end of file",
+].join("\n");
+
 const clients: QueryClient[] = [];
 
 function mount() {
@@ -157,6 +170,30 @@ describe("GitWorkingTreeDetail", () => {
         cwd: "/repo",
         paths: ["b/new.txt", "b/old.txt"],
       }),
+    );
+    await screen.unmount();
+  });
+
+  it("discards a file whose name ends with a space", async () => {
+    harness.readWorkingTreeDiff.mockResolvedValue({
+      patch: PATCH_WITH_TRAILING_SPACE,
+      truncated: false,
+    });
+    harness.contextMenuShow.mockResolvedValue("discard");
+    harness.confirm.mockResolvedValue(true);
+    harness.discardFiles.mockResolvedValue({ ok: true });
+    const screen = await mount();
+    const row = await vi.waitFor(() => {
+      const element = document.querySelector<HTMLElement>('[data-diff-file-path="notes "]');
+      expect(element).not.toBeNull();
+      return element!;
+    });
+    row.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }),
+    );
+
+    await vi.waitFor(() =>
+      expect(harness.discardFiles).toHaveBeenCalledWith({ cwd: "/repo", paths: ["notes "] }),
     );
     await screen.unmount();
   });

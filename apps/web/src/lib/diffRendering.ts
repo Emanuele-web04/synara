@@ -275,6 +275,59 @@ export type RenderablePatch =
 
 const PATCH_FILE_BOUNDARY_PATTERN = /^diff --git /gm;
 
+function readHeaderPath(value: string, prefix: "a/" | "b/"): string | undefined {
+  // Git appends a TAB after a path that contains a space, so the TAB marks the
+  // end of the name when the header is unquoted.
+  const tabIndex = value.indexOf("\t");
+  const raw = tabIndex === -1 ? value : value.slice(0, tabIndex);
+  if (raw === "/dev/null" || raw.startsWith('"')) return undefined;
+  return raw.startsWith(prefix) ? raw.slice(prefix.length) : raw;
+}
+
+function readRenamePath(value: string): string | undefined {
+  const tabIndex = value.indexOf("\t");
+  const raw = tabIndex === -1 ? value : value.slice(0, tabIndex);
+  return raw.startsWith('"') ? undefined : raw;
+}
+
+/**
+ * `parsePatchFiles` trims the path it reads from an unquoted `---` / `+++` header,
+ * which drops a significant trailing space from a real file name (`notes `). Recover
+ * the exact bytes from the raw segment instead: quoted paths are already preserved by
+ * the parser, so only unquoted headers need this.
+ */
+function recoverSegmentPaths(segment: string): {
+  oldPath: string | undefined;
+  newPath: string | undefined;
+} {
+  let oldPath: string | undefined;
+  let newPath: string | undefined;
+  let renameFrom: string | undefined;
+  let renameTo: string | undefined;
+  for (const line of segment.split("\n")) {
+    // Header lines only: a removed line such as `--- drop legacy index` inside a
+    // hunk must not be mistaken for a file header.
+    if (line.startsWith("@@")) break;
+    if (line.startsWith("--- ")) oldPath ??= readHeaderPath(line.slice(4), "a/");
+    else if (line.startsWith("+++ ")) newPath ??= readHeaderPath(line.slice(4), "b/");
+    else if (line.startsWith("rename from ")) renameFrom ??= readRenamePath(line.slice(12));
+    else if (line.startsWith("rename to ")) renameTo ??= readRenamePath(line.slice(10));
+  }
+  return { oldPath: oldPath ?? renameFrom, newPath: newPath ?? renameTo };
+}
+
+function applyRecoveredPaths(file: FileDiffMetadata, segment: string): FileDiffMetadata {
+  const { oldPath, newPath } = recoverSegmentPaths(segment);
+  const name = file.type === "deleted" ? (oldPath ?? newPath) : (newPath ?? oldPath);
+  if (name === undefined) return file;
+  // `prevName` is only meaningful for a rename; the parser also fills it for added
+  // files, where it is `/dev/null` and must stay untouched.
+  const prevName =
+    file.prevName === undefined ? undefined : oldPath === undefined ? file.prevName : oldPath;
+  if (name === file.name && prevName === file.prevName) return file;
+  return { ...file, name, ...(prevName === undefined ? {} : { prevName }) };
+}
+
 export function splitPatchIntoFileSegments(patch: string): string[] {
   const boundaries: number[] = [];
   for (const match of patch.matchAll(PATCH_FILE_BOUNDARY_PATTERN)) {
@@ -302,11 +355,14 @@ export function getRenderablePatch(
   if (normalizedPatch.length === 0) return null;
 
   try {
-    const files = splitPatchIntoFileSegments(normalizedPatch).flatMap((segment) =>
-      parsePatchFiles(segment, buildPatchCacheKey(segment, cacheScope)).flatMap(
+    const files = splitPatchIntoFileSegments(normalizedPatch).flatMap((segment) => {
+      const parsedFiles = parsePatchFiles(segment, buildPatchCacheKey(segment, cacheScope)).flatMap(
         (parsedPatch) => parsedPatch.files,
-      ),
-    );
+      );
+      if (parsedFiles.length !== 1) return parsedFiles;
+      const [file] = parsedFiles;
+      return file ? [applyRecoveredPaths(file, segment)] : parsedFiles;
+    });
     if (files.length > 0) {
       return { kind: "files", files };
     }

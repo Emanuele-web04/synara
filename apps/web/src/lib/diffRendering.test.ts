@@ -188,6 +188,54 @@ describe("resolveFileDiffPath", () => {
   });
 });
 
+describe("getRenderablePatch exact header paths", () => {
+  it("recovers a trailing space the parser trims from an untracked file header", () => {
+    const patch = [
+      "diff --git a/notes  b/notes ",
+      "new file mode 100644",
+      "index 0000000..c1b0730",
+      "--- /dev/null",
+      "+++ b/notes \t",
+      "@@ -0,0 +1 @@",
+      "+x",
+      "\\ No newline at end of file",
+    ].join("\n");
+
+    const renderable = getRenderablePatch(patch, "exact-path:new");
+    expect(renderable?.kind).toBe("files");
+    if (renderable?.kind !== "files") return;
+
+    expect(renderable.files).toHaveLength(1);
+    expect(resolveFileDiffPath(renderable.files[0]!)).toBe("notes ");
+  });
+
+  it("recovers both sides of a rename inside a real b/ folder", () => {
+    const patch = [
+      "diff --git a/b/old.txt  b/b/new.txt ",
+      "similarity index 80%",
+      "rename from b/old.txt ",
+      "rename to b/new.txt ",
+      "index 1111111..2222222 100644",
+      "--- a/b/old.txt \t",
+      "+++ b/b/new.txt \t",
+      "@@ -1 +1 @@",
+      "-old",
+      "+new",
+    ].join("\n");
+
+    const renderable = getRenderablePatch(patch, "exact-path:rename");
+    expect(renderable?.kind).toBe("files");
+    if (renderable?.kind !== "files") return;
+
+    expect(renderable.files).toHaveLength(1);
+    const [file] = renderable.files;
+    expect(file).toBeDefined();
+    if (!file) return;
+    expect(resolveFileDiffPath(file)).toBe("b/new.txt ");
+    expect(resolveFileDiffPrevPath(file)).toBe("b/old.txt ");
+  });
+});
+
 describe("resolveFileDiffPrevPath", () => {
   const parseSingleFile = singleFileParser("prev-path:test");
 
