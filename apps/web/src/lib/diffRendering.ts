@@ -275,26 +275,80 @@ export type RenderablePatch =
 
 const PATCH_FILE_BOUNDARY_PATTERN = /^diff --git /gm;
 
+const GIT_QUOTED_ESCAPE_BYTES: Record<string, number> = {
+  a: 0x07,
+  b: 0x08,
+  t: 0x09,
+  n: 0x0a,
+  v: 0x0b,
+  f: 0x0c,
+  r: 0x0d,
+  '"': 0x22,
+  "\\": 0x5c,
+};
+
+/**
+ * Decode a C-style git quoted path such as `"a/caf\303\251.txt"`. The parser leaves
+ * the quotes and octal escapes in place, and the discard request needs the real
+ * file name bytes.
+ */
+function decodeGitQuotedPath(value: string): string | undefined {
+  if (value.length < 2 || !value.startsWith('"') || !value.endsWith('"')) return undefined;
+  const body = value.slice(1, -1);
+  const bytes: number[] = [];
+  const encoder = new TextEncoder();
+  for (let index = 0; index < body.length; index += 1) {
+    const char = body[index]!;
+    if (char !== "\\") {
+      bytes.push(...encoder.encode(char));
+      continue;
+    }
+    const escaped = body[index + 1];
+    if (escaped === undefined) return undefined;
+    index += 1;
+    const escapeByte = GIT_QUOTED_ESCAPE_BYTES[escaped];
+    if (escapeByte !== undefined) {
+      bytes.push(escapeByte);
+      continue;
+    }
+    if (escaped >= "0" && escaped <= "7") {
+      let octal = escaped;
+      while (octal.length < 3) {
+        const next = body[index + 1];
+        if (next === undefined || next < "0" || next > "7") break;
+        octal += next;
+        index += 1;
+      }
+      bytes.push(Number.parseInt(octal, 8));
+      continue;
+    }
+    return undefined;
+  }
+  return new TextDecoder().decode(new Uint8Array(bytes));
+}
+
 function readHeaderPath(value: string, prefix: "a/" | "b/"): string | undefined {
   // Git appends a TAB after a path that contains a space, so the TAB marks the
   // end of the name when the header is unquoted.
   const tabIndex = value.indexOf("\t");
   const raw = tabIndex === -1 ? value : value.slice(0, tabIndex);
-  if (raw === "/dev/null" || raw.startsWith('"')) return undefined;
-  return raw.startsWith(prefix) ? raw.slice(prefix.length) : raw;
+  if (raw === "/dev/null") return undefined;
+  const decoded = raw.startsWith('"') ? decodeGitQuotedPath(raw) : raw;
+  if (decoded === undefined) return undefined;
+  return decoded.startsWith(prefix) ? decoded.slice(prefix.length) : decoded;
 }
 
 function readRenamePath(value: string): string | undefined {
   const tabIndex = value.indexOf("\t");
   const raw = tabIndex === -1 ? value : value.slice(0, tabIndex);
-  return raw.startsWith('"') ? undefined : raw;
+  return raw.startsWith('"') ? decodeGitQuotedPath(raw) : raw;
 }
 
 /**
  * `parsePatchFiles` trims the path it reads from an unquoted `---` / `+++` header,
- * which drops a significant trailing space from a real file name (`notes `). Recover
- * the exact bytes from the raw segment instead: quoted paths are already preserved by
- * the parser, so only unquoted headers need this.
+ * which drops a significant trailing space from a real file name (`notes `), and it
+ * leaves git's C-style quoting in place. Recover the exact bytes from the raw
+ * segment instead.
  */
 function recoverSegmentPaths(segment: string): {
   oldPath: string | undefined;

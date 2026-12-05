@@ -236,6 +236,47 @@ describe("getRenderablePatch exact header paths", () => {
   });
 });
 
+describe("quoted non-ASCII header paths", () => {
+  it("decodes a modified file name from a quoted header", () => {
+    const patch = [
+      'diff --git "a/caf\\303\\251.txt" "b/caf\\303\\251.txt"',
+      "index 5626abf..f719efd 100644",
+      '--- "a/caf\\303\\251.txt"',
+      '+++ "b/caf\\303\\251.txt"',
+      "@@ -1 +1 @@",
+      "-one",
+      "+two",
+    ].join("\n");
+
+    const renderable = getRenderablePatch(patch, "quoted-path:modified");
+    expect(renderable?.kind).toBe("files");
+    if (renderable?.kind !== "files") return;
+
+    expect(renderable.files).toHaveLength(1);
+    expect(resolveFileDiffPath(renderable.files[0]!)).toBe("café.txt");
+  });
+
+  it("decodes both sides of a pure rename from quoted headers", () => {
+    const patch = [
+      'diff --git "a/caf\\303\\251.txt" "b/caf\\303\\2512.txt"',
+      "similarity index 100%",
+      'rename from "caf\\303\\251.txt"',
+      'rename to "caf\\303\\2512.txt"',
+    ].join("\n");
+
+    const renderable = getRenderablePatch(patch, "quoted-path:rename");
+    expect(renderable?.kind).toBe("files");
+    if (renderable?.kind !== "files") return;
+
+    expect(renderable.files).toHaveLength(1);
+    const [file] = renderable.files;
+    expect(file).toBeDefined();
+    if (!file) return;
+    expect(resolveFileDiffPath(file)).toBe("café2.txt");
+    expect(resolveFileDiffPrevPath(file)).toBe("café.txt");
+  });
+});
+
 describe("resolveFileDiffPrevPath", () => {
   const parseSingleFile = singleFileParser("prev-path:test");
 

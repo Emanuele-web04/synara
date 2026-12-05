@@ -79,6 +79,18 @@ const PATCH_WITH_TRAILING_SPACE = [
   "\\ No newline at end of file",
 ].join("\n");
 
+// Git quotes a non-ASCII name and escapes its bytes; the row and the discard
+// request must both use the decoded `café.txt`.
+const PATCH_QUOTED_NON_ASCII = [
+  'diff --git "a/caf\\303\\251.txt" "b/caf\\303\\251.txt"',
+  "index 5626abf..f719efd 100644",
+  '--- "a/caf\\303\\251.txt"',
+  '+++ "b/caf\\303\\251.txt"',
+  "@@ -1 +1 @@",
+  "-one",
+  "+two",
+].join("\n");
+
 const clients: QueryClient[] = [];
 
 function mount() {
@@ -194,6 +206,30 @@ describe("GitWorkingTreeDetail", () => {
 
     await vi.waitFor(() =>
       expect(harness.discardFiles).toHaveBeenCalledWith({ cwd: "/repo", paths: ["notes "] }),
+    );
+    await screen.unmount();
+  });
+
+  it("discards a file with a git-quoted non-ASCII name", async () => {
+    harness.readWorkingTreeDiff.mockResolvedValue({
+      patch: PATCH_QUOTED_NON_ASCII,
+      truncated: false,
+    });
+    harness.contextMenuShow.mockResolvedValue("discard");
+    harness.confirm.mockResolvedValue(true);
+    harness.discardFiles.mockResolvedValue({ ok: true });
+    const screen = await mount();
+    const row = await vi.waitFor(() => {
+      const element = document.querySelector<HTMLElement>('[data-diff-file-path="café.txt"]');
+      expect(element).not.toBeNull();
+      return element!;
+    });
+    row.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }),
+    );
+
+    await vi.waitFor(() =>
+      expect(harness.discardFiles).toHaveBeenCalledWith({ cwd: "/repo", paths: ["café.txt"] }),
     );
     await screen.unmount();
   });
