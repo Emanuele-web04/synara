@@ -14,16 +14,15 @@ import type {
   ProviderInteractionMode,
   RuntimeMode,
 } from "@synara/contracts";
-import {
-  type ConsoleState,
-  createOpencodeClient,
-  type Agent,
-  type FilePartInput,
-  type OpencodeClient,
-  type PermissionRuleset,
-  type ProviderListResponse,
-  type QuestionAnswer,
-  type QuestionRequest,
+import type {
+  ConsoleState,
+  Agent,
+  FilePartInput,
+  OpencodeClient,
+  PermissionRuleset,
+  ProviderListResponse,
+  QuestionAnswer,
+  QuestionRequest,
 } from "@opencode-ai/sdk/v2";
 import {
   Cause,
@@ -1505,38 +1504,70 @@ const makeOpenCodeRuntime = (options?: OpenCodeRuntimeLiveOptions) =>
       ),
     );
 
+    // Lazily load `@opencode-ai/sdk/v2` when an OpenCode server connection is requested
+    // so servers without active OpenCode sessions skip ~29 ms of startup import cost.
+    type CreateOpencodeClientFn = typeof import("@opencode-ai/sdk/v2").createOpencodeClient;
+    let loadedCreateOpencodeClient: CreateOpencodeClientFn | null = null;
+    let loadCreateOpencodeClientPromise: Promise<CreateOpencodeClientFn> | null = null;
+    const ensureOpenCodeSdkLoaded = Effect.tryPromise({
+      try: async () => {
+        if (loadedCreateOpencodeClient) {
+          return loadedCreateOpencodeClient;
+        }
+        loadCreateOpencodeClientPromise ??= import("@opencode-ai/sdk/v2").then((sdk) => {
+          loadedCreateOpencodeClient = sdk.createOpencodeClient;
+          return sdk.createOpencodeClient;
+        });
+        return await loadCreateOpencodeClientPromise;
+      },
+      catch: (cause) =>
+        new OpenCodeRuntimeError({
+          operation: "loadOpenCodeSdk",
+          detail: cause instanceof Error ? cause.message : "Failed to load @opencode-ai/sdk/v2.",
+          cause,
+        }),
+    });
+
     const connectToOpenCodeServer: OpenCodeRuntimeShape["connectToOpenCodeServer"] = (input) => {
       const serverUrl = input.serverUrl?.trim();
       if (serverUrl) {
-        return Effect.succeed({
-          url: serverUrl,
-          exitCode: null,
-          external: true,
-        });
+        return ensureOpenCodeSdkLoaded.pipe(
+          Effect.as({
+            url: serverUrl,
+            exitCode: null,
+            external: true,
+          }),
+        );
       }
 
       return Effect.gen(function* () {
         const callerScope = yield* Scope.Scope;
-        const pooledServer = yield* acquirePooledServer({
-          binaryPath: input.binaryPath,
-          ...(input.cliSpec !== undefined ? { cliSpec: input.cliSpec } : {}),
-          ...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
-          ...(input.port !== undefined ? { port: input.port } : {}),
-          ...(input.hostname !== undefined ? { hostname: input.hostname } : {}),
-          ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
-          ...(input.experimentalWebSockets !== undefined
-            ? { experimentalWebSockets: input.experimentalWebSockets }
-            : {}),
-          ...(input.poolIsolationKey !== undefined
-            ? { poolIsolationKey: input.poolIsolationKey }
-            : {}),
-          ...(input.environment !== undefined ? { environment: input.environment } : {}),
-          ...(input.instanceId !== undefined ? { instanceId: input.instanceId } : {}),
-          ...(input.homeDir !== undefined ? { homeDir: input.homeDir } : {}),
-          ...(input.isolationRootDir !== undefined
-            ? { isolationRootDir: input.isolationRootDir }
-            : {}),
-        });
+        const [, pooledServer] = yield* Effect.all(
+          [
+            ensureOpenCodeSdkLoaded,
+            acquirePooledServer({
+              binaryPath: input.binaryPath,
+              ...(input.cliSpec !== undefined ? { cliSpec: input.cliSpec } : {}),
+              ...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
+              ...(input.port !== undefined ? { port: input.port } : {}),
+              ...(input.hostname !== undefined ? { hostname: input.hostname } : {}),
+              ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
+              ...(input.experimentalWebSockets !== undefined
+                ? { experimentalWebSockets: input.experimentalWebSockets }
+                : {}),
+              ...(input.poolIsolationKey !== undefined
+                ? { poolIsolationKey: input.poolIsolationKey }
+                : {}),
+              ...(input.environment !== undefined ? { environment: input.environment } : {}),
+              ...(input.instanceId !== undefined ? { instanceId: input.instanceId } : {}),
+              ...(input.homeDir !== undefined ? { homeDir: input.homeDir } : {}),
+              ...(input.isolationRootDir !== undefined
+                ? { isolationRootDir: input.isolationRootDir }
+                : {}),
+            }),
+          ],
+          { concurrency: "unbounded" },
+        );
         yield* Scope.addFinalizer(callerScope, releasePooledServer(pooledServer));
         return {
           url: pooledServer.server.url,
@@ -1550,12 +1581,17 @@ const makeOpenCodeRuntime = (options?: OpenCodeRuntimeLiveOptions) =>
     };
 
     const createOpenCodeSdkClient: OpenCodeRuntimeShape["createOpenCodeSdkClient"] = (input) => {
+      if (!loadedCreateOpencodeClient) {
+        throw new Error(
+          "OpenCode SDK client was requested before connectToOpenCodeServer loaded @opencode-ai/sdk/v2.",
+        );
+      }
       const headers = input.serverPassword
         ? {
             Authorization: `Basic ${Buffer.from(`${(input.cliSpec ?? OPENCODE_CLI_SPEC).serverAuthUsername}:${input.serverPassword}`, "utf8").toString("base64")}`,
           }
         : undefined;
-      const client = createOpencodeClient({
+      const client = loadedCreateOpencodeClient({
         baseUrl: input.baseUrl,
         directory: input.directory,
         ...(input.serverPassword

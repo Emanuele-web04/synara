@@ -255,7 +255,7 @@ export function ImportChatPanel(props: {
         ) : null}
       </div>
       {card ? (
-        <div className="min-h-0 overflow-y-auto overscroll-contain border-t border-border/70">
+        <div className="min-h-0 overflow-y-auto overscroll-contain border-t border-border">
           <ImportChatCard
             hit={card}
             foundIn={hits.filter((hit) => hit.thread.externalId === card.thread.externalId).length}
@@ -351,7 +351,7 @@ export function ImportChatPanel(props: {
                   <span className={PALETTE_META_CLASS}>
                     {[projectImportAccountName(hit.thread), hit.project.title].join(" · ")}
                   </span>
-                  <span className="w-16 shrink-0 truncate text-right text-ui-meta text-muted-foreground/70">
+                  <span className="w-16 shrink-0 truncate text-right text-ui-meta text-[var(--color-text-foreground-tertiary)]">
                     {hit.thread.alreadyImported
                       ? t("workspace:alreadyPresent")
                       : formatRelativeTimeAgo(hit.thread.updatedAt)}
@@ -399,7 +399,7 @@ export function ImportChatPanel(props: {
             .join(" ")}
         </p>
       ) : null}
-      <div className="flex shrink-0 items-center justify-between gap-3 border-t border-border/70 px-4 py-2.5 text-ui-sm text-muted-foreground">
+      <div className="flex shrink-0 items-center justify-between gap-3 border-t border-border px-4 py-2.5 text-ui-sm text-muted-foreground">
         <span className="truncate">{t("workspace:projectImport_wholeProjectQuestion")}</span>
         <Button
           variant="link"

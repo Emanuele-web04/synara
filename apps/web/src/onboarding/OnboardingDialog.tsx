@@ -174,7 +174,7 @@ function OnboardingFlow(props: {
   const header = (
     <header
       className={cn(
-        "drag-region relative z-20 flex shrink-0 items-center gap-2.5 border-b border-foreground/8 bg-background ps-5 pe-6",
+        "drag-region relative z-20 flex shrink-0 items-center gap-2.5 border-b border-border bg-background ps-5 pe-6",
         CHAT_SURFACE_HEADER_HEIGHT_CLASS,
         isElectron && hasLeadingWindowControls && DESKTOP_TOP_BAR_TRAFFIC_LIGHT_GUTTER_CLASS,
         windowControlsGutterClassName,

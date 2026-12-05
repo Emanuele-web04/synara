@@ -80,7 +80,7 @@ export function PairStep(props: {
         <div
           className={cn("w-[480px] max-w-full overflow-hidden", ONBOARDING_STAGE_CARD_CLASS_NAME)}
         >
-          <div className="flex items-center gap-3 border-b border-foreground/8 px-4 py-3">
+          <div className="flex items-center gap-3 border-b border-border px-4 py-3">
             <span aria-hidden className="flex gap-1.5">
               {[0, 1, 2].map((dot) => (
                 <span key={dot} className="size-2.5 rounded-full bg-foreground/15" />
@@ -207,7 +207,7 @@ export function PairStep(props: {
                   ) : null}
                 </ol>
               </div>
-              <div className="flex h-11 items-center justify-between border-t border-foreground/8 ps-5 pe-3 text-ui-sm text-muted-foreground">
+              <div className="flex h-11 items-center justify-between border-t border-border ps-5 pe-3 text-ui-sm text-muted-foreground">
                 <span className="tabular-nums">
                   {invitation && remaining
                     ? t("onboarding:pairExpiresIn", { time: remaining })

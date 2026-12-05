@@ -131,8 +131,8 @@ export function ProviderUsageResetCredits({
   const compact = surface === "popover";
   const rowClass = `flex items-center justify-between gap-2 ${compact ? "text-chat-meta leading-tight" : "text-ui leading-snug"}`;
   const subtitleClass = compact
-    ? "text-chat-meta leading-tight text-muted-foreground/80"
-    : "text-ui-sm text-muted-foreground/80";
+    ? "text-chat-meta leading-tight text-[var(--color-text-foreground-tertiary)]"
+    : "text-ui-sm text-[var(--color-text-foreground-tertiary)]";
   return (
     <div
       className={`space-y-0.5 border-t border-[color:var(--color-border)] ${compact ? "pt-2" : "pt-3"}`}

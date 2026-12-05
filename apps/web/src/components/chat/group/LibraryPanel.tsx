@@ -770,7 +770,7 @@ function LibraryListRow(props: {
           <span className="min-w-0 truncate font-medium">{entry.name}</span>
         </button>
       )}
-      <span className="pr-1 text-ui-xs text-muted-foreground/80">
+      <span className="pr-1 text-ui-xs text-[var(--color-text-foreground-tertiary)]">
         {entry.kind === "file"
           ? t("common:symbol9", {
               value0: formatBytes(entry.sizeBytes),
@@ -830,7 +830,7 @@ function LibraryGridTile(props: {
       <span className="flex min-w-0 flex-1 flex-col items-start overflow-hidden">
         <span className="w-full truncate font-medium">{entry.name}</span>
         {depth > 0 ? (
-          <span className="w-full truncate text-ui-xs text-muted-foreground/70">
+          <span className="w-full truncate text-ui-xs text-[var(--color-text-foreground-tertiary)]">
             {entry.relativePath}
           </span>
         ) : null}

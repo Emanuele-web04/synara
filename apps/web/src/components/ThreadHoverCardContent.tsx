@@ -66,8 +66,8 @@ export type ThreadHoverCardContentProps = {
   childThreadCount?: number;
 };
 
-const META_ROW_CLASS_NAME = `${SIDEBAR_HOVER_CARD_ROW_CLASS_NAME} text-foreground/80`;
-const META_ICON_CLASS_NAME = "size-3.5 shrink-0 text-muted-foreground/75";
+const META_ROW_CLASS_NAME = `${SIDEBAR_HOVER_CARD_ROW_CLASS_NAME} text-muted-foreground`;
+const META_ICON_CLASS_NAME = "size-3.5 shrink-0 text-[var(--color-text-foreground-tertiary)]";
 // Same sky globe the sidebar rows use to mark a chat on another computer.
 const REMOTE_GLOBE_CLASS_NAME = "size-3.5 shrink-0 text-sky-600 dark:text-sky-400";
 
@@ -118,11 +118,13 @@ function ModelRow({
       {model.fastMode ? (
         <FastModeBadgeIcon
           notice={fastModeNotice}
-          className="size-3.5 shrink-0 text-muted-foreground/75"
+          className="size-3.5 shrink-0 text-[var(--color-text-foreground-tertiary)]"
         />
       ) : null}
       {model.statusLabel ? (
-        <span className="shrink-0 text-muted-foreground/70">{model.statusLabel}</span>
+        <span className="shrink-0 text-[var(--color-text-foreground-tertiary)]">
+          {model.statusLabel}
+        </span>
       ) : null}
     </span>
   );
@@ -173,7 +175,7 @@ export function ThreadHoverCardContent({
           ) : null}
         </span>
         {timeLabel ? (
-          <span className="shrink-0 text-ui-xs tabular-nums text-muted-foreground/55">
+          <span className="shrink-0 text-ui-xs tabular-nums text-[var(--color-text-foreground-tertiary)]">
             {timeLabel}
           </span>
         ) : null}
@@ -198,7 +200,7 @@ export function ThreadHoverCardContent({
             <MetaRow
               icon={
                 projectCwd ? (
-                  <span className="relative inline-flex size-3.5 shrink-0 items-center justify-center text-muted-foreground/75">
+                  <span className="relative inline-flex size-3.5 shrink-0 items-center justify-center text-[var(--color-text-foreground-tertiary)]">
                     <ProjectSidebarIcon
                       cwd={projectCwd}
                       expanded={false}

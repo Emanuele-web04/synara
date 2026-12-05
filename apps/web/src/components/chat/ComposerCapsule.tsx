@@ -22,7 +22,7 @@ import {
  *  input below it. The radius goes through `--composer-radius` because
  *  `.chat-composer-surface` sets `border-radius` in unlayered CSS. */
 const COMPOSER_CAPSULE_CLASS_NAME = [
-  "chat-composer-surface pointer-events-auto inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 border px-2.5 text-ui text-foreground/85 [--composer-radius:9999px]",
+  "chat-composer-surface pointer-events-auto inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 border px-2.5 text-ui text-foreground [--composer-radius:9999px]",
   RAISED_SURFACE_BORDER_CLASS_NAME,
   COMPOSER_SURFACE_SHADOW_CLASS_NAME,
 ].join(" ");

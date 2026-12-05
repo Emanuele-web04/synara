@@ -7,7 +7,7 @@
 // Exports: CANVAS_PAGE_ICON_OPTIONS, CanvasPageGlyph
 
 import { CANVAS_PAGE_ICONS, type CanvasPageIcon } from "@synara/contracts";
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderStaticMarkup } from "~/lib/renderStaticMarkup";
 import {
   ArchiveBoxIcon,
   BarChartIcon,
@@ -74,7 +74,15 @@ const LABEL_KEYS: Record<CanvasPageIcon, string> = {
  */
 export const CANVAS_PAGE_ICON_OPTIONS = CANVAS_PAGE_ICONS.map((icon) => {
   const Glyph = GLYPHS[icon];
-  return { icon, menuIcon: renderToStaticMarkup(<Glyph />), labelKey: LABEL_KEYS[icon] };
+  let cachedMenuIcon: string | undefined;
+  return {
+    icon,
+    get menuIcon(): string {
+      cachedMenuIcon ??= renderStaticMarkup(<Glyph />);
+      return cachedMenuIcon;
+    },
+    labelKey: LABEL_KEYS[icon],
+  };
 });
 
 /** Whether `icon` is a key this client can draw (a newer client may store one it does not know). */

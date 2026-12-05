@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { resolveCodexImportHome, resolveCodexImportOverlayPath } from "../codexHomePaths";
 import { discoverCodexProjects, resolveCodexProjectImportHome } from "./codexProjectImport";
 
 const homes: string[] = [];
@@ -67,6 +68,31 @@ afterEach(async () => {
 });
 
 describe("discoverCodexProjects", () => {
+  it("uses the selected account's database instead of the inherited private import store", async () => {
+    const home = await temporaryHome();
+    const parentImportHome = resolveCodexImportHome(home);
+    await fs.mkdir(parentImportHome);
+    const parentDatabase = createDatabase(parentImportHome);
+    addThread(parentDatabase, { id: "parent-private-chat" });
+    parentDatabase.close();
+    const accountDatabase = createDatabase(home);
+    addThread(accountDatabase, { id: "selected-account-chat" });
+    accountDatabase.close();
+
+    const result = await discoverCodexProjects({
+      homePath: home,
+      env: {
+        CODEX_HOME: resolveCodexImportOverlayPath(
+          parentImportHome,
+          path.join(home, "config.toml"),
+          path.join(home, "auth.json"),
+        ),
+        CODEX_SQLITE_HOME: parentImportHome,
+      },
+    });
+    expect(result.sessions.map((session) => session.id)).toEqual(["selected-account-chat"]);
+  });
+
   it("reads current project roots, archived history and original dates without requiring directories", async () => {
     const home = await temporaryHome();
     const database = createDatabase(home);

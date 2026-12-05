@@ -603,10 +603,71 @@ jobs:
           path: release-server/*.tar.gz
           if-no-files-found: error
 
+  build_ssh_runtime:
+    name: Build SSH runtime (${{ matrix.platform }}-${{ matrix.arch }})
+    if: needs.preflight.outputs.build_server == 'true'
+    needs: [preflight, build_server_tarball]
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { platform: linux, arch: x64, runner: ubuntu-24.04 }
+          - { platform: linux, arch: arm64, runner: ubuntu-24.04-arm }
+          - { platform: darwin, arch: x64, runner: macos-15-intel }
+          - { platform: darwin, arch: arm64, runner: macos-15 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.preflight.outputs.ref }}
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: package.json
+
+      - name: Install release script dependencies
+        run: bun install --frozen-lockfile --ignore-scripts --filter @synara/scripts --production
+
+      - name: Download server tarball
+        uses: actions/download-artifact@v8
+        with:
+          name: server-tarball
+          path: release-server
+
+      - name: Build SSH runtime
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          node scripts/build-ssh-runtime.ts \
+            --server-tarball "release-server/synara-server-${VERSION}.tar.gz" \
+            --version "$VERSION" \
+            --arch "${{ matrix.arch }}" \
+            --platform "${{ matrix.platform }}" \
+            --out release-ssh-runtime
+
+      - name: Upload SSH runtime
+        uses: actions/upload-artifact@v7
+        with:
+          name: ssh-runtime-${{ matrix.platform }}-${{ matrix.arch }}
+          retention-days: 30
+          path: release-ssh-runtime/*
+          if-no-files-found: error
+
   release:
     name: Publish GitHub Release
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.publish_release == 'true' && needs.quality.result == 'success' && needs.server_tests.result == 'success' && needs.build_mac.result == 'success' && needs.build.result == 'success' && (needs.build_server_tarball.result == 'success' || (needs.preflight.outputs.build_server == 'false' && needs.build_server_tarball.result == 'skipped')) }}
-    needs: [preflight, quality, server_tests, build_mac, build, build_server_tarball]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.publish_release == 'true' && needs.quality.result == 'success' && needs.server_tests.result == 'success' && needs.build_mac.result == 'success' && needs.build.result == 'success' && ((needs.build_server_tarball.result == 'success' && needs.build_ssh_runtime.result == 'success') || (needs.preflight.outputs.build_server == 'false' && needs.build_server_tarball.result == 'skipped' && needs.build_ssh_runtime.result == 'skipped')) }}
+    needs:
+      [preflight, quality, server_tests, build_mac, build, build_server_tarball, build_ssh_runtime]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -668,6 +729,14 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: server-tarball
+          path: release-assets
+
+      - name: Download SSH runtimes
+        if: needs.preflight.outputs.build_server == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          pattern: ssh-runtime-*
+          merge-multiple: true
           path: release-assets
 
       - name: Merge macOS updater manifests
@@ -778,6 +847,7 @@ jobs:
             release-assets/*.yml
             release-assets/*.provenance.json
             release-assets/*.tar.gz
+            release-assets/*.tar.gz.sha256
           fail_on_unmatched_files: true
 
       - name: Mirror stable installers to Cloudflare R2

@@ -25,6 +25,7 @@ import type {
   ThreadId,
   ThreadEnvironmentMode,
   TurnId,
+  UsageLimitRecovery,
 } from "@synara/contracts";
 import { ServiceMap } from "effect";
 import type { Effect, Option } from "effect";
@@ -159,6 +160,26 @@ export interface ProjectionThreadShellReadOptions {
   readonly includeLatestReplyPreview?: boolean;
 }
 
+export interface ProjectionActiveSnoozedThread {
+  readonly id: ThreadId;
+  readonly snoozedUntil: string;
+}
+
+export interface ProjectionActiveSnoozedThreadsSnapshot {
+  readonly snapshotSequence: number;
+  readonly threads: ReadonlyArray<ProjectionActiveSnoozedThread>;
+}
+
+export interface ProjectionActiveUsageLimitRecoveryThread {
+  readonly id: ThreadId;
+  readonly usageLimitRecovery: UsageLimitRecovery;
+}
+
+export interface ProjectionActiveUsageLimitRecoveryThreadsSnapshot {
+  readonly snapshotSequence: number;
+  readonly threads: ReadonlyArray<ProjectionActiveUsageLimitRecoveryThread>;
+}
+
 /**
  * ProjectionSnapshotQueryShape - Service API for read-model snapshots.
  */
@@ -226,6 +247,26 @@ export interface ProjectionSnapshotQueryShape {
    */
   readonly listManagedWorktreeThreads: () => Effect.Effect<
     ReadonlyArray<ProjectionManagedWorktreeThread>,
+    ProjectionRepositoryError
+  >;
+
+  /**
+   * Read only live, unarchived threads with an active snooze deadline plus the
+   * projection cursor in one transaction. Used by ThreadSnoozeReactor at startup
+   * to avoid hydrating and decoding the entire workspace shell snapshot.
+   */
+  readonly listActiveSnoozedThreads?: () => Effect.Effect<
+    ProjectionActiveSnoozedThreadsSnapshot,
+    ProjectionRepositoryError
+  >;
+
+  /**
+   * Read only live, unarchived threads with a durable usage-limit recovery wait
+   * plus the projection cursor in one transaction. Used by UsageLimitRecoveryReactor
+   * at startup to avoid hydrating and decoding the entire workspace shell snapshot.
+   */
+  readonly listActiveUsageLimitRecoveryThreads?: () => Effect.Effect<
+    ProjectionActiveUsageLimitRecoveryThreadsSnapshot,
     ProjectionRepositoryError
   >;
 

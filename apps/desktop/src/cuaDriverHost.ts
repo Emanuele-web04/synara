@@ -1,6 +1,7 @@
 import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createConnection, createServer, type Server, type Socket } from "node:net";
-import { access, chmod, mkdtemp, rm } from "node:fs/promises";
+import { chmodSync, mkdtempSync } from "node:fs";
+import { access, chmod, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID, timingSafeEqual } from "node:crypto";
@@ -28,7 +29,7 @@ import type { ComputerFrameTapHost } from "./computerFrameTap";
 import { linuxBrowserCallIsReadOnly, linuxCuaAdmissionRefusal } from "./linuxCuaAdmission";
 import {
   cuaHostProcessIsAlive,
-  markCuaRuntimeDirectory,
+  markCuaRuntimeDirectorySync,
   sweepOwnedCuaRuntimeDirectories,
 } from "./cuaRuntimeOwnership";
 import type { ComputerShieldHost } from "./computerShield";
@@ -545,9 +546,12 @@ export class CuaDriverHost {
   }
 
   async listen(): Promise<string> {
-    this.directory = await mkdtemp(join(tmpdir(), "synara-cua-"));
-    await chmod(this.directory, 0o700);
-    await markCuaRuntimeDirectory(this.directory);
+    // Create and mark the private socket directory synchronously so early
+    // pre-`app.whenReady()` startup does not stall behind libuv threadpool
+    // callbacks until after Chromium finishes main-thread initialization.
+    this.directory = mkdtempSync(join(tmpdir(), "synara-cua-"));
+    chmodSync(this.directory, 0o700);
+    markCuaRuntimeDirectorySync(this.directory);
     // Named pipes are already private to the creating user on Windows; the
     // 0o600 owner check is a unix-socket protection, applied where it exists.
     const endpoint =
@@ -561,7 +565,7 @@ export class CuaDriverHost {
       server.once("error", reject);
       server.listen(endpoint, resolve);
     });
-    if (process.platform !== "win32") await chmod(endpoint, 0o600);
+    if (process.platform !== "win32") chmodSync(endpoint, 0o600);
     return endpoint;
   }
 

@@ -251,7 +251,7 @@ export function SpaceEditorDialog(props: {
                     className={cn(
                       ICON_CELL_CLASS_NAME,
                       selected
-                        ? "border-foreground/25 bg-foreground/9 text-foreground"
+                        ? "border-[color:var(--color-border-heavy)] bg-foreground/9 text-foreground"
                         : "border-transparent bg-foreground/3",
                     )}
                   >

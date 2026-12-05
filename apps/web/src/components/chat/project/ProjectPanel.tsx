@@ -426,7 +426,7 @@ export function ProjectPanel({
                   {coordinatorModelSummary?.fastMode ? (
                     <FastModeBadgeIcon
                       notice={coordinatorFastModeNotice}
-                      className="size-3 shrink-0 text-[var(--color-text-foreground-secondary)]"
+                      className="size-3 shrink-0 text-muted-foreground"
                     />
                   ) : null}
                   {coordinatorStatusDot ? (
@@ -525,7 +525,7 @@ export function ProjectPanel({
                           ) : null}
                           <DisclosureChevron
                             open={isOpen}
-                            className="size-3 shrink-0 text-[var(--color-text-foreground-secondary)] opacity-60"
+                            className="size-3 shrink-0 text-muted-foreground opacity-60"
                           />
                         </>
                       }
@@ -611,7 +611,7 @@ const GROUP_PANEL_TILE_CLASS_NAME = cn(
 );
 
 const CONTEXT_TEXTAREA_CLASS_NAME =
-  "relative inline-flex w-full rounded-lg border border-[color:var(--color-border-light)] bg-transparent text-ui text-foreground transition-colors has-focus-visible:border-foreground/25 [&_[data-slot=textarea]]:px-3 [&_[data-slot=textarea]]:py-2";
+  "relative inline-flex w-full rounded-lg border border-[color:var(--color-border-light)] bg-transparent text-ui text-foreground transition-colors has-focus-visible:border-[color:var(--color-border-heavy)] [&_[data-slot=textarea]]:px-3 [&_[data-slot=textarea]]:py-2";
 
 function ProjectFocusLink({
   row,

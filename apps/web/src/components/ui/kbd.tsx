@@ -8,7 +8,7 @@ const KBD_CLASS_NAME =
 
 /** The shortcut capsule over the plain key cap (`ShortcutKbd`). */
 const SHORTCUT_KBD_CLASS_NAME =
-  "h-5 gap-0.5 rounded-full bg-foreground/5 px-2 text-foreground/80 dark:bg-foreground/12";
+  "h-5 gap-0.5 rounded-full bg-foreground/5 px-2 text-muted-foreground dark:bg-foreground/12";
 
 function Kbd({ className, ...props }: React.ComponentProps<"kbd">) {
   return <kbd className={cn(KBD_CLASS_NAME, className)} data-slot="kbd" {...props} />;

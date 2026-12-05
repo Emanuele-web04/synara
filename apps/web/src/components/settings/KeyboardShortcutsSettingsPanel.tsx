@@ -199,7 +199,7 @@ function LocalKeyboardShortcutsSettingsPanel() {
         />
         <CentralIcon
           name="cmd-box"
-          className="pointer-events-none absolute right-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground/70"
+          className="pointer-events-none absolute right-2.5 top-1/2 size-4 -translate-y-1/2 text-[var(--color-text-foreground-tertiary)]"
         />
       </div>
 

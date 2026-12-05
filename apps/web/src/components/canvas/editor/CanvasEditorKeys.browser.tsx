@@ -831,7 +831,11 @@ describe("comments tool, agent activity, camera and live inspector", () => {
         expect(found).toBeTruthy();
         return found!;
       });
-      expect((outline.firstElementChild as HTMLElement).style.borderRadius).toContain("16px");
+      // The overlay reads the frame's radius on its next measurement pass, which can land a
+      // frame after the outline first renders.
+      await vi.waitFor(() =>
+        expect((outline.firstElementChild as HTMLElement).style.borderRadius).toContain("16px"),
+      );
       await vi.waitFor(() => expect(outline.style.opacity).toBe("1"));
       expect(
         root.querySelector('[data-canvas-frame-label="f1"] [data-canvas-agent-rain]'),

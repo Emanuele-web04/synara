@@ -232,7 +232,10 @@ function DetailEmptyState() {
   // Quiet and centered; not a card.
   return (
     <div className="flex h-full flex-col items-center justify-center gap-1.5 px-6 text-center">
-      <GitPullRequestIcon aria-hidden className="mb-2 size-6 text-muted-foreground/60" />
+      <GitPullRequestIcon
+        aria-hidden
+        className="mb-2 size-6 text-[var(--color-text-foreground-tertiary)]"
+      />
       <p className="m-0 text-ui-lg text-foreground">{t("git:selectAPullRequestOrIssue")}</p>
       <p className="m-0 text-ui-sm text-muted-foreground">
         {t("git:chooseOneFromTheSidebarToReviewIt")}

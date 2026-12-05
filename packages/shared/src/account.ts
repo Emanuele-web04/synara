@@ -226,6 +226,12 @@ export interface RefreshAccessTokenOptions {
   organizationId?: string;
 }
 
+export const RemoteEntitlement = Schema.Struct({
+  admitted: Schema.Literal(true),
+  leaseSeconds: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 3_600 })),
+});
+export type RemoteEntitlement = typeof RemoteEntitlement.Type;
+
 export interface AccountClient {
   instance(): Promise<InstanceInfo>;
   /**
@@ -243,6 +249,12 @@ export interface AccountClient {
   authenticateOtp(request: OtpAuthenticateRequest): Promise<AuthTokensResponse>;
   me(token: string): Promise<AccountMe>;
   billingStatus(token: string): Promise<AccountBillingStatus>;
+  /**
+   * Whether this account may use remote access now (Alto when enforced, otherwise the beta
+   * allowlist). Desktop-managed SSH hosts never call the API, so their desktop asks (ADR 0017).
+   * Refusals reject with `subscription_required`, `billing_unavailable` or `not_host_owner`.
+   */
+  remoteEntitlement(token: string): Promise<RemoteEntitlement>;
   billingCheckout(
     token: string,
     input: AccountBillingCheckoutRequest,
@@ -623,6 +635,13 @@ export function createAccountClient(options: CreateAccountClientOptions): Accoun
         "/api/v1/billing/status",
         { method: "GET", headers: authHeaders(token) },
         AccountBillingStatus,
+      );
+    },
+    remoteEntitlement(token) {
+      return requestJson(
+        "/api/v1/remote/entitlement",
+        { method: "GET", headers: authHeaders(token) },
+        RemoteEntitlement,
       );
     },
     billingCheckout(token, input) {

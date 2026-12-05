@@ -11,6 +11,7 @@ import {
   CommandId,
   MessageId,
   type ClientOrchestrationCommand,
+  ORCHESTRATION_WS_CHANNELS,
   ORCHESTRATION_WS_METHODS,
   ThreadId,
   WS_CHANNELS,
@@ -3133,6 +3134,190 @@ describe("WsTransport", () => {
     await subscription;
 
     expect(startShellStream).toHaveBeenCalledWith(client, false);
+  });
+
+  function makePrefetchTransport() {
+    bindWindowTimersToCurrentGlobals();
+    const { transport, internals } = makeBareTransport();
+    const streamListeners = new Map<string, (event: unknown) => void>();
+    const startStream = vi.fn(
+      (_client: unknown, key: string, _stream: unknown, listener: (event: unknown) => void) => {
+        streamListeners.set(key, listener);
+        internals.streamCleanups.set(key, () => undefined);
+      },
+    );
+    const client = {
+      [ORCHESTRATION_WS_METHODS.subscribeShell]: vi.fn(() => ({})),
+      [ORCHESTRATION_WS_METHODS.subscribeThread]: vi.fn(() => ({})),
+    };
+    Object.assign(internals, {
+      shellSubscribed: false,
+      shellSnapshotDelivered: false,
+      shellPrefetch: null,
+      threadPrefetch: null,
+      prefetchDeliveryTimer: null,
+      prefetchCoalesceTimer: null,
+      listeners: new Map(),
+      latestPushByChannel: new Map(),
+      productTurns: { observe: () => undefined },
+      sequence: 0,
+      analyticsMode: "local",
+      getClient: vi.fn(async () => client),
+      startStream,
+      startChannelStream: vi.fn(),
+      stopChannelStream: vi.fn(),
+      stopStream: vi.fn(async (key: string) => {
+        internals.streamCleanups.delete(key);
+      }),
+    });
+    const shellItems: unknown[] = [];
+    const threadItems: unknown[] = [];
+    const delivered: string[] = [];
+    transport.subscribe(ORCHESTRATION_WS_CHANNELS.shellEvent, (message) => {
+      shellItems.push(message.data);
+      delivered.push("shell");
+    });
+    transport.subscribe(ORCHESTRATION_WS_CHANNELS.threadEvent, (message) => {
+      threadItems.push(message.data);
+      delivered.push("thread");
+    });
+    return {
+      transport,
+      internals,
+      startStream,
+      streamListeners,
+      shellItems,
+      threadItems,
+      delivered,
+    };
+  }
+
+  it("holds prefetched startup streams until the app subscribes, then delivers them together", async () => {
+    const {
+      transport,
+      internals,
+      startStream,
+      streamListeners,
+      shellItems,
+      threadItems,
+      delivered,
+    } = makePrefetchTransport();
+    const threadId = "thread-startup";
+
+    transport.prefetchStartupStreams(threadId);
+    await waitUntil(() => expect(startStream).toHaveBeenCalledTimes(2));
+    const shellSnapshot = { kind: "snapshot", snapshot: { snapshotSequence: 3 } };
+    const threadSnapshot = { kind: "snapshot", snapshot: { snapshotSequence: 3 } };
+    streamListeners.get("orchestration.shell")!({ kind: "event", stale: true });
+    streamListeners.get("orchestration.shell")!(shellSnapshot);
+    streamListeners.get(`orchestration.thread:${threadId}`)!(threadSnapshot);
+
+    // Nothing reaches listeners before the app's own subscribe calls.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(delivered).toEqual([]);
+
+    await transport.request(ORCHESTRATION_WS_METHODS.subscribeShell, {});
+    await transport.request(ORCHESTRATION_WS_METHODS.subscribeThread, { threadId });
+    expect(delivered).toEqual([]);
+
+    await waitUntil(() => expect(delivered).toEqual(["shell", "thread"]));
+    // The held snapshot replaced the events before it; no stream was restarted.
+    expect(shellItems).toEqual([shellSnapshot]);
+    expect(threadItems).toEqual([threadSnapshot]);
+    expect(startStream).toHaveBeenCalledTimes(2);
+    expect(
+      (internals as unknown as { shellSnapshotDelivered: boolean }).shellSnapshotDelivered,
+    ).toBe(true);
+
+    // Later items flow live.
+    const live = { kind: "event", sequence: 4 };
+    streamListeners.get("orchestration.shell")!(live);
+    expect(shellItems).toEqual([shellSnapshot, live]);
+  });
+
+  it("coalesces prefetched shell and thread snapshots when claimed before arrival", async () => {
+    const { transport, startStream, streamListeners, shellItems, threadItems, delivered } =
+      makePrefetchTransport();
+    const threadId = "thread-startup-coalesce";
+    vi.useFakeTimers();
+    bindWindowTimersToCurrentGlobals();
+    try {
+      transport.prefetchStartupStreams(threadId);
+      await vi.waitFor(() => expect(startStream).toHaveBeenCalledTimes(2));
+
+      // App subscribes before either snapshot arrives over the wire.
+      await transport.request(ORCHESTRATION_WS_METHODS.subscribeShell, {});
+      await transport.request(ORCHESTRATION_WS_METHODS.subscribeThread, { threadId });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(delivered).toEqual([]);
+
+      // Shell arrives slightly before thread: hold briefly so both deliver in one tick.
+      const shellSnapshot = { kind: "snapshot", snapshot: { snapshotSequence: 5 } };
+      const threadSnapshot = { kind: "snapshot", snapshot: { snapshotSequence: 5 } };
+      streamListeners.get("orchestration.shell")!(shellSnapshot);
+      expect(delivered).toEqual([]);
+
+      await vi.advanceTimersByTimeAsync(5);
+      expect(delivered).toEqual([]);
+
+      streamListeners.get(`orchestration.thread:${threadId}`)!(threadSnapshot);
+      expect(delivered).toEqual(["shell", "thread"]);
+      expect(shellItems).toEqual([shellSnapshot]);
+      expect(threadItems).toEqual([threadSnapshot]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("flushes a claimed shell snapshot after the coalesce window if the thread snapshot lags", async () => {
+    const { transport, startStream, streamListeners, shellItems, threadItems, delivered } =
+      makePrefetchTransport();
+    const threadId = "thread-startup-slow";
+    vi.useFakeTimers();
+    bindWindowTimersToCurrentGlobals();
+    try {
+      transport.prefetchStartupStreams(threadId);
+      await vi.waitFor(() => expect(startStream).toHaveBeenCalledTimes(2));
+
+      await transport.request(ORCHESTRATION_WS_METHODS.subscribeShell, {});
+      await transport.request(ORCHESTRATION_WS_METHODS.subscribeThread, { threadId });
+      await vi.advanceTimersByTimeAsync(1);
+
+      const shellSnapshot = { kind: "snapshot", snapshot: { snapshotSequence: 6 } };
+      streamListeners.get("orchestration.shell")!(shellSnapshot);
+      expect(delivered).toEqual([]);
+
+      await vi.advanceTimersByTimeAsync(60);
+      expect(delivered).toEqual(["shell"]);
+      expect(shellItems).toEqual([shellSnapshot]);
+
+      // Thread arrives later and delivers live.
+      const threadSnapshot = { kind: "snapshot", snapshot: { snapshotSequence: 6 } };
+      streamListeners.get(`orchestration.thread:${threadId}`)!(threadSnapshot);
+      expect(delivered).toEqual(["shell", "thread"]);
+      expect(threadItems).toEqual([threadSnapshot]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops a prefetched thread stream that the app never subscribes to", async () => {
+    const { transport, internals, startStream } = makePrefetchTransport();
+    vi.useFakeTimers();
+    bindWindowTimersToCurrentGlobals();
+    try {
+      transport.prefetchStartupStreams("thread-never-opened");
+      await vi.waitFor(() => expect(startStream).toHaveBeenCalledTimes(2));
+      expect(internals.threadSubscriptions.has("thread-never-opened")).toBe(true);
+
+      await vi.advanceTimersByTimeAsync(10_000);
+
+      expect(internals.threadSubscriptions.has("thread-never-opened")).toBe(false);
+      expect(internals.streamCleanups.has("orchestration.thread:thread-never-opened")).toBe(false);
+      expect(internals.streamCleanups.has("orchestration.shell")).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("uses bounded exponential reconnect backoff", () => {

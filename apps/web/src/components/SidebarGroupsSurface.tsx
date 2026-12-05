@@ -387,7 +387,7 @@ export function SidebarGroupsSurface({
                           </span>
                         </div>
                         {coordinatorConfigured ? null : (
-                          <span className="shrink-0 text-ui-xs text-muted-foreground/70">
+                          <span className="shrink-0 text-ui-xs text-[var(--color-text-foreground-tertiary)]">
                             {t("computer:setUp")}
                           </span>
                         )}
@@ -443,7 +443,7 @@ export function SidebarGroupsSurface({
                             pinned={coordinatorPinned}
                             presentation="inline"
                             targetLabel="coordinator"
-                            toneClassName="text-muted-foreground/79"
+                            toneClassName="text-[var(--color-text-foreground-tertiary)]"
                             onToggle={(event) => {
                               event.preventDefault();
                               event.stopPropagation();

@@ -232,7 +232,10 @@ export function BrowserVaultDialog() {
                 </div>
                 {snapshot.logins.length === 0 ? (
                   <div className="flex flex-col items-center gap-3 py-6 text-center">
-                    <CentralIcon name="keyhole" className="size-7 text-muted-foreground/60" />
+                    <CentralIcon
+                      name="keyhole"
+                      className="size-7 text-[var(--color-text-foreground-tertiary)]"
+                    />
                     <p className="text-ui leading-snug text-muted-foreground">
                       {t("computer:noSavedLogins")}
                     </p>

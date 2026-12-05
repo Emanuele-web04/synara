@@ -86,7 +86,7 @@ export function AppIconPicker({
               "disabled:pointer-events-none",
               selected || applying
                 ? "border-foreground"
-                : "border-transparent hover:border-foreground/25",
+                : "border-transparent hover:border-[color:var(--color-border-heavy)]",
             )}
             onClick={() => {
               if (busy) return;

@@ -48,7 +48,7 @@ export function DefaultAccountBadge() {
   const { t } = useTranslation();
 
   return (
-    <span className="shrink-0 rounded-full border border-border/70 px-1.5 py-px text-ui-2xs font-medium text-muted-foreground">
+    <span className="shrink-0 rounded-full border border-border px-1.5 py-px text-ui-2xs font-medium text-muted-foreground">
       {t("settings:reasoningModes_default")}
     </span>
   );

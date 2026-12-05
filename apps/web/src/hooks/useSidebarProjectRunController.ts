@@ -47,6 +47,8 @@ export function useSidebarProjectRunController(input: {
   readonly projectById: ReadonlyMap<ProjectId, Project>;
   readonly homeDir: string | null;
   readonly chatWorkspaceRoot: string | null;
+  /** Defers background project-script discovery and local-server polling during initial boot. */
+  readonly deferDiscovery?: boolean;
 }) {
   const { t } = useTranslation();
 
@@ -69,11 +71,12 @@ export function useSidebarProjectRunController(input: {
       ),
     [input.chatWorkspaceRoot, input.homeDir, input.projects],
   );
+  const discoveryEnabled = input.deferDiscovery !== true;
   const discoveryQueries = useQueries({
     queries: runnableProjects.map((project) =>
       projectDiscoverScriptsQueryOptions({
         cwd: project.cwd,
-        enabled: !project.scripts.some((script) => !script.runOnWorktreeCreate),
+        enabled: discoveryEnabled && !project.scripts.some((script) => !script.runOnWorktreeCreate),
       }),
     ),
   });
@@ -111,7 +114,7 @@ export function useSidebarProjectRunController(input: {
   const localServersQuery = useQuery(
     sidebarLocalServersQueryOptions({
       hasActiveProjectRun,
-      hasProjects: runnableProjects.length > 0,
+      hasProjects: (discoveryEnabled || hasActiveProjectRun) && runnableProjects.length > 0,
     }),
   );
   const serverByProjectId = useMemo(() => {

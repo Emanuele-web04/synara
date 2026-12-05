@@ -328,7 +328,6 @@ import {
 } from "./OneTimeCoachmark";
 import { SidebarLeadingIcon } from "./SidebarLeadingIcon";
 import { SidebarPrimaryAction } from "./SidebarPrimaryAction";
-import { RailAutomationsPanel } from "./RailAutomationsPanel";
 import { SIDEBAR_PANEL_TITLE_CLASS_NAME, SidebarPanelTitle } from "./SidebarPanelTitle";
 import { SidebarMetaChipStack } from "./SidebarMetaChip";
 import { SidebarRowHoverActions } from "./SidebarRowHoverActions";
@@ -341,7 +340,6 @@ import {
   SidebarThreadRowContent,
   type SidebarThreadTerminalStatus,
 } from "./SidebarThreadRowContent";
-import { GroupSettingsDialog } from "./chat/group/GroupSettingsDialog";
 import { SidebarGroupsSurface } from "./SidebarGroupsSurface";
 import {
   activateThreadWhenHydrated,
@@ -350,16 +348,50 @@ import {
 } from "./SidebarGroupsSurface.logic";
 
 import { useProjectAgentSummaries } from "./chat/project/useProjectAgentSummaries";
-import { EditProjectDialog, type EditProjectValue } from "./EditProjectDialog";
-import { RelocateProjectDialog } from "./RelocateProjectDialog";
+import type { EditProjectValue } from "./EditProjectDialog";
 import { RenameThreadDialog } from "./RenameThreadDialog";
-import { SnoozeUntilDialog } from "./SnoozeUntilDialog";
 import { SNOOZE_PRESETS } from "../lib/threadSnooze";
 import { GROUPS_ON, INBOX_ON, isBetaFeatureOn } from "../betaFeatures";
 import { sortEntriesByVersionDesc, type WhatsNewEntry } from "../whatsNew/logic";
 
 const LazyReleaseHistoryDialog = lazy(() => import("./ReleaseHistoryDialog"));
+// Panels and dialogs that stay closed at startup load on demand; `warmSidebarChunks`
+// fetches them once the workspace has hydrated so a first open does not wait on them.
+const loadRailAutomationsPanel = () => import("./RailAutomationsPanel");
+const loadGroupSettingsDialog = () => import("./chat/group/GroupSettingsDialog");
+const loadEditProjectDialog = () => import("./EditProjectDialog");
+const loadRelocateProjectDialog = () => import("./RelocateProjectDialog");
+const loadSnoozeUntilDialog = () => import("./SnoozeUntilDialog");
+const LazyRailAutomationsPanel = lazy(() =>
+  loadRailAutomationsPanel().then((module) => ({ default: module.RailAutomationsPanel })),
+);
+const LazyGroupSettingsDialog = lazy(() =>
+  loadGroupSettingsDialog().then((module) => ({ default: module.GroupSettingsDialog })),
+);
+const LazyEditProjectDialog = lazy(() =>
+  loadEditProjectDialog().then((module) => ({ default: module.EditProjectDialog })),
+);
+const LazyRelocateProjectDialog = lazy(() =>
+  loadRelocateProjectDialog().then((module) => ({ default: module.RelocateProjectDialog })),
+);
+const LazySnoozeUntilDialog = lazy(() =>
+  loadSnoozeUntilDialog().then((module) => ({ default: module.SnoozeUntilDialog })),
+);
+function warmSidebarChunks(): void {
+  for (const load of [
+    loadRailAutomationsPanel,
+    loadGroupSettingsDialog,
+    loadEditProjectDialog,
+    loadRelocateProjectDialog,
+    loadSnoozeUntilDialog,
+  ]) {
+    void load().catch(() => undefined);
+  }
+}
+// The palette stays in the sidebar chunk: it opens from a shortcut and takes typing at
+// once, so it must never wait on a network fetch.
 import { SidebarSearchPalette, type SidebarSearchPaletteMode } from "./SidebarSearchPalette";
+import { useWarmAfterHydration } from "../hooks/usePreloadRouteChunks";
 import { useHandleNewChat } from "../hooks/useHandleNewChat";
 import { useHandleNewGroupChat } from "../hooks/useHandleNewGroupChat";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
@@ -669,7 +701,7 @@ const PROJECT_CONTEXT_MENU_ITEM_CLASS_NAME = SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAM
 const PROJECT_CONTEXT_MENU_ICON_CLASS_NAME = SIDEBAR_CONTEXT_MENU_ICON_CLASS_NAME;
 
 // Same gap and tone as the Chats header chevron.
-const PROJECT_ROW_CHEVRON_CLASS_NAME = "-ml-1 text-muted-foreground/79";
+const PROJECT_ROW_CHEVRON_CLASS_NAME = "-ml-1 text-[var(--color-text-foreground-tertiary)]";
 
 function ProjectContextMenuIcon({ icon }: { icon: LucideIcon }) {
   return <SidebarContextMenuIcon icon={icon} />;
@@ -775,7 +807,7 @@ function threadRowStatusSlotClassName(toneClassName?: string): string {
     // Nudge the timestamp a hair above the meta scale while still tracking the user's
     // typography setting (the CSS var is always set; the 11px is just an SSR fallback).
     "text-[length:calc(var(--app-font-size-ui-meta,11px)+0.5px)]",
-    toneClassName ?? "text-muted-foreground/38",
+    toneClassName ?? "text-[var(--color-text-foreground-tertiary)]",
   );
 }
 
@@ -835,7 +867,11 @@ function resolveThreadRowMetaChips(input: {
         <SidebarGlyph
           icon={ClockIcon}
           variant="meta"
-          className={anyEnabled ? "text-muted-foreground/55" : "text-muted-foreground/40"}
+          className={
+            anyEnabled
+              ? "text-[var(--color-text-foreground-tertiary)]"
+              : "text-[var(--color-text-foreground-tertiary)]"
+          }
         />
       ),
     });
@@ -847,7 +883,11 @@ function resolveThreadRowMetaChips(input: {
       id: "handoff",
       tooltip: handoffBadgeLabel,
       icon: (
-        <SidebarGlyph icon={GitBranchIcon} variant="meta" className="text-muted-foreground/55" />
+        <SidebarGlyph
+          icon={GitBranchIcon}
+          variant="meta"
+          className="text-[var(--color-text-foreground-tertiary)]"
+        />
       ),
     });
   }
@@ -871,7 +911,7 @@ function resolveThreadRowMetaChips(input: {
     chips.push({
       id: "worktree",
       tooltip: worktreeBadgeLabel,
-      icon: <WorktreeBadgeGlyph className="text-muted-foreground/55" />,
+      icon: <WorktreeBadgeGlyph className="text-[var(--color-text-foreground-tertiary)]" />,
     });
   }
 
@@ -1073,9 +1113,7 @@ function SidebarHelpMenu({
                 <span className="min-w-0 flex-1 truncate">
                   {entry.features[0]?.title ?? t("workspace:version", { value0: entry.version })}
                 </span>
-                <span className="shrink-0 text-[var(--color-text-foreground-secondary)] tabular-nums">
-                  {entry.date}
-                </span>
+                <span className="shrink-0 text-muted-foreground tabular-nums">{entry.date}</span>
               </MenuItem>
             ))}
             <MenuItem
@@ -1293,7 +1331,7 @@ export function SidebarActivityBellButton({
           SIDEBAR_ROW_FOCUS_CLASS_NAME,
           active
             ? "bg-[color-mix(in_srgb,var(--color-text-accent)_15%,transparent)] text-[var(--color-text-accent)]"
-            : "sidebar-icon-button text-muted-foreground/75 hover:text-foreground",
+            : "sidebar-icon-button text-[var(--color-text-foreground-tertiary)] hover:text-foreground",
         )}
       >
         <BellIcon className={sidebarGlyphClass("leading")} />
@@ -1349,7 +1387,7 @@ export function SidebarSurfacePicker({
         }
       >
         <span className={SIDEBAR_PANEL_TITLE_CLASS_NAME}>{t(activeCopy.title)}</span>
-        <DisclosureChevron open className="text-muted-foreground/70" />
+        <DisclosureChevron open className="text-[var(--color-text-foreground-tertiary)]" />
       </MenuTrigger>
       <ComposerPickerMenuPopup
         align="start"
@@ -1804,6 +1842,11 @@ export default function Sidebar() {
   const projectAdditionLockRef = useRef(false);
   const [renameDialogThreadId, setRenameDialogThreadId] = useState<ThreadId | null>(null);
   const [snoozeDialogThreadId, setSnoozeDialogThreadId] = useState<ThreadId | null>(null);
+  const [snoozeDialogMounted, setSnoozeDialogMounted] = useState(false);
+  useEffect(() => {
+    if (snoozeDialogThreadId !== null) setSnoozeDialogMounted(true);
+  }, [snoozeDialogThreadId]);
+  useWarmAfterHydration(warmSidebarChunks);
   const [projectAgentDialogState, setProjectAgentDialogState] = useState<{
     projectId: ProjectId;
     mode: "onboarding" | "edit";
@@ -2279,6 +2322,16 @@ export default function Sidebar() {
     ],
   );
   const draftThreadIdSet = useThreadIdsWithPendingDraft();
+  // Keep background project-script scans and local-server polls off the
+  // initial hydration frame so thread detail rendering finishes uncontested.
+  const [projectRunDiscoveryReady, setProjectRunDiscoveryReady] = useState(false);
+  useEffect(() => {
+    if (!threadsHydrated || projectRunDiscoveryReady) return;
+    const timeoutId = window.setTimeout(() => {
+      setProjectRunDiscoveryReady(true);
+    }, 500);
+    return () => window.clearTimeout(timeoutId);
+  }, [projectRunDiscoveryReady, threadsHydrated]);
   const {
     projectRunsByProjectId,
     projectRunServerByProjectId,
@@ -2298,6 +2351,7 @@ export default function Sidebar() {
     projectById,
     homeDir,
     chatWorkspaceRoot,
+    deferDiscovery: !projectRunDiscoveryReady,
   });
   // Resolve the active thread's project for real threads AND not-yet-persisted draft threads.
   // Without the draft fallback, opening a fresh group chat (a draft at /$threadId) would drop
@@ -6426,7 +6480,7 @@ export default function Sidebar() {
                   // While shortcut hints show, the project name yields width before the title.
                   <span
                     className={cn(
-                      "min-w-0 max-w-[40%] truncate text-right text-ui-meta text-muted-foreground/38",
+                      "min-w-0 max-w-[40%] truncate text-right text-ui-meta text-[var(--color-text-foreground-tertiary)]",
                       threadJumpLabel ? "shrink-[2]" : "shrink-0",
                     )}
                   >
@@ -6441,10 +6495,10 @@ export default function Sidebar() {
                 rightMetaChips,
                 prChip,
                 threadStatus,
-                timestampToneClassName: "text-muted-foreground/38",
+                timestampToneClassName: "text-[var(--color-text-foreground-tertiary)]",
                 hoverActions: renderThreadHoverActions({
                   threadId: thread.id,
-                  toneClassName: "text-muted-foreground/42",
+                  toneClassName: "text-[var(--color-text-foreground-tertiary)]",
                   isPinned: true,
                 }),
               })}
@@ -6528,8 +6582,8 @@ export default function Sidebar() {
       temporaryThreadIds[thread.id] === true ||
       draftThreadsByThreadId[thread.id]?.isTemporary === true;
     const secondaryMetaClass = isHighlighted
-      ? "text-foreground/54 dark:text-foreground/64"
-      : "text-muted-foreground/34";
+      ? "text-muted-foreground dark:text-muted-foreground"
+      : "text-[var(--color-text-foreground-tertiary)]";
     const rightMetaChips = resolveThreadRowMetaChips({
       thread,
       includeHandoffBadge: !isTemporaryThread,
@@ -6649,7 +6703,7 @@ export default function Sidebar() {
                     <Tooltip>
                       <TooltipTrigger
                         render={
-                          <span className="inline-flex shrink-0 items-center text-muted-foreground/55">
+                          <span className="inline-flex shrink-0 items-center text-[var(--color-text-foreground-tertiary)]">
                             <TemporaryThreadIcon />
                           </span>
                         }
@@ -6658,7 +6712,7 @@ export default function Sidebar() {
                     </Tooltip>
                   </div>
                 ) : projectContextLabel ? (
-                  <span className="min-w-0 max-w-[40%] shrink truncate pl-1 pr-1 text-ui-meta text-muted-foreground/38">
+                  <span className="min-w-0 max-w-[40%] shrink truncate pl-1 pr-1 text-ui-meta text-[var(--color-text-foreground-tertiary)]">
                     {projectContextLabel}
                   </span>
                 ) : undefined
@@ -8237,6 +8291,7 @@ export default function Sidebar() {
     bottomSlot: (
       <>
         <AppRailUsage
+          deferUsage={!projectRunDiscoveryReady}
           onOpenUsageSettings={() => {
             void navigate({ to: "/settings", search: { section: "usage", computer: "local" } });
           }}
@@ -8352,10 +8407,12 @@ export default function Sidebar() {
                 />
               </SidebarGroup>
             ) : showRailAutomationsPanel ? (
-              <RailAutomationsPanel
-                createOpen={automationCreateOpen}
-                onCreateOpenChange={setAutomationCreateOpen}
-              />
+              <Suspense fallback={null}>
+                <LazyRailAutomationsPanel
+                  createOpen={automationCreateOpen}
+                  onCreateOpenChange={setAutomationCreateOpen}
+                />
+              </Suspense>
             ) : (
               <>
                 <div
@@ -8684,7 +8741,7 @@ export default function Sidebar() {
                         </span>
                         <DisclosureChevron
                           open={chatSectionExpanded}
-                          className="text-muted-foreground/79"
+                          className="text-[var(--color-text-foreground-tertiary)]"
                         />
                       </div>
                     </SidebarMenuButton>
@@ -8733,7 +8790,7 @@ export default function Sidebar() {
                             ),
                           )
                         ) : (
-                          <div className="px-2 py-2 text-ui text-muted-foreground/48">
+                          <div className="px-2 py-2 text-ui text-[var(--color-text-foreground-tertiary)]">
                             {t("workspace:emptyStates_noChats")}
                           </div>
                         )}
@@ -9129,7 +9186,7 @@ export default function Sidebar() {
           <DialogPanel className="space-y-2">
             <label
               htmlFor="project-run-command-input"
-              className="block text-ui-xs font-medium text-[var(--color-text-foreground-secondary)]"
+              className="block text-ui-xs font-medium text-muted-foreground"
             >
               {t("workspace:scripts_command")}
             </label>
@@ -9174,20 +9231,25 @@ export default function Sidebar() {
         </DialogPopup>
       </Dialog>
 
-      <SnoozeUntilDialog
-        open={snoozeDialogThreadId !== null}
-        currentSnoozedUntil={
-          snoozeDialogThreadId
-            ? (sidebarThreadSummaryById[snoozeDialogThreadId]?.snoozedUntil ?? null)
-            : null
-        }
-        onOpenChange={(nextOpen) => {
-          if (!nextOpen) setSnoozeDialogThreadId(null);
-        }}
-        onSnooze={(deadline) => {
-          if (snoozeDialogThreadId !== null) snoozeThread(snoozeDialogThreadId, deadline);
-        }}
-      />
+      {/* Mounted from the first open on, so closing keeps the dialog's exit transition. */}
+      {snoozeDialogThreadId !== null || snoozeDialogMounted ? (
+        <Suspense fallback={null}>
+          <LazySnoozeUntilDialog
+            open={snoozeDialogThreadId !== null}
+            currentSnoozedUntil={
+              snoozeDialogThreadId
+                ? (sidebarThreadSummaryById[snoozeDialogThreadId]?.snoozedUntil ?? null)
+                : null
+            }
+            onOpenChange={(nextOpen) => {
+              if (!nextOpen) setSnoozeDialogThreadId(null);
+            }}
+            onSnooze={(deadline) => {
+              if (snoozeDialogThreadId !== null) snoozeThread(snoozeDialogThreadId, deadline);
+            }}
+          />
+        </Suspense>
+      ) : null}
       <RenameThreadDialog
         open={renameDialogThreadId !== null}
         currentTitle={
@@ -9205,89 +9267,96 @@ export default function Sidebar() {
       />
 
       {relocateProjectDialogProject ? (
-        <RelocateProjectDialog
-          projectId={relocateProjectDialogProject.id}
-          workspaceRoot={relocateProjectDialogProject.cwd}
-          onOpenChange={(open) => {
-            if (!open) setRelocateProjectDialogId(null);
-          }}
-        />
+        <Suspense fallback={null}>
+          <LazyRelocateProjectDialog
+            projectId={relocateProjectDialogProject.id}
+            workspaceRoot={relocateProjectDialogProject.cwd}
+            onOpenChange={(open) => {
+              if (!open) setRelocateProjectDialogId(null);
+            }}
+          />
+        </Suspense>
       ) : null}
 
       {editProjectDialogProject ? (
-        <EditProjectDialog
-          open={editProjectDialog?.open ?? false}
-          cwd={editProjectDialogProject.cwd}
-          folderName={editProjectDialogProject.folderName}
-          initialValue={{
-            name: editProjectDialogProject.localName ?? "",
-            appearance: editProjectDialogProject.appearance ?? null,
-            additionalFolders: editProjectDialogProject.additionalFolders ?? [],
-          }}
-          editFolders={editProjectDialogProject.kind === "project"}
-          onOpenChange={(nextOpen) => {
-            if (!nextOpen)
-              setEditProjectDialog((current) => current && { ...current, open: false });
-          }}
-          onSave={(next) =>
-            handleEditProjectSave(editProjectDialogProject.id, next, {
-              localName: editProjectDialogProject.localName,
+        <Suspense fallback={null}>
+          <LazyEditProjectDialog
+            open={editProjectDialog?.open ?? false}
+            cwd={editProjectDialogProject.cwd}
+            folderName={editProjectDialogProject.folderName}
+            initialValue={{
+              name: editProjectDialogProject.localName ?? "",
+              appearance: editProjectDialogProject.appearance ?? null,
               additionalFolders: editProjectDialogProject.additionalFolders ?? [],
-            })
-          }
-        />
+            }}
+            editFolders={editProjectDialogProject.kind === "project"}
+            onOpenChange={(nextOpen) => {
+              if (!nextOpen)
+                setEditProjectDialog((current) => current && { ...current, open: false });
+            }}
+            onSave={(next) =>
+              handleEditProjectSave(editProjectDialogProject.id, next, {
+                localName: editProjectDialogProject.localName,
+                additionalFolders: editProjectDialogProject.additionalFolders ?? [],
+              })
+            }
+          />
+        </Suspense>
       ) : null}
 
       {projectAgentDialogProject ? (
-        <GroupSettingsDialog
-          key={projectAgentDialogProject.id}
-          open={projectAgentDialogState !== null}
-          mode={projectAgentDialogState?.mode ?? "onboarding"}
-          projectId={projectAgentDialogProject.id}
-          projectName={projectAgentDialogProject.name}
-          workspacePath={projectAgentDialogProject.cwd}
-          defaultModelSelection={projectAgentDialogProject.defaultModelSelection ?? null}
-          allowDiscard={projectAgentDialogState?.discardable === true}
-          onOpenChange={(open) => {
-            if (!open) {
-              setProjectAgentDialogState(null);
-            }
-          }}
-          onSaved={(overview) => {
-            if (projectAgentDialogState?.mode !== "onboarding") return;
-            const coordinatorThreadId = overview.config?.coordinatorThreadId;
-            const firstMessage = projectAgentDialogState.firstMessage;
-            if (coordinatorThreadId && firstMessage) {
-              void postGroupPickupMessage(coordinatorThreadId, firstMessage);
-            }
-            if (coordinatorThreadId) {
-              pendingCoordinatorActivationRef.current?.cancel();
-              pendingCoordinatorActivationRef.current = {
-                pathname,
-                cancel: activateThreadWhenHydrated({
-                  hasThread: () =>
-                    useStore.getState().sidebarThreadSummaryById[coordinatorThreadId] !== undefined,
-                  subscribe: (listener) => useStore.subscribe(listener),
-                  // The sidebar intent path resolves against the summary map captured at
-                  // render time; a thread created by this dialog hydrates later, so wait
-                  // for its row and then open it directly.
-                  activate: () => {
-                    prewarmThreadDetailForIntent(coordinatorThreadId);
-                    setOptimisticActiveThreadId(coordinatorThreadId);
-                    setSelectionAnchor(coordinatorThreadId);
-                    openChatThreadPage(coordinatorThreadId);
-                    rememberLastThreadRouteNow({ threadId: coordinatorThreadId });
-                    void navigate({
-                      to: "/$threadId",
-                      params: { threadId: coordinatorThreadId },
-                      search: (previous) => ({ ...previous, splitViewId: undefined }),
-                    });
-                  },
-                }),
-              };
-            }
-          }}
-        />
+        <Suspense fallback={null}>
+          <LazyGroupSettingsDialog
+            key={projectAgentDialogProject.id}
+            open={projectAgentDialogState !== null}
+            mode={projectAgentDialogState?.mode ?? "onboarding"}
+            projectId={projectAgentDialogProject.id}
+            projectName={projectAgentDialogProject.name}
+            workspacePath={projectAgentDialogProject.cwd}
+            defaultModelSelection={projectAgentDialogProject.defaultModelSelection ?? null}
+            allowDiscard={projectAgentDialogState?.discardable === true}
+            onOpenChange={(open) => {
+              if (!open) {
+                setProjectAgentDialogState(null);
+              }
+            }}
+            onSaved={(overview) => {
+              if (projectAgentDialogState?.mode !== "onboarding") return;
+              const coordinatorThreadId = overview.config?.coordinatorThreadId;
+              const firstMessage = projectAgentDialogState.firstMessage;
+              if (coordinatorThreadId && firstMessage) {
+                void postGroupPickupMessage(coordinatorThreadId, firstMessage);
+              }
+              if (coordinatorThreadId) {
+                pendingCoordinatorActivationRef.current?.cancel();
+                pendingCoordinatorActivationRef.current = {
+                  pathname,
+                  cancel: activateThreadWhenHydrated({
+                    hasThread: () =>
+                      useStore.getState().sidebarThreadSummaryById[coordinatorThreadId] !==
+                      undefined,
+                    subscribe: (listener) => useStore.subscribe(listener),
+                    // The sidebar intent path resolves against the summary map captured at
+                    // render time; a thread created by this dialog hydrates later, so wait
+                    // for its row and then open it directly.
+                    activate: () => {
+                      prewarmThreadDetailForIntent(coordinatorThreadId);
+                      setOptimisticActiveThreadId(coordinatorThreadId);
+                      setSelectionAnchor(coordinatorThreadId);
+                      openChatThreadPage(coordinatorThreadId);
+                      rememberLastThreadRouteNow({ threadId: coordinatorThreadId });
+                      void navigate({
+                        to: "/$threadId",
+                        params: { threadId: coordinatorThreadId },
+                        search: (previous) => ({ ...previous, splitViewId: undefined }),
+                      });
+                    },
+                  }),
+                };
+              }
+            }}
+          />
+        </Suspense>
       ) : null}
 
       {searchPaletteOpen ? (

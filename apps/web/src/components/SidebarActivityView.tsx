@@ -215,7 +215,7 @@ export function ActivityThreadRow({
     scope: "activity",
     threadId: thread.id,
   });
-  const actionToneClassName = "text-muted-foreground/42";
+  const actionToneClassName = "text-[var(--color-text-foreground-tertiary)]";
   // One trailing slot, top-right, shared by every status: the accent dot for an
   // unread completion and the running spinner (or state dot) for everything
   // else — same rule and same glyphs the classic thread/project rows use.
@@ -256,7 +256,7 @@ export function ActivityThreadRow({
   ) : null;
   const snoozeCountdown =
     thread.snoozedUntil != null ? (
-      <span className="flex min-w-0 items-center gap-1 text-ui-xs text-muted-foreground/80">
+      <span className="flex min-w-0 items-center gap-1 text-ui-xs text-[var(--color-text-foreground-tertiary)]">
         <span className="truncate">
           <SnoozeCountdown snoozedUntil={thread.snoozedUntil} />
         </span>
@@ -282,18 +282,21 @@ export function ActivityThreadRow({
             cwd={project.cwd}
             expanded={false}
             appearance={project.appearance}
-            glyphClassName={sidebarGlyphClass("meta", "text-muted-foreground/70")}
+            glyphClassName={sidebarGlyphClass(
+              "meta",
+              "text-[var(--color-text-foreground-tertiary)]",
+            )}
           />
         ) : (
           <FolderIcon
-            className={sidebarGlyphClass("meta", "text-muted-foreground/70")}
+            className={sidebarGlyphClass("meta", "text-[var(--color-text-foreground-tertiary)]")}
             aria-hidden
           />
         )}
       </span>
       <span
         className={cn(
-          "min-w-0 truncate text-ui-xs text-muted-foreground/80",
+          "min-w-0 truncate text-ui-xs text-[var(--color-text-foreground-tertiary)]",
           !childThreads?.summary && "mr-auto",
         )}
       >
@@ -303,7 +306,9 @@ export function ActivityThreadRow({
         <span
           className={cn(
             "mr-auto shrink-0 text-ui-xs",
-            childThreads.tone === "waiting" ? "text-warning" : "text-muted-foreground/70",
+            childThreads.tone === "waiting"
+              ? "text-warning"
+              : "text-[var(--color-text-foreground-tertiary)]",
           )}
         >
           {childThreads.summary}
@@ -324,7 +329,7 @@ export function ActivityThreadRow({
           />
         ) : null}
         {branch ? (
-          <span className="flex min-w-0 items-center gap-1 text-ui-xs text-muted-foreground/70">
+          <span className="flex min-w-0 items-center gap-1 text-ui-xs text-[var(--color-text-foreground-tertiary)]">
             <GitBranchIcon className={sidebarGlyphClass("meta")} aria-hidden />
             <span className="max-w-36 truncate">{branch}</span>
           </span>
@@ -418,7 +423,10 @@ export function ActivityThreadRow({
           ) : null}
           {worktreeBadgeLabel ? (
             <WorktreeIcon
-              className={sidebarGlyphClass("meta", "shrink-0 text-muted-foreground/55")}
+              className={sidebarGlyphClass(
+                "meta",
+                "shrink-0 text-[var(--color-text-foreground-tertiary)]",
+              )}
               aria-label={worktreeBadgeLabel}
             />
           ) : null}
@@ -763,16 +771,19 @@ function ActivityScopeMenu({
           className={cn(
             "min-w-0 truncate",
             SIDEBAR_SECTION_LABEL_CLASS_NAME,
-            scopeSelection !== null && "text-foreground/85",
+            scopeSelection !== null && "text-foreground",
           )}
         >
           {scopeLabel}
         </span>
-        <DisclosureChevron open={menuOpen} className="text-muted-foreground/55" />
+        <DisclosureChevron
+          open={menuOpen}
+          className="text-[var(--color-text-foreground-tertiary)]"
+        />
       </MenuTrigger>
       <ComposerPickerMenuPopup align="start" side="bottom" className="min-w-44">
         <MenuGroup>
-          <div className="px-2 py-1 sm:text-ui leading-snug font-medium text-muted-foreground">
+          <div className="px-2 py-1 sm:text-ui leading-snug font-medium text-[var(--color-text-foreground-tertiary)]">
             {t("workspace:activityScope")}
           </div>
           <MenuRadioGroup
@@ -797,7 +808,7 @@ function ActivityScopeMenu({
                     ? resolveThreadProjectLabel(projectById.get(option.projectId))
                     : "Synara"}
                 </span>
-                <span className="ml-2 shrink-0 tabular-nums text-muted-foreground/60">
+                <span className="ml-2 shrink-0 tabular-nums text-[var(--color-text-foreground-tertiary)]">
                   {option.threadCount}
                 </span>
               </MenuRadioItem>
@@ -841,7 +852,7 @@ function ActivityFilterMenu({
       />
       <ComposerPickerMenuPopup align="end" side="bottom" className="min-w-44">
         <MenuGroup>
-          <div className="px-2 py-1 sm:text-ui leading-snug font-medium text-muted-foreground">
+          <div className="px-2 py-1 sm:text-ui leading-snug font-medium text-[var(--color-text-foreground-tertiary)]">
             {t("workspace:groupBy")}
           </div>
           <MenuRadioGroup
@@ -1419,7 +1430,7 @@ export function SidebarActivityView({
             <button
               type="button"
               className={cn(
-                "flex h-6 w-full cursor-pointer items-center rounded-lg pr-2 pl-7.5 text-left text-ui-sm text-muted-foreground/70 hover:text-foreground",
+                "flex h-6 w-full cursor-pointer items-center rounded-lg pr-2 pl-7.5 text-left text-ui-sm text-[var(--color-text-foreground-tertiary)] hover:text-foreground",
                 SIDEBAR_ROW_FOCUS_CLASS_NAME,
               )}
               onClick={() =>

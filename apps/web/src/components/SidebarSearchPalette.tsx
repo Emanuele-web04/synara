@@ -792,7 +792,7 @@ export function SidebarSearchPalette(props: SidebarSearchPaletteProps) {
           />
         ) : props.mode === "import" ? (
           <div className="flex flex-col overflow-hidden">
-            <div className="border-b border-border/70 px-4 py-3">
+            <div className="border-b border-border px-4 py-3">
               <div className="flex items-start gap-3">
                 <Button
                   size="icon"
@@ -1154,11 +1154,11 @@ export function SidebarSearchPalette(props: SidebarSearchPaletteProps) {
                             </div>
                             {matchContext ? (
                               <div className="flex items-start gap-3">
-                                <div className="min-w-0 flex-1 line-clamp-1 text-ui-meta leading-4 text-muted-foreground/78">
+                                <div className="min-w-0 flex-1 line-clamp-1 text-ui-meta leading-4 text-[var(--color-text-foreground-tertiary)]">
                                   <HighlightedText text={matchContext} query={query} />
                                 </div>
                                 {matchLabel ? (
-                                  <span className="shrink-0 text-ui-meta leading-4 text-muted-foreground/58">
+                                  <span className="shrink-0 text-ui-meta leading-4 text-[var(--color-text-foreground-tertiary)]">
                                     {matchLabel}
                                   </span>
                                 ) : null}
