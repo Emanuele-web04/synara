@@ -580,7 +580,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
             ? null
             : resolveComposerTraitStatusLabel(currentTraitSelection, t)
         }
-        effortLevels={effortBarsLadder?.levels}
+        hasTrailingEffortBars={effortBarsLadder !== null}
         contextWindowLabel={activeProvider === "claudeAgent" ? props.contextWindowLabel : null}
         showsFastBadge={showsComposerFastModeBadge(currentTraitSelection)}
         showsUltrafastBadge={currentTraitSelection.ultrafastModeEnabled}

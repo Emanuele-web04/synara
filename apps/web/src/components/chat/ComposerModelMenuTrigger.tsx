@@ -24,7 +24,6 @@ import {
 } from "./composerPickerStyles";
 import { getProviderIconClassName } from "./ProviderModelPicker";
 import { useTranslation } from "~/i18n";
-import type { ComposerOrderedEffortLadder } from "./composerTraits";
 
 // Effort and context window ("High", "1M") share one muted tone after the model name.
 const TRIGGER_TRAIT_LABEL_CLASS_NAME = cn("shrink-0", COMPOSER_MUTED_ACCENT_TEXT_CLASS_NAME);
@@ -41,7 +40,7 @@ export function ComposerModelMenuTrigger(props: {
   accountAccentColor?: string | undefined;
   modelLabel: string;
   statusLabel: string | null;
-  effortLevels?: ComposerOrderedEffortLadder["levels"] | undefined;
+  hasTrailingEffortBars?: boolean | undefined;
   contextWindowLabel?: string | null | undefined;
   showsFastBadge: boolean;
   /** Codex Ultrafast is on; its stacked bolt replaces the Fast badge. */
@@ -69,7 +68,6 @@ export function ComposerModelMenuTrigger(props: {
   const liveLabel = {
     modelLabel: props.modelLabel,
     statusLabel: props.statusLabel,
-    effortLevels: props.effortLevels,
     contextWindowLabel: props.contextWindowLabel,
     showsFastBadge: props.showsFastBadge,
     showsUltrafastBadge: props.showsUltrafastBadge ?? false,
@@ -101,9 +99,8 @@ export function ComposerModelMenuTrigger(props: {
       variant="chrome"
       disabled={props.disabled ?? false}
       className={cn(
-        "min-w-0 max-w-full shrink justify-start gap-1.5 whitespace-nowrap [&_svg]:mx-0",
-        // Effort bars follow the label like one more word, so the trailing padding goes.
-        props.effortLevels ? "ps-2 pe-0.5 sm:ps-2.5" : "px-2 sm:px-2.5",
+        "min-w-0 max-w-full shrink justify-start gap-1.5 whitespace-nowrap px-2 sm:px-2.5 [&_svg]:mx-0",
+        props.hasTrailingEffortBars && "pe-1 sm:pe-1",
         COMPOSER_PICKER_TRIGGER_TEXT_CLASS_NAME,
         COMPOSER_TOOLBAR_CAPSULE_HOVER_CLASS_NAME,
       )}

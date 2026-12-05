@@ -146,7 +146,7 @@ export function ComposerEffortBars(props: ComposerEffortBarsProps) {
             onPointerMove={handlePointerMove}
             onPointerLeave={handlePointerLeave}
             className={cn(
-              "-ms-2 me-1 inline-flex h-7 shrink-0 cursor-default items-stretch rounded-md px-0.5 outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--color-border-focus)]/60",
+              "-ms-[8.5px] -me-[3.5px] inline-flex h-7 shrink-0 cursor-default items-stretch rounded-md px-0.5 outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--color-border-focus)]/60",
               COMPOSER_MUTED_ACCENT_TEXT_CLASS_NAME,
             )}
           />

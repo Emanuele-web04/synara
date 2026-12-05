@@ -56,7 +56,12 @@ function Harness(props: { showEffortBars?: boolean }) {
   });
   return (
     <div>
-      <div data-testid="composer-scroll-region">
+      {/* Like the composer footer's actions cluster: end-anchored, one gap between controls,
+          so a longer effort name grows the trigger toward the start. */}
+      <div
+        data-testid="composer-scroll-region"
+        className="flex w-96 items-center justify-end gap-2"
+      >
         <ComposerModelPicker
           provider="codex"
           model={(selectedModel ?? GPT_5_5) as ModelSlug}
@@ -69,6 +74,7 @@ function Harness(props: { showEffortBars?: boolean }) {
           onPromptChange={(next) => setPrompt(THREAD_ID, next)}
           {...(props.showEffortBars === undefined ? {} : { showEffortBars: props.showEffortBars })}
         />
+        <button type="button" aria-label="Next control" className="size-7 rounded-full" />
       </div>
     </div>
   );
@@ -165,6 +171,23 @@ describe("ComposerEffortBars", () => {
         expect(rect.height).toBeGreaterThanOrEqual(28);
         expect(rect.width).toBeGreaterThanOrEqual(6);
       }
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("spaces the effort name, the bars and the next control one cluster gap apart", async () => {
+    const screen = await mountBars(GPT_5_5, { reasoningEffort: "medium" });
+    try {
+      const label = document.createRange();
+      label.selectNodeContents(modelTrigger().getByText("Medium", { exact: true }).element());
+      const visibleBars = bars().map((bar) =>
+        bar.querySelector(".bg-current")!.getBoundingClientRect(),
+      );
+      const next = page.getByRole("button", { name: "Next control" }).element();
+      // The harness cluster uses gap-2 (8px), like the composer footer.
+      expect(visibleBars[0]!.left - label.getBoundingClientRect().right).toBeCloseTo(8, 0);
+      expect(next.getBoundingClientRect().left - visibleBars.at(-1)!.right).toBeCloseTo(8, 0);
     } finally {
       await screen.unmount();
     }
