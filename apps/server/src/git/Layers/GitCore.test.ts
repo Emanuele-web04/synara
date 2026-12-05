@@ -6285,6 +6285,8 @@ it.layer(TestLayer)("git integration", (it) => {
         yield* writeTextFile(path.join(tmp, "src", "a.ts"), "tracked\n");
         yield* git(tmp, ["add", "."]);
         yield* git(tmp, ["commit", "-m", "add src"]);
+        yield* writeTextFile(path.join(tmp, "src", "a.ts"), "modified\n");
+        yield* git(tmp, ["add", "src/a.ts"]);
         yield* Effect.promise(() => fs.rm(path.join(tmp, "src"), { recursive: true, force: true }));
         yield* writeTextFile(path.join(tmp, "src"), "untracked\n");
 
@@ -6292,8 +6294,9 @@ it.layer(TestLayer)("git integration", (it) => {
 
         expect(existsSync(path.join(tmp, "src"))).toBe(false);
         expect(existsSync(path.join(tmp, "src", "a.ts"))).toBe(false);
-        // The tracked file under the old directory stays deleted; nothing else changes.
-        expect(yield* git(tmp, ["status", "--porcelain"])).toBe("D src/a.ts");
+        // Only the untracked file is removed; the staged change stays in the index
+        // and its working-tree deletion is untouched.
+        expect(yield* git(tmp, ["status", "--porcelain"])).toBe("MD src/a.ts");
       }),
     );
 

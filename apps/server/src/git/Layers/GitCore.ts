@@ -423,6 +423,18 @@ function parseTreeEntryMode(stdout: string): string | undefined {
 }
 
 /**
+ * Whether `git ls-files -z --stage` output has an entry for exactly this path.
+ * A directory pathspec also lists descendants, so the exact path must be
+ * compared rather than trusting the command's exit code.
+ */
+function hasExactIndexEntry(stdout: string, filePath: string): boolean {
+  return stdout.split("\0").some((entry) => {
+    const tabIndex = entry.indexOf("\t");
+    return tabIndex !== -1 && entry.slice(tabIndex + 1) === filePath;
+  });
+}
+
+/**
  * `git diff --cached --name-status -z -M` prints `R<score>\0<old>\0<new>\0` for
  * a rename and `<status>\0<path>\0` otherwise. Map each rename target to the
  * path it came from so discarding the target also handles its source.
@@ -5410,14 +5422,16 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             continue;
           }
 
-          const trackedInIndex = yield* executeGit(
-            "GitCore.discardFiles.indexFile",
-            cwd,
-            ["ls-files", "--error-unmatch", "--", literal],
-            { allowNonZeroExit: true },
-          ).pipe(Effect.map((result) => result.code === 0));
+          const indexEntries = yield* runGitStdout("GitCore.discardFiles.indexEntries", cwd, [
+            "ls-files",
+            "-z",
+            "--stage",
+            "--",
+            literal,
+          ]);
+          const exactInIndex = hasExactIndexEntry(indexEntries, filePath);
 
-          if (trackedInIndex) {
+          if (exactInIndex) {
             // A path that only exists in the index was added; unstage it first so the
             // working-tree copy is untracked, then remove that copy. `-f` also
             // unstages a gitlink whose checkout differs from the recorded commit.
