@@ -80,6 +80,7 @@ interface TokenHourRow {
   /** The agy conversation of an Antigravity thread, from its resume cursor. */
   readonly conversationId?: string | null;
   readonly archivedAntigravityDigest?: string | null;
+  readonly hasLegacyAntigravityArchive?: number;
 }
 
 interface TurnHourRow {
@@ -805,7 +806,8 @@ export const makeUsageAnalyticsQuery = (
           r.cache_write_tokens AS cache_write_tokens,
           r.split_cache_tokens AS split_cache_tokens,
           agy.conversation_id AS conversation_id,
-          NULL AS archived_antigravity_digest
+          NULL AS archived_antigravity_digest,
+          0 AS is_archived
         FROM token_delta_rows r
         JOIN projection_threads t ON t.thread_id = r.thread_id
         LEFT JOIN agy_conversations agy ON agy.thread_id = r.thread_id
@@ -824,7 +826,8 @@ export const makeUsageAnalyticsQuery = (
           NULL,
           NULL,
           NULL,
-          d.antigravity_session_digest
+          d.antigravity_session_digest,
+          1
         FROM profile_stats_deleted_tokens d
         LEFT JOIN profile_stats_deleted_threads dt ON dt.thread_id = d.thread_id
         WHERE d.created_at >= ${window.from}
@@ -833,7 +836,7 @@ export const makeUsageAnalyticsQuery = (
         UNION ALL
         SELECT
           d.created_at, d.dispatch_origin, d.provider, d.model, d.project_id, d.tokens,
-          0, NULL, NULL, NULL, NULL, d.antigravity_session_digest
+          0, NULL, NULL, NULL, NULL, d.antigravity_session_digest, 1
         FROM usage_analytics_deleted_tokens d
         WHERE d.created_at >= ${window.from} AND d.created_at < ${window.to}
       )
@@ -853,7 +856,9 @@ export const makeUsageAnalyticsQuery = (
         SUM(CASE WHEN r.output_tokens IS NOT NULL THEN COALESCE(r.cache_write_tokens, 0) ELSE 0 END)
           AS cacheWriteTokens,
         r.conversation_id AS conversationId,
-        r.archived_antigravity_digest AS archivedAntigravityDigest
+        r.archived_antigravity_digest AS archivedAntigravityDigest,
+        MAX(CASE WHEN r.is_archived = 1 AND r.provider = 'antigravity'
+          AND r.archived_antigravity_digest IS NULL THEN 1 ELSE 0 END) AS hasLegacyAntigravityArchive
       FROM analytics_token_rows r
       ${realProjectJoin("r.project_id")}
       GROUP BY hour, r.origin, r.provider, r.model, p.project_id, p.title, r.conversation_id, r.archived_antigravity_digest
@@ -1074,11 +1079,18 @@ export const makeUsageAnalyticsQuery = (
           const archivedDigests = new Set(
             rows.tokenRows.map((row) => row.archivedAntigravityDigest).filter(Boolean),
           );
+          // A legacy archive has no session association. In that window keep
+          // Synara's historical counts instead of guessing which files overlap.
+          const hasLegacyArchive = rows.tokenRows.some(
+            (row) => row.hasLegacyAntigravityArchive === 1,
+          );
           const others = scan.files.filter((_, index) => {
             const id = scan.sessionIds?.[index];
             return (
               !id ||
-              (!conversationIds.has(id) && !archivedDigests.has(antigravitySessionDigest(id)))
+              (!hasLegacyArchive &&
+                !conversationIds.has(id) &&
+                !archivedDigests.has(antigravitySessionDigest(id)))
             );
           });
           const fromScan = buildTranscriptRows({

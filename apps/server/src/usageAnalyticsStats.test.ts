@@ -714,30 +714,33 @@ describe("UsageAnalyticsQuery with agy's own records", () => {
     expect(agyTotals(result)).toEqual({ tokens: 1_300, turns: 1, estimatedUsd: 0 });
   });
 
-  it("counts an archived Antigravity conversation only once on this Mac", async () => {
-    const result = await runTest(
-      Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        yield* sql`
+  it.each([antigravitySessionDigest("conv-1"), null])(
+    "counts an archived Antigravity conversation only once on this Mac (archive digest %s)",
+    async (digest) => {
+      const result = await runTest(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`
           INSERT INTO profile_stats_deleted_tokens
             (thread_id, created_at, provider, model, tokens, antigravity_session_digest)
           VALUES (
             'purged-thread', '2026-09-30T10:00:00.000Z', 'antigravity', 'gemini-4-neon',
-            800, ${antigravitySessionDigest("conv-1")}
+            800, ${digest}
           )
         `;
-        const query = yield* makeUsageAnalyticsQuery({
-          pricing: PRICING,
-          sessionFiles: {
-            scan: async () => ({ files: [CONVERSATION], sessionIds: ["conv-1"] }),
-          },
-        });
-        return yield* query.getUsageAnalytics({ ...WINDOW, scope: "mac" });
-      }),
-    );
+          const query = yield* makeUsageAnalyticsQuery({
+            pricing: PRICING,
+            sessionFiles: {
+              scan: async () => ({ files: [CONVERSATION], sessionIds: ["conv-1"] }),
+            },
+          });
+          return yield* query.getUsageAnalytics({ ...WINDOW, scope: "mac" });
+        }),
+      );
 
-    expect(agyTotals(result).tokens).toBe(800);
-  });
+      expect(agyTotals(result).tokens).toBe(800);
+    },
+  );
 
   it("adds agy's own sessions on this Mac to Synara's Antigravity chats", async () => {
     const terminalTurn: TranscriptRecord = {

@@ -939,8 +939,9 @@ Synara did not start, such as ones run in a terminal. agy reports no cost, so to
 Google's API list prices (LiteLLM) and shown as estimated; a model without a list price shows
 **No price** in the Cost view. The database format is agy's own and undocumented; a format Synara
 cannot read leaves Synara's own figures in place. When Synara purges a chat, its archived usage
-keeps only a local digest to avoid counting the same agy conversation twice. Older archives
-without that association keep their existing totals.
+keeps only a local digest to avoid counting the same agy conversation twice. For date ranges
+with older archives that lack this association, This Mac keeps Synara's Antigravity counts and
+omits additional standalone agy sessions to avoid counting the same work twice.
 
 On macOS, managed Claude accounts keep the system home and username for Keychain access.
 Separate `CLAUDE_CONFIG_DIR` and `CLAUDE_SECURESTORAGE_CONFIG_DIR` values isolate each account;
