@@ -27,6 +27,10 @@ export function resolveAndPersistPreferredEditor(
   return editor ?? null;
 }
 
+export function persistPreferredEditor(editor: EditorId): void {
+  setLocalStorageItem(LAST_EDITOR_KEY, editor, EditorId);
+}
+
 export async function openInPreferredEditor(api: NativeApi, targetPath: string): Promise<EditorId> {
   const { availableEditors } = await api.server.getConfig();
   const editor = resolveAndPersistPreferredEditor(availableEditors);
