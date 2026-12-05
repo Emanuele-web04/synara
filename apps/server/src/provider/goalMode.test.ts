@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  activeSynaraManagedThreadGoal,
   activeThreadGoal,
   providerGoalPromptOverheadChars,
   withProviderGoalPrompt,
@@ -54,5 +55,22 @@ describe("provider thread goal prompt", () => {
     expect(activeThreadGoal({ goal, goalPausedAt: null })).toBe(goal);
     expect(activeThreadGoal({ goal, goalPausedAt: "2026-08-13T10:00:00.000Z" })).toBeUndefined();
     expect(activeThreadGoal({ goalPausedAt: null })).toBeUndefined();
+  });
+
+  it("withholds Synara-managed injection for Devin native goals", () => {
+    const thread = {
+      goal: "Ship the feature",
+      goalPausedAt: null,
+      modelSelection: { provider: "devin" },
+    };
+
+    expect(activeThreadGoal(thread)).toBe("Ship the feature");
+    expect(activeSynaraManagedThreadGoal(thread)).toBeUndefined();
+    expect(
+      activeSynaraManagedThreadGoal({
+        ...thread,
+        modelSelection: { provider: "codex" },
+      }),
+    ).toBe("Ship the feature");
   });
 });

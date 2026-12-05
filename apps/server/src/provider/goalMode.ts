@@ -22,6 +22,25 @@ export function activeThreadGoal(thread: {
   return thread.goalPausedAt == null ? thread.goal : undefined;
 }
 
+/**
+ * Devin owns persistent goals natively (`/goal [objective|resume|clear]`).
+ * Synara still stores the objective for its composer skin, but must not also
+ * inject or loop its provider-independent goal implementation for those threads.
+ */
+export function usesProviderNativeThreadGoal(thread: {
+  readonly modelSelection?: { readonly provider?: string | undefined } | undefined;
+}): boolean {
+  return thread.modelSelection?.provider === "devin";
+}
+
+export function activeSynaraManagedThreadGoal(thread: {
+  readonly goal?: string | undefined;
+  readonly goalPausedAt?: string | null | undefined;
+  readonly modelSelection?: { readonly provider?: string | undefined } | undefined;
+}): string | undefined {
+  return usesProviderNativeThreadGoal(thread) ? undefined : activeThreadGoal(thread);
+}
+
 function buildProviderGoalPrompt(goal: string | undefined): string | null {
   const objective = goal?.trim();
   if (!objective) {

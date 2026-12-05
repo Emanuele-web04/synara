@@ -344,7 +344,7 @@ describe("composerSlashCommands", () => {
     expect(buildReviewPrompt({ target: "base-branch" })).toContain("base branch");
   });
 
-  it("keeps Synara-owned Devin commands and yields /goal to Devin", () => {
+  it("keeps Synara-owned Devin commands and the app-owned Devin goal skin", () => {
     const availableCommands = getAvailableComposerSlashCommands({
       provider: "devin",
       supportsFastSlashCommand: true,
@@ -368,7 +368,7 @@ describe("composerSlashCommands", () => {
         "normal",
       ]),
     );
-    expect(availableCommands).not.toContain("goal");
+    expect(availableCommands).toContain("goal");
     const availableCommandSet = new Set(availableCommands);
     expect(
       shouldHideProviderNativeCommandFromComposerMenu("devin", "compact", {
@@ -379,7 +379,7 @@ describe("composerSlashCommands", () => {
       shouldHideProviderNativeCommandFromComposerMenu("devin", "goal", {
         availableAppCommands: availableCommandSet,
       }),
-    ).toBe(false);
+    ).toBe(true);
   });
 
   it("limits Ask/Normal/Smart/Context app commands to Devin", () => {
@@ -394,7 +394,7 @@ describe("composerSlashCommands", () => {
     };
     const devinCommands = getAvailableComposerSlashCommands({ ...input, provider: "devin" });
     expect(devinCommands).toEqual(expect.arrayContaining(["ask", "normal", "smart", "context"]));
-    expect(devinCommands).not.toContain("goal");
+    expect(devinCommands).toContain("goal");
     for (const provider of ["codex", "opencode", "claudeAgent"] as const) {
       const commands = getAvailableComposerSlashCommands({ ...input, provider });
       expect(commands).not.toContain("ask");

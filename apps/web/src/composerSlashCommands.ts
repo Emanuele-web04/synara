@@ -125,9 +125,9 @@ function shouldKeepBuiltInSlashCommandDespiteNativeCollision(
     return true;
   }
   if (command === "goal") {
-    // Devin owns persistent goals natively. Everywhere else, Synara's goal
-    // projection and resume loop must win over a provider-native collision.
-    return provider !== "devin";
+    // Synara owns the composer/durable goal skin everywhere. For Devin the
+    // execution is forwarded verbatim to the provider-native /goal command.
+    return true;
   }
   if (provider === "devin") {
     // These commands are provider-native in Devin but owned by Synara's
@@ -174,7 +174,7 @@ export function shouldHideProviderNativeCommandFromComposerMenu(
     (normalizedCommand === "export" && appCommandIsAvailable) ||
     (normalizedCommand === "feedback" && appCommandIsAvailable) ||
     (normalizedCommand === "fork" && appCommandIsAvailable) ||
-    (normalizedCommand === "goal" && appCommandIsAvailable && provider !== "devin") ||
+    (normalizedCommand === "goal" && appCommandIsAvailable) ||
     (normalizedCommand === "rename" && appCommandIsAvailable) ||
     (providerUsesAppOwnedReviewSlashCommand(provider) && normalizedCommand === "review")
   );
@@ -588,7 +588,7 @@ export function getAvailableComposerSlashCommands(input: {
           "subagents",
           "computer-use",
           ...(input.canOfferExportCommand ? (["export"] as const) : []),
-          ...(input.provider === "devin" ? [] : (["goal"] as const)),
+          "goal",
           "rename",
           "feedback",
           "automation",

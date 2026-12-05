@@ -139,11 +139,12 @@ import {
   withProviderDebugModePrompt,
 } from "../../provider/debugMode.ts";
 import {
-  activeThreadGoal,
+  activeSynaraManagedThreadGoal,
   buildGoalContinuationInput,
   providerGoalPromptOverheadChars,
   withProviderGoalPrompt,
 } from "../../provider/goalMode.ts";
+import { isVerbatimDevinNativeCommandPrompt } from "../../provider/nativeSlashCommand.ts";
 import {
   appendThreadMentionContextBlocks,
   resolveThreadMentionPromptProjection,
@@ -900,7 +901,7 @@ function canContinueGoalPursuit(
     !isExpiredSidechat(thread) &&
     thread.parentThreadId == null &&
     thread.interactionMode !== "plan" &&
-    Boolean(activeThreadGoal(thread)?.trim()) &&
+    Boolean(activeSynaraManagedThreadGoal(thread)?.trim()) &&
     thread.goalPausedAt == null &&
     thread.usageLimitRecovery == null &&
     (thread.goalStartedAt ?? null) === goalStartedAt
@@ -3764,7 +3765,9 @@ const make = Effect.gen(function* () {
       .filter((block) => block.trim().length > 0)
       .join("\n\n");
     const debugPromptOverheadChars = debugModePromptOverheadChars(input.interactionMode);
-    const goalPromptOverheadChars = providerGoalPromptOverheadChars(activeThreadGoal(thread));
+    const goalPromptOverheadChars = providerGoalPromptOverheadChars(
+      activeSynaraManagedThreadGoal(thread),
+    );
     const providerPromptOverheadChars = debugPromptOverheadChars + goalPromptOverheadChars;
     const computerInvocation =
       input.dispatchOrigin === "user" ? parseComputerInvocation(input.messageText) : null;
@@ -3873,7 +3876,7 @@ const make = Effect.gen(function* () {
         : messageText;
       const composedSteerInput = withProviderThreadStatePrompts({
         interactionMode: input.interactionMode,
-        goal: activeThreadGoal(thread),
+        goal: activeSynaraManagedThreadGoal(thread),
         text: normalizeSkillMentionTextForProvider({
           provider: steerProvider,
           messageText: appendAppSnapPromptContext(
@@ -4170,7 +4173,7 @@ const make = Effect.gen(function* () {
       providerPromptOverheadChars > 0 &&
       withProviderThreadStatePrompts({
         interactionMode: input.interactionMode,
-        goal: activeThreadGoal(thread),
+        goal: activeSynaraManagedThreadGoal(thread),
         text: bootstrapBudgetMessageText,
       }).length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS
     ) {
@@ -4369,15 +4372,16 @@ const make = Effect.gen(function* () {
     const finalizeProviderInput = (bootstrap: BootstrapContextSelection | null) => {
       // Native control commands must remain the first token in every mode.
       if (
-        selectedProvider === "claudeAgent" &&
-        /^\/compact(?:\s|$)/.test(input.messageText.trim())
+        (selectedProvider === "claudeAgent" &&
+          /^\/compact(?:\s|$)/.test(input.messageText.trim())) ||
+        (selectedProvider === "devin" && isVerbatimDevinNativeCommandPrompt(input.messageText))
       ) {
         return input.messageText.trim();
       }
       const withMentionContext = `${composeProviderInput(bootstrap)}${mentionContextSuffix}`;
       const promptWithoutSkills = withProviderThreadStatePrompts({
         interactionMode: input.interactionMode,
-        goal: activeThreadGoal(thread),
+        goal: activeSynaraManagedThreadGoal(thread),
         text: withMentionContext,
       });
       const skillInlineText =
@@ -4406,7 +4410,7 @@ const make = Effect.gen(function* () {
       return toNonEmptyProviderInput(
         withProviderThreadStatePrompts({
           interactionMode: input.interactionMode,
-          goal: activeThreadGoal(thread),
+          goal: activeSynaraManagedThreadGoal(thread),
           text: normalizeSkillMentionTextForProvider({
             provider: selectedProvider as ProviderKind,
             messageText: appendAppSnapPromptContext(
@@ -6787,7 +6791,7 @@ const make = Effect.gen(function* () {
     );
     if (
       !thread ||
-      !activeThreadGoal(thread)?.trim() ||
+      !activeSynaraManagedThreadGoal(thread)?.trim() ||
       thread.goalPausedAt != null ||
       (thread.goalStartedAt ?? null) !== input.expectedGoalStartedAt
     ) {
@@ -9323,7 +9327,7 @@ const make = Effect.gen(function* () {
             thread &&
             !isExpiredSidechat(thread) &&
             thread.parentThreadId == null &&
-            activeThreadGoal(thread)?.trim() &&
+            activeSynaraManagedThreadGoal(thread)?.trim() &&
             thread.goalPausedAt == null
           ) {
             yield* orchestrationEngine.dispatch({
@@ -11545,7 +11549,7 @@ const make = Effect.gen(function* () {
           thread.archivedAt == null &&
           !isExpiredSidechat(thread) &&
           thread.parentThreadId == null &&
-          Boolean(activeThreadGoal(thread)?.trim()) &&
+          Boolean(activeSynaraManagedThreadGoal(thread)?.trim()) &&
           thread.goalPausedAt == null,
       ),
       (thread) =>

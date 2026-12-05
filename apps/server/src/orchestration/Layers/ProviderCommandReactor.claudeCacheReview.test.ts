@@ -4282,4 +4282,32 @@ describe("ProviderCommandReactor", () => {
     ).toBe(events.at(-1)!.sequence);
     expect(harness.sendTurn).not.toHaveBeenCalled();
   });
+
+  it("keeps Devin native goal commands verbatim and disables Synara goal injection", async () => {
+    const harness = await createHarness({
+      threadModelSelection: { provider: "devin", model: "swe-2-1-medium" },
+    });
+
+    await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.meta.update",
+        commandId: CommandId.makeUnsafe("cmd-devin-native-goal-meta"),
+        threadId: ThreadId.makeUnsafe("thread-1"),
+        goal: "Ship the native goal",
+        goalStartBehavior: "defer",
+      }),
+    );
+    await harness.drain();
+    expect(harness.sendTurn).not.toHaveBeenCalled();
+
+    await dispatchHarnessUserTurn(harness, {
+      messageId: "devin-native-goal-command",
+      text: "/goal Ship the native goal",
+      createdAt: new Date().toISOString(),
+    });
+    await waitFor(() => harness.sendTurn.mock.calls.length === 1);
+    await harness.drain();
+
+    expect(harness.sendTurn.mock.calls[0]?.[0].input).toBe("/goal Ship the native goal");
+  });
 });

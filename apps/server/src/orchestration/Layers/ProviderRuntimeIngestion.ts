@@ -71,7 +71,7 @@ import { parseCheckpointFilesFromUnifiedDiff } from "../../checkpointing/Diffs.t
 import { ProviderService } from "../../provider/Services/ProviderService.ts";
 import { ComputerService } from "../../computer/Services/ComputerService.ts";
 import { DeviceService } from "../../device/Services/DeviceService.ts";
-import { activeThreadGoal } from "../../provider/goalMode.ts";
+import { activeSynaraManagedThreadGoal } from "../../provider/goalMode.ts";
 import {
   classifyTerminalTurnApplicability,
   isStartedTurnApplicable,
@@ -3321,7 +3321,7 @@ const make = Effect.gen(function* () {
               settledThread.archivedAt == null &&
               !isExpiredSidechat(settledThread) &&
               settledThread.parentThreadId == null &&
-              Boolean(activeThreadGoal(settledThread)?.trim()) &&
+              Boolean(activeSynaraManagedThreadGoal(settledThread)?.trim()) &&
               settledThread.goalPausedAt == null
             ) {
               if (event.type === "turn.completed" && runtimeTurnState(event) === "completed") {
@@ -3917,7 +3917,7 @@ const make = Effect.gen(function* () {
             );
             if (
               failedThread &&
-              activeThreadGoal(failedThread)?.trim() &&
+              activeSynaraManagedThreadGoal(failedThread)?.trim() &&
               failedThread.goalPausedAt == null
             ) {
               yield* orchestrationEngine.dispatch({

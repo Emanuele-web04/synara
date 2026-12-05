@@ -354,11 +354,61 @@ export function useComposerSlashCommands(input: {
     [activeThread, isServerThread, t],
   );
 
+  const queueDevinNativeGoalTurn = useCallback(
+    async (commandText: string): Promise<boolean> => {
+      const api = readNativeApi();
+      if (!api || !activeThread || !isServerThread) {
+        return false;
+      }
+      try {
+        await api.orchestration.dispatchCommand({
+          type: "thread.turn.start",
+          commandId: newCommandId(),
+          threadId: activeThread.id,
+          message: {
+            messageId: newMessageId(),
+            role: "user",
+            text: commandText,
+            attachments: [],
+          },
+          modelSelection: selectedModelSelection,
+          dispatchMode: "queue",
+          runtimeMode,
+          interactionMode,
+          createdAt: new Date().toISOString(),
+        });
+        return true;
+      } catch (error) {
+        toastManager.add({
+          type: "error",
+          title: t("common:couldNotUpdateThreadGoal"),
+          description:
+            error instanceof Error
+              ? error.message
+              : t("common:anErrorOccurredWhileUpdatingTheGoal"),
+        });
+        return false;
+      }
+    },
+    [activeThread, interactionMode, isServerThread, runtimeMode, selectedModelSelection, t],
+  );
+
   const clearThreadGoal = useCallback(async () => {
-    if (await persistThreadGoal("")) {
-      toastManager.add({ type: "success", title: t("common:threadGoalCleared") });
+    const useNativeDevinGoal = activeThread?.modelSelection.provider === "devin" && isServerThread;
+    const previousGoal = activeThread?.goal ?? "";
+    if (
+      !(await persistThreadGoal("", useNativeDevinGoal ? { startBehavior: "defer" } : undefined))
+    ) {
+      return;
     }
-  }, [persistThreadGoal, t]);
+    if (useNativeDevinGoal && activeThread && !(await queueDevinNativeGoalTurn("/goal clear"))) {
+      await dispatchThreadGoal(activeThread.id, previousGoal, { startBehavior: "defer" }).catch(
+        () => undefined,
+      );
+      return;
+    }
+    toastManager.add({ type: "success", title: t("common:threadGoalCleared") });
+  }, [activeThread, isServerThread, persistThreadGoal, queueDevinNativeGoalTurn, t]);
 
   const setThreadGoalPaused = useCallback(
     async (paused: boolean): Promise<boolean> => {
@@ -367,7 +417,6 @@ export function useComposerSlashCommands(input: {
       }
       try {
         await dispatchThreadGoalPaused(activeThread.id, paused);
-        return true;
       } catch (error) {
         toastManager.add({
           type: "error",
@@ -381,8 +430,16 @@ export function useComposerSlashCommands(input: {
         });
         return false;
       }
+      if (activeThread.modelSelection.provider === "devin" && !paused) {
+        if (await queueDevinNativeGoalTurn("/goal resume")) {
+          return true;
+        }
+        await dispatchThreadGoalPaused(activeThread.id, true).catch(() => undefined);
+        return false;
+      }
+      return true;
     },
-    [activeThread, isServerThread, t],
+    [activeThread, isServerThread, queueDevinNativeGoalTurn, t],
   );
 
   const runGoalSlashCommand = useCallback(
@@ -406,6 +463,36 @@ export function useComposerSlashCommands(input: {
           }),
         });
         return;
+      }
+      if (activeThread && activeThread.modelSelection.provider === "devin" && isServerThread) {
+        const previousGoal = activeThread.goal ?? "";
+        const rollbackGoal = async () => {
+          await dispatchThreadGoal(activeThread.id, previousGoal, { startBehavior: "defer" }).catch(
+            () => undefined,
+          );
+        };
+        if (action.action === "clear") {
+          await clearThreadGoal();
+          return;
+        }
+        if (action.action === "pause") {
+          if (await setThreadGoalPaused(true)) {
+            toastManager.add({ type: "success", title: t("common:threadGoalPaused") });
+          }
+          return;
+        }
+        if (action.action === "resume") {
+          if (await setThreadGoalPaused(false)) {
+            toastManager.add({ type: "success", title: t("common:threadGoalResumed") });
+          }
+          return;
+        }
+        if (action.action === "set") {
+          if (!(await persistThreadGoal(action.goal, { startBehavior: "defer" }))) return;
+          if (!(await queueDevinNativeGoalTurn(`/goal ${action.goal}`))) await rollbackGoal();
+          else toastManager.add({ type: "success", title: t("common:threadGoalUpdated") });
+          return;
+        }
       }
       if (action.action === "clear") {
         await clearThreadGoal();
@@ -432,10 +519,13 @@ export function useComposerSlashCommands(input: {
       }
     },
     [
-      activeThread?.goal,
+      activeThread,
       clearThreadGoal,
       editorActions,
+      isServerThread,
       persistThreadGoal,
+      queueDevinNativeGoalTurn,
+      selectedProvider,
       setThreadGoalPaused,
       t,
       formatLocale,
