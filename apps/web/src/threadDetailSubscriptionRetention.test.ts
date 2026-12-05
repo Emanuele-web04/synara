@@ -68,6 +68,22 @@ describe("threadDetailSubscriptionRetention", () => {
     expect(getRetainedThreadDetailIdsSnapshot()).toEqual([threadId]);
   });
 
+  it("drops unused cold prewarms but retains a thread that the user opened", () => {
+    const unused = ThreadId.makeUnsafe("unused");
+    const opened = ThreadId.makeUnsafe("opened");
+    registerIdleSidebarThread(unused);
+    registerIdleSidebarThread(opened);
+    const releaseUnused = retainThreadDetailSubscription(unused, { speculative: true });
+    const releasePrewarm = retainThreadDetailSubscription(opened, { speculative: true });
+    const releaseOpen = retainThreadDetailSubscription(opened);
+
+    releaseUnused();
+    releaseOpen();
+    releasePrewarm();
+
+    expect(getRetainedThreadDetailIdsSnapshot()).toEqual([opened]);
+  });
+
   it("makes each retain handle idempotent so one caller cannot release another lease", () => {
     vi.useFakeTimers();
     const threadId = ThreadId.makeUnsafe("thread-idempotent");

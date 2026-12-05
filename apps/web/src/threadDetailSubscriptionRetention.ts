@@ -22,6 +22,7 @@ export const MAX_CACHED_THREAD_DETAIL_SUBSCRIPTIONS = 12;
 
 type RetainedThreadEntry = {
   refCount: number;
+  speculativeOnly: boolean;
   lastAccessedAt: number;
   lastAccessedSeq: number;
   evictionTimeout: ReturnType<typeof setTimeout> | null;
@@ -310,7 +311,10 @@ useStore.subscribe((current, previous) => {
   reconcileRetentionEntries();
 });
 
-export function retainThreadDetailSubscription(threadId: ThreadId): () => void {
+export function retainThreadDetailSubscription(
+  threadId: ThreadId,
+  options?: { readonly speculative?: boolean },
+): () => void {
   let released = false;
   const release = () => {
     if (released) return;
@@ -321,6 +325,7 @@ export function retainThreadDetailSubscription(threadId: ThreadId): () => void {
   if (existing) {
     clearEvictionTimeout(existing);
     existing.refCount += 1;
+    if (!options?.speculative) existing.speculativeOnly = false;
     existing.lastAccessedAt = Date.now();
     existing.lastAccessedSeq = nextAccessSeq += 1;
     // Promote re-accessed threads to the front of the MRU snapshot so they
@@ -333,6 +338,7 @@ export function retainThreadDetailSubscription(threadId: ThreadId): () => void {
 
   retainedThreadEntries.set(threadId, {
     refCount: 1,
+    speculativeOnly: options?.speculative === true,
     lastAccessedAt: Date.now(),
     lastAccessedSeq: (nextAccessSeq += 1),
     evictionTimeout: null,
@@ -351,11 +357,16 @@ export function releaseThreadDetailSubscription(threadId: ThreadId): void {
 
   entry.refCount = Math.max(0, entry.refCount - 1);
   entry.lastAccessedAt = Date.now();
-  entry.lastAccessedSeq = nextAccessSeq += 1;
   if (entry.refCount > 0) {
     return;
   }
 
+  // Replacing a cold prewarm releases the stream budget immediately unless
+  // the user actually opened the thread or it now owns live work.
+  if (entry.speculativeOnly && shouldEvictEntry(threadId, entry)) {
+    evictEntry(threadId, entry);
+    return;
+  }
   scheduleEviction(threadId, entry);
   evictIdleEntriesToCapacity();
 }
