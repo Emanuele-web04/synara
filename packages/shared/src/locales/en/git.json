@@ -425,6 +425,8 @@
   "historyUnstageFile": "Unstage file",
   "historyCopySha": "Copy commit SHA",
   "historyShaCopied": "Copied commit SHA.",
+  "historyCopyCommitSubject": "Copy commit subject",
+  "historyCommitSubjectCopied": "Copied commit subject.",
   "historyDeleteBranch": "Delete branch…",
   "historyDeleteTag": "Delete tag…",
   "historyDeleteBranchTitle": "Delete branch",

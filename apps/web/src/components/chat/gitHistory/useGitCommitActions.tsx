@@ -26,6 +26,7 @@ export type GitCommitActionId =
   | "cherry-pick"
   | "revert"
   | "copy-sha"
+  | "copy-subject"
   | "open-github";
 
 export interface GitCommitActionItem {
@@ -72,7 +73,8 @@ export function useGitCommitActions(input: { cwd: string | null }): GitCommitAct
       { id: "create-tag", label: t("git:historyCreateTagHere") },
       { id: "cherry-pick", label: t("git:historyCherryPick"), separatorBefore: true },
       { id: "revert", label: t("git:historyRevert") },
-      { id: "copy-sha", label: t("git:historyCopySha"), separatorBefore: true },
+      { id: "copy-subject", label: t("git:historyCopyCommitSubject"), separatorBefore: true },
+      { id: "copy-sha", label: t("git:historyCopySha") },
       ...(repository ? [{ id: "open-github" as const, label: t("git:historyOpenOnGitHub") }] : []),
     ],
     [repository],
@@ -87,6 +89,11 @@ export function useGitCommitActions(input: { cwd: string | null }): GitCommitAct
       if (action === "copy-sha") {
         copyToClipboard(commit.sha, undefined);
         toastManager.add({ type: "success", title: t("git:historyShaCopied") });
+        return;
+      }
+      if (action === "copy-subject") {
+        copyToClipboard(commit.subject, undefined);
+        toastManager.add({ type: "success", title: t("git:historyCommitSubjectCopied") });
         return;
       }
       if (action === "open-github") {
