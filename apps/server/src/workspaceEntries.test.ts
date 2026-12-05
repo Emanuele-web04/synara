@@ -642,6 +642,24 @@ describe("resolveWorkspaceEntry", () => {
     expect(await resolveWorkspaceEntry({ cwd, path: "../" })).toEqual({ kind: "missing" });
   });
 
+  it.skipIf(process.platform === "win32")(
+    "resolves only directory aliases inside the workspace",
+    async () => {
+      const cwd = makeTempDir("synara-workspace-resolve-entry-");
+      const outside = makeTempDir("synara-workspace-resolve-entry-outside-");
+      fs.mkdirSync(path.join(cwd, "docs"));
+      fs.symlinkSync(path.join(cwd, "docs"), path.join(cwd, "docs-alias"));
+      fs.symlinkSync(outside, path.join(cwd, "external-alias"));
+
+      expect(await resolveWorkspaceEntry({ cwd, path: "docs-alias" })).toEqual({
+        kind: "directory",
+      });
+      expect(await resolveWorkspaceEntry({ cwd, path: "external-alias" })).toEqual({
+        kind: "missing",
+      });
+    },
+  );
+
   it("requires a workspace for relative paths", async () => {
     await expect(resolveWorkspaceEntry({ path: "docs" })).rejects.toThrow(
       "A workspace is required to resolve a relative entry.",

@@ -1230,13 +1230,12 @@ export async function resolveWorkspaceEntry(
       throw new Error("A workspace is required to resolve a relative entry.");
     }
     const workspaceRoot = path.resolve(input.cwd);
-    absolutePath = path.resolve(workspaceRoot, requestedPath);
-    const relativeToRoot = path.relative(workspaceRoot, absolutePath);
-    if (
-      relativeToRoot === ".." ||
-      relativeToRoot.startsWith(`..${path.sep}`) ||
-      path.isAbsolute(relativeToRoot)
-    ) {
+    try {
+      const target = resolveDirectoryWithinRoot(workspaceRoot, requestedPath);
+      const realTarget = await resolveRealPathWithinRoot(workspaceRoot, target);
+      if (realTarget === null) return { kind: "missing" };
+      absolutePath = realTarget;
+    } catch {
       return { kind: "missing" };
     }
   }
