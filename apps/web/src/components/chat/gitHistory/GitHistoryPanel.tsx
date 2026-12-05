@@ -908,7 +908,7 @@ export function GitHistoryPanel(props: {
           // The bottom gutter keeps the room for the graph's sideways scroll track.
           // The mask fades the first and last few pixels so lanes cross the viewport edge
           // instead of ending in a hard cut while the list is scrolled.
-          "min-h-0 overflow-auto px-1.5 [scrollbar-gutter:stable] [-webkit-mask-image:linear-gradient(to_bottom,transparent,black_8px,black_calc(100%_-_8px),transparent)] [mask-image:linear-gradient(to_bottom,transparent,black_8px,black_calc(100%_-_8px),transparent)]",
+          "min-h-0 overflow-auto px-1.5 [scrollbar-gutter:stable] [-webkit-mask-image:linear-gradient(to_bottom,transparent,black_16px,black_calc(100%_-_16px),transparent)] [mask-image:linear-gradient(to_bottom,transparent,black_16px,black_calc(100%_-_16px),transparent)]",
           selection === null ? "flex-1" : detailExpanded ? "hidden" : "h-[48%] shrink-0",
         )}
       >

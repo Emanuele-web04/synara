@@ -79,6 +79,33 @@ function buildCurve(
 }
 
 /**
+ * A lane that has to move columns bends into the new column over the top half of the row
+ * and runs straight down from the commit's height. Branch edges use the bottom half, so a
+ * lane handoff and a branch leaving the commit meet at the dot instead of running side by
+ * side through the row, and two lanes moving together keep their normal spacing.
+ */
+function buildLaneShiftPath(
+  fromLane: number,
+  toLane: number,
+  midY: number,
+  bottomY: number,
+  laneWidth: number,
+): string {
+  const fromX = laneCenter(fromLane, laneWidth);
+  const toX = laneCenter(toLane, laneWidth);
+  if (fromX === toX) {
+    return `M ${fromX} 0 L ${fromX} ${bottomY}`;
+  }
+  const controlY = midY / 2;
+  return `M ${fromX} 0 C ${fromX} ${controlY}, ${toX} ${controlY}, ${toX} ${midY} L ${toX} ${bottomY}`;
+}
+
+/**
+ * A branch edge starts at the commit dot's centre. The dot's dark centre covers the join,
+ * so the branch still reads as leaving that commit without a visible seam.
+ */
+
+/**
  * A row spans the list unless the graph is wider than the column it reserved. An inline
  * `width` always beats the `w-full` class, so writing it unconditionally shrank every row
  * to its graph and left no room for the subject.
@@ -183,6 +210,15 @@ export const GitGraphCommitRow = memo(function GitGraphCommitRow(props: {
   const commitX = laneCenter(row.lane, laneWidth);
   const color = gitGraphLaneColor(row.color);
   const isCheckedOut = commit.refs.some((ref) => ref.kind === "head");
+  // A junction is a commit where a branch leaves or two lines meet: a merge opens a parent
+  // lane, a fork arrives on more than one lane, and a lane handoff moves a lane into or out
+  // of the dot's column. A small dark centre marks that point so the exact commit is
+  // readable without enlarging the dot, and it hides the branch line inside the dot so the
+  // junction stays crisp on hover and selection.
+  // Only a real merge (several parents) or a fork (several children arriving on more than
+  // one lane) is a junction. A one-parent commit that merely joins a lane, or a lane that
+  // happens to hand off through its column, keeps a plain dot.
+  const isJunction = commit.parents.length > 1 || row.convergingLanes.length > 0;
 
   return (
     <button
@@ -206,19 +242,6 @@ export const GitGraphCommitRow = memo(function GitGraphCommitRow(props: {
         className="shrink-0"
         aria-hidden="true"
       >
-        {row.passthrough.map((edge) => (
-          <path
-            key={`through-${edge.input}`}
-            d={
-              edge.input === edge.output
-                ? `M ${laneCenter(edge.input, laneWidth)} 0 L ${laneCenter(edge.input, laneWidth)} ${height}`
-                : buildCurve(edge.input, edge.output, 0, height, laneWidth)
-            }
-            stroke={gitGraphLaneColor(row.inputLanes[edge.input]?.color ?? edge.input)}
-            strokeWidth={2}
-            fill="none"
-          />
-        ))}
         {row.convergingLanes.map((lane) => (
           <path
             key={`incoming-${lane}`}
@@ -235,6 +258,18 @@ export const GitGraphCommitRow = memo(function GitGraphCommitRow(props: {
             // The edge into a merged branch carries that branch's colour, so a merge does
             // not paint the outgoing side with the first parent's hue.
             stroke={gitGraphLaneColor(row.outputLanes[lane]?.color ?? lane)}
+            strokeWidth={2}
+            fill="none"
+          />
+        ))}
+        {/* Lanes are drawn after the merge edges: a lane that continues through the row
+            covers a crossing edge for its own width, so the two lines read as an
+            underpass instead of one colour painting over the other. */}
+        {row.passthrough.map((edge) => (
+          <path
+            key={`through-${edge.input}`}
+            d={buildLaneShiftPath(edge.input, edge.output, mid, height, laneWidth)}
+            stroke={gitGraphLaneColor(row.inputLanes[edge.input]?.color ?? edge.input)}
             strokeWidth={2}
             fill="none"
           />
@@ -273,6 +308,15 @@ export const GitGraphCommitRow = memo(function GitGraphCommitRow(props: {
           stroke={isCheckedOut ? color : "none"}
           strokeWidth={isCheckedOut ? 2 : 0}
         />
+        {isJunction && !isCheckedOut ? (
+          <circle
+            data-git-graph-dot-center={commit.sha}
+            cx={commitX}
+            cy={mid}
+            r={1.6}
+            fill="black"
+          />
+        ) : null}
       </svg>
       <CommitRowSummary
         commit={commit}

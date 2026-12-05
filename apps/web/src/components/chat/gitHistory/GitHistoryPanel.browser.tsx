@@ -670,6 +670,59 @@ describe("GitHistoryPanel", () => {
     await screen.unmount();
   });
 
+  it("marks a branch junction with a dark centre in its dot", async () => {
+    const mergeSha = "a".repeat(40);
+    const leftSha = "b".repeat(40);
+    const plainSha = "c".repeat(40);
+    const rootSha = "d".repeat(40);
+    harness.listCommitHistory.mockResolvedValue({
+      commits: [
+        {
+          ...commit,
+          sha: mergeSha,
+          subject: "merge tip",
+          parents: [leftSha, plainSha],
+          refs: [],
+        },
+        { ...commit, sha: leftSha, subject: "left root", parents: [], refs: [] },
+        { ...commit, sha: plainSha, subject: "plain commit", parents: [rootSha], refs: [] },
+        { ...commit, sha: rootSha, subject: "right root", parents: [], refs: [] },
+      ],
+      hasMore: false,
+    });
+    const screen = await mount();
+
+    const mergeDot = `[data-git-graph-dot="${mergeSha}"]`;
+    await vi.waitFor(() => expect(document.querySelector(mergeDot)).not.toBeNull());
+    expect(document.querySelector(`[data-git-graph-dot-center="${mergeSha}"]`)).not.toBeNull();
+    const plainDot = `[data-git-graph-dot="${plainSha}"]`;
+    await vi.waitFor(() => expect(document.querySelector(plainDot)).not.toBeNull());
+    expect(document.querySelector(`[data-git-graph-dot-center="${plainSha}"]`)).toBeNull();
+    await screen.unmount();
+  });
+
+  it("keeps a one-parent tip plain when it joins an existing lane", async () => {
+    const qSha = "a".repeat(40);
+    const pSha = "b".repeat(40);
+    const rSha = "c".repeat(40);
+    harness.listCommitHistory.mockResolvedValue({
+      commits: [
+        { ...commit, sha: pSha, subject: "first tip", parents: [qSha], refs: [] },
+        { ...commit, sha: rSha, subject: "second tip", parents: [qSha], refs: [] },
+        { ...commit, sha: qSha, subject: "shared parent", parents: [], refs: [] },
+      ],
+      hasMore: false,
+    });
+    const screen = await mount();
+
+    for (const sha of [pSha, rSha]) {
+      const dot = `[data-git-graph-dot="${sha}"]`;
+      await vi.waitFor(() => expect(document.querySelector(dot)).not.toBeNull());
+      expect(document.querySelector(`[data-git-graph-dot-center="${sha}"]`)).toBeNull();
+    }
+    await screen.unmount();
+  });
+
   it("pushes and pulls the current branch from its row's context menu", async () => {
     harness.listBranches.mockResolvedValue({
       branches: [
