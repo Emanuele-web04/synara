@@ -2135,6 +2135,8 @@ const makeWsRpcHandlersLayer = () =>
             })),
             "Failed to resolve file reference outside the workspace",
           ),
+        [WS_METHODS.projectsResolveEntry]: (input) =>
+          rpcEffect(workspaceEntries.resolveEntry(input), "Failed to resolve workspace entry"),
         [WS_METHODS.projectsCreateLocalFilePreviewGrant]: (input) =>
           rpcEffect(
             Effect.gen(function* () {
