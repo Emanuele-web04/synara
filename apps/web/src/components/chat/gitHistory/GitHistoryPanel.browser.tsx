@@ -720,6 +720,44 @@ describe("GitHistoryPanel", () => {
       await vi.waitFor(() => expect(document.querySelector(dot)).not.toBeNull());
       expect(document.querySelector(`[data-git-graph-dot-center="${sha}"]`)).toBeNull();
     }
+    // The shared parent is a fork (two children), so it is a junction and gets the centre.
+    await vi.waitFor(() =>
+      expect(document.querySelector(`[data-git-graph-dot-center="${qSha}"]`)).not.toBeNull(),
+    );
+    await screen.unmount();
+  });
+
+  it("uses the light theme background for the junction centre", async () => {
+    const root = document.documentElement;
+    const wasDark = root.classList.contains("dark");
+    root.classList.remove("dark");
+    const mergeSha = "a".repeat(40);
+    const leftSha = "b".repeat(40);
+    const rightSha = "c".repeat(40);
+    harness.listCommitHistory.mockResolvedValue({
+      commits: [
+        {
+          ...commit,
+          sha: mergeSha,
+          subject: "merge tip",
+          parents: [leftSha, rightSha],
+          refs: [],
+        },
+        { ...commit, sha: leftSha, subject: "left root", parents: [], refs: [] },
+        { ...commit, sha: rightSha, subject: "right root", parents: [], refs: [] },
+      ],
+      hasMore: false,
+    });
+    const screen = await mount();
+
+    const center = `[data-git-graph-dot-center="${mergeSha}"]`;
+    await vi.waitFor(() => expect(document.querySelector(center)).not.toBeNull());
+    const centerElement = document.querySelector<SVGCircleElement>(center)!;
+    expect(getComputedStyle(centerElement).fill).toBe("rgb(252, 252, 252)");
+    root.classList.add("dark");
+    expect(getComputedStyle(centerElement).fill).toBe("rgb(14, 14, 14)");
+    root.classList.remove("dark");
+    if (wasDark) root.classList.add("dark");
     await screen.unmount();
   });
 
@@ -1217,6 +1255,37 @@ describe("GitHistoryPanel", () => {
     await staged.click();
     await expect.element(staged).toHaveAttribute("aria-checked", "true");
     await expect.element(unstaged).toHaveAttribute("aria-checked", "false");
+    await screen.unmount();
+  });
+
+  it("keeps the working-tree dashed link through stash rows", async () => {
+    harness.workingTreeDiffStats.mockResolvedValue({ additions: 2, deletions: 1, fileCount: 1 });
+    harness.stashList.mockResolvedValue({
+      stashes: [
+        {
+          stashRef: "stash@{0}",
+          message: "wip",
+          sha: "e".repeat(40),
+          createdAt: new Date().toISOString(),
+        },
+      ],
+    });
+    harness.listCommitHistory.mockResolvedValue({
+      commits: [{ ...commit, refs: [{ name: "main", kind: "branch", checkedOut: true }] }],
+      hasMore: false,
+    });
+    const screen = await mount();
+
+    await expect.element(page.getByTitle("stash@{0}: wip")).toBeVisible();
+    // One continuous path over the whole list, not a segment per row: the dash phase and
+    // the stash icon cannot cut it.
+    const link = document.querySelector("[data-git-working-tree-link]");
+    expect(link).not.toBeNull();
+    expect(document.querySelectorAll("[data-git-working-tree-link]").length).toBe(1);
+    const ys = [...(link?.getAttribute("d") ?? "").matchAll(/ [\d.]+ ([\d.]+)/g)].map((match) =>
+      Number(match[1]),
+    );
+    expect(Math.max(...ys) - Math.min(...ys)).toBeGreaterThan(GIT_GRAPH_ROW_HEIGHT);
     await screen.unmount();
   });
 

@@ -55,16 +55,18 @@ import {
   GitGraphCommitRow,
   GitStashRow,
   GitWorkingTreeRow,
+  WORKING_TREE_DASH,
   gitGraphColumnWidth,
 } from "./GitGraphRow";
 import { GitWorkingTreeDetail } from "./GitWorkingTreeDetail";
 import { GitHistoryToolbar, type GitWorktreeOption } from "./GitHistoryToolbar";
-import { branchColorsFromLayout } from "./gitBranchColors";
+import { branchColorsFromLayout, gitGraphLaneColor } from "./gitBranchColors";
 import { GIT_HISTORY_BRANCH_BUDGET } from "./gitHistorySelection";
 import { buildBranchEntries } from "./gitHistoryBranchEntries";
 import { useGitHistoryBranchSelection } from "./useGitHistoryBranchSelection";
 import { useGitHistoryBranchGrouping } from "./useGitHistoryBranchGrouping";
 import {
+  GIT_GRAPH_LANE_WIDTH,
   GIT_GRAPH_ROW_HEIGHT,
   layoutGitGraph,
   type GitGraphLane,
@@ -85,9 +87,8 @@ type GitHistoryEntry =
       firstSha: string;
       label: string;
       lanes: ReadonlyArray<GitGraphLane>;
-      workingTreeLink: { lane: number; color: number } | null;
     }
-  | { kind: "commit"; commit: GitHistoryCommit; workingTreeAbove: boolean };
+  | { kind: "commit"; commit: GitHistoryCommit };
 
 function historyEntryKey(entry: GitHistoryEntry): string {
   switch (entry.kind) {
@@ -427,6 +428,34 @@ export function GitHistoryPanel(props: {
     return map;
   }, [layout.rows]);
 
+  // A junction is a commit where branches meet or split: a merge (several parents) or a
+  // fork (several children in the loaded walk). The lane layout cannot be the only signal,
+  // because a duplicate child lane is deduplicated before it reaches the parent.
+  const junctionShas = useMemo(() => {
+    const childCounts = new Map<string, number>();
+    for (const commit of commits) {
+      for (const parent of commit.parents) {
+        childCounts.set(parent, (childCounts.get(parent) ?? 0) + 1);
+      }
+    }
+    const junctions = new Set<string>();
+    for (const commit of commits) {
+      const row = rowBySha.get(commit.sha);
+      const handoff =
+        row?.passthrough.some((edge) => edge.input !== edge.output && edge.output === row.lane) ??
+        false;
+      if (
+        commit.parents.length > 1 ||
+        (childCounts.get(commit.sha) ?? 0) > 1 ||
+        (row?.convergingLanes.length ?? 0) > 0 ||
+        handoff
+      ) {
+        junctions.add(commit.sha);
+      }
+    }
+    return junctions;
+  }, [commits, rowBySha]);
+
   // A chip's colour comes from the lane its commit actually draws, so the chip and the line
   // in the graph can never disagree. Reading it from the whole walk (not only the visible
   // rows) keeps a branch's colour stable while it is scrolled out of view.
@@ -469,17 +498,10 @@ export function GitHistoryPanel(props: {
     if (!isSearching) {
       for (const stash of stashes) result.push({ kind: "stash", stash });
     }
-    // The dashed link only joins the working tree to the checked-out commit when that commit
-    // is the very next one; a stash or another branch's tip in between would cross it.
-    const linkToHead =
-      showWorkingTree &&
-      stashes.length === 0 &&
-      headRow !== null &&
-      visibleCommits[0]?.sha === headRow.sha;
     const now = new Date();
     let previousDayKey: string | null = null;
     let previousRow: GitGraphRow | undefined;
-    visibleCommits.forEach((commit, index) => {
+    visibleCommits.forEach((commit) => {
       const day = calendarDayOf(commit.committedAt, now, formatLocale);
       if (day.key !== previousDayKey) {
         previousDayKey = day.key;
@@ -493,17 +515,46 @@ export function GitHistoryPanel(props: {
                 ? t("git:historyDayYesterday")
                 : day.label,
           lanes: isSearching ? [] : (previousRow?.outputLanes ?? []),
-          workingTreeLink:
-            index === 0 && linkToHead && headRow
-              ? { lane: headRow.lane, color: headRow.color }
-              : null,
         });
       }
-      result.push({ kind: "commit", commit, workingTreeAbove: index === 0 && linkToHead });
+      result.push({ kind: "commit", commit });
       previousRow = rowBySha.get(commit.sha);
     });
     return result;
-  }, [formatLocale, headRow, isSearching, rowBySha, stashes, t, visibleCommits, workingTree]);
+  }, [formatLocale, isSearching, rowBySha, stashes, t, visibleCommits, workingTree]);
+
+  // The dashed link joins the working tree to the checked-out commit while that commit is the
+  // first one in the walk. It is one path over the whole list, not a segment per row: stashes
+  // and the day label sit in between, and drawing each row separately restarts the dash phase
+  // (and lets the stash icon cover the line), which reads as a break.
+  const linkToHead =
+    !isSearching &&
+    workingTree !== null &&
+    headRow !== null &&
+    visibleCommits[0]?.sha === headRow.sha;
+  const workingTreeLink = useMemo(() => {
+    if (!linkToHead || headRow === null) return null;
+    let startY: number | null = null;
+    let endY: number | null = null;
+    let rowTop = 0;
+    for (const entry of entries) {
+      if (entry.kind === "workingTree") {
+        startY = rowTop + GIT_GRAPH_ROW_HEIGHT / 2 + 4.2;
+      }
+      if (entry.kind === "commit" && entry.commit.sha === headRow.sha) {
+        endY = rowTop + GIT_GRAPH_ROW_HEIGHT / 2 - 4.6;
+        break;
+      }
+      rowTop += entry.kind === "day" ? GIT_HISTORY_DAY_ROW_HEIGHT : GIT_GRAPH_ROW_HEIGHT;
+    }
+    if (startY === null || endY === null || endY <= startY) return null;
+    const x = 4 + headRow.lane * GIT_GRAPH_LANE_WIDTH + GIT_GRAPH_LANE_WIDTH / 2;
+    return {
+      d: `M ${x} ${startY} L ${x} ${endY}`,
+      color: gitGraphLaneColor(headRow.color),
+      width: Math.max(graphColumnWidthValue, x + 8),
+    };
+  }, [entries, graphColumnWidthValue, headRow, linkToHead]);
 
   // Keyed by entry, so inserting a day label or the working-tree row recomputes the offsets
   // below it instead of reusing the previous list's positions by index.
@@ -944,7 +995,6 @@ export function GitHistoryPanel(props: {
                       label={entry.label}
                       lanes={entry.lanes}
                       columnWidth={graphColumnWidthValue}
-                      workingTreeLink={entry.workingTreeLink}
                       flat={isSearching}
                     />
                   ) : entry.kind === "stash" ? (
@@ -958,7 +1008,7 @@ export function GitHistoryPanel(props: {
                   ) : entry.kind === "commit" ? (
                     renderCommitRow({
                       commit: entry.commit,
-                      workingTreeAbove: entry.workingTreeAbove,
+                      junction: junctionShas.has(entry.commit.sha),
                       columnWidth: graphColumnWidthValue,
                       isSearching,
                       row: rowBySha.get(entry.commit.sha),
@@ -990,9 +1040,6 @@ export function GitHistoryPanel(props: {
                       deletions={workingTree.deletions}
                       columnWidth={graphColumnWidthValue}
                       headLane={headRow ? { lane: headRow.lane, color: headRow.color } : null}
-                      linkedToHead={entries.some(
-                        (candidate) => candidate.kind === "commit" && candidate.workingTreeAbove,
-                      )}
                       selected={selection?.kind === "workingTree"}
                       onSelect={() =>
                         selectEntry({
@@ -1006,6 +1053,23 @@ export function GitHistoryPanel(props: {
                 </div>
               );
             })}
+            {workingTreeLink ? (
+              <svg
+                className="pointer-events-none absolute left-0 top-0 z-10"
+                width={workingTreeLink.width}
+                height={virtualizer.getTotalSize()}
+                aria-hidden="true"
+              >
+                <path
+                  data-git-working-tree-link=""
+                  d={workingTreeLink.d}
+                  stroke={workingTreeLink.color}
+                  strokeWidth={2}
+                  strokeDasharray={WORKING_TREE_DASH}
+                  fill="none"
+                />
+              </svg>
+            ) : null}
           </div>
         )}
       </div>
@@ -1119,7 +1183,7 @@ export function GitHistoryPanel(props: {
 
 function renderCommitRow(input: {
   commit: GitHistoryCommit;
-  workingTreeAbove: boolean;
+  junction: boolean;
   columnWidth: number;
   isSearching: boolean;
   row: ReturnType<typeof layoutGitGraph>["rows"][number] | undefined;
@@ -1154,7 +1218,7 @@ function renderCommitRow(input: {
     <GitGraphCommitRow
       commit={input.commit}
       row={input.row}
-      workingTreeAbove={input.workingTreeAbove}
+      junction={input.junction}
       columnWidth={input.columnWidth}
       selected={input.selection?.kind === "commit" && input.selection.sha === input.commit.sha}
       onSelect={(sha) => input.onSelect({ kind: "commit", sha })}

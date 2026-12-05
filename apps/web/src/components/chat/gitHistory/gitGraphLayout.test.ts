@@ -80,11 +80,15 @@ describe("layoutGitGraph", () => {
     expect(layout.rows[1]!.outputLanes).toEqual([lane("c", 0), lane("d", 1)]);
     // The second parent opens its own lane, drawn as a curve out of the dot.
     expect(layout.rows[1]!.parentLanes).toEqual([1]);
+    // The first parent keeps the dot lane; only the further parent uses the new lane.
+    expect(layout.rows[1]!.firstParentLane).toBe(0);
     expect(layout.rows[2]!.inputLanes).toEqual([lane("c", 0), lane("d", 1)]);
     // `d`'s parent `c` already has a lane; reuse it instead of opening a second `c` lane.
     expect(layout.rows[2]!.outputLanes).toEqual([lane("c", 0)]);
     expect(layout.rows[2]!.lane).toBe(1);
+    // The existing `c` lane is the first-parent lane, so its edge keeps `d`'s colour.
     expect(layout.rows[2]!.parentLanes).toEqual([0]);
+    expect(layout.rows[2]!.firstParentLane).toBe(0);
     expect(layout.rows[3]!.inputLanes).toEqual([lane("c", 0)]);
     expect(layout.rows[3]!.convergingLanes).toEqual([]);
     expect(layout.rows[3]!.outputLanes).toEqual([lane("e", 0)]);

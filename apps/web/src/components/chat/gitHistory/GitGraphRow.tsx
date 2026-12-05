@@ -25,7 +25,7 @@ import {
 export const GIT_HISTORY_DAY_ROW_HEIGHT = 26;
 
 /** Dash pattern of the line from the working-tree row down to the checked-out commit. */
-const WORKING_TREE_DASH = "2 3";
+export const WORKING_TREE_DASH = "2 3";
 
 /**
  * Free space a row keeps after its last lane. The svg ends flush with the last lane at
@@ -180,6 +180,8 @@ function CommitRowSummary(props: {
 export const GitGraphCommitRow = memo(function GitGraphCommitRow(props: {
   commit: GitHistoryCommit;
   row: GitGraphRow;
+  /** A merge or fork in the loaded walk: draw the small theme-coloured centre. */
+  junction: boolean;
   selected: boolean;
   onSelect: (sha: string) => void;
   /** Width of the graph column shared by every row (see `gitGraphColumnWidth`). */
@@ -194,8 +196,6 @@ export const GitGraphCommitRow = memo(function GitGraphCommitRow(props: {
     event: ReactMouseEvent,
   ) => void;
   onContextMenu?: (commit: GitHistoryCommit, event: ReactMouseEvent) => void;
-  /** The working-tree row sits directly above: a dashed line runs down into this dot. */
-  workingTreeAbove?: boolean;
 }) {
   const { commit, row } = props;
   const height = GIT_GRAPH_ROW_HEIGHT;
@@ -210,15 +210,6 @@ export const GitGraphCommitRow = memo(function GitGraphCommitRow(props: {
   const commitX = laneCenter(row.lane, laneWidth);
   const color = gitGraphLaneColor(row.color);
   const isCheckedOut = commit.refs.some((ref) => ref.kind === "head");
-  // A junction is a commit where a branch leaves or two lines meet: a merge opens a parent
-  // lane, a fork arrives on more than one lane, and a lane handoff moves a lane into or out
-  // of the dot's column. A small dark centre marks that point so the exact commit is
-  // readable without enlarging the dot, and it hides the branch line inside the dot so the
-  // junction stays crisp on hover and selection.
-  // Only a real merge (several parents) or a fork (several children arriving on more than
-  // one lane) is a junction. A one-parent commit that merely joins a lane, or a lane that
-  // happens to hand off through its column, keeps a plain dot.
-  const isJunction = commit.parents.length > 1 || row.convergingLanes.length > 0;
 
   return (
     <button
@@ -251,13 +242,18 @@ export const GitGraphCommitRow = memo(function GitGraphCommitRow(props: {
             fill="none"
           />
         ))}
-        {row.parentLanes.map((lane) => (
+        {row.parentLanes.map((parentLane) => (
           <path
-            key={`parent-${lane}`}
-            d={buildCurve(row.lane, lane, mid, height, laneWidth)}
-            // The edge into a merged branch carries that branch's colour, so a merge does
-            // not paint the outgoing side with the first parent's hue.
-            stroke={gitGraphLaneColor(row.outputLanes[lane]?.color ?? lane)}
+            key={`parent-${parentLane}`}
+            d={buildCurve(row.lane, parentLane, mid, height, laneWidth)}
+            // The edge into a merged branch carries that branch's colour. A commit's own
+            // first-parent join keeps the commit's colour, so a branch is not painted with
+            // the colour of the lane it is joining.
+            stroke={gitGraphLaneColor(
+              parentLane === row.firstParentLane
+                ? row.color
+                : (row.outputLanes[parentLane]?.color ?? parentLane),
+            )}
             strokeWidth={2}
             fill="none"
           />
@@ -281,15 +277,6 @@ export const GitGraphCommitRow = memo(function GitGraphCommitRow(props: {
             strokeWidth={2}
             fill="none"
           />
-        ) : props.workingTreeAbove ? (
-          <path
-            data-git-working-tree-link=""
-            d={`M ${commitX} 0 L ${commitX} ${mid}`}
-            stroke={color}
-            strokeWidth={2}
-            strokeDasharray={WORKING_TREE_DASH}
-            fill="none"
-          />
         ) : null}
         {row.continuesBelow ? (
           <path
@@ -308,13 +295,13 @@ export const GitGraphCommitRow = memo(function GitGraphCommitRow(props: {
           stroke={isCheckedOut ? color : "none"}
           strokeWidth={isCheckedOut ? 2 : 0}
         />
-        {isJunction && !isCheckedOut ? (
+        {props.junction && !isCheckedOut ? (
           <circle
             data-git-graph-dot-center={commit.sha}
             cx={commitX}
             cy={mid}
             r={1.6}
-            fill="black"
+            fill="var(--color-background)"
           />
         ) : null}
       </svg>
@@ -438,8 +425,6 @@ export const GitWorkingTreeRow = memo(function GitWorkingTreeRow(props: {
   columnWidth?: number;
   /** Lane and colour of the checked-out commit; the dot sits on the first lane without one. */
   headLane: { lane: number; color: number } | null;
-  /** The checked-out commit follows below (with at most a day label between). */
-  linkedToHead: boolean;
 }) {
   const height = GIT_GRAPH_ROW_HEIGHT;
   const mid = height / 2;
@@ -470,16 +455,6 @@ export const GitWorkingTreeRow = memo(function GitWorkingTreeRow(props: {
         className="shrink-0"
         aria-hidden="true"
       >
-        {props.linkedToHead ? (
-          <path
-            data-git-working-tree-link=""
-            d={`M ${x} ${mid + 4.6} L ${x} ${height}`}
-            stroke={color}
-            strokeWidth={2}
-            strokeDasharray={WORKING_TREE_DASH}
-            fill="none"
-          />
-        ) : null}
         <circle
           data-git-working-tree-dot=""
           cx={x}
@@ -514,15 +489,12 @@ export const GitDayHeaderRow = memo(function GitDayHeaderRow(props: {
   lanes: ReadonlyArray<GitGraphLane>;
   /** Graph column width, so the label starts where the commit subjects do. */
   columnWidth?: number;
-  /** The working-tree row is above and the checked-out commit below: keep their dashed link. */
-  workingTreeLink?: { lane: number; color: number } | null;
   /** A text filter shows flat rows with no graph; the label then starts at the row edge. */
   flat?: boolean;
 }) {
   const height = GIT_HISTORY_DAY_ROW_HEIGHT;
   const laneWidth = GIT_GRAPH_LANE_WIDTH;
-  const link = props.workingTreeLink ?? null;
-  const laneCount = Math.max(props.lanes.length, link ? link.lane + 1 : 0, 1);
+  const laneCount = Math.max(props.lanes.length, 1);
   const svgWidth = gitGraphLaneWidth(laneCount);
   return (
     <div
@@ -553,16 +525,6 @@ export const GitDayHeaderRow = memo(function GitDayHeaderRow(props: {
                 fill="none"
               />
             ))}
-          {link ? (
-            <path
-              data-git-working-tree-link=""
-              d={`M ${laneCenter(link.lane, laneWidth)} 0 L ${laneCenter(link.lane, laneWidth)} ${height}`}
-              stroke={gitGraphLaneColor(link.color)}
-              strokeWidth={2}
-              strokeDasharray={WORKING_TREE_DASH}
-              fill="none"
-            />
-          ) : null}
         </svg>
       )}
       <span className="min-w-0 truncate pb-1 text-ui-2xs font-medium tracking-wide text-muted-foreground uppercase">

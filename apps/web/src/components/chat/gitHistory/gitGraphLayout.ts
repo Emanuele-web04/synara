@@ -64,6 +64,8 @@ export interface GitGraphRow {
   readonly passthrough: ReadonlyArray<GitGraphPassthrough>;
   /** Output lanes opened for the commit's further parents; each curves out of the dot. */
   readonly parentLanes: ReadonlyArray<number>;
+  /** Output lane the first parent uses, or null when it has no lane in this row. */
+  readonly firstParentLane: number | null;
   /** Columns the row draws. */
   readonly laneCount: number;
 }
@@ -118,6 +120,7 @@ export function layoutGitGraph(commits: ReadonlyArray<GitGraphCommitInput>): Git
     const outputIndexByInput = new Map<number, number>();
     let continuesBelow = false;
     let firstParentHandled = false;
+    let firstParentLane: number | null = null;
     const existingParentInputs: number[] = [];
 
     // Lanes waiting for this commit beyond the dot lane still curve into the dot, even at a
@@ -153,6 +156,7 @@ export function layoutGitGraph(commits: ReadonlyArray<GitGraphCommitInput>): Git
           } else if (hasLane(firstParent, position)) {
             outputLanes.push({ id: firstParent, color: node.color });
             outputIndexByInput.set(index, outputLanes.length - 1);
+            firstParentLane = outputLanes.length - 1;
             continuesBelow = true;
             firstParentHandled = true;
           }
@@ -196,6 +200,7 @@ export function layoutGitGraph(commits: ReadonlyArray<GitGraphCommitInput>): Git
           // its own in the output; its parents still append at the end.
           const output = outputLanes.length;
           outputLanes.push({ id: parent, color: nextColor() });
+          if (index === 0) firstParentLane = output;
           if (output === lane) continuesBelow = true;
           else parentLanes.push(output);
         }
@@ -203,7 +208,9 @@ export function layoutGitGraph(commits: ReadonlyArray<GitGraphCommitInput>): Git
 
       for (const inputIndex of existingParentInputs) {
         const output = outputIndexByInput.get(inputIndex);
-        if (output === undefined || parentLanes.includes(output)) continue;
+        if (output === undefined) continue;
+        if (inputIndex === existingFirstParent) firstParentLane = output;
+        if (parentLanes.includes(output)) continue;
         parentLanes.push(output);
       }
       parentLanes.sort((left, right) => left - right);
@@ -224,6 +231,7 @@ export function layoutGitGraph(commits: ReadonlyArray<GitGraphCommitInput>): Git
       convergingLanes,
       passthrough,
       parentLanes,
+      firstParentLane,
       laneCount: rowColumns,
     });
 
