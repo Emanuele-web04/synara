@@ -938,7 +938,9 @@ account with a custom home folder, keeps Synara's figure. **This Mac** also adds
 Synara did not start, such as ones run in a terminal. agy reports no cost, so tokens are priced at
 Google's API list prices (LiteLLM) and shown as estimated; a model without a list price shows
 **No price** in the Cost view. The database format is agy's own and undocumented; a format Synara
-cannot read leaves Synara's own figures in place.
+cannot read leaves Synara's own figures in place. When Synara purges a chat, its archived usage
+keeps only a local digest to avoid counting the same agy conversation twice. Older archives
+without that association keep their existing totals.
 
 On macOS, managed Claude accounts keep the system home and username for Keychain access.
 Separate `CLAUDE_CONFIG_DIR` and `CLAUDE_SECURESTORAGE_CONFIG_DIR` values isolate each account;

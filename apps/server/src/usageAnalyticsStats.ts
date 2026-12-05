@@ -39,6 +39,7 @@ import {
 import nodePath from "node:path";
 
 import { recapModelName } from "./recapStats";
+import { antigravitySessionDigest } from "./provider/antigravityCli";
 import { ServerConfig } from "./config";
 import {
   defaultTranscriptRoots,
@@ -78,6 +79,7 @@ interface TokenHourRow {
   readonly cacheWriteTokens: number;
   /** The agy conversation of an Antigravity thread, from its resume cursor. */
   readonly conversationId?: string | null;
+  readonly archivedAntigravityDigest?: string | null;
 }
 
 interface TurnHourRow {
@@ -802,7 +804,8 @@ export const makeUsageAnalyticsQuery = (
           r.output_tokens AS output_tokens,
           r.cache_write_tokens AS cache_write_tokens,
           r.split_cache_tokens AS split_cache_tokens,
-          agy.conversation_id AS conversation_id
+          agy.conversation_id AS conversation_id,
+          NULL AS archived_antigravity_digest
         FROM token_delta_rows r
         JOIN projection_threads t ON t.thread_id = r.thread_id
         LEFT JOIN agy_conversations agy ON agy.thread_id = r.thread_id
@@ -820,7 +823,8 @@ export const makeUsageAnalyticsQuery = (
           NULL,
           NULL,
           NULL,
-          NULL
+          NULL,
+          d.antigravity_session_digest
         FROM profile_stats_deleted_tokens d
         LEFT JOIN profile_stats_deleted_threads dt ON dt.thread_id = d.thread_id
         WHERE d.created_at >= ${window.from}
@@ -829,7 +833,7 @@ export const makeUsageAnalyticsQuery = (
         UNION ALL
         SELECT
           d.created_at, d.dispatch_origin, d.provider, d.model, d.project_id, d.tokens,
-          0, NULL, NULL, NULL, NULL
+          0, NULL, NULL, NULL, NULL, d.antigravity_session_digest
         FROM usage_analytics_deleted_tokens d
         WHERE d.created_at >= ${window.from} AND d.created_at < ${window.to}
       )
@@ -848,10 +852,11 @@ export const makeUsageAnalyticsQuery = (
         SUM(COALESCE(r.output_tokens, 0)) AS outputTokens,
         SUM(CASE WHEN r.output_tokens IS NOT NULL THEN COALESCE(r.cache_write_tokens, 0) ELSE 0 END)
           AS cacheWriteTokens,
-        r.conversation_id AS conversationId
+        r.conversation_id AS conversationId,
+        r.archived_antigravity_digest AS archivedAntigravityDigest
       FROM analytics_token_rows r
       ${realProjectJoin("r.project_id")}
-      GROUP BY hour, r.origin, r.provider, r.model, p.project_id, p.title, r.conversation_id
+      GROUP BY hour, r.origin, r.provider, r.model, p.project_id, p.title, r.conversation_id, r.archived_antigravity_digest
     `;
 
     // Turns requested in the window. Subagent (provider-native child) threads are
@@ -1066,9 +1071,15 @@ export const makeUsageAnalyticsQuery = (
         if (scan) {
           // On this Mac, agy adds the conversations Synara did not start; its own chats
           // are counted above, with Synara's figure where agy has no record of them.
+          const archivedDigests = new Set(
+            rows.tokenRows.map((row) => row.archivedAntigravityDigest).filter(Boolean),
+          );
           const others = scan.files.filter((_, index) => {
             const id = scan.sessionIds?.[index];
-            return !id || !conversationIds.has(id);
+            return (
+              !id ||
+              (!conversationIds.has(id) && !archivedDigests.has(antigravitySessionDigest(id)))
+            );
           });
           const fromScan = buildTranscriptRows({
             scan: { files: others },

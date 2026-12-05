@@ -428,9 +428,12 @@ export function makeTranscriptUsageReader(
   };
 
   /** Drops deleted files, then keeps the newest files up to the record cap. */
-  const prune = (files: ReadonlyArray<TranscriptFile>) => {
+  const prune = (files: ReadonlyArray<TranscriptFile>, scope: "all" | "agy" = "all") => {
     const kept = new Set<string>();
     let total = 0;
+    if (scope === "agy") {
+      for (const entry of cache.values()) total += entry.records.length + entry.tailRecords.length;
+    }
     for (const file of files.toSorted((left, right) => right.mtimeMs - left.mtimeMs)) {
       const entry = cache.get(file.path);
       const conversation = conversations.get(file.path);
@@ -441,7 +444,9 @@ export function makeTranscriptUsageReader(
       total += size;
       kept.add(file.path);
     }
-    for (const path of cache.keys()) if (!kept.has(path)) cache.delete(path);
+    if (scope === "all") {
+      for (const path of cache.keys()) if (!kept.has(path)) cache.delete(path);
+    }
     for (const path of conversations.keys()) if (!kept.has(path)) conversations.delete(path);
     if (cache.size === 0 && conversations.size === 0) strings.clear();
   };
@@ -473,18 +478,17 @@ export function makeTranscriptUsageReader(
     queue(async () => {
       const found = new Map<string, ReadonlyArray<TranscriptRecord>>();
       if (conversationIds.size === 0) return found;
-      const files = (await listFiles(new Set(["antigravity"]))).filter((file) =>
-        conversationIds.has(nodePath.basename(file.path, ".db")),
-      );
+      const files = await listFiles(new Set(["antigravity"]));
       // A conversation copied into another account's home is still one conversation. One
       // without usage (unreadable, or in a format this reader does not know) is left out,
       // so Synara's own figures still count it.
       for (const file of files) {
         const id = nodePath.basename(file.path, ".db");
-        if (found.has(id)) continue;
+        if (!conversationIds.has(id) || found.has(id)) continue;
         const records = await readConversation(file);
         if (records?.some((record) => record.kind === "usage")) found.set(id, records);
       }
+      prune(files, "agy");
       return found;
     });
 

@@ -5,6 +5,7 @@
  * @module antigravityCli
  */
 import type { ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
 
 import type { AntigravityModelOptions, ProviderListModelsResult } from "@synara/contracts";
 import { spawnProcess as spawnPlatformProcess } from "@synara/shared/processRuntime";
@@ -36,6 +37,11 @@ export function readAntigravityResumeSessionId(value: unknown): string | undefin
     if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
   }
   return undefined;
+}
+
+/** Local archive matching without keeping the original provider session id. */
+export function antigravitySessionDigest(sessionId: string): string {
+  return createHash("sha256").update(sessionId).digest("hex");
 }
 
 type BoundedOutputStream = "stdout" | "stderr";

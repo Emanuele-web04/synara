@@ -2,6 +2,7 @@
 // Purpose: Resolve authentication in the same account environment used by managed sessions.
 // Layer: Provider/terminal runtime boundary
 
+import { randomUUID } from "node:crypto";
 import { chmod, mkdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { ServerSettings, ServerSettingsPatch } from "@synara/contracts";
@@ -74,7 +75,7 @@ async function writeBrowserOpeners(directory: string, script: string): Promise<v
   for (const command of BROWSER_OPENER_COMMANDS) {
     const target = path.join(directory, command);
     // Another login may be running one of these openers: replace them whole.
-    const staged = `${target}.${process.pid}.${Date.now()}.tmp`;
+    const staged = `${target}.${randomUUID()}.tmp`;
     await writeFile(staged, script, { mode: 0o700 });
     await chmod(staged, 0o700);
     await rename(staged, target);

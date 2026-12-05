@@ -464,14 +464,38 @@ async function readConversationDatabase(
     const modelOf = (modelId: number) => names.get(modelId) ?? MODEL_IDS[modelId] ?? "unknown";
     const fallback = workspace.startedAtMs ?? input.fallbackTimestampMs;
     const records: TranscriptRecord[] = [];
+    // Generation-only databases do not have a step-level usage offset. Match
+    // timestamped responses to the prompt interval and leave ambiguous turns unknown.
+    const datedGenerations = fromGenerations
+      ? usages
+          .flatMap((entry) =>
+            entry.timestampMs === null ? [] : [{ at: entry.timestampMs, usage: entry.usage }],
+          )
+          .toSorted((left, right) => left.at - right.at)
+      : [];
     for (const [index, turn] of turns.entries()) {
-      // A prompt names no model; it takes the model of the first response after it.
-      const next = usages[turn.before];
+      let modelId = usages[turn.before]?.usage.modelId;
+      if (fromGenerations) {
+        modelId = undefined;
+        if (turn.timestampMs !== null) {
+          const start = turn.timestampMs;
+          const end = turns[index + 1]?.timestampMs ?? Infinity;
+          let lo = 0;
+          let hi = datedGenerations.length;
+          while (lo < hi) {
+            const mid = Math.floor((lo + hi) / 2);
+            if (datedGenerations[mid]!.at < start) lo = mid + 1;
+            else hi = mid;
+          }
+          const next = datedGenerations[lo];
+          if (next && next.at < end) modelId = next.usage.modelId;
+        }
+      }
       records.push({
         kind: "turn",
         provider: "antigravity",
         timestampMs: turn.timestampMs ?? fallback,
-        model: next ? modelOf(next.usage.modelId) : "unknown",
+        model: modelId === undefined ? "unknown" : modelOf(modelId),
         cwd: workspace.cwd,
         dedupeKey: `antigravity-turn:${conversationId}:${turn.idx}:${index}`,
       });
