@@ -21,7 +21,8 @@ import {
   Stream,
 } from "effect";
 import { ChildProcessSpawner } from "effect/unstable/process";
-import { join } from "node:path";
+import { existsSync } from "node:fs";
+import { basename, join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { ServerConfig } from "../../config";
@@ -1585,4 +1586,108 @@ claude-sonnet-4-6\tClaude Sonnet 4.6 (Thinking)
       ).toBe(`${model} (${label})`);
     },
   );
+});
+
+const modelConfig = (currentValue: string): Acp.SessionConfigOption => ({
+  id: "model",
+  category: "model",
+  type: "select",
+  name: "Model",
+  currentValue,
+  options: [
+    { value: "neon", name: "Neon" },
+    { value: "carbon", name: "Carbon" },
+    { value: "argon", name: "Argon" },
+  ],
+});
+const thinkingOf = (model: string): Acp.SessionConfigOption => ({
+  id: "thought_level",
+  category: "thought_level",
+  type: "select",
+  name: "Thinking",
+  currentValue: "low",
+  options: [
+    { value: "low", name: "Low" },
+    { value: `${model}-max`, name: "Max" },
+  ],
+});
+
+const noLegacyDiscovery = async (): Promise<never> => {
+  throw new Error("Legacy discovery ran");
+};
+
+describe("Antigravity model discovery", () => {
+  // Like agy answering requests side by side: the model changes at once, and the reply, sent a
+  // moment later, describes whichever model the session has by then.
+  const makeDiscoveryRuntime = () => {
+    let current = "neon";
+    let inFlight = 0;
+    const seen = { maxInFlight: 0, cwds: [] as string[] };
+    const configOptions = () => [modelConfig(current), thinkingOf(current)];
+    const runtime = {
+      ...makeFakeAcpSessionRuntime({ sessionId: SESSION_ID }),
+      start: () =>
+        Effect.succeed({
+          sessionId: SESSION_ID,
+          initializeResult: { protocolVersion: 1 } as Acp.InitializeResponse,
+          sessionSetupResult: {
+            sessionId: SESSION_ID,
+            configOptions: configOptions(),
+          } as Acp.NewSessionResponse,
+          modelConfigId: "model",
+          sessionSetupMethod: "new" as const,
+        }),
+      getConfigOptions: Effect.sync(configOptions),
+      setConfigOption: (_id: string, value: string) =>
+        Effect.gen(function* () {
+          current = value;
+          inFlight += 1;
+          seen.maxInFlight = Math.max(seen.maxInFlight, inFlight);
+          yield* Effect.sleep("20 millis");
+          inFlight -= 1;
+          return { configOptions: configOptions() };
+        }),
+    };
+    const makeRuntime = ((input: AntigravityAcpRuntimeInput) =>
+      Effect.sync(() => {
+        seen.cwds.push(input.cwd);
+        return runtime;
+      })) as unknown as NonNullable<AntigravityAdapterDependencies["makeRuntime"]>;
+    return { makeRuntime, seen };
+  };
+
+  it("reads every model's thinking levels together, and alone again when replies crossed", async () => {
+    const fake = makeDiscoveryRuntime();
+    await runWithAdapter(
+      { makeRuntime: fake.makeRuntime, runHelper: noLegacyDiscovery },
+      (adapter) =>
+        Effect.gen(function* () {
+          const catalog = yield* adapter.listModels!({ provider: "antigravity" });
+          expect(
+            catalog.models.map((model) => [
+              model.slug,
+              model.supportedReasoningEfforts?.map((level) => level.value),
+            ]),
+          ).toEqual([
+            ["neon", ["low", "neon-max"]],
+            ["carbon", ["low", "carbon-max"]],
+            ["argon", ["low", "argon-max"]],
+          ]);
+        }),
+    );
+    expect(fake.seen.maxInFlight).toBe(3);
+  });
+
+  it("reads the catalog in an empty folder instead of the project, then removes it", async () => {
+    const fake = makeDiscoveryRuntime();
+    await runWithAdapter(
+      { makeRuntime: fake.makeRuntime, runHelper: noLegacyDiscovery },
+      (adapter) => adapter.listModels!({ provider: "antigravity", cwd: process.cwd() }),
+    );
+    expect(fake.seen.cwds).toHaveLength(1);
+    const [folder] = fake.seen.cwds;
+    expect(folder).not.toBe(process.cwd());
+    expect(basename(folder!)).toMatch(/^synara-agy-models-/);
+    expect(existsSync(folder!)).toBe(false);
+  });
 });

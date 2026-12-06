@@ -10,7 +10,8 @@
  * @module AntigravityAdapterLive
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Effect FileSystem has no filesystem capacity API.
-import { statfs } from "node:fs/promises";
+import { mkdtemp, rm, statfs } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
@@ -165,6 +166,12 @@ const PROVIDER = "antigravity" as const;
 const ANTIGRAVITY_ACP_REQUEST_TIMEOUT_MS = 30_000;
 const ANTIGRAVITY_STARTUP_CONFIG_MAX_WAIT_MS = 3_000;
 const ANTIGRAVITY_MODEL_DISCOVERY_TIMEOUT_MS = 30_000;
+// Thinking levels of every model, read together; a model whose reply crossed with another is
+// read again on its own. The whole read stays within one bound.
+const ANTIGRAVITY_MODEL_LEVELS_CONCURRENCY = 8;
+const ANTIGRAVITY_MODEL_LEVELS_TOGETHER_TIMEOUT_MS = 3_000;
+const ANTIGRAVITY_MODEL_LEVELS_SINGLE_TIMEOUT_MS = 1_000;
+const ANTIGRAVITY_MODEL_LEVELS_TIMEOUT_MS = 5_000;
 const ANTIGRAVITY_TURN_SETTLE_DRAIN_MAX_WAIT_MS = 1_000;
 const ANTIGRAVITY_TURN_SETTLE_DRAIN_POLL_MS = 25;
 const ANTIGRAVITY_CANCEL_GRACE_MS = 5_000;
@@ -2058,10 +2065,17 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
 
     const listModels: NonNullable<AntigravityAdapterShape["listModels"]> = (input) =>
       Effect.gen(function* () {
-        const cwd = resolveAntigravitySessionCwd(input.cwd, serverConfig);
-        if (!cwd) return yield* listLegacyModels(input);
         // A disposable session reads this instance's catalog without changing the active thread.
+        // The catalog belongs to the account, not to a project, so the session runs in an empty
+        // folder: no project's settings shape it, and every project can share one cached catalog.
         const discovered = yield* Effect.gen(function* () {
+          const cwd = yield* Effect.acquireRelease(
+            Effect.tryPromise(() => mkdtemp(join(tmpdir(), "synara-agy-models-"))),
+            (directory) =>
+              Effect.promise(() =>
+                rm(directory, { recursive: true, force: true }).catch(() => undefined),
+              ),
+          );
           const acp = yield* makeRuntime({
             cwd,
             childProcessSpawner,
@@ -2087,25 +2101,41 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
           if (!modelConfig) return undefined;
           const modelOptions = flattenConfigOptions(modelConfig.options);
           const descriptors = new Map<string, ReturnType<typeof buildAcpModelDescriptor>>();
-          yield* Effect.forEach(
-            modelOptions,
-            (option) =>
-              Effect.gen(function* () {
-                const response = yield* acp.setConfigOption(modelConfig.id, option.value).pipe(
-                  Effect.timeoutOption(1_000),
-                  Effect.orElseSucceed(() => Option.none()),
-                );
+          // Selecting a model returns the session's options for it, thinking levels included.
+          // The models are selected all at once; a reply counts for a model only when it names
+          // that model as the session's current one, because overlapping changes can answer
+          // with another model's state. The others are selected again one at a time.
+          const readThoughtLevels = (
+            option: (typeof modelOptions)[number],
+            timeoutMs: number,
+          ): Effect.Effect<boolean> =>
+            acp.setConfigOption(modelConfig.id, option.value).pipe(
+              Effect.timeoutOption(timeoutMs),
+              Effect.orElseSucceed(() => Option.none()),
+              Effect.map((response) => {
                 const config = Option.getOrUndefined(response)?.configOptions;
+                if (!config || antigravityModelConfig(config)?.currentValue !== option.value) {
+                  return false;
+                }
                 descriptors.set(
                   option.value,
-                  buildAcpModelDescriptor(
-                    option,
-                    config ? antigravityThoughtLevelConfig(config) : undefined,
-                  ),
+                  buildAcpModelDescriptor(option, antigravityThoughtLevelConfig(config)),
                 );
+                return true;
               }),
-            { discard: true },
-          ).pipe(Effect.timeoutOption(5_000));
+            );
+          yield* Effect.gen(function* () {
+            const read = yield* Effect.forEach(
+              modelOptions,
+              (option) => readThoughtLevels(option, ANTIGRAVITY_MODEL_LEVELS_TOGETHER_TIMEOUT_MS),
+              { concurrency: ANTIGRAVITY_MODEL_LEVELS_CONCURRENCY },
+            );
+            yield* Effect.forEach(
+              modelOptions.filter((_, index) => !read[index]),
+              (option) => readThoughtLevels(option, ANTIGRAVITY_MODEL_LEVELS_SINGLE_TIMEOUT_MS),
+              { discard: true },
+            );
+          }).pipe(Effect.timeoutOption(ANTIGRAVITY_MODEL_LEVELS_TIMEOUT_MS));
           const models = modelOptions.map(
             (option) => descriptors.get(option.value) ?? buildAcpModelDescriptor(option, undefined),
           );
@@ -2118,7 +2148,9 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
           Effect.scoped,
           Effect.orElseSucceed(() => undefined),
         );
-        return discovered ?? (yield* listLegacyModels(input));
+        if (discovered) return discovered;
+        const { cwd: _projectCwd, ...accountInput } = input;
+        return yield* listLegacyModels(accountInput);
       });
 
     const stopAll = () => settleConcurrentTeardowns(sessions.values(), stopSessionInternal);
