@@ -264,7 +264,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
   } as const;
 
   let commandReadModel = createEmptyReadModel(new Date().toISOString());
-  // Insertion-ordered LRU of threads currently carrying non-empty detail in
+  // Insertion-ordered LRU of idle threads carrying compactable detail in
   // `commandReadModel` mapped to their estimated detail size in characters.
   const detailThreadOrder = new Map<ThreadId, number>();
 
@@ -280,49 +280,29 @@ const makeOrchestrationEngine = Effect.gen(function* () {
         touchedThreadIds.add(ThreadId.makeUnsafe(event.payload.threadId));
       }
     }
-    if (touchedThreadIds.size === 0 && detailThreadOrder.size === 0) {
-      return model;
-    }
-
-    const threadById = new Map<ThreadId, OrchestrationReadModel["threads"][number]>();
+    if (touchedThreadIds.size === 0) return model;
+    for (const id of touchedThreadIds) detailThreadOrder.delete(id);
     for (const thread of model.threads) {
-      if (touchedThreadIds.has(thread.id) || detailThreadOrder.has(thread.id)) {
-        threadById.set(thread.id, thread);
+      if (!touchedThreadIds.has(thread.id)) continue;
+      if (!isCommandReadModelThreadActive(thread) && hasCompactableThreadDetail(thread)) {
+        detailThreadOrder.set(thread.id, estimateThreadDetailChars(thread));
       }
+      touchedThreadIds.delete(thread.id);
+      if (touchedThreadIds.size === 0) break;
     }
 
-    for (const threadId of touchedThreadIds) {
-      const thread = threadById.get(threadId);
-      detailThreadOrder.delete(threadId);
-      if (thread && hasCompactableThreadDetail(thread)) {
-        detailThreadOrder.set(threadId, estimateThreadDetailChars(thread));
-      }
-    }
-
-    const idleEntries: Array<readonly [ThreadId, number]> = [];
     let idleChars = 0;
-    for (const [threadId, chars] of [...detailThreadOrder.entries()]) {
-      const thread = threadById.get(threadId);
-      if (!thread || !hasCompactableThreadDetail(thread)) {
-        detailThreadOrder.delete(threadId);
-        continue;
-      }
-      if (!isCommandReadModelThreadActive(thread)) {
-        idleEntries.push([threadId, chars]);
-        idleChars += chars;
-      }
-    }
-
+    for (const chars of detailThreadOrder.values()) idleChars += chars;
     if (
-      idleEntries.length <= DEFAULT_MAX_RETAINED_COMMAND_READ_MODEL_DETAIL_THREADS &&
+      detailThreadOrder.size <= DEFAULT_MAX_RETAINED_COMMAND_READ_MODEL_DETAIL_THREADS &&
       idleChars <= DEFAULT_MAX_RETAINED_COMMAND_READ_MODEL_DETAIL_CHARS
     ) {
       return model;
     }
 
     const threadsToCompact = new Set<ThreadId>();
-    let remainingIdleCount = idleEntries.length;
-    for (const [threadId, chars] of idleEntries) {
+    let remainingIdleCount = detailThreadOrder.size;
+    for (const [threadId, chars] of detailThreadOrder) {
       if (
         remainingIdleCount <= DEFAULT_MAX_RETAINED_COMMAND_READ_MODEL_DETAIL_THREADS &&
         idleChars <= DEFAULT_MAX_RETAINED_COMMAND_READ_MODEL_DETAIL_CHARS

@@ -4080,9 +4080,6 @@ describe("OrchestrationEngine", () => {
         );
       }
 
-      // Wait for projections to flush so durable SQLite rows exist before testing bind-turn.
-      await system.run(system.projectionPipeline.bootstrap);
-
       const readModel = await system.run(engine.getReadModel());
       const oldestThread = readModel.threads.find((entry) => entry.id === threadIds[0]);
       const newestThread = readModel.threads.find((entry) => entry.id === threadIds[5]);
