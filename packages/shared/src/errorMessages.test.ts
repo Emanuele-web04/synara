@@ -72,6 +72,14 @@ describe("errorMessages", () => {
     );
   });
 
+  it("ignores an Error whose message is not a string", () => {
+    // Effect's message-less TimeoutError carries an own `message: undefined`.
+    const timeout = Object.assign(new Error("temporary"), { message: undefined });
+    expect(() => collectErrorMessages(timeout)).not.toThrow();
+    expect(collectErrorMessages(timeout)).toEqual([]);
+    expect(describeErrorMessage({ cause: timeout }, "Timed out")).toBe("Timed out");
+  });
+
   it("exposes the stable duplicate-approval invariant marker", () => {
     expect("Approval request 'approval-1' on thread 'thread-1' was already answered.").toContain(
       APPROVAL_ALREADY_ANSWERED_INVARIANT_MARKER,

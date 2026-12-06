@@ -1,5 +1,8 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
@@ -290,6 +293,20 @@ describe("unsafe process-tree root guard", () => {
       captureProcessTree(1, { platform: "darwin", processTreeKiller: killer }),
     ).resolves.toEqual({ descendants: [], captureComplete: false });
     expect(snapshots).toBe(0);
+  });
+
+  it("surfaces why a failed process snapshot left capture incomplete", async () => {
+    const emptyPath = mkdtempSync(join(tmpdir(), "synara-ps-path-"));
+    const originalPath = process.env.PATH;
+    process.env.PATH = emptyPath;
+    try {
+      const tree = await captureProcessTree(4242, { platform: "darwin" });
+      expect(tree.captureComplete).toBe(false);
+      expect(tree.captureError).toContain("ps failed");
+    } finally {
+      process.env.PATH = originalPath;
+      rmSync(emptyPath, { recursive: true, force: true });
+    }
   });
 });
 

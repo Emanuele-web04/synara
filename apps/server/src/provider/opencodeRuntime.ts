@@ -136,10 +136,37 @@ export class OpenCodeRuntimeError extends Data.TaggedError(OPENCODE_RUNTIME_ERRO
     P.isTagged(u, OPENCODE_RUNTIME_ERROR_TAG);
 }
 
+function trimmedCauseText(value: unknown): string | null {
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
+}
+
+/**
+ * Name of an Error-like cause. Effect builds some failures (`Effect.timeout`
+ * raises a message-less `TimeoutError`) and provider SDKs build others with no
+ * `message` string at all, so the tag is often the only usable identity.
+ */
+function causeTag(cause: unknown): string | null {
+  if (cause === null || typeof cause !== "object") return null;
+  const record = cause as { _tag?: unknown; name?: unknown };
+  const tag = trimmedCauseText(record._tag) ?? trimmedCauseText(record.name);
+  return tag === "Error" ? null : tag;
+}
+
 export function openCodeRuntimeErrorDetail(cause: unknown): string {
   if (OpenCodeRuntimeError.is(cause)) return cause.detail;
-  if (cause instanceof Error && cause.message.trim().length > 0) return cause.message.trim();
-  if (cause && typeof cause === "object") {
+  if (cause !== null && typeof cause === "object") {
+    const record = cause as { message?: unknown };
+    const message = trimmedCauseText(record.message);
+    if (message !== null) return message;
+  }
+  const tag = causeTag(cause);
+  if (tag === "TimeoutError" || tag === "TimeoutException") {
+    return "the provider did not respond before the request timed out";
+  }
+  if (cause !== null && typeof cause === "object") {
+    if (cause instanceof Error) {
+      return tag ?? "the provider request failed without an error message";
+    }
     const anyCause = cause as Record<string, unknown>;
     const status = (anyCause.response as { status?: number } | undefined)?.status;
     const body = anyCause.error ?? anyCause.data ?? anyCause.body;
@@ -148,6 +175,7 @@ export function openCodeRuntimeErrorDetail(cause: unknown): string {
     } catch {
       // ignore stringify failure
     }
+    if (tag !== null) return tag;
   }
   return String(cause);
 }

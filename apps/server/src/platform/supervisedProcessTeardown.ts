@@ -123,12 +123,14 @@ export class ProviderProcessExitUnprovenError extends Error {
   readonly rootExited: boolean;
   readonly remainingDescendantPids: ReadonlyArray<number> | null;
   readonly captureComplete: boolean;
+  readonly captureError: string | undefined;
 
   constructor(input: {
     readonly rootPid: number;
     readonly rootExited: boolean;
     readonly remainingDescendantPids: ReadonlyArray<number> | null;
     readonly captureComplete: boolean;
+    readonly captureError?: string | undefined;
   }) {
     const descendantDetail =
       input.remainingDescendantPids === null
@@ -136,15 +138,18 @@ export class ProviderProcessExitUnprovenError extends Error {
         : input.remainingDescendantPids.length > 0
           ? `descendants still running: ${input.remainingDescendantPids.join(", ")}`
           : "no captured descendants remain";
+    const captureDetail =
+      input.captureError === undefined ? "" : `; process snapshot failed: ${input.captureError}`;
     super(
       `Provider process tree ${input.rootPid} did not prove exit ` +
-        `(rootExited=${String(input.rootExited)}, captureComplete=${String(input.captureComplete)}; ${descendantDetail}).`,
+        `(rootExited=${String(input.rootExited)}, captureComplete=${String(input.captureComplete)}; ${descendantDetail}${captureDetail}).`,
     );
     this.name = "ProviderProcessExitUnprovenError";
     this.rootPid = input.rootPid;
     this.rootExited = input.rootExited;
     this.remainingDescendantPids = input.remainingDescendantPids;
     this.captureComplete = input.captureComplete;
+    this.captureError = input.captureError;
   }
 }
 
@@ -479,6 +484,7 @@ export async function teardownProviderProcessTree(
       remainingDescendantPids:
         forced.remainingDescendants?.map((descendant) => descendant.pid) ?? null,
       captureComplete: tree.captureComplete !== false,
+      captureError: tree.captureError,
     });
   } finally {
     if (windowsObserver !== dependencies.windowsProcessSnapshotObserver) windowsObserver?.dispose();

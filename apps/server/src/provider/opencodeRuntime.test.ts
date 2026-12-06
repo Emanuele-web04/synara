@@ -19,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   buildOpenCodePermissionRules,
+  openCodeRuntimeErrorDetail,
   OpenCodeRuntime,
   OpenCodeRuntimeError,
   makeOpenCodeRuntimeLive,
@@ -372,6 +373,48 @@ describe("parseOpenCodeCliModelsOutput", () => {
         modelID: "antigravity/gemini-3.7-flash-high",
       }),
     ]);
+  });
+});
+
+describe("openCodeRuntimeErrorDetail", () => {
+  it("describes Effect's message-less timeout instead of throwing", () => {
+    const timeout = Object.assign(new Error("ignored"), {
+      message: undefined,
+      _tag: "TimeoutError",
+    });
+    expect(openCodeRuntimeErrorDetail(timeout)).toBe(
+      "the provider did not respond before the request timed out",
+    );
+  });
+
+  it("keeps a named Error without a message identifiable", () => {
+    const failure = Object.assign(new Error("ignored"), {
+      message: undefined,
+      name: "OpencodeApiError",
+    });
+    expect(openCodeRuntimeErrorDetail(failure)).toBe("OpencodeApiError");
+  });
+
+  it("falls back for an unnamed Error without a message", () => {
+    const failure = Object.assign(new Error("ignored"), { message: undefined });
+    expect(openCodeRuntimeErrorDetail(failure)).toBe(
+      "the provider request failed without an error message",
+    );
+  });
+
+  it("prefers the OpenCode detail and plain messages", () => {
+    expect(
+      openCodeRuntimeErrorDetail(
+        new OpenCodeRuntimeError({ operation: "mcp.add", detail: "nope" }),
+      ),
+    ).toBe("nope");
+    expect(openCodeRuntimeErrorDetail(new Error("connection refused"))).toBe("connection refused");
+  });
+
+  it("summarizes SDK responses and body-less objects", () => {
+    expect(openCodeRuntimeErrorDetail({ response: { status: 500 }, body: { error: "boom" } })).toBe(
+      'status=500 body={"error":"boom"}',
+    );
   });
 });
 
