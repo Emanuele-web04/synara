@@ -516,7 +516,13 @@ interface ClaudeSessionContext {
   // An in-place retry (edge block or expired login) waiting to re-prompt the idle
   // CLI. The turn stays open meanwhile; whoever takes this entry first owns (or
   // cancels) the retry.
-  pendingTurnRetry?: { readonly turnId: TurnId; fiber?: Fiber.Fiber<void> } | undefined;
+  pendingTurnRetry?:
+    | {
+        readonly turnId: TurnId;
+        readonly steersWaitingForRefresh?: SDKUserMessage[];
+        fiber?: Fiber.Fiber<void>;
+      }
+    | undefined;
   // The CLI and account environment `claude auth status` refreshes this
   // session's login with. Main sessions only; subagent contexts never retry.
   readonly credentialRefresh?: {
@@ -5522,6 +5528,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
       retry: {
         readonly retryState: Pick<ClaudeTurnState, "edgeBlockRetryAttempts" | "authRefreshRetried">;
         readonly waitBeforeRetry: Effect.Effect<void>;
+        readonly waitForCredentialRefresh?: true;
         readonly continuationPrompt: string;
       },
     ): Effect.Effect<boolean> =>
@@ -5558,14 +5565,22 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         };
         const pending: NonNullable<ClaudeSessionContext["pendingTurnRetry"]> = {
           turnId: turnState.turnId,
+          ...(retry.waitForCredentialRefresh ? { steersWaitingForRefresh: [] } : {}),
         };
         context.pendingTurnRetry = pending;
         pending.fiber = yield* retry.waitBeforeRetry.pipe(
           Effect.andThen(
             Effect.sync(() => {
-              if (context.pendingTurnRetry !== pending) return;
+              if (context.pendingTurnRetry !== pending || hasPendingUserInterrupt(context)) return;
               context.pendingTurnRetry = undefined;
               if (context.stopped || context.turnState?.turnId !== pending.turnId) return;
+              // Real user input resumes the refreshed turn in place of the synthetic prompt.
+              if (pending.steersWaitingForRefresh?.length) {
+                for (const message of pending.steersWaitingForRefresh) {
+                  Queue.offerUnsafe(context.promptQueue, { type: "message", message });
+                }
+                return;
+              }
               Queue.offerUnsafe(context.promptQueue, {
                 type: "message",
                 message: {
@@ -5647,6 +5662,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         const retrying = yield* retryTurnInPlace(context, result, {
           retryState: { authRefreshRetried: true },
           waitBeforeRetry: refresh,
+          waitForCredentialRefresh: true,
           continuationPrompt: CLAUDE_AUTH_REFRESH_CONTINUATION_PROMPT,
         });
         if (retrying) yield* Effect.logInfo("claude.auth_refresh.retrying_turn", logFields);
@@ -5681,10 +5697,15 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
     const cancelPendingTurnRetry = (
       context: ClaudeSessionContext,
       turnId?: TurnId,
+      options?: { readonly preserveCredentialRefresh: true },
     ): Effect.Effect<boolean> =>
       Effect.suspend(() => {
         const pending = context.pendingTurnRetry;
-        if (!pending || (turnId !== undefined && pending.turnId !== turnId)) {
+        if (
+          !pending ||
+          (turnId !== undefined && pending.turnId !== turnId) ||
+          (options?.preserveCredentialRefresh && pending.steersWaitingForRefresh !== undefined)
+        ) {
           return Effect.succeed(false);
         }
         context.pendingTurnRetry = undefined;
@@ -9032,24 +9053,35 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           const steerMessage = { ...message, uuid: commandUuid } as SDKUserMessage;
           // The queue is unbounded. Keep ownership validation and admission in
           // one callback so cooperative yielding cannot admit this steer to T2.
-          const enqueued = yield* Effect.sync(() => {
-            if (!originalTurn()) return undefined;
-            const offered = Queue.offerUnsafe(context.promptQueue, {
-              type: "message",
-              message: steerMessage,
-            });
-            if (offered) context.pendingSteers.set(commandUuid, liveTurnState.turnId);
-            return offered;
+          const admission = yield* Effect.sync(() => {
+            if (!originalTurn()) return "stale";
+            const pending = context.pendingTurnRetry;
+            const waitingSteers =
+              pending?.turnId === liveTurnState.turnId
+                ? pending.steersWaitingForRefresh
+                : undefined;
+            if (waitingSteers) {
+              waitingSteers.push(steerMessage);
+            } else if (
+              !Queue.offerUnsafe(context.promptQueue, { type: "message", message: steerMessage })
+            ) {
+              return "closed";
+            }
+            context.pendingSteers.set(commandUuid, liveTurnState.turnId);
+            return "accepted";
           });
-          if (enqueued === undefined) return yield* staleTurnError();
-          if (!enqueued)
+          if (admission === "stale") return yield* staleTurnError();
+          if (admission === "closed")
             return yield* toRequestError(
               input.threadId,
               "turn/steer",
               new Error("Claude's prompt queue is closed."),
             );
-          // The steer itself resumes a CLI idle before an in-place retry.
-          yield* cancelPendingTurnRetry(context, liveTurnState.turnId);
+          // A steer can replace an edge-block backoff immediately. An auth
+          // refresh must finish before the CLI reads the queued input.
+          yield* cancelPendingTurnRetry(context, liveTurnState.turnId, {
+            preserveCredentialRefresh: true,
+          });
           // Foreground work already running would hold the steer until it returns.
           if (context.foregroundTasks.size > 0) {
             yield* releaseForegroundWorkForSteer(context);

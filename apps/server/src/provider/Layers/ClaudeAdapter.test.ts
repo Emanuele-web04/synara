@@ -6219,6 +6219,48 @@ await agent("Draft the spec", { label: "delta-agent", phase: "Two" });
       );
     });
 
+    it.effect("delivers queued steers after renewing credentials without a synthetic retry", () => {
+      const refreshStarted = Promise.withResolvers<AbortSignal>();
+      const finishRefresh = Promise.withResolvers<void>();
+      const harness = makeHarness({
+        refreshClaudeCredential: ({ signal }) => {
+          refreshStarted.resolve(signal);
+          return finishRefresh.promise;
+        },
+      });
+      return Effect.gen(function* () {
+        const { adapter, observed, turn, nextPrompt } = yield* startInPlaceRetryTurn(harness);
+
+        emitExpiredLoginLeg(harness.query, 1);
+        const signal = yield* Effect.promise(() => refreshStarted.promise);
+        const nextSdkMessage = yield* nextPrompt.pipe(Effect.forkChild);
+        for (const input of ["Use the new target", "Keep its existing tests"]) {
+          const steer = yield* adapter.steerTurn({ threadId: THREAD_ID, input, attachments: [] });
+          assert.equal(steer.turnId, turn.turnId);
+        }
+
+        assert.isFalse(signal.aborted, "steering must let the login refresh finish");
+        assert.isUndefined(nextSdkMessage.pollUnsafe(), "the SDK must wait for fresh credentials");
+        finishRefresh.resolve();
+        const first = yield* Fiber.join(nextSdkMessage);
+        const second = yield* nextPrompt;
+        assert.equal(promptText(first), "Use the new target");
+        assert.equal(promptText(second), "Keep its existing tests");
+        assert.notEqual(first?.isSynthetic, true);
+        assert.notEqual(second?.isSynthetic, true);
+
+        emitSuccessResult(harness.query, "sdk-edge-block", "result-steered", { input_tokens: 30 });
+        const completed = yield* observed.next("turn.completed");
+        if (completed.type !== "turn.completed") throw new Error("expected turn completion");
+        assert.equal(completed.turnId, turn.turnId);
+        assert.equal(completed.payload.state, "completed");
+      }).pipe(
+        Effect.ensuring(Effect.sync(() => finishRefresh.resolve())),
+        Effect.provideService(Random.Random, makeDeterministicRandomService()),
+        Effect.provide(harness.layer),
+      );
+    });
+
     it.effect("fails the turn and restarts Claude when the retry also fails", () => {
       const { refreshes, refreshClaudeCredential } = recordRefreshes();
       const harness = makeHarness({ refreshClaudeCredential });
@@ -6277,6 +6319,11 @@ await agent("Draft the spec", { label: "delta-agent", phase: "Two" });
 
         emitExpiredLoginLeg(harness.query, 1);
         yield* Effect.promise(() => refreshStarted);
+        yield* adapter.steerTurn({
+          threadId: THREAD_ID,
+          input: "discard on stop",
+          attachments: [],
+        });
         yield* adapter.interruptTurn(THREAD_ID, turn.turnId);
         const completed = yield* observed.next("turn.completed");
 
