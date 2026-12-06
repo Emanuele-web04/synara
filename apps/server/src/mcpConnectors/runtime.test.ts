@@ -101,11 +101,12 @@ function makeRuntime(
 }
 
 /** Drives the mocked SDK through one sign-in and returns the issued state. */
-function mockSignIn(tokens: Record<string, unknown>) {
+function mockSignIn(tokens: Record<string, unknown>, resourceMetadata?: { resource: string }) {
   mocks.auth.mockImplementation(async (provider, options) => {
     if (options.authorizationCode === undefined) {
       provider.saveDiscoveryState({
         authorizationServerUrl: "https://auth.example.com",
+        resourceMetadata,
         authorizationServerMetadata: { issuer: "https://auth.example.com" },
       });
       // The SDK registers a client only when none was provided.
@@ -126,14 +127,20 @@ function mockSignIn(tokens: Record<string, unknown>) {
   });
 }
 
-async function connectSupabase(harness: ReturnType<typeof makeRuntime>) {
+async function connectSupabase(
+  harness: ReturnType<typeof makeRuntime>,
+  resourceMetadata?: { resource: string },
+) {
   mocks.probe.mockResolvedValue({ kind: "oauth", resourceMetadataUrl: undefined, scope: "read" });
-  mockSignIn({
-    access_token: "access-1",
-    token_type: "bearer",
-    expires_in: 3600,
-    refresh_token: "refresh-1",
-  });
+  mockSignIn(
+    {
+      access_token: "access-1",
+      token_type: "bearer",
+      expires_in: 3600,
+      refresh_token: "refresh-1",
+    },
+    resourceMetadata,
+  );
   const started = await harness.runtime.connect({ presetId: "supabase" });
   const state = new URL(started.authorizationUrl!).searchParams.get("state")!;
   const outcome = await harness.runtime.completeAuthorization({
@@ -311,6 +318,14 @@ describe("McpConnectorRuntime.connect", () => {
       serverUrl: "https://mcp.supabase.com/mcp",
       scope: "read",
     });
+  });
+
+  it("stores a pathless resource indicator exactly as the SDK sent it", async () => {
+    const harness = makeRuntime();
+    await connectSupabase(harness, { resource: "https://mcp.example.com" });
+
+    const stored = JSON.parse(harness.saved()!).connectors[0];
+    expect(stored.oauth.resource).toBe("https://mcp.example.com");
   });
 
   it("explains vendors that refuse to register Synara", async () => {
@@ -563,11 +578,12 @@ describe("McpConnectorRuntime.forward", () => {
     ]);
     expect(mocks.refreshAuthorization.mock.calls[0]?.[1]).toMatchObject({
       refreshToken: "refresh-1",
-      resource: new URL("https://mcp.example.com/mcp"),
+      resource: "https://mcp.example.com/mcp",
     });
     // The refresh response omitted the refresh token; the old one is kept.
     expect(JSON.parse(harness.saved()!).connectors[0].oauth.tokens).toMatchObject({
       access_token: "access-2",
+      issuer: "https://auth.example.com",
       refresh_token: "refresh-1",
     });
   });
