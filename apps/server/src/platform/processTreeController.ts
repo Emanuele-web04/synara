@@ -7,14 +7,8 @@ import { execProcessFile, spawnProcessSync } from "@synara/shared/processRuntime
 
 import { captureWindowsProcessChildrenMap } from "./windowsProcessSnapshot.ts";
 
-// A single-PID probe is cheap; the full-table scan is not. On a loaded machine
-// (and on macOS, where `lstart` costs an extra syscall per process) the whole
-// table can take longer than a second, and a timed-out scan used to make exit
-// unprovable for an otherwise healthy provider.
 const PROCESS_TREE_SCAN_TIMEOUT_MS = 1_000;
-const PROCESS_TABLE_SCAN_TIMEOUT_MS = 5_000;
-const PROCESS_TREE_CAPTURE_ATTEMPTS = 3;
-const PROCESS_TREE_CAPTURE_RETRY_DELAY_MS = 50;
+const PROCESS_TREE_CAPTURE_ATTEMPTS = 2;
 const PROCESS_TREE_SCAN_MAX_BUFFER_BYTES = 8_388_608;
 const PROCESS_COMMAND_SCAN_MAX_BUFFER_BYTES = 8_388_608;
 
@@ -32,7 +26,6 @@ export interface CapturedProcessTree {
   readonly descendants: CapturedProcess[];
   /** False when the platform process snapshot failed and descendant absence is unproven. */
   readonly captureComplete?: boolean;
-  /** Why the snapshot failed, kept so an unproven teardown stays diagnosable. */
   readonly captureError?: string;
 }
 
@@ -132,102 +125,55 @@ export function collectDescendantProcesses(
 
 const PROCESS_TABLE_SCAN_ARGS = ["-eo", "pid=,ppid=,lstart=,command="] as const;
 
-// The synchronous terminal compatibility path must not stall the event loop for
-// long, so only the asynchronous provider teardown scan gets the wider budget.
-function processTableScanOptions(timeoutMs = PROCESS_TABLE_SCAN_TIMEOUT_MS) {
+const ASYNC_PROCESS_TABLE_SCAN_TIMEOUT_MS = 5_000;
+
+function processTableScanOptions(timeout = PROCESS_TREE_SCAN_TIMEOUT_MS) {
   return {
     // lstart uses locale-dependent %c; the parser expects the C locale's five tokens.
     env: { ...process.env, LC_ALL: "C" },
     encoding: "utf8" as const,
     maxBuffer: PROCESS_TREE_SCAN_MAX_BUFFER_BYTES,
-    timeout: timeoutMs,
+    timeout,
   };
 }
 
-function captureFailureReason(error: unknown): string {
-  if (error instanceof Error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    const message = typeof error.message === "string" ? error.message.trim() : "";
-    if (message.length > 0) return code === undefined ? message : `${message} (${code})`;
-    if (code !== undefined) return code;
-  }
-  return String(error);
-}
-
-type ProcessChildrenSnapshot =
-  | { readonly childrenByParentPid: ProcessChildrenMap }
-  | { readonly captureError: string };
-
-function captureProcessChildrenMapSync(): ProcessChildrenSnapshot {
+function captureProcessChildrenMapSync(): ProcessChildrenMap | null {
   try {
-    const result = spawnProcessSync(
-      "ps",
-      PROCESS_TABLE_SCAN_ARGS,
-      processTableScanOptions(PROCESS_TREE_SCAN_TIMEOUT_MS),
-    );
-    if (result.error) return { captureError: `ps failed: ${captureFailureReason(result.error)}` };
-    if (result.status !== 0) {
-      const stderr = typeof result.stderr === "string" ? result.stderr.trim() : "";
-      return {
-        captureError: `ps exited with ${String(result.status)}${stderr.length > 0 ? `: ${stderr}` : ""}`,
-      };
-    }
-    return { childrenByParentPid: parseProcessChildrenMap(result.stdout, true) };
-  } catch (cause) {
-    return { captureError: `ps failed: ${captureFailureReason(cause)}` };
+    const result = spawnProcessSync("ps", PROCESS_TABLE_SCAN_ARGS, processTableScanOptions());
+    if (result.error || result.status !== 0) return null;
+    return parseProcessChildrenMap(result.stdout, true);
+  } catch {
+    return null;
   }
 }
 
 // The same full process-table scan without blocking the event loop. Reading
 // every process takes tens of milliseconds on a busy machine, and teardown runs
 // for each provider probe, so a synchronous scan stalls unrelated RPCs.
-function captureProcessChildrenMap(): Promise<ProcessChildrenSnapshot> {
+function captureProcessChildrenMap(): Promise<ProcessChildrenMap | string> {
   return new Promise((resolve) => {
     try {
-      execProcessFile("ps", PROCESS_TABLE_SCAN_ARGS, processTableScanOptions(), (error, stdout) =>
-        resolve(
-          error
-            ? { captureError: `ps failed: ${captureFailureReason(error)}` }
-            : { childrenByParentPid: parseProcessChildrenMap(stdout, true) },
-        ),
+      execProcessFile(
+        "ps",
+        PROCESS_TABLE_SCAN_ARGS,
+        processTableScanOptions(ASYNC_PROCESS_TABLE_SCAN_TIMEOUT_MS),
+        (error, stdout) => {
+          if (!error) return resolve(parseProcessChildrenMap(stdout, true));
+          const reason = error.code ?? error.signal;
+          resolve(reason == null ? error.message : `${reason}: ${error.message}`);
+        },
       );
-    } catch (cause) {
-      resolve({ captureError: `ps failed: ${captureFailureReason(cause)}` });
+    } catch (error) {
+      resolve(String(error));
     }
   });
 }
 
-// A transient `ps` failure must not make provider teardown unprovable, so retry
-// with a short backoff before reporting the snapshot as incomplete.
-async function captureProcessChildrenMapWithRetry(): Promise<ProcessChildrenSnapshot> {
-  let snapshot = await captureProcessChildrenMap();
-  for (
-    let attempt = 1;
-    attempt < PROCESS_TREE_CAPTURE_ATTEMPTS && "captureError" in snapshot;
-    attempt += 1
-  ) {
-    await new Promise<void>((resolve) =>
-      setTimeout(resolve, PROCESS_TREE_CAPTURE_RETRY_DELAY_MS * attempt),
-    );
-    snapshot = await captureProcessChildrenMap();
-  }
-  return snapshot;
-}
-
-function snapshotOf(childrenByParentPid: ProcessChildrenMap | null): ProcessChildrenSnapshot {
-  return childrenByParentPid === null
-    ? { captureError: "ps snapshot unavailable" }
-    : { childrenByParentPid };
-}
-
 function capturedTreeFromChildrenMap(
   rootPid: number,
-  snapshot: ProcessChildrenSnapshot,
+  childrenByParentPid: ProcessChildrenMap | null,
 ): CapturedProcessTree {
-  if ("captureError" in snapshot) {
-    return { descendants: [], captureComplete: false, captureError: snapshot.captureError };
-  }
-  const childrenByParentPid = snapshot.childrenByParentPid;
+  if (!childrenByParentPid) return { descendants: [], captureComplete: false };
   // A root absent from the snapshot — neither a child of another process
   // nor a parent key — is provably not running, and refusing to collect
   // also closes the stale-pid kill path. Sparse maps may legitimately list
@@ -332,10 +278,7 @@ export function createProcessTreeKiller(
 ): ProcessTreeKiller {
   const deps: ProcessTreeKillerDependencies = {
     platform: globalThis.process.platform,
-    captureChildrenMap: () => {
-      const snapshot = captureProcessChildrenMapSync();
-      return "captureError" in snapshot ? null : snapshot.childrenByParentPid;
-    },
+    captureChildrenMap: captureProcessChildrenMapSync,
     readCurrentProcesses,
     signalPid,
     signalTree: signalWindowsProcessTree,
@@ -360,7 +303,7 @@ export function createProcessTreeKiller(
       ) {
         childrenByParentPid = deps.captureChildrenMap();
       }
-      return capturedTreeFromChildrenMap(rootPid, snapshotOf(childrenByParentPid));
+      return capturedTreeFromChildrenMap(rootPid, childrenByParentPid);
     },
     inspect: (tree) => {
       if (tree.captureComplete === false) {
@@ -448,7 +391,15 @@ export async function captureProcessTree(
   const platform = options.platform ?? process.platform;
   if (platform !== "win32") {
     if (options.processTreeKiller) return options.processTreeKiller.capture(rootPid);
-    return capturedTreeFromChildrenMap(rootPid, await captureProcessChildrenMapWithRetry());
+    let snapshot = await captureProcessChildrenMap();
+    for (const delay of [50, 100]) {
+      if (typeof snapshot !== "string") break;
+      await new Promise<void>((resolve) => setTimeout(resolve, delay));
+      snapshot = await captureProcessChildrenMap();
+    }
+    return typeof snapshot === "string"
+      ? { descendants: [], captureComplete: false, captureError: snapshot }
+      : capturedTreeFromChildrenMap(rootPid, snapshot);
   }
 
   const childrenByParentPid = await (

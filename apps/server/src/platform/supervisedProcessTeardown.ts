@@ -123,7 +123,6 @@ export class ProviderProcessExitUnprovenError extends Error {
   readonly rootExited: boolean;
   readonly remainingDescendantPids: ReadonlyArray<number> | null;
   readonly captureComplete: boolean;
-  readonly captureError: string | undefined;
 
   constructor(input: {
     readonly rootPid: number;
@@ -149,7 +148,6 @@ export class ProviderProcessExitUnprovenError extends Error {
     this.rootExited = input.rootExited;
     this.remainingDescendantPids = input.remainingDescendantPids;
     this.captureComplete = input.captureComplete;
-    this.captureError = input.captureError;
   }
 }
 
@@ -274,6 +272,7 @@ export async function forceTeardownEffectProcessTree(
     rootExited,
     remainingDescendantPids: remainingDescendants?.map((descendant) => descendant.pid) ?? null,
     captureComplete: tree.captureComplete !== false,
+    captureError: tree.captureError,
   });
 }
 

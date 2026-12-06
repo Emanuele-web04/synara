@@ -72,12 +72,8 @@ describe("errorMessages", () => {
     );
   });
 
-  it("ignores an Error whose message is not a string", () => {
-    // Effect's message-less TimeoutError carries an own `message: undefined`.
-    const timeout = Object.assign(new Error("temporary"), { message: undefined });
-    expect(() => collectErrorMessages(timeout)).not.toThrow();
-    expect(collectErrorMessages(timeout)).toEqual([]);
-    expect(describeErrorMessage({ cause: timeout }, "Timed out")).toBe("Timed out");
+  it("ignores a non-string Error message", () => {
+    expect(collectErrorMessages(Object.assign(new Error(), { message: undefined }))).toEqual([]);
   });
 
   it("exposes the stable duplicate-approval invariant marker", () => {

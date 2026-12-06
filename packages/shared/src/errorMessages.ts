@@ -39,9 +39,6 @@ export function collectErrorMessages(
   }
 
   if (error instanceof Error) {
-    // Effect constructs some tagged errors (for example its message-less
-    // TimeoutError) with an own `message` of undefined, so never assume a
-    // string here.
     const message = typeof error.message === "string" ? error.message.trim() : "";
     if (message.length > 0) messages.push(message);
     collectErrorMessages((error as { cause?: unknown }).cause, messages, seen);

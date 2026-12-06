@@ -350,7 +350,11 @@ describe("teardownProviderProcessTree", () => {
   });
 
   it("does not accept root exit as descendant proof when the snapshot failed", async () => {
-    const tree: CapturedProcessTree = { descendants: [], captureComplete: false };
+    const tree: CapturedProcessTree = {
+      descendants: [],
+      captureComplete: false,
+      captureError: "ENOENT: spawn ps",
+    };
     const signals: Array<{ signal: TerminalKillSignal; includeRootTree: boolean | undefined }> = [];
     const clock = deterministicClock();
 
@@ -378,38 +382,12 @@ describe("teardownProviderProcessTree", () => {
       rootExited: true,
       captureComplete: false,
       remainingDescendantPids: null,
+      message: expect.stringContaining("process snapshot failed: ENOENT: spawn ps"),
     });
     expect(signals).toEqual([
       { signal: "SIGTERM", includeRootTree: false },
       { signal: "SIGKILL", includeRootTree: false },
     ]);
-  });
-
-  it("reports why the process snapshot failed when exit cannot be proven", async () => {
-    const tree: CapturedProcessTree = {
-      descendants: [],
-      captureComplete: false,
-      captureError: "ps failed: spawn ps ENOENT",
-    };
-    const clock = deterministicClock();
-
-    const failure = await teardownProviderProcessTree(
-      { rootPid: 402, rootExited: Promise.resolve(), termGraceMs: 5, forceExitMs: 5 },
-      {
-        processTreeKiller: {
-          capture: () => tree,
-          inspect: () => ({ verified: true, survivors: [] }),
-          signal: () => undefined,
-        },
-        ...clock,
-      },
-    ).catch((error: unknown) => error);
-
-    expect(failure).toBeInstanceOf(ProviderProcessExitUnprovenError);
-    expect((failure as Error).message).toContain(
-      "process snapshot failed: ps failed: spawn ps ENOENT",
-    );
-    expect(failure).toMatchObject({ captureError: "ps failed: spawn ps ENOENT" });
   });
 
   it("still fails closed on an incomplete snapshot when the root never proves exit", async () => {
