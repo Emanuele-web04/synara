@@ -57,8 +57,18 @@ export interface LateComposerSendHandlers {
   readonly advanceActivePendingUserInput: (
     answerOverrides?: Record<string, PendingUserInputDraftAnswer>,
   ) => boolean;
-  readonly handleStandaloneSlashCommand: (trimmedPrompt: string) => Promise<boolean>;
+  readonly handleStandaloneSlashCommand: (
+    trimmedPrompt: string,
+    options: { readonly promptOnly: boolean },
+  ) => Promise<StandaloneSlashCommandResult>;
 }
+
+/**
+ * `true`: the command consumed the prompt. `false`: send the prompt as typed.
+ * `{ prompt }`: send this text instead (`/design <brief>` sends a design request).
+ * A send with attachments or context (`promptOnly: false`) only ever gets `false` or `{ prompt }`.
+ */
+export type StandaloneSlashCommandResult = boolean | { readonly prompt: string };
 
 export interface ChatTurnSubmissionInput {
   threadId: ThreadId;
