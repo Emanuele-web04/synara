@@ -17,7 +17,6 @@ import {
   $createLineBreakNode,
   $createParagraphNode,
   $createTextNode,
-  CLEAR_HISTORY_COMMAND,
   KEY_ARROW_DOWN_COMMAND,
   KEY_ARROW_LEFT_COMMAND,
   KEY_ARROW_RIGHT_COMMAND,
@@ -535,8 +534,6 @@ interface ComposerPromptEditorProps {
   className?: string;
   /** One-line field for the single-row composer: one line tall, placeholder truncated. */
   singleLine?: boolean;
-  /** Changing this key clears Lexical's undo history without remounting the editor. */
-  historyKey?: string;
   onRemoveTerminalContext: (contextId: string) => void;
   /**
    * Invoked when a sufficiently large text paste should collapse into an attachment
@@ -959,7 +956,6 @@ function ComposerPromptEditorInner({
   ariaLabel,
   className,
   singleLine,
-  historyKey,
   onRemoveTerminalContext,
   onCollapsePastedText,
   onChange,
@@ -984,16 +980,6 @@ function ComposerPromptEditorInner({
     terminalContextIds: terminalContexts.map((context) => context.id),
   });
   const isApplyingControlledUpdateRef = useRef(false);
-  const previousHistoryKeyRef = useRef(historyKey);
-
-  useLayoutEffect(() => {
-    if (historyKey === undefined || previousHistoryKeyRef.current === historyKey) {
-      previousHistoryKeyRef.current = historyKey;
-      return;
-    }
-    previousHistoryKeyRef.current = historyKey;
-    editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
-  }, [editor, historyKey]);
 
   useEffect(() => {
     onChangeRef.current = onChange;
@@ -1326,7 +1312,6 @@ export const ComposerPromptEditor = forwardRef<
     ariaLabel,
     className,
     singleLine,
-    historyKey,
     onRemoveTerminalContext,
     onCollapsePastedText,
     onChange,
@@ -1375,7 +1360,6 @@ export const ComposerPromptEditor = forwardRef<
         {...(onCommandKeyDown ? { onCommandKeyDown } : {})}
         {...(className ? { className } : {})}
         {...(singleLine ? { singleLine } : {})}
-        {...(historyKey !== undefined ? { historyKey } : {})}
       />
     </LexicalComposer>
   );

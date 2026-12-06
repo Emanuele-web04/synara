@@ -3843,23 +3843,15 @@ export default function ChatView({
     return () => window.clearTimeout(settle);
   }, [setIsRevertingCheckpoint, activeThread?.id]);
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!activeThread?.id || terminalState.terminalOpen || isInactiveSplitPane) return;
-    focusComposer();
-    if (!pendingComposerFocusRef.current) return;
     const frame = window.requestAnimationFrame(() => {
       focusComposer();
     });
     return () => {
       window.cancelAnimationFrame(frame);
     };
-  }, [
-    activeThread?.id,
-    focusComposer,
-    isInactiveSplitPane,
-    pendingComposerFocusRef,
-    terminalState.terminalOpen,
-  ]);
+  }, [activeThread?.id, focusComposer, isInactiveSplitPane, terminalState.terminalOpen]);
 
   useLayoutEffect(() => {
     // ChatView stays mounted across thread switches, so clear thread-local overlays before paint.
@@ -6813,9 +6805,9 @@ export default function ChatView({
                       onRemoveImage={removeComposerImage}
                     />
                   )}
-                {/* Keep editor mounted across chats; clear only undo history per thread. */}
+                {/* Keep chrome mounted; reset only the editor's undo history per chat. */}
                 <ComposerPromptEditor
-                  historyKey={threadId}
+                  key={threadId}
                   ref={composerEditorRef}
                   value={
                     isComposerApprovalState
