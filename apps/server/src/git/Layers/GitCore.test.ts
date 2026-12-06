@@ -6468,6 +6468,32 @@ it.layer(TestLayer)("git integration", (it) => {
       }),
     );
 
+    it.effect("refuses to restore a file through a symlinked parent directory", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* initRepoWithCommit(tmp);
+        const core = yield* GitCore;
+        const parent = path.join(tmp, "d");
+        const target = yield* makeTmpDir();
+
+        yield* Effect.promise(() => fs.mkdir(parent));
+        yield* writeTextFile(path.join(parent, "f"), "tracked\n");
+        yield* git(tmp, ["add", "d/f"]);
+        yield* git(tmp, ["commit", "-m", "add nested file"]);
+        yield* writeTextFile(path.join(target, "f"), "outside\n");
+        // `lstat("d/f")` follows the parent symlink and reports a file; a
+        // restore would delete the symlink and create a real directory.
+        yield* Effect.promise(() => fs.rm(parent, { recursive: true }));
+        yield* Effect.promise(() => fs.symlink(target, parent));
+
+        const failed = yield* Effect.exit(core.discardFiles(tmp, ["d/f"]));
+
+        expect(Exit.isFailure(failed)).toBe(true);
+        expect((yield* Effect.promise(() => fs.lstat(parent))).isSymbolicLink()).toBe(true);
+        expect(yield* readTextFile(path.join(target, "f"))).toBe("outside\n");
+      }),
+    );
+
     it.effect("keeps a directory when discarding an index-only file at its path", () =>
       Effect.gen(function* () {
         const tmp = yield* makeTmpDir();

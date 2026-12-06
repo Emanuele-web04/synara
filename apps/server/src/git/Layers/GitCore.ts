@@ -419,12 +419,24 @@ type WorkingTreeEntryKind = "absent" | "blocked" | "directory" | "file";
 
 /**
  * Classify the working-tree entry at `filePath`. `blocked` means a parent path
- * is a file, so `lstat` reports ENOTDIR and the path itself cannot exist.
+ * is a file, so `lstat` reports ENOTDIR and the path itself cannot exist, or a
+ * parent component is a symlink. `lstat` follows every path component except
+ * the last, so a symlinked parent would report the target's entry; asking for
+ * the parent itself is the only way to detect it.
  */
 async function readWorkingTreeEntryKind(
   cwd: string,
   filePath: string,
 ): Promise<WorkingTreeEntryKind> {
+  const parentSegments = filePath.split("/").slice(0, -1);
+  for (let depth = 1; depth <= parentSegments.length; depth += 1) {
+    const parentPath = parentSegments.slice(0, depth).join("/");
+    const parentStat = await nodeFs.lstat(nodePath.join(cwd, parentPath)).catch((error) => {
+      if (hasNodeErrorCode(error, "ENOENT") || hasNodeErrorCode(error, "ENOTDIR")) return null;
+      throw error;
+    });
+    if (parentStat?.isSymbolicLink() === true) return "blocked";
+  }
   try {
     const stat = await nodeFs.lstat(nodePath.join(cwd, filePath));
     return stat.isDirectory() ? "directory" : "file";
