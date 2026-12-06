@@ -15,6 +15,7 @@ import {
   collapsibleHiddenRowCount,
   computeMessageDurationStart,
   computeStableMessagesTimelineRows,
+  collectInlineVisualEmbedOwners,
   collectInlineVisuals,
   deriveMessagesTimelineRows,
   deriveContinuedAssistantMessageIds,
@@ -3587,5 +3588,66 @@ describe("live tail claim", () => {
     });
     expect(computeStableMessagesTimelineRows([sameContent], stable).result[0]).toBe(prev);
     expect(computeStableMessagesTimelineRows([finished], stable).result[0]).toBe(finished);
+  });
+
+  it("reuses derived rows and empty inline-visual maps across thread switches", () => {
+    const makeTestMessage = (
+      id: string,
+      role: "user" | "assistant",
+      createdAt: string,
+      text: string,
+    ): ChatMessage => ({
+      id: MessageId.makeUnsafe(id),
+      role,
+      text,
+      createdAt,
+      streaming: false,
+    });
+    const messages = [
+      makeTestMessage("u1", "user", "2026-01-01T00:00:00.000Z", "Hello"),
+      makeTestMessage("a1", "assistant", "2026-01-01T00:00:01.000Z", "World"),
+    ];
+    const proposedPlans: [] = [];
+    const workEntries: WorkLogEntry[] = [];
+    const timelineA = deriveTimelineEntries(messages, proposedPlans, workEntries);
+    const timelineB = deriveTimelineEntries(
+      [makeTestMessage("u2", "user", "2026-01-01T00:01:00.000Z", "Other")],
+      [],
+      [],
+    );
+    expect(deriveTimelineEntries(messages, proposedPlans, workEntries)).toBe(timelineA);
+    expect(collectInlineVisuals(timelineA)).toBe(collectInlineVisuals(timelineB));
+    expect(collectInlineVisualEmbedOwners(timelineA)).toBe(
+      collectInlineVisualEmbedOwners(timelineB),
+    );
+
+    const rowsA1 = deriveMessagesTimelineRows({
+      timelineEntries: timelineA,
+      isWorking: false,
+      worktreeSetup: null,
+      worktreeSetupOpen: false,
+      activeTurnStartedAt: null,
+      turnDiffSummaryByAssistantMessageId: new Map(),
+      revertTurnCountByUserMessageId: new Map(),
+    });
+    deriveMessagesTimelineRows({
+      timelineEntries: timelineB,
+      isWorking: false,
+      worktreeSetup: null,
+      worktreeSetupOpen: false,
+      activeTurnStartedAt: null,
+      turnDiffSummaryByAssistantMessageId: new Map(),
+      revertTurnCountByUserMessageId: new Map(),
+    });
+    const rowsA2 = deriveMessagesTimelineRows({
+      timelineEntries: timelineA,
+      isWorking: false,
+      worktreeSetup: null,
+      worktreeSetupOpen: false,
+      activeTurnStartedAt: null,
+      turnDiffSummaryByAssistantMessageId: new Map(),
+      revertTurnCountByUserMessageId: new Map(),
+    });
+    expect(rowsA2).toBe(rowsA1);
   });
 });
