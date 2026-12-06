@@ -8503,68 +8503,34 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         const cachedAccountModels = modelSelection
           ? discoveredModelsByKey.get(context.accountDiscoveryKey)
           : undefined;
-        const requestedEffortForSpawnMatch = trimOrNull(modelSelection?.options?.effort ?? null);
-        const staticModelCapsForSpawnMatch = modelSelection
-          ? getModelCapabilities("claudeAgent", modelSelection.model)
-          : undefined;
-        const spawnSettingsMatch =
+        // A fresh session with unchanged defaults can use its spawn settings.
+        // Explicit options must be checked against this CLI before dispatch.
+        const useSpawnDefaults =
           modelSelection !== undefined &&
           !apiModelChanged &&
           context.turns.length === 0 &&
           context.firstTurnSpawnModeAuthoritative &&
-          getEffectiveClaudeCodeEffort(
-            requestedEffortForSpawnMatch &&
-              staticModelCapsForSpawnMatch &&
-              hasEffortLevel(staticModelCapsForSpawnMatch, requestedEffortForSpawnMatch)
-              ? requestedEffortForSpawnMatch
-              : null,
-          ) === context.currentEffort &&
-          resolveSelectedClaudeThinkingToggle(
-            modelSelection.model,
-            modelSelection.options?.thinking,
-            staticModelCapsForSpawnMatch,
-          ) === context.currentAlwaysThinkingEnabled &&
-          (modelSelection.options?.fastMode === true &&
-            staticModelCapsForSpawnMatch?.supportsFastMode === true) === context.currentFastMode &&
-          (requestedEffortForSpawnMatch === "ultracode" &&
-            staticModelCapsForSpawnMatch !== undefined &&
-            hasEffortLevel(staticModelCapsForSpawnMatch, "xhigh")) === context.currentUltracode &&
-          (requestedEffortForSpawnMatch === null ||
-            (staticModelCapsForSpawnMatch !== undefined &&
-              hasEffortLevel(staticModelCapsForSpawnMatch, requestedEffortForSpawnMatch)));
-        const canSkipBlockingModelDiscovery =
-          cachedAccountModels !== undefined || spawnSettingsMatch;
-        if (modelSelection && cachedAccountModels === undefined && canSkipBlockingModelDiscovery) {
-          // Warm the account model capability cache asynchronously without
-          // blocking the first turn on the CLI's init handshake.
-          context.query
-            .supportedModels()
-            .then((models) => {
-              if (models.length > 0) {
-                discoveredModelsByKey.set(context.accountDiscoveryKey, models);
-              }
-            })
-            .catch(() => {
-              /* ignore background discovery failures */
-            });
-        }
-        const turnModels = modelSelection
-          ? canSkipBlockingModelDiscovery
-            ? cachedAccountModels
-            : yield* Effect.tryPromise(() => context.query.supportedModels()).pipe(
+          modelSelection.options?.effort === undefined &&
+          modelSelection.options?.thinking === undefined &&
+          modelSelection.options?.fastMode === undefined &&
+          context.currentEffort === getEffectiveClaudeCodeEffort(null) &&
+          !context.currentFastMode &&
+          !context.currentUltracode &&
+          context.currentAlwaysThinkingEnabled ===
+            resolveSelectedClaudeThinkingToggle(modelSelection.model, undefined);
+        const turnModels = useSpawnDefaults
+          ? cachedAccountModels
+          : modelSelection
+            ? yield* Effect.tryPromise(() => context.query.supportedModels()).pipe(
                 Effect.timeoutOption(Duration.seconds(5)),
                 Effect.catch(() => Effect.succeed(Option.none<ReadonlyArray<ModelInfo>>())),
-                Effect.map((models) => {
-                  if (Option.isSome(models)) {
-                    if (models.value.length > 0) {
-                      discoveredModelsByKey.set(context.accountDiscoveryKey, models.value);
-                    }
-                    return models.value;
-                  }
-                  return discoveredModelsByKey.get(context.accountDiscoveryKey);
-                }),
+                Effect.map((models) =>
+                  Option.isSome(models)
+                    ? models.value
+                    : discoveredModelsByKey.get(context.accountDiscoveryKey),
+                ),
               )
-          : undefined;
+            : undefined;
         const turnModelResolution =
           modelSelection && turnModels
             ? resolveClaudeAutoModeModel(turnModels, new Set([modelSelection.model]))
