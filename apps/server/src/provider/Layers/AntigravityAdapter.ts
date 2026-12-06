@@ -134,6 +134,7 @@ import {
   setAntigravityAcpModel,
   withAntigravityToolSummary,
 } from "../acp/AntigravityAcpSupport.ts";
+import { readAntigravityEditedFile, withAntigravityEditDiff } from "../acp/AntigravityEditDiff.ts";
 import {
   type AntigravityChildWork,
   asAntigravitySubagentCall,
@@ -504,6 +505,9 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
                 },
               }
             : toolCall;
+        const editedCall = yield* withAntigravityEditDiff(enrichedCall, (path) =>
+          readAntigravityEditedFile(fileSystem, path),
+        );
         yield* offerRuntimeEvent(
           ctx.lifecycleGeneration,
           makeAcpToolCallEvent({
@@ -514,7 +518,7 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
             toolCall: scopeAcpToolCallStateForTurn(
               PROVIDER,
               turnId,
-              withAntigravityToolSummary(enrichedCall),
+              withAntigravityToolSummary(editedCall),
             ),
             rawPayload,
           }),

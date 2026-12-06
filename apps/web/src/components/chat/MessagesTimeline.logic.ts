@@ -2298,6 +2298,7 @@ function workLogToolDetailsEqual(a: WorkLogEntry["toolDetails"], b: WorkLogEntry
     a.title === b.title &&
     a.command === b.command &&
     a.diff === b.diff &&
+    a.diffUnavailable === b.diffUnavailable &&
     a.content === b.content &&
     stringArraysEqual(a.files, b.files) &&
     workLogToolOutputsEqual(a.output, b.output) &&
