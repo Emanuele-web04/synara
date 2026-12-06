@@ -175,6 +175,10 @@ describe("buildComposerPredictionConversation", () => {
       [message("user", "Hi"), finalReply("Hello"), message("user", "Next")],
     ],
     ["there is no user request", [finalReply("Hello")]],
+    [
+      "the only exchange is a trivial single-word greeting with a short reply",
+      [message("user", "hi"), finalReply("Hello! How can I help you today?")],
+    ],
   ])("returns null when %s", (_label, messages) => {
     expect(
       buildComposerPredictionConversation({ finalReplyMessageId: FINAL_REPLY, messages }),

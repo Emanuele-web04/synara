@@ -5362,7 +5362,10 @@ const make = Effect.gen(function* () {
     });
     const { threadTitleMaxWords } = yield* serverSettings.getSettings;
     const fallbackTitle = buildPromptThreadTitleFallback(titleSeed, threadTitleMaxWords);
-    if (!textGenerationInput) {
+    const hasAttachments = (input.attachments?.length ?? 0) > 0;
+    const isTrivialSingleWordSeed =
+      !hasAttachments && /^[\p{L}\p{N}_'-]{1,12}[!.?]*$/u.test(titleSeed);
+    if (!textGenerationInput || isTrivialSingleWordSeed) {
       if (fallbackTitle !== currentTitle) {
         yield* orchestrationEngine
           .dispatch({
