@@ -56,6 +56,7 @@ import {
 import {
   Cache,
   Cause,
+  Clock,
   Duration,
   Deferred,
   Effect,
@@ -364,36 +365,49 @@ const reduceProviderCallExit = <E>(
         });
 
 /**
- * Runs a provider call under a hard deadline and reduces it to a decision.
- * A call that never returns cannot simply be awaited here: the caller holds the
- * reactor's single delivery permit, so waiting forever stalls every thread.
- * Interruption is re-raised untouched so shutdown still cancels cleanly.
+ * Runs a provider call under a hard deadline and reduces it to a decision. The
+ * call keeps running for a bounded settle grace past the deadline so an outcome
+ * that lands just late is still classified by what actually happened instead of
+ * being written off as uncertain. A call that never returns cannot simply be
+ * awaited here: the caller holds the reactor's single delivery permit, so
+ * waiting forever stalls every thread. Interruption is re-raised untouched so
+ * shutdown still cancels cleanly.
  */
 const runBoundedProviderCall = <E, R>(input: {
   readonly label: string;
   readonly timeout: Duration.Duration;
+  readonly settleGrace?: Duration.Duration;
   readonly call: Effect.Effect<unknown, E, R>;
 }): Effect.Effect<BoundedProviderCallResult<E>, E, R> =>
-  Effect.suspend(() => {
-    let timedOut = false;
-    return input.call.pipe(
-      Effect.timeoutOption(input.timeout),
-      Effect.flatMap((result) =>
-        Effect.sync(() => {
-          timedOut = Option.isNone(result);
-        }),
-      ),
+  Effect.gen(function* () {
+    const startedAt = yield* Clock.currentTimeMillis;
+    const timeoutMs = Duration.toMillis(input.timeout);
+    const settleGraceMs = Duration.toMillis(input.settleGrace ?? Duration.zero);
+    const exit = yield* input.call.pipe(
+      Effect.timeoutOption(Duration.millis(timeoutMs + settleGraceMs)),
       Effect.exit,
-      Effect.flatMap(
-        (exit): Effect.Effect<BoundedProviderCallResult<E>, E> =>
-          Exit.isSuccess(exit) && timedOut
-            ? Effect.succeed({
-                _tag: "timeout",
-                detail: `${input.label} did not respond within ${Duration.toMillis(input.timeout)}ms.`,
-              })
-            : reduceProviderCallExit(exit),
-      ),
     );
+    if (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)) {
+      return yield* Effect.failCause(exit.cause);
+    }
+    const timedOut = Exit.isSuccess(exit) && Option.isNone(exit.value);
+    const elapsedMs = (yield* Clock.currentTimeMillis) - startedAt;
+    if (!timedOut && elapsedMs > timeoutMs) {
+      yield* Effect.logInfo("provider command settled within its settle grace", {
+        label: input.label,
+        timeoutMs,
+        settleGraceMs,
+        elapsedMs,
+        outcome: Exit.isSuccess(exit) ? "accepted" : "failed",
+      });
+    }
+    if (timedOut) {
+      return {
+        _tag: "timeout" as const,
+        detail: `${input.label} did not respond within ${timeoutMs}ms plus ${settleGraceMs}ms settlement grace.`,
+      };
+    }
+    return yield* reduceProviderCallExit(exit);
   });
 
 export function isSafeLegacyProviderBlocker(lastError: string | null): boolean {
@@ -407,6 +421,34 @@ export const PROVIDER_COMMAND_CLAIM_EXPIRED_DETAIL =
 
 const EXPIRED_INTERRUPT_CLAIM_NOTE =
   "Interrupt left in flight by an earlier server process; the runtime it targeted ended with that process. Settled without replay.";
+
+const EXPIRED_SEND_CLAIM_NOTE =
+  "Turn start left in flight by an earlier server process; the runtime it targeted ended with that process. Settled without replay; the message must be resent.";
+
+type SendIntentEvent = Extract<
+  ProviderIntentEvent,
+  { type: "thread.turn-start-requested" | "thread.message-edit-resend-requested" }
+>;
+
+const isSendIntentEvent = (event: ProviderIntentEvent): event is SendIntentEvent =>
+  event.type === "thread.turn-start-requested" ||
+  event.type === "thread.message-edit-resend-requested";
+
+/**
+ * A message send whose claim expired before it settled. The send may have
+ * reached the provider, so it is never replayed automatically. It is only safe
+ * to abandon once no provider runtime or projected turn can still own the work.
+ */
+export function isExpiredSendClaimBlocker(
+  blocker: Pick<ProviderBlockingDeliveryEvidence, "eventType" | "state" | "lastError">,
+): boolean {
+  return (
+    (blocker.eventType === "thread.turn-start-requested" ||
+      blocker.eventType === "thread.message-edit-resend-requested") &&
+    blocker.state === "uncertain" &&
+    blocker.lastError === PROVIDER_COMMAND_CLAIM_EXPIRED_DETAIL
+  );
+}
 
 /**
  * An interrupt left in flight by an earlier server process. The runtime binding
@@ -784,6 +826,23 @@ const PROVIDER_COMMAND_SAFE_RETRY_DELAY = Duration.millis(50);
 const PROVIDER_COMMAND_INTERRUPT_TIMEOUT = Duration.seconds(10);
 const PROVIDER_COMMAND_STOP_TIMEOUT = Duration.seconds(15);
 const PROVIDER_COMMAND_EVENT_TIMEOUT = Duration.seconds(120);
+/**
+ * A provider call that settles just after its command deadline can still carry
+ * a definitive outcome: a bounded startup failure whose retirement outlived the
+ * deadline proves the command never ran. Waiting this short grace window before
+ * declaring the delivery uncertain keeps such recoveries from quarantining the
+ * thread, while a call that never returns still degrades into a terminal
+ * failure well before it could deadlock the single-permit delivery lock.
+ */
+const PROVIDER_COMMAND_SETTLE_GRACE = Duration.seconds(15);
+/**
+ * Provider intents take the per-thread checkpoint lease before they can start,
+ * and that lease is also held by checkpoint captures that park on slow git
+ * work. Bound only the acquisition: a command that cannot start within this
+ * window is rejected as retryable instead of silently consuming its delivery
+ * deadline and racing the provider startup timeout into a quarantine.
+ */
+const PROVIDER_COMMAND_LEASE_ACQUIRE_TIMEOUT = Duration.seconds(30);
 const PRE_TURN_BASELINE_TIMEOUT = Duration.seconds(5);
 const GATEWAY_OPERATION_COMPLETION_NEGATIVE_CACHE_TTL = Duration.seconds(30);
 
@@ -1089,6 +1148,8 @@ function buildGeneratedWorktreeBranchName(raw: string): string {
 
 export interface ProviderCommandReactorLiveOptions {
   readonly commandEventTimeout?: Duration.Duration;
+  readonly commandSettleGrace?: Duration.Duration;
+  readonly commandLeaseAcquireTimeout?: Duration.Duration;
   readonly preTurnBaselineTimeout?: Duration.Duration;
   readonly cacheResponseTimeout?: Duration.Duration;
   readonly usageLimitBindingReadTimeout?: Duration.Duration;
@@ -1098,6 +1159,8 @@ export interface ProviderCommandReactorLiveOptions {
 
 interface ProviderCommandReactorConfigShape {
   readonly commandEventTimeout: Duration.Duration;
+  readonly commandSettleGrace: Duration.Duration;
+  readonly commandLeaseAcquireTimeout: Duration.Duration;
   readonly preTurnBaselineTimeout: Duration.Duration;
   readonly cacheResponseTimeout: Duration.Duration;
   readonly usageLimitBindingReadTimeout: Duration.Duration;
@@ -1128,6 +1191,8 @@ function matchesProviderSessionState(
 const make = Effect.gen(function* () {
   const {
     commandEventTimeout,
+    commandSettleGrace,
+    commandLeaseAcquireTimeout,
     preTurnBaselineTimeout,
     cacheResponseTimeout,
     usageLimitBindingReadTimeout,
@@ -2363,10 +2428,63 @@ const make = Effect.gen(function* () {
     return providerThread?.id ?? threadId;
   });
 
-  const withProviderSessionLease = <A, E, R>(threadId: ThreadId, effect: Effect.Effect<A, E, R>) =>
+  const withProviderSessionLease = <A, E, R>(
+    threadId: ThreadId,
+    effect: Effect.Effect<A, E, R>,
+    options?: {
+      readonly onAcquireTimeout?: (input: {
+        readonly detail: string;
+        readonly provider: ProviderKind;
+      }) => Effect.Effect<unknown, unknown>;
+    },
+  ) =>
     resolveProviderSessionThread(threadId).pipe(
       Effect.flatMap((providerThread) =>
-        turnCheckpointCoordinator.withThreadLease(providerThread?.id ?? threadId, effect),
+        Effect.gen(function* () {
+          const leaseThreadId = providerThread?.id ?? threadId;
+          const acquired = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          const leaseFiber = yield* Effect.forkChild(
+            turnCheckpointCoordinator.withThreadLease(
+              leaseThreadId,
+              Deferred.succeed(acquired, undefined).pipe(Effect.andThen(Deferred.await(release))),
+            ),
+            { startImmediately: true },
+          );
+          const handshake = yield* Deferred.await(acquired).pipe(
+            Effect.timeoutOption(commandLeaseAcquireTimeout),
+          );
+          if (Option.isNone(handshake)) {
+            yield* Fiber.interrupt(leaseFiber).pipe(Effect.ignore);
+            const detail = `Another checkpoint operation held thread '${leaseThreadId}' for more than ${Duration.toMillis(commandLeaseAcquireTimeout)}ms.`;
+            const projectedProvider = providerThread?.session?.providerName;
+            const thread = yield* resolveThread(threadId);
+            const provider: ProviderKind =
+              projectedProvider !== null &&
+              projectedProvider !== undefined &&
+              Schema.is(ProviderKind)(projectedProvider)
+                ? projectedProvider
+                : (thread?.modelSelection.provider ?? "codex");
+            if (options?.onAcquireTimeout !== undefined) {
+              yield* options.onAcquireTimeout({ detail, provider }).pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("failed to surface a provider command lease timeout", {
+                    threadId,
+                    cause: Cause.pretty(cause),
+                  }),
+                ),
+              );
+            }
+            return yield* new ProviderAdapterValidationError({
+              provider,
+              operation: "provider.session.lease",
+              issue: detail,
+            });
+          }
+          return yield* effect.pipe(
+            Effect.ensuring(Deferred.succeed(release, undefined).pipe(Effect.ignore)),
+          );
+        }),
       ),
     );
 
@@ -5992,7 +6110,30 @@ const make = Effect.gen(function* () {
   const processTurnStartRequested = (
     event: Extract<ProviderIntentEvent, { type: "thread.turn-start-requested" }>,
   ) =>
-    withProviderSessionLease(event.payload.threadId, processTurnStartRequestedWithoutLease(event));
+    withProviderSessionLease(event.payload.threadId, processTurnStartRequestedWithoutLease(event), {
+      onAcquireTimeout: ({ detail }) =>
+        Effect.gen(function* () {
+          const createdAt = new Date().toISOString();
+          yield* appendProviderFailureActivity({
+            threadId: event.payload.threadId,
+            kind: "provider.turn.start.failed",
+            summary: "Provider turn start blocked by a checkpoint operation",
+            detail,
+            turnId: null,
+            createdAt,
+            settlementStatus: "retryable",
+          });
+          const thread = yield* resolveThread(event.payload.threadId);
+          if (thread && thread.session?.activeTurnId == null) {
+            yield* setThreadSessionError({
+              threadId: event.payload.threadId,
+              runtimeMode: event.payload.runtimeMode,
+              detail,
+              createdAt,
+            });
+          }
+        }),
+    });
 
   const processTurnQueued = Effect.fnUntraced(function* (
     event: Extract<ProviderIntentEvent, { type: "thread.turn-queued" }>,
@@ -7513,6 +7654,7 @@ const make = Effect.gen(function* () {
       ? yield* runBoundedProviderCall({
           label: "The provider Stop target observation",
           timeout: PROVIDER_COMMAND_INTERRUPT_TIMEOUT,
+          settleGrace: commandSettleGrace,
           call: read({ threadId: owner?.id ?? input.threadId }).pipe(
             Effect.mapError(stopPersistenceError),
             Effect.tap((value) =>
@@ -7808,6 +7950,7 @@ const make = Effect.gen(function* () {
     const result = yield* runBoundedProviderCall({
       label: "The provider interrupt",
       timeout: PROVIDER_COMMAND_INTERRUPT_TIMEOUT,
+      settleGrace: commandSettleGrace,
       call: providerService
         .interruptTurn({
           threadId: providerThread.id,
@@ -8625,6 +8768,7 @@ const make = Effect.gen(function* () {
       runBoundedProviderCall({
         label: "The provider interrupt",
         timeout: PROVIDER_COMMAND_INTERRUPT_TIMEOUT,
+        settleGrace: commandSettleGrace,
         call: providerService
           .interruptTurn({
             threadId: providerThread?.id ?? thread.id,
@@ -8675,6 +8819,7 @@ const make = Effect.gen(function* () {
           const stopped = yield* runBoundedProviderCall({
             label: "The provider session stop",
             timeout: PROVIDER_COMMAND_STOP_TIMEOUT,
+            settleGrace: commandSettleGrace,
             call: providerService
               .stopRuntimeSession({
                 threadId: providerThread.id,
@@ -9052,6 +9197,7 @@ const make = Effect.gen(function* () {
       // outcome below run outside the generic provider deadline, so database
       // contention cannot erase this known result or quarantine the thread.
       timeout: Duration.millis(Duration.toMillis(commandEventTimeout) * 0.9),
+      settleGrace: commandSettleGrace,
       call: Effect.gen(function* () {
         if (
           Array.from(pendingClaudeCacheResponses.values()).some(
@@ -10235,6 +10381,89 @@ const make = Effect.gen(function* () {
       yield* requireCursorAdvance(event);
     });
 
+    // A send claimed by an earlier process expired before it settled. The
+    // provider runtime it targeted ended with that process, so it cannot still
+    // be running here. It is never replayed (it may have reached the provider);
+    // once no runtime or projected turn owns the thread, abandoning it clears
+    // the quarantine and tells the user to resend the unsent message.
+    const hasUnsettledProviderWork = Effect.fnUntraced(function* (threadId: ThreadId) {
+      const thread = yield* resolveThread(threadId);
+      if (
+        thread?.session?.activeTurnId != null ||
+        thread?.session?.status === "running" ||
+        thread?.latestTurn?.state === "running"
+      ) {
+        return true;
+      }
+      const owner = (yield* resolveDeliverySessionThread(threadId))?.id ?? threadId;
+      const sessions = yield* providerService.listSessions();
+      return sessions.some(
+        (session) =>
+          session.threadId === owner && session.status !== "closed" && session.status !== "error",
+      );
+    });
+
+    const settleExpiredForeignSendClaim = Effect.fnUntraced(function* (input: {
+      readonly event: SendIntentEvent;
+      readonly expiredOwner: string;
+    }) {
+      const { event } = input;
+      const settledAt = new Date().toISOString();
+      const marked = yield* deliveryRepository.markTerminalFailure({
+        consumerName: PROVIDER_COMMAND_REACTOR_CONSUMER,
+        eventSequence: event.sequence,
+        expectedClaimOwner: input.expiredOwner,
+        state: "uncertain",
+        error: PROVIDER_COMMAND_CLAIM_EXPIRED_DETAIL,
+        updatedAt: settledAt,
+      });
+      if (!marked) {
+        return yield* Effect.die(
+          new Error(
+            `Provider command delivery ${event.sequence} lost terminal settlement ownership`,
+          ),
+        );
+      }
+      const reconciled = yield* deliveryRepository.reconcile({
+        reconciliationId: crypto.randomUUID(),
+        consumerName: PROVIDER_COMMAND_REACTOR_CONSUMER,
+        eventSequence: event.sequence,
+        threadId: event.payload.threadId,
+        expectedState: "uncertain",
+        outcome: "abandon",
+        reconciledBy: "system:provider-command-reactor",
+        note: EXPIRED_SEND_CLAIM_NOTE,
+        reconciledAt: settledAt,
+      });
+      if (Option.isSome(reconciled)) {
+        quarantinedThreads.delete(event.payload.threadId);
+        yield* setThreadSessionError({
+          threadId: event.payload.threadId,
+          detail:
+            "The previous message was not sent: its provider command was interrupted. Resend it to continue.",
+          createdAt: settledAt,
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("failed to surface recovered provider send", {
+              threadId: event.payload.threadId,
+              cause: Cause.pretty(cause),
+            }),
+          ),
+        );
+      }
+      yield* Effect.logWarning(
+        Option.isSome(reconciled)
+          ? "provider send claimed by an earlier server process expired; settled without replay"
+          : "provider send claimed by an earlier server process expired; its blocker is left for startup recovery",
+        {
+          eventSequence: event.sequence,
+          threadId: event.payload.threadId,
+          expiredOwner: input.expiredOwner,
+        },
+      );
+      yield* requireCursorAdvance(event);
+    });
+
     const processClaimedProviderIntent = Effect.fnUntraced(function* (event: ProviderIntentEvent) {
       const threadId = event.payload.threadId;
       const handoff = readProviderHandoff(event);
@@ -10353,6 +10582,14 @@ const make = Effect.gen(function* () {
             yield* settleExpiredForeignInterruptClaim({ event, expiredOwner });
             return;
           }
+          if (
+            isSendIntentEvent(event) &&
+            !expiredOwner.startsWith(`${processOwner}:`) &&
+            !(yield* hasUnsettledProviderWork(threadId))
+          ) {
+            yield* settleExpiredForeignSendClaim({ event, expiredOwner });
+            return;
+          }
           if (!isReplaySafeClaimedProviderIntent(event)) {
             yield* settleTerminalFailure({
               event,
@@ -10423,6 +10660,7 @@ const make = Effect.gen(function* () {
               // Native compaction and its follow-up get a longer finite deadline;
               // a provider that never answers must still release its durable claim.
               timeout: cacheResponse ? cacheResponseTimeout : commandEventTimeout,
+              settleGrace: commandSettleGrace,
               call:
                 cacheResponse &&
                 event.type === "thread.claude-cache-response-requested" &&
@@ -11044,9 +11282,17 @@ const make = Effect.gen(function* () {
           // Every claim in a blocker found at startup belonged to an earlier
           // process, so an expired interrupt claim targeted a dead binding.
           const expiredInterrupt = !settledQuit && isExpiredInterruptClaimBlocker(blocker);
+          // A send whose claim expired is abandoned, never replayed, once no
+          // runtime or projected turn can still own the thread.
+          const expiredSend =
+            !settledQuit &&
+            !expiredInterrupt &&
+            isExpiredSendClaimBlocker(blocker) &&
+            !(yield* hasUnsettledProviderWork(blocker.threadId));
           if (
             !settledQuit &&
             !expiredInterrupt &&
+            !expiredSend &&
             !isSafeLegacyProviderBlocker(blocker.lastError)
           ) {
             // A surviving blocker keeps the thread quarantined across the
@@ -11080,13 +11326,15 @@ const make = Effect.gen(function* () {
               ? "Intentional quit interrupt: provider stop was recorded before shutdown rejected its diagnostic; settled without replay."
               : expiredInterrupt
                 ? EXPIRED_INTERRUPT_CLAIM_NOTE
-                : "Recorded failure proves the provider never executed this command; settled at startup.",
+                : expiredSend
+                  ? EXPIRED_SEND_CLAIM_NOTE
+                  : "Recorded failure proves the provider never executed this command; settled at startup.",
             reconciledAt: new Date().toISOString(),
           });
           if (Option.isNone(reconciled)) continue;
 
           quarantinedThreads.delete(blocker.threadId);
-          if (settledQuit || expiredInterrupt) {
+          if (settledQuit || expiredInterrupt || expiredSend) {
             // Clear the block banner this blocker put on the session, and only
             // that one: an expired interrupt's banner can sit on a session in
             // any status, so leave the status alone unless it is the error the
@@ -11099,7 +11347,7 @@ const make = Effect.gen(function* () {
             if (
               Option.isNone(remaining) &&
               session != null &&
-              (session.status === "error" || expiredInterrupt) &&
+              (session.status === "error" || expiredInterrupt || expiredSend) &&
               session.activeTurnId === null &&
               blocker.lastError !== null &&
               session.lastError === formatProviderDeliveryBlockDetail(blocker.lastError)
@@ -11119,10 +11367,12 @@ const make = Effect.gen(function* () {
             }
           }
           if (!startupRecoveryNotifiedThreads.has(blocker.threadId)) {
-            const skippedPromptCount = yield* countSkippedPrompts({
-              threadId: blocker.threadId,
-              afterSequence: blocker.eventSequence,
-            });
+            const skippedPromptCount =
+              (expiredSend ? 1 : 0) +
+              (yield* countSkippedPrompts({
+                threadId: blocker.threadId,
+                afterSequence: blocker.eventSequence,
+              }));
             if (skippedPromptCount > 0) {
               const noun = skippedPromptCount === 1 ? "message was" : "messages were";
               const createdAt = new Date().toISOString();
@@ -11866,6 +12116,9 @@ export const makeProviderCommandReactorLive = (options?: ProviderCommandReactorL
     Layer.provide(
       Layer.succeed(ProviderCommandReactorConfig, {
         commandEventTimeout: options?.commandEventTimeout ?? PROVIDER_COMMAND_EVENT_TIMEOUT,
+        commandSettleGrace: options?.commandSettleGrace ?? PROVIDER_COMMAND_SETTLE_GRACE,
+        commandLeaseAcquireTimeout:
+          options?.commandLeaseAcquireTimeout ?? PROVIDER_COMMAND_LEASE_ACQUIRE_TIMEOUT,
         preTurnBaselineTimeout,
         cacheResponseTimeout,
         usageLimitBindingReadTimeout,
