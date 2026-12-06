@@ -608,10 +608,10 @@ Codex runtime preparation preserves an unchanged private configuration file so r
 session starts do not generate unnecessary config-change notifications. Changed content,
 linked files, and overly broad file permissions still use atomic replacement.
 
-### Claude Auto / 200k / 1M selection
+### Claude Auto / 200k / 400k / 1M selection
 
 The auto-compact selector chooses an override, not a measured context limit. Auto leaves the
-window to Claude Code's settings and runtime. Explicit 200k or 1M targets are applied when the
+window to Claude Code's settings and runtime. Explicit 200k, 400k or 1M targets are applied when the
 Claude process starts. Changing this override resumes the same native conversation in a new
 process once it is idle. Model-only changes, non-max effort, thinking and fast mode retain their
 existing live controls; max effort also requires a restart.
@@ -627,7 +627,7 @@ The meter uses fresh runtime reporting for its denominator and percentage. The a
 comes from the configuration event, including an explicit Auto state; when that history is
 unavailable, Synara does not infer a target from a threshold. Output reserves, environment
 settings and model caps can make the effective threshold differ from the target (for example,
-967k for 1M or 167k for 200k). Old usage is invalidated after a new configuration or compaction.
+967k for 1M, 367k for 400k or 167k for 200k). Old usage is invalidated after a new configuration or compaction.
 The composer model button shows the observed budget after the model and effort, for example
 `Fable 5.1 High (1M)`. Auto can show `(1M)` when matching-model runtime reporting supports it;
 the tooltip still identifies Auto as the target. A pending change shows `(200k · 1M next)`.

@@ -5199,6 +5199,7 @@ export default function ChatView({
       hideContextWindowLabel={!composerFooterControlsPlan.showContextWindowLabel}
       contextWindowLabel={composerContextWindowLabel}
       showEffortBars={settings.composerEffortBars && composerFooterControlsPlan.showEffortBars}
+      showEffortLabel={settings.composerEffortLabel}
       fastModeNotice={composerFastModeNotice}
       effortControl={settings.composerEffortSlider ? "slider" : "menu"}
       provider={selectedProvider}
@@ -6434,7 +6435,8 @@ export default function ChatView({
       )}
       <div className="ml-auto flex min-w-0 shrink items-center gap-2 pr-0.5">
         {composerPickerControls}
-        {composerContextMeter}
+        {/* Same 22px from the effort bars as the mic gets in the landing footer. */}
+        {composerContextMeter ? <span className="ms-1 flex">{composerContextMeter}</span> : null}
       </div>
     </div>
   ) : null;

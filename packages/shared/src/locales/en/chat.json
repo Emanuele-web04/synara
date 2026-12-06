@@ -911,7 +911,6 @@
   "thisSideChatExpiredAfterAPeriodOfInactivity": "This side chat expired after a period of inactivity. Start a new side chat.",
   "continueRoutineDeviceActionsUntilThisResponseEndsStop": "Continue routine device actions until this response ends. Stop cancels access.",
   "oldChatsMovedToSettingsArchivedWhereYouCan": "{{value0}} old chats moved to Settings → Archived, where you can restore them.",
-  "theSessionSAutoCompactTargetCanBeLower": "The session's auto-compact target can be lower than the model's supported window.",
   "theTaskWasInterruptedByAProviderErrorWork": "The task was interrupted by a provider error. Work remains incomplete. {{value0}}",
   "theTaskWasInterruptedBecauseTheModelIsAt": "The task was interrupted because the model is at capacity. Work remains incomplete.",
   "waitForTheCurrentTurnToFinishAndAnswer": "Wait for the current turn to finish and answer any pending request, then send again.",
