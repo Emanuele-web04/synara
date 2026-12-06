@@ -6622,7 +6622,7 @@ it.layer(TestLayer)("git integration", (it) => {
       }),
     );
 
-    it.effect("discards a staged gitlink in a repository without HEAD", () =>
+    it.effect("unstages a staged gitlink in a repository without HEAD", () =>
       Effect.gen(function* () {
         const tmp = yield* makeTmpDir();
         const sub = yield* makeTmpDir();
@@ -6638,8 +6638,9 @@ it.layer(TestLayer)("git integration", (it) => {
         yield* core.discardFiles(tmp, ["sub"]);
 
         expect(yield* git(tmp, ["ls-files"])).toBe("");
-        expect(existsSync(path.join(tmp, "sub"))).toBe(false);
-        expect(yield* git(tmp, ["status", "--porcelain"])).toBe("");
+        // The checkout is untracked after the unstage, so it stays in place.
+        expect(existsSync(path.join(tmp, "sub", "nested.txt"))).toBe(true);
+        expect(yield* git(tmp, ["status", "--porcelain"])).toBe("?? sub/");
       }),
     );
 
@@ -6661,12 +6662,15 @@ it.layer(TestLayer)("git integration", (it) => {
       }),
     );
 
-    it.effect("removes a staged submodule checkout when discarding", () =>
+    it.effect("unstages a staged submodule without removing its checkout", () =>
       Effect.gen(function* () {
         const superRepo = yield* makeTmpDir();
         const sub = yield* makeTmpDir();
         yield* initRepoWithCommit(superRepo);
         yield* initRepoWithCommit(sub);
+        yield* writeTextFile(path.join(sub, "f.txt"), "f\n");
+        yield* git(sub, ["add", "."]);
+        yield* git(sub, ["commit", "-m", "add f"]);
 
         const added = yield* Effect.exit(
           git(superRepo, ["-c", "protocol.file.allow=always", "submodule", "add", sub, "sm"]),
@@ -6679,11 +6683,30 @@ it.layer(TestLayer)("git integration", (it) => {
         const core = yield* GitCore;
         yield* core.discardFiles(superRepo, ["sm"]);
 
-        expect(existsSync(path.join(superRepo, "sm"))).toBe(false);
         expect(yield* git(superRepo, ["ls-files", "--", "sm"])).toBe("");
+        // The checkout holds uncommitted work, so the discard must keep it.
+        expect(existsSync(path.join(superRepo, "sm"))).toBe(true);
+        expect(existsSync(path.join(superRepo, "sm", "f.txt"))).toBe(true);
+        expect(existsSync(path.join(superRepo, "sm", ".git"))).toBe(true);
         // `.gitmodules` is a separate path, so discarding only the submodule
         // leaves its staged config entry in place.
-        expect(yield* git(superRepo, ["status", "--porcelain"])).toBe("A  .gitmodules");
+        expect(yield* git(superRepo, ["status", "--porcelain"])).toBe("A  .gitmodules\n?? sm/");
+      }),
+    );
+
+    it.effect("refuses to discard an untracked nested repository", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* initRepoWithCommit(tmp);
+        const vendor = path.join(tmp, "vendor");
+        yield* initRepoWithCommit(vendor);
+
+        const core = yield* GitCore;
+        const failed = yield* Effect.exit(core.discardFiles(tmp, ["vendor"]));
+
+        expect(Exit.isFailure(failed)).toBe(true);
+        expect(existsSync(path.join(vendor, ".git"))).toBe(true);
+        expect(yield* readTextFile(path.join(vendor, "README.md"))).toBe("# test\n");
       }),
     );
 

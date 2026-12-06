@@ -5605,10 +5605,12 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           ]);
           const exactIndexMode = readExactIndexEntryMode(indexEntries, filePath);
 
-          if (exactIndexMode !== undefined) {
-            // A path that only exists in the index was added; unstage it first so the
-            // working-tree copy is untracked, then remove that copy. `-f` also
-            // unstages a gitlink whose checkout differs from the recorded commit.
+          if (exactIndexMode === "160000") {
+            // An index-only gitlink is a staged submodule or a staged embedded
+            // repository. Unstage it but keep the checkout: cleaning the path
+            // would delete the nested repository and its history, including
+            // work that was never committed. `-f` also unstages a gitlink whose
+            // checkout differs from the recorded commit.
             yield* runGit(
               "GitCore.discardFiles.unstageNewFile",
               cwd,
@@ -5616,23 +5618,62 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
                 ? ["reset", "-q", "HEAD", "--", literal]
                 : ["rm", "--cached", "-q", "-f", "--", literal],
             );
+            continue;
           }
-          // A gitlink's checkout and an untracked path can hold a nested
-          // repository, which a single `-f` clean skips; the second `-f` is
-          // required to remove it. `-x` also removes a path the user force-added
-          // while an ignore rule matches it; the explicit literal pathspec
-          // restricts the clean to the selected path.
-          const cleanArgs = ["clean", "-q", "-f", "-x"];
-          if (exactIndexMode === undefined || exactIndexMode === "160000") cleanArgs.push("-f");
 
-          if (exactIndexMode !== undefined && exactIndexMode !== "160000") {
+          if (exactIndexMode !== undefined) {
+            // A path that only exists in the index was added; unstage it first so
+            // the working-tree copy is untracked, then remove that copy.
+            yield* runGit(
+              "GitCore.discardFiles.unstageNewFile",
+              cwd,
+              headExists
+                ? ["reset", "-q", "HEAD", "--", literal]
+                : ["rm", "--cached", "-q", "-f", "--", literal],
+            );
             // An index-only blob is untracked after the reset. A directory or a
             // blocking parent file holds content the index never tracked, so
-            // leave it in place instead of cleaning it away.
+            // leave it in place instead of cleaning it away. `-x` also removes a
+            // path the user force-added while an ignore rule matches it; the
+            // explicit literal pathspec restricts the clean to the selected path.
             const entryKind = yield* readEntryKind(filePath);
             if (entryKind === "directory" || entryKind === "blocked") continue;
+            yield* runGit("GitCore.discardFiles.removeUntracked", cwd, [
+              "clean",
+              "-q",
+              "-f",
+              "-x",
+              "--",
+              literal,
+            ]);
+            continue;
           }
-          yield* runGit("GitCore.discardFiles.removeUntracked", cwd, [...cleanArgs, "--", literal]);
+
+          // An untracked directory can hold a nested repository, which a single
+          // `-f` clean skips and a second `-f` deletes together with its history.
+          // Refuse instead of guessing, so only the caller removes it.
+          const entryKind = yield* readEntryKind(filePath);
+          if (entryKind === "directory") {
+            return yield* Effect.fail(
+              createGitCommandError(
+                "GitCore.discardFiles.removeUntracked",
+                cwd,
+                ["clean", "-q", "-f", "-x", "-f", "--", literal],
+                `Untracked "${filePath}" is a directory that may hold a nested repository. Remove it manually before discarding.`,
+              ),
+            );
+          }
+          // A plain untracked entry cannot hold a nested repository, so one `-f`
+          // removes it. `-x` also removes a path the user selected while an
+          // ignore rule matches it.
+          yield* runGit("GitCore.discardFiles.removeUntracked", cwd, [
+            "clean",
+            "-q",
+            "-f",
+            "-x",
+            "--",
+            literal,
+          ]);
         }
       });
 
