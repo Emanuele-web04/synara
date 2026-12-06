@@ -5,7 +5,8 @@
 interface OptimizeRequest {
   readonly file: File;
   readonly width: number;
-  readonly height: number;
+  /** Omitted to keep the decoded (EXIF-oriented) aspect ratio from the width alone. */
+  readonly height?: number;
   readonly mimeType: "image/jpeg" | "image/webp";
   readonly quality: number;
   readonly targetBytes: number;
@@ -87,11 +88,11 @@ workerScope.addEventListener("message", (event) => {
     const bitmap = await createImageBitmap(request.file, {
       imageOrientation: "from-image",
       resizeWidth: request.width,
-      resizeHeight: request.height,
+      ...(request.height === undefined ? {} : { resizeHeight: request.height }),
       resizeQuality: "high",
     });
     try {
-      const canvas = new OffscreenCanvas(request.width, request.height);
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
       let width = bitmap.width;
       let height = bitmap.height;
       const context = render(bitmap, canvas, width, height, request.mimeType);

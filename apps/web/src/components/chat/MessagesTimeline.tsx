@@ -3841,6 +3841,8 @@ const UserImageAttachmentThumbnail = memo(function UserImageAttachmentThumbnail(
   resolvedTheme: "light" | "dark";
 }) {
   const { t } = useTranslation();
+  // The tile shows the small copy; the expanded preview keeps the original.
+  const tileUrl = props.image.thumbnailUrl ?? props.image.previewUrl;
 
   const {
     ref: imageRef,
@@ -3848,7 +3850,7 @@ const UserImageAttachmentThumbnail = memo(function UserImageAttachmentThumbnail(
     error: imageError,
     onLoad: onImageLoad,
     onError: onImageError,
-  } = useExecutionImageSource(props.image.previewUrl);
+  } = useExecutionImageSource(tileUrl);
   return (
     <button
       type="button"
@@ -3861,7 +3863,7 @@ const UserImageAttachmentThumbnail = memo(function UserImageAttachmentThumbnail(
         props.onImageExpand(preview);
       }}
     >
-      {props.image.previewUrl && !imageError ? (
+      {tileUrl && !imageError ? (
         <img
           ref={imageRef}
           src={imageSrc}

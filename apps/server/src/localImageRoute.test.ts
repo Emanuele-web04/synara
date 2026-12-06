@@ -36,6 +36,11 @@ import {
 } from "./persistence/Services/ManagedAttachments";
 import { stageAssistantImageAttachments } from "./assistantImageAttachments";
 import { LOCAL_LOOPBACK_ATTACHMENT_PRINCIPAL } from "./managedAttachmentPrincipal";
+import {
+  persistReservedManagedAttachment,
+  reserveManagedAttachmentUpload,
+} from "./managedAttachmentStore";
+import { persistManagedAttachmentThumbnail } from "./managedAttachmentThumbnails";
 import { SqlitePersistenceMemory } from "./persistence/Layers/Sqlite";
 import type { ProviderAdapterError } from "./provider/Errors.ts";
 import type { ProviderAdapterShape } from "./provider/Services/ProviderAdapter.ts";
@@ -828,6 +833,96 @@ describe("attachmentsEffectRouteLayer", () => {
       });
     },
   );
+
+  it("serves the stored thumbnail for the thumbnail variant and falls back to the original", async () => {
+    const config = makeServerConfig({ authToken: "desktop-secret" });
+    const original = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=",
+      "base64",
+    );
+    const thumbnail = Buffer.concat([
+      Buffer.from("RIFF"),
+      Buffer.from([0x10, 0, 0, 0]),
+      Buffer.from("WEBPVP8 "),
+      Buffer.from([1, 2, 3, 4]),
+    ]);
+    await withEffectServer(config, attachmentsEffectRouteLayer, async (origin, repository) => {
+      const threadId = "thumbnail-thread";
+      const upload = () =>
+        Effect.runPromise(
+          Effect.gen(function* () {
+            const now = new Date().toISOString();
+            const reservation = yield* reserveManagedAttachmentUpload({
+              type: "image",
+              threadId,
+              name: "screen.png",
+              mimeType: "image/png",
+              reservedBytes: original.byteLength,
+              now,
+              principal: LOCAL_LOOPBACK_ATTACHMENT_PRINCIPAL,
+              repository,
+            });
+            return yield* persistReservedManagedAttachment({
+              reservation,
+              bytes: original,
+              attachmentsDir: config.attachmentsDir,
+              now,
+              principal: LOCAL_LOOPBACK_ATTACHMENT_PRINCIPAL,
+              repository,
+            });
+          }),
+        );
+      const withThumbnail = await upload();
+      const withoutThumbnail = await upload();
+      await Effect.runPromise(
+        persistManagedAttachmentThumbnail({
+          attachmentId: withThumbnail.id,
+          threadId,
+          bytes: thumbnail,
+          attachmentsDir: config.attachmentsDir,
+          principal: LOCAL_LOOPBACK_ATTACHMENT_PRINCIPAL,
+          repository,
+        }),
+      );
+      const get = (attachmentId: string, variant?: string) =>
+        fetch(
+          `${origin}/attachments/${attachmentId}?${new URLSearchParams({
+            token: "desktop-secret",
+            ...(variant ? { variant } : {}),
+          })}`,
+        );
+
+      // Staged attachments are not readable yet, thumbnail or not.
+      expect((await get(withThumbnail.id, "thumbnail")).status).toBe(404);
+
+      const claim = await Effect.runPromise(
+        repository.claimForAcceptedTurn({
+          attachmentIds: [withThumbnail.id, withoutThumbnail.id],
+          ownerThreadId: threadId,
+          ...LOCAL_LOOPBACK_ATTACHMENT_PRINCIPAL,
+          commandId: "thumbnail-command",
+          messageId: "thumbnail-message",
+          now: new Date().toISOString(),
+        }),
+      );
+      expect(claim.status).toBe("claimed");
+
+      const thumbnailResponse = await get(withThumbnail.id, "thumbnail");
+      expect(thumbnailResponse.status).toBe(200);
+      expect(thumbnailResponse.headers.get("content-type")).toBe("image/webp");
+      expect(thumbnailResponse.headers.get("cache-control")).toBe("private, no-store");
+      expect(Buffer.from(await thumbnailResponse.arrayBuffer())).toEqual(thumbnail);
+
+      const fullResponse = await get(withThumbnail.id);
+      expect(fullResponse.headers.get("content-type")).toContain("image/png");
+      expect(Buffer.from(await fullResponse.arrayBuffer())).toEqual(original);
+
+      const fallbackResponse = await get(withoutThumbnail.id, "thumbnail");
+      expect(fallbackResponse.status).toBe(200);
+      expect(fallbackResponse.headers.get("content-type")).toContain("image/png");
+      expect(Buffer.from(await fallbackResponse.arrayBuffer())).toEqual(original);
+    });
+  });
 
   it("never serves inline visual HTML from the app origin", async () => {
     const config = makeServerConfig({ authToken: "desktop-secret" });

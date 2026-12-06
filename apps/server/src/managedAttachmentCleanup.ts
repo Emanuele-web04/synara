@@ -7,6 +7,10 @@ import { Effect, Layer, Semaphore, ServiceMap } from "effect";
 import { resolveAttachmentRelativePath } from "./attachmentPaths";
 import { ServerConfig } from "./config";
 import {
+  managedAttachmentThumbnailPath,
+  managedAttachmentThumbnailStagingPath,
+} from "./managedAttachmentThumbnails";
+import {
   MANAGED_ATTACHMENT_CLEANUP_MAX_ATTEMPTS,
   ManagedAttachmentRepository,
   type ManagedAttachmentCleanupJob,
@@ -98,12 +102,18 @@ export const runManagedAttachmentCleanupBatch = Effect.gen(function* () {
           yield* persistCleanupFailure(job, "Managed attachment path is invalid.");
           return;
         }
-        const stagingPath = MANAGED_ATTACHMENT_ID_PATTERN.test(job.attachmentId)
+        const hasManagedId = MANAGED_ATTACHMENT_ID_PATTERN.test(job.attachmentId);
+        const stagingPath = hasManagedId
           ? path.join(config.attachmentsDir, ".staging", `${job.attachmentId}.part`)
+          : null;
+        const thumbnailStagingPath = hasManagedId
+          ? managedAttachmentThumbnailStagingPath(config.attachmentsDir, job.attachmentId)
           : null;
         const deletion = yield* Effect.exit(
           Effect.gen(function* () {
             if (stagingPath) yield* unlinkIfPresent(stagingPath);
+            if (thumbnailStagingPath) yield* unlinkIfPresent(thumbnailStagingPath);
+            yield* unlinkIfPresent(managedAttachmentThumbnailPath(filePath));
             yield* unlinkIfPresent(filePath);
           }),
         );

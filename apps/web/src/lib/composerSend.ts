@@ -24,6 +24,10 @@ import {
   type ComposerImageAttachment,
   type PersistedComposerImageAttachment,
 } from "../composerDraftDomain";
+import {
+  ATTACHMENT_THUMBNAIL_DISPATCH_WAIT_MS,
+  createAttachmentThumbnailUploader,
+} from "./attachmentThumbnailUploads";
 import { readComposerImageBlob } from "./composerImageBlobStore";
 import {
   ComposerImagePreparationError,
@@ -313,6 +317,11 @@ export async function stageUploadComposerAttachments(input: {
   // Upload sequentially so selecting several maximum-size files never creates a
   // burst of concurrent body buffers. The RPC turn then carries only short ids.
   const managedAttachmentIds: string[] = [];
+  // Each image's thumbnail is made and uploaded while the next original uploads.
+  const thumbnails = createAttachmentThumbnailUploader({
+    threadId: input.threadId,
+    requestResource,
+  });
   try {
     for (const attachment of [...input.images, ...(input.files ?? [])]) {
       const appSnapSource =
@@ -358,16 +367,20 @@ export async function stageUploadComposerAttachments(input: {
       }
       managedAttachmentIds.push(payload.id);
       attachments.push(payload);
+      if (attachment.type === "image") thumbnails.enqueue(uploadFile, payload.id);
     }
   } catch (error) {
+    thumbnails.cancel();
     await cancelManagedAttachments(managedAttachmentIds, requestResource);
     throw error;
   }
+  await thumbnails.settle(ATTACHMENT_THUMBNAIL_DISPATCH_WAIT_MS);
 
   let disposition: "pending" | "committed" | "cleaned" | "unsettled" = "pending";
   const cleanup = async () => {
     if (disposition !== "pending") return;
     disposition = "cleaned";
+    thumbnails.cancel();
     await cancelManagedAttachments(managedAttachmentIds, requestResource);
   };
   const commit = () => {
