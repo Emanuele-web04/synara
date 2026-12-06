@@ -13,20 +13,17 @@ export interface SqliteMemoryBudget {
 }
 
 /**
- * The event log can grow large, so the 2 MB SQLite default page cache thrashes
- * during projector replay and large snapshot reads. At the same time, SQLite's
- * heap page cache and mmap'd pages stay resident in the backend's macOS
- * physical footprint across streaming bursts and multi-thread runs. Keep the
- * cache comfortably above the 2 MB default (8,192 4 KB pages on 24 GB+ hosts)
- * while capping both ceilings so sustained streaming cannot balloon RSS.
+ * Bound SQLite's private page cache while keeping large event logs readable
+ * through file-backed mappings. The OS can reclaim clean mapped pages.
+ * A short mmap window forces reads beyond it into SQLite's heap cache.
  */
 export function resolveSqliteMemoryBudget(totalMemoryBytes: number): SqliteMemoryBudget {
   const total = Number.isFinite(totalMemoryBytes) && totalMemoryBytes > 0 ? totalMemoryBytes : 0;
   if (total >= 24 * GIB) {
-    return { cacheSizePragma: -(32 * MIB) / 1024, mmapSizeBytes: 64 * MIB };
+    return { cacheSizePragma: -(32 * MIB) / 1024, mmapSizeBytes: GIB };
   }
   if (total >= 12 * GIB) {
-    return { cacheSizePragma: -(24 * MIB) / 1024, mmapSizeBytes: 32 * MIB };
+    return { cacheSizePragma: -(24 * MIB) / 1024, mmapSizeBytes: 512 * MIB };
   }
-  return { cacheSizePragma: -(16 * MIB) / 1024, mmapSizeBytes: 16 * MIB };
+  return { cacheSizePragma: -(16 * MIB) / 1024, mmapSizeBytes: 256 * MIB };
 }
