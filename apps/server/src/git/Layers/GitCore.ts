@@ -1,5 +1,8 @@
 // FILE: GitCore.ts
 // Purpose: Implements low-level Git operations used by server orchestration and UI status.
+//          Commit-history and ref operations (log paging, commit patches, detached and
+//          remote-tracking checkout, cherry-pick, revert, tags, ref deletes) live in
+//          GitHistoryOps.ts and are composed into the core shape at the end of makeGitCore.
 // Layer: Server Git service
 // Exports: GitCoreLive plus makeGitCore test factory.
 import {
@@ -31,6 +34,7 @@ import {
   DEFAULT_GIT_RECENT_COMMIT_LIMIT,
   GIT_READ_FILE_AT_REV_MAX_BYTES,
   type GitBlameLineResult,
+  type GitBranch,
   type GitRecentCommit,
 } from "@synara/contracts";
 import { isTemporaryWorktreeBranch } from "@synara/shared/git";
@@ -40,6 +44,7 @@ import { decodeJsonResult } from "@synara/shared/schemaJson";
 
 import { GitCheckoutDirtyWorktreeError, GitCommandError } from "../Errors.ts";
 import { parseGitBlamePorcelain } from "../gitBlameParsing.ts";
+import { makeGitHistoryOps } from "./GitHistoryOps.ts";
 import {
   cloneWorktreeDependencies,
   DEPENDENCY_CLONE_PATHSPECS,
@@ -199,7 +204,7 @@ function concatBytes(left: Uint8Array, right: Uint8Array): Uint8Array {
 
 class StatusUpstreamRefreshCacheKey extends Data.Class<StatusUpstreamRefreshCacheKeyFields> {}
 
-interface ExecuteGitOptions {
+export interface ExecuteGitOptions {
   timeoutMs?: number | null | undefined;
   allowNonZeroExit?: boolean | undefined;
   fallbackErrorMessage?: string | undefined;
@@ -1631,14 +1636,19 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         return Number.isFinite(parsed) ? Math.max(0, parsed) : 0;
       });
 
-    const readBranchRecency = (cwd: string): Effect.Effect<Map<string, number>, GitCommandError> =>
+    const readBranchRecencyAndDates = (
+      cwd: string,
+    ): Effect.Effect<
+      { recency: Map<string, number>; dates: Map<string, string> },
+      GitCommandError
+    > =>
       Effect.gen(function* () {
         const branchRecency = yield* executeGit(
           "GitCore.readBranchRecency",
           cwd,
           [
             "for-each-ref",
-            "--format=%(refname:short)%09%(committerdate:unix)",
+            "--format=%(refname:short)%09%(committerdate:unix)%09%(committerdate:iso-strict)",
             "refs/heads",
             "refs/remotes",
           ],
@@ -1649,23 +1659,64 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         );
 
         const branchLastCommit = new Map<string, number>();
+        const branchLastCommitAt = new Map<string, string>();
         if (branchRecency.code !== 0) {
-          return branchLastCommit;
+          return { recency: branchLastCommit, dates: branchLastCommitAt };
         }
 
         for (const line of branchRecency.stdout.split("\n")) {
           if (line.length === 0) {
             continue;
           }
-          const [name, lastCommitRaw] = line.split("\t");
+          const [name, lastCommitRaw, lastCommitAtRaw] = line.split("\t");
           if (!name) {
             continue;
           }
           const lastCommit = Number.parseInt(lastCommitRaw ?? "0", 10);
           branchLastCommit.set(name, Number.isFinite(lastCommit) ? lastCommit : 0);
+          // Ref names cannot contain tabs, but a trailing empty column still needs trimming.
+          const lastCommitAt = lastCommitAtRaw?.trim();
+          if (lastCommitAt && lastCommitAt.length > 0) {
+            branchLastCommitAt.set(name, lastCommitAt);
+          }
         }
 
-        return branchLastCommit;
+        return { recency: branchLastCommit, dates: branchLastCommitAt };
+      });
+
+    /** Local branch name → the remote its configured upstream tracks, when any. */
+    const readBranchUpstreamRemotes = (
+      cwd: string,
+    ): Effect.Effect<Map<string, string>, GitCommandError> =>
+      Effect.gen(function* () {
+        const result = yield* executeGit(
+          "GitCore.readBranchUpstreamRemotes",
+          cwd,
+          ["for-each-ref", "--format=%(refname:short)%09%(upstream:remotename)", "refs/heads"],
+          {
+            timeoutMs: 15_000,
+            allowNonZeroExit: true,
+          },
+        );
+
+        const upstreamRemotes = new Map<string, string>();
+        if (result.code !== 0) {
+          return upstreamRemotes;
+        }
+
+        for (const line of result.stdout.split("\n")) {
+          if (line.length === 0) {
+            continue;
+          }
+          const [name, remoteName] = line.split("\t");
+          // `.` means the upstream is a local branch, not a remote; it must not become a
+          // push target.
+          if (name && remoteName && remoteName.length > 0 && remoteName !== ".") {
+            upstreamRemotes.set(name, remoteName);
+          }
+        }
+
+        return upstreamRemotes;
       });
 
     const readStatusDetails = (
@@ -3258,8 +3309,16 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
 
     const listBranches: GitCoreShape["listBranches"] = (input) =>
       Effect.gen(function* () {
-        const branchRecencyPromise = readBranchRecency(input.cwd).pipe(
-          Effect.catch(() => Effect.succeed(new Map<string, number>())),
+        const branchRecencyPromise = readBranchRecencyAndDates(input.cwd).pipe(
+          Effect.catch(() =>
+            Effect.succeed({
+              recency: new Map<string, number>(),
+              dates: new Map<string, string>(),
+            }),
+          ),
+        );
+        const branchUpstreamPromise = readBranchUpstreamRemotes(input.cwd).pipe(
+          Effect.catch(() => Effect.succeed(new Map<string, string>())),
         );
         const localBranchResult = yield* executeGit(
           "GitCore.listBranches.branchNoColor",
@@ -3347,6 +3406,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             remoteBranchResultEffect,
             remoteNamesResultEffect,
             branchRecencyPromise,
+            branchUpstreamPromise,
           ],
           { concurrency: "unbounded" },
         ).pipe(Effect.catchIf(isMissingGitCwdError, () => Effect.succeed(null)));
@@ -3354,8 +3414,16 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           return { branches: [], isRepo: false, hasOriginRemote: false };
         }
 
-        const [defaultRef, worktreeList, remoteBranchResult, remoteNamesResult, branchLastCommit] =
-          branchMetadata;
+        const [
+          defaultRef,
+          worktreeList,
+          remoteBranchResult,
+          remoteNamesResult,
+          branchRecency,
+          branchUpstreamRemotes,
+        ] = branchMetadata;
+        const branchLastCommit = branchRecency.recency;
+        const branchLastCommitAt = branchRecency.dates;
 
         const remoteNames =
           remoteNamesResult.code === 0 ? parseRemoteNames(remoteNamesResult.stdout) : [];
@@ -3394,27 +3462,33 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           }
         }
 
-        const localBranches = localBranchResult.stdout
-          .split("\n")
-          .map(parseBranchLine)
-          .filter((branch): branch is { name: string; current: boolean } => branch !== null)
-          .map((branch) => ({
+        const unsortedLocalBranches: GitBranch[] = [];
+        for (const branch of localBranchResult.stdout.split("\n").map(parseBranchLine)) {
+          if (branch === null) {
+            continue;
+          }
+          const upstreamRemote = branchUpstreamRemotes.get(branch.name);
+          const lastCommitAt = branchLastCommitAt.get(branch.name);
+          unsortedLocalBranches.push({
             name: branch.name,
             current: branch.current,
             isRemote: false,
+            ...(upstreamRemote ? { upstreamRemote } : {}),
+            ...(lastCommitAt ? { lastCommitAt } : {}),
             isDefault: branch.name === defaultBranch,
             worktreePath: worktreeMap.get(branch.name) ?? null,
-          }))
-          .toSorted((a, b) => {
-            const aPriority = a.current ? 0 : a.isDefault ? 1 : 2;
-            const bPriority = b.current ? 0 : b.isDefault ? 1 : 2;
-            if (aPriority !== bPriority) return aPriority - bPriority;
-
-            const aLastCommit = branchLastCommit.get(a.name) ?? 0;
-            const bLastCommit = branchLastCommit.get(b.name) ?? 0;
-            if (aLastCommit !== bLastCommit) return bLastCommit - aLastCommit;
-            return a.name.localeCompare(b.name);
           });
+        }
+        const localBranches = unsortedLocalBranches.toSorted((a, b) => {
+          const aPriority = a.current ? 0 : a.isDefault ? 1 : 2;
+          const bPriority = b.current ? 0 : b.isDefault ? 1 : 2;
+          if (aPriority !== bPriority) return aPriority - bPriority;
+
+          const aLastCommit = branchLastCommit.get(a.name) ?? 0;
+          const bLastCommit = branchLastCommit.get(b.name) ?? 0;
+          if (aLastCommit !== bLastCommit) return bLastCommit - aLastCommit;
+          return a.name.localeCompare(b.name);
+        });
 
         const remoteBranches =
           remoteBranchResult.code === 0
@@ -3431,6 +3505,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
                     remoteName?: string;
                     isDefault: boolean;
                     worktreePath: string | null;
+                    lastCommitAt?: string;
                   } = {
                     name: branch.name,
                     current: false,
@@ -3440,6 +3515,10 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
                   };
                   if (parsedRemoteRef) {
                     remoteBranch.remoteName = parsedRemoteRef.remoteName;
+                  }
+                  const lastCommitAt = branchLastCommitAt.get(branch.name);
+                  if (lastCommitAt) {
+                    remoteBranch.lastCommitAt = lastCommitAt;
                   }
                   return remoteBranch;
                 })
@@ -3453,7 +3532,12 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
 
         const branches = [...localBranches, ...remoteBranches];
 
-        return { branches, isRepo: true, hasOriginRemote: remoteNames.includes("origin") };
+        return {
+          branches,
+          isRepo: true,
+          hasOriginRemote: remoteNames.includes("origin"),
+          remoteNames,
+        };
       });
 
     const listRecentCommits: GitCoreShape["listRecentCommits"] = (input) =>
@@ -3478,6 +3562,42 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         }
 
         return { commits: parseRecentCommitLines(result.stdout) };
+      });
+
+    const commitActionFailure = (
+      operation: string,
+      cwd: string,
+      args: ReadonlyArray<string>,
+      stderr: string,
+      fallback: string,
+    ) => {
+      const detail = stderr.trim();
+      return createGitCommandError(operation, cwd, args, detail.length > 0 ? detail : fallback);
+    };
+    const assertUsableRefName = (cwd: string, kind: "branch" | "tag", name: string) =>
+      Effect.gen(function* () {
+        const operation = `GitCore.assertUsableRefName.${kind}`;
+        const fullRef = kind === "branch" ? `refs/heads/${name}` : `refs/tags/${name}`;
+        const checkArgs = ["check-ref-format", fullRef];
+        const invalidNameError = () =>
+          createGitCommandError(
+            operation,
+            cwd,
+            checkArgs,
+            `"${name}" is not a valid ${kind} name.`,
+          );
+        // A leading dash is a valid ref component, but `git switch -c -foo` would read
+        // it as an option, so reject it before any command sees it.
+        if (name.startsWith("-")) {
+          return yield* invalidNameError();
+        }
+        const result = yield* executeGit(operation, cwd, checkArgs, {
+          timeoutMs: 5_000,
+          allowNonZeroExit: true,
+        });
+        if (result.code !== 0) {
+          return yield* invalidNameError();
+        }
       });
 
     const createWorktree: GitCoreShape["createWorktree"] = (input) =>
@@ -4232,6 +4352,21 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         );
       }).pipe(Effect.asVoid);
 
+    const fetchPrimaryRemote: GitCoreShape["fetchPrimaryRemote"] = (cwd) =>
+      Effect.gen(function* () {
+        const remoteName = yield* resolvePrimaryRemoteName(cwd);
+        yield* executeGit(
+          "GitCore.fetchPrimaryRemote",
+          cwd,
+          ["fetch", "--prune", "--tags", remoteName],
+          {
+            timeoutMs: 60_000,
+            fallbackErrorMessage: "git fetch failed",
+          },
+        );
+        return { remote: remoteName };
+      });
+
     const setBranchUpstream: GitCoreShape["setBranchUpstream"] = (input) =>
       runGit("GitCore.setBranchUpstream", input.cwd, [
         "branch",
@@ -4402,12 +4537,32 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
 
     const createBranch: GitCoreShape["createBranch"] = (input) =>
       Effect.gen(function* () {
-        yield* executeGit("GitCore.createBranch", input.cwd, ["branch", input.branch], {
-          timeoutMs: 10_000,
+        const branch = input.branch.trim();
+        yield* assertUsableRefName(input.cwd, "branch", branch);
+        const startPoint =
+          input.startPoint === undefined
+            ? null
+            : yield* resolveCommitObjectId(input.cwd, input.startPoint, "GitCore.createBranch");
+        const args =
+          input.checkout === true
+            ? ["switch", "-c", branch, ...(startPoint ? [startPoint] : [])]
+            : ["branch", "--", branch, ...(startPoint ? [startPoint] : [])];
+        const result = yield* executeGit("GitCore.createBranch", input.cwd, args, {
+          timeoutMs: 30_000,
+          allowNonZeroExit: true,
           fallbackErrorMessage: "git branch create failed",
         });
+        if (result.code !== 0) {
+          return yield* commitActionFailure(
+            "GitCore.createBranch",
+            input.cwd,
+            args,
+            result.stderr,
+            "git branch create failed",
+          );
+        }
         if (input.publish === true) {
-          yield* publishBranch({ cwd: input.cwd, branch: input.branch });
+          yield* publishBranch({ cwd: input.cwd, branch });
         }
       }).pipe(Effect.asVoid);
 
@@ -4742,6 +4897,21 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         );
       });
 
+    const historyOps = makeGitHistoryOps({
+      executeGit,
+      resolveCommitObjectId,
+      commitActionFailure,
+      assertUsableRefName,
+      checkoutBranch,
+      deleteBranch,
+      readActionStatus,
+      resolvePushRemoteName,
+      createGitCommandError,
+      parseDirtyWorktreeFiles,
+      isMissingGitCwdError,
+      mutationOptions: GIT_MUTATION_OPTIONS,
+    });
+
     return {
       withMutation,
       execute,
@@ -4765,6 +4935,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
       readConfigValue,
       listBranches,
       listRecentCommits,
+      ...historyOps,
       createWorktree,
       recordWorktreeOwnership,
       verifyWorktreeOwnership,
@@ -4775,6 +4946,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
       fetchPullRequestCommit,
       ensureRemote,
       fetchRemoteBranch,
+      fetchPrimaryRemote,
       setBranchUpstream,
       removeWorktree,
       deleteBranch,

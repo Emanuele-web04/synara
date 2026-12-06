@@ -1,0 +1,567 @@
+// FILE: GitHistoryToolbar.tsx
+// Purpose: The history pane's one header row: the branch scope (which refs the graph
+//          walks), the worktree selector, and commit search, fetch and refresh.
+// Layer: Git history UI
+
+import type { GitBranch } from "@synara/contracts";
+import { useCallback, useMemo, useState, type MouseEvent as ReactMouseEvent } from "react";
+
+import type { TimestampFormat } from "~/appSettings";
+
+import {
+  ChevronDownIcon,
+  DownloadIcon,
+  GitBranchIcon,
+  RefreshCwIcon,
+  SearchIcon,
+  WorktreeIcon,
+} from "~/lib/icons";
+import { cn } from "~/lib/utils";
+import { useTranslation } from "~/i18n";
+import { readNativeApi } from "~/nativeApi";
+import { Button } from "../../ui/button";
+import { IconButton } from "../../ui/icon-button";
+import { Spinner } from "../../ui/spinner";
+import {
+  Menu,
+  MenuCheckboxItem,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuSeparator,
+  MenuTrigger,
+} from "../../ui/menu";
+import { SearchInput } from "../../ui/search-input";
+import { Switch } from "../../ui/switch";
+import { Popover, PopoverPopup, PopoverTrigger } from "../../ui/popover";
+import { ComposerPickerMenuPopup } from "../ComposerPickerMenuPopup";
+import { branchMatchesFilter, formatBranchDate, formatBranchDateFull } from "./branchFilterList";
+
+export interface GitWorktreeOption {
+  path: string;
+  /** Short label: the folder name, or the primary checkout's project title. */
+  label: string;
+  /** Branch checked out in that worktree, when git reports one. */
+  branch: string | null;
+  /** The thread's own worktree: the checkout this task is actually running in. */
+  active: boolean;
+  /** Owned only by archived threads, or by no thread at all. */
+  archived: boolean;
+}
+
+/** The remote branch's short name: the part after its remote, e.g. `origin/x` -> `x`. */
+function branchChipLabel(branch: GitBranch): string {
+  const remoteName = branch.remoteName;
+  if (branch.isRemote === true && remoteName && branch.name.startsWith(`${remoteName}/`)) {
+    return branch.name.slice(remoteName.length + 1);
+  }
+  return branch.name;
+}
+
+/**
+ * The branch on/off control, one implementation for the chip row and the filter list.
+ *
+ * An outer frame, a hole and an inner square, all `inset` box-shadows on the same element: no
+ * part is centred by the layout, so nothing drifts at fractional zoom. Each pair is
+ * `[frame][hole]`, where the hole erases back to the surface colour, and the selected state
+ * then paints the element's whole middle, so the inner square fills up to the frame.
+ */
+function BranchCheckbox(props: { selected: boolean; color: string | undefined }) {
+  const color = props.color ?? "currentColor";
+  const FRAME = 1.5;
+  const HOLE = 3;
+  return (
+    <span
+      aria-hidden="true"
+      data-branch-ring={props.selected ? "on" : "off"}
+      data-branch-ring-color={props.selected ? color : undefined}
+      className="size-3.5 shrink-0 rounded-[.15rem]"
+      style={{
+        boxShadow: props.selected
+          ? // Outermost first: frame, then the hole that erases between frame and fill, then
+            // the fill itself.
+            `inset 0 0 0 ${FRAME}px ${color}, inset 0 0 0 ${HOLE}px var(--color-background), inset 0 0 0 999px ${color}`
+          : `inset 0 0 0 ${FRAME}px var(--color-border)`,
+      }}
+    />
+  );
+}
+
+export function GitHistoryToolbar(props: {
+  worktrees: ReadonlyArray<GitWorktreeOption>;
+  worktreePath: string;
+  onWorktreeChange: (path: string) => void;
+  /** Archived/unused worktrees are hidden unless the reader asks for them. */
+  showAllWorktrees: boolean;
+  onShowAllWorktreesChange: (value: boolean) => void;
+  hiddenWorktreeCount: number;
+  /** Local branches, plus remote branches while "Show remote branches" is on. */
+  candidateBranches: ReadonlyArray<GitBranch>;
+  /** The ref names the graph walks; every branch not in this set is off. */
+  selectedBranches: readonly string[];
+  /** Swatch colour per branch, the colour of its lane in the graph. */
+  branchColors: ReadonlyMap<string, string>;
+  /** Branch the last toggle dropped for the budget; its row explains the drop. */
+  droppedBranch: string | null;
+  branchBudget: number;
+  onToggleBranch: (branch: string) => void;
+  onShowOnlyBranch: (branch: string) => void;
+  onHideRestBranches: (branch: string) => void;
+  onShowAllBranches: () => void;
+  /**
+   * Opens the panel's push dialog for the branch that was right-clicked, or `null` when push
+   * does not apply to that branch. Resolving per branch here (instead of one flag for the
+   * whole toolbar) is what keeps the menu from offering a row that would do nothing.
+   */
+  resolvePushAction?: (branch: string) => (() => void) | null;
+  /** Same, for pull: only the current branch with an upstream has one. */
+  resolvePullAction?: (branch: string) => (() => void) | null;
+  /** False while the selection already equals the smart default, so Reset stays inert. */
+  canResetBranches: boolean;
+  onResetBranches: () => void;
+  /** The "Show remote branches" switch: remote refs leave the list when off. */
+  showRemoteBranches: boolean;
+  onShowRemoteBranchesChange: (value: boolean) => void;
+  /** The pane's time setting, used for each branch's date in the branch list. */
+  timestampFormat: TimestampFormat;
+  search: string;
+  onSearchChange: (value: string) => void;
+  refreshing: boolean;
+  onRefresh: () => void;
+  fetching: boolean;
+  onFetch: () => void;
+}) {
+  const { t } = useTranslation();
+  const selectedSet = new Set(props.selectedBranches);
+  // The search field only takes a row while it is in use: opened from the icon, or still
+  // holding a query. Closing it clears the query so the list never stays filtered unseen.
+  const [searchOpen, setSearchOpen] = useState(false);
+  const showSearch = searchOpen || props.search.length > 0;
+  const closeSearch = () => {
+    setSearchOpen(false);
+    props.onSearchChange("");
+  };
+
+  const showBranchContextMenu = useCallback(
+    async (branch: GitBranch, event: ReactMouseEvent) => {
+      event.preventDefault();
+      const api = readNativeApi();
+      if (!api) return;
+      // Pull then push, each resolved for THIS branch, then the selection rows.
+      const pullAction = props.resolvePullAction?.(branch.name) ?? null;
+      const pushAction = props.resolvePushAction?.(branch.name) ?? null;
+      const items = [
+        ...(pullAction ? [{ id: "branch-pull" as const, label: t("git:historyPullBranch") }] : []),
+        ...(pushAction ? [{ id: "branch-push" as const, label: t("git:historyPushBranch") }] : []),
+        { id: "branch-show-only" as const, label: t("git:historyBranchShowOnly") },
+        { id: "branch-hide-rest" as const, label: t("git:historyBranchHideRest") },
+        { id: "branch-show-all" as const, label: t("git:historyBranchShowAll") },
+      ];
+      const action = await api.contextMenu.show(items, { x: event.clientX, y: event.clientY });
+      if (action === "branch-pull") pullAction?.();
+      else if (action === "branch-push") pushAction?.();
+      else if (action === "branch-show-only") props.onShowOnlyBranch(branch.name);
+      else if (action === "branch-hide-rest") props.onHideRestBranches(branch.name);
+      else if (action === "branch-show-all") props.onShowAllBranches();
+    },
+    [props, t],
+  );
+
+  const selectedWorktree = props.worktrees.find((entry) => entry.path === props.worktreePath);
+  const viewingOtherWorktree = selectedWorktree !== undefined && !selectedWorktree.active;
+
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5 px-1.5 py-1.5">
+      <div className="flex min-w-0 items-center gap-1">
+        <BranchScopePopover
+          branches={props.candidateBranches}
+          selectedBranches={props.selectedBranches}
+          selectedSet={selectedSet}
+          branchColors={props.branchColors}
+          droppedBranch={props.droppedBranch}
+          branchBudget={props.branchBudget}
+          timestampFormat={props.timestampFormat}
+          canResetBranches={props.canResetBranches}
+          showRemoteBranches={props.showRemoteBranches}
+          onToggleBranch={props.onToggleBranch}
+          onShowOnlyBranch={props.onShowOnlyBranch}
+          onShowAllBranches={props.onShowAllBranches}
+          onResetBranches={props.onResetBranches}
+          onShowRemoteBranchesChange={props.onShowRemoteBranchesChange}
+          onBranchContextMenu={(branch, event) => void showBranchContextMenu(branch, event)}
+        />
+        <div className="min-w-0 flex-1" />
+        {props.worktrees.length > 1 ? (
+          <Menu>
+            <MenuTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  className="max-w-[9rem] min-w-0 shrink justify-start gap-1.5 px-1.5 text-muted-foreground"
+                  aria-label={t("git:historyWorktree")}
+                  title={t("git:historyWorktree")}
+                >
+                  <WorktreeIcon className="size-3.5 shrink-0" />
+                  <span className="min-w-0 truncate">
+                    {selectedWorktree?.label ?? t("git:historyWorktree")}
+                  </span>
+                  {viewingOtherWorktree ? (
+                    <span
+                      aria-hidden="true"
+                      className="size-1.5 shrink-0 rounded-full bg-[var(--color-status-neutral)]"
+                    />
+                  ) : null}
+                </Button>
+              }
+            />
+            <ComposerPickerMenuPopup align="end" side="bottom" className="w-72 min-w-72">
+              <MenuGroup>
+                <MenuGroupLabel>{t("git:historyWorktree")}</MenuGroupLabel>
+                <MenuRadioGroup
+                  value={props.worktreePath}
+                  onValueChange={(value) => props.onWorktreeChange(value as string)}
+                >
+                  {props.worktrees.map((entry) => (
+                    <MenuRadioItem key={entry.path} value={entry.path}>
+                      <span className="flex min-w-0 flex-col">
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <span className="truncate">{entry.label}</span>
+                          {entry.active ? (
+                            <span className="shrink-0 rounded-full border border-[var(--color-status-success)]/40 bg-[var(--color-status-success)]/10 px-1.5 text-ui-xs font-medium text-[var(--color-status-success)]">
+                              {t("git:historyWorktreeActive")}
+                            </span>
+                          ) : null}
+                          {entry.archived ? (
+                            <span className="shrink-0 rounded-full border border-border bg-muted/50 px-1.5 text-ui-xs font-medium text-muted-foreground">
+                              {t("git:historyWorktreeArchived")}
+                            </span>
+                          ) : null}
+                        </span>
+                        <span className="truncate text-ui-xs text-muted-foreground">
+                          {entry.branch ?? entry.path}
+                        </span>
+                      </span>
+                    </MenuRadioItem>
+                  ))}
+                </MenuRadioGroup>
+              </MenuGroup>
+              {props.hiddenWorktreeCount > 0 || props.showAllWorktrees ? (
+                <>
+                  <MenuSeparator />
+                  <MenuCheckboxItem
+                    checked={props.showAllWorktrees}
+                    onCheckedChange={(checked) => props.onShowAllWorktreesChange(checked === true)}
+                  >
+                    {props.showAllWorktrees
+                      ? t("git:historyWorktreeHideArchived")
+                      : t("git:historyWorktreeShowArchived", { value0: props.hiddenWorktreeCount })}
+                  </MenuCheckboxItem>
+                </>
+              ) : null}
+            </ComposerPickerMenuPopup>
+          </Menu>
+        ) : null}
+        <IconButton
+          size="icon-xs"
+          variant="ghost"
+          label={t("git:historySearchPlaceholder")}
+          tooltip={t("git:historySearchPlaceholder")}
+          aria-pressed={showSearch}
+          className={showSearch ? "bg-[var(--color-background-button-secondary-hover)]" : undefined}
+          onClick={() => (showSearch ? closeSearch() : setSearchOpen(true))}
+        >
+          <SearchIcon className="size-3.5" />
+        </IconButton>
+        <IconButton
+          size="icon-xs"
+          variant="ghost"
+          label={t("git:historyFetch")}
+          tooltip={t("git:historyFetch")}
+          disabled={props.fetching}
+          onClick={props.onFetch}
+        >
+          {props.fetching ? (
+            <Spinner aria-hidden className="size-3.5" />
+          ) : (
+            <DownloadIcon className="size-3.5" />
+          )}
+        </IconButton>
+        <IconButton
+          size="icon-xs"
+          variant="ghost"
+          label={t("git:historyRefresh")}
+          tooltip={t("git:historyRefresh")}
+          disabled={props.refreshing}
+          onClick={props.onRefresh}
+        >
+          <RefreshCwIcon className={cn("size-3.5", props.refreshing && "animate-spin")} />
+        </IconButton>
+      </div>
+
+      {showSearch ? (
+        <SearchInput
+          // Opening the field is a request to type in it.
+          autoFocus
+          value={props.search}
+          onChange={(event) => props.onSearchChange(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              closeSearch();
+            }
+          }}
+          placeholder={t("git:historySearchPlaceholder")}
+          aria-label={t("git:historySearchPlaceholder")}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * The branch scope: one trigger that names what the graph walks (the first selected branch,
+ * "+N" for the rest, and their lane colours), opening the list where branches are toggled.
+ * It replaces the chip bar and the count/reset line, which took two rows of the pane.
+ *
+ * The list's name filter lives here, not in the pane: typing it hides rows only, so the
+ * selected set, the graph walk, and the git calls are untouched. It resets on every open so
+ * a stale query never hides rows the reader did not expect to be missing.
+ */
+function BranchScopePopover(props: {
+  branches: ReadonlyArray<GitBranch>;
+  selectedBranches: readonly string[];
+  selectedSet: ReadonlySet<string>;
+  branchColors: ReadonlyMap<string, string>;
+  droppedBranch: string | null;
+  branchBudget: number;
+  timestampFormat: TimestampFormat;
+  canResetBranches: boolean;
+  showRemoteBranches: boolean;
+  onToggleBranch: (branch: string) => void;
+  onShowOnlyBranch: (branch: string) => void;
+  onShowAllBranches: () => void;
+  onResetBranches: () => void;
+  onShowRemoteBranchesChange: (value: boolean) => void;
+  /**
+   * The branch menu (pull, push, show only, hide the rest, show all), opened from a row:
+   * one menu everywhere a branch is listed.
+   */
+  onBranchContextMenu: (branch: GitBranch, event: ReactMouseEvent) => void;
+}) {
+  const { t, formatLocale } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const [filter, setFilter] = useState("");
+  const sections = useMemo(() => {
+    const rows = props.branches
+      .filter((branch) => branchMatchesFilter(branch.name, filter))
+      .map((branch) => ({
+        branch,
+        date: formatBranchDate(branch.lastCommitAt, props.timestampFormat, formatLocale),
+        // The compact label matches the commit rows, so the row's hover title carries the
+        // exact date.
+        fullDate: formatBranchDateFull(branch.lastCommitAt, formatLocale),
+      }));
+    return [
+      {
+        key: "local",
+        label: t("git:historyLocalBranches"),
+        rows: rows.filter((row) => row.branch.isRemote !== true),
+      },
+      {
+        key: "remote",
+        label: t("git:historyRemoteBranches"),
+        rows: rows.filter((row) => row.branch.isRemote === true),
+      },
+    ].filter((section) => section.rows.length > 0);
+  }, [props.branches, props.timestampFormat, filter, formatLocale, t]);
+
+  const primaryName = props.selectedBranches[0] ?? null;
+  const primaryBranch = primaryName
+    ? props.branches.find((branch) => branch.name === primaryName)
+    : undefined;
+  const primaryLabel = primaryBranch
+    ? branchChipLabel(primaryBranch)
+    : (primaryName ?? t("git:historyBranchScopeAll"));
+  const extraCount = Math.max(0, props.selectedBranches.length - 1);
+  const swatches = props.selectedBranches.slice(0, 3).flatMap((name) => {
+    const color = props.branchColors.get(name);
+    return color ? [{ name, color }] : [];
+  });
+  const matchCount = sections.reduce((count, section) => count + section.rows.length, 0);
+
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        if (next) setFilter("");
+        setOpen(next);
+      }}
+    >
+      <PopoverTrigger
+        render={
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            data-git-branch-scope=""
+            aria-label={t("git:historyBranchFilter")}
+            title={t("git:historyBranchFilter")}
+            className="max-w-[16rem] min-w-0 shrink justify-start gap-1.5 px-2"
+          />
+        }
+      >
+        {swatches.length > 0 ? (
+          <span aria-hidden="true" className="flex shrink-0 items-center gap-0.5">
+            {swatches.map((swatch) => (
+              <span
+                key={swatch.name}
+                className="size-1.5 rounded-full"
+                style={{ backgroundColor: swatch.color }}
+              />
+            ))}
+          </span>
+        ) : (
+          <GitBranchIcon className="size-3.5 shrink-0 text-muted-foreground" />
+        )}
+        <span className="min-w-0 truncate font-medium">{primaryLabel}</span>
+        {extraCount > 0 ? (
+          <span className="shrink-0 text-muted-foreground tabular-nums">
+            {t("git:historyMoreRefs", { value0: extraCount })}
+          </span>
+        ) : null}
+        <ChevronDownIcon className="size-3 shrink-0 text-muted-foreground" />
+      </PopoverTrigger>
+      <PopoverPopup
+        align="start"
+        side="bottom"
+        className="w-80 min-w-80 border border-border ![background:var(--popover)] p-0 [&_[data-slot=popover-viewport]]:py-0 [&_[data-slot=popover-viewport]]:[--viewport-inline-padding:0px]"
+      >
+        <div className="flex min-w-0 items-center gap-2 border-b border-border/60 p-1.5">
+          <div className="min-w-0 flex-1">
+            <SearchInput
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+              placeholder={t("git:historyBranchFilterSearch")}
+              aria-label={t("git:historyBranchFilterSearch")}
+              data-testid="branch-filter-search"
+            />
+          </div>
+          <span className="shrink-0 pr-1 text-ui-2xs text-muted-foreground tabular-nums">
+            {t("git:historyBranchSelectionCount", {
+              value0: props.selectedBranches.length,
+              value1: props.branchBudget,
+            })}
+          </span>
+        </div>
+        {/* A vertical checklist with its own scroll, split into local and remote branches. */}
+        <div
+          role="group"
+          aria-label={t("git:historyBranchFilter")}
+          className="max-h-80 overflow-y-auto overscroll-contain p-1"
+        >
+          {sections.map((section) => (
+            <div key={section.key} className="flex flex-col">
+              <span className="px-1.5 pt-1.5 pb-1 text-ui-2xs font-medium tracking-wide text-muted-foreground uppercase">
+                {section.label}
+              </span>
+              {section.rows.map(({ branch, date, fullDate }) => {
+                const selected = props.selectedSet.has(branch.name);
+                const color = props.branchColors.get(branch.name);
+                return (
+                  <div
+                    key={`${branch.isRemote === true ? "r" : "l"}:${branch.name}`}
+                    data-branch-checklist-item={branch.name}
+                    onContextMenu={(event) => props.onBranchContextMenu(branch, event)}
+                    className="group/branch flex items-center gap-1 rounded-sm pr-1 hover:bg-[var(--color-background-button-secondary-hover)]"
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={selected}
+                      aria-label={t("git:historyBranchToggle", { value0: branch.name })}
+                      onClick={() => props.onToggleBranch(branch.name)}
+                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-sm px-1.5 py-1 text-left text-ui-xs focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none"
+                    >
+                      <BranchCheckbox selected={selected} color={color} />
+                      <span
+                        title={branch.name}
+                        className={cn(
+                          "min-w-0 truncate",
+                          selected ? "text-foreground" : "text-muted-foreground",
+                          branch.current ? "font-medium" : undefined,
+                        )}
+                      >
+                        {branchChipLabel(branch)}
+                      </span>
+                      {branch.current ? (
+                        <span className="shrink-0 text-ui-2xs font-semibold text-[var(--color-status-open)]">
+                          {t("git:historyHeadBadge")}
+                        </span>
+                      ) : null}
+                      {props.droppedBranch === branch.name ? (
+                        <span className="shrink-0 text-ui-2xs text-muted-foreground">
+                          {t("git:historyBranchDroppedChip", { value0: props.branchBudget })}
+                        </span>
+                      ) : null}
+                      {date ? (
+                        <span
+                          data-branch-date={branch.name}
+                          title={fullDate ?? undefined}
+                          className="ml-auto shrink-0 text-ui-timestamp text-muted-foreground tabular-nums group-hover/branch:hidden group-focus-within/branch:hidden"
+                        >
+                          {date}
+                        </span>
+                      ) : null}
+                    </button>
+                    {/* "Only" narrows the graph to this branch; it takes the date's place
+                        on hover so the row keeps one trailing column. */}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      title={t("git:historyBranchShowOnly")}
+                      onClick={() => props.onShowOnlyBranch(branch.name)}
+                      className="hidden h-5 shrink-0 px-1.5 text-ui-2xs group-hover/branch:inline-flex group-focus-within/branch:inline-flex"
+                    >
+                      {t("git:historyBranchOnly")}
+                    </Button>
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+          {matchCount === 0 ? (
+            <p className="px-1.5 py-1 text-ui-xs text-muted-foreground">
+              {t("git:historyBranchFilterNoMatches")}
+            </p>
+          ) : null}
+        </div>
+        <div className="flex min-w-0 items-center gap-1 border-t border-border/60 px-1.5 py-1">
+          <Button type="button" variant="ghost" size="xs" onClick={props.onShowAllBranches}>
+            {t("git:historyBranchShowAll")}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            disabled={!props.canResetBranches}
+            onClick={props.onResetBranches}
+            title={t("git:historyBranchResetHint")}
+          >
+            {t("git:historyBranchReset")}
+          </Button>
+          <label className="ml-auto flex shrink-0 cursor-pointer items-center gap-2 pr-1 text-ui-xs text-muted-foreground">
+            {t("git:historyRemoteChip")}
+            <Switch
+              checked={props.showRemoteBranches}
+              onCheckedChange={(checked) => props.onShowRemoteBranchesChange(checked)}
+              aria-label={t("git:historyShowRemoteBranches")}
+            />
+          </label>
+        </div>
+      </PopoverPopup>
+    </Popover>
+  );
+}
