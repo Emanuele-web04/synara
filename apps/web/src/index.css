@@ -4335,12 +4335,6 @@ diffs-container {
     inset 0 -1px 0 var(--lg-edge-bottom);
 }
 
-/* Floating overlays keep their fill pipeline (`--app-overlay-surface`), so the sheen is
-   layered on separately from the shared `background` shorthand above. */
-:is(.app-popup-surface, .composer-picker-menu-surface):is(.lg-glass, .lg-glass--overlay) {
-  background-image: var(--lg-specular);
-}
-
 /* Sidebar: a lit inner edge along the panel, so the panel reads as one pane of glass
    against the route instead of a flat fill. Its own material is untouched. */
 [data-slot="sidebar-inner"] {
@@ -4380,6 +4374,11 @@ diffs-container {
 /* Reduced transparency / no backdrop-filter: the material is already opaque by token, and
    the composer's own filter knob has to stop too. */
 @media (prefers-reduced-transparency: reduce) {
+  :root {
+    --composer-glass-opacity: 100%;
+    --composer-glass-stacked-opacity: 100%;
+  }
+
   .chat-composer-surface::before,
   .chat-composer-stacked-top::before {
     -webkit-backdrop-filter: none !important;
