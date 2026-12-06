@@ -20,6 +20,7 @@ import type { RailItemId } from "~/appRail.logic";
 import { useEditorRailStore, type EditorRailItem } from "~/editorRailStore";
 import { createCentralIconComponent } from "~/lib/central-icons";
 import {
+  BellIcon,
   CanvasIcon,
   ClockIcon,
   CodeReviewIcon,
@@ -91,6 +92,7 @@ const sameGlyphs = (glyph: RailGlyph): AppRailGlyphs => ({ idle: glyph, active: 
 type HugeiconRailItemId =
   | "home"
   | "canvas"
+  | "decisions"
   | "inbox"
   | "pullRequests"
   | "automations"
@@ -100,6 +102,7 @@ type HugeiconRailItemId =
 const RAIL_HUGEICON_GLYPHS: Record<HugeiconRailItemId, AppRailGlyphs> = {
   home: sameGlyphs(HomeIcon),
   canvas: sameGlyphs(CanvasIcon),
+  decisions: sameGlyphs(BellIcon),
   inbox: sameGlyphs(InboxIcon),
   pullRequests: sameGlyphs(CodeReviewIcon),
   automations: sameGlyphs(ClockIcon),
@@ -169,6 +172,7 @@ export function appRailButtonClassName(active: boolean): string {
 export const APP_RAIL_LABEL_KEYS = {
   home: "common:home",
   spaces: "common:spaces",
+  decisions: "workspace:decisions",
   inbox: "workspace:inbox",
   canvas: "workspace:canvasTitle",
   kanban: "workspace:view_kanban",

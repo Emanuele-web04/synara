@@ -25,6 +25,7 @@ describe("rail item order", () => {
     expect(normalizeRailItemOrder(["automations", "gone", "home", "automations"])).toEqual([
       "automations",
       "home",
+      "decisions",
       "inbox",
       "canvas",
       "spaces",
@@ -39,6 +40,7 @@ describe("rail item order", () => {
     expect(normalizeRailItemOrder(["kanban", "home", "spaces"])).toEqual([
       "kanban",
       "home",
+      "decisions",
       "inbox",
       "spaces",
       "canvas",
@@ -47,8 +49,9 @@ describe("rail item order", () => {
       "automations",
       "studio",
     ]);
-    expect(normalizeRailItemOrder(["home", "spaces", "inbox"]).slice(0, 3)).toEqual([
+    expect(normalizeRailItemOrder(["home", "spaces", "inbox"]).slice(0, 4)).toEqual([
       "home",
+      "decisions",
       "spaces",
       "inbox",
     ]);
@@ -68,7 +71,7 @@ describe("rail item order", () => {
         studioAvailable: false,
         inboxAvailable: false,
       }),
-    ).toEqual(["home", "canvas", "kanban", "tasks", "pullRequests", "automations"]);
+    ).toEqual(["home", "decisions", "canvas", "kanban", "tasks", "pullRequests", "automations"]);
     expect(
       buildRailItemOrder({
         order,
@@ -84,6 +87,7 @@ describe("rail item order", () => {
     const stable = { studioAvailable: false, inboxAvailable: false };
     expect(RAIL_ORDERABLE_ITEM_IDS.filter((id) => isRailItemAvailable(id, stable))).toEqual([
       "home",
+      "decisions",
       "canvas",
       "spaces",
       "kanban",

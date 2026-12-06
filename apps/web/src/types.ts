@@ -37,6 +37,7 @@ import type {
   RuntimeMode,
   ThreadCreationSource,
   ThreadEnvironmentMode,
+  ThreadInboxState,
 } from "@synara/contracts";
 import type { ProjectAppearance } from "./lib/projectAppearance";
 
@@ -280,6 +281,8 @@ export interface Thread extends ThreadWorkspaceState {
   pendingBackgroundTaskCount?: number;
   /** Server-derived head of the newest assistant reply; only thread shells carry it. */
   latestReplyPreview?: string;
+  /** Server-derived Inbox state; only thread shells carry it. */
+  inboxState?: ThreadInboxState;
   pendingInteractions?: OrchestrationPendingInteraction[];
   turnDiffSummaries: TurnDiffSummary[];
   activities: OrchestrationThreadActivity[];
@@ -342,6 +345,8 @@ export interface ThreadShell extends ThreadWorkspaceState {
   pendingBackgroundTaskCount?: number;
   /** Server-derived head of the newest assistant reply; absent when there is none. */
   latestReplyPreview?: string;
+  /** Server-derived Inbox state; absent from older servers. */
+  inboxState?: ThreadInboxState;
   pendingInteractions?: OrchestrationPendingInteraction[];
   lastVisitedAt?: string | undefined;
 }
@@ -399,6 +404,8 @@ export interface SidebarThreadSummary {
   pullRequests?: ReadonlyArray<OrchestrationThreadPullRequestLink>;
   /** Plain-text head of the newest assistant reply, for list rows. */
   latestReplyPreview?: string;
+  /** Server-derived Inbox state; absent from older servers. */
+  inboxState?: ThreadInboxState;
 }
 
 /** Lightweight composer identity that ignores live turn/status churn. */

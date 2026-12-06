@@ -229,6 +229,7 @@ export function threadShellsEqual(left: ThreadShell | undefined, right: ThreadSh
     left.hasActionableProposedPlan === right.hasActionableProposedPlan &&
     left.pendingBackgroundTaskCount === right.pendingBackgroundTaskCount &&
     left.latestReplyPreview === right.latestReplyPreview &&
+    deepEqualJson(left.inboxState ?? null, right.inboxState ?? null) &&
     left.pendingInteractions === right.pendingInteractions &&
     left.lastVisitedAt === right.lastVisitedAt
   );
@@ -2296,6 +2297,7 @@ export function normalizeThreadShellSnapshot(
     ...(incoming.latestReplyPreview !== undefined
       ? { latestReplyPreview: incoming.latestReplyPreview }
       : {}),
+    ...(incoming.inboxState !== undefined ? { inboxState: incoming.inboxState } : {}),
     ...(previous?.pendingInteractions !== undefined
       ? { pendingInteractions: previous.pendingInteractions }
       : {}),

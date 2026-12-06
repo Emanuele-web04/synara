@@ -37,6 +37,7 @@ export type RailItemId = RailPanelItemId | RailRouteItemId;
  */
 export const RAIL_ORDERABLE_ITEM_IDS = [
   "home",
+  "decisions",
   "inbox",
   "canvas",
   "spaces",
@@ -63,7 +64,9 @@ export function railItemCanHide(id: RailOrderableItemId): boolean {
 export function normalizeRailItemOrder(order: readonly string[]): RailOrderableItemId[] {
   const normalized = normalizeIdOrder(order, RAIL_ORDERABLE_ITEM_IDS, isRailOrderableItemId);
   // Inbox shipped after users saved an order: it joins next to Home, as by default.
-  return placeNewIdAfter(normalized, order, "inbox", "home");
+  const withInbox = placeNewIdAfter(normalized, order, "inbox", "home");
+  // Decisions shipped later still: it sits next to Home, before Inbox.
+  return placeNewIdAfter(withInbox, order, "decisions", "home");
 }
 
 export function normalizeHiddenRailItems(hidden: readonly string[]): RailOrderableItemId[] {
@@ -188,7 +191,12 @@ export function resolveActiveRailShortcutKey(input: {
  */
 export function railItemShowsPanel(id: RailItemId): boolean {
   return (
-    id !== "canvas" && id !== "kanban" && id !== "tasks" && id !== "pullRequests" && id !== "inbox"
+    id !== "canvas" &&
+    id !== "kanban" &&
+    id !== "tasks" &&
+    id !== "pullRequests" &&
+    id !== "inbox" &&
+    id !== "decisions"
   );
 }
 
@@ -199,6 +207,7 @@ function matchesRoute(pathname: string, route: string): boolean {
 /** The route rail item that owns a pathname, or null for thread and chat-index routes. */
 export function railItemForPathname(pathname: string): RailRouteItemId | null {
   if (matchesRoute(pathname, "/canvas")) return "canvas";
+  if (matchesRoute(pathname, "/decisions")) return "decisions";
   if (matchesRoute(pathname, "/inbox")) return "inbox";
   if (matchesRoute(pathname, "/kanban")) return "kanban";
   if (matchesRoute(pathname, "/tasks")) return "tasks";

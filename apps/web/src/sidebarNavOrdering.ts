@@ -6,6 +6,7 @@
 /** The rail drops Inbox only where INBOX_ON is off. */
 export const SIDEBAR_NAV_ITEM_IDS = [
   "newThread",
+  "decisions",
   "inbox",
   "canvas",
   "kanban",

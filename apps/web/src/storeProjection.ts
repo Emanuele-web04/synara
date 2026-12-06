@@ -150,6 +150,7 @@ function toThreadShell(thread: Thread): ThreadShell {
     ...(thread.latestReplyPreview !== undefined
       ? { latestReplyPreview: thread.latestReplyPreview }
       : {}),
+    ...(thread.inboxState !== undefined ? { inboxState: thread.inboxState } : {}),
     ...(thread.pendingInteractions !== undefined
       ? { pendingInteractions: thread.pendingInteractions }
       : {}),
@@ -393,7 +394,8 @@ function sidebarThreadSummariesEqual(
     deepEqualJson(left.lastKnownPr ?? null, right.lastKnownPr ?? null) &&
     deepEqualJson(left.pullRequests ?? [], right.pullRequests ?? []) &&
     (left.handoff ?? null) === (right.handoff ?? null) &&
-    left.latestReplyPreview === right.latestReplyPreview
+    left.latestReplyPreview === right.latestReplyPreview &&
+    deepEqualJson(left.inboxState ?? null, right.inboxState ?? null)
   );
 }
 
@@ -449,6 +451,7 @@ function buildSidebarThreadSummary(
     ...(thread.latestReplyPreview !== undefined
       ? { latestReplyPreview: thread.latestReplyPreview }
       : {}),
+    ...(thread.inboxState !== undefined ? { inboxState: thread.inboxState } : {}),
   };
   if (previous && sidebarThreadSummariesEqual(previous, nextSummary)) {
     return previous;

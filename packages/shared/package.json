@@ -32,6 +32,10 @@
       "types": "./src/inboxDay.ts",
       "import": "./src/inboxDay.ts"
     },
+    "./threadInbox": {
+      "types": "./src/threadInbox.ts",
+      "import": "./src/threadInbox.ts"
+    },
     "./diagnosticIssue": {
       "types": "./src/diagnosticIssue.ts",
       "import": "./src/diagnosticIssue.ts"

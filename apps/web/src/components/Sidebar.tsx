@@ -210,6 +210,7 @@ import { derivePendingApprovals, derivePendingUserInputs } from "../session-logi
 import { useActivityThreads } from "../hooks/useActivityThreads";
 import { useCommittedPathname } from "../hooks/useCommittedPathname";
 import { countNeedsYouActions } from "./inbox/inbox.logic";
+import { countNeedsYouThreads } from "./decisions/decisions.logic";
 import {
   resolveThreadPullRequestFallback,
   type ThreadPullRequest,
@@ -1605,6 +1606,7 @@ export default function Sidebar() {
   const isOnCanvas =
     workspaceSurfacePath === "/canvas" || workspaceSurfacePath.startsWith("/canvas/");
   const isOnInbox = workspaceSurfacePath.startsWith("/inbox");
+  const isOnDecisions = workspaceSurfacePath.startsWith("/decisions");
   // Lightweight read of automations to drive the sidebar count badge. Shares the
   // ["automations"] query cache with the Automations route (and its live stream updates).
   const automationListQuery = useAutomationList();
@@ -2100,6 +2102,21 @@ export default function Sidebar() {
       });
     },
     [],
+  );
+  // The Decisions surface is always available; its badge is the same server-derived count.
+  const decisionsCount = countNeedsYouThreads(visibleNonGroupSidebarThreads, activeSidebarThreadId);
+  const decisionsBadge = useMemo(
+    () =>
+      decisionsCount > 0
+        ? {
+            text: String(decisionsCount),
+            accessibleLabel: t("workspace:you", {
+              value0: decisionsCount,
+              value1: pluralize(decisionsCount, "thread needs", "threads need"),
+            }),
+          }
+        : null,
+    [decisionsCount, t],
   );
   const clearDismissedThreadStatus = useCallback((threadId: ThreadId) => {
     setDismissedThreadStatusKeyByThreadId((current) => {
@@ -4884,6 +4901,15 @@ export default function Sidebar() {
           void navigate({ to: "/canvas" });
         },
       },
+      decisions: {
+        icon: BellIcon,
+        label: t("workspace:decisions"),
+        active: isOnDecisions,
+        badge: decisionsBadge,
+        onClick: () => {
+          void navigate({ to: "/decisions" });
+        },
+      },
       inbox: {
         icon: InboxIcon,
         label: t("workspace:inbox"),
@@ -4934,10 +4960,12 @@ export default function Sidebar() {
     }),
     [
       automationCountBadge,
+      decisionsBadge,
       handlePrimaryNewThread,
       inboxBadge,
       isOnAutomations,
       isOnCanvas,
+      isOnDecisions,
       isOnInbox,
       isOnKanban,
       isOnPullRequests,
@@ -8136,7 +8164,7 @@ export default function Sidebar() {
   });
   const railItems: AppRailItem[] = railVisibleItemIds.map(railItemFor);
   const searchPaletteNavigationActions: SidebarSearchAction[] = (
-    ["inbox", "kanban", "studio", "automations"] as const
+    ["decisions", "inbox", "kanban", "studio", "automations"] as const
   )
     .filter((id) => isRailItemAvailable(id, railAvailability))
     .map((id) => {

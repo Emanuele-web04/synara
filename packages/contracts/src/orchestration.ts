@@ -32,6 +32,7 @@ import {
 } from "./usageLimit";
 import { ProviderMentionReference, ProviderSkillReference } from "./providerDiscovery";
 import { AsyncUserInput, AsyncUserInputQuestions, AsyncUserInputResponse } from "./asyncUserInput";
+import { ThreadInboxState } from "./threadInbox";
 import { ProjectKind } from "./project";
 import { ClaudeCacheObservation } from "./claudeCache";
 import {
@@ -1344,6 +1345,11 @@ export const OrchestrationThreadShell = Schema.Struct({
   hasPendingApprovals: Schema.optional(Schema.Boolean),
   hasPendingUserInput: Schema.optional(Schema.Boolean),
   hasActionableProposedPlan: Schema.optional(Schema.Boolean),
+  /**
+   * Server-derived Inbox state: why this thread is (or is not) in the Inbox, and the single
+   * action it offers. Absent from older servers; clients fall back to their own status rules.
+   */
+  inboxState: Schema.optional(ThreadInboxState),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
   archivedAt: Schema.optional(Schema.NullOr(IsoDateTime)).pipe(

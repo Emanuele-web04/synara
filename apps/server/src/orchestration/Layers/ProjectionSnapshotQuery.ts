@@ -65,6 +65,7 @@ import {
   resolveStoredPullRequestLinks,
 } from "../../persistence/pullRequestLinksColumn.ts";
 import { deriveThreadSummaryMetadata } from "@synara/shared/threadSummary";
+import { resolveThreadInboxState } from "@synara/shared/threadInbox";
 import {
   BACKGROUND_TASKS_CHANGED_NATIVE_EVENT_TYPE,
   canSessionFinishBackgroundTasks,
@@ -1022,6 +1023,17 @@ function toProjectedThreadShellFromStoredSummary(input: {
     hasPendingApprovals: threadRow.pendingApprovalCount > 0,
     hasPendingUserInput: threadRow.pendingUserInputCount > 0,
     hasActionableProposedPlan: threadRow.hasActionableProposedPlan > 0,
+    inboxState: resolveThreadInboxState({
+      hasPendingApprovals: threadRow.pendingApprovalCount > 0,
+      hasPendingUserInput: threadRow.pendingUserInputCount > 0,
+      hasActionableProposedPlan: threadRow.hasActionableProposedPlan > 0,
+      pendingBackgroundTaskCount: input.pendingBackgroundTaskCount,
+      interactionMode: threadRow.interactionMode,
+      session: input.session,
+      latestTurn: input.latestTurn,
+      lastKnownPr: threadRow.lastKnownPr,
+      updatedAt: threadRow.updatedAt,
+    }),
     createdAt: threadRow.createdAt,
     updatedAt: threadRow.updatedAt,
     archivedAt: threadRow.archivedAt ?? null,

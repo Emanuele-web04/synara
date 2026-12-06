@@ -450,6 +450,29 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
     }),
   );
 
+  it.effect("derives the shell's Inbox state from pending asks and finished turns", () =>
+    Effect.gen(function* () {
+      const query = yield* ProjectionSnapshotQuery;
+      const sql = yield* SqlClient.SqlClient;
+      const now = "2026-10-12T10:00:00.000Z";
+      yield* sql`INSERT INTO projection_projects
+        (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+        VALUES ('inbox-project', 'Inbox', '/tmp/inbox-project', '[]', ${now}, ${now})`;
+      yield* sql`INSERT INTO projection_threads
+        (thread_id, project_id, title, model_selection_json, pending_approval_count, created_at, updated_at)
+        VALUES ('inbox-ask', 'inbox-project', 'Ask', '{"provider":"codex","model":"gpt-5"}', 1, ${now}, ${now})`;
+      yield* sql`INSERT INTO projection_threads
+        (thread_id, project_id, title, model_selection_json, created_at, updated_at)
+        VALUES ('inbox-idle', 'inbox-project', 'Idle', '{"provider":"codex","model":"gpt-5"}', ${now}, ${now})`;
+
+      const snapshot = yield* query.getShellSnapshot();
+      const ask = snapshot.threads.find((thread) => thread.id === "inbox-ask");
+      const idle = snapshot.threads.find((thread) => thread.id === "inbox-idle");
+      assert.deepEqual(ask?.inboxState, { reason: "approval", action: "approve", since: now });
+      assert.deepEqual(idle?.inboxState, { reason: "idle", action: "none", since: now });
+    }),
+  );
+
   it.effect("returns a multi-folder project's extra folders from every project read", () =>
     Effect.gen(function* () {
       const query = yield* ProjectionSnapshotQuery;
@@ -2441,6 +2464,11 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
           hasPendingApprovals: true,
           hasPendingUserInput: true,
           hasActionableProposedPlan: true,
+          inboxState: {
+            reason: "approval",
+            action: "approve",
+            since: "2026-03-03T00:00:03.000Z",
+          },
           createdAt: "2026-03-03T00:00:02.000Z",
           updatedAt: "2026-03-03T00:00:03.000Z",
           archivedAt: null,

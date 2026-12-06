@@ -46,6 +46,7 @@ export * from "./pullRequestAutoFix";
 export * from "./githubInbox";
 export * from "./orchestration";
 export * from "./asyncUserInput";
+export * from "./threadInbox";
 export * from "./editor";
 export * from "./editorIntelligence";
 export * from "./environment";
