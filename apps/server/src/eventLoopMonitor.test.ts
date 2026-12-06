@@ -243,3 +243,53 @@ it("handles delayed native sampling without counting the same stall twice", () =
   monitor.sample();
   expect(monitor.getSnapshot().stallWindowCount).toBe(2);
 });
+
+it("pauses native delay histograms while idle, backs off sampling, and resumes on activity", () => {
+  vi.useFakeTimers();
+  let now = 0;
+  let utilization = 0;
+  let activeMs = 0;
+  const histogram = Object.assign(createHistogram(), {
+    enable: vi.fn(() => true),
+    disable: vi.fn(() => true),
+  });
+  const summaryHistogram = Object.assign(createHistogram(), {
+    enable: vi.fn(() => true),
+    disable: vi.fn(() => true),
+  });
+  const monitor = makeMonitor({
+    histogram,
+    summaryHistogram,
+    pauseWhenIdle: true,
+    now: () => now,
+    readLoop: () => ({ activeMs, utilization }),
+    logger: { warn: vi.fn(), info: vi.fn() },
+  });
+  const stop = startEventLoopMonitor(monitor);
+  try {
+    // 1 startup discard + 3 quiet samples pause the histograms.
+    for (let i = 0; i < 4; i++) {
+      now += 1000;
+      vi.advanceTimersByTime(1000);
+    }
+    expect(monitor.isIdle()).toBe(true);
+    expect(histogram.disable).toHaveBeenCalledOnce();
+    expect(summaryHistogram.disable).toHaveBeenCalledOnce();
+
+    // While idle, the timer backs off to 5s (no tick at +1s).
+    now += 1000;
+    vi.advanceTimersByTime(1000);
+    expect(monitor.isIdle()).toBe(true);
+
+    // Activity on the 5s tick re-enables both histograms immediately.
+    utilization = 0.25;
+    activeMs = 1200;
+    now += 4000;
+    vi.advanceTimersByTime(4000);
+    expect(monitor.isIdle()).toBe(false);
+    expect(histogram.enable).toHaveBeenCalledTimes(2);
+    expect(summaryHistogram.enable).toHaveBeenCalledTimes(2);
+  } finally {
+    stop();
+  }
+});

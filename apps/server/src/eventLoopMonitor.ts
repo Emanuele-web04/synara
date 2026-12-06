@@ -5,9 +5,17 @@ import type { ServerRuntimeStatus } from "@synara/contracts";
 import { reportReliabilityIssue } from "./reliability";
 
 const SAMPLE_MS = 1000;
+const IDLE_SAMPLE_MS = 5000;
 const SUMMARY_MS = 30_000;
 const STALL_MS = 2000;
-const RESOLUTION_MS = 20;
+const DEFAULT_INJECTED_RESOLUTION_MS = 20;
+// Native `monitorEventLoopDelay` installs a libuv timer at `resolution` ms.
+// Detecting 2s stalls and 30s percentiles does not need 50 Hz wakeups; 200 ms
+// cuts active wakeups by 10x, and pausing native histograms while idle cuts
+// idle wakeups to zero.
+const NATIVE_RESOLUTION_MS = 200;
+const IDLE_UTILIZATION_THRESHOLD = 0.01;
+const IDLE_PAUSE_AFTER_SAMPLES = 3;
 
 type DelayHistogram = Histogram & { enable(): boolean; disable(): boolean };
 type Logger = {
@@ -34,14 +42,22 @@ export function makeEventLoopMonitor(
   input: {
     histogram?: DelayHistogram;
     summaryHistogram?: DelayHistogram;
+    resolutionMs?: number;
+    pauseWhenIdle?: boolean;
     now?: () => number;
     logger?: Logger;
     onStall?: (durationMs: number) => void;
     readLoop?: () => { activeMs: number; utilization: number };
   } = {},
 ) {
-  const histogram = input.histogram ?? monitorEventLoopDelay({ resolution: RESOLUTION_MS });
-  const aggregate = input.summaryHistogram ?? monitorEventLoopDelay({ resolution: RESOLUTION_MS });
+  const usesNativeHistograms =
+    input.histogram === undefined && input.summaryHistogram === undefined;
+  const resolutionMs =
+    input.resolutionMs ??
+    (usesNativeHistograms ? NATIVE_RESOLUTION_MS : DEFAULT_INJECTED_RESOLUTION_MS);
+  const pauseWhenIdle = input.pauseWhenIdle ?? usesNativeHistograms;
+  const histogram = input.histogram ?? monitorEventLoopDelay({ resolution: resolutionMs });
+  const aggregate = input.summaryHistogram ?? monitorEventLoopDelay({ resolution: resolutionMs });
   const now = input.now ?? (() => performance.now());
   const logger = input.logger ?? console;
   let lastSample = now();
@@ -64,6 +80,8 @@ export function makeEventLoopMonitor(
   let discardedIdleGapMs = 0;
   let lastIdleLog = -Infinity;
   let stopped = false;
+  let consecutiveIdleSamples = 0;
+  let histogramsPaused = false;
   let completed = {
     sampleWindowMs: 0,
     sampleCount: 0,
@@ -82,8 +100,8 @@ export function makeEventLoopMonitor(
   const windowStats = (elapsed: number) => ({
     sampleWindowMs: Math.round(elapsed),
     sampleCount: aggregate.count,
-    delayP50Ms: aggregate.count ? Math.max(0, aggregate.percentile(50) / 1e6 - RESOLUTION_MS) : 0,
-    delayP99Ms: aggregate.count ? Math.max(0, aggregate.percentile(99) / 1e6 - RESOLUTION_MS) : 0,
+    delayP50Ms: aggregate.count ? Math.max(0, aggregate.percentile(50) / 1e6 - resolutionMs) : 0,
+    delayP99Ms: aggregate.count ? Math.max(0, aggregate.percentile(99) / 1e6 - resolutionMs) : 0,
     delayMaxMs: windowMaxMs,
   });
   const getSnapshot = (): ServerRuntimeStatus => ({
@@ -101,14 +119,18 @@ export function makeEventLoopMonitor(
   });
   return {
     getSnapshot,
-    sample() {
+    isIdle() {
+      return pauseWhenIdle && histogramsPaused;
+    },
+    sample(expectedIntervalMs = SAMPLE_MS) {
       if (stopped) return;
       const sampledAt = now();
       const elapsed = Math.max(0, sampledAt - lastSample);
       // The histogram's native timer and our timer can resume in either order.
       // Timer drift is a lower bound on non-responsiveness, not stack attribution.
-      const histogramMs = histogram.count ? Math.max(0, histogram.max / 1e6 - RESOLUTION_MS) : 0;
-      const driftMs = Math.max(0, elapsed - SAMPLE_MS);
+      const histogramMs =
+        !histogramsPaused && histogram.count ? Math.max(0, histogram.max / 1e6 - resolutionMs) : 0;
+      const driftMs = Math.max(0, elapsed - expectedIntervalMs);
       const maxMs = Math.max(histogramMs, driftMs);
       const elu = performance.eventLoopUtilization();
       const delta = performance.eventLoopUtilization(elu, previousElu);
@@ -136,17 +158,42 @@ export function makeEventLoopMonitor(
         windowStart = sampledAt;
         return;
       }
+      // Pause the native libuv delay timers once the server is demonstrably idle;
+      // coarse timer drift still detects any 2s stall while paused, and activity
+      // immediately re-enables high-resolution histogram tracking.
+      if (pauseWhenIdle) {
+        const isQuietSample = loop.utilization < IDLE_UTILIZATION_THRESHOLD && maxMs < 100;
+        if (isQuietSample) {
+          consecutiveIdleSamples += 1;
+          if (!histogramsPaused && consecutiveIdleSamples >= IDLE_PAUSE_AFTER_SAMPLES) {
+            histogram.disable();
+            aggregate.disable();
+            histogramsPaused = true;
+          }
+        } else {
+          consecutiveIdleSamples = 0;
+          if (histogramsPaused) {
+            histogram.reset();
+            aggregate.reset();
+            histogram.enable();
+            aggregate.enable();
+            histogramsPaused = false;
+          }
+        }
+      }
       // HDR bucket error grows with duration (default 3 significant digits).
       // Keep bounded evidence from a late previous sample if the native timer
       // records that same gap after our timer. Do not count corroboration twice.
-      const toleranceMs = Math.max(RESOLUTION_MS, maxMs * 0.002);
+      const toleranceMs = Math.max(resolutionMs, maxMs * 0.002);
       const borrowed = loop.activeMs + toleranceMs < maxMs;
       const activeDelay = loop.activeMs + lateActiveMs + toleranceMs >= maxMs ? maxMs : 0;
       const corroboration = borrowed && countedDrift && activeDelay >= STALL_MS;
-      lateActiveMs = driftMs > RESOLUTION_MS ? loop.activeMs : 0;
+      lateActiveMs = driftMs > resolutionMs ? loop.activeMs : 0;
       countedDrift = !corroboration && activeDelay >= STALL_MS && histogramMs < STALL_MS;
-      histogram.reset();
-      if (maxMs > RESOLUTION_MS && activeDelay === 0) {
+      if (!histogramsPaused) {
+        histogram.reset();
+      }
+      if (maxMs > resolutionMs && activeDelay === 0) {
         // ELU cannot distinguish suspend from descheduling while the loop is
         // idle. Retain ambiguous gaps instead of silently assuming sleep.
         if (maxMs >= STALL_MS) {
@@ -226,8 +273,11 @@ export function makeEventLoopMonitor(
     stop() {
       if (stopped) return;
       stopped = true;
-      histogram.disable();
-      aggregate.disable();
+      if (!histogramsPaused) {
+        histogram.disable();
+        aggregate.disable();
+      }
+      histogramsPaused = true;
     },
   };
 }
@@ -235,10 +285,25 @@ export function makeEventLoopMonitor(
 export function startEventLoopMonitor(
   monitor: ReturnType<typeof makeEventLoopMonitor>,
 ): () => void {
-  const timer = setInterval(() => monitor.sample(), SAMPLE_MS);
-  timer.unref();
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const schedule = (delayMs: number) => {
+    if (stopped) return;
+    timer = setTimeout(() => {
+      timer = null;
+      if (stopped) return;
+      monitor.sample(delayMs);
+      schedule(monitor.isIdle() ? IDLE_SAMPLE_MS : SAMPLE_MS);
+    }, delayMs);
+    timer.unref();
+  };
+  schedule(SAMPLE_MS);
   return () => {
-    clearInterval(timer);
+    stopped = true;
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
     monitor.stop();
   };
 }

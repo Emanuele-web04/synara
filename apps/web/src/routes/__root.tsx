@@ -3412,15 +3412,64 @@ function EventRouter() {
       flushPendingBackgroundDomainEvents(true);
     });
     let hiddenCatchupTickCount = 0;
+    const THREAD_DETAIL_CATCHUP_IDLE_INTERVAL_MS = 30_000;
+    let threadDetailCatchupTimer: number | null = null;
+    let threadDetailCatchupSleepingIdle = false;
+
+    const hasActiveThreadDetailCatchupWork = (): boolean => {
+      for (const threadId of subscribedThreadIds) {
+        if (
+          shouldPollThreadDetailCatchup(threadId) ||
+          threadProjectionTerminalFencePending.has(threadId) ||
+          shouldReconcileThreadProjection(threadId) ||
+          isDraftThreadAwaitingProjection(threadId)
+        ) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const scheduleThreadDetailCatchupTick = (forceActive = false) => {
+      if (disposed) return;
+      if (threadDetailCatchupTimer !== null) {
+        window.clearTimeout(threadDetailCatchupTimer);
+        threadDetailCatchupTimer = null;
+      }
+      const hasWork = forceActive || hasActiveThreadDetailCatchupWork();
+      threadDetailCatchupSleepingIdle = !hasWork;
+      const delayMs = hasWork
+        ? THREAD_DETAIL_CATCHUP_INTERVAL_MS
+        : THREAD_DETAIL_CATCHUP_IDLE_INTERVAL_MS;
+      threadDetailCatchupTimer = window.setTimeout(() => {
+        threadDetailCatchupTimer = null;
+        if (disposed) return;
+        runThreadDetailCatchupTick();
+        scheduleThreadDetailCatchupTick();
+      }, delayMs);
+    };
+
+    const wakeThreadDetailCatchupIfIdle = () => {
+      if (disposed || !threadDetailCatchupSleepingIdle) return;
+      if (hasActiveThreadDetailCatchupWork()) {
+        scheduleThreadDetailCatchupTick(true);
+      }
+    };
+
+    const unsubscribeCatchupStoreWake = useStore.subscribe(() => {
+      wakeThreadDetailCatchupIfIdle();
+    });
+
     const handleDocumentVisibilityChange = () => {
       if (disposed || document.visibilityState !== "visible") return;
       hiddenCatchupTickCount = 0;
       flushPendingBackgroundDomainEvents(true);
+      wakeThreadDetailCatchupIfIdle();
     };
     if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", handleDocumentVisibilityChange);
     }
-    const threadDetailCatchupInterval = window.setInterval(() => {
+    const runThreadDetailCatchupTick = () => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") {
         hiddenCatchupTickCount += 1;
         let hasUrgentPendingDispatch = false;
@@ -3525,7 +3574,8 @@ function EventRouter() {
           void reconcileThreadProjection(threadId).catch(() => undefined);
         }
       }
-    }, THREAD_DETAIL_CATCHUP_INTERVAL_MS);
+    };
+    scheduleThreadDetailCatchupTick();
 
     return () => {
       flushPendingDomainEvents({ includeBackground: true });
@@ -3533,6 +3583,7 @@ function EventRouter() {
       clearBackgroundDomainEventFlushTimer();
       flushHibernatedTerminalAcks();
       unsubscribeVisibleThreads();
+      unsubscribeCatchupStoreWake();
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", handleDocumentVisibilityChange);
       }
@@ -3540,7 +3591,10 @@ function EventRouter() {
         window.clearTimeout(shellSnapshotFallbackTimer);
         shellSnapshotFallbackTimer = null;
       }
-      window.clearInterval(threadDetailCatchupInterval);
+      if (threadDetailCatchupTimer !== null) {
+        window.clearTimeout(threadDetailCatchupTimer);
+        threadDetailCatchupTimer = null;
+      }
       needsProviderInvalidation = false;
       needsBroadGitInvalidation = false;
       pendingGitInvalidationThreadIds = new Set();
