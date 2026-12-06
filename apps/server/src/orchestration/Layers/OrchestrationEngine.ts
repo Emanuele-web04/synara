@@ -785,34 +785,42 @@ const makeOrchestrationEngine = Effect.gen(function* () {
           : Effect.succeed(commandReadModel);
       case "thread.turn.start":
         if (command.asyncUserInputResponse) {
-          return messageRepository
-            .getByThreadAndMessageId({
-              threadId: command.threadId,
-              messageId: command.asyncUserInputResponse.messageId,
-            })
-            .pipe(
-              Effect.mapError(
-                (error) =>
-                  new OrchestrationCommandInternalError({
-                    commandId: command.commandId,
-                    commandType: command.type,
-                    detail: `Failed to load the asynchronous question: ${error.message}`,
-                  }),
-              ),
-              Effect.map((message) => {
-                const thread = commandReadModel.threads.find(
-                  (entry) => entry.id === command.threadId,
-                );
-                if (!thread || Option.isNone(message)) return commandReadModel;
-                return overlayThread(commandReadModel, {
-                  ...thread,
-                  messages: [
-                    ...thread.messages.filter((entry) => entry.id !== message.value.messageId),
-                    orchestrationMessageFromStoredMessage(message.value),
-                  ],
-                });
-              }),
-            );
+          // Both identities participate in admission. An evicted message is still
+          // reserved in the durable transcript.
+          const messageIds = new Set([
+            command.asyncUserInputResponse.messageId,
+            command.message.messageId,
+          ]);
+          return Effect.forEach(messageIds, (messageId) =>
+            messageRepository.getByThreadAndMessageId({ threadId: command.threadId, messageId }),
+          ).pipe(
+            Effect.mapError(
+              (error) =>
+                new OrchestrationCommandInternalError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  detail: `Failed to load asynchronous question and response identities: ${error.message}`,
+                }),
+            ),
+            Effect.map((stored) => {
+              const thread = commandReadModel.threads.find(
+                (entry) => entry.id === command.threadId,
+              );
+              if (!thread) return commandReadModel;
+              const messages = stored
+                .filter(Option.isSome)
+                .map(({ value }) => orchestrationMessageFromStoredMessage(value));
+              return overlayThread(commandReadModel, {
+                ...thread,
+                messages: [
+                  ...thread.messages.filter(
+                    (entry) => !messages.some((message) => message.id === entry.id),
+                  ),
+                  ...messages,
+                ],
+              });
+            }),
+          );
         }
         return command.sourceProposedPlan
           ? loadThreadDetailForDecider(

@@ -4086,6 +4086,41 @@ describe("OrchestrationEngine", () => {
       expect(oldestThread?.messages).toEqual([]);
       expect(newestThread?.messages).toHaveLength(1);
 
+      const threadId = threadIds[0]!;
+      const questionId = asMessageId("async-question-after-compaction");
+      await system.run(
+        engine.dispatch({
+          type: "thread.message.assistant.complete",
+          commandId: CommandId.makeUnsafe("cmd-ask-after-compact"),
+          threadId,
+          messageId: questionId,
+          asyncQuestions: [{ title: "Which option?" }],
+          createdAt,
+        }),
+      );
+      const answer = (id: string) =>
+        system.run(
+          engine.dispatch({
+            type: "thread.turn.start",
+            commandId: CommandId.makeUnsafe(`cmd-answer-${id}`),
+            threadId,
+            message: {
+              messageId: asMessageId(id),
+              role: "user",
+              text: "Selected",
+              attachments: [],
+            },
+            asyncUserInputResponse: { messageId: questionId, answers: ["Selected"] },
+            interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+            runtimeMode: "approval-required",
+            createdAt,
+          }),
+        );
+      await expect(answer("msg-user-lru-0")).rejects.toThrow("new response message id");
+      await expect(answer("fresh-response")).resolves.toMatchObject({
+        sequence: expect.any(Number),
+      });
+
       // Even after commandReadModel compaction, bind-turn loads the user message lazily from SQLite.
       await expect(
         system.run(
