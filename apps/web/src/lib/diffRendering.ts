@@ -358,13 +358,20 @@ function readDiffHeaderPaths(line: string): {
       newPath: readHeaderPath(rest.slice(quotedSeparator + 2), "b/"),
     };
   }
-  // Unquoted form: split at the space before the new side's `b/` prefix.
-  const separator = rest.indexOf(" b/");
-  if (separator === -1) return { oldPath: undefined, newPath: undefined };
-  return {
-    oldPath: readHeaderPath(rest.slice(0, separator), "a/"),
-    newPath: readHeaderPath(rest.slice(separator + 1), "b/"),
-  };
+  // Unquoted form: split at the space before the new side's `b/` prefix. A real
+  // path can itself contain ` b/` (`x b/y`), so try every occurrence and take
+  // the first split whose two sides name the same path, which is the shape
+  // mode-only, binary and empty changes emit.
+  for (
+    let separator = rest.indexOf(" b/");
+    separator !== -1;
+    separator = rest.indexOf(" b/", separator + 1)
+  ) {
+    const oldPath = readHeaderPath(rest.slice(0, separator), "a/");
+    const newPath = readHeaderPath(rest.slice(separator + 1), "b/");
+    if (oldPath !== undefined && oldPath === newPath) return { oldPath, newPath };
+  }
+  return { oldPath: undefined, newPath: undefined };
 }
 
 /**

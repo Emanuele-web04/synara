@@ -263,6 +263,19 @@ describe("getRenderablePatch exact header paths", () => {
     expect(resolveFileDiffPath(renderable.files[0]!)).toBe("bin ");
   });
 
+  it("keeps a header path that itself contains a b/ segment", () => {
+    // `x b/y` makes the header hold three ` b/` occurrences; only the split at
+    // the middle one names the same path on both sides.
+    const patch = ["diff --git a/x b/y b/x b/y", "old mode 100644", "new mode 100755"].join("\n");
+
+    const renderable = getRenderablePatch(patch, "exact-path:b-segment");
+    expect(renderable?.kind).toBe("files");
+    if (renderable?.kind !== "files") return;
+
+    expect(renderable.files).toHaveLength(1);
+    expect(resolveFileDiffPath(renderable.files[0]!)).toBe("x b/y");
+  });
+
   it("recovers an empty new file's trailing space from its header lines", () => {
     // The empty file stays first so the `---` / `+++` TAB terminator survives whole-patch trim.
     const patch = [
