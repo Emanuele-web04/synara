@@ -122,7 +122,7 @@ describe("ThreadSubscriptionRegistry", () => {
   });
 
   describe("named resets against a fully populated entry", () => {
-    it("begin re-seeds the cursor, buffer, generation and clock and keeps the lease, replay and eviction flags", () => {
+    it("begin re-seeds the cursor, buffer, generation and clock and keeps the lease and eviction flag", () => {
       const registry = new ThreadSubscriptionRegistry();
       const before = populate(registry, A);
       const buffer = makeBuffer();
@@ -144,6 +144,7 @@ describe("ThreadSubscriptionRegistry", () => {
         snapshotRequestInFlight: false,
         snapshotRefreshPending: false,
         snapshotNotFoundRetryAttempted: false,
+        replayRequestInFlight: false,
         projectionReconcileInFlight: undefined,
         projectionReconcilePending: undefined,
         terminalFence: undefined,
@@ -195,7 +196,7 @@ describe("ThreadSubscriptionRegistry", () => {
       expect(registry.size).toBe(0);
     });
 
-    it("dispose clears the eviction, reconcile, fence, generation, clock, backoff and live-event fields only", () => {
+    it("dispose clears the eviction, replay, reconcile, fence, generation, clock, backoff and live-event fields", () => {
       const registry = new ThreadSubscriptionRegistry();
       const before = populate(registry, A);
 
@@ -209,7 +210,6 @@ describe("ThreadSubscriptionRegistry", () => {
         "snapshotRequestInFlight",
         "snapshotRefreshPending",
         "snapshotNotFoundRetryAttempted",
-        "replayRequestInFlight",
         "projectionReconcilePending",
       ];
       expect(nonEmptyFields(registry, A)).toEqual(kept);

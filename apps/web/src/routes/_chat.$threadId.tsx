@@ -91,6 +91,7 @@ function ChatThreadRouteContent() {
   const recoveryStartedRef = useRef(false);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
       mountedRef.current = false;
     };
@@ -102,20 +103,28 @@ function ChatThreadRouteContent() {
     // completion cannot stamp "done"); the state reset is deferred async setState,
     // and until it lands the state is already read as "idle" for the new thread.
     // Skip scheduling a reset timer when no recovery record exists for any thread.
-    missingThreadRecoveryRunRef.current += 1;
+    const resetRun = (missingThreadRecoveryRunRef.current += 1);
     recoveryStartedRef.current = false;
     if (missingThreadRecoveryRef.current === null) {
       return undefined;
     }
-    const timer = window.setTimeout(() => setMissingThreadRecovery(null), 0);
+    const timer = window.setTimeout(() => {
+      if (mountedRef.current && missingThreadRecoveryRunRef.current === resetRun) {
+        setMissingThreadRecovery(null);
+      }
+    }, 0);
     return () => window.clearTimeout(timer);
   }, [threadId]);
 
   useEffect(() => {
     if (routeThreadExists && missingThreadRecoveryState !== "idle") {
-      missingThreadRecoveryRunRef.current += 1;
+      const resetRun = (missingThreadRecoveryRunRef.current += 1);
       recoveryStartedRef.current = false;
-      const timer = window.setTimeout(() => setMissingThreadRecovery(null), 0);
+      const timer = window.setTimeout(() => {
+        if (mountedRef.current && missingThreadRecoveryRunRef.current === resetRun) {
+          setMissingThreadRecovery(null);
+        }
+      }, 0);
       return () => window.clearTimeout(timer);
     }
     return undefined;

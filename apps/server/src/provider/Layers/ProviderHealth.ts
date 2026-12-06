@@ -3602,6 +3602,8 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
       // Keep a single refresh in flight so repeated config reads do not spawn
       // overlapping CLI probes while the cache already gives us a usable answer.
       function ensureRefreshFiber(): Effect.Effect<Fiber.Fiber<ProviderStatuses, never>> {
+        // The scope owns the probe as soon as it forks. Register it even if
+        // this particular caller is interrupted before it can join.
         return Effect.gen(function* () {
           const inFlight = yield* Ref.get(refreshFiberRef);
           if (inFlight) {
@@ -3651,7 +3653,7 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
           );
           yield* Ref.set(refreshFiberRef, refreshFiber);
           return refreshFiber;
-        }).pipe(refreshFiberLock.withPermits(1));
+        }).pipe(Effect.uninterruptible, refreshFiberLock.withPermits(1));
       }
 
       // New-chat defaults change with every composer pick and never affect
