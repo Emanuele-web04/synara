@@ -67,6 +67,8 @@ export const STATIC_KEYBINDING_COMMANDS = [
   "chat.newCursor",
   "chat.split",
   "sidechat.toggle",
+  "rightDock.toggle",
+  "rightDock.terminal",
   "view.recent.next",
   "view.recent.previous",
   "thread.jump.1",

@@ -54,6 +54,8 @@ function canHandleComposerPickerShortcut(
 }
 interface ChatKeyboardShortcutsInput {
   onToggleDevicePanel: (() => void) | undefined;
+  onToggleRightDock: (() => void) | undefined;
+  onToggleDockTerminal: (() => void) | undefined;
   onSplitSurface: (() => void) | undefined;
   surfaceMode: "single" | "split";
   isFocusedPane: boolean;
@@ -126,6 +128,8 @@ interface ChatKeyboardShortcutsInput {
 
 export function useChatKeyboardShortcuts({
   onToggleDevicePanel,
+  onToggleRightDock,
+  onToggleDockTerminal,
   onSplitSurface,
   surfaceMode,
   isFocusedPane,
@@ -462,6 +466,24 @@ export function useChatKeyboardShortcuts({
         return;
       }
 
+      // Same action as the chat header's dock button. Surfaces without a dock to
+      // toggle leave it unwired, and the chord passes through untouched.
+      if (command === "rightDock.toggle") {
+        if (!onToggleRightDock) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onToggleRightDock();
+        return;
+      }
+
+      if (command === "rightDock.terminal") {
+        if (!onToggleDockTerminal) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onToggleDockTerminal();
+        return;
+      }
+
       if (command === "chat.split") {
         event.preventDefault();
         event.stopPropagation();
@@ -512,6 +534,8 @@ export function useChatKeyboardShortcuts({
     terminalWorkspaceTerminalTabActive,
     onToggleBrowser,
     onToggleDevicePanel,
+    onToggleRightDock,
+    onToggleDockTerminal,
     onToggleDiff,
     onInterruptFromStopControl,
     onSplitSurface,

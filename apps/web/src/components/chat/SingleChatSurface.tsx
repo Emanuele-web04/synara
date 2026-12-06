@@ -17,7 +17,10 @@ import {
 } from "react";
 import type { EditorLeaveGuard } from "../EditorWorkspaceView";
 
-import { closeDockTerminalPane } from "../../hooks/useTerminalSurfaceController";
+import {
+  closeDockTerminalPane,
+  toggleDockTerminalPane,
+} from "../../hooks/useTerminalSurfaceController";
 import { useAppSettings } from "../../appSettings";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import type { DiffRouteSearch } from "../../diffRouteSearch";
@@ -377,6 +380,10 @@ export function SingleChatSurface(props: {
   };
   const handleToggleRightDock = () => {
     setDockOpen(props.threadId, !dockState.open);
+  };
+  const handleToggleDockTerminal = () => {
+    requestImmediateDockHydration("terminal");
+    toggleDockTerminalPane(props.threadId);
   };
   const handleOpenBrowserUrl = () => {
     requestImmediateDockHydration("browser");
@@ -1343,6 +1350,7 @@ export function SingleChatSurface(props: {
               panelState={chatPanelState}
               onToggleDiff={handleToggleDiff}
               onToggleRightDock={handleToggleRightDock}
+              onToggleDockTerminal={handleToggleDockTerminal}
               onToggleBrowser={handleToggleBrowser}
               onOpenBrowserUrl={handleOpenBrowserUrl}
               onOpenTurnDiff={handleOpenTurnDiff}
