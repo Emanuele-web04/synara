@@ -146,10 +146,21 @@ export function formatAgentActivityEntrySummary(entry: WorkLogEntry): string | n
   return normalizeOptionalText(entry.preview);
 }
 
+// Follow the lifetime of the upstream work log, including a return to a cached thread.
+const activityTimelineByEntries = new WeakMap<
+  ReadonlyArray<WorkLogEntry>,
+  {
+    provider: ProviderKind | undefined;
+    state: AgentActivityTimelineState;
+  }
+>();
+
 export function deriveAgentActivityTimelineState(
   entries: ReadonlyArray<WorkLogEntry>,
   provider?: ProviderKind,
 ): AgentActivityTimelineState {
+  const cached = activityTimelineByEntries.get(entries);
+  if (cached && cached.provider === provider) return cached.state;
   const timelineWorkEntries: WorkLogEntry[] = [];
   const detailById = new Map<string, AgentActivityDetail>();
   let pendingReasoningEntries: WorkLogEntry[] = [];
@@ -284,7 +295,9 @@ export function deriveAgentActivityTimelineState(
   }
 
   flushReasoningEntries();
-  return { timelineWorkEntries, detailById };
+  const state = { timelineWorkEntries, detailById };
+  activityTimelineByEntries.set(entries, { provider, state });
+  return state;
 }
 
 function buildAgentActivityDetail(

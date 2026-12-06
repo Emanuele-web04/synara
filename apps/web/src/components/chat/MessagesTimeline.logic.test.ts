@@ -1,3 +1,4 @@
+import { deriveAgentActivityTimelineState } from "./agentActivity.logic";
 import {
   CheckpointRef,
   EventId,
@@ -3608,14 +3609,24 @@ describe("live tail claim", () => {
       makeTestMessage("a1", "assistant", "2026-01-01T00:00:01.000Z", "World"),
     ];
     const proposedPlans: [] = [];
-    const workEntries: WorkLogEntry[] = [];
-    const timelineA = deriveTimelineEntries(messages, proposedPlans, workEntries);
+    const makeWork = (id: string): WorkLogEntry[] => [
+      {
+        id,
+        label: "Read file",
+        tone: "tool",
+        createdAt: "2026-01-01T00:00:00.500Z",
+      },
+    ];
+    const workA = makeWork("file-a");
+    const prepare = (entries: WorkLogEntry[]) =>
+      deriveAgentActivityTimelineState(entries, "codex").timelineWorkEntries;
+    const timelineA = deriveTimelineEntries(messages, proposedPlans, prepare(workA));
     const timelineB = deriveTimelineEntries(
       [makeTestMessage("u2", "user", "2026-01-01T00:01:00.000Z", "Other")],
       [],
-      [],
+      prepare(makeWork("file-b")),
     );
-    expect(deriveTimelineEntries(messages, proposedPlans, workEntries)).toBe(timelineA);
+    expect(deriveTimelineEntries(messages, proposedPlans, prepare(workA))).toBe(timelineA);
     expect(collectInlineVisuals(timelineA)).toBe(collectInlineVisuals(timelineB));
     expect(collectInlineVisualEmbedOwners(timelineA)).toBe(
       collectInlineVisualEmbedOwners(timelineB),
