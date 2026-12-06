@@ -500,6 +500,41 @@ describe("Pi native Synara gateway tools", () => {
 });
 
 describe("Pi Bash process supervision", () => {
+  it.each(["printf '%s\\n' 'first line'\nprintf '%s\\n' 'second line'", ""])(
+    "passes the Pi env transport command through the isolated shell environment (%j)",
+    async (command) => {
+      const cwd = mkdtempSync(path.join(tmpdir(), "synara-pi-bash-"));
+      const shell = "bash.exe";
+      const args = ["-c", 'eval -- "$PI_BASH_COMMAND"'];
+      try {
+        const supervisor = makePiBashProcessSupervisor({
+          getShellConfig: () => ({ shell, args, commandTransport: "env" }),
+          environment: { HOME: cwd, PI_BASH_COMMAND: "stale configured command" },
+          spawnProcess: (executable, argv, options) => {
+            expect(executable).toBe(shell);
+            expect(argv).toEqual(args);
+            expect(options.stdio).toEqual(["ignore", "pipe", "pipe"]);
+            expect(options.env).toMatchObject({ HOME: cwd, PI_BASH_COMMAND: command });
+            expect(options.env).not.toHaveProperty("OPENAI_API_KEY");
+            expect(options.env).not.toHaveProperty("SYNARA_AUTH_TOKEN");
+            const child = new EventEmitter();
+            queueMicrotask(() => child.emit("exit", 0, null));
+            return child as ChildProcess;
+          },
+        });
+
+        await expect(
+          supervisor.operations.exec(command, cwd, {
+            env: { OPENAI_API_KEY: "ambient-key", SYNARA_AUTH_TOKEN: "ambient-token" },
+            onData: () => undefined,
+          }),
+        ).resolves.toEqual({ exitCode: 0 });
+      } finally {
+        rmSync(cwd, { recursive: true, force: true });
+      }
+    },
+  );
+
   it("keeps an aborted command pending until process-tree exit is proven", async () => {
     const child = Object.assign(new EventEmitter(), {
       pid: 64_201,
