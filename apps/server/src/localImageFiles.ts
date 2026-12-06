@@ -38,6 +38,14 @@ export interface LocalPreviewGrantResult {
   readonly canonicalPath: string;
 }
 
+/** The preview grant was requested for an existing directory, not a file. */
+export class LocalPreviewPathIsDirectoryError extends Error {
+  constructor(readonly requestedPath: string) {
+    super("This path is a folder, not a file.");
+    this.name = "LocalPreviewPathIsDirectoryError";
+  }
+}
+
 const LOCAL_PREVIEW_GRANT_TTL_MS = 2 * 60 * 1000;
 const localPreviewGrantByToken = new Map<string, { realFilePath: string; expiresAtMs: number }>();
 
@@ -298,8 +306,11 @@ export async function createLocalPreviewGrant(input: {
     throw new Error("Preview file not found.");
   }
   const stat = await fs.stat(realFilePath).catch(() => null);
+  if (stat?.isDirectory()) {
+    throw new LocalPreviewPathIsDirectoryError(realFilePath);
+  }
   if (!stat?.isFile()) {
-    throw new Error("Preview path is not a file.");
+    throw new Error("Preview file not found.");
   }
 
   const expiresAtMs = Date.now() + LOCAL_PREVIEW_GRANT_TTL_MS;
