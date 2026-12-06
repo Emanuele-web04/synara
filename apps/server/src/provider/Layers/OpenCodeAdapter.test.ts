@@ -7416,3 +7416,238 @@ describe("OpenCode background subagent tasks", () => {
     expect(runtime.abortCalls).toContainEqual({ sessionID: childSessionId });
   });
 });
+
+describe("OpenCode legacy tool-event background tasks", () => {
+  const legacyTaskEvent = (
+    type: "session.next.tool.called" | "session.next.tool.success",
+    properties: Record<string, unknown>,
+  ) => ({
+    id: `${type}-${String(properties.callID)}`,
+    type,
+    properties: {
+      timestamp: type.endsWith("called") ? 4 : 5,
+      sessionID: "opencode-session-1",
+      assistantMessageID: "assistant-message-task",
+      ...properties,
+    },
+  });
+
+  it("announces a background subagent the legacy stream reports only as a tool result", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime();
+    routeEventsTo(runtime, eventQueue);
+
+    const events = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.filter((event) => event.type.startsWith("task.")),
+          Stream.take(3),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        const threadId = asThreadId("thread-legacy-background-task");
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "spawn a background agent");
+        eventQueue.push(
+          legacyTaskEvent("session.next.tool.called", {
+            callID: "call-task-1",
+            tool: "task",
+            input: {
+              description: "Explore the codebase",
+              prompt: "Find where sessions are stored",
+              subagent_type: "explore",
+            },
+            provider: { executed: true },
+          }),
+        );
+        eventQueue.push(
+          legacyTaskEvent("session.next.tool.success", {
+            callID: "call-task-1",
+            structured: {
+              sessionID: "child-session-legacy",
+              status: "running",
+              background: true,
+            },
+            content: [
+              {
+                type: "text",
+                text: '<task id="child-session-legacy" state="running"><summary>Background task started</summary></task>',
+              },
+            ],
+            provider: { executed: true },
+          }),
+        );
+        // The child finishing is the only terminal evidence this stream sends.
+        eventQueue.push({
+          type: "session.idle",
+          properties: { sessionID: "child-session-legacy" },
+        });
+
+        const result = Array.from(yield* Fiber.join(collected));
+        eventQueue.close();
+        return result;
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+    );
+
+    expect(events.map((event) => event.type)).toEqual([
+      "task.started",
+      "task.updated",
+      "task.completed",
+    ]);
+    expect(events[0]).toMatchObject({
+      payload: {
+        taskId: "child-session-legacy",
+        description: "Explore the codebase",
+        taskType: "local_agent",
+        subagentType: "explore",
+        toolUseId: "call-task-1",
+      },
+    });
+    expect(events[1]).toMatchObject({
+      payload: { taskId: "child-session-legacy", status: "running", isBackgrounded: true },
+    });
+  });
+
+  it("does not announce a foreground subagent whose result already finished", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime();
+    routeEventsTo(runtime, eventQueue);
+
+    const events = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.takeUntil((event) => event.type === "item.completed"),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        const threadId = asThreadId("thread-legacy-foreground-task");
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "delegate this once");
+        eventQueue.push(
+          legacyTaskEvent("session.next.tool.called", {
+            callID: "call-task-foreground",
+            tool: "task",
+            input: { description: "Read one file", subagent_type: "explore" },
+            provider: { executed: true },
+          }),
+        );
+        eventQueue.push(
+          legacyTaskEvent("session.next.tool.success", {
+            callID: "call-task-foreground",
+            structured: { sessionID: "child-session-foreground", status: "completed" },
+            content: [
+              {
+                type: "text",
+                text: '<task id="child-session-foreground" state="completed"><summary>Done</summary></task>',
+              },
+            ],
+            provider: { executed: true },
+          }),
+        );
+        const result = Array.from(yield* Fiber.join(collected));
+        eventQueue.close();
+        return result;
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+    );
+
+    expect(events.filter((event) => event.type.startsWith("task."))).toEqual([]);
+  });
+});
+
+describe("OpenCode live background task status", () => {
+  function runningBackgroundTaskPart(taskId: string): Part {
+    return {
+      id: `part-task-${taskId}`,
+      messageID: "assistant-message-task",
+      sessionID: "opencode-session-1",
+      type: "tool",
+      tool: "task",
+      callID: `call-${taskId}`,
+      state: {
+        status: "running",
+        title: "Explore the codebase",
+        input: {
+          description: "Explore the codebase",
+          subagent_type: "explore",
+        },
+        metadata: {
+          sessionId: taskId,
+          background: true,
+        },
+        time: { start: 1 },
+      },
+    } as unknown as Part;
+  }
+
+  it("announces a background task from a still-running task part", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime();
+    routeEventsTo(runtime, eventQueue);
+
+    const events = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.filter((event) => event.type.startsWith("task.")),
+          Stream.take(2),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        const threadId = asThreadId("thread-running-background-part");
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "spawn a background agent");
+        pushOpenCodePart(eventQueue, runningBackgroundTaskPart("child-session-running"));
+
+        const result = Array.from(yield* Fiber.join(collected));
+        eventQueue.close();
+        return result;
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+    );
+
+    expect(events.map((event) => event.payload)).toMatchObject([
+      { taskId: "child-session-running", toolUseId: "call-child-session-running" },
+      { taskId: "child-session-running", status: "running", isBackgrounded: true },
+    ]);
+  });
+
+  it("retires a live background task when the managed server exits", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const serverExit = Deferred.makeUnsafe<number>();
+    const runtime = createMockOpenCodeRuntime({ serverExit: Deferred.await(serverExit) });
+    routeEventsTo(runtime, eventQueue);
+
+    const events = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.takeUntil(
+            (event) => event.type === "session.exited" && event.providerRefs === undefined,
+          ),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* startFullAccess(adapter, asThreadId("thread-exit-settles-task"));
+        yield* sendTestTurn(
+          adapter,
+          asThreadId("thread-exit-settles-task"),
+          "spawn a background agent",
+        );
+        pushOpenCodePart(eventQueue, runningBackgroundTaskPart("child-session-exit"));
+        yield* Effect.sleep(50);
+        yield* Deferred.succeed(serverExit, 17);
+        const result = Array.from(yield* Fiber.join(collected));
+        eventQueue.close();
+        return result;
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+    );
+
+    expect(
+      events.filter((event) => event.type === "task.started" || event.type === "task.completed"),
+    ).toMatchObject([
+      { type: "task.started", payload: { taskId: "child-session-exit" } },
+      { type: "task.completed", payload: { taskId: "child-session-exit", status: "failed" } },
+    ]);
+  });
+});
