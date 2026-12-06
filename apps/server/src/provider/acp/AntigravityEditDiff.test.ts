@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -354,31 +354,45 @@ describe("withAntigravityEditDiff", () => {
 });
 
 describe("readAntigravityEditedFile", () => {
+  const prefix = join(tmpdir(), "synara-agy-edit-diff-");
   let dir: string | undefined;
+  let outside: string | undefined;
 
   beforeAll(() => {
-    dir = mkdtempSync(join(tmpdir(), "synara-agy-edit-diff-"));
+    dir = mkdtempSync(prefix);
+    outside = mkdtempSync(prefix);
   });
 
   afterAll(() => {
-    // Only the directory mkdtemp created above, never a fallback path.
-    if (dir?.startsWith(join(tmpdir(), "synara-agy-edit-diff-"))) {
-      rmSync(dir, { recursive: true, force: true });
+    // Only the directories mkdtemp created above, never a fallback path.
+    for (const created of [dir, outside]) {
+      if (created?.startsWith(prefix)) rmSync(created, { recursive: true, force: true });
     }
   });
+
+  const read = (target: string, roots: ReadonlyArray<string>) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        return yield* readAntigravityEditedFile(fileSystem, target, roots);
+      }).pipe(Effect.provide(NodeServices.layer)),
+    );
 
   it("reads regular files and refuses directories and missing paths", async () => {
     const path = join(dir!, "file.ts");
     writeFileSync(path, "hello\n");
-    const read = (target: string) =>
-      Effect.runPromise(
-        Effect.gen(function* () {
-          const fileSystem = yield* FileSystem.FileSystem;
-          return yield* readAntigravityEditedFile(fileSystem, target);
-        }).pipe(Effect.provide(NodeServices.layer)),
-      );
-    expect(await read(path)).toBe("hello\n");
-    expect(await read(dir!)).toBeUndefined();
-    expect(await read(join(dir!, "missing.ts"))).toBeUndefined();
+    expect(await read(path, [dir!])).toBe("hello\n");
+    expect(await read(dir!, [dir!])).toBeUndefined();
+    expect(await read(join(dir!, "missing.ts"), [dir!])).toBeUndefined();
+  });
+
+  it("reads only inside the session's folders, after resolving symlinks", async () => {
+    const secret = join(outside!, "secret.txt");
+    writeFileSync(secret, "not for the transcript\n");
+    expect(await read(secret, [dir!])).toBeUndefined();
+    expect(await read(secret, [dir!, outside!])).toBe("not for the transcript\n");
+    const link = join(dir!, "link.txt");
+    symlinkSync(secret, link);
+    expect(await read(link, [dir!])).toBeUndefined();
   });
 });

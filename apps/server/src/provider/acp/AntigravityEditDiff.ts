@@ -15,6 +15,7 @@
  * @module AntigravityEditDiff
  */
 import { isAbsolute } from "node:path";
+import { isPathInside } from "@synara/shared/pathContainment";
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
 import { Effect, type FileSystem } from "effect";
 
@@ -59,19 +60,29 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 const toLf = (text: string) => text.replaceAll("\r\n", "\n");
 
-/** Reads the edited file as it is now; unreadable, non-regular, or large files read as nothing. */
+/**
+ * Reads the edited file as it is now. The path comes from agy, so only files inside the
+ * session's folders are read, after resolving symlinks; anything else, and unreadable,
+ * non-regular, or large files, read as nothing and leave the diff unavailable.
+ */
 export const readAntigravityEditedFile = (
   fileSystem: FileSystem.FileSystem,
   path: string,
+  workspaceRoots: ReadonlyArray<string>,
 ): Effect.Effect<string | undefined> =>
-  fileSystem.stat(path).pipe(
-    Effect.flatMap((info) =>
-      info.type === "File" && Number(info.size) <= MAX_EDIT_FILE_CHARS
-        ? fileSystem.readFileString(path)
-        : Effect.succeed(undefined),
-    ),
-    Effect.orElseSucceed(() => undefined),
-  );
+  Effect.gen(function* () {
+    const realFile = yield* fileSystem.realPath(path);
+    const realRoots = yield* Effect.forEach(workspaceRoots, (root) =>
+      fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => undefined)),
+    );
+    if (!realRoots.some((root) => root !== undefined && isPathInside(root, realFile))) {
+      return undefined;
+    }
+    const info = yield* fileSystem.stat(realFile);
+    return info.type === "File" && Number(info.size) <= MAX_EDIT_FILE_CHARS
+      ? yield* fileSystem.readFileString(realFile)
+      : undefined;
+  }).pipe(Effect.orElseSucceed(() => undefined));
 
 function readDiffEntries(content: unknown): AcpDiffEntry[] {
   if (!Array.isArray(content)) return [];

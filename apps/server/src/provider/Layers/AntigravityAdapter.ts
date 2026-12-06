@@ -241,6 +241,8 @@ interface AntigravitySessionContext {
   readonly toolCallOwners: Map<string, { readonly turnId: TurnId; readonly settled: boolean }>;
   /** Non-daemon tool calls of the active turn that have not settled yet. */
   readonly runningToolCallIds: Set<string>;
+  /** Folders the session works in; edit diffs only read files inside them. */
+  readonly workspaceRoots: ReadonlyArray<string>;
   readonly subagentCalls: Map<
     string,
     {
@@ -506,7 +508,7 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
               }
             : toolCall;
         const editedCall = yield* withAntigravityEditDiff(enrichedCall, (path) =>
-          readAntigravityEditedFile(fileSystem, path),
+          readAntigravityEditedFile(fileSystem, path, ctx.workspaceRoots),
         );
         yield* offerRuntimeEvent(
           ctx.lifecycleGeneration,
@@ -1193,6 +1195,7 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
             finishingTurnId: undefined,
             toolCallOwners: new Map(),
             runningToolCallIds: new Set(),
+            workspaceRoots: [cwd, ...(input.additionalDirectories ?? [])],
             subagentCalls: new Map(),
             subagentChildren: new Map(),
             backgroundWaitTurnId: undefined,

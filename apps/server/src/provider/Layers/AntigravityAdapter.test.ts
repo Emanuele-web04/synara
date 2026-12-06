@@ -1362,7 +1362,7 @@ describe("Antigravity ACP adapter", () => {
       const events = await runWithAdapter({ makeRuntime: fake.makeRuntime }, (adapter) =>
         Effect.gen(function* () {
           const threadId = ThreadId.makeUnsafe("thread-agy-edit-diff");
-          yield* adapter.startSession(startInput(threadId));
+          yield* adapter.startSession(startInput(threadId, { cwd: dir }));
           const collector = yield* collectTurn(adapter);
           yield* adapter.sendTurn({ threadId, input: "edit", attachments: [] });
           fake.emit({
