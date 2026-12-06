@@ -26,7 +26,10 @@ import {
   resolveProviderInstance,
 } from "@synara/shared/providerInstances";
 
-import { COMPOSER_PREDICTION_CONTEXT_BUDGET } from "../git/textGenerationShared.ts";
+import {
+  COMPOSER_PREDICTION_CONTEXT_BUDGET,
+  isStandaloneGreeting,
+} from "../git/textGenerationShared.ts";
 import {
   hasDedicatedTextGenerationProvider,
   resolveTextGenerationInputForSelection,
@@ -90,7 +93,6 @@ const OMITTED_MARKER = "[...]";
 const USER_LABEL = "User: ";
 const ASSISTANT_LABEL = "Assistant: ";
 const MESSAGE_SEPARATOR = "\n\n";
-const TRIVIAL_GREETING_REQUEST_PATTERN = /^[\p{L}\p{N}_'-]{1,12}[!.?]*$/u;
 const TRIVIAL_GREETING_MAX_REPLY_CHARS = 200;
 
 function isTrivialGreetingOnlyExchange(
@@ -99,12 +101,11 @@ function isTrivialGreetingOnlyExchange(
   if (exchanges.length !== 1) return false;
   const only = exchanges[0];
   if (!only || only.requests.length !== 1 || only.reply === null) return false;
-  const request = only.requests[0]?.trim() ?? "";
-  if (request.length === 0 || !TRIVIAL_GREETING_REQUEST_PATTERN.test(request)) return false;
-  if (only.reply.length >= TRIVIAL_GREETING_MAX_REPLY_CHARS || only.reply.includes("```")) {
-    return false;
-  }
-  return true;
+  return (
+    isStandaloneGreeting(only.requests[0] ?? "") &&
+    only.reply.length < TRIVIAL_GREETING_MAX_REPLY_CHARS &&
+    !only.reply.includes("```")
+  );
 }
 
 function keepTail(text: string, maxChars: number): string {

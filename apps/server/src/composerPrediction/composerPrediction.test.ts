@@ -138,6 +138,18 @@ const finalReply = (text: string, overrides: Partial<Message> = {}) =>
   message("assistant", text, { id: FINAL_REPLY, ...overrides });
 
 describe("buildComposerPredictionConversation", () => {
+  it.each(["Deploy", "Rollback?", "Continue", "Continuer"])(
+    "keeps the short request %s eligible",
+    (request) => {
+      expect(
+        buildComposerPredictionConversation({
+          finalReplyMessageId: FINAL_REPLY,
+          messages: [message("user", request), finalReply("Which environment should I use?")],
+        }),
+      ).toContain(request);
+    },
+  );
+
   it("reads only visible user and assistant text, one closing reply per exchange", () => {
     const conversation = buildComposerPredictionConversation({
       finalReplyMessageId: FINAL_REPLY,

@@ -158,6 +158,7 @@ import {
   type ThreadTitleGenerationInput,
 } from "../../git/Services/TextGeneration.ts";
 import { TextGenerationError } from "../../git/Errors.ts";
+import { isStandaloneGreeting } from "../../git/textGenerationShared.ts";
 import { resolveTextGenerationInputForSelection } from "../../git/textGenerationSelection.ts";
 import {
   ProviderService,
@@ -5363,9 +5364,7 @@ const make = Effect.gen(function* () {
     const { threadTitleMaxWords } = yield* serverSettings.getSettings;
     const fallbackTitle = buildPromptThreadTitleFallback(titleSeed, threadTitleMaxWords);
     const hasAttachments = (input.attachments?.length ?? 0) > 0;
-    const isTrivialSingleWordSeed =
-      !hasAttachments && /^[\p{L}\p{N}_'-]{1,12}[!.?]*$/u.test(titleSeed);
-    if (!textGenerationInput || isTrivialSingleWordSeed) {
+    if (!textGenerationInput || (!hasAttachments && isStandaloneGreeting(titleSeed))) {
       if (fallbackTitle !== currentTitle) {
         yield* orchestrationEngine
           .dispatch({
