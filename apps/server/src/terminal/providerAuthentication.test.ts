@@ -180,6 +180,7 @@ it.skipIf(process.platform === "win32")(
     };
     const resolved = await resolveProviderAuthenticationLaunch({ ...input, settings, baseEnv });
     expect(resolved.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("true");
+    expect(resolved.env.SSH_CONNECTION).toBeTruthy();
     expect(resolved.env.PATH).not.toContain("browser-openers");
     expect(resolved.clientOpensSignInLink).toBe(true);
     // Like agy 1.5: on a desktop it opens the page from PATH; over SSH it only prints the link.
@@ -245,13 +246,41 @@ it("lets agy open the default Antigravity account's page in the server's own hom
     ...input,
     settings,
     instanceId: "antigravity",
+    baseEnv: { ...input.baseEnv, DISPLAY: ":0" },
   });
 
   // This account keeps the OS keychain, which agy leaves for a file over SSH.
   expect(launch.env.HOME).toBe(input.homeDir);
   expect(launch.env.SSH_CONNECTION).toBeUndefined();
   expect(launch.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBeUndefined();
+  expect(launch.env.DISPLAY).toBe(":0");
   expect(launch.clientOpensSignInLink).toBe(false);
+});
+
+it("has agy print the default account's link without a forwarded display when the server runs over SSH", async () => {
+  const input = fixture("antigravity");
+  const config = input.settings.providerInstances[input.instanceId]!.config;
+  const settings: ServerSettings = {
+    ...input.settings,
+    providerInstances: { antigravity: { driver: "antigravity", config } },
+  };
+  const launch = await resolveProviderAuthenticationLaunch({
+    ...input,
+    settings,
+    instanceId: "antigravity",
+    baseEnv: {
+      ...input.baseEnv,
+      SSH_CONNECTION: "10.0.0.2 51000 10.0.0.1 22",
+      DISPLAY: "localhost:10.0",
+      WAYLAND_DISPLAY: "wayland-0",
+    },
+  });
+
+  // A browser on the forwarded display would open next to the one Synara opens.
+  expect(launch.env.SSH_CONNECTION).toBe("10.0.0.2 51000 10.0.0.1 22");
+  expect(launch.env.DISPLAY).toBeUndefined();
+  expect(launch.env.WAYLAND_DISPLAY).toBeUndefined();
+  expect(launch.clientOpensSignInLink).toBe(true);
 });
 
 it("leaves the openers alone for a login that runs in the server's own home", async () => {

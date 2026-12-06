@@ -2853,6 +2853,25 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
         ),
       ),
     );
+
+    it.effect.skipIf(process.platform === "win32")(
+      "checks an account on agy's file store as if over SSH",
+      () =>
+        Effect.gen(function* () {
+          yield* checkAntigravityProviderStatus("/custom/bin/agy", {
+            AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "true",
+          });
+        }).pipe(
+          Effect.provide(
+            mockSpawnerLayer((args, _command, env) => {
+              assert.ok(env?.SSH_CONNECTION);
+              if (args.join(" ") === "--version")
+                return { stdout: "", stderr: "version failed", code: 1 };
+              throw new Error(`Unexpected args: ${args.join(" ")}`);
+            }),
+          ),
+        ),
+    );
   });
 
   describe("checkOpenCodeProviderStatus", () => {

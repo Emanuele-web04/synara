@@ -23,6 +23,36 @@ type AntigravityChildProcess = ChildProcess & {
   readonly stderr: NonNullable<ChildProcess["stderr"]>;
 };
 
+// Without its file store agy keeps every account's Google sign-in in one OS keychain entry.
+// Additional accounts ask for the file store with AGY_CLI_FORCE_FILE_TOKEN_STORAGE, which agy
+// 1.5.24 reads; agy also uses the file store whenever it believes it runs over SSH, the switch
+// other clients rely on across 1.5 releases. Such accounts get both on every agy process, so the
+// sign-in, chats and checks all use the account's own file. Over SSH a signed-out agy prints its
+// sign-in link instead of opening a browser. Windows keeps agy's own behaviour.
+const SSH_SESSION_KEYS = ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"] as const;
+const LOCAL_SSH_CONNECTION = "127.0.0.1 0 127.0.0.1 0";
+
+export function isAntigravitySshSession(env: NodeJS.ProcessEnv): boolean {
+  return SSH_SESSION_KEYS.some((key) => env[key]);
+}
+
+/** The environment with agy's SSH switch on when the account uses agy's file store. */
+export function withAntigravityFileTokenStore(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
+): NodeJS.ProcessEnv {
+  const fileStore = env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE?.trim();
+  if (
+    platform === "win32" ||
+    !fileStore ||
+    !/^(1|t|true)$/i.test(fileStore) ||
+    isAntigravitySshSession(env)
+  ) {
+    return env;
+  }
+  return { ...env, SSH_CONNECTION: LOCAL_SSH_CONNECTION };
+}
+
 function messageFromCause(cause: unknown, fallback: string): string {
   return cause instanceof Error && cause.message.trim() ? cause.message : fallback;
 }
@@ -121,11 +151,13 @@ export async function runAntigravityHelperProcess(
   return await new Promise((resolve, reject) => {
     const child = spawnPlatformProcess(command, args, {
       cwd: options.cwd,
-      env: buildProviderChildEnvironment({
-        provider: PROVIDER,
-        baseEnv: options.baseEnvironment ?? process.env,
-        ...(options.environment ? { overrides: options.environment } : {}),
-      }),
+      env: withAntigravityFileTokenStore(
+        buildProviderChildEnvironment({
+          provider: PROVIDER,
+          baseEnv: options.baseEnvironment ?? process.env,
+          ...(options.environment ? { overrides: options.environment } : {}),
+        }),
+      ),
       // A signed-out agy whose stdin is /dev/null takes it for a terminal: it opens Google's
       // sign-in page and waits a minute. On a closed pipe it reports the missing sign-in at once.
       stdio: ["pipe", "pipe", "pipe"],

@@ -13,6 +13,7 @@ import {
   providerCredentialKeysFor,
 } from "../providerChildEnvironment";
 import { expandProviderAccountHomePath } from "../providerAccountHomePath";
+import { isAntigravitySshSession, withAntigravityFileTokenStore } from "../provider/antigravityCli";
 import { providerHomeEnvironment } from "../provider/providerProcessEnv";
 import { ensurePrivateDirectorySync } from "../privatePathPermissions";
 import { runProcess } from "../processRunner";
@@ -107,14 +108,16 @@ async function withUserHomeBrowserOpeners(input: {
 // agy prints its sign-in link instead of opening a browser when it believes it runs over SSH.
 // Over SSH it also keeps the sign-in in a file, so the switch is only used on accounts already
 // on agy's file store; the default account keeps the OS keychain, and its login opens the page
-// itself in the server's own environment. Windows keeps agy's own behaviour.
-const SSH_SESSION_KEYS = ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"] as const;
-
+// itself in the server's own environment. A login that only prints its link gets no display
+// either: when the server itself runs over SSH with a forwarded display, agy on Linux could
+// still open a browser there, next to the one Synara opens.
 function antigravityPrintOnlySignIn(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv | null {
-  if (SSH_SESSION_KEYS.some((key) => env[key])) return env;
-  const fileStore = env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE?.trim();
-  if (process.platform === "win32" || !fileStore || !/^(1|t|true)$/i.test(fileStore)) return null;
-  return { ...env, SSH_CONNECTION: "127.0.0.1 0 127.0.0.1 0" };
+  const session = withAntigravityFileTokenStore(env);
+  if (!isAntigravitySshSession(session)) return null;
+  const printOnly = { ...session };
+  delete printOnly.DISPLAY;
+  delete printOnly.WAYLAND_DISPLAY;
+  return printOnly;
 }
 
 export function prepareProviderAuthenticationSettings(input: {
