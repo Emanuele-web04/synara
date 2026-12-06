@@ -48,7 +48,8 @@ describe.skipIf(process.platform === "win32")("POSIX process-tree capture retrie
   });
 
   async function spawnRoot(): Promise<number> {
-    child = spawn("/bin/sh", ["-c", "sleep 5 & wait"], { stdio: "ignore" });
+    // The scan needs a live root; spawning sleep directly lets the test reap it.
+    child = spawn("/bin/sleep", ["5"], { stdio: "ignore" });
     await once(child, "spawn");
     return child.pid as number;
   }
