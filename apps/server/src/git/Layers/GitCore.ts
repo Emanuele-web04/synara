@@ -5545,12 +5545,13 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             // A clean gitlink records only the submodule commit, so edits inside the
             // checkout never appear in the superproject diff. The recursive restore
             // would erase them; refuse so the caller discards them inside the
-            // submodule first. A failed status means the checkout is not initialized,
-            // which the restore below handles.
+            // submodule first. Untracked files survive the restore, so only tracked
+            // changes block it. A failed status means the checkout is not
+            // initialized, which the restore below handles.
             const submoduleStatus = yield* executeGit(
               "GitCore.discardFiles.submoduleStatus",
               cwd,
-              ["-C", filePath, "status", "--porcelain"],
+              ["-C", filePath, "status", "--porcelain", "--untracked-files=no"],
               { allowNonZeroExit: true },
             );
             if (submoduleStatus.code === 0 && submoduleStatus.stdout.trim().length > 0) {
