@@ -4,6 +4,7 @@ import { useStore } from "./store";
 import {
   MAX_CACHED_THREAD_DETAIL_BYTES,
   MAX_CACHED_THREAD_DETAIL_SUBSCRIPTIONS,
+  THREAD_DETAIL_RETENTION_EVICTION_MS,
   getRetainedThreadDetailIdsSnapshot,
   isThreadDetailRetained,
   isThreadDetailVisible,
@@ -125,11 +126,11 @@ describe("threadDetailSubscriptionRetention", () => {
 
     releaseOne();
     releaseOne();
-    vi.advanceTimersByTime(15 * 60 * 1000);
+    vi.advanceTimersByTime(THREAD_DETAIL_RETENTION_EVICTION_MS);
     expect(getRetainedThreadDetailIdsSnapshot()).toEqual([threadId]);
 
     releaseTwo();
-    vi.advanceTimersByTime(15 * 60 * 1000);
+    vi.advanceTimersByTime(THREAD_DETAIL_RETENTION_EVICTION_MS);
     expect(getRetainedThreadDetailIdsSnapshot()).toEqual([]);
   });
 
@@ -139,7 +140,7 @@ describe("threadDetailSubscriptionRetention", () => {
 
     const firstRelease = retainThreadDetailSubscription(threadId);
     firstRelease();
-    vi.advanceTimersByTime(15 * 60 * 1000 - 1);
+    vi.advanceTimersByTime(THREAD_DETAIL_RETENTION_EVICTION_MS - 1);
 
     const secondRelease = retainThreadDetailSubscription(threadId);
     vi.advanceTimersByTime(1);
@@ -147,7 +148,7 @@ describe("threadDetailSubscriptionRetention", () => {
     expect(getRetainedThreadDetailIdsSnapshot()).toEqual([threadId]);
 
     secondRelease();
-    vi.advanceTimersByTime(15 * 60 * 1000);
+    vi.advanceTimersByTime(THREAD_DETAIL_RETENTION_EVICTION_MS);
 
     expect(getRetainedThreadDetailIdsSnapshot()).toEqual([]);
   });
@@ -158,9 +159,9 @@ describe("threadDetailSubscriptionRetention", () => {
     const release = retainThreadDetailSubscription(threadId);
     release();
 
-    vi.advanceTimersByTime(14 * 60 * 1000);
+    vi.advanceTimersByTime(THREAD_DETAIL_RETENTION_EVICTION_MS - 1_000);
     useStore.setState({ threadsHydrated: !useStore.getState().threadsHydrated });
-    vi.advanceTimersByTime(60 * 1000);
+    vi.advanceTimersByTime(1_000);
 
     expect(getRetainedThreadDetailIdsSnapshot()).toEqual([]);
   });
@@ -215,7 +216,7 @@ describe("threadDetailSubscriptionRetention", () => {
 
     const release = retainThreadDetailSubscription(threadId);
     release();
-    vi.advanceTimersByTime(15 * 60 * 1000);
+    vi.advanceTimersByTime(THREAD_DETAIL_RETENTION_EVICTION_MS);
 
     expect(getRetainedThreadDetailIdsSnapshot()).toEqual([threadId]);
 
@@ -230,9 +231,40 @@ describe("threadDetailSubscriptionRetention", () => {
       },
     });
 
-    vi.advanceTimersByTime(15 * 60 * 1000);
+    vi.advanceTimersByTime(THREAD_DETAIL_RETENTION_EVICTION_MS);
 
     expect(getRetainedThreadDetailIdsSnapshot()).toEqual([]);
+  });
+
+  it("evicts idle ready sessions once released instead of pinning them in memory", () => {
+    vi.useFakeTimers();
+    const threadId = ThreadId.makeUnsafe("thread-idle-ready");
+    registerIdleSidebarThread(threadId);
+    const summary = useStore.getState().sidebarThreadSummaryById[threadId]!;
+    useStore.setState({
+      sidebarThreadSummaryById: {
+        ...useStore.getState().sidebarThreadSummaryById,
+        [threadId]: {
+          ...summary,
+          session: {
+            provider: "claudeAgent",
+            status: "ready",
+            orchestrationStatus: "ready",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          },
+        },
+      },
+      messageIdsByThreadId: { [threadId]: [] },
+      messageByThreadId: { [threadId]: {} },
+    });
+
+    const release = retainThreadDetailSubscription(threadId);
+    release();
+    vi.advanceTimersByTime(THREAD_DETAIL_RETENTION_EVICTION_MS);
+
+    expect(getRetainedThreadDetailIdsSnapshot()).toEqual([]);
+    expect(useStore.getState().messageByThreadId?.[threadId]).toBeUndefined();
   });
 
   it("bounds the idle cache size", () => {
@@ -383,7 +415,7 @@ describe("threadDetailSubscriptionRetention", () => {
     setRetainedThreadDetailByteBudgetForTests(null);
     seedThreadDetail(replaced, 1, 20);
     retainThreadDetailSubscription(replaced)();
-    vi.advanceTimersByTime(14 * 60 * 1000);
+    vi.advanceTimersByTime(THREAD_DETAIL_RETENTION_EVICTION_MS - 60 * 1000);
     expect(isThreadDetailRetained(replaced)).toBe(true);
     vi.advanceTimersByTime(60 * 1000);
     expect(isThreadDetailRetained(replaced)).toBe(false);
@@ -503,7 +535,7 @@ describe("threadDetailSubscriptionRetention", () => {
 
     const release = retainThreadDetailSubscription(threadId);
     release();
-    vi.advanceTimersByTime(15 * 60 * 1000);
+    vi.advanceTimersByTime(THREAD_DETAIL_RETENTION_EVICTION_MS);
 
     expect(getRetainedThreadDetailIdsSnapshot()).toEqual([]);
     expect(useStore.getState().messageByThreadId?.[threadId]).toBeUndefined();
@@ -529,7 +561,7 @@ describe("threadDetailSubscriptionRetention", () => {
 
     const release = retainThreadDetailSubscription(threadId);
     release();
-    vi.advanceTimersByTime(15 * 60 * 1000);
+    vi.advanceTimersByTime(THREAD_DETAIL_RETENTION_EVICTION_MS);
 
     expect(getRetainedThreadDetailIdsSnapshot()).toEqual([threadId]);
     expect(useStore.getState().messageByThreadId?.[threadId]).toBeDefined();
@@ -700,7 +732,7 @@ describe("threadDetailSubscriptionRetention", () => {
 
     const release = retainThreadDetailSubscription(threadId);
     release();
-    vi.advanceTimersByTime(15 * 60 * 1000);
+    vi.advanceTimersByTime(THREAD_DETAIL_RETENTION_EVICTION_MS);
 
     expect(listener).toHaveBeenCalledWith(threadId);
 
@@ -708,7 +740,7 @@ describe("threadDetailSubscriptionRetention", () => {
     const secondThreadId = ThreadId.makeUnsafe("thread-eviction-listener-2");
     const releaseSecond = retainThreadDetailSubscription(secondThreadId);
     releaseSecond();
-    vi.advanceTimersByTime(15 * 60 * 1000);
+    vi.advanceTimersByTime(THREAD_DETAIL_RETENTION_EVICTION_MS);
 
     expect(listener).toHaveBeenCalledTimes(1);
   });
@@ -726,7 +758,7 @@ describe("threadDetailSubscriptionRetention", () => {
 
     const release = retainThreadDetailSubscription(threadId);
     release();
-    vi.advanceTimersByTime(15 * 60 * 1000);
+    vi.advanceTimersByTime(THREAD_DETAIL_RETENTION_EVICTION_MS);
 
     const state = useStore.getState();
     expect(state.messageIdsByThreadId?.[threadId]).toBeUndefined();
@@ -745,7 +777,7 @@ describe("threadDetailSubscriptionRetention", () => {
     release();
     expect(isThreadDetailRetained(threadId)).toBe(true);
 
-    vi.advanceTimersByTime(15 * 60 * 1000);
+    vi.advanceTimersByTime(THREAD_DETAIL_RETENTION_EVICTION_MS);
     expect(isThreadDetailRetained(threadId)).toBe(false);
   });
 
@@ -759,7 +791,7 @@ describe("threadDetailSubscriptionRetention", () => {
 
     const release = retainThreadDetailSubscription(threadId);
     release();
-    vi.advanceTimersByTime(15 * 60 * 1000);
+    vi.advanceTimersByTime(THREAD_DETAIL_RETENTION_EVICTION_MS);
 
     expect(getRetainedThreadDetailIdsSnapshot()).toEqual([]);
 

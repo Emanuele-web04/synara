@@ -4006,4 +4006,104 @@ describe("OrchestrationEngine", () => {
       await system.dispose();
     }
   });
+
+  it("compacts idle thread detail in commandReadModel beyond LRU cap while preserving durable replay and bind-turn", async () => {
+    const system = await createOrchestrationSystem();
+    const { engine } = system;
+    const createdAt = now();
+    const projectId = asProjectId("project-lru-compact");
+
+    try {
+      await system.run(
+        engine.dispatch({
+          type: "project.create",
+          commandId: CommandId.makeUnsafe("cmd-project-lru-compact"),
+          projectId,
+          title: "LRU Compact",
+          workspaceRoot: "/tmp/project-lru-compact",
+          defaultModelSelection: null,
+          createdAt,
+        }),
+      );
+
+      const threadIds = Array.from({ length: 6 }, (_, index) =>
+        ThreadId.makeUnsafe(`thread-lru-${index}`),
+      );
+      for (const [index, threadId] of threadIds.entries()) {
+        await system.run(
+          engine.dispatch({
+            type: "thread.create",
+            commandId: CommandId.makeUnsafe(`cmd-create-lru-${index}`),
+            threadId,
+            projectId,
+            title: `LRU ${index}`,
+            modelSelection: { provider: "codex", model: "gpt-5-codex" },
+            interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+            runtimeMode: "approval-required",
+            branch: null,
+            worktreePath: null,
+            createdAt,
+          }),
+        );
+        await system.run(
+          engine.dispatch({
+            type: "thread.turn.start",
+            commandId: CommandId.makeUnsafe(`cmd-turn-lru-${index}`),
+            threadId,
+            message: {
+              messageId: asMessageId(`msg-user-lru-${index}`),
+              role: "user",
+              text: `hello from thread ${index}`,
+              attachments: [],
+            },
+            interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+            runtimeMode: "approval-required",
+            createdAt,
+          }),
+        );
+        await system.run(
+          engine.dispatch({
+            type: "thread.session.set",
+            commandId: CommandId.makeUnsafe(`cmd-session-ready-lru-${index}`),
+            threadId,
+            session: {
+              threadId,
+              status: "ready",
+              providerName: "codex",
+              runtimeMode: "approval-required",
+              activeTurnId: null,
+              lastError: null,
+              updatedAt: createdAt,
+            },
+            createdAt,
+          }),
+        );
+      }
+
+      // Wait for projections to flush so durable SQLite rows exist before testing bind-turn.
+      await system.run(system.projectionPipeline.bootstrap);
+
+      const readModel = await system.run(engine.getReadModel());
+      const oldestThread = readModel.threads.find((entry) => entry.id === threadIds[0]);
+      const newestThread = readModel.threads.find((entry) => entry.id === threadIds[5]);
+      expect(oldestThread?.messages).toEqual([]);
+      expect(newestThread?.messages).toHaveLength(1);
+
+      // Even after commandReadModel compaction, bind-turn loads the user message lazily from SQLite.
+      await expect(
+        system.run(
+          engine.dispatch({
+            type: "thread.message.user.bind-turn",
+            commandId: CommandId.makeUnsafe("cmd-bind-turn-after-compact"),
+            threadId: threadIds[0]!,
+            messageId: asMessageId("msg-user-lru-0"),
+            turnId: TurnId.makeUnsafe("turn-after-compact"),
+            createdAt,
+          }),
+        ),
+      ).resolves.toMatchObject({ sequence: expect.any(Number) });
+    } finally {
+      await system.dispose();
+    }
+  });
 });

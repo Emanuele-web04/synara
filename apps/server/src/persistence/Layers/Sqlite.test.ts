@@ -11,7 +11,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { makeSqlitePersistenceLive } from "./Sqlite.ts";
 import { resolveSqliteMemoryBudget } from "../sqliteMemoryBudget.ts";
-import { reclaimFreedSqlitePages, reclaimLegacySqliteDatabase } from "../SqliteReclamation.ts";
+import {
+  reclaimFreedSqlitePages,
+  reclaimLegacySqliteDatabase,
+  shrinkSqliteMemory,
+} from "../SqliteReclamation.ts";
 import { runProcess } from "../../processRunner.ts";
 
 const tempDirectories: Array<string> = [];
@@ -309,5 +313,24 @@ describe("SQLite persistence", () => {
     );
 
     expect(await fs.readFile(`${dbPath}-shm`)).toEqual(staleShm);
+  });
+
+  it("shrinks SQLite page-cache memory cleanly even when no freelist pages exist", async () => {
+    const dbPath = await makeDbPath();
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`CREATE TABLE shrink_probe(id INTEGER PRIMARY KEY, payload TEXT)`;
+        yield* sql`INSERT INTO shrink_probe(id, payload) VALUES (1, 'retained')`;
+        yield* shrinkSqliteMemory(sql);
+        yield* reclaimFreedSqlitePages(sql);
+        const rows = yield* sql<{ readonly payload: string }>`
+          SELECT payload FROM shrink_probe WHERE id = 1
+        `;
+        expect(rows).toEqual([{ payload: "retained" }]);
+      }).pipe(
+        Effect.provide(makeSqlitePersistenceLive(dbPath).pipe(Layer.provide(NodeServices.layer))),
+      ),
+    );
   });
 });

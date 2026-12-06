@@ -15,7 +15,11 @@ import {
 import { createMigrationSchemaTooNewStartupBlockError } from "../MigrationSchemaTooNewStartupBlock.ts";
 import { ensurePrivateFileSync, repairPrivateFile } from "../../privatePathPermissions.ts";
 import { resolveSqliteMemoryBudget } from "../sqliteMemoryBudget.ts";
-import { reclaimFreedSqlitePages, reclaimLegacySqliteDatabase } from "../SqliteReclamation.ts";
+import {
+  reclaimFreedSqlitePages,
+  reclaimLegacySqliteDatabase,
+  shrinkSqliteMemory,
+} from "../SqliteReclamation.ts";
 import { ServerConfig } from "../../config.ts";
 import {
   acquireDatabaseLifecycleLock,
@@ -246,21 +250,22 @@ const makeSetup = ({
       );
       if (dbPath) {
         const mode = yield* sql<{ readonly auto_vacuum: number }>`PRAGMA auto_vacuum;`;
+        const incrementalVacuumEnabled = mode[0]?.auto_vacuum === 2;
         onSetupComplete?.(mode[0]?.auto_vacuum === 0);
-        if (mode[0]?.auto_vacuum === 2) {
-          yield* Effect.forkScoped(
-            Effect.gen(function* () {
-              while (true) {
-                yield* Effect.sleep("30 seconds");
-                yield* reclaimFreedSqlitePages(sql).pipe(
-                  Effect.catch((cause) =>
-                    Effect.logWarning("SQLite incremental reclamation deferred", { cause }),
-                  ),
-                );
-              }
-            }),
-          );
-        }
+        yield* Effect.forkScoped(
+          Effect.gen(function* () {
+            while (true) {
+              yield* Effect.sleep("30 seconds");
+              yield* (
+                incrementalVacuumEnabled ? reclaimFreedSqlitePages(sql) : shrinkSqliteMemory(sql)
+              ).pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("SQLite incremental reclamation deferred", { cause }),
+                ),
+              );
+            }
+          }),
+        );
       }
     }),
   );

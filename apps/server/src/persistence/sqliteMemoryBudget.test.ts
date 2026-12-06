@@ -2,26 +2,27 @@ import { describe, expect, it } from "vitest";
 
 import { resolveSqliteMemoryBudget } from "./sqliteMemoryBudget.ts";
 
-const GIB = 1024 * 1024 * 1024;
+const MIB = 1024 * 1024;
+const GIB = 1024 * MIB;
 
 describe("resolveSqliteMemoryBudget", () => {
-  it("keeps the large-host ceilings on 24 GB and above", () => {
+  it("caps the large-host ceilings on 24 GB and above", () => {
     expect(resolveSqliteMemoryBudget(32 * GIB)).toEqual({
-      cacheSizePragma: -262144,
-      mmapSizeBytes: GIB,
+      cacheSizePragma: -32768,
+      mmapSizeBytes: 64 * MIB,
     });
     expect(resolveSqliteMemoryBudget(24 * GIB)).toEqual(resolveSqliteMemoryBudget(64 * GIB));
   });
 
-  it("halves the budget on 16 GB hosts", () => {
+  it("scales down the budget on 16 GB hosts", () => {
     expect(resolveSqliteMemoryBudget(16 * GIB)).toEqual({
-      cacheSizePragma: -131072,
-      mmapSizeBytes: 512 * 1024 * 1024,
+      cacheSizePragma: -24576,
+      mmapSizeBytes: 32 * MIB,
     });
   });
 
   it("uses the small budget on 8 GB hosts and for unknown memory", () => {
-    const small = { cacheSizePragma: -65536, mmapSizeBytes: 256 * 1024 * 1024 };
+    const small = { cacheSizePragma: -16384, mmapSizeBytes: 16 * MIB };
     expect(resolveSqliteMemoryBudget(8 * GIB)).toEqual(small);
     expect(resolveSqliteMemoryBudget(0)).toEqual(small);
     expect(resolveSqliteMemoryBudget(Number.NaN)).toEqual(small);

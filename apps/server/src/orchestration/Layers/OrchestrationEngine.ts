@@ -4,9 +4,8 @@ import type {
   OrchestrationReadModel,
   ProjectId,
   SpaceId,
-  ThreadId,
 } from "@synara/contracts";
-import { OrchestrationCommand, ORCHESTRATION_WS_METHODS } from "@synara/contracts";
+import { OrchestrationCommand, ORCHESTRATION_WS_METHODS, ThreadId } from "@synara/contracts";
 import { makeKeyedDrainableWorker } from "@synara/shared/KeyedDrainableWorker";
 import { SIDECHAT_INACTIVITY_EXPIRY_MS, sidechatExpiryMs } from "@synara/shared/sidechatExpiry";
 import {
@@ -98,6 +97,61 @@ const PROJECTION_RECOVERY_RETRY_DELAYS_MS = [100, 500, 2_000, 10_000, 30_000] as
 /** Coalesce/skip full projection rebuilds when large state DBs make repair multi-minute. */
 const PROJECTION_REPAIR_COOLDOWN_MS = 120_000;
 const REQUIRED_REPAIR_PROJECTORS = Object.values(ORCHESTRATION_PROJECTOR_NAMES);
+const CHECKPOINT_REVERT_LIFECYCLE_ACTIVITY_KINDS: ReadonlySet<string> = new Set([
+  "checkpoint.revert.started",
+  "checkpoint.revert.succeeded",
+  "checkpoint.revert.failed",
+]);
+export const DEFAULT_MAX_RETAINED_COMMAND_READ_MODEL_DETAIL_THREADS = 4;
+export const DEFAULT_MAX_RETAINED_COMMAND_READ_MODEL_DETAIL_CHARS = 2 * 1024 * 1024;
+
+function isCommandReadModelThreadActive(
+  thread: OrchestrationReadModel["threads"][number],
+): boolean {
+  return (
+    thread.session?.status === "starting" ||
+    thread.session?.status === "running" ||
+    thread.latestTurn?.state === "running" ||
+    thread.messages.some((message) => message.streaming)
+  );
+}
+
+function hasCompactableThreadDetail(thread: OrchestrationReadModel["threads"][number]): boolean {
+  return (
+    thread.messages.length > 0 ||
+    thread.checkpoints.length > 0 ||
+    thread.activities.some(
+      (activity) => !CHECKPOINT_REVERT_LIFECYCLE_ACTIVITY_KINDS.has(activity.kind),
+    )
+  );
+}
+
+function estimateThreadDetailChars(thread: OrchestrationReadModel["threads"][number]): number {
+  let chars = thread.checkpoints.length * 256;
+  for (const message of thread.messages) {
+    chars += message.text.length + 128;
+  }
+  for (const activity of thread.activities) {
+    if (!CHECKPOINT_REVERT_LIFECYCLE_ACTIVITY_KINDS.has(activity.kind)) {
+      chars += activity.summary.length + 256;
+    }
+  }
+  return chars;
+}
+
+function compactThreadDetail(
+  thread: OrchestrationReadModel["threads"][number],
+): OrchestrationReadModel["threads"][number] {
+  const retainedActivities = thread.activities.filter((activity) =>
+    CHECKPOINT_REVERT_LIFECYCLE_ACTIVITY_KINDS.has(activity.kind),
+  );
+  return {
+    ...thread,
+    messages: [],
+    checkpoints: [],
+    activities: retainedActivities,
+  };
+}
 
 type CommandExecutionState = "queued" | "in-flight" | "abandoned";
 type DispatchTimeoutDecision = { kind: "abandon" } | { kind: "wait" };
@@ -210,6 +264,88 @@ const makeOrchestrationEngine = Effect.gen(function* () {
   } as const;
 
   let commandReadModel = createEmptyReadModel(new Date().toISOString());
+  // Insertion-ordered LRU of threads currently carrying non-empty detail in
+  // `commandReadModel` mapped to their estimated detail size in characters.
+  const detailThreadOrder = new Map<ThreadId, number>();
+
+  const compactIdleCommandReadModelDetail = (
+    model: OrchestrationReadModel,
+    events: ReadonlyArray<OrchestrationEvent>,
+  ): OrchestrationReadModel => {
+    const touchedThreadIds = new Set<ThreadId>();
+    for (const event of events) {
+      if (event.aggregateKind === "thread") {
+        touchedThreadIds.add(ThreadId.makeUnsafe(event.aggregateId));
+      } else if ("threadId" in event.payload && typeof event.payload.threadId === "string") {
+        touchedThreadIds.add(ThreadId.makeUnsafe(event.payload.threadId));
+      }
+    }
+    if (touchedThreadIds.size === 0 && detailThreadOrder.size === 0) {
+      return model;
+    }
+
+    const threadById = new Map<ThreadId, OrchestrationReadModel["threads"][number]>();
+    for (const thread of model.threads) {
+      if (touchedThreadIds.has(thread.id) || detailThreadOrder.has(thread.id)) {
+        threadById.set(thread.id, thread);
+      }
+    }
+
+    for (const threadId of touchedThreadIds) {
+      const thread = threadById.get(threadId);
+      detailThreadOrder.delete(threadId);
+      if (thread && hasCompactableThreadDetail(thread)) {
+        detailThreadOrder.set(threadId, estimateThreadDetailChars(thread));
+      }
+    }
+
+    const idleEntries: Array<readonly [ThreadId, number]> = [];
+    let idleChars = 0;
+    for (const [threadId, chars] of [...detailThreadOrder.entries()]) {
+      const thread = threadById.get(threadId);
+      if (!thread || !hasCompactableThreadDetail(thread)) {
+        detailThreadOrder.delete(threadId);
+        continue;
+      }
+      if (!isCommandReadModelThreadActive(thread)) {
+        idleEntries.push([threadId, chars]);
+        idleChars += chars;
+      }
+    }
+
+    if (
+      idleEntries.length <= DEFAULT_MAX_RETAINED_COMMAND_READ_MODEL_DETAIL_THREADS &&
+      idleChars <= DEFAULT_MAX_RETAINED_COMMAND_READ_MODEL_DETAIL_CHARS
+    ) {
+      return model;
+    }
+
+    const threadsToCompact = new Set<ThreadId>();
+    let remainingIdleCount = idleEntries.length;
+    for (const [threadId, chars] of idleEntries) {
+      if (
+        remainingIdleCount <= DEFAULT_MAX_RETAINED_COMMAND_READ_MODEL_DETAIL_THREADS &&
+        idleChars <= DEFAULT_MAX_RETAINED_COMMAND_READ_MODEL_DETAIL_CHARS
+      ) {
+        break;
+      }
+      threadsToCompact.add(threadId);
+      detailThreadOrder.delete(threadId);
+      remainingIdleCount -= 1;
+      idleChars -= chars;
+    }
+
+    if (threadsToCompact.size === 0) {
+      return model;
+    }
+
+    return {
+      ...model,
+      threads: model.threads.map((thread) =>
+        threadsToCompact.has(thread.id) ? compactThreadDetail(thread) : thread,
+      ),
+    };
+  };
 
   const eventPubSub = yield* PubSub.sliding<OrchestrationEvent>(
     ORCHESTRATION_EVENT_PUBSUB_CAPACITY,
@@ -592,6 +728,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
       return commandReadModel;
     }
     commandReadModel = { ...nextCommandReadModel, snapshotSequence: commandSequence };
+    detailThreadOrder.clear();
     return commandReadModel;
   }).pipe(
     Effect.catchCause((cause) =>
@@ -710,6 +847,36 @@ const makeOrchestrationEngine = Effect.gen(function* () {
       case "thread.user-input.respond":
       case "thread.sidechat.expire":
         return loadThreadDetailForDecider(command, commandReadModel, command.threadId);
+      case "thread.message.user.bind-turn":
+      case "thread.message.user.set-turn-boundary": {
+        const thread = commandReadModel.threads.find((entry) => entry.id === command.threadId);
+        if (!thread || thread.messages.some((entry) => entry.id === command.messageId)) {
+          return Effect.succeed(commandReadModel);
+        }
+        return messageRepository
+          .getByThreadAndMessageId({ threadId: command.threadId, messageId: command.messageId })
+          .pipe(
+            Effect.mapError(
+              (error) =>
+                new OrchestrationCommandInternalError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  detail: `Failed to load the user message for turn binding: ${error.message}`,
+                }),
+            ),
+            Effect.map((message) =>
+              Option.isNone(message)
+                ? commandReadModel
+                : overlayThread(commandReadModel, {
+                    ...thread,
+                    messages: [
+                      ...thread.messages,
+                      orchestrationMessageFromStoredMessage(message.value),
+                    ],
+                  }),
+            ),
+          );
+      }
       case "thread.message.assistant.delta": {
         // The command model only holds messages touched since startup. The
         // first delta for any other message reads that exact row, so a late
@@ -932,7 +1099,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
         for (const persistedEvent of persistedEvents) {
           nextCommandReadModel = yield* projectEvent(nextCommandReadModel, persistedEvent);
         }
-        commandReadModel = nextCommandReadModel;
+        commandReadModel = compactIdleCommandReadModelDetail(nextCommandReadModel, persistedEvents);
 
         for (const persistedEvent of persistedEvents) {
           yield* publishCommittedEvent(persistedEvent);
@@ -1429,7 +1596,10 @@ const makeOrchestrationEngine = Effect.gen(function* () {
                   ),
                 ),
               );
-            commandReadModel = committed.nextCommandReadModel;
+            commandReadModel = compactIdleCommandReadModelDetail(
+              committed.nextCommandReadModel,
+              committed.committedEvents,
+            );
             for (const event of committed.committedEvents) {
               yield* publishCommittedEvent(event);
             }

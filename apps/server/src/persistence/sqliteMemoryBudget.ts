@@ -13,21 +13,20 @@ export interface SqliteMemoryBudget {
 }
 
 /**
- * The event log alone can exceed a gigabyte, so the 2 MB SQLite default page
- * cache thrashes during projector replay and large snapshot reads. Big hosts
- * get a 256 MB cache plus a 1 GiB mmap window. Both are on-demand ceilings, but
- * mmap'd pages and the heap cache still compete with the renderer and provider
- * CLIs for physical memory: on an 8 GB laptop the same ceilings push the
- * machine into swap during startup, which is far slower than SQLite re-reading
- * a page from disk. Scale the budget with what the host actually has.
+ * The event log can grow large, so the 2 MB SQLite default page cache thrashes
+ * during projector replay and large snapshot reads. At the same time, SQLite's
+ * heap page cache and mmap'd pages stay resident in the backend's macOS
+ * physical footprint across streaming bursts and multi-thread runs. Keep the
+ * cache comfortably above the 2 MB default (8,192 4 KB pages on 24 GB+ hosts)
+ * while capping both ceilings so sustained streaming cannot balloon RSS.
  */
 export function resolveSqliteMemoryBudget(totalMemoryBytes: number): SqliteMemoryBudget {
   const total = Number.isFinite(totalMemoryBytes) && totalMemoryBytes > 0 ? totalMemoryBytes : 0;
   if (total >= 24 * GIB) {
-    return { cacheSizePragma: -(256 * MIB) / 1024, mmapSizeBytes: 1 * GIB };
+    return { cacheSizePragma: -(32 * MIB) / 1024, mmapSizeBytes: 64 * MIB };
   }
   if (total >= 12 * GIB) {
-    return { cacheSizePragma: -(128 * MIB) / 1024, mmapSizeBytes: 512 * MIB };
+    return { cacheSizePragma: -(24 * MIB) / 1024, mmapSizeBytes: 32 * MIB };
   }
-  return { cacheSizePragma: -(64 * MIB) / 1024, mmapSizeBytes: 256 * MIB };
+  return { cacheSizePragma: -(16 * MIB) / 1024, mmapSizeBytes: 16 * MIB };
 }
