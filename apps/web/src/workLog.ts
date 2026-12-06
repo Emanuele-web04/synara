@@ -4374,6 +4374,19 @@ function coalesceAdjacentMessageSegments(entries: TimelineEntry[]): TimelineEntr
   return runs.map((run) => (Array.isArray(run) ? (replacements.get(run) ?? run[0]!) : run));
 }
 
+// A queued goal is control input, not ordinary conversation content. Keep it
+// out of the transcript while it waits behind another turn; once the queued
+// turn starts and the request is bound, the command appears in the execution
+// position instead of mutating a stale row above the previous answer.
+function isPendingQueuedGoalCommand(message: ChatMessage): boolean {
+  return (
+    message.role === "user" &&
+    message.dispatchMode === "queue" &&
+    (message.turnId === undefined || message.turnId === null) &&
+    /^\s*\/goal(?:\s|$)/i.test(message.text)
+  );
+}
+
 function startsNewUserTurn(message: ChatMessage): boolean {
   return (
     message.role === "user" &&
@@ -4438,7 +4451,9 @@ export function deriveTimelineEntries(
   const checkinSuppression = options?.suppressCoordinatorCheckins
     ? suppressCoordinatorCheckinMessages(messages)
     : null;
-  const visibleMessages = checkinSuppression ? checkinSuppression.messages : messages;
+  const visibleMessages = (checkinSuppression ? checkinSuppression.messages : messages).filter(
+    (message) => !isPendingQueuedGoalCommand(message),
+  );
   const checkinTurnIds = checkinSuppression?.checkinTurnIds;
   const visibleProposedPlans = checkinTurnIds
     ? proposedPlans.filter((plan) => plan.turnId == null || !checkinTurnIds.has(plan.turnId))

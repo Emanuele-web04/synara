@@ -6483,6 +6483,59 @@ describe("deriveTimelineEntries", () => {
     ]);
   });
 
+  it("shows a queued goal command only when its turn starts, in the execution position", () => {
+    const runningTurn = TurnId.makeUnsafe("running-turn");
+    const goalTurn = TurnId.makeUnsafe("goal-turn");
+    const goalMessage = (turnId: TurnId | null): ChatMessage => ({
+      id: MessageId.makeUnsafe("queued-goal"),
+      role: "user",
+      text: "/goal inspect the repository",
+      dispatchMode: "queue",
+      startsNewTurn: true,
+      turnId,
+      createdAt: "2026-10-09T19:49:05.000Z",
+      streaming: false,
+    });
+    const originalRequest: ChatMessage = {
+      id: MessageId.makeUnsafe("original-request"),
+      role: "user",
+      text: "Explain the repository",
+      turnId: runningTurn,
+      createdAt: "2026-10-09T19:49:00.000Z",
+      streaming: false,
+    };
+    const originalAnswer: ChatMessage = {
+      id: MessageId.makeUnsafe("original-answer"),
+      role: "assistant",
+      text: "Original answer",
+      turnId: runningTurn,
+      createdAt: "2026-10-09T19:49:08.000Z",
+      streaming: false,
+    };
+    const goalAnswer: ChatMessage = {
+      id: MessageId.makeUnsafe("goal-answer"),
+      role: "assistant",
+      text: "Goal answer",
+      turnId: goalTurn,
+      createdAt: "2026-10-09T19:49:12.000Z",
+      streaming: false,
+    };
+
+    expect(
+      deriveTimelineEntries([originalRequest, goalMessage(null), originalAnswer], [], []).map(
+        (entry) => entry.id,
+      ),
+    ).toEqual(["original-request", "original-answer"]);
+
+    expect(
+      deriveTimelineEntries(
+        [originalRequest, goalMessage(goalTurn), originalAnswer, goalAnswer],
+        [],
+        [],
+      ).map((entry) => entry.id),
+    ).toEqual(["original-request", "original-answer", "queued-goal", "goal-answer"]);
+  });
+
   it("orders server-created rows by time so a late checkpoint cannot lift the final answer", () => {
     const turnId = TurnId.makeUnsafe("question-turn");
     // Provider rows carry provider runtime sequences; the server-created row
