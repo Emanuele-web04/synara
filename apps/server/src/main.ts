@@ -75,6 +75,7 @@ import { ServerAuth } from "./auth/Services/ServerAuth";
 import { SessionCredentialService } from "./auth/Services/SessionCredentialService";
 import * as SqlitePersistence from "./persistence/Layers/Sqlite";
 import { makeServerApplicationLayers } from "./serverLayers";
+import { startIdleHeapCompaction } from "./idleHeapCompaction";
 import { startServerMemoryDiagnostics } from "./memoryDiagnostics";
 import { resumeProviderUsageScans, stopProviderUsageScans } from "./providerUsageSnapshot";
 import { resumeProviderUsageReads, stopProviderUsageReads } from "./providerUsage/http";
@@ -518,6 +519,10 @@ const makeServerProgram = (input: CliInput) =>
       }),
     );
     yield* Effect.sync(() => startServerMemoryDiagnostics({ mode: config.mode }));
+    yield* Effect.acquireRelease(
+      Effect.sync(() => startIdleHeapCompaction({ mode: config.mode })),
+      (stop) => Effect.sync(() => stop?.()),
+    );
     // Usage snapshots read local archives, and live usage reads call the provider, in
     // promises that no request owns. Stop them on shutdown, and refuse new ones from then
     // on, so they do not hold the process open after the server has closed.
