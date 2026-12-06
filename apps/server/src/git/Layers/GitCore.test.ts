@@ -6216,6 +6216,29 @@ it.layer(TestLayer)("git integration", (it) => {
       }),
     );
 
+    it.effect("discards a path with a significant trailing space", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* initRepoWithCommit(tmp);
+        const core = yield* GitCore;
+        const spacedPath = path.join(tmp, "notes ");
+
+        yield* writeTextFile(spacedPath, "original\n");
+        yield* git(tmp, ["add", "--", ":(literal)notes "]);
+        yield* git(tmp, ["commit", "-m", "add spaced name"]);
+        yield* writeTextFile(spacedPath, "changed\n");
+        // A file whose name is the spaced one with the space trimmed must not be
+        // touched by the discard request for `notes `.
+        yield* writeTextFile(path.join(tmp, "notes"), "other\n");
+
+        yield* core.discardFiles(tmp, ["notes "]);
+
+        expect(yield* readTextFile(spacedPath)).toBe("original\n");
+        expect(yield* readTextFile(path.join(tmp, "notes"))).toBe("other\n");
+        expect(yield* git(tmp, ["status", "--porcelain"])).toBe("?? notes");
+      }),
+    );
+
     it.effect("discards a staged rename by both paths", () =>
       Effect.gen(function* () {
         const tmp = yield* makeTmpDir();
