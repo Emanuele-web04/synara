@@ -6573,8 +6573,10 @@ it.layer(TestLayer)("git integration", (it) => {
         expect(yield* git(superRepo, ["diff", "--name-only"])).toBe("sub");
 
         const core = yield* GitCore;
-        const failed = yield* Effect.exit(core.discardFiles(superRepo, ["sub"]));
-        expect(Exit.isFailure(failed)).toBe(true);
+        const error = yield* core.discardFiles(superRepo, ["sub"]).pipe(Effect.flip);
+        expect(error.message).toBe(
+          `Submodule "sub" has uncommitted changes. Discard them inside the submodule first, then retry.`,
+        );
         expect(yield* readTextFile(tracked)).toBe("dirty\n");
 
         // Clearing the inner edit lets the recursive restore move the checkout

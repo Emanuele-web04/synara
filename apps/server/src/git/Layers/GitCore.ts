@@ -645,6 +645,25 @@ function createGitCommandError(
   });
 }
 
+/**
+ * A deliberate refusal rather than a git failure: keep the technical fields but
+ * make `message` the sentence a person should read, without the command dump.
+ */
+function createGitRefusal(
+  operation: string,
+  cwd: string,
+  args: readonly string[],
+  message: string,
+): GitCommandError {
+  return new GitCommandError({
+    operation,
+    command: commandLabel(args),
+    cwd,
+    detail: message,
+    userMessage: message,
+  });
+}
+
 function isSuccessfulNoIndexDiff(result: ExecuteGitResult): boolean {
   // `--no-index` uses code 1 both for a normal difference and for some read errors.
   // A produced diff record distinguishes the normal case. Stderr is not decisive because
@@ -5461,7 +5480,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           );
           if (sourceIndexMode !== undefined) continue;
           return yield* Effect.fail(
-            createGitCommandError(
+            createGitRefusal(
               "GitCore.discardFiles.renameSource",
               cwd,
               ["restore", "--source=HEAD", "--staged", "--worktree", "--", `:(literal)${source}`],
@@ -5506,7 +5525,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             const entryKind = yield* readEntryKind(filePath);
             if (entryKind === "file" || entryKind === "blocked") {
               return yield* Effect.fail(
-                createGitCommandError(
+                createGitRefusal(
                   "GitCore.discardFiles.restoreSubmodule",
                   cwd,
                   restoreArgs,
@@ -5546,7 +5565,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             ]);
             if (!configuredSubmodulePaths.has(filePath)) {
               return yield* Effect.fail(
-                createGitCommandError(
+                createGitRefusal(
                   "GitCore.discardFiles.restoreSubmodule",
                   cwd,
                   restoreArgs,
@@ -5568,7 +5587,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             );
             if (submoduleStatus.code === 0 && submoduleStatus.stdout.trim().length > 0) {
               return yield* Effect.fail(
-                createGitCommandError(
+                createGitRefusal(
                   "GitCore.discardFiles.restoreSubmodule",
                   cwd,
                   restoreArgs,
@@ -5600,7 +5619,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
                   ? `Cannot restore file "${filePath}" over a directory. Remove or move the directory first, then retry.`
                   : `Cannot restore file "${filePath}" because a parent path is a file. Remove or move it first, then retry.`;
               return yield* Effect.fail(
-                createGitCommandError("GitCore.discardFiles.restore", cwd, restoreArgs, detail),
+                createGitRefusal("GitCore.discardFiles.restore", cwd, restoreArgs, detail),
               );
             }
             // Restore both the index and the working tree to HEAD.
@@ -5667,7 +5686,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           const entryKind = yield* readEntryKind(filePath);
           if (entryKind === "directory") {
             return yield* Effect.fail(
-              createGitCommandError(
+              createGitRefusal(
                 "GitCore.discardFiles.removeUntracked",
                 cwd,
                 ["clean", "-q", "-f", "-x", "-f", "--", literal],
