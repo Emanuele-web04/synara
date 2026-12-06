@@ -25,6 +25,7 @@ const IDLE_HEAP_COMPACTION_ENV_KEY = "SYNARA_SERVER_IDLE_HEAP_COMPACTION";
 export interface IdleHeapCompactionState {
   readonly quietTicks: number;
   readonly heapTotalAtLastCompaction: number;
+  readonly heapUsedAtLastCompaction: number;
   readonly lastCompactionAtMs: number;
   readonly lastCompactionDurationMs: number;
 }
@@ -33,18 +34,20 @@ export interface IdleHeapCompactionSample {
   readonly nowMs: number;
   readonly eventLoopUtilization: number;
   readonly heapTotalBytes: number;
+  readonly heapUsedBytes: number;
 }
 
 export const INITIAL_IDLE_HEAP_COMPACTION_STATE: IdleHeapCompactionState = {
   quietTicks: 0,
   heapTotalAtLastCompaction: 0,
+  heapUsedAtLastCompaction: 0,
   lastCompactionAtMs: Number.NEGATIVE_INFINITY,
   lastCompactionDurationMs: 0,
 };
 
 // V8 sizes its next collection from what survived the last one, so after a burst the
 // backend keeps the burst's pages committed long after the objects on them are dead.
-// Compact only once the loop has gone quiet and the heap has grown since the last pass.
+// A normal GC can also free scattered objects while keeping their pages committed.
 export function nextIdleHeapCompactionStep(
   state: IdleHeapCompactionState,
   sample: IdleHeapCompactionSample,
@@ -59,20 +62,30 @@ export function nextIdleHeapCompactionStep(
     MIN_COMPACTION_INTERVAL_MS,
     state.lastCompactionDurationMs * COMPACTION_PAUSE_BACKOFF_FACTOR,
   );
+  const heapGrew = sample.heapTotalBytes - state.heapTotalAtLastCompaction >= requiredGrowth;
+  const releasedObjectsLeftSlack =
+    state.heapUsedAtLastCompaction - sample.heapUsedBytes >= requiredGrowth &&
+    sample.heapTotalBytes - sample.heapUsedBytes >= requiredGrowth;
   const compact =
     quietTicks >= QUIET_TICKS_BEFORE_COMPACTION &&
-    sample.heapTotalBytes - state.heapTotalAtLastCompaction >= requiredGrowth &&
+    (heapGrew || releasedObjectsLeftSlack) &&
     sample.nowMs - state.lastCompactionAtMs >= requiredInterval;
   return { state: { ...state, quietTicks }, compact };
 }
 
 export function recordIdleHeapCompaction(
   state: IdleHeapCompactionState,
-  result: { readonly nowMs: number; readonly durationMs: number; readonly heapTotalBytes: number },
+  result: {
+    readonly nowMs: number;
+    readonly durationMs: number;
+    readonly heapTotalBytes: number;
+    readonly heapUsedBytes: number;
+  },
 ): IdleHeapCompactionState {
   return {
     quietTicks: 0,
     heapTotalAtLastCompaction: result.heapTotalBytes,
+    heapUsedAtLastCompaction: result.heapUsedBytes,
     lastCompactionAtMs: result.nowMs,
     lastCompactionDurationMs: result.durationMs,
   };
@@ -125,10 +138,12 @@ export function startIdleHeapCompaction(input: {
       previousUtilization,
     );
     previousUtilization = currentUtilization;
+    const before = process.memoryUsage();
     const step = nextIdleHeapCompactionStep(state, {
       nowMs: performance.now(),
       eventLoopUtilization: utilization,
-      heapTotalBytes: process.memoryUsage().heapTotal,
+      heapTotalBytes: before.heapTotal,
+      heapUsedBytes: before.heapUsed,
     });
     state = step.state;
     if (!step.compact) return;
@@ -141,10 +156,12 @@ export function startIdleHeapCompaction(input: {
     const startedAt = performance.now();
     collect();
     const finishedAt = performance.now();
+    const after = process.memoryUsage();
     state = recordIdleHeapCompaction(state, {
       nowMs: finishedAt,
       durationMs: finishedAt - startedAt,
-      heapTotalBytes: process.memoryUsage().heapTotal,
+      heapTotalBytes: after.heapTotal,
+      heapUsedBytes: after.heapUsed,
     });
     // The pause must not count against the next tick's quiet reading.
     previousUtilization = performance.eventLoopUtilization();

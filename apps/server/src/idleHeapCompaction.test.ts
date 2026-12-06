@@ -16,11 +16,18 @@ import {
 
 const MB = 1024 * 1024;
 
-function step(state: IdleHeapCompactionState, nowMs: number, elu: number, heapMb: number) {
+function step(
+  state: IdleHeapCompactionState,
+  nowMs: number,
+  elu: number,
+  heapMb: number,
+  usedMb = heapMb,
+) {
   return nextIdleHeapCompactionStep(state, {
     nowMs,
     eventLoopUtilization: elu,
     heapTotalBytes: heapMb * MB,
+    heapUsedBytes: usedMb * MB,
   });
 }
 
@@ -51,6 +58,7 @@ describe("nextIdleHeapCompactionStep", () => {
       nowMs: 0,
       durationMs: 5,
       heapTotalBytes: 100 * MB,
+      heapUsedBytes: 80 * MB,
     });
     const quiet = step(compacted, 60_000, 0.01, 120);
     expect(step(quiet.state, 65_000, 0.01, 120).compact).toBe(false);
@@ -58,11 +66,33 @@ describe("nextIdleHeapCompactionStep", () => {
     expect(step(grown.state, 65_000, 0.01, 140).compact).toBe(true);
   });
 
+  it("reclaims pages left committed after live data shrinks, once per drop", () => {
+    const baseline = recordIdleHeapCompaction(INITIAL_IDLE_HEAP_COMPACTION_STATE, {
+      nowMs: 0,
+      durationMs: 5,
+      heapTotalBytes: 128 * MB,
+      heapUsedBytes: 120 * MB,
+    });
+    const quiet = step(baseline, 60_000, 0.01, 124, 20).state;
+    expect(step(quiet, 65_000, 0.01, 124, 20).compact).toBe(true);
+    expect(step(quiet, 65_000, 0.01, 36, 20).compact).toBe(false);
+    expect(step(quiet, 65_000, 0.01, 124, 95).compact).toBe(false);
+    const after = recordIdleHeapCompaction(quiet, {
+      nowMs: 65_000,
+      durationMs: 5,
+      heapTotalBytes: 124 * MB,
+      heapUsedBytes: 20 * MB,
+    });
+    const next = step(after, 120_000, 0.01, 124, 20);
+    expect(step(next.state, 125_000, 0.01, 124, 20).compact).toBe(false);
+  });
+
   it("backs off after a slow compaction", () => {
     const compacted = recordIdleHeapCompaction(INITIAL_IDLE_HEAP_COMPACTION_STATE, {
       nowMs: 0,
       durationMs: 100,
       heapTotalBytes: 10 * MB,
+      heapUsedBytes: 8 * MB,
     });
     const quiet = step(compacted, 35_000, 0.01, 200);
     expect(step(quiet.state, 39_000, 0.01, 200).compact).toBe(false);
@@ -92,12 +122,13 @@ describe("startIdleHeapCompaction", () => {
 
   it("defers GC throughout a quiet stream, collects once settled and stops cleanly", () => {
     vi.useFakeTimers();
+    vi.spyOn(performance, "now").mockImplementation(() => Date.now());
     vi.spyOn(performance, "eventLoopUtilization").mockReturnValue({
       idle: 1,
       active: 0,
       utilization: 0,
     });
-    vi.spyOn(process, "memoryUsage").mockReturnValue({
+    const memory = vi.spyOn(process, "memoryUsage").mockReturnValue({
       rss: 300 * MB,
       heapTotal: 200 * MB,
       heapUsed: 60 * MB,
@@ -120,8 +151,22 @@ describe("startIdleHeapCompaction", () => {
     expect(collect).not.toHaveBeenCalled();
     vi.advanceTimersByTime(5_000);
     expect(collect).toHaveBeenCalledTimes(1);
-    stop?.();
+    // A natural GC during a later stream frees objects within the same heap.
+    active = true;
+    memory.mockReturnValue({
+      rss: 300 * MB,
+      heapTotal: 180 * MB,
+      heapUsed: 8 * MB,
+      external: 0,
+      arrayBuffers: 0,
+    });
     vi.advanceTimersByTime(60_000);
     expect(collect).toHaveBeenCalledTimes(1);
+    active = false;
+    vi.advanceTimersByTime(10_000);
+    expect(collect).toHaveBeenCalledTimes(2);
+    stop?.();
+    vi.advanceTimersByTime(60_000);
+    expect(collect).toHaveBeenCalledTimes(2);
   });
 });
