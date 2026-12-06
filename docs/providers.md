@@ -767,6 +767,13 @@ With `SYNARA_CLAUDE_KEEPALIVE=1` on macOS, the Claude OAuth keepalive runs `clau
 every enabled Claude account in that account's own environment, so each account's Keychain token
 stays fresh.
 
+Without the keepalive, a Claude turn can still meet an expired login: the API answers HTTP 401, for
+example when another process sharing the account redeemed the single-use refresh token first. Synara
+then runs `claude auth status` in that session's account environment, under the same lock, and
+re-prompts the turn once in place. A second 401 fails the turn and restarts the Claude process as
+before. Sessions that authenticate with `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, or
+`CLAUDE_CODE_OAUTH_TOKEN` are not retried, because `claude auth status` cannot renew those.
+
 Sensitive environment values are never serialized into terminal shim files. Directory-backed
 authentication works directly. A profile that depends only on a secret environment credential
 still works for managed Synara runs, but its named terminal command requires that credential to be

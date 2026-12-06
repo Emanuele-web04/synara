@@ -50,6 +50,7 @@ import {
 import { ServerConfig } from "../../config.ts";
 import { MINIMUM_CLAUDE_AUTO_MODE_CLI_VERSION } from "../claudeCliVersion.ts";
 import { claudeCacheForModel } from "../claudeCacheObservation.ts";
+import { CLAUDE_DIRECT_CREDENTIAL_ENV_KEYS } from "../claudeProcessEnv.ts";
 import { ProviderAdapterRequestError, ProviderAdapterValidationError } from "../Errors.ts";
 import {
   makeProviderModelDiscoveryCache,
@@ -443,6 +444,7 @@ function makeHarness(config?: {
   readonly baseDir?: string;
   readonly workflowRuntimePollIntervalMs?: number;
   readonly edgeBlockRetryDelaysMs?: ReadonlyArray<number>;
+  readonly refreshClaudeCredential?: ClaudeAdapterLiveOptions["refreshClaudeCredential"];
   readonly onCreate?: (options: ClaudeQueryOptions) => void;
 }) {
   const query = new FakeClaudeQuery();
@@ -476,6 +478,9 @@ function makeHarness(config?: {
       : {}),
     ...(config?.edgeBlockRetryDelaysMs !== undefined
       ? { edgeBlockRetryDelaysMs: config.edgeBlockRetryDelaysMs }
+      : {}),
+    ...(config?.refreshClaudeCredential
+      ? { refreshClaudeCredential: config.refreshClaudeCredential }
       : {}),
   };
 
@@ -645,26 +650,25 @@ function emitSuccessResult(
   } as unknown as SDKMessage);
 }
 
-function emitCloudflareBlockedLeg(
+// One request leg Claude Code reports as `authentication_failed`, then its result.
+function emitAuthenticationFailedLeg(
   query: FakeClaudeQuery,
-  leg: number,
-  usage: Record<string, number> = {},
-  resultFields: Record<string, unknown> = {},
+  input: {
+    readonly key: string;
+    readonly text: string;
+    readonly usage?: Record<string, number>;
+    readonly resultFields?: Record<string, unknown>;
+  },
 ): void {
   query.emit({
     type: "assistant",
     error: "authentication_failed",
     session_id: "sdk-edge-block",
-    uuid: `assistant-edge-block-${leg}`,
+    uuid: `assistant-${input.key}`,
     parent_tool_use_id: null,
     message: {
-      id: `message-edge-block-${leg}`,
-      content: [
-        {
-          type: "text",
-          text: "Failed to authenticate. API Error: 403 Attention Required! | Cloudflare",
-        },
-      ],
+      id: `message-${input.key}`,
+      content: [{ type: "text", text: input.text }],
     },
   } as unknown as SDKMessage);
   query.emit({
@@ -673,10 +677,36 @@ function emitCloudflareBlockedLeg(
     is_error: true,
     errors: [],
     session_id: "sdk-edge-block",
-    uuid: `result-edge-block-${leg}`,
-    usage,
-    ...resultFields,
+    uuid: `result-${input.key}`,
+    usage: input.usage ?? {},
+    ...input.resultFields,
   } as unknown as SDKMessage);
+}
+
+function emitCloudflareBlockedLeg(
+  query: FakeClaudeQuery,
+  leg: number,
+  usage: Record<string, number> = {},
+  resultFields: Record<string, unknown> = {},
+): void {
+  emitAuthenticationFailedLeg(query, {
+    key: `edge-block-${leg}`,
+    text: "Failed to authenticate. API Error: 403 Attention Required! | Cloudflare",
+    usage,
+    resultFields,
+  });
+}
+
+function emitExpiredLoginLeg(
+  query: FakeClaudeQuery,
+  leg: number,
+  usage: Record<string, number> = {},
+): void {
+  emitAuthenticationFailedLeg(query, {
+    key: `expired-login-${leg}`,
+    text: "Failed to authenticate. API Error: 401 OAuth access token has expired. Re-authenticate to continue.",
+    usage,
+  });
 }
 
 function emitCompactionBoundary(query: FakeClaudeQuery, sessionId: string, uuid: string): void {
@@ -5918,7 +5948,7 @@ await agent("Draft the spec", { label: "delta-agent", phase: "Two" });
       return { events, next };
     });
 
-  const startEdgeBlockTurn = (harness: ReturnType<typeof makeHarness>) =>
+  const startInPlaceRetryTurn = (harness: ReturnType<typeof makeHarness>) =>
     Effect.gen(function* () {
       const adapter = yield* ClaudeAdapter;
       const observed = yield* observeRuntimeEvents(adapter);
@@ -5948,7 +5978,7 @@ await agent("Draft the spec", { label: "delta-agent", phase: "Two" });
   it.effect("retries a Cloudflare-blocked turn in place and completes it", () => {
     const harness = makeHarness({ edgeBlockRetryDelaysMs: [5, 5, 5] });
     return Effect.gen(function* () {
-      const { adapter, observed, turn, nextPrompt } = yield* startEdgeBlockTurn(harness);
+      const { adapter, observed, turn, nextPrompt } = yield* startInPlaceRetryTurn(harness);
 
       emitAssistantUsage(
         harness.query,
@@ -6009,7 +6039,7 @@ await agent("Draft the spec", { label: "delta-agent", phase: "Two" });
     () => {
       const harness = makeHarness({ edgeBlockRetryDelaysMs: [5, 5, 5] });
       return Effect.gen(function* () {
-        const { adapter, observed, turn, nextPrompt } = yield* startEdgeBlockTurn(harness);
+        const { adapter, observed, turn, nextPrompt } = yield* startInPlaceRetryTurn(harness);
 
         for (const leg of [1, 2, 3]) {
           emitCloudflareBlockedLeg(harness.query, leg);
@@ -6061,7 +6091,7 @@ await agent("Draft the spec", { label: "delta-agent", phase: "Two" });
   it.effect("settles a Cloudflare-blocked turn stopped while its retry waits", () => {
     const harness = makeHarness({ edgeBlockRetryDelaysMs: [1_000] });
     return Effect.gen(function* () {
-      const { adapter, observed, turn, nextPrompt } = yield* startEdgeBlockTurn(harness);
+      const { adapter, observed, turn, nextPrompt } = yield* startInPlaceRetryTurn(harness);
 
       // Process-cumulative cost and model usage, as Claude reports them on results.
       const cumulative = (cost: number) => ({
@@ -6111,6 +6141,159 @@ await agent("Draft the spec", { label: "delta-agent", phase: "Two" });
       Effect.provideService(Random.Random, makeDeterministicRandomService()),
       Effect.provide(harness.layer),
     );
+  });
+
+  describe("expired login", () => {
+    // A direct credential in the runner's environment would disable the retry.
+    beforeEach(() => {
+      for (const key of CLAUDE_DIRECT_CREDENTIAL_ENV_KEYS) vi.stubEnv(key, "");
+    });
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    const recordRefreshes = () => {
+      const refreshes: Array<{ readonly binaryPath: string; readonly env: NodeJS.ProcessEnv }> = [];
+      const refreshClaudeCredential: NonNullable<
+        ClaudeAdapterLiveOptions["refreshClaudeCredential"]
+      > = async ({ binaryPath, env }) => {
+        refreshes.push({ binaryPath, env });
+      };
+      return { refreshes, refreshClaudeCredential };
+    };
+
+    it.effect("refreshes the login and retries the turn in place", () => {
+      const { refreshes, refreshClaudeCredential } = recordRefreshes();
+      const harness = makeHarness({ refreshClaudeCredential });
+      return Effect.gen(function* () {
+        const { adapter, observed, turn, nextPrompt } = yield* startInPlaceRetryTurn(harness);
+
+        emitAssistantUsage(
+          harness.query,
+          "sdk-edge-block",
+          "work-block",
+          "working",
+          { input_tokens: 100 },
+          "work-call",
+        );
+        emitExpiredLoginLeg(harness.query, 1, { input_tokens: 100 });
+
+        const resumed = yield* nextPrompt;
+        assert.equal(resumed?.isSynthetic, true);
+        assert.match(promptText(resumed) ?? "", /login has been refreshed/);
+        assert.equal(refreshes.length, 1);
+        assert.equal(refreshes[0]?.binaryPath, "claude");
+
+        emitAssistantUsage(
+          harness.query,
+          "sdk-edge-block",
+          "resume-block",
+          "done",
+          { input_tokens: 30 },
+          "resume-call",
+        );
+        emitSuccessResult(harness.query, "sdk-edge-block", "result-resumed", { input_tokens: 30 });
+        const completed = yield* observed.next("turn.completed");
+
+        assert.equal(completed.type, "turn.completed");
+        if (completed.type === "turn.completed") {
+          assert.equal(String(completed.turnId), String(turn.turnId));
+          assert.equal(completed.payload.state, "completed");
+          // The failed leg's work still belongs to this turn.
+          assert.equal(completed.payload.mainLoopTokens, 130);
+        }
+        const events = observed.events;
+        assert.equal(events.filter((event) => event.type === "turn.completed").length, 1);
+        assert.isFalse(events.some((event) => event.type === "runtime.error"));
+        assert.isFalse(
+          events.some(
+            (event) =>
+              event.type === "content.delta" && /Failed to authenticate/.test(event.payload.delta),
+          ),
+        );
+        assert.equal(harness.query.closeCalls, 0);
+        assert.isTrue(yield* adapter.hasSession(THREAD_ID));
+      }).pipe(
+        Effect.provideService(Random.Random, makeDeterministicRandomService()),
+        Effect.provide(harness.layer),
+      );
+    });
+
+    it.effect("fails the turn and restarts Claude when the retry also fails", () => {
+      const { refreshes, refreshClaudeCredential } = recordRefreshes();
+      const harness = makeHarness({ refreshClaudeCredential });
+      return Effect.gen(function* () {
+        const { adapter, observed, turn, nextPrompt } = yield* startInPlaceRetryTurn(harness);
+
+        emitExpiredLoginLeg(harness.query, 1);
+        assert.equal((yield* nextPrompt)?.isSynthetic, true);
+        emitExpiredLoginLeg(harness.query, 2);
+        const completed = yield* observed.next("turn.completed");
+        yield* observed.next("session.exited");
+
+        assert.equal(refreshes.length, 1);
+        assert.equal(completed.type, "turn.completed");
+        if (completed.type === "turn.completed") {
+          assert.equal(String(completed.turnId), String(turn.turnId));
+          assert.equal(completed.payload.state, "failed");
+          assert.equal(completed.payload.errorCode, "authentication_failed");
+          assert.equal(completed.payload.httpStatus, 401);
+          assert.match(completed.payload.errorMessage ?? "", /claude auth login --claudeai/);
+        }
+        // The final failure reads exactly as it did without the retry.
+        assert.equal(
+          observed.events.filter(
+            (event) =>
+              event.type === "content.delta" && /Failed to authenticate/.test(event.payload.delta),
+          ).length,
+          1,
+        );
+        assert.equal(harness.query.closeCalls, 1);
+        assert.isFalse(yield* adapter.hasSession(THREAD_ID));
+      }).pipe(
+        Effect.provideService(Random.Random, makeDeterministicRandomService()),
+        Effect.provide(harness.layer),
+      );
+    });
+
+    it.effect("settles the turn stopped while the login refreshes", () => {
+      let markRefreshStarted!: () => void;
+      const refreshStarted = new Promise<void>((resolve) => {
+        markRefreshStarted = resolve;
+      });
+      let refreshAborted = false;
+      const harness = makeHarness({
+        refreshClaudeCredential: ({ signal }) =>
+          new Promise<void>((_resolve, reject) => {
+            signal.addEventListener("abort", () => {
+              refreshAborted = true;
+              reject(signal.reason);
+            });
+            markRefreshStarted();
+          }),
+      });
+      return Effect.gen(function* () {
+        const { adapter, observed, turn, nextPrompt } = yield* startInPlaceRetryTurn(harness);
+
+        emitExpiredLoginLeg(harness.query, 1);
+        yield* Effect.promise(() => refreshStarted);
+        yield* adapter.interruptTurn(THREAD_ID, turn.turnId);
+        const completed = yield* observed.next("turn.completed");
+
+        assert.equal(completed.type, "turn.completed");
+        if (completed.type === "turn.completed") {
+          assert.equal(String(completed.turnId), String(turn.turnId));
+          assert.equal(completed.payload.state, "interrupted");
+        }
+        assert.isTrue(refreshAborted);
+        // The cancelled retry never re-prompts; the next prompt is the user's.
+        yield* adapter.sendTurn({ threadId: THREAD_ID, input: "next", attachments: [] });
+        assert.equal(promptText(yield* nextPrompt), "next");
+      }).pipe(
+        Effect.provideService(Random.Random, makeDeterministicRandomService()),
+        Effect.provide(harness.layer),
+      );
+    });
   });
 
   it.effect(
