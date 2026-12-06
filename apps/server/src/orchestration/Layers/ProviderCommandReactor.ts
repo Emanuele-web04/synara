@@ -141,6 +141,7 @@ import {
 import {
   activeSynaraManagedThreadGoal,
   buildGoalContinuationInput,
+  providerInjectedThreadGoal,
   providerGoalPromptOverheadChars,
   withProviderGoalPrompt,
 } from "../../provider/goalMode.ts";
@@ -3766,7 +3767,7 @@ const make = Effect.gen(function* () {
       .join("\n\n");
     const debugPromptOverheadChars = debugModePromptOverheadChars(input.interactionMode);
     const goalPromptOverheadChars = providerGoalPromptOverheadChars(
-      activeSynaraManagedThreadGoal(thread),
+      providerInjectedThreadGoal(thread),
     );
     const providerPromptOverheadChars = debugPromptOverheadChars + goalPromptOverheadChars;
     const computerInvocation =
@@ -3876,7 +3877,7 @@ const make = Effect.gen(function* () {
         : messageText;
       const composedSteerInput = withProviderThreadStatePrompts({
         interactionMode: input.interactionMode,
-        goal: activeSynaraManagedThreadGoal(thread),
+        goal: providerInjectedThreadGoal(thread),
         text: normalizeSkillMentionTextForProvider({
           provider: steerProvider,
           messageText: appendAppSnapPromptContext(
@@ -4173,7 +4174,7 @@ const make = Effect.gen(function* () {
       providerPromptOverheadChars > 0 &&
       withProviderThreadStatePrompts({
         interactionMode: input.interactionMode,
-        goal: activeSynaraManagedThreadGoal(thread),
+        goal: providerInjectedThreadGoal(thread),
         text: bootstrapBudgetMessageText,
       }).length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS
     ) {
@@ -4381,7 +4382,7 @@ const make = Effect.gen(function* () {
       const withMentionContext = `${composeProviderInput(bootstrap)}${mentionContextSuffix}`;
       const promptWithoutSkills = withProviderThreadStatePrompts({
         interactionMode: input.interactionMode,
-        goal: activeSynaraManagedThreadGoal(thread),
+        goal: providerInjectedThreadGoal(thread),
         text: withMentionContext,
       });
       const skillInlineText =
@@ -4410,7 +4411,7 @@ const make = Effect.gen(function* () {
       return toNonEmptyProviderInput(
         withProviderThreadStatePrompts({
           interactionMode: input.interactionMode,
-          goal: activeSynaraManagedThreadGoal(thread),
+          goal: providerInjectedThreadGoal(thread),
           text: normalizeSkillMentionTextForProvider({
             provider: selectedProvider as ProviderKind,
             messageText: appendAppSnapPromptContext(

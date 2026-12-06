@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   activeSynaraManagedThreadGoal,
   activeThreadGoal,
+  providerInjectedThreadGoal,
   providerGoalPromptOverheadChars,
   withProviderGoalPrompt,
 } from "./goalMode.ts";
@@ -65,9 +66,10 @@ describe("provider thread goal prompt", () => {
     };
 
     expect(activeThreadGoal(thread)).toBe("Ship the feature");
-    expect(activeSynaraManagedThreadGoal(thread)).toBeUndefined();
+    expect(activeSynaraManagedThreadGoal(thread)).toBe("Ship the feature");
+    expect(providerInjectedThreadGoal(thread)).toBeUndefined();
     expect(
-      activeSynaraManagedThreadGoal({
+      providerInjectedThreadGoal({
         ...thread,
         modelSelection: { provider: "codex" },
       }),

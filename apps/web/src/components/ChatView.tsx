@@ -6499,6 +6499,13 @@ export default function ChatView({
                   goalStartedAt={activeThread.goalStartedAt}
                   goalPausedAt={activeThread.goalPausedAt}
                   canPause={isServerThread}
+                  queued={activeThread.messages.some(
+                    (message) =>
+                      message.role === "user" &&
+                      message.dispatchMode === "queue" &&
+                      (message.turnId === undefined || message.turnId === null) &&
+                      message.text.trim() === `/goal ${activeThreadGoalText}`,
+                  )}
                   onEdit={editThreadGoalInComposer}
                   onSetPaused={async (paused) => {
                     await setThreadGoalPaused(paused);

@@ -36,6 +36,20 @@ export function usesProviderNativeThreadGoal(thread: {
 export function activeSynaraManagedThreadGoal(thread: {
   readonly goal?: string | undefined;
   readonly goalPausedAt?: string | null | undefined;
+}): string | undefined {
+  return activeThreadGoal(thread);
+}
+
+/**
+ * Goal text Synara must inject into provider input itself. Devin already
+ * receives the objective through its native `/goal` state, so injecting the
+ * provider-independent `<synara_goal>` copy would duplicate the same fence.
+ * Synara still uses the unpaused metadata above to orchestrate continuation
+ * and completion for Devin.
+ */
+export function providerInjectedThreadGoal(thread: {
+  readonly goal?: string | undefined;
+  readonly goalPausedAt?: string | null | undefined;
   readonly modelSelection?: { readonly provider?: string | undefined } | undefined;
 }): string | undefined {
   return usesProviderNativeThreadGoal(thread) ? undefined : activeThreadGoal(thread);
