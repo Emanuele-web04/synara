@@ -7738,23 +7738,25 @@ describe("ChatView transcript geometry (full app)", () => {
       // on browser fonts and render scheduling, this may exhaust the reserve.
       for (let chunk = 1; chunk <= 40; chunk += 1) {
         scheduleAt(560 + chunk * 33, () => {
-          syncActiveThread((thread) => ({
-            ...thread,
-            messages: [
-              ...thread.messages.filter((message) => message.id !== streamingId),
+          // Production streams text deltas into the active thread. Reprojecting
+          // the full workspace here adds unrelated work to every measured frame.
+          useStore.getState().applyOrchestrationEventsHotPath([
+            makeDomainEvent(
+              "thread.message-sent",
               {
-                id: streamingId,
-                role: "assistant" as const,
-                text: "Streaming response paragraph.\n\n".repeat(chunk),
+                threadId: THREAD_ID,
+                messageId: streamingId,
                 turnId: activeTurnId,
+                role: "assistant",
+                source: "native",
                 streaming: true,
-                source: "native" as const,
+                text: "Streaming response paragraph.\n\n",
                 createdAt: isoAt(1_320),
                 updatedAt: isoAt(1_320 + chunk),
               },
-            ],
-            updatedAt: isoAt(1_320 + chunk),
-          }));
+              { sequence: threadSync.snapshot().snapshotSequence + chunk },
+            ),
+          ]);
         });
       }
 
