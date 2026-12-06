@@ -568,11 +568,7 @@ function isLogOnlyPiWarning(activity: OrchestrationThreadActivity): boolean {
   return PI_UNSUPPORTED_UI_WARNING.test(asTrimmedString(asRecord(activity.payload)?.message) ?? "");
 }
 
-const WORK_LOG_DERIVATION_CACHE_LIMIT = 8;
-const TIMELINE_DERIVATION_CACHE_LIMIT = 8;
-
 interface CachedWorkLogDerivation {
-  readonly activities: ReadonlyArray<OrchestrationThreadActivity>;
   readonly latestTurnId: TurnId | undefined;
   readonly visibleTurnIds: ReadonlySet<TurnId | string> | undefined;
   readonly activeTurnId: TurnId | null | undefined;
@@ -584,7 +580,12 @@ interface CachedWorkLogDerivation {
   readonly result: WorkLogEntry[];
 }
 
-const workLogDerivationCache: CachedWorkLogDerivation[] = [];
+// Keyed weakly by the store's activity array: a thread keeps its derivation
+// while its detail stays in the store, and evicting the detail frees both.
+const workLogDerivationCache = new WeakMap<
+  ReadonlyArray<OrchestrationThreadActivity>,
+  CachedWorkLogDerivation
+>();
 
 function stringSetsEqual(
   left: ReadonlySet<string> | undefined,
@@ -617,25 +618,19 @@ export function deriveWorkLogEntries(
 ): WorkLogEntry[] {
   const translate = options.translate ?? t;
   const visibleTurnIds = options.visibleTurnIds;
-  for (let index = workLogDerivationCache.length - 1; index >= 0; index -= 1) {
-    const cached = workLogDerivationCache[index]!;
-    if (
-      cached.activities === activities &&
-      cached.latestTurnId === latestTurnId &&
-      cached.activeTurnId === options.activeTurnId &&
-      cached.activeTurnStartedAt === options.activeTurnStartedAt &&
-      cached.latestTurnState === options.latestTurnState &&
-      cached.latestTurnCompletedAt === options.latestTurnCompletedAt &&
-      cached.translate === translate &&
-      cached.keepMissingCheckpointNotices === options.keepMissingCheckpointNotices &&
-      stringSetsEqual(cached.visibleTurnIds, visibleTurnIds)
-    ) {
-      if (index !== workLogDerivationCache.length - 1) {
-        workLogDerivationCache.splice(index, 1);
-        workLogDerivationCache.push(cached);
-      }
-      return cached.result;
-    }
+  const cached = workLogDerivationCache.get(activities);
+  if (
+    cached &&
+    cached.latestTurnId === latestTurnId &&
+    cached.activeTurnId === options.activeTurnId &&
+    cached.activeTurnStartedAt === options.activeTurnStartedAt &&
+    cached.latestTurnState === options.latestTurnState &&
+    cached.latestTurnCompletedAt === options.latestTurnCompletedAt &&
+    cached.translate === translate &&
+    cached.keepMissingCheckpointNotices === options.keepMissingCheckpointNotices &&
+    stringSetsEqual(cached.visibleTurnIds, visibleTurnIds)
+  ) {
+    return cached.result;
   }
   const ordered = orderedActivities(activities);
   const entries = ordered
@@ -758,8 +753,7 @@ export function deriveWorkLogEntries(
     ...completions,
     ...deriveTurnFailureEntries(ordered, translate),
   ];
-  workLogDerivationCache.push({
-    activities,
+  workLogDerivationCache.set(activities, {
     latestTurnId,
     visibleTurnIds,
     activeTurnId: options.activeTurnId,
@@ -770,9 +764,6 @@ export function deriveWorkLogEntries(
     keepMissingCheckpointNotices: options.keepMissingCheckpointNotices,
     result,
   });
-  if (workLogDerivationCache.length > WORK_LOG_DERIVATION_CACHE_LIMIT) {
-    workLogDerivationCache.shift();
-  }
   return result;
 }
 
@@ -4497,14 +4488,14 @@ function coalesceMonitorTerminalNotices(entries: TimelineEntry[]): TimelineEntry
 }
 
 interface CachedTimelineDerivation {
-  readonly messages: ChatMessage[];
   readonly proposedPlans: ProposedPlan[];
   readonly workEntries: WorkLogEntry[];
   readonly suppressCoordinatorCheckins: boolean;
   readonly result: TimelineEntry[];
 }
 
-const timelineDerivationCache: CachedTimelineDerivation[] = [];
+// Keyed weakly by the store's message array, for the same lifetime as above.
+const timelineDerivationCache = new WeakMap<ChatMessage[], CachedTimelineDerivation>();
 
 export function deriveTimelineEntries(
   messages: ChatMessage[],
@@ -4513,20 +4504,14 @@ export function deriveTimelineEntries(
   options?: { readonly suppressCoordinatorCheckins?: boolean },
 ): TimelineEntry[] {
   const suppressCoordinatorCheckins = options?.suppressCoordinatorCheckins === true;
-  for (let index = timelineDerivationCache.length - 1; index >= 0; index -= 1) {
-    const cached = timelineDerivationCache[index]!;
-    if (
-      cached.messages === messages &&
-      cached.proposedPlans === proposedPlans &&
-      cached.workEntries === workEntries &&
-      cached.suppressCoordinatorCheckins === suppressCoordinatorCheckins
-    ) {
-      if (index !== timelineDerivationCache.length - 1) {
-        timelineDerivationCache.splice(index, 1);
-        timelineDerivationCache.push(cached);
-      }
-      return cached.result;
-    }
+  const cached = timelineDerivationCache.get(messages);
+  if (
+    cached &&
+    cached.proposedPlans === proposedPlans &&
+    cached.workEntries === workEntries &&
+    cached.suppressCoordinatorCheckins === suppressCoordinatorCheckins
+  ) {
+    return cached.result;
   }
   // Coordinator check-ins (automation-dispatched heartbeat/wake turns) never
   // render: the automation prompt row, its work/plan rows bound to the check-in
@@ -4701,15 +4686,11 @@ export function deriveTimelineEntries(
       ),
     ),
   );
-  timelineDerivationCache.push({
-    messages,
+  timelineDerivationCache.set(messages, {
     proposedPlans,
     workEntries,
     suppressCoordinatorCheckins,
     result,
   });
-  if (timelineDerivationCache.length > TIMELINE_DERIVATION_CACHE_LIMIT) {
-    timelineDerivationCache.shift();
-  }
   return result;
 }

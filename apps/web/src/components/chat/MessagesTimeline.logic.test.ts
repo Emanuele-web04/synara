@@ -3661,4 +3661,43 @@ describe("live tail claim", () => {
     });
     expect(rowsA2).toBe(rowsA1);
   });
+
+  it("keeps a derivation for every thread whose detail is still held", () => {
+    // The caches follow the input arrays, so nothing is dropped by a fixed
+    // capacity and nothing outlives the thread detail that owns those arrays.
+    const threads = Array.from({ length: 12 }, (_, index) => {
+      const messages: ChatMessage[] = [
+        {
+          id: MessageId.makeUnsafe(`held-${index}`),
+          role: "user",
+          text: `Thread ${index}`,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          streaming: false,
+        },
+      ];
+      const activities: OrchestrationThreadActivity[] = [];
+      const proposedPlans: [] = [];
+      const work = deriveWorkLogEntries(activities, undefined);
+      const timeline = deriveTimelineEntries(messages, proposedPlans, work);
+      const rowsInput = {
+        timelineEntries: timeline,
+        isWorking: false,
+        worktreeSetup: null,
+        worktreeSetupOpen: false,
+        activeTurnStartedAt: null,
+        turnDiffSummaryByAssistantMessageId: new Map<MessageId, TurnDiffSummary>(),
+        revertTurnCountByUserMessageId: new Map<MessageId, number>(),
+      };
+      const rows = deriveMessagesTimelineRows(rowsInput);
+      return { messages, activities, proposedPlans, work, timeline, rowsInput, rows };
+    });
+
+    for (const thread of threads) {
+      expect(deriveWorkLogEntries(thread.activities, undefined)).toBe(thread.work);
+      expect(deriveTimelineEntries(thread.messages, thread.proposedPlans, thread.work)).toBe(
+        thread.timeline,
+      );
+      expect(deriveMessagesTimelineRows({ ...thread.rowsInput })).toBe(thread.rows);
+    }
+  });
 });

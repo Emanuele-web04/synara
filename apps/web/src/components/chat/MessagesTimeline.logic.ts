@@ -1250,8 +1250,6 @@ const groupedEntriesEqual = (
   right: ReadonlyArray<WorkLogEntry>,
 ) => left.length === right.length && left.every((entry, index) => entry === right[index]);
 
-const TIMELINE_ROWS_DERIVATION_CACHE_LIMIT = 8;
-
 type DeriveMessagesTimelineRowsInput = {
   timelineEntries: ReadonlyArray<TimelineEntry>;
   isWorking: boolean;
@@ -1276,7 +1274,12 @@ interface CachedTimelineRowsDerivation {
   readonly result: MessagesTimelineRow[];
 }
 
-const timelineRowsDerivationCache: CachedTimelineRowsDerivation[] = [];
+// Keyed weakly by the derived timeline entries, so rows live exactly as long
+// as the thread detail they were built from.
+const timelineRowsDerivationCache = new WeakMap<
+  ReadonlyArray<TimelineEntry>,
+  CachedTimelineRowsDerivation
+>();
 
 function mapsSameOrBothEmpty<K, V>(
   left: ReadonlyMap<K, V> | undefined,
@@ -1317,10 +1320,7 @@ function rememberTimelineRowsDerivation(
   input: DeriveMessagesTimelineRowsInput,
   result: MessagesTimelineRow[],
 ): MessagesTimelineRow[] {
-  timelineRowsDerivationCache.push({ input, result });
-  if (timelineRowsDerivationCache.length > TIMELINE_ROWS_DERIVATION_CACHE_LIMIT) {
-    timelineRowsDerivationCache.shift();
-  }
+  timelineRowsDerivationCache.set(input.timelineEntries, { input, result });
   return result;
 }
 
@@ -1330,15 +1330,9 @@ function rememberTimelineRowsDerivation(
 export function deriveMessagesTimelineRows(
   input: DeriveMessagesTimelineRowsInput,
 ): MessagesTimelineRow[] {
-  for (let index = timelineRowsDerivationCache.length - 1; index >= 0; index -= 1) {
-    const cached = timelineRowsDerivationCache[index]!;
-    if (sameTimelineRowsInput(cached.input, input)) {
-      if (index !== timelineRowsDerivationCache.length - 1) {
-        timelineRowsDerivationCache.splice(index, 1);
-        timelineRowsDerivationCache.push(cached);
-      }
-      return cached.result;
-    }
+  const cached = timelineRowsDerivationCache.get(input.timelineEntries);
+  if (cached && sameTimelineRowsInput(cached.input, input)) {
+    return cached.result;
   }
   const nextRows: MessagesTimelineRow[] = [];
   const embeddedVisualOwners =
