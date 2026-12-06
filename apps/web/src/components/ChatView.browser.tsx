@@ -5353,6 +5353,140 @@ describe("ChatView transcript geometry (full app)", () => {
     }
   });
 
+  it("hides and reopens a pending question without answering it", async () => {
+    const requestId = ApprovalRequestId.makeUnsafe("question-hide");
+    const lifecycleGeneration = "hide-generation";
+    const requestKey = pendingRequestInstanceKey(requestId, lifecycleGeneration);
+    const question = {
+      id: "question",
+      header: "Question 1",
+      // Provider-authored RTL text: the card and the hidden capsule must both resolve
+      // direction from the content, not from the app's LTR shell.
+      question: "في أي اتجاه يجب أن تسير الهجرة؟",
+      multiSelect: true,
+      options: [
+        { label: "Choice 1", description: "Forward" },
+        { label: "Choice 2", description: "Backward" },
+      ],
+    };
+    const snapshot = createSnapshotForTargetUser({
+      targetMessageId: MessageId.makeUnsafe("msg-question-hide"),
+      targetText: "Plan the migration",
+    });
+    const thread = snapshot.threads[0]!;
+    const pendingThread = {
+      ...thread,
+      activities: [
+        {
+          id: EventId.makeUnsafe("question-hide-request"),
+          createdAt: NOW_ISO,
+          kind: "user-input.requested",
+          summary: "Questions",
+          tone: "info" as const,
+          turnId: null,
+          sequence: 900,
+          payload: { requestId, lifecycleGeneration, questions: [question] },
+        },
+      ],
+      pendingInteractions: [
+        {
+          interactionKind: "userInput" as const,
+          requestId,
+          threadId: thread.id,
+          turnId: null,
+          lifecycleGeneration,
+          status: "pending" as const,
+          decision: null,
+          responseCommandId: null,
+          responseRequestedAt: null,
+          createdAt: NOW_ISO,
+          resolvedAt: null,
+        },
+      ],
+    };
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: { ...snapshot, threads: [pendingThread] },
+    });
+    const previousNativeApi = window.nativeApi;
+    const api = readNativeApi()!;
+    const dispatchCommand = vi.fn(async () => ({
+      sequence: fixture.snapshot.snapshotSequence,
+    }));
+    Object.defineProperty(window, "nativeApi", {
+      configurable: true,
+      value: { ...api, orchestration: { ...api.orchestration, dispatchCommand } },
+    });
+    try {
+      setThreadDetailResumeCursor(THREAD_ID, snapshot.snapshotSequence);
+      await expect.element(page.getByText(question.question)).toBeVisible();
+      expect(getComputedStyle(page.getByText(question.question).element()).direction).toBe("rtl");
+      await page.getByRole("button", { name: /Choice 1/ }).click();
+      const draftAnswers = () =>
+        useComposerDraftStore.getState().draftsByThreadId[THREAD_ID]?.pendingUserInputDrafts?.[
+          requestKey
+        ]?.answers;
+      await vi.waitFor(() =>
+        expect(draftAnswers()).toEqual({
+          question: { customAnswer: "", selectedOptionLabels: ["Choice 1"] },
+        }),
+      );
+
+      await page.getByRole("button", { name: "Hide question" }).click();
+      // The card leaves the composer overlay, but the request stays pending and the
+      // picked answer stays in the composer draft.
+      await expect
+        .element(page.getByRole("button", { name: "Hide question" }))
+        .not.toBeInTheDocument();
+      await expect.element(page.getByRole("button", { name: /Choice 1/ })).not.toBeInTheDocument();
+      await expect.element(page.getByRole("button", { name: "Show question" })).toBeVisible();
+      // The capsule keeps the app's LTR chrome while its label follows the Arabic
+      // question, so the truncation ellipsis lands on the label's logical end.
+      const capsule = page.getByTestId("composer-pending-question-capsule").element();
+      expect(getComputedStyle(capsule).direction).toBe("ltr");
+      expect(getComputedStyle(capsule.querySelector('span[dir="auto"]')!).direction).toBe("rtl");
+      expect(capsule.textContent).toContain(question.question);
+      expect(dispatchCommand).not.toHaveBeenCalled();
+      expect(draftAnswers()).toEqual({
+        question: { customAnswer: "", selectedOptionLabels: ["Choice 1"] },
+      });
+
+      await page.getByRole("button", { name: "Show question" }).click();
+      await expect.element(page.getByText(question.question)).toBeVisible();
+      await expect
+        .element(page.getByRole("button", { name: /Choice 1/ }))
+        .toHaveAttribute("aria-pressed", "true");
+      expect(draftAnswers()).toEqual({
+        question: { customAnswer: "", selectedOptionLabels: ["Choice 1"] },
+      });
+
+      // A typed custom answer replaces the option selection in the same draft, and it
+      // must also survive another hide and reopen.
+      const editor = await waitForComposerEditor();
+      await userEvent.click(editor);
+      await userEvent.keyboard("Custom answer");
+      await vi.waitFor(() =>
+        expect(draftAnswers()).toEqual({ question: { customAnswer: "Custom answer" } }),
+      );
+      await page.getByRole("button", { name: "Hide question" }).click();
+      await expect.element(page.getByRole("button", { name: "Show question" })).toBeVisible();
+      expect(editor.textContent).toContain("Custom answer");
+      expect(draftAnswers()).toEqual({ question: { customAnswer: "Custom answer" } });
+      await page.getByRole("button", { name: "Show question" }).click();
+      await expect.element(page.getByText(question.question)).toBeVisible();
+      expect(editor.textContent).toContain("Custom answer");
+      expect(dispatchCommand).not.toHaveBeenCalled();
+    } finally {
+      if (previousNativeApi)
+        Object.defineProperty(window, "nativeApi", {
+          configurable: true,
+          value: previousNativeApi,
+        });
+      else Reflect.deleteProperty(window, "nativeApi");
+      await mounted.cleanup();
+    }
+  });
+
   describe("provider handoff destination", () => {
     const withClaudeReady = (nextFixture: TestFixture) => {
       const providers: ServerConfig["providers"] = [
