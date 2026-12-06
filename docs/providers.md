@@ -532,6 +532,11 @@ large Synara tools such as `synara_create_threads` can be left out. Antigravity 
 also get `synara_find_tools`, which returns any Synara tool's schema, and `synara_call_tool`,
 which calls it by name with the same permission and approval checks as a direct call.
 
+Antigravity file edits (`edit_file`, `write_file`) show a line-numbered diff once they finish.
+Synara places the change by reading the edited file, and only reads files inside the session's
+folders. When the change cannot be placed, for example in agy's own files under `~/.gemini`,
+the row says "Diff unavailable"; the turn's checkpoint diff still covers project files.
+
 If a prompt fails with `ACP connection closed`, check the Antigravity CLI log for the same time.
 For a transport failure during a prompt, the local Synara server log records
 `antigravity.acp.prompt_transport_failed` with the available bytes on the Antigravity profile volume,
