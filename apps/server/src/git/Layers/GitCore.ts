@@ -415,6 +415,27 @@ function parseRecentCommitLines(stdout: string): ReadonlyArray<GitRecentCommit> 
 /** Git modes whose HEAD entry is a blob: a regular file or a symlink. */
 const HEAD_BLOB_MODES = new Set(["100644", "100755", "120000"]);
 
+type WorkingTreeEntryKind = "absent" | "blocked" | "directory" | "file";
+
+/**
+ * Classify the working-tree entry at `filePath`. `blocked` means a parent path
+ * is a file, so `lstat` reports ENOTDIR and the path itself cannot exist.
+ */
+async function readWorkingTreeEntryKind(
+  cwd: string,
+  filePath: string,
+): Promise<WorkingTreeEntryKind> {
+  try {
+    const stat = await nodeFs.lstat(nodePath.join(cwd, filePath));
+    return stat.isDirectory() ? "directory" : "file";
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return "absent";
+    if (code === "ENOTDIR") return "blocked";
+    throw error;
+  }
+}
+
 /** The file mode of the first `git ls-tree -z` entry, or undefined when empty. */
 function parseTreeEntryMode(stdout: string): string | undefined {
   const entry = stdout.split("\0")[0];
@@ -5373,6 +5394,18 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           { allowNonZeroExit: true },
         ).pipe(Effect.map((result) => result.code === 0));
 
+        const readEntryKind = (filePath: string) =>
+          Effect.tryPromise({
+            try: () => readWorkingTreeEntryKind(cwd, filePath),
+            catch: (cause) =>
+              createGitCommandError(
+                "GitCore.discardFiles.entryKind",
+                cwd,
+                ["lstat"],
+                String(cause),
+              ),
+          });
+
         const stagedRenames = headExists
           ? parseStagedRenameSources(
               yield* runGitStdout("GitCore.discardFiles.stagedRenames", cwd, [
@@ -5426,6 +5459,20 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
               "--",
               literal,
             ];
+            // The recursive restore needs a directory (the checkout) or nothing at
+            // the path. A regular file or a blocking parent file would fail after
+            // the repository was touched, so refuse before changing anything.
+            const entryKind = yield* readEntryKind(filePath);
+            if (entryKind === "file" || entryKind === "blocked") {
+              return yield* Effect.fail(
+                createGitCommandError(
+                  "GitCore.discardFiles.restoreSubmodule",
+                  cwd,
+                  restoreArgs,
+                  `Cannot restore submodule "${filePath}" over a non-directory entry. Remove or move it first, then retry.`,
+                ),
+              );
+            }
             // The recursive restore reads the submodule mapping from the working
             // `.gitmodules`; without that entry it leaves the checkout empty. Read
             // the index blob too, because a staged `.gitmodules` deletion removes
@@ -5492,45 +5539,30 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           }
 
           if (headMode !== undefined && HEAD_BLOB_MODES.has(headMode)) {
-            // `git restore` deletes a working-tree directory when the tracked path
-            // is a file, which silently discards everything inside it. Refuse so
-            // the caller removes or moves the directory before retrying.
-            const isDirectory = yield* Effect.tryPromise({
-              try: () =>
-                nodeFs.lstat(nodePath.join(cwd, filePath)).then(
-                  (stat) => stat.isDirectory(),
-                  (error: NodeJS.ErrnoException) => {
-                    if (error.code === "ENOENT" || error.code === "ENOTDIR") return false;
-                    throw error;
-                  },
-                ),
-              catch: (cause) =>
-                createGitCommandError(
-                  "GitCore.discardFiles.restore",
-                  cwd,
-                  ["restore", "--source=HEAD", "--staged", "--worktree", "--", literal],
-                  String(cause),
-                ),
-            });
-            if (isDirectory) {
-              return yield* Effect.fail(
-                createGitCommandError(
-                  "GitCore.discardFiles.restore",
-                  cwd,
-                  ["restore", "--source=HEAD", "--staged", "--worktree", "--", literal],
-                  `Cannot restore file "${filePath}" over a directory. Remove or move the directory first, then retry.`,
-                ),
-              );
-            }
-            // Restore both the index and the working tree to HEAD.
-            yield* runGit("GitCore.discardFiles.restore", cwd, [
+            // `git restore` deletes a working-tree directory, or a file that
+            // blocks a parent component of the tracked path, when the tracked
+            // path is a file. That silently discards whatever it holds; refuse
+            // so the caller moves or removes the entry before retrying.
+            const restoreArgs = [
               "restore",
               "--source=HEAD",
               "--staged",
               "--worktree",
               "--",
               literal,
-            ]);
+            ];
+            const entryKind = yield* readEntryKind(filePath);
+            if (entryKind === "directory" || entryKind === "blocked") {
+              const detail =
+                entryKind === "directory"
+                  ? `Cannot restore file "${filePath}" over a directory. Remove or move the directory first, then retry.`
+                  : `Cannot restore file "${filePath}" because a parent path is a file. Remove or move it first, then retry.`;
+              return yield* Effect.fail(
+                createGitCommandError("GitCore.discardFiles.restore", cwd, restoreArgs, detail),
+              );
+            }
+            // Restore both the index and the working tree to HEAD.
+            yield* runGit("GitCore.discardFiles.restore", cwd, restoreArgs);
             continue;
           }
 
@@ -5555,12 +5587,21 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
                 : ["rm", "--cached", "-q", "-f", "--", literal],
             );
           }
-          // A gitlink's checkout is a nested repository, which a single `-f` clean
-          // skips; the second `-f` is required to remove it. `-x` also removes a
-          // path the user force-added while an ignore rule matches it; the explicit
-          // literal pathspec restricts the clean to the selected path.
+          // A gitlink's checkout and an untracked path can hold a nested
+          // repository, which a single `-f` clean skips; the second `-f` is
+          // required to remove it. `-x` also removes a path the user force-added
+          // while an ignore rule matches it; the explicit literal pathspec
+          // restricts the clean to the selected path.
           const cleanArgs = ["clean", "-q", "-f", "-x"];
-          if (exactIndexMode === "160000") cleanArgs.push("-f");
+          if (exactIndexMode === undefined || exactIndexMode === "160000") cleanArgs.push("-f");
+
+          if (exactIndexMode !== undefined && exactIndexMode !== "160000") {
+            // An index-only blob is untracked after the reset. A directory or a
+            // blocking parent file holds content the index never tracked, so
+            // leave it in place instead of cleaning it away.
+            const entryKind = yield* readEntryKind(filePath);
+            if (entryKind === "directory" || entryKind === "blocked") continue;
+          }
           yield* runGit("GitCore.discardFiles.removeUntracked", cwd, [...cleanArgs, "--", literal]);
         }
       });

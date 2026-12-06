@@ -6358,6 +6358,73 @@ it.layer(TestLayer)("git integration", (it) => {
       }),
     );
 
+    it.effect("refuses to restore a nested file over a file at its parent", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* initRepoWithCommit(tmp);
+        const core = yield* GitCore;
+
+        yield* Effect.promise(() => fs.mkdir(path.join(tmp, "a"), { recursive: true }));
+        yield* writeTextFile(path.join(tmp, "a", "b"), "tracked\n");
+        yield* git(tmp, ["add", "a/b"]);
+        yield* git(tmp, ["commit", "-m", "add nested file"]);
+        // A file at the parent makes `lstat("a/b")` fail with ENOTDIR; a restore
+        // would replace the parent file with a directory.
+        yield* Effect.promise(() => fs.rm(path.join(tmp, "a"), { recursive: true }));
+        yield* writeTextFile(path.join(tmp, "a"), "untracked parent\n");
+
+        const failed = yield* Effect.exit(core.discardFiles(tmp, ["a/b"]));
+
+        expect(Exit.isFailure(failed)).toBe(true);
+        expect(yield* readTextFile(path.join(tmp, "a"))).toBe("untracked parent\n");
+      }),
+    );
+
+    it.effect("keeps a directory when discarding an index-only file at its path", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* initRepoWithCommit(tmp);
+        const core = yield* GitCore;
+
+        yield* writeTextFile(path.join(tmp, "docs"), "staged\n");
+        yield* git(tmp, ["add", "docs"]);
+        // Replace the staged file with a directory before discarding it.
+        yield* Effect.promise(() => fs.rm(path.join(tmp, "docs")));
+        yield* Effect.promise(() => fs.mkdir(path.join(tmp, "docs")));
+        yield* writeTextFile(path.join(tmp, "docs", "notes.md"), "notes\n");
+
+        yield* core.discardFiles(tmp, ["docs"]);
+
+        expect(yield* git(tmp, ["ls-files", "--", "docs"])).toBe("");
+        expect(yield* readTextFile(path.join(tmp, "docs", "notes.md"))).toBe("notes\n");
+      }),
+    );
+
+    it.effect("refuses to discard a submodule whose path is a regular file", () =>
+      Effect.gen(function* () {
+        const superRepo = yield* makeTmpDir();
+        const sub = yield* makeTmpDir();
+        yield* initRepoWithCommit(superRepo);
+        yield* initRepoWithCommit(sub);
+
+        const added = yield* Effect.exit(
+          git(superRepo, ["-c", "protocol.file.allow=always", "submodule", "add", sub, "sub"]),
+        );
+        expect(Exit.isSuccess(added)).toBe(true);
+        yield* git(superRepo, ["commit", "-m", "add submodule"]);
+
+        const module = path.join(superRepo, "sub");
+        yield* Effect.promise(() => fs.rm(module, { recursive: true }));
+        yield* writeTextFile(module, "not a submodule\n");
+
+        const core = yield* GitCore;
+        const failed = yield* Effect.exit(core.discardFiles(superRepo, ["sub"]));
+
+        expect(Exit.isFailure(failed)).toBe(true);
+        expect(yield* readTextFile(module)).toBe("not a submodule\n");
+      }),
+    );
+
     it.effect("restores a submodule checkout to the recorded commit", () =>
       Effect.gen(function* () {
         const superRepo = yield* makeTmpDir();
