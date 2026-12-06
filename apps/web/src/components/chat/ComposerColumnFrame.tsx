@@ -44,7 +44,9 @@ export const ComposerColumnFrame = function ComposerColumnFrame({
 }: ComposerColumnFrameProps) {
   return (
     <ComposerColumnFrameContext.Provider value={true}>
-      <div className={cn(COMPOSER_COLUMN_FRAME_CLASS_NAME, className)}>{children}</div>
+      <div data-chat-composer-column="" className={cn(COMPOSER_COLUMN_FRAME_CLASS_NAME, className)}>
+        {children}
+      </div>
     </ComposerColumnFrameContext.Provider>
   );
 };

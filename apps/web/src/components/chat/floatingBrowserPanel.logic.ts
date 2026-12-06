@@ -288,16 +288,39 @@ export function floatingBrowserResizeCursor(edge: FloatingBrowserResizeEdge): st
   return "nwse-resize";
 }
 
-/**
- * How far the floating card's host must stop above the pane's bottom edge so the card (kept
- * one margin inside the host) never covers the composer. Zero when there is no composer.
- */
-export function floatingBrowserComposerClearancePx(input: {
-  paneBottom: number;
-  composerTop: number | null;
-}): number {
-  if (input.composerTop === null || !Number.isFinite(input.composerTop)) return 0;
-  return Math.max(0, Math.round(input.paneBottom - input.composerTop));
+export type FloatingBrowserComposerBounds = Pick<
+  DOMRectReadOnly,
+  "left" | "right" | "top" | "bottom"
+>;
+
+/** Keep the browser and its resize handles clear of the composer column. */
+export function placeFloatingBrowserPanelRect(
+  rect: FloatingBrowserPanelRect,
+  host: FloatingBrowserPanelHostSize,
+  composer: FloatingBrowserComposerBounds | null,
+): FloatingBrowserPanelRect {
+  const panel = clampFloatingBrowserPanelRect(rect, host);
+  const margin = FLOATING_BROWSER_PANEL_MARGIN_PX;
+  if (
+    !composer ||
+    panel.left + panel.width <= composer.left - margin ||
+    panel.left >= composer.right + margin ||
+    panel.top + panel.height <= composer.top - margin ||
+    panel.top >= composer.bottom + margin
+  ) {
+    return panel;
+  }
+
+  const above = Math.floor(composer.top - margin - panel.height);
+  if (above >= margin) return { ...panel, top: above };
+  const below = Math.ceil(composer.bottom + margin);
+  if (below + panel.height <= host.height - margin) return { ...panel, top: below };
+
+  // On a very short pane, shrink above the composer or hide until the pane has room.
+  const availableHeight = Math.floor(composer.top);
+  return availableHeight > 2 * margin
+    ? clampFloatingBrowserPanelRect(panel, { width: host.width, height: availableHeight })
+    : { ...panel, width: 0, height: 0 };
 }
 
 export const FLOATING_BROWSER_DRAG_THRESHOLD_PX = 4;
