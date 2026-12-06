@@ -234,6 +234,58 @@ describe("getRenderablePatch exact header paths", () => {
     expect(resolveFileDiffPath(file)).toBe("b/new.txt ");
     expect(resolveFileDiffPrevPath(file)).toBe("b/old.txt ");
   });
+
+  // Mode-only and binary changes have no content hunk, so git emits no
+  // `---` / `+++` lines; the `diff --git` header is the only path source.
+  it("recovers a mode-only change's path from the diff header", () => {
+    const patch = ["diff --git a/mode  b/mode ", "old mode 100644", "new mode 100755"].join("\n");
+
+    const renderable = getRenderablePatch(patch, "exact-path:mode-only");
+    expect(renderable?.kind).toBe("files");
+    if (renderable?.kind !== "files") return;
+
+    expect(renderable.files).toHaveLength(1);
+    expect(resolveFileDiffPath(renderable.files[0]!)).toBe("mode ");
+  });
+
+  it("recovers a binary change's path from the diff header", () => {
+    const patch = [
+      "diff --git a/bin  b/bin ",
+      "index 0f49c4a..28bdb9b 100644",
+      "Binary files a/bin  and b/bin  differ",
+    ].join("\n");
+
+    const renderable = getRenderablePatch(patch, "exact-path:binary");
+    expect(renderable?.kind).toBe("files");
+    if (renderable?.kind !== "files") return;
+
+    expect(renderable.files).toHaveLength(1);
+    expect(resolveFileDiffPath(renderable.files[0]!)).toBe("bin ");
+  });
+
+  it("recovers an empty new file's trailing space from its header lines", () => {
+    // The empty file stays first so the `---` / `+++` TAB terminator survives whole-patch trim.
+    const patch = [
+      "diff --git a/empty  b/empty ",
+      "new file mode 100644",
+      "index 0000000..e69de29",
+      "--- a/empty \t",
+      "+++ b/empty \t",
+      "diff --git a/z.ts b/z.ts",
+      "index 1111111..2222222 100644",
+      "--- a/z.ts",
+      "+++ b/z.ts",
+      "@@ -1 +1 @@",
+      "-old",
+      "+new",
+    ].join("\n");
+
+    const renderable = getRenderablePatch(patch, "exact-path:empty-new");
+    expect(renderable?.kind).toBe("files");
+    if (renderable?.kind !== "files") return;
+
+    expect(renderable.files.map((file) => resolveFileDiffPath(file))).toEqual(["empty ", "z.ts"]);
+  });
 });
 
 describe("quoted non-ASCII header paths", () => {

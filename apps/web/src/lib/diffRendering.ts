@@ -340,6 +340,34 @@ function readHeaderPath(value: string, prefix?: "a/" | "b/"): string | undefined
 }
 
 /**
+ * Read both sides of a `diff --git` header. It is the only place a mode-only or
+ * binary change carries its path: git emits no `---` / `+++` lines when there is
+ * no content hunk, and the parser then reports the path with its trailing space
+ * trimmed.
+ */
+function readDiffHeaderPaths(line: string): {
+  oldPath: string | undefined;
+  newPath: string | undefined;
+} {
+  const rest = line.slice("diff --git ".length);
+  // Quoted form: `diff --git "a/old" "b/new"`. Each half is C-quoted on its own.
+  const quotedSeparator = rest.startsWith('"') ? rest.indexOf('" "') : -1;
+  if (quotedSeparator !== -1) {
+    return {
+      oldPath: readHeaderPath(rest.slice(0, quotedSeparator + 1), "a/"),
+      newPath: readHeaderPath(rest.slice(quotedSeparator + 2), "b/"),
+    };
+  }
+  // Unquoted form: split at the space before the new side's `b/` prefix.
+  const separator = rest.indexOf(" b/");
+  if (separator === -1) return { oldPath: undefined, newPath: undefined };
+  return {
+    oldPath: readHeaderPath(rest.slice(0, separator), "a/"),
+    newPath: readHeaderPath(rest.slice(separator + 1), "b/"),
+  };
+}
+
+/**
  * `parsePatchFiles` trims the path it reads from an unquoted `---` / `+++` header,
  * which drops a significant trailing space from a real file name (`notes `), and it
  * leaves git's C-style quoting in place. Recover the exact bytes from the raw
@@ -353,14 +381,26 @@ function recoverSegmentPaths(segment: string): {
   let newPath: string | undefined;
   let renameFrom: string | undefined;
   let renameTo: string | undefined;
+  let diffHeader: string | undefined;
   for (const line of segment.split("\n")) {
     // Header lines only: a removed line such as `--- drop legacy index` inside a
     // hunk must not be mistaken for a file header.
     if (line.startsWith("@@")) break;
-    if (line.startsWith("--- ")) oldPath ??= readHeaderPath(line.slice(4), "a/");
+    if (line.startsWith("diff --git ")) diffHeader ??= line;
+    else if (line.startsWith("--- ")) oldPath ??= readHeaderPath(line.slice(4), "a/");
     else if (line.startsWith("+++ ")) newPath ??= readHeaderPath(line.slice(4), "b/");
     else if (line.startsWith("rename from ")) renameFrom ??= readHeaderPath(line.slice(12));
     else if (line.startsWith("rename to ")) renameTo ??= readHeaderPath(line.slice(10));
+  }
+  if (oldPath === undefined && newPath === undefined && diffHeader !== undefined) {
+    const recovered = readDiffHeaderPaths(diffHeader);
+    // Mode-only and binary changes name the same path on both sides; a different
+    // split means the header is ambiguous, so keep the parser's name instead of
+    // inventing a path.
+    if (recovered.oldPath !== undefined && recovered.oldPath === recovered.newPath) {
+      oldPath = recovered.oldPath;
+      newPath = recovered.newPath;
+    }
   }
   return { oldPath: oldPath ?? renameFrom, newPath: newPath ?? renameTo };
 }
