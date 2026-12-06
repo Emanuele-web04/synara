@@ -1,4 +1,6 @@
 @import "tailwindcss";
+/* Liquid-glass tokens + primitives (fill, refraction, edge, specular, depth). */
+@import "./styles/liquidGlass.css";
 /* profile-ui renders with Tailwind classes but lives outside this app's
    auto-detected content — without this, its responsive/variant classes
    (lg:grid-cols-5, …) are never generated and layouts silently degrade. */
@@ -4303,4 +4305,92 @@ diffs-container {
 :root:not(.dark) [data-empty-chat-backdrop-host] [data-empty-chat-backdrop-quiet],
 :root:not(.dark) [data-empty-chat-backdrop-host] [data-empty-chat-backdrop-quiet] * {
   color: color-mix(in oklab, var(--foreground) 35%, black);
+}
+
+/* ─── Liquid glass adoption ──────────────────────────────────────────────────────
+   The material is defined once in styles/liquidGlass.css (tokens + `.lg-glass*`
+   primitives). This block is where the shell's existing surfaces take it: the composer,
+   its stacked rail, the sidebar, the rail chrome, and the transcript's own raised cards.
+   Unlayered on purpose, so it can refine element rules declared earlier in this file. */
+
+/* The composer is the material's reference surface: a dense pane (88% – up from 55%,
+   which let dark transcript content drag the typed line under WCAG AA), a 40px
+   refraction blur, and the lit rim. Sidebar-only glass keeps its denser native-window
+   variant, declared above. */
+:root {
+  --composer-glass-opacity: 88%;
+  --composer-glass-stacked-opacity: 72%;
+  --composer-glass-filter: blur(var(--lg-blur-raised)) saturate(var(--lg-saturate))
+    brightness(var(--lg-brightness));
+}
+
+.chat-composer-surface,
+.chat-composer-stacked-top {
+  background-image: var(--lg-specular);
+  box-shadow:
+    var(--lg-depth-raised),
+    inset 0 1px 0 var(--lg-edge-top),
+    inset 1px 0 0 var(--lg-edge-side),
+    inset -1px 0 0 var(--lg-edge-side),
+    inset 0 -1px 0 var(--lg-edge-bottom);
+}
+
+/* Floating overlays keep their fill pipeline (`--app-overlay-surface`), so the sheen is
+   layered on separately from the shared `background` shorthand above. */
+:is(.app-popup-surface, .composer-picker-menu-surface):is(.lg-glass, .lg-glass--overlay) {
+  background-image: var(--lg-specular);
+}
+
+/* Sidebar: a lit inner edge along the panel, so the panel reads as one pane of glass
+   against the route instead of a flat fill. Its own material is untouched. */
+[data-slot="sidebar-inner"] {
+  box-shadow:
+    inset 0 1px 0 var(--lg-edge-top),
+    inset 1px 0 0 var(--lg-edge-side),
+    inset 0 -1px 0 var(--lg-edge-bottom);
+}
+
+/* Rail layout: the thread panel is the block's left end, so it takes the full glass
+   chrome (depth + rim) on top of its own tone. */
+[data-sidebar-layout="rail"] .app-rail-panel {
+  box-shadow:
+    var(--lg-depth-raised),
+    inset 0 1px 0 var(--lg-edge-top),
+    inset 1px 0 0 var(--lg-edge-side),
+    inset 0 -1px 0 var(--lg-edge-bottom);
+}
+
+/* Docked raised panels (Environment, Library, command menu) carry the denser pane fill and
+   the same rim, so a card that floats over the transcript reads as the material's sibling
+   rather than a second visual language. Whole-window glass keeps its raised tint rule. */
+.chat-raised-panel-surface {
+  background: var(--lg-fill-panel);
+}
+
+:root[data-window-translucency="window"] .chat-raised-panel-surface {
+  background: var(--app-glass-raised-surface);
+}
+
+/* Sent-message bubbles and inline source chips catch the same light as the surfaces they
+   sit between. */
+[data-chat-find-document-id] {
+  background-image: var(--lg-specular);
+}
+
+/* Reduced transparency / no backdrop-filter: the material is already opaque by token, and
+   the composer's own filter knob has to stop too. */
+@media (prefers-reduced-transparency: reduce) {
+  .chat-composer-surface::before,
+  .chat-composer-stacked-top::before {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .chat-composer-surface::before,
+  .chat-composer-stacked-top::before {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
 }

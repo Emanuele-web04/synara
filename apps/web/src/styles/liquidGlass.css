@@ -1,0 +1,263 @@
+/*
+ * FILE: styles/liquidGlass.css
+ * Purpose: The liquid-glass material — tokens plus the class primitives every glass
+ *          surface in the app is built from (fill, refraction blur, edge highlight,
+ *          specular sheen, depth). Adopted by the composer, popups, the sidebar, and
+ *          the rail chrome (see the "Liquid glass adoption" block in index.css).
+ * Layer: Web visual tokens + primitives
+ *
+ * Material anatomy, bottom to top:
+ *   1. refraction   `--lg-blur-*` backdrop filter on a `::before` (never on the element:
+ *                   `backdrop-filter` creates a containing block and would clip anchored
+ *                   pickers and popovers).
+ *   2. fill         `--lg-fill-*` translucent tint, dense enough for AA text (see the
+ *                   contrast guardrail in liquidGlass.contrast.test.ts).
+ *   3. specular     `--lg-specular` one-pass gradient baked into `background-image`; no
+ *                   extra layer, no animation, so streaming and scrolling never pay for it.
+ *   4. edge         `--lg-edge-*` inset top/side/bottom hairlines that read as the lit rim
+ *                   of a glass slab.
+ *   5. depth        `--lg-depth-*` layered ambient + contact shadow.
+ *
+ * Accessibility contract:
+ *   - `prefers-reduced-transparency: reduce` → every fill goes opaque, every blur to 0.
+ *   - `prefers-reduced-motion: reduce` → the material's transitions are removed.
+ *   - no `backdrop-filter` (Firefox today, older Safari) → opaque fills, highlight kept.
+ */
+
+:root {
+  /* Refraction */
+  --lg-blur-overlay: 32px;
+  --lg-blur-raised: 40px;
+  --lg-blur-panel: 24px;
+  --lg-saturate: 175%;
+  --lg-brightness: 1.04;
+
+  /* Fill. Text-bearing surfaces stay at or above 88% so ink keeps its contrast
+     over whatever scrolls behind the glass; only decorative chrome goes sheer. */
+  --lg-fill-opacity: 90%;
+  --lg-fill-opacity-overlay: 88%;
+  --lg-fill-opacity-panel: 92%;
+  --lg-fill-opacity-sheer: 62%;
+  --lg-fill: color-mix(in srgb, var(--popover) var(--lg-fill-opacity), transparent);
+  --lg-fill-overlay: color-mix(in srgb, var(--popover) var(--lg-fill-opacity-overlay), transparent);
+  --lg-fill-panel: color-mix(in srgb, var(--popover) var(--lg-fill-opacity-panel), transparent);
+  --lg-fill-sheer: color-mix(in srgb, var(--popover) var(--lg-fill-opacity-sheer), transparent);
+
+  /* Edge highlight + ring */
+  --lg-edge-top: rgb(255 255 255 / 0.78);
+  --lg-edge-side: rgb(255 255 255 / 0.32);
+  --lg-edge-bottom: rgb(0 0 0 / 0.06);
+  --lg-edge-ring: color-mix(in srgb, var(--foreground) 9%, transparent);
+
+  /* Specular sheen: lit from the top-left, a low bounce along the bottom-right. */
+  --lg-specular: linear-gradient(
+    158deg,
+    rgb(255 255 255 / 0.52) 0%,
+    rgb(255 255 255 / 0.14) 16%,
+    transparent 42%,
+    transparent 76%,
+    rgb(255 255 255 / 0.2) 100%
+  );
+
+  /* Depth */
+  --lg-depth:
+    0 1px 1px -0.5px rgb(0 0 0 / 0.05), 0 8px 20px -12px rgb(0 0 0 / 0.14),
+    0 26px 48px -28px rgb(0 0 0 / 0.18);
+  --lg-depth-raised:
+    0 1px 2px -1px rgb(0 0 0 / 0.06), 0 10px 30px -14px rgb(0 0 0 / 0.16),
+    0 2px 6px -4px rgb(0 0 0 / 0.08);
+}
+
+.dark {
+  --lg-edge-top: rgb(255 255 255 / 0.14);
+  --lg-edge-side: rgb(255 255 255 / 0.06);
+  --lg-edge-bottom: rgb(0 0 0 / 0.34);
+  --lg-edge-ring: color-mix(in srgb, white 10%, transparent);
+  --lg-specular: linear-gradient(
+    158deg,
+    rgb(255 255 255 / 0.1) 0%,
+    rgb(255 255 255 / 0.04) 18%,
+    transparent 44%,
+    transparent 80%,
+    rgb(255 255 255 / 0.05) 100%
+  );
+  --lg-depth:
+    0 1px 1px rgb(0 0 0 / 0.5), 0 14px 36px -18px rgb(0 0 0 / 0.62),
+    0 36px 72px -40px rgb(0 0 0 / 0.55);
+  --lg-depth-raised:
+    0 1px 2px -1px rgb(0 0 0 / 0.45), 0 14px 34px -18px rgb(0 0 0 / 0.5),
+    0 2px 8px -4px rgb(0 0 0 / 0.4);
+}
+
+@layer components {
+  /* Base material. Use on the element that owns the glass edge; the fill, sheen, rim,
+     and depth all resolve from the tokens above, so a theme or the a11y overrides below
+     restyle every glass surface at once. */
+  .lg-glass {
+    position: relative;
+    background-color: var(--lg-fill);
+    background-image: var(--lg-specular);
+    box-shadow:
+      var(--lg-depth),
+      inset 0 1px 0 var(--lg-edge-top),
+      inset 1px 0 0 var(--lg-edge-side),
+      inset -1px 0 0 var(--lg-edge-side),
+      inset 0 -1px 0 var(--lg-edge-bottom);
+  }
+
+  .lg-glass::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    pointer-events: none;
+    -webkit-backdrop-filter: blur(var(--lg-blur-overlay)) saturate(var(--lg-saturate))
+      brightness(var(--lg-brightness));
+    backdrop-filter: blur(var(--lg-blur-overlay)) saturate(var(--lg-saturate))
+      brightness(var(--lg-brightness));
+  }
+
+  .lg-glass--overlay {
+    background-color: var(--lg-fill-overlay);
+  }
+
+  .lg-glass--overlay::before {
+    -webkit-backdrop-filter: blur(var(--lg-blur-overlay)) saturate(var(--lg-saturate))
+      brightness(var(--lg-brightness));
+    backdrop-filter: blur(var(--lg-blur-overlay)) saturate(var(--lg-saturate))
+      brightness(var(--lg-brightness));
+  }
+
+  .lg-glass--raised {
+    background-color: var(--lg-fill);
+    box-shadow:
+      var(--lg-depth-raised),
+      inset 0 1px 0 var(--lg-edge-top),
+      inset 1px 0 0 var(--lg-edge-side),
+      inset -1px 0 0 var(--lg-edge-side),
+      inset 0 -1px 0 var(--lg-edge-bottom);
+  }
+
+  .lg-glass--raised::before {
+    -webkit-backdrop-filter: blur(var(--lg-blur-raised)) saturate(var(--lg-saturate))
+      brightness(var(--lg-brightness));
+    backdrop-filter: blur(var(--lg-blur-raised)) saturate(var(--lg-saturate))
+      brightness(var(--lg-brightness));
+  }
+
+  .lg-glass--panel {
+    background-color: var(--lg-fill-panel);
+  }
+
+  .lg-glass--panel::before {
+    -webkit-backdrop-filter: blur(var(--lg-blur-panel)) saturate(var(--lg-saturate));
+    backdrop-filter: blur(var(--lg-blur-panel)) saturate(var(--lg-saturate));
+  }
+
+  /* Decorative chrome only (band edges, dividers): sheer fill, no text sits on it. */
+  .lg-glass--sheer {
+    background-color: var(--lg-fill-sheer);
+  }
+
+  /* Rim + sheen without owning the fill, for surfaces that already paint their own
+     material (sidebar, composer, raised panels). */
+  .lg-edge {
+    box-shadow:
+      inset 0 1px 0 var(--lg-edge-top),
+      inset 1px 0 0 var(--lg-edge-side),
+      inset -1px 0 0 var(--lg-edge-side),
+      inset 0 -1px 0 var(--lg-edge-bottom);
+  }
+
+  .lg-sheen {
+    background-image: var(--lg-specular);
+  }
+
+  /* Depth without a fill, for surfaces whose shadow is currently set by a utility. */
+  .lg-depth {
+    box-shadow: var(--lg-depth);
+  }
+
+  .lg-depth-raised {
+    box-shadow: var(--lg-depth-raised);
+  }
+
+  /* Rim + depth in one declaration (the composer and raised chrome). Utilities cannot
+     extend a box-shadow, so this replaces their one-off Tailwind shadow strings. */
+  .lg-chrome {
+    background-image: var(--lg-specular);
+    box-shadow:
+      var(--lg-depth-raised),
+      inset 0 1px 0 var(--lg-edge-top),
+      inset 1px 0 0 var(--lg-edge-side),
+      inset -1px 0 0 var(--lg-edge-side),
+      inset 0 -1px 0 var(--lg-edge-bottom);
+  }
+
+  /* Gentle lift on pointer-over for interactive glass (buttons, chips, cards). Colour and
+     shadow only — no transform — so it never invalidates layout during a stream. */
+  .lg-glass--interactive {
+    transition:
+      background-color 160ms ease,
+      box-shadow 160ms ease;
+  }
+
+  .lg-glass--interactive:hover {
+    box-shadow:
+      var(--lg-depth),
+      inset 0 1px 0 var(--lg-edge-top),
+      inset 1px 0 0 var(--lg-edge-side),
+      inset -1px 0 0 var(--lg-edge-side),
+      inset 0 -1px 0 var(--lg-edge-bottom),
+      0 0 0 1px var(--lg-edge-ring);
+  }
+}
+
+/* Reduced transparency: the OS asks for solid surfaces. Every glass layer goes opaque and
+   the backdrop filters stop — including the composer/popup knobs index.css owns. */
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --lg-fill-opacity: 100%;
+    --lg-fill-opacity-overlay: 100%;
+    --lg-fill-opacity-panel: 100%;
+    --lg-fill-opacity-sheer: 100%;
+    --lg-blur-overlay: 0px;
+    --lg-blur-raised: 0px;
+    --lg-blur-panel: 0px;
+    --lg-specular: none;
+    --composer-glass-filter: none;
+    --composer-glass-opacity: 100%;
+    --composer-glass-stacked-opacity: 100%;
+    --app-composer-picker-backdrop-filter: none;
+  }
+
+  .lg-glass::before {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}
+
+/* No backdrop-filter (Firefox, older WebKit): keep the rim, sheen, and depth so the
+   surface still reads as glass, but paint an opaque fill instead of a blur nobody has. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root {
+    --lg-fill-opacity: 98%;
+    --lg-fill-opacity-overlay: 98%;
+    --lg-fill-opacity-panel: 98%;
+    --lg-fill-opacity-sheer: 96%;
+    --composer-glass-opacity: 98%;
+    --composer-glass-stacked-opacity: 96%;
+    --composer-glass-filter: none;
+    --app-composer-picker-backdrop-filter: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lg-glass,
+  .lg-glass::before,
+  .lg-glass--interactive {
+    transition: none !important;
+    animation: none !important;
+  }
+}

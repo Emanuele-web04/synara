@@ -9,8 +9,7 @@ import { MUTED_LABEL_TEXT_CLASS_NAME } from "~/surfaceStyles";
 export { COMPOSER_PICKER_SIZE, type ComposerPickerSize } from "./composerPickerSize";
 
 /** Soft, dispersed outer shadow for the composer input shell and floating pickers. */
-export const COMPOSER_SURFACE_SHADOW_CLASS_NAME =
-  "shadow-[0_4px_18px_-6px_color-mix(in_srgb,var(--foreground)_7%,transparent)] dark:shadow-[0_6px_24px_-10px_rgba(0,0,0,0.30)]";
+export const COMPOSER_SURFACE_SHADOW_CLASS_NAME = "lg-depth-raised";
 
 // Uses the UI-sm token so picker labels sit slightly below the editor text size.
 // The sm: override is required to beat the Button component's base responsive text classes.
@@ -178,10 +177,10 @@ export const COMPOSER_INPUT_SURFACE_CLASS_NAME = `chat-composer-surface squircle
 /** Shell for floating menus, pickers, and popovers: the shared overlay fill over a backdrop
  *  blur. FLOATING_OVERLAY_SURFACE_CLASS_NAME hands the fill to index.css and, on a translucent
  *  window where the blur cannot hide what sits behind the popup, marks it for the cutout. */
-export const APP_TRANSLUCENT_POPUP_SURFACE_BASE_CLASS_NAME = `${FLOATING_OVERLAY_SURFACE_CLASS_NAME} relative overflow-hidden border border-border bg-popover/70 text-popover-foreground before:pointer-events-none before:absolute before:inset-0 before:-z-1 before:rounded-[inherit] before:backdrop-blur-2xl before:backdrop-saturate-150`;
+export const APP_TRANSLUCENT_POPUP_SURFACE_BASE_CLASS_NAME = `${FLOATING_OVERLAY_SURFACE_CLASS_NAME} lg-glass lg-glass--overlay relative overflow-hidden border border-border text-popover-foreground`;
 
 /** Default floating popup shell (dropdown menus, selects, popovers). */
-export const APP_TRANSLUCENT_POPUP_SURFACE_CLASS_NAME = `${APP_TRANSLUCENT_POPUP_SURFACE_BASE_CLASS_NAME} rounded-2xl shadow-xl`;
+export const APP_TRANSLUCENT_POPUP_SURFACE_CLASS_NAME = `${APP_TRANSLUCENT_POPUP_SURFACE_BASE_CLASS_NAME} rounded-2xl`;
 
 /**
  * Frosted surface chrome shared by every plain tooltip (default TooltipPopup) and
@@ -192,7 +191,7 @@ export const APP_TRANSLUCENT_POPUP_SURFACE_CLASS_NAME = `${APP_TRANSLUCENT_POPUP
  * picker tooltips deliberately stay on the picker chrome instead (see
  * COMPOSER_PICKER_TOOLTIP_SURFACE_CLASS_NAME) so they match the menus they open.
  */
-export const APP_TOOLTIP_SURFACE_CLASS_NAME = `${APP_TRANSLUCENT_POPUP_SURFACE_BASE_CLASS_NAME} rounded-lg shadow-xl`;
+export const APP_TOOLTIP_SURFACE_CLASS_NAME = `${APP_TRANSLUCENT_POPUP_SURFACE_BASE_CLASS_NAME} rounded-lg`;
 
 /** Shared border, radius, and shadow for composer-attached popup panels. */
 export const COMPOSER_PICKER_MENU_SURFACE_CHROME_CLASS_NAME = `border border-border ${COMPOSER_PICKER_RADIUS_CLASS_NAME} ${COMPOSER_SURFACE_SHADOW_CLASS_NAME}`;
@@ -229,17 +228,17 @@ export const COMPOSER_PICKER_SELECT_OPTION_CLASS_NAME = `${COMPOSER_PICKER_MENU_
 export const COMPOSER_PICKER_TOOLTIP_SURFACE_CLASS_NAME = `${COMPOSER_PICKER_MENU_SURFACE_CLASS_NAME} font-normal text-[var(--color-text-foreground)]`;
 
 /** Opaque floating panel for the slash/mention command menu, the + panel and the @local
- *  browser. A solid fill in every window mode: the menu floats over the live transcript,
- *  above the edge where it dissolves, so the composer's glass (sheer and unblurred on a
- *  whole-window glass shell) would leave the transcript text readable through the rows. */
-export const COMPOSER_COMMAND_MENU_SURFACE_CLASS_NAME = `relative overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground ${COMPOSER_SURFACE_SHADOW_CLASS_NAME}`;
+ *  browser. The densest pane of the material (92% + 24px refraction): the menu floats over
+ *  the live transcript, above the edge where it dissolves, so its rows must stay readable
+ *  over whatever scrolls behind them. */
+export const COMPOSER_COMMAND_MENU_SURFACE_CLASS_NAME = `lg-glass lg-glass--panel relative overflow-hidden rounded-2xl border border-border text-popover-foreground`;
 
-/** Environment panel card. Opaque for the same reason as the command menu (it overlays the
+/** Environment panel card. The same dense glass pane as the command menu (it overlays the
  *  transcript), except on a whole-window glass shell, where it takes the shared raised
  *  tint (see `.app-glass-raised` in index.css).
  *  Docks alongside the composer, so it carries the shared raised-chrome border rather
  *  than plain `border-border`: the two cards sit side by side and must read as one weight. */
-export const ENVIRONMENT_PANEL_SURFACE_CLASS_NAME = `relative overflow-hidden rounded-2xl border ${RAISED_SURFACE_BORDER_CLASS_NAME} chat-raised-panel-surface text-popover-foreground ${COMPOSER_SURFACE_SHADOW_CLASS_NAME}`;
+export const ENVIRONMENT_PANEL_SURFACE_CLASS_NAME = `lg-glass lg-glass--panel chat-raised-panel-surface relative overflow-hidden rounded-2xl border ${RAISED_SURFACE_BORDER_CLASS_NAME} text-popover-foreground`;
 
 /** Top-right overlay host shared by the right-side surface panels (Environment, Group,
  *  Library). Clip horizontal slide overflow so a caller enabling vertical scrolling cannot

@@ -333,7 +333,11 @@ const RAISED_GLASS_OPACITY_BY_VARIANT: Record<ThemeVariant, { floor: number; rat
 // so the whole UI reads as one. Off a whole-window glass shell that is the composer's own fill
 // (`--composer-glass-opacity` in index.css) over a backdrop blur; on one it is the raised tint,
 // with the page cut out from under the overlay instead of blurred (see glassOverlayCutout.ts).
-const OVERLAY_OPACITY = 55;
+// 88% rather than the old sheer 55%: overlays carry muted labels and body copy, and a
+// half-transparent pane drops that ink below WCAG AA wherever dark content scrolls behind
+// it. The glass read comes from the edge highlight, specular sheen, and backdrop blur
+// (styles/liquidGlass.css), not from letting the page show through the label's background.
+const OVERLAY_OPACITY = 88;
 
 export const DEFAULT_THEME_STATE: ThemeState = {
   chromeThemes: {
