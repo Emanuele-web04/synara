@@ -68,17 +68,24 @@ function withEllipsis(text: string): string {
 }
 
 /**
- * The ghost text to draw for `suggestion`: all of it when `fits` accepts it, otherwise the
- * longest word prefix that fits with a trailing ellipsis (characters only when the first word
- * alone is too long). `fits` must accept shorter candidates whenever it accepts longer ones.
- * Display only: Tab always inserts the full suggestion.
+ * The ghost text to draw for `suggestion`: all of it when both predicates accept it, otherwise
+ * the longest prefix that fits with a trailing ellipsis (characters only when no whole word does).
+ * `fits` is the row-height check and must accept shorter candidates whenever it accepts longer
+ * ones, so it can be binary-searched. `keepsChip` is the chip-on-the-last-row check: it is not
+ * monotone across line breaks (a prefix that ends at the edge can push the chip onto a row of its
+ * own while one more word wraps down and keeps it attached), so it is only applied while trimming
+ * back, one word at a time, from the height maximum. Trailing whitespace is dropped. Returns ""
+ * when nothing fits. Display only: Tab always inserts the full suggestion.
  */
 export function fitComposerPredictionText(
   suggestion: string,
   fits: (candidate: string) => boolean,
+  keepsChip: (candidate: string) => boolean = () => true,
 ): string {
-  if (fits(suggestion)) return suggestion;
-  const words = suggestion.split(" ");
+  const source = suggestion.trimEnd();
+  if (source.length === 0) return "";
+  if (fits(source) && keepsChip(source)) return source;
+  const words = source.split(" ");
   let low = 1;
   let high = words.length - 1;
   let keptWords = 0;
@@ -91,7 +98,10 @@ export function fitComposerPredictionText(
       high = middle - 1;
     }
   }
-  if (keptWords > 0) return withEllipsis(words.slice(0, keptWords).join(" "));
+  for (let kept = keptWords; kept >= 1; kept--) {
+    const candidate = withEllipsis(words.slice(0, kept).join(" "));
+    if (keepsChip(candidate)) return candidate;
+  }
   const first = words[0] ?? "";
   low = 1;
   high = first.length - 1;
@@ -105,7 +115,13 @@ export function fitComposerPredictionText(
       high = middle - 1;
     }
   }
-  return `${first.slice(0, keptChars)}${COMPOSER_PREDICTION_ELLIPSIS}`;
+  for (let kept = keptChars; kept >= 1; kept--) {
+    const candidate = `${first.slice(0, kept)}${COMPOSER_PREDICTION_ELLIPSIS}`;
+    if (keepsChip(candidate)) return candidate;
+  }
+  return fits(COMPOSER_PREDICTION_ELLIPSIS) && keepsChip(COMPOSER_PREDICTION_ELLIPSIS)
+    ? COMPOSER_PREDICTION_ELLIPSIS
+    : "";
 }
 
 /**

@@ -208,9 +208,10 @@ const footer = () => document.querySelector<HTMLElement>('[data-testid="composer
 /** Mounts the editor at a fixed width with a stand-in for the controls below it. */
 async function mountPredictionEditor(
   props: Partial<EditorProps>,
-  options: { readonly width?: number } = {},
+  options: { readonly width?: number; readonly fontSize?: number } = {},
 ) {
   const ref = createRef<ComposerPromptEditorHandle>();
+  let width = options.width ?? 640;
   let current: EditorProps = {
     value: "",
     cursor: 0,
@@ -224,7 +225,7 @@ async function mountPredictionEditor(
     ...props,
   };
   const content = () => (
-    <div style={{ width: options.width ?? 640 }}>
+    <div style={{ width, ...(options.fontSize ? { fontSize: `${options.fontSize}px` } : {}) }}>
       <ComposerPromptEditor {...current} ref={ref} />
       <div data-testid="composer-footer" style={{ height: 32 }} />
     </div>
@@ -237,6 +238,11 @@ async function mountPredictionEditor(
     editor: document.querySelector<HTMLElement>('[data-testid="composer-editor"]')!,
     update: async (updates: Partial<EditorProps>) => {
       current = { ...current, ...updates };
+      await screen.rerender(content());
+      await settleSelection();
+    },
+    setWidth: async (nextWidth: number) => {
+      width = nextWidth;
       await screen.rerender(content());
       await settleSelection();
     },
@@ -261,16 +267,20 @@ function ghostParts() {
   return { box, text, chip, lastTextRow: textRows[textRows.length - 1]! };
 }
 
-/** The chip is fully inside the ghost and sits after the last word, never over it. */
+/** The chip is fully inside the ghost and shares the last text row, never alone under it. */
 function expectChipAttachedToText() {
   const { box, chip, lastTextRow } = ghostParts();
   const boxRect = box.getBoundingClientRect();
   const chipRect = chip.getBoundingClientRect();
   expect(chipRect.right).toBeLessThanOrEqual(boxRect.right + 0.5);
   expect(chipRect.bottom).toBeLessThanOrEqual(boxRect.bottom + 0.5);
-  const sameRow = chipRect.top < lastTextRow.bottom && chipRect.bottom > lastTextRow.top;
-  if (sameRow) expect(chipRect.left).toBeGreaterThanOrEqual(lastTextRow.right);
-  else expect(chipRect.top).toBeGreaterThanOrEqual(lastTextRow.bottom - 0.5);
+  expect(chipRect.top).toBeLessThan(lastTextRow.bottom);
+  expect(chipRect.bottom).toBeGreaterThan(lastTextRow.top);
+  if (getComputedStyle(box).direction === "rtl") {
+    expect(chipRect.right).toBeLessThanOrEqual(lastTextRow.left + 0.5);
+  } else {
+    expect(chipRect.left).toBeGreaterThanOrEqual(lastTextRow.right - 0.5);
+  }
 }
 
 describe("ComposerPromptEditor prediction overlay", () => {
@@ -366,6 +376,57 @@ describe("ComposerPromptEditor prediction overlay", () => {
         expect(mounted.editor.getAttribute("aria-placeholder")).toBe(longSuggestion);
       },
     );
+
+    it("trims the suggestion until the chip shares the last text row", async () => {
+      const suggestion =
+        "check the composer prediction ghost text position after the settle, then tell me if the chip stays on the last line";
+      const mounted = await mountPredictionEditor(
+        { singleLine, prediction: suggestion },
+        { width: 1200 },
+      );
+
+      await expect.poll(() => ghostRows()).toBe(1);
+      expect(ghostParts().text.textContent).toBe(suggestion);
+      const { text, chip } = ghostParts();
+      const textRect = text.getBoundingClientRect();
+      const chipRect = chip.getBoundingClientRect();
+      const chipGap = chipRect.left - textRect.right;
+      // Wide enough for the whole text, not for the text plus the chip. A fixed width would
+      // make this test depend on the browser's font metrics.
+      await mounted.setWidth(Math.ceil(textRect.width + chipRect.width + chipGap - 4));
+
+      await expect.poll(() => ghostParts().text.textContent?.endsWith("\u2026")).toBe(true);
+      expect(ghostRows()).toBe(1);
+      expectChipAttachedToText();
+    });
+
+    it("keeps the chip attached for a right-to-left suggestion", async () => {
+      const suggestion = "أعد تشغيل الاختبارات ثم أخبرني بالنتيجة النهائية من فضلك";
+      await mountPredictionEditor({ singleLine, prediction: suggestion }, { width: 640 });
+
+      await expect.poll(() => ghostRows()).toBe(1);
+      expectChipAttachedToText();
+    });
+
+    it("keeps the chip inside the ghost at a small font size", async () => {
+      await mountPredictionEditor({ singleLine, prediction }, { width: 640, fontSize: 11 });
+
+      await expect.poll(() => ghostRows()).toBe(1);
+      expectChipAttachedToText();
+    });
+
+    it("brings the ghost back when the composer widens after hiding", async () => {
+      const mounted = await mountPredictionEditor({ singleLine, prediction }, { width: 40 });
+
+      await expect
+        .poll(() => overlay()?.querySelector("[data-prediction-line]")?.className ?? "")
+        .toContain("hidden");
+
+      await mounted.setWidth(640);
+      await expect.poll(() => ghostRows()).toBe(1);
+      expect(ghostParts().text.textContent?.length).toBeGreaterThan(0);
+      expectChipAttachedToText();
+    });
   });
 });
 

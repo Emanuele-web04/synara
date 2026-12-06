@@ -398,4 +398,62 @@ describe("fitComposerPredictionText", () => {
     expect(asked.every((candidate) => candidate.length <= suggestion.length)).toBe(true);
     expect(asked.length).toBeLessThan(10);
   });
+
+  it("trims below the longest prefix until the chip stays on the last row", () => {
+    const shown = fitComposerPredictionText(
+      "one two three four five six",
+      fitsWithin(40),
+      (candidate) => !candidate.includes("five") && !candidate.includes("six"),
+    );
+    expect(shown).toBe("one two three four\u2026");
+  });
+
+  it("returns nothing when even the ellipsis cannot keep the chip", () => {
+    expect(
+      fitComposerPredictionText(
+        "one two",
+        () => true,
+        () => false,
+      ),
+    ).toBe("");
+  });
+
+  it("drops trailing whitespace before fitting", () => {
+    expect(fitComposerPredictionText("Go ahead now  \n", fitsWithin(12))).toBe("Go ahead now");
+  });
+
+  it("keeps the longest prefix the chip check accepts, even when it is not monotone", () => {
+    const suggestion = "alpha bravo charlie delta echo foxtrot golf hotel india juliet";
+    const fits = fitsWithin(42);
+    const words = suggestion.split(" ");
+    const candidateFor = (kept: number) => `${words.slice(0, kept).join(" ")}\u2026`;
+    // The height maximum itself fails the chip check, so a correct fit must trim below it.
+    const heightMax = words
+      .slice(1)
+      .map((_, index) => candidateFor(index + 1))
+      .toReversed()
+      .find(fits)!;
+    const keepsChip = (candidate: string) => candidate !== heightMax && candidate.length % 5 !== 0;
+    let expected = "";
+    for (let kept = words.length - 1; kept >= 1; kept--) {
+      const candidate = candidateFor(kept);
+      if (fits(candidate) && keepsChip(candidate)) {
+        expected = candidate;
+        break;
+      }
+    }
+
+    expect(expected).not.toBe(heightMax);
+    expect(fitComposerPredictionText(suggestion, fits, keepsChip)).toBe(expected);
+  });
+
+  it("cuts the first word by characters when no whole word keeps the chip", () => {
+    expect(
+      fitComposerPredictionText(
+        "abcdefghij klm",
+        (candidate) => candidate.length <= 11,
+        (candidate) => candidate.length <= 7,
+      ),
+    ).toBe("abcdef\u2026");
+  });
 });
