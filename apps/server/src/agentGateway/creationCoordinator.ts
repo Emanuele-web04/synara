@@ -577,6 +577,8 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
       }
       const callerIsolatedInWorktree = caller?.envMode === "worktree";
       const providerAvailabilities = yield* loadProviderAvailabilities;
+      const resolvedWorktreeRefCache = new Map<string, string>();
+      const resolvedSourceHeadCache = new Map<string, string>();
 
       const prepared = yield* Effect.forEach(input.threads, (spec, index) =>
         Effect.gen(function* () {
@@ -708,58 +710,83 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
                 ? (caller.worktreePath ?? project.workspaceRoot)
                 : project.workspaceRoot;
             const pullRequest = parsePullRequestSelector(requestedRef);
-            worktreeRef = yield* (
-              pullRequest === null
-                ? git.execute({
-                    operation: "AgentGateway.resolveWorktreeRef",
-                    cwd: sourceCwd,
-                    args: ["rev-parse", "--verify", "--end-of-options", `${requestedRef}^{commit}`],
-                    timeoutMs: 5_000,
-                  })
-                : git.withMutation(
-                    project.workspaceRoot,
-                    git
-                      .fetchPullRequestCommit({
-                        cwd: project.workspaceRoot,
-                        prNumber: pullRequest.number,
-                        ...(pullRequest.repositoryNameWithOwner
-                          ? {
-                              expectedRepositoryNameWithOwner: pullRequest.repositoryNameWithOwner,
-                            }
-                          : {}),
-                      })
-                      .pipe(
-                        Effect.map((ref) => ({
-                          code: 0,
-                          stdout: ref,
-                          stderr: "",
-                        })),
-                      ),
-                  )
-            ).pipe(
-              Effect.map((result) => result.stdout.trim()),
-              Effect.filterOrFail(
-                (ref) => ref.length > 0,
-                () => new Error("git returned an empty commit id"),
-              ),
-              Effect.mapError(
-                (error) =>
-                  new ToolInputError(
-                    `Git revision "${requestedRef}" is unavailable. Pass a local ref/commit, #PR, or GitHub pull-request URL. ${errorText(error)}`,
-                  ),
-              ),
-            );
-            const sourceHead = yield* git
-              .execute({
-                operation: "AgentGateway.resolveWorktreeCopySource",
-                cwd: sourceCwd,
-                args: ["rev-parse", "--verify", "HEAD^{commit}"],
-                timeoutMs: 5_000,
-              })
-              .pipe(
+            const refCacheKey = `${sourceCwd}\0${requestedRef}`;
+            const cachedRef = resolvedWorktreeRefCache.get(refCacheKey);
+            if (cachedRef !== undefined) {
+              worktreeRef = cachedRef;
+            } else {
+              worktreeRef = yield* (
+                pullRequest === null
+                  ? git.execute({
+                      operation: "AgentGateway.resolveWorktreeRef",
+                      cwd: sourceCwd,
+                      args: [
+                        "rev-parse",
+                        "--verify",
+                        "--end-of-options",
+                        `${requestedRef}^{commit}`,
+                      ],
+                      timeoutMs: 5_000,
+                    })
+                  : git.withMutation(
+                      project.workspaceRoot,
+                      git
+                        .fetchPullRequestCommit({
+                          cwd: project.workspaceRoot,
+                          prNumber: pullRequest.number,
+                          ...(pullRequest.repositoryNameWithOwner
+                            ? {
+                                expectedRepositoryNameWithOwner:
+                                  pullRequest.repositoryNameWithOwner,
+                              }
+                            : {}),
+                        })
+                        .pipe(
+                          Effect.map((ref) => ({
+                            code: 0,
+                            stdout: ref,
+                            stderr: "",
+                          })),
+                        ),
+                    )
+              ).pipe(
                 Effect.map((result) => result.stdout.trim()),
-                Effect.mapError((error) => new ToolInputError(errorText(error))),
+                Effect.filterOrFail(
+                  (ref) => ref.length > 0,
+                  () => new Error("git returned an empty commit id"),
+                ),
+                Effect.mapError(
+                  (error) =>
+                    new ToolInputError(
+                      `Git revision "${requestedRef}" is unavailable. Pass a local ref/commit, #PR, or GitHub pull-request URL. ${errorText(error)}`,
+                    ),
+                ),
               );
+              resolvedWorktreeRefCache.set(refCacheKey, worktreeRef);
+              if (requestedRef === "HEAD") {
+                resolvedSourceHeadCache.set(sourceCwd, worktreeRef);
+              }
+            }
+            const cachedSourceHead = resolvedSourceHeadCache.get(sourceCwd);
+            const sourceHead =
+              cachedSourceHead !== undefined
+                ? cachedSourceHead
+                : yield* git
+                    .execute({
+                      operation: "AgentGateway.resolveWorktreeCopySource",
+                      cwd: sourceCwd,
+                      args: ["rev-parse", "--verify", "HEAD^{commit}"],
+                      timeoutMs: 5_000,
+                    })
+                    .pipe(
+                      Effect.map((result) => result.stdout.trim()),
+                      Effect.tap((head) =>
+                        Effect.sync(() => {
+                          resolvedSourceHeadCache.set(sourceCwd, head);
+                        }),
+                      ),
+                      Effect.mapError((error) => new ToolInputError(errorText(error))),
+                    );
             copyChangesFrom = sourceHead === worktreeRef ? sourceCwd : null;
             plannedWorktreePath = join(
               serverConfig.worktreesDir,
@@ -1166,6 +1193,8 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
             { discard: true },
           );
 
+          const worktreePlanWriteLock = yield* Semaphore.make(1);
+          const batchDispatchConcurrency = Math.max(1, Math.min(prepared.length, 4));
           const results = yield* restore(
             Effect.forEach(
               prepared,
@@ -1178,15 +1207,18 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
                   if (entry.environment === "worktree") {
                     const { created, trackedWorktree } = yield* Effect.uninterruptible(
                       Effect.gen(function* () {
-                        const created = yield* git.createDetachedWorktree({
-                          cwd: entry.workspaceRoot,
-                          ref: entry.worktreeRef!,
-                          path: entry.plannedWorktreePath,
-                          ...(entry.newBranch ? { newBranch: entry.newBranch } : {}),
-                          ...(entry.copyChangesFrom
-                            ? { copyChangesFrom: entry.copyChangesFrom }
-                            : {}),
-                        });
+                        const created = yield* git.withMutation(
+                          entry.workspaceRoot,
+                          git.createDetachedWorktree({
+                            cwd: entry.workspaceRoot,
+                            ref: entry.worktreeRef!,
+                            path: entry.plannedWorktreePath,
+                            ...(entry.newBranch ? { newBranch: entry.newBranch } : {}),
+                            ...(entry.copyChangesFrom
+                              ? { copyChangesFrom: entry.copyChangesFrom }
+                              : {}),
+                          }),
+                        );
                         const trackedWorktree = {
                           cwd: entry.workspaceRoot,
                           path: created.worktree.path,
@@ -1214,18 +1246,20 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
                           token: randomUUID(),
                         });
                         trackedWorktree.proof = proof;
-                        const ownershipRecorded = yield* operationStore.recordWorktreeCreated({
-                          operationId,
-                          index: entry.index,
-                          workspaceRoot: entry.workspaceRoot,
-                          path: trackedWorktree.path,
-                          branch: trackedWorktree.branch,
-                          token: proof.token,
-                          gitDir: proof.gitDir,
-                          head: proof.head,
-                          ...(proof.stateHash ? { stateHash: proof.stateHash } : {}),
-                          now: gatewayIsoNow(),
-                        });
+                        const ownershipRecorded = yield* worktreePlanWriteLock.withPermits(1)(
+                          operationStore.recordWorktreeCreated({
+                            operationId,
+                            index: entry.index,
+                            workspaceRoot: entry.workspaceRoot,
+                            path: trackedWorktree.path,
+                            branch: trackedWorktree.branch,
+                            token: proof.token,
+                            gitDir: proof.gitDir,
+                            head: proof.head,
+                            ...(proof.stateHash ? { stateHash: proof.stateHash } : {}),
+                            now: gatewayIsoNow(),
+                          }),
+                        );
                         if (!ownershipRecorded) {
                           return yield* Effect.fail(
                             new Error(
@@ -1358,7 +1392,7 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
                     status: "task_dispatched" as const,
                   };
                 }),
-              { concurrency: 1 },
+              { concurrency: batchDispatchConcurrency },
             ),
           );
           const result = {
