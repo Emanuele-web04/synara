@@ -1,3 +1,4 @@
+import { markPendingTurnDispatch, clearPendingTurnDispatch } from "../pendingTurnDispatch";
 import "../index.css";
 
 import {
@@ -1675,6 +1676,21 @@ describe("EventRouter scoped orchestration sync", () => {
       }
     },
   );
+
+  it("wakes an idle subscription when the composer arms a dispatch without a store update", async () => {
+    useFakePollingClock();
+    const mounted = await mountApp();
+    try {
+      await vi.advanceTimersByTimeAsync(2000);
+      const initialReplays = replayRequestCursors.length;
+      markPendingTurnDispatch(THREAD_ID);
+      await vi.advanceTimersByTimeAsync(1500);
+      await vi.waitFor(() => expect(replayRequestCursors.length).toBeGreaterThan(initialReplays));
+    } finally {
+      clearPendingTurnDispatch(THREAD_ID);
+      await mounted.cleanup();
+    }
+  });
 
   it("limits skipped projection reconciles to 72 seconds since the last snapshot", async () => {
     const turnId = TurnId.makeUnsafe("turn-reconcile-deadline");
