@@ -10,13 +10,14 @@
 import type { ThreadInboxState } from "@synara/contracts";
 import {
   groupThreadInboxEntries,
-  isNeedsYouReason,
   resolveThreadInboxState,
+  threadInboxBucket,
   type ThreadInboxBucket,
   type ThreadInboxEntry,
 } from "@synara/shared/threadInbox";
 
 import type { SidebarThreadSummary } from "../../types";
+import { canSessionAnswerPendingRequests } from "~/session-logic";
 
 export interface DecisionCard {
   readonly thread: SidebarThreadSummary;
@@ -26,6 +27,8 @@ export interface DecisionCard {
   readonly primaryAction: ThreadInboxState["action"];
   /** Results can be dismissed (marked read); an open ask cannot be dismissed away. */
   readonly canDismiss: boolean;
+  /** A dead session cannot receive an answer, so its ask opens the thread instead. */
+  readonly canAnswer: boolean;
 }
 
 export interface DecisionGroups {
@@ -79,12 +82,17 @@ export function buildDecisionGroups(threads: readonly SidebarThreadSummary[]): D
   const card = (entry: Entry, bucket: ThreadInboxBucket): DecisionCard => {
     const existing = cards.get(entry.threadId);
     if (existing) return existing;
+    const canAnswer = canSessionAnswerPendingRequests(entry.thread.session);
     const next: DecisionCard = {
       thread: entry.thread,
       bucket,
       state: entry.state,
-      primaryAction: entry.state.action,
-      canDismiss: entry.state.reason === "completed" || entry.state.reason === "pull-request",
+      primaryAction: canAnswer ? entry.state.action : "open",
+      canAnswer,
+      canDismiss:
+        entry.state.reason === "completed" ||
+        entry.state.reason === "pull-request" ||
+        entry.state.reason === "failed",
     };
     cards.set(entry.threadId, next);
     return next;
@@ -112,7 +120,8 @@ export function countNeedsYouThreads(
   let count = 0;
   for (const thread of threads) {
     if (thread.id === activeThreadId || !isDecisionThread(thread)) continue;
-    if (isNeedsYouReason(resolveInboxStateForThread(thread).reason)) count += 1;
+    const state = resolveInboxStateForThread(thread);
+    if (threadInboxBucket(state, thread.lastVisitedAt ?? null) === "needs-you") count += 1;
   }
   return count;
 }

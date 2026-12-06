@@ -53,10 +53,11 @@ function isoOr(value: string | null | undefined, fallback: string): string {
  */
 export function resolveThreadInboxReason(signals: ThreadInboxSignals): ThreadInboxReason {
   const sessionStatus = signals.session?.status ?? null;
-  // A dead session can never receive an answer, so its pending gates are not actionable.
-  const canAnswer = sessionStatus !== "closed";
-  if (signals.hasPendingApprovals && canAnswer) return "approval";
-  if (signals.hasPendingUserInput && canAnswer) return "question";
+  // A pending ask outlives its session: a dead runtime must not silence a request the user
+  // still has to answer. The surface offers "open to answer" for it instead of an inline
+  // approval, which only a live session can receive.
+  if (signals.hasPendingApprovals) return "approval";
+  if (signals.hasPendingUserInput) return "question";
   if (signals.hasActionableProposedPlan && signals.interactionMode === "plan") return "plan";
 
   const turnState = signals.latestTurn?.state ?? null;
@@ -106,8 +107,22 @@ const NEEDS_YOU_REASONS: ReadonlySet<ThreadInboxReason> = new Set([
   "failed",
 ]);
 
+/** Reasons that always wait on the user, however long they have been waiting. */
+const UNSETTLED_REASONS: ReadonlySet<ThreadInboxReason> = new Set(["approval", "question", "plan"]);
+
 export function isNeedsYouReason(reason: ThreadInboxReason): boolean {
   return NEEDS_YOU_REASONS.has(reason);
+}
+
+/** The thread was opened at or after `since`, so the user has already seen this state. */
+export function isThreadInboxSeen(
+  since: string,
+  lastVisitedAt: string | null | undefined,
+): boolean {
+  if (lastVisitedAt == null) return false;
+  const sinceMs = Date.parse(since);
+  const visitedAtMs = Date.parse(lastVisitedAt);
+  return Number.isFinite(sinceMs) && Number.isFinite(visitedAtMs) && sinceMs <= visitedAtMs;
 }
 
 /**
@@ -118,17 +133,18 @@ export function threadInboxBucket(
   state: Pick<ThreadInboxState, "reason" | "since">,
   lastVisitedAt: string | null | undefined,
 ): ThreadInboxBucket {
-  if (NEEDS_YOU_REASONS.has(state.reason)) return "needs-you";
+  // An unanswered ask and a ready plan stay in Needs you however long they have waited.
+  if (UNSETTLED_REASONS.has(state.reason)) return "needs-you";
+  // A failure settles once the thread is opened after it: otherwise one bad turn would pin
+  // the thread — and the badge — in Needs you forever.
+  if (state.reason === "failed") {
+    return isThreadInboxSeen(state.since, lastVisitedAt) ? "idle" : "needs-you";
+  }
   if (state.reason === "running") return "running";
-  if (state.reason === "completed" || state.reason === "pull-request") {
-    const completedAtMs = Date.parse(state.since);
-    if (!Number.isFinite(completedAtMs)) return "idle";
-    // A marker ahead of the clock (clock skew) still counts as a visit: do not resurface work.
-    if (lastVisitedAt != null) {
-      const visitedAtMs = Date.parse(lastVisitedAt);
-      if (Number.isFinite(visitedAtMs) && completedAtMs <= visitedAtMs) return "idle";
-    }
-    return "done";
+  // An open pull request is a result worth keeping in sight even after a visit.
+  if (state.reason === "pull-request") return "done";
+  if (state.reason === "completed") {
+    return isThreadInboxSeen(state.since, lastVisitedAt) ? "idle" : "done";
   }
   return "idle";
 }

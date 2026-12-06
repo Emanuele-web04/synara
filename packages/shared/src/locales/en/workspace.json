@@ -1759,5 +1759,7 @@
   "decisionsEmptyTitle": "Nothing to decide",
   "decisionsEmptyBody": "Chats land here when they need you, start working, or finish.",
   "decisionsShowAllIdle": "Show all {{value0}} idle",
-  "decisionsKeyboardHint": "Press the arrow keys to move, Enter to act, or ⌘K to jump anywhere."
+  "decisionsKeyboardHint": "Press the arrow keys to move, Enter to act, or ⌘K to jump anywhere.",
+  "decisionsLineApprovalOffline": "Waiting for your approval — open the thread to reconnect and answer",
+  "decisionsLineQuestionOffline": "A question is waiting — open the thread to reconnect and answer"
 }

@@ -35,7 +35,7 @@ describe("resolveThreadInboxReason", () => {
     ).toBe("plan");
   });
 
-  it("does not advertise asks a dead session can never answer", () => {
+  it("keeps a durably pending ask in Needs you after its session died", () => {
     expect(
       resolveThreadInboxReason({
         ...base,
@@ -44,7 +44,14 @@ describe("resolveThreadInboxReason", () => {
         session: { status: "closed" },
         latestTurn: { state: "completed", completedAt: base.updatedAt },
       }),
-    ).toBe("completed");
+    ).toBe("approval");
+    expect(
+      resolveThreadInboxReason({
+        ...base,
+        hasPendingUserInput: true,
+        session: { status: "closed" },
+      }),
+    ).toBe("question");
   });
 
   it("reports running for live sessions and outstanding background work", () => {
@@ -133,9 +140,32 @@ describe("threadInboxBucket", () => {
       action: "open",
       since: base.updatedAt,
     });
-    expect(threadInboxBucket(state("approval"), undefined)).toBe("needs-you");
-    expect(threadInboxBucket(state("failed"), undefined)).toBe("needs-you");
+    // An open ask survives a visit; only an answer settles it.
+    expect(threadInboxBucket(state("approval"), "2026-09-02T00:00:00.000Z")).toBe("needs-you");
+    expect(threadInboxBucket(state("question"), "2026-09-02T00:00:00.000Z")).toBe("needs-you");
     expect(threadInboxBucket(state("running"), undefined)).toBe("running");
+  });
+
+  it("lets a failure settle once the thread is opened after it", () => {
+    const failed: ThreadInboxState = {
+      reason: "failed",
+      action: "open",
+      since: "2026-09-01T10:00:00.000Z",
+    };
+    expect(threadInboxBucket(failed, undefined)).toBe("needs-you");
+    expect(threadInboxBucket(failed, "2026-09-01T09:59:00.000Z")).toBe("needs-you");
+    expect(threadInboxBucket(failed, "2026-09-01T10:00:00.000Z")).toBe("idle");
+    expect(threadInboxBucket(failed, "2026-09-01T11:00:00.000Z")).toBe("idle");
+  });
+
+  it("keeps an open pull request in Done however often it is visited", () => {
+    const pr: ThreadInboxState = {
+      reason: "pull-request",
+      action: "open",
+      since: "2026-09-01T10:00:00.000Z",
+    };
+    expect(threadInboxBucket(pr, undefined)).toBe("done");
+    expect(threadInboxBucket(pr, "2026-09-01T11:00:00.000Z")).toBe("done");
   });
 });
 

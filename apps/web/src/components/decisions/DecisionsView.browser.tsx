@@ -152,3 +152,31 @@ it("dismisses a result at its completion time", async () => {
     markThreadVisited.mockRestore();
   }
 });
+
+it("offers to open the thread when a pending ask outlived its session", async () => {
+  fixture.activity.mockReturnValue({
+    visibleNonGroupThreads: [
+      thread(
+        "dead",
+        "Abandoned migration",
+        { reason: "approval", action: "approve", since: "2026-09-01T09:40:00.000Z" },
+        { session: { status: "closed" } as SidebarThreadSummary["session"] },
+      ),
+    ],
+  });
+  useStore.setState({ projects: [], threadsHydrated: true });
+  const view = await render(<DecisionsView />);
+  try {
+    await expect
+      .element(
+        view.getByText("Waiting for your approval — open the thread to reconnect and answer", {
+          exact: false,
+        }),
+      )
+      .toBeVisible();
+    await expect.element(view.getByRole("button", { name: "Open", exact: true })).toBeVisible();
+    await expect.element(view.getByRole("heading", { name: "Needs you" })).toBeVisible();
+  } finally {
+    await view.unmount();
+  }
+});

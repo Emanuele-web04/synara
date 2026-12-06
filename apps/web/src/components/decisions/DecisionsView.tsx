@@ -73,9 +73,13 @@ function decisionLine(card: DecisionCard, t: ReturnType<typeof useTranslation>["
   const pr = card.thread.lastKnownPr;
   switch (reason) {
     case "approval":
-      return t("workspace:decisionsLineApproval");
+      return card.canAnswer
+        ? t("workspace:decisionsLineApproval")
+        : t("workspace:decisionsLineApprovalOffline");
     case "question":
-      return t("workspace:decisionsLineQuestion");
+      return card.canAnswer
+        ? t("workspace:decisionsLineQuestion")
+        : t("workspace:decisionsLineQuestionOffline");
     case "plan":
       return t("workspace:decisionsLinePlan");
     case "failed":
