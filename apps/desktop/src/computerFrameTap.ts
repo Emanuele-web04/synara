@@ -258,9 +258,14 @@ export class ComputerFrameTap implements ComputerFrameTapHost {
     };
     const tap = state;
     child.on("error", (error) => this.fail(tap, error));
-    child.once("exit", () => {
+    child.once("exit", (_code, signal) => {
       tap.exited = true;
-      this.fail(tap, undefined);
+      this.fail(
+        tap,
+        signal === "SIGKILL"
+          ? new Error("Computer frame tap was killed before capture shutdown could be confirmed.")
+          : undefined,
+      );
     });
     child.once("close", () => {
       // Also covers spawn failure, which has no `exit` event.
@@ -370,9 +375,9 @@ export class ComputerFrameTap implements ComputerFrameTapHost {
   private async retire(state: ActiveTap): Promise<void> {
     state.retiring = true;
     try {
-      // Drain the socket while native capture stops so an ordinary stop does
-      // not turn into a failed frame write in the helper.
-      await stopNativeHelper(state.child, () => state.exited);
+      // The helper allows six seconds for ScreenCaptureKit's stop callback.
+      // Its own timeout can report an unconfirmed stop before the host escalates.
+      await stopNativeHelper(state.child, () => state.exited, 8_000);
     } finally {
       state.connection?.destroy();
       state.connection = undefined;

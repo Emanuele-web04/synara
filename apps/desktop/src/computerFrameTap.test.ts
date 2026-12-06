@@ -208,4 +208,25 @@ describe("ComputerFrameTap", () => {
     }
     await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(2));
   });
+
+  it("allows a slow native stop to finish before starting the next preview", async () => {
+    const { tap, spawn, children } = createTap();
+    tap.setSubscribed(true);
+    tap.update(target);
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalledOnce());
+    const original = children[0]!;
+    original.kill.mockReturnValue(true);
+    vi.useFakeTimers();
+    try {
+      tap.update({ ...target, windowId: target.windowId + 1 });
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(original.kill.mock.calls).toEqual([["SIGTERM"]]);
+      expect(spawn).toHaveBeenCalledOnce();
+    } finally {
+      original.emit("exit", 0, null);
+      original.emit("close", 0, null);
+      vi.useRealTimers();
+    }
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(2));
+  });
 });
