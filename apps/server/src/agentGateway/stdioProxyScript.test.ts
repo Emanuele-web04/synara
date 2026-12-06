@@ -361,7 +361,7 @@ describe("agent gateway stdio proxy", () => {
     }
   });
 
-  it("retries the bootstrap exchange after a transient failure and caches the success", async () => {
+  it.each([401, 503])("handles bootstrap HTTP %i", async (status) => {
     const stateDir = mkdtempSync(join(tmpdir(), "synara-stdio-bootstrap-retry-"));
     const firstBootstrapAnswered = deferred<void>();
     let bootstrapExchanges = 0;
@@ -374,9 +374,8 @@ describe("agent gateway stdio proxy", () => {
         if (request.url === "/mcp/bootstrap") {
           bootstrapExchanges += 1;
           expect(request.headers.authorization).toBe("Bearer retry-bootstrap");
-          if (bootstrapExchanges === 1) {
-            // A transient failure (for example the gateway is still starting).
-            response.statusCode = 503;
+          if (bootstrapExchanges === 1 || status === 401) {
+            response.statusCode = status;
             response.end();
             firstBootstrapAnswered.resolve(undefined);
             return;
@@ -436,19 +435,25 @@ describe("agent gateway stdio proxy", () => {
         return withTimeout(response.promise);
       };
 
-      // The eager exchange fails. A ping can still share that failed attempt
-      // if it arrives before the proxy observes the 503, so allow one failed
-      // response; the next ping must retry the exchange instead of reusing the
-      // cached rejection.
       await withTimeout(firstBootstrapAnswered.promise);
-      let recovered = await ping("first");
-      if ("error" in recovered) recovered = await ping("second");
-      expect(recovered).toMatchObject({ jsonrpc: "2.0", result: {} });
-
-      // A successful exchange stays cached: later requests do not exchange again.
-      expect(await ping("third")).toEqual({ jsonrpc: "2.0", id: "third", result: {} });
-      expect(bootstrapExchanges).toBe(2);
-      expect(forwardedRequests).toBe(2);
+      if (status === 401) {
+        for (const id of ["first", "second", "third"]) {
+          expect(await ping(id)).toMatchObject({
+            id,
+            error: { message: expect.stringContaining("HTTP 401") },
+          });
+        }
+        expect(bootstrapExchanges).toBe(1);
+        expect(forwardedRequests).toBe(0);
+      } else {
+        // The first ping can join the eager exchange before the 503 is observed.
+        let recovered = await ping("first");
+        if ("error" in recovered) recovered = await ping("second");
+        expect(recovered).toMatchObject({ jsonrpc: "2.0", result: {} });
+        expect(await ping("third")).toEqual({ jsonrpc: "2.0", id: "third", result: {} });
+        expect(bootstrapExchanges).toBe(2);
+        expect(forwardedRequests).toBe(2);
+      }
       child.stdin.end();
       await withTimeout(new Promise<void>((resolve) => child!.once("exit", () => resolve())));
     } finally {

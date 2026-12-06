@@ -3658,53 +3658,48 @@ describe("OrchestrationEngine", () => {
     await runtime.dispose();
   });
 
-  it("fails joined projection repairs with a retryable error when the leader is interrupted", async () => {
-    let bootstrapCalls = 0;
-    let resolveBootstrapStarted: (() => void) | undefined;
-    const bootstrapStarted = new Promise<void>((resolve) => {
-      resolveBootstrapStarted = resolve;
-    });
-    const blockingProjectionPipeline: OrchestrationProjectionPipelineShape = {
-      bootstrap: Effect.sync(() => (bootstrapCalls += 1)).pipe(
-        Effect.flatMap((call) => {
-          if (call !== 2) {
-            return Effect.void;
-          }
-          resolveBootstrapStarted?.();
-          return Effect.never;
-        }),
-      ),
-      projectMetadataEvent: () => Effect.void,
-      projectEvent: () => Effect.void,
-      projectHotEventInCurrentTransaction: () => Effect.void,
-    };
-    const runtime = ManagedRuntime.make(
-      OrchestrationEngineLive.pipe(
-        Layer.provide(Layer.succeed(OrchestrationProjectionPipeline, blockingProjectionPipeline)),
-        Layer.provide(OrchestrationProjectionSnapshotQueryLive),
-        Layer.provide(OrchestrationEventStoreLive),
-        Layer.provide(OrchestrationCommandReceiptRepositoryLive),
-        Layer.provide(SqlitePersistenceMemory),
-        Layer.provideMerge(TestServerConfigLayer),
-        Layer.provideMerge(NodeServices.layer),
-      ),
-    );
+  it("restores projection rows before releasing callers of an interrupted repair", async () => {
+    const system = await createOrchestrationSystem();
+    const { engine, projectionPipeline, sql } = system;
+    const originalBootstrap = projectionPipeline.bootstrap;
     try {
-      const engine = await runtime.runPromise(Effect.service(OrchestrationEngineService));
+      const projectId = asProjectId("interrupted-repair");
+      await system.run(
+        engine.dispatch({
+          type: "project.create",
+          commandId: CommandId.makeUnsafe("create-interrupted-repair"),
+          projectId,
+          title: "Keep this project",
+          workspaceRoot: "/tmp/interrupted-repair",
+          defaultModelSelection: null,
+          createdAt: now(),
+        }),
+      );
+      const projectRows = sql`SELECT project_id FROM projection_projects WHERE project_id = ${projectId}`;
+      const cursors = sql`SELECT * FROM projection_state ORDER BY projector`;
+      const before = await system.run(cursors);
+      expect(await system.run(projectRows)).toEqual([{ project_id: projectId }]);
 
-      const leader = runtime.runFork(engine.repairState());
-      await bootstrapStarted;
-      const joiner = runtime.runPromise(engine.repairState());
+      const started = Promise.withResolvers<void>();
+      Object.assign(projectionPipeline, {
+        bootstrap: Effect.sync(() => started.resolve()).pipe(Effect.andThen(Effect.never)),
+      });
+      const leader = Effect.runFork(engine.repairState());
+      await started.promise;
+      expect(await system.run(projectRows)).toEqual([]);
+      const joiner = system.run(engine.repairState());
+      const rejected = expect(joiner).rejects.toThrow("Projection repair was interrupted");
       await new Promise((resolve) => setTimeout(resolve, 0));
-      await runtime.runPromise(Fiber.interrupt(leader));
+      await system.run(Fiber.interrupt(leader));
+      await rejected;
 
-      await expect(joiner).rejects.toThrow("Projection repair was interrupted");
-
-      // The in-flight claim is released, so a later repair runs a fresh rebuild.
-      await expect(runtime.runPromise(engine.repairState())).resolves.toBeDefined();
-      expect(bootstrapCalls).toBe(3);
+      expect(await system.run(projectRows)).toEqual([{ project_id: projectId }]);
+      expect(await system.run(cursors)).toEqual(before);
+      Object.assign(projectionPipeline, { bootstrap: originalBootstrap });
+      await expect(system.run(engine.repairState())).resolves.toBeDefined();
     } finally {
-      await runtime.dispose();
+      Object.assign(projectionPipeline, { bootstrap: originalBootstrap });
+      await system.dispose();
     }
   });
 

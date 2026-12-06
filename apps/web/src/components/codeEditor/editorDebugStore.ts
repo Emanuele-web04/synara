@@ -303,23 +303,32 @@ export class EditorDebugStore {
     }
   }
   async stop() {
-    ++this.generation;
+    if (!this.state.sessionId || !["running", "paused"].includes(this.state.phase)) return;
+    const generation = ++this.generation;
     ++this.frameGeneration;
     clearTimeout(this.pollTimer);
-    if (!this.state.sessionId) return;
-    this.update({ busy: true });
+    this.update({ busy: true, error: null });
     try {
       await this.command({ action: "disconnect" });
     } catch (error) {
+      if (generation !== this.generation) return;
       this.report(error);
-    } finally {
-      // Polling is already stopped and the generation invalidated, so a failed
-      // disconnect must still end the local session instead of leaving a
-      // running/paused phase that can neither be stopped nor resumed.
-      this.targetStates.clear();
-      this.update({ phase: "ended", frameId: null, frames: [], scopes: [], connectionId: null });
       this.update({ busy: false });
+      // The request or its acknowledgement may have been lost. Keep Stop available
+      // and use the server's next snapshot to reconcile the session.
+      void this.poll(generation);
+      return;
     }
+    if (generation !== this.generation) return;
+    this.targetStates.clear();
+    this.update({
+      phase: "ended",
+      frameId: null,
+      frames: [],
+      scopes: [],
+      connectionId: null,
+      busy: false,
+    });
   }
   dismiss() {
     if (["running", "paused", "starting"].includes(this.state.phase)) return;
