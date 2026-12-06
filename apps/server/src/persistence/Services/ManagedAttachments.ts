@@ -1,3 +1,7 @@
+import {
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+} from "@synara/contracts";
 import { Option, ServiceMap } from "effect";
 import type { Effect } from "effect";
 
@@ -80,11 +84,16 @@ export interface ManagedAttachmentLimits {
   readonly principalStagingCount: number;
 }
 
+// Staging must hold at least one full message of the largest allowed attachments,
+// and the count keeps headroom for a second message while the first is claimed.
 export const DEFAULT_MANAGED_ATTACHMENT_LIMITS: ManagedAttachmentLimits = {
   homeBytes: 5 * 1024 * 1024 * 1024,
   homeCount: 20_000,
-  principalStagingBytes: 256 * 1024 * 1024,
-  principalStagingCount: 16,
+  principalStagingBytes: Math.max(
+    256 * 1024 * 1024,
+    PROVIDER_SEND_TURN_MAX_ATTACHMENTS * PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  ),
+  principalStagingCount: 2 * PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
 };
 
 export type ReserveManagedAttachmentResult =
