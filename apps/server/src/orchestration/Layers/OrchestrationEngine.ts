@@ -2344,7 +2344,25 @@ const makeOrchestrationEngine = Effect.gen(function* () {
         }
         yield* Deferred.failCause(claim.deferred, exit.cause).pipe(Effect.orDie);
         return yield* Effect.failCause(exit.cause);
-      }).pipe(Effect.ensuring(Ref.set(projectionRepairInFlight, null)));
+      }).pipe(
+        Effect.ensuring(
+          Ref.set(projectionRepairInFlight, null).pipe(
+            // An interrupted leader never reaches the completion above. Settle the
+            // shared deferred anyway (no-op when already completed) so joiners get
+            // a retryable error instead of waiting forever.
+            Effect.andThen(
+              Deferred.fail(
+                claim.deferred,
+                new OrchestrationCommandInternalError({
+                  commandId: "repair-local-state",
+                  commandType: ORCHESTRATION_WS_METHODS.repairState,
+                  detail: "Projection repair was interrupted before it finished. Retry the repair.",
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
     });
 
   return {

@@ -154,6 +154,32 @@ it.each(["stop", "terminated"] as const)(
   },
 );
 
+it("ends the local session and reports the error when disconnect fails", async () => {
+  const { store, client } = await pausedSession();
+  try {
+    api.editor.debugAction.mockRejectedValueOnce(new Error("disconnect failed"));
+    await store.stop();
+    expect(store.getSnapshot()).toMatchObject({
+      phase: "ended",
+      busy: false,
+      error: "disconnect failed",
+      connectionId: null,
+      frameId: null,
+      frames: [],
+      scopes: [],
+    });
+    // Polling stays stopped: no further poll can revive the session.
+    const polls = api.editor.debugPoll.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(api.editor.debugPoll.mock.calls.length).toBe(polls);
+    // The ended session can be dismissed and a new one started.
+    store.dismiss();
+    expect(store.getSnapshot().phase).toBe("idle");
+  } finally {
+    client.clear();
+  }
+});
+
 it("ignores a previous session's pending frame and control after connection loss and restart", async () => {
   const { store, client, acknowledge } = await pausedSession();
   let completeScopes!: (value: object) => void;

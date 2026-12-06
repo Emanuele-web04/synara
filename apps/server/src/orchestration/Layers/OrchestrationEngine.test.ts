@@ -3658,6 +3658,56 @@ describe("OrchestrationEngine", () => {
     await runtime.dispose();
   });
 
+  it("fails joined projection repairs with a retryable error when the leader is interrupted", async () => {
+    let bootstrapCalls = 0;
+    let resolveBootstrapStarted: (() => void) | undefined;
+    const bootstrapStarted = new Promise<void>((resolve) => {
+      resolveBootstrapStarted = resolve;
+    });
+    const blockingProjectionPipeline: OrchestrationProjectionPipelineShape = {
+      bootstrap: Effect.sync(() => (bootstrapCalls += 1)).pipe(
+        Effect.flatMap((call) => {
+          if (call !== 2) {
+            return Effect.void;
+          }
+          resolveBootstrapStarted?.();
+          return Effect.never;
+        }),
+      ),
+      projectMetadataEvent: () => Effect.void,
+      projectEvent: () => Effect.void,
+      projectHotEventInCurrentTransaction: () => Effect.void,
+    };
+    const runtime = ManagedRuntime.make(
+      OrchestrationEngineLive.pipe(
+        Layer.provide(Layer.succeed(OrchestrationProjectionPipeline, blockingProjectionPipeline)),
+        Layer.provide(OrchestrationProjectionSnapshotQueryLive),
+        Layer.provide(OrchestrationEventStoreLive),
+        Layer.provide(OrchestrationCommandReceiptRepositoryLive),
+        Layer.provide(SqlitePersistenceMemory),
+        Layer.provideMerge(TestServerConfigLayer),
+        Layer.provideMerge(NodeServices.layer),
+      ),
+    );
+    try {
+      const engine = await runtime.runPromise(Effect.service(OrchestrationEngineService));
+
+      const leader = runtime.runFork(engine.repairState());
+      await bootstrapStarted;
+      const joiner = runtime.runPromise(engine.repairState());
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await runtime.runPromise(Fiber.interrupt(leader));
+
+      await expect(joiner).rejects.toThrow("Projection repair was interrupted");
+
+      // The in-flight claim is released, so a later repair runs a fresh rebuild.
+      await expect(runtime.runPromise(engine.repairState())).resolves.toBeDefined();
+      expect(bootstrapCalls).toBe(3);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
   it("retires an empty existing project when re-adding the same workspace root", async () => {
     const system = await createOrchestrationSystem();
     const { engine } = system;

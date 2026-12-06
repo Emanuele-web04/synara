@@ -310,11 +310,14 @@ export class EditorDebugStore {
     this.update({ busy: true });
     try {
       await this.command({ action: "disconnect" });
-      this.targetStates.clear();
-      this.update({ phase: "ended", frameId: null, frames: [], scopes: [], connectionId: null });
     } catch (error) {
       this.report(error);
     } finally {
+      // Polling is already stopped and the generation invalidated, so a failed
+      // disconnect must still end the local session instead of leaving a
+      // running/paused phase that can neither be stopped nor resumed.
+      this.targetStates.clear();
+      this.update({ phase: "ended", frameId: null, frames: [], scopes: [], connectionId: null });
       this.update({ busy: false });
     }
   }

@@ -112,7 +112,7 @@ async function resolveToken() {
     bootstrapController = controller;
     bootstrapTimeout = setTimeout(() => controller.abort(), BOOTSTRAP_TIMEOUT_MS);
     bootstrapTimeout.unref?.();
-    tokenResolution = (async () => {
+    const resolution = (async () => {
       const bootstrapUrl = new URL(url);
       bootstrapUrl.pathname = bootstrapUrl.pathname.replace(/\\/$/, "") + "/bootstrap";
       bootstrapUrl.search = "";
@@ -138,10 +138,15 @@ async function resolveToken() {
       if (bootstrapTimeout) clearTimeout(bootstrapTimeout);
       bootstrapTimeout = undefined;
     });
+    tokenResolution = resolution;
     // Begin the exchange before the provider can process a prompt or launch
     // command descendants. Keep the rejection observed even if no JSON-RPC
-    // request has arrived yet; the first request receives the same failure.
-    tokenResolution.catch(() => undefined);
+    // request has arrived yet; requests sharing this attempt receive the same
+    // failure. Forget a failed attempt so a transient bootstrap failure does
+    // not wedge every later request: the next request retries the exchange.
+    resolution.catch(() => {
+      if (tokenResolution === resolution) tokenResolution = undefined;
+    });
   }
   return tokenResolution;
 }
