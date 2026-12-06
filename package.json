@@ -108,6 +108,8 @@
     "protobufjs": "^7.6.3",
     "qs": "^6.15.2",
     "rehype-katex>katex": "^0.18.2",
+    "seroval": "^1.8.5",
+    "seroval-plugins": "^1.8.1",
     "smol-toml": "^1.6.1",
     "uuid": "^13.0.1",
     "vite": "^8.1.4",
