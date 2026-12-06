@@ -27,7 +27,7 @@ import {
   providerSupportsDelegatedRuntimeMode,
   runtimeModeEscalatesPrivilege,
 } from "@synara/shared/runtimeMode";
-import { Cause, Effect, Option, Semaphore } from "effect";
+import { Cause, Effect, Fiber, Option, Semaphore } from "effect";
 
 import type { ServerConfigShape } from "../config.ts";
 import type { GitCoreShape } from "../git/Services/GitCore.ts";
@@ -1194,207 +1194,214 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
           );
 
           const worktreePlanWriteLock = yield* Semaphore.make(1);
-          const batchDispatchConcurrency = Math.max(1, Math.min(prepared.length, 4));
-          const results = yield* restore(
-            Effect.forEach(
-              prepared,
-              (entry) =>
-                Effect.gen(function* () {
-                  yield* context.assertAuthority();
-                  let branch: string | null = null;
-                  let worktreePath: string | null = null;
-                  let associatedWorktreeRef: string | null = null;
-                  if (entry.environment === "worktree") {
-                    const { created, trackedWorktree } = yield* Effect.uninterruptible(
-                      Effect.gen(function* () {
-                        const created = yield* git.withMutation(
-                          entry.workspaceRoot,
-                          git.createDetachedWorktree({
-                            cwd: entry.workspaceRoot,
-                            ref: entry.worktreeRef!,
-                            path: entry.plannedWorktreePath,
-                            ...(entry.newBranch ? { newBranch: entry.newBranch } : {}),
-                            ...(entry.copyChangesFrom
-                              ? { copyChangesFrom: entry.copyChangesFrom }
-                              : {}),
-                          }),
-                        );
-                        const trackedWorktree = {
-                          cwd: entry.workspaceRoot,
-                          path: created.worktree.path,
-                          branch: created.worktree.branch,
-                          proof: null as (typeof createdWorktrees)[number]["proof"],
-                        };
-                        createdWorktrees.push(trackedWorktree);
-                        return { created, trackedWorktree };
+          const dispatchWorker = (entry: (typeof prepared)[number]) =>
+            Effect.gen(function* () {
+              yield* context.assertAuthority();
+              let branch: string | null = null;
+              let worktreePath: string | null = null;
+              let associatedWorktreeRef: string | null = null;
+              if (entry.environment === "worktree") {
+                const { created, trackedWorktree } = yield* git.withMutation(
+                  entry.workspaceRoot,
+                  Effect.uninterruptible(
+                    Effect.gen(function* () {
+                      const created = yield* git.createDetachedWorktree({
+                        cwd: entry.workspaceRoot,
+                        ref: entry.worktreeRef!,
+                        path: entry.plannedWorktreePath,
+                        ...(entry.newBranch ? { newBranch: entry.newBranch } : {}),
+                        ...(entry.copyChangesFrom
+                          ? { copyChangesFrom: entry.copyChangesFrom }
+                          : {}),
+                      });
+                      const trackedWorktree = {
+                        cwd: entry.workspaceRoot,
+                        path: created.worktree.path,
+                        branch: created.worktree.branch,
+                        proof: null as (typeof createdWorktrees)[number]["proof"],
+                      };
+                      createdWorktrees.push(trackedWorktree);
+                      return { created, trackedWorktree };
+                    }),
+                  ),
+                );
+                // The setup script can run for minutes, so it must stay
+                // interruptible: the abort signal kills the child process and
+                // the tracked, still-ownerless worktree is compensated away.
+                yield* Effect.tryPromise({
+                  try: (signal) =>
+                    runWorktreeSetupScript(entry.projectScripts, trackedWorktree.path, signal),
+                  catch: (cause) => new Error(`Worktree setup script failed: ${errorText(cause)}`),
+                });
+                yield* Effect.uninterruptible(
+                  Effect.gen(function* () {
+                    const proof = yield* git.recordWorktreeOwnership({
+                      path: trackedWorktree.path,
+                      branch: trackedWorktree.branch,
+                      token: randomUUID(),
+                    });
+                    trackedWorktree.proof = proof;
+                    const ownershipRecorded = yield* worktreePlanWriteLock.withPermits(1)(
+                      operationStore.recordWorktreeCreated({
+                        operationId,
+                        index: entry.index,
+                        workspaceRoot: entry.workspaceRoot,
+                        path: trackedWorktree.path,
+                        branch: trackedWorktree.branch,
+                        token: proof.token,
+                        gitDir: proof.gitDir,
+                        head: proof.head,
+                        ...(proof.stateHash ? { stateHash: proof.stateHash } : {}),
+                        now: gatewayIsoNow(),
                       }),
                     );
-                    // The setup script can run for minutes, so it must stay
-                    // interruptible: the abort signal kills the child process and
-                    // the tracked, still-ownerless worktree is compensated away.
-                    yield* Effect.tryPromise({
-                      try: (signal) =>
-                        runWorktreeSetupScript(entry.projectScripts, trackedWorktree.path, signal),
-                      catch: (cause) =>
-                        new Error(`Worktree setup script failed: ${errorText(cause)}`),
-                    });
-                    yield* Effect.uninterruptible(
-                      Effect.gen(function* () {
-                        const proof = yield* git.recordWorktreeOwnership({
-                          path: trackedWorktree.path,
-                          branch: trackedWorktree.branch,
-                          token: randomUUID(),
-                        });
-                        trackedWorktree.proof = proof;
-                        const ownershipRecorded = yield* worktreePlanWriteLock.withPermits(1)(
-                          operationStore.recordWorktreeCreated({
-                            operationId,
-                            index: entry.index,
-                            workspaceRoot: entry.workspaceRoot,
-                            path: trackedWorktree.path,
-                            branch: trackedWorktree.branch,
-                            token: proof.token,
-                            gitDir: proof.gitDir,
-                            head: proof.head,
-                            ...(proof.stateHash ? { stateHash: proof.stateHash } : {}),
-                            now: gatewayIsoNow(),
-                          }),
-                        );
-                        if (!ownershipRecorded) {
-                          return yield* Effect.fail(
-                            new Error(
-                              `Could not persist ownership for created worktree ${trackedWorktree.path}; compensating it before dispatch.`,
-                            ),
-                          );
-                        }
-                      }),
-                    );
-                    branch = created.worktree.branch;
-                    worktreePath = created.worktree.path;
-                    associatedWorktreeRef = created.worktree.ref;
-                  }
+                    if (!ownershipRecorded) {
+                      return yield* Effect.fail(
+                        new Error(
+                          `Could not persist ownership for created worktree ${trackedWorktree.path}; compensating it before dispatch.`,
+                        ),
+                      );
+                    }
+                  }),
+                );
+                branch = created.worktree.branch;
+                worktreePath = created.worktree.path;
+                associatedWorktreeRef = created.worktree.ref;
+              }
 
-                  const interactionMode = interactionModeForGatewayTarget(entry.target);
-                  yield* context.assertAuthority();
-                  // Remote caller roles were checked by their owning server. Their replay
-                  // identity is not a local thread and must not resolve against this DB.
-                  if (
-                    context.kind !== "external-client" &&
-                    !(context.kind === "provider-session" && context.remoteCaller) &&
-                    assertCreateTargetProject
-                  ) {
-                    yield* assertCreateTargetProject({
-                      callerThreadId: context.callerThreadId,
-                      targetProjectId: entry.projectId,
-                    });
-                  }
-                  yield* orchestrationEngine
-                    .dispatch({
-                      type: "thread.create",
-                      commandId: entry.ids.threadCreateCommandId,
-                      threadId: entry.ids.threadId,
-                      projectId: entry.projectId,
-                      title: entry.title,
-                      modelSelection: entry.target,
-                      runtimeMode: entry.runtimeMode,
-                      interactionMode,
-                      envMode: entry.environment,
-                      branch,
-                      worktreePath,
-                      creationSource:
-                        context.kind === "external-client" ? "external_mcp" : "synara_mcp",
-                      ...(context.kind !== "external-client" &&
-                      !(context.kind === "provider-session" && context.remoteCaller)
-                        ? {
-                            sourceThreadId: ThreadId.makeUnsafe(context.callerThreadId),
-                            ...((
-                              context.kind === "provider-session"
-                                ? callerTurnId
-                                : context.sourceTurnId
-                            )
-                              ? {
-                                  sourceTurnId: TurnId.makeUnsafe(
-                                    (context.kind === "provider-session"
-                                      ? callerTurnId
-                                      : context.sourceTurnId)!,
-                                  ),
-                                }
-                              : {}),
-                          }
-                        : {}),
-                      gatewayOperationId: operationId,
-                      gatewayOperationIndex: entry.index,
-                      ...(worktreePath !== null
-                        ? {
-                            associatedWorktreePath: worktreePath,
-                            associatedWorktreeBranch: branch,
-                            associatedWorktreeRef,
-                          }
-                        : {}),
-                      createdAt: gatewayIsoNow(),
-                    })
-                    .pipe(
-                      Effect.tap(() => Effect.sync(() => createdThreads.push(entry))),
-                      Effect.uninterruptible,
-                    );
+              const interactionMode = interactionModeForGatewayTarget(entry.target);
+              yield* context.assertAuthority();
+              // Remote caller roles were checked by their owning server. Their replay
+              // identity is not a local thread and must not resolve against this DB.
+              if (
+                context.kind !== "external-client" &&
+                !(context.kind === "provider-session" && context.remoteCaller) &&
+                assertCreateTargetProject
+              ) {
+                yield* assertCreateTargetProject({
+                  callerThreadId: context.callerThreadId,
+                  targetProjectId: entry.projectId,
+                });
+              }
+              yield* orchestrationEngine
+                .dispatch({
+                  type: "thread.create",
+                  commandId: entry.ids.threadCreateCommandId,
+                  threadId: entry.ids.threadId,
+                  projectId: entry.projectId,
+                  title: entry.title,
+                  modelSelection: entry.target,
+                  runtimeMode: entry.runtimeMode,
+                  interactionMode,
+                  envMode: entry.environment,
+                  branch,
+                  worktreePath,
+                  creationSource:
+                    context.kind === "external-client" ? "external_mcp" : "synara_mcp",
+                  ...(context.kind !== "external-client" &&
+                  !(context.kind === "provider-session" && context.remoteCaller)
+                    ? {
+                        sourceThreadId: ThreadId.makeUnsafe(context.callerThreadId),
+                        ...((
+                          context.kind === "provider-session" ? callerTurnId : context.sourceTurnId
+                        )
+                          ? {
+                              sourceTurnId: TurnId.makeUnsafe(
+                                (context.kind === "provider-session"
+                                  ? callerTurnId
+                                  : context.sourceTurnId)!,
+                              ),
+                            }
+                          : {}),
+                      }
+                    : {}),
+                  gatewayOperationId: operationId,
+                  gatewayOperationIndex: entry.index,
+                  ...(worktreePath !== null
+                    ? {
+                        associatedWorktreePath: worktreePath,
+                        associatedWorktreeBranch: branch,
+                        associatedWorktreeRef,
+                      }
+                    : {}),
+                  createdAt: gatewayIsoNow(),
+                })
+                .pipe(
+                  Effect.tap(() => Effect.sync(() => createdThreads.push(entry))),
+                  Effect.uninterruptible,
+                );
 
-                  yield* context.assertAuthority();
-                  const attachments =
-                    context.kind === "hub-work"
-                      ? yield* context.prepareAttachments(entry.ids.threadId, entry.ids.messageId)
-                      : [];
-                  yield* context.assertAuthority();
-                  yield* orchestrationEngine.dispatch({
-                    type: "thread.turn.start",
-                    commandId: entry.ids.turnStartCommandId,
-                    threadId: entry.ids.threadId,
-                    message: {
-                      messageId: entry.ids.messageId,
-                      role: "user",
-                      text: entry.spec.prompt,
-                      attachments,
-                    },
-                    modelSelection: entry.target,
-                    dispatchMode: "queue",
-                    dispatchOrigin: "agent",
-                    runtimeMode: entry.runtimeMode,
-                    interactionMode,
-                    ...(entry.spec.enableComputerControl === true
-                      ? {
-                          enableComputerControl: true,
-                          computerControlMode: "request" as const,
-                        }
-                      : {}),
-                    createdAt: gatewayIsoNow(),
-                  });
-                  // The dispatch can outlive the caller turn. Recheck after it returns so
-                  // a child started in that final race window is compensated as part of
-                  // the same durable operation instead of being left detached.
-                  yield* context.assertAuthority();
+              yield* context.assertAuthority();
+              const attachments =
+                context.kind === "hub-work"
+                  ? yield* context.prepareAttachments(entry.ids.threadId, entry.ids.messageId)
+                  : [];
+              yield* context.assertAuthority();
+              yield* orchestrationEngine.dispatch({
+                type: "thread.turn.start",
+                commandId: entry.ids.turnStartCommandId,
+                threadId: entry.ids.threadId,
+                message: {
+                  messageId: entry.ids.messageId,
+                  role: "user",
+                  text: entry.spec.prompt,
+                  attachments,
+                },
+                modelSelection: entry.target,
+                dispatchMode: "queue",
+                dispatchOrigin: "agent",
+                runtimeMode: entry.runtimeMode,
+                interactionMode,
+                ...(entry.spec.enableComputerControl === true
+                  ? {
+                      enableComputerControl: true,
+                      computerControlMode: "request" as const,
+                    }
+                  : {}),
+                createdAt: gatewayIsoNow(),
+              });
+              // The dispatch can outlive the caller turn. Recheck after it returns so
+              // a child started in that final race window is compensated as part of
+              // the same durable operation instead of being left detached.
+              yield* context.assertAuthority();
 
-                  yield* operationStore.markTaskStatus(operationId, "created");
+              yield* operationStore.markTaskStatus(operationId, "created");
 
-                  return {
-                    index: entry.index,
-                    threadId: entry.ids.threadId,
-                    projectId: entry.projectId,
-                    title: entry.title,
-                    target: entry.target,
-                    provider: entry.target.provider,
-                    model: entry.target.model,
-                    runtimeMode: entry.runtimeMode,
-                    environment: entry.environment,
-                    branch,
-                    worktreePath,
-                    // Ready-to-use markdown target for `message_user` replies
-                    // and thread mentions; renders as a clickable thread link.
-                    link: `thread://${entry.ids.threadId}`,
-                    status: "task_dispatched" as const,
-                  };
-                }),
-              { concurrency: batchDispatchConcurrency },
-            ),
-          );
+              return {
+                index: entry.index,
+                threadId: entry.ids.threadId,
+                projectId: entry.projectId,
+                title: entry.title,
+                target: entry.target,
+                provider: entry.target.provider,
+                model: entry.target.model,
+                runtimeMode: entry.runtimeMode,
+                environment: entry.environment,
+                branch,
+                worktreePath,
+                // Ready-to-use markdown target for `message_user` replies
+                // and thread mentions; renders as a clickable thread link.
+                link: `thread://${entry.ids.threadId}`,
+                status: "task_dispatched" as const,
+              };
+            });
+          // A single worker already belongs to this request fiber. For a batch,
+          // join or interrupt every started worker before compensation snapshots ownership.
+          const results = yield* prepared.length <= 1
+            ? restore(Effect.forEach(prepared, dispatchWorker))
+            : Effect.gen(function* () {
+                const slots = yield* Semaphore.make(4);
+                const workers = yield* Effect.forEach(prepared, (entry) =>
+                  dispatchWorker(entry).pipe(
+                    slots.withPermit,
+                    Effect.interruptible,
+                    Effect.forkChild,
+                  ),
+                );
+                return yield* restore(Fiber.joinAll(workers)).pipe(
+                  Effect.onError(() => Fiber.interruptAll(workers)),
+                );
+              });
           const result = {
             operationId,
             requestId: input.requestId,

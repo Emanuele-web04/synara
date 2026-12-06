@@ -40,7 +40,18 @@ import { isTemporaryWorktreeBranch } from "@synara/shared/git";
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 
-import { Cause, Deferred, Effect, Exit, Fiber, Layer, Option, Schema, Stream } from "effect";
+import {
+  Cause,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Option,
+  Schema,
+  Semaphore,
+  Stream,
+} from "effect";
 import { TestClock } from "effect/testing";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 
@@ -426,6 +437,7 @@ function makeHarnessLayer(
       readonly entered: Deferred.Deferred<void>;
       readonly release: Deferred.Deferred<void>;
     };
+    readonly secondMutationWaiting?: Deferred.Deferred<void>;
     readonly pauseAfterWorktreeCreate?: {
       readonly entered: Deferred.Deferred<void>;
       readonly release: Deferred.Deferred<void>;
@@ -918,8 +930,17 @@ function makeHarnessLayer(
     list: () => Effect.succeed({ todos: [] }),
   } as unknown as (typeof TodoService)["Service"]);
 
+  const mutationLock = Semaphore.makeUnsafe(1);
+  let mutationAttempts = 0;
   const gitLayer = Layer.succeed(GitCore, {
-    withMutation: (_cwd: string, effect: Effect.Effect<unknown, unknown, unknown>) => effect,
+    withMutation: (_cwd: string, effect: Effect.Effect<unknown, unknown, unknown>) =>
+      Effect.gen(function* () {
+        mutationAttempts++;
+        if (mutationAttempts === 2 && options.secondMutationWaiting) {
+          yield* Deferred.succeed(options.secondMutationWaiting, undefined);
+        }
+        return yield* mutationLock.withPermit(effect);
+      }),
     execute: (input: { operation: string; cwd: string; args: ReadonlyArray<string> }) =>
       Effect.sync(() => {
         gitExecutions.push(input);
@@ -4501,10 +4522,12 @@ describe("AgentGateway", () => {
     }).pipe(Effect.provide(gatewayLayer));
   });
 
-  it.effect("compensates a worktree when the MCP request fiber is interrupted mid-create", () => {
+  it.effect("compensates an in-flight create and cancels its same-repository waiter", () => {
     const worktreeCreated = Deferred.makeUnsafe<void>();
+    const secondMutationWaiting = Deferred.makeUnsafe<void>();
     const releaseWorktreeCreate = Deferred.makeUnsafe<void>();
     const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads, [], {
+      secondMutationWaiting,
       pauseAfterWorktreeCreate: {
         entered: worktreeCreated,
         release: releaseWorktreeCreate,
@@ -4520,6 +4543,11 @@ describe("AgentGateway", () => {
             requestId: "interrupt-after-worktree-create",
             threads: [
               {
+                prompt: "create the first worktree",
+                target: { provider: "codex", model: "gpt-5.5" },
+                environment: "worktree",
+              },
+              {
                 prompt: "must compensate the interrupted worktree",
                 target: { provider: "codex", model: "gpt-5.5" },
                 environment: "worktree",
@@ -4527,7 +4555,7 @@ describe("AgentGateway", () => {
             ],
           },
         }),
-        { entered: worktreeCreated, release: releaseWorktreeCreate },
+        { entered: secondMutationWaiting, release: releaseWorktreeCreate },
       );
       assert.equal(harness.worktreeCreates.length, 1);
       assert.equal(harness.worktreeRemoves.length, 1);
