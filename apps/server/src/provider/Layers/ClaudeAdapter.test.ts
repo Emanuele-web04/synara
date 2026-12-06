@@ -16975,3 +16975,51 @@ it.effect(
     }).pipe(Effect.provide(harness.layer), Effect.scoped);
   },
 );
+
+it.effect("skips blocking getContextUsage and supportedModels RPCs on a fresh first turn", () => {
+  let resolveModels!: (models: Array<ModelInfo>) => void;
+  const pendingModels = new Promise<Array<ModelInfo>>((resolve) => {
+    resolveModels = resolve;
+  });
+  const harness = makeHarness();
+  (
+    harness.query as unknown as { supportedModels: () => Promise<Array<ModelInfo>> }
+  ).supportedModels = () => pendingModels;
+
+  return Effect.gen(function* () {
+    const adapter = yield* ClaudeAdapter;
+    const session = yield* adapter.startSession({
+      threadId: THREAD_ID,
+      provider: "claudeAgent",
+      runtimeMode: "full-access",
+      modelSelection: {
+        provider: "claudeAgent",
+        model: "claude-opus-4-6",
+        options: { effort: "high" },
+      },
+    });
+
+    // Fresh zero-turn session skips blocking getContextUsage completely.
+    const observation = yield* adapter.getClaudeCacheObservation!(session.threadId);
+    assert.equal(observation, undefined);
+    assert.equal(harness.query.getContextUsageCalls, 0);
+
+    // First sendTurn must enqueue the prompt immediately without blocking on supportedModels().
+    const turn = yield* adapter
+      .sendTurn({
+        threadId: session.threadId,
+        input: "hello",
+        modelSelection: {
+          provider: "claudeAgent",
+          model: "claude-opus-4-6",
+          options: { effort: "high" },
+        },
+      })
+      .pipe(Effect.timeoutOption("500 millis"));
+    assert.ok(Option.isSome(turn));
+    resolveModels([]);
+  }).pipe(
+    Effect.provideService(Random.Random, makeDeterministicRandomService()),
+    Effect.provide(harness.layer),
+  );
+});
