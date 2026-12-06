@@ -2,6 +2,7 @@ import type {
   ChatAttachment,
   OrchestrationEvent,
   OrchestrationReadModel,
+  OrchestrationThreadActivity,
   ProjectId,
   SpaceId,
 } from "@synara/contracts";
@@ -126,15 +127,44 @@ function hasCompactableThreadDetail(thread: OrchestrationReadModel["threads"][nu
   );
 }
 
+// Payloads are immutable JSON. Long tool output strings can be counted without
+// copying them. Bound work for deeply nested inputs and stop at the eviction limit.
+function estimatePayloadChars(value: Schema.Json, budget: number, depth = 0): number {
+  if (typeof value === "string") return value.length;
+  if (value === null || typeof value !== "object") return 8;
+  if (depth >= 32) return budget + 1;
+  let chars = 2;
+  for (const key in value) {
+    if (!Object.hasOwn(value, key)) continue;
+    const entry = (value as Readonly<Record<string, Schema.Json>>)[key]!;
+    chars += key.length + 2;
+    if (chars > budget) break;
+    chars += estimatePayloadChars(entry, budget - chars, depth + 1);
+    if (chars > budget) break;
+  }
+  return chars;
+}
+
+// Only idle activities enter this cache. Weak keys follow the lifetime of the
+// projected activity, including replacement of a progress row with the same id.
+const idleActivityChars = new WeakMap<OrchestrationThreadActivity, number>();
+
 function estimateThreadDetailChars(thread: OrchestrationReadModel["threads"][number]): number {
+  const limit = DEFAULT_MAX_RETAINED_COMMAND_READ_MODEL_DETAIL_CHARS;
   let chars = thread.checkpoints.length * 256;
   for (const message of thread.messages) {
     chars += message.text.length + 128;
+    if (chars > limit) return chars;
   }
   for (const activity of thread.activities) {
-    if (!CHECKPOINT_REVERT_LIFECYCLE_ACTIVITY_KINDS.has(activity.kind)) {
-      chars += activity.summary.length + 256;
+    if (CHECKPOINT_REVERT_LIFECYCLE_ACTIVITY_KINDS.has(activity.kind)) continue;
+    let size = idleActivityChars.get(activity);
+    if (size === undefined) {
+      size = activity.summary.length + 256 + estimatePayloadChars(activity.payload, limit);
+      idleActivityChars.set(activity, size);
     }
+    chars += size;
+    if (chars > limit) break;
   }
   return chars;
 }
@@ -281,11 +311,18 @@ const makeOrchestrationEngine = Effect.gen(function* () {
       }
     }
     if (touchedThreadIds.size === 0) return model;
+    let threadsToCompact: Set<ThreadId> | undefined;
     for (const id of touchedThreadIds) detailThreadOrder.delete(id);
     for (const thread of model.threads) {
       if (!touchedThreadIds.has(thread.id)) continue;
       if (!isCommandReadModelThreadActive(thread) && hasCompactableThreadDetail(thread)) {
-        detailThreadOrder.set(thread.id, estimateThreadDetailChars(thread));
+        const chars = estimateThreadDetailChars(thread);
+        if (chars > DEFAULT_MAX_RETAINED_COMMAND_READ_MODEL_DETAIL_CHARS) {
+          // A single oversized chat cannot fit even after evicting every neighbour.
+          (threadsToCompact ??= new Set()).add(thread.id);
+        } else {
+          detailThreadOrder.set(thread.id, chars);
+        }
       }
       touchedThreadIds.delete(thread.id);
       if (touchedThreadIds.size === 0) break;
@@ -293,14 +330,6 @@ const makeOrchestrationEngine = Effect.gen(function* () {
 
     let idleChars = 0;
     for (const chars of detailThreadOrder.values()) idleChars += chars;
-    if (
-      detailThreadOrder.size <= DEFAULT_MAX_RETAINED_COMMAND_READ_MODEL_DETAIL_THREADS &&
-      idleChars <= DEFAULT_MAX_RETAINED_COMMAND_READ_MODEL_DETAIL_CHARS
-    ) {
-      return model;
-    }
-
-    const threadsToCompact = new Set<ThreadId>();
     let remainingIdleCount = detailThreadOrder.size;
     for (const [threadId, chars] of detailThreadOrder) {
       if (
@@ -309,13 +338,13 @@ const makeOrchestrationEngine = Effect.gen(function* () {
       ) {
         break;
       }
-      threadsToCompact.add(threadId);
+      (threadsToCompact ??= new Set()).add(threadId);
       detailThreadOrder.delete(threadId);
       remainingIdleCount -= 1;
       idleChars -= chars;
     }
 
-    if (threadsToCompact.size === 0) {
+    if (!threadsToCompact) {
       return model;
     }
 

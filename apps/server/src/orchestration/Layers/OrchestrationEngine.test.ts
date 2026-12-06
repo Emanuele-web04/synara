@@ -4086,6 +4086,62 @@ describe("OrchestrationEngine", () => {
       expect(oldestThread?.messages).toEqual([]);
       expect(newestThread?.messages).toHaveLength(1);
 
+      // Tool output belongs to the durable transcript even when it would exhaust
+      // the entire idle cache. Keep its active turn and the smaller neighbour.
+      const largeThreadId = threadIds[5]!;
+      const neighbourId = threadIds[4]!;
+      const session = {
+        threadId: largeThreadId,
+        providerName: "codex",
+        runtimeMode: "approval-required" as const,
+        activeTurnId: null,
+        lastError: null,
+        updatedAt: createdAt,
+      };
+      const setStatus = (status: "running" | "ready") =>
+        system.run(
+          engine.dispatch({
+            type: "thread.session.set",
+            commandId: CommandId.makeUnsafe(`large-output-${status}`),
+            threadId: largeThreadId,
+            session: { ...session, status },
+            createdAt,
+          }),
+        );
+      await setStatus("running");
+      const payload = { data: { chunks: ["x".repeat(2 * 1024 * 1024)] } };
+      const recorded = await system.run(
+        engine.dispatch({
+          type: "thread.activity.append",
+          commandId: CommandId.makeUnsafe("large-output"),
+          threadId: largeThreadId,
+          activity: {
+            id: EventId.makeUnsafe("large-tool-output"),
+            tone: "tool",
+            kind: "tool.completed",
+            summary: "Tool output",
+            payload,
+            turnId: null,
+            createdAt,
+          },
+          createdAt,
+        }),
+      );
+      const active = (await system.run(engine.getReadModel())).threads.find(
+        (t) => t.id === largeThreadId,
+      );
+      expect(active?.activities.some((a) => a.id === "large-tool-output")).toBe(true);
+      await setStatus("ready");
+      const idle = (await system.run(engine.getReadModel())).threads;
+      expect(idle.find((t) => t.id === largeThreadId)?.activities).toHaveLength(0);
+      expect(idle.find((t) => t.id === neighbourId)?.messages).toHaveLength(1);
+      const replay = await system.run(
+        Stream.runCollect(
+          engine.readThreadEventsThrough(largeThreadId, recorded.sequence - 1, recorded.sequence),
+        ),
+      );
+      expect(replay[0]).toMatchObject({ payload: { activity: { payload } } });
+
       const threadId = threadIds[0]!;
       const questionId = asMessageId("async-question-after-compaction");
       await system.run(
