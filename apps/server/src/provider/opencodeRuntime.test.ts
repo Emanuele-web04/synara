@@ -377,6 +377,15 @@ describe("parseOpenCodeCliModelsOutput", () => {
 });
 
 describe("OpenCodeRuntime startup diagnostics", () => {
+  it.each([undefined, null, 123, "   "])("preserves SDK details with message %s", (message) => {
+    const cause = Object.assign(new Error(), {
+      message,
+      response: { status: 503 },
+      error: { message: "unavailable" },
+    });
+    expect(openCodeRuntimeErrorDetail(cause)).toBe('status=503 body={"message":"unavailable"}');
+  });
+
   it("describes a message-less timeout without throwing", async () => {
     const cause = await Effect.runPromise(Effect.never.pipe(Effect.timeout(0), Effect.flip));
     expect(openCodeRuntimeErrorDetail(cause)).toBe(

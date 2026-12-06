@@ -150,13 +150,13 @@ function captureProcessChildrenMapSync(): ProcessChildrenMap | null {
 // The same full process-table scan without blocking the event loop. Reading
 // every process takes tens of milliseconds on a busy machine, and teardown runs
 // for each provider probe, so a synchronous scan stalls unrelated RPCs.
-function captureProcessChildrenMap(): Promise<ProcessChildrenMap | string> {
+function captureProcessChildrenMap(timeout: number): Promise<ProcessChildrenMap | string> {
   return new Promise((resolve) => {
     try {
       execProcessFile(
         "ps",
         PROCESS_TABLE_SCAN_ARGS,
-        processTableScanOptions(ASYNC_PROCESS_TABLE_SCAN_TIMEOUT_MS),
+        processTableScanOptions(timeout),
         (error, stdout) => {
           if (!error) return resolve(parseProcessChildrenMap(stdout, true));
           const reason = error.code ?? error.signal;
@@ -391,11 +391,14 @@ export async function captureProcessTree(
   const platform = options.platform ?? process.platform;
   if (platform !== "win32") {
     if (options.processTreeKiller) return options.processTreeKiller.capture(rootPid);
-    let snapshot = await captureProcessChildrenMap();
+    const deadline = Date.now() + ASYNC_PROCESS_TABLE_SCAN_TIMEOUT_MS;
+    let snapshot = await captureProcessChildrenMap(ASYNC_PROCESS_TABLE_SCAN_TIMEOUT_MS);
     for (const delay of [50, 100]) {
-      if (typeof snapshot !== "string") break;
+      if (typeof snapshot !== "string" || Date.now() + delay >= deadline) break;
       await new Promise<void>((resolve) => setTimeout(resolve, delay));
-      snapshot = await captureProcessChildrenMap();
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0) break;
+      snapshot = await captureProcessChildrenMap(remainingMs);
     }
     return typeof snapshot === "string"
       ? { descendants: [], captureComplete: false, captureError: snapshot }
