@@ -304,7 +304,9 @@ function withAntigravityBackgroundTaskTitle<T extends AcpToolCallState>(toolCall
   const rawInput = toolCall.data.rawInput;
   const action = isRecord(rawInput) ? stringField(rawInput, "Action")?.toLowerCase() : undefined;
   const [running, done] =
-    (action ? BACKGROUND_TASK_TITLES[action] : undefined) ?? OTHER_BACKGROUND_TASK_TITLES;
+    (action && Object.hasOwn(BACKGROUND_TASK_TITLES, action)
+      ? BACKGROUND_TASK_TITLES[action]
+      : undefined) ?? OTHER_BACKGROUND_TASK_TITLES;
   const settled = toolCall.status === "completed" || toolCall.status === "failed";
   const { detail, ...rest } = toolCall;
   return {

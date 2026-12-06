@@ -201,6 +201,8 @@ describe("Antigravity ACP support", () => {
     expect(manage("list", "completed").title).toBe("Listed background tasks");
     expect(manage("KILL", "failed").title).toBe("Stopped background task");
     expect(manage("send_input", "completed").title).toBe("Managed background task");
+    expect(manage("constructor", "completed").title).toBe("Managed background task");
+    expect(manage("__proto__", "inProgress").title).toBe("Managing background task");
   });
 
   it("reads agy's update_steps checklist as a plan", () => {

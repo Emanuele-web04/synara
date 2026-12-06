@@ -1358,6 +1358,43 @@ describe("Antigravity ACP adapter", () => {
     });
   });
 
+  it("preserves the current turn checklist when an earlier update_steps call settles", async () => {
+    const fake = makeControllableRuntime();
+    await runWithAdapter({ makeRuntime: fake.makeRuntime }, (adapter) =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.makeUnsafe("thread-agy-checklist-owner");
+        yield* adapter.startSession(startInput(threadId));
+        const firstCollector = yield* collectTurn(adapter);
+        const first = yield* adapter.sendTurn({ threadId, input: "build it", attachments: [] });
+        fake.emit(toolCall("old-steps", "inProgress", updateStepsInput("in_progress"), "other"));
+        yield* Effect.yieldNow;
+        fake.finishPrompt("end_turn");
+        const firstEvents = yield* Fiber.join(firstCollector).pipe(Effect.timeout("1 second"));
+        expect(firstEvents.find((event) => event.type === "turn.tasks.updated")).toMatchObject({
+          turnId: first.turnId,
+        });
+
+        const secondCollector = yield* collectTurn(adapter);
+        const second = yield* adapter.sendTurn({ threadId, input: "test it", attachments: [] });
+        const newSteps = {
+          _toolName: "update_steps",
+          steps: [{ title: "Run the tests", status: "in_progress" }],
+        };
+        fake.emit(toolCall("new-steps", "completed", newSteps, "other"));
+        fake.emit(toolCall("old-steps", "completed", updateStepsInput("done"), "other"));
+        yield* Effect.yieldNow;
+        fake.finishPrompt("end_turn");
+        const secondEvents = yield* Fiber.join(secondCollector).pipe(Effect.timeout("1 second"));
+        expect(secondEvents.filter((event) => event.type === "turn.tasks.updated")).toMatchObject([
+          {
+            turnId: second.turnId,
+            payload: { tasks: [{ task: "Run the tests", status: "inProgress" }] },
+          },
+        ]);
+      }),
+    );
+  });
+
   it("settles without waiting for a daemon and keeps its updates on the originating turn", async () => {
     const fake = makeControllableRuntime();
     await runWithAdapter({ makeRuntime: fake.makeRuntime }, (adapter) =>
