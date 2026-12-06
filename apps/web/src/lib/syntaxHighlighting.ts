@@ -3,6 +3,7 @@
 // Layer: Web UI utility
 // Depends on: @pierre/diffs shared highlighter and diff theme utilities.
 
+import type { SyntaxHighlightRequest } from "./syntaxHighlight.worker";
 import type { DiffsHighlighter, SupportedLanguages } from "@pierre/diffs";
 
 import { basenameOfPath } from "../file-icons";
@@ -93,144 +94,102 @@ export function highlightCodeToHtmlWithFallback(
   }
 }
 
-interface PendingHighlightJob {
-  readonly cacheKey: string;
+interface HighlightJob {
   readonly code: string;
   readonly language: string;
   readonly themeName: DiffThemeName;
+  readonly cacheKey: string;
   readonly cacheResult: boolean;
   readonly onHighlighted: (html: string) => void;
-  cancelled: boolean;
 }
 
-const HIGHLIGHT_FRAME_BUDGET_MS = 6;
-const resolvedHighlighters = new Map<string, DiffsHighlighter>();
-const highlightQueue: PendingHighlightJob[] = [];
-let highlightDrainHandle: number | null = null;
-let highlightDrainUsesRaf = false;
+const queue = new Set<HighlightJob>();
+let worker: Worker | undefined;
+let active: HighlightJob | undefined;
+let idleTimer: ReturnType<typeof setTimeout> | undefined;
 
-interface NavigatorSchedulingLike {
-  readonly isInputPending?: () => boolean;
+const sentLanguages = new Set<string>();
+const sentThemes = new Set<DiffThemeName>();
+
+function releaseWorker() {
+  sentLanguages.clear();
+  sentThemes.clear();
+  worker?.terminate();
+  worker = undefined;
+  clearTimeout(idleTimer);
 }
 
-function hasPendingUserInput(): boolean {
-  if (typeof navigator === "undefined") return false;
-  const scheduling = (navigator as Navigator & { readonly scheduling?: NavigatorSchedulingLike })
-    .scheduling;
-  return scheduling?.isInputPending?.() === true;
-}
-
-function scheduleNextHighlightSlice(): void {
-  if (highlightDrainHandle !== null || highlightQueue.length === 0) return;
-  if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
-    highlightDrainUsesRaf = true;
-    highlightDrainHandle = window.requestAnimationFrame(() => {
-      highlightDrainHandle = null;
-      drainHighlightQueue();
-    });
+async function drainQueue() {
+  if (active) return;
+  const job = queue.values().next().value;
+  if (!job) {
+    if (worker) {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(releaseWorker, 15_000);
+    }
     return;
   }
-  highlightDrainUsesRaf = false;
-  highlightDrainHandle = setTimeout(() => {
-    highlightDrainHandle = null;
-    drainHighlightQueue();
-  }, 0) as unknown as number;
-}
-
-function drainHighlightQueue(): void {
-  const sliceStart = performance.now();
-  let processed = 0;
-
-  while (highlightQueue.length > 0) {
-    if (processed > 0 && performance.now() - sliceStart >= HIGHLIGHT_FRAME_BUDGET_MS) {
-      break;
+  clearTimeout(idleTimer);
+  active = job;
+  // Only dispatch the next block when the worker is free. If a streamed
+  // block changes while queued, its previous version never gets tokenized.
+  const finish = (html: string | null) => {
+    const deliver = queue.delete(job);
+    active = undefined;
+    try {
+      if (deliver && html !== null) {
+        if (job.cacheResult) cacheSyntaxHighlightedHtml(job.cacheKey, html, job.code);
+        job.onHighlighted(html);
+      }
+    } finally {
+      queueMicrotask(drainQueue);
     }
-    if (hasPendingUserInput()) {
-      break;
-    }
-    const job = highlightQueue.shift()!;
-    if (job.cancelled) continue;
-
-    const cached = getCachedSyntaxHighlightedHtml(job.cacheKey);
-    if (cached !== null) {
-      job.onHighlighted(cached);
-      continue;
-    }
-
-    const highlighter = resolvedHighlighters.get(job.language);
-    if (!highlighter) {
-      // Highlighter not loaded yet: load asynchronously and re-enqueue once ready.
-      void getSyntaxHighlighterPromise(job.language)
-        .then((loaded) => {
-          resolvedHighlighters.set(job.language, loaded);
-          if (!job.cancelled) {
-            highlightQueue.push(job);
-            scheduleNextHighlightSlice();
-          }
-        })
-        .catch(() => undefined);
-      continue;
-    }
-
-    const html = highlightCodeToHtmlWithFallback(
-      highlighter,
-      job.code,
-      job.language,
-      job.themeName,
-    );
-    if (job.cacheResult) {
-      cacheSyntaxHighlightedHtml(job.cacheKey, html, job.code);
-    }
-    processed += 1;
-    if (!job.cancelled) {
-      job.onHighlighted(html);
-    }
-  }
-
-  if (highlightQueue.length > 0) {
-    scheduleNextHighlightSlice();
-  }
-}
-
-/**
- * Schedule Shiki tokenization outside React render on a frame-budgeted queue
- * that yields immediately when user input is pending, preventing syntax
- * highlighting from locking typing or scrolling.
- */
-export function scheduleSyntaxHighlight(input: {
-  readonly cacheKey: string;
-  readonly code: string;
-  readonly language: string;
-  readonly themeName: DiffThemeName;
-  readonly cacheResult: boolean;
-  readonly onHighlighted: (html: string) => void;
-}): () => void {
-  const job: PendingHighlightJob = {
-    ...input,
-    cancelled: false,
   };
-  highlightQueue.push(job);
-  scheduleNextHighlightSlice();
+  const cached = getCachedSyntaxHighlightedHtml(job.cacheKey);
+  if (cached !== null) {
+    finish(cached);
+    return;
+  }
+  const fail = () => {
+    releaseWorker();
+    finish(null);
+  };
+  try {
+    const { resolveLanguages, resolveThemes } = await import("@pierre/diffs");
+    const [languages, themes] = await Promise.all([
+      sentLanguages.has(job.language)
+        ? []
+        : resolveLanguages([job.language as SupportedLanguages]).catch(() => []),
+      sentThemes.has(job.themeName) ? [] : resolveThemes([job.themeName]),
+    ]);
+    if (!queue.has(job)) {
+      finish(null);
+      return;
+    }
+    worker ??= new Worker(new URL("./syntaxHighlight.worker.ts", import.meta.url), {
+      type: "module",
+    });
+    worker.onmessage = (event: MessageEvent<string | null>) => finish(event.data);
+    worker.onerror = fail;
+    worker.onmessageerror = fail;
+    worker.postMessage({
+      languages: languages.flatMap((entry) => entry.data),
+      themes,
+      code: job.code,
+      language: job.language,
+      themeName: job.themeName,
+    } satisfies SyntaxHighlightRequest);
+    sentLanguages.add(job.language);
+    sentThemes.add(job.themeName);
+  } catch {
+    fail();
+  }
+}
+
+export function scheduleSyntaxHighlight(job: HighlightJob): () => void {
+  queue.add(job);
+  queueMicrotask(drainQueue);
   return () => {
-    job.cancelled = true;
+    queue.delete(job);
   };
-}
-
-export function resetSyntaxHighlightingSchedulerForTest(): void {
-  if (highlightDrainHandle !== null) {
-    if (
-      highlightDrainUsesRaf &&
-      typeof window !== "undefined" &&
-      typeof window.cancelAnimationFrame === "function"
-    ) {
-      window.cancelAnimationFrame(highlightDrainHandle);
-    } else {
-      clearTimeout(highlightDrainHandle);
-    }
-    highlightDrainHandle = null;
-  }
-  highlightQueue.length = 0;
-  resolvedHighlighters.clear();
-  highlighterPromiseCache.clear();
-  highlightedCodeCache.clear();
 }

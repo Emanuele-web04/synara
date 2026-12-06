@@ -2693,31 +2693,29 @@ function EventRouter() {
       }
     };
 
-    const domainEventFlushThrottler = new Throttler(
-      () => {
-        if (
-          isPureStreamingTextBatch(pendingDomainEvents) &&
-          hasPendingUserInput() &&
-          consecutiveInputYieldDeferrals < MAX_CONSECUTIVE_INPUT_YIELD_DEFERRALS
-        ) {
-          consecutiveInputYieldDeferrals += 1;
-          if (inputYieldFlushTimer === null) {
-            inputYieldFlushTimer = window.setTimeout(() => {
-              inputYieldFlushTimer = null;
-              if (disposed) return;
-              domainEventFlushThrottler.maybeExecute();
-            }, 16);
-          }
-          return;
+    const flushAfterInput = () => {
+      if (
+        isPureStreamingTextBatch(pendingDomainEvents) &&
+        hasPendingUserInput() &&
+        consecutiveInputYieldDeferrals < MAX_CONSECUTIVE_INPUT_YIELD_DEFERRALS
+      ) {
+        consecutiveInputYieldDeferrals += 1;
+        if (inputYieldFlushTimer === null) {
+          inputYieldFlushTimer = window.setTimeout(() => {
+            inputYieldFlushTimer = null;
+            if (disposed) return;
+            flushAfterInput();
+          }, 16);
         }
-        flushPendingDomainEvents();
-      },
-      {
-        wait: 100,
-        leading: false,
-        trailing: true,
-      },
-    );
+        return;
+      }
+      flushPendingDomainEvents();
+    };
+    const domainEventFlushThrottler = new Throttler(flushAfterInput, {
+      wait: 100,
+      leading: false,
+      trailing: true,
+    });
 
     reconcileThreadSubscriptionsRef.current = (threadIds) =>
       enqueueThreadSubscriptionReconcile(threadIds);
