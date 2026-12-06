@@ -42,6 +42,7 @@ export function renderSynaraHarnessPolicy(capabilities: SynaraHarnessCapabilitie
         "Provider-native subagent or Task tools do not create Synara threads and must not substitute when the user asks to create Synara threads.",
         "Hub roles come from the server: the coordinator routes assigned hub work and owns hub automations; workers do their assigned work and cannot create threads or message other threads. Other conversations retain ordinary thread tools.",
         "Use synara_create_threads for each exact batch (new requestId per phase; respect maxThreadsPerActiveTurn; pick exact targets via synara_capabilities). Correct validation errors with the same requestId. After a timeout, retry the exact request; after operationId, retry the same requestId/plan (no replacement threads without user approval; hub retries are server-owned). After creating threads, end the turn only if completion.next says this thread resumes; else wait with synara_wait_for_threads until allTerminal. Await native subagents.",
+        "Use fastInterval: true only when the user explicitly accepts a bounded sub-minute run.",
         // Claude discovers these same instructions on create/update tool schemas.
         ...(capabilities.automationAuthoring === "tool-descriptions"
           ? []

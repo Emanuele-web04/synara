@@ -150,6 +150,27 @@ describe("buildComposerPredictionConversation", () => {
     },
   );
 
+  it("keeps a greeting with an attachment eligible for a follow-up prediction", () => {
+    const greetingWithAttachment = {
+      ...message("user", "Hi"),
+      attachments: [
+        {
+          type: "image",
+          id: "screenshot-1",
+          name: "login-failure.png",
+          mimeType: "image/png",
+          sizeBytes: 47,
+        },
+      ] as const,
+    };
+    expect(
+      buildComposerPredictionConversation({
+        finalReplyMessageId: FINAL_REPLY,
+        messages: [greetingWithAttachment, finalReply("Which part should I investigate?")],
+      }),
+    ).toBe("User: Hi\n\nAssistant: Which part should I investigate?");
+  });
+
   it("reads only visible user and assistant text, one closing reply per exchange", () => {
     const conversation = buildComposerPredictionConversation({
       finalReplyMessageId: FINAL_REPLY,

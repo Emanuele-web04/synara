@@ -82,7 +82,10 @@ export function isComposerPredictionTurnCurrent(
   return resolveComposerPredictionTurnBlocker(thread, expectedTurnId) === null;
 }
 
-type ComposerPredictionMessage = Pick<OrchestrationMessage, "id" | "role" | "text" | "streaming">;
+type ComposerPredictionMessage = Pick<
+  OrchestrationMessage,
+  "id" | "role" | "text" | "streaming" | "attachments"
+>;
 
 interface ComposerPredictionExchange {
   readonly requests: string[];
@@ -158,8 +161,9 @@ export function buildComposerPredictionConversation(input: {
     return null;
   }
 
+  const messagesThroughReply = input.messages.slice(0, finalIndex + 1);
   const exchanges: ComposerPredictionExchange[] = [];
-  for (const message of input.messages.slice(0, finalIndex + 1)) {
+  for (const message of messagesThroughReply) {
     const text = message.text.trim();
     if (message.streaming || text.length === 0) continue;
     const current = exchanges.at(-1);
@@ -173,7 +177,14 @@ export function buildComposerPredictionConversation(input: {
   }
   const latest = exchanges.at(-1);
   if (!latest || latest.reply === null) return null;
-  if (isTrivialGreetingOnlyExchange(exchanges)) return null;
+  // An attachment can make a short greeting a substantive request. Keep
+  // its follow-up eligible without adding attachment metadata to the prompt.
+  if (
+    isTrivialGreetingOnlyExchange(exchanges) &&
+    !messagesThroughReply.some((message) => message.attachments?.length)
+  ) {
+    return null;
+  }
 
   // The latest request (newest message first) gets its own share of the budget.
   const requestLines: string[] = [];
