@@ -149,6 +149,7 @@ import {
   resolveThreadDetailSubscriptionLeaseIds,
   retainThreadDetailSubscription,
   setVisibleThreadDetailIds,
+  subscribeRetainedThreadDetailIds,
   subscribeThreadDetailEvictions,
   subscribeVisibleThreadDetailIds,
   useRetainedThreadDetailIds,
@@ -1594,6 +1595,7 @@ function EventRouter() {
     const threadResumeSeedSequenceById = new Map<ThreadId, number>();
     const threadSnapshotRequestInFlight = new Set<ThreadId>();
     const threadSnapshotRefreshPending = new Set<ThreadId>();
+    const evictedLeasedThreadIds = new Set<ThreadId>();
     const threadSnapshotNotFoundRetryAttempted = new Set<ThreadId>();
     const threadReplayRequestInFlight = new Set<ThreadId>();
     const threadProjectionReconcileInFlight = new Map<ThreadId, number>();
@@ -1850,6 +1852,7 @@ function EventRouter() {
         pendingThreadEventsById.delete(threadId);
         threadSnapshotRequestInFlight.delete(threadId);
         threadSnapshotRefreshPending.delete(threadId);
+        evictedLeasedThreadIds.delete(threadId);
         threadSnapshotNotFoundRetryAttempted.delete(threadId);
         threadReplayRequestInFlight.delete(threadId);
         threadProjectionReconcileInFlight.delete(threadId);
@@ -2149,6 +2152,7 @@ function EventRouter() {
           pendingThreadEventsById.clear();
           threadSnapshotRequestInFlight.clear();
           threadSnapshotRefreshPending.clear();
+          evictedLeasedThreadIds.clear();
           threadReplayRequestInFlight.clear();
           threadProjectionReconcileInFlight.clear();
           threadProjectionTerminalFencePending.clear();
@@ -3128,9 +3132,22 @@ function EventRouter() {
         void refreshThreadSnapshot(threadId);
       }
     });
-    // Retention can evict a thread's detail slices while its stream lease stays
-    // active. The wiped messages never refresh on their own, so drop the cursor
-    // and restart the stream to fetch a fresh snapshot.
+    // Retention can evict a thread's detail slices while its stream lease is
+    // still in `subscribedThreadIds`. The wiped messages never refresh on their
+    // own, but an evicted background thread is about to lose its lease in the
+    // reconcile this eviction triggers: restarting its stream here would fetch
+    // a full snapshot only to discard it. Remember it instead, and restart the
+    // stream only if the thread is opened or retained again while still leased.
+    const refreshEvictedLeasesStillInUse = () => {
+      for (const threadId of evictedLeasedThreadIds) {
+        if (!subscribedThreadIds.has(threadId)) {
+          evictedLeasedThreadIds.delete(threadId);
+        } else if (isThreadDetailVisible(threadId) || isThreadDetailRetained(threadId)) {
+          evictedLeasedThreadIds.delete(threadId);
+          void refreshThreadSnapshot(threadId);
+        }
+      }
+    };
     const unsubThreadDetailEviction = subscribeThreadDetailEvictions((threadId) => {
       // Retention already dropped the resume cursor when it wiped the detail;
       // here only the live-stream bookkeeping for leased threads remains.
@@ -3139,7 +3156,11 @@ function EventRouter() {
       }
       threadSnapshotSequenceById.delete(threadId);
       pendingThreadEventsById.set(threadId, createPreSnapshotThreadEventBuffer());
-      void refreshThreadSnapshot(threadId);
+      evictedLeasedThreadIds.add(threadId);
+      refreshEvictedLeasesStillInUse();
+    });
+    const unsubRetainedThreadDetailIds = subscribeRetainedThreadDetailIds(() => {
+      if (!disposed) refreshEvictedLeasesStillInUse();
     });
     const pendingHibernatedTerminalAckBytes = new Map<
       string,
@@ -3410,6 +3431,7 @@ function EventRouter() {
     const unsubscribeVisibleThreads = subscribeVisibleThreadDetailIds(() => {
       if (disposed) return;
       flushPendingBackgroundDomainEvents(true);
+      refreshEvictedLeasesStillInUse();
     });
     let hiddenCatchupTickCount = 0;
     const handleDocumentVisibilityChange = () => {
@@ -3555,6 +3577,7 @@ function EventRouter() {
       nextThreadProjectionReconcileAtById.clear();
       threadCatchupBackoffById.clear();
       lastLiveThreadEventAtById.clear();
+      evictedLeasedThreadIds.clear();
       domainEventFlushThrottler.cancel();
       queryInvalidationThrottler.cancel();
       if (inputYieldFlushTimer !== null) {
@@ -3584,6 +3607,7 @@ function EventRouter() {
       unsubThreadStreamFailure();
       unsubShellStreamFailure();
       unsubThreadDetailEviction();
+      unsubRetainedThreadDetailIds();
       unsubTerminalEvent();
       unsubDevServerEvent();
       unsubWelcome();
