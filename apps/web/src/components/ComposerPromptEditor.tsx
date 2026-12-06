@@ -1262,7 +1262,6 @@ function ComposerPromptEditorInner({
             terminalContexts.length > 0 ? null : prediction ? (
               <ComposerPredictionGhost
                 suggestion={prediction}
-                layoutKey={singleLine ? "row" : "block"}
                 className="col-start-1 row-start-1 self-start"
               />
             ) : (

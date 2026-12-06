@@ -7,7 +7,7 @@
 // Exports: composerPredictionKey, resolveComposerPredictionInstanceId,
 //          resolveComposerPredictionTarget, canShowComposerPrediction,
 //          shouldAcceptComposerPrediction, composerPredictionEntryForResult,
-//          nextComposerPredictionRequest, fitComposerPredictionText, composerPredictionStore
+//          nextComposerPredictionRequest, composerPredictionStore
 
 import type {
   ModelSelection,
@@ -57,72 +57,6 @@ export interface VisibleComposerPrediction {
 
 /** Shown in the key chip after the ghost text; a key name, not translated copy. */
 export const COMPOSER_PREDICTION_ACCEPT_KEY_LABEL = "Tab";
-
-/** Rows the ghost text may wrap to; a longer suggestion ends with an ellipsis on the last one. */
-export const COMPOSER_PREDICTION_MAX_ROWS = 3;
-
-const COMPOSER_PREDICTION_ELLIPSIS = "\u2026";
-
-function withEllipsis(text: string): string {
-  return `${text.replace(/[\s,;:.\u2013\u2014-]+$/u, "")}${COMPOSER_PREDICTION_ELLIPSIS}`;
-}
-
-/**
- * The ghost text to draw for `suggestion`: all of it when both predicates accept it, otherwise
- * the longest prefix that fits with a trailing ellipsis (characters only when no whole word does).
- * `fits` is the row-height check and must accept shorter candidates whenever it accepts longer
- * ones, so it can be binary-searched. `keepsChip` is the chip-on-the-last-row check: it is not
- * monotone across line breaks (a prefix that ends at the edge can push the chip onto a row of its
- * own while one more word wraps down and keeps it attached), so it is only applied while trimming
- * back, one word at a time, from the height maximum. Trailing whitespace is dropped. Returns ""
- * when nothing fits. Display only: Tab always inserts the full suggestion.
- */
-export function fitComposerPredictionText(
-  suggestion: string,
-  fits: (candidate: string) => boolean,
-  keepsChip: (candidate: string) => boolean = () => true,
-): string {
-  const source = suggestion.trimEnd();
-  if (source.length === 0) return "";
-  if (fits(source) && keepsChip(source)) return source;
-  const words = source.split(" ");
-  let low = 1;
-  let high = words.length - 1;
-  let keptWords = 0;
-  while (low <= high) {
-    const middle = (low + high) >> 1;
-    if (fits(withEllipsis(words.slice(0, middle).join(" ")))) {
-      keptWords = middle;
-      low = middle + 1;
-    } else {
-      high = middle - 1;
-    }
-  }
-  for (let kept = keptWords; kept >= 1; kept--) {
-    const candidate = withEllipsis(words.slice(0, kept).join(" "));
-    if (keepsChip(candidate)) return candidate;
-  }
-  const first = words[0] ?? "";
-  low = 1;
-  high = first.length - 1;
-  let keptChars = 0;
-  while (low <= high) {
-    const middle = (low + high) >> 1;
-    if (fits(`${first.slice(0, middle)}${COMPOSER_PREDICTION_ELLIPSIS}`)) {
-      keptChars = middle;
-      low = middle + 1;
-    } else {
-      high = middle - 1;
-    }
-  }
-  for (let kept = keptChars; kept >= 1; kept--) {
-    const candidate = `${first.slice(0, kept)}${COMPOSER_PREDICTION_ELLIPSIS}`;
-    if (keepsChip(candidate)) return candidate;
-  }
-  return fits(COMPOSER_PREDICTION_ELLIPSIS) && keepsChip(COMPOSER_PREDICTION_ELLIPSIS)
-    ? COMPOSER_PREDICTION_ELLIPSIS
-    : "";
-}
 
 /**
  * The provider instance (account) a chat's prediction runs on, resolved the way the server
