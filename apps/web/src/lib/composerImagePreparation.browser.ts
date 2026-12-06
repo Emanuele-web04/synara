@@ -89,37 +89,45 @@ describe("composer image preparation in Chromium", () => {
     }
   });
 
-  it("keeps the proportions of a phone photo stored sideways with EXIF rotation", async () => {
-    const canvas = document.createElement("canvas");
-    canvas.width = 1_600;
-    canvas.height = 900;
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("Canvas is unavailable.");
-    const pixels = context.createImageData(canvas.width, canvas.height);
-    for (let index = 0; index < pixels.data.length; index += 1) {
-      pixels.data[index] = index % 4 === 3 ? 255 : (index * 2_654_435_761) >>> 24;
-    }
-    context.putImageData(pixels, 0, 0);
-    const jpeg = new Uint8Array(await (await canvasBlob(canvas, "image/jpeg")).arrayBuffer());
-    // APP1 Exif segment with Orientation = 6 (rotate 90° clockwise to display).
-    const exif = Uint8Array.from([
-      0xff, 0xe1, 0x00, 0x22, 0x45, 0x78, 0x69, 0x66, 0x00, 0x00, 0x4d, 0x4d, 0x00, 0x2a, 0x00,
-      0x00, 0x00, 0x08, 0x00, 0x01, 0x01, 0x12, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01, 0x00, 0x06,
-      0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    ]);
-    const source = new File([jpeg.subarray(0, 2), exif, jpeg.subarray(2)], "IMG_0001.jpg", {
-      type: "image/jpeg",
-    });
-    const displayed = await createImageBitmap(source);
-    expect(displayed.height).toBeGreaterThan(displayed.width);
-    displayed.close();
+  it.each([
+    { width: 1_600, height: 900 },
+    { width: 6_400, height: 400 },
+  ])(
+    "bounds a sideways EXIF JPEG ($width x $height) without stretching it",
+    async ({ width, height }) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("Canvas is unavailable.");
+      const pixels = context.createImageData(canvas.width, canvas.height);
+      for (let index = 0; index < pixels.data.length; index += 1) {
+        pixels.data[index] = index % 4 === 3 ? 255 : (index * 2_654_435_761) >>> 24;
+      }
+      context.putImageData(pixels, 0, 0);
+      const jpeg = new Uint8Array(await (await canvasBlob(canvas, "image/jpeg")).arrayBuffer());
+      // APP1 Exif segment with Orientation = 6 (rotate 90° clockwise to display).
+      const exif = Uint8Array.from([
+        0xff, 0xe1, 0x00, 0x22, 0x45, 0x78, 0x69, 0x66, 0x00, 0x00, 0x4d, 0x4d, 0x00, 0x2a, 0x00,
+        0x00, 0x00, 0x08, 0x00, 0x01, 0x01, 0x12, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01, 0x00, 0x06,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+      ]);
+      const source = new File([jpeg.subarray(0, 2), exif, jpeg.subarray(2)], "IMG_0001.jpg", {
+        type: "image/jpeg",
+      });
+      const displayed = await createImageBitmap(source);
+      expect(displayed.height).toBeGreaterThan(displayed.width);
+      displayed.close();
 
-    const thumbnail = await createComposerImageThumbnail(source);
-    if (!thumbnail) throw new Error("No thumbnail for the rotated photo");
-    const bitmap = await createImageBitmap(thumbnail);
-    expect(bitmap.height / bitmap.width).toBeCloseTo(1_600 / 900, 1);
-    bitmap.close();
-  });
+      const thumbnail = await createComposerImageThumbnail(source);
+      if (!thumbnail) throw new Error("No thumbnail for the rotated photo");
+      const bitmap = await createImageBitmap(thumbnail);
+      expect(bitmap.width).toBeLessThanOrEqual(256);
+      expect(bitmap.height).toBeLessThanOrEqual(1_024);
+      expect(bitmap.height / bitmap.width).toBeCloseTo(width / height, 1);
+      bitmap.close();
+    },
+  );
 
   it("leaves small and unsupported images to the original", async () => {
     expect(

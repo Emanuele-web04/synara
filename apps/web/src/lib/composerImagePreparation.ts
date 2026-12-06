@@ -342,8 +342,7 @@ interface WorkerEncodeOptions {
   readonly quality: number;
   readonly targetBytes: number;
   readonly maxResizeAttempts: number;
-  /** Resize from the width only, so an EXIF-rotated photo keeps its proportions. */
-  readonly widthOnly?: boolean;
+  readonly preserveOrientation?: boolean;
 }
 
 const COMPOSER_IMAGE_ENCODE_OPTIONS: WorkerEncodeOptions = {
@@ -388,7 +387,8 @@ function optimizeInWorker(
     worker.postMessage({
       file,
       width: initialSize.width,
-      ...(options.widthOnly ? {} : { height: initialSize.height }),
+      height: initialSize.height,
+      preserveOrientation: options.preserveOrientation,
       mimeType,
       quality: options.quality,
       targetBytes: options.targetBytes,
@@ -493,9 +493,7 @@ export async function createComposerImageThumbnail(file: File): Promise<Blob | n
         quality: THUMBNAIL_QUALITY,
         targetBytes: ATTACHMENT_THUMBNAIL_MAX_BYTES / 2,
         maxResizeAttempts: 2,
-        // Header dimensions ignore EXIF rotation; forcing both edges would
-        // squash a portrait phone photo stored as landscape.
-        widthOnly: true,
+        preserveOrientation: true,
       },
     );
     return blob.size > 0 && blob.size <= ATTACHMENT_THUMBNAIL_MAX_BYTES ? blob : null;
