@@ -43,6 +43,7 @@ import { isBetaFeatureOn } from "../betaFeatures";
 import { DesktopWindowControls } from "../components/DesktopWindowControls";
 import { RunningChatsQuitCoordinator } from "../components/RunningChatsQuitCoordinator";
 import { AppSnapCoordinator } from "../components/AppSnapCoordinator";
+import { ComposerImageBlobCoordinator } from "../components/ComposerImageBlobCoordinator";
 import { AppSnapWelcomeDialog } from "../components/AppSnapWelcomeDialog";
 import { BetaWelcomeDialog } from "../components/BetaWelcomeDialog";
 import { useOnboarding } from "../onboarding/useOnboarding";
@@ -432,6 +433,7 @@ function RootRouteView() {
           )}
           <GlobalProjectImportDialog />
           <AppSnapCoordinator />
+          <ComposerImageBlobCoordinator />
           <DesktopProjectBootstrap />
           <Outlet />
         </AnchoredToastProvider>

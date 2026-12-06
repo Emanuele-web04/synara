@@ -6,6 +6,7 @@ import {
   type ComposerImageAttachment,
   type QueuedComposerTurn,
 } from "./composerDraftStore";
+import { executionKey } from "./lib/hosts/executionContext";
 import type { TerminalContextDraft } from "./lib/terminalContext";
 import type { BrowserAnnotationDraft } from "./lib/browserAnnotations";
 
@@ -25,6 +26,21 @@ function createTestBrowserStorage(): Storage {
       entries.set(key, value);
     },
   };
+}
+
+/**
+ * Browser tests that mount a composer persist every attached image as an
+ * IndexedDB blob. Deleting the database after each test keeps those bytes from
+ * leaking into later files that share the origin.
+ */
+export function deleteComposerImageBlobDatabaseForTests(): Promise<void> {
+  if (typeof indexedDB === "undefined") return Promise.resolve();
+  return new Promise((resolve) => {
+    const request = indexedDB.deleteDatabase(executionKey("synara-composer-images"));
+    request.addEventListener("success", () => resolve());
+    request.addEventListener("error", () => resolve());
+    request.addEventListener("blocked", () => resolve());
+  });
 }
 
 export function stubComposerDraftBrowserStorage(): void {

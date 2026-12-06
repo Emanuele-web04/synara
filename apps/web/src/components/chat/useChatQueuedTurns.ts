@@ -3,7 +3,11 @@ import type { RefObject } from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { collapseExpandedComposerCursor, detectComposerTrigger } from "../../composer-logic";
 import { resolveComputerControlMode } from "../../computerControlMode";
-import { type QueuedComposerTurn, useComposerDraftStore } from "../../composerDraftStore";
+import {
+  type QueuedComposerTurn,
+  queuedComposerTurnHasPendingImages,
+  useComposerDraftStore,
+} from "../../composerDraftStore";
 import { cloneComposerImageAttachment } from "../../lib/composerSend";
 import {
   armQueuedComposerSteerGate,
@@ -366,7 +370,11 @@ export function useChatQueuedTurns({
       const queuedTurnForSend = useComposerDraftStore
         .getState()
         .draftsByThreadId[threadId]?.queuedTurns.find((entry) => entry.id === queuedTurn.id);
-      if (!queuedTurnForSend || !tryBeginQueuedComposerAutoDispatch(threadId)) {
+      if (
+        !queuedTurnForSend ||
+        queuedComposerTurnHasPendingImages(queuedTurnForSend) ||
+        !tryBeginQueuedComposerAutoDispatch(threadId)
+      ) {
         return;
       }
       await runLockedQueuedComposerAutoDispatch({
@@ -399,6 +407,8 @@ export function useChatQueuedTurns({
 
   const onEditQueuedComposerTurn = useCallback(
     (queuedTurn: QueuedComposerTurn) => {
+      // Restored images are still loading; editing now would drop them.
+      if (queuedComposerTurnHasPendingImages(queuedTurn)) return;
       removeQueuedComposerTurn(queuedTurn.id);
       restoreQueuedTurnToComposer(queuedTurn);
     },
@@ -524,7 +534,8 @@ export function useChatQueuedTurns({
       return () => window.clearTimeout(timer);
     }
     const nextQueuedTurn = queuedComposerTurns[0];
-    if (!nextQueuedTurn) {
+    // A restored turn waits for its images; their arrival changes the queue and re-runs this.
+    if (!nextQueuedTurn || queuedComposerTurnHasPendingImages(nextQueuedTurn)) {
       return;
     }
     const retryDelay = getQueuedComposerAutoDispatchRetryDelay(threadId, nextQueuedTurn.id);

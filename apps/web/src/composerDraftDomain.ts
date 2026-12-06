@@ -100,6 +100,9 @@ export interface ComposerImageAttachment extends Omit<ChatImageAttachment, "prev
   previewUrl: string;
   file: File;
   source?: ComposerImageSource | undefined;
+  // IndexedDB key holding this image's bytes. Owners that persist images by
+  // reference (queued turns) store this key instead of inlining the bytes.
+  blobKey?: string | undefined;
 }
 
 export interface ComposerFileAttachment extends ChatFileAttachment {
@@ -140,6 +143,9 @@ export interface QueuedComposerChatTurn {
   previewText: string;
   prompt: string;
   images: ComposerImageAttachment[];
+  // Blob-backed images restored from storage whose bytes are still being read
+  // back from IndexedDB. A turn with pending images must not be sent or edited.
+  pendingBlobImages?: PersistedComposerImageAttachment[] | undefined;
   files: ComposerFileAttachment[];
   assistantSelections: ComposerAssistantSelectionAttachment[];
   browserAnnotations: BrowserAnnotationDraft[];
@@ -188,6 +194,11 @@ export interface QueuedComposerPlanFollowUp {
 }
 
 export type QueuedComposerTurn = QueuedComposerChatTurn | QueuedComposerPlanFollowUp;
+
+/** A restored queued turn whose image bytes are still loading cannot be sent or edited yet. */
+export function queuedComposerTurnHasPendingImages(turn: QueuedComposerTurn): boolean {
+  return turn.kind === "chat" && (turn.pendingBlobImages?.length ?? 0) > 0;
+}
 
 export interface ComposerThreadDraftState {
   pendingUserInputDrafts?: Record<string, PendingUserInputRecoveryDraft>;
@@ -405,6 +416,13 @@ export interface ComposerDraftStoreState {
   enqueueQueuedTurn: (threadId: ThreadId, queuedTurn: QueuedComposerTurn) => void;
   insertQueuedTurn: (threadId: ThreadId, queuedTurn: QueuedComposerTurn, index: number) => void;
   removeQueuedTurn: (threadId: ThreadId, queuedTurnId: string) => void;
+  // Moves restored queued-turn images out of `pendingBlobImages` once their
+  // bytes are read back; `settledBlobKeys` also drops images whose bytes are gone.
+  resolveQueuedTurnPendingImages: (
+    threadId: ThreadId,
+    queuedTurnId: string,
+    resolution: { images: ComposerImageAttachment[]; settledBlobKeys: string[] },
+  ) => void;
   pauseQueuedTurnsAfterStop: (threadId: ThreadId, stoppedTurnId: string | null) => void;
   resumeQueuedTurns: (threadId: ThreadId, pausedTurnId: string | null) => void;
   addImage: (threadId: ThreadId, image: ComposerImageAttachment) => boolean;

@@ -61,6 +61,7 @@ import {
 import { render } from "vitest-browser-react";
 
 import { type ComposerImageAttachment, useComposerDraftStore } from "../composerDraftStore";
+import { deleteComposerImageBlobDatabaseForTests } from "../composerDraftStoreTestFixtures";
 import {
   AUTO_SCROLL_BOTTOM_THRESHOLD_PX,
   getScrollContainerDistanceFromBottom,
@@ -2688,6 +2689,7 @@ describe("ChatView transcript geometry (full app)", () => {
     await resetHomeChatProjectPrewarmStateForTests();
     resetRetainedThreadDetailSubscriptionsForTests();
     document.body.innerHTML = "";
+    await deleteComposerImageBlobDatabaseForTests();
   });
 
   it.each(["turn", "message", "hidden", "editor", "editor-hidden"] as const)(
