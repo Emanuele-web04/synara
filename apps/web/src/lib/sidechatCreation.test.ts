@@ -1,5 +1,11 @@
 import type { ModelSelection, NativeApi, OrchestrationShellSnapshot } from "@synara/contracts";
-import { ProjectId, ThreadId } from "@synara/contracts";
+import {
+  ClientOrchestrationCommand,
+  MAX_WEBSOCKET_MESSAGE_BYTES,
+  ProjectId,
+  ThreadId,
+} from "@synara/contracts";
+import { Schema } from "effect";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Project, Thread } from "../types";
@@ -17,6 +23,7 @@ import {
 } from "./sidechatCreation";
 
 vi.mock("./utils", () => ({
+  randomUUID: () => crypto.randomUUID(),
   newCommandId: () => "command-1",
   newMessageId: () => "message-1",
   newThreadId: () => "sidechat-thread",
@@ -46,11 +53,13 @@ const project = {
 const selectedModelSelection = { provider: "codex", model: "gpt-5.6" } as const;
 
 function makeApi(input?: {
+  copyOnHost?: boolean;
   dispatchCommand?: ReturnType<typeof vi.fn>;
   getShellSnapshot?: ReturnType<typeof vi.fn>;
 }): NativeApi {
   return {
     orchestration: {
+      supportsSidechatSourceTranscript: () => input?.copyOnHost ?? true,
       dispatchCommand: input?.dispatchCommand ?? vi.fn().mockResolvedValue(undefined),
       getShellSnapshot:
         input?.getShellSnapshot ?? vi.fn().mockResolvedValue({} as OrchestrationShellSnapshot),
@@ -62,6 +71,77 @@ describe("createSidechatThread", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     clearSidechatPaneRetention(ThreadId.makeUnsafe("sidechat-thread"));
+  });
+
+  it("sends a compact source reference even when the open transcript exceeds 2 MiB", async () => {
+    const messages = Array.from({ length: 948 }, (_, i) => ({
+      id: `message-${i}`,
+      role: "assistant",
+      text: `${i} ${"文".repeat(1024)}`,
+      createdAt: "2026-09-20T00:00:00.000Z",
+      streaming: false,
+    })) as Thread["messages"];
+    expect(new TextEncoder().encode(JSON.stringify(messages)).length).toBeGreaterThan(
+      2 * 1024 ** 2,
+    );
+    const dispatchCommand = vi.fn().mockResolvedValue(undefined);
+    await createSidechatThread({
+      api: makeApi({ dispatchCommand }),
+      project,
+      sourceThread: { ...sourceThread, messages },
+      selectedModelSelection,
+      openSidechat: vi.fn(),
+      syncServerShellSnapshot: vi.fn(),
+    });
+    const [command] = dispatchCommand.mock.calls[0]!;
+    expect(command).toMatchObject({
+      type: "thread.fork.create",
+      sourceThreadId: sourceThread.id,
+      importedMessages: "source-thread",
+    });
+    const wire = JSON.stringify(command);
+    expect(new TextEncoder().encode(wire).length).toBeLessThan(2048);
+    expect(Schema.decodeUnknownSync(ClientOrchestrationCommand)(JSON.parse(wire))).toMatchObject({
+      importedMessages: "source-thread",
+    });
+  });
+
+  it("keeps legacy inline creation for older hosts and avoids sending oversized histories to them", async () => {
+    const dispatchCommand = vi.fn().mockResolvedValue(undefined);
+    const create = (text: string) =>
+      createSidechatThread({
+        api: makeApi({ dispatchCommand, copyOnHost: false }),
+        project,
+        selectedModelSelection,
+        sourceThread: {
+          ...sourceThread,
+          messages: [
+            {
+              id: "first",
+              role: "assistant",
+              text,
+              streaming: false,
+              createdAt: "2026-09-20T00:00:00.000Z",
+            },
+          ] as Thread["messages"],
+        },
+        openSidechat: vi.fn(),
+        syncServerShellSnapshot: vi.fn(),
+      });
+    const shortText = "hello";
+    await create(shortText);
+    const [inlineCommand] = dispatchCommand.mock.calls[0]!;
+    expect(inlineCommand.importedMessages).toMatchObject([{ text: shortText }]);
+
+    await expect(create("a".repeat(MAX_WEBSOCKET_MESSAGE_BYTES))).rejects.toThrow(
+      "Update the Synara host",
+    );
+    // The command alone fits, but the RPC envelope adds more than the remaining 32 bytes.
+    const shortCommandBytes = new TextEncoder().encode(JSON.stringify(inlineCommand)).byteLength;
+    const nearLimitTextBytes =
+      MAX_WEBSOCKET_MESSAGE_BYTES - shortCommandBytes + shortText.length - 32;
+    await expect(create("a".repeat(nearLimitTextBytes))).rejects.toThrow("Update the Synara host");
+    expect(dispatchCommand).toHaveBeenCalledTimes(1);
   });
 
   it.each(["codex", "claudeAgent"] as const)(
@@ -398,30 +478,30 @@ describe("sidechat pane retention", () => {
   });
 });
 
+function run(input: {
+  flights: Map<string, SidechatCreationFlight>;
+  sourceThreadId: ThreadId;
+  initialPrompt?: string | undefined;
+  startCreation: (initialPrompt?: string | undefined) => Promise<SidechatCreationResult>;
+  sendQueuedPrompt: (threadId: ThreadId, prompt: string) => Promise<void>;
+}): Promise<true> {
+  return createOrJoinSidechat({
+    inFlightByKey: input.flights,
+    flightKey: `${input.sourceThreadId}:codex`,
+    initialPrompt: input.initialPrompt,
+    startCreation: input.startCreation,
+    sendQueuedPrompt: input.sendQueuedPrompt,
+    onCreationResult: vi.fn(),
+    onQueuedPromptError: vi.fn(),
+  });
+}
+
 describe("createOrJoinSidechat", () => {
   const result = {
     threadId: ThreadId.makeUnsafe("created-sidechat"),
     promptError: null,
     snapshotError: null,
   } satisfies SidechatCreationResult;
-
-  function run(input: {
-    flights: Map<string, SidechatCreationFlight>;
-    sourceThreadId: ThreadId;
-    initialPrompt?: string | undefined;
-    startCreation: (initialPrompt?: string | undefined) => Promise<SidechatCreationResult>;
-    sendQueuedPrompt: (threadId: ThreadId, prompt: string) => Promise<void>;
-  }): Promise<true> {
-    return createOrJoinSidechat({
-      inFlightByKey: input.flights,
-      flightKey: `${input.sourceThreadId}:codex`,
-      initialPrompt: input.initialPrompt,
-      startCreation: input.startCreation,
-      sendQueuedPrompt: input.sendQueuedPrompt,
-      onCreationResult: vi.fn(),
-      onQueuedPromptError: vi.fn(),
-    });
-  }
 
   it("queues a later prompt onto the in-flight sidechat instead of dropping it", async () => {
     let resolveCreation: ((value: SidechatCreationResult) => void) | undefined;

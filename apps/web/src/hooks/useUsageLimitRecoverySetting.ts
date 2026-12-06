@@ -41,26 +41,29 @@ export function useUsageLimitRecoverySetting(): UsageLimitRecoverySettingState {
       if (mutationInFlight.current) return false;
       mutationInFlight.current = true;
       setPending(true);
-      try {
-        const next = await ensureNativeApi().server.updateSettings({
-          autoResumeAfterUsageLimits: enabled,
-        });
-        queryClient.setQueryData(serverQueryKeys.settings(), next);
-        return true;
-      } catch (error) {
-        toastManager.add({
-          type: "error",
-          title: t("settings:couldNotUpdateUsageLimitRecovery"),
-          description: error instanceof Error ? error.message : undefined,
-        });
-        await queryClient
-          .invalidateQueries({ queryKey: serverQueryKeys.settings() })
-          .catch(() => undefined);
-        return false;
-      } finally {
+      // `.finally` instead of try/finally: React Compiler skips hooks and components that use it.
+      return (async () => {
+        try {
+          const next = await ensureNativeApi().server.updateSettings({
+            autoResumeAfterUsageLimits: enabled,
+          });
+          queryClient.setQueryData(serverQueryKeys.settings(), next);
+          return true;
+        } catch (error) {
+          toastManager.add({
+            type: "error",
+            title: t("settings:couldNotUpdateUsageLimitRecovery"),
+            description: error instanceof Error ? error.message : undefined,
+          });
+          await queryClient
+            .invalidateQueries({ queryKey: serverQueryKeys.settings() })
+            .catch(() => undefined);
+          return false;
+        }
+      })().finally(() => {
         mutationInFlight.current = false;
         setPending(false);
-      }
+      });
     },
     [queryClient, t],
   );

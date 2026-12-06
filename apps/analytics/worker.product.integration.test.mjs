@@ -25,10 +25,39 @@ import { SQLiteD1 } from "./testing/sqliteD1.mjs";
 function applyMigrations(database, through = "9999") {
   const files = readdirSync(new URL("./migrations/", import.meta.url))
     .filter((name) => /^\d{4}_.*\.sql$/.test(name) && name.slice(0, 4) <= through)
-    .sort();
+    .toSorted();
   for (const name of files)
     database.exec(readFileSync(new URL(`./migrations/${name}`, import.meta.url), "utf8"));
 }
+
+const releaseFixture = (tag, assets = []) => ({ tag_name: tag, draft: false, assets });
+
+const isoDate = (at) => new Date(at).toISOString();
+
+const sourceAssetFixture = (
+  id,
+  downloads,
+  name = "Synara.dmg",
+  createdAt = "2026-01-01T00:00:00Z",
+) => ({
+  id,
+  name,
+  download_count: downloads,
+  created_at: createdAt,
+  browser_download_url: "https://example.invalid/never-fetch-installer",
+  uploader: { login: "unused-public-profile" },
+});
+
+const pairFailureRow = (pairingMode, failureStage, httpStatus, events = 1) => ({
+  event: "connection.pair",
+  reason: "rejected",
+  surface: "ios",
+  pairingMode,
+  failureStage,
+  httpStatus,
+  events,
+  installations: 1,
+});
 
 describe("analytics ingest and D1 storage", () => {
   let db;
@@ -1538,24 +1567,14 @@ describe("analytics ingest and D1 storage", () => {
       env,
     );
     const { failureReasons } = await response.json();
-    const row = (pairingMode, failureStage, httpStatus, events = 1) => ({
-      event: "connection.pair",
-      reason: "rejected",
-      surface: "ios",
-      pairingMode,
-      failureStage,
-      httpStatus,
-      events,
-      installations: 1,
-    });
     expect(failureReasons).toHaveLength(5);
     expect(failureReasons).toEqual(
       expect.arrayContaining([
-        row("remote", "route_upgrade", 403, 2),
-        row("remote", "other", 400),
-        row("remote", "other", null),
-        row("local", null, null),
-        row(null, null, null),
+        pairFailureRow("remote", "route_upgrade", 403, 2),
+        pairFailureRow("remote", "other", 400),
+        pairFailureRow("remote", "other", null),
+        pairFailureRow("local", null, null),
+        pairFailureRow(null, null, null),
       ]),
     );
   });
@@ -1924,21 +1943,6 @@ describe("analytics ingest and D1 storage", () => {
 
   describe("public installer download observations", () => {
     const DAY = 86_400_000;
-    const release = (tag, assets = []) => ({ tag_name: tag, draft: false, assets });
-    const date = (at) => new Date(at).toISOString();
-    const sourceAsset = (
-      id,
-      downloads,
-      name = "Synara.dmg",
-      createdAt = "2026-01-01T00:00:00Z",
-    ) => ({
-      id,
-      name,
-      download_count: downloads,
-      created_at: createdAt,
-      browser_download_url: "https://example.invalid/never-fetch-installer",
-      uploader: { login: "unused-public-profile" },
-    });
     const snapshot = async (at, releases) => {
       vi.useFakeTimers({ toFake: ["Date"] });
       vi.setSystemTime(at);
@@ -1949,7 +1953,7 @@ describe("analytics ingest and D1 storage", () => {
       const token = await signSession("test-session-key", Math.floor(Date.now() / 1000) + 3600);
       const response = await worker.fetch(
         new Request(
-          `https://worker.invalid/api/product?from=${date(now - 7 * DAY).slice(0, 10)}&to=${day}${query}`,
+          `https://worker.invalid/api/product?from=${isoDate(now - 7 * DAY).slice(0, 10)}&to=${day}${query}`,
           { headers: { cookie: `synara_beta_dash=${token}` } },
         ),
         env,
@@ -1967,20 +1971,20 @@ describe("analytics ingest and D1 storage", () => {
       });
       const at = now - 3 * DAY;
       await snapshot(at, [
-        release("v1.2.3", [
-          sourceAsset(1, 100),
-          sourceAsset(2, 50, "Synara.exe"),
-          sourceAsset(3, 999, "latest.yml"),
+        releaseFixture("v1.2.3", [
+          sourceAssetFixture(1, 100),
+          sourceAssetFixture(2, 50, "Synara.exe"),
+          sourceAssetFixture(3, 999, "latest.yml"),
         ]),
-        release("v1.2.4-beta.1", [sourceAsset(4, 20, "Synara.AppImage")]),
-        release("v1.2.4-remote.1", [sourceAsset(5, 5)]),
-        release("historic-custom-tag", [sourceAsset(6, 2)]),
+        releaseFixture("v1.2.4-beta.1", [sourceAssetFixture(4, 20, "Synara.AppImage")]),
+        releaseFixture("v1.2.4-remote.1", [sourceAssetFixture(5, 5)]),
+        releaseFixture("historic-custom-tag", [sourceAssetFixture(6, 2)]),
       ]);
       expect(await readDownloads()).toEqual({
         status: "available",
-        observedAt: date(at),
+        observedAt: isoDate(at),
         total: 177,
-        history: [{ from: null, to: date(at), total: 177, downloads: null }],
+        history: [{ from: null, to: isoDate(at), total: 177, downloads: null }],
       });
       expect((await readDownloads("&channel=stable&surface=desktop")).total).toBe(150);
       expect((await readDownloads("&channel=beta")).total).toBe(20);
@@ -2015,21 +2019,21 @@ describe("analytics ingest and D1 storage", () => {
     it("records changes between successful observations, including newly created assets, without daily interpolation", async () => {
       const first = now - 6 * DAY;
       const second = now - 3 * DAY;
-      await snapshot(first, [release("v1.2.3", [sourceAsset(1, 100)])]);
+      await snapshot(first, [releaseFixture("v1.2.3", [sourceAssetFixture(1, 100)])]);
       await snapshot(second, [
-        release("v1.2.3", [
-          sourceAsset(1, 107),
-          sourceAsset(2, 3, "Synara.exe", date(first + DAY).slice(0, 19) + "Z"),
+        releaseFixture("v1.2.3", [
+          sourceAssetFixture(1, 107),
+          sourceAssetFixture(2, 3, "Synara.exe", isoDate(first + DAY).slice(0, 19) + "Z"),
         ]),
       ]);
       expect((await readDownloads()).history).toEqual([
-        { from: date(first), to: date(second), total: 110, downloads: 10 },
-        { from: null, to: date(first), total: 100, downloads: null },
+        { from: isoDate(first), to: isoDate(second), total: 110, downloads: 10 },
+        { from: null, to: isoDate(first), total: 100, downloads: null },
       ]);
       const token = await signSession("test-session-key", Math.floor(Date.now() / 1000) + 3600);
       const response = await worker.fetch(
         new Request(
-          `https://worker.invalid/api/product?from=${date(first + DAY).slice(0, 10)}&to=${date(first + DAY).slice(0, 10)}`,
+          `https://worker.invalid/api/product?from=${isoDate(first + DAY).slice(0, 10)}&to=${isoDate(first + DAY).slice(0, 10)}`,
           { headers: { cookie: `synara_beta_dash=${token}` } },
         ),
         env,
@@ -2044,24 +2048,25 @@ describe("analytics ingest and D1 storage", () => {
         const second = now - 4 * DAY;
         const third = now - 3 * DAY;
         await snapshot(first, [
-          release("v1.2.3", [sourceAsset(1, 100)]),
-          release("v1.2.4-beta.1", [sourceAsset(2, 10)]),
+          releaseFixture("v1.2.3", [sourceAssetFixture(1, 100)]),
+          releaseFixture("v1.2.4-beta.1", [sourceAssetFixture(2, 10)]),
         ]);
-        const current = kind === "missing" ? [] : [sourceAsset(1, kind === "reset" ? 5 : 105)];
-        if (kind === "older-discovery") current.push(sourceAsset(3, 50));
+        const current =
+          kind === "missing" ? [] : [sourceAssetFixture(1, kind === "reset" ? 5 : 105)];
+        if (kind === "older-discovery") current.push(sourceAssetFixture(3, 50));
         await snapshot(second, [
-          release(kind === "reclassified" ? "historic-tag" : "v1.2.3", current),
-          release("v1.2.4-beta.1", [sourceAsset(2, 12)]),
+          releaseFixture(kind === "reclassified" ? "historic-tag" : "v1.2.3", current),
+          releaseFixture("v1.2.4-beta.1", [sourceAssetFixture(2, 12)]),
         ]);
         expect((await readDownloads()).history[0].downloads).toBeNull();
         expect((await readDownloads("&channel=stable")).history[0].downloads).toBeNull();
         expect((await readDownloads("&channel=beta")).history[0].downloads).toBe(2);
         await snapshot(third, [
-          release(
+          releaseFixture(
             kind === "reclassified" ? "historic-tag" : "v1.2.3",
             current.map((asset) => ({ ...asset, download_count: asset.download_count + 1 })),
           ),
-          release("v1.2.4-beta.1", [sourceAsset(2, 13)]),
+          releaseFixture("v1.2.4-beta.1", [sourceAssetFixture(2, 13)]),
         ]);
         expect((await readDownloads()).history[0].downloads).toBe(current.length + 1);
       },
@@ -2069,16 +2074,16 @@ describe("analytics ingest and D1 storage", () => {
 
     it("paginates fully and leaves the last good snapshot/head untouched after partial or malformed source failures", async () => {
       const first = now - 3 * DAY;
-      await snapshot(first, [release("v1.2.3", [sourceAsset(1, 100)])]);
+      await snapshot(first, [releaseFixture("v1.2.3", [sourceAssetFixture(1, 100)])]);
       const fullPage = [
-        release("v1.2.3", [sourceAsset(1, 105)]),
-        ...Array.from({ length: 99 }, () => release("v1.0.0")),
+        releaseFixture("v1.2.3", [sourceAssetFixture(1, 105)]),
+        ...Array.from({ length: 99 }, () => releaseFixture("v1.0.0")),
       ];
       vi.setSystemTime(now - 2 * DAY);
       fetch
         .mockResolvedValueOnce(Response.json(fullPage))
         .mockResolvedValueOnce(
-          Response.json([release("v1.2.3", [sourceAsset(2, 50, "Synara.exe")])]),
+          Response.json([releaseFixture("v1.2.3", [sourceAssetFixture(2, 50, "Synara.exe")])]),
         );
       await captureInstallerDownloads(db);
       expect(
@@ -2091,11 +2096,17 @@ describe("analytics ingest and D1 storage", () => {
         .all();
       const badResponses = [
         [Response.json(fullPage), new Response(null, { status: 429 })],
-        [Response.json([release("v1.2.3", [sourceAsset(1, -1)])])],
-        [Response.json([release("v1.2.3", [sourceAsset(1, 3), sourceAsset(1, 4)])])],
+        [Response.json([releaseFixture("v1.2.3", [sourceAssetFixture(1, -1)])])],
         [
           Response.json([
-            release("v1.2.3", [{ ...sourceAsset(1, 4), created_at: "2026-02-30T00:00:00Z" }]),
+            releaseFixture("v1.2.3", [sourceAssetFixture(1, 3), sourceAssetFixture(1, 4)]),
+          ]),
+        ],
+        [
+          Response.json([
+            releaseFixture("v1.2.3", [
+              { ...sourceAssetFixture(1, 4), created_at: "2026-02-30T00:00:00Z" },
+            ]),
           ]),
         ],
         [new Response("[]", { headers: { "content-length": String(8 * 1024 * 1024 + 1) } })],
@@ -2125,39 +2136,41 @@ describe("analytics ingest and D1 storage", () => {
     });
 
     it("preserves a newer completed writer when an older source traversal finishes later", async () => {
-      await snapshot(now - 5 * DAY, [release("v1.2.3", [sourceAsset(1, 100)])]);
+      await snapshot(now - 5 * DAY, [releaseFixture("v1.2.3", [sourceAssetFixture(1, 100)])]);
       vi.setSystemTime(now - 4 * DAY);
       fetch.mockImplementationOnce(async () => {
-        await snapshot(now - 3 * DAY, [release("v1.2.3", [sourceAsset(1, 110)])]);
+        await snapshot(now - 3 * DAY, [releaseFixture("v1.2.3", [sourceAssetFixture(1, 110)])]);
         vi.setSystemTime(now - 2 * DAY);
-        return Response.json([release("v1.2.3", [sourceAsset(1, 105)])]);
+        return Response.json([releaseFixture("v1.2.3", [sourceAssetFixture(1, 105)])]);
       });
       await expect(captureInstallerDownloads(db)).rejects.toThrow("Overlapping GitHub snapshot");
       expect(await readDownloads()).toMatchObject({
-        observedAt: date(now - 3 * DAY),
+        observedAt: isoDate(now - 3 * DAY),
         total: 110,
         history: [
-          { from: date(now - 5 * DAY), to: date(now - 3 * DAY), total: 110, downloads: 10 },
-          { from: null, to: date(now - 5 * DAY), total: 100, downloads: null },
+          { from: isoDate(now - 5 * DAY), to: isoDate(now - 3 * DAY), total: 110, downloads: 10 },
+          { from: null, to: isoDate(now - 5 * DAY), total: 100, downloads: null },
         ],
       });
     });
 
     it("rejects duplicate/older observations atomically and prunes history after 90 days", async () => {
       const first = now - 95 * DAY;
-      await snapshot(first, [release("v1.2.3", [sourceAsset(1, 100)])]);
+      await snapshot(first, [releaseFixture("v1.2.3", [sourceAssetFixture(1, 100)])]);
       for (const at of [first, first - DAY]) {
-        await expect(snapshot(at, [release("v1.2.3", [sourceAsset(1, 999)])])).rejects.toThrow();
+        await expect(
+          snapshot(at, [releaseFixture("v1.2.3", [sourceAssetFixture(1, 999)])]),
+        ).rejects.toThrow();
         expect(
           db.database.prepare("SELECT downloads FROM installer_download_assets").get().downloads,
         ).toBe(100);
       }
-      await snapshot(now - DAY, [release("v1.2.3", [sourceAsset(1, 120)])]);
+      await snapshot(now - DAY, [releaseFixture("v1.2.3", [sourceAssetFixture(1, 120)])]);
       expect(db.database.prepare("SELECT * FROM installer_download_snapshots").all()).toEqual([
-        { observed_at: date(now - DAY), previous_observed_at: date(first) },
+        { observed_at: isoDate(now - DAY), previous_observed_at: isoDate(first) },
       ]);
       expect((await readDownloads()).history).toEqual([
-        { from: date(first), to: date(now - DAY), total: 120, downloads: 20 },
+        { from: isoDate(first), to: isoDate(now - DAY), total: 120, downloads: 20 },
       ]);
       await expect(
         db.batch([
@@ -2165,7 +2178,7 @@ describe("analytics ingest and D1 storage", () => {
             .prepare(
               "INSERT INTO installer_download_snapshots (observed_at, previous_observed_at) VALUES (?, ?)",
             )
-            .bind(date(now), date(first)),
+            .bind(isoDate(now), isoDate(first)),
           db.prepare("DELETE FROM installer_download_assets"),
         ]),
       ).rejects.toThrow("stale installer download snapshot");

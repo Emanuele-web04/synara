@@ -286,8 +286,9 @@ export function resolveClickSelection(input: {
   });
   if (input.deep) return layer(hitLayerId);
   const chain = layerChain(index, hitLayerId);
+  const inChain = new Set(chain);
   const layers = selection.filter(isLayerItem);
-  const inside = layers.find((item) => item.frameId === frame.id && chain.includes(item.layerId));
+  const inside = layers.find((item) => item.frameId === frame.id && inChain.has(item.layerId));
   if (inside) return layer(inside.layerId);
   // The selection's depth: in this frame first, else in another frame (cousins across frames).
   const reference = layers.find((item) => item.frameId === frame.id) ?? layers[0];

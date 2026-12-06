@@ -1,4 +1,4 @@
-import { BetterWright, type CredentialVault } from "betterwright";
+import type { BetterWright, CredentialVault } from "betterwright";
 import { BrowserAutomationErrorMessages } from "@synara/contracts";
 import type { WebContents } from "electron";
 import { getBetterwrightNetworkGuard } from "./betterwrightNetworkGuard";
@@ -66,6 +66,7 @@ async function runConnectedBetterwright<T>(options: BetterwrightRunOptions): Pro
   let executionSettled = false;
   try {
     options.signal.throwIfAborted();
+    const { BetterWright } = await import("betterwright");
     browser = new BetterWright({
       home: options.home,
       hostTarget,

@@ -136,10 +136,11 @@ export function useCanvasAgentReveal({
       const threads = new Set(live.map(([, entry]) => entry.threadId as string));
       for (const pair of handled.current)
         if (!threads.has(pair.slice(0, pair.indexOf("\n")))) handled.current.delete(pair);
+      const frameById = new Map(current.frames.map((item) => [item.id, item]));
       for (const [frameId, entry] of live) {
         const pair = `${entry.threadId}\n${frameId}`;
         if (handled.current.has(pair)) continue;
-        const frame = current.frames.find((item) => item.id === frameId);
+        const frame = frameById.get(frameId);
         // The activity can arrive before the new frame does; look again when it lands.
         if (!frame) continue;
         handled.current.add(pair);

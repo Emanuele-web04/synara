@@ -96,8 +96,12 @@ import {
 import { WRITE_TOOL_ANNOTATIONS, type ToolContext, type ToolEntry } from "../toolRuntime.ts";
 import { makeAgentGatewayMcpTransport } from "../mcpTransport.ts";
 import {
+  DEFAULT_FOLLOW_UP_MODE,
   FOLLOW_UP_DISPATCH_DESCRIPTION,
   FOLLOW_UP_MODE_DESCRIPTION,
+  FOLLOW_UP_MODES,
+  isFollowUpMode,
+  resolveFollowUpDispatchMode,
 } from "../followUpDispatchPolicy.ts";
 import { deliverGatewayCompletions } from "../completionDelivery.ts";
 import { recoverInterruptedAgentGatewayOperations } from "../startupRecovery.ts";
@@ -376,6 +380,7 @@ export const makeAgentGateway = Effect.gen(function* () {
       homeDir: serverConfig.homeDir,
       chatWorkspaceRoot: serverConfig.chatWorkspaceRoot,
     },
+    markReadByCreator: operationRepository.completions.markReadByCreator,
   });
   const diagnosticTools = makeThreadDiagnosticTools({
     snapshotQuery,
@@ -395,6 +400,7 @@ export const makeAgentGateway = Effect.gen(function* () {
     git,
     providerDiscovery,
     operationRepository,
+    projectionTurns,
     serverConfig,
     loadProviderAvailabilities,
     requireThreadShell,
@@ -514,7 +520,7 @@ export const makeAgentGateway = Effect.gen(function* () {
           resumeCreatorOnComplete: {
             type: "boolean",
             description:
-              "Resume this same local thread once all initial runs finish, if the creating turn still owns it. Use only when the user asks for asynchronous continuation.",
+              "Resume this same local thread once all initial runs finish, if the creating turn still owns it. On by default for a batch this thread creates for itself from a human-started turn; the result's completion.next says whether it is armed. Pass false to keep the results out of a later turn, for example when this turn waits for them or the threads are independent work the user will follow.",
           },
           threads: {
             type: "array",
@@ -526,7 +532,7 @@ export const makeAgentGateway = Effect.gen(function* () {
                 notifyCreatorOnComplete: {
                   type: "boolean",
                   description:
-                    "Passively return the initial run result to this creating thread. Does not wake the creator; goal runs are unsupported.",
+                    "Passively return the initial run result to this creating thread on its next turn instead of resuming it; goal runs are unsupported.",
                 },
                 contextMessageIds: contextMessageIdsSchema,
                 taskKey: taskKeySchema,
@@ -583,12 +589,12 @@ export const makeAgentGateway = Effect.gen(function* () {
           resumeCreatorOnComplete: {
             type: "boolean",
             description:
-              "Resume this same local thread once the initial run finishes. Use only when the user asks for asynchronous continuation.",
+              "Resume this same local thread once the initial run finishes. On by default for a thread this thread creates for itself from a human-started turn; the result's completion.next says whether it is armed. Pass false to keep the result out of a later turn, for example when this turn waits for it or the thread is independent work the user will follow.",
           },
           notifyCreatorOnComplete: {
             type: "boolean",
             description:
-              "Passively return the initial run result to this creating thread. Does not wake the creator; goal runs are unsupported.",
+              "Passively return the initial run result to this creating thread on its next turn instead of resuming it; goal runs are unsupported.",
           },
           contextMessageIds: contextMessageIdsSchema,
           taskKey: taskKeySchema,
@@ -680,11 +686,13 @@ export const makeAgentGateway = Effect.gen(function* () {
               operationId?: string;
               requestId?: string;
               threads?: Array<Record<string, unknown>>;
+              completion?: Record<string, unknown>;
             };
             return mcpToolResultJson({
               operationId: batch.operationId,
               requestId: batch.requestId,
               ...(batch.threads?.[0] ?? {}),
+              ...(batch.completion ? { completion: batch.completion } : {}),
             });
           }),
         );
@@ -705,7 +713,7 @@ export const makeAgentGateway = Effect.gen(function* () {
           contextMessageIds: contextMessageIdsSchema,
           mode: {
             type: "string",
-            enum: ["queue", "steer"],
+            enum: [...FOLLOW_UP_MODES],
             description: FOLLOW_UP_MODE_DESCRIPTION,
           },
         },
@@ -718,17 +726,13 @@ export const makeAgentGateway = Effect.gen(function* () {
       Effect.gen(function* () {
         const threadId = readStringArg(args, "threadId", { required: true })!;
         const message = readStringArg(args, "message", { required: true })!;
-        const modeArg = readStringArg(args, "mode") ?? "queue";
-        if (modeArg !== "queue" && modeArg !== "steer") {
-          throw new ToolInputError(`Argument "mode" must be "queue" or "steer".`);
+        const modeArg = readStringArg(args, "mode") ?? DEFAULT_FOLLOW_UP_MODE;
+        if (!isFollowUpMode(modeArg)) {
+          throw new ToolInputError(`Argument "mode" must be "auto", "queue" or "steer".`);
         }
         const caller = context.remoteCaller ?? (yield* requireThreadShell(context.callerThreadId));
         const target = yield* requireThreadShell(threadId);
         yield* assertCallerMayDriveThread(caller, target);
-        // Pass the requested mode through unchanged: the reactor checks live
-        // provider state (authoritative, unlike this projection snapshot) and
-        // already downgrades steers whose turn is not actually live.
-        const dispatchMode: TurnDispatchMode = modeArg;
         const principal =
           isServerGroupsEnabled() && "id" in caller
             ? yield* projectAgentService.resolvePrincipalForThread(caller.id)
@@ -759,6 +763,15 @@ export const makeAgentGateway = Effect.gen(function* () {
                   : {}),
               })
             : [];
+        // Explicit modes pass through unchanged: the reactor checks live
+        // provider state (authoritative, unlike this projection snapshot) and
+        // already downgrades steers whose turn is not actually live.
+        const dispatchMode: TurnDispatchMode = resolveFollowUpDispatchMode({
+          requested: modeArg,
+          target,
+          hubFollowUp: sourceMessages.length > 0 && hubGateway != null,
+          selfSend: !context.remoteCaller && target.id === context.callerThreadId,
+        });
         const suffix = sourceMessages.length
           ? stableGatewayDigest(
               { sourceMessages, targetThreadId: target.id, message, dispatchMode },
@@ -1784,103 +1797,107 @@ export const makeAgentGateway = Effect.gen(function* () {
     },
   });
 
-  const canvasTools = makeCanvasLibraryTools({
-    stateDir: serverConfig.stateDir,
-    requireThreadShell,
-    resolveWorkspaceRoot,
-    appendTurnActivity: ({ threadId, turnId, workId, workTitle, pageId }) => {
-      const createdAt = isoNow();
-      // One card per turn and work: the deterministic ids make every later write a no-op.
-      const key = `${turnId}:${workId}`;
-      return orchestrationEngine
-        .dispatch({
-          type: "thread.activity.append",
-          commandId: CommandId.makeUnsafe(`agent:canvas:${key}`),
-          threadId: ThreadId.makeUnsafe(threadId),
-          activity: {
-            id: EventId.makeUnsafe(`gateway:canvas:${key}`),
-            tone: "info",
-            kind: CANVAS_TURN_ACTIVITY_KIND,
-            summary: `Canvas: ${workTitle}`,
-            payload: { workId, workTitle, pageId },
-            turnId: TurnId.makeUnsafe(turnId),
+  // Lazily construct the MCP tool catalog (including canvas JSON schema generation
+  // and schema sanitization for ~80 tools) on the first MCP or remote tool call so
+  // server startup does not pay Schema.toJsonSchemaDocument cost before any agent runs.
+  let cachedGatewayRuntime: {
+    readonly tools: ReadonlyArray<ToolEntry>;
+    readonly handleMcpPost: AgentGatewayShape["handleMcpPost"];
+  } | null = null;
+  const getGatewayRuntime = () => {
+    if (cachedGatewayRuntime !== null) {
+      return cachedGatewayRuntime;
+    }
+    const canvasTools = makeCanvasLibraryTools({
+      stateDir: serverConfig.stateDir,
+      requireThreadShell,
+      resolveWorkspaceRoot,
+      appendTurnActivity: ({ threadId, turnId, workId, workTitle, pageId }) => {
+        const createdAt = isoNow();
+        // One card per turn and work: the deterministic ids make every later write a no-op.
+        const key = `${turnId}:${workId}`;
+        return orchestrationEngine
+          .dispatch({
+            type: "thread.activity.append",
+            commandId: CommandId.makeUnsafe(`agent:canvas:${key}`),
+            threadId: ThreadId.makeUnsafe(threadId),
+            activity: {
+              id: EventId.makeUnsafe(`gateway:canvas:${key}`),
+              tone: "info",
+              kind: CANVAS_TURN_ACTIVITY_KIND,
+              summary: `Canvas: ${workTitle}`,
+              payload: { workId, workTitle, pageId },
+              turnId: TurnId.makeUnsafe(turnId),
+              createdAt,
+            },
             createdAt,
-          },
-          createdAt,
-        })
-        .pipe(
-          Effect.asVoid,
-          Effect.catchTag("OrchestrationCommandIdentityCollisionError", () => Effect.void),
-          Effect.catch(() => Effect.void),
-        );
-    },
-  });
+          })
+          .pipe(
+            Effect.asVoid,
+            Effect.catchTag("OrchestrationCommandIdentityCollisionError", () => Effect.void),
+            Effect.catch(() => Effect.void),
+          );
+      },
+    });
 
-  const tools: ReadonlyArray<ToolEntry> = [
-    // Stable and Beta; each canvas tool withholds itself without Synara Pro (designCanvasToolRefusal).
-    ...canvasTools,
-    ...readTools,
-    ...diagnosticTools,
-    createThreads,
-    createThread,
-    sendMessage,
-    interruptThread,
-    setThreadTitle,
-    setThreadPullRequest,
-    unlinkThreadPullRequest,
-    setThreadArchived,
-    setThreadGoal,
-    ...automationTools,
-    ...connectorTools,
-    ...browserTools,
-    ...kanbanTools,
-    // Same switch as the todo.* RPCs: a build without Tasks offers agents no to-do tools.
-    ...(isServerBetaFeatureEnabled("tasks") ? todoTools : []),
-    // Shared policy enables inline visuals in both Stable and Beta.
-    ...(isServerBetaFeatureEnabled(INLINE_VISUALS_BETA_FEATURE) ? inlineVisualTools : []),
-    // Advertised only to sessions holding `turn:plan` (Claude; see sessionLease.ts).
-    ...makeAgentGatewayTurnPlanTools(),
-    ...(deviceService?.supported === true
-      ? makeAgentGatewayDeviceTools({
-          manager: deviceService.manager,
-          authorizeAction: authorizeComputerAction,
-        })
-      : []),
-    ...(computerService?.supported === true
-      ? makeAgentGatewayComputerTools({
-          manager: computerService.manager,
-          resolveWorkspaceRoot,
-          onSetupRequired: surfaceComputerSetupRequired,
-          authorizeAction: authorizeComputerAction,
-          resolveForegroundAuthorization: resolveComputerForegroundAuthorization,
-          requestForegroundConsent: requestComputerForegroundConsent,
-          resolveSpaceDesignation: resolveComputerSpaceDesignation,
-          relatedTools: computerBrowserTools,
-        })
-      : []),
-    ...computerBrowserTools,
-    // Offer Hub tools only when the authoritative shared feature policy enables them.
-    ...(isServerGroupsEnabled() ? [...projectAgentTools, ...(hubGateway?.tools ?? [])] : []),
-  ];
+    const tools: ReadonlyArray<ToolEntry> = [
+      // Stable and Beta; each canvas tool withholds itself without Synara Pro (designCanvasToolRefusal).
+      ...canvasTools,
+      ...readTools,
+      ...diagnosticTools,
+      createThreads,
+      createThread,
+      sendMessage,
+      interruptThread,
+      setThreadTitle,
+      setThreadPullRequest,
+      unlinkThreadPullRequest,
+      setThreadArchived,
+      setThreadGoal,
+      ...automationTools,
+      ...connectorTools,
+      ...browserTools,
+      ...kanbanTools,
+      // Same switch as the todo.* RPCs: a build without Tasks offers agents no to-do tools.
+      ...(isServerBetaFeatureEnabled("tasks") ? todoTools : []),
+      // Shared policy enables inline visuals in both Stable and Beta.
+      ...(isServerBetaFeatureEnabled(INLINE_VISUALS_BETA_FEATURE) ? inlineVisualTools : []),
+      // Advertised only to sessions holding `turn:plan` (Claude; see sessionLease.ts).
+      ...makeAgentGatewayTurnPlanTools(),
+      ...(deviceService?.supported === true
+        ? makeAgentGatewayDeviceTools({
+            manager: deviceService.manager,
+            authorizeAction: authorizeComputerAction,
+          })
+        : []),
+      ...(computerService?.supported === true
+        ? makeAgentGatewayComputerTools({
+            manager: computerService.manager,
+            resolveWorkspaceRoot,
+            onSetupRequired: surfaceComputerSetupRequired,
+            authorizeAction: authorizeComputerAction,
+            resolveForegroundAuthorization: resolveComputerForegroundAuthorization,
+            requestForegroundConsent: requestComputerForegroundConsent,
+            resolveSpaceDesignation: resolveComputerSpaceDesignation,
+            relatedTools: computerBrowserTools,
+          })
+        : []),
+      ...computerBrowserTools,
+      // Offer Hub tools only when the authoritative shared feature policy enables them.
+      ...(isServerGroupsEnabled() ? [...projectAgentTools, ...(hubGateway?.tools ?? [])] : []),
+    ];
 
-  // The computer family by name, read off the unfiltered catalog above: a
-  // caller whose session was never granted computer control still gets a
-  // capability_denied (and the denial card) when it calls one of these by
-  // name, even though tools/list never advertised them to it.
-  const computerToolNames = new Set(
-    tools
-      .filter((tool) => tool.requiredCapability === COMPUTER_CONTROL_CAPABILITY)
-      .map((tool) => tool.definition.name),
-  );
+    // The computer family by name, read off the unfiltered catalog above: a
+    // caller whose session was never granted computer control still gets a
+    // capability_denied (and the denial card) when it calls one of these by
+    // name, even though tools/list never advertised them to it.
+    const computerToolNames = new Set(
+      tools
+        .filter((tool) => tool.requiredCapability === COMPUTER_CONTROL_CAPABILITY)
+        .map((tool) => tool.definition.name),
+    );
 
-  return {
-    ...(environment
-      ? {
-          handleRemoteTool: (call, peerOwnerId) =>
-            receiveRemoteTool({ call, peerOwnerId, environment, tools }),
-        }
-      : {}),
-    handleMcpPost: makeAgentGatewayMcpTransport({
+    const handleMcpPost = makeAgentGatewayMcpTransport({
       credentials,
       snapshotQuery,
       tools:
@@ -1918,7 +1935,25 @@ export const makeAgentGateway = Effect.gen(function* () {
       computerControlCapability: COMPUTER_CONTROL_CAPABILITY,
       instructions: AGENT_GATEWAY_INSTRUCTIONS,
       requireThreadShell,
-    }),
+    });
+
+    cachedGatewayRuntime = { tools, handleMcpPost };
+    return cachedGatewayRuntime;
+  };
+
+  return {
+    ...(environment
+      ? {
+          handleRemoteTool: (call, peerOwnerId) =>
+            receiveRemoteTool({
+              call,
+              peerOwnerId,
+              environment,
+              tools: getGatewayRuntime().tools,
+            }),
+        }
+      : {}),
+    handleMcpPost: (request) => getGatewayRuntime().handleMcpPost(request),
   } satisfies AgentGatewayShape;
 });
 

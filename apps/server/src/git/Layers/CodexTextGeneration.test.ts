@@ -402,11 +402,12 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexOptions) {
         'if [ -n "$output_path" ]; then',
         '  node -e \'const fs=require("node:fs"); const value=process.argv[2] ?? ""; fs.writeFileSync(process.argv[1], Buffer.from(value, "base64"));\' "$output_path" "${SYNARA_FAKE_CODEX_OUTPUT_B64:-e30=}"',
         "fi",
+        // Keep descendants alive through SIGTERM to exercise process-group escalation.
         'if [ "$SYNARA_FAKE_CODEX_HOLD_PIPES_AFTER_ROOT_EXIT" = "1" ]; then',
-        '  node -e \'const fs=require("node:fs"),{spawn}=require("node:child_process"); const [term,pid,ready]=process.argv.slice(1); const source=`const fs=require("node:fs"); const [term,ready]=process.argv.slice(1); process.on("SIGHUP",()=>{}); process.on("SIGTERM",()=>fs.writeFileSync(term,"TERM")); fs.writeFileSync(ready,"ready"); setInterval(()=>{},1000);`; const child=spawn(process.execPath,["-e",source,term,ready],{stdio:["ignore",1,2]}); fs.writeFileSync(pid,String(child.pid)); const wait=new Int32Array(new SharedArrayBuffer(4)); const deadline=Date.now()+2000; while(!fs.existsSync(ready)&&Date.now()<deadline) Atomics.wait(wait,0,0,10); if(!fs.existsSync(ready)){child.kill("SIGKILL");process.exit(3)} child.unref();\' "$SYNARA_FAKE_CODEX_TERM_MARKER" "$SYNARA_FAKE_CODEX_PID_MARKER" "$SYNARA_FAKE_CODEX_READY_MARKER" || exit 27',
+        '  node -e \'const fs=require("node:fs"),{spawn}=require("node:child_process"); const [pid,ready]=process.argv.slice(1); const source=`const fs=require("node:fs"); const [ready]=process.argv.slice(1); process.on("SIGHUP",()=>{}); process.on("SIGTERM",()=>{}); fs.writeFileSync(ready,"ready"); setInterval(()=>{},1000);`; const child=spawn(process.execPath,["-e",source,ready],{stdio:["ignore",1,2]}); fs.writeFileSync(pid,String(child.pid)); const wait=new Int32Array(new SharedArrayBuffer(4)); const deadline=Date.now()+2000; while(!fs.existsSync(ready)&&Date.now()<deadline) Atomics.wait(wait,0,0,10); if(!fs.existsSync(ready)){child.kill("SIGKILL");process.exit(3)} child.unref();\' "$SYNARA_FAKE_CODEX_PID_MARKER" "$SYNARA_FAKE_CODEX_READY_MARKER" || exit 27',
         "fi",
         'if [ "$SYNARA_FAKE_CODEX_CLOSE_PIPES_AFTER_ROOT_EXIT" = "1" ]; then',
-        '  node -e \'const fs=require("node:fs"),{spawn}=require("node:child_process"); const [term,pid,ready]=process.argv.slice(1); const source=`const fs=require("node:fs"); const [term,ready]=process.argv.slice(1); process.on("SIGHUP",()=>{}); process.on("SIGTERM",()=>fs.writeFileSync(term,"TERM")); fs.writeFileSync(ready,"ready"); setInterval(()=>{},1000);`; const child=spawn(process.execPath,["-e",source,term,ready],{stdio:"ignore"}); fs.writeFileSync(pid,String(child.pid)); const wait=new Int32Array(new SharedArrayBuffer(4)); const deadline=Date.now()+2000; while(!fs.existsSync(ready)&&Date.now()<deadline) Atomics.wait(wait,0,0,10); if(!fs.existsSync(ready)){child.kill("SIGKILL");process.exit(3)} child.unref();\' "$SYNARA_FAKE_CODEX_TERM_MARKER" "$SYNARA_FAKE_CODEX_PID_MARKER" "$SYNARA_FAKE_CODEX_READY_MARKER" || exit 28',
+        '  node -e \'const fs=require("node:fs"),{spawn}=require("node:child_process"); const [pid,ready]=process.argv.slice(1); const source=`const fs=require("node:fs"); const [ready]=process.argv.slice(1); process.on("SIGHUP",()=>{}); process.on("SIGTERM",()=>{}); fs.writeFileSync(ready,"ready"); setInterval(()=>{},1000);`; const child=spawn(process.execPath,["-e",source,ready],{stdio:"ignore"}); fs.writeFileSync(pid,String(child.pid)); const wait=new Int32Array(new SharedArrayBuffer(4)); const deadline=Date.now()+2000; while(!fs.existsSync(ready)&&Date.now()<deadline) Atomics.wait(wait,0,0,10); if(!fs.existsSync(ready)){child.kill("SIGKILL");process.exit(3)} child.unref();\' "$SYNARA_FAKE_CODEX_PID_MARKER" "$SYNARA_FAKE_CODEX_READY_MARKER" || exit 28',
         "fi",
         'exit "${SYNARA_FAKE_CODEX_EXIT_CODE:-0}"',
         "",
@@ -1448,6 +1449,45 @@ it.layer(CodexTextGenerationTestLayer)("CodexTextGenerationLive", (it) => {
     ),
   );
 
+  it.effect("returns the Workspace isolation reason without launching a title request", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const accountHome = yield* fs.makeTempDirectoryScoped({
+        prefix: "synara-workspace-title-",
+      });
+      const pidMarkerPath = path.join(accountHome, "child.pid");
+      yield* fs.writeFileString(
+        path.join(accountHome, "auth.json"),
+        JSON.stringify({
+          auth_mode: "chatgpt",
+          tokens: {
+            access_token: futureChatgptAccessToken("workspace"),
+            id_token: futureChatgptIdToken("enterprise"),
+            refresh_token: "must-not-be-shared",
+          },
+        }),
+      );
+
+      yield* withFakeCodexEnv(
+        { output: JSON.stringify({ title: "Must not run" }), pidMarkerPath },
+        Effect.gen(function* () {
+          const textGeneration = yield* TextGeneration;
+          const error = yield* textGeneration
+            .generateThreadTitle({
+              cwd: process.cwd(),
+              message: "Investigate the unexpected sign-out.",
+              providerOptions: { codex: { homePath: accountHome } },
+            })
+            .pipe(Effect.flip);
+
+          expect(error.reason).toBe("codex-workspace-config-unverified");
+          expect(yield* fs.exists(pidMarkerPath)).toBe(false);
+        }),
+      );
+    }),
+  );
+
   it.effect("rejects unobservable Codex auth stores before isolated text generation", () =>
     withFakeCodexEnv(
       {
@@ -1951,7 +1991,6 @@ it.effect("bounds post-root output drain and kills a pipe-holding POSIX grandchi
     const markerDirectory = yield* fileSystem.makeTempDirectoryScoped({
       prefix: "synara-codex-drain-markers-",
     });
-    const termMarkerPath = `${markerDirectory}/term`;
     const pidMarkerPath = `${markerDirectory}/pid`;
     const readyMarkerPath = `${markerDirectory}/ready`;
     const resourceManifestPath = `${markerDirectory}/resources.json`;
@@ -1959,7 +1998,6 @@ it.effect("bounds post-root output drain and kills a pipe-holding POSIX grandchi
       {
         output: JSON.stringify({ subject: "Bound descendant drain", body: "" }),
         holdPipesAfterRootExit: true,
-        termMarkerPath,
         pidMarkerPath,
         readyMarkerPath,
         resourceManifestPath,
@@ -1975,7 +2013,6 @@ it.effect("bounds post-root output drain and kills a pipe-holding POSIX grandchi
       }),
     );
     expect(generated.subject).toBe("Bound descendant drain");
-    expect(readFileSync(termMarkerPath, "utf8")).toContain("TERM");
     const pid = Number(readFileSync(pidMarkerPath, "utf8"));
     yield* Effect.promise(() => waitForProcessExit(pid));
     const resourcePaths = JSON.parse(
@@ -1995,7 +2032,6 @@ it.effect("kills a post-root POSIX grandchild even after it closes inherited pip
     const markerDirectory = yield* fileSystem.makeTempDirectoryScoped({
       prefix: "synara-codex-closed-pipe-markers-",
     });
-    const termMarkerPath = `${markerDirectory}/term`;
     const pidMarkerPath = `${markerDirectory}/pid`;
     const readyMarkerPath = `${markerDirectory}/ready`;
     const resourceManifestPath = `${markerDirectory}/resources.json`;
@@ -2003,7 +2039,6 @@ it.effect("kills a post-root POSIX grandchild even after it closes inherited pip
       {
         output: JSON.stringify({ subject: "Contain closed-pipe descendant", body: "" }),
         closePipesAfterRootExit: true,
-        termMarkerPath,
         pidMarkerPath,
         readyMarkerPath,
         resourceManifestPath,
@@ -2019,7 +2054,6 @@ it.effect("kills a post-root POSIX grandchild even after it closes inherited pip
       }),
     );
     expect(generated.subject).toBe("Contain closed-pipe descendant");
-    expect(readFileSync(termMarkerPath, "utf8")).toContain("TERM");
     const pid = Number(readFileSync(pidMarkerPath, "utf8"));
     yield* Effect.promise(() => waitForProcessExit(pid));
     const resourcePaths = JSON.parse(

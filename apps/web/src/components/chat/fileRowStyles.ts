@@ -31,7 +31,7 @@ export const FILE_ROW_BASE_CLASS_NAME = cn(
 export function fileRowToneClassName(selected: boolean): string {
   return selected
     ? FILE_ROW_SELECTED_BLOCK_CLASS_NAME
-    : "text-foreground/78 hover:bg-[var(--color-background-button-secondary-hover)] hover:text-foreground";
+    : "text-muted-foreground hover:bg-[var(--color-background-button-secondary-hover)] hover:text-foreground";
 }
 
 /** Full file-row button className. Pass per-surface extras (height/padding) via `className`. */

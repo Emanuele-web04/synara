@@ -22,6 +22,68 @@ import type { WhatsNewEntry } from "./logic";
 
 export const WHATS_NEW_ENTRIES: readonly WhatsNewEntry[] = [
   {
+    version: "1.7.5",
+    date: "Dec 3",
+    features: [
+      {
+        id: "smaller-desktop",
+        title: "A much smaller desktop app",
+        description:
+          "In comparable unsigned Apple Silicon builds, the installed app fell from 625.1 to 361.5 MiB (42% smaller), and the DMG from 284.4 to 167.7 MiB (41% smaller).",
+        details:
+          "The update ZIP also fell from 257.5 to 152.4 MiB (41% smaller). Synara packages fewer dependencies and uses the Claude Code CLI you already have installed.",
+      },
+      {
+        id: "faster-desktop-startup",
+        title: "Start typing sooner after launch",
+        description:
+          "In a warm-start Apple Silicon benchmark with 300 chats and 14,406 messages, median time until typing was accepted fell from 1.86 s to 1.07 s (43% less time).",
+        details:
+          "The transcript appeared at 0.96 s instead of 1.86 s in the same comparison. A separate warm run under lighter load reached 0.96 s to typing. On the first launch with empty caches, median time was 2.46 s versus 2.27 s as the new cache was created.",
+      },
+      {
+        id: "project-and-thread-import",
+        title: "Find and import Claude Code and Codex chats",
+        description:
+          "Browse importable projects by account, search for conversations, or paste a session ID or resume command to bring in one thread. Synara finds its project, and you can locate folders that have moved.",
+        details:
+          "Onboarding offers import when conversations are found. Synara keeps imported Codex copies in its own history, and importing the same conversation again opens the existing copy.",
+      },
+      {
+        id: "delegation-and-plans",
+        title: "Follow delegated chats and plans as they run",
+        description:
+          "Open delegated threads from the transcript, Environment panel, or composer, and jump straight to a child that needs review. The parent agent normally resumes when the group finishes.",
+        details:
+          "Task lists show every step inline, with pending, running, and completed states. Busy Hubs reserve capacity for thread transcripts.",
+      },
+      {
+        id: "html-and-gitlab",
+        title: "Preview local HTML and read GitLab issues",
+        description:
+          "Open a local HTML file in the desktop file viewer and switch from Source to a sandboxed Preview. Inbox can list and open issues from GitLab repositories when glab is installed and signed in.",
+        details:
+          "GitLab issue access is read-only. Worktrees created from a chat can show Copying dependencies on supported macOS setups when the lockfiles match.",
+      },
+      {
+        id: "computer-and-remote",
+        title: "More responsive device controls and remote recovery",
+        description:
+          "iOS Simulator touches can proceed while observations are settling. macOS Computer Use types into fields with less overhead and checks the result of more native operations.",
+        details:
+          "Supported paired clients can approve connectors and complete compatible sign-ins. Unreachable Remote hosts retry less aggressively, and transient Account API failures can recover.",
+      },
+      {
+        id: "chat-and-provider-polish",
+        title: "Finer chat controls and steadier provider sessions",
+        description:
+          "Search Settings → Archive by chat title or project. Set reasoning effort with the composer bars, adjust the empty-chat backdrop intensity, and show up to four usage accounts in the sidebar.",
+        details:
+          "This release also improves Antigravity account isolation and Design tool access, OpenCode model discovery, ACP startup on Windows, and Linux window controls and icons.",
+      },
+    ],
+  },
+  {
     version: "1.7.0",
     date: "Nov 29",
     features: [

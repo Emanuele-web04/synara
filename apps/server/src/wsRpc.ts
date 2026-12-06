@@ -17,15 +17,18 @@ import { accountStateDirectory } from "./accountAuth";
 import { REMOTE_NATIVE_UNAVAILABLE } from "@synara/shared/remoteCapabilities";
 import { AuthControlPlane } from "./auth/Services/AuthControlPlane";
 import { RemoteDeviceTrustRepository } from "./persistence/Services/RemoteDeviceTrust";
-import { makeRemoteAccessManagement } from "./remotePairing/management";
+import { makeRemoteAccessManagement, remotePairingChannel } from "./remotePairing/management";
 import { RemoteHostTrustRepository } from "./persistence/Services/RemoteHostTrust";
 import { readAccountCredentials, accountApiIssuer } from "./accountAuth";
 import { EditorDebugService } from "./editor/debugService";
-import { EditorLanguageService } from "./editor/languageService";
+import type { EditorLanguageService } from "./editor/languageService";
 import { requireNativeEditor } from "./editor/nativeEditorGate";
 import { readEventLoopStatus } from "./eventLoopMonitor";
 import { makeGitActionRunner } from "./git/gitActionRunner";
-import { makeDetachedWorktreeSetupStream } from "./git/worktreeSetupStream";
+import {
+  createDetachedWorktreeForSetup,
+  makeDetachedWorktreeSetupStream,
+} from "./git/worktreeSetupStream";
 import {
   pullRequestFromGitActionResult,
   refreshReopenedThreadPullRequest,
@@ -152,6 +155,10 @@ import { isGroupContainerKind } from "@synara/shared/projectContainers";
 import { workspaceRootsEqual } from "@synara/shared/threadWorkspace";
 import { WORKSPACE_FILE_WRITE_CONFLICT_CODE } from "@synara/shared/workspaceFileWrite";
 import {
+  LOCAL_PREVIEW_PATH_IS_DIRECTORY_CODE,
+  WORKSPACE_PATH_IS_DIRECTORY_CODE,
+} from "@synara/shared/workspacePathErrors";
+import {
   mergeProviderStartOptions,
   providerStartOptionsFromInstance,
   resolveModelSelectionInstanceId,
@@ -189,7 +196,7 @@ import {
   recordGitHandoffResult,
 } from "./gitHandoffOperations";
 import { DEFAULT_RESOLVED_KEYBINDINGS, Keybindings } from "./keybindings";
-import { createLocalPreviewGrant } from "./localImageFiles";
+import { createLocalPreviewGrant, LocalPreviewPathIsDirectoryError } from "./localImageFiles";
 import { listLocalServers, stopLocalServer } from "./localServerMonitor";
 import {
   archivedWorktreeHasNoOtherOwners,
@@ -205,7 +212,8 @@ import {
   CurrentManagedAttachmentPrincipal,
   LOCAL_LOOPBACK_ATTACHMENT_PRINCIPAL,
 } from "./managedAttachmentPrincipal";
-import { Open, resolveAvailableEditors } from "./open";
+import { Open } from "./open";
+import { makeEditorDiscovery } from "./editorDiscovery";
 import {
   OrchestrationCommandInvariantError,
   OrchestrationCommandPreviouslyRejectedError,
@@ -241,7 +249,7 @@ import { ThreadSearchQuery } from "./threadSearch";
 import { redactSensitiveProcessArgs } from "./processArgumentRedaction";
 import { ServerEnvironment } from "./environment/Services/ServerEnvironment";
 import { ExternalMcpService } from "./externalMcp/Services/ExternalMcpService";
-import { type McpConnectorError, McpConnectors } from "./mcpConnectors/Services/McpConnectors";
+import { McpConnectors } from "./mcpConnectors/Services/McpConnectors";
 import { ServerLifecycleEvents } from "./serverLifecycleEvents";
 import { ServerRuntimeStartup } from "./serverRuntimeStartup";
 import { KeepAwakeService } from "./keepAwake";
@@ -257,6 +265,7 @@ import {
   WorkspaceFileConflictError,
   WorkspaceFileDeletedError,
   WorkspaceFileSystem,
+  WorkspacePathIsDirectoryError,
 } from "./workspace/Services/WorkspaceFileSystem";
 import {
   MAX_STREAMS_PER_RPC_CLIENT,
@@ -268,7 +277,6 @@ import { makeOwnerThreadDiagnosticReader } from "./diagnostics/ownerThreadDiagno
 import { OrchestrationEventStore } from "./persistence/Services/OrchestrationEventStore";
 import { ProviderRuntimeEventRepository } from "./persistence/Services/ProviderRuntimeEvents";
 import { requireUsageAnalyticsAccess, requireWsOwnerSession } from "./wsOwnerAuthorization";
-import { connectorsForPairedClient } from "./mcpConnectors/pairedClientView";
 import {
   WsRequestAdmissionMiddleware,
   wsRequestAdmissionMiddlewareLayer,
@@ -282,6 +290,7 @@ import {
   type WsConnectionSession,
 } from "./wsConnectionSessions";
 import { makeAccountRpcHandlers } from "./wsAccountRpc";
+import { makeMcpConnectorRpcHandlers } from "./wsMcpConnectorRpc";
 import { makeHostsRpcHandlers } from "./wsHostsRpc";
 import {
   RemoteSessionRegistryService,
@@ -289,6 +298,8 @@ import {
 } from "./remoteSessions/sessionRegistry";
 import { HostConnectionRegistryService } from "./hostConnections/registry";
 import { makeHostConnectionsPort } from "./hostConnections/port";
+import { makeSshHostRuntime } from "./hostConnections/sshHostRuntime";
+import { version as serverVersion } from "../package.json" with { type: "json" };
 import { isOwnerRole, projectProviderStatusesForWsSession } from "./wsOwnerOnly";
 import {
   negotiateWsCompatibility,
@@ -462,6 +473,20 @@ export function toWsRpcError(cause: unknown, fallbackMessage: string) {
   });
 }
 
+// A bare `Effect.tryPromise` would replace this message with Effect's generic
+// "An error occurred in Effect.tryPromise", so carry the directory signal and
+// the original failure through the RPC boundary.
+function toLocalPreviewGrantError(cause: unknown) {
+  if (cause instanceof LocalPreviewPathIsDirectoryError) {
+    return new WsRpcError({
+      message: cause.message,
+      code: LOCAL_PREVIEW_PATH_IS_DIRECTORY_CODE,
+      retryable: false,
+    });
+  }
+  return cause instanceof Error ? cause : new Error("Failed to create local file preview grant");
+}
+
 // Process-wide so a subscriber's restart chain survives its own reconnects
 // (the client id is stable across a socket reconnect), but keyed per
 // subscriber inside the tracker — see makeResnapshotEscalationTracker.
@@ -541,10 +566,36 @@ const makeWsRpcHandlersLayer = () =>
       const projectAgentService = yield* ProjectAgentService;
       const projectAgentRepository = yield* ProjectAgentRepository;
       const config = yield* ServerConfig;
-      const editorLanguages = new EditorLanguageService();
+      // Lazily load the editor language service chunk on first editorIntelligence RPC (~16 ms saved on boot).
+      let editorLanguagesDisposed = false;
+      let editorLanguagesInstance: EditorLanguageService | null = null;
+      let editorLanguagesPromise: Promise<EditorLanguageService> | null = null;
+      const getEditorLanguages = (): Promise<EditorLanguageService> => {
+        if (editorLanguagesInstance) {
+          return Promise.resolve(editorLanguagesInstance);
+        }
+        editorLanguagesPromise ??= import("./editor/languageService").then(
+          ({ EditorLanguageService: EditorLanguageServiceCtor }) => {
+            const service = new EditorLanguageServiceCtor();
+            if (editorLanguagesDisposed) {
+              service.dispose();
+              throw new Error("Language service has been disposed.");
+            }
+            editorLanguagesInstance = service;
+            return service;
+          },
+        );
+        return editorLanguagesPromise;
+      };
       const editorDebug = new EditorDebugService(config.stateDir);
       yield* Effect.addFinalizer(() => Effect.promise(() => editorDebug.dispose()));
-      yield* Effect.addFinalizer(() => Effect.sync(() => editorLanguages.dispose()));
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          editorLanguagesDisposed = true;
+          editorLanguagesInstance?.dispose();
+          editorLanguagesInstance = null;
+        }),
+      );
       const devServerManager = yield* DevServerManager;
       const fileSystem = yield* FileSystem.FileSystem;
       const externalMcp = yield* ExternalMcpService;
@@ -967,7 +1018,6 @@ const makeWsRpcHandlersLayer = () =>
         projectionSnapshotQuery: projectionReadModelQuery,
         providerAdapterRegistry,
         providerService,
-        serverConfig: config,
         serverSettings,
       });
       const projectImports = makeProjectImportHandlers({
@@ -1052,6 +1102,7 @@ const makeWsRpcHandlersLayer = () =>
       const streamProviderStatuses = providerHealth.streamChanges.pipe(
         Stream.mapEffect(projectProviderStatusesForWsSession),
       );
+      const discoverEditors = yield* makeEditorDiscovery;
       const loadServerConfig = Effect.gen(function* () {
         const keybindingsConfig = yield* keybindings.loadConfigState;
         const providerStatuses = yield* readProviderStatuses;
@@ -1067,7 +1118,12 @@ const makeWsRpcHandlersLayer = () =>
           defaultKeybindings: DEFAULT_RESOLVED_KEYBINDINGS,
           issues: keybindingsConfig.issues,
           providers: providerStatuses,
-          availableEditors: resolveAvailableEditors(),
+          // A failed or stalled scan must not fail the whole server config read.
+          availableEditors: yield* discoverEditors.pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("editor discovery failed", { cause }).pipe(Effect.as([])),
+            ),
+          ),
           designCanvas: designCanvasAccess(),
         };
       });
@@ -1353,9 +1409,28 @@ const makeWsRpcHandlersLayer = () =>
           organizationId: credentials.organizationId,
         };
       };
+      const sshHosts = makeSshHostRuntime({
+        config,
+        desktopVersion: serverVersion,
+        readBinding: readRemoteAccountBinding,
+        remoteEntitlement: () => accountSession.remoteEntitlement(),
+      });
       const hostConnections = makeHostConnectionsPort({
         accountSession,
         registry: hostConnectionRegistry,
+        sshHosts,
+        sshExecutionScope: async (environmentId) => {
+          const binding = await readRemoteAccountBinding();
+          return binding
+            ? {
+                environmentId,
+                channel: remotePairingChannel(),
+                accountAuthority: binding.accountAuthority,
+                userId: binding.userId,
+                organizationId: binding.organizationId,
+              }
+            : undefined;
+        },
         setDesired: async (hostId, desired) => {
           const binding = await readRemoteAccountBinding();
           if (binding) await Effect.runPromise(hostTrust.setDesired(binding, hostId, desired));
@@ -1418,10 +1493,12 @@ const makeWsRpcHandlersLayer = () =>
           hosts: hostTrust,
           account: accountSession,
           connections: hostConnectionRegistry,
+          sshHosts,
         }),
         accountSession,
         remoteSessions,
         hostConnections,
+        sshHosts,
       });
       const tasksEnabled = isServerBetaFeatureEnabled("tasks");
       const tasksUnavailableError = () =>
@@ -1545,67 +1622,13 @@ const makeWsRpcHandlersLayer = () =>
       const requireOwner = requireLoopbackOwner(
         "External MCP management is available only on a loopback-only instance.",
       );
-      // Connectors: available in Stable and Beta. Sign-in redirects to this
-      // machine's loopback port, so only a loopback-only instance can finish it.
-      const requireConnectorsEnabled = Effect.gen(function* () {
-        if (!mcpConnectors.enabled) {
-          return yield* Effect.fail(
-            new WsRpcError({
-              message: "Connectors are unavailable on this server.",
-              code: "mcp-connectors-unavailable",
-              retryable: false,
-            }),
-          );
-        }
+      // Connectors: available in Stable and Beta; see wsMcpConnectorRpc.ts for
+      // what the owner and paired devices may each do.
+      const mcpConnectorRpcHandlers = makeMcpConnectorRpcHandlers({
+        connectors: mcpConnectors,
+        loopbackOnly: isLoopbackHost(config.host) && config.publicUrl === undefined,
+        toRpcError: toWsRpcError,
       });
-      const requireConnectorsOwner = requireConnectorsEnabled.pipe(
-        Effect.andThen(
-          requireLoopbackOwner("Connectors can be managed only on the computer running Synara."),
-        ),
-      );
-      // Paired devices may read the list to mention a connector; managing one stays
-      // with the owner here. Anyone else sees each URL cut to its origin.
-      const listConnectorsForSession = requireConnectorsEnabled.pipe(
-        Effect.andThen(
-          requireLoopbackOwner("").pipe(
-            Effect.as(true),
-            Effect.catch(() => Effect.succeed(false)),
-          ),
-        ),
-        Effect.flatMap((isOwner) =>
-          mcpConnectors.list().pipe(
-            Effect.map((connectors) =>
-              isOwner ? connectors : connectorsForPairedClient(connectors),
-            ),
-            Effect.mapError(
-              (error) =>
-                new WsRpcError({
-                  message: error.message,
-                  ...(error.code ? { code: error.code } : {}),
-                }),
-            ),
-          ),
-        ),
-        Effect.mapError((cause) => toWsRpcError(cause, "Failed to list connectors")),
-      );
-      const connectorRpc = <A>(
-        effect: Effect.Effect<A, McpConnectorError>,
-        fallbackMessage: string,
-      ) =>
-        requireConnectorsOwner.pipe(
-          Effect.andThen(
-            effect.pipe(
-              Effect.mapError(
-                (error) =>
-                  new WsRpcError({
-                    message: error.message,
-                    ...(error.code ? { code: error.code } : {}),
-                  }),
-              ),
-            ),
-          ),
-          Effect.mapError((cause) => toWsRpcError(cause, fallbackMessage)),
-        );
 
       return AdmittedWsFeatureRpcGroup.of({
         [WS_METHODS.agentGatewayCall]: (call) =>
@@ -1695,6 +1718,16 @@ const makeWsRpcHandlersLayer = () =>
           rpcEffect(importThread(input), "Failed to import thread"),
         [ORCHESTRATION_WS_METHODS.listProjectImports]: (input) =>
           rpcEffect(projectImports.listProjectImports(input), "Failed to find local projects"),
+        [ORCHESTRATION_WS_METHODS.listProjectImportThreads]: (input) =>
+          rpcEffect(
+            projectImports.listProjectImportThreads(input),
+            "Failed to list project conversations",
+          ),
+        [ORCHESTRATION_WS_METHODS.findProjectImportSessions]: (input) =>
+          rpcEffect(
+            projectImports.findProjectImportSessions(input),
+            "Failed to find local conversations",
+          ),
         [ORCHESTRATION_WS_METHODS.loadProjectImportHistory]: (input) =>
           rpcEffect(
             projectImports.loadProjectImportHistory(input),
@@ -2056,7 +2089,17 @@ const makeWsRpcHandlersLayer = () =>
         [WS_METHODS.projectsSearchLocalEntries]: (input) =>
           rpcEffect(workspaceEntries.searchLocal(input), "Failed to search local entries"),
         [WS_METHODS.projectsReadFile]: (input) =>
-          rpcEffect(workspaceFileSystem.readFile(input), "Failed to read workspace file"),
+          workspaceFileSystem.readFile(input).pipe(
+            Effect.mapError((cause) =>
+              cause instanceof WorkspacePathIsDirectoryError
+                ? new WsRpcError({
+                    message: cause.message,
+                    code: WORKSPACE_PATH_IS_DIRECTORY_CODE,
+                    retryable: false,
+                  })
+                : toWsRpcError(cause, "Failed to read workspace file"),
+            ),
+          ),
         [WS_METHODS.projectsSubscribeFileChange]: (input, { clientId }) =>
           streamAdmission.guard(
             clientId,
@@ -2092,14 +2135,17 @@ const makeWsRpcHandlersLayer = () =>
             })),
             "Failed to resolve file reference outside the workspace",
           ),
+        [WS_METHODS.projectsResolveEntry]: (input) =>
+          rpcEffect(workspaceEntries.resolveEntry(input), "Failed to resolve workspace entry"),
         [WS_METHODS.projectsCreateLocalFilePreviewGrant]: (input) =>
           rpcEffect(
             Effect.gen(function* () {
               // Absolute requests retain their existing explicit-file semantics.
               if (path.isAbsolute(input.path)) {
-                return yield* Effect.tryPromise(() =>
-                  createLocalPreviewGrant({ requestedPath: input.path }),
-                );
+                return yield* Effect.tryPromise({
+                  try: () => createLocalPreviewGrant({ requestedPath: input.path }),
+                  catch: toLocalPreviewGrantError,
+                });
               }
               let workspaceCwd = input.cwd;
               if (input.threadId !== undefined) {
@@ -2125,14 +2171,16 @@ const makeWsRpcHandlersLayer = () =>
                 cwd,
                 requestedPaths: [input.path],
               }).pipe(Effect.provideService(GitCore, git));
-              return yield* Effect.tryPromise(() =>
-                createLocalPreviewGrant({
-                  requestedPath: input.path,
-                  cwd,
-                  homeDir: config.homeDir,
-                  worktreeRoots,
-                }),
-              );
+              return yield* Effect.tryPromise({
+                try: () =>
+                  createLocalPreviewGrant({
+                    requestedPath: input.path,
+                    cwd,
+                    homeDir: config.homeDir,
+                    worktreeRoots,
+                  }),
+                catch: toLocalPreviewGrantError,
+              });
             }),
             "Failed to create local file preview grant",
           ),
@@ -2186,8 +2234,12 @@ const makeWsRpcHandlersLayer = () =>
             Effect.andThen((cwd) =>
               rpcEffect(
                 Effect.tryPromise({
-                  try: (signal) =>
-                    editorLanguages.request(String(clientId), { ...input, cwd }, signal),
+                  try: async (signal) =>
+                    (await getEditorLanguages()).request(
+                      String(clientId),
+                      { ...input, cwd },
+                      signal,
+                    ),
                   catch: (cause) =>
                     cause instanceof Error ? cause : new Error("Language service failed."),
                 }),
@@ -2519,16 +2571,13 @@ const makeWsRpcHandlersLayer = () =>
             "Failed to create worktree",
           ),
         [WS_METHODS.gitCreateDetachedWorktree]: (input) =>
-          bufferLiveUiStream(
-            makeDetachedWorktreeSetupStream({
-              progressId: input.progressId ?? null,
-              create: (onPhase) =>
-                git.withMutation(input.cwd, git.createDetachedWorktree(input, { onPhase })),
-              refreshStatusInBackground: refreshGitStatusInBackground(input.cwd),
-              toError: (cause) => toWsRpcError(cause, "Failed to create detached worktree"),
-            }),
-            { label: "git.create-detached-worktree" },
-          ),
+          makeDetachedWorktreeSetupStream({
+            progressId: input.progressId ?? null,
+            create: (onPhase, armRollback) =>
+              createDetachedWorktreeForSetup(git, input, onPhase, armRollback),
+            refreshStatusInBackground: refreshGitStatusInBackground(input.cwd),
+            toError: (cause) => toWsRpcError(cause, "Failed to create detached worktree"),
+          }),
         [WS_METHODS.gitRemoveWorktree]: (input) =>
           rpcEffect(
             refreshGitStatusAfter(
@@ -2774,25 +2823,7 @@ const makeWsRpcHandlersLayer = () =>
             requireOwner.pipe(Effect.andThen(externalMcp.refreshPairing(input))),
             "Failed to refresh external MCP pairing",
           ),
-        [WS_METHODS.serverListMcpConnectors]: () => listConnectorsForSession,
-        [WS_METHODS.serverListMcpConnectorProposals]: () =>
-          connectorRpc(mcpConnectors.listProposals(), "Failed to list connector proposals"),
-        [WS_METHODS.serverResolveMcpConnectorProposal]: (input) =>
-          connectorRpc(
-            mcpConnectors.resolveProposal(input),
-            "Failed to resolve connector proposal",
-          ),
-        [WS_METHODS.serverConnectMcpConnector]: (input) =>
-          connectorRpc(mcpConnectors.connect(input), "Failed to connect"),
-        [WS_METHODS.serverGetMcpConnectorSetup]: () =>
-          connectorRpc(mcpConnectors.setup(), "Failed to read connector setup"),
-        [WS_METHODS.serverDisconnectMcpConnector]: (input) =>
-          connectorRpc(
-            mcpConnectors
-              .disconnect(input.connectorId)
-              .pipe(Effect.map((disconnected) => ({ disconnected }))),
-            "Failed to disconnect",
-          ),
+        ...mcpConnectorRpcHandlers,
         [WS_METHODS.serverListWorktrees]: () =>
           rpcEffect(
             pruneManagedWorktrees.pipe(Effect.map((worktrees) => ({ worktrees }))),

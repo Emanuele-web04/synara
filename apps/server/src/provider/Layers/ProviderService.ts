@@ -33,7 +33,7 @@ import {
   ProviderStartOptions,
   ProviderKind,
   TurnId,
-  type ProviderInstanceId,
+  ProviderInstanceId,
   type ProviderRuntimeEvent,
   type ProviderSession,
 } from "@synara/contracts";
@@ -143,11 +143,14 @@ const isStaleNativeSessionLoadError = (
   error.reason === "resume-state-unavailable";
 
 export interface ProviderServiceLiveOptions {
+  readonly codexImportHome?: string;
   readonly canonicalEventLogPath?: string;
   readonly canonicalEventLogger?: EventNdjsonLogger;
   readonly runtimeIdleStopMs?: number;
   /** Maximum number of idle, resumable provider CLI processes retained warm concurrently. */
   readonly maxIdleRuntimes?: number;
+  /** How long a runtime that just started, and has not run a turn yet, is exempt from that cap. */
+  readonly runtimeIdleStartupGraceMs?: number;
   /** Test/embedding override for the lossless runtime-event fan-out budget. */
   readonly runtimeEventBufferCapacity?: number;
   /** Production journal hook. The event must be durable before this effect returns. */
@@ -170,6 +173,10 @@ export interface ProviderServiceLiveOptions {
 
 const DEFAULT_PROVIDER_RUNTIME_IDLE_STOP_MS = 10 * 60 * 1000;
 const DEFAULT_MAX_IDLE_PROVIDER_RUNTIMES = 2;
+// A runtime is idle-ready from startup until its first turn is sent, which for
+// a batch of delegated threads can be a few seconds. Evicting it in that window
+// restarts it, and a restart racing the first turn can kill that turn.
+const DEFAULT_PROVIDER_RUNTIME_IDLE_STARTUP_GRACE_MS = 30_000;
 export const PROVIDER_RUNTIME_EVENT_BUFFER_CAPACITY = 2_048;
 export const PROVIDER_RUNTIME_QUARANTINE_CAUSE_MAX_BYTES = 16 * 1024;
 const configuredProviderRuntimeIdleStopMs = process.env.SYNARA_PROVIDER_RUNTIME_IDLE_STOP_MS;
@@ -234,6 +241,7 @@ const ProviderRollbackConversationInput = Schema.Struct({
 const ClearSessionResumeCursorInput = Schema.Struct({
   threadId: ThreadId,
   preserveActiveRuntime: Schema.optional(Schema.Boolean),
+  priorTranscriptBootstrapPending: Schema.optional(Schema.Boolean),
 });
 
 const CompletePriorTranscriptBootstrapInput = Schema.Struct({
@@ -250,6 +258,10 @@ const ImportExternalThreadInput = Schema.Struct({
   modelSelection: ModelSelection,
   providerOptions: Schema.optional(ProviderStartOptions),
   runtimeMode: RuntimeMode,
+  sourceProviderInstanceId: Schema.optional(ProviderInstanceId),
+  codexImportSource: Schema.optional(
+    Schema.Struct({ home: Schema.String, rolloutPath: Schema.String }),
+  ),
 });
 
 type StopRuntimeSession = NonNullable<ProviderServiceShape["stopRuntimeSession"]>;
@@ -320,6 +332,7 @@ function toRuntimePayloadFromSession(
   extra?: {
     readonly modelSelection?: unknown;
     readonly providerOptions?: unknown;
+    readonly codexImportHome?: string;
     readonly enableComputerControl?: boolean;
     readonly autoApproveSynaraTools?: boolean;
     /** Extra folders of a multi-folder project, so recovery restarts with the same grant. */
@@ -358,6 +371,7 @@ function toRuntimePayloadFromSession(
           Schema.is(ProviderStartOptions)(extra?.providerOptions)
             ? extra.providerOptions
             : undefined,
+          extra?.codexImportHome,
         )
       : undefined;
   return {
@@ -553,8 +567,13 @@ function continuationOwningProviderOptions(
     enableArtifacts: _enableArtifacts,
     maxThinkingTokens: _maxThinkingTokens,
     permissionMode: _permissionMode,
-    ...owning
+    binaryPath,
+    ...rest
   } = options.claudeAgent;
+  // No executable launches the default `claude`, so naming it is the same launch.
+  // Imports saved before they carried the app-wide options have none.
+  const owning =
+    binaryPath === undefined || binaryPath.trim() === "claude" ? rest : { ...rest, binaryPath };
   return Object.keys(owning).length > 0 ? owning : undefined;
 }
 
@@ -648,10 +667,11 @@ function prepareContinuationIdentityForCompatibility(input: {
   readonly providerOptions: ProviderStartOptions | undefined;
   readonly persistedIdentity: string | undefined;
   readonly explicitResume?: boolean;
+  readonly codexImportHome?: string;
 }) {
   return Effect.tryPromise({
     try: () =>
-      input.explicitResume
+      input.explicitResume && !input.codexImportHome
         ? prepareProviderContinuationIdentityForExplicitResume(
             input.provider,
             input.providerOptions,
@@ -660,6 +680,7 @@ function prepareContinuationIdentityForCompatibility(input: {
             input.provider,
             input.providerOptions,
             input.persistedIdentity,
+            input.codexImportHome,
           ),
     catch: (cause) =>
       toValidationError(
@@ -1075,6 +1096,16 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             ),
         ),
       );
+    // Storage comes from the persisted server binding, never from a resume request.
+    const codexImportHomeForBinding = (binding: ProviderRuntimeBinding | undefined) => {
+      if (binding?.provider !== "codex") return undefined;
+      const identity = parseCodexSharedContinuationIdentity(
+        readPersistedContinuationIdentity(binding.runtimePayload),
+      );
+      return identity?.version === 2 && identity.privateImport
+        ? options?.codexImportHome
+        : undefined;
+    };
     const ensureProviderEnabled = (provider: ProviderKind, operation: string) =>
       options?.providerIsEnabled
         ? options.providerIsEnabled(provider).pipe(
@@ -1153,9 +1184,18 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
       0,
       Math.floor(options?.maxIdleRuntimes ?? MAX_IDLE_PROVIDER_RUNTIMES),
     );
+    const runtimeIdleStartupGraceMs = Math.max(
+      0,
+      options?.runtimeIdleStartupGraceMs ?? DEFAULT_PROVIDER_RUNTIME_IDLE_STARTUP_GRACE_MS,
+    );
     // Insertion-ordered LRU of threads currently armed for idle stop (oldest first).
     // Never includes threads with an active turn or live background runtime tasks.
     const idleReadyRuntimeOrder = new Map<ThreadId, symbol>();
+    // Idle runtimes armed by a startup that has not run a turn yet, with the time
+    // they were armed. The LRU cap skips them until the startup grace expires.
+    const idleStartupArmedAt = new Map<ThreadId, number>();
+    let idleEvictionRecheckTimer: ReturnType<typeof setTimeout> | undefined;
+    let idleEvictionRecheckAt: number | undefined;
     let stopIdleRuntimeSession:
       | ((threadId: ThreadId, generation: symbol, cleanupStarted?: boolean) => void)
       | null = null;
@@ -1164,6 +1204,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
       const generation = Symbol(String(threadId));
       runtimeIdleCleanupGenerations.delete(threadId);
       idleReadyRuntimeOrder.delete(threadId);
+      idleStartupArmedAt.delete(threadId);
       runtimeIdleGenerations.set(threadId, generation);
       return generation;
     };
@@ -1176,6 +1217,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
         runtimeIdleGenerations.delete(threadId);
         runtimeIdleCleanupGenerations.delete(threadId);
         idleReadyRuntimeOrder.delete(threadId);
+        idleStartupArmedAt.delete(threadId);
       }
     };
 
@@ -1189,10 +1231,27 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
       runtimeIdleTimers.delete(threadId);
     };
 
+    const scheduleIdleEvictionRecheck = (at: number) => {
+      if (idleEvictionRecheckAt !== undefined && idleEvictionRecheckAt <= at) return;
+      if (idleEvictionRecheckTimer) clearTimeout(idleEvictionRecheckTimer);
+      idleEvictionRecheckAt = at;
+      idleEvictionRecheckTimer = setTimeout(
+        () => {
+          idleEvictionRecheckTimer = undefined;
+          idleEvictionRecheckAt = undefined;
+          evictExcessIdleRuntimes();
+        },
+        Math.max(0, at - Date.now()),
+      );
+      idleEvictionRecheckTimer.unref();
+    };
+
     const evictExcessIdleRuntimes = (excludeThreadId?: ThreadId) => {
       if (runtimeIdleStopMs <= 0 || idleReadyRuntimeOrder.size <= maxIdleProviderRuntimes) {
         return;
       }
+      const now = Date.now();
+      let graceEndsAt: number | undefined;
       for (const [candidateThreadId, candidateGeneration] of [...idleReadyRuntimeOrder.entries()]) {
         if (idleReadyRuntimeOrder.size <= maxIdleProviderRuntimes) {
           break;
@@ -1200,7 +1259,14 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
         if (candidateThreadId === excludeThreadId) {
           continue;
         }
+        const startupArmedAt = idleStartupArmedAt.get(candidateThreadId);
+        if (startupArmedAt !== undefined && now - startupArmedAt < runtimeIdleStartupGraceMs) {
+          const endsAt = startupArmedAt + runtimeIdleStartupGraceMs;
+          graceEndsAt = graceEndsAt === undefined ? endsAt : Math.min(graceEndsAt, endsAt);
+          continue;
+        }
         idleReadyRuntimeOrder.delete(candidateThreadId);
+        idleStartupArmedAt.delete(candidateThreadId);
         const timer = runtimeIdleTimers.get(candidateThreadId);
         if (timer) {
           clearTimeout(timer);
@@ -1208,9 +1274,17 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
         }
         stopIdleRuntimeSession?.(candidateThreadId, candidateGeneration);
       }
+      if (graceEndsAt !== undefined && idleReadyRuntimeOrder.size > maxIdleProviderRuntimes) {
+        scheduleIdleEvictionRecheck(graceEndsAt);
+      }
     };
 
-    const scheduleRuntimeIdleStop = (threadId: ThreadId) => {
+    const scheduleRuntimeIdleStop = (
+      threadId: ThreadId,
+      options?: { readonly startup?: boolean },
+    ) => {
+      // Keep the first startup arm time so a later startup event cannot extend the grace.
+      const startupArmedAt = idleStartupArmedAt.get(threadId);
       clearRuntimeIdleTimer(threadId);
       // A parent turn can finish while provider-native tasks keep running in
       // the same subprocess. Those tasks own the runtime until the last one
@@ -1225,9 +1299,13 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
 
       const generation = invalidateRuntimeIdleGeneration(threadId);
       idleReadyRuntimeOrder.set(threadId, generation);
+      if (options?.startup === true) {
+        idleStartupArmedAt.set(threadId, startupArmedAt ?? Date.now());
+      }
       const timer = setTimeout(() => {
         runtimeIdleTimers.delete(threadId);
         idleReadyRuntimeOrder.delete(threadId);
+        idleStartupArmedAt.delete(threadId);
         stopIdleRuntimeSession?.(threadId, generation);
       }, runtimeIdleStopMs);
       timer.unref();
@@ -1523,6 +1601,9 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
           return;
         case "session.started":
         case "thread.started":
+          // Startup leaves the runtime idle-ready until its first turn is sent.
+          scheduleRuntimeIdleStop(event.threadId, { startup: true });
+          return;
         case "turn.completed":
         case "turn.aborted":
           scheduleRuntimeIdleStop(event.threadId);
@@ -1644,6 +1725,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
         readonly lifecycleGeneration?: string;
         readonly modelSelection?: unknown;
         readonly providerOptions?: unknown;
+        readonly codexImportHome?: string;
         readonly enableComputerControl?: boolean;
         readonly autoApproveSynaraTools?: boolean;
         readonly additionalDirectories?: ReadonlyArray<string>;
@@ -2581,6 +2663,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                   }
                 : {}),
             });
+            const codexImportHome = codexImportHomeForBinding(binding);
             const currentContinuationIdentity =
               hasPersistedResumeCursor && binding.provider === resolved.instance.driver
                 ? yield* prepareContinuationIdentityForCompatibility({
@@ -2588,6 +2671,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                     provider: resolved.instance.driver,
                     providerOptions: resolved.providerOptions,
                     persistedIdentity: readPersistedContinuationIdentity(binding.runtimePayload),
+                    ...(codexImportHome ? { codexImportHome } : {}),
                   })
                 : undefined;
             const canReusePersistedResumeCursor =
@@ -2714,6 +2798,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 ? { additionalDirectories: persistedAdditionalDirectories }
                 : {}),
               ...(canReusePersistedResumeCursor ? { resumeCursor: binding.resumeCursor } : {}),
+              ...(codexImportHome ? { codexImportHome } : {}),
               ...(expectedCodexContinuationGeneration
                 ? { expectedCodexContinuationGeneration }
                 : {}),
@@ -2750,6 +2835,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 ...(persistedAutoApproveSynaraTools ? { autoApproveSynaraTools: true } : {}),
                 additionalDirectories: persistedAdditionalDirectories,
                 launchOptionsAuthoritative: true,
+                ...(codexImportHome ? { codexImportHome } : {}),
               }).pipe(
                 Effect.andThen(
                   requiresCredentialRotation
@@ -3259,6 +3345,10 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 outcomeOptions?.startFreshForAccountHandoff === true &&
                 persistedBinding?.provider === resolved.instance.driver &&
                 persistedProviderInstanceId !== resolved.instance.instanceId;
+              const codexImportHome =
+                resolved.instance.driver === "codex"
+                  ? codexImportHomeForBinding(persistedBinding)
+                  : undefined;
               const hasExplicitResumeCursor = input.resumeCursor !== undefined;
               const currentContinuationIdentity =
                 !freshAccountHandoff &&
@@ -3271,6 +3361,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                       persistedIdentity: readPersistedContinuationIdentity(
                         persistedBinding?.runtimePayload,
                       ),
+                      ...(codexImportHome ? { codexImportHome } : {}),
                       ...(hasExplicitResumeCursor && resolved.instance.driver === "codex"
                         ? { explicitResume: true }
                         : {}),
@@ -3408,6 +3499,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                   ...(hasResumeCursor(effectiveResumeCursor)
                     ? { resumeCursor: effectiveResumeCursor }
                     : {}),
+                  ...(codexImportHome ? { codexImportHome } : {}),
                   ...(expectedCodexContinuationGeneration
                     ? { expectedCodexContinuationGeneration }
                     : {}),
@@ -3511,6 +3603,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                     additionalDirectories: input.additionalDirectories ?? [],
                     lifecycleGeneration: lease.generation,
                     launchOptionsAuthoritative: true,
+                    ...(codexImportHome ? { codexImportHome } : {}),
                     runtimePayload: {
                       [AGENT_GATEWAY_CREDENTIAL_ROTATION_REQUIRED]: false,
                       ...(effectiveComputerControl ? { enableComputerControl: true } : {}),
@@ -3561,9 +3654,57 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
               const previousModelSelection = readPersistedModelSelection(
                 persistedBinding.runtimePayload,
               );
-              const previousProviderOptions = readPersistedProviderOptions(
+              let previousProviderOptions = readPersistedProviderOptions(
                 persistedBinding.runtimePayload,
               );
+              const previousImportHome = codexImportHomeForBinding(persistedBinding);
+              const previousContinuationIdentity = readPersistedContinuationIdentity(
+                persistedBinding.runtimePayload,
+              );
+              const previousCodexGeneration = codexSharedContinuationGeneration(
+                previousContinuationIdentity,
+              );
+              if (previousSessionLive && previousImportHome) {
+                // Rehydrate the account environment before stopping its live runtime.
+                const operation = "ProviderService.startSession";
+                previousProviderOptions = yield* Effect.gen(function* () {
+                  const previousResolved = yield* resolveLaunchProviderInstance({
+                    operation,
+                    provider: "codex",
+                    providerInstanceId: providerInstanceIdFromBinding(persistedBinding),
+                    modelSelection: previousModelSelection,
+                    providerOptions: previousProviderOptions,
+                  });
+                  if (
+                    !persistedLaunchMatchesExactly({
+                      binding: persistedBinding,
+                      provider: "codex",
+                      providerInstanceId: previousResolved.instance.instanceId,
+                      providerOptions: previousResolved.providerOptions,
+                      credentialsFingerprintKey,
+                    })
+                  ) {
+                    return yield* toValidationError(
+                      operation,
+                      "The imported Codex runtime's account settings changed. Restore the account settings before switching providers.",
+                    );
+                  }
+                  yield* prepareContinuationIdentityForCompatibility({
+                    operation,
+                    provider: "codex",
+                    providerOptions: previousResolved.providerOptions,
+                    persistedIdentity: previousContinuationIdentity,
+                    codexImportHome: previousImportHome,
+                  });
+                  return previousResolved.providerOptions;
+                }).pipe(
+                  Effect.onExit((exit) =>
+                    Exit.isFailure(exit)
+                      ? Effect.sync(() => scheduleRuntimeIdleStop(threadId))
+                      : Effect.void,
+                  ),
+                );
+              }
               const previousProviderCredentialsFingerprint = readPersistedCredentialsFingerprint(
                 persistedBinding.runtimePayload,
               );
@@ -3602,6 +3743,10 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                         }
                         if (!previousSessionLive) return;
                         const restored = yield* previousAdapter.startSession({
+                          ...(previousImportHome ? { codexImportHome: previousImportHome } : {}),
+                          ...(previousImportHome && previousCodexGeneration
+                            ? { expectedCodexContinuationGeneration: previousCodexGeneration }
+                            : {}),
                           threadId,
                           provider: persistedBinding.provider,
                           ...(persistedProviderInstanceId
@@ -3645,10 +3790,16 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                             lifecycleGeneration: previousGeneration,
                             modelSelection: previousModelSelection,
                             providerOptions: previousProviderOptions,
+                            ...(previousImportHome ? { codexImportHome: previousImportHome } : {}),
                             enableComputerControl: restoredComputerControl,
                             autoApproveSynaraTools: restoredAutoApproveSynaraTools,
                             additionalDirectories: previousAdditionalDirectories,
                             runtimePayload: {
+                              // Keep the storage identity from before the switch even when
+                              // the persisted launch options omit environment overrides.
+                              ...(previousImportHome && previousContinuationIdentity
+                                ? { continuationIdentity: previousContinuationIdentity }
+                                : {}),
                               providerOptionsCredentialsFingerprint:
                                 previousProviderCredentialsFingerprint ?? null,
                             },
@@ -3805,6 +3956,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
           return null;
         }
         const effectiveProviderOptions = resolvedSource.providerOptions;
+        const codexImportHome = codexImportHomeForBinding(sourceBinding);
         const hasSourceResumeCursor = hasResumeCursor(sourceBinding.resumeCursor);
         const currentContinuationIdentity = hasSourceResumeCursor
           ? yield* prepareContinuationIdentityForCompatibility({
@@ -3812,6 +3964,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
               provider: resolvedSource.instance.driver,
               providerOptions: effectiveProviderOptions,
               persistedIdentity: readPersistedContinuationIdentity(sourceBinding.runtimePayload),
+              ...(codexImportHome ? { codexImportHome } : {}),
             })
           : undefined;
         const canReuseSourceResumeCursor =
@@ -3916,6 +4069,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             ...(canReuseSourceResumeCursor
               ? { sourceResumeCursor: sourceBinding.resumeCursor }
               : {}),
+            ...(codexImportHome ? { codexImportHome } : {}),
             ...(expectedCodexContinuationGeneration ? { expectedCodexContinuationGeneration } : {}),
             ...(sourceCwd ? { sourceCwd } : {}),
             runtimeMode: input.runtimeMode,
@@ -3966,6 +4120,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 lastRuntimeEvent: "provider.thread.forked",
                 lastRuntimeEventAt: new Date().toISOString(),
                 launchOptionsAuthoritative: true,
+                ...(codexImportHome ? { codexImportHome } : {}),
               });
             } else {
               const forkedAt = new Date().toISOString();
@@ -3998,6 +4153,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 lastRuntimeEvent: "provider.thread.forked",
                 lastRuntimeEventAt: forkedAt,
                 launchOptionsAuthoritative: true,
+                ...(codexImportHome ? { codexImportHome } : {}),
               });
             }
             lease.commit();
@@ -4027,19 +4183,45 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
         yield* waitForCurrentInterruptionFence(input.threadId);
         clearRuntimeIdleTimer(input.threadId);
         yield* waitForRuntimeIdleStop(input.threadId);
+        const requestedInstanceId = resolveModelSelectionInstanceId(input.modelSelection);
+        const requestedSourceInstanceId = input.sourceProviderInstanceId ?? requestedInstanceId;
+        if (requestedSourceInstanceId !== requestedInstanceId && input.provider !== "claudeAgent") {
+          return yield* toValidationError(
+            operation,
+            "Only a Claude conversation can be copied from another account's store.",
+          );
+        }
         return yield* lifecycle.run(input.threadId, (lease) =>
           Effect.gen(function* () {
             const binding = Option.getOrUndefined(yield* directory.getBinding(input.threadId));
             if (binding) {
               const payload = runtimePayloadRecord(binding.runtimePayload);
+              const boundInstanceId = providerInstanceIdFromBinding(binding);
+              const recordedSourceInstanceId =
+                typeof payload.importSourceProviderInstanceId === "string"
+                  ? payload.importSourceProviderInstanceId
+                  : boundInstanceId;
+              // A retry adopts the copy only for the same source and destination
+              // accounts, so an interrupted import never gains a second copy.
               if (
                 binding.provider === input.provider &&
+                boundInstanceId === requestedInstanceId &&
+                recordedSourceInstanceId === requestedSourceInstanceId &&
                 payload.importExternalThreadId === input.externalThreadId &&
                 payload.importSourceCwd === input.sourceCwd &&
                 hasResumeCursor(binding.resumeCursor)
               ) {
                 lease.adopt(binding.lifecycleGeneration ?? "legacy");
-                return { threadId: input.threadId, resumeCursor: binding.resumeCursor };
+                const identity = parseCodexSharedContinuationIdentity(
+                  readPersistedContinuationIdentity(binding.runtimePayload),
+                );
+                return {
+                  threadId: input.threadId,
+                  resumeCursor: binding.resumeCursor,
+                  ...(identity?.version === 2 && identity.privateImport
+                    ? { codexImportGeneration: identity.generation }
+                    : {}),
+                };
               }
               return yield* toValidationError(
                 operation,
@@ -4047,6 +4229,14 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
               );
             }
             yield* ensureProviderEnabled(input.provider, operation);
+            const codexImportHome =
+              input.provider === "codex" ? options?.codexImportHome : undefined;
+            if (input.provider === "codex" && (!codexImportHome || !input.codexImportSource)) {
+              return yield* toValidationError(
+                operation,
+                "Synara's Codex import storage or the selected rollout is unavailable.",
+              );
+            }
             const resolved = yield* resolveLaunchProviderInstance({
               operation,
               provider: input.provider,
@@ -4060,6 +4250,23 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             // native copy is made (and later resumed) inside the selected account.
             const importModelSelection = resolved.modelSelection ?? input.modelSelection;
             const importProviderOptions = resolved.providerOptions;
+            // A copy that continues with another Claude account is made inside the
+            // store holding the original, with that account's own settings. It is
+            // only read from and forked in, so a disabled source still qualifies.
+            const importSource =
+              requestedSourceInstanceId === resolved.instance.instanceId
+                ? undefined
+                : yield* resolveLaunchProviderInstance({
+                    operation,
+                    provider: input.provider,
+                    providerInstanceId: requestedSourceInstanceId,
+                    allowDisabled: true,
+                  }).pipe(
+                    Effect.map((source) => ({
+                      providerInstanceId: source.instance.instanceId,
+                      providerOptions: source.providerOptions,
+                    })),
+                  );
             const adapter = yield* getAdapterForInstance(resolved.instance);
             if (!adapter.forkThread) {
               return yield* toValidationError(
@@ -4075,7 +4282,11 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             // prepared-source requirement.
             const importContinuationIdentity = yield* Effect.tryPromise({
               try: () =>
-                prepareProviderContinuationIdentityForImport(input.provider, importProviderOptions),
+                prepareProviderContinuationIdentityForImport(
+                  input.provider,
+                  importProviderOptions,
+                  codexImportHome,
+                ),
               catch: (cause) =>
                 toValidationError(
                   operation,
@@ -4114,6 +4325,9 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 ...(expectedCodexContinuationGeneration
                   ? { expectedCodexContinuationGeneration }
                   : {}),
+                ...(importSource ? { importSource } : {}),
+                ...(codexImportHome ? { codexImportHome } : {}),
+                ...(input.codexImportSource ? { codexImportSource: input.codexImportSource } : {}),
                 requireCompletedSource: true,
               }).pipe(Effect.timeoutOption(PROVIDER_START_SESSION_TIMEOUT));
               if (Option.isNone(forkedOption)) {
@@ -4149,6 +4363,9 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
               const runtimePayload = {
                 importExternalThreadId: input.externalThreadId,
                 importSourceCwd: input.sourceCwd,
+                ...(importSource
+                  ? { importSourceProviderInstanceId: importSource.providerInstanceId }
+                  : {}),
                 cwd: input.cwd ?? input.sourceCwd,
                 modelSelection: importModelSelection,
                 model: importModelSelection.model,
@@ -4187,7 +4404,12 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 }),
               );
               lease.commit();
-              return forked;
+              return {
+                ...forked,
+                ...(codexImportHome && expectedCodexContinuationGeneration
+                  ? { codexImportGeneration: expectedCodexContinuationGeneration }
+                  : {}),
+              };
             }).pipe(
               Effect.onExit((exit) =>
                 Exit.isSuccess(exit)
@@ -5507,6 +5729,9 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 runtimePayload: {
                   ...runtimePayloadRecord(binding.runtimePayload),
                   ...(preserveActive ? {} : { activeTurnId: null }),
+                  ...(input.priorTranscriptBootstrapPending === true
+                    ? { [PRIOR_TRANSCRIPT_BOOTSTRAP_PENDING]: true }
+                    : {}),
                   continuationResetRequested: true,
                   lifecycleGeneration: effectiveGeneration,
                 },
@@ -5679,9 +5904,13 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             });
             if (routed.adapter.capabilities.conversationRollback === "restart-session") {
               // Some provider protocols can resume but cannot rewind. Clear their
-              // native cursor so edit-and-resend cannot continue from stale history;
-              // ProviderCommandReactor bootstraps the retained transcript next turn.
-              yield* clearSessionResumeCursor({ threadId: input.threadId });
+              // native cursor so edit-and-resend or checkpoint revert cannot
+              // continue from stale history, and persist the bootstrap flag so
+              // the next session start injects the retained transcript context.
+              yield* clearSessionResumeCursor({
+                threadId: input.threadId,
+                priorTranscriptBootstrapPending: true,
+              });
             } else {
               const active = routed.isActive
                 ? routed
@@ -5911,6 +6140,9 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             clearTimeout(timer);
           }
           runtimeIdleTimers.clear();
+          if (idleEvictionRecheckTimer) clearTimeout(idleEvictionRecheckTimer);
+          idleEvictionRecheckTimer = undefined;
+          idleEvictionRecheckAt = undefined;
           for (const threadId of new Set([
             ...liveRuntimeTaskIds.keys(),
             ...runtimeTaskSettlementWaiters.keys(),

@@ -211,6 +211,8 @@ const DiffPanelFileRow = function DiffPanelFileRow(props: {
   return (
     <div
       data-diff-file-path={filePath}
+      // Not a control: the capture handler only routes clicks on the file card's own header.
+      role="presentation"
       className="diff-render-file mb-2 rounded-md first:mt-2 last:mb-0"
       onClickCapture={handleClickCapture}
     >

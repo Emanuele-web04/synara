@@ -19,13 +19,14 @@ const entryPath = join(distDir, "index.mjs");
 const MULTIPLIER = Math.max(1, Number(process.env.SYNARA_PERF_BUDGET_MULTIPLIER ?? "1") || 1);
 
 const BUDGETS = {
-  // Minified dist/index.mjs was ~9.00 MB pre-optimization, ~4.60 MB after.
+  // Minified dist/index.mjs was ~9.00 MB pre-optimization, ~4.60-4.90 MB after.
   entryBytes: Math.round(5.5 * 1024 * 1024),
-  // Total dist/*.mjs was ~11.44 MB pre-optimization, ~5.35 MB after.
-  totalMjsBytes: Math.round(6.5 * 1024 * 1024),
-  // Cold `--help` module load (locally ~140-180ms; generous headroom for shared CI runners).
+  // Total dist/*.mjs includes lazy bundled pure-JS feature chunks (MCP, ACP,
+  // @peculiar/x509, @xterm/headless, mdast, jose) kept out of node_modules.
+  totalMjsBytes: Math.round(7.5 * 1024 * 1024),
+  // Cold `--help` module load (locally ~140-220ms; generous headroom for shared CI runners).
   coldModuleLoadP50Ms: Math.round(1_500 * MULTIPLIER),
-  // Existing-DB spawn -> /health startupReady (locally ~330-380ms; generous CI headroom).
+  // Existing-DB spawn -> /health startupReady (locally ~330-420ms; generous CI headroom).
   existingDbStartupReadyMs: Math.round(3_000 * MULTIPLIER),
 } as const;
 

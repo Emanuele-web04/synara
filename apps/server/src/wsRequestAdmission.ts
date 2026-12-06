@@ -11,7 +11,7 @@ import { Clock, Effect, Layer, Ref } from "effect";
 import { Headers } from "effect/unstable/http";
 import { RpcMiddleware, RpcSchema } from "effect/unstable/rpc";
 import {
-  remoteMethodUnavailable,
+  remoteHostMethodUnavailable,
   REMOTE_NATIVE_UNAVAILABLE,
 } from "@synara/shared/remoteCapabilities";
 import {
@@ -200,7 +200,7 @@ export const wsRequestAdmissionMiddlewareLayer = Layer.effect(
       }
       if (
         session.attachmentPrincipal.ownerId.startsWith("remote-device:") &&
-        remoteMethodUnavailable(options.rpc._tag)
+        remoteHostMethodUnavailable(options.rpc._tag)
       ) {
         return Effect.fail(new WsRpcError({ message: REMOTE_NATIVE_UNAVAILABLE }));
       }

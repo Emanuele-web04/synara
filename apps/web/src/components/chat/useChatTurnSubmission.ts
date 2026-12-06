@@ -550,16 +550,19 @@ export function useChatTurnSubmission({
         // Provider mentions are structured turn metadata, and automation definitions persist text only.
         selectedComposerMentionsForSend.length === 0;
       const hasPromptOnlySendableContent = hasNoStructuredComposerContext;
-      if (hasPromptOnlySendableContent) {
-        const handledSlashCommand =
-          await lateSendHandlers.handleStandaloneSlashCommand(trimmedPromptForSend);
-        if (handledSlashCommand) {
-          // A slash command (e.g. /clear) consumes the composer, so abandon any in-progress
-          // automation setup rather than leaving a stale banner/request behind.
-          pendingAutomationConversationRef.current = null;
-          setPendingAutomationConversation(null);
-          return true;
-        }
+      const handledSlashCommand = await lateSendHandlers.handleStandaloneSlashCommand(
+        trimmedPromptForSend,
+        { promptOnly: hasPromptOnlySendableContent },
+      );
+      if (typeof handledSlashCommand === "object") {
+        promptForSend = handledSlashCommand.prompt;
+        trimmedPromptForSend = handledSlashCommand.prompt.trim();
+      } else if (handledSlashCommand) {
+        // A slash command (e.g. /clear) consumes the composer, so abandon any in-progress
+        // automation setup rather than leaving a stale banner/request behind.
+        pendingAutomationConversationRef.current = null;
+        setPendingAutomationConversation(null);
+        return true;
       }
       const sourceProposedPlanForSend =
         queuedChatTurn?.sourceProposedPlan ??
@@ -740,7 +743,7 @@ export function useChatTurnSubmission({
         });
         return true;
       }
-      // Git status can still be pending before the worktree setup claims the send.
+      // The branch read can still be pending before the worktree setup claims the send.
       sendPreflightInFlightRef.current = true;
       const workspace = await prepareChatSendWorkspace({
         activeThread,

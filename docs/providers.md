@@ -31,6 +31,10 @@ For Codex, the model picker's Speed menu offers Ultrafast when the selected acco
 Codex CLI catalog advertises it for that model. Availability depends on the account
 and its workspace permissions. [Codex speed modes](https://learn.chatgpt.com/docs/agent-configuration/speed#ultrafast-mode)
 
+When workspace-managed configuration prevents isolated Codex title generation,
+Synara derives the automatic chat title locally from the task in the first
+message. That fallback uses no extra model request.
+
 A build that encounters a newer server settings format preserves the file and
 provider credentials. Open the same app channel on a build that supports the
 saved format.
@@ -54,6 +58,12 @@ The separate runtime idle timer still uses `SYNARA_PROVIDER_RUNTIME_IDLE_STOP_MS
 and defaults to ten minutes. To turn off both idle cleanup mechanisms, set both
 environment variables to `0` before starting the server. Idle provider processes
 can then continue to hold memory until they stop for another reason.
+
+At most two idle provider processes stay warm (`SYNARA_MAX_IDLE_PROVIDER_RUNTIMES`);
+the oldest idle one stops when another becomes idle. A process that has just
+started and has not run a turn yet is exempt for 30 seconds, so a batch of new
+threads is not restarted while each waits for its first turn. When that grace
+ends, the limit applies again.
 
 ## Crash recovery
 
@@ -242,12 +252,12 @@ warnings; the notification's URL and branch are unverified hints and do not repl
 The Environment panel's Usage section shows enabled accounts for the active provider, with a
 separate row and detail menu for each account. Providers with multiple accounts show account names
 beside the provider label. Settings → Usage uses the same account-specific snapshots.
-In Settings → Usage → Sidebar, select up to two enabled accounts for the rail rings, including
+In Settings → Usage → Sidebar, select up to four enabled accounts for the rail rings, including
 two accounts of the same provider (for example, personal and work Claude accounts). Each ring's
 hover card identifies the account and shows its own usage. The rings use the same account color
 dots as the model picker. Existing provider selections keep
 their default accounts selected. Temporarily disabled accounts keep their saved selection;
-only the first two available selected accounts appear in the rail.
+only the first four available selected accounts appear in the rail.
 Usage checks follow each account's configured credentials; unassigned thread telemetry and
 provider-wide local totals are not used as a fallback for an individual account.
 
@@ -508,9 +518,19 @@ Google documents personal Google sign-in for interactive, single-user developmen
 with eligible Gemini models. For automated Gemini workflows, use a Gemini API key
 or Gemini Enterprise. [Google ACP guidance](https://antigravity.google/docs/ide/extensions/acp/)
 
+Additional AGY accounts use the CLI's file credential store in each account's private home.
+Login, chat, model discovery and background usage checks use the same account directory.
+The ordinary default account keeps the CLI's normal credential store. An account whose
+credentials exist only in the OS keychain may need to sign in once inside its own profile.
+
 Antigravity shows native questions in the composer, including in Full Access. For ACP
 sessions that identify Antigravity 1.5.0 or newer, steering sends the message to the active
 session and lets its child work continue. Older or unidentified runtimes use interrupt and queue.
+
+Antigravity gives the model only the smallest MCP tools that fit its per-session budget, so
+large Synara tools such as `synara_create_threads` can be left out. Antigravity sessions
+also get `synara_find_tools`, which returns any Synara tool's schema, and `synara_call_tool`,
+which calls it by name with the same permission and approval checks as a direct call.
 
 If a prompt fails with `ACP connection closed`, check the Antigravity CLI log for the same time.
 For a transport failure during a prompt, the local Synara server log records
@@ -588,10 +608,10 @@ Codex runtime preparation preserves an unchanged private configuration file so r
 session starts do not generate unnecessary config-change notifications. Changed content,
 linked files, and overly broad file permissions still use atomic replacement.
 
-### Claude Auto / 200k / 1M selection
+### Claude Auto / 200k / 400k / 1M selection
 
 The auto-compact selector chooses an override, not a measured context limit. Auto leaves the
-window to Claude Code's settings and runtime. Explicit 200k or 1M targets are applied when the
+window to Claude Code's settings and runtime. Explicit 200k, 400k or 1M targets are applied when the
 Claude process starts. Changing this override resumes the same native conversation in a new
 process once it is idle. Model-only changes, non-max effort, thinking and fast mode retain their
 existing live controls; max effort also requires a restart.
@@ -607,7 +627,7 @@ The meter uses fresh runtime reporting for its denominator and percentage. The a
 comes from the configuration event, including an explicit Auto state; when that history is
 unavailable, Synara does not infer a target from a threshold. Output reserves, environment
 settings and model caps can make the effective threshold differ from the target (for example,
-967k for 1M or 167k for 200k). Old usage is invalidated after a new configuration or compaction.
+967k for 1M, 367k for 400k or 167k for 200k). Old usage is invalidated after a new configuration or compaction.
 The composer model button shows the observed budget after the model and effort, for example
 `Fable 5.1 High (1M)`. Auto can show `(1M)` when matching-model runtime reporting supports it;
 the tooltip still identifies Auto as the target. A pending change shows `(200k · 1M next)`.
@@ -726,12 +746,17 @@ still use the native task-list tools keep working as before.
 
 Claude Code keeps [Artifacts](https://code.claude.com/docs/en/artifacts) off by default for Agent
 SDK sessions, so `/design` and `/slides` cannot publish until the host opts in. Turn on **Settings →
-Providers → Claude → Artifacts, /design and /slides** and start a new session; Synara then launches
+Providers → Claude → Artifacts and /slides** and start a new session; Synara then launches
 Claude with `CLAUDE_CODE_ARTIFACT=1`. Claude's own requirements still apply: a claude.ai login on a
 Pro, Max, Team, or Enterprise plan, Claude Code 2.1.234 or later, and an organization policy that
 allows Artifacts. While Artifacts are off or unavailable, the composer marks both commands with a
 warning that explains what is missing. Published pages are hosted on claude.ai; Claude returns the
 link in its reply.
+
+Where the composer offers Synara Design, Synara's own `/design` takes the name: it hides Claude's
+`/design` from the menu and a typed `/design <brief>` asks the agent for a new Synara Design
+instead. Claude's `/design` remains on surfaces without Synara's (dock chats, Kanban, and while
+Synara Design access is still loading); `/slides` is unaffected.
 
 ## Provider profiles and terminal commands
 
@@ -960,10 +985,14 @@ to 20 tasks across all batches on that destination. Use a new `requestId` for ea
 repeat the exact ID and arguments for a retry. Hub work continues to use its existing durable
 task keys and worker queue.
 
-When an orchestrator needs delegated results to finish the user's request, it must keep calling
+A batch that a local, ordinary thread creates for itself resumes that thread when every initial
+run has finished; see the continuation rules below. The creation result's `completion` field
+says whether the batch is armed (`resumesCreator`) and what the creator should do next. When it
+is not armed, or the same turn must use the results, the orchestrator must keep calling
 `synara_wait_for_threads` with the returned `runIds` until `allTerminal` is true, then read and
-synthesize the results, or use the explicitly requested asynchronous continuation described
-below. A timeout reports progress; it is not completion. Each call polls for up to 30
+synthesize the results. Results the creator reads itself, through a terminal wait or by reading
+a finished child with `synara_read_thread`, are not delivered to it again, and a wave it has read
+completely does not resume it. A timeout reports progress; it is not completion. Each call polls for up to 30
 seconds. For a queued start, the call follows the original message until a provider run ID
 exists. If the call returns a null run ID, a later wait resolves the currently queued or latest
 turn for that thread. If summary collection exceeds its budget, the response still includes the
@@ -982,28 +1011,51 @@ run IDs, up to 2,000 characters of final response (with truncation indicated),
 and a `synara_read_thread` reference for the full result. Delivery does not start,
 queue, steer, or interrupt a creator turn, and does not update human-message
 recency. The result is supplied as untrusted reference context on a subsequent
-human-started turn; rejected sends retain it, retries keep their assignment, and
+human-started turn, or on the follow-up that resumes the creator; rejected sends retain it, retries keep their assignment, and
 uncertain sends remain held by the existing delivery-reconciliation mechanism.
-Context is bounded to 16,000 characters per send, so larger fan-outs drain over
-subsequent human turns. Native control commands, reviews, and steering do not
+Context is bounded to 16,000 characters per send. When the stored results exceed it,
+Synara shortens the longest summaries so that up to 20 results arrive together, each
+marked as truncated; further results drain over subsequent human turns. Native control commands, reviews, and steering do not
 consume completion context.
 
 This option covers only the initial delegated run. Approval/question waits and
-provider idle alone are not completion. Goals are unsupported: if a goal was
-set during the initial run, Synara reports that limitation rather than claiming
-the goal finished at an intermediate turn. Later conversational turns do not
+provider idle alone are not completion. A provider session that ends before the
+initial run's turn starts is reported as an interruption or failure only once it
+has stayed ended for 30 seconds without being restarted for that request: Codex
+can close a session while it starts and Synara resumes it, and that run is
+reported when it finishes. A goal set during the initial run keeps
+the child working: Synara reports that run's own outcome with a note that the goal
+is still in progress, never as goal completion. Later conversational turns do not
 produce further notifications. External MCP integrations cannot opt in because
 they have no authenticated creating task.
 
-For asynchronous continuation on a local, ordinary thread, use `resumeCreatorOnComplete: true`
-when the user asks the creator to continue automatically. Synara durably collects a receipt
-for each initial run in the batch. It starts one agent-originated follow-up only if the
-original creator turn completed and still owns an idle, eligible thread. A newer message,
-changed account or approval mode, interruption, Stop, snooze, or archive can supersede the
-follow-up. Synara passes child thread IDs to the creator so it can read the results as untrusted
-reference data. Remote creation and Hub work use their existing result delivery.
-Only a human-started turn can arm a follow-up. A resumed agent can delegate and wait
-within its own turn.
+Asynchronous continuation is the default on a local, ordinary thread: `resumeCreatorOnComplete`
+is on unless the creator passes `false`, for example for independent threads whose results it
+does not need. Asking only for passive delivery with `notifyCreatorOnComplete`, creating
+a Kanban task, and a creator with an active goal leave it off. Synara durably collects a receipt
+for each initial run in the batch. It starts one agent-originated follow-up once the creator
+thread is idle on a completed turn; batches created by several calls in one turn share a
+single follow-up, started when all of them have finished. A batch whose remaining children
+wait on an approval or a question does not hold the others back: the finished batches start
+the follow-up, and that batch starts its own when it finishes. A newer message or turn does not cancel the follow-up: it
+then follows the turn the creator is idle on. A changed account or approval mode, Stop or a
+failure on the turn the follow-up follows, snooze, or archive supersedes it. Releasing the
+creator's idle provider runtime while the batch runs does not. The follow-up
+names the child threads and carries their stored results as untrusted reference data, within
+the same 16,000-character bound. A result the creator already read itself, from a
+`synara_wait_for_threads` outcome that carried its summary or a default `synara_read_thread`
+of the child, is not delivered again, and a batch it has read in full starts no follow-up.
+Remote creation and Hub work use their existing result delivery.
+A human-started turn can arm a follow-up, and so can a turn that a follow-up started, for at
+most four automatic follow-ups in a row after one human message. Past that limit, and in any
+other turn such as an automation run, the default does not arm and an explicit `true` is
+refused; the agent delegates and waits within its own turn.
+
+`synara_send_message` takes a `mode`. The default `auto` never interrupts: it starts an idle
+thread, steers a running turn where the provider supports native steering, and otherwise waits
+for that turn. `queue` always waits for the running turn. `steer` may stop a running turn on
+providers without native steering so the message runs next. Hub follow-ups sent with `auto` are
+queued. The result's `dispatched` reports the mode used.
 
 Delivery survives restart and duplicate events. An archived or deleted creator
 is not reopened; the result remains in the child and delivery is recorded as

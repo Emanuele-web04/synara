@@ -910,20 +910,27 @@ async function accessPublicKeys(teamDomain: string): Promise<Map<string, CryptoK
   });
   if (!res.ok) throw new Error(`access certs fetch failed: ${res.status}`);
   const body = (await res.json()) as { public_certs?: Array<Record<string, unknown>> };
-  const keys = new Map<string, CryptoKey>();
-  for (const jwk of body.public_certs ?? []) {
-    if (typeof jwk.kid !== "string" || jwk.kty !== "RSA") continue;
-    keys.set(
-      jwk.kid,
-      await crypto.subtle.importKey(
-        "jwk",
-        jwk as JsonWebKey,
-        { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
-        false,
-        ["verify"],
+  const rsaCerts = (body.public_certs ?? []).filter(
+    (jwk): jwk is Record<string, unknown> & { kid: string } =>
+      typeof jwk.kid === "string" && jwk.kty === "RSA",
+  );
+  const keys = new Map<string, CryptoKey>(
+    await Promise.all(
+      rsaCerts.map(
+        async (jwk) =>
+          [
+            jwk.kid,
+            await crypto.subtle.importKey(
+              "jwk",
+              jwk as JsonWebKey,
+              { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+              false,
+              ["verify"],
+            ),
+          ] as const,
       ),
-    );
-  }
+    ),
+  );
   accessKeysCache = { fetchedAt: Date.now(), keys };
   return keys;
 }
@@ -1125,11 +1132,14 @@ export function parseApiFilters(url: URL, now = Date.now()): ApiFilters {
   };
 }
 
+function versionSegments(v: string): (string | number)[] {
+  return v.split(/[.-]/).map((s) => (/^\d+$/.test(s) ? Number(s) : s));
+}
+
 /** Semver-aware descending sort (numeric segments first; beta.10 > beta.9). */
 export function compareVersionsDesc(a: string, b: string): number {
-  const split = (v: string) => v.split(/[.-]/).map((s) => (/^\d+$/.test(s) ? Number(s) : s));
-  const pa = split(a);
-  const pb = split(b);
+  const pa = versionSegments(a);
+  const pb = versionSegments(b);
   for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
     const x = pa[i];
     const y = pb[i];
@@ -1293,7 +1303,7 @@ async function loadReleases(env: Env, f: ApiFilters): Promise<ReleaseRowData[]> 
       updateFailures: r.updateFailures,
       newIssues: newIssuesByVersion.get(r.version) ?? 0,
     }))
-    .sort((a, b) => compareVersionsDesc(a.version, b.version));
+    .toSorted((a, b) => compareVersionsDesc(a.version, b.version));
 }
 
 /** Day labels for a range: the UTC date of `since` through `now`'s date. */
@@ -1316,7 +1326,7 @@ function dayIndex(ts: string, since: string, dayCount: number): number {
 }
 
 function placeholders(count: number): string {
-  return new Array(count).fill("?").join(",");
+  return Array.from({ length: count }, () => "?").join(",");
 }
 
 /**
@@ -1399,7 +1409,7 @@ async function loadIssues(env: Env, f: ApiFilters, key: string | null): Promise<
   const dayCount = rangeDays(f.bucketSince, f.now).length;
   const trendByKey = new Map<string, number[]>();
   for (const row of trendRows.results) {
-    const arr = trendByKey.get(row.key) ?? new Array(dayCount).fill(0);
+    const arr = trendByKey.get(row.key) ?? Array.from({ length: dayCount }, () => 0);
     arr[dayIndex(row.day, f.bucketSince, dayCount)] += row.n;
     trendByKey.set(row.key, arr);
   }
@@ -1422,11 +1432,11 @@ async function loadIssues(env: Env, f: ApiFilters, key: string | null): Promise<
       users: row.users,
       firstSeen: first.firstSeen,
       lastSeen: row.lastSeen,
-      versions: (row.versionsCsv ?? "").split(",").filter(Boolean).sort(compareVersionsDesc),
+      versions: (row.versionsCsv ?? "").split(",").filter(Boolean).toSorted(compareVersionsDesc),
       firstVersion: first.firstVersion,
       status,
       isNew: f.version ? first.firstVersion === f.version : first.firstSeen >= f.since,
-      trend: trendByKey.get(row.key) ?? new Array(dayCount).fill(0),
+      trend: trendByKey.get(row.key) ?? Array.from({ length: dayCount }, () => 0),
     });
   }
   return issues;
@@ -1439,7 +1449,7 @@ function sortIssues(issues: IssueRow[], sort: string | null): IssueRow[] {
     first: (a: IssueRow, b: IssueRow) => b.firstSeen.localeCompare(a.firstSeen),
     users: (a: IssueRow, b: IssueRow) => b.users - a.users || b.events - a.events,
   }[sort ?? "users"];
-  return by ? [...issues].sort(by) : [...issues].sort((a, b) => b.users - a.users);
+  return issues.toSorted(by ?? ((a, b) => b.users - a.users));
 }
 
 function statusMatches(issue: IssueRow, status: string): boolean {
@@ -1451,6 +1461,10 @@ function statusMatches(issue: IssueRow, status: string): boolean {
 
 function jsonResponse(data: unknown, init?: ResponseInit): Response {
   return Response.json(data, init);
+}
+
+function countBy(rows: readonly { outcome: string; n: number }[], key: string): number {
+  return rows.find((r) => r.outcome === key)?.n ?? 0;
 }
 
 async function handleApi(request: Request, env: Env, url: URL): Promise<Response> {
@@ -1527,9 +1541,9 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
         .all<{ flavor: string }>(),
     ]);
     return jsonResponse({
-      versions: versions.results.map((r) => r.version).sort(compareVersionsDesc),
-      platforms: platforms.results.map((r) => r.platform).sort(),
-      flavors: flavors.results.map((r) => r.flavor).sort(),
+      versions: versions.results.map((r) => r.version).toSorted(compareVersionsDesc),
+      platforms: platforms.results.map((r) => r.platform).toSorted(),
+      flavors: flavors.results.map((r) => r.flavor).toSorted(),
     });
   }
 
@@ -1831,7 +1845,7 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
       const issue = issueRows[0]!;
 
       const dayCount = rangeDays(f.bucketSince, f.now).length;
-      const dayCounts = new Array(dayCount).fill(0) as number[];
+      const dayCounts = Array.from({ length: dayCount }, () => 0);
       for (const row of seriesRows.results) {
         dayCounts[dayIndex(row.day, f.bucketSince, dayCount)] += row.n;
       }
@@ -1869,7 +1883,7 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
         issue,
         detail: safeDetail,
         timeseries: dayCounts,
-        byVersion: [...byVersion.results].sort((a, b) => compareVersionsDesc(a.version, b.version)),
+        byVersion: byVersion.results.toSorted((a, b) => compareVersionsDesc(a.version, b.version)),
         byPlatform: byPlatform.results,
         occurrences: occ.map((o) => ({
           ...o,
@@ -2048,8 +2062,6 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
     const activeInstalls = active?.n ?? 0;
     const turns = turnStats?.turns ?? 0;
     const turnsFailed = turnStats?.failed ?? 0;
-    const countBy = (rows: readonly { outcome: string; n: number }[], key: string) =>
-      rows.find((r) => r.outcome === key)?.n ?? 0;
     const osMap = new Map<string, { platform: string; osVersion: string; installs: number }>();
     const localeMap = new Map<string, number>();
     for (const row of localeRows.results) {
@@ -2109,10 +2121,10 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
           row.tokenSamples > 0 ? Math.round(row.outputTokens / row.tokenSamples) : null,
         cachedInputTokens: row.cachedInputTokens,
       })),
-      osVersions: [...osMap.values()].sort((a, b) => b.installs - a.installs),
+      osVersions: [...osMap.values()].toSorted((a, b) => b.installs - a.installs),
       locales: [...localeMap.entries()]
         .map(([locale, installs]) => ({ locale, installs }))
-        .sort((a, b) => b.installs - a.installs),
+        .toSorted((a, b) => b.installs - a.installs),
     });
   }
 

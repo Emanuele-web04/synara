@@ -40,6 +40,7 @@ import { Spinner } from "../../ui/spinner";
 import { toastManager } from "../../ui/toast";
 import { runCanvasWrite } from "../canvasWorkCache";
 import { fontFamilyValue, isMixed, searchFamilies, type MaybeMixed } from "./inspectorValues";
+import { settleAfter } from "~/lib/settle";
 
 /** Catalog results shown per search; typing narrows the rest. */
 const CATALOG_LIMIT = 60;
@@ -198,22 +199,25 @@ export function FontPicker({
       return;
     }
     setAdding(family);
-    try {
-      await runCanvasWrite(client, work.id, () =>
-        ensureNativeApi().canvas.addFont({ workId: work.id, family }),
-      );
-      onApply(fontFamilyValue(family, entry.category));
-    } catch (cause) {
-      const message = cause instanceof Error ? cause.message : undefined;
-      setError(t("workspace:canvasInspectorFontFailed", { name: family }));
-      toastManager.add({
-        type: "error",
-        title: t("workspace:canvasInspectorFontFailed", { name: family }),
-        description: message,
-      });
-    } finally {
-      setAdding(null);
-    }
+    await settleAfter(
+      async () => {
+        try {
+          await runCanvasWrite(client, work.id, () =>
+            ensureNativeApi().canvas.addFont({ workId: work.id, family }),
+          );
+          onApply(fontFamilyValue(family, entry.category));
+        } catch (cause) {
+          const message = cause instanceof Error ? cause.message : undefined;
+          setError(t("workspace:canvasInspectorFontFailed", { name: family }));
+          toastManager.add({
+            type: "error",
+            title: t("workspace:canvasInspectorFontFailed", { name: family }),
+            description: message,
+          });
+        }
+      },
+      () => setAdding(null),
+    );
   };
 
   const busy = adding !== null;

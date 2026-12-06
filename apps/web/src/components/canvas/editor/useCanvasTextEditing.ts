@@ -185,6 +185,60 @@ function caretRangeAt(element: HTMLElement, x: number, y: number): Range | null 
   return range;
 }
 
+type CanvasEditorHandle = ReturnType<ReturnType<typeof useCanvasEditor>["commands"]["editor"]>;
+
+/**
+ * Saves (or, with `cancel`, drops) what an ended edit typed into `element`, then settles the
+ * session however that ends. Kept outside the hook: React Compiler cannot lower try/finally.
+ */
+async function saveTextEdit(
+  current: Session,
+  editor: CanvasEditorHandle,
+  element: HTMLElement | null,
+  cancel: boolean,
+): Promise<void> {
+  try {
+    if (!element) return;
+    element.removeAttribute("contenteditable");
+    element.removeAttribute("data-synara-editing");
+    const index = editor.layers(current.item.frameId);
+    const plain = (typed: string, collapsesNewlines: boolean) =>
+      index ? textEditOperations(index, current.item.layerId, typed, { collapsesNewlines }) : null;
+    const whiteSpace = getComputedStyle(element).whiteSpace;
+    const operations =
+      cancel || !index
+        ? null
+        : current.edit
+          ? current.edit.operations(plain)
+          : plain(
+              element.innerText.replace(/\n$/, ""),
+              whiteSpace === "normal" || whiteSpace === "nowrap",
+            );
+    if (!operations) return editor.bumpDom();
+    const { frameId, layerId } = current.item;
+    if (current.created && operations[0]?.type === "delete") {
+      // Created and left empty: it goes again, and so does its undo step.
+      if (current.ownFrame)
+        await editor.run(
+          { kind: "layout", frames: [{ id: frameId, remove: true }] },
+          { record: false },
+        );
+      else
+        await editor.run(
+          { kind: "edit", frameId, operations: [{ type: "delete", nodeId: layerId }] },
+          { record: false },
+        );
+      editor.discardBatch();
+      editor.select([], { record: false });
+      return;
+    }
+    await editor.run({ kind: "edit", frameId, operations });
+    if (operations[0]?.type === "delete") editor.select([], { record: false });
+  } finally {
+    current.settle();
+  }
+}
+
 export function useCanvasTextEditing(): CanvasTextEditing {
   const { editingText, domVersion, commands } = useCanvasEditor();
   const session = useRef<Session | null>(null);
@@ -201,48 +255,7 @@ export function useCanvasTextEditing(): CanvasTextEditing {
       // Only HTML layers hold editable text (an inline SVG is never text-only).
       const element = found instanceof HTMLElement ? found : null;
       editor.setEditingText(null);
-      try {
-        if (!element) return;
-        element.removeAttribute("contenteditable");
-        element.removeAttribute("data-synara-editing");
-        const index = editor.layers(current.item.frameId);
-        const plain = (typed: string, collapsesNewlines: boolean) =>
-          index
-            ? textEditOperations(index, current.item.layerId, typed, { collapsesNewlines })
-            : null;
-        const whiteSpace = getComputedStyle(element).whiteSpace;
-        const operations =
-          cancel || !index
-            ? null
-            : current.edit
-              ? current.edit.operations(plain)
-              : plain(
-                  element.innerText.replace(/\n$/, ""),
-                  whiteSpace === "normal" || whiteSpace === "nowrap",
-                );
-        if (!operations) return editor.bumpDom();
-        const { frameId, layerId } = current.item;
-        if (current.created && operations[0]?.type === "delete") {
-          // Created and left empty: it goes again, and so does its undo step.
-          if (current.ownFrame)
-            await editor.run(
-              { kind: "layout", frames: [{ id: frameId, remove: true }] },
-              { record: false },
-            );
-          else
-            await editor.run(
-              { kind: "edit", frameId, operations: [{ type: "delete", nodeId: layerId }] },
-              { record: false },
-            );
-          editor.discardBatch();
-          editor.select([], { record: false });
-          return;
-        }
-        await editor.run({ kind: "edit", frameId, operations });
-        if (operations[0]?.type === "delete") editor.select([], { record: false });
-      } finally {
-        current.settle();
-      }
+      return saveTextEdit(current, editor, element, cancel);
     },
     [commands],
   );

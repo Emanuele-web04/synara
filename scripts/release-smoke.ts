@@ -812,8 +812,10 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
         is_prerelease: "false",
         build_server: buildServer,
       };
-      if (name === "release" && buildServer === "false")
+      if (name === "release" && buildServer === "false") {
         needs.build_server_tarball!.result = "skipped";
+        needs.build_ssh_runtime!.result = "skipped";
+      }
       return needs;
     };
     // GitHub adds success() only when the job expression has no status-check function.
@@ -854,7 +856,7 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
           needs[gate]!.result = result;
           const intentionalSkip =
             name === "release" &&
-            gate === "build_server_tarball" &&
+            (gate === "build_server_tarball" || gate === "build_ssh_runtime") &&
             buildServer === "false" &&
             result === "skipped";
           if (allows(needs) !== intentionalSkip || allows(needs, true))

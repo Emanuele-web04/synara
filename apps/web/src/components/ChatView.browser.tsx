@@ -2499,6 +2499,108 @@ const HEARTBEAT_AUTOMATION_REQUEST = {
   schedule: { type: "interval", everySeconds: 15 },
 };
 
+function noop(): void {}
+
+function pullRequestNumbers(hostId: ThreadId) {
+  return (useRightDockStore.getState().dockStateByThreadId[hostId]?.panes ?? [])
+    .filter((pane) => pane.kind === "pullRequest")
+    .map((pane) => pane.pullRequestNumber);
+}
+
+function percentile(samples: readonly number[], fraction: number): number {
+  const ordered = samples.toSorted((left, right) => left - right);
+  return ordered[Math.min(ordered.length - 1, Math.floor(ordered.length * fraction))] ?? 0;
+}
+
+async function openHandoffMenu() {
+  const trigger = page.getByRole("button", { name: "Hand off thread" });
+  await expect.element(trigger).toBeEnabled();
+  // The first click can land while the chat is still hydrating and the menu
+  // closes again; reopen until the destinations render.
+  await vi.waitFor(
+    async () => {
+      if (!document.querySelector("[data-handoff-destination]")) {
+        await trigger.click();
+      }
+      expect(document.querySelector("[data-handoff-destination]")).not.toBeNull();
+    },
+    { timeout: 10_000, interval: 500 },
+  );
+  await expect.element(page.getByText("Continue in this thread")).toBeVisible();
+  await expect.element(page.getByText("Continue in a new thread")).toBeVisible();
+}
+
+function openEnvironmentPanel() {
+  return document.querySelector('[data-environment-panel-variant][aria-hidden="false"]');
+}
+
+function scheduleAt(ms: number, action: () => void) {
+  return window.setTimeout(action, ms);
+}
+
+function trayPickerLabels() {
+  return Array.from(
+    document.querySelectorAll<HTMLElement>(
+      '[data-empty-landing-controls] [data-slot="combobox-trigger"]',
+    ),
+  ).map((trigger) => trigger.textContent ?? "");
+}
+
+function emptyChatBackdropElement() {
+  return document.querySelector("[data-empty-chat-backdrop]");
+}
+
+function emptyChatBackdropStyle() {
+  return emptyChatBackdropElement()?.getAttribute("data-empty-chat-backdrop") ?? null;
+}
+
+function readStoredAppSettings() {
+  return JSON.parse(localStorage.getItem("synara:app-settings:v1") ?? "{}");
+}
+
+function appearanceRadio(name: string) {
+  return page.getByRole("radio", { name, exact: true });
+}
+
+function emptyLandingTrayControls() {
+  return document.querySelector(
+    "[data-empty-chat-backdrop-host] [data-composer-tray-host] [data-empty-landing-controls]",
+  );
+}
+
+async function pressTabShortcut(direction: "next" | "previous") {
+  const key = isMacNavigatorPlatform()
+    ? direction === "next"
+      ? "ArrowRight"
+      : "ArrowLeft"
+    : direction === "next"
+      ? "PageDown"
+      : "PageUp";
+  await userEvent.keyboard(
+    isMacNavigatorPlatform()
+      ? `{Meta>}{Control>}{${key}}{/Control}{/Meta}`
+      : `{Control>}{${key}}{/Control}`,
+  );
+}
+
+function dispatchNewChatShortcut() {
+  const useMetaForMod = isMacNavigatorPlatform();
+  window.dispatchEvent(
+    new KeyboardEvent("keydown", {
+      key: "n",
+      metaKey: useMetaForMod,
+      ctrlKey: !useMetaForMod,
+      altKey: true,
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+}
+
+function renderedTerminalAside() {
+  return document.querySelector('aside[aria-label="Terminal"]');
+}
+
 describe("ChatView transcript geometry (full app)", () => {
   it("prepares a connected-project draft without navigating and cancels before staging another", async () => {
     let createThread!: ReturnType<typeof useHandleNewThread>["handleNewThread"];
@@ -3557,10 +3659,6 @@ describe("ChatView transcript geometry (full app)", () => {
           },
         },
       });
-      const pullRequestNumbers = (hostId: ThreadId) =>
-        (useRightDockStore.getState().dockStateByThreadId[hostId]?.panes ?? [])
-          .filter((pane) => pane.kind === "pullRequest")
-          .map((pane) => pane.pullRequestNumber);
       try {
         if (kind === "standalone") {
           await mounted.router.navigate({
@@ -5018,10 +5116,6 @@ describe("ChatView transcript geometry (full app)", () => {
 
   it("keeps near-cap composer work bounded while live activities arrive", async () => {
     onTestFinished(skipReactDevOwnerStacks());
-    const percentile = (samples: readonly number[], fraction: number): number => {
-      const ordered = [...samples].sort((left, right) => left - right);
-      return ordered[Math.min(ordered.length - 1, Math.floor(ordered.length * fraction))] ?? 0;
-    };
     const cases = [
       { name: "short", messageCount: 10, activityCount: 20 },
       { name: "near-cap", messageCount: 81, activityCount: 1_609 },
@@ -5103,7 +5197,7 @@ describe("ChatView transcript geometry (full app)", () => {
       ratios.push(nearCap.reactCommitTotalMs / short.reactCommitTotalMs);
     }
 
-    const medianRatio = ratios.sort((left, right) => left - right)[1]!;
+    const medianRatio = ratios.toSorted((left, right) => left - right)[1]!;
     // Preserve the existing Issue #550 regression limit after the performance changes.
     expect(
       medianRatio,
@@ -5259,6 +5353,140 @@ describe("ChatView transcript geometry (full app)", () => {
     }
   });
 
+  it("hides and reopens a pending question without answering it", async () => {
+    const requestId = ApprovalRequestId.makeUnsafe("question-hide");
+    const lifecycleGeneration = "hide-generation";
+    const requestKey = pendingRequestInstanceKey(requestId, lifecycleGeneration);
+    const question = {
+      id: "question",
+      header: "Question 1",
+      // Provider-authored RTL text: the card and the hidden capsule must both resolve
+      // direction from the content, not from the app's LTR shell.
+      question: "في أي اتجاه يجب أن تسير الهجرة؟",
+      multiSelect: true,
+      options: [
+        { label: "Choice 1", description: "Forward" },
+        { label: "Choice 2", description: "Backward" },
+      ],
+    };
+    const snapshot = createSnapshotForTargetUser({
+      targetMessageId: MessageId.makeUnsafe("msg-question-hide"),
+      targetText: "Plan the migration",
+    });
+    const thread = snapshot.threads[0]!;
+    const pendingThread = {
+      ...thread,
+      activities: [
+        {
+          id: EventId.makeUnsafe("question-hide-request"),
+          createdAt: NOW_ISO,
+          kind: "user-input.requested",
+          summary: "Questions",
+          tone: "info" as const,
+          turnId: null,
+          sequence: 900,
+          payload: { requestId, lifecycleGeneration, questions: [question] },
+        },
+      ],
+      pendingInteractions: [
+        {
+          interactionKind: "userInput" as const,
+          requestId,
+          threadId: thread.id,
+          turnId: null,
+          lifecycleGeneration,
+          status: "pending" as const,
+          decision: null,
+          responseCommandId: null,
+          responseRequestedAt: null,
+          createdAt: NOW_ISO,
+          resolvedAt: null,
+        },
+      ],
+    };
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: { ...snapshot, threads: [pendingThread] },
+    });
+    const previousNativeApi = window.nativeApi;
+    const api = readNativeApi()!;
+    const dispatchCommand = vi.fn(async () => ({
+      sequence: fixture.snapshot.snapshotSequence,
+    }));
+    Object.defineProperty(window, "nativeApi", {
+      configurable: true,
+      value: { ...api, orchestration: { ...api.orchestration, dispatchCommand } },
+    });
+    try {
+      setThreadDetailResumeCursor(THREAD_ID, snapshot.snapshotSequence);
+      await expect.element(page.getByText(question.question)).toBeVisible();
+      expect(getComputedStyle(page.getByText(question.question).element()).direction).toBe("rtl");
+      await page.getByRole("button", { name: /Choice 1/ }).click();
+      const draftAnswers = () =>
+        useComposerDraftStore.getState().draftsByThreadId[THREAD_ID]?.pendingUserInputDrafts?.[
+          requestKey
+        ]?.answers;
+      await vi.waitFor(() =>
+        expect(draftAnswers()).toEqual({
+          question: { customAnswer: "", selectedOptionLabels: ["Choice 1"] },
+        }),
+      );
+
+      await page.getByRole("button", { name: "Hide question" }).click();
+      // The card leaves the composer overlay, but the request stays pending and the
+      // picked answer stays in the composer draft.
+      await expect
+        .element(page.getByRole("button", { name: "Hide question" }))
+        .not.toBeInTheDocument();
+      await expect.element(page.getByRole("button", { name: /Choice 1/ })).not.toBeInTheDocument();
+      await expect.element(page.getByRole("button", { name: "Show question" })).toBeVisible();
+      // The capsule keeps the app's LTR chrome while its label follows the Arabic
+      // question, so the truncation ellipsis lands on the label's logical end.
+      const capsule = page.getByTestId("composer-pending-question-capsule").element();
+      expect(getComputedStyle(capsule).direction).toBe("ltr");
+      expect(getComputedStyle(capsule.querySelector('span[dir="auto"]')!).direction).toBe("rtl");
+      expect(capsule.textContent).toContain(question.question);
+      expect(dispatchCommand).not.toHaveBeenCalled();
+      expect(draftAnswers()).toEqual({
+        question: { customAnswer: "", selectedOptionLabels: ["Choice 1"] },
+      });
+
+      await page.getByRole("button", { name: "Show question" }).click();
+      await expect.element(page.getByText(question.question)).toBeVisible();
+      await expect
+        .element(page.getByRole("button", { name: /Choice 1/ }))
+        .toHaveAttribute("aria-pressed", "true");
+      expect(draftAnswers()).toEqual({
+        question: { customAnswer: "", selectedOptionLabels: ["Choice 1"] },
+      });
+
+      // A typed custom answer replaces the option selection in the same draft, and it
+      // must also survive another hide and reopen.
+      const editor = await waitForComposerEditor();
+      await userEvent.click(editor);
+      await userEvent.keyboard("Custom answer");
+      await vi.waitFor(() =>
+        expect(draftAnswers()).toEqual({ question: { customAnswer: "Custom answer" } }),
+      );
+      await page.getByRole("button", { name: "Hide question" }).click();
+      await expect.element(page.getByRole("button", { name: "Show question" })).toBeVisible();
+      expect(editor.textContent).toContain("Custom answer");
+      expect(draftAnswers()).toEqual({ question: { customAnswer: "Custom answer" } });
+      await page.getByRole("button", { name: "Show question" }).click();
+      await expect.element(page.getByText(question.question)).toBeVisible();
+      expect(editor.textContent).toContain("Custom answer");
+      expect(dispatchCommand).not.toHaveBeenCalled();
+    } finally {
+      if (previousNativeApi)
+        Object.defineProperty(window, "nativeApi", {
+          configurable: true,
+          value: previousNativeApi,
+        });
+      else Reflect.deleteProperty(window, "nativeApi");
+      await mounted.cleanup();
+    }
+  });
+
   describe("provider handoff destination", () => {
     const withClaudeReady = (nextFixture: TestFixture) => {
       const providers: ServerConfig["providers"] = [
@@ -5323,24 +5551,6 @@ describe("ChatView transcript geometry (full app)", () => {
           await mounted.cleanup();
         },
       };
-    }
-
-    async function openHandoffMenu() {
-      const trigger = page.getByRole("button", { name: "Hand off thread" });
-      await expect.element(trigger).toBeEnabled();
-      // The first click can land while the chat is still hydrating and the menu
-      // closes again; reopen until the destinations render.
-      await vi.waitFor(
-        async () => {
-          if (!document.querySelector("[data-handoff-destination]")) {
-            await trigger.click();
-          }
-          expect(document.querySelector("[data-handoff-destination]")).not.toBeNull();
-        },
-        { timeout: 10_000, interval: 500 },
-      );
-      await expect.element(page.getByText("Continue in this thread")).toBeVisible();
-      await expect.element(page.getByText("Continue in a new thread")).toBeVisible();
     }
 
     it.each([
@@ -5871,7 +6081,7 @@ describe("ChatView transcript geometry (full app)", () => {
     );
 
     it("hands off the captured selection when the picker changes during attachment upload", async () => {
-      let releaseUpload = () => {};
+      let releaseUpload: () => void = noop;
       attachmentUploadBarrier = new Promise<void>((resolve) => {
         releaseUpload = resolve;
       });
@@ -6335,23 +6545,20 @@ describe("ChatView transcript geometry (full app)", () => {
         }),
       });
 
-      const openPanel = () =>
-        document.querySelector('[data-environment-panel-variant][aria-hidden="false"]');
-
       try {
         if (!environmentPanelDefaultOpen) {
           await page.getByRole("button", { name: "Toggle environment panel" }).click();
         }
         await expect
-          .poll(() => openPanel()?.getAttribute("data-environment-panel-variant"))
+          .poll(() => openEnvironmentPanel()?.getAttribute("data-environment-panel-variant"))
           .toBe("docked");
         await mounted.setViewport(narrow);
         await expect
-          .poll(() => openPanel()?.getAttribute("data-environment-panel-variant"))
+          .poll(() => openEnvironmentPanel()?.getAttribute("data-environment-panel-variant"))
           .toBe("floating");
         await mounted.setViewport(wide);
         await expect
-          .poll(() => openPanel()?.getAttribute("data-environment-panel-variant"))
+          .poll(() => openEnvironmentPanel()?.getAttribute("data-environment-panel-variant"))
           .toBe("docked");
       } finally {
         await mounted.cleanup();
@@ -6493,7 +6700,7 @@ describe("ChatView transcript geometry (full app)", () => {
       viewport: DEFAULT_VIEWPORT,
       snapshot: createSnapshotWithBottomAttachments(),
     });
-    let restoreScrollTo = () => {};
+    let restoreScrollTo: () => void = noop;
 
     try {
       const scrollContainer = await waitForElement(
@@ -6570,7 +6777,7 @@ describe("ChatView transcript geometry (full app)", () => {
         viewport: DEFAULT_VIEWPORT,
         snapshot: createSnapshotWithLongAssistantResponse(),
       });
-      let unsubscribe = () => {};
+      let unsubscribe: () => void = noop;
       try {
         let finish!: () => void;
         const writeFile = vi.fn(
@@ -6708,7 +6915,7 @@ describe("ChatView transcript geometry (full app)", () => {
       viewport: DEFAULT_VIEWPORT,
       snapshot: createSnapshotWithLongAssistantResponse(),
     });
-    let restoreScrollTo = () => {};
+    let restoreScrollTo: () => void = noop;
 
     try {
       const scrollContainer = await waitForElement(
@@ -6762,7 +6969,7 @@ describe("ChatView transcript geometry (full app)", () => {
       viewport: DEFAULT_VIEWPORT,
       snapshot: createSnapshotWithLongAssistantResponse(),
     });
-    let restoreScrollTo = () => {};
+    let restoreScrollTo: () => void = noop;
 
     try {
       const scrollContainer = await waitForElement(
@@ -6835,7 +7042,7 @@ describe("ChatView transcript geometry (full app)", () => {
         targetText: "bottom stick target",
       }),
     });
-    let restoreScrollTo = () => {};
+    let restoreScrollTo: () => void = noop;
 
     try {
       const scrollContainer = await waitForElement(
@@ -7451,12 +7658,11 @@ describe("ChatView transcript geometry (full app)", () => {
       };
       window.requestAnimationFrame(sample);
 
-      const at = (ms: number, action: () => void) => window.setTimeout(action, ms);
       const activeTurnId = TurnId.makeUnsafe("turn-jitter");
       const streamingId = MessageId.makeUnsafe("msg-assistant-jitter-stream");
 
       // Server ack: durable user row + running turn (Thinking appears).
-      at(140, () => {
+      scheduleAt(140, () => {
         const sentMessageId = findSentRow()?.dataset.messageId;
         if (!sentMessageId) return;
         syncActiveThread((thread) => ({
@@ -7494,7 +7700,7 @@ describe("ChatView transcript geometry (full app)", () => {
         }));
       });
       // Turn actually starts: the Working header appears beside Thinking.
-      at(420, () => {
+      scheduleAt(420, () => {
         syncActiveThread((thread) => ({
           ...thread,
           latestTurn: thread.latestTurn
@@ -7512,7 +7718,7 @@ describe("ChatView transcript geometry (full app)", () => {
         .threads.find((thread) => thread.id === THREAD_ID)!
         .messages.at(-2)!.id;
       for (const [index, delayMs] of [260, 340, 430].entries()) {
-        at(delayMs, () => {
+        scheduleAt(delayMs, () => {
           syncActiveThread((thread) => ({
             ...thread,
             messages: thread.messages.map((message) =>
@@ -7531,7 +7737,7 @@ describe("ChatView transcript geometry (full app)", () => {
       // Assistant text streams in below the anchor, chunk by chunk. Depending
       // on browser fonts and render scheduling, this may exhaust the reserve.
       for (let chunk = 1; chunk <= 40; chunk += 1) {
-        at(560 + chunk * 33, () => {
+        scheduleAt(560 + chunk * 33, () => {
           syncActiveThread((thread) => ({
             ...thread,
             messages: [
@@ -7936,7 +8142,8 @@ describe("ChatView transcript geometry (full app)", () => {
           container
             .querySelector(anchorSelector)!
             .querySelectorAll("p, li")
-            [anchorIndex]!.getBoundingClientRect().top;
+            .item(anchorIndex)!
+            .getBoundingClientRect().top;
         const detachedTop = readAnchorTop();
         for (let index = 0; index < 3; index += 1) {
           grow();
@@ -8264,7 +8471,7 @@ describe("ChatView transcript geometry (full app)", () => {
       snapshot: initialSnapshot,
     });
     const { syncActiveThread } = createActiveThreadSync(initialSnapshot);
-    let restoreScrollTo = () => {};
+    let restoreScrollTo: () => void = noop;
 
     try {
       const scrollContainer = await waitForElement(
@@ -9256,11 +9463,11 @@ describe("ChatView transcript geometry (full app)", () => {
 
       expect(readInteractionMode()).toBe("default");
       expect(readModelSelection()).toMatchObject({ options: { reasoningEffort: "medium" } });
-      expect(document.querySelector('[role="slider"][aria-label="Reasoning effort"]')).toBeNull();
+      expect(document.querySelector('[data-slot="effort-slider-card"]')).toBeNull();
 
       const composerEditor = await waitForComposerEditor();
       composerEditor.focus();
-      const slider = page.getByRole("slider", { name: "Reasoning effort" });
+      const slider = page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" });
       const searchbox = page.getByRole("searchbox", { name: "Search models" });
       composerEditor.dispatchEvent(
         new KeyboardEvent("keydown", {
@@ -9273,7 +9480,7 @@ describe("ChatView transcript geometry (full app)", () => {
       );
       await waitForLayout();
       expect(readModelSelection()).toMatchObject({ options: { reasoningEffort: "medium" } });
-      expect(document.querySelector('[role="slider"][aria-label="Reasoning effort"]')).toBeNull();
+      expect(document.querySelector('[data-slot="effort-slider-card"]')).toBeNull();
       let shortcutTarget: HTMLElement = composerEditor;
       for (const [effort, label] of [
         ["high", "High"],
@@ -9345,7 +9552,7 @@ describe("ChatView transcript geometry (full app)", () => {
             cancelable: true,
           }),
         );
-      const slider = page.getByRole("slider", { name: "Reasoning effort" });
+      const slider = page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" });
       const searchbox = page.getByRole("searchbox", { name: "Search models" });
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       pressShortcut();
@@ -9405,7 +9612,7 @@ describe("ChatView transcript geometry (full app)", () => {
         }),
       );
       await expect
-        .element(page.getByRole("slider", { name: "Reasoning effort" }))
+        .element(page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" }))
         .toHaveAttribute("aria-valuetext", "High");
       const searchbox = page.getByRole("searchbox", { name: "Search models" });
       await expect.element(searchbox, { timeout: 1_000 }).toBeVisible();
@@ -9454,7 +9661,7 @@ describe("ChatView transcript geometry (full app)", () => {
         }),
       );
       const searchbox = page.getByRole("searchbox", { name: "Search models" });
-      const slider = page.getByRole("slider", { name: "Reasoning effort" });
+      const slider = page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" });
       await expect.element(searchbox, { timeout: 1_000 }).toBeVisible();
       await expect.element(slider, { timeout: 1_000 }).toHaveAttribute("aria-valuetext", "High");
       await page.getByRole("menuitem", { name: /^GPT-5\.5/u }).click();
@@ -9524,7 +9731,9 @@ describe("ChatView transcript geometry (full app)", () => {
         .element(page.getByRole("searchbox", { name: "Search models" }), { timeout: 1_000 })
         .toBeVisible();
       await expect.element(page.getByRole("menuitem", { name: /^Effort.*High/u })).toBeVisible();
-      expect(page.getByRole("slider", { name: "Reasoning effort" }).elements()).toHaveLength(0);
+      expect(
+        page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" }).elements(),
+      ).toHaveLength(0);
       expect(
         page.getByRole("dialog", { name: "Model effort", exact: true }).elements(),
       ).toHaveLength(0);
@@ -9700,7 +9909,7 @@ describe("ChatView transcript geometry (full app)", () => {
       terminalDock: true,
     },
   ])("preserves the $picker picker on first window activation", async ({ label, terminalDock }) => {
-    let releaseTerminalOpen = () => {};
+    let releaseTerminalOpen: () => void = noop;
     let terminalOpenStarted = false;
     let terminalOpenSettled = false;
     const terminalOpenBarrier = new Promise<void>((resolve) => {
@@ -12729,12 +12938,6 @@ describe("ChatView transcript geometry (full app)", () => {
       });
       await expect.element(await waitForWorktreeCheckbox()).toHaveAttribute("aria-checked", "true");
       // The picker shows the same branch the draft will use.
-      const trayPickerLabels = () =>
-        Array.from(
-          document.querySelectorAll<HTMLElement>(
-            '[data-empty-landing-controls] [data-slot="combobox-trigger"]',
-          ),
-        ).map((trigger) => trigger.textContent ?? "");
       await vi.waitFor(() =>
         expect(trayPickerLabels().some((label) => label.includes("main"))).toBe(true),
       );
@@ -13470,44 +13673,59 @@ describe("ChatView transcript geometry (full app)", () => {
       viewport: DEFAULT_VIEWPORT,
       snapshot: { ...snapshot, threads: [{ ...snapshot.threads[0]!, session: null }] },
     });
-    const background = () => document.querySelector("[data-empty-chat-backdrop]");
-    const styleOf = () => background()?.getAttribute("data-empty-chat-backdrop") ?? null;
-    const storedSettings = () => JSON.parse(localStorage.getItem("synara:app-settings:v1") ?? "{}");
-    const option = (name: string) => page.getByRole("radio", { name, exact: true });
     const goToSettings = () =>
       mounted.router.navigate({ to: "/settings", search: { section: "appearance" } });
     const goToChat = () =>
       mounted.router.navigate({ to: "/$threadId", params: { threadId: THREAD_ID } });
     try {
-      await expect.poll(styleOf).toBe("temple");
-      const trayControls = () =>
-        document.querySelector(
-          "[data-empty-chat-backdrop-host] [data-composer-tray-host] [data-empty-landing-controls]",
-        );
-      await expect.poll(trayControls, { timeout: 3_000 }).not.toBeNull();
-      expect(getComputedStyle(trayControls()!).textShadow).toBe("none");
+      await expect.poll(emptyChatBackdropStyle).toBe("temple");
+      await expect.poll(emptyLandingTrayControls, { timeout: 3_000 }).not.toBeNull();
+      expect(getComputedStyle(emptyLandingTrayControls()!).textShadow).toBe("none");
       await goToSettings();
-      await expect.element(option("Temple")).toHaveAttribute("aria-checked", "true");
-      await option("Gradient").click();
-      await expect.poll(() => storedSettings().emptyChatBackdropStyle).toBe("gradient");
+      await expect.element(appearanceRadio("Temple")).toHaveAttribute("aria-checked", "true");
+      const intensity = page.getByRole("slider", { name: "Backdrop intensity" });
+      await expect.element(intensity).toHaveAttribute("aria-valuenow", "100");
+      (intensity.element() as HTMLElement).focus();
+      await userEvent.keyboard("{Home}");
+      await expect.poll(() => readStoredAppSettings().emptyChatBackdropIntensity).toBe(10);
       await goToChat();
-      await expect.poll(styleOf).toBe("gradient");
+      await expect
+        .poll(
+          () => emptyChatBackdropElement() && getComputedStyle(emptyChatBackdropElement()!).opacity,
+          { timeout: 3_000 },
+        )
+        .toBe("0.1");
       await goToSettings();
-      await option("Off").click();
-      await expect.poll(() => storedSettings().showAsciiBackground).toBe(false);
+      await expect.element(intensity).toHaveAttribute("aria-valuenow", "10");
+      await appearanceRadio("Gradient").click();
+      await expect.poll(() => readStoredAppSettings().emptyChatBackdropStyle).toBe("gradient");
+      await goToChat();
+      await expect.poll(emptyChatBackdropStyle).toBe("gradient");
+      await expect
+        .poll(
+          () => emptyChatBackdropElement() && getComputedStyle(emptyChatBackdropElement()!).opacity,
+          { timeout: 3_000 },
+        )
+        .toBe("0.1");
+      await goToSettings();
+      await appearanceRadio("Off").click();
+      await expect.poll(() => readStoredAppSettings().showAsciiBackground).toBe(false);
       await goToChat();
       await expect.element(page.getByTestId("empty-landing-heading")).toBeVisible();
-      expect(background()).toBeNull();
+      expect(emptyChatBackdropElement()).toBeNull();
       await goToSettings();
-      await expect.element(option("Off")).toHaveAttribute("aria-checked", "true");
+      await expect.element(appearanceRadio("Off")).toHaveAttribute("aria-checked", "true");
+      await expect.element(intensity).toBeDisabled();
+      await page.getByRole("button", { name: "Reset Backdrop intensity to default" }).click();
       await page.getByRole("button", { name: "Reset Empty chat background to default" }).click();
-      await expect.element(option("Temple")).toHaveAttribute("aria-checked", "true");
+      await expect.element(intensity).toHaveAttribute("aria-valuenow", "100");
+      await expect.element(appearanceRadio("Temple")).toHaveAttribute("aria-checked", "true");
       await goToChat();
-      await expect.poll(styleOf).toBe("temple");
+      await expect.poll(emptyChatBackdropStyle).toBe("temple");
       useTerminalStateStore.getState().openTerminalThreadPage(THREAD_ID, { terminalOnly: false });
-      await expect.poll(background).toBeNull();
+      await expect.poll(emptyChatBackdropElement).toBeNull();
       useTerminalStateStore.getState().setTerminalWorkspaceTab(THREAD_ID, "chat");
-      await expect.poll(background).not.toBeNull();
+      await expect.poll(emptyChatBackdropElement).not.toBeNull();
     } finally {
       await mounted.cleanup();
     }
@@ -13799,9 +14017,9 @@ describe("ChatView transcript geometry (full app)", () => {
 
   it("creates one detached worktree and one message after repeated first sends", async () => {
     const restoreNativeApi = installDeterministicSendNativeApi();
-    let releaseGitStatus = () => {};
-    const gitStatusGate = new Promise<void>((resolve) => {
-      releaseGitStatus = resolve;
+    let releaseBranchRead: () => void = noop;
+    const branchReadGate = new Promise<void>((resolve) => {
+      releaseBranchRead = resolve;
     });
     const mounted = await mountChatView({
       viewport: DEFAULT_VIEWPORT,
@@ -13865,19 +14083,21 @@ describe("ChatView transcript geometry (full app)", () => {
       const sendButton = await waitForSendButton();
       expect(sendButton.disabled).toBe(false);
       const gitApi = window.nativeApi!.git;
-      const getStatus = gitApi.status;
-      const status = vi.spyOn(gitApi, "status").mockImplementationOnce(async (input) => {
-        await gitStatusGate;
-        return getStatus(input);
-      });
+      const listBranchesForSend = gitApi.listBranches;
+      const listBranches = vi
+        .spyOn(gitApi, "listBranches")
+        .mockImplementationOnce(async (input) => {
+          await branchReadGate;
+          return listBranchesForSend(input);
+        });
       onTestFinished(() => {
-        status.mockRestore();
+        listBranches.mockRestore();
       });
       sendButton.click();
-      await vi.waitFor(() => expect(status).toHaveBeenCalled());
+      await vi.waitFor(() => expect(listBranches).toHaveBeenCalled());
       sendButton.click();
       await waitForLayout();
-      releaseGitStatus();
+      releaseBranchRead();
 
       await vi.waitFor(
         () => {
@@ -13886,7 +14106,8 @@ describe("ChatView transcript geometry (full app)", () => {
               request._tag === WS_METHODS.gitCreateDetachedWorktree &&
               request.cwd === "/repo/project" &&
               request.ref === "main" &&
-              request.copyChangesFrom === "/repo/project",
+              request.copyChangesFrom === "/repo/project" &&
+              request.seedDependencies === true,
           );
           expect(createWorktreeRequest).toBeTruthy();
           const temporaryBranch = createWorktreeRequest?.newBranch;
@@ -13933,7 +14154,7 @@ describe("ChatView transcript geometry (full app)", () => {
       );
       expect(sentRows).toHaveLength(1);
     } finally {
-      releaseGitStatus();
+      releaseBranchRead();
       await mounted.cleanup();
       restoreNativeApi();
     }
@@ -13941,8 +14162,8 @@ describe("ChatView transcript geometry (full app)", () => {
 
   it("keeps worktree setup resolvable while attachments upload", async () => {
     const restoreNativeApi = installDeterministicSendNativeApi();
-    let releaseAttachmentUpload = () => {};
-    let releaseAttachmentCancel = () => {};
+    let releaseAttachmentUpload: () => void = noop;
+    let releaseAttachmentCancel: () => void = noop;
     attachmentUploadBarrier = new Promise<void>((resolve) => {
       releaseAttachmentUpload = resolve;
     });
@@ -15233,20 +15454,6 @@ describe("ChatView transcript geometry (full app)", () => {
       viewport: DEFAULT_VIEWPORT,
       snapshot: addThreadToSnapshot(addThreadToSnapshot(snapshot, OTHER_THREAD_ID), thirdId),
     });
-    const pressTabShortcut = async (direction: "next" | "previous") => {
-      const key = isMacNavigatorPlatform()
-        ? direction === "next"
-          ? "ArrowRight"
-          : "ArrowLeft"
-        : direction === "next"
-          ? "PageDown"
-          : "PageUp";
-      await userEvent.keyboard(
-        isMacNavigatorPlatform()
-          ? `{Meta>}{Control>}{${key}}{/Control}{/Meta}`
-          : `{Control>}{${key}}{/Control}`,
-      );
-    };
     const expectRoute = (threadId: ThreadId) =>
       vi.waitFor(() => expect(mounted.router.state.location.pathname).toBe(`/${threadId}`));
     try {
@@ -15896,19 +16103,6 @@ describe("ChatView transcript geometry (full app)", () => {
       const composerEditor = await waitForComposerEditor();
       composerEditor.focus();
       await waitForLayout();
-      const dispatchNewChatShortcut = () => {
-        const useMetaForMod = isMacNavigatorPlatform();
-        window.dispatchEvent(
-          new KeyboardEvent("keydown", {
-            key: "n",
-            metaKey: useMetaForMod,
-            ctrlKey: !useMetaForMod,
-            altKey: true,
-            bubbles: true,
-            cancelable: true,
-          }),
-        );
-      };
       const newThreadPath = await triggerThreadShortcutUntilPath(
         mounted.router,
         dispatchNewChatShortcut,
@@ -15999,10 +16193,9 @@ describe("ChatView transcript geometry (full app)", () => {
       },
     });
 
-    const renderedTerminal = () => document.querySelector('aside[aria-label="Terminal"]');
     await waitForServerConfigToApply();
     await dispatchConfiguredShortcutWhenReady(window, { key: "j" });
-    await vi.waitFor(() => expect(renderedTerminal()?.closest("[inert]")).toBeNull());
+    await vi.waitFor(() => expect(renderedTerminalAside()?.closest("[inert]")).toBeNull());
 
     await page.getByLabelText("Open New thread", { exact: true }).click();
     await waitForURL(
@@ -16016,12 +16209,12 @@ describe("ChatView transcript geometry (full app)", () => {
       (path) => path === `/${THREAD_ID}`,
       "Opening the original chat should return to its transcript.",
     );
-    await vi.waitFor(() => expect(renderedTerminal()?.closest("[inert]")).toBeTruthy());
+    await vi.waitFor(() => expect(renderedTerminalAside()?.closest("[inert]")).toBeTruthy());
 
     await dispatchConfiguredShortcutWhenReady(window, { key: "j" });
-    await vi.waitFor(() => expect(renderedTerminal()?.closest("[inert]")).toBeNull());
+    await vi.waitFor(() => expect(renderedTerminalAside()?.closest("[inert]")).toBeNull());
     await dispatchConfiguredShortcutWhenReady(window, { key: "j" });
-    await vi.waitFor(() => expect(renderedTerminal()).toBeNull());
+    await vi.waitFor(() => expect(renderedTerminalAside()).toBeNull());
   });
 
   it("promotes terminal-first shortcut threads so they render as terminal rows", async () => {

@@ -273,7 +273,8 @@ describe("Computer recovery RPC metadata", () => {
       pid: 42,
       window: null,
       windowStatus: "no_usable_window",
-      windowReason: "off_space",
+      windowReason: "input_unavailable",
+      visibleWindowObserved: true,
       focusChangedDuringLaunch: true,
     };
     const wire = Schema.encodeUnknownSync(ComputerLaunchAppResult)(result);

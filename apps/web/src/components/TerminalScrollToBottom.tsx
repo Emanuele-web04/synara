@@ -29,31 +29,28 @@ export function TerminalScrollToBottom({ terminal }: TerminalScrollToBottomProps
       : false;
   const visibilityRafRef = useRef<number | null>(null);
 
-  const checkPosition = () => {
-    if (!terminal) return;
-    const buf = terminal.buffer.active;
-    const nextVisible = buf.viewportY < buf.baseY;
-    setVisibility((current) =>
-      current !== null && current.terminal === terminal && current.visible === nextVisible
-        ? current
-        : { terminal, visible: nextVisible },
-    );
-  };
-
-  const scheduleVisibilityCheck = () => {
-    if (visibilityRafRef.current !== null) {
-      return;
-    }
-    visibilityRafRef.current = window.requestAnimationFrame(() => {
-      visibilityRafRef.current = null;
-      checkPosition();
-    });
-  };
-
   useEffect(() => {
     if (!terminal) {
       return;
     }
+    const checkPosition = () => {
+      const buf = terminal.buffer.active;
+      const nextVisible = buf.viewportY < buf.baseY;
+      setVisibility((current) =>
+        current !== null && current.terminal === terminal && current.visible === nextVisible
+          ? current
+          : { terminal, visible: nextVisible },
+      );
+    };
+    const scheduleVisibilityCheck = () => {
+      if (visibilityRafRef.current !== null) {
+        return;
+      }
+      visibilityRafRef.current = window.requestAnimationFrame(() => {
+        visibilityRafRef.current = null;
+        checkPosition();
+      });
+    };
     scheduleVisibilityCheck();
     const d1 = terminal.onWriteParsed(scheduleVisibilityCheck);
     const d2 = terminal.onScroll(scheduleVisibilityCheck);
@@ -65,7 +62,7 @@ export function TerminalScrollToBottom({ terminal }: TerminalScrollToBottomProps
       d1.dispose();
       d2.dispose();
     };
-  }, [terminal, scheduleVisibilityCheck]);
+  }, [terminal]);
 
   const handleClick = () => terminal?.scrollToBottom();
 

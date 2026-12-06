@@ -37,7 +37,9 @@ import {
   validateDesktopNativeBuildHost,
 } from "./lib/desktop-platform-build-config.ts";
 import { stageCloudflared } from "./lib/cloudflared.ts";
+import { preserveDependencyDiagnostics } from "./lib/desktop-bundle-files.ts";
 import { stageDesktopRuntimeResources } from "./lib/desktop-runtime-resources.ts";
+import { minifyStagedDesktopDependencies } from "./lib/desktop-stage-minify.ts";
 import {
   SYNARA_PACKAGED_DESKTOP_FLAVORS,
   type SynaraPackagedDesktopFlavor,
@@ -242,6 +244,8 @@ interface StagePackageJson {
   readonly name: string;
   readonly productName: string;
   readonly synaraDesktopFlavor: SynaraPackagedDesktopFlavor;
+  /** Linux only: `<executableName>.desktop`, the source of Electron's app_id and WM_CLASS. */
+  readonly desktopName?: string;
   readonly version: string;
   readonly buildVersion: string;
   readonly synaraCommitHash: string;
@@ -964,16 +968,6 @@ const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   } as const;
 
   Object.assign(buildConfig, createDesktopPlatformBuildConfig(platformBuildConfigInput));
-  if (platform === "linux" && artifactIdentity.identity.flavor !== "production") {
-    const linux = buildConfig.linux as Record<string, unknown>;
-    buildConfig.linux = {
-      ...linux,
-      executableName: artifactIdentity.identity.userDataDirectoryName,
-      desktop: {
-        entry: { StartupWMClass: artifactIdentity.identity.userDataDirectoryName },
-      },
-    };
-  }
 
   return {
     buildConfig,
@@ -1391,6 +1385,29 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
 
   const stagePackageJsonString = yield* encodeJsonString(stagePackageJson);
   yield* fs.writeFileString(path.join(stageAppDir, "package.json"), `${stagePackageJsonString}\n`);
+
+  const minifySummary = yield* timedBuildStage(
+    "minify-staged-dependencies",
+    Effect.try({
+      try: () =>
+        minifyStagedDesktopDependencies(stageAppDir, {
+          diagnostics: preserveDependencyDiagnostics(process.env),
+        }),
+      catch: (cause) =>
+        new BuildScriptError({
+          message:
+            cause instanceof Error
+              ? cause.message
+              : "Failed to minify staged desktop dependencies.",
+          cause,
+        }),
+    }),
+  );
+  if (!minifySummary.skipped && minifySummary.entries.length > 0) {
+    yield* Effect.log(
+      `[desktop-artifact] Minified ${minifySummary.entries.length} staged JS bundle(s) (-${(minifySummary.totalSavedBytes / (1024 * 1024)).toFixed(2)} MiB).`,
+    );
+  }
 
   if (options.platform === "linux") {
     yield* verifyStagedNodePty(stageAppDir, options.verbose);

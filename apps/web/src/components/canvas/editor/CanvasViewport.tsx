@@ -147,13 +147,16 @@ export function CanvasViewport({
   );
   const uiHidden = useCanvasEditorStore((state) => state.uiHidden);
   const frameById = useMemo(() => new Map(frames.map((frame) => [frame.id, frame])), [frames]);
-  // Drafts give way once the saved document catches up with them.
-  useEffect(() => {
+  // Drafts give way once the saved document catches up with them (adjusted while rendering).
+  const [draftsCheckedFor, setDraftsCheckedFor] = useState(page.frames);
+  if (draftsCheckedFor !== page.frames) {
+    setDraftsCheckedFor(page.frames);
+    const savedById = new Map(page.frames.map((frame) => [frame.id, frame]));
     setDrafts((current) => {
       let changed = false;
       const next: Record<string, Partial<DesignFrame>> = {};
       for (const [id, draft] of Object.entries(current)) {
-        const saved = page.frames.find((frame) => frame.id === id);
+        const saved = savedById.get(id);
         if (!saved) {
           changed = true;
           continue;
@@ -166,7 +169,7 @@ export function CanvasViewport({
       }
       return changed ? next : current;
     });
-  }, [page.frames]);
+  }
 
   useLayoutEffect(() => {
     gestureLayer.current = live.current ? createCanvasGestureLayer(live.current) : null;

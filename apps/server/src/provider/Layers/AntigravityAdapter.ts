@@ -60,6 +60,7 @@ import {
   type AgentGatewaySessionLease,
   withAgentGatewayTurnCancellation,
 } from "../../agentGateway/sessionLease.ts";
+import { buildProviderProcessEnv } from "../providerProcessEnv.ts";
 import { ServerConfig, type ServerConfigShape } from "../../config.ts";
 import {
   ProviderAdapterRequestError,
@@ -328,6 +329,17 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
     const agentGatewayCredentials = Option.getOrUndefined(
       yield* Effect.serviceOption(AgentGatewayCredentials),
     );
+    const accountEnvironment = (
+      instanceId?: string,
+      environment?: Readonly<Record<string, string>>,
+    ) =>
+      buildProviderProcessEnv({
+        driver: "antigravity",
+        instanceId,
+        environment,
+        homeDir: serverConfig.homeDir,
+        isolationRootDir: serverConfig.stateDir,
+      });
     const makeRuntime = dependencies.makeRuntime ?? makeAntigravityAcpRuntime;
     const runHelper = dependencies.runHelper ?? runAntigravityHelperProcess;
     const backgroundQuietMs = dependencies.backgroundQuietMs ?? ANTIGRAVITY_BACKGROUND_QUIET_MS;
@@ -910,7 +922,10 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
           const providerOptions = input.providerOptions?.antigravity;
           const antigravitySettings = {
             ...(providerOptions?.binaryPath ? { binaryPath: providerOptions.binaryPath } : {}),
-            ...(providerOptions?.environment ? { environment: providerOptions.environment } : {}),
+            baseEnvironment: accountEnvironment(
+              input.providerInstanceId,
+              providerOptions?.environment,
+            ),
           };
           const acp = yield* makeRuntime({
             antigravitySettings,
@@ -2011,7 +2026,7 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
           const result = await runHelper(trim(input.binaryPath) ?? "agy", ["models"], {
             ...(input.cwd ? { cwd: input.cwd } : {}),
             timeoutMs: ANTIGRAVITY_MODEL_DISCOVERY_TIMEOUT_MS,
-            ...(input.environment ? { environment: input.environment } : {}),
+            baseEnvironment: accountEnvironment(input.instanceId, input.environment),
           });
           if (result.code !== 0) throw new Error(result.stderr || "agy models failed");
           const models = parseAntigravityModelLines(result.stdout);
@@ -2052,8 +2067,8 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
             childProcessSpawner,
             antigravitySettings: {
               ...(input.binaryPath ? { binaryPath: input.binaryPath } : {}),
-              environment: {
-                ...input.environment,
+              baseEnvironment: {
+                ...accountEnvironment(input.instanceId, input.environment),
                 AGY_CLI_DISABLE_AUTO_UPDATE: "true",
                 NO_BROWSER: "true",
               },

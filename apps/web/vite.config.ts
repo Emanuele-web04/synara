@@ -27,22 +27,27 @@ const buildSourcemap =
       : false;
 
 const USED_SHIKI_THEMES = new Set(["github-light", "github-dark"]);
+const USED_PIERRE_THEMES = new Set(["pierre-light", "pierre-dark"]);
 const PRUNED_SHIKI_THEME_ID = "\0synara-pruned-shiki-theme";
 
 // Synara renders all code/diff highlighting via DIFF_THEME_NAMES (github-light,
 // github-dark) and @pierre/theme defaults (pierre-light/pierre-dark). Stub out
-// the other 60+ Shiki theme chunks that @pierre/theming and shiki reference
-// behind dynamic imports so they are not emitted into dist/assets.
+// the other 60+ Shiki and @pierre/theme variant chunks that @pierre/theming and
+// shiki reference behind dynamic imports so they are not emitted into dist/assets.
 function pruneUnusedShikiThemesPlugin(): Plugin {
   return {
     name: "synara-prune-unused-shiki-themes",
     apply: "build",
     enforce: "pre",
     resolveId: {
-      filter: { id: /^(?:@shikijs\/themes|shiki\/themes)\// },
+      filter: { id: /^(?:@shikijs\/themes|shiki\/themes|@pierre\/theme)\// },
       handler(source) {
-        const match = /^(?:@shikijs\/themes|shiki\/themes)\/([^/]+)$/.exec(source);
-        if (match?.[1] && !USED_SHIKI_THEMES.has(match[1])) {
+        const shikiMatch = /^(?:@shikijs\/themes|shiki\/themes)\/([^/]+)$/.exec(source);
+        if (shikiMatch?.[1] && !USED_SHIKI_THEMES.has(shikiMatch[1])) {
+          return PRUNED_SHIKI_THEME_ID;
+        }
+        const pierreMatch = /^@pierre\/theme\/([^/]+)$/.exec(source);
+        if (pierreMatch?.[1] && !USED_PIERRE_THEMES.has(pierreMatch[1])) {
           return PRUNED_SHIKI_THEME_ID;
         }
         return null;
@@ -122,6 +127,12 @@ const PRECOMPRESS_EXTENSIONS = new Set([".js", ".mjs", ".css", ".html", ".svg", 
 // the sidecar file overhead.
 const PRECOMPRESS_MIN_BYTES = 1024;
 
+// A sidecar whose source shrank below threshold or stopped compressing
+// smaller must be removed, not just skipped: emptyOutDir protects full
+// builds, but partial/watch builds would otherwise serve a stale
+// compressed body under a current filename.
+const removeStale = (sidecarPath: string) => fs.rm(sidecarPath, { force: true });
+
 // Emits .gz and .br sidecars next to compressible build outputs so the server
 // can serve precompressed bytes by Accept-Encoding instead of compressing on
 // the request path (apps/server/src/http.ts static route).
@@ -139,11 +150,6 @@ function precompressPlugin(): Plugin {
       const files = (await listFiles(resolvedOutDir)).filter((file) =>
         PRECOMPRESS_EXTENSIONS.has(path.extname(file)),
       );
-      // A sidecar whose source shrank below threshold or stopped compressing
-      // smaller must be removed, not just skipped: emptyOutDir protects full
-      // builds, but partial/watch builds would otherwise serve a stale
-      // compressed body under a current filename.
-      const removeStale = (sidecarPath: string) => fs.rm(sidecarPath, { force: true });
       // Write to a temp file and rename: a watch-build server reading a
       // sidecar mid-write would otherwise get a truncated compressed stream.
       // Rename is atomic within a directory, so readers see either the old
@@ -194,15 +200,75 @@ function precompressPlugin(): Plugin {
   };
 }
 
-// Cold-boot steps after the entry, in load order: bootstrap.ts imports main.tsx once
-// connected, every route renders inside the _chat layout, and usePreloadRouteChunks
-// warms the thread route. The build fails if a root leaves the module graph, so a
-// rename cannot silently drop a step.
+// Cold-boot steps after the entry, in load order: boot-warmup evaluates pure
+// libraries + CSS while waiting for the backend handshake, boot-main mounts once
+// connected, every route renders inside the _chat layout, and boot-thread renders
+// the restored conversation. The build fails if a root leaves the module graph.
 const BOOT_STEPS = [
+  { name: "boot-warmup-css", root: "src/bootWarmupCss.ts" },
+  { name: "boot-warmup-core", root: "src/bootWarmupCore.ts" },
+  { name: "boot-warmup-router", root: "src/bootWarmupRouter.ts" },
   { name: "boot-main", root: "src/main.tsx" },
   { name: "boot-chat", root: "src/routes/_chat.tsx?tsr-split=component" },
   { name: "boot-thread", root: "src/routes/_chat.$threadId.tsx?tsr-split=component" },
 ] as const;
+
+// Emits a passive `<meta name="synara-boot-preload">` manifest listing the post-connect
+// boot chunks and stylesheets. Unlike static `<link rel="modulepreload">` tags, this
+// adds zero pre-DOMContentLoaded contention on slow links and leaves `/signed-out` and
+// `/pair` untouched; `bootstrap.ts` activates the preloads once the normal app boot
+// starts so Chromium fetches and compiles them while waiting on the backend server.
+function bootPreloadManifestPlugin(): Plugin {
+  let normalizedBase = "/";
+  return {
+    name: "synara-boot-preload-manifest",
+    apply: "build",
+    configResolved(config) {
+      normalizedBase = config.base.endsWith("/") ? config.base : `${config.base}/`;
+    },
+    transformIndexHtml: {
+      order: "post",
+      handler(_html, ctx) {
+        if (!ctx.bundle) return;
+        const js: string[] = [];
+        const css: string[] = [];
+        for (const fileName of Object.keys(ctx.bundle)) {
+          if (
+            /^assets\/(?:boot-(?:warmup|main|chat|thread)-|_chat\.index-|RestoreOrCreateChatRoute-).*\.js$/u.test(
+              fileName,
+            )
+          ) {
+            js.push(`${normalizedBase}${fileName}`);
+          } else if (/^assets\/boot-(?:warmup|main|chat|thread)-.*\.css$/u.test(fileName)) {
+            css.push(`${normalizedBase}${fileName}`);
+          }
+        }
+        const stepRank = (asset: string): number => {
+          if (asset.includes("/boot-warmup-")) return 0;
+          if (asset.includes("/boot-main-")) return 1;
+          if (asset.includes("/boot-chat-")) return 2;
+          if (asset.includes("/_chat.index-") || asset.includes("/RestoreOrCreateChatRoute-")) {
+            return 3;
+          }
+          return 4;
+        };
+        js.sort((a, b) => stepRank(a) - stepRank(b) || a.localeCompare(b));
+        css.sort((a, b) => stepRank(a) - stepRank(b) || a.localeCompare(b));
+        if (js.length === 0 && css.length === 0) return;
+        return [
+          {
+            tag: "meta",
+            attrs: {
+              name: "synara-boot-preload",
+              content: JSON.stringify({ js, css }),
+            },
+            injectTo: "head",
+          },
+        ];
+      },
+    },
+  };
+}
 
 export default defineConfig({
   plugins: [
@@ -215,6 +281,7 @@ export default defineConfig({
     tailwindcss(),
     katexWoff2OnlyPlugin(),
     pruneUnusedShikiThemesPlugin(),
+    bootPreloadManifestPlugin(),
     centralIconPrunePlugin(),
     precompressPlugin(),
   ],

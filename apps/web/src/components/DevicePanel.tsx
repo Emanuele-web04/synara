@@ -81,6 +81,7 @@ import {
 // save confirmations and input errors alike — was silently discarded.
 import { toastManager } from "./ui/toast";
 import { useTranslation } from "~/i18n";
+import { settleAttempt } from "~/lib/settle";
 
 /**
  * How often the pane re-reads setup state while the checklist is up.
@@ -124,19 +125,26 @@ export default function DevicePanel(props: {
   // names it. Without this the picker read "Choose a simulator" and the screen
   // stayed blank for the whole of a cold boot, so the click looked ignored.
   const [pendingDevice, setPendingDevice] = useState<PendingDeviceSelection | null>(null);
-  const attachedDevice = resolveDisplayedDevice({ threadState, pending: pendingDevice });
+  // Memoized so React Compiler treats the descriptor as immutable: the callbacks below
+  // memoize on it, and a plain call result could be mutated by a later consumer.
+  const attachedDevice = useMemo(
+    () => resolveDisplayedDevice({ threadState, pending: pendingDevice }),
+    [threadState, pendingDevice],
+  );
   const availabilityView = resolveDeviceAvailabilityView(
     threadState?.availability ?? { kind: "available" },
   );
 
   // The server has answered — with this device or another — so the optimistic
   // one has done its job and the thread state takes over from here.
+  // Adjusted during render when the reported attachment changes (the previous value lives in
+  // state), so the stale optimistic pick never reaches a commit.
   const reportedUdid = threadState?.attachedDeviceUdid ?? null;
-  useEffect(() => {
-    setPendingDevice((current) =>
-      current && reportedUdid !== current.supersedes ? null : current,
-    );
-  }, [reportedUdid]);
+  const [pendingCheckedUdid, setPendingCheckedUdid] = useState(reportedUdid);
+  if (pendingCheckedUdid !== reportedUdid) {
+    setPendingCheckedUdid(reportedUdid);
+    if (pendingDevice && reportedUdid !== pendingDevice.supersedes) setPendingDevice(null);
+  }
 
   // A stable primitive rather than the view object: the effect below depends on
   // it, and a fresh object each render would tear down and restart the poll.
@@ -173,11 +181,12 @@ export default function DevicePanel(props: {
     // a stale list and a spinner forever on a perfectly healthy connection.
     // Polling only while the checklist is up and retryable, and only every few
     // seconds, costs nothing once the environment is ready.
-    const poll = pollSetupState !== null ? setInterval(seed, DEVICE_SETUP_POLL_INTERVAL_MS) : null;
+    let poll: ReturnType<typeof setInterval> | undefined;
+    if (pollSetupState !== null) poll = setInterval(seed, DEVICE_SETUP_POLL_INTERVAL_MS);
     return () => {
       cancelled = true;
       unsubscribe();
-      if (poll !== null) clearInterval(poll);
+      clearInterval(poll);
     };
   }, [threadId, upsertThreadState, pollSetupState]);
 
@@ -230,17 +239,17 @@ export default function DevicePanel(props: {
 
   const runDeviceAction = useCallback(async (action: () => Promise<void>, failureTitle: string) => {
     setBusy(true);
-    try {
-      await action();
-    } catch (error) {
-      toastManager.add({
-        type: "error",
-        title: failureTitle,
-        description: errorMessage(error, "The simulator did not respond."),
-      });
-    } finally {
-      setBusy(false);
-    }
+    await settleAttempt(
+      action,
+      (error) => {
+        toastManager.add({
+          type: "error",
+          title: failureTitle,
+          description: errorMessage(error, "The simulator did not respond."),
+        });
+      },
+      () => setBusy(false),
+    );
   }, []);
 
   const attachDevice = useCallback(
@@ -347,10 +356,16 @@ export default function DevicePanel(props: {
   // A recording belongs to the device it was started on. When that device goes
   // away the server has already stopped and finalised the file, so the pane
   // drops its state rather than leaving a red button no click can clear.
-  useEffect(() => {
-    if (attachedDevice?.state === "booted") return;
-    setRecording((state) => stepDeviceRecording(state, { kind: "device-lost" }));
-  }, [attachedDevice?.state]);
+  // Adjusted during render on each change of the attached device's state; a fresh pane starts
+  // idle, so the initial value needs no step.
+  const attachedDeviceState = attachedDevice?.state;
+  const [recordingDeviceState, setRecordingDeviceState] = useState(attachedDeviceState);
+  if (recordingDeviceState !== attachedDeviceState) {
+    setRecordingDeviceState(attachedDeviceState);
+    if (attachedDeviceState !== "booted") {
+      setRecording((state) => stepDeviceRecording(state, { kind: "device-lost" }));
+    }
+  }
 
   const toggleRecording = useCallback(() => {
     if (!attachedDevice) return;
@@ -469,8 +484,16 @@ export default function DevicePanel(props: {
   // prefers it and this round trip would be spent on a value we discard.
   const needsMeasuredPointSize = attachedDevice?.geometry === undefined;
 
-  useEffect(() => {
+  // A new device, state or geometry source drops the old measurement while rendering, so
+  // the previous device's size never reaches a commit.
+  const measuredPointSizeKey = `${attachedUdid ?? ""}\u0000${attachedDevice?.state ?? ""}\u0000${needsMeasuredPointSize}`;
+  const [measuredPointSizeFor, setMeasuredPointSizeFor] = useState(measuredPointSizeKey);
+  if (measuredPointSizeFor !== measuredPointSizeKey) {
+    setMeasuredPointSizeFor(measuredPointSizeKey);
     setMeasuredPointSize(null);
+  }
+
+  useEffect(() => {
     if (!attachedUdid || attachedDevice?.state !== "booted" || !needsMeasuredPointSize) return;
     let cancelled = false;
     void ensureNativeApi()

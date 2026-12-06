@@ -3,6 +3,7 @@ import "../../../index.css";
 import type { CanvasCommentThread, CanvasEditLayersInput, CanvasWork } from "@synara/contracts";
 import { serializeDesignLayers } from "@synara/shared/designCanvasLayers";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { useLayoutEffect } from "react";
 import { userEvent } from "vitest/browser";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
@@ -83,6 +84,8 @@ const styleOf = (work: CanvasWork, layerId: string) => {
   return node?.type === "element" ? (node.attributes.style ?? "") : "";
 };
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/** The mounted canvas's editor, read when called (it changes as the canvas re-renders). */
+const mountedEditor = () => mounted.editor!;
 
 function key(root: HTMLElement, init: KeyboardEventInit) {
   root.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
@@ -416,7 +419,7 @@ describe("canvas editor bugs", () => {
     const server = serveCanvas(native, workOf([f1]));
     const { screen } = await mountCanvas(workOf([f1]));
     try {
-      const editor = () => mounted.editor!;
+      const editor = mountedEditor;
       await editor().batch(async () => {
         for (const layerId of ["a", "b"])
           await editor().run({
@@ -952,7 +955,10 @@ describe("canvas editor bugs", () => {
 /** Two editors on one work, like the side pane and a second window. */
 const twoEditors: (CanvasEditorApi | undefined)[] = [];
 function Capture({ index }: { index: number }) {
-  twoEditors[index] = useCanvasEditor();
+  const editor = useCanvasEditor();
+  useLayoutEffect(() => {
+    twoEditors[index] = editor;
+  });
   return null;
 }
 function TwoEditors() {

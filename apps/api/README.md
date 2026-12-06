@@ -84,7 +84,10 @@ onboarding handle setup) never need a subscription.
 ### Execution-host policy and manual paid rollout
 
 Alto covers all official Remote ingress, including managed tunnels, LAN/Tailscale,
-SSH forwarding, HTTP/file access, WebSocket sessions and remote UI frames. A
+SSH forwarding, HTTP/file access, WebSocket sessions and remote UI frames.
+Desktop-managed SSH hosts never contact the account API, so the controller enforces
+Alto for them through `GET /v1/remote/entitlement` before every SSH dial and every
+60 seconds while connected (ADR 0017). A
 local-network address, a browser cookie, a legacy pairing or an untagged session
 is not an exemption. Free local desktop admission requires positive local proof:
 the current private startup capability on a loopback-bound desktop process with

@@ -294,14 +294,15 @@ function OpenInPickerMenuPopup({
   const { t } = useTranslation();
 
   const { options, preferredEditor, openFavoriteShortcutLabel, openInEditor } = launchers;
+  const orderedEditorIds = menuEditorOrder ? new Set<EditorId>(menuEditorOrder) : null;
   const displayedOptions = readExecutionContext()?.remote
     ? []
-    : menuEditorOrder
+    : menuEditorOrder && orderedEditorIds
       ? [
           ...menuEditorOrder.flatMap((editorId) =>
             options.filter(({ value }) => value === editorId),
           ),
-          ...options.filter(({ value }) => !menuEditorOrder.includes(value)),
+          ...options.filter(({ value }) => !orderedEditorIds.has(value)),
         ]
       : options;
 
