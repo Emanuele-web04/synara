@@ -147,6 +147,49 @@ function initRepoWithoutCommit(cwd: string): Effect.Effect<void, GitCommandError
   });
 }
 
+/**
+ * Build a superproject whose committed submodule is pinned to the module's first
+ * commit. The module keeps a second commit, so a test can move the checkout with
+ * `git(module, ["checkout", nextCommit])` and then restore it.
+ */
+function initRepoWithSubmodule(
+  superRepo: string,
+  sub: string,
+  modulePath = "sub",
+): Effect.Effect<
+  {
+    superRepo: string;
+    sub: string;
+    recordedCommit: string;
+    nextCommit: string;
+    modulePath: string;
+  },
+  GitCommandError | PlatformError.PlatformError,
+  GitCore | FileSystem.FileSystem
+> {
+  return Effect.gen(function* () {
+    yield* initRepoWithCommit(superRepo);
+    yield* initRepoWithCommit(sub);
+
+    yield* writeTextFile(path.join(sub, "next.txt"), "next\n");
+    yield* git(sub, ["add", "."]);
+    yield* git(sub, ["commit", "-m", "next"]);
+    const nextCommit = yield* git(sub, ["rev-parse", "HEAD"]);
+    const recordedCommit = yield* git(sub, ["rev-parse", "HEAD~1"]);
+    yield* git(sub, ["checkout", "--quiet", recordedCommit]);
+
+    const added = yield* Effect.exit(
+      git(superRepo, ["-c", "protocol.file.allow=always", "submodule", "add", sub, modulePath]),
+    );
+    // Local-path submodules depend on the environment's protocol policy; fail
+    // here so the gitlink paths below are never silently skipped.
+    expect(Exit.isSuccess(added)).toBe(true);
+    yield* git(superRepo, ["commit", "-m", "add submodule"]);
+
+    return { superRepo, sub, recordedCommit, nextCommit, modulePath };
+  });
+}
+
 function commitWithDate(
   cwd: string,
   fileName: string,
@@ -6474,25 +6517,7 @@ it.layer(TestLayer)("git integration", (it) => {
       Effect.gen(function* () {
         const superRepo = yield* makeTmpDir();
         const sub = yield* makeTmpDir();
-        yield* initRepoWithCommit(superRepo);
-        yield* initRepoWithCommit(sub);
-
-        // Give the module two commits, then check out the first so `submodule add`
-        // records it as the superproject's pinned commit.
-        yield* writeTextFile(path.join(sub, "next.txt"), "next\n");
-        yield* git(sub, ["add", "."]);
-        yield* git(sub, ["commit", "-m", "next"]);
-        const nextCommit = yield* git(sub, ["rev-parse", "HEAD"]);
-        const recordedCommit = yield* git(sub, ["rev-parse", "HEAD~1"]);
-        yield* git(sub, ["checkout", "--quiet", recordedCommit]);
-
-        const added = yield* Effect.exit(
-          git(superRepo, ["-c", "protocol.file.allow=always", "submodule", "add", sub, "sub"]),
-        );
-        // Local-path submodules depend on the environment's protocol policy; fail
-        // here so the gitlink path below is never silently skipped.
-        expect(Exit.isSuccess(added)).toBe(true);
-        yield* git(superRepo, ["commit", "-m", "add submodule"]);
+        const { recordedCommit, nextCommit } = yield* initRepoWithSubmodule(superRepo, sub);
 
         const module = path.join(superRepo, "sub");
         yield* git(module, ["checkout", "--quiet", nextCommit]);
@@ -6511,21 +6536,7 @@ it.layer(TestLayer)("git integration", (it) => {
       Effect.gen(function* () {
         const superRepo = yield* makeTmpDir();
         const sub = yield* makeTmpDir();
-        yield* initRepoWithCommit(superRepo);
-        yield* initRepoWithCommit(sub);
-
-        yield* writeTextFile(path.join(sub, "next.txt"), "next\n");
-        yield* git(sub, ["add", "."]);
-        yield* git(sub, ["commit", "-m", "next"]);
-        const nextCommit = yield* git(sub, ["rev-parse", "HEAD"]);
-        const recordedCommit = yield* git(sub, ["rev-parse", "HEAD~1"]);
-        yield* git(sub, ["checkout", "--quiet", recordedCommit]);
-
-        const added = yield* Effect.exit(
-          git(superRepo, ["-c", "protocol.file.allow=always", "submodule", "add", sub, "sub"]),
-        );
-        expect(Exit.isSuccess(added)).toBe(true);
-        yield* git(superRepo, ["commit", "-m", "add submodule"]);
+        const { recordedCommit, nextCommit } = yield* initRepoWithSubmodule(superRepo, sub);
 
         const module = path.join(superRepo, "sub");
         const tracked = path.join(module, "README.md");
@@ -6554,21 +6565,7 @@ it.layer(TestLayer)("git integration", (it) => {
       Effect.gen(function* () {
         const superRepo = yield* makeTmpDir();
         const sub = yield* makeTmpDir();
-        yield* initRepoWithCommit(superRepo);
-        yield* initRepoWithCommit(sub);
-
-        yield* writeTextFile(path.join(sub, "next.txt"), "next\n");
-        yield* git(sub, ["add", "."]);
-        yield* git(sub, ["commit", "-m", "next"]);
-        const nextCommit = yield* git(sub, ["rev-parse", "HEAD"]);
-        const recordedCommit = yield* git(sub, ["rev-parse", "HEAD~1"]);
-        yield* git(sub, ["checkout", "--quiet", recordedCommit]);
-
-        const added = yield* Effect.exit(
-          git(superRepo, ["-c", "protocol.file.allow=always", "submodule", "add", sub, "sub"]),
-        );
-        expect(Exit.isSuccess(added)).toBe(true);
-        yield* git(superRepo, ["commit", "-m", "add submodule"]);
+        const { recordedCommit, nextCommit } = yield* initRepoWithSubmodule(superRepo, sub);
 
         const module = path.join(superRepo, "sub");
         yield* git(module, ["checkout", "--quiet", nextCommit]);
@@ -6588,28 +6585,18 @@ it.layer(TestLayer)("git integration", (it) => {
       Effect.gen(function* () {
         const superRepo = yield* makeTmpDir();
         const sub = yield* makeTmpDir();
-        yield* initRepoWithCommit(superRepo);
-        yield* initRepoWithCommit(sub);
-
-        yield* writeTextFile(path.join(sub, "next.txt"), "next\n");
-        yield* git(sub, ["add", "."]);
-        yield* git(sub, ["commit", "-m", "next"]);
-        const nextCommit = yield* git(sub, ["rev-parse", "HEAD"]);
-        const recordedCommit = yield* git(sub, ["rev-parse", "HEAD~1"]);
-        yield* git(sub, ["checkout", "--quiet", recordedCommit]);
-
-        const added = yield* Effect.exit(
-          git(superRepo, ["-c", "protocol.file.allow=always", "submodule", "add", sub, "a.path b"]),
+        const { recordedCommit, nextCommit, modulePath } = yield* initRepoWithSubmodule(
+          superRepo,
+          sub,
+          "a.path b",
         );
-        expect(Exit.isSuccess(added)).toBe(true);
-        yield* git(superRepo, ["commit", "-m", "add submodule"]);
 
-        const module = path.join(superRepo, "a.path b");
+        const module = path.join(superRepo, modulePath);
         yield* git(module, ["checkout", "--quiet", nextCommit]);
         expect(yield* git(superRepo, ["status", "--porcelain"])).not.toBe("");
 
         const core = yield* GitCore;
-        yield* core.discardFiles(superRepo, ["a.path b"]);
+        yield* core.discardFiles(superRepo, [modulePath]);
 
         expect(yield* git(module, ["rev-parse", "HEAD"])).toBe(recordedCommit);
         expect(yield* git(superRepo, ["status", "--porcelain"])).toBe("");
@@ -6620,17 +6607,8 @@ it.layer(TestLayer)("git integration", (it) => {
       Effect.gen(function* () {
         const superRepo = yield* makeTmpDir();
         const sub = yield* makeTmpDir();
-        yield* initRepoWithCommit(superRepo);
-        yield* initRepoWithCommit(sub);
+        const { recordedCommit } = yield* initRepoWithSubmodule(superRepo, sub);
 
-        yield* writeTextFile(path.join(sub, "next.txt"), "next\n");
-        yield* git(sub, ["add", "."]);
-        yield* git(sub, ["commit", "-m", "next"]);
-        const recordedCommit = yield* git(sub, ["rev-parse", "HEAD~1"]);
-        yield* git(sub, ["checkout", "--quiet", recordedCommit]);
-
-        yield* git(superRepo, ["-c", "protocol.file.allow=always", "submodule", "add", sub, "sub"]);
-        yield* git(superRepo, ["commit", "-m", "add submodule"]);
         yield* git(superRepo, ["rm", "--cached", "sub"]);
 
         const stagedDeletion = yield* git(superRepo, ["status", "--porcelain"]);
