@@ -221,6 +221,14 @@ const toolCall = (
   rawPayload: {},
 });
 
+const updateStepsInput = (second: string) => ({
+  _toolName: "update_steps",
+  steps: [
+    { title: "Read the code", status: "done" },
+    { title: "Build the app", status: second },
+  ],
+});
+
 const assistantText = (text: string): AcpParsedSessionEvent => ({
   _tag: "ContentDelta",
   itemId: "assistant-1",
@@ -1280,6 +1288,75 @@ describe("Antigravity ACP adapter", () => {
       expect(toolCompletion?.turnId).toBe(turnId);
     },
   );
+
+  it("shows update_steps as the plan, manage_task readably, and failed exits as failed", async () => {
+    const fake = makeControllableRuntime();
+    const events = await runWithAdapter({ makeRuntime: fake.makeRuntime }, (adapter) =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.makeUnsafe("thread-agy-rows");
+        yield* adapter.startSession(startInput(threadId));
+        const collector = yield* collectTurn(adapter);
+        yield* adapter.sendTurn({ threadId, input: "build it", attachments: [] });
+        fake.emit(toolCall("call-steps", "inProgress", updateStepsInput("in_progress"), "other"));
+        // Later updates of the same call name it by id only.
+        fake.emit(toolCall("call-steps", "completed", {}, "other"));
+        fake.emit(toolCall("call-steps-2", "completed", updateStepsInput("done"), "other"));
+        const failing = { CommandLine: "bun run build", _toolName: "run_command" };
+        const failed = toolCall("call-build", "completed", failing);
+        fake.emit({
+          ...failed,
+          toolCall: {
+            ...failed.toolCall,
+            data: {
+              ...failed.toolCall.data,
+              rawOutput: { output: "Command exited with code 1.\n\nCommand output:\nerror" },
+            },
+          },
+        });
+        const poll = { Action: "status", TaskId: "task-1", _toolName: "manage_task" };
+        const check = toolCall("call-poll", "completed", poll, "other");
+        fake.emit({
+          ...check,
+          toolCall: { ...check.toolCall, title: "manage_task", detail: "manage_task" },
+        });
+        yield* Effect.yieldNow;
+        fake.finishPrompt("end_turn");
+        return yield* Fiber.join(collector).pipe(Effect.timeout("1 second"));
+      }),
+    );
+    const plans = events.flatMap((event) =>
+      event.type === "turn.tasks.updated" ? [event.payload.tasks] : [],
+    );
+    expect(plans).toEqual([
+      [
+        { task: "Read the code", status: "completed" },
+        { task: "Build the app", status: "inProgress" },
+      ],
+      [
+        { task: "Read the code", status: "completed" },
+        { task: "Build the app", status: "completed" },
+      ],
+    ]);
+    const rows = events.flatMap((event) =>
+      event.type === "item.started" ||
+      event.type === "item.updated" ||
+      event.type === "item.completed"
+        ? [event.payload as { readonly data?: { toolCallId?: string; rawInput?: object } }]
+        : [],
+    );
+    const rowOf = (toolName: string) =>
+      rows.find((row) => (row.data?.rawInput as { _toolName?: string })?._toolName === toolName);
+    expect(rows.some((row) => row.data?.toolCallId?.includes("call-steps"))).toBe(false);
+    expect(rowOf("run_command")).toMatchObject({ status: "failed" });
+    const pollRow = rowOf("manage_task");
+    expect(pollRow).toMatchObject({ title: "Checked background task" });
+    expect(pollRow).not.toHaveProperty("detail");
+    // The command failed in the transcript only: agy finished the turn normally.
+    expect(events.at(-1)).toMatchObject({
+      type: "turn.completed",
+      payload: { state: "completed" },
+    });
+  });
 
   it("settles without waiting for a daemon and keeps its updates on the originating turn", async () => {
     const fake = makeControllableRuntime();

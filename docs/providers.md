@@ -523,6 +523,12 @@ Login, chat, model discovery and background usage checks use the same account di
 The ordinary default account keeps the CLI's normal credential store. An account whose
 credentials exist only in the OS keychain may need to sign in once inside its own profile.
 
+Antigravity's step checklist (`update_steps`) shows as the turn's plan instead of tool rows; steps
+it skipped or failed count as finished and say so. A command that exits with a non-zero code
+shows as failed, although agy reports it as completed. Checks on background commands
+(`manage_task`) read as "Checked background task", "Listed background tasks" or "Stopped
+background task".
+
 Antigravity shows native questions in the composer, including in Full Access. For ACP
 sessions that identify Antigravity 1.5.0 or newer, steering sends the message to the active
 session and lets its child work continue. Older or unidentified runtimes use interrupt and queue.
