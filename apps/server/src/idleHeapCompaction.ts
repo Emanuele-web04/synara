@@ -11,7 +11,7 @@ import type { RuntimeMode } from "./config";
 
 const MB = 1024 * 1024;
 const DEFAULT_TICK_INTERVAL_MS = 5_000;
-// Two quiet ticks in a row: a pause between two streamed chunks is not idle.
+// Debounce short lulls before checking whether orchestration is idle.
 const QUIET_TICKS_BEFORE_COMPACTION = 2;
 const QUIET_EVENT_LOOP_UTILIZATION = 0.05;
 const MIN_HEAP_GROWTH_BYTES = 32 * MB;
@@ -104,6 +104,7 @@ function isIdleHeapCompactionDisabled(): boolean {
 // Starts the quiet-loop heap compaction for the desktop backend.
 export function startIdleHeapCompaction(input: {
   readonly mode: RuntimeMode;
+  readonly hasActiveWork: () => boolean;
   readonly intervalMs?: number;
   readonly collect?: (() => void) | null;
 }): (() => void) | null {
@@ -131,6 +132,12 @@ export function startIdleHeapCompaction(input: {
     });
     state = step.state;
     if (!step.compact) return;
+    // Check current turns immediately before synchronous GC. An I/O-bound stream
+    // can keep the event loop quiet for minutes.
+    if (input.hasActiveWork()) {
+      state = { ...state, quietTicks: 0 };
+      return;
+    }
     const startedAt = performance.now();
     collect();
     const finishedAt = performance.now();

@@ -72,19 +72,25 @@ describe("nextIdleHeapCompactionStep", () => {
 
 describe("startIdleHeapCompaction", () => {
   it("does not run outside the desktop backend", () => {
-    expect(startIdleHeapCompaction({ mode: "web", collect: vi.fn() })).toBeNull();
+    expect(
+      startIdleHeapCompaction({ mode: "web", hasActiveWork: () => false, collect: vi.fn() }),
+    ).toBeNull();
   });
 
   it("can be switched off with the environment", () => {
     vi.stubEnv("SYNARA_SERVER_IDLE_HEAP_COMPACTION", "off");
-    expect(startIdleHeapCompaction({ mode: "desktop", collect: vi.fn() })).toBeNull();
+    expect(
+      startIdleHeapCompaction({ mode: "desktop", hasActiveWork: () => false, collect: vi.fn() }),
+    ).toBeNull();
   });
 
   it("stays off when no memory-reducing collector is available", () => {
-    expect(startIdleHeapCompaction({ mode: "desktop", collect: null })).toBeNull();
+    expect(
+      startIdleHeapCompaction({ mode: "desktop", hasActiveWork: () => false, collect: null }),
+    ).toBeNull();
   });
 
-  it("collects on a quiet desktop backend and stops cleanly", () => {
+  it("defers GC throughout a quiet stream, collects once settled and stops cleanly", () => {
     vi.useFakeTimers();
     vi.spyOn(performance, "eventLoopUtilization").mockReturnValue({
       idle: 1,
@@ -99,9 +105,20 @@ describe("startIdleHeapCompaction", () => {
       arrayBuffers: 0,
     });
     const collect = vi.fn();
-    const stop = startIdleHeapCompaction({ mode: "desktop", intervalMs: 5_000, collect });
+    let active = true;
+    const stop = startIdleHeapCompaction({
+      mode: "desktop",
+      hasActiveWork: () => active,
+      intervalMs: 5_000,
+      collect,
+    });
     expect(stop).toBeTypeOf("function");
-    vi.advanceTimersByTime(10_000);
+    vi.advanceTimersByTime(60_000);
+    expect(collect).not.toHaveBeenCalled();
+    active = false;
+    vi.advanceTimersByTime(5_000);
+    expect(collect).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(5_000);
     expect(collect).toHaveBeenCalledTimes(1);
     stop?.();
     vi.advanceTimersByTime(60_000);
