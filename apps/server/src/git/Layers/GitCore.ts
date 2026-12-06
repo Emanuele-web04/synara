@@ -5429,6 +5429,35 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           }
         }
 
+        // A staged rename leaves the HEAD blob at its source but no index entry.
+        // Restoring that source when the discard includes it would overwrite any
+        // new untracked file at the path. Fail before the rename target is reset
+        // so the status stays unchanged. An exact index entry means the source is
+        // tracked again, which a restore can safely reset.
+        for (const source of new Set(stagedRenames.values())) {
+          if (!discardPaths.includes(source)) continue;
+          if ((yield* readEntryKind(source)) === "absent") continue;
+          const sourceIndexMode = readExactIndexEntryMode(
+            yield* runGitStdout("GitCore.discardFiles.renameSourceIndex", cwd, [
+              "ls-files",
+              "-z",
+              "--stage",
+              "--",
+              `:(literal)${source}`,
+            ]),
+            source,
+          );
+          if (sourceIndexMode !== undefined) continue;
+          return yield* Effect.fail(
+            createGitCommandError(
+              "GitCore.discardFiles.renameSource",
+              cwd,
+              ["restore", "--source=HEAD", "--staged", "--worktree", "--", `:(literal)${source}`],
+              `Rename source "${source}" has untracked content. Move or remove it before discarding the rename.`,
+            ),
+          );
+        }
+
         for (const filePath of discardPaths) {
           // Match each path literally so a name like `[id].tsx` is not a glob.
           const literal = `:(literal)${filePath}`;

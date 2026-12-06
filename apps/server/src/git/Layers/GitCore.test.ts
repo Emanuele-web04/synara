@@ -6255,6 +6255,28 @@ it.layer(TestLayer)("git integration", (it) => {
       }),
     );
 
+    it.effect("refuses to discard a rename target that would overwrite a new source file", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* initRepoWithCommit(tmp);
+        const core = yield* GitCore;
+
+        yield* writeTextFile(path.join(tmp, "a"), "original\n");
+        yield* git(tmp, ["add", "a"]);
+        yield* git(tmp, ["commit", "-m", "add a"]);
+        yield* git(tmp, ["mv", "a", "b"]);
+        yield* writeTextFile(path.join(tmp, "a"), "new content\n");
+
+        const before = yield* git(tmp, ["status", "--porcelain"]);
+        expect(before).toContain("R  a -> b");
+        const failed = yield* Effect.exit(core.discardFiles(tmp, ["b"]));
+
+        expect(Exit.isFailure(failed)).toBe(true);
+        expect(yield* readTextFile(path.join(tmp, "a"))).toBe("new content\n");
+        expect(yield* git(tmp, ["status", "--porcelain"])).toBe(before);
+      }),
+    );
+
     it.effect("restores a deleted tracked file", () =>
       Effect.gen(function* () {
         const tmp = yield* makeTmpDir();
