@@ -235,6 +235,28 @@ describe("getRenderablePatch exact header paths", () => {
     expect(resolveFileDiffPrevPath(file)).toBe("b/old.txt ");
   });
 
+  it("keeps the last line's trailing space on a pure rename", () => {
+    // `git mv a "b "` emits an unquoted `rename to b ` line, and git adds no
+    // content hunk for a pure rename, so it is the patch's final line.
+    const patch = [
+      "diff --git a/a b/b ",
+      "similarity index 100%",
+      "rename from a",
+      "rename to b ",
+    ].join("\n");
+
+    const renderable = getRenderablePatch(patch, "exact-path:rename-trailing");
+    expect(renderable?.kind).toBe("files");
+    if (renderable?.kind !== "files") return;
+
+    expect(renderable.files).toHaveLength(1);
+    const [file] = renderable.files;
+    expect(file).toBeDefined();
+    if (!file) return;
+    expect(resolveFileDiffPath(file)).toBe("b ");
+    expect(resolveFileDiffPrevPath(file)).toBe("a");
+  });
+
   // Mode-only and binary changes have no content hunk, so git emits no
   // `---` / `+++` lines; the `diff --git` header is the only path source.
   it("recovers a mode-only change's path from the diff header", () => {

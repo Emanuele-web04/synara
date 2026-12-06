@@ -447,8 +447,11 @@ export function getRenderablePatch(
   cacheScope = "diff-panel",
 ): RenderablePatch | null {
   if (!patch) return null;
-  const normalizedPatch = patch.trim();
-  if (normalizedPatch.length === 0) return null;
+  // Keep the patch's final line intact: git leaves a significant trailing space
+  // on an unquoted `rename to b ` line, which trimming would drop. Only leading
+  // blank lines are noise, so remove those and leave the rest untouched.
+  const normalizedPatch = patch.replace(/^(?:\s*\n)+/, "");
+  if (normalizedPatch.trim().length === 0) return null;
 
   try {
     const files = splitPatchIntoFileSegments(normalizedPatch).flatMap((segment) => {
