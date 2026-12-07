@@ -22,6 +22,28 @@ import type { WhatsNewEntry } from "./logic";
 
 export const WHATS_NEW_ENTRIES: readonly WhatsNewEntry[] = [
   {
+    version: "1.8.1",
+    date: "Dec 7",
+    features: [
+      {
+        id: "desktop-updates",
+        title: "Desktop update checks work again",
+        description:
+          "Synara restores the desktop updater initialization that could prevent Check for Updates from working in versions 1.7.5 and 1.8.0.",
+        details:
+          "If you are stuck on an affected version, install 1.8.1 over your existing app from the official download page. Keep your Synara data and settings; do not delete the data directory.",
+      },
+      {
+        id: "remote-chat-handoff",
+        title: "Continue a chat on another computer",
+        description:
+          "Copy a settled conversation and its Git workspace to an existing project on a paired computer, then continue there in a separate worktree.",
+        details:
+          "The source and destination checkouts stay intact. Both hosts need a compatible connection and a shared Git ancestor; attachments, host-bound references and oversized histories cannot be transferred.",
+      },
+    ],
+  },
+  {
     version: "1.8.0",
     date: "Dec 7",
     features: [
