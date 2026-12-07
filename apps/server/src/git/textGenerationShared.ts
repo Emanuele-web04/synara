@@ -11,6 +11,10 @@ import { MAX_CHAT_THREAD_TITLE_WORDS } from "@synara/shared/chatThreads";
 import { TextGenerationError } from "./Errors.ts";
 import type { SourceControlWritingPreferences } from "./Services/TextGeneration.ts";
 
+export function isStandaloneGreeting(text: string): boolean {
+  return /^(?:hi|hello|hey|ciao|hola|bonjour)[!.?]*$/iu.test(text.trim());
+}
+
 export function toJsonSchemaObject(schema: Schema.Top): unknown {
   const document = Schema.toJsonSchemaDocument(schema);
   if (document.definitions && Object.keys(document.definitions).length > 0) {
