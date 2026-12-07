@@ -1579,9 +1579,9 @@ function AsyncShikiCodeBlock({
   }, [cachedHighlightedHtml, code, isStreaming, language, themeName]);
 
   const targetKey = `${language}:${themeName}:${code.length}:${code}`;
+  // Show the current source while a different version is waiting on the worker.
   const highlightedHtml =
-    cachedHighlightedHtml ??
-    (asyncResult && (asyncResult.key === targetKey || isStreaming) ? asyncResult.html : null);
+    cachedHighlightedHtml ?? (asyncResult?.key === targetKey ? asyncResult.html : null);
 
   if (highlightedHtml !== null) {
     return <FindAwareShikiHtml html={highlightedHtml} sourceOffset={sourceOffset} />;

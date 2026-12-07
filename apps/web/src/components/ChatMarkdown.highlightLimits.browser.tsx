@@ -11,6 +11,48 @@ vi.mock("../hooks/useCopyToClipboard", () => ({
 import { MAX_SYNTAX_HIGHLIGHT_INPUT_CHARS } from "../lib/syntaxHighlighting";
 import ChatMarkdown from "./ChatMarkdown";
 
+it("shows new streaming code while the next worker result is pending", async () => {
+  const initialCode = "const highlighted = 42;";
+  const currentLine = "const currentLine = 43;";
+  const nextCode = `${initialCode}\n${currentLine}`;
+  const block = (code: string) => `\`\`\`javascript\n${code}\n\`\`\``;
+  const readHighlighted = () =>
+    document.querySelector(".chat-markdown-codeblock pre.shiki")?.textContent;
+  const screen = await render(
+    <ChatMarkdown text={block(initialCode)} cwd={undefined} isStreaming />,
+  );
+  const realPostMessage = Worker.prototype.postMessage;
+  let releasePendingResult: (() => void) | undefined;
+  try {
+    await expect.poll(readHighlighted).toContain(initialCode);
+    const postMessage = vi.spyOn(Worker.prototype, "postMessage").mockImplementationOnce(function (
+      this: Worker,
+      message: unknown,
+    ) {
+      releasePendingResult = () => realPostMessage.call(this, message);
+    });
+    try {
+      await screen.rerender(
+        <ChatMarkdown text={block(nextCode)} cwd={undefined} isStreaming findQuery="currentLine" />,
+      );
+
+      await expect
+        .poll(() => postMessage.mock.calls[0]?.[0])
+        .toMatchObject({ code: `${nextCode}\n` });
+      expect(document.querySelector(".chat-markdown-codeblock pre")?.textContent).toContain(
+        nextCode,
+      );
+      expect(document.querySelector("[data-chat-find-match]")?.textContent).toBe("currentLine");
+    } finally {
+      postMessage.mockRestore();
+      releasePendingResult?.();
+    }
+    await expect.poll(readHighlighted).toContain(currentLine);
+  } finally {
+    await screen.unmount();
+  }
+});
+
 describe("ChatMarkdown highlighting size limit", () => {
   it.each([false, true])(
     "keeps oversized source, find and copy intact (streaming=%s)",
