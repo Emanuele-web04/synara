@@ -2,6 +2,7 @@ import { ThreadId, TurnId } from "@synara/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useStore } from "../store";
+import { normalizeThreadSession } from "../storeNormalization";
 import {
   attachRendererIdleMemoryReclamationBridge,
   hasActiveRendererThreadWork,
@@ -60,9 +61,24 @@ describe("rendererIdleMemoryReclamationBridge", () => {
     expect(bridge.setBusy).toHaveBeenCalledTimes(2);
     expect(bridge.setBusy).toHaveBeenLastCalledWith(true);
 
-    // Completing the turn transitions back to idle.
+    // Completing the turn leaves a ready session whose active turn is absent.
     useStore.setState((state) => ({
       ...state,
+      threadSessionById: {
+        ...state.threadSessionById,
+        [threadId]: normalizeThreadSession(
+          {
+            threadId,
+            status: "ready",
+            providerName: "claudeAgent",
+            runtimeMode: "approval-required",
+            activeTurnId: null,
+            lastError: null,
+            updatedAt: "2026-12-07T00:00:05.000Z",
+          },
+          null,
+        ),
+      },
       threadTurnStateById: {
         ...state.threadTurnStateById,
         [threadId]: {

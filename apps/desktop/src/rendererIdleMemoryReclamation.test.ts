@@ -215,6 +215,48 @@ describe("createRendererIdleMemoryReclamation", () => {
     controller.dispose();
   });
 
+  it("waits for foreground quiet time if the window returns before a hidden pass runs", () => {
+    vi.useFakeTimers();
+    const clearCache = vi.fn();
+    const collectGarbage = vi.fn();
+    const controller = createRendererIdleMemoryReclamation({
+      enabled: true,
+      sampleMemory: () => ({
+        jsHeapUsedBytes: 50 * MB,
+        jsHeapTotalBytes: 90 * MB,
+        blinkTotalBytes: 12 * MB,
+        reclaimableWebCacheBytes: 0,
+      }),
+      clearCache,
+      collectGarbage,
+      now: () => Date.now(),
+      scheduleIdle: (run) => {
+        const timer = setTimeout(run, 1_000);
+        return () => clearTimeout(timer);
+      },
+    });
+
+    try {
+      controller.onVisibilityChange(true);
+      vi.advanceTimersByTime(30_000);
+      controller.onVisibilityChange(false);
+      controller.recordUserInput();
+
+      // The hidden timer queued a pass, but its idle callback had not run.
+      vi.advanceTimersByTime(1_000);
+      expect(clearCache).not.toHaveBeenCalled();
+      expect(collectGarbage).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(19_999);
+      expect(collectGarbage).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(clearCache).toHaveBeenCalledTimes(1);
+      expect(collectGarbage).toHaveBeenCalledTimes(1);
+    } finally {
+      controller.dispose();
+    }
+  });
+
   it("preserves hidden WebCache clear after 30s even when idle GC is disabled", () => {
     vi.useFakeTimers();
     const clearCache = vi.fn();

@@ -29,7 +29,7 @@ export function hasActiveRendererThreadWork(state: AppState): boolean {
         session !== null &&
         (session.orchestrationStatus === "starting" ||
           session.orchestrationStatus === "running" ||
-          session.activeTurnId !== null)
+          session.activeTurnId != null)
       ) {
         return true;
       }

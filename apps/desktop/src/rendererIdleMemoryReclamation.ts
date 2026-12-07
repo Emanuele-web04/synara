@@ -355,8 +355,15 @@ export function createRendererIdleMemoryReclamation(
     },
     onVisibilityChange(nextHidden: boolean) {
       if (disposed) return;
+      const returningToVisible = hidden && !nextHidden;
       hidden = nextHidden;
       clearHiddenTimer();
+      // A scheduled hidden pass bypasses the foreground quiet and memory checks.
+      // Keep the candidate so it is sampled again under the foreground policy.
+      if (returningToVisible && cancelPendingIdle !== null) {
+        clearIdleCallback();
+        candidatePending = true;
+      }
       if (nextHidden) {
         clearVisibleTimer();
         armHiddenTimer();
