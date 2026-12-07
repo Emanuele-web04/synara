@@ -25,7 +25,7 @@
   --hb-bubble-max: calc((var(--thread-column) - 2 * var(--hb-gutter)) * 0.74);
   /* Bubbles: a messaging app's compact leading (a one-line bubble is ~34px tall). */
   --hb-bubble-line: calc(var(--app-font-size-chat) * 1.38);
-  /* MausBot's and OpenBot's cards: a hairline that is nearly not there. */
+  /* Calm cards: a hairline that is nearly not there. */
   --hb-card-border: color-mix(in srgb, var(--foreground) 9%, transparent);
   /* One easing for everything that moves here: quick out, soft landing. */
   --hb-ease-out: cubic-bezier(0.22, 1, 0.36, 1);

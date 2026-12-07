@@ -20,7 +20,7 @@ import "./holobot.css";
 
 // ── Buttons ──────────────────────────────────────────────────────────
 
-/** primary: an ink pill (OpenBot's and MausBot's primary); normal, card: a quiet filled
+/** primary: an ink pill; normal, card: a quiet filled
  * capsule; danger: red ink on the same fill; ghost: no fill until hovered. */
 export type ButtonKind = "primary" | "normal" | "danger" | "card" | "ghost";
 

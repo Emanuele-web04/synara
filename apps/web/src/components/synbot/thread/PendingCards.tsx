@@ -87,7 +87,7 @@ export function ApprovalCard({
       if (sent.current === attempt) sent.current = null;
     });
   };
-  // MausBot's and OpenBot's approval: the answer and the refusal as buttons, every other
+  // The approval: the answer and the refusal as buttons, every other
   // answer (always allow, cancel the turn) as a quiet link under them.
   const main = rows.filter((row) => row.primary || row.danger);
   const more = rows.filter((row) => !row.primary && !row.danger);

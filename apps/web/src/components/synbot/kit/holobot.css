@@ -12,7 +12,7 @@
   /* Palette (light): Synara's surfaces in HoloBot's roles. */
   --hb-card: var(--card);
   --hb-card-hover: color-mix(in srgb, var(--foreground) 7%, var(--background));
-  /* A quiet fill on a card: a wash of ink, no ring (OpenBot's and MausBot's secondary). */
+  /* A quiet fill on a card: a wash of ink, no ring. */
   --hb-btn-wash: color-mix(in srgb, var(--foreground) 6%, transparent);
   /* Bubbles: Synara's chat (the user message's surface); the bot's is a tint over whatever is
      behind (a glass window included), so it always reads. */
