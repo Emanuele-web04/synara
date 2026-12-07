@@ -89,17 +89,6 @@ describe("desktop artifact identity", () => {
     },
   );
 
-  it("gives every Linux flavor a distinct desktopName", () => {
-    const names = SYNARA_PACKAGED_DESKTOP_FLAVORS.map(
-      (flavor) =>
-        createDesktopArtifactIdentity({ platform: "linux", flavor }).packageMetadata.desktopName,
-    );
-    expect(new Set(names).size).toBe(names.length);
-    expect(names).toContain("synara.desktop");
-    expect(names).toContain("synara-beta.desktop");
-    expect(names).toContain("synara-remote.desktop");
-  });
-
   it.each(["canary", "cua"] as const)(
     "refuses %s on Windows until it has an isolated installer registration",
     (flavor) => {

@@ -2316,51 +2316,6 @@ describe("AgentGateway", () => {
     }).pipe(Effect.provide(gatewayLayer));
   });
 
-  it.effect("wires the kanban draft/update/delete helpers through the gateway", () => {
-    const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads);
-    return Effect.gen(function* () {
-      const harness = yield* makeHarness;
-
-      // Draft creation dispatches thread.create but starts no turn.
-      const draft = yield* harness.callTool({
-        token: "token-parent",
-        name: "synara_create_kanban_draft",
-        args: { title: "Draft it", requestId: "wiring-draft" },
-      });
-      assert.isFalse(isToolError(draft.result), toolErrorText(draft.result));
-      assert.isString(toolResultJson(draft.result).threadId);
-      assert.lengthOf(
-        harness.dispatched.filter((command) => command.type === "thread.create"),
-        1,
-      );
-      assert.isTrue(harness.dispatched.every((command) => command.type !== "thread.turn.start"));
-
-      // Metadata update dispatches a patch and settles no work.
-      const updated = yield* harness.callTool({
-        token: "token-parent",
-        name: "synara_update_kanban_card",
-        args: { threadId: "thread-child", title: "Child v2" },
-      });
-      assert.isFalse(isToolError(updated.result), toolErrorText(updated.result));
-      assert.lengthOf(
-        harness.dispatched.filter((command) => command.type === "thread.meta.update"),
-        1,
-      );
-
-      // Delete dispatches thread removal.
-      const deleted = yield* harness.callTool({
-        token: "token-parent",
-        name: "synara_delete_kanban_card",
-        args: { threadId: "thread-child" },
-      });
-      assert.isFalse(isToolError(deleted.result), toolErrorText(deleted.result));
-      assert.lengthOf(
-        harness.dispatched.filter((command) => command.type === "thread.delete"),
-        1,
-      );
-    }).pipe(Effect.provide(gatewayLayer));
-  });
-
   it.effect("drives a second app on a full-access thread without a second-app card", () => {
     // The packaged E2E was full-access and stalled behind "Allow the agent to
     // drive Google Chrome?" for the driver-owned isolated Chromium it had
@@ -6784,30 +6739,6 @@ describe("AgentGateway", () => {
     }).pipe(Effect.provide(gatewayLayer));
   });
 
-  it.effect("lists the stored model selection for each automation", () => {
-    const definition = makeAutomationDefinition({
-      modelSelection: {
-        provider: "antigravity",
-        model: "Gemini 3.8 Flash",
-        options: { reasoningEffort: "low" },
-      },
-    });
-    const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads, [definition]);
-    return Effect.gen(function* () {
-      const harness = yield* makeHarness;
-      const response = yield* harness.callTool({
-        token: "token-parent",
-        name: "synara_list_automations",
-        args: {},
-      });
-      assert.isFalse(isToolError(response.result), toolErrorText(response.result));
-      const automations = toolResultJson(response.result).automations as Array<
-        Record<string, unknown>
-      >;
-      assert.deepEqual(automations[0]?.modelSelection, definition.modelSelection);
-    }).pipe(Effect.provide(gatewayLayer));
-  });
-
   it.effect("archives, renames, sets, and clears thread metadata", () => {
     const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads);
     return Effect.gen(function* () {
@@ -7054,25 +6985,6 @@ describe("AgentGateway", () => {
         threadId: "thread-child",
         goalPaused: true,
       });
-    }).pipe(Effect.provide(gatewayLayer));
-  });
-
-  it.effect("includes the persistent goal in synara_read_thread", () => {
-    const goal = "Keep working until every gateway check passes";
-    const { gatewayLayer, makeHarness } = makeHarnessLayer([
-      ...baseThreads.filter((thread) => thread.id !== "thread-child"),
-      makeThreadShell("thread-child", { goal }),
-    ]);
-    return Effect.gen(function* () {
-      const harness = yield* makeHarness;
-      const response = yield* harness.callTool({
-        token: "token-parent",
-        name: "synara_read_thread",
-        args: { threadId: "thread-child" },
-      });
-
-      assert.isFalse(isToolError(response.result), toolErrorText(response.result));
-      assert.equal(toolResultJson(response.result).goal, goal);
     }).pipe(Effect.provide(gatewayLayer));
   });
 

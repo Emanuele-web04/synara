@@ -12,6 +12,7 @@
   "editor_chatLabel": "Chat",
   "share_copy": "Copy",
   "toolCallDetails_diffSection": "Diff",
+  "toolCallDetails_diffUnavailable": "Diff unavailable: the edit could not be placed in the file.",
   "docs": "Docs",
   "fork": "Fork",
   "grid": "Grid",

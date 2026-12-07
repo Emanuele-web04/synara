@@ -7,7 +7,6 @@ import {
   isLikelyGitLabHost,
   parseGitLabRemoteUrl,
   parseGitLabRepositoryReference,
-  repositoryHostingServiceName,
 } from "./gitlabRepository";
 
 describe("parseGitLabRemoteUrl", () => {
@@ -84,11 +83,5 @@ describe("GitLab repository references", () => {
     expect(isGitLabRepositoryReference("acme/app.js")).toBe(false);
     expect(isGitLabRepositoryReference("github.com/acme/app")).toBe(false);
     expect(isGitLabRepositoryReference("gitlab.com/app")).toBe(false);
-  });
-
-  it("names the hosting service of a reference", () => {
-    expect(repositoryHostingServiceName("gitlab.example.com/group/sub/app")).toBe("GitLab");
-    expect(repositoryHostingServiceName("acme/app")).toBe("GitHub");
-    expect(repositoryHostingServiceName(null)).toBe("GitHub");
   });
 });

@@ -65,6 +65,7 @@ import {
   Schema,
   SchemaIssue,
   Scope,
+  Semaphore,
   Stream,
 } from "effect";
 import { nonEmptyTrimmed } from "@synara/shared/text";
@@ -5971,6 +5972,103 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
         );
       });
 
+    // A draft with typed input launches the runtime its first turn would launch.
+    // The adapter holds it un-installed and that turn's ordinary startSession
+    // adopts it only when its input is identical, so nothing here binds the
+    // thread, persists, or changes what a turn does. One holder at a time keeps
+    // the bound at a single process however many accounts are configured.
+    const draftPrewarmGate = yield* Semaphore.make(1);
+    let draftPrewarmHolder:
+      | {
+          readonly threadId: ThreadId;
+          readonly instanceId: ProviderInstanceId;
+          readonly adapter: ProviderAdapterShape<ProviderAdapterError>;
+        }
+      | undefined;
+    const releaseDraftPrewarmHolder = (
+      keep?: Pick<NonNullable<typeof draftPrewarmHolder>, "threadId" | "instanceId">,
+    ) =>
+      Effect.suspend(() => {
+        const holder = draftPrewarmHolder;
+        if (
+          !holder ||
+          (keep !== undefined &&
+            holder.threadId === keep.threadId &&
+            holder.instanceId === keep.instanceId)
+        ) {
+          return Effect.void;
+        }
+        draftPrewarmHolder = undefined;
+        return holder.adapter.releasePrewarmedSession?.(holder.threadId) ?? Effect.void;
+      }).pipe(Effect.uninterruptible);
+    const releaseDraftPrewarm: NonNullable<ProviderServiceShape["releaseDraftPrewarm"]> = (
+      threadId,
+    ) =>
+      draftPrewarmGate.withPermit(
+        Effect.suspend(() =>
+          draftPrewarmHolder?.threadId === threadId ? releaseDraftPrewarmHolder() : Effect.void,
+        ),
+      );
+    const prewarmDraftSession: NonNullable<ProviderServiceShape["prewarmDraftSession"]> = (
+      threadId,
+      rawInput,
+    ) =>
+      Effect.gen(function* () {
+        const operation = "ProviderService.prewarmDraftSession";
+        const parsed = yield* decodeInputOrValidationError({
+          operation,
+          schema: ProviderSessionStartInput,
+          payload: rawInput,
+        });
+        const provider = parsed.provider ?? parsed.modelSelection?.provider;
+        if (
+          provider === undefined ||
+          !Schema.is(ProviderKind)(provider) ||
+          parsed.resumeCursor !== undefined ||
+          Option.isSome(yield* directory.getBinding(threadId)) ||
+          (yield* findLiveSession(threadId)) !== null
+        ) {
+          yield* releaseDraftPrewarm(threadId);
+          return false;
+        }
+        yield* ensureProviderEnabled(provider, operation);
+        const resolved = yield* resolveLaunchProviderInstance({
+          operation,
+          provider: parsed.provider,
+          providerInstanceId:
+            parsed.providerInstanceId ?? parsed.modelSelection?.instanceId ?? provider,
+          ...(parsed.modelSelection ? { modelSelection: parsed.modelSelection } : {}),
+          ...(parsed.providerOptions ? { providerOptions: parsed.providerOptions } : {}),
+        });
+        const adapter = yield* getAdapterForInstance(resolved.instance);
+        const { instanceId, driver } = resolved.instance;
+        return yield* draftPrewarmGate.withPermit(
+          Effect.gen(function* () {
+            yield* releaseDraftPrewarmHolder({ threadId, instanceId });
+            if (!adapter.prewarmSession) return false;
+            yield* ensureProviderEnabled(adapter.provider, operation);
+            yield* validateAutoRuntimeMode(operation, adapter.provider, parsed.runtimeMode);
+            // Publish ownership before the launch yields. The same gate lets a
+            // leave request release the slot once the adapter finishes launching.
+            draftPrewarmHolder = { threadId, instanceId, adapter };
+            return yield* adapter.prewarmSession({
+              ...parsed,
+              threadId,
+              provider: driver,
+              providerInstanceId: instanceId,
+              enableComputerControl: parsed.enableComputerControl ?? false,
+              autoApproveSynaraTools: parsed.autoApproveSynaraTools ?? false,
+              ...(resolved.modelSelection !== undefined
+                ? { modelSelection: resolved.modelSelection }
+                : {}),
+              ...(resolved.providerOptions !== undefined
+                ? { providerOptions: resolved.providerOptions }
+                : {}),
+            });
+          }),
+        );
+      });
+
     // A client opening a chat starts its stopped runtime through the same
     // recovery a turn send runs, so the first message after an idle stop finds
     // the provider and its tools already up. A live runtime only restarts its
@@ -6210,6 +6308,8 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
       rollbackConversation,
       compactThread,
       prewarmSession,
+      prewarmDraftSession,
+      releaseDraftPrewarm,
       closeRuntimeEvents,
       getRuntimeEventPumpHealth: () => Effect.sync(runtimeEventPumpHealth.snapshot),
       // Each access creates a fresh PubSub subscription so that multiple

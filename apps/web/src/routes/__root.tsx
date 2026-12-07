@@ -1534,6 +1534,27 @@ function EventRouter() {
     let backgroundDomainEventFlushTimer: number | null = null;
     const BACKGROUND_DOMAIN_EVENT_FLUSH_VISIBLE_MS = 1_000;
     const BACKGROUND_DOMAIN_EVENT_FLUSH_HIDDEN_MS = 2_500;
+    const QUERY_INVALIDATION_THROTTLE_MS = 1_000;
+    const MAX_CONSECUTIVE_INPUT_YIELD_DEFERRALS = 2;
+    let consecutiveInputYieldDeferrals = 0;
+    let inputYieldFlushTimer: number | null = null;
+    const hasPendingUserInput = (): boolean => {
+      if (typeof navigator === "undefined") return false;
+      const scheduling = (
+        navigator as Navigator & {
+          readonly scheduling?: { readonly isInputPending?: () => boolean };
+        }
+      ).scheduling;
+      return scheduling?.isInputPending?.() === true;
+    };
+    const isPureStreamingTextBatch = (events: ReadonlyArray<OrchestrationEvent>): boolean =>
+      events.length > 0 &&
+      events.every(
+        (event) =>
+          event.type === "thread.message-sent" &&
+          event.payload.role === "assistant" &&
+          event.payload.streaming === true,
+      );
     const immediatelyFlushedAssistantMessageIds = new Set<string>();
     // Set while a batched cursor-resume replay is being queued: the batch ends
     // with one synchronous flush, so no event inside it may flush on its own.
@@ -1666,10 +1687,10 @@ function EventRouter() {
     };
     // Repair paths never back off and never skip: they exist to fix a client that is
     // known (or suspected) to be out of sync, and delaying them delays recovery.
+    // An unsent local draft without an active turn dispatch is not out of sync;
+    // let its projection poll back off instead of polling SQLite every 5s forever.
     const hasThreadProjectionRepairPending = (threadId: ThreadId): boolean =>
-      threadProjectionTerminalFencePending.has(threadId) ||
-      isDraftThreadAwaitingProjection(threadId) ||
-      hasPendingTurnDispatch(threadId);
+      threadProjectionTerminalFencePending.has(threadId) || hasPendingTurnDispatch(threadId);
     const nextThreadProjectionReconcileDelayMs = (threadId: ThreadId): number => {
       if (hasThreadProjectionRepairPending(threadId)) {
         const entry = resolveThreadCatchupBackoff(threadId);
@@ -2245,20 +2266,7 @@ function EventRouter() {
       }, delayMs);
     };
 
-    const flushPendingDomainEvents = (options?: { readonly includeBackground?: boolean }) => {
-      if (options?.includeBackground) {
-        const backgroundEvents = drainAllBackgroundDomainEvents();
-        if (backgroundEvents.length > 0) {
-          pendingDomainEvents =
-            pendingDomainEvents.length > 0
-              ? [...pendingDomainEvents, ...backgroundEvents]
-              : backgroundEvents;
-        }
-      }
-      if (pendingDomainEvents.length > 0) {
-        applyOrchestrationEventsHotPath(coalesceOrchestrationUiEvents(pendingDomainEvents));
-        pendingDomainEvents = [];
-      }
+    const flushPendingQueryInvalidations = () => {
       if (needsProviderInvalidation) {
         needsProviderInvalidation = false;
         pendingProjectFileInvalidationThreadIds = new Set();
@@ -2348,6 +2356,58 @@ function EventRouter() {
       }
     };
 
+    const queryInvalidationThrottler = new Throttler(
+      () => {
+        if (disposed) return;
+        flushPendingQueryInvalidations();
+      },
+      {
+        wait: QUERY_INVALIDATION_THROTTLE_MS,
+        leading: false,
+        trailing: true,
+      },
+    );
+
+    const hasPendingQueryInvalidations = () =>
+      needsProviderInvalidation ||
+      needsBroadGitInvalidation ||
+      pendingTurnDiffInvalidationThreadIds.size > 0 ||
+      pendingProjectFileInvalidationThreadIds.size > 0 ||
+      pendingStudioOutputInvalidationThreadIds.size > 0 ||
+      pendingGitInvalidationThreadIds.size > 0 ||
+      pendingLocalGitInvalidationThreadIds.size > 0;
+
+    const flushPendingDomainEvents = (options?: { readonly includeBackground?: boolean }) => {
+      if (inputYieldFlushTimer !== null) {
+        window.clearTimeout(inputYieldFlushTimer);
+        inputYieldFlushTimer = null;
+      }
+      consecutiveInputYieldDeferrals = 0;
+      if (options?.includeBackground) {
+        const backgroundEvents = drainAllBackgroundDomainEvents();
+        if (backgroundEvents.length > 0) {
+          pendingDomainEvents =
+            pendingDomainEvents.length > 0
+              ? [...pendingDomainEvents, ...backgroundEvents]
+              : backgroundEvents;
+        }
+      }
+      if (pendingDomainEvents.length > 0) {
+        applyOrchestrationEventsHotPath(coalesceOrchestrationUiEvents(pendingDomainEvents));
+        pendingDomainEvents = [];
+      }
+      if (
+        options?.includeBackground ||
+        needsProviderInvalidation ||
+        pendingTurnDiffInvalidationThreadIds.size > 0
+      ) {
+        queryInvalidationThrottler.cancel();
+        flushPendingQueryInvalidations();
+      } else if (hasPendingQueryInvalidations()) {
+        queryInvalidationThrottler.maybeExecute();
+      }
+    };
+
     // Every queued event already advanced its thread cursor, so any snapshot the
     // router accepts (at or past that cursor) contains it. Apply the queue first:
     // flushing it on top of the snapshot would re-append streamed deltas and
@@ -2418,16 +2478,10 @@ function EventRouter() {
       }
       if (deferBackground) {
         scheduleBackgroundDomainEventFlush();
-        if (
-          needsProviderInvalidation ||
-          needsBroadGitInvalidation ||
-          pendingTurnDiffInvalidationThreadIds.size > 0 ||
-          pendingProjectFileInvalidationThreadIds.size > 0 ||
-          pendingStudioOutputInvalidationThreadIds.size > 0 ||
-          pendingGitInvalidationThreadIds.size > 0 ||
-          pendingLocalGitInvalidationThreadIds.size > 0
-        ) {
+        if (needsProviderInvalidation || pendingTurnDiffInvalidationThreadIds.size > 0) {
           domainEventFlushThrottler.maybeExecute();
+        } else if (hasPendingQueryInvalidations()) {
+          queryInvalidationThrottler.maybeExecute();
         }
         return;
       }
@@ -2521,11 +2575,16 @@ function EventRouter() {
       try {
         const snapshot = await api.orchestration.getThreadDetailSnapshot({ threadId });
         if (
-          snapshot === null ||
           disposed ||
           threadSubscriptionGenerationById.get(threadId) !== subscriptionGeneration ||
           !canApplyThreadSnapshot({ threadId, leasedThreadIds: subscribedThreadIds })
         ) {
+          return;
+        }
+        if (snapshot === null) {
+          if (isDraftThreadAwaitingProjection(threadId)) {
+            noteThreadReconcileResult(threadId, true);
+          }
           return;
         }
         const currentSequence = threadSnapshotSequenceById.get(threadId) ?? -1;
@@ -2639,16 +2698,29 @@ function EventRouter() {
       }
     };
 
-    const domainEventFlushThrottler = new Throttler(
-      () => {
-        flushPendingDomainEvents();
-      },
-      {
-        wait: 100,
-        leading: false,
-        trailing: true,
-      },
-    );
+    const flushAfterInput = () => {
+      if (
+        isPureStreamingTextBatch(pendingDomainEvents) &&
+        hasPendingUserInput() &&
+        consecutiveInputYieldDeferrals < MAX_CONSECUTIVE_INPUT_YIELD_DEFERRALS
+      ) {
+        consecutiveInputYieldDeferrals += 1;
+        if (inputYieldFlushTimer === null) {
+          inputYieldFlushTimer = window.setTimeout(() => {
+            inputYieldFlushTimer = null;
+            if (disposed) return;
+            flushAfterInput();
+          }, 16);
+        }
+        return;
+      }
+      flushPendingDomainEvents();
+    };
+    const domainEventFlushThrottler = new Throttler(flushAfterInput, {
+      wait: 100,
+      leading: false,
+      trailing: true,
+    });
 
     reconcileThreadSubscriptionsRef.current = (threadIds) =>
       enqueueThreadSubscriptionReconcile(threadIds);
@@ -3465,6 +3537,11 @@ function EventRouter() {
       threadCatchupBackoffById.clear();
       lastLiveThreadEventAtById.clear();
       domainEventFlushThrottler.cancel();
+      queryInvalidationThrottler.cancel();
+      if (inputYieldFlushTimer !== null) {
+        window.clearTimeout(inputYieldFlushTimer);
+        inputYieldFlushTimer = null;
+      }
       reconcileThreadSubscriptionsRef.current = null;
       unregisterEmptyRouteRestoreRefresh();
       unregisterShellSnapshotRefresh();

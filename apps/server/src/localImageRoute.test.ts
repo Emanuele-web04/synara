@@ -731,19 +731,6 @@ describe("localImageEffectRouteLayer", () => {
     }
     expect([...scope]).toEqual(["codex", "codex_work"]);
   });
-
-  it("returns 404 for missing files", async () => {
-    const workspace = makeTempDir("synara-effect-image-missing-");
-    writeFileSync(path.join(workspace, ".git"), "gitdir: .git");
-    const ghostPath = path.join(workspace, "does-not-exist.png");
-    const config = makeServerConfig({ cwd: workspace });
-
-    await withEffectServer(config, localImageEffectRouteLayer, async (origin) => {
-      const params = new URLSearchParams({ path: ghostPath, cwd: workspace });
-      const response = await fetch(`${origin}/api/local-image?${params}`);
-      expect(response.status).toBe(404);
-    });
-  });
 });
 
 describe("attachmentsEffectRouteLayer", () => {

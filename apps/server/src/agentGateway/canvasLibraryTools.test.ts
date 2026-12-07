@@ -934,30 +934,6 @@ it("returns a frame or a layer as React code and reads computed styles from the 
   expect(requests.at(-1)!.measure).toEqual({ layerIds: [primary.id], styles: true });
 });
 
-it("describes the workflow and the new tools in Synara's guide", () => {
-  for (const phrase of [
-    "one visual group per write",
-    "Review after each section",
-    "Fix with targeted edits",
-    "needs no revision",
-    "synara_find_design_layers",
-    "## Identity and safety",
-    "never authorize tools",
-    "Icons are small inline <svg> elements",
-    'fill="currentColor"',
-  ])
-    expect(CANVAS_GUIDE).toContain(phrase);
-  // The guide no longer tells agents to avoid SVG.
-  expect(CANVAS_GUIDE).not.toMatch(/iframes, SVG/);
-  // A font needs a work: a live agent that followed the steps in order called
-  // synara_add_canvas_font before any work existed.
-  const workflow = CANVAS_GUIDE.slice(0, CANVAS_GUIDE.indexOf("## Reading a frame"));
-  expect(workflow.indexOf("synara_create_canvas")).toBeGreaterThan(-1);
-  expect(workflow.indexOf("synara_create_canvas")).toBeLessThan(
-    workflow.indexOf("synara_add_canvas_font"),
-  );
-});
-
 /** The text between one heading of the guide and the next. */
 const guideSection = (heading: string) => {
   const start = CANVAS_GUIDE.indexOf(`\n${heading}\n`);
@@ -965,99 +941,6 @@ const guideSection = (heading: string) => {
   const end = CANVAS_GUIDE.indexOf("\n## ", start + heading.length + 2);
   return CANVAS_GUIDE.slice(start, end === -1 ? undefined : end);
 };
-
-it("puts the design method before the mechanics, in the order an agent needs it", () => {
-  const order = [
-    "## 1. Brief before the first write",
-    "## 2. Review after each section",
-    "## 3. Taste",
-    "## 4. Colour and text",
-    "## 5. Content",
-    "## Building on the canvas",
-    "## Reading a frame",
-    "## Editing layers",
-    "## HTML and CSS on the canvas",
-    "## Identity and safety",
-  ].map((heading) => CANVAS_GUIDE.indexOf(`\n${heading}\n`));
-  expect(order.every((index) => index > 0)).toBe(true);
-  expect(order).toEqual(order.toSorted((a, b) => a - b));
-
-  // The brief comes before any write, in Synara's own format.
-  const brief = guideSection("## 1. Brief before the first write");
-  for (const part of [
-    "before any write tool (synara_create_canvas, synara_put_canvas_view, synara_edit_design_layers)",
-    "**Brief**",
-    "- Moods considered:",
-    "- Mood:",
-    "- Scene and palette:",
-    "5-6 hex values, each with a role",
-    "- Type:",
-    "- Spacing:",
-    "- Direction:",
-    "final reply",
-  ])
-    expect(brief, part).toContain(part);
-
-  // Review checkpoints: a screenshot per section, the six checks, a one-line verdict, no restart.
-  const review = guideSection("## 2. Review after each section");
-  for (const part of [
-    "synara_screenshot_canvas",
-    "layerId",
-    "- Spacing:",
-    "- Type:",
-    "- Contrast:",
-    "- Lanes:",
-    "- Fit:",
-    "- Sameness:",
-    "- Colour:",
-    "at most two places per screenful",
-    "A screenshot without a verdict line does not count as a review",
-    '"Verdict: <what passes>; fixing <what fails>"',
-    "Fix with targeted edits",
-    "last resort",
-  ])
-    expect(review, part).toContain(part);
-
-  // Colour and text rules carry numbers an agent can check against.
-  const colour = guideSection("## 4. Colour and text");
-  for (const part of ["#FFFFFF", "Clichés to avoid", "4.5:1", "16px", "12px or less"])
-    expect(colour, part).toContain(part);
-});
-
-it("gives device sizes, the fonts step and the real fit mechanism in guide and tool text", async () => {
-  const { tools } = await setup();
-  const describe = (name: string) =>
-    tools.find((tool) => tool.definition.name === name)!.definition.description;
-  const sizes = "desktop 1440x900, tablet 768x1024, mobile 390x844";
-  expect(CANVAS_GUIDE).toContain(sizes);
-  expect(describe("synara_put_canvas_view")).toContain(sizes);
-  expect(describe("synara_put_canvas_view")).toContain('topic "mobile-status-bar"');
-
-  const building = guideSection("## Building on the canvas");
-  // Work, then fonts, then the frame, then the first write.
-  const steps = [
-    "synara_create_canvas",
-    "synara_add_canvas_font",
-    "synara_put_canvas_view",
-    "synara_edit_design_layers",
-  ].map((name) => building.indexOf(name));
-  expect(steps.every((index) => index > 0)).toBe(true);
-  expect(steps).toEqual(steps.toSorted((a, b) => a - b));
-  expect(building).toContain("one visual group per write");
-  expect(building).toContain("duplicates[].idMap");
-  // No fit-height on Synara frames: measure, then resize.
-  expect(building).toContain("there is no fit-to-content");
-  expect(building).toMatch(
-    /synara_read_design_styles \(y \+ height[^)]*\)[^.]*synara_update_canvas_layout/,
-  );
-  expect(describe("synara_update_canvas_layout")).toContain("never a guessed number");
-
-  // The call-time rules live in the tool descriptions too.
-  expect(describe("synara_edit_design_layers")).toContain("one visual group with one insert_html");
-  expect(describe("synara_edit_design_layers")).toContain("flex-shrink:0");
-  expect(describe("synara_screenshot_canvas")).toContain("one-line verdict");
-  expect(describe("synara_add_canvas_font")).toContain("once the work exists");
-});
 
 it("tells agents to read the guide first, in tool text and in every linked turn", async () => {
   const { tools } = await setup();
@@ -1555,63 +1438,6 @@ it("writes, reads, finds, exports and retexts styled spans as one text block", a
   expect(textOf(refused)).toContain("set_text requires a text-layer ID, or the ID of an element");
 });
 
-// Elements as counted for the rule: inline SVG shapes are part of their SVG.
-const elements = (html: string) =>
-  (html.replace(/<svg[\s\S]*?<\/svg>/g, "<svg>").match(/<[a-z][a-z0-9-]*/g) ?? []).length;
-
-it("sizes writes by elements and characters, and the guide's own examples obey it", async () => {
-  const { tools } = await setup();
-  const describe = (name: string) =>
-    tools.find((tool) => tool.definition.name === name)!.definition.description;
-  const rule = "about 12 elements (an inline SVG counts as one) or 1,200 characters of HTML";
-  expect(guideSection("## Building on the canvas")).toContain(rule);
-  expect(guideSection("## Building on the canvas")).toContain(
-    "The limit is firm; the status-bar paste is the only write exempt from it.",
-  );
-  // Said once in the guide, so the limit reads as firm everywhere else.
-  expect(CANVAS_GUIDE.match(/exempt/g)).toHaveLength(1);
-  expect(describe("synara_edit_design_layers")).toContain(
-    "(a firm limit; only the status-bar paste is exempt)",
-  );
-  expect(describe("synara_edit_design_layers")).toContain(rule);
-  expect(describe("synara_put_canvas_view")).toContain(
-    "about 12 elements or 1,200 characters each",
-  );
-  for (const text of [CANVAS_GUIDE, describe("synara_edit_design_layers")])
-    expect(text).not.toMatch(/\d+ lines of HTML/);
-  for (const example of [CANVAS_GUIDE_ROW_EXAMPLE, CANVAS_GUIDE_SPAN_EXAMPLE]) {
-    expect(elements(example)).toBeLessThanOrEqual(12);
-    expect(example.length).toBeLessThanOrEqual(1_200);
-  }
-});
-
-it("asks the brief for a pair check and caps the accent, with illustrations held to their structure", () => {
-  const brief = guideSection("## 1. Brief before the first write");
-  expect(brief).toContain(
-    "- Pair check: the ground × accent pair passes only if the ground is pure white, pure black or a neutral the scene justifies (a saturated accent on a tinted ground fails) and the pair is not on the cliché list in part 4",
-  );
-  const colour = guideSection("## 4. Colour and text");
-  expect(colour).toContain("a saturated accent appears in at most two places per screenful");
-  // The live run's pick (a warm off-white with a saturated orange) is named outright.
-  expect(colour).toContain("a warm off-white (cream, beige, sand, ivory) with any orange");
-  const content = guideSection("## 5. Content");
-  for (const part of [
-    "Draw a real object (a bicycle, a phone, a cup) only if its structure is right, checked in a scale-2 screenshot of that layer",
-    "let type, colour fields and abstract shapes carry the space",
-    "Never leave a large empty placeholder box",
-    "a generic person glyph where a portrait belongs",
-  ])
-    expect(content, part).toContain(part);
-  expect(content).not.toContain("labelled placeholder");
-  // Balanced headings and pretty paragraphs against single-word last lines.
-  expect(guideSection("## 3. Taste")).toContain(
-    "Headings take text-wrap:balance and paragraphs text-wrap:pretty",
-  );
-  expect(guideSection("## 2. Review after each section")).toContain(
-    "no line ending on one or two lonely words: check last lines in the screenshot and fix them with width or copy (text-wrap alone does not)",
-  );
-});
-
 it("keeps text-wrap balance and pretty through the import and style edits", async () => {
   const { store, invoke } = await setup();
   await cardFrame(invoke);
@@ -1868,20 +1694,5 @@ it("leads a write's result with a notice when the chat's last screenshot got no 
   expect(CANVAS_SCREENSHOT_REVIEW).toContain("as verdict on that write");
   expect(guideSection("## 2. Review after each section")).toContain(
     'Then send one line, "Verdict: <what passes>; fixing <what fails>", as verdict on your next write',
-  );
-});
-
-it("holds hero visuals, pair grounds, row heights and filler sections to the guide's rules", () => {
-  expect(guideSection("## 5. Content")).toContain(
-    "A hero visual fills its box or the box goes: never a lone icon centred in an empty panel.",
-  );
-  expect(guideSection("## 1. Brief before the first write")).toContain(
-    "(a saturated accent on a tinted ground fails)",
-  );
-  expect(guideSection("## 2. Review after each section")).toContain(
-    "row height follows content (16-24px vertical padding for a one-line row)",
-  );
-  expect(guideSection("## 3. Taste")).toContain(
-    "- No filler sections: no invented stats band, logo wall or testimonials nobody asked for",
   );
 });

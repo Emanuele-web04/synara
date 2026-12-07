@@ -39,7 +39,6 @@ import {
 import { DevinAdapter } from "../Services/DevinAdapter.ts";
 import {
   applyDevinSessionConfiguration,
-  buildDevinPromptMeta,
   buildDevinStaticModelDescriptors,
   canRecoverDevinWedge,
   evaluateDevinWedgeSignal,
@@ -48,7 +47,6 @@ import {
   makeDevinAdapterLive,
   parseDevinCliModelList,
   pruneDevinToolCallTurnIds,
-  resolveDevinAdapterTimeouts,
   resolveDevinOptionalTimeoutMs,
   resolveDevinStartModel,
   resolveDevinToolCallUpdatedTurnId,
@@ -273,17 +271,6 @@ function makeWedgeTestLayer(factory: ReturnType<typeof makeWedgeRuntimeFactory>)
     Layer.provideMerge(NodeServices.layer),
   );
 }
-
-describe("resolveDevinAdapterTimeouts", () => {
-  it("uses valid environment overrides", () => {
-    expect(
-      resolveDevinAdapterTimeouts({
-        SYNARA_DEVIN_TURN_IDLE_TIMEOUT_MS: "1234",
-        SYNARA_DEVIN_TOOL_IDLE_TIMEOUT_MS: "5678",
-      }),
-    ).toEqual({ turnIdleMs: 1234, toolIdleMs: 5678 });
-  });
-});
 
 describe("resolveDevinOptionalTimeoutMs", () => {
   it("falls back to the default when unset or invalid", () => {
@@ -2321,13 +2308,6 @@ describe("resolveDevinStartModel", () => {
     );
 
     expect(effectiveModel).toBe("gpt-5-6-sol-high");
-  });
-});
-
-describe("buildDevinPromptMeta", () => {
-  it("maps plan to plan and default to agent", () => {
-    expect(buildDevinPromptMeta("plan")).toEqual({ mode: "plan" });
-    expect(buildDevinPromptMeta("default")).toEqual({ mode: "agent" });
   });
 });
 

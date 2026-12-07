@@ -381,6 +381,34 @@ const backgroundNotice = (id: string, tasks: Array<[string, string]>, at: string
   });
 
 describe("deriveWorkLogEntries", () => {
+  it("keeps mixed-case provider activity IDs in the established order when timestamps tie", () => {
+    const upperId = "provider-tool-summary:claudeAgent:thread-1:turn-1:toolu_B000";
+    const lowerId = "provider-tool-summary:claudeAgent:thread-1:turn-1:toolu_a000";
+    const createdAt = "2026-02-23T00:00:00.000Z";
+    const rows = [
+      makeActivity({
+        id: upperId,
+        createdAt,
+        kind: "tool.summary",
+        tone: "info",
+        summary: "Tool summary",
+        payload: { detail: "Read the configuration" },
+        sequence: 42,
+      }),
+      makeActivity({
+        id: lowerId,
+        createdAt,
+        kind: "tool.summary",
+        tone: "info",
+        summary: "Tool summary",
+        payload: { detail: "Checked the build" },
+        sequence: 42,
+      }),
+    ];
+
+    expect(deriveWorkLogEntries(rows, undefined).map(({ id }) => id)).toEqual([lowerId, upperId]);
+  });
+
   it("keeps a rejected child message visible after the child turn completes", () => {
     const activity = makeActivity({
       id: "child-message-not-delivered",

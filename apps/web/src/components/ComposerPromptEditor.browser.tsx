@@ -198,6 +198,24 @@ describe("ComposerPromptEditor focus ownership", () => {
     });
     expect(window.getSelection()?.anchorOffset).toBe("Restored draft".length);
   });
+
+  it("claims focus at the end without reporting a change", async () => {
+    const onChange = vi.fn();
+    const mounted = await mountEditor({ onChange });
+    mounted.otherControl.focus();
+    onChange.mockClear();
+
+    mounted.ref.current?.claimFocusAtEnd();
+    // Focus is synchronous: text typed in the next task must already reach the editor.
+    expect(document.activeElement).toBe(mounted.editor);
+    await settleSelection();
+
+    expect(window.getSelection()?.anchorOffset).toBe("Original draft".length);
+    expect(onChange).not.toHaveBeenCalled();
+
+    document.execCommand("insertText", false, "!");
+    await expect.poll(() => onChange.mock.calls.at(-1)?.[0]).toBe("Original draft!");
+  });
 });
 
 const overlay = () => document.querySelector<HTMLElement>('[data-testid="composer-prediction"]');

@@ -3144,7 +3144,8 @@ function refreshMacIconCacheOnVersionChange(): void {
 // How often the bundle-swap watcher stats app.asar. A stat is cheap; the cost of
 // missing a swap is every subsequent asar read returning bytes from the wrong
 // file (invisible icons, corrupted lazy-loaded route chunks), so poll briskly.
-const BUNDLE_SWAP_POLL_INTERVAL_MS = 15_000;
+const FOCUSED_BUNDLE_SWAP_POLL_INTERVAL_MS = 15_000;
+const BACKGROUND_BUNDLE_SWAP_POLL_INTERVAL_MS = 60_000;
 
 let bundleSwapPollTimer: NodeJS.Timeout | null = null;
 let bundleSwapPromptOpen = false;
@@ -3214,7 +3215,7 @@ function startBundleSwapWatcher(): void {
     return;
   }
 
-  bundleSwapPollTimer = setInterval(() => {
+  const checkBundleSwap = () => {
     // The updater owns the quit/relaunch during its own install handoff, and a
     // quitting app is about to re-read the new archive anyway.
     if (isQuitting || isUpdaterInstallPreparing || bundleSwapPromptOpen) {
@@ -3251,8 +3252,29 @@ function startBundleSwapWatcher(): void {
       .catch(() => {
         bundleSwapPromptOpen = false;
       });
-  }, BUNDLE_SWAP_POLL_INTERVAL_MS);
-  bundleSwapPollTimer.unref();
+  };
+
+  // Slow the stat only while unfocused. A window that stays focused will
+  // never receive another focus event to catch a replacement.
+  const scheduleBundleSwapCheck = (focused = BrowserWindow.getFocusedWindow() !== null) => {
+    if (bundleSwapPollTimer) clearTimeout(bundleSwapPollTimer);
+    bundleSwapPollTimer = setTimeout(
+      () => {
+        try {
+          checkBundleSwap();
+        } finally {
+          scheduleBundleSwapCheck();
+        }
+      },
+      focused ? FOCUSED_BUNDLE_SWAP_POLL_INTERVAL_MS : BACKGROUND_BUNDLE_SWAP_POLL_INTERVAL_MS,
+    );
+    bundleSwapPollTimer.unref();
+  };
+  scheduleBundleSwapCheck();
+  app.on("browser-window-focus", () => {
+    checkBundleSwap();
+    scheduleBundleSwapCheck(true);
+  });
 }
 
 function clearUpdatePollTimer(): void {
@@ -6433,6 +6455,8 @@ function createWindow(): BrowserWindow {
   // synchronous `ipcRenderer.sendSync` main-thread stalls during initial boot.
   // Never put the backend URL here: it carries the auth token, and process
   // arguments are readable by other local processes (e.g. `ps`, /proc).
+  const rendererIdleMemoryReclamationEnabled =
+    process.env.SYNARA_RENDERER_IDLE_MEMORY_RECLAMATION !== "off";
   const preloadBootConfig = Buffer.from(
     JSON.stringify({
       windowTranslucency: desktopWindowTranslucency ?? null,
@@ -6440,9 +6464,18 @@ function createWindow(): BrowserWindow {
       hasStorageMigrationSnapshot: FS.existsSync(
         resolveSynaraStorageSnapshotPath(app.getPath("userData")),
       ),
+      rendererIdleMemoryReclamationEnabled,
     }),
     "utf8",
   ).toString("base64url");
+  // Scope V8 idle GC and precise heap metrics strictly to the trusted main app
+  // window via additionalArguments so guest <webview> processes never inherit them.
+  const mainWindowAdditionalArguments = [
+    `--synara-boot-config=${preloadBootConfig}`,
+    ...(rendererIdleMemoryReclamationEnabled
+      ? ["--js-flags=--expose-gc", "--enable-precise-memory-info"]
+      : []),
+  ];
   const window = new BrowserWindow({
     ...restoredBounds,
     minWidth: 840,
@@ -6455,7 +6488,7 @@ function createWindow(): BrowserWindow {
     ...getWindowMaterialOptions(),
     webPreferences: {
       preload: Path.join(__dirname, "preload.js"),
-      additionalArguments: [`--synara-boot-config=${preloadBootConfig}`],
+      additionalArguments: mainWindowAdditionalArguments,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,

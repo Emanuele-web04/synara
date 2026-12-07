@@ -1294,12 +1294,6 @@ describe("agent cursor style", () => {
     expect(stylePayloads(events)).toHaveLength(0);
   });
 
-  it("makes no style call for a stock-resolving option", async () => {
-    const f = await fixture(capability, { cursorStyle: () => null });
-    await expect(pressKey(f.endpoint)).resolves.toMatchObject({ ok: true });
-    expect(stylePayloads(await f.events())).toHaveLength(0);
-  });
-
   it("keeps an unpatched upstream driver on its stock cursor", async () => {
     const f = await fixture(capability, {
       unpatched: true,

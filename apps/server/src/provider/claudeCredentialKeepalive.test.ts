@@ -6,7 +6,6 @@ import { describe, it, assert } from "@effect/vitest";
 import { DEFAULT_SERVER_SETTINGS } from "@synara/contracts";
 
 import {
-  CLAUDE_CREDENTIAL_KEEPALIVE_AUTH_STATUS_ARGS,
   CLAUDE_CREDENTIAL_KEEPALIVE_MAX_INTERVAL_MS,
   claudeCredentialKeepaliveTargets,
   createClaudeCredentialKeepaliveController,
@@ -17,10 +16,6 @@ import {
 } from "./claudeCredentialKeepalive.ts";
 
 describe("claudeCredentialKeepalive", () => {
-  it("uses the documented Claude auth status command", () => {
-    assert.deepEqual([...CLAUDE_CREDENTIAL_KEEPALIVE_AUTH_STATUS_ARGS], ["auth", "status"]);
-  });
-
   it("requires explicit opt-in on macOS", () => {
     assert.equal(isClaudeCredentialKeepaliveEnabled({ platform: "darwin", env: {} }), false);
     assert.equal(

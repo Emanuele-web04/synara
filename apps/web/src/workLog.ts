@@ -568,6 +568,41 @@ function isLogOnlyPiWarning(activity: OrchestrationThreadActivity): boolean {
   return PI_UNSUPPORTED_UI_WARNING.test(asTrimmedString(asRecord(activity.payload)?.message) ?? "");
 }
 
+interface CachedWorkLogDerivation {
+  readonly latestTurnId: TurnId | undefined;
+  readonly visibleTurnIds: ReadonlySet<TurnId | string> | undefined;
+  readonly activeTurnId: TurnId | null | undefined;
+  readonly activeTurnStartedAt: string | null | undefined;
+  readonly latestTurnState: OrchestrationLatestTurnState | null | undefined;
+  readonly latestTurnCompletedAt: string | null | undefined;
+  readonly translate: typeof t;
+  readonly keepMissingCheckpointNotices: boolean | undefined;
+  readonly result: WorkLogEntry[];
+}
+
+// Keyed weakly by the store's activity array: a thread keeps its derivation
+// while its detail stays in the store, and evicting the detail frees both.
+const workLogDerivationCache = new WeakMap<
+  ReadonlyArray<OrchestrationThreadActivity>,
+  CachedWorkLogDerivation
+>();
+
+function stringSetsEqual(
+  left: ReadonlySet<string> | undefined,
+  right: ReadonlySet<string> | undefined,
+): boolean {
+  if (left === right) return true;
+  if (!left || !right || left.size !== right.size) return false;
+  for (const item of left) {
+    if (!right.has(item)) return false;
+  }
+  return true;
+}
+
+function compareCodeUnits(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 export function deriveWorkLogEntries(
   activities: ReadonlyArray<OrchestrationThreadActivity>,
   latestTurnId: TurnId | undefined,
@@ -583,6 +618,20 @@ export function deriveWorkLogEntries(
 ): WorkLogEntry[] {
   const translate = options.translate ?? t;
   const visibleTurnIds = options.visibleTurnIds;
+  const cached = workLogDerivationCache.get(activities);
+  if (
+    cached &&
+    cached.latestTurnId === latestTurnId &&
+    cached.activeTurnId === options.activeTurnId &&
+    cached.activeTurnStartedAt === options.activeTurnStartedAt &&
+    cached.latestTurnState === options.latestTurnState &&
+    cached.latestTurnCompletedAt === options.latestTurnCompletedAt &&
+    cached.translate === translate &&
+    cached.keepMissingCheckpointNotices === options.keepMissingCheckpointNotices &&
+    stringSetsEqual(cached.visibleTurnIds, visibleTurnIds)
+  ) {
+    return cached.result;
+  }
   const ordered = orderedActivities(activities);
   const entries = ordered
     .filter((activity) => !isLogOnlyPiWarning(activity))
@@ -699,11 +748,23 @@ export function deriveWorkLogEntries(
     midTurnNotificationIds,
     translate,
   );
-  return [
+  const result = [
     ...withBackgroundTaskRows(withSubagentProgressOutcomes(derived, ordered), ordered, translate),
     ...completions,
     ...deriveTurnFailureEntries(ordered, translate),
   ];
+  workLogDerivationCache.set(activities, {
+    latestTurnId,
+    visibleTurnIds,
+    activeTurnId: options.activeTurnId,
+    activeTurnStartedAt: options.activeTurnStartedAt,
+    latestTurnState: options.latestTurnState,
+    latestTurnCompletedAt: options.latestTurnCompletedAt,
+    translate,
+    keepMissingCheckpointNotices: options.keepMissingCheckpointNotices,
+    result,
+  });
+  return result;
 }
 
 interface BackgroundTaskState extends WorkLogBackgroundTask {
@@ -4170,7 +4231,7 @@ function compareActivitiesByOrder(
     return -1;
   }
 
-  const createdAtComparison = left.createdAt.localeCompare(right.createdAt);
+  const createdAtComparison = compareCodeUnits(left.createdAt, right.createdAt);
   if (createdAtComparison !== 0) {
     return createdAtComparison;
   }
@@ -4217,7 +4278,7 @@ function compareActivityLifecycleRank(kind: string): number {
 // row with an unrelated low sequence lead the work list, and every message of
 // the block was emitted above all of that block's work.
 function compareTimelineEntries(left: TimelineEntry, right: TimelineEntry): number {
-  const createdAtComparison = left.createdAt.localeCompare(right.createdAt);
+  const createdAtComparison = compareCodeUnits(left.createdAt, right.createdAt);
   if (createdAtComparison !== 0) {
     return createdAtComparison;
   }
@@ -4426,17 +4487,37 @@ function coalesceMonitorTerminalNotices(entries: TimelineEntry[]): TimelineEntry
   return result ?? entries;
 }
 
+interface CachedTimelineDerivation {
+  readonly proposedPlans: ProposedPlan[];
+  readonly workEntries: WorkLogEntry[];
+  readonly suppressCoordinatorCheckins: boolean;
+  readonly result: TimelineEntry[];
+}
+
+// Keyed weakly by the store's message array, for the same lifetime as above.
+const timelineDerivationCache = new WeakMap<ChatMessage[], CachedTimelineDerivation>();
+
 export function deriveTimelineEntries(
   messages: ChatMessage[],
   proposedPlans: ProposedPlan[],
   workEntries: WorkLogEntry[],
   options?: { readonly suppressCoordinatorCheckins?: boolean },
 ): TimelineEntry[] {
+  const suppressCoordinatorCheckins = options?.suppressCoordinatorCheckins === true;
+  const cached = timelineDerivationCache.get(messages);
+  if (
+    cached &&
+    cached.proposedPlans === proposedPlans &&
+    cached.workEntries === workEntries &&
+    cached.suppressCoordinatorCheckins === suppressCoordinatorCheckins
+  ) {
+    return cached.result;
+  }
   // Coordinator check-ins (automation-dispatched heartbeat/wake turns) never
   // render: the automation prompt row, its work/plan rows bound to the check-in
   // turn, and the reply when it is a silent "nothing to report". A non-silent
   // reply stays as an ordinary coordinator message.
-  const checkinSuppression = options?.suppressCoordinatorCheckins
+  const checkinSuppression = suppressCoordinatorCheckins
     ? suppressCoordinatorCheckinMessages(messages)
     : null;
   const visibleMessages = checkinSuppression ? checkinSuppression.messages : messages;
@@ -4516,11 +4597,12 @@ export function deriveTimelineEntries(
   const turnOrder = new Map<string, number>();
   const messagesOrdered = visibleMessages.every(
     (message, index) =>
-      index === 0 || visibleMessages[index - 1]!.createdAt.localeCompare(message.createdAt) <= 0,
+      index === 0 ||
+      compareCodeUnits(visibleMessages[index - 1]!.createdAt, message.createdAt) <= 0,
   );
   const orderedMessages = messagesOrdered
     ? visibleMessages
-    : visibleMessages.toSorted((a, b) => a.createdAt.localeCompare(b.createdAt));
+    : visibleMessages.toSorted((a, b) => compareCodeUnits(a.createdAt, b.createdAt));
   // A user message bound to its turn owns that turn's block even when it was
   // sent (and queued) while an earlier turn was still running: the earlier
   // turn's answer stays under its own request instead of moving below it.
@@ -4549,7 +4631,7 @@ export function deriveTimelineEntries(
     let high = userStarts.length;
     while (low < high) {
       const mid = (low + high) >>> 1;
-      if (userStarts[mid]!.localeCompare(createdAt) <= 0) low = mid + 1;
+      if (compareCodeUnits(userStarts[mid]!, createdAt) <= 0) low = mid + 1;
       else high = mid;
     }
     return low;
@@ -4584,7 +4666,7 @@ export function deriveTimelineEntries(
   const sequencedWorkRows = workRows.filter(isSequenced);
   const timedWorkRows =
     sequencedWorkRows.length === workRows.length ? [] : workRows.filter((row) => !isSequenced(row));
-  return coalesceMonitorTerminalNotices(
+  const result = coalesceMonitorTerminalNotices(
     coalesceAdjacentMessageSegments(
       mergeTimelineEntries(
         mergeTimelineEntries(
@@ -4604,4 +4686,11 @@ export function deriveTimelineEntries(
       ),
     ),
   );
+  timelineDerivationCache.set(messages, {
+    proposedPlans,
+    workEntries,
+    suppressCoordinatorCheckins,
+    result,
+  });
+  return result;
 }
