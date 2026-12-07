@@ -120,12 +120,12 @@ export function SecretRequestCard(props: {
               </InputGroupAddon>
             </InputGroup>
             <Button type="submit" size="sm" disabled={pending || value.length === 0 || !threadId}>
-              Save securely
+              Read issue
             </Button>
           </div>
           <div className="mt-2 flex items-center justify-between gap-3">
             <p className="text-ui-xs text-muted-foreground">
-              Kept out of chat, in a private file this agent&apos;s commands can read for 24 hours
+              The host discards the token after the request.
             </p>
             <Button
               type="button"
