@@ -271,12 +271,12 @@ function ghostRows(): number {
 
 function ghostParts() {
   const box = overlay()!;
-  const text = box.querySelector<HTMLElement>("[data-prediction-text]")!;
+  const tail = box.querySelector<HTMLElement>("[data-prediction-tail]")!;
   const chip = box.querySelector<HTMLElement>("kbd")!;
   const range = document.createRange();
-  range.selectNodeContents(text);
+  range.selectNodeContents(tail);
   const textRows = Array.from(range.getClientRects());
-  return { box, text, chip, lastTextRow: textRows[textRows.length - 1]! };
+  return { box, chip, lastTextRow: textRows[textRows.length - 1]! };
 }
 
 /** The chip is fully inside the ghost and sits after the last word, never over it. */
@@ -286,9 +286,9 @@ function expectChipAttachedToText() {
   const chipRect = chip.getBoundingClientRect();
   expect(chipRect.right).toBeLessThanOrEqual(boxRect.right + 0.5);
   expect(chipRect.bottom).toBeLessThanOrEqual(boxRect.bottom + 0.5);
-  const sameRow = chipRect.top < lastTextRow.bottom && chipRect.bottom > lastTextRow.top;
-  if (sameRow) expect(chipRect.left).toBeGreaterThanOrEqual(lastTextRow.right);
-  else expect(chipRect.top).toBeGreaterThanOrEqual(lastTextRow.bottom - 0.5);
+  expect(chipRect.top).toBeLessThan(lastTextRow.bottom);
+  expect(chipRect.bottom).toBeGreaterThan(lastTextRow.top);
+  expect(chipRect.left).toBeGreaterThanOrEqual(lastTextRow.right);
 }
 
 describe("ComposerPromptEditor prediction overlay", () => {
@@ -352,7 +352,7 @@ describe("ComposerPromptEditor prediction overlay", () => {
       await mountPredictionEditor({ singleLine, prediction: twoRows });
 
       await expect.poll(() => ghostRows()).toBe(2);
-      expect(ghostParts().text.textContent).toBe(twoRows);
+      expect(overlay()?.textContent).toBe(`${twoRows}Tab`);
       expectChipAttachedToText();
       expect(field().getBoundingClientRect().height).toBeGreaterThanOrEqual(
         overlay()!.getBoundingClientRect().height - 0.5,
@@ -362,28 +362,33 @@ describe("ComposerPromptEditor prediction overlay", () => {
       );
     });
 
-    it.each([640])(
-      "ends a longer suggestion with an ellipsis on the third row at %ipx",
-      async (width) => {
-        const longSuggestion =
-          "ok go ahead with the first two steps, but leave the third out for now, I do not want to touch the production table until we have a backup. tell me when both are done so I can check, and also rerun the migration dry run against staging before you open the pull request for review please";
-        const mounted = await mountPredictionEditor(
-          { singleLine, prediction: longSuggestion },
-          { width },
-        );
+    it("wraps the last word with Tab when only the full text fits on one row", async () => {
+      await mountPredictionEditor({ singleLine, prediction });
+      const { box, chip } = ghostParts();
+      const line = box.querySelector("[data-prediction-line]")!;
+      box.style.width = `${Math.ceil(line.getBoundingClientRect().width - chip.getBoundingClientRect().width / 2)}px`;
 
-        await expect.poll(() => ghostRows()).toBe(3);
-        const shown = ghostParts().text.textContent ?? "";
-        expect(shown.endsWith("\u2026")).toBe(true);
-        expect(longSuggestion.startsWith(shown.slice(0, -1).trimEnd())).toBe(true);
-        expectChipAttachedToText();
-        expect(footer().getBoundingClientRect().top).toBeGreaterThanOrEqual(
-          overlay()!.getBoundingClientRect().bottom - 0.5,
-        );
-        // Screen readers and Tab still get the whole suggestion.
-        expect(mounted.editor.getAttribute("aria-placeholder")).toBe(longSuggestion);
-      },
-    );
+      await expect.poll(() => ghostRows()).toBe(2);
+      expect(overlay()?.textContent).toBe(`${prediction}Tab`);
+      expectChipAttachedToText();
+    });
+
+    it("shows more than three rows without shortening the suggestion", async () => {
+      const longSuggestion =
+        "ok go ahead with the first two steps, but leave the third out for now, I do not want to touch the production table until we have a backup. tell me when both are done so I can check, and also rerun the migration dry run against staging before you open the pull request for review please";
+      const mounted = await mountPredictionEditor(
+        { singleLine, prediction: longSuggestion },
+        { width: 480 },
+      );
+
+      await expect.poll(() => ghostRows()).toBeGreaterThan(3);
+      expect(overlay()?.textContent).toBe(`${longSuggestion}Tab`);
+      expectChipAttachedToText();
+      expect(footer().getBoundingClientRect().top).toBeGreaterThanOrEqual(
+        overlay()!.getBoundingClientRect().bottom - 0.5,
+      );
+      expect(mounted.editor.getAttribute("aria-placeholder")).toBe(longSuggestion);
+    });
   });
 });
 
