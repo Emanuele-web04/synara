@@ -350,6 +350,64 @@
   align-items: center;
   gap: var(--hb-gap-sm);
 }
+/* A run of hand-off lines folded into one marker (ThreadFolds' HandoffGroup): the hand-off
+   line's own look, "3 messages with [faces] 2 bots", the faces overlapping; it opens the lines. */
+.hb .handoff-group__faces {
+  display: inline-flex;
+  align-items: center;
+}
+.hb .handoff-group__face {
+  display: inline-flex;
+  border-radius: var(--hb-pill);
+  box-shadow: 0 0 0 1.5px var(--background);
+}
+.hb .handoff-group__face + .handoff-group__face {
+  margin-left: -5px;
+}
+/* The disclosure chevron in the main chat's "Worked for" tone. */
+.hb .turn-fold__chevron {
+  color: var(--color-text-foreground-tertiary);
+}
+
+/* A finished turn's steps folded before its reply (ThreadFolds' TurnFoldRow): one muted line,
+   "Worked for 29s · 5 steps", opening the steps as the main chat draws them; a failed step
+   shows under it while folded. */
+.hb .turn-fold__body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  width: 100%;
+}
+.hb .turn-fold__trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--hb-gap-xs);
+  align-self: flex-start;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  transition: color 0.2s ease-out;
+}
+.hb .turn-fold__trigger:hover {
+  color: var(--foreground);
+}
+.hb .turn-fold__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hb .turn-fold__steps {
+  padding-top: var(--hb-gap-sm);
+}
+@media (prefers-reduced-motion: reduce) {
+  .hb .turn-fold__trigger {
+    transition: none;
+  }
+}
 
 /* A hand-off's exchange over the thread (HandoffLine): the thread's own background, both bots
    in a capsule floating at the top, what they said in the chat's column (each bot's face by
@@ -885,6 +943,45 @@
   margin: 0;
   font-size: var(--app-font-size-ui-sm);
   color: var(--muted-foreground);
+}
+
+/* An answered approval or question (ResolvedInteractionRow): one muted line where its card was,
+   a chevron opening the card it was, read-only, under it. */
+.hb .resolved {
+  gap: 0;
+}
+.hb .resolved__line {
+  display: flex;
+  align-items: center;
+  gap: var(--hb-gap-xs);
+  max-width: 100%;
+  margin-left: calc(-1 * var(--hb-gap-xs));
+  padding: 2px var(--hb-gap-xs);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: var(--app-font-size-ui-sm);
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+.hb .resolved__line:hover {
+  color: var(--foreground);
+}
+.hb .resolved__line:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.hb .resolved__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hb .resolved__card {
+  padding-top: var(--hb-gap-sm);
 }
 
 /* The merge proof (ProofCard): the PR and what changed, the checklist, the answers. */

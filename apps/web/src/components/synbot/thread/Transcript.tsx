@@ -6,17 +6,28 @@
 //          the end, `followKey`), or jumps to the latest (the main chat's own round
 //          ScrollToBottomButton). Rules in transcriptFollow.ts. It says whether rows run under the
 //          top strip or the composer (`onEdges`), so the pane fades and blurs there only. Rows
-//          coming in above the reader leave them on the row they were reading.
+//          coming in above the reader leave them on the row they were reading, and a disclosure
+//          the reader opens or closes (anything with `aria-expanded`) keeps its trigger where it
+//          was clicked while it moves.
 // Layer: SynBot thread UI
 // Exports: Transcript, TranscriptEdges
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 
 import { useMediaQuery } from "~/hooks/useMediaQuery";
+import { DISCLOSURE_CLEANUP_BUFFER_MS, DISCLOSURE_TRANSITION_MS } from "~/lib/disclosureMotion";
 
 import { composerOverlayAffordanceBottomPx } from "../../chat/composerOverlay";
 import { ScrollToBottomButton } from "../../chat/ScrollToBottomButton";
 import {
+  afterDisclosure,
   afterScroll,
   initialFollow,
   shouldPin,
@@ -27,6 +38,8 @@ import {
 
 /** The jump's glide to the end. */
 const GLIDE_MS = 320;
+/** How long a toggled disclosure moves (its trigger is held in place meanwhile). */
+const HOLD_MS = DISCLOSURE_TRANSITION_MS + DISCLOSURE_CLEANUP_BUFFER_MS;
 
 export interface TranscriptEdges {
   /** Rows run under the top strip. */
@@ -101,6 +114,8 @@ export function Transcript({
   // The row at the top of the view and where it was: rows coming in above it move the list by
   // as much, so the reader stays on it.
   const anchor = useRef<{ row: Element; top: number } | null>(null);
+  // A disclosure the reader just toggled: its trigger stays where it was clicked until `until`.
+  const hold = useRef<{ trigger: Element; top: number; until: number } | null>(null);
 
   const measure = () => {
     const el = scroller.current;
@@ -134,10 +149,20 @@ export function Transcript({
     if (before && !follow.current.following) stopGlide();
     measure();
   };
-  /** Keeps the end in view while following (a jump's glide follows it on its own). */
+  /** Keeps the end in view while following (a jump's glide follows it on its own); a toggled
+   * disclosure's trigger stays put instead while it moves. */
   const pin = () => {
     const el = scroller.current;
     if (!el) return;
+    const held = hold.current;
+    if (held && performance.now() < held.until && held.trigger.isConnected) {
+      const moved = held.trigger.getBoundingClientRect().top - held.top;
+      if (Math.abs(moved) >= 0.5) el.scrollTop += moved;
+      follow.current = afterDisclosure(follow.current, metricsOf(el));
+      measure();
+      return;
+    }
+    hold.current = null;
     if (!jumping.current) {
       if (shouldPin(follow.current, metricsOf(el))) {
         el.scrollTop = el.scrollHeight;
@@ -177,6 +202,21 @@ export function Transcript({
     jumping.current = true;
     glide.current = requestAnimationFrame(step);
     measure();
+  };
+
+  /** A click on a disclosure's trigger (a folded turn, grouped hand-offs, a long bubble's Show
+   * more): hold it in place while what it opens or closes moves. */
+  const onClickCapture = (event: MouseEvent) => {
+    const el = scroller.current;
+    if (!el || !(event.target instanceof Element)) return;
+    const trigger = event.target.closest("[aria-expanded]");
+    if (!trigger || !el.contains(trigger)) return;
+    stopGlide();
+    hold.current = {
+      trigger,
+      top: trigger.getBoundingClientRect().top,
+      until: performance.now() + HOLD_MS,
+    };
   };
 
   useEffect(() => stopGlide, []);
@@ -221,7 +261,7 @@ export function Transcript({
 
   return (
     <div className="thread-frame" style={{ ["--thread-bottom" as string]: `${bottomInsetPx}px` }}>
-      <div className="thread" ref={scroller} onScroll={onScroll}>
+      <div className="thread" ref={scroller} onScroll={onScroll} onClickCapture={onClickCapture}>
         {children}
       </div>
       {/* The main chat's own button, above the composer as there. */}

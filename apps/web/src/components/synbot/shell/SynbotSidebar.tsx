@@ -1,11 +1,12 @@
 // FILE: SynbotSidebar.tsx
 // Purpose: HoloBot's sidebar in Synara's sidebar panel on the SynBot page (shell/Sidebar.tsx,
 //          PinnedTiles.tsx, ConversationRow.tsx and SidebarFoot.tsx): SynBot with its star and
-//          the pinned bots as tiles three to a row (an amber dot while one waits for the user, a
-//          blue one while it works, else Synara's unread dot while it has something unread);
-//          a row per other bot with its face, name, role chip and the time of its last activity
-//          over a status line (its last word, "Waiting for you", or its work) ending in the same
-//          dots. Rows waiting on the user sit first under "Needs you" (derived: a row returns to
+//          the pinned bots as tiles three to a row; a row per other bot with its face, name,
+//          role chip and the time of its last activity over a status line (its last word,
+//          "Waiting for you", or its work). Each face wears its status badge at its
+//          bottom-right corner (BotFaceBadge): Synara's running spinner while the bot works, an
+//          amber dot while it waits for the user, Synara's unread dot while it has something
+//          new, else SynBot's star on its tile. Rows waiting on the user sit first under "Needs you" (derived: a row returns to
 //          its place when the wait ends; a waiting tile keeps its place and its amber dot);
 //          "More unreads" floats at the foot
 //          while an unread row is out of view below. Bots on other connected computers sit with
@@ -56,7 +57,6 @@ import {
   SIDEBAR_ROW_FOCUS_CLASS_NAME,
   SIDEBAR_ROW_HOVER_CLASS_NAME,
   SIDEBAR_ROW_RADIUS_CLASS_NAME,
-  sidebarHoverRevealHideClassName,
 } from "~/sidebarRowStyles";
 import { useStore } from "~/store";
 import { latestBotActivityAt, latestBotPreview } from "~/synbot/botPreview.logic";
@@ -66,6 +66,7 @@ import {
   remoteSelection,
   sidebarBotOrder,
 } from "~/synbot/remoteBots.logic";
+import { botBadgeState, type BotBadgeState } from "~/synbot/botBadge.logic";
 import { isBotUnread, latestBotReplyAt } from "~/synbot/botUnread.logic";
 import {
   askToRemoveBot,
@@ -90,11 +91,9 @@ import { SidebarIconButton } from "../../SidebarIconButton";
 import { SidebarSectionLabel } from "../../SidebarListSection";
 import { SidebarMetaChipStack } from "../../SidebarMetaChip";
 import { SidebarPanelTitle } from "../../SidebarPanelTitle";
-import { SidebarUnreadCompletionGlyph } from "../../SidebarStatusTrailingGlyph";
 import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
 import { Skeleton } from "../../ui/skeleton";
-import { StatusDot } from "../../ui/status-chip";
 import { BotFace, botMood } from "../BotFace";
 import { useBotEditor } from "../editor/botEditorStore";
 import { CapsuleButton } from "../kit/controls";
@@ -102,6 +101,7 @@ import { Icon } from "../kit/Icon";
 import { useOpenBot } from "../synbotNav";
 import { useBotStatusLine } from "../useBotStatusLine";
 import { useBotUnread } from "../useBotUnread";
+import { BotFaceBadge } from "./BotFaceBadge";
 import "./shell.css";
 
 /** Placeholder rows while the bots load. */
@@ -338,16 +338,6 @@ type StatusTone = "attention" | "active" | "muted";
 const statusTone = (status: Bot["status"]): StatusTone =>
   status === "waiting" ? "attention" : status === "working" ? "active" : "muted";
 
-/** The dot beside a bot: amber while it waits for the user, blue while it works (kit tones). */
-function BotStatusDot({ tone }: { readonly tone: Exclude<StatusTone, "muted"> }) {
-  return (
-    <StatusDot
-      aria-hidden
-      className={tone === "attention" ? "bg-[var(--warning)]" : "bg-[var(--hb-tone-active-text)]"}
-    />
-  );
-}
-
 /** The computer a bot is on, when it is another one: the main sidebar's meta chip (a globe with
  * the computer's name as its tooltip, as remote chats show theirs). */
 function HostChip({ host }: { readonly host: string }) {
@@ -383,15 +373,12 @@ const ROW_BUTTON_CLASS_NAME = cn(
   SIDEBAR_ROW_FOCUS_CLASS_NAME,
 );
 
-/** Fades a resting dot while the row shows its "…" in the same place. */
-const HIDE_ON_ROW_HOVER_CLASS_NAME = sidebarHoverRevealHideClassName("thread-row");
-
 /** A waiting bot's status line: what it last said, when it said something. */
 const waitingLine = (t: ReturnType<typeof useTranslation>["t"], preview: string | null) =>
   preview ? t("synbot:waitingOnYouLine", { line: preview }) : t("synbot:status_waiting");
 
-/** A tile's look: the face (SynBot's with its star), the name, the dot, and the computer it is
- * on when that is another one. */
+/** A tile's look: the face with its badge (SynBot's star when it has no status), the name, and
+ * the computer it is on when that is another one. */
 function TileView({
   bot,
   selected,
@@ -431,21 +418,12 @@ function TileView({
         onClick={onOpen}
         onContextMenu={onContextMenu}
       >
-        <span className="tile__mascot">
-          <BotFace bot={bot} size="tile" mood={botMood(bot.status)} />
-          {bot.kind === "main" ? (
-            <span className="tile__star" aria-hidden>
-              <Icon name="star" size="xs" />
-            </span>
-          ) : null}
-        </span>
+        <BotFaceBadge
+          face={<BotFace bot={bot} size="tile" mood={botMood(bot.status)} />}
+          state={botBadgeState({ status: bot.status, unread, star: bot.kind === "main" })}
+        />
         <span className="tile__name">
           <span className="tile__label">{bot.name}</span>
-          {waiting || busy ? (
-            <BotStatusDot tone={waiting ? "attention" : "active"} />
-          ) : unread ? (
-            <SidebarUnreadCompletionGlyph label={t("synbot:unread")} />
-          ) : null}
         </span>
         {host ? (
           <span className="tile__host">
@@ -480,7 +458,7 @@ function Tile({
   );
 }
 
-/** A tile's "…" sits in its top corner; a row's on its right, over the dot it hides. */
+/** A tile's "…" sits in its top corner; a row's on its right. */
 const TILE_MORE_CLASS_NAME = "top-1 right-1 bottom-auto my-0";
 const ROW_MORE_CLASS_NAME = "right-2";
 
@@ -534,6 +512,7 @@ function ConversationRow({
   host,
   status,
   tone,
+  badge,
   unread,
   selected,
   more,
@@ -551,6 +530,8 @@ function ConversationRow({
   readonly host?: string | undefined;
   readonly status: string;
   readonly tone: StatusTone;
+  /** The badge on the face (botBadge.logic.ts). */
+  readonly badge: BotBadgeState | null;
   /** Something new since the user last read the chat (or they marked it unread). */
   readonly unread: boolean;
   readonly selected: boolean;
@@ -558,7 +539,6 @@ function ConversationRow({
   readonly onSelect: () => void;
   readonly onContextMenu?: ((event: MouseEvent<HTMLButtonElement>) => void) | undefined;
 }) {
-  const { t } = useTranslation();
   return (
     <div
       className={rowFrameClassName(selected)}
@@ -578,7 +558,7 @@ function ConversationRow({
         onClick={onSelect}
         onContextMenu={onContextMenu}
       >
-        {face}
+        <BotFaceBadge face={face} state={badge} />
         <span className={ROW_TEXT_CLASS_NAME}>
           <span className="flex min-w-0 items-center gap-1">
             {/* The name keeps its width (up to 75% of the line); the role chip gives way first. */}
@@ -589,29 +569,19 @@ function ConversationRow({
             {host ? <HostChip host={host} /> : null}
             {activityAt ? <ActivityTime at={activityAt} now={now} /> : null}
           </span>
-          {/* The last word alone (HoloBot's list); a dot on the right only when the bot is
-              working or waiting for you, else Synara's unread dot when it has news. */}
+          {/* The last word alone (HoloBot's list); the face's badge says whether the bot is
+              working, waiting for you or has news. */}
           <span
             className={cn(
               "flex min-w-0 items-center gap-2 text-ui-sm",
-              // Waiting for you: amber text dark enough to read on the sidebar (the dot keeps
-              // the bright amber).
+              // Waiting for you: amber text dark enough to read on the sidebar (the face's badge
+              // keeps the bright amber).
               tone === "attention"
                 ? "text-[var(--hb-tone-attention-text)]"
                 : "text-muted-foreground",
             )}
           >
             <span className="min-w-0 flex-1 truncate">{status}</span>
-            {tone !== "muted" ? (
-              <span className={cn("flex", HIDE_ON_ROW_HOVER_CLASS_NAME)}>
-                <BotStatusDot tone={tone} />
-              </span>
-            ) : unread ? (
-              <SidebarUnreadCompletionGlyph
-                className={HIDE_ON_ROW_HOVER_CLASS_NAME}
-                label={t("synbot:unread")}
-              />
-            ) : null}
           </span>
         </span>
       </button>
@@ -659,6 +629,7 @@ const BotRow = memo(function BotRow({
       now={now}
       status={status}
       tone={statusTone(bot.status)}
+      badge={botBadgeState({ status: bot.status, unread })}
       unread={unread}
       selected={selected}
       onSelect={() => openBot(bot)}
@@ -818,6 +789,7 @@ function RemoteBotRow({
       host={entry.host}
       status={status}
       tone={statusTone(bot.status)}
+      badge={botBadgeState({ status: bot.status, unread: bot.unread })}
       unread={bot.unread}
       selected={selected}
       onSelect={() => openRemoteBot(entry)}

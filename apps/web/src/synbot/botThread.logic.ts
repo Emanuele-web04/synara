@@ -3,7 +3,8 @@
 //          engine/view/thread.ts + thread/fold.ts), built from Synara's timeline entries: a date
 //          separator at the start, after an hour's gap and on a new day; messages grouped by side
 //          within five minutes; SynBot cards, hand-offs received and task cards among them; worker
-//          status rows; failed turns. Each Hub task of the bot shows once, as a card at the place
+//          status rows; failed turns; approvals and questions already answered, collapsed where
+//          their card was. Each Hub task of the bot shows once, as a card at the place
 //          of its latest activity. Tool rows stay out (the typing row says what the bot is
 //          doing); SILENT replies and automation check-ins never show, and neither does a
 //          delegation's internal prompt (its brief stands in). Also where a hand-off stands once
@@ -26,6 +27,7 @@ import {
 } from "@synara/shared/coordinatorCheckin";
 
 import type { ChatMessage } from "../types";
+import type { ResolvedInteraction } from "./resolvedInteractions.logic";
 import type { TimelineEntry, WorkLogEntry, WorkLogSynbotNotice } from "../workLog";
 
 /** A separator follows an hour's silence and opens each new day. */
@@ -66,7 +68,15 @@ export type BotThreadRow =
   /** A turn that failed (or paused at a usage limit), with its recovery. */
   | { readonly kind: "failure"; readonly key: string; readonly entry: WorkLogEntry }
   /** One Hub task of this bot, as a card. */
-  | { readonly kind: "task"; readonly key: string; readonly task: HubWorkItem };
+  | { readonly kind: "task"; readonly key: string; readonly task: HubWorkItem }
+  /** An approval or question the user answered (or that expired), collapsed where its card
+   * was (`at`: when it was asked). */
+  | {
+      readonly kind: "resolved";
+      readonly key: string;
+      readonly at: string;
+      readonly interaction: ResolvedInteraction;
+    };
 
 type Content = Exclude<BotThreadRow, { kind: "separator" }>;
 type Placed = { readonly row: Content; readonly at: number; readonly iso: string };
@@ -135,6 +145,8 @@ export function buildBotThreadRows(input: {
   readonly entries: readonly TimelineEntry[];
   readonly tasks: readonly HubWorkItem[];
   readonly briefOf?: (delegationId: string) => string | null;
+  /** The thread's answered approvals and questions (resolvedInteractions.logic.ts). */
+  readonly resolved?: readonly ResolvedInteraction[];
 }): BotThreadRow[] {
   const tasksByWorker = new Map<string, HubWorkItem>();
   for (const task of input.tasks) {
@@ -233,13 +245,23 @@ export function buildBotThreadRows(input: {
     // Tool and reasoning rows stay out of a bot's thread.
   }
 
-  // Task cards join at their place; ties go after what is already there.
-  const tasks = input.tasks
-    .map((task) => ({
+  // Task cards and answered asks join at their place; ties go after what is already there.
+  const tasks: Placed[] = [
+    ...input.tasks.map((task) => ({
       row: { kind: "task", key: `task:${task.id}`, task } as const,
       ...(taskAt.get(task.id) ?? { at: 0, iso: task.createdAt }),
-    }))
-    .toSorted((left, right) => left.at - right.at);
+    })),
+    ...(input.resolved ?? []).map((interaction) => ({
+      row: {
+        kind: "resolved",
+        key: `resolved:${interaction.kind}:${interaction.key}`,
+        at: interaction.at,
+        interaction,
+      } as const,
+      at: parse(interaction.at, 0),
+      iso: interaction.at,
+    })),
+  ].toSorted((left, right) => left.at - right.at);
   const merged: Placed[] = [];
   let taskIndex = 0;
   for (const item of placed) {

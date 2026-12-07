@@ -1,4 +1,10 @@
-import { MessageId, ThreadId, TurnId, type HubWorkItem } from "@synara/contracts";
+import {
+  ApprovalRequestId,
+  MessageId,
+  ThreadId,
+  TurnId,
+  type HubWorkItem,
+} from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
 import type { ChatMessage } from "../types";
@@ -12,6 +18,7 @@ import {
   workingAfterReply,
   replyStreaming,
 } from "./botThread.logic";
+import type { ResolvedInteraction } from "./resolvedInteractions.logic";
 import { makeBotTask } from "./synbotTestFixtures";
 
 const at = (minutes: number) => new Date(Date.UTC(2026, 10, 5, 9, minutes)).toISOString();
@@ -214,6 +221,32 @@ describe("buildBotThreadRows", () => {
       tasks: [task({ createdAt: at(3) })],
     });
     expect(rows.map((row) => row.key)).toEqual(["sep:msg:u1", "msg:u1", "task:w1", "msg:a1"]);
+  });
+
+  it("places an answered ask where it was asked, a new group after it", () => {
+    const resolved: ResolvedInteraction = {
+      kind: "approval",
+      key: "a1",
+      at: at(2),
+      approval: {
+        requestId: ApprovalRequestId.makeUnsafe("a1"),
+        requestKind: "command",
+        createdAt: at(2),
+      },
+      outcome: "allowed",
+    };
+    const rows = buildBotThreadRows({
+      entries: [
+        message("u1", "user", 0),
+        message("a1", "assistant", 1),
+        message("a2", "assistant", 3),
+      ],
+      tasks: [],
+      resolved: [resolved],
+    });
+    expect(
+      rows.map((row) => (row.kind === "message" ? `${row.key}:${row.groupStart}` : row.key)),
+    ).toEqual(["sep:msg:u1", "msg:u1:true", "msg:a1:true", "resolved:approval:a1", "msg:a2:true"]);
   });
 });
 

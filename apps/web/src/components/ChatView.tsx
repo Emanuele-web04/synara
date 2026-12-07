@@ -7445,6 +7445,8 @@ export default function ChatView({
                       onContinueFailedTurn: onResumeTurn,
                       onChangeRecoveryModel: handleOpenRecoveryModelPicker,
                       onExpandImage: onExpandTimelineImage,
+                      workLogEntries,
+                      turnTimingByTurnId,
                       pendingApprovals,
                       respondingRequestKeys,
                       onRespondToApproval,

@@ -15,7 +15,7 @@ function rowTime(row: BotThreadRow, entryAt: ReadonlyMap<string, string>): numbe
   const iso =
     row.kind === "message"
       ? row.message.createdAt
-      : row.kind === "from"
+      : row.kind === "from" || row.kind === "resolved"
         ? row.at
         : row.kind === "failure" || row.kind === "system"
           ? row.entry.createdAt

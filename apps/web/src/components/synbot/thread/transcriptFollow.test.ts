@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   FAR,
   TAIL_SLACK,
+  afterDisclosure,
   afterScroll,
   initialFollow,
   shouldPin,
@@ -58,5 +59,17 @@ describe("transcript follow-tail", () => {
     // Between TAIL_SLACK and FAR: stays shown once shown, not shown otherwise.
     expect(showsLatest(state, at(1500 - FAR + 10), true)).toBe(true);
     expect(showsLatest(state, at(1500 - FAR + 10), false)).toBe(false);
+  });
+
+  it("leaves the tail when a disclosure opened at the end grows past it, not before", () => {
+    const following: FollowState = { following: true, lastTop: 1500 };
+    // Opened under its trigger: the content grew, the list did not move.
+    expect(afterDisclosure(following, at(1500, 2000 + TAIL_SLACK - 1)).following).toBe(true);
+    expect(afterDisclosure(following, at(1500, 2400))).toEqual({
+      following: false,
+      lastTop: 1500,
+    });
+    // A detached reader stays detached.
+    expect(afterDisclosure({ following: false, lastTop: 200 }, end()).following).toBe(false);
   });
 });

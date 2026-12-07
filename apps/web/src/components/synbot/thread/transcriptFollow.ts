@@ -6,8 +6,10 @@
 //          to the end) or an explicit jump (Send, the round "latest" button) follows again. Rows
 //          growing, work, reconnects and pending approvals never re-arm a detached reader.
 // Layer: SynBot thread view logic (pure)
+//          A disclosure the reader opens or closes (a folded turn, grouped hand-offs) grows or
+//          shrinks under its trigger without moving the list to the end.
 // Exports: TAIL_SLACK, FAR, ScrollMetrics, FollowState, initialFollow, afterScroll,
-//          shouldPin, showsLatest
+//          afterDisclosure, shouldPin, showsLatest
 
 /** Within this many pixels of the end counts as at the end. */
 export const TAIL_SLACK = 48;
@@ -41,6 +43,13 @@ export function afterScroll(state: FollowState, metrics: ScrollMetrics): FollowS
   }
   if (rest < TAIL_SLACK) return { following: true, lastTop: metrics.scrollTop };
   return { following: state.following, lastTop: metrics.scrollTop };
+}
+
+/** A disclosure the reader toggled changed the content's size: the list stays put (its trigger
+ * where it was clicked) and keeps following only while the end is still in view. Opening one
+ * at the end leaves the tail as reading up would. */
+export function afterDisclosure(state: FollowState, metrics: ScrollMetrics): FollowState {
+  return { following: state.following && below(metrics) < TAIL_SLACK, lastTop: metrics.scrollTop };
 }
 
 /** Content changed size: pin to the end only while following and the reader did not just

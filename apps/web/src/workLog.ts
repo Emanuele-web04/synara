@@ -2110,14 +2110,15 @@ export function parseUserInputQuestions(
 
 // Answers arrive keyed by question id (Codex, Synara UI) or by question text
 // (Claude's AskUserQuestion), as a string, a list, or `{ answers: [...] }`.
-function formatUserInputAnswer(
+// Each answer comes back as its option's label (a typed answer as written).
+export function userInputAnswerLabels(
   answers: Record<string, unknown> | null,
   question: UserInputQuestion,
-): string | null {
+): string[] {
   const value = answers?.[question.id] ?? answers?.[question.question];
   if (value == null && question.customAnswerId) {
     const custom = answers?.[question.customAnswerId];
-    if (typeof custom === "string") return custom.trim() || null;
+    if (typeof custom === "string") return custom.trim() ? [custom.trim()] : [];
   }
   const parts =
     typeof value === "string"
@@ -2127,11 +2128,17 @@ function formatUserInputAnswer(
         : Array.isArray(asRecord(value)?.answers)
           ? (asRecord(value)!.answers as unknown[])
           : [];
-  const text = parts
+  return parts
     .filter((part): part is string => typeof part === "string")
     .map((part) => (question.options.find((option) => option.value === part)?.label ?? part).trim())
-    .filter((part) => part.length > 0)
-    .join(", ");
+    .filter((part) => part.length > 0);
+}
+
+function formatUserInputAnswer(
+  answers: Record<string, unknown> | null,
+  question: UserInputQuestion,
+): string | null {
+  const text = userInputAnswerLabels(answers, question).join(", ");
   return text.length > 0 ? text : null;
 }
 

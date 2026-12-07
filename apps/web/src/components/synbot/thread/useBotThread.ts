@@ -2,8 +2,8 @@
 // Purpose: What a bot's thread on the SynBot page reads from Synara: the thread (its detail
 //          subscribed while it shows), its rows (botThread.logic.ts over Synara's timeline
 //          entries and the bot's Hub tasks), whether the bot is
-//          answering, what it is doing and since when, and when each activity happened (by its
-//          entry id: a SynBot card's time).
+//          answering, what it is doing and since when (and which turn runs: its steps are not
+//          folded yet), and when each activity happened (by its entry id: a SynBot card's time).
 //          An automation check-in runs quietly: its SILENT reply never shows, so no typing row.
 //          Sending, stopping and the queue are Synara's composer's (ChatView).
 // Layer: SynBot thread hooks
@@ -27,6 +27,8 @@ import { delegationBrief } from "~/synbot/synbotState.logic";
 import { useSynbotStore } from "~/synbot/synbotStore";
 import { retainThreadDetailSubscription } from "~/threadDetailSubscriptionRetention";
 import { deriveTimelineEntries, deriveWorkLogEntries } from "~/workLog";
+
+import { useResolvedInteractions } from "./useResolvedInteractions";
 
 const EMPTY_TASKS: readonly HubWorkItem[] = [];
 
@@ -70,14 +72,17 @@ export function useBotThread(bot: Bot) {
     }
     return times;
   }, [entries]);
+  // Answered approvals and questions, collapsed where their card was.
+  const resolved = useResolvedInteractions(thread);
   const rows: BotThreadRow[] = useMemo(
     () =>
       buildBotThreadRows({
         entries,
         tasks,
         briefOf: (id) => delegationBrief(delegations, id),
+        resolved,
       }),
-    [delegations, entries, tasks],
+    [delegations, entries, tasks, resolved],
   );
 
   const phase = derivePhase(thread?.session ?? null);
@@ -91,7 +96,9 @@ export function useBotThread(bot: Bot) {
   const startedAt = answering
     ? deriveActiveWorkStartedAt(thread?.latestTurn ?? null, thread?.session ?? null, null)
     : null;
-  return { threadId, rows, entryAt, answering, step, startedAt };
+  // The turn running now: its steps are the typing row's, not folded yet.
+  const liveTurnId = running ? activeTurnId : null;
+  return { threadId, rows, entryAt, answering, step, startedAt, liveTurnId };
 }
 
 export type BotThread = ReturnType<typeof useBotThread>;

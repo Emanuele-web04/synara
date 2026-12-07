@@ -134,22 +134,34 @@
   gap: var(--hb-gap-sm);
   padding: var(--hb-gap) 0 var(--hb-gap-sm);
 }
-.hb .tile__mascot {
+/* A bot's face with its status badge at the bottom-right corner (BotFaceBadge): a small disc
+   cut out of the sidebar around Synara's running spinner, the amber waiting dot or the unread
+   dot; SynBot's star on its tile is the larger amber badge. */
+.hb .bot-face-badge {
   position: relative;
   display: flex;
+  flex-shrink: 0;
 }
-.hb .tile__star {
+.hb .bot-face-badge__badge {
   position: absolute;
-  right: calc(-1 * var(--hb-gap-xs));
-  bottom: calc(-1 * var(--hb-gap-xs));
+  right: -3px;
+  bottom: -3px;
   display: flex;
   align-items: center;
   justify-content: center;
+  padding: 2px;
+  border-radius: var(--hb-pill);
+  background: var(--sidebar, var(--background));
+  line-height: 0;
+}
+.hb .bot-face-badge__badge[data-state="star"] {
+  right: calc(-1 * var(--hb-gap-xs));
+  bottom: calc(-1 * var(--hb-gap-xs));
   width: var(--hb-badge);
   height: var(--hb-badge);
+  padding: 0;
   box-sizing: border-box;
   border: 2px solid var(--sidebar, var(--background));
-  border-radius: var(--hb-pill);
   background: var(--warning);
   color: var(--color-neutral-900);
 }

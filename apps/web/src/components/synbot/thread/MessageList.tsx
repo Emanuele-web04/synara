@@ -7,8 +7,10 @@
 //          picks one of five quick emoji; the user's emoji sit under the bubble with the bot's,
 //          and a tap on one takes it back), SynBot cards, task cards, hand-offs as quiet
 //          "Messaged" / "Message from" lines that open the exchange (their Start / Not now under
-//          the line), worker notices as in Synara's own
-//          transcript, failed turns with Continue; at the end the pending approval and question
+//          the line; a run of them folds into one "3 messages with 2 bots" marker, never one
+//          that waits for the user), a finished turn's steps folded into one "Worked for 29s ·
+//          5 steps" line before its reply (failed steps stay in view), worker notices as in
+//          Synara's own transcript, failed turns with Continue; at the end the pending approval and question
 //          cards (ChatView's own pending interactions), then the typing row (three dots and what
 //          the bot is doing) while it answers. A "New" divider sits before the first row the
 //          bot added since the user last read the chat (placed when the chat opens; it stays
@@ -36,11 +38,13 @@ import { reactionKey } from "~/synbot/synbotState.logic";
 import { useSynbotStore } from "~/synbot/synbotStore";
 import { formatDayAwareTimestamp } from "~/timestampFormat";
 import type { ChatAttachment, ChatMessage } from "~/types";
+import type { WorkLogSynbotNotice } from "~/workLog";
 
 import { BotFace } from "../BotFace";
 import { useOpenTask } from "../synbotNav";
 import { bubbleInk } from "./bubbleInk";
 import { messageExtras, type ReplyView } from "./messageExtras";
+import { groupHandoffs, handoffMarkOf } from "./handoffGroups";
 import { newDividerRowKey } from "./newDivider";
 import { replyTo } from "./replyStore";
 import { ChatText } from "./ChatText";
@@ -48,6 +52,9 @@ import { ApprovalCard, QuestionCard } from "./PendingCards";
 import type { HandoffStart } from "./HandoffLine";
 import { MessageFromRow, SynbotCard, delegationStartCard, isLineCard } from "./SynbotCards";
 import { TaskCard } from "./TaskCard";
+import { ResolvedInteractionRow } from "./ResolvedInteractionRow";
+import { HandoffGroup, TurnFoldRow } from "./ThreadFolds";
+import { turnFoldsByRowKey } from "./turnFolds";
 import { Typing } from "./Typing";
 import { Transcript, type TranscriptEdges } from "./Transcript";
 import { useBotThread, type BotThread } from "./useBotThread";
@@ -445,6 +452,8 @@ const Row = memo(function Row({
           <TaskCard task={row.task} bot={bot} />
         </div>
       );
+    case "resolved":
+      return <ResolvedInteractionRow interaction={row.interaction} />;
     case "message": {
       const spacing = row.groupStart ? "row row--group" : "row";
       const messageId = row.message.id;
@@ -639,7 +648,7 @@ export function MessageList({
   readonly bannerTarget: HTMLElement | null;
   readonly onEdges: (edges: TranscriptEdges) => void;
 }) {
-  const { rows, entryAt, answering, step, startedAt, threadId } = useBotThread(bot);
+  const { rows, entryAt, answering, step, startedAt, threadId, liveTurnId } = useBotThread(bot);
   // The user's bubbles take the bot's accent, in SynBot's own thread too.
   const tint = bot.mascot.color;
   const approval = slot.pendingApprovals[0] ?? null;
@@ -669,6 +678,39 @@ export function MessageList({
   const arrived = useArrivedRows(threadId, rows, hydrated);
   const hidden = (key: string) => mergedCardKeys.has(key) || extras.reactionRowKeys.has(key);
   const newKey = useNewDividerKey({ threadId, readAtOnOpen, rows, entryAt, hydrated, hidden });
+  // A finished turn's steps, folded before its reply (ChatView's own work log and turn clocks).
+  const { workLogEntries, turnTimingByTurnId } = slot;
+  const folds = useMemo(
+    () =>
+      turnFoldsByRowKey({
+        rows,
+        workEntries: workLogEntries,
+        timings: turnTimingByTurnId,
+        liveTurnId,
+        hidden: (key) => mergedCardKeys.has(key) || extras.reactionRowKeys.has(key),
+      }),
+    [rows, workLogEntries, turnTimingByTurnId, liveTurnId, mergedCardKeys, extras],
+  );
+  // Runs of hand-off lines, folded into one marker (never a line that needs the user).
+  const delegations = useSynbotStore((store) => store.data.delegations);
+  const segments = useMemo(() => {
+    const drawn = rows.filter(
+      (row) => !mergedCardKeys.has(row.key) && !extras.reactionRowKeys.has(row.key),
+    );
+    const context = {
+      delegationOf: (id: string) => delegations.find((delegation) => delegation.id === id) ?? null,
+      startOf: (id: string) => starts.get(id) ?? null,
+      startCardOf: (notice: WorkLogSynbotNotice) => {
+        const card = delegationStartCard(notice);
+        return card?.delegationId ? { delegationId: card.delegationId } : null;
+      },
+    };
+    return groupHandoffs(
+      drawn,
+      (row) => handoffMarkOf(row, context),
+      (key) => key === newKey,
+    );
+  }, [rows, mergedCardKeys, extras, delegations, starts, newKey]);
   // A failed turn already drawn in the rows carries the error: no second banner for it.
   const errorInRows =
     slot.threadError !== null &&
@@ -687,12 +729,44 @@ export function MessageList({
           bannerTarget,
         )
       : null;
+  /** One drawn row (it animates in when it arrived after the thread loaded). */
+  const renderRow = (row: BotThreadRow) => {
+    const messageId = row.kind === "message" ? row.message.id : null;
+    const start = row.kind === "from" ? (starts.get(row.delegationId) ?? null) : null;
+    const drawn = (
+      <Row
+        key={row.key}
+        row={row}
+        bot={bot}
+        thread={threadId}
+        tint={tint}
+        start={start}
+        recovery={recovery}
+        reply={messageId ? (extras.replies.get(messageId) ?? null) : null}
+        botReactions={messageId ? (extras.botReactions.get(messageId) ?? null) : null}
+        yourReactions={
+          messageId ? (reactions[reactionKey(threadId, messageId)] ?? NO_EMOJI) : NO_EMOJI
+        }
+        onReact={canReact ? onReact : null}
+        onExpandImage={slot.onExpandImage}
+      />
+    );
+    const side = row.kind === "message" && row.message.role === "user" ? "user" : "bot";
+    const shown = arrived(row.key) ? (
+      <div key={row.key} className={`arrive arrive--${side}`}>
+        {drawn}
+      </div>
+    ) : (
+      drawn
+    );
+    return shown;
+  };
   return (
     <>
       {banner}
       <Transcript
         opens={threadId}
-        watch={[rows, answering, step, approval, asking, hydrated]}
+        watch={[rows, answering, step, approval, asking, hydrated, folds, segments]}
         followKey={newestUserMessageId(rows)}
         bottomInsetPx={slot.contentInsetBottomPx}
         onEdges={onEdges}
@@ -709,37 +783,34 @@ export function MessageList({
             </div>
           )
         ) : null}
-        {rows.flatMap((row) => {
-          if (hidden(row.key)) return [];
-          const messageId = row.kind === "message" ? row.message.id : null;
-          const start = row.kind === "from" ? (starts.get(row.delegationId) ?? null) : null;
-          const drawn = (
-            <Row
-              key={row.key}
-              row={row}
-              bot={bot}
-              thread={threadId}
-              tint={tint}
-              start={start}
-              recovery={recovery}
-              reply={messageId ? (extras.replies.get(messageId) ?? null) : null}
-              botReactions={messageId ? (extras.botReactions.get(messageId) ?? null) : null}
-              yourReactions={
-                messageId ? (reactions[reactionKey(threadId, messageId)] ?? NO_EMOJI) : NO_EMOJI
-              }
-              onReact={canReact ? onReact : null}
-              onExpandImage={slot.onExpandImage}
-            />
-          );
-          const side = row.kind === "message" && row.message.role === "user" ? "user" : "bot";
-          const shown = arrived(row.key) ? (
-            <div key={row.key} className={`arrive arrive--${side}`}>
-              {drawn}
-            </div>
-          ) : (
-            drawn
-          );
-          return row.key === newKey ? [<NewDivider key="new-divider" />, shown] : [shown];
+        {segments.flatMap((segment): ReactNode[] => {
+          if (segment.kind === "group") {
+            const marker = (
+              <HandoffGroup key={segment.key} count={segment.items.length} botIds={segment.botIds}>
+                {segment.items.map(renderRow)}
+              </HandoffGroup>
+            );
+            // A run starts at the "New" divider's row, never past it.
+            return segment.items[0]!.key === newKey
+              ? [<NewDivider key="new-divider" />, marker]
+              : [marker];
+          }
+          const row = segment.item;
+          const fold = folds.get(row.key);
+          const shown: ReactNode[] = [];
+          if (row.key === newKey) shown.push(<NewDivider key="new-divider" />);
+          if (fold) {
+            shown.push(
+              <TurnFoldRow
+                key={fold.key}
+                fold={fold}
+                threadId={threadId}
+                onExpandImage={slot.onExpandImage}
+              />,
+            );
+          }
+          shown.push(renderRow(row));
+          return shown;
         })}
         {approval ? (
           <BotCardRow>
