@@ -1,6 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
-import { findReleaseCiRun, hasVerifiedReleaseCi } from "./lib/release-ci-reuse.ts";
+import {
+  commitProvesCodeChanges,
+  findReleaseCiRun,
+  hasVerifiedReleaseCi,
+} from "./lib/release-ci-reuse.ts";
 
 function readGithubApi(path: string): unknown {
   return JSON.parse(
@@ -28,6 +32,13 @@ if (/^[a-f0-9]{40}$/.test(sourceCommit) && /^[\w.-]+\/[\w.-]+$/.test(repository)
       // A rerun or newer run may have started while its job evidence was read.
       // Refreshed run metadata must still match every job's run and attempt.
       green = hasVerifiedReleaseCi(readGithubApi(runsPath), sourceCommit, jobs);
+      if (green) {
+        // A docs-only run reports every job as success without executing a
+        // single validation step, so it cannot stand in for the release gates.
+        green = commitProvesCodeChanges(
+          readGithubApi(`repos/${repository}/commits/${sourceCommit}`),
+        );
+      }
     }
   } catch {
     // An unavailable API or malformed response must run the release gates.
