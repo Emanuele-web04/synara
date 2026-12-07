@@ -52,6 +52,7 @@ import { AppSnapWelcomeDialog } from "../components/AppSnapWelcomeDialog";
 import { BetaWelcomeDialog } from "../components/BetaWelcomeDialog";
 import { useOnboarding } from "../onboarding/useOnboarding";
 import { ProjectImportAnnouncementDialog } from "../projectImport/ProjectImportAnnouncementDialog";
+import { RemoteAnnouncementDialog } from "../remoteAnnouncements/RemoteAnnouncementDialog";
 import { ConnectionLaunchAnnouncements } from "../components/hosts/IosBetaAnnouncement";
 import { ProductAnalyticsAnnouncement } from "../components/ProductAnalyticsAnnouncement";
 import { useProjectImportDialogStore } from "../projectImport/projectImportDialogStore";
@@ -448,6 +449,7 @@ function RootRouteView() {
               <ProjectImportAnnouncementDialog />
               <ProductAnalyticsAnnouncement />
               <ConnectionLaunchAnnouncements />
+              <RemoteAnnouncementDialog />
             </>
           )}
           <GlobalProjectImportDialog />
