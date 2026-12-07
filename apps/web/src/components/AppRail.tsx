@@ -19,16 +19,6 @@ import { TasksCoachmark } from "./OneTimeCoachmark";
 import type { RailItemId } from "~/appRail.logic";
 import { useEditorRailStore, type EditorRailItem } from "~/editorRailStore";
 import { createCentralIconComponent } from "~/lib/central-icons";
-import {
-  CanvasIcon,
-  ClockIcon,
-  CodeReviewIcon,
-  FoldersIcon,
-  HomeIcon,
-  HubIcon,
-  InboxIcon,
-  TasksIcon,
-} from "~/lib/icons";
 import { projectAppearanceKey, type ProjectAppearance } from "~/lib/projectAppearance";
 import { cn } from "~/lib/utils";
 import {
@@ -84,43 +74,22 @@ export function railProjectGlyphs(
   return glyphs;
 }
 
-/** A rail item whose glyph has no solid twin: the same icon at rest and while active. */
-const sameGlyphs = (glyph: RailGlyph): AppRailGlyphs => ({ idle: glyph, active: glyph });
-
-/** Hugeicons rail items: the same stroke glyph at rest and active. */
-type HugeiconRailItemId =
-  | "home"
-  | "canvas"
-  | "inbox"
-  | "pullRequests"
-  | "automations"
-  | "tasks"
-  | "spaces"
-  | "studio";
-const RAIL_HUGEICON_GLYPHS: Record<HugeiconRailItemId, AppRailGlyphs> = {
-  home: sameGlyphs(HomeIcon),
-  canvas: sameGlyphs(CanvasIcon),
-  inbox: sameGlyphs(InboxIcon),
-  pullRequests: sameGlyphs(CodeReviewIcon),
-  automations: sameGlyphs(ClockIcon),
-  tasks: sameGlyphs(TasksIcon),
-  spaces: sameGlyphs(FoldersIcon),
-  // Hubs (stored id "studio"): the Hugeicons `dashboard-circle` circles.
-  studio: sameGlyphs(HubIcon),
-};
-
-/** Central glyphs matching the Codex rail for the remaining fixed rail items. */
-const RAIL_ITEM_GLYPH_NAMES: Record<Exclude<RailItemId, HugeiconRailItemId>, string> = {
+/** Central glyphs matching the Codex rail for every fixed rail item. */
+const RAIL_ITEM_GLYPH_NAMES: Record<RailItemId, string> = {
+  home: "home",
+  canvas: "color-palette",
+  inbox: "inbox-empty",
+  pullRequests: "pull-request",
+  automations: "clock",
+  tasks: "tasks",
+  spaces: "folders",
+  // Hubs (stored id "studio"): the app-grid glyph.
+  studio: "apps",
   kanban: "columns-3-wide",
   settings: "settings-gear-4",
 };
 
-function isHugeiconRailItem(id: RailItemId): id is HugeiconRailItemId {
-  return id in RAIL_HUGEICON_GLYPHS;
-}
-
 export function railItemGlyphs(id: RailItemId): AppRailGlyphs {
-  if (isHugeiconRailItem(id)) return RAIL_HUGEICON_GLYPHS[id];
   return railCentralGlyphs(RAIL_ITEM_GLYPH_NAMES[id]);
 }
 
@@ -227,7 +196,7 @@ function AppRailButton({ item }: { item: AppRailItem }) {
 function editorRailItem(item: EditorRailItem): AppRailItem {
   return {
     id: `editor:${item.id}`,
-    glyphs: sameGlyphs(item.glyph),
+    glyphs: { idle: item.glyph, active: item.glyph },
     label: item.label,
     badge: null,
     active: item.active,

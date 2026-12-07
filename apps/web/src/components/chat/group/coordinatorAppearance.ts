@@ -1,8 +1,8 @@
 // FILE: coordinatorAppearance.ts
 // Purpose: Fixed icon and color sets for the group coordinator identity, plus the
 //          resolver that maps stored config keys to a renderable icon + classes.
-//          Unknown or cleared keys fall back to the Hubs glyph (the rail's Hugeicons
-//          `dashboard-circle`) and inherited text color so old/partial configs always render.
+//          Unknown or cleared keys fall back to the `dashboard-circle` Hub glyph and
+//          inherited text color so old/partial configs always render.
 // Layer: Web logic
 
 import {
