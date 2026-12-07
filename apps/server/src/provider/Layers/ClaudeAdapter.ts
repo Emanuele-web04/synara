@@ -8404,6 +8404,13 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
     > = (threadId) =>
       Effect.gen(function* () {
         const context = yield* requireSession(threadId);
+        // A brand-new session with no resumed native session, no prior turns,
+        // and no SessionStart cache metadata has no prompt cache to inspect.
+        // Skipping `getContextUsage` avoids blocking the first turn on the CLI
+        // init + MCP handshake roundtrip.
+        if (!context.resumeSessionId && context.turns.length === 0 && !context.cacheObservation) {
+          return undefined;
+        }
         // This control request initializes the native protocol but does not
         // deliver a user prompt. Older runtimes may omit SessionStart metadata.
         const usage = yield* readClaudeContextUsage(context);
@@ -8650,17 +8657,37 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           });
         }
 
-        const turnModels = modelSelection
-          ? yield* Effect.tryPromise(() => context.query.supportedModels()).pipe(
-              Effect.timeoutOption(Duration.seconds(5)),
-              Effect.catch(() => Effect.succeed(Option.none<ReadonlyArray<ModelInfo>>())),
-              Effect.map((models) =>
-                Option.isSome(models)
-                  ? models.value
-                  : discoveredModelsByKey.get(context.accountDiscoveryKey),
-              ),
-            )
+        const cachedAccountModels = modelSelection
+          ? discoveredModelsByKey.get(context.accountDiscoveryKey)
           : undefined;
+        // A fresh session with unchanged defaults can use its spawn settings.
+        // Explicit options must be checked against this CLI before dispatch.
+        const useSpawnDefaults =
+          modelSelection !== undefined &&
+          !apiModelChanged &&
+          context.turns.length === 0 &&
+          context.firstTurnSpawnModeAuthoritative &&
+          modelSelection.options?.effort === undefined &&
+          modelSelection.options?.thinking === undefined &&
+          modelSelection.options?.fastMode === undefined &&
+          context.currentEffort === getEffectiveClaudeCodeEffort(null) &&
+          !context.currentFastMode &&
+          !context.currentUltracode &&
+          context.currentAlwaysThinkingEnabled ===
+            resolveSelectedClaudeThinkingToggle(modelSelection.model, undefined);
+        const turnModels = useSpawnDefaults
+          ? cachedAccountModels
+          : modelSelection
+            ? yield* Effect.tryPromise(() => context.query.supportedModels()).pipe(
+                Effect.timeoutOption(Duration.seconds(5)),
+                Effect.catch(() => Effect.succeed(Option.none<ReadonlyArray<ModelInfo>>())),
+                Effect.map((models) =>
+                  Option.isSome(models)
+                    ? models.value
+                    : discoveredModelsByKey.get(context.accountDiscoveryKey),
+                ),
+              )
+            : undefined;
         const turnModelResolution =
           modelSelection && turnModels
             ? resolveClaudeAutoModeModel(turnModels, new Set([modelSelection.model]))
