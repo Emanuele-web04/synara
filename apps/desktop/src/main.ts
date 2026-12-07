@@ -1,3 +1,4 @@
+import { importElectronUpdater } from "./electronUpdaterModule";
 import {
   attachDesktopUpdateControl,
   DESKTOP_UPDATE_IPC_ENV,
@@ -919,7 +920,7 @@ function loadElectronUpdater(): Promise<ElectronUpdaterModule> {
   if (loadedElectronUpdater) {
     return Promise.resolve(loadedElectronUpdater);
   }
-  electronUpdaterModulePromise ??= import("electron-updater").then((module) => {
+  electronUpdaterModulePromise ??= importElectronUpdater().then((module) => {
     loadedElectronUpdater = module;
     return module;
   });
@@ -4188,7 +4189,6 @@ async function configureAutoUpdater(): Promise<void> {
   if (isQuitting) {
     return;
   }
-  updaterConfigured = true;
   hardenElectronUpdater(
     { BaseUpdater },
     autoUpdater,
@@ -4197,6 +4197,7 @@ async function configureAutoUpdater(): Promise<void> {
   );
 
   autoUpdater.autoDownload = false;
+  updaterConfigured = true;
   autoUpdater.autoInstallOnAppQuit = false;
   // The dedicated channel keeps the permanent compatibility release on the
   // default feed while Synara versions advance independently.
