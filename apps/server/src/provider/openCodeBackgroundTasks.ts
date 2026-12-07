@@ -78,7 +78,10 @@ function taskTag(text: string): { readonly id?: string; readonly state?: string 
 }
 
 export interface OpenCodeToolResultStartInput {
-  readonly tool: string;
+  // Absent when the result arrived without its launching call (a resubscribed
+  // stream, or a launch that began before this turn's cache): only the result's
+  // own explicit markers are trusted then.
+  readonly tool?: string | undefined;
   readonly input?: Record<string, unknown> | undefined;
   readonly structured?: Record<string, unknown> | undefined;
   readonly outputText?: string | undefined;
@@ -94,8 +97,34 @@ export interface OpenCodeToolResultStartInput {
 export function detectOpenCodeBackgroundTaskStartFromToolResult(
   result: OpenCodeToolResultStartInput,
 ): OpenCodeBackgroundTaskStart | null {
-  const toolName = result.tool.trim().toLowerCase();
+  const toolName = result.tool?.trim().toLowerCase();
   const input = result.input;
+
+  if (toolName === undefined) {
+    // No cached call to name the tool: require a marker only a subagent launch
+    // writes, never a bare structured session id that any tool could report.
+    const tag = result.outputText !== undefined ? taskTag(result.outputText) : undefined;
+    if (tag?.id !== undefined && tag.state !== undefined && BACKGROUND_TASK_STATES.has(tag.state)) {
+      return {
+        taskId: tag.id,
+        childSessionId: tag.id,
+        description: undefined,
+        subagentType: undefined,
+        source: "native-task",
+      };
+    }
+    const delegationId = result.outputText?.match(DELEGATION_STARTED_REGEX)?.[1];
+    return delegationId === undefined
+      ? null
+      : {
+          taskId: delegationId,
+          childSessionId: null,
+          description: undefined,
+          subagentType: undefined,
+          source: "delegate-plugin",
+        };
+  }
+
   if (toolName === "task" || toolName === "subagent") {
     const structured = result.structured;
     const tag = result.outputText !== undefined ? taskTag(result.outputText) : undefined;

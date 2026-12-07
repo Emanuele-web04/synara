@@ -252,6 +252,11 @@ interface OpenCodeSessionContext extends OpenCodeMessageState<Part> {
     }
   >;
   readonly backgroundTaskIdBySessionId: Map<string, string>;
+  // One child can be named by more than one id (the launcher's job id, the
+  // child's session id, the id in its task tag). The first launch owns the row;
+  // a later id for the same live child aliases to it so either settlement
+  // closes the same task instead of opening a second one.
+  readonly backgroundTaskIdAliases: Map<string, string>;
   // The launching call's tool name and input, kept from
   // `session.next.tool.called` until its result arrives: the legacy stream's
   // result event carries neither, and a background subagent row needs both.
@@ -1175,6 +1180,25 @@ function rememberRelatedOpenCodeSession(
   context.relatedSessionIds.add(childSessionId);
 }
 
+const OPENCODE_BACKGROUND_TASK_ALIAS_LIMIT = 64;
+
+function rememberOpenCodeBackgroundTaskAlias(
+  context: OpenCodeSessionContext,
+  aliasTaskId: string,
+  owningTaskId: string,
+): void {
+  if (
+    !context.backgroundTaskIdAliases.has(aliasTaskId) &&
+    context.backgroundTaskIdAliases.size >= OPENCODE_BACKGROUND_TASK_ALIAS_LIMIT
+  ) {
+    const oldest = context.backgroundTaskIdAliases.keys().next().value;
+    if (oldest !== undefined) {
+      context.backgroundTaskIdAliases.delete(oldest);
+    }
+  }
+  context.backgroundTaskIdAliases.set(aliasTaskId, owningTaskId);
+}
+
 // The legacy stream's result events omit the launching input, so the call's
 // input is kept from `session.next.tool.called` until its result arrives. The
 // cache is bounded: only a launch's own brief is ever read from it.
@@ -1728,7 +1752,8 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
           readonly raw?: unknown;
         },
       ) {
-        const task = context.backgroundTasks.get(input.taskId);
+        const taskId = context.backgroundTaskIdAliases.get(input.taskId) ?? input.taskId;
+        const task = context.backgroundTasks.get(taskId);
         if (
           task === undefined ||
           (task.settled && !(task.settlementStatus === "completed" && input.status === "failed"))
@@ -1747,7 +1772,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
           }),
           type: "task.completed",
           payload: {
-            taskId: RuntimeTaskId.makeUnsafe(input.taskId),
+            taskId: RuntimeTaskId.makeUnsafe(taskId),
             status: input.status,
             ...(input.summary !== undefined ? { summary: input.summary } : {}),
           },
@@ -1813,6 +1838,16 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
           (!previous.settled || previous.toolUseId === input.toolUseId)
         ) {
           return false;
+        }
+        if (input.start.childSessionId !== null) {
+          const owningTaskId = context.backgroundTaskIdBySessionId.get(input.start.childSessionId);
+          const owner =
+            owningTaskId === undefined ? undefined : context.backgroundTasks.get(owningTaskId);
+          // A second id for the same live child is the same task, not a new one.
+          if (owningTaskId !== undefined && owner !== undefined && !owner.settled) {
+            rememberOpenCodeBackgroundTaskAlias(context, input.start.taskId, owningTaskId);
+            return false;
+          }
         }
         context.backgroundTasks.set(input.start.taskId, {
           childSessionId: input.start.childSessionId,
@@ -3732,15 +3767,13 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
             const toolLaunch = context.toolInputByCallId.get(toolCallId);
             if (event.type === "session.next.tool.success") {
               context.toolInputByCallId.delete(toolCallId);
-              const backgroundTaskStart =
-                toolLaunch === undefined
-                  ? null
-                  : detectOpenCodeBackgroundTaskStartFromToolResult({
-                      tool: toolLaunch.tool,
-                      input: toolLaunch.input,
-                      structured: event.properties.structured,
-                      outputText: detail,
-                    });
+              // Without the launching call only the result's own markers count.
+              const backgroundTaskStart = detectOpenCodeBackgroundTaskStartFromToolResult({
+                tool: toolLaunch?.tool,
+                input: toolLaunch?.input,
+                structured: event.properties.structured,
+                outputText: detail,
+              });
               if (backgroundTaskStart !== null) {
                 yield* registerOpenCodeBackgroundTask(context, {
                   start: backgroundTaskStart,
@@ -4683,6 +4716,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                   relatedSessionIds: new Set(),
                   backgroundTasks: new Map(),
                   backgroundTaskIdBySessionId: new Map(),
+                  backgroundTaskIdAliases: new Map(),
                   toolInputByCallId: new Map(),
                   subagentSessions: new Map(),
                   modelContextLimitBySlug: started.modelContextLimitBySlug,

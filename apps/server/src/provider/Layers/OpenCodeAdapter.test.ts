@@ -7651,3 +7651,140 @@ describe("OpenCode live background task status", () => {
     ]);
   });
 });
+
+describe("OpenCode background task identity", () => {
+  it("announces a launch whose result arrived without its launching call", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime();
+    routeEventsTo(runtime, eventQueue);
+
+    const events = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.filter((event) => event.type.startsWith("task.")),
+          Stream.take(2),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        const threadId = asThreadId("thread-orphan-tool-result");
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "spawn a background agent");
+        eventQueue.push({
+          id: "orphan-tool-success",
+          type: "session.next.tool.success",
+          properties: {
+            timestamp: 5,
+            sessionID: "opencode-session-1",
+            assistantMessageID: "assistant-message-task",
+            callID: "call-task-orphan",
+            structured: {},
+            content: [
+              {
+                type: "text",
+                text: '<task id="child-session-orphan" state="running"><summary>Background task started</summary></task>',
+              },
+            ],
+            provider: { executed: true },
+          },
+        });
+
+        const result = Array.from(yield* Fiber.join(collected));
+        eventQueue.close();
+        return result;
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+    );
+
+    expect(events.map((event) => event.payload)).toMatchObject([
+      { taskId: "child-session-orphan", toolUseId: "call-task-orphan" },
+      { taskId: "child-session-orphan", status: "running", isBackgrounded: true },
+    ]);
+  });
+
+  it("announces one row when a second id names the same child, and settles by either", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime();
+    routeEventsTo(runtime, eventQueue);
+
+    const events = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.filter((event) => event.type.startsWith("task.")),
+          Stream.take(3),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        const threadId = asThreadId("thread-two-task-ids");
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "spawn a background agent");
+        // The launcher's job id names the row.
+        pushOpenCodePart(eventQueue, {
+          id: "part-task-job",
+          messageID: "assistant-message-task",
+          sessionID: "opencode-session-1",
+          type: "tool",
+          tool: "task",
+          callID: "call-task-job",
+          state: {
+            status: "completed",
+            title: "Explore the codebase",
+            input: { description: "Explore the codebase", subagent_type: "explore" },
+            output:
+              '<task id="child-session-job" state="running"><summary>Background task started</summary></task>',
+            metadata: {
+              sessionId: "child-session-job",
+              jobId: "job-1",
+              background: true,
+            },
+            time: { start: 1, end: 2 },
+          },
+        } as unknown as Part);
+        // The same child is later named by its session id: one row, not two.
+        eventQueue.push({
+          id: "dup-tool-success",
+          type: "session.next.tool.success",
+          properties: {
+            timestamp: 6,
+            sessionID: "opencode-session-1",
+            assistantMessageID: "assistant-message-task",
+            callID: "call-task-dup",
+            structured: { sessionID: "child-session-job", status: "running" },
+            content: [
+              {
+                type: "text",
+                text: '<task id="child-session-job" state="running"><summary>Background task updated</summary></task>',
+              },
+            ],
+            provider: { executed: true },
+          },
+        });
+        yield* Effect.sleep(50);
+        // Settling by the aliased child-session id closes the job-id row.
+        pushOpenCodePart(eventQueue, {
+          id: "part-task-settled",
+          messageID: "user-task-settled",
+          sessionID: "opencode-session-1",
+          type: "text",
+          synthetic: true,
+          text: '<task id="child-session-job" state="completed"><summary>Done</summary></task>',
+          time: { start: 1 },
+        } as Part);
+
+        const result = Array.from(yield* Fiber.join(collected));
+        eventQueue.close();
+        return result;
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+    );
+
+    expect(events.map((event) => event.type)).toEqual([
+      "task.started",
+      "task.updated",
+      "task.completed",
+    ]);
+    expect(events.filter((event) => event.type === "task.started")[0]).toMatchObject({
+      payload: { taskId: "job-1" },
+    });
+    expect(events.at(-1)).toMatchObject({ payload: { taskId: "job-1", status: "completed" } });
+  });
+});

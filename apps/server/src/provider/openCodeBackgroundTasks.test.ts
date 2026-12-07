@@ -239,3 +239,30 @@ describe("detectOpenCodeBackgroundTaskStart on live parts", () => {
     expect(detectOpenCodeBackgroundTaskStart(part)).toBeNull();
   });
 });
+
+describe("detectOpenCodeBackgroundTaskStartFromToolResult without its launching call", () => {
+  it("reads an open task tag when no tool name is known", () => {
+    expect(
+      detectOpenCodeBackgroundTaskStartFromToolResult({
+        outputText:
+          '<task id="child-session-4" state="running"><summary>Background task started</summary></task>',
+      }),
+    ).toMatchObject({ taskId: "child-session-4", childSessionId: "child-session-4" });
+  });
+
+  it("reads the delegate plugin's launch line when no tool name is known", () => {
+    expect(
+      detectOpenCodeBackgroundTaskStartFromToolResult({
+        outputText: "Delegation started: delegation-abc-123",
+      }),
+    ).toMatchObject({ taskId: "delegation-abc-123", source: "delegate-plugin" });
+  });
+
+  it("does not invent a task from a structured result alone", () => {
+    expect(
+      detectOpenCodeBackgroundTaskStartFromToolResult({
+        structured: { sessionID: "child-session-5", status: "running" },
+      }),
+    ).toBeNull();
+  });
+});
