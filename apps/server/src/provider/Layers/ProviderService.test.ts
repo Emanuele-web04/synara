@@ -764,6 +764,7 @@ function makeProviderServiceLayer(
     layer,
     rawLayer,
     providerAdapterLayer,
+    registry,
   };
 }
 
@@ -3455,6 +3456,9 @@ routing.layer("ProviderServiceLive routing", (it) => {
         () => Effect.void,
       );
       Object.assign(adapter, { prewarmSession, releasePrewarmedSession });
+      const previousGetByInstance = routing.registry.getByInstance;
+      // The registry creates a new facade each time, even for the same provider account.
+      Object.assign(routing.registry, { getByInstance: () => Effect.succeed({ ...adapter }) });
       yield* Effect.gen(function* () {
         assert.strictEqual(
           yield* provider.prewarmDraftSession!(threadId, draftInput(threadId)),
@@ -3470,6 +3474,10 @@ routing.layer("ProviderServiceLive routing", (it) => {
         assert.strictEqual(routing.codex.startSession.mock.calls.length, startsBefore);
         // Nothing was bound: the ordinary prewarm still finds no runtime to resume.
         assert.strictEqual(yield* provider.prewarmSession!({ threadId }), false);
+
+        yield* provider.prewarmDraftSession!(threadId, draftInput(threadId));
+        assert.strictEqual(prewarmSession.mock.calls.length, 2);
+        assert.deepStrictEqual(releasePrewarmedSession.mock.calls, []);
 
         // One holder: another draft releases the first before taking its place.
         yield* provider.prewarmDraftSession!(otherThreadId, draftInput(otherThreadId));
@@ -3490,6 +3498,56 @@ routing.layer("ProviderServiceLive routing", (it) => {
         assert.strictEqual(prewarmSession.mock.calls.length, prewarmsBefore);
         yield* provider.stopSession({ threadId });
       }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            delete adapter.prewarmSession;
+            delete adapter.releasePrewarmedSession;
+            if (previousGetByInstance) {
+              Object.assign(routing.registry, { getByInstance: previousGetByInstance });
+            } else {
+              Reflect.deleteProperty(routing.registry, "getByInstance");
+            }
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("releases a draft left while its runtime is still launching", () =>
+    Effect.gen(function* () {
+      const provider = yield* ProviderService;
+      const threadId = asThreadId("thread-draft-prewarm-release-in-flight");
+      const adapter: {
+        -readonly [K in keyof ProviderAdapterShape<ProviderAdapterError>]: ProviderAdapterShape<ProviderAdapterError>[K];
+      } = routing.codex.adapter;
+      const started = yield* Deferred.make<void>();
+      const complete = yield* Deferred.make<void>();
+      const releasePrewarmedSession = vi.fn<NonNullable<typeof adapter.releasePrewarmedSession>>(
+        () => Effect.void,
+      );
+      Object.assign(adapter, {
+        prewarmSession: () =>
+          Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Deferred.await(complete)),
+            Effect.as(true),
+          ),
+        releasePrewarmedSession,
+      });
+      yield* Effect.gen(function* () {
+        const prewarming = yield* provider.prewarmDraftSession!(threadId, {
+          provider: "codex",
+          threadId,
+          runtimeMode: "full-access",
+        }).pipe(Effect.forkChild);
+        yield* Deferred.await(started);
+        const leaving = yield* provider.releaseDraftPrewarm!(threadId).pipe(Effect.forkChild);
+        yield* sleep(20);
+        yield* Deferred.succeed(complete, undefined);
+        yield* Fiber.join(prewarming);
+        yield* Fiber.join(leaving);
+        assert.deepStrictEqual(releasePrewarmedSession.mock.calls, [[threadId]]);
+      }).pipe(
+        Effect.ensuring(Deferred.succeed(complete, undefined)),
         Effect.ensuring(
           Effect.sync(() => {
             delete adapter.prewarmSession;

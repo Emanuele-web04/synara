@@ -7418,6 +7418,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             ? discardLaunch(slot.threadId, slot.launch).pipe(Effect.as(true))
             : Effect.succeed(false),
         ),
+        Effect.uninterruptible,
       );
     const retireWarmLaunch = () =>
       takeWarmLaunch().pipe(
@@ -7512,25 +7513,47 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
       input: Parameters<ClaudeAdapterShape["startSession"]>[0],
       preflight?: Effect.Success<ReturnType<typeof resolveClaudeStartPreflight>>,
     ): ReturnType<ClaudeAdapterShape["startSession"]> =>
-      Effect.gen(function* () {
-        const warm = yield* claimWarmLaunch(input);
-        // The gateway refuses a thread that does not exist yet, so a prewarmed CLI
-        // booted without the Synara tools. Its thread exists now: reconnect, and
-        // fall back to a cold launch rather than run a turn without them.
-        const adopted =
-          warm === undefined
-            ? undefined
-            : yield* warm.reconnectGateway.pipe(
-                Effect.as(warm),
-                Effect.catch((error) =>
-                  Effect.logWarning("claude.session.warm_launch_gateway_reconnect_failed", {
-                    threadId: input.threadId,
-                    detail: error.message,
-                  }).pipe(Effect.andThen(retireLaunch(input.threadId, warm)), Effect.as(undefined)),
-                ),
-              );
-        const launch = adopted ?? (yield* launchClaudeSession(input, preflight));
-        return yield* launch.install(input.lifecycleGeneration);
+      Effect.suspend(() => {
+        let retiredAfterReconnectFailure = false;
+        // Claim and register cleanup atomically, before reconnect can be interrupted.
+        return Effect.acquireUseRelease(
+          claimWarmLaunch(input),
+          (warm) =>
+            Effect.gen(function* () {
+              // The gateway cannot serve a draft until its thread exists. If it
+              // still cannot connect, revoke the warm credential and start cold.
+              const adopted = warm
+                ? yield* warm.reconnectGateway.pipe(
+                    Effect.as(warm),
+                    Effect.catch((error) =>
+                      Effect.logWarning("claude.session.warm_launch_gateway_reconnect_failed", {
+                        threadId: input.threadId,
+                        detail: error.message,
+                      }).pipe(
+                        Effect.andThen(
+                          Effect.uninterruptible(
+                            retireLaunch(input.threadId, warm).pipe(
+                              Effect.tap(() =>
+                                Effect.sync(() => {
+                                  retiredAfterReconnectFailure = true;
+                                }),
+                              ),
+                            ),
+                          ),
+                        ),
+                        Effect.as(undefined),
+                      ),
+                    ),
+                  )
+                : undefined;
+              const launch = adopted ?? (yield* launchClaudeSession(input, preflight));
+              return yield* launch.install(input.lifecycleGeneration);
+            }),
+          (warm) =>
+            warm && !retiredAfterReconnectFailure
+              ? warm.cleanupIncompleteInstallation
+              : Effect.void,
+        );
       });
 
     // Spawns the CLI and returns the step that installs it as the thread's session.
@@ -8209,6 +8232,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
 
         let installationContext: ClaudeSessionContext | undefined;
         let installationComplete = false;
+        let installationCleanupStarted = false;
 
         // Revokes the credential and closes the runtime without waiting for its exit.
         const retire = Effect.gen(function* () {
@@ -8227,6 +8251,17 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             Effect.suspend(() => teardownFailedStartupProcess(threadId, processOwner)),
           ),
         );
+
+        // Both the claim and installation own this cleanup until installation succeeds.
+        const cleanupIncompleteInstallation = Effect.suspend(() => {
+          if (installationComplete || installationCleanupStarted) return Effect.void;
+          installationCleanupStarted = true;
+          return (
+            installationContext
+              ? stopSessionInternal(installationContext, { emitExitEvent: false })
+              : discard
+          ).pipe(Effect.ignore);
+        });
 
         const installSession = Effect.gen(function* () {
           const startedAt = yield* nowIso;
@@ -8465,23 +8500,10 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           return {
             ...context.session,
           };
-        }).pipe(
-          Effect.ensuring(
-            Effect.suspend(() => {
-              if (installationComplete) {
-                return Effect.void;
-              }
-              if (installationContext !== undefined) {
-                return stopSessionInternal(installationContext, {
-                  emitExitEvent: false,
-                }).pipe(Effect.ignore);
-              }
-              return discard;
-            }).pipe(Effect.ignore),
-          ),
-        );
+        }).pipe(Effect.ensuring(cleanupIncompleteInstallation));
 
         return {
+          cleanupIncompleteInstallation,
           install: (generation: string | undefined) =>
             Effect.suspend(() => {
               lifecycleGeneration = generation;

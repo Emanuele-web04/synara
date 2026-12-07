@@ -35,6 +35,7 @@ class FakeQuery implements AsyncIterable<SDKMessage> {
   closeCalls = 0;
   reconnectCalls: string[] = [];
   reconnectFails = false;
+  reconnectGate: Promise<void> | undefined;
   private settle: ((result: IteratorResult<SDKMessage>) => void) | undefined;
   private done = false;
 
@@ -54,6 +55,7 @@ class FakeQuery implements AsyncIterable<SDKMessage> {
   readonly reconnectMcpServer = async (serverName: string) => {
     this.reconnectCalls.push(serverName);
     if (this.reconnectFails) throw new Error("gateway unreachable");
+    await this.reconnectGate;
   };
   readonly close = () => {
     this.closeCalls += 1;
@@ -334,6 +336,36 @@ describe("ClaudeAdapterLive draft warm slot", () => {
       assert.deepEqual(harness.queries[0]?.reconnectCalls, ["synara"]);
       assert.deepEqual(harness.revokedTokens, []);
     }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect("retires an adopted launch when first-turn reconnect is interrupted", () => {
+    const harness = makeHarness({ gateway: true, processes: true });
+    const reconnect = Promise.withResolvers<void>();
+    return Effect.gen(function* () {
+      const adapter = yield* ClaudeAdapter;
+      yield* prewarm(adapter, startInput(DRAFT));
+      harness.queries[0]!.reconnectGate = reconnect.promise;
+      const starting = yield* adapter.startSession(startInput(DRAFT)).pipe(Effect.forkChild);
+      yield* settleMicrotasks;
+      assert.deepEqual(harness.queries[0]?.reconnectCalls, ["synara"]);
+
+      const cancelling = yield* Fiber.interrupt(starting).pipe(Effect.forkChild);
+      yield* settleMicrotasks;
+      assert.equal(harness.queries[0]?.closeCalls, 1);
+      assert.equal(harness.revokedTokens.length, 1);
+      assert.equal(harness.warmExitProofs.length, 1);
+      yield* harness.releaseWarmExit;
+      yield* Fiber.join(cancelling);
+
+      assert.isFalse(yield* adapter.hasSession(DRAFT));
+      yield* adapter.stopAll();
+      assert.equal(harness.queries[0]?.closeCalls, 1);
+      assert.equal(harness.queries.length, 1);
+    }).pipe(
+      Effect.ensuring(harness.releaseWarmExit),
+      Effect.ensuring(Effect.sync(reconnect.resolve)),
+      Effect.provide(harness.layer),
+    );
   });
 
   it.effect("starts cold when the prewarmed runtime cannot reach the gateway", () => {

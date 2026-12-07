@@ -65,6 +65,7 @@ import {
   Schema,
   SchemaIssue,
   Scope,
+  Semaphore,
   Stream,
 } from "effect";
 import { nonEmptyTrimmed } from "@synara/shared/text";
@@ -5976,14 +5977,16 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
     // adopts it only when its input is identical, so nothing here binds the
     // thread, persists, or changes what a turn does. One holder at a time keeps
     // the bound at a single process however many accounts are configured.
+    const draftPrewarmGate = yield* Semaphore.make(1);
     let draftPrewarmHolder:
       | {
           readonly threadId: ThreadId;
+          readonly instanceId: ProviderInstanceId;
           readonly adapter: ProviderAdapterShape<ProviderAdapterError>;
         }
       | undefined;
     const releaseDraftPrewarmHolder = (
-      keep?: Pick<NonNullable<typeof draftPrewarmHolder>, "threadId" | "adapter">,
+      keep?: Pick<NonNullable<typeof draftPrewarmHolder>, "threadId" | "instanceId">,
     ) =>
       Effect.suspend(() => {
         const holder = draftPrewarmHolder;
@@ -5991,18 +5994,20 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
           !holder ||
           (keep !== undefined &&
             holder.threadId === keep.threadId &&
-            holder.adapter === keep.adapter)
+            holder.instanceId === keep.instanceId)
         ) {
           return Effect.void;
         }
         draftPrewarmHolder = undefined;
         return holder.adapter.releasePrewarmedSession?.(holder.threadId) ?? Effect.void;
-      });
+      }).pipe(Effect.uninterruptible);
     const releaseDraftPrewarm: NonNullable<ProviderServiceShape["releaseDraftPrewarm"]> = (
       threadId,
     ) =>
-      Effect.suspend(() =>
-        draftPrewarmHolder?.threadId === threadId ? releaseDraftPrewarmHolder() : Effect.void,
+      draftPrewarmGate.withPermit(
+        Effect.suspend(() =>
+          draftPrewarmHolder?.threadId === threadId ? releaseDraftPrewarmHolder() : Effect.void,
+        ),
       );
     const prewarmDraftSession: NonNullable<ProviderServiceShape["prewarmDraftSession"]> = (
       threadId,
@@ -6036,29 +6041,32 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
           ...(parsed.providerOptions ? { providerOptions: parsed.providerOptions } : {}),
         });
         const adapter = yield* getAdapterForInstance(resolved.instance);
-        yield* releaseDraftPrewarmHolder({ threadId, adapter });
-        if (!adapter.prewarmSession) return false;
-        yield* ensureProviderEnabled(adapter.provider, operation);
-        yield* validateAutoRuntimeMode(operation, adapter.provider, parsed.runtimeMode);
-        // The same fields a fresh startSession hands this adapter, minus the
-        // ownership generation a turn assigns. The adapter compares, so a
-        // difference costs the warm start and nothing else.
-        const started = yield* adapter.prewarmSession({
-          ...parsed,
-          threadId,
-          provider: resolved.instance.driver,
-          providerInstanceId: resolved.instance.instanceId,
-          enableComputerControl: parsed.enableComputerControl ?? false,
-          autoApproveSynaraTools: parsed.autoApproveSynaraTools ?? false,
-          ...(resolved.modelSelection !== undefined
-            ? { modelSelection: resolved.modelSelection }
-            : {}),
-          ...(resolved.providerOptions !== undefined
-            ? { providerOptions: resolved.providerOptions }
-            : {}),
-        });
-        draftPrewarmHolder = { threadId, adapter };
-        return started;
+        const { instanceId, driver } = resolved.instance;
+        return yield* draftPrewarmGate.withPermit(
+          Effect.gen(function* () {
+            yield* releaseDraftPrewarmHolder({ threadId, instanceId });
+            if (!adapter.prewarmSession) return false;
+            yield* ensureProviderEnabled(adapter.provider, operation);
+            yield* validateAutoRuntimeMode(operation, adapter.provider, parsed.runtimeMode);
+            // Publish ownership before the launch yields. The same gate lets a
+            // leave request release the slot once the adapter finishes launching.
+            draftPrewarmHolder = { threadId, instanceId, adapter };
+            return yield* adapter.prewarmSession({
+              ...parsed,
+              threadId,
+              provider: driver,
+              providerInstanceId: instanceId,
+              enableComputerControl: parsed.enableComputerControl ?? false,
+              autoApproveSynaraTools: parsed.autoApproveSynaraTools ?? false,
+              ...(resolved.modelSelection !== undefined
+                ? { modelSelection: resolved.modelSelection }
+                : {}),
+              ...(resolved.providerOptions !== undefined
+                ? { providerOptions: resolved.providerOptions }
+                : {}),
+            });
+          }),
+        );
       });
 
     // A client opening a chat starts its stopped runtime through the same
