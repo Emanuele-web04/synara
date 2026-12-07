@@ -1921,13 +1921,15 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
         input: { readonly status: "stopped" | "failed"; readonly raw?: unknown },
       ) =>
         Effect.forEach(
-          context.backgroundTasks.keys(),
-          (taskId) =>
-            settleOpenCodeBackgroundTask(context, {
-              taskId,
-              status: input.status,
-              raw: input.raw,
-            }),
+          context.backgroundTasks,
+          ([taskId, task]) =>
+            task.settled
+              ? Effect.void
+              : settleOpenCodeBackgroundTask(context, {
+                  taskId,
+                  status: input.status,
+                  raw: input.raw,
+                }),
           { discard: true },
         );
 

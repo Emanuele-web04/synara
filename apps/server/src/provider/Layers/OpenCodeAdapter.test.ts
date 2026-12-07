@@ -7582,7 +7582,10 @@ describe("OpenCode background task identity", () => {
     ]);
   });
 
-  it("promotes a previous alias to the new task id after the original launch completes", async () => {
+  it.each([
+    { exitScenario: "with no correction", lateFailure: false },
+    { exitScenario: "after an explicit failure", lateFailure: true },
+  ])("closes the resumed task on server exit $exitScenario", async ({ lateFailure }) => {
     const eventQueue = createSubscribedEventQueue();
     const serverExit = Deferred.makeUnsafe<number>();
     const runtime = createMockOpenCodeRuntime({ serverExit: Deferred.await(serverExit) });
@@ -7687,23 +7690,25 @@ describe("OpenCode background task identity", () => {
           },
         } as unknown as Part);
         yield* Deferred.await(resumedLaunchStarted);
-        // A delayed report still names the first job and must not relink it to
-        // the resumed launch before the original job's final failure arrives.
-        pushOpenCodePart(eventQueue, {
-          ...originalLaunch,
-          id: "part-late-original-launch",
-          callID: "call-task-late",
-        } as unknown as Part);
-        pushOpenCodePart(eventQueue, {
-          id: "part-original-task-failed",
-          messageID: "user-original-task-failed",
-          sessionID: "opencode-session-1",
-          type: "text",
-          synthetic: true,
-          text: '<task id="job-1" state="failed"><summary>Original job failed</summary></task>',
-          time: { start: 2 },
-        } as Part);
-        yield* Deferred.await(failureReported);
+        if (lateFailure) {
+          // A delayed report still names the first job and must not relink it to
+          // the resumed launch before the original job's final failure arrives.
+          pushOpenCodePart(eventQueue, {
+            ...originalLaunch,
+            id: "part-late-original-launch",
+            callID: "call-task-late",
+          } as unknown as Part);
+          pushOpenCodePart(eventQueue, {
+            id: "part-original-task-failed",
+            messageID: "user-original-task-failed",
+            sessionID: "opencode-session-1",
+            type: "text",
+            synthetic: true,
+            text: '<task id="job-1" state="failed"><summary>Original job failed</summary></task>',
+            time: { start: 2 },
+          } as Part);
+          yield* Deferred.await(failureReported);
+        }
         yield* Deferred.succeed(serverExit, 17);
 
         const result = Array.from(yield* Fiber.join(collected));
@@ -7719,7 +7724,9 @@ describe("OpenCode background task identity", () => {
         type: "task.started",
         payload: { taskId: "child-session-job", toolUseId: "call-task-resumed" },
       },
-      { type: "task.completed", payload: { taskId: "job-1", status: "failed" } },
+      ...(lateFailure
+        ? [{ type: "task.completed", payload: { taskId: "job-1", status: "failed" } }]
+        : []),
       { type: "task.completed", payload: { taskId: "child-session-job", status: "failed" } },
     ]);
   });
