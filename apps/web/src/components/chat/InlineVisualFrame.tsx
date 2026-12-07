@@ -93,7 +93,7 @@ function DesktopInlineVisualFrame({
           <div
             className={cn(
               DISCLOSURE_FADE_MOTION_CLASS,
-              "absolute end-1 top-1 flex items-center gap-0.5 rounded-md border border-border/60 bg-popover/90 p-0.5 opacity-0 shadow-xs backdrop-blur-sm focus-within:opacity-100 group-hover/inline-visual:opacity-100 pointer-coarse:opacity-100",
+              "absolute end-1 top-1 flex items-center gap-0.5 rounded-md border border-border bg-popover/90 p-0.5 opacity-0 shadow-xs backdrop-blur-sm focus-within:opacity-100 group-hover/inline-visual:opacity-100 pointer-coarse:opacity-100",
             )}
           >
             <CopyTextButton text={html} label={t("chat:source")} className="text-ui-xs" />
@@ -146,7 +146,7 @@ function InlineVisualNotice(props: {
 }) {
   return (
     <div
-      className="flex items-center gap-2 rounded-lg border border-border/60 px-3 py-2 text-muted-foreground text-ui-sm"
+      className="flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-muted-foreground text-ui-sm"
       role="status"
     >
       <span className="max-w-[40%] truncate text-foreground">{props.title}</span>

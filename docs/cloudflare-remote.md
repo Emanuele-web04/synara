@@ -115,6 +115,13 @@ Remote .16 treats rejected/stale proofs and transient API/proxy failures as retr
 
 Device revocation closes RPC/resources before durable tombstone/ACK. Missing ACK is retried by later snapshots. Host unlink, replaced keys, owner removal and hard proof denial fence old admission. Ordinary network loss retains the allocation. Explicit remote disable retires it, and the account sweeper removes DNS/tunnel resources in bounded batches. Failed cleanup retains resource ownership evidence. Retired names are revisited hourly to catch a provider create that completes after a timeout; cleanup never uses a newer generation's name.
 
+Consecutive failed Remote negotiations grow the controller's per-host cooldown
+to 60 seconds. The negotiation endpoint reports the time remaining in
+`Retry-After` on transient `503` responses, and the renderer waits for it
+before retrying. With older controllers, the renderer's own reconnect delay
+still grows to 60 seconds. A successful reconnect resets the backoff. An
+explicit retry wakes the renderer as soon as the controller verifies the host.
+
 ## Automations on another computer
 
 In builds with remote connections enabled (Remote/Beta/Dev), open

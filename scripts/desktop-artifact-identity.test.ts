@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   resolveSynaraDesktopRuntimeFlavor,
+  SYNARA_PACKAGED_DESKTOP_FLAVORS,
   synaraDesktopIdentity,
 } from "@synara/shared/desktopIdentity";
 import { createDesktopArtifactIdentity } from "./lib/desktop-artifact-identity.ts";
@@ -74,6 +75,30 @@ describe("desktop artifact identity", () => {
       expect(result.identity.usesScriptedUpdates).toBe(false);
     },
   );
+
+  it.each(SYNARA_PACKAGED_DESKTOP_FLAVORS)(
+    "pins the %s Linux desktopName to its own desktop entry and leaves macOS and Windows alone",
+    (flavor) => {
+      const linux = createDesktopArtifactIdentity({ platform: "linux", flavor });
+      expect(linux.packageMetadata.desktopName).toBe(
+        `${linux.identity.userDataDirectoryName}.desktop`,
+      );
+      expect(
+        createDesktopArtifactIdentity({ platform: "mac", flavor }).packageMetadata,
+      ).not.toHaveProperty("desktopName");
+    },
+  );
+
+  it("gives every Linux flavor a distinct desktopName", () => {
+    const names = SYNARA_PACKAGED_DESKTOP_FLAVORS.map(
+      (flavor) =>
+        createDesktopArtifactIdentity({ platform: "linux", flavor }).packageMetadata.desktopName,
+    );
+    expect(new Set(names).size).toBe(names.length);
+    expect(names).toContain("synara.desktop");
+    expect(names).toContain("synara-beta.desktop");
+    expect(names).toContain("synara-remote.desktop");
+  });
 
   it.each(["canary", "cua"] as const)(
     "refuses %s on Windows until it has an isolated installer registration",

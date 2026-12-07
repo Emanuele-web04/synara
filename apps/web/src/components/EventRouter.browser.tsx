@@ -349,6 +349,8 @@ function resolveWsRpc(tag: string, body?: unknown): unknown {
   return {};
 }
 
+function noop(): void {}
+
 const worker = setupWorker(
   wsLink.addEventListener("connection", ({ client }) => {
     client.addEventListener("message", (event) => {
@@ -963,7 +965,7 @@ describe("EventRouter scoped orchestration sync", () => {
 
   it("ignores a retry rejection after the thread consumer is disposed", async () => {
     const mounted = await mountApp();
-    let rejectRetry: (error: Error) => void = () => undefined;
+    let rejectRetry: (error: Error) => void = noop;
     const retry = new Promise<void>((_resolve, reject) => {
       rejectRetry = reject;
     });

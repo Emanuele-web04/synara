@@ -56,13 +56,13 @@ import { clamp, formatNumber, largeStepFor, parseCssInput, type CssInput } from 
 export const INSPECTOR_FIELD_CLASS_NAME = cn(
   inputControlClassName("xs", { filled: true }),
   "min-w-0 gap-1 px-1.5",
-  "data-active:border-foreground/30 data-popup-open:border-foreground/30",
+  "data-active:border-[color:var(--color-border-heavy)] data-popup-open:border-[color:var(--color-border-heavy)]",
   "data-disabled:pointer-events-none data-disabled:opacity-64",
 );
 
 /** Bare text input inside an inspector field; it takes the field's text size. */
 export const INSPECTOR_INPUT_CLASS_NAME =
-  "font-system-ui h-full w-full min-w-0 bg-transparent tabular-nums outline-none placeholder:text-muted-foreground/72 disabled:cursor-default";
+  "font-system-ui h-full w-full min-w-0 bg-transparent tabular-nums outline-none placeholder:text-[var(--color-text-foreground-tertiary)] disabled:cursor-default";
 
 const NUDGE_COMMIT_DELAY_MS = 350;
 

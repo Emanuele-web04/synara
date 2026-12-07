@@ -1238,7 +1238,10 @@ function OpenableFileChip(props: {
         event.preventDefault();
         event.stopPropagation();
         const forceExternalEditor = event.metaKey || event.ctrlKey;
-        openWorkspaceFileReference(forceExternalEditor ? null : opener, props.targetPath);
+        void openWorkspaceFileReference(forceExternalEditor ? null : opener, props.targetPath, {
+          x: event.clientX,
+          y: event.clientY,
+        });
       }}
       onContextMenu={(event) => {
         event.preventDefault();
@@ -1442,8 +1445,32 @@ interface SuspenseShikiCodeBlockProps {
 type SyntaxHighlightingModule = typeof import("../lib/syntaxHighlighting");
 let syntaxHighlightingModulePromise: Promise<SyntaxHighlightingModule> | null = null;
 
+// Defer the one-time Shiki bundle + grammar bootstrap to the first idle frame so
+// initial transcript paint, composer focus, and first keystrokes never block on
+// synchronous Oniguruma tokenization; subsequent highlights reuse the resolved module.
+function waitForInitialHighlightIdle(): Promise<void> {
+  if (typeof window === "undefined") {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+    if (typeof window.requestIdleCallback === "function") {
+      window.requestIdleCallback(finish, { timeout: 250 });
+    } else {
+      window.setTimeout(finish, 0);
+    }
+  });
+}
+
 function getSyntaxHighlightingModulePromise(): Promise<SyntaxHighlightingModule> {
-  syntaxHighlightingModulePromise ??= import("../lib/syntaxHighlighting");
+  syntaxHighlightingModulePromise ??= waitForInitialHighlightIdle().then(
+    () => import("../lib/syntaxHighlighting"),
+  );
   return syntaxHighlightingModulePromise;
 }
 

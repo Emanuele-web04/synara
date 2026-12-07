@@ -30,6 +30,7 @@ import {
   STUDIO_OUTPUTS_ACTIVITY_KIND,
   ThreadId,
   ThreadEnvironmentMode,
+  TrimmedNonEmptyString,
   TurnId,
   type OrchestrationCheckpointSummary,
   type OrchestrationLatestTurn,
@@ -39,7 +40,7 @@ import {
   type OrchestrationSession,
   OrchestrationThread,
   type OrchestrationThreadShell,
-  type OrchestrationThreadActivity,
+  OrchestrationThreadActivity,
   ThreadHandoff,
   UsageLimitRecovery,
   UsageLimitRecoverySource,
@@ -94,6 +95,12 @@ import {
   THREAD_LATEST_REPLY_PREVIEW_SOURCE_LENGTH,
 } from "../threadLatestReplyPreview.ts";
 import {
+  decodeRowsWithSchemaFallback,
+  tryDecodeProjectionThreadRowFast,
+  tryDecodeProjectionThreadShellRowFast,
+  tryDecodeThreadLatestReplyRowFast,
+} from "./projectionRowDecoders.ts";
+import {
   ProjectionSnapshotQuery,
   type ProjectionFullThreadDiffContext,
   type ProjectionGeneratedImageActivityRecord,
@@ -110,11 +117,12 @@ import {
 } from "../Services/ProjectionSnapshotQuery.ts";
 
 const decodeReadModel = Schema.decodeUnknownEffect(OrchestrationReadModel);
-const decodeShellSnapshot = Schema.decodeUnknownEffect(OrchestrationShellSnapshot);
-const decodeThreadDetail = Schema.decodeUnknownEffect(OrchestrationThread);
-const decodeThreadDetailSnapshot = Schema.decodeUnknownEffect(OrchestrationThreadDetailSnapshot);
 const decodeModelSelection = Schema.decodeUnknownEffect(ModelSelection);
-const ModelSelectionJsonUnknown = Schema.fromJsonString(Schema.Unknown);
+const decodeUnknownJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+const decodeModelSelectionSync = Schema.decodeUnknownSync(ModelSelection);
+// Keep raw JSON text at the SQL row boundary so batch decoders can deduplicate
+// JSON.parse + ModelSelection union decoding across threads sharing a model.
+const ModelSelectionJsonRaw = Schema.String;
 const MAX_THREAD_MESSAGES = 2_000;
 // Bulk read-model snapshot: stays aligned with the in-memory projector window
 // (`orchestration/projector.ts`), which trims every live thread to the same cap.
@@ -125,9 +133,17 @@ const MAX_THREAD_DETAIL_ACTIVITIES = 2_000;
 const MAX_THREAD_FILE_CHANGE_ACTIVITIES = 2_000;
 const MAX_TURN_GENERATED_IMAGE_ACTIVITY_RECORDS = 64;
 const EMPTY_LATEST_REPLY_PREVIEWS: ReadonlyMap<string, string> = new Map();
+// Enforce contract-level TrimmedNonEmptyString constraints once at the SQL row
+// boundary so snapshot builders do not re-validate every project/thread/session twice.
+const NullableTrimmedNonEmptyString = Schema.NullOr(TrimmedNonEmptyString);
+const OptionalNullableTrimmedNonEmptyString = Schema.optional(NullableTrimmedNonEmptyString).pipe(
+  Schema.withDecodingDefault(() => null),
+);
 const ProjectionProjectDbRowSchema = ProjectionProject.mapFields(
   Struct.assign({
-    defaultModelSelection: Schema.NullOr(ModelSelectionJsonUnknown),
+    title: TrimmedNonEmptyString,
+    workspaceRoot: TrimmedNonEmptyString,
+    defaultModelSelection: Schema.NullOr(ModelSelectionJsonRaw),
     scripts: Schema.fromJsonString(Schema.Array(ProjectScript)),
     additionalFolders: Schema.fromJsonString(ProjectAdditionalFolders),
     isPinned: Schema.Number,
@@ -136,6 +152,17 @@ const ProjectionProjectDbRowSchema = ProjectionProject.mapFields(
 const ProjectionThreadProposedPlanDbRowSchema = ProjectionThreadProposedPlan;
 const ProjectionThreadDbRowSchema = ProjectionThread.mapFields(
   Struct.assign({
+    title: TrimmedNonEmptyString,
+    branch: NullableTrimmedNonEmptyString,
+    worktreePath: NullableTrimmedNonEmptyString,
+    workingDirectory: OptionalNullableTrimmedNonEmptyString,
+    associatedWorktreePath: OptionalNullableTrimmedNonEmptyString,
+    associatedWorktreeBranch: OptionalNullableTrimmedNonEmptyString,
+    associatedWorktreeRef: OptionalNullableTrimmedNonEmptyString,
+    gatewayOperationId: OptionalNullableTrimmedNonEmptyString,
+    subagentAgentId: OptionalNullableTrimmedNonEmptyString,
+    subagentNickname: OptionalNullableTrimmedNonEmptyString,
+    subagentRole: OptionalNullableTrimmedNonEmptyString,
     isProjectImport: Schema.Number,
     createBranchFlowCompleted: Schema.Number,
     isPinned: Schema.Number,
@@ -154,7 +181,7 @@ const ProjectionThreadDbRowSchema = ProjectionThread.mapFields(
     goalAchievements: Schema.optional(
       Schema.NullOr(Schema.fromJsonString(ThreadGoalAchievements)),
     ).pipe(Schema.withDecodingDefault(() => null)),
-    modelSelection: ModelSelectionJsonUnknown,
+    modelSelection: ModelSelectionJsonRaw,
   }),
 );
 const {
@@ -165,6 +192,17 @@ const {
 } = ProjectionThread.fields;
 const ProjectionThreadShellDbRowSchema = Schema.Struct(ProjectionThreadShellFields).mapFields(
   Struct.assign({
+    title: TrimmedNonEmptyString,
+    branch: NullableTrimmedNonEmptyString,
+    worktreePath: NullableTrimmedNonEmptyString,
+    workingDirectory: OptionalNullableTrimmedNonEmptyString,
+    associatedWorktreePath: OptionalNullableTrimmedNonEmptyString,
+    associatedWorktreeBranch: OptionalNullableTrimmedNonEmptyString,
+    associatedWorktreeRef: OptionalNullableTrimmedNonEmptyString,
+    gatewayOperationId: OptionalNullableTrimmedNonEmptyString,
+    subagentAgentId: OptionalNullableTrimmedNonEmptyString,
+    subagentNickname: OptionalNullableTrimmedNonEmptyString,
+    subagentRole: OptionalNullableTrimmedNonEmptyString,
     isProjectImport: Schema.Number,
     createBranchFlowCompleted: Schema.Number,
     isPinned: Schema.Number,
@@ -179,9 +217,17 @@ const ProjectionThreadShellDbRowSchema = Schema.Struct(ProjectionThreadShellFiel
     lastKnownPr: Schema.NullOr(Schema.fromJsonString(OrchestrationThreadPullRequest)),
     pullRequests: Schema.optional(PullRequestLinksJsonColumn),
     sidechatContext: Schema.optional(Schema.NullOr(Schema.fromJsonString(ThreadSidechatContext))),
-    modelSelection: ModelSelectionJsonUnknown,
+    modelSelection: ModelSelectionJsonRaw,
   }),
 );
+const ProjectionActiveSnoozedThreadRowSchema = Schema.Struct({
+  threadId: ThreadId,
+  snoozedUntil: IsoDateTime,
+});
+const ProjectionActiveUsageLimitRecoveryThreadRowSchema = Schema.Struct({
+  threadId: ThreadId,
+  usageLimitRecovery: Schema.fromJsonString(UsageLimitRecovery),
+});
 /**
  * Narrow projection row for managed-worktree retention. Deliberately keeps
  * soft-deleted threads visible: retention-deleted threads still own on-disk
@@ -197,7 +243,9 @@ const ProjectionManagedWorktreeThreadRowSchema = Schema.Struct({
 });
 const ProjectionThreadActivityDbRowSchema = ProjectionThreadActivity.mapFields(
   Struct.assign({
-    payload: Schema.fromJsonString(Schema.Unknown),
+    kind: TrimmedNonEmptyString,
+    summary: TrimmedNonEmptyString,
+    payload: Schema.fromJsonString(OrchestrationThreadActivity.fields.payload),
     sequence: Schema.NullOr(NonNegativeInt),
     sequenceSource: Schema.optional(Schema.NullOr(Schema.Literal("orchestration"))),
   }),
@@ -233,7 +281,12 @@ const ThreadLatestReplyDbRowSchema = Schema.Struct({
 });
 type ThreadLatestReplyDbRow = typeof ThreadLatestReplyDbRowSchema.Type;
 type PendingInteractionRow = typeof OrchestrationPendingInteraction.Type;
-const ProjectionThreadSessionDbRowSchema = ProjectionThreadSession;
+const ProjectionThreadSessionDbRowSchema = ProjectionThreadSession.mapFields(
+  Struct.assign({
+    providerName: NullableTrimmedNonEmptyString,
+    lastError: NullableTrimmedNonEmptyString,
+  }),
+);
 const ProjectionCheckpointDbRowSchema = ProjectionCheckpoint.mapFields(
   Struct.assign({
     files: Schema.fromJsonString(Schema.Array(OrchestrationCheckpointFile)),
@@ -377,23 +430,46 @@ type ProjectionLatestTurnDbRow = Schema.Schema.Type<typeof ProjectionLatestTurnD
 type ProjectionThreadSessionDbRow = Schema.Schema.Type<typeof ProjectionThreadSessionDbRowSchema>;
 type ProjectionStateDbRow = Schema.Schema.Type<typeof ProjectionStateDbRowSchema>;
 
+function decodeModelSelectionJson(
+  rawJson: string,
+  settings?: ServerSettings,
+  cache?: Map<string, typeof ModelSelection.Type>,
+): Effect.Effect<typeof ModelSelection.Type, Schema.SchemaError> {
+  const cached = cache?.get(rawJson);
+  if (cached !== undefined) {
+    return Effect.succeed(cached);
+  }
+  return decodeUnknownJson(rawJson).pipe(
+    Effect.flatMap((parsed) =>
+      decodeModelSelection(normalizePersistedModelSelection(parsed, settings)),
+    ),
+    Effect.tap((decoded) =>
+      Effect.sync(() => {
+        cache?.set(rawJson, decoded);
+      }),
+    ),
+  );
+}
+
 function decodeProjectionProjectRow(
   row: ProjectionProjectDbRowRaw,
   settings?: ServerSettings,
+  cache?: Map<string, typeof ModelSelection.Type>,
 ): Effect.Effect<ProjectionProjectDbRow, Schema.SchemaError> {
   if (row.defaultModelSelection === null) {
     return Effect.succeed({ ...row, defaultModelSelection: null });
   }
-  return decodeModelSelection(
-    normalizePersistedModelSelection(row.defaultModelSelection, settings),
-  ).pipe(Effect.map((defaultModelSelection) => ({ ...row, defaultModelSelection })));
+  return decodeModelSelectionJson(row.defaultModelSelection, settings, cache).pipe(
+    Effect.map((defaultModelSelection) => ({ ...row, defaultModelSelection })),
+  );
 }
 
 function decodeProjectionThreadRow(
   row: ProjectionThreadDbRowRaw,
   settings?: ServerSettings,
+  cache?: Map<string, typeof ModelSelection.Type>,
 ): Effect.Effect<ProjectionThreadDbRow, Schema.SchemaError> {
-  return decodeModelSelection(normalizePersistedModelSelection(row.modelSelection, settings)).pipe(
+  return decodeModelSelectionJson(row.modelSelection, settings, cache).pipe(
     Effect.map((modelSelection) => ({ ...row, modelSelection })),
   );
 }
@@ -401,10 +477,45 @@ function decodeProjectionThreadRow(
 function decodeProjectionThreadShellRow(
   row: ProjectionThreadShellDbRowRaw,
   settings?: ServerSettings,
+  cache?: Map<string, typeof ModelSelection.Type>,
 ): Effect.Effect<ProjectionThreadShellDbRow, Schema.SchemaError> {
-  return decodeModelSelection(normalizePersistedModelSelection(row.modelSelection, settings)).pipe(
+  return decodeModelSelectionJson(row.modelSelection, settings, cache).pipe(
     Effect.map((modelSelection) => ({ ...row, modelSelection })),
   );
+}
+
+// Synchronous batch helper that caches unique `model_selection_json` strings per call
+// and avoids allocating one Effect fiber per row. Falls back to Effect Schema on error.
+function decodeBatchModelSelections<
+  Row extends { readonly modelSelection: string },
+  Out extends Omit<Row, "modelSelection"> & { readonly modelSelection: typeof ModelSelection.Type },
+>(
+  rows: ReadonlyArray<Row>,
+  operation: string,
+  settings?: ServerSettings,
+): Effect.Effect<ReadonlyArray<Out>, ProjectionRepositoryError> {
+  const cache = new Map<string, typeof ModelSelection.Type>();
+  const out = new Array<Out>(rows.length);
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    const rawJson = row.modelSelection;
+    let decoded = cache.get(rawJson);
+    if (decoded === undefined) {
+      try {
+        const parsed: unknown = JSON.parse(rawJson);
+        decoded = decodeModelSelectionSync(normalizePersistedModelSelection(parsed, settings));
+        cache.set(rawJson, decoded);
+      } catch {
+        // Fall back to Effect Schema to produce the exact structured PersistenceDecodeError.
+        return decodeModelSelectionJson(rawJson, settings, cache).pipe(
+          Effect.mapError(toPersistenceDecodeError(operation)),
+          Effect.flatMap(() => decodeBatchModelSelections<Row, Out>(rows, operation, settings)),
+        );
+      }
+    }
+    out[i] = { ...row, modelSelection: decoded } as unknown as Out;
+  }
+  return Effect.succeed(out);
 }
 
 function decodeProjectionProjectRows(
@@ -412,7 +523,8 @@ function decodeProjectionProjectRows(
   operation: string,
   settings?: ServerSettings,
 ): Effect.Effect<ReadonlyArray<ProjectionProjectDbRow>, ProjectionRepositoryError> {
-  return Effect.forEach(rows, (row) => decodeProjectionProjectRow(row, settings)).pipe(
+  const cache = new Map<string, typeof ModelSelection.Type>();
+  return Effect.forEach(rows, (row) => decodeProjectionProjectRow(row, settings, cache)).pipe(
     Effect.mapError(toPersistenceDecodeError(operation)),
   );
 }
@@ -422,8 +534,10 @@ function decodeProjectionThreadRows(
   operation: string,
   settings?: ServerSettings,
 ): Effect.Effect<ReadonlyArray<ProjectionThreadDbRow>, ProjectionRepositoryError> {
-  return Effect.forEach(rows, (row) => decodeProjectionThreadRow(row, settings)).pipe(
-    Effect.mapError(toPersistenceDecodeError(operation)),
+  return decodeBatchModelSelections<ProjectionThreadDbRowRaw, ProjectionThreadDbRow>(
+    rows,
+    operation,
+    settings,
   );
 }
 
@@ -432,8 +546,10 @@ function decodeProjectionThreadShellRows(
   operation: string,
   settings?: ServerSettings,
 ): Effect.Effect<ReadonlyArray<ProjectionThreadShellDbRow>, ProjectionRepositoryError> {
-  return Effect.forEach(rows, (row) => decodeProjectionThreadShellRow(row, settings)).pipe(
-    Effect.mapError(toPersistenceDecodeError(operation)),
+  return decodeBatchModelSelections<ProjectionThreadShellDbRowRaw, ProjectionThreadShellDbRow>(
+    rows,
+    operation,
+    settings,
   );
 }
 
@@ -1175,11 +1291,8 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       AND project_import_origins.status = 'completed'
   )`;
 
-  const listThreadRows = SqlSchema.findAll({
-    Request: Schema.Void,
-    Result: ProjectionThreadDbRowSchema,
-    execute: () =>
-      sql`
+  const listThreadRows = (_request: undefined) =>
+    sql`
         SELECT
           thread_id AS "threadId",
           project_id AS "projectId",
@@ -1242,14 +1355,18 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           deleted_at AS "deletedAt"
         FROM projection_threads
         ORDER BY created_at ASC, thread_id ASC
-      `,
-  });
+      `.pipe(
+      Effect.flatMap((rows) =>
+        decodeRowsWithSchemaFallback<ProjectionThreadDbRowRaw>(
+          rows,
+          tryDecodeProjectionThreadRowFast,
+          ProjectionThreadDbRowSchema,
+        ),
+      ),
+    );
 
-  const listThreadShellRows = SqlSchema.findAll({
-    Request: Schema.Void,
-    Result: ProjectionThreadShellDbRowSchema,
-    execute: () =>
-      sql`
+  const listThreadShellRows = (_request: undefined) =>
+    sql`
         SELECT
           thread_id AS "threadId",
           project_id AS "projectId",
@@ -1309,8 +1426,15 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           deleted_at AS "deletedAt"
         FROM projection_threads
         ORDER BY created_at ASC, thread_id ASC
-      `,
-  });
+      `.pipe(
+      Effect.flatMap((rows) =>
+        decodeRowsWithSchemaFallback<ProjectionThreadShellDbRowRaw>(
+          rows,
+          tryDecodeProjectionThreadShellRowFast,
+          ProjectionThreadShellDbRowSchema,
+        ),
+      ),
+    );
 
   const listManagedWorktreeThreadRows = SqlSchema.findAll({
     Request: Schema.Void,
@@ -1326,6 +1450,38 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         FROM projection_threads
         WHERE worktree_path IS NOT NULL
            OR associated_worktree_path IS NOT NULL
+        ORDER BY created_at ASC, thread_id ASC
+      `,
+  });
+
+  const listActiveSnoozedThreadRows = SqlSchema.findAll({
+    Request: Schema.Void,
+    Result: ProjectionActiveSnoozedThreadRowSchema,
+    execute: () =>
+      sql`
+        SELECT
+          thread_id AS "threadId",
+          snoozed_until AS "snoozedUntil"
+        FROM projection_threads
+        WHERE deleted_at IS NULL
+          AND archived_at IS NULL
+          AND snoozed_until IS NOT NULL
+        ORDER BY created_at ASC, thread_id ASC
+      `,
+  });
+
+  const listActiveUsageLimitRecoveryThreadRows = SqlSchema.findAll({
+    Request: Schema.Void,
+    Result: ProjectionActiveUsageLimitRecoveryThreadRowSchema,
+    execute: () =>
+      sql`
+        SELECT
+          thread_id AS "threadId",
+          usage_limit_recovery_json AS "usageLimitRecovery"
+        FROM projection_threads
+        WHERE deleted_at IS NULL
+          AND archived_at IS NULL
+          AND usage_limit_recovery_json IS NOT NULL
         ORDER BY created_at ASC, thread_id ASC
       `,
   });
@@ -2772,11 +2928,12 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
   // keeps the thread list as the outer loop so SQLite never scans every message. A reply still
   // streaming is skipped, so the preview moves at message boundaries rather than per delta.
   // Archived threads leave every list, so they skip the read and carry no preview.
-  const listLatestReplyRows = SqlSchema.findAll({
-    Request: Schema.Struct({ threadIds: Schema.NullOr(Schema.Array(ThreadId)) }),
-    Result: ThreadLatestReplyDbRowSchema,
-    execute: ({ threadIds }) =>
-      sql`
+  const listLatestReplyRows = ({
+    threadIds,
+  }: {
+    readonly threadIds: ReadonlyArray<ThreadId> | null;
+  }) =>
+    sql`
         SELECT
           latest.thread_id AS "threadId",
           substr(messages.text, 1, ${THREAD_LATEST_REPLY_PREVIEW_SOURCE_LENGTH}) AS "text",
@@ -2809,8 +2966,15 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         CROSS JOIN projection_thread_messages AS messages
         WHERE messages.thread_id = latest.thread_id
           AND messages.message_id = latest.message_id
-      `,
-  });
+      `.pipe(
+      Effect.flatMap((rows) =>
+        decodeRowsWithSchemaFallback<ThreadLatestReplyDbRow>(
+          rows,
+          tryDecodeThreadLatestReplyRowFast,
+          ThreadLatestReplyDbRowSchema,
+        ),
+      ),
+    );
 
   const listThreadSessionRowsByThreads = SqlSchema.findAll({
     Request: ThreadIdsLookupInput,
@@ -3428,25 +3592,19 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
             }),
           );
 
-          return {
+          const readModel: OrchestrationReadModel = {
             snapshotSequence: yield* computeSnapshotSequence(stateRows),
             spaces: spaceRows.map(toProjectedSpace),
             projects,
             threads,
             updatedAt: updatedAt ?? new Date(0).toISOString(),
           };
+          return readModel;
         }),
       )
       .pipe(
-        Effect.flatMap((snapshot) =>
-          decodeReadModel(snapshot).pipe(
-            Effect.mapError(
-              toPersistenceDecodeError(
-                "ProjectionSnapshotQuery.getCommandReadModel:decodeReadModel",
-              ),
-            ),
-          ),
-        ),
+        // Every row and modelSelection was already schema-decoded at the SQL boundary above;
+        // skipping a redundant full-graph decodeReadModel pass avoids ~50% of boot CPU.
         Effect.mapError((error) => {
           if (isPersistenceError(error)) {
             return error;
@@ -3610,7 +3768,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
               ))
             : undefined;
 
-          const snapshot = {
+          const snapshot: OrchestrationShellSnapshot = {
             snapshotSequence: yield* computeSnapshotSequence(stateRows),
             requiresEmptyProjectShellRepair,
             ...(emptyThreadShellVerified === undefined ? {} : { emptyThreadShellVerified }),
@@ -3636,15 +3794,8 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         }),
       )
       .pipe(
-        Effect.flatMap((snapshot) =>
-          decodeShellSnapshot(snapshot).pipe(
-            Effect.mapError(
-              toPersistenceDecodeError(
-                "ProjectionSnapshotQuery.getShellSnapshot:decodeShellSnapshot",
-              ),
-            ),
-          ),
-        ),
+        // Every space, project, thread, session, turn, and modelSelection row was
+        // schema-validated on read above, avoiding a redundant full-graph re-decode.
         Effect.mapError((error) => {
           if (isPersistenceError(error)) {
             return error;
@@ -4368,9 +4519,10 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       return Option.some(thread);
     });
 
-  // Read the raw detail in one transaction, then validate it after the
-  // transaction commits: the decode of a full transcript is CPU-bound and must
-  // not hold the shared SQL connection (same split as getThreadDetailSnapshotById).
+  // Read the raw detail in one transaction. Every constituent row is already
+  // validated by its SqlSchema decoder inside loadThreadDetailRaw, so skipping
+  // a redundant whole-thread re-decode avoids walking thousands of activities
+  // and messages a second time on every detail read.
   const readThreadDetail = (
     threadId: ThreadId,
     options: {
@@ -4380,16 +4532,6 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     },
   ) =>
     sql.withTransaction(loadThreadDetailRaw(threadId, options)).pipe(
-      Effect.flatMap(
-        Option.match({
-          onNone: () => Effect.succeed(Option.none<OrchestrationThread>()),
-          onSome: (thread) =>
-            decodeThreadDetail(thread).pipe(
-              Effect.map((decodedThread) => Option.some(decodedThread)),
-              Effect.mapError(toPersistenceDecodeError(`${options.tracePrefix}:decodeThread`)),
-            ),
-        }),
-      ),
       Effect.mapError((error) => {
         if (isPersistenceError(error)) {
           return error;
@@ -4544,19 +4686,15 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
             return Effect.succeed(Option.none<OrchestrationThreadDetailSnapshot>());
           }
           return computeSnapshotSequence(stateRows).pipe(
-            Effect.flatMap((snapshotSequence) =>
-              decodeThreadDetailSnapshot({
+            Effect.map((snapshotSequence) =>
+              Option.some<OrchestrationThreadDetailSnapshot>({
                 snapshotSequence,
                 thread: threadDetail.value,
-                historyRevisionSequence: revisions[0]?.historyRevisionSequence ?? 0,
-              }).pipe(
-                Effect.map((snapshot) => Option.some(snapshot)),
-                Effect.mapError(
-                  toPersistenceDecodeError(
-                    "ProjectionSnapshotQuery.getThreadDetailSnapshotById:decodeSnapshot",
-                  ),
+                historyRevisionSequence: Math.max(
+                  0,
+                  Math.trunc(revisions[0]?.historyRevisionSequence ?? 0),
                 ),
-              ),
+              }),
             ),
           );
         }),
@@ -4570,6 +4708,92 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         }),
       );
 
+  const listActiveSnoozedThreads: NonNullable<
+    ProjectionSnapshotQueryShape["listActiveSnoozedThreads"]
+  > = () =>
+    sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const [rows, stateRows] = yield* Effect.all([
+            listActiveSnoozedThreadRows(undefined).pipe(
+              Effect.mapError(
+                toPersistenceSqlOrDecodeError(
+                  "ProjectionSnapshotQuery.listActiveSnoozedThreads:query",
+                  "ProjectionSnapshotQuery.listActiveSnoozedThreads:decodeRows",
+                ),
+              ),
+            ),
+            listProjectionStateRows(undefined).pipe(
+              Effect.mapError(
+                toPersistenceSqlOrDecodeError(
+                  "ProjectionSnapshotQuery.listActiveSnoozedThreads:listProjectionState:query",
+                  "ProjectionSnapshotQuery.listActiveSnoozedThreads:listProjectionState:decodeRows",
+                ),
+              ),
+            ),
+          ]);
+          return {
+            snapshotSequence: yield* computeSnapshotSequence(stateRows),
+            threads: rows.map((row) => ({
+              id: row.threadId,
+              snoozedUntil: row.snoozedUntil,
+            })),
+          };
+        }),
+      )
+      .pipe(
+        Effect.mapError((error) =>
+          isPersistenceError(error)
+            ? error
+            : toPersistenceSqlError("ProjectionSnapshotQuery.listActiveSnoozedThreads:query")(
+                error,
+              ),
+        ),
+      );
+
+  const listActiveUsageLimitRecoveryThreads: NonNullable<
+    ProjectionSnapshotQueryShape["listActiveUsageLimitRecoveryThreads"]
+  > = () =>
+    sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const [rows, stateRows] = yield* Effect.all([
+            listActiveUsageLimitRecoveryThreadRows(undefined).pipe(
+              Effect.mapError(
+                toPersistenceSqlOrDecodeError(
+                  "ProjectionSnapshotQuery.listActiveUsageLimitRecoveryThreads:query",
+                  "ProjectionSnapshotQuery.listActiveUsageLimitRecoveryThreads:decodeRows",
+                ),
+              ),
+            ),
+            listProjectionStateRows(undefined).pipe(
+              Effect.mapError(
+                toPersistenceSqlOrDecodeError(
+                  "ProjectionSnapshotQuery.listActiveUsageLimitRecoveryThreads:listProjectionState:query",
+                  "ProjectionSnapshotQuery.listActiveUsageLimitRecoveryThreads:listProjectionState:decodeRows",
+                ),
+              ),
+            ),
+          ]);
+          return {
+            snapshotSequence: yield* computeSnapshotSequence(stateRows),
+            threads: rows.map((row) => ({
+              id: row.threadId,
+              usageLimitRecovery: row.usageLimitRecovery,
+            })),
+          };
+        }),
+      )
+      .pipe(
+        Effect.mapError((error) =>
+          isPersistenceError(error)
+            ? error
+            : toPersistenceSqlError(
+                "ProjectionSnapshotQuery.listActiveUsageLimitRecoveryThreads:query",
+              )(error),
+        ),
+      );
+
   return {
     getCommandReadModel,
     getSnapshot,
@@ -4579,6 +4803,8 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     listStaleInFlightThreadIds,
     listStaleInFlightThreadPage,
     listManagedWorktreeThreads,
+    listActiveSnoozedThreads,
+    listActiveUsageLimitRecoveryThreads,
     getActiveProjectByWorkspaceRoot,
     getProjectShellById,
     getProjectShellsByIds,

@@ -1424,6 +1424,57 @@ describe("ClaudeAdapterLive", () => {
     );
   });
 
+  it.effect("leaves the Auto window to Claude without forcing a restart", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      const adapter = yield* ClaudeAdapter;
+      yield* adapter.startSession({
+        threadId: THREAD_ID,
+        provider: "claudeAgent",
+        modelSelection: { provider: "claudeAgent", model: "claude-fable-5-1" },
+        runtimeMode: "full-access",
+      });
+      const originalQuery = harness.getLastCreateQueryInput();
+      assert.isDefined(originalQuery);
+      assert.isUndefined(autoCompactWindowFromOptions(originalQuery?.options));
+      // Auto stays Auto: the next turn must not hit the spawn-fixed window guard.
+      yield* adapter.sendTurn({
+        threadId: THREAD_ID,
+        input: "still auto",
+        attachments: [],
+        modelSelection: { provider: "claudeAgent", model: "claude-fable-5-1" },
+      });
+      assert.strictEqual(harness.getLastCreateQueryInput(), originalQuery);
+    }).pipe(
+      Effect.provideService(Random.Random, makeDeterministicRandomService()),
+      Effect.provide(harness.layer),
+    );
+  });
+
+  it.effect("passes an explicitly selected 400k auto-compact window", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      const adapter = yield* ClaudeAdapter;
+      yield* adapter.startSession({
+        threadId: THREAD_ID,
+        provider: "claudeAgent",
+        modelSelection: {
+          provider: "claudeAgent",
+          model: "claude-fable-5-1",
+          options: { autoCompactWindow: "400k" },
+        },
+        runtimeMode: "full-access",
+      });
+      assert.equal(
+        autoCompactWindowFromOptions(harness.getLastCreateQueryInput()?.options),
+        400_000,
+      );
+    }).pipe(
+      Effect.provideService(Random.Random, makeDeterministicRandomService()),
+      Effect.provide(harness.layer),
+    );
+  });
+
   it.effect("forwards the 1m Claude auto-compact budget and selects extended context", () => {
     const harness = makeHarness();
     return Effect.gen(function* () {
@@ -7082,6 +7133,7 @@ await agent("Draft the spec", { label: "delta-agent", phase: "Two" });
           options: [
             { id: "auto", label: "Auto (Claude Code)", isDefault: true },
             { id: "200k", label: "200k" },
+            { id: "400k", label: "400k" },
             { id: "1m", label: "1M" },
           ],
         },

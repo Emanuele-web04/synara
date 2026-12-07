@@ -3,7 +3,7 @@
 // the Geist tokens in styles.css — no external UI kit. ECharts is the only
 // chart dependency and is always styled through useChartTheme().
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from "react";
 import * as echarts from "echarts";
 import { api, AuthError, EMPTY_FILTERS, type Filters, type Issue, type IssueStatus } from "./api";
 import { routeHash } from "./filters";
@@ -91,13 +91,11 @@ export function useApiData<T>(fetcher: () => Promise<T>, deps: unknown[], onAuth
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);
   const [tick, setTick] = useState(0);
-  const ref = useRef(fetcher);
-  ref.current = fetcher;
+  const runFetcher = useEffectEvent(() => fetcher());
   useEffect(() => {
     let cancelled = false;
     setBusy(true);
-    ref
-      .current()
+    runFetcher()
       .then((d) => {
         if (!cancelled) {
           setData(d);
@@ -196,10 +194,10 @@ export function FilterBar({
   // and resyncs when Back/Forward or a link changes filters.q.
   const [searchValue, setSearchValue] = useState(filters.q);
   useEffect(() => setSearchValue(filters.q), [filters.q]);
-  const commitSearch = useRef(
+  const [commitSearch] = useState(() =>
     createDebounced((v: string) => onChange({ q: v }, { replace: true }), 300),
   );
-  useEffect(() => () => commitSearch.current.cancel(), []);
+  useEffect(() => () => commitSearch.cancel(), [commitSearch]);
   return (
     <div className="filter-row">
       {fields.includes("days") && (
@@ -305,7 +303,7 @@ export function FilterBar({
           onChange={(e) => {
             const v = e.target.value;
             setSearchValue(v);
-            if (v.length === 0 || v.length > 2) commitSearch.current(v);
+            if (v.length === 0 || v.length > 2) commitSearch(v);
           }}
         />
       )}

@@ -50,8 +50,9 @@ export function GroupLifecycleSection(props: {
   const handleDelete = async () => {
     if (!nameMatches || busy) return;
     setDeleting(true);
-    const result = await agent.deleteGroup(config.projectId, confirmName);
-    setDeleting(false);
+    const result = await agent
+      .deleteGroup(config.projectId, confirmName)
+      .finally(() => setDeleting(false));
     if (result === null) {
       toastManager.add({
         type: "error",

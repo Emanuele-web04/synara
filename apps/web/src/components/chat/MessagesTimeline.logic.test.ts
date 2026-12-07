@@ -245,14 +245,24 @@ describe("normalizeCompactToolLabel", () => {
   });
 });
 
+const emptyStableRows = (): StableMessagesTimelineRowsState => ({
+  byId: new Map(),
+  result: [],
+});
+
+const makeRow = (
+  status: "active" | "done",
+  open: boolean,
+): Extract<MessagesTimelineRow, { kind: "worktree-setup" }> => ({
+  kind: "worktree-setup",
+  id: "worktree-setup-row",
+  open,
+  steps: [{ id: "create-worktree", label: "Creating worktree", status }],
+});
+
 describe("computeStableMessagesTimelineRows", () => {
   type MessageTimelineRow = Extract<MessagesTimelineRow, { kind: "message" }>;
   type WorkTimelineRow = Extract<MessagesTimelineRow, { kind: "work" }>;
-
-  const emptyStableRows = (): StableMessagesTimelineRowsState => ({
-    byId: new Map(),
-    result: [],
-  });
 
   it.each(["failure", "settledAt", "nextLaunchedAt"] as const)(
     "refreshes a subagent card when %s arrives",
@@ -368,16 +378,6 @@ describe("computeStableMessagesTimelineRows", () => {
   });
 
   it("reuses worktree-setup rows until a step status or open state changes", () => {
-    const makeRow = (
-      status: "active" | "done",
-      open: boolean,
-    ): Extract<MessagesTimelineRow, { kind: "worktree-setup" }> => ({
-      kind: "worktree-setup",
-      id: "worktree-setup-row",
-      open,
-      steps: [{ id: "create-worktree", label: "Creating worktree", status }],
-    });
-
     const first = computeStableMessagesTimelineRows([makeRow("active", true)], emptyStableRows());
     const unchanged = computeStableMessagesTimelineRows([makeRow("active", true)], first);
     expect(unchanged).toBe(first);
@@ -773,6 +773,208 @@ describe("resolveAssistantMessageDisplayText", () => {
   });
 });
 
+const userEntry = (id: string, createdAt: string, turnId?: string): TimelineEntry => ({
+  id: `entry-${id}`,
+  kind: "message",
+  createdAt,
+  message: {
+    id: MessageId.makeUnsafe(id),
+    role: "user",
+    text: "ask",
+    createdAt,
+    streaming: false,
+    ...(turnId ? { turnId: TurnId.makeUnsafe(turnId) } : {}),
+  },
+});
+
+const assistantEntry = (
+  id: string,
+  createdAt: string,
+  opts: { turnId?: string; text?: string; streaming?: boolean; completedAt?: string },
+): TimelineEntry => ({
+  id: `entry-${id}`,
+  kind: "message",
+  createdAt,
+  message: {
+    id: MessageId.makeUnsafe(id),
+    role: "assistant",
+    text: opts.text ?? "reply",
+    createdAt,
+    streaming: opts.streaming ?? false,
+    ...(opts.turnId ? { turnId: TurnId.makeUnsafe(opts.turnId) } : {}),
+    ...(opts.completedAt ? { completedAt: opts.completedAt } : {}),
+  },
+});
+
+const workEntry = (
+  id: string,
+  createdAt: string,
+  label: string,
+  tone: "thinking" | "tool" | "info" | "error" = "tool",
+): TimelineEntry => ({
+  id: `entry-${id}`,
+  kind: "work",
+  createdAt,
+  entry: { id, createdAt, label, tone },
+});
+
+const proposedPlanEntry = (id: string, createdAt: string, turnId: string): TimelineEntry => ({
+  id: `entry-${id}`,
+  kind: "proposed-plan",
+  createdAt,
+  proposedPlan: {
+    id: OrchestrationProposedPlanId.makeUnsafe(id),
+    turnId: TurnId.makeUnsafe(turnId),
+    planMarkdown: "# Plan",
+    implementedAt: null,
+    implementationThreadId: null,
+    createdAt,
+    updatedAt: createdAt,
+  },
+});
+
+const collapsedSignature = (row: Extract<MessagesTimelineRow, { kind: "message" }>): string[] =>
+  (row.collapsedTurnItems ?? []).map((item) => `${item.kind}:${String(item.id)}`);
+
+const backgroundCompletionEntry = (
+  id: string,
+  createdAt: string,
+  description: string,
+): TimelineEntry => ({
+  id: `entry-${id}`,
+  kind: "work",
+  createdAt,
+  entry: {
+    id,
+    createdAt,
+    label: `Subagent finished: ${description}`,
+    tone: "info",
+    backgroundTaskCompletion: { taskId: id, taskType: "local_agent", description },
+  },
+});
+
+const at = (seconds: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, seconds)).toISOString();
+
+const stoppedWork = (id: string, createdAt: string): TimelineEntry => ({
+  id: `entry-${id}`,
+  kind: "work",
+  createdAt,
+  entry: { id, createdAt, label: "Agent", tone: "tool", turnId: TurnId.makeUnsafe("t1") },
+});
+
+const turnActivity = (
+  id: string,
+  turnId: string,
+  kind: string,
+  payload: OrchestrationThreadActivity["payload"],
+  createdAt: string,
+  tone: "info" | "error" = "info",
+) => ({
+  id: EventId.makeUnsafe(id),
+  tone,
+  kind,
+  summary: kind,
+  payload,
+  turnId: TurnId.makeUnsafe(turnId),
+  createdAt,
+});
+
+const visualActivity = (
+  id: string,
+  createdAt: string,
+  payload: unknown,
+): OrchestrationThreadActivity => ({
+  id: EventId.makeUnsafe(id),
+  tone: "info",
+  kind: "visual.shown",
+  summary: "Visual: Build time by package",
+  payload: payload as OrchestrationThreadActivity["payload"],
+  turnId: TurnId.makeUnsafe("t1"),
+  createdAt,
+});
+
+const workerMonitorEntry = (id: string, createdAt: string, label: string): TimelineEntry => ({
+  id: `entry-${id}`,
+  kind: "work",
+  createdAt,
+  entry: {
+    id,
+    createdAt,
+    label,
+    tone: "info",
+    synaraWorkerNotice: {
+      kind: "settled",
+      marker: "✓",
+      phrase: "finished",
+      threads: [
+        {
+          threadId: "thread-1",
+          title: "Worker",
+          outcome: "completed",
+          result: null,
+          pr: null,
+          projectId: null,
+        },
+      ],
+    },
+  },
+});
+
+const entry = (id: string, entryIds?: string[]) => ({
+  id,
+  createdAt: "2026-01-01T00:00:00Z",
+  label: "Subagents",
+  tone: "info" as const,
+  subagentRun: { members: [], ...(entryIds ? { entryIds } : {}) },
+});
+
+const launch = (id: string, child: string, time: string): TimelineEntry => ({
+  kind: "work",
+  id,
+  createdAt: time,
+  entry: {
+    id,
+    createdAt: time,
+    turnId: TurnId.makeUnsafe("t1"),
+    label: "Subagents",
+    tone: "info",
+    subagents: [{ threadId: child, rawStatus: "running" }],
+    subagentRun: {
+      members: [
+        {
+          key: child,
+          launchedAt: time,
+          latestStep: null,
+          outcome: null,
+          failure: null,
+          settledAt: null,
+        },
+      ],
+    },
+  },
+});
+
+const visualEntry = (id: string, createdAt: string, turnId: string): TimelineEntry => ({
+  id: `entry-${id}`,
+  kind: "work",
+  createdAt,
+  entry: {
+    id,
+    createdAt,
+    label: `Visual: ${id}`,
+    tone: "info",
+    activityKind: "visual.shown",
+    turnId: TurnId.makeUnsafe(turnId),
+    inlineVisual: {
+      visualId: `vis_${id.padEnd(32, "0").slice(0, 32)}`,
+      title: id,
+      height: 200,
+      byteLength: 100,
+      sha256: "b".repeat(64),
+    },
+  },
+});
+
 describe("deriveMessagesTimelineRows", () => {
   type MessageTimelineRow = Extract<MessagesTimelineRow, { kind: "message" }>;
 
@@ -785,74 +987,11 @@ describe("deriveMessagesTimelineRows", () => {
     revertTurnCountByUserMessageId: new Map(),
   };
 
-  const userEntry = (id: string, createdAt: string, turnId?: string): TimelineEntry => ({
-    id: `entry-${id}`,
-    kind: "message",
-    createdAt,
-    message: {
-      id: MessageId.makeUnsafe(id),
-      role: "user",
-      text: "ask",
-      createdAt,
-      streaming: false,
-      ...(turnId ? { turnId: TurnId.makeUnsafe(turnId) } : {}),
-    },
-  });
-
-  const assistantEntry = (
-    id: string,
-    createdAt: string,
-    opts: { turnId?: string; text?: string; streaming?: boolean; completedAt?: string },
-  ): TimelineEntry => ({
-    id: `entry-${id}`,
-    kind: "message",
-    createdAt,
-    message: {
-      id: MessageId.makeUnsafe(id),
-      role: "assistant",
-      text: opts.text ?? "reply",
-      createdAt,
-      streaming: opts.streaming ?? false,
-      ...(opts.turnId ? { turnId: TurnId.makeUnsafe(opts.turnId) } : {}),
-      ...(opts.completedAt ? { completedAt: opts.completedAt } : {}),
-    },
-  });
-
-  const workEntry = (
-    id: string,
-    createdAt: string,
-    label: string,
-    tone: "thinking" | "tool" | "info" | "error" = "tool",
-  ): TimelineEntry => ({
-    id: `entry-${id}`,
-    kind: "work",
-    createdAt,
-    entry: { id, createdAt, label, tone },
-  });
-
-  const proposedPlanEntry = (id: string, createdAt: string, turnId: string): TimelineEntry => ({
-    id: `entry-${id}`,
-    kind: "proposed-plan",
-    createdAt,
-    proposedPlan: {
-      id: OrchestrationProposedPlanId.makeUnsafe(id),
-      turnId: TurnId.makeUnsafe(turnId),
-      planMarkdown: "# Plan",
-      implementedAt: null,
-      implementationThreadId: null,
-      createdAt,
-      updatedAt: createdAt,
-    },
-  });
-
   const messageRow = (rows: MessagesTimelineRow[], id: string): MessageTimelineRow | undefined =>
     rows.find(
       (row): row is MessageTimelineRow =>
         row.kind === "message" && row.message.id === MessageId.makeUnsafe(id),
     );
-
-  const collapsedSignature = (row: MessageTimelineRow): string[] =>
-    (row.collapsedTurnItems ?? []).map((item) => `${item.kind}:${String(item.id)}`);
 
   it("treats an untagged reply after the last request as part of the live turn", () => {
     const entries = [
@@ -920,31 +1059,6 @@ describe("deriveMessagesTimelineRows", () => {
   });
 
   it("folds adjacent child groups into the settled turn without crossing narration", () => {
-    const launch = (id: string, child: string, time: string): TimelineEntry => ({
-      kind: "work",
-      id,
-      createdAt: time,
-      entry: {
-        id,
-        createdAt: time,
-        turnId: TurnId.makeUnsafe("t1"),
-        label: "Subagents",
-        tone: "info",
-        subagents: [{ threadId: child, rawStatus: "running" }],
-        subagentRun: {
-          members: [
-            {
-              key: child,
-              launchedAt: time,
-              latestStep: null,
-              outcome: null,
-              failure: null,
-              settledAt: null,
-            },
-          ],
-        },
-      },
-    });
     const rows = deriveMessagesTimelineRows({
       ...baseInput,
       timelineEntries: [
@@ -973,13 +1087,6 @@ describe("deriveMessagesTimelineRows", () => {
   });
 
   it("pins only subagent rows that still have a child at work", () => {
-    const entry = (id: string, entryIds?: string[]) => ({
-      id,
-      createdAt: "2026-01-01T00:00:00Z",
-      label: "Subagents",
-      tone: "info" as const,
-      subagentRun: { members: [], ...(entryIds ? { entryIds } : {}) },
-    });
     expect(isPinnedSubagentRunEntry(entry("a"), new Set(["a"]))).toBe(true);
     expect(isPinnedSubagentRunEntry(entry("a", ["a", "b"]), new Set(["b"]))).toBe(true);
     expect(isPinnedSubagentRunEntry(entry("a"), new Set(["b"]))).toBe(false);
@@ -1018,23 +1125,6 @@ describe("deriveMessagesTimelineRows", () => {
     expect(
       messageRow(rows, "done")?.collapsedTurnItems?.some((item) => item.id === "question"),
     ).not.toBe(true);
-  });
-
-  const backgroundCompletionEntry = (
-    id: string,
-    createdAt: string,
-    description: string,
-  ): TimelineEntry => ({
-    id: `entry-${id}`,
-    kind: "work",
-    createdAt,
-    entry: {
-      id,
-      createdAt,
-      label: `Subagent finished: ${description}`,
-      tone: "info",
-      backgroundTaskCompletion: { taskId: id, taskType: "local_agent", description },
-    },
   });
 
   // Launch turn, then two responses woken by background subagents finishing.
@@ -1305,7 +1395,6 @@ describe("deriveMessagesTimelineRows", () => {
   };
 
   it("times consecutive native task wakes from the first without accepting a stale turn end", () => {
-    const at = (seconds: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, seconds)).toISOString();
     const turnId = TurnId.makeUnsafe("same-turn");
     const activity = (
       id: string,
@@ -1700,12 +1789,6 @@ describe("deriveMessagesTimelineRows", () => {
   });
 
   it("marks a turn stopped before it wrote anything on its last work row", () => {
-    const stoppedWork = (id: string, createdAt: string): TimelineEntry => ({
-      id: `entry-${id}`,
-      kind: "work",
-      createdAt,
-      entry: { id, createdAt, label: "Agent", tone: "tool", turnId: TurnId.makeUnsafe("t1") },
-    });
     const rows = deriveMessagesTimelineRows({
       ...baseInput,
       timelineEntries: [
@@ -1949,22 +2032,6 @@ describe("deriveMessagesTimelineRows", () => {
   });
 
   describe("turn headers", () => {
-    const turnActivity = (
-      id: string,
-      turnId: string,
-      kind: string,
-      payload: OrchestrationThreadActivity["payload"],
-      createdAt: string,
-      tone: "info" | "error" = "info",
-    ) => ({
-      id: EventId.makeUnsafe(id),
-      tone,
-      kind,
-      summary: kind,
-      payload,
-      turnId: TurnId.makeUnsafe(turnId),
-      createdAt,
-    });
     it.each([
       { state: "interrupted", stopRequested: true, outcome: "stopped" },
       { state: "interrupted", stopRequested: false, outcome: "interrupted" },
@@ -2615,19 +2682,6 @@ describe("deriveMessagesTimelineRows", () => {
       byteLength: 2048,
       sha256: "a".repeat(64),
     };
-    const visualActivity = (
-      id: string,
-      createdAt: string,
-      payload: unknown,
-    ): OrchestrationThreadActivity => ({
-      id: EventId.makeUnsafe(id),
-      tone: "info",
-      kind: "visual.shown",
-      summary: "Visual: Build time by package",
-      payload: payload as OrchestrationThreadActivity["payload"],
-      turnId: TurnId.makeUnsafe("t1"),
-      createdAt,
-    });
     // From the persisted activities, as the transcript receives them: the
     // provider's own record of the tool call while its arguments still stream
     // in, the server's record once the visual is stored, and a record whose
@@ -2699,26 +2753,6 @@ describe("deriveMessagesTimelineRows", () => {
   });
 
   it("opens each settled response with its header above the visuals it kept", () => {
-    const visualEntry = (id: string, createdAt: string, turnId: string): TimelineEntry => ({
-      id: `entry-${id}`,
-      kind: "work",
-      createdAt,
-      entry: {
-        id,
-        createdAt,
-        label: `Visual: ${id}`,
-        tone: "info",
-        activityKind: "visual.shown",
-        turnId: TurnId.makeUnsafe(turnId),
-        inlineVisual: {
-          visualId: `vis_${id.padEnd(32, "0").slice(0, 32)}`,
-          title: id,
-          height: 200,
-          byteLength: 100,
-          sha256: "b".repeat(64),
-        },
-      },
-    });
     const settled = [
       userEntry("u1", "2026-01-01T00:00:00Z", "t1"),
       workEntry("w1", "2026-01-01T00:00:01Z", "tool 1"),
@@ -2907,32 +2941,6 @@ describe("deriveMessagesTimelineRows", () => {
 
     expect(rows.map((row) => row.kind)).toEqual(["message", "user-input", "message"]);
     expect(collapsedSignature(messageRow(rows, "a1")!)).toEqual(["work:w1", "work:w2"]);
-  });
-  const workerMonitorEntry = (id: string, createdAt: string, label: string): TimelineEntry => ({
-    id: `entry-${id}`,
-    kind: "work",
-    createdAt,
-    entry: {
-      id,
-      createdAt,
-      label,
-      tone: "info",
-      synaraWorkerNotice: {
-        kind: "settled",
-        marker: "✓",
-        phrase: "finished",
-        threads: [
-          {
-            threadId: "thread-1",
-            title: "Worker",
-            outcome: "completed",
-            result: null,
-            pr: null,
-            projectId: null,
-          },
-        ],
-      },
-    },
   });
 
   it.each(["before", "after"] as const)(
@@ -3297,27 +3305,38 @@ const workingRow: MessagesTimelineRow = {
   createdAt: null,
 };
 
+const groupRow = (id: string, entries: WorkLogEntry[]): MessagesTimelineRow => ({
+  kind: "work",
+  id,
+  createdAt: "2026-01-01T00:00:00Z",
+  groupedEntries: entries,
+});
+
+const target = (rows: MessagesTimelineRow[]) => {
+  const found = findLiveToolCallTarget(rows);
+  return found
+    ? {
+        groupId: found.groupId,
+        chunkId: found.chunkId,
+        entryOnly: found.entryOnly === true,
+        entry: found.display?.entry.id ?? null,
+        tone: found.display?.tone ?? null,
+      }
+    : null;
+};
+
+const workTimelineEntry = (id: string, createdAt: string): TimelineEntry => ({
+  id: `entry-${id}`,
+  kind: "work",
+  createdAt,
+  entry: { id, createdAt, label: `tool ${id}`, tone: "tool", toolStatus: "running" },
+});
+
+const workingRowOf = (rows: MessagesTimelineRow[]) => rows.find((row) => row.kind === "working");
+
 describe("findLiveToolCallTarget", () => {
   const tool = (id: string, overrides: Partial<WorkLogEntry> = {}) => toolItem(id, overrides).entry;
   const running = { toolStatus: "running" } as const;
-  const groupRow = (id: string, entries: WorkLogEntry[]): MessagesTimelineRow => ({
-    kind: "work",
-    id,
-    createdAt: "2026-01-01T00:00:00Z",
-    groupedEntries: entries,
-  });
-  const target = (rows: MessagesTimelineRow[]) => {
-    const found = findLiveToolCallTarget(rows);
-    return found
-      ? {
-          groupId: found.groupId,
-          chunkId: found.chunkId,
-          entryOnly: found.entryOnly === true,
-          entry: found.display?.entry.id ?? null,
-          tone: found.display?.tone ?? null,
-        }
-      : null;
-  };
 
   it("wears only the running call and leaves the rest of its run in history", () => {
     expect(
@@ -3442,12 +3461,6 @@ describe("findLiveToolCallTarget", () => {
   });
 
   it("is attached to the derived working row only while the indicator shows", () => {
-    const workTimelineEntry = (id: string, createdAt: string): TimelineEntry => ({
-      id: `entry-${id}`,
-      kind: "work",
-      createdAt,
-      entry: { id, createdAt, label: `tool ${id}`, tone: "tool", toolStatus: "running" },
-    });
     const input = {
       timelineEntries: [
         {
@@ -3476,8 +3489,6 @@ describe("findLiveToolCallTarget", () => {
     };
     const live = deriveMessagesTimelineRows({ ...input, isWorking: true });
     const idle = deriveMessagesTimelineRows({ ...input, isWorking: false });
-    const workingRowOf = (rows: MessagesTimelineRow[]) =>
-      rows.find((row) => row.kind === "working");
 
     expect(workingRowOf(live)).toMatchObject({
       liveToolCall: {

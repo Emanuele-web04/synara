@@ -171,8 +171,11 @@ function resolveGitHubRemote(
   );
 }
 
-/** Resolve every unique GitHub repository configured by a workspace, in remote preference order. */
-export function resolveGitHubRepositories(git: GitCoreShape, cwd: string) {
+/**
+ * Configured remotes in preference order: the branch's remote, `remote.pushDefault`, `origin`,
+ * then the rest by name. Fails when `cwd` is not a repository or its config cannot be read.
+ */
+export function resolvePreferredRemotes(git: GitCoreShape, cwd: string) {
   return Effect.gen(function* () {
     // A branch query succeeds with empty output in detached/unborn repositories and fails when
     // `cwd` is not a repository, so it also preserves the old authoritative repo boundary.
@@ -188,7 +191,7 @@ export function resolveGitHubRepositories(git: GitCoreShape, cwd: string) {
 
     const remoteNames = [...remoteUrls.keys()].toSorted((left, right) => left.localeCompare(right));
     const configuredRemoteNames = new Set(remoteNames);
-    const candidates = uniqueRemoteCandidates([
+    return uniqueRemoteCandidates([
       branchRemote,
       pushDefaultRemote,
       "origin",
@@ -198,6 +201,13 @@ export function resolveGitHubRepositories(git: GitCoreShape, cwd: string) {
       const configuredUrl = remoteUrls.get(remoteName);
       return configuredUrl ? [{ remoteName, configuredUrl }] : [];
     });
+  });
+}
+
+/** Resolve every unique GitHub repository configured by a workspace, in remote preference order. */
+export function resolveGitHubRepositories(git: GitCoreShape, cwd: string) {
+  return Effect.gen(function* () {
+    const candidates = yield* resolvePreferredRemotes(git, cwd);
     const resolved = yield* Effect.forEach(
       candidates,
       ({ remoteName, configuredUrl }) => resolveGitHubRemote(git, cwd, remoteName, configuredUrl),

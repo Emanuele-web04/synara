@@ -276,7 +276,10 @@ export function TreeRowRenameInput({
       onDoubleClick={(event) => event.stopPropagation()}
       onKeyDown={(event) => {
         event.stopPropagation();
+        // Enter that confirms an IME composition must not commit the rename.
+        const composing = event.nativeEvent.isComposing || event.keyCode === 229;
         if (event.key === "Enter") {
+          if (composing) return;
           event.currentTarget.blur();
           onDone?.();
         } else if (event.key === "Tab" && onTab) {

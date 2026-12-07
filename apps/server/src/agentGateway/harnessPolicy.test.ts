@@ -26,6 +26,9 @@ describe("Synara harness policy", () => {
     const policy = renderSynaraHarnessPolicy({ gatewayControlAvailable: true });
     for (const text of [
       "completion report",
+      // Reporting checks must not read as a request to run every check there is.
+      "checks that cover your change",
+      "run a whole suite only when the user or the repository's instructions ask",
       "artifactPath",
       "![Result description]",
       "explicitly asked",

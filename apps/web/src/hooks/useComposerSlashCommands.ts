@@ -20,6 +20,7 @@ import type { Project, Thread } from "../types";
 import type { ComposerTrigger } from "../composer-logic";
 import { extendReplacementRangeForTrailingSpace } from "../composerTriggerInsertion";
 import {
+  buildDesignSlashCommandPrompt,
   buildGoalSlashCommandPrompt,
   buildSlashReviewComposerPrompt,
   buildSubagentsPrompt,
@@ -44,6 +45,7 @@ const SLASH_COMMANDS_COUNTED_ON_SEND = new Set<string>([
   "rename",
   "automation",
   "computer-use",
+  "design",
 ]);
 import type { ComposerCommandItem } from "../components/chat/ComposerCommandMenu";
 import { buildNextProviderOptions } from "../providerModelOptions";
@@ -56,6 +58,8 @@ import { downloadUrlAsBlob } from "../lib/browserDownload";
 import { resolveExecutionResource } from "../lib/wsHttpUrl";
 import { useFeedbackDialogStore } from "../feedbackDialogStore";
 import { useComposerDraftStore } from "../composerDraftStore";
+import { openChatCanvasPane } from "../components/canvas/canvasPane";
+import type { StandaloneSlashCommandResult } from "../components/chat/chatSendTypes";
 import { useStore } from "../store";
 import { getThreadFromState } from "../threadDerivation";
 import { dispatchThreadGoal, dispatchThreadGoalPaused } from "../threadGoal";
@@ -97,6 +101,10 @@ export function useComposerSlashCommands(input: {
   sidechatTargetProviders: ReadonlyArray<ProviderKind>;
   canOfferExportCommand: boolean;
   canRunDevinQuickReview: boolean;
+  canOfferDesignCommand: boolean;
+  /** Without Synara Pro, `/design` opens the locked Design view instead. */
+  designCanvasLocked: boolean;
+  openDesignLibrary: () => void;
   supportsTextNativeReviewCommand: boolean;
   fastModeEnabled: boolean;
   providerNativeCommands: readonly ProviderNativeCommandDescriptor[];
@@ -155,6 +163,9 @@ export function useComposerSlashCommands(input: {
     sidechatTargetProviders,
     canOfferExportCommand,
     canRunDevinQuickReview,
+    canOfferDesignCommand,
+    designCanvasLocked,
+    openDesignLibrary,
     supportsTextNativeReviewCommand,
     fastModeEnabled,
     providerNativeCommands,
@@ -186,6 +197,7 @@ export function useComposerSlashCommands(input: {
     canOfferForkCommand: true,
     canOfferSideCommand: true,
     canOfferExportCommand,
+    canOfferDesignCommand,
     providerNativeCommandNames,
   });
 
@@ -1016,8 +1028,57 @@ export function useComposerSlashCommands(input: {
     selectedProvider,
   ]);
 
+  // `/design` without a brief: the design this chat last worked on, beside it.
+  const openChatDesign = useCallback(() => {
+    void openChatCanvasPane(threadId)
+      .then((opened) => {
+        if (opened) return;
+        toastManager.add({
+          type: "info",
+          title: t("common:addABriefAfterDesign"),
+          description: t("common:forExampleDesignAPricingPageForABikeShop"),
+        });
+        editorActions.scheduleComposerFocus();
+      })
+      .catch((error: unknown) => {
+        toastManager.add({
+          type: "error",
+          title: t("common:couldNotOpenDesign"),
+          description:
+            error instanceof Error
+              ? error.message
+              : t("common:anErrorOccurredWhileOpeningTheDesign"),
+        });
+      });
+  }, [editorActions, threadId, t]);
+
   const handleStandaloneSlashCommand = useCallback(
-    async (trimmed: string): Promise<boolean> => {
+    async (
+      trimmed: string,
+      options: { readonly promptOnly: boolean },
+    ): Promise<StandaloneSlashCommandResult> => {
+      const designInvocation = parseComposerSlashInvocationForCommands(
+        trimmed,
+        availableBuiltInSlashCommands,
+      );
+      if (designInvocation?.command === "design") {
+        // Handled with attachments too: a reference image is part of a design brief.
+        trackSlashCommand("design");
+        if (designCanvasLocked) {
+          openDesignLibrary();
+          return true;
+        }
+        if (designInvocation.args) {
+          return { prompt: buildDesignSlashCommandPrompt(designInvocation.args) };
+        }
+        if (options.promptOnly) editorActions.clearComposerSlashDraft();
+        openChatDesign();
+        return true;
+      }
+      // Every other command needs a bare prompt; with attachments the text is sent as typed.
+      if (!options.promptOnly) {
+        return false;
+      }
       if (selectedProvider === "devin") {
         const nativeCommand = parseComposerSlashCommandName(trimmed);
         if (nativeCommand && DEVIN_BLOCKED_NATIVE_SLASH_COMMANDS.has(nativeCommand)) {
@@ -1281,6 +1342,7 @@ export function useComposerSlashCommands(input: {
       compactProviderThread,
       createForkThreadFromSlashCommand,
       createSidechatFromSlashCommand,
+      designCanvasLocked,
       editorActions,
       handleClearConversation,
       handleInteractionModeChange,
@@ -1288,6 +1350,8 @@ export function useComposerSlashCommands(input: {
       openContextBreakdown,
       interactionMode,
       isServerThread,
+      openChatDesign,
+      openDesignLibrary,
       openForkTargetPicker,
       openFeedbackDialog,
       openReviewTargetPicker,
@@ -1325,7 +1389,8 @@ export function useComposerSlashCommands(input: {
         item.command === "model" ||
         item.command === "goal" ||
         item.command === "rename" ||
-        item.command === "automation"
+        item.command === "automation" ||
+        item.command === "design"
       ) {
         const replacement = `/${item.command} `;
         const replacementRangeEnd = extendReplacementRangeForTrailingSpace(

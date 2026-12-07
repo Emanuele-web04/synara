@@ -1080,6 +1080,15 @@ it("tells agents to read the guide first, in tool text and in every linked turn"
   const context = await canvasTurnContext(directory, threadId);
   expect(context).toContain(CANVAS_GUIDE_FIRST);
   expect(context).toContain("one visual group per write");
+  // Antigravity hides most canvas tools behind its size budget; only it gets the fallback hint.
+  const { CANVAS_TOOL_FALLBACK } = await import("../canvasTurnContext");
+  expect(context).not.toContain(CANVAS_TOOL_FALLBACK);
+  expect(await canvasTurnContext(directory, threadId, "claudeAgent")).not.toContain(
+    CANVAS_TOOL_FALLBACK,
+  );
+  expect(await canvasTurnContext(directory, threadId, "antigravity")).toContain(
+    CANVAS_TOOL_FALLBACK,
+  );
   // A placeholder title asks for a real one, without repeating the title (design content).
   expect(context).not.toContain("placeholder");
   const placeholder = "The work's title is still a placeholder (Untitled…)";

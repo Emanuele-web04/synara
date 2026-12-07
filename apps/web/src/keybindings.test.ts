@@ -99,19 +99,20 @@ describe("active thread action shortcuts", () => {
   });
 });
 
+const rules = (...entries: Array<[KeybindingCommand, string]>): ResolvedKeybindingsConfig =>
+  entries.map(([command, key]) => ({
+    command,
+    shortcut: {
+      key,
+      modKey: true,
+      metaKey: false,
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: true,
+    },
+  }));
+
 describe("layout-aware matching", () => {
-  const rules = (...entries: Array<[KeybindingCommand, string]>): ResolvedKeybindingsConfig =>
-    entries.map(([command, key]) => ({
-      command,
-      shortcut: {
-        key,
-        modKey: true,
-        metaKey: false,
-        ctrlKey: false,
-        altKey: false,
-        shiftKey: true,
-      },
-    }));
   const options = { platform: "MacIntel", context: { terminalFocus: false, terminalOpen: false } };
 
   it("matches a typed letter only as that letter, not also as its physical key", () => {

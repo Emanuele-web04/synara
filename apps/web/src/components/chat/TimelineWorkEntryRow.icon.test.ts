@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   FastContextIcon,
   FileReadIcon,
-  HammerIcon,
   SearchIcon,
   TerminalIcon,
+  ToolCallIcon,
   WebSearchIcon,
 } from "~/lib/icons";
 import type { WorkLogEntry } from "~/workLog";
@@ -130,10 +130,10 @@ describe("workEntryLeftIcon read/search glyphs", () => {
     );
   });
 
-  it("keeps mutating or unknown tools on the hammer and compound reads on the terminal", () => {
+  it("keeps mutating or unknown tools on the tools glyph and compound reads on the terminal", () => {
     expect(
       workEntryLeftIcon(entry({ itemType: "dynamic_tool_call", toolName: "write_file" })),
-    ).toBe(HammerIcon);
+    ).toBe(ToolCallIcon);
     expect(
       workEntryLeftIcon(
         entry({ itemType: "command_execution", command: "cat a.txt && rm -rf dist" }),

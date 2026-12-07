@@ -13,6 +13,7 @@ import { useEffect, useRef, useState } from "react";
 import { APP_VERSION } from "../branding";
 import { useAnnouncementSheetSlot } from "../components/announcementSheetSlot";
 import { useLocalStorage } from "../hooks/useLocalStorage";
+import { useStore } from "../store";
 import {
   compareVersions,
   resolveWhatsNewState,
@@ -22,6 +23,9 @@ import {
 } from "./logic";
 
 const WHATS_NEW_STORAGE_KEY = "synara:whats-new:v1";
+// Keep the ~342 KB release-notes catalog off the critical startup path until
+// the workspace has hydrated and painted.
+const WHATS_NEW_LOAD_AFTER_HYDRATION_DELAY_MS = 1_000;
 
 // Using an Option<string> via Schema.NullOr keeps the "never seen" sentinel
 // explicit on disk. Omitting the field (undefined) would round-trip poorly
@@ -79,6 +83,11 @@ export interface UseWhatsNewResult {
  *
  * The dialog is never opened automatically — only via the popout card click.
  */
+// Module scope: React Compiler cannot compile a hook that contains a dynamic import.
+function loadWhatsNewEntries(): Promise<readonly WhatsNewEntry[]> {
+  return import("./entries").then(({ WHATS_NEW_ENTRIES }) => WHATS_NEW_ENTRIES);
+}
+
 export function useWhatsNew(options?: {
   readonly entries?: readonly WhatsNewEntry[];
   readonly currentVersion?: string;
@@ -100,18 +109,36 @@ export function useWhatsNew(options?: {
     providedEntries === undefined &&
     initialLastSeenVersion !== null &&
     compareVersions(currentVersion, initialLastSeenVersion) > 0;
+  const threadsHydrated = useStore((store) => store.threadsHydrated);
   const [loadedEntries, setLoadedEntries] = useState<readonly WhatsNewEntry[] | null>(null);
 
   useEffect(() => {
-    if (!needsAsyncEntries || loadedEntries !== null) return;
+    if (!needsAsyncEntries || !threadsHydrated || loadedEntries !== null) return;
     let cancelled = false;
-    void import("./entries").then(({ WHATS_NEW_ENTRIES }) => {
-      if (!cancelled) setLoadedEntries(WHATS_NEW_ENTRIES);
-    });
+    let idleCallbackId: number | null = null;
+    const loadEntries = () => {
+      void loadWhatsNewEntries()
+        .then((entries) => {
+          if (!cancelled) setLoadedEntries(entries);
+        })
+        // A failed chunk load leaves the popout hidden; the next launch tries again.
+        .catch(() => undefined);
+    };
+    const timeoutId = setTimeout(() => {
+      if (typeof requestIdleCallback === "function") {
+        idleCallbackId = requestIdleCallback(loadEntries, { timeout: 2_000 });
+        return;
+      }
+      loadEntries();
+    }, WHATS_NEW_LOAD_AFTER_HYDRATION_DELAY_MS);
     return () => {
       cancelled = true;
+      clearTimeout(timeoutId);
+      if (idleCallbackId !== null && typeof cancelIdleCallback === "function") {
+        cancelIdleCallback(idleCallbackId);
+      }
     };
-  }, [needsAsyncEntries, loadedEntries]);
+  }, [needsAsyncEntries, threadsHydrated, loadedEntries]);
 
   const effectiveEntries = providedEntries ?? loadedEntries;
   const initialState: WhatsNewState =
@@ -140,13 +167,15 @@ export function useWhatsNew(options?: {
   // on the referential identity of initialState/setStorage, which are not
   // guaranteed stable — an identity-driven re-run would loop setStorage.
   const silentBootstrapDoneRef = useRef(false);
+  const silentBootstrapVersion =
+    initialState.kind === "silent-bootstrap" ? initialState.nextLastSeenVersion : null;
   useEffect(() => {
-    if (silentBootstrapDoneRef.current || initialState.kind !== "silent-bootstrap") {
+    if (silentBootstrapDoneRef.current || silentBootstrapVersion === null) {
       return;
     }
     silentBootstrapDoneRef.current = true;
-    setStorage({ lastSeenVersion: initialState.nextLastSeenVersion });
-  }, [initialState, setStorage]);
+    setStorage({ lastSeenVersion: silentBootstrapVersion });
+  }, [silentBootstrapVersion, setStorage]);
 
   const currentEntry: WhatsNewEntry | null =
     initialState.kind === "show" ? initialState.currentEntry : null;

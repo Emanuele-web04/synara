@@ -2,6 +2,7 @@
 // and account mutations; only the native account transport is substituted.
 import type { AccountMe, AccountStatus, AccountUpdateProfileInput } from "@synara/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useLayoutEffect } from "react";
 import { flushSync } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
@@ -46,9 +47,14 @@ const me = (): AccountMe => ({
 const settleDebounce = () => vi.advanceTimersByTimeAsync(700);
 
 function Probe() {
-  account = useAccount();
-  theme = useTheme();
-  useProfileThemeAccentSync(account);
+  const nextAccount = useAccount();
+  const nextTheme = useTheme();
+  useProfileThemeAccentSync(nextAccount);
+  // Publish to the test after commit; assigning module variables during render is impure.
+  useLayoutEffect(() => {
+    account = nextAccount;
+    theme = nextTheme;
+  });
   return null;
 }
 async function mount() {

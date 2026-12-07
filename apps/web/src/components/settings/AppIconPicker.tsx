@@ -10,6 +10,7 @@ import type { SynaraDesktopFlavor } from "@synara/shared/desktopIdentity";
 import { Spinner } from "~/components/ui/spinner";
 import { cn, isMacPlatform } from "~/lib/utils";
 import { useTranslation } from "~/i18n";
+import { settleAfter } from "~/lib/settle";
 
 interface AppIconOption {
   readonly label: string;
@@ -85,21 +86,22 @@ export function AppIconPicker({
               "disabled:pointer-events-none",
               selected || applying
                 ? "border-foreground"
-                : "border-transparent hover:border-foreground/25",
+                : "border-transparent hover:border-[color:var(--color-border-heavy)]",
             )}
             onClick={() => {
               if (busy) return;
               setPendingIcon(icon);
-              void (async () => {
-                try {
-                  await onValueChange(icon);
-                } catch {
-                  // Native preference synchronization owns rollback. The picker
-                  // only owns its transient loading state.
-                } finally {
-                  setPendingIcon((current) => (current === icon ? null : current));
-                }
-              })();
+              void settleAfter(
+                async () => {
+                  try {
+                    await onValueChange(icon);
+                  } catch {
+                    // Native preference synchronization owns rollback. The picker
+                    // only owns its transient loading state.
+                  }
+                },
+                () => setPendingIcon((current) => (current === icon ? null : current)),
+              );
             }}
           >
             <img

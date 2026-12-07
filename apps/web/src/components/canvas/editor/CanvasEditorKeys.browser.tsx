@@ -78,6 +78,20 @@ const f1 = frameOf(
 const f2 = frameOf("f2", [], [], { x: 450, y: 0, width: 100, height: 100 });
 const work = () => workOf([f1, f2]);
 const lastEdit = () => native.canvas.editLayers.mock.calls.at(-1)![0].edit;
+/** An agent's activity on f1 (and, with `layerIds`, on its layers), live for 40 s. */
+const recordAgentActivity = (kind: "read" | "edit", layerIds?: Record<string, string[]>) =>
+  useCanvasActivityStore.getState().record({
+    type: "activity",
+    workId: "work1",
+    pageId: "page1",
+    frameIds: ["f1"],
+    threadId: "chat1" as never,
+    expiresAt: new Date(Date.now() + 40_000).toISOString(),
+    kind,
+    ...(layerIds ? { layerIds } : {}),
+  });
+/** The mounted canvas's live zoom. */
+const liveZoom = () => mounted.editor!.camera.get().zoom;
 
 describe("canvas shortcuts", () => {
   beforeEach(() => {
@@ -811,24 +825,17 @@ describe("comments tool, agent activity, camera and live inspector", () => {
     const { screen, root } = await mountCanvas(workOf([rounded, f2]), { layers: true });
     try {
       await nextFrame();
-      const event = (kind: "read" | "edit", layerIds?: Record<string, string[]>) =>
-        useCanvasActivityStore.getState().record({
-          type: "activity",
-          workId: "work1",
-          pageId: "page1",
-          frameIds: ["f1"],
-          threadId: "chat1" as never,
-          expiresAt: new Date(Date.now() + 40_000).toISOString(),
-          kind,
-          ...(layerIds ? { layerIds } : {}),
-        });
-      event("edit", { f1: ["badge"] });
+      recordAgentActivity("edit", { f1: ["badge"] });
       const outline = await vi.waitFor(() => {
         const found = root.querySelector<HTMLElement>('[data-canvas-agent-outline="f1"]');
         expect(found).toBeTruthy();
         return found!;
       });
-      expect((outline.firstElementChild as HTMLElement).style.borderRadius).toContain("16px");
+      // The overlay reads the frame's radius on its next measurement pass, which can land a
+      // frame after the outline first renders.
+      await vi.waitFor(() =>
+        expect((outline.firstElementChild as HTMLElement).style.borderRadius).toContain("16px"),
+      );
       await vi.waitFor(() => expect(outline.style.opacity).toBe("1"));
       expect(
         root.querySelector('[data-canvas-frame-label="f1"] [data-canvas-agent-rain]'),
@@ -944,16 +951,15 @@ describe("comments tool, agent activity, camera and live inspector", () => {
       await nextFrame();
       const wheel = (init: WheelEventInit) =>
         root.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, ...init }));
-      const zoom = () => mounted.editor!.camera.get().zoom;
       // A pinch (ctrlKey without the key held) zooms 0.01 per pixel of delta…
-      let before = zoom();
+      let before = liveZoom();
       wheel({ deltaY: -10, ctrlKey: true });
-      expect(zoom() / before).toBeCloseTo(Math.exp(0.1), 5);
+      expect(liveZoom() / before).toBeCloseTo(Math.exp(0.1), 5);
       // …a mouse wheel with Ctrl held 0.002, so one 100px notch is a step, not a jump.
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Control", ctrlKey: true }));
-      before = zoom();
+      before = liveZoom();
       wheel({ deltaY: -100, ctrlKey: true });
-      expect(zoom() / before).toBeCloseTo(Math.exp(0.2), 5);
+      expect(liveZoom() / before).toBeCloseTo(Math.exp(0.2), 5);
       window.dispatchEvent(new KeyboardEvent("keyup", { key: "Control" }));
     } finally {
       await screen.unmount();

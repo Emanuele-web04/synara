@@ -59,14 +59,15 @@ export type GitHubInboxSnapshotLoad =
     };
 
 export interface GitHubInboxSnapshotStore {
-  /** Fails only with gh setup errors (not installed, not authenticated); everything else is a
-   * `stale` result so one repository cannot hide the others. */
+  /** Fails on gh setup errors unless another provider already has rows to show. Local repository
+   * failures return a `stale` result. */
   readonly load: (input: {
     readonly cwd: string;
     readonly repository: string;
     readonly state: GitHubInboxState;
     readonly sort: GitHubInboxSort;
     readonly forceRefresh: boolean;
+    readonly allowSetupFailure?: boolean;
   }) => Effect.Effect<GitHubInboxSnapshotLoad, GitHubCliError>;
   /** After a mutation: drop in-flight reads and force a full read next time, keeping the old
    * snapshot only as a fallback. */
@@ -385,7 +386,16 @@ export const makeGitHubInboxSnapshotStore = (dependencies: {
               return { _tag: "fresh", entry };
             }),
             Effect.catch((error): Effect.Effect<GitHubInboxSnapshotLoad, GitHubCliError> => {
-              if (isGlobalGitHubCliError(error)) return Effect.fail(error);
+              if (isGlobalGitHubCliError(error)) {
+                if (!input.allowSetupFailure) return Effect.fail(error);
+                // Keep snapshots and retry immediately after the user fixes the CLI setup.
+                return Effect.succeed({
+                  _tag: "stale",
+                  entry: entries.get(key) ?? null,
+                  error,
+                  retryAt: null,
+                });
+              }
               return Effect.succeed(
                 staleAfterFailure(key, generation, entries.get(key) ?? null, error),
               );

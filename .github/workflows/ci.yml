@@ -602,6 +602,11 @@ jobs:
           src/platformEnvironment.test.ts
           src/migrationRecovery.test.ts
 
+      # Exercise the real observer's startup deadline without concurrent Vitest workers.
+      - name: Test native Windows ACP process retirement
+        if: steps.changes.outputs.code == 'true'
+        run: bun run --cwd apps/server test src/windowsProcessEffect.test.ts
+
       - name: Test Windows server lifecycle and migration recovery
         if: steps.changes.outputs.code == 'true'
         run: >-
@@ -613,7 +618,6 @@ jobs:
           src/processRunner.test.ts
           src/orchestration/projectImportPaths.test.ts
           src/orchestration/projectImportCatalog.test.ts
-          src/windowsProcessEffect.test.ts
           src/persistence/MigrationBackup.test.ts
           src/persistence/Migrations/MigrationReplay.test.ts
 

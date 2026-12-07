@@ -92,7 +92,10 @@ export const DEFAULT_ACP_SESSION_STARTUP_TIMEOUTS: AcpSessionStartupTimeouts = {
 
 /** JSON-RPC implementation-defined server error; not produced by ACP agents. */
 export const ACP_STARTUP_TIMEOUT_ERROR_CODE = -32001;
-const ACP_WINDOWS_OBSERVER_STARTUP_MS = 8_000;
+// A cold Windows PowerShell 5.1 start plus its first CIM process query took
+// 15.6s on a fresh windows-2022 runner (261ms once warm). The wait ends as
+// soon as the observer is ready, so this only bounds a cold machine.
+const ACP_WINDOWS_OBSERVER_STARTUP_MS = 30_000;
 
 export interface AcpStartupTimeoutData {
   readonly reason: "acp-startup-timeout";

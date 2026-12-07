@@ -159,6 +159,88 @@ export function useCanvasEditor(): CanvasEditorApi {
 
 const mutationId = () => `m_${randomUUID().replaceAll("-", "")}`;
 
+/** The write queue's empty start: a settled promise is safe to share. */
+const IDLE_QUEUE: Promise<unknown> = Promise.resolve();
+
+/**
+ * Makes everything `task` changes one undo step. Kept outside the provider: React Compiler
+ * cannot lower try/finally.
+ */
+async function recordAsOneStep<A>(recorder: CanvasHistoryRecorder, task: () => Promise<A>) {
+  recorder.open();
+  try {
+    return await task();
+  } finally {
+    recorder.close();
+  }
+}
+
+/**
+ * The editor's commands, built once per client and language. They read the editor through
+ * `getEditor` when they run, never while rendering.
+ */
+function useCanvasCommandsApi(
+  getEditor: () => CanvasEditorApi,
+  client: ReturnType<typeof useQueryClient>,
+  fail: (cause: unknown) => void,
+  t: ReturnType<typeof useTranslation>["t"],
+) {
+  return useMemo(
+    () =>
+      makeCanvasCommands(getEditor, {
+        frameTitle: (number) => `${t("workspace:canvasFrame")} ${number}`,
+        importImage: (input) =>
+          runCanvasWrite(client, input.workId, () => ensureNativeApi().canvas.importImage(input)),
+        copyAssets: (input) =>
+          runCanvasWrite(
+            client,
+            input.workId,
+            () => ensureNativeApi().canvas.copyAssets(input),
+            (result) => result.work,
+          ),
+        saveCover: (cover) => {
+          const workId = getEditor().work.id;
+          return runCanvasWrite(
+            client,
+            workId,
+            () => ensureNativeApi().canvas.update({ id: workId, cover }),
+            (saved) => saved as CanvasWork,
+          );
+        },
+        imageJob: (job) =>
+          runCanvasJob(t("workspace:canvasAddingImage"), job, {
+            failure: (cause) => ({
+              title: t("workspace:canvasOperationFailed"),
+              description: cause instanceof Error ? cause.message : undefined,
+            }),
+          }),
+        fail,
+      }),
+    [client, fail, getEditor, t],
+  );
+}
+
+/**
+ * Publishes the editor (and its work) a render produced. Rendered as the provider's first child,
+ * its layout effect runs before every layout effect of the editor's children, so commands,
+ * effects and handlers always see the committed render's editor, never a discarded one.
+ */
+function CanvasEditorLatestSync({
+  editorRef,
+  workRef,
+  value,
+}: {
+  editorRef: { current: CanvasEditorApi | null };
+  workRef: { current: CanvasWork };
+  value: CanvasEditorApi;
+}) {
+  useLayoutEffect(() => {
+    workRef.current = value.work;
+    editorRef.current = value;
+  });
+  return null;
+}
+
 export function CanvasEditorProvider({
   work,
   pageId,
@@ -182,7 +264,6 @@ export function CanvasEditorProvider({
   const client = useQueryClient();
   const page = work.pages.find((item) => item.id === pageId) ?? work.pages[0]!;
   const workRef = useRef(work);
-  workRef.current = work;
   const frames = useRef(new Map<string, FrameDom>());
   const [domVersion, setDomVersion] = useState(0);
   const bumpDom = useCallback(() => setDomVersion((value) => value + 1), []);
@@ -219,7 +300,7 @@ export function CanvasEditorProvider({
   const latestEditor = useRef<CanvasEditorApi | null>(null);
   const [editingText, setEditingText] = useState<CanvasEditorApi["editingText"]>(null);
   const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
-  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const queue = useRef<Promise<unknown>>(IDLE_QUEUE);
   const history = canvasHistoryFor(work.id);
   useEffect(() => holdCanvasHistory(work.id), [work.id]);
   // This editor's undo groups; another editor on the same work has its own.
@@ -266,18 +347,20 @@ export function CanvasEditorProvider({
     [page.id, readOnly, recorder, setStoredSelection, work.id],
   );
   // A thread opened from another page's row opens once that page shows.
-  const pendingComment = useRef<string | null>(null);
-  useEffect(() => {
+  const [pendingComment, setPendingComment] = useState<string | null>(null);
+  // Switching pages leaves text editing and open comments behind; each page has its camera.
+  const [shownPageId, setShownPageId] = useState(page.id);
+  if (shownPageId !== page.id) {
+    setShownPageId(page.id);
     setEditingText(null);
-    setActiveCommentId(pendingComment.current);
-    pendingComment.current = null;
-    // Switching pages leaves text editing and open comments behind; each page has its camera.
-  }, [page.id]);
+    setActiveCommentId(pendingComment);
+    setPendingComment(null);
+  }
   const openComment = useCallback<CanvasEditorApi["openComment"]>(
     (target) => {
       if (target) showHiddenCanvasComments(t);
       if (target?.pageId && target.pageId !== page.id && onSelectPage) {
-        pendingComment.current = target.threadId;
+        setPendingComment(target.threadId);
         onSelectPage(target.pageId);
         return;
       }
@@ -490,14 +573,7 @@ export function CanvasEditorProvider({
 
   /** Everything `task` changes through `run` becomes one undo step. */
   const batch = useCallback(
-    async <A,>(task: () => Promise<A>): Promise<A> => {
-      recorder.open();
-      try {
-        return await task();
-      } finally {
-        recorder.close();
-      }
-    },
+    <A,>(task: () => Promise<A>): Promise<A> => recordAsOneStep(recorder, task),
     [recorder],
   );
 
@@ -555,39 +631,8 @@ export function CanvasEditorProvider({
   );
 
   // Commands are built once and read the editor as it is when they run.
-  const commands = useMemo(
-    () =>
-      makeCanvasCommands(() => latestEditor.current!, {
-        frameTitle: (number) => `${t("workspace:canvasFrame")} ${number}`,
-        importImage: (input) =>
-          runCanvasWrite(client, input.workId, () => ensureNativeApi().canvas.importImage(input)),
-        copyAssets: (input) =>
-          runCanvasWrite(
-            client,
-            input.workId,
-            () => ensureNativeApi().canvas.copyAssets(input),
-            (result) => result.work,
-          ),
-        saveCover: (cover) => {
-          const workId = latestEditor.current!.work.id;
-          return runCanvasWrite(
-            client,
-            workId,
-            () => ensureNativeApi().canvas.update({ id: workId, cover }),
-            (saved) => saved as CanvasWork,
-          );
-        },
-        imageJob: (job) =>
-          runCanvasJob(t("workspace:canvasAddingImage"), job, {
-            failure: (cause) => ({
-              title: t("workspace:canvasOperationFailed"),
-              description: cause instanceof Error ? cause.message : undefined,
-            }),
-          }),
-        fail,
-      }),
-    [client, fail, t],
-  );
+  const getEditor = useCallback(() => latestEditor.current!, []);
+  const commands = useCanvasCommandsApi(getEditor, client, fail, t);
 
   const value = useMemo<CanvasEditorApi>(
     () => ({
@@ -663,6 +708,10 @@ export function CanvasEditorProvider({
     ],
   );
   // Before any effect or event handler of this render runs, commands see this render's editor.
-  latestEditor.current = value;
-  return <CanvasEditorContext.Provider value={value}>{children}</CanvasEditorContext.Provider>;
+  return (
+    <CanvasEditorContext.Provider value={value}>
+      <CanvasEditorLatestSync editorRef={latestEditor} workRef={workRef} value={value} />
+      {children}
+    </CanvasEditorContext.Provider>
+  );
 }
