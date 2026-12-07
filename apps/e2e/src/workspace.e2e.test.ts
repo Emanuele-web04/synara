@@ -250,6 +250,23 @@ it
             await remotePage.locator('[contenteditable="true"]').first().fill(prompt);
             await remotePage.getByRole("button", { name: "Send message", exact: true }).click();
           },
+          handoffThroughMenu: async () => {
+            await page
+              .getByRole("button", { name: /^Handoff source fixture, E2E host/ })
+              .first()
+              .click({ button: "right" });
+            await page
+              .getByRole("menuitem", { name: "Continue on another computer", exact: true })
+              .hover();
+            await page.getByRole("menuitem", { name: /^Handoff source checkout on / }).click();
+            await page.getByRole("button", { name: "Send handoff", exact: true }).click();
+            await page.getByRole("button", { name: "Open destination chat", exact: true }).click();
+            await page
+              .getByText("Pick up the parser work from the transferred checkout.", { exact: true })
+              .first()
+              .waitFor();
+            return new URL(page.url()).pathname.slice(1);
+          },
         });
         return;
       }

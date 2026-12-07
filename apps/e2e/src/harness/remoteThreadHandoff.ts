@@ -114,10 +114,12 @@ export async function verifyRemoteThreadHandoff(input: {
   readonly hostDir: string;
   readonly openDestination: () => Promise<void>;
   readonly sendContinuation: (prompt: string) => Promise<void>;
+  readonly handoffThroughMenu: () => Promise<string>;
 }) {
   const { local, remote } = input;
   const repositories = await seedRepositories(input.controllerDir, input.hostDir);
   const projectId = randomUUID();
+  const modelSelection = { provider: "codex", model: "gpt-6-astra" };
   await Promise.all(
     [
       { rpc: local, root: repositories.source, title: "Handoff source checkout" },
@@ -129,6 +131,7 @@ export async function verifyRemoteThreadHandoff(input: {
         projectId,
         title,
         workspaceRoot: root,
+        defaultModelSelection: modelSelection,
         createdAt: new Date().toISOString(),
       }),
     ),
@@ -139,7 +142,6 @@ export async function verifyRemoteThreadHandoff(input: {
   ]);
   const threadId = randomUUID();
   const title = "Handoff source fixture";
-  const modelSelection = { provider: "codex", model: "gpt-6-astra" };
   await local.request("orchestration.dispatchCommand", {
     type: "thread.create",
     threadId,
@@ -312,6 +314,16 @@ export async function verifyRemoteThreadHandoff(input: {
       text,
     })),
   );
+  const menuThreadId = await input.handoffThroughMenu();
+  expect(menuThreadId).not.toBe(returned.threadId);
+  const menuCopy = await readThread(local, menuThreadId);
+  expect(menuCopy).toMatchObject({
+    projectId,
+    handoff: { sourceEnvironmentId: host.environmentId, sourceThreadId: destinationThreadId },
+  });
+  if (!menuCopy?.worktreePath) throw new Error("The confirmed menu handoff has no worktree.");
+  expect(menuCopy.worktreePath).not.toBe(reverseCopy.worktreePath);
+  await repositories.assertRestored(menuCopy.worktreePath);
   if (process.env.SYNARA_E2E_EVIDENCE) {
     await fs.mkdir(process.env.SYNARA_E2E_EVIDENCE, { recursive: true });
     await fs.writeFile(
