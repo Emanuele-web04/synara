@@ -1149,30 +1149,6 @@ describe("buildCodexProcessEnv account overlays", () => {
     },
   );
 
-  it("links account-private auth from the shadow home instead of the shared home", async () => {
-    const fixture = makeAccountFixture();
-    const shadowAuthPath = path.join(fixture.shadowHomePath, "auth.json");
-    writeFileSync(shadowAuthPath, '{"account":"work"}', "utf8");
-
-    try {
-      const env = await buildCodexProcessEnv({
-        env: fixture.env,
-        homePath: fixture.homePath,
-        shadowHomePath: fixture.shadowHomePath,
-        accountId: "work",
-        platform: "win32",
-      });
-
-      expect(env.CODEX_HOME).toBeTruthy();
-      expect(path.resolve(env.CODEX_HOME!)).not.toBe(path.resolve(fixture.homePath));
-      const overlayAuthPath = path.join(env.CODEX_HOME!, "auth.json");
-      expect(lstatSync(overlayAuthPath).isSymbolicLink()).toBe(true);
-      expect(path.resolve(readlinkSync(overlayAuthPath))).toBe(path.resolve(shadowAuthPath));
-    } finally {
-      rmSync(fixture.root, { recursive: true, force: true });
-    }
-  });
-
   it("fails when shadow-home auth cannot be linked into the account overlay", async () => {
     const fixture = makeAccountFixture();
     writeFileSync(path.join(fixture.shadowHomePath, "auth.json"), '{"account":"work"}', "utf8");

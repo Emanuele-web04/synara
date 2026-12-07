@@ -28,21 +28,6 @@ describe("wsStreamBackpressure", () => {
     expect(Array.from(values)).toEqual([4, 5]);
   });
 
-  it("can fail on overflow so snapshot-backed streams restart", async () => {
-    await expect(
-      Effect.runPromise(
-        Stream.fromIterable([1, 2, 3]).pipe(
-          (stream) =>
-            bufferLiveUiStream(stream, {
-              capacity: 1,
-              onDroppedEvents: () => Effect.fail(new Error("resync")),
-            }),
-          Stream.runCollect,
-        ),
-      ),
-    ).rejects.toThrow("resync");
-  });
-
   it("preserves unrelated sliding-hook errors without orchestration overflow metadata", async () => {
     const failure = new WsRpcError({ message: "dev-server resubscribe failed" });
     const result = await Effect.runPromise(

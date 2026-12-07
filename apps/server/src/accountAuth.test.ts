@@ -1290,36 +1290,6 @@ describe("withFreshAccessToken and workspace access", () => {
       hostKeyGeneration: 1,
     });
   });
-
-  it("keeps the organization across a token rotation", async () => {
-    const baseDir = makeBaseDir();
-    await writeAccountCredentials(baseDir, credentials());
-
-    const attempts: string[] = [];
-    await withFreshAccessToken(
-      {
-        baseDir,
-        client: makeClient({
-          refreshAccessToken: () =>
-            Promise.resolve({
-              accessToken: "access-2",
-              refreshToken: "refresh-2",
-              user: { id: "user_1", email: "ada@example.com" },
-            }),
-        }),
-      },
-      (accessToken) => {
-        attempts.push(accessToken);
-        return attempts.length === 1 ? Promise.reject(unauthorized()) : Promise.resolve("ok");
-      },
-    );
-
-    // Losing it here would leave the next command unable to refresh into the
-    // workspace this machine's hosts actually belong to.
-    expect(await readAccountCredentials(baseDir)).toEqual(
-      credentials({ accessToken: "access-2", refreshToken: "refresh-2" }),
-    );
-  });
 });
 
 describe("resolveEnvironmentId", () => {

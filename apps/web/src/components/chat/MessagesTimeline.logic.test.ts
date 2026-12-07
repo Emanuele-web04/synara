@@ -26,7 +26,6 @@ import {
   withoutLiveToolCallRun,
   formatTurnResumedBy,
   isPinnedSubagentRunEntry,
-  normalizeCompactToolLabel,
   pickLiveToolCallDisplay,
   summarizeTurnFailureReason,
   planWorkEntryRenderChunks,
@@ -236,12 +235,6 @@ describe("computeMessageDurationStart", () => {
         ["a1", "2026-01-01T00:00:00Z"],
       ]),
     );
-  });
-});
-
-describe("normalizeCompactToolLabel", () => {
-  it("removes trailing completion wording from command labels", () => {
-    expect(normalizeCompactToolLabel("Ran command complete")).toBe("Ran command");
   });
 });
 

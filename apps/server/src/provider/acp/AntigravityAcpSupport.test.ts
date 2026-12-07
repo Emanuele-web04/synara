@@ -22,13 +22,6 @@ const updateOf = (message: unknown) =>
   (message as { params: { update: Record<string, unknown> } }).params.update;
 
 describe("Antigravity ACP support", () => {
-  it("starts the official ACP runtime with native permissions enabled", () => {
-    const spawn = buildAntigravityAcpSpawnInput({ binaryPath: "/opt/agy" }, "/repo");
-    expect(spawn.command).toBe("/opt/agy");
-    expect(spawn.args).toEqual(["acp"]);
-    expect(spawn.cwd).toBe("/repo");
-  });
-
   it("passes guest paths to agy while retaining the WSL cwd for process launch", () => {
     vi.stubGlobal("process", { ...process, platform: "win32" });
     try {

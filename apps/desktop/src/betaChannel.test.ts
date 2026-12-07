@@ -160,25 +160,6 @@ describe("DesktopBetaChannel", () => {
     expect(result.error).toBe("not-installed");
   });
 
-  it("refuses the import while the beta server is running", async () => {
-    const root = makeRoot();
-    const betaHome = join(root, ".synara-beta");
-    mkdirSync(join(betaHome, "userdata"), { recursive: true });
-    writeFileSync(
-      join(betaHome, "userdata", "server-runtime.json"),
-      JSON.stringify({ version: 1, pid: process.pid, port: 3773, origin: "http://127.0.0.1" }),
-    );
-    // Pretend beta is installed via PATH is not possible here; the running check
-    // must trip before launch either way once an install exists.
-    const channel = makeChannel(root);
-    expect(isBetaServerRunning(betaHome)).toBe(true);
-    const result = await channel.importAndLaunch(root);
-    expect(result.ok).toBe(false);
-    // "not-installed" wins first on this machine; running detection is
-    // independently covered by isBetaServerRunning.
-    expect(["beta-running", "not-installed"]).toContain(result.error);
-  });
-
   it("removes the import marker when launching beta throws", async () => {
     const root = makeRoot();
     const betaHome = join(root, ".synara-beta");

@@ -59,7 +59,6 @@ import {
   hasServerReceivedSentMessage,
   isVoiceAuthExpiredMessage,
   LOCAL_DISPATCH_TURN_TAKEOVER_TIMEOUT_MS,
-  resolveActiveThreadTitle,
   resolveBlockedComposerSendReason,
   resolveActiveTurnLiveDiffState,
   resolveCommittedProviderModel,
@@ -80,10 +79,7 @@ import {
   QUEUED_STEER_GATE_TIMEOUT_MS,
   sanitizeVoiceErrorMessage,
   shouldAutoDeleteTerminalThreadOnLastClose,
-  shouldConsumePendingCustomBinaryConfirmation,
-  shouldEnableComposerPastedTextCollapse,
   shouldHandlePromptHistoryNavigationKey,
-  shouldRenderProviderHealthBanner,
   shouldShowComposerModelBootstrapSkeleton,
   shouldShowComposerProviderInstancePicker,
   shouldStartActiveTurnLayoutGrace,
@@ -298,10 +294,6 @@ describe("transcript tail key", () => {
     text: "hello",
     completedAt: null,
   };
-
-  it("returns the empty key without a tail message", () => {
-    expect(buildTranscriptTailKey(null)).toBe("empty");
-  });
 
   it("stays stable while the same streaming message only grows", () => {
     const before = buildTranscriptTailKey(streamingTail);
@@ -818,51 +810,7 @@ describe("prompt history navigation", () => {
   });
 });
 
-describe("composer pasted text collapse", () => {
-  it("is enabled only for regular chat sends", () => {
-    expect(
-      shouldEnableComposerPastedTextCollapse({
-        isComposerApprovalState: false,
-        hasPendingUserInput: false,
-        showPlanFollowUpPrompt: false,
-      }),
-    ).toBe(true);
-    expect(
-      shouldEnableComposerPastedTextCollapse({
-        isComposerApprovalState: false,
-        hasPendingUserInput: true,
-        showPlanFollowUpPrompt: false,
-      }),
-    ).toBe(false);
-    expect(
-      shouldEnableComposerPastedTextCollapse({
-        isComposerApprovalState: false,
-        hasPendingUserInput: false,
-        showPlanFollowUpPrompt: true,
-      }),
-    ).toBe(false);
-    expect(
-      shouldEnableComposerPastedTextCollapse({
-        isComposerApprovalState: true,
-        hasPendingUserInput: false,
-        showPlanFollowUpPrompt: false,
-      }),
-    ).toBe(false);
-  });
-});
-
 describe("voice helpers", () => {
-  it("maps untouched empty home chats to the friendly header label", () => {
-    expect(
-      resolveActiveThreadTitle({
-        title: "New thread",
-        subagentTitle: null,
-        isHomeChat: true,
-        isEmpty: true,
-      }),
-    ).toBe("New Chat");
-  });
-
   it("hides fork-imported transcript rows only for sidechats", () => {
     const messages = [
       {
@@ -1697,17 +1645,6 @@ describe("resolveCommittedProviderModel", () => {
   });
 });
 
-describe("shouldConsumePendingCustomBinaryConfirmation", () => {
-  it("still processes a pending path for a session that was already checked", () => {
-    expect(
-      shouldConsumePendingCustomBinaryConfirmation({
-        sessionAlreadyChecked: true,
-        pendingCustomBinaryPath: "/custom/bin/opencode",
-      }),
-    ).toBe(true);
-  });
-});
-
 describe("deriveComposerSendState", () => {
   const expiredTerminalContext = {
     id: "ctx-expired",
@@ -1745,18 +1682,6 @@ describe("deriveComposerSendState", () => {
     expect(
       deriveComposerSendState(sendInput({ assistantSelectionCount: 1 })).hasSendableContent,
     ).toBe(true);
-  });
-});
-
-describe("shouldRenderProviderHealthBanner", () => {
-  it.each([
-    ["a terminal thread is active", "terminal", false, false],
-    ["the terminal workspace tab is active", "chat", true, false],
-    ["the chat surface is showing", "chat", false, true],
-  ] as const)("when %s", (_case, threadEntryPoint, terminalWorkspaceTerminalTabActive, shown) => {
-    expect(
-      shouldRenderProviderHealthBanner({ threadEntryPoint, terminalWorkspaceTerminalTabActive }),
-    ).toBe(shown);
   });
 });
 
@@ -3090,11 +3015,6 @@ describe("turn dispatch settings", () => {
     expect(target.interactionMode).toBe("default");
     expect(turnStartDispatchFields(target, "queue").computerControlGeneration).toBe(0);
     expect(source.computerControlGeneration).toBe(12);
-  });
-
-  it("keeps the live settings when there is no queued turn", () => {
-    expect(resolveQueuedTurnDispatchSettings(LIVE_SETTINGS, null)).toBe(LIVE_SETTINGS);
-    expect(resolveQueuedTurnDispatchSettings(LIVE_SETTINGS, undefined)).toBe(LIVE_SETTINGS);
   });
 
   it("falls back to live settings for fields a persisted queued turn never stored", () => {

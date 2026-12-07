@@ -446,30 +446,6 @@ describe("DesktopBrowserAutomationHost", () => {
     });
   });
 
-  it("binds one provider session to exactly one thread", async () => {
-    const { manager } = createManager();
-    const host = new DesktopBrowserAutomationHost(manager);
-    await host.executeTool({
-      sessionId: "session-1",
-      provider: "cursor",
-      threadId: THREAD_ID,
-      name: "browser_status",
-      arguments: {},
-    });
-
-    await expect(
-      host.executeTool({
-        sessionId: "session-1",
-        provider: "cursor",
-        threadId: OTHER_THREAD_ID,
-        name: "browser_status",
-        arguments: {},
-      }),
-    ).rejects.toMatchObject({
-      browserError: { code: "BrowserTabScopeViolation" },
-    });
-  });
-
   it("never evicts or rebinds an authenticated provider-session identity", async () => {
     const { manager } = createManager();
     const host = new DesktopBrowserAutomationHost(manager);

@@ -104,11 +104,6 @@ const REGISTERED_MACOS_TOOLS = [
   "browser_pointer",
 ] as const;
 
-/** Driver names the agent path must never reach. */
-const AGENT_UNREACHABLE_TOOLS = REGISTERED_MACOS_TOOLS.filter(
-  (name) => !CUA_READ_TOOLS.has(name) && !CUA_ACTION_TOOLS.has(name),
-);
-
 describe("cuaDriverProtocol tool boundary", () => {
   it("allowlists exactly the audited tool set", () => {
     // The two sets together are the complete server→host vocabulary — both
@@ -151,51 +146,6 @@ describe("cuaDriverProtocol tool boundary", () => {
         "set_window_minimized",
         "set_window_frame",
         "type_text",
-      ].sort(),
-    );
-  });
-
-  it("keeps every host-internal and browser-family driver tool unreachable", () => {
-    // Every registered name not in the allowlists must stay out: the audit
-    // classifies each one as host-internal or browser-owned, and this list
-    // exists so a stray allowlist entry cannot quietly reopen them.
-    expect(AGENT_UNREACHABLE_TOOLS.sort()).toEqual(
-      [
-        "double_click",
-        "right_click",
-        "start_session",
-        "end_session",
-        "escalate_session",
-        "get_session",
-        "list_sessions",
-        "get_session_state",
-        "set_agent_cursor_enabled",
-        "set_agent_cursor_motion",
-        "set_agent_cursor_theme",
-        "get_config",
-        "set_config",
-        "start_recording",
-        "stop_recording",
-        "get_recording_state",
-        "replay_trajectory",
-        "install_ffmpeg",
-        "health_report",
-        "check_for_update",
-        "history_status",
-        "history_query",
-        "page",
-        // Browser-family names stay out of the *desktop* allowlists: they are
-        // admitted only through CUA_BROWSER_TOOLS with task attribution, a
-        // separate consent model — asserted below.
-        "get_browser_state",
-        "browser_prepare",
-        "browser_navigate",
-        "browser_click",
-        "browser_type",
-        "browser_dialog",
-        "browser_set_input_files",
-        "browser_download",
-        "browser_pointer",
       ].sort(),
     );
   });

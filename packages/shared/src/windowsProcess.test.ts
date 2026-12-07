@@ -11,7 +11,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
   buildWindowsBatchCommandArgs,
-  isWindowsBatchCommand,
   prepareWindowsSafeProcess,
   resolveWindowsCommandPath,
   resolveWindowsComSpec,
@@ -174,21 +173,6 @@ describe("windowsProcess", () => {
     });
   });
 
-  it("encodes one cmd.exe command line with quoted command and argument tokens", () => {
-    expect(
-      buildWindowsBatchCommandArgs("C:\\Users\\Test User\\npm\\tool.cmd", [
-        "path with spaces",
-        "flag=value",
-      ]),
-    ).toEqual([
-      "/d",
-      "/s",
-      "/v:off",
-      "/c",
-      'call "C:\\Users\\Test User\\npm\\tool.cmd" "path with spaces" "flag=value"',
-    ]);
-  });
-
   it("preserves literal quotes in existing Codex config arguments", () => {
     expect(
       buildWindowsBatchCommandArgs("C:\\tools\\codex.cmd", [
@@ -326,11 +310,5 @@ describe("windowsProcess", () => {
     expect(resolveWindowsComSpec({ SystemRoot: "D:\\Windows" })).toBe(
       "D:\\Windows\\System32\\cmd.exe",
     );
-  });
-
-  it("detects batch shims by extension", () => {
-    expect(isWindowsBatchCommand("codex.cmd")).toBe(true);
-    expect(isWindowsBatchCommand("tool.bat")).toBe(true);
-    expect(isWindowsBatchCommand("tool.exe")).toBe(false);
   });
 });

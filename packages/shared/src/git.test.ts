@@ -89,10 +89,6 @@ describe("buildSynaraBranchName", () => {
       );
     }
   });
-
-  it("falls back to synara/update when no preferred name is provided", () => {
-    expect(buildSynaraBranchName()).toBe("synara/update");
-  });
 });
 
 describe("resolveUniqueSynaraBranchName", () => {

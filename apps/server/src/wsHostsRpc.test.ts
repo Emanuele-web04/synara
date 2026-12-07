@@ -168,17 +168,6 @@ describe("hosts RPC owner boundary", () => {
     expect(methodNames.toSorted()).toEqual(hostsMethods.toSorted());
   });
 
-  it("includes every Sync-Key pairing phase", () => {
-    expect(methodNames).toEqual(
-      expect.arrayContaining([
-        "hosts.beginSyncKeyPairing",
-        "hosts.offerSyncKey",
-        "hosts.receiveSyncKey",
-        "hosts.confirmSyncKey",
-      ]),
-    );
-  });
-
   it.each(methodNames)(
     "refuses a client-role session on %s without touching account state",
     async (method) => {

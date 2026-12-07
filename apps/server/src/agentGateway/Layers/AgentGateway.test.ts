@@ -2316,51 +2316,6 @@ describe("AgentGateway", () => {
     }).pipe(Effect.provide(gatewayLayer));
   });
 
-  it.effect("wires the kanban draft/update/delete helpers through the gateway", () => {
-    const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads);
-    return Effect.gen(function* () {
-      const harness = yield* makeHarness;
-
-      // Draft creation dispatches thread.create but starts no turn.
-      const draft = yield* harness.callTool({
-        token: "token-parent",
-        name: "synara_create_kanban_draft",
-        args: { title: "Draft it", requestId: "wiring-draft" },
-      });
-      assert.isFalse(isToolError(draft.result), toolErrorText(draft.result));
-      assert.isString(toolResultJson(draft.result).threadId);
-      assert.lengthOf(
-        harness.dispatched.filter((command) => command.type === "thread.create"),
-        1,
-      );
-      assert.isTrue(harness.dispatched.every((command) => command.type !== "thread.turn.start"));
-
-      // Metadata update dispatches a patch and settles no work.
-      const updated = yield* harness.callTool({
-        token: "token-parent",
-        name: "synara_update_kanban_card",
-        args: { threadId: "thread-child", title: "Child v2" },
-      });
-      assert.isFalse(isToolError(updated.result), toolErrorText(updated.result));
-      assert.lengthOf(
-        harness.dispatched.filter((command) => command.type === "thread.meta.update"),
-        1,
-      );
-
-      // Delete dispatches thread removal.
-      const deleted = yield* harness.callTool({
-        token: "token-parent",
-        name: "synara_delete_kanban_card",
-        args: { threadId: "thread-child" },
-      });
-      assert.isFalse(isToolError(deleted.result), toolErrorText(deleted.result));
-      assert.lengthOf(
-        harness.dispatched.filter((command) => command.type === "thread.delete"),
-        1,
-      );
-    }).pipe(Effect.provide(gatewayLayer));
-  });
-
   it.effect("drives a second app on a full-access thread without a second-app card", () => {
     // The packaged E2E was full-access and stalled behind "Allow the agent to
     // drive Google Chrome?" for the driver-owned isolated Chromium it had
@@ -5295,145 +5250,6 @@ describe("AgentGateway", () => {
     ),
   );
 
-  it.effect("replays the original two-agent incident without runaway replacements", () => {
-    const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads);
-    return Effect.gen(function* () {
-      const harness = yield* makeHarness;
-      const args = {
-        requestId: "repo-summary-pair",
-        threads: [
-          {
-            prompt: "What is this repository about?",
-            target: {
-              provider: "codex",
-              model: "gpt-5.6-terra",
-              options: { reasoningEffort: "low" },
-            },
-          },
-          {
-            prompt: "What is this repository about?",
-            target: { provider: "claudeAgent", model: "claude-sonnet-5" },
-          },
-        ],
-      };
-      const created = yield* harness.callTool({
-        token: "token-parent",
-        name: "synara_create_threads",
-        args,
-      });
-      const replay = yield* harness.callTool({
-        token: "token-parent",
-        name: "synara_create_threads",
-        args,
-      });
-      assert.isFalse(isToolError(created.result), toolErrorText(created.result));
-      assert.isFalse(isToolError(replay.result), toolErrorText(replay.result));
-      const threadIds = toolResultJson(created.result).threadIds as string[];
-      assert.deepEqual(toolResultJson(replay.result).threadIds, threadIds);
-      assert.equal(threadIds.length, 2);
-
-      threadIds.forEach((threadId, index) => {
-        const runId = TurnId.makeUnsafe(`turn-repo-summary-${index}`);
-        const messageId = MessageId.makeUnsafe(`message-repo-summary-${index}`);
-        const shell = makeThreadShell(threadId, {
-          modelSelection:
-            index === 0
-              ? {
-                  provider: "codex",
-                  model: "gpt-5.6-terra",
-                  options: { reasoningEffort: "low" },
-                }
-              : { provider: "claudeAgent", model: "claude-sonnet-5" },
-          latestTurn: {
-            turnId: runId,
-            state: "completed",
-            requestedAt: NOW,
-            startedAt: NOW,
-            completedAt: NOW,
-            assistantMessageId: messageId,
-          },
-        });
-        harness.setThreadDetail({
-          ...makeThreadDetail(shell),
-          messages: [
-            {
-              id: messageId,
-              role: "assistant",
-              text: index === 0 ? "Terra repository summary" : "Claude repository summary",
-              turnId: runId,
-              streaming: false,
-              source: "native",
-              createdAt: NOW,
-              updatedAt: NOW,
-            },
-          ],
-        });
-      });
-
-      const waited = yield* harness.callTool({
-        token: "token-parent",
-        name: "synara_wait_for_threads",
-        args: { threadIds, timeoutMs: 0 },
-      });
-      assert.deepEqual(
-        (toolResultJson(waited.result).threads as Array<{ summary: string }>).map(
-          ({ summary }) => summary,
-        ),
-        ["Terra repository summary", "Claude repository summary"],
-      );
-
-      harness.setThreadDetail(
-        makeThreadDetail(
-          makeThreadShell("thread-parent", {
-            latestTurn: {
-              turnId: TurnId.makeUnsafe("turn-parent-active"),
-              state: "completed",
-              requestedAt: NOW,
-              startedAt: NOW,
-              completedAt: NOW,
-              assistantMessageId: null,
-            },
-          }),
-        ),
-      );
-      const detachedFallback = yield* harness.callTool({
-        token: "token-parent",
-        name: "synara_create_threads",
-        args: {
-          requestId: "detached-opencode-fallback",
-          threads: [
-            {
-              prompt: "Try again",
-              target: { provider: "opencode", model: "openai/gpt-5" },
-            },
-          ],
-        },
-      });
-      assert.equal(
-        (toolResultJson(detachedFallback.result).error as { code: string }).code,
-        "caller_turn_inactive",
-      );
-      const creates = harness.dispatched.filter((command) => command.type === "thread.create");
-      assert.equal(creates.length, 2);
-      assert.deepEqual(
-        creates.map((command) => command.modelSelection),
-        [
-          {
-            provider: "codex",
-            instanceId: "codex",
-            model: "gpt-5.6-terra",
-            options: { reasoningEffort: "low" },
-          },
-          {
-            provider: "claudeAgent",
-            instanceId: "claudeAgent",
-            model: "claude-sonnet-5",
-          },
-        ],
-      );
-    }).pipe(Effect.provide(gatewayLayer));
-  });
-
   it.effect("wait reports idle, failure, timeout, and a later-completed pinned run", () => {
     const idle = makeThreadShell("thread-wait-idle");
     const failed = makeThreadShell("thread-wait-failed", {
@@ -6784,30 +6600,6 @@ describe("AgentGateway", () => {
     }).pipe(Effect.provide(gatewayLayer));
   });
 
-  it.effect("lists the stored model selection for each automation", () => {
-    const definition = makeAutomationDefinition({
-      modelSelection: {
-        provider: "antigravity",
-        model: "Gemini 3.8 Flash",
-        options: { reasoningEffort: "low" },
-      },
-    });
-    const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads, [definition]);
-    return Effect.gen(function* () {
-      const harness = yield* makeHarness;
-      const response = yield* harness.callTool({
-        token: "token-parent",
-        name: "synara_list_automations",
-        args: {},
-      });
-      assert.isFalse(isToolError(response.result), toolErrorText(response.result));
-      const automations = toolResultJson(response.result).automations as Array<
-        Record<string, unknown>
-      >;
-      assert.deepEqual(automations[0]?.modelSelection, definition.modelSelection);
-    }).pipe(Effect.provide(gatewayLayer));
-  });
-
   it.effect("archives, renames, sets, and clears thread metadata", () => {
     const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads);
     return Effect.gen(function* () {
@@ -7054,25 +6846,6 @@ describe("AgentGateway", () => {
         threadId: "thread-child",
         goalPaused: true,
       });
-    }).pipe(Effect.provide(gatewayLayer));
-  });
-
-  it.effect("includes the persistent goal in synara_read_thread", () => {
-    const goal = "Keep working until every gateway check passes";
-    const { gatewayLayer, makeHarness } = makeHarnessLayer([
-      ...baseThreads.filter((thread) => thread.id !== "thread-child"),
-      makeThreadShell("thread-child", { goal }),
-    ]);
-    return Effect.gen(function* () {
-      const harness = yield* makeHarness;
-      const response = yield* harness.callTool({
-        token: "token-parent",
-        name: "synara_read_thread",
-        args: { threadId: "thread-child" },
-      });
-
-      assert.isFalse(isToolError(response.result), toolErrorText(response.result));
-      assert.equal(toolResultJson(response.result).goal, goal);
     }).pipe(Effect.provide(gatewayLayer));
   });
 

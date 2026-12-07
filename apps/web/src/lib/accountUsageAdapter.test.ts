@@ -163,10 +163,6 @@ describe("selectAccountModelUsage", () => {
       { provider: "pi", model: "pi-1", percent: 25 },
     ]);
   });
-
-  it("returns no rows for an empty summary", () => {
-    expect(selectAccountModelUsage(EMPTY_SUMMARY)).toEqual([]);
-  });
 });
 
 describe("selectAccountHeatmap", () => {

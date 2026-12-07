@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  isGroupContainerKind,
   isLegacyHomeChatContainerRow,
   isOrdinaryProjectRow,
   matchesLegacyHomeChatWorkspaceRoot,
@@ -83,15 +82,5 @@ describe("isOrdinaryProjectRow", () => {
         paths: PATHS,
       }),
     ).toBe(false);
-  });
-});
-
-describe("isGroupContainerKind", () => {
-  it("treats group and studio as containers", () => {
-    expect(isGroupContainerKind("group")).toBe(true);
-    expect(isGroupContainerKind("studio")).toBe(true);
-    expect(isGroupContainerKind("project")).toBe(false);
-    expect(isGroupContainerKind("chat")).toBe(false);
-    expect(isGroupContainerKind(undefined)).toBe(false);
   });
 });

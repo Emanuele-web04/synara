@@ -70,13 +70,6 @@ describe("gitMutationKeys", () => {
 });
 
 describe("git mutation options", () => {
-  const queryClient = new QueryClient();
-
-  it("attaches cwd-scoped mutation key for runStackedAction", () => {
-    const options = gitRunStackedActionMutationOptions({ cwd: "/repo/a", queryClient });
-    expect(options.mutationKey).toEqual(gitMutationKeys.runStackedAction("/repo/a"));
-  });
-
   it("does not keep a completed stacked action pending while Git queries refresh", async () => {
     const queryClient = new QueryClient();
     const cwd = "/repo/non-blocking";

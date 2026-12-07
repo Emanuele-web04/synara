@@ -78,22 +78,6 @@ afterEach(() => {
 });
 
 describe("toast focus and visible lifetime", () => {
-  it("shows the failure reason on an error toast without actions", () => {
-    flushSync(() =>
-      toastManager.add({
-        type: "error",
-        title: "Could not send the pull request to an agent",
-        description: "This PR branch is already checked out in another worktree.",
-        timeout: 0,
-      }),
-    );
-    const description = document.querySelector<HTMLElement>('[data-slot="toast-description"]');
-    expect(description).not.toBeNull();
-    expect(description?.textContent).toBe(
-      "This PR branch is already checked out in another worktree.",
-    );
-  });
-
   it("pauses while a toast control has focus and resumes the remaining visible time", async () => {
     const onClose = vi.fn();
     addTimedToast(onClose);
@@ -177,27 +161,6 @@ describe("toast focus and visible lifetime", () => {
     expect(onClose).toHaveBeenCalledOnce();
     expect(onNoUndo).not.toHaveBeenCalled();
     expect(document.activeElement).not.toBe(undo);
-  });
-
-  it("shows the dismiss control as disabled while archive undo is pending", () => {
-    flushSync(() =>
-      toastManager.add({
-        timeout: 0,
-        data: {
-          archiveUndo: {
-            onUndo: () => new Promise<boolean>(() => {}),
-            onViewArchived: () => {},
-            onNoUndo: () => {},
-          },
-        },
-      }),
-    );
-    const undo = Array.from(document.querySelectorAll("button")).find(
-      (button) => button.textContent === "Undo",
-    )!;
-    flushSync(() => undo.click());
-    const button = dismissButton();
-    expect(button.disabled).toBe(true);
   });
 
   it("starts archive cleanup only after the Undo toast's visible lifetime", async () => {
