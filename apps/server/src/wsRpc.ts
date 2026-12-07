@@ -67,6 +67,7 @@ import {
   type OrchestrationCommand,
   type OrchestrationEvent,
   type ProjectDevServerEvent,
+  type ProviderPrewarmDraft,
   type ProviderStartOptions,
   type OrchestrationShellStreamEvent,
   type OrchestrationShellStreamItem,
@@ -234,6 +235,7 @@ import { SidechatExpiryReactor } from "./orchestration/Services/SidechatExpiryRe
 import { ProjectionStateIncompleteError } from "./persistence/Errors";
 import { ProjectionSnapshotQuery } from "./orchestration/Services/ProjectionSnapshotQuery";
 import { shouldPublishThreadShellForEvent } from "./orchestration/threadShellEvents";
+import { draftSessionStartInput } from "./provider/draftSessionPrewarm";
 import { ProviderDiscoveryService } from "./provider/Services/ProviderDiscoveryService";
 import { discoverSkillsCatalog, synaraSkillsDir } from "./provider/skillsCatalog";
 import { recoverUnregisteredGitHubCheckout } from "./project/githubProjectRegistration";
@@ -620,11 +622,6 @@ const makeWsRpcHandlersLayer = () =>
       const usageAnalyticsQuery = yield* UsageAnalyticsQuery;
       const threadSearchQuery = yield* ThreadSearchQuery;
       const projectionReadModelQuery = yield* ProjectionSnapshotQuery;
-
-      const providerAdapterRegistry = yield* ProviderAdapterRegistry;
-      const providerDiscoveryService = yield* ProviderDiscoveryService;
-      const providerHealth = yield* ProviderHealth;
-      const providerService = yield* ProviderService;
       const lifecycleEvents = yield* ServerLifecycleEvents;
       const runtimeStartup = yield* ServerRuntimeStartup;
       const serverEnvironment = yield* ServerEnvironment;
@@ -660,6 +657,39 @@ const makeWsRpcHandlersLayer = () =>
       );
       const agentGateway = Option.getOrUndefined(yield* Effect.serviceOption(AgentGateway));
       const serverSettings = yield* ServerSettingsService;
+      // A draft is prewarmed only while the server has no thread for it; a chat
+      // that exists starts through its own binding.
+      const prewarmDraftThread = (threadId: ThreadId, draft: ProviderPrewarmDraft | null) =>
+        Effect.gen(function* () {
+          if (draft === null) {
+            yield* providerService.releaseDraftPrewarm?.(threadId) ?? Effect.void;
+            return false;
+          }
+          if (!providerService.prewarmDraftSession) return false;
+          const [thread, project, settings] = yield* Effect.all([
+            projectionReadModelQuery.getThreadShellById(threadId),
+            projectionReadModelQuery.getProjectShellById(draft.projectId),
+            serverSettings.getSettings,
+          ]);
+          const startInput = Option.isSome(thread)
+            ? undefined
+            : draftSessionStartInput({
+                threadId,
+                draft,
+                settings,
+                project: Option.getOrUndefined(project),
+              });
+          if (startInput === undefined) {
+            yield* providerService.releaseDraftPrewarm?.(threadId) ?? Effect.void;
+            return false;
+          }
+          return yield* providerService.prewarmDraftSession(threadId, startInput);
+        });
+
+      const providerAdapterRegistry = yield* ProviderAdapterRegistry;
+      const providerDiscoveryService = yield* ProviderDiscoveryService;
+      const providerHealth = yield* ProviderHealth;
+      const providerService = yield* ProviderService;
       const keepAwake = yield* KeepAwakeService;
       const terminalManager = yield* TerminalManager;
       const textGeneration = yield* TextGeneration;
@@ -3203,9 +3233,11 @@ const makeWsRpcHandlersLayer = () =>
           rpcEffect(providerService.compactThread(input), "Failed to compact thread"),
         [WS_METHODS.providerPrewarmThread]: (input) =>
           rpcEffect(
-            (providerService.prewarmSession?.(input) ?? Effect.succeed(false)).pipe(
-              Effect.map((started) => ({ started })),
-            ),
+            (input.draft === undefined
+              ? (providerService.prewarmSession?.({ threadId: input.threadId }) ??
+                Effect.succeed(false))
+              : prewarmDraftThread(input.threadId, input.draft)
+            ).pipe(Effect.map((started) => ({ started }))),
             "Failed to prewarm the thread's provider",
           ),
         [WS_METHODS.providerListCommands]: (input) =>
