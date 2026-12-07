@@ -156,7 +156,7 @@ Checklist:
   - `SYNARA_FINALIZE_RELEASE=1`
 - Beta cutting is on by default; set these repository variables to `0` to pause it:
   - `SYNARA_AUTO_BETA` — tag the next `vX.Y.(Z+1)-beta.1` on the stable commit after each stable publish (see [BETA.md](../BETA.md)).
-  - `SYNARA_BETA_CADENCE` — `beta-cadence.yml` continues the beta series off `main` every six hours.
+  - `SYNARA_BETA_CADENCE` — `beta-cadence.yml` continues the beta series off `main` every six hours; the base is the next patch after the latest stable tag or the version checked into `main`, whichever is higher.
 
 ## 1) Build-only native CI validation
 

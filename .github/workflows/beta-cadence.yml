@@ -66,54 +66,7 @@ jobs:
         name: Resolve next beta version
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          HIGHEST="$(git tag --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)"
-          if [[ -z "$HIGHEST" ]]; then
-            echo "No stable tag exists yet; beta naming needs a stable base."
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          STABLE="${HIGHEST#v}"
-          BASE="${STABLE%.*}.$(( ${STABLE##*.} + 1 ))"
-
-          # A tag push while a release still runs only queues it; piling up
-          # beta tags would serialize hours of builds behind the first one.
-          busy=0
-          for status in in_progress queued requested waiting pending; do
-            count="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/release.yml/runs?status=${status}&per_page=1" --jq '.total_count')"
-            busy=$(( busy + count ))
-          done
-          if [[ "$busy" -gt 0 ]]; then
-            echo "A release run is in progress or queued; skipping this cadence tick."
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          LATEST_BETA="$(git tag --list "v${BASE}-beta.*" | sort -V | tail -1 || true)"
-          if [[ -n "$LATEST_BETA" ]]; then
-            # The beta bump commit's parent was the main tip it was cut from
-            # (this checkout's HEAD). When main has not moved since, there is
-            # nothing new to ship.
-            if git merge-base --is-ancestor HEAD "$LATEST_BETA"; then
-              echo "No new commits on main since $LATEST_BETA; skipping."
-              echo "skip=true" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            NEXT_N=$(( ${LATEST_BETA##*-beta.} + 1 ))
-          else
-            NEXT_N=1
-          fi
-
-          VERSION="${BASE}-beta.${NEXT_N}"
-          TAG="v${VERSION}"
-          if git ls-remote --tags origin "refs/tags/${TAG}" | grep -q .; then
-            echo "Tag $TAG already exists on the remote; skipping."
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "skip=false" >> "$GITHUB_OUTPUT"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+        run: node scripts/resolve-next-beta.ts --mode cadence
 
       - id: update_versions
         name: Update version strings

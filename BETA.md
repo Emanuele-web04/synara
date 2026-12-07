@@ -229,11 +229,15 @@ Synara Remote as described above; other suffixes keep today's behavior.
    `SYNARA_AUTO_BETA=0` to pause it.
    Later betas on the same base are cut by the cadence workflow or by hand:
    `beta-cadence.yml` continues the series every six hours, tagging `main` as
-   the next `vX.Y.(Z+1)-beta.N` (set `SYNARA_BETA_CADENCE=0` to pause it). A
-   tick is skipped when the latest beta for that base already contains every
-   `main` commit, or when a release run is in progress or queued. The tag push
-   uses the release app token because `GITHUB_TOKEN` pushes do not trigger the
-   release workflow. The same cutter runs on demand via `workflow_dispatch`.
+   the next `vX.Y.Z-beta.N` (set `SYNARA_BETA_CADENCE=0` to pause it). The base
+   is the next patch after the latest stable tag, or the version checked into
+   `main` when that is higher, so a planned minor release can bump the version
+   first. A tick is skipped when a beta for a higher base already exists, when
+   the latest beta for that base already contains every `main` commit, or when a
+   release run is in progress or queued. The tag push uses the release app token
+   because `GITHUB_TOKEN` pushes do not trigger the release workflow. The same
+   cutter (`scripts/resolve-next-beta.ts`) runs on demand via
+   `workflow_dispatch`.
 
 ### Signing
 

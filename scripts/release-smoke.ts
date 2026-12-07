@@ -1189,8 +1189,8 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
   );
   assertContains(
     nextBetaJob,
-    "sort -V | tail -1",
-    "Expected the next-beta job to skip releases that are not the highest stable tag.",
+    "node scripts/resolve-next-beta.ts --mode after-stable",
+    "Expected the next-beta job to use the shared beta version resolver.",
   );
   assertContains(
     nextBetaJob,
