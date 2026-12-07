@@ -13,7 +13,7 @@ import {
   ServerSettingsError,
   type ProviderInstanceId,
 } from "@synara/contracts";
-import { DateTime, Effect, Exit, Layer, Scope, Stream } from "effect";
+import { DateTime, Effect, Exit, Layer, Option, Scope, Stream } from "effect";
 import { HttpRouter } from "effect/unstable/http";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -40,7 +40,10 @@ import {
   persistReservedManagedAttachment,
   reserveManagedAttachmentUpload,
 } from "./managedAttachmentStore";
-import { persistManagedAttachmentThumbnail } from "./managedAttachmentThumbnails";
+import {
+  managedAttachmentThumbnailPath,
+  persistManagedAttachmentThumbnail,
+} from "./managedAttachmentThumbnails";
 import { SqlitePersistenceMemory } from "./persistence/Layers/Sqlite";
 import type { ProviderAdapterError } from "./provider/Errors.ts";
 import type { ProviderAdapterShape } from "./provider/Services/ProviderAdapter.ts";
@@ -907,6 +910,20 @@ describe("attachmentsEffectRouteLayer", () => {
       expect(fallbackResponse.status).toBe(200);
       expect(fallbackResponse.headers.get("content-type")).toContain("image/png");
       expect(Buffer.from(await fallbackResponse.arrayBuffer())).toEqual(original);
+
+      const claimed = Option.getOrThrow(
+        await Effect.runPromise(repository.findClaimedById({ attachmentId: withThumbnail.id })),
+      );
+      const malformed = Buffer.from(thumbnail);
+      malformed.writeUInt16LE(1025, 26);
+      writeFileSync(
+        managedAttachmentThumbnailPath(path.join(config.attachmentsDir, claimed.relativePath)),
+        malformed,
+      );
+      const invalidThumbnailResponse = await get(withThumbnail.id, "thumbnail");
+      expect(invalidThumbnailResponse.status).toBe(200);
+      expect(invalidThumbnailResponse.headers.get("content-type")).toContain("image/png");
+      expect(Buffer.from(await invalidThumbnailResponse.arrayBuffer())).toEqual(original);
     });
   });
 
