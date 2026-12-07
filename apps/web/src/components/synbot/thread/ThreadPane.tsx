@@ -5,8 +5,7 @@
 //          BotInfoPanel; on the right only the chat's model
 //          and access controls, which ChatView draws there instead of under the composer; the
 //          bot's default engine, projects and start mode live in its sheet) and Synara's own
-//          composer floats over their end, its Send button in
-//          HoloBot's metal ring: the pane is Synara's ChatView for the bot's thread, with
+//          composer floats over their end: the pane is Synara's ChatView for the bot's thread, with
 //          HoloBot's rows (MessageList) in its transcript's place. The strip publishes its
 //          height (--thread-top) and the composer's comes from ChatView, so the list keeps its
 //          first and last rows clear of them and fades only where it runs under them; the
@@ -30,7 +29,7 @@ import type { ChatTranscriptSlotInput } from "../../chat/chatTranscriptSlot";
 import { SidebarTrigger } from "../../ui/sidebar";
 import { BotFace, botMood } from "../BotFace";
 import { BotInfoPanel } from "../info/BotInfoPanel";
-import { SendRing, Strip } from "../kit/controls";
+import { Strip } from "../kit/controls";
 import { useMarkBotReadWhileOpen } from "../useBotUnread";
 import { useEmbeddedChatPanels, useOpenThreadLink } from "./chatLinks";
 import { MessageList } from "./MessageList";
@@ -169,7 +168,6 @@ export function ThreadPane({
             renderTranscript={renderTranscript}
             composerPlaceholder={t("synbot:placeholder", { name: bot.name })}
             composerStatusTarget={controls}
-            composerSendUnderlay={<SendRing moving={answering} />}
             composerReply={composerReply}
           />
         </div>

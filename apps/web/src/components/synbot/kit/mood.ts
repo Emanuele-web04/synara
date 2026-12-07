@@ -1,5 +1,5 @@
 // FILE: mood.ts
-// Purpose: What a bot is doing, as its face shows it (the mascots' and the metal ghost's).
+// Purpose: What a bot is doing, as its face shows it (the mascots').
 // Layer: SynBot kit
 // Exports: MascotMood
 

@@ -660,8 +660,6 @@ interface ChatViewProps {
   /** Where the row of permission, model and context controls goes instead of under the
    * composer: a bot chat's top bar, beside the bot's name. Null until that element mounts. */
   composerStatusTarget?: HTMLElement | null;
-  /** Drawn inside the composer's Send button under its icon (a bot chat's liquid-metal ring). */
-  composerSendUnderlay?: ReactNode;
   /** The message the next send replies to (a bot chat's Reply): shown above the composer and
    * quoted before the words; cleared once they are sent. */
   composerReply?: ComposerReply | null;
@@ -709,7 +707,6 @@ export default function ChatView({
   renderTranscript,
   composerPlaceholder,
   composerStatusTarget: composerStatusTargetProp,
-  composerSendUnderlay,
   composerReply,
 }: ChatViewProps) {
   const { t } = useTranslation();
@@ -7058,7 +7055,6 @@ export default function ChatView({
                   contextMeter={composerStatusBelow ? null : composerContextMeter}
                   interactionMode={interactionMode}
                   resetInteractionMode={handleResetInteractionMode}
-                  {...(composerSendUnderlay ? { sendUnderlay: composerSendUnderlay } : {})}
                   sidebarAction={
                     activeTaskList || sidebarProposedPlan || planSidebarOpen
                       ? {

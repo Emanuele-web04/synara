@@ -236,7 +236,7 @@
   padding-top: var(--hb-gap);
 }
 
-/* Back and Continue / Create: a full-size capsule, so the metal ring leaves the label room. */
+/* Back and Continue / Create: a full-size capsule. */
 .hb .new-bot__footer .hb-btn {
   height: 36px;
   padding: 0 var(--hb-gutter-lg);

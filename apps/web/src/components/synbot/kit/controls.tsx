@@ -1,29 +1,23 @@
 // FILE: controls.tsx
 // Purpose: The HoloBot kit's small controls (ported from HoloBot's packages/ui Button.tsx,
 //          IconButton.tsx, Chip.tsx, Text.tsx, TextField.tsx, Field.tsx, Panel.tsx and
-//          DragStrip.tsx): capsule buttons (a primary one is a dark core inside a thin ring of
-//          HoloBot's liquid metal, which moves only under the pointer or the keyboard's focus),
-//          the composer Send's metal ring, round icon buttons, chips, counts and dots, text
+//          DragStrip.tsx): capsule buttons (a primary one is an ink pill), round icon buttons,
+//          chips, counts and dots, text
 //          styles, a capsule text field, a titled field, a pane and a pane's top strip. Switches
 //          and choices are Synara's own (ui/switch, the settings controls).
 // Layer: SynBot kit
-// Exports: CapsuleButton, ButtonKind, SendRing, IconButton, Chip, Tone, Dot, DotTone, Text,
+// Exports: CapsuleButton, ButtonKind, IconButton, Chip, Tone, Dot, DotTone, Text,
 //          TextField, Field, Pane, Strip
 
 import {
-  useEffect,
   useId,
-  useRef,
-  useState,
   type ButtonHTMLAttributes,
   type InputHTMLAttributes,
   type ReactNode,
   type Ref,
-  type RefObject,
 } from "react";
 
 import { Icon, type IconName } from "./Icon";
-import { LiquidMetal } from "~/components/ui/metal/LiquidMetal";
 import "./holobot.css";
 
 const classes = (...names: Array<string | false | null | undefined>) =>
@@ -31,56 +25,8 @@ const classes = (...names: Array<string | false | null | undefined>) =>
 
 // ── Buttons ──────────────────────────────────────────────────────────
 
-/** Whether the control holding `anchor` is under the pointer or has the keyboard's focus. */
-function useControlLit(anchor: RefObject<HTMLElement | null>): boolean {
-  const [lit, setLit] = useState(false);
-  useEffect(() => {
-    const control = anchor.current?.closest("button");
-    if (!control) return;
-    const on = () => setLit(true);
-    const off = () => setLit(control.matches(":hover"));
-    const focus = () => setLit(control.matches(":focus-visible"));
-    control.addEventListener("pointerenter", on);
-    control.addEventListener("pointerleave", off);
-    control.addEventListener("focusin", focus);
-    control.addEventListener("focusout", off);
-    return () => {
-      control.removeEventListener("pointerenter", on);
-      control.removeEventListener("pointerleave", off);
-      control.removeEventListener("focusin", focus);
-      control.removeEventListener("focusout", off);
-    };
-  }, [anchor]);
-  return lit;
-}
-
-/** A primary capsule's metal: one still frame until its button is pointed at or focused. */
-function CapsuleMetal() {
-  const anchor = useRef<HTMLSpanElement>(null);
-  const lit = useControlLit(anchor);
-  return (
-    <span ref={anchor} className="hb-btn__metal">
-      <LiquidMetal moving={lit} />
-    </span>
-  );
-}
-
-/** The composer's Send in a bot chat: HoloBot's dark core in a ring of liquid metal (ui/metal's
- * ring). The metal moves while `moving` (a message on its way) or while Send is pointed at or
- * focused; otherwise it holds one frame. Pass it as the composer's `composerSendUnderlay`. */
-export function SendRing({ moving = false }: { readonly moving?: boolean }) {
-  const anchor = useRef<HTMLSpanElement>(null);
-  const lit = useControlLit(anchor);
-  return (
-    <span ref={anchor} className="ui-metal-ring" aria-hidden>
-      <LiquidMetal moving={moving || lit} round />
-      <span className="ui-metal-ring__core" />
-    </span>
-  );
-}
-
-/** primary: a dark core in a ring of liquid metal that moves under the pointer or the
- * keyboard's focus (no metal while disabled); normal, danger, card, ghost: flat capsules. */
+/** primary: an ink pill (OpenBot's and MausBot's primary); normal, danger, card, ghost: flat
+ * capsules. */
 export type ButtonKind = "primary" | "normal" | "danger" | "card" | "ghost";
 
 export function CapsuleButton({
@@ -117,7 +63,6 @@ export function CapsuleButton({
       data-chosen={chosen || undefined}
       {...rest}
     >
-      {kind === "primary" && !rest.disabled ? <CapsuleMetal /> : null}
       <span className="hb-btn__core">{children}</span>
     </button>
   );

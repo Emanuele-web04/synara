@@ -157,7 +157,6 @@ export function DeferredChatView(props: {
   openHubWorkerThreadId?: ThreadId | null;
   composerPlaceholder?: string;
   composerStatusTarget?: HTMLElement | null;
-  composerSendUnderlay?: ReactNode;
   composerReply?: ComponentProps<typeof ChatView>["composerReply"];
   onMounted?: () => void;
 }) {
@@ -213,7 +212,6 @@ export function DeferredChatView(props: {
       {...(props.composerStatusTarget !== undefined
         ? { composerStatusTarget: props.composerStatusTarget }
         : {})}
-      {...(props.composerSendUnderlay ? { composerSendUnderlay: props.composerSendUnderlay } : {})}
       {...(props.composerReply ? { composerReply: props.composerReply } : {})}
     />
   );

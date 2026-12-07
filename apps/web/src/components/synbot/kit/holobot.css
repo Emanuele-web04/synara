@@ -49,14 +49,6 @@
   --hb-tone-bad-fill: color-mix(in srgb, var(--destructive) 13%, transparent);
   --hb-tone-bad-text: color-mix(in srgb, var(--destructive) 85%, var(--foreground));
 
-  /* Liquid metal (ui/metal): a primary button is a dark core inside a thin moving ring of it,
-     with a faint inner shadow and a subtle glow around. The values are the app's metal tokens. */
-  --hb-rim-fill: var(--metal-fill);
-  --hb-on-rim: var(--metal-on-fill);
-  --hb-rim-capsule: var(--metal-ring);
-  --hb-rim-glow: var(--metal-glow);
-  --hb-rim-inner-shadow: var(--metal-inner-shadow);
-
   /* Spacing */
   --hb-gutter: 16px;
   --hb-gutter-lg: 24px;
@@ -215,23 +207,6 @@
   border-radius: 22%;
   overflow: hidden;
 }
-/* Send is the composer's same 28 px circle as + and the mic: only its fill differs (the dark
-   core in the metal ring), so its arrow takes their icon size and no glow spills past the
-   edge. */
-.hb [data-send-underlay] {
-  background: var(--hb-rim-fill);
-  color: var(--hb-on-rim);
-}
-.hb [data-send-underlay] > svg,
-.hb [data-send-underlay] > [data-slot="central-icon"] {
-  position: relative;
-  z-index: 1;
-}
-.hb [data-send-underlay] > [data-slot="central-icon"] {
-  width: 16px;
-  height: 16px;
-  transform: none;
-}
 /* A bot alive, its mood in its head and eyes, calm and slow (each bot keeps its own phase).
    Only a bot that is doing something moves, so a list of idle bots stays still. Nothing hops,
    squashes or nods: the head turns and tilts by a degree or two and the eyes glide, every
@@ -389,8 +364,8 @@
   white-space: nowrap;
 }
 /* The hit area: at least --hb-hit tall (and wide, for a round control), drawn by nothing, so a
-   24 px pill keeps its look and still takes a 32 px target (44 px on touch). The metal and the
-   core clip themselves, so nothing hides it. */
+   24 px pill keeps its look and still takes a 32 px target (44 px on touch). The core clips
+   itself, so nothing hides it. */
 .hb-btn,
 .hb-icon-btn {
   --hb-hit-size: var(--hb-control);
@@ -433,30 +408,15 @@
   background: var(--hb-btn-wash);
   color: var(--hb-danger-text);
 }
-/* Primary: a dark core inside a thin ring of HoloBot's moving liquid metal (the metal fills
-   the capsule; the core, drawn over it, leaves the ring). Disabled, it holds no metal: a dark
-   capsule with a hairline. */
+/* Primary: an ink pill, the page's own color for its label (OpenBot's and MausBot's primary:
+   no accent, no ring, no glow). */
 .hb-btn--primary {
-  background: var(--hb-rim-fill);
-  color: var(--hb-on-rim);
-  box-shadow: var(--hb-rim-glow);
-}
-.hb-btn--primary::after {
-  content: "";
-  position: absolute;
-  inset: var(--hb-rim-capsule);
-  z-index: 0;
-  border-radius: inherit;
-  background: var(--hb-rim-fill);
-  box-shadow: var(--hb-rim-inner-shadow);
-}
-/* The metal's holder: no box of its own, so the metal fills the capsule and takes its shape. */
-.hb-btn__metal {
-  display: contents;
-  border-radius: inherit;
+  background: var(--hb-text);
+  color: var(--hb-bg);
 }
 .hb-btn--primary:disabled {
-  box-shadow: inset 0 0 0 1px var(--hb-border-strong);
+  background: var(--hb-btn-wash-hover);
+  color: var(--hb-muted);
 }
 .hb-btn--ghost {
   background: transparent;
