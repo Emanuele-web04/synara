@@ -505,15 +505,6 @@ describe("Connections settings", () => {
     );
   });
 
-  it("lists paired SSH hosts in the SSH card with their destination and status", async () => {
-    fixture.state.sshHostPaired = true;
-    await renderPanel();
-    await page.getByRole("radio", { name: "SSH" }).click();
-    await expect.element(page.getByText("sandbox", { exact: true })).toBeVisible();
-    await expect.element(page.getByText("dev@10.0.4.21")).toBeVisible();
-    await expect.element(page.getByText("Connected", { exact: true })).toBeVisible();
-  });
-
   it("restarts an SSH host onto the desktop's version after the user confirms", async () => {
     fixture.state.sshHostPaired = true;
     fixture.state.sshUpdateReady = true;
@@ -935,13 +926,5 @@ describe("Connections settings", () => {
     await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
     // The failed attempt and the retry.
     expect(CREATE_CALLS()).toHaveLength(2);
-  });
-
-  // Keep awake moved to General › Power (KeepAwakeControls.browser.tsx covers it).
-  it("leaves keep awake to General", async () => {
-    await renderPanel();
-    await expect.element(page.getByText("iOS 27.0.1 iPhone")).toBeVisible();
-    await expect.element(page.getByText("Other settings")).not.toBeInTheDocument();
-    expect(page.getByRole("switch", { name: /awake/i }).elements()).toHaveLength(0);
   });
 });

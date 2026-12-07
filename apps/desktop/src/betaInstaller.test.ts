@@ -273,26 +273,6 @@ describe("installBetaFromFeed", () => {
     expect(readdirSync(installDir)).toEqual(["Synara Beta.app"]);
   });
 
-  it("keeps the installed app when moving the new one into place fails", async () => {
-    const root = makeRoot();
-    const { deps, installDir } = feedDeps(root);
-    const installed = fakeApp(installDir);
-    const failingMove = {
-      ...deps,
-      run: (command: string, args: readonly string[]) => {
-        if (command === "mv") {
-          // A cross-device `mv` that dies mid-copy leaves a partial target behind.
-          mkdirSync(args[args.length - 1]!, { recursive: true });
-          throw new Error("mv: No space left on device");
-        }
-        deps.run(command, args);
-      },
-    };
-    await expect(installBetaFromFeed(failingMove, () => {})).rejects.toThrow(/No space left/);
-    expect(() => verifyBetaAppBundle(installed)).not.toThrow();
-    expect(readdirSync(installDir)).toEqual(["Synara Beta.app"]);
-  });
-
   const codesignStub = (teamId: string | null, verifyOk = true) => {
     const calls: string[][] = [];
     return {

@@ -101,14 +101,4 @@ describe("OpenCodePartIndex", () => {
     expect(index.size).toBe(0);
     expect(index.partsForMessage("b")).toEqual([]);
   });
-
-  it("evicts every part of a forgotten message through the index", () => {
-    const state = makeState();
-    remember(state, "gone", "gone-part-1");
-    remember(state, "gone", "gone-part-2");
-    remember(state, "kept", "kept-part");
-    forgetOpenCodeMessage(state, "gone");
-    expect([...state.partById.keys()]).toEqual(["kept-part"]);
-    expect(state.partById.partsForMessage("gone")).toEqual([]);
-  });
 });

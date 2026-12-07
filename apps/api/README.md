@@ -435,6 +435,12 @@ backs both:
 Both converge on the same token pair, so everything downstream — workspace
 scoping, credential storage, refresh — is one code path.
 
+In Synara production, a session expires after **7 days without a successful
+refresh**. For example, an iPhone that goes a week without refreshing its session
+will prompt for sign-in even if its paired Mac stays online. Access tokens last
+5 minutes. Both values are configured in the production AuthKit application's
+[session settings](https://workos.com/docs/authkit/sessions#configuring-sessions).
+
 Refresh follows WorkOS's
 [session-resilience contract](https://workos.com/docs/authkit/session-resilience):
 refresh tokens rotate, a replay of the just-used token within 30 seconds returns

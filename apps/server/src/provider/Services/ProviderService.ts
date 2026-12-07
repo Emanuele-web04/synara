@@ -371,6 +371,20 @@ export interface ProviderServiceShape {
   }) => Effect.Effect<boolean, ProviderServiceError>;
 
   /**
+   * Launch the runtime a draft's first turn would launch, ahead of that turn.
+   * At most one is held across all providers, never for a thread that already
+   * has a binding or a live runtime, and the adapter reaps it when no turn
+   * adopts it. Resolves true only when it launched one.
+   */
+  readonly prewarmDraftSession?: (
+    threadId: ThreadId,
+    input: ProviderSessionStartInput,
+  ) => Effect.Effect<boolean, ProviderServiceError>;
+
+  /** Tear down the runtime `prewarmDraftSession` holds for this draft, if any. */
+  readonly releaseDraftPrewarm?: (threadId: ThreadId) => Effect.Effect<void>;
+
+  /**
    * Trigger provider-native context compaction for a thread.
    */
   readonly compactThread: (input: {

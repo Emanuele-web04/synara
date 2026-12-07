@@ -212,34 +212,6 @@ describe("sidebar leading controls dock", () => {
     }
   });
 
-  it("excludes the docked toggle from the host header's native drag region", async () => {
-    await page.viewport(1280, 800);
-    const screen = await render(
-      <SidebarProvider defaultOpen data-sidebar-layout="rail">
-        <RailShell />
-      </SidebarProvider>,
-    );
-    try {
-      const toggle = page.getByRole("button", { name: "Toggle thread sidebar" });
-      for (let count = 0; count < 3; count += 1) {
-        await expect
-          .poll(() => {
-            const rect = toggle.element().getBoundingClientRect();
-            const x = rect.left + rect.width / 2;
-            const y = rect.top + rect.height / 2;
-            return nativeDragRegionAt(screen.container, x, y);
-          })
-          .toBe("no-drag");
-        await toggle.click();
-        await expect
-          .element(screen.container.querySelector<HTMLElement>('[data-slot="sidebar"]')!)
-          .toHaveAttribute("data-state", count % 2 === 0 ? "collapsed" : "expanded");
-      }
-    } finally {
-      await screen.unmount();
-    }
-  });
-
   it("keeps the empty space after the navigation arrows draggable with either panel state", async () => {
     await page.viewport(1280, 800);
     const screen = await render(

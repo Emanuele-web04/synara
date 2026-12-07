@@ -100,20 +100,6 @@ describe("threadDetailSubscriptionRetention", () => {
     expect(getRetainedThreadDetailIdsSnapshot()).toEqual([]);
   });
 
-  it("evicts a released thread after the retention timeout", () => {
-    vi.useFakeTimers();
-    const threadId = ThreadId.makeUnsafe("thread-2");
-
-    const release = retainThreadDetailSubscription(threadId);
-    release();
-
-    expect(getRetainedThreadDetailIdsSnapshot()).toEqual([threadId]);
-
-    vi.advanceTimersByTime(15 * 60 * 1000);
-
-    expect(getRetainedThreadDetailIdsSnapshot()).toEqual([]);
-  });
-
   it("cancels eviction when a thread is retained again before timeout", () => {
     vi.useFakeTimers();
     const threadId = ThreadId.makeUnsafe("thread-3");

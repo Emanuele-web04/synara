@@ -1864,12 +1864,55 @@ function isTranscriptContentVisible(scrollContainer: HTMLElement): boolean {
   return Number.parseFloat(wrapper.style.opacity || "1") > 0;
 }
 
+/** The list's fixed fallback for finishing its initial end scroll (see @legendapp/list patch). */
+const LIST_INITIAL_SCROLL_FALLBACK_MS = 100;
+
 /**
- * Samples the transcript's scroll position every frame while it is visible.
+ * Withholds every timer the page schedules with `delayMs` until `flush` runs. Used to prove
+ * a reveal came from the scroll-end callback rather than from the list's own completion
+ * fallback: with that fallback timer held, only a reveal that does not need it can happen.
+ */
+function holdTimersWithDelay(delayMs: number): { heldCount: () => number; flush: () => void } {
+  const nativeSetTimeout = window.setTimeout;
+  const pending: Array<() => void> = [];
+  // Synthetic ids stay far from live browser timer ids, so a clearTimeout of one is a no-op.
+  let nextId = 1_000_000_000;
+  window.setTimeout = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) => {
+    if (timeout !== delayMs) {
+      return nativeSetTimeout(handler as TimerHandler, timeout, ...args);
+    }
+    if (typeof handler !== "function") {
+      throw new Error("A string timer handler cannot be held.");
+    }
+    const id = nextId;
+    nextId += 1;
+    pending.push(() => handler(...args));
+    return id;
+  }) as typeof window.setTimeout;
+  return {
+    heldCount: () => pending.length,
+    flush: () => {
+      window.setTimeout = nativeSetTimeout;
+      const queued = pending.splice(0);
+      for (const run of queued) {
+        run();
+      }
+    },
+  };
+}
+
+/**
+ * Samples the transcript's scroll position every frame while it is visible, until it has
+ * collected `minVisibleFrames` painted frames or `maxDurationMs` passes. The count is the
+ * sample size, not a timing budget: a loaded runner takes more wall time to deliver the same
+ * frames, and the invariants below are about what those frames showed.
  * `downwardTravelPx` is the distance the reader actually watches the transcript
  * move; `maxDistanceFromBottomPx` is how far from the live edge it ever sat.
  */
-async function recordTranscriptScrollTravel(durationMs: number): Promise<{
+async function recordTranscriptScrollTravel(input: {
+  readonly minVisibleFrames: number;
+  readonly maxDurationMs: number;
+}): Promise<{
   readonly downwardTravelPx: number;
   readonly maxDistanceFromBottomPx: number;
   readonly visibleFrames: number;
@@ -1880,7 +1923,10 @@ async function recordTranscriptScrollTravel(durationMs: number): Promise<{
   let visibleFrames = 0;
   let previousScrollTop: number | null = null;
 
-  while (performance.now() - startedAt < durationMs) {
+  while (
+    visibleFrames < input.minVisibleFrames &&
+    performance.now() - startedAt < input.maxDurationMs
+  ) {
     await nextFrame();
     const container = document.querySelector<HTMLElement>("[data-chat-scroll-container='true']");
     if (!container || !isTranscriptContentVisible(container)) {
@@ -6899,7 +6945,10 @@ describe("ChatView transcript geometry (full app)", () => {
         params: { threadId: THREAD_ID },
       });
 
-      const travel = await recordTranscriptScrollTravel(1_500);
+      const travel = await recordTranscriptScrollTravel({
+        minVisibleFrames: 11,
+        maxDurationMs: 10_000,
+      });
       expect(travel.visibleFrames).toBeGreaterThan(10);
       // Never painted far from the live edge, and never seen travelling there.
       expect(travel.maxDistanceFromBottomPx).toBeLessThanOrEqual(AUTO_SCROLL_BOTTOM_THRESHOLD_PX);
@@ -7738,23 +7787,25 @@ describe("ChatView transcript geometry (full app)", () => {
       // on browser fonts and render scheduling, this may exhaust the reserve.
       for (let chunk = 1; chunk <= 40; chunk += 1) {
         scheduleAt(560 + chunk * 33, () => {
-          syncActiveThread((thread) => ({
-            ...thread,
-            messages: [
-              ...thread.messages.filter((message) => message.id !== streamingId),
+          // Production streams text deltas into the active thread. Reprojecting
+          // the full workspace here adds unrelated work to every measured frame.
+          useStore.getState().applyOrchestrationEventsHotPath([
+            makeDomainEvent(
+              "thread.message-sent",
               {
-                id: streamingId,
-                role: "assistant" as const,
-                text: "Streaming response paragraph.\n\n".repeat(chunk),
+                threadId: THREAD_ID,
+                messageId: streamingId,
                 turnId: activeTurnId,
+                role: "assistant",
+                source: "native",
                 streaming: true,
-                source: "native" as const,
+                text: "Streaming response paragraph.\n\n",
                 createdAt: isoAt(1_320),
                 updatedAt: isoAt(1_320 + chunk),
               },
-            ],
-            updatedAt: isoAt(1_320 + chunk),
-          }));
+              { sequence: threadSync.snapshot().snapshotSequence + chunk },
+            ),
+          ]);
         });
       }
 
@@ -7841,10 +7892,18 @@ describe("ChatView transcript geometry (full app)", () => {
         firstArrivalIndex,
         `sent message never reached its anchor: ${trace()}`,
       ).toBeGreaterThan(-1);
+      // Promptness is not asserted against this trace: the sampler only sees the page once
+      // per animation frame, so the arrival it reports trails the real one by whole frames.
+      // A loaded runner delivers frames here 100-230 ms apart (the old fixed 900 ms bound was
+      // exceeded by 125 ms while the slide itself stayed on its 320 ms schedule), which makes
+      // any wall-clock bound on the observed arrival a test of the runner. The glide's
+      // schedule is asserted deterministically in useTailAnchorScroll.browser.tsx instead;
+      // what this trace guards is that the motion itself is one directed move that lands and
+      // holds, which is independent of how many frames the runner sampled.
       expect(
-        visible[firstArrivalIndex]!.t - (visible[0]?.t ?? 0),
-        `anchor took too long to land: ${trace()}`,
-      ).toBeLessThan(900);
+        Math.min(...visible.slice(0, firstArrivalIndex + 1).map((entry) => entry.offset)),
+        `anchor moved past its coordinate before settling on it: ${trace()}`,
+      ).toBeGreaterThanOrEqual(topGapPx - 2);
       expect(approachReversals, `anchor bounced on its way up: ${trace()}`).toBeLessThanOrEqual(1);
       expect(reversals, `anchor moved back and forth after landing: ${trace()}`).toBe(0);
       expect(maxDownwardJumpPx, `anchor slid back down after landing: ${trace()}`).toBeLessThan(2);
@@ -14981,6 +15040,76 @@ describe("ChatView transcript geometry (full app)", () => {
     }
   });
 
+  it("focuses the new draft's composer before the next frame after the chat.new shortcut", async () => {
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createSnapshotForTargetUser({
+        targetMessageId: "msg-user-chat-shortcut-focus" as MessageId,
+        targetText: "chat shortcut focus",
+      }),
+      configureFixture: (nextFixture) => {
+        nextFixture.serverConfig = {
+          ...nextFixture.serverConfig,
+          keybindings: [
+            {
+              command: "chat.new",
+              shortcut: {
+                key: "o",
+                metaKey: false,
+                ctrlKey: false,
+                shiftKey: true,
+                altKey: false,
+                modKey: true,
+              },
+              whenAst: {
+                type: "not",
+                node: { type: "identifier", name: "terminalFocus" },
+              },
+            },
+          ],
+        };
+      },
+    });
+    // Text typed right behind the shortcut is dispatched before any frame runs, so the
+    // composer has to own focus without one.
+    const heldFrames: FrameRequestCallback[] = [];
+    let holdFrames = false;
+    const requestFrame = window.requestAnimationFrame.bind(window);
+    const requestFrameSpy = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((callback) => {
+        if (!holdFrames) return requestFrame(callback);
+        heldFrames.push(callback);
+        return 0;
+      });
+
+    try {
+      await waitForNewThreadShortcutLabel();
+      await waitForServerConfigToApply();
+      const seededEditor = await waitForComposerEditor();
+      seededEditor.focus();
+      await waitForLayout();
+      const seededPath = mounted.router.state.location.pathname;
+
+      holdFrames = true;
+      const deadline = Date.now() + 8_000;
+      while (mounted.router.state.location.pathname === seededPath && Date.now() < deadline) {
+        dispatchChatNewShortcut();
+        await new Promise((resolve) => window.setTimeout(resolve, 50));
+      }
+
+      expect(mounted.router.state.location.pathname).toMatch(UUID_ROUTE_RE);
+      expect(mounted.router.state.location.pathname).not.toBe(seededPath);
+      const focusedEditor = document.activeElement?.closest('[data-testid="composer-editor"]');
+      expect(focusedEditor?.isConnected).toBe(true);
+    } finally {
+      holdFrames = false;
+      requestFrameSpy.mockRestore();
+      for (const callback of heldFrames) requestFrame(callback);
+      await mounted.cleanup();
+    }
+  });
+
   it("closes a worktree handoff dialog when navigating to a draft thread", async () => {
     const mounted = await mountChatView({
       viewport: DEFAULT_VIEWPORT,
@@ -15997,10 +16126,11 @@ describe("ChatView transcript geometry (full app)", () => {
     try {
       useOpenThreadTabsStore.setState({ threadIds: [THREAD_ID, OTHER_THREAD_ID] });
       await waitForLayout();
-      const scrollToVisibleMs: number[] = [];
+      const heldFallbackTimers: number[] = [];
       for (let index = 0; index < 5; index += 1) {
         const toSecond = index % 2 === 0;
         const targetId = toSecond ? OTHER_THREAD_ID : THREAD_ID;
+        const targetMarkerId = `${toSecond ? "other-" : ""}msg-assistant-21`;
         const tabButtons = document.querySelectorAll<HTMLButtonElement>(
           'nav[aria-label="Open threads"] [data-surface-tab] > button:not([aria-label])',
         );
@@ -16011,46 +16141,154 @@ describe("ChatView transcript geometry (full app)", () => {
           }
         };
         document.addEventListener("scroll", onScroll, { capture: true });
-        const startedAt = performance.now();
-        tabButtons[toSecond ? 1 : 0]!.click();
+        // The list hides its rows until its initial end scroll counts as finished, and its
+        // fixed fallback for that is a timer. Withhold every such timer while the tab opens:
+        // an open that reveals from the scroll-end callback (the native-end check in the
+        // @legendapp/list patch) still reveals, while one that leans on the fallback never
+        // does. This judges the causal path rather than a wall-clock budget — the old 50 ms
+        // median had no headroom on a loaded runner (clean main measured exactly 50.0
+        // against < 50), and the reveal itself takes a few frames to route and mount.
+        const fallbackTimers = holdTimersWithDelay(LIST_INITIAL_SCROLL_FALLBACK_MS);
         let visibleAt: number | null = null;
         let distanceFromBottomPx: number | null = null;
-        while (performance.now() - startedAt < 5_000) {
-          await nextFrame();
+        let framesWaited = 0;
+        try {
+          tabButtons[toSecond ? 1 : 0]!.click();
+          // A timeout to observe the open, not a budget the product has to meet: the
+          // assertion below fails on the causal path even if this loop would run longer.
+          while (framesWaited < 240) {
+            await nextFrame();
+            framesWaited += 1;
+            const scrollContainer = document.querySelector<HTMLElement>(
+              '[data-chat-scroll-container="true"]',
+            );
+            if (
+              mounted.router.state.location.pathname === `/${targetId}` &&
+              scrollContainer?.querySelector(`[data-assistant-message-id="${targetMarkerId}"]`) &&
+              isTranscriptContentVisible(scrollContainer)
+            ) {
+              visibleAt = performance.now();
+              distanceFromBottomPx =
+                scrollContainer.scrollHeight -
+                scrollContainer.clientHeight -
+                scrollContainer.scrollTop;
+              break;
+            }
+          }
+          expect(
+            visibleAt,
+            `The opened transcript must reveal without waiting for the list's ${LIST_INITIAL_SCROLL_FALLBACK_MS} ms fallback timer (after ${framesWaited} frames, with ${fallbackTimers.heldCount()} fallback timers withheld)`,
+          ).not.toBeNull();
+          // Revealing early must not expose a transcript that is not at its end yet.
+          expect(distanceFromBottomPx).toBeLessThanOrEqual(1);
+          expect(scrolledAt, "Opening a transcript scrolls it to its end").not.toBeNull();
+        } finally {
+          document.removeEventListener("scroll", onScroll, { capture: true });
+          heldFallbackTimers.push(fallbackTimers.heldCount());
+          fallbackTimers.flush();
+        }
+        await waitForLayout();
+      }
+      // The list did schedule the fallback this test withholds; otherwise the check above
+      // would pass without the scroll-end callback having done anything.
+      expect(
+        heldFallbackTimers.every((held) => held > 0),
+        `fallback timers withheld per open: ${JSON.stringify(heldFallbackTimers)}`,
+      ).toBe(true);
+    } finally {
+      await mounted.cleanup();
+      useOpenThreadTabsStore.setState({ threadIds: [] });
+    }
+  });
+
+  it("reveals a transcript that needs no initial scroll on the first frame after it mounts", async () => {
+    onTestFinished(skipReactDevOwnerStacks());
+    useOpenThreadTabsStore.setState({ threadIds: [] });
+    const base = createSnapshotForTargetUser({
+      targetMessageId: MessageId.makeUnsafe("short-transcript-reveal"),
+      targetText: "Short transcript reveal conversation",
+    });
+    // One exchange fits the viewport, so the list's end target is the offset it mounts at.
+    const source = { ...base.threads[0]!, messages: base.threads[0]!.messages.slice(0, 2) };
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: {
+        ...base,
+        threads: [
+          source,
+          {
+            ...source,
+            id: OTHER_THREAD_ID,
+            title: "Other tab",
+            session: source.session ? { ...source.session, threadId: OTHER_THREAD_ID } : null,
+            messages: source.messages.map((message) =>
+              Object.assign({}, message, { id: MessageId.makeUnsafe(`other-${message.id}`) }),
+            ),
+          },
+        ],
+      },
+    });
+    let frameCount = 0;
+    let frameHandle = window.requestAnimationFrame(function countFrame() {
+      frameCount += 1;
+      frameHandle = window.requestAnimationFrame(countFrame);
+    });
+    try {
+      useOpenThreadTabsStore.setState({ threadIds: [THREAD_ID, OTHER_THREAD_ID] });
+      await waitForLayout();
+      const hiddenFrames: number[] = [];
+      for (let index = 0; index < 5; index += 1) {
+        const toSecond = index % 2 === 0;
+        const targetId = toSecond ? OTHER_THREAD_ID : THREAD_ID;
+        const rowSelector = `[data-assistant-message-id="${toSecond ? "other-" : ""}msg-assistant-0"]`;
+        const tabButtons = document.querySelectorAll<HTMLButtonElement>(
+          'nav[aria-label="Open threads"] [data-surface-tab] > button:not([aria-label])',
+        );
+        let mountedAtFrame: number | null = null;
+        let revealedAtFrame: number | null = null;
+        let rowTopAtReveal: number | null = null;
+        const observer = new MutationObserver(() => {
+          if (mounted.router.state.location.pathname !== `/${targetId}`) return;
           const scrollContainer = document.querySelector<HTMLElement>(
             '[data-chat-scroll-container="true"]',
           );
-          if (
-            mounted.router.state.location.pathname === `/${targetId}` &&
-            scrollContainer?.querySelector(
-              `[data-assistant-message-id="${toSecond ? "other-" : ""}msg-assistant-21"]`,
-            ) &&
-            isTranscriptContentVisible(scrollContainer)
-          ) {
-            visibleAt = performance.now();
-            distanceFromBottomPx =
-              scrollContainer.scrollHeight -
-              scrollContainer.clientHeight -
-              scrollContainer.scrollTop;
-            break;
+          const row = scrollContainer?.querySelector<HTMLElement>(rowSelector);
+          if (!scrollContainer || !row) return;
+          mountedAtFrame ??= frameCount;
+          if (revealedAtFrame === null && isTranscriptContentVisible(scrollContainer)) {
+            revealedAtFrame = frameCount;
+            rowTopAtReveal = row.getBoundingClientRect().top;
           }
-        }
-        document.removeEventListener("scroll", onScroll, { capture: true });
-        expect(visibleAt, "The opened transcript must become visible").not.toBeNull();
-        // Revealing early must not expose a transcript that is not at its end yet.
-        expect(distanceFromBottomPx).toBeLessThanOrEqual(1);
-        expect(scrolledAt, "Opening a transcript scrolls it to its end").not.toBeNull();
-        scrollToVisibleMs.push(visibleAt! - scrolledAt!);
+        });
+        observer.observe(document.body, {
+          subtree: true,
+          childList: true,
+          attributes: true,
+          attributeFilter: ["style"],
+        });
+        tabButtons[toSecond ? 1 : 0]!.click();
+        await vi.waitFor(() => expect(revealedAtFrame).not.toBeNull(), {
+          timeout: 5_000,
+          interval: 16,
+        });
+        observer.disconnect();
         await waitForLayout();
+        // Revealing early must not expose a row that is still about to move.
+        expect(
+          Math.abs(
+            document.querySelector(rowSelector)!.getBoundingClientRect().top - rowTopAtReveal!,
+          ),
+        ).toBeLessThanOrEqual(1);
+        hiddenFrames.push(revealedAtFrame! - mountedAtFrame!);
       }
-      // The list hides its rows until its initial end scroll counts as finished. Its target
-      // sits past what the scroller can reach (footer and bottom padding), so without the
-      // native-end check in the @legendapp/list patch that only happens on a fixed 100 ms
-      // fallback: about 80 ms here, against one frame with it. The median keeps one slow
-      // frame on a busy worker from deciding.
-      const median = scrollToVisibleMs.toSorted((left, right) => left - right)[2]!;
-      expect(median, JSON.stringify(scrollToVisibleMs)).toBeLessThan(50);
+      // The list keeps its rows hidden until its initial scroll counts as finished, and on
+      // the web waits one more frame for the scrolled position to paint. Here nothing
+      // scrolls, so the @legendapp/list patch skips that wait: one frame, against two
+      // without it. The median keeps one slow frame on a busy worker from deciding.
+      const median = hiddenFrames.toSorted((left, right) => left - right)[2]!;
+      expect(median, JSON.stringify(hiddenFrames)).toBeLessThanOrEqual(1);
     } finally {
+      window.cancelAnimationFrame(frameHandle);
       await mounted.cleanup();
       useOpenThreadTabsStore.setState({ threadIds: [] });
     }

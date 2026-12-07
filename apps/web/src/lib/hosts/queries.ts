@@ -102,6 +102,7 @@ export function sessionsQueryOptions(input: { enabled?: boolean } = {}) {
     enabled: input.enabled ?? true,
     staleTime: 1_000,
     refetchInterval: 5_000,
+    refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
     retry: 1,
     queryFn: async (): Promise<readonly HostSession[]> => {
@@ -119,6 +120,7 @@ export function connectionsQueryOptions(input: { enabled?: boolean } = {}) {
     enabled: input.enabled ?? true,
     staleTime: 1_000,
     refetchInterval: 5_000,
+    refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
     retry: 1,
     queryFn: async (): Promise<ListHostConnectionsResponse> => {

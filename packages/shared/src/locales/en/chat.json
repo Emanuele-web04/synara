@@ -972,6 +972,8 @@
   "backgroundTasksFailed_other": "{{count}} failed",
   "subagentsCreated_one": "Created subagent",
   "subagentsCreated_other": "Created {{count}} subagents",
+  "skillSubagentSteps_one": "{{count}} step",
+  "skillSubagentSteps_other": "{{count}} steps",
   "backgroundTasks": "Background tasks",
   "inBackground_one": "{{count}} in background",
   "inBackground_other": "{{count}} in background",

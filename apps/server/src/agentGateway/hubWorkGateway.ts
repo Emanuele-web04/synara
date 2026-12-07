@@ -187,14 +187,29 @@ export function makeHubWorkGateway(dependencies: {
       )
         return;
       const records = yield* repository.list(projectId);
-      for (const record of records.filter(
+      const pendingStarts = records.filter(
         (item) => item.state === "starting" && item.workerThreadId === null,
-      ))
-        yield* start(record);
-      let claimed = yield* service.claimNext(projectId);
-      while (claimed) {
-        yield* start(claimed);
-        claimed = yield* service.claimNext(projectId);
+      );
+      if (pendingStarts.length > 0) {
+        yield* Effect.forEach(pendingStarts, start, {
+          concurrency: Math.min(pendingStarts.length, 4),
+          discard: true,
+        });
+      }
+      // Claim every currently available worker slot into a concurrent wave;
+      // repeat if a failed start immediately released capacity for queued work.
+      for (;;) {
+        const wave: HubWorkRecord[] = [];
+        for (;;) {
+          const claimed = yield* service.claimNext(projectId);
+          if (!claimed) break;
+          wave.push(claimed);
+        }
+        if (wave.length === 0) break;
+        yield* Effect.forEach(wave, start, {
+          concurrency: Math.min(wave.length, 4),
+          discard: true,
+        });
       }
     });
 

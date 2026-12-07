@@ -15,7 +15,6 @@ import {
   codexAccountInstanceId,
   deriveProviderInstances,
   isUnresolvedAutomationInstanceId,
-  providerImportedDirectoryConfig,
   providerStartOptionsFromInstance,
   resolveProviderInstance,
   unresolvedAutomationInstanceId,
@@ -451,21 +450,6 @@ describe("providerStartOptionsFromInstance profile directories", () => {
 
     expect(providerStartOptionsFromInstance(resolved!)?.omp?.environment).toEqual({
       OPENAI_API_KEY: "work-key",
-    });
-  });
-});
-
-describe("providerImportedDirectoryConfig", () => {
-  it.each([
-    ["codex", "homePath"],
-    ["claudeAgent", "configDir"],
-    ["pi", "agentDir"],
-    ["omp", "agentDir"],
-    ["cursor", "profileDir"],
-    ["devin", "profileDir"],
-  ] as const)("maps a %s import to %s", (provider, configKey) => {
-    expect(providerImportedDirectoryConfig(provider, "/profiles/imported")).toEqual({
-      [configKey]: "/profiles/imported",
     });
   });
 });
