@@ -391,9 +391,16 @@ HTTP-hosted clients retain native component visuals but never execute HTML. The 
 bootstrap removes WebRTC capabilities before page scripts and stops parsing if that boundary
 cannot be enforced. HTML messages cannot open external URLs through the host.
 
-The list is currently empty. Account profiles, saved Inbox history, MCP Connectors, the native
-editor and SynBot are available in Stable and Beta. Remote connections use their separate runtime
-activation policy.
+The list holds SSH hosts (`ssh-hosts`) and Inbox chat recaps (`chat-recaps`). Account profiles,
+saved Inbox history, MCP Connectors, the native editor and SynBot are available in Stable and Beta.
+Remote connections use their separate runtime activation policy.
+
+Inbox chat recaps (`chat-recaps`): when a chat's turn ends, the Beta server writes a short recap
+with the text generation model from Settings → Models into `inbox_chat_recaps` (migration 150,
+additive), serves it over `inbox.recaps.*`, and the web shows it in the rail's Inbox panel with an
+unread badge. Settings → Chats → "Chat recaps in the Inbox" turns it off. A Stable server never writes
+recaps and refuses the RPCs with `FEATURE_UNAVAILABLE`; the Stable web keeps the Inbox page
+without the panel and ignores the setting.
 
 SynBot (`synbot`, see [docs/synbot.md](docs/synbot.md)) runs on the Hubs engine next to Hubs: a
 bot is a Hub that only the SynBot page lists; the Hubs UI skips it. It is not Beta-only, but it
