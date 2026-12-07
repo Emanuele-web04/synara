@@ -298,7 +298,7 @@ jobs:
       # Filtered lanes never restore a full modules tree (see setup-workspace);
       # the shared Bun package archive still turns the install into hardlinks.
       - name: Restore Bun package cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: ~/.bun/install/cache
           key: ${{ runner.os }}-${{ runner.arch }}-bun-v2-${{ hashFiles('bun.lock', 'package.json') }}
@@ -361,7 +361,7 @@ jobs:
       - id: cache
         name: Restore exact icon catalog
         if: needs.preflight.outputs.package_artifacts == 'true'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: mac-icon-catalog
           key: ${{ steps.key.outputs.key }}
@@ -560,7 +560,7 @@ jobs:
 
       - id: modules
         name: Restore node_modules
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: |
             node_modules
@@ -575,7 +575,7 @@ jobs:
       # archive is only needed on a miss (same rule as setup-workspace).
       - name: Restore Bun package cache
         if: steps.modules.outputs.cache-hit != 'true'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: ~/.bun/install/cache
           key: ${{ runner.os }}-${{ runner.arch }}-bun-v2-${{ hashFiles('bun.lock', 'package.json') }}

@@ -110,6 +110,18 @@ jobs:
         with:
           bun-version-file: package.json
 
+      # Filtered installs reuse the shared Bun package archive instead of full
+      # modules. Checkpoint verification runs after this install, so the
+      # read-only restore is unconditional on non-Windows runners.
+      - name: Restore Bun package cache
+        if: runner.os != 'Windows'
+        uses: actions/cache/restore@v5
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-${{ runner.arch }}-bun-v2-${{ hashFiles('bun.lock', 'package.json') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-bun-v2-
+
       - name: Install dependencies
         run: bun install --frozen-lockfile --ignore-scripts --filter '!@synara/marketing'
 
