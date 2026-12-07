@@ -4319,7 +4319,9 @@ diffs-container {
    variant, declared above. */
 :root {
   --composer-glass-opacity: 88%;
-  --composer-glass-stacked-opacity: 72%;
+  /* The stacked rail carries queued rows and notices in `text-ui` / `text-ui-sm`, so it is a
+     text surface, not a sheer one: 92% holds secondary ink at AA over a dark code block. */
+  --composer-glass-stacked-opacity: 92%;
   --composer-glass-filter: blur(var(--lg-blur-raised)) saturate(var(--lg-saturate))
     brightness(var(--lg-brightness));
 }
@@ -4375,6 +4377,10 @@ diffs-container {
    the composer's own filter knob has to stop too. */
 @media (prefers-reduced-transparency: reduce) {
   :root {
+    /* The popup fill is painted from this property by the unlayered rule above, and the
+       value is applied inline by useTheme — only !important reaches that cascade. */
+    --app-overlay-surface: var(--popover) !important;
+    --app-composer-picker-backdrop-filter: none !important;
     --composer-glass-opacity: 100%;
     --composer-glass-stacked-opacity: 100%;
   }
@@ -4387,6 +4393,13 @@ diffs-container {
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root {
+    --app-overlay-surface: var(--popover) !important;
+    --app-composer-picker-backdrop-filter: none !important;
+    --composer-glass-opacity: 100%;
+    --composer-glass-stacked-opacity: 100%;
+  }
+
   .chat-composer-surface::before,
   .chat-composer-stacked-top::before {
     -webkit-backdrop-filter: none !important;
