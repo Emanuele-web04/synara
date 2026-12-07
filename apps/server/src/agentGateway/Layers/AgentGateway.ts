@@ -104,6 +104,7 @@ import {
   resolveFollowUpDispatchMode,
 } from "../followUpDispatchPolicy.ts";
 import { deliverGatewayCompletions } from "../completionDelivery.ts";
+import { runGatewayScanLoop } from "../gatewayScanLoop.ts";
 import { recoverInterruptedAgentGatewayOperations } from "../startupRecovery.ts";
 import { appendThreadCreationRecap, makeCreateThreadsHandler } from "../creationCoordinator.ts";
 import { makeHubWorkGateway } from "../hubWorkGateway";
@@ -278,10 +279,6 @@ export const makeAgentGateway = Effect.gen(function* () {
     git,
   });
 
-  const GATEWAY_LOOP_ACTIVE_INTERVAL_MS = 1_000;
-  const GATEWAY_LOOP_IDLE_INTERVAL_MS = 30_000;
-  const GATEWAY_LOOP_IDLE_STREAK_THRESHOLD = 2;
-
   const completionWake = yield* Queue.sliding<void>(1);
   const hubWake = yield* Queue.sliding<void>(1);
   const domainEventSubscription = orchestrationEngine.subscribeDomainEvents;
@@ -300,32 +297,18 @@ export const makeAgentGateway = Effect.gen(function* () {
   }
 
   yield* Effect.forkScoped(
-    Effect.gen(function* () {
-      let idleStreak = 0;
-      while (true) {
-        const hasWork = yield* deliverGatewayCompletions({
-          repository: operationRepository.completions,
-          snapshotQuery,
-          projectionTurns,
-          orchestrationEngine,
-        }).pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("gateway completion scan failed", { error }).pipe(Effect.as(true)),
-          ),
-        );
-        idleStreak = hasWork ? 0 : Math.min(idleStreak + 1, GATEWAY_LOOP_IDLE_STREAK_THRESHOLD);
-        const delayMs =
-          idleStreak >= GATEWAY_LOOP_IDLE_STREAK_THRESHOLD
-            ? GATEWAY_LOOP_IDLE_INTERVAL_MS
-            : GATEWAY_LOOP_ACTIVE_INTERVAL_MS;
-        const woke = yield* Effect.sleep(delayMs).pipe(
-          Effect.as(false),
-          Effect.raceFirst(Queue.take(completionWake).pipe(Effect.as(true))),
-        );
-        if (woke) {
-          idleStreak = 0;
-        }
-      }
+    runGatewayScanLoop({
+      wake: completionWake,
+      pass: deliverGatewayCompletions({
+        repository: operationRepository.completions,
+        snapshotQuery,
+        projectionTurns,
+        orchestrationEngine,
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("gateway completion scan failed", { error }).pipe(Effect.as(true)),
+        ),
+      ),
     }),
   );
 
@@ -495,9 +478,10 @@ export const makeAgentGateway = Effect.gen(function* () {
   if (hubGateway && projectRepository && isServerGroupsEnabled()) {
     yield* hubGateway.recover;
     yield* Effect.forkScoped(
-      Effect.gen(function* () {
-        let idleStreak = 0;
-        while (true) {
+      runGatewayScanLoop({
+        wake: hubWake,
+        // A server with a hub keeps the one-second scan; one without has nothing to tick.
+        pass: Effect.gen(function* () {
           const hasHubs = yield* projectRepository.listConfigs().pipe(
             Effect.map((configs) => configs.length > 0),
             Effect.catch((error) =>
@@ -508,22 +492,9 @@ export const makeAgentGateway = Effect.gen(function* () {
             yield* hubGateway.tick.pipe(
               Effect.catch((error) => Effect.logWarning("hub work scan failed", { error })),
             );
-            idleStreak = 0;
-          } else {
-            idleStreak = Math.min(idleStreak + 1, GATEWAY_LOOP_IDLE_STREAK_THRESHOLD);
           }
-          const delayMs =
-            idleStreak >= GATEWAY_LOOP_IDLE_STREAK_THRESHOLD
-              ? GATEWAY_LOOP_IDLE_INTERVAL_MS
-              : GATEWAY_LOOP_ACTIVE_INTERVAL_MS;
-          const woke = yield* Effect.sleep(delayMs).pipe(
-            Effect.as(false),
-            Effect.raceFirst(Queue.take(hubWake).pipe(Effect.as(true))),
-          );
-          if (woke) {
-            idleStreak = 0;
-          }
-        }
+          return hasHubs;
+        }),
       }),
     );
   }
