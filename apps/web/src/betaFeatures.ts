@@ -5,6 +5,7 @@
 
 import {
   ACCOUNT_INBOX_BETA_FEATURE,
+  CHAT_RECAPS_BETA_FEATURE,
   desktopFlavorFromProtocol,
   GROUPS_BETA_FEATURE,
   INBOX_BETA_FEATURE,
@@ -46,6 +47,12 @@ export const SYNBOT_ON = isBetaFeatureOn(SYNBOT_BETA_FEATURE);
  * Inbox is available in Stable and Beta. Tasks within it retain their separate gate.
  */
 export const INBOX_ON = isBetaFeatureOn(INBOX_BETA_FEATURE);
+
+/**
+ * Inbox chat recaps are Beta-only: the short recap the server writes when a chat's turn ends and
+ * the Inbox panel in the sidebar that lists them. The server refuses them on Stable.
+ */
+export const CHAT_RECAPS_ON = isBetaFeatureOn(CHAT_RECAPS_BETA_FEATURE) && INBOX_ON;
 
 /** Account-saved Inbox history is available in Stable and Beta. */
 export const ACCOUNT_INBOX_ON = isBetaFeatureOn(ACCOUNT_INBOX_BETA_FEATURE);

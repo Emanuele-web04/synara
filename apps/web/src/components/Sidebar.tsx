@@ -359,8 +359,10 @@ import { useBotEditor } from "./synbot/editor/botEditorStore";
 import { useOpenBot } from "./synbot/synbotNav";
 import { openSidebarBot, sidebarBotOrder } from "../synbot/remoteBots.logic";
 import { SynbotSidebar } from "./synbot/shell/SynbotSidebar";
+import { InboxSidebar } from "./inbox/InboxSidebar";
+import { useChatRecapsUnreadCount, useReadOpenChatRecap } from "../chatRecaps/useChatRecapsSidebar";
 import { synbotNeedsYouCount } from "../synbot/synbotState.logic";
-import { GROUPS_ON, INBOX_ON, SYNBOT_ON, isBetaFeatureOn } from "../betaFeatures";
+import { CHAT_RECAPS_ON, GROUPS_ON, INBOX_ON, SYNBOT_ON, isBetaFeatureOn } from "../betaFeatures";
 import { sortEntriesByVersionDesc, type WhatsNewEntry } from "../whatsNew/logic";
 
 const LazyReleaseHistoryDialog = lazy(() => import("./ReleaseHistoryDialog"));
@@ -2085,6 +2087,10 @@ export default function Sidebar() {
     );
   // Inbox is available in both Stable and Beta.
   const inboxAvailable = INBOX_ON;
+  // Inbox chat recaps (Beta): followed across the app for the badge, and the open chat's recap
+  // is read as it lands.
+  const unreadChatRecaps = useChatRecapsUnreadCount();
+  useReadOpenChatRecap(activeSidebarThreadId);
   const inboxBadge = useMemo(() => {
     if (!inboxAvailable) return null;
     const count = countNeedsYouActions(
@@ -2092,19 +2098,31 @@ export default function Sidebar() {
       activeSidebarThreadId,
       dismissedThreadStatusKeyByThreadId,
     );
+    if (count === 0 && unreadChatRecaps > 0) {
+      return {
+        text: String(unreadChatRecaps),
+        accessibleLabel: t("workspace:inboxPanel_unreadCount", { count: unreadChatRecaps }),
+      };
+    }
     return count > 0
       ? {
-          text: String(count),
-          accessibleLabel: t("workspace:you", {
-            value0: count,
-            value1: pluralize(count, "thread needs", "threads need"),
-          }),
+          text: String(count + unreadChatRecaps),
+          accessibleLabel: [
+            t("workspace:you", {
+              value0: count,
+              value1: pluralize(count, "thread needs", "threads need"),
+            }),
+            ...(unreadChatRecaps > 0
+              ? [t("workspace:inboxPanel_unreadCount", { count: unreadChatRecaps })]
+              : []),
+          ].join(", "),
         }
       : null;
   }, [
     activeSidebarThreadId,
     dismissedThreadStatusKeyByThreadId,
     inboxAvailable,
+    unreadChatRecaps,
     visibleNonGroupSidebarThreads,
     t,
   ]);
@@ -5917,6 +5935,16 @@ export default function Sidebar() {
   const showRailAutomationsPanel = isOnAutomations;
   // SynBot owns the panel on its page: the bot list replaces the threads.
   const showRailSynbotPanel = isOnSynbot;
+  // Inbox chat recaps (Beta): the Inbox panel replaces the threads while its rail item is active,
+  // on the Inbox page and beside any chat opened from it.
+  const showRailInboxPanel =
+    CHAT_RECAPS_ON &&
+    railActiveItem === "inbox" &&
+    !isOnSettings &&
+    !showRailAutomationsPanel &&
+    !showRailSynbotPanel;
+  /** A section's own panel (SynBot's, the Inbox's) stands in for the threads. */
+  const showRailOwnPanel = showRailSynbotPanel || showRailInboxPanel;
   const showRailSpacesPanel =
     railPanelView === "spaces" && !isOnGroups && !isOnSettings && !activityViewEnabled;
   const workspaceProjectThreadData = useMemo(
@@ -5972,7 +6000,7 @@ export default function Sidebar() {
         { threadId, session },
       );
     };
-    if (isOnSettings || showRailAutomationsPanel || showRailSynbotPanel) return rows;
+    if (isOnSettings || showRailAutomationsPanel || showRailOwnPanel) return rows;
     if (activityViewEnabled && !isOnGroups) {
       const localActivityThreadIds = new Set(
         activityNonGroupSidebarThreads.map((thread) => thread.id),
@@ -6045,7 +6073,7 @@ export default function Sidebar() {
     classicSnoozedVisibleThreadIds,
     isOnSettings,
     showRailAutomationsPanel,
-    showRailSynbotPanel,
+    showRailOwnPanel,
     activityViewEnabled,
     isOnGroups,
     activityVisibleThreadIds,
@@ -8181,6 +8209,19 @@ export default function Sidebar() {
         },
       };
     }
+    if (id === "inbox" && CHAT_RECAPS_ON) {
+      // With chat recaps (Beta) Inbox is a panel like Home: chats open beside it, and its title
+      // row leads to the Inbox page.
+      return {
+        ...base,
+        badge: inboxBadge,
+        active: railActiveItem === "inbox" && activeRailShortcutKey === null,
+        onSelect: () => {
+          setActivityViewEnabledSmoothly(false);
+          selectRailPanelItem("inbox");
+        },
+      };
+    }
     if (id === "studio") {
       return {
         ...base,
@@ -8527,7 +8568,7 @@ export default function Sidebar() {
             ref={setSidebarContentElement}
             // SynBot's panel scrolls its own bot list and keeps New bot / Stop all at its foot,
             // so it needs the panel's full height rather than growing inside the outer scroll.
-            className={cn("gap-0 font-system-ui", showRailSynbotPanel && "h-full")}
+            className={cn("gap-0 font-system-ui", showRailOwnPanel && "h-full")}
           >
             {showArm64IntelBuildWarning && arm64IntelBuildWarningDescription ? (
               <SidebarGroup className="px-2 pt-2 pb-0">
@@ -8584,6 +8625,8 @@ export default function Sidebar() {
               </Suspense>
             ) : showRailSynbotPanel ? (
               <SynbotSidebar />
+            ) : showRailInboxPanel ? (
+              <InboxSidebar />
             ) : (
               <>
                 <div
@@ -8871,7 +8914,7 @@ export default function Sidebar() {
             !activityViewEnabled &&
             !showRailSpacesPanel &&
             !showRailAutomationsPanel &&
-            !showRailSynbotPanel &&
+            !showRailOwnPanel &&
             snoozedSidebarThreads.length > 0 ? (
               <SidebarGroup className="px-1.5 pt-1 pb-2">
                 <SidebarSnoozedThreadsSection
@@ -8886,7 +8929,7 @@ export default function Sidebar() {
             !activityViewEnabled &&
             !showRailSpacesPanel &&
             !showRailAutomationsPanel &&
-            !showRailSynbotPanel &&
+            !showRailOwnPanel &&
             chatsSectionVisible ? (
               // sidebar-surface-enter: mounts on the Groups -> Projects switch, so it
               // animates in step with the keyed surface wrapper above.

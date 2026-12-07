@@ -20,8 +20,11 @@ import type { SidebarNavItemId } from "./sidebarNavOrdering";
 import type { Space } from "./types";
 import { t } from "~/i18n";
 
-/** Rail items that switch the panel content instead of navigating. */
-export const RAIL_PANEL_ITEM_IDS = ["home", "spaces"] as const;
+/**
+ * Rail items that switch the panel content instead of navigating. Inbox is one only where its
+ * panel exists (chat recaps, Beta); elsewhere it navigates to its page (see railShellStore).
+ */
+export const RAIL_PANEL_ITEM_IDS = ["home", "spaces", "inbox"] as const;
 export type RailPanelItemId = (typeof RAIL_PANEL_ITEM_IDS)[number];
 /**
  * Rail items that navigate to a route. "New thread" stays in the panel, never the rail;
@@ -197,10 +200,12 @@ export function resolveActiveRailShortcutKey(input: {
  * lists) or takes the full width: Kanban, Tasks, Pull requests, and Inbox each own
  * their page layout.
  */
-export function railItemShowsPanel(id: RailItemId): boolean {
-  return (
-    id !== "canvas" && id !== "kanban" && id !== "tasks" && id !== "pullRequests" && id !== "inbox"
-  );
+export function railItemShowsPanel(
+  id: RailItemId,
+  options: { readonly inboxPanel?: boolean } = {},
+): boolean {
+  if (id === "inbox") return options.inboxPanel === true;
+  return id !== "canvas" && id !== "kanban" && id !== "tasks" && id !== "pullRequests";
 }
 
 function matchesRoute(pathname: string, route: string): boolean {

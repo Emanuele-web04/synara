@@ -4,6 +4,7 @@
 // Layer: Route/UI support
 // Exports: entry type, the index, section label lookup, and the ranking helper
 
+import { CHAT_RECAPS_ON } from "~/betaFeatures";
 import { isElectron } from "~/env";
 import { rankProviderDiscoveryItems } from "~/lib/providerDiscovery";
 import { providerAccountQualifiedLabel } from "~/lib/providerInstancePresentation";
@@ -204,6 +205,8 @@ export const ROW_APPLIES: Readonly<Record<string, (context: SettingsSearchContex
   // Only the desktop app can keep the machine awake for remote access.
   "setting-stay-awake-for-remote-access": () =>
     typeof window !== "undefined" && Boolean(window.desktopBridge?.keepAwake),
+  // Inbox chat recaps are Beta-only.
+  "setting-inbox-chat-recaps": () => CHAT_RECAPS_ON,
 };
 
 function generatedRowEntry(row: GeneratedSettingsSearchRow): SettingsSearchEntry {

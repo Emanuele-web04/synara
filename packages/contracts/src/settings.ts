@@ -174,6 +174,9 @@ export const ServerSettings = Schema.Struct({
   // The GitHub inbox reads one repository per project (the preferred remote). When true it also
   // reads the project's other GitHub remotes, such as the upstream of a fork.
   githubInboxIncludeUpstreams: Schema.Boolean.pipe(Schema.withDecodingDefault(() => false)),
+  // Inbox chat recaps (Beta): a short AI recap of each chat when its turn ends, written with the
+  // text-generation model above. Inert where the feature is off (Stable).
+  inboxChatRecapsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(() => true)),
   sidechatExpiry: SidechatExpiry.pipe(Schema.withDecodingDefault(() => "1h")),
   threadTitleMaxWords: ThreadTitleMaxWords.pipe(
     Schema.withDecodingDefault(() => DEFAULT_THREAD_TITLE_MAX_WORDS),
@@ -246,6 +249,7 @@ export const ServerSettingsPatch = Schema.Struct({
   defaultThreadEnvMode: Schema.optionalKey(ThreadEnvironmentMode),
   addProjectBaseDirectory: Schema.optionalKey(StringSetting),
   githubInboxIncludeUpstreams: Schema.optionalKey(Schema.Boolean),
+  inboxChatRecapsEnabled: Schema.optionalKey(Schema.Boolean),
   sidechatExpiry: Schema.optionalKey(SidechatExpiry),
   threadTitleMaxWords: Schema.optionalKey(ThreadTitleMaxWords),
   sourceControlWritingStyle: Schema.optionalKey(SourceControlWritingStyle),

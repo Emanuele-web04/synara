@@ -173,6 +173,7 @@ import Migration0147 from "./Migrations/147_ManagedAttachmentThumbnailQuota.ts";
 import Migration0148 from "./Migrations/148_SynBot.ts";
 import Migration0149 from "./Migrations/149_SynBotMessageState.ts";
 import Migration0150 from "./Migrations/150_SynBotApprovalRules.ts";
+import Migration0151 from "./Migrations/151_InboxChatRecaps.ts";
 
 /**
  * Migration loader with all migrations defined inline.
@@ -339,6 +340,7 @@ export const migrationEntries = [
   [148, "SynBot", Migration0148],
   [149, "SynBotMessageState", Migration0149],
   [150, "SynBotApprovalRules", Migration0150],
+  [151, "InboxChatRecaps", Migration0151],
 ] as const;
 
 export const makeMigrationLoader = (throughId?: number) =>

@@ -76,7 +76,7 @@ import { Schema } from "effect";
 
 import { showConfirmDialogFallback } from "./confirmDialogFallback";
 import { TASKS_OFFERED_BY_BUILD } from "./tasksSurface";
-import { SYNBOT_ON } from "./betaFeatures";
+import { CHAT_RECAPS_ON, SYNBOT_ON } from "./betaFeatures";
 import { showContextMenuFallback } from "./contextMenuFallback";
 import { requireHttpExternalUrl } from "./lib/externalUrl";
 import { withNativeMenuIcons } from "./lib/nativeMenuIcons";
@@ -1163,6 +1163,17 @@ export function createWsNativeApi(): NativeApi {
       onEvent: (callback) => {
         if (!SYNBOT_ON) return () => undefined;
         return transport.subscribe(WS_CHANNELS.botsEvent, (message) => {
+          callback(message.data);
+        });
+      },
+    },
+    inboxRecaps: {
+      list: (input) => executionRequest(WS_METHODS.inboxRecapsList, input ?? {}),
+      markRead: (input) => executionRequest(WS_METHODS.inboxRecapsMarkRead, input),
+      markAllRead: () => executionRequest(WS_METHODS.inboxRecapsMarkAllRead, {}),
+      onEvent: (callback) => {
+        if (!CHAT_RECAPS_ON) return () => undefined;
+        return transport.subscribe(WS_CHANNELS.inboxRecapsEvent, (message) => {
           callback(message.data);
         });
       },

@@ -1,6 +1,7 @@
 import type { WorkspaceAutomationDraft } from "./automationWorkspace";
 import type {
   Bot,
+  ChatRecap,
   DesktopCustomTitleBarState,
   DesktopWindowTranslucency,
   ExecutionEnvironmentDescriptor,
@@ -48,6 +49,8 @@ export interface WorkspaceSummary {
   }[];
   /** SynBot's bots on this computer (Beta); absent where SynBot is off or not loaded yet. */
   readonly bots?: readonly WorkspaceBotSummary[];
+  /** Inbox chat recaps on this computer (Beta); absent where they are off or not loaded yet. */
+  readonly chatRecaps?: WorkspaceChatRecapsSummary;
   readonly path: string;
   readonly activeProjectId?: string;
   readonly state: WsTransportState;
@@ -64,9 +67,23 @@ export interface WorkspaceBotSummary extends Pick<
   readonly preview: string | null;
 }
 
+/** This computer's newest chat recaps, as another computer's Inbox panel lists them. */
+export interface WorkspaceChatRecapsSummary {
+  readonly recaps: readonly ChatRecap[];
+  readonly unreadCount: number;
+}
+
+export interface WorkspaceChatRecapActions {
+  /** Each rejects when the computer is gone. */
+  markRead(threadIds: readonly ThreadId[]): Promise<void>;
+  markAllRead(): Promise<void>;
+}
+
 export interface WorkspaceNavigation {
   readonly sidebar?: WorkspaceSidebarActions;
   readonly handoffDestination?: HandoffDestinationDiscovery;
+  /** Inbox chat-recap actions on this computer (Beta); absent where they are off. */
+  readonly chatRecaps?: WorkspaceChatRecapActions;
   /** SynBot's bot actions on this computer (Beta); absent where SynBot is off. */
   readonly bots?: WorkspaceBotActions;
   prepareAutomation?(draft?: WorkspaceAutomationDraft): string;

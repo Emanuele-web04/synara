@@ -107,7 +107,9 @@ import { useTerminalStateStore } from "../../terminalStateStore";
 import { useSidebar } from "../ui/sidebar";
 import { modelPickerShortcutRowIndex } from "../chat/ComposerModelPicker.logic";
 import { t } from "~/i18n";
-import { SYNBOT_ON } from "~/betaFeatures";
+import { CHAT_RECAPS_ON, SYNBOT_ON } from "~/betaFeatures";
+import { markAllChatRecapsRead, markChatRecapsRead } from "~/chatRecaps/chatRecapsStore";
+import { useFrameChatRecaps } from "~/chatRecaps/frameChatRecaps";
 import { useBotEditor } from "~/components/synbot/editor/botEditorStore";
 import { useFrameBotSummaries } from "~/synbot/botSummaries";
 import {
@@ -505,6 +507,7 @@ export function WorkspaceFrameNavigation() {
   );
   const { data: automationData } = useAutomationList();
   const bots = useFrameBotSummaries();
+  const chatRecaps = useFrameChatRecaps();
   const automations = useMemo(() => {
     const latestRuns = new Map<string, AutomationRun>();
     for (const run of automationData?.runs ?? []) {
@@ -719,6 +722,22 @@ export function WorkspaceFrameNavigation() {
             projectExists(projectId);
           }),
       },
+      ...(CHAT_RECAPS_ON
+        ? {
+            chatRecaps: {
+              markRead: async (threadIds) => {
+                if (!available())
+                  throw new Error("This computer is no longer available. Reconnect and try again.");
+                await markChatRecapsRead(threadIds);
+              },
+              markAllRead: async () => {
+                if (!available())
+                  throw new Error("This computer is no longer available. Reconnect and try again.");
+                await markAllChatRecapsRead();
+              },
+            },
+          }
+        : {}),
       ...(SYNBOT_ON
         ? {
             bots: {
@@ -904,6 +923,7 @@ export function WorkspaceFrameNavigation() {
     frame.publish({
       ...(automations ? { automations } : {}),
       ...(bots ? { bots } : {}),
+      ...(chatRecaps ? { chatRecaps } : {}),
       projects: projects.map((project) => ({
         id: project.id,
         kind: project.kind,
@@ -930,6 +950,7 @@ export function WorkspaceFrameNavigation() {
   }, [
     automations,
     bots,
+    chatRecaps,
     drafts,
     frame,
     hydrated,

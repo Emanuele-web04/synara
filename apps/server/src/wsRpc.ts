@@ -1,4 +1,10 @@
 import { BotService, BotServiceError, type BotServiceShape } from "./bots/Services/BotService";
+import {
+  CHAT_RECAPS_UNAVAILABLE_MESSAGE,
+  ChatRecapService,
+  ChatRecapServiceError,
+  type ChatRecapServiceShape,
+} from "./chatRecaps/Services/ChatRecapService";
 import { SYNBOT_UNAVAILABLE_MESSAGE } from "./bots/synbotGate";
 import { designCanvasAccess, onDesignCanvasAccessChange } from "./designCanvasAccess";
 import { makeCanvasRpcHandlers, projectExistsFrom } from "./wsCanvasRpc";
@@ -58,6 +64,7 @@ import {
   WsComputerRpcGroup,
   WsDeviceRpcGroup,
   WsBotsRpcGroup,
+  WsInboxRecapsRpcGroup,
   WsFeatureRpcGroup,
   WsProjectAgentRpcGroup,
   WsRpcError,
@@ -362,6 +369,7 @@ const AdmittedWsFeatureRpcGroup = WsFeatureRpcGroup.merge(WsDeviceRpcGroup)
   .merge(WsComputerRpcGroup)
   .merge(WsProjectAgentRpcGroup)
   .merge(WsBotsRpcGroup)
+  .merge(WsInboxRecapsRpcGroup)
   .middleware(WsRequestAdmissionMiddleware);
 
 // Relative subdirectories scaffolded under a freshly created chat container workspace root.
@@ -471,6 +479,14 @@ export function toWsRpcError(cause: unknown, fallbackMessage: string) {
   // SynBot gate: hosts without it refuse with FEATURE_UNAVAILABLE; Stable without Alto refuses
   // with SUBSCRIPTION_REQUIRED. Both are non-retryable terminal admission codes.
   if (cause instanceof BotServiceError && cause.code === "unavailable") {
+    return new WsRpcError({
+      message: cause.message,
+      code: "FEATURE_UNAVAILABLE",
+      retryable: false,
+      cause,
+    });
+  }
+  if (cause instanceof ChatRecapServiceError && cause.code === "unavailable") {
     return new WsRpcError({
       message: cause.message,
       code: "FEATURE_UNAVAILABLE",
@@ -603,6 +619,16 @@ const makeWsRpcHandlersLayer = () =>
           : Effect.fail(
               new BotServiceError({ message: SYNBOT_UNAVAILABLE_MESSAGE, code: "unavailable" }),
             );
+      // Inbox chat recaps (Beta). Optional for the same reason; the service refuses on Stable.
+      const chatRecapService = Option.getOrUndefined(yield* Effect.serviceOption(ChatRecapService));
+      const chatRecapsUnavailable = () =>
+        new ChatRecapServiceError({
+          message: CHAT_RECAPS_UNAVAILABLE_MESSAGE,
+          code: "unavailable",
+        });
+      const withChatRecaps = <A>(
+        use: (recaps: ChatRecapServiceShape) => Effect.Effect<A, unknown>,
+      ) => (chatRecapService ? use(chatRecapService) : Effect.fail(chatRecapsUnavailable()));
       const config = yield* ServerConfig;
       // Lazily load the editor language service chunk on first editorIntelligence RPC (~16 ms saved on boot).
       let editorLanguagesDisposed = false;
@@ -3896,6 +3922,33 @@ const makeWsRpcHandlersLayer = () =>
                   SYNBOT_UNAVAILABLE_MESSAGE,
                 ),
               ),
+        [WS_METHODS.inboxRecapsList]: (input) =>
+          rpcEffect(
+            withChatRecaps((recaps) => recaps.list(input)),
+            "Failed to list the chat recaps",
+          ),
+        [WS_METHODS.inboxRecapsMarkRead]: (input) =>
+          rpcEffect(
+            withChatRecaps((recaps) => recaps.markRead(input)),
+            "Failed to mark the recaps read",
+          ),
+        [WS_METHODS.inboxRecapsMarkAllRead]: () =>
+          rpcEffect(
+            withChatRecaps((recaps) => recaps.markAllRead()),
+            "Failed to mark the recaps read",
+          ),
+        [WS_METHODS.subscribeInboxRecapsEvents]: (_, { clientId }) =>
+          chatRecapService
+            ? streamAdmission.guard(
+                clientId,
+                { key: "inbox.recaps.events" },
+                chatRecapService
+                  .streamEvents()
+                  .pipe(
+                    Stream.mapError((cause) => toWsRpcError(cause, "Chat recap stream failed")),
+                  ),
+              )
+            : Stream.fail(toWsRpcError(chatRecapsUnavailable(), CHAT_RECAPS_UNAVAILABLE_MESSAGE)),
         [WS_METHODS.subscribeAutomationEvents]: (_, { clientId }) =>
           streamAdmission.guard(
             clientId,

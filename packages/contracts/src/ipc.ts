@@ -227,6 +227,13 @@ import type {
   BotsUpdateSettingsInput,
 } from "./bots";
 import type {
+  ChatRecapStreamEvent,
+  ChatRecapsListInput,
+  ChatRecapsListResult,
+  ChatRecapsMarkReadInput,
+  ChatRecapsMarkReadResult,
+} from "./chatRecaps";
+import type {
   GitCheckoutInput,
   GitActionProgressEvent,
   GitWorktreeSetupProgressEvent,
@@ -1833,6 +1840,13 @@ export interface NativeApi {
     addRule: (input: BotsAddRuleInput) => Promise<Bot>;
     removeRule: (input: BotsRemoveRuleInput) => Promise<Bot>;
     onEvent: (callback: (event: BotStreamEvent) => void) => () => void;
+  };
+  /** Inbox chat recaps (Beta). Every call fails with FEATURE_UNAVAILABLE on hosts without them. */
+  inboxRecaps: {
+    list: (input?: ChatRecapsListInput) => Promise<ChatRecapsListResult>;
+    markRead: (input: ChatRecapsMarkReadInput) => Promise<ChatRecapsMarkReadResult>;
+    markAllRead: () => Promise<ChatRecapsMarkReadResult>;
+    onEvent: (callback: (event: ChatRecapStreamEvent) => void) => () => void;
   };
   automation: {
     list: (input?: AutomationListInput) => Promise<AutomationListResult>;

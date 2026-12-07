@@ -63,6 +63,7 @@ import { useStore } from "../store";
 import { createProjectLastActivityAtSelector } from "../storeSelectors";
 import { useSpacesUiStore } from "../spacesUiStore";
 import { railItemShowsPanel } from "../appRail.logic";
+import { CHAT_RECAPS_ON } from "../betaFeatures";
 import { useRailShellStore } from "../railShellStore";
 import { selectThreadTerminalState, useTerminalStateStore } from "../terminalStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
@@ -634,7 +635,7 @@ function ChatRouteLayout() {
   const railActiveItem = useRailShellStore((store) => store.activeItem);
   const railPanelView = useRailShellStore((store) => store.panelView);
   const selectRailPanelItem = useRailShellStore((store) => store.selectPanelItem);
-  const railHidesPanel = !railItemShowsPanel(railActiveItem);
+  const railHidesPanel = !railItemShowsPanel(railActiveItem, { inboxPanel: CHAT_RECAPS_ON });
   const resolvedSidebarOpen = isEditorView || railHidesPanel ? false : sidebarOpen;
   // Toggling the panel open on a full-width route brings back the current panel item.
   const handleSidebarOpenChange = useCallback(

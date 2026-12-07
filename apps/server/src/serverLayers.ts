@@ -81,6 +81,7 @@ import { PullRequestServiceLive } from "./pullRequests/Layers/PullRequestService
 import { PullRequestAutoFixRepositoryLive } from "./persistence/Layers/PullRequestAutoFixRepository";
 import { PullRequestAutoFixServiceLive } from "./pullRequestAutoFix/Layers/PullRequestAutoFixService";
 import { ComposerPredictionServiceLive } from "./composerPrediction/Layers/ComposerPredictionService";
+import { ChatRecapServiceLive } from "./chatRecaps/Layers/ChatRecapService";
 import { GitHubInboxServiceLive } from "./githubInbox/Layers/GitHubInboxService";
 import { GitLabCliLive } from "./git/Layers/GitLabCli";
 import { ProviderHealthLive } from "./provider/Layers/ProviderHealth";
@@ -188,6 +189,8 @@ export function makeServerRuntimeServicesLayer(
     GitHubInboxServiceLive,
     PullRequestAutoFixServiceLive,
     ComposerPredictionServiceLive,
+    // Inbox chat recaps (Beta): listens for finished turns; inert on Stable.
+    ChatRecapServiceLive,
     AutomationServiceLive,
   ).pipe(Layer.provideMerge(tier1));
 

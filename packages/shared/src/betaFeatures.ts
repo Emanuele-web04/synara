@@ -76,7 +76,17 @@ export const DESIGN_CANVAS_BETA_FEATURE = "design-canvas";
 
 export const SSH_HOSTS_BETA_FEATURE = "ssh-hosts";
 
-export const BETA_ONLY_FEATURES: readonly BetaOnlyFeature[] = [SSH_HOSTS_BETA_FEATURE];
+/**
+ * Inbox chat recaps (Beta only): the short AI recap the server writes when a chat's turn ends,
+ * its `inbox_chat_recaps` table, the `inbox.recaps.*` RPCs and the Inbox panel in the sidebar.
+ * A Stable server writes no recaps and refuses the RPCs; the web hides the panel.
+ */
+export const CHAT_RECAPS_BETA_FEATURE = "chat-recaps";
+
+export const BETA_ONLY_FEATURES: readonly BetaOnlyFeature[] = [
+  SSH_HOSTS_BETA_FEATURE,
+  CHAT_RECAPS_BETA_FEATURE,
+];
 
 /**
  * Whether a Beta-only feature is on for this host. Only the Stable

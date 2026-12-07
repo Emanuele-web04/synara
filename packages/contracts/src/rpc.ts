@@ -151,6 +151,15 @@ import {
   BotDelegation,
 } from "./bots";
 import {
+  ChatRecapStreamEvent,
+  ChatRecapsListInput,
+  ChatRecapsListResult,
+  ChatRecapsMarkAllReadInput,
+  ChatRecapsMarkReadInput,
+  ChatRecapsMarkReadResult,
+  ChatRecapsSubscribeInput,
+} from "./chatRecaps";
+import {
   ProjectAgentConfigureInput,
   ProjectAgentLinkProjectInput,
   ProjectAgentUnlinkProjectInput,
@@ -3258,4 +3267,35 @@ export const WsBotsRpcGroup = RpcGroup.make(
   WsBotsAddRuleRpc,
   WsBotsRemoveRuleRpc,
   WsSubscribeBotsEventsRpc,
+);
+
+// ── Inbox chat recaps (Beta) ─────────────────────────────────────────
+
+export const WsInboxRecapsListRpc = Rpc.make(WS_METHODS.inboxRecapsList, {
+  payload: ChatRecapsListInput,
+  success: ChatRecapsListResult,
+  error: WsRpcError,
+});
+export const WsInboxRecapsMarkReadRpc = Rpc.make(WS_METHODS.inboxRecapsMarkRead, {
+  payload: ChatRecapsMarkReadInput,
+  success: ChatRecapsMarkReadResult,
+  error: WsRpcError,
+});
+export const WsInboxRecapsMarkAllReadRpc = Rpc.make(WS_METHODS.inboxRecapsMarkAllRead, {
+  payload: ChatRecapsMarkAllReadInput,
+  success: ChatRecapsMarkReadResult,
+  error: WsRpcError,
+});
+export const WsSubscribeInboxRecapsEventsRpc = Rpc.make(WS_METHODS.subscribeInboxRecapsEvents, {
+  payload: ChatRecapsSubscribeInput,
+  success: ChatRecapStreamEvent,
+  error: WsRpcError,
+  stream: true,
+});
+
+export const WsInboxRecapsRpcGroup = RpcGroup.make(
+  WsInboxRecapsListRpc,
+  WsInboxRecapsMarkReadRpc,
+  WsInboxRecapsMarkAllReadRpc,
+  WsSubscribeInboxRecapsEventsRpc,
 );

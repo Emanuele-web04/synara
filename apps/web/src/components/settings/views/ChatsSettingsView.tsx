@@ -14,6 +14,7 @@ import {
   type GitHubLinkOpenTarget,
   type VoiceEnterBehavior,
 } from "~/appSettings";
+import { CHAT_RECAPS_ON } from "~/betaFeatures";
 import { BooleanSettingRow } from "~/components/settings/BooleanSettingRow";
 import {
   SettingResetButton,
@@ -284,6 +285,17 @@ export function ChatsSettingsView(binding: AppSettingsBinding) {
           resetLabel="settings:showSuggestions2"
           ariaLabel="settings:showPredictedNextMessagesInTheComposer"
         />
+        {CHAT_RECAPS_ON ? (
+          <BooleanSettingRow
+            {...binding}
+            id="setting-inbox-chat-recaps"
+            settingKey="inboxChatRecapsEnabled"
+            title="settings:inboxChatRecaps"
+            description="settings:inboxChatRecapsDescription"
+            resetLabel="settings:inboxChatRecapsReset"
+            ariaLabel="settings:inboxChatRecapsAria"
+          />
+        ) : null}
       </SettingsSection>
 
       <SettingsSection title="chat:review">

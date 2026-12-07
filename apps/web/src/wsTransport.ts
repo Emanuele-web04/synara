@@ -34,6 +34,7 @@ import {
   WS_PROJECT_IMPORT_LOOKUP_CAPABILITY,
   WS_GIT_ACTION_RECOVERY_CAPABILITY,
   WS_SYNBOT_CAPABILITY,
+  WS_INBOX_CHAT_RECAPS_CAPABILITY,
   WsRpcError,
   type ClientOrchestrationCommand,
   type OrchestrationSettleTurnDispatchResult,
@@ -51,9 +52,11 @@ import {
   WsFeatureRpcGroup,
   WsProjectAgentRpcGroup,
   WsBotsRpcGroup,
+  WsInboxRecapsRpcGroup,
   type AutomationStreamEvent,
   type TodoStreamEvent,
   type BotStreamEvent,
+  type ChatRecapStreamEvent,
   type GitActionProgressEvent,
   type GitCreateDetachedWorktreeResult,
   type GitRunStackedActionResult,
@@ -311,7 +314,8 @@ const makeRpcClient = RpcClient.make(
   WsFeatureRpcGroup.merge(WsDeviceRpcGroup)
     .merge(WsComputerRpcGroup)
     .merge(WsProjectAgentRpcGroup)
-    .merge(WsBotsRpcGroup),
+    .merge(WsBotsRpcGroup)
+    .merge(WsInboxRecapsRpcGroup),
 );
 const makeBootstrapRpcClient = RpcClient.make(WsBootstrapRpcGroup);
 const REQUEST_TIMEOUT_MS = 60_000;
@@ -748,6 +752,23 @@ export function synbotRefusalForHost(
   if (capabilities?.includes(WS_SYNBOT_CAPABILITY)) return null;
   return new WsRpcError({
     message: SYNBOT_HOST_UNAVAILABLE_MESSAGE,
+    code: "FEATURE_UNAVAILABLE",
+    retryable: false,
+  });
+}
+
+const INBOX_RECAPS_METHOD_PREFIX = "inbox.recaps.";
+const INBOX_RECAPS_HOST_UNAVAILABLE_MESSAGE = "Chat recaps are not available on this host.";
+
+/** The same local refusal for `inbox.recaps.*` on a host built before chat recaps. */
+export function inboxRecapsRefusalForHost(
+  method: string,
+  capabilities: ReadonlyArray<string> | undefined,
+): WsRpcError | null {
+  if (!method.startsWith(INBOX_RECAPS_METHOD_PREFIX)) return null;
+  if (capabilities?.includes(WS_INBOX_CHAT_RECAPS_CAPABILITY)) return null;
+  return new WsRpcError({
+    message: INBOX_RECAPS_HOST_UNAVAILABLE_MESSAGE,
     code: "FEATURE_UNAVAILABLE",
     retryable: false,
   });
@@ -1570,6 +1591,11 @@ export class WsTransport {
         const client = await awaitWithAbort(this.getClient(), abortScope.signal);
         const synbotRefusal = synbotRefusalForHost(method, this.compatibility?.capabilities);
         if (synbotRefusal) throw synbotRefusal;
+        const inboxRecapsRefusal = inboxRecapsRefusalForHost(
+          method,
+          this.compatibility?.capabilities,
+        );
+        if (inboxRecapsRefusal) throw inboxRecapsRefusal;
         if (
           method === ORCHESTRATION_WS_METHODS.settleTurnDispatch &&
           !this.compatibility?.capabilities.includes(WS_TURN_DISPATCH_SETTLEMENT_CAPABILITY)
@@ -2853,6 +2879,16 @@ export class WsTransport {
             (event: BotStreamEvent) => this.emit(WS_CHANNELS.botsEvent, event),
             restartChannel,
           );
+        } else if (channel === WS_CHANNELS.inboxRecapsEvent) {
+          // Same as SynBot's: a host without chat recaps cannot answer the subscribe.
+          if (!this.compatibility?.capabilities.includes(WS_INBOX_CHAT_RECAPS_CAPABILITY)) return;
+          this.startStream(
+            client,
+            "inbox.recaps.events",
+            client[WS_METHODS.subscribeInboxRecapsEvents]({}),
+            (event: ChatRecapStreamEvent) => this.emit(WS_CHANNELS.inboxRecapsEvent, event),
+            restartChannel,
+          );
         } else if (channel === WS_CHANNELS.canvasEvent) {
           if (!this.compatibility?.capabilities.includes(WS_CANVAS_LIBRARY_CAPABILITY)) return;
           this.startStream(
@@ -2924,6 +2960,7 @@ export class WsTransport {
     else if (channel === WS_CHANNELS.canvasEvent) this.stopStream("canvas.events");
     else if (channel === WS_CHANNELS.todoEvent) this.stopStream("todo.events");
     else if (channel === WS_CHANNELS.botsEvent) this.stopStream("bots.events");
+    else if (channel === WS_CHANNELS.inboxRecapsEvent) this.stopStream("inbox.recaps.events");
     else if (channel === DEVICE_WS_CHANNELS.event) this.stopStream("device.events");
     else if (channel === COMPUTER_WS_CHANNELS.event) this.stopStream("computer.events");
     else if (channel === ORCHESTRATION_WS_CHANNELS.domainEvent)
