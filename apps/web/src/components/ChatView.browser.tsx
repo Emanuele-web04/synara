@@ -14981,6 +14981,76 @@ describe("ChatView transcript geometry (full app)", () => {
     }
   });
 
+  it("focuses the new draft's composer before the next frame after the chat.new shortcut", async () => {
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createSnapshotForTargetUser({
+        targetMessageId: "msg-user-chat-shortcut-focus" as MessageId,
+        targetText: "chat shortcut focus",
+      }),
+      configureFixture: (nextFixture) => {
+        nextFixture.serverConfig = {
+          ...nextFixture.serverConfig,
+          keybindings: [
+            {
+              command: "chat.new",
+              shortcut: {
+                key: "o",
+                metaKey: false,
+                ctrlKey: false,
+                shiftKey: true,
+                altKey: false,
+                modKey: true,
+              },
+              whenAst: {
+                type: "not",
+                node: { type: "identifier", name: "terminalFocus" },
+              },
+            },
+          ],
+        };
+      },
+    });
+    // Text typed right behind the shortcut is dispatched before any frame runs, so the
+    // composer has to own focus without one.
+    const heldFrames: FrameRequestCallback[] = [];
+    let holdFrames = false;
+    const requestFrame = window.requestAnimationFrame.bind(window);
+    const requestFrameSpy = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((callback) => {
+        if (!holdFrames) return requestFrame(callback);
+        heldFrames.push(callback);
+        return 0;
+      });
+
+    try {
+      await waitForNewThreadShortcutLabel();
+      await waitForServerConfigToApply();
+      const seededEditor = await waitForComposerEditor();
+      seededEditor.focus();
+      await waitForLayout();
+      const seededPath = mounted.router.state.location.pathname;
+
+      holdFrames = true;
+      const deadline = Date.now() + 8_000;
+      while (mounted.router.state.location.pathname === seededPath && Date.now() < deadline) {
+        dispatchChatNewShortcut();
+        await new Promise((resolve) => window.setTimeout(resolve, 50));
+      }
+
+      expect(mounted.router.state.location.pathname).toMatch(UUID_ROUTE_RE);
+      expect(mounted.router.state.location.pathname).not.toBe(seededPath);
+      const focusedEditor = document.activeElement?.closest('[data-testid="composer-editor"]');
+      expect(focusedEditor?.isConnected).toBe(true);
+    } finally {
+      holdFrames = false;
+      requestFrameSpy.mockRestore();
+      for (const callback of heldFrames) requestFrame(callback);
+      await mounted.cleanup();
+    }
+  });
+
   it("closes a worktree handoff dialog when navigating to a draft thread", async () => {
     const mounted = await mountChatView({
       viewport: DEFAULT_VIEWPORT,
