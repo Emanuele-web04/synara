@@ -386,6 +386,10 @@ export function projectLocalPreviewGrantQueryOptions(input: {
     },
     enabled: (input.enabled ?? true) && input.path !== null,
     staleTime: input.staleTime ?? 60_000,
+    // Grant failures are deterministic (missing path, directory, outside the
+    // workspace). Retrying delays the directory redirect and the external
+    // editor handoff; transport-level capacity retries still apply.
+    retry: false,
     refetchInterval: (query) => localPreviewGrantRefetchIntervalMs(query.state.data),
   });
 }

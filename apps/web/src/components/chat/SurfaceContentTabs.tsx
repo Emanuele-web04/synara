@@ -62,6 +62,8 @@ export interface SurfaceContentTab<Key extends string> {
   icon: ReactNode;
   /** Omitted for a tab that cannot switch to anything: its label renders as static text. */
   onSelect?: (() => void) | undefined;
+  /** Fires on primary pointer-down so navigation targets can begin prewarming before click. */
+  onPointerDown?: (() => void) | undefined;
   /** Omitted for a tab that cannot close: no X, and a middle click does nothing. */
   onClose?: (() => void) | undefined;
   onTitleDoubleClick?: (() => void) | undefined;
@@ -222,6 +224,7 @@ export function SurfaceContentTabs<Key extends string>(props: {
           icon: tab.icon,
           closeLabel: t("common:closeNamedItem", { title: tab.title }),
           onSelect: tab.onSelect,
+          onPointerDown: tab.onPointerDown,
           onClose: onClose
             ? () => {
                 freezeTabWidths();

@@ -318,6 +318,11 @@ export interface ProviderServiceShape {
     readonly threadId: ThreadId;
     /** Clear only persisted resume state without stopping a runtime that owns live tasks. */
     readonly preserveActiveRuntime?: boolean;
+    /**
+     * Persist that the next fresh session start must bootstrap retained thread
+     * transcript context (for example after a restart-based conversation rollback).
+     */
+    readonly priorTranscriptBootstrapPending?: boolean;
   }) => Effect.Effect<void, ProviderServiceError>;
 
   /**

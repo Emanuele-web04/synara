@@ -1,4 +1,3 @@
-import { openCanvasPane } from "./canvas/canvasPane";
 import { CanvasSelectionCard, useCanvasSelectionCard } from "./canvas/CanvasSelectionChip";
 import { type LegendListRef } from "@legendapp/list/react";
 import {
@@ -85,6 +84,7 @@ import {
 import {
   CheckboxCheckedIcon,
   CheckboxUncheckedIcon,
+  CircleQuestionIcon,
   LoaderCircleIcon,
   RefreshCwIcon,
   TemporaryThreadIcon,
@@ -331,7 +331,7 @@ import { BackgroundTaskStopContext } from "./chat/BackgroundTaskRow";
 import { ChatTranscriptPane } from "./chat/ChatTranscriptPane";
 import { ComposerActiveTaskListCard } from "./chat/ComposerActiveTaskListCard";
 import { ComposerBranchMismatchBanner } from "./chat/ComposerBranchMismatchBanner";
-import { ComposerCapsuleRow } from "./chat/ComposerCapsule";
+import { ComposerCapsule, ComposerCapsuleRow } from "./chat/ComposerCapsule";
 import { ComposerColumnFrame } from "./chat/ComposerColumnFrame";
 import { ComposerCommandItem, ComposerCommandMenu } from "./chat/ComposerCommandMenu";
 import { ComposerBlockedHandoffNotice } from "./chat/ComposerBlockedHandoffNotice";
@@ -715,7 +715,7 @@ export default function ChatView({
   } = useComposerOverlayHeight();
   const composerTranscriptInsetPx = composerTranscriptBottomInsetPx(composerOverlayHeightPx);
   const navigate = useNavigate();
-  // Without Synara Pro the header's Canvas button opens the locked view instead.
+  // `/design` waits for the host's answer; without Synara Pro it opens the locked view instead.
   const designCanvasAccess = useDesignCanvasAccess();
   const { handleNewThread } = useHandleNewThread();
   const { handleNewChat } = useHandleNewChat();
@@ -931,6 +931,11 @@ export default function ChatView({
   // The usage-limit card opens on its own for each limit episode; collapsing it keeps
   // only its capsule until a new wait or reset reopens it.
   const [collapsedUsageLimitCardKey, setCollapsedUsageLimitCardKey] = useState<string | null>(null);
+  // A pending question opens on its own for each request; hiding it keeps a capsule so
+  // the transcript stays readable without answering or cancelling the question.
+  const [collapsedPendingUserInputKey, setCollapsedPendingUserInputKey] = useState<string | null>(
+    null,
+  );
   const [dismissedClaudeSwitchKey, setDismissedClaudeSwitchKey] = useState<string | null>(null);
   const [submittedClaudeSwitchKey, setSubmittedClaudeSwitchKey] = useState<string | null>(null);
   const [isModelPickerOpen, setIsModelPickerOpen] = useState(false);
@@ -1760,6 +1765,9 @@ export default function ChatView({
     setComposerTrigger,
     setComposerHighlightedItemId,
   });
+  const pendingQuestionOpen =
+    activePendingUserInputKey !== null &&
+    activePendingUserInputKey !== collapsedPendingUserInputKey;
   const activeProposedPlan = useMemo(() => {
     if (!latestTurnSettled) {
       return null;
@@ -2639,6 +2647,8 @@ export default function ChatView({
     isServerThread &&
     activeThread !== undefined &&
     threadExportBlockedReason(activeThread) === null;
+  // Dock sidechats (the canvas's own chat among them) have no dock to open a design beside.
+  const canOfferDesignCommand = designCanvasAccess !== "pending" && !hideHeader;
   // Connectors are mentionable only where the session receives them.
   const connectorsMentionable =
     MCP_CONNECTORS_ON && providerSupportsMcpConnectors(selectedProvider);
@@ -2671,6 +2681,7 @@ export default function ChatView({
     canOfferForkCommand,
     canOfferSideCommand,
     canOfferExportCommand,
+    canOfferDesignCommand,
     providerArtifacts,
     dynamicAgents,
     threadMentionSources: {
@@ -5203,6 +5214,7 @@ export default function ChatView({
       hideContextWindowLabel={!composerFooterControlsPlan.showContextWindowLabel}
       contextWindowLabel={composerContextWindowLabel}
       showEffortBars={settings.composerEffortBars && composerFooterControlsPlan.showEffortBars}
+      showEffortLabel={settings.composerEffortLabel}
       fastModeNotice={composerFastModeNotice}
       effortControl={settings.composerEffortSlider ? "slider" : "menu"}
       provider={selectedProvider}
@@ -5404,6 +5416,9 @@ export default function ChatView({
     canExecuteSideCommand,
     sidechatTargetProviders: sidechatTargetProviders,
     canOfferExportCommand,
+    canOfferDesignCommand,
+    designCanvasLocked: designCanvasAccess === "locked",
+    openDesignLibrary: () => void navigate({ to: "/canvas" }),
     supportsTextNativeReviewCommand,
     fastModeEnabled,
     providerNativeCommands,
@@ -6436,7 +6451,8 @@ export default function ChatView({
       )}
       <div className="ml-auto flex min-w-0 shrink items-center gap-2 pr-0.5">
         {composerPickerControls}
-        {composerContextMeter}
+        {/* Same 22px from the effort bars as the mic gets in the landing footer. */}
+        {composerContextMeter ? <span className="ms-1 flex">{composerContextMeter}</span> : null}
       </div>
     </div>
   ) : null;
@@ -6558,6 +6574,22 @@ export default function ChatView({
                 pullRequest={gitStatusQuery.data?.pr ?? null}
                 isWorking={isWorking}
               />
+              {!activePendingApproval &&
+              pendingUserInputs.length > 0 &&
+              activePendingUserInputKey !== null &&
+              !pendingQuestionOpen ? (
+                <ComposerCapsule
+                  icon={<CircleQuestionIcon aria-hidden="true" className="size-3.5 shrink-0" />}
+                  onClick={() => setCollapsedPendingUserInputKey(null)}
+                  ariaLabel={t("chat:composerPendingUserInputPanel_showQuestion")}
+                  title={activePendingQuestion?.question}
+                  contentDir="auto"
+                  testId="composer-pending-question-capsule"
+                >
+                  {activePendingQuestion?.question ??
+                    t("chat:composerPendingUserInputPanel_questionPending")}
+                </ComposerCapsule>
+              ) : null}
             </ComposerCapsuleRow>
             {isSidechatExpired ? (
               <ExpiredSidechatNotice onStartNew={startReplacementSidechat} />
@@ -6604,7 +6636,7 @@ export default function ChatView({
                   onRespond={onRespondToApproval}
                 />
               </div>
-            ) : pendingUserInputs.length > 0 ? (
+            ) : pendingUserInputs.length > 0 && pendingQuestionOpen ? (
               <div className="pb-2">
                 <ComposerPendingUserInputPanel
                   pendingUserInputs={pendingUserInputs}
@@ -6616,6 +6648,7 @@ export default function ChatView({
                   onAdvance={onAdvanceActivePendingUserInput}
                   onPrevious={onPreviousActivePendingUserInputQuestion}
                   onCancel={onCancelActivePendingUserInput}
+                  onHide={() => setCollapsedPendingUserInputKey(activePendingUserInputKey)}
                 />
               </div>
             ) : null}
@@ -6999,34 +7032,6 @@ export default function ChatView({
         )}
       >
         <ChatHeader
-          onOpenDesignCanvas={
-            designCanvasAccess === "locked"
-              ? () => void navigate({ to: "/canvas" })
-              : designCanvasAccess === "granted"
-                ? () => {
-                    const api = readNativeApi();
-                    if (!api) return;
-                    // The chat's latest canvas opens beside it; with none, pick or create one.
-                    void api.canvas
-                      .list({ threadId: activeThread.id, limit: 1 })
-                      .then(async (linked) => {
-                        const work = linked.works[0];
-                        if (!work) {
-                          await navigate({ to: "/canvas" });
-                          return;
-                        }
-                        const document = await api.canvas.get({ workId: work.id });
-                        const page = document.chats.find(
-                          (chat) => chat.threadId === activeThread.id,
-                        )?.pageId;
-                        openCanvasPane(activeThread.id, work.id, page);
-                      })
-                      .catch(() => {
-                        void navigate({ to: "/canvas" });
-                      });
-                  }
-                : undefined
-          }
           activeThreadId={activeThread.id}
           activeThreadTitle={activeThreadDisplayTitle}
           activeThreadEntryPoint={terminalState.entryPoint}
