@@ -21,6 +21,7 @@ const browserErrorCodes = [
   "BrowserProviderProcessMismatch",
   "BrowserTransportIsolationUnavailable",
   "BrowserHostUnavailable",
+  "BrowserHiddenOpenWithoutTab",
   "BrowserRuntimeDisconnected",
   "BrowserRuntimeRestarted",
   "BrowserDesktopMismatch",
@@ -76,6 +77,13 @@ const validError = {
 };
 
 const specialPolicies = {
+  BrowserHiddenOpenWithoutTab: {
+    message:
+      "browser_open with show:false only reuses a tab already open in this thread, and none is open. No browser action ran; the integrated browser is still available. Call browser_open without show:false to open the first tab.",
+    retryable: false,
+    phase: "input",
+    effectMayHaveCommitted: false,
+  },
   BrowserReconciliationRequired: {
     message:
       "The accepted browser routing inventory changed before the operation was admitted. Refresh browser tabs and retry.",

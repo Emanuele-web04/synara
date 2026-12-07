@@ -2200,6 +2200,38 @@ describe("ProviderCommandReactor", () => {
     expect(harness.sendTurn).toHaveBeenCalledTimes(1);
   });
 
+  it("applies the fallback title directly without invoking text generation for trivial single-word prompts", async () => {
+    const harness = await createHarness();
+    const threadId = ThreadId.makeUnsafe("thread-1");
+    await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.meta.update",
+        commandId: CommandId.makeUnsafe("cmd-trivial-title-placeholder"),
+        threadId,
+        title: "New thread",
+      }),
+    );
+    await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.turn.start",
+        commandId: CommandId.makeUnsafe("cmd-trivial-title-turn"),
+        threadId,
+        message: {
+          messageId: asMessageId("trivial-title-user"),
+          role: "user",
+          text: "hi",
+          attachments: [],
+        },
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        runtimeMode: "approval-required",
+        createdAt: new Date().toISOString(),
+      }),
+    );
+    await harness.drain();
+    await waitFor(async () => (await readHarnessThread(harness))?.title === "hi");
+    expect(harness.generateThreadTitle).not.toHaveBeenCalled();
+  });
+
   it("uses the configured text generation model for providers without native title generation", async () => {
     const harness = await createHarness({
       threadModelSelection: {
