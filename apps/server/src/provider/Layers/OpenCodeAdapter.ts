@@ -1516,6 +1516,7 @@ const releaseOpenCodeSessionResources = Effect.fn("releaseOpenCodeSessionResourc
     yield* clearActiveTurnState(context);
     context.backgroundTasks.clear();
     context.backgroundTaskIdBySessionId.clear();
+    context.backgroundTaskIdAliases.clear();
     context.subagentSessions.clear();
   }).pipe(
     Effect.ensuring(
@@ -1752,7 +1753,9 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
           readonly raw?: unknown;
         },
       ) {
-        const taskId = context.backgroundTaskIdAliases.get(input.taskId) ?? input.taskId;
+        const taskId = context.backgroundTasks.has(input.taskId)
+          ? input.taskId
+          : (context.backgroundTaskIdAliases.get(input.taskId) ?? input.taskId);
         const task = context.backgroundTasks.get(taskId);
         if (
           task === undefined ||
@@ -1850,9 +1853,15 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
         const owner =
           owningTaskId === undefined ? undefined : context.backgroundTasks.get(owningTaskId);
         if (owningTaskId !== undefined && owner !== undefined && !owner.settled) {
-          rememberOpenCodeBackgroundTaskAlias(context, input.start.taskId, owningTaskId);
+          // A late announcement must preserve the identity of an existing task.
+          if (previous === undefined) {
+            rememberOpenCodeBackgroundTaskAlias(context, input.start.taskId, owningTaskId);
+          }
           return false;
         }
+        // A resumed child can report its former alias as the new launch's id.
+        // Settle that id against the new launch instead of the earlier job.
+        context.backgroundTaskIdAliases.delete(input.start.taskId);
         context.backgroundTasks.set(input.start.taskId, {
           childSessionId: input.start.childSessionId,
           toolUseId: input.toolUseId,

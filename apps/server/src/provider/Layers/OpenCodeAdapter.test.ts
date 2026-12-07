@@ -7582,17 +7582,39 @@ describe("OpenCode background task identity", () => {
     ]);
   });
 
-  it("announces one row when a second id names the same child, and settles by either", async () => {
+  it("promotes a previous alias to the new task id after the original launch completes", async () => {
     const eventQueue = createSubscribedEventQueue();
-    const runtime = createMockOpenCodeRuntime();
+    const serverExit = Deferred.makeUnsafe<number>();
+    const runtime = createMockOpenCodeRuntime({ serverExit: Deferred.await(serverExit) });
     routeEventsTo(runtime, eventQueue);
 
     const events = await Effect.runPromise(
       Effect.gen(function* () {
         const adapter = yield* OpenCodeAdapter;
+        const oldLaunchSettled = yield* Deferred.make<void>();
+        const resumedLaunchStarted = yield* Deferred.make<void>();
+        const failureReported = yield* Deferred.make<void>();
         const collected = yield* adapter.streamEvents.pipe(
-          Stream.filter((event) => event.type.startsWith("task.")),
-          Stream.take(3),
+          Stream.tap((event) => {
+            if (event.type === "task.completed") {
+              if (event.payload.status === "failed") {
+                return Deferred.succeed(failureReported, undefined);
+              }
+              if (event.payload.taskId === "job-1") {
+                return Deferred.succeed(oldLaunchSettled, undefined);
+              }
+            }
+            if (event.type === "task.started" && event.payload.taskId === "child-session-job") {
+              return Deferred.succeed(resumedLaunchStarted, undefined);
+            }
+            return Effect.void;
+          }),
+          Stream.takeUntil(
+            (event) => event.type === "session.exited" && event.providerRefs === undefined,
+          ),
+          Stream.filter(
+            (event) => event.type === "task.started" || event.type === "task.completed",
+          ),
           Stream.runCollect,
           Effect.forkChild,
         );
@@ -7600,7 +7622,7 @@ describe("OpenCode background task identity", () => {
         yield* startFullAccess(adapter, threadId);
         yield* sendTestTurn(adapter, threadId, "spawn a background agent");
         // The launcher's job id names the row.
-        pushOpenCodePart(eventQueue, {
+        const originalLaunch = {
           id: "part-task-job",
           messageID: "assistant-message-task",
           sessionID: "opencode-session-1",
@@ -7620,7 +7642,8 @@ describe("OpenCode background task identity", () => {
             },
             time: { start: 1, end: 2 },
           },
-        } as unknown as Part);
+        };
+        pushOpenCodePart(eventQueue, originalLaunch as unknown as Part);
         // The same child is later named by its session id: one row, not two.
         eventQueue.push({
           id: "dup-tool-success",
@@ -7640,7 +7663,6 @@ describe("OpenCode background task identity", () => {
             provider: { executed: true },
           },
         });
-        yield* Effect.sleep(50);
         // Settling by the aliased child-session id closes the job-id row.
         pushOpenCodePart(eventQueue, {
           id: "part-task-settled",
@@ -7652,21 +7674,54 @@ describe("OpenCode background task identity", () => {
           time: { start: 1 },
         } as Part);
 
+        yield* Deferred.await(oldLaunchSettled);
+        // Resuming task_id reuses the child session, but this launch has a new call ID
+        // and reports the child session ID as its only task ID.
+        pushOpenCodePart(eventQueue, {
+          ...originalLaunch,
+          id: "part-resumed-task",
+          callID: "call-task-resumed",
+          state: {
+            ...originalLaunch.state,
+            metadata: { ...originalLaunch.state.metadata, jobId: "child-session-job" },
+          },
+        } as unknown as Part);
+        yield* Deferred.await(resumedLaunchStarted);
+        // A delayed report still names the first job and must not relink it to
+        // the resumed launch before the original job's final failure arrives.
+        pushOpenCodePart(eventQueue, {
+          ...originalLaunch,
+          id: "part-late-original-launch",
+          callID: "call-task-late",
+        } as unknown as Part);
+        pushOpenCodePart(eventQueue, {
+          id: "part-original-task-failed",
+          messageID: "user-original-task-failed",
+          sessionID: "opencode-session-1",
+          type: "text",
+          synthetic: true,
+          text: '<task id="job-1" state="failed"><summary>Original job failed</summary></task>',
+          time: { start: 2 },
+        } as Part);
+        yield* Deferred.await(failureReported);
+        yield* Deferred.succeed(serverExit, 17);
+
         const result = Array.from(yield* Fiber.join(collected));
         eventQueue.close();
         return result;
       }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
 
-    expect(events.map((event) => event.type)).toEqual([
-      "task.started",
-      "task.updated",
-      "task.completed",
+    expect(events).toMatchObject([
+      { type: "task.started", payload: { taskId: "job-1", toolUseId: "call-task-job" } },
+      { type: "task.completed", payload: { taskId: "job-1", status: "completed" } },
+      {
+        type: "task.started",
+        payload: { taskId: "child-session-job", toolUseId: "call-task-resumed" },
+      },
+      { type: "task.completed", payload: { taskId: "job-1", status: "failed" } },
+      { type: "task.completed", payload: { taskId: "child-session-job", status: "failed" } },
     ]);
-    expect(events.filter((event) => event.type === "task.started")[0]).toMatchObject({
-      payload: { taskId: "job-1" },
-    });
-    expect(events.at(-1)).toMatchObject({ payload: { taskId: "job-1", status: "completed" } });
   });
 });
 
