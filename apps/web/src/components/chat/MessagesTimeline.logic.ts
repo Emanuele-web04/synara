@@ -1250,10 +1250,7 @@ const groupedEntriesEqual = (
   right: ReadonlyArray<WorkLogEntry>,
 ) => left.length === right.length && left.every((entry, index) => entry === right[index]);
 
-// Derives transcript rows from timeline entries while keeping live narration and
-// tool rows in visual chronology. Work already waiting when assistant text
-// arrives renders above that text; trailing work renders below it.
-export function deriveMessagesTimelineRows(input: {
+type DeriveMessagesTimelineRowsInput = {
   timelineEntries: ReadonlyArray<TimelineEntry>;
   isWorking: boolean;
   worktreeSetup: WorktreeSetupSnapshot | null;
@@ -1269,9 +1266,77 @@ export function deriveMessagesTimelineRows(input: {
   // timestamps for turns missing here.
   turnTimingByTurnId?: ReadonlyMap<TurnId, TurnTiming>;
   conversationOnly?: boolean;
-}): MessagesTimelineRow[] {
+  embeddedVisualOwners?: ReadonlyMap<string, string>;
+};
+
+interface CachedTimelineRowsDerivation {
+  readonly input: DeriveMessagesTimelineRowsInput;
+  readonly result: MessagesTimelineRow[];
+}
+
+// Keyed weakly by the derived timeline entries, so rows live exactly as long
+// as the thread detail they were built from.
+const timelineRowsDerivationCache = new WeakMap<
+  ReadonlyArray<TimelineEntry>,
+  CachedTimelineRowsDerivation
+>();
+
+function mapsSameOrBothEmpty<K, V>(
+  left: ReadonlyMap<K, V> | undefined,
+  right: ReadonlyMap<K, V> | undefined,
+): boolean {
+  if (left === right) return true;
+  return (left?.size ?? 0) === 0 && (right?.size ?? 0) === 0;
+}
+
+function sameTimelineRowsInput(
+  left: DeriveMessagesTimelineRowsInput,
+  right: DeriveMessagesTimelineRowsInput,
+): boolean {
+  return (
+    left.timelineEntries === right.timelineEntries &&
+    left.isWorking === right.isWorking &&
+    left.worktreeSetup === right.worktreeSetup &&
+    left.worktreeSetupOpen === right.worktreeSetupOpen &&
+    left.activeTurnInProgress === right.activeTurnInProgress &&
+    left.collapseFinishedTurns === right.collapseFinishedTurns &&
+    left.activeTurnId === right.activeTurnId &&
+    left.activeTurnStartedAt === right.activeTurnStartedAt &&
+    left.conversationOnly === right.conversationOnly &&
+    mapsSameOrBothEmpty(
+      left.turnDiffSummaryByAssistantMessageId,
+      right.turnDiffSummaryByAssistantMessageId,
+    ) &&
+    mapsSameOrBothEmpty(
+      left.revertTurnCountByUserMessageId,
+      right.revertTurnCountByUserMessageId,
+    ) &&
+    mapsSameOrBothEmpty(left.turnTimingByTurnId, right.turnTimingByTurnId) &&
+    mapsSameOrBothEmpty(left.embeddedVisualOwners, right.embeddedVisualOwners)
+  );
+}
+
+function rememberTimelineRowsDerivation(
+  input: DeriveMessagesTimelineRowsInput,
+  result: MessagesTimelineRow[],
+): MessagesTimelineRow[] {
+  timelineRowsDerivationCache.set(input.timelineEntries, { input, result });
+  return result;
+}
+
+// Derives transcript rows from timeline entries while keeping live narration and
+// tool rows in visual chronology. Work already waiting when assistant text
+// arrives renders above that text; trailing work renders below it.
+export function deriveMessagesTimelineRows(
+  input: DeriveMessagesTimelineRowsInput,
+): MessagesTimelineRow[] {
+  const cached = timelineRowsDerivationCache.get(input.timelineEntries);
+  if (cached && sameTimelineRowsInput(cached.input, input)) {
+    return cached.result;
+  }
   const nextRows: MessagesTimelineRow[] = [];
-  const embeddedVisualOwners = collectInlineVisualEmbedOwners(input.timelineEntries);
+  const embeddedVisualOwners =
+    input.embeddedVisualOwners ?? collectInlineVisualEmbedOwners(input.timelineEntries);
   // A finished background task wakes the agent into a new response, so it ends
   // the previous response and starts the next one's clock like a user message.
   const wakeIds = new Set<string>();
@@ -1598,7 +1663,7 @@ export function deriveMessagesTimelineRows(input: {
   }
 
   if (input.conversationOnly === true) {
-    return nextRows;
+    return rememberTimelineRowsDerivation(input, nextRows);
   }
   // A finished background task already shows on its own row and in the header
   // of the turn it woke ("Resumed: … finished"), so its completion line goes.
@@ -1613,7 +1678,7 @@ export function deriveMessagesTimelineRows(input: {
       rows[workingIndex] = { ...workingRow, liveToolCall };
     }
   }
-  return rows;
+  return rememberTimelineRowsDerivation(input, rows);
 }
 
 // A stopped turn opens with a "Stopped by you after Xs" header when it has a
@@ -2540,29 +2605,40 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
   }
 }
 
+const EMPTY_INLINE_VISUALS: ReadonlyMap<string, InlineVisualActivityPayload> = new Map();
+const EMPTY_INLINE_VISUAL_OWNERS: ReadonlyMap<string, string> = new Map();
+
 /** Every visual the transcript holds, by id, for replies that place them in their text. */
 export function collectInlineVisuals(
   timelineEntries: ReadonlyArray<TimelineEntry>,
 ): ReadonlyMap<string, InlineVisualActivityPayload> {
-  const visuals = new Map<string, InlineVisualActivityPayload>();
+  let visuals: Map<string, InlineVisualActivityPayload> | null = null;
   for (const entry of timelineEntries) {
     if (entry.kind === "work" && entry.entry.inlineVisual) {
+      visuals ??= new Map();
       visuals.set(entry.entry.inlineVisual.visualId, entry.entry.inlineVisual);
     }
   }
-  return visuals;
+  return visuals ?? EMPTY_INLINE_VISUALS;
 }
 
 /** Only the last visible assistant reply in the publishing turn can place its visual. */
 export function collectInlineVisualEmbedOwners(
   entries: ReadonlyArray<TimelineEntry>,
 ): ReadonlyMap<string, string> {
-  const turnByVisual = new Map<string, string>();
-  const replyByTurn = new Map<string, { id: string; text: string }>();
+  let turnByVisual: Map<string, string> | null = null;
   for (const entry of entries) {
     if (entry.kind === "work" && entry.entry.inlineVisual && entry.entry.turnId) {
+      turnByVisual ??= new Map();
       turnByVisual.set(entry.entry.inlineVisual.visualId, entry.entry.turnId);
-    } else if (
+    }
+  }
+  if (!turnByVisual) {
+    return EMPTY_INLINE_VISUAL_OWNERS;
+  }
+  const replyByTurn = new Map<string, { id: string; text: string }>();
+  for (const entry of entries) {
+    if (
       (entry.kind === "message" || entry.kind === "message-segment") &&
       entry.message.role === "assistant" &&
       entry.message.turnId

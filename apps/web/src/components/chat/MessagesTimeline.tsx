@@ -898,6 +898,20 @@ export const MessagesTimeline = memo(function MessagesTimeline({
 
   const presentedWorktreeSetup = useWorktreeSetupPresentation(worktreeSetup);
   const conversationOnly = conversationOnlyProp === true;
+  // Both maps are rebuilt from every streamed flush; keeping them identity-stable
+  // while their contents match keeps `renderRowContent` (and so `extraData`) stable,
+  // and passing `inlineVisualOwners` into `deriveMessagesTimelineRows` avoids a
+  // second pass over `timelineEntries`.
+  const derivedInlineVisualsById = useMemo(
+    () => collectInlineVisuals(timelineEntries),
+    [timelineEntries],
+  );
+  const inlineVisualsById = useStableValue(derivedInlineVisualsById, mapsEqual);
+  const derivedInlineVisualOwners = useMemo(
+    () => collectInlineVisualEmbedOwners(timelineEntries),
+    [timelineEntries],
+  );
+  const inlineVisualOwners = useStableValue(derivedInlineVisualOwners, mapsEqual);
   const rawRows = useMemo(
     () =>
       deriveMessagesTimelineRows({
@@ -913,6 +927,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         revertTurnCountByUserMessageId,
         ...(turnTimingByTurnId ? { turnTimingByTurnId } : {}),
         conversationOnly,
+        embeddedVisualOwners: inlineVisualOwners,
       }),
     [
       timelineEntries,
@@ -926,6 +941,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       revertTurnCountByUserMessageId,
       turnTimingByTurnId,
       conversationOnly,
+      inlineVisualOwners,
     ],
   );
   const rows = useStableRows(rawRows);
@@ -1452,18 +1468,6 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     () => ({ cwd: markdownCwd, onSendChoice: onSendVisualChoice }),
     [markdownCwd, onSendVisualChoice],
   );
-  // Both maps are rebuilt from every streamed flush; keeping them identity-stable
-  // while their contents match keeps `renderRowContent` (and so `extraData`) stable.
-  const derivedInlineVisualsById = useMemo(
-    () => collectInlineVisuals(timelineEntries),
-    [timelineEntries],
-  );
-  const inlineVisualsById = useStableValue(derivedInlineVisualsById, mapsEqual);
-  const derivedInlineVisualOwners = useMemo(
-    () => collectInlineVisualEmbedOwners(timelineEntries),
-    [timelineEntries],
-  );
-  const inlineVisualOwners = useStableValue(derivedInlineVisualOwners, mapsEqual);
   // Replies place visuals in their text with an embed fence; the markdown asks
   // for the visual by id and draws it right there, as part of the answer.
   const renderInlineVisual = useCallback(
