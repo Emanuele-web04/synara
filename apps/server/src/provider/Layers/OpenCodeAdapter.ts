@@ -1839,15 +1839,19 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
         ) {
           return false;
         }
-        if (input.start.childSessionId !== null) {
-          const owningTaskId = context.backgroundTaskIdBySessionId.get(input.start.childSessionId);
-          const owner =
-            owningTaskId === undefined ? undefined : context.backgroundTasks.get(owningTaskId);
-          // A second id for the same live child is the same task, not a new one.
-          if (owningTaskId !== undefined && owner !== undefined && !owner.settled) {
-            rememberOpenCodeBackgroundTaskAlias(context, input.start.taskId, owningTaskId);
-            return false;
-          }
+        // A second id for the same live child is the same task, not a new one.
+        // The lookup is only by a session id some launch established from
+        // metadata — never by an id this launch alone claims — so an unverified
+        // id cannot absorb a different child's row.
+        const owningTaskId =
+          input.start.childSessionId !== null
+            ? context.backgroundTaskIdBySessionId.get(input.start.childSessionId)
+            : context.backgroundTaskIdBySessionId.get(input.start.taskId);
+        const owner =
+          owningTaskId === undefined ? undefined : context.backgroundTasks.get(owningTaskId);
+        if (owningTaskId !== undefined && owner !== undefined && !owner.settled) {
+          rememberOpenCodeBackgroundTaskAlias(context, input.start.taskId, owningTaskId);
+          return false;
         }
         context.backgroundTasks.set(input.start.taskId, {
           childSessionId: input.start.childSessionId,

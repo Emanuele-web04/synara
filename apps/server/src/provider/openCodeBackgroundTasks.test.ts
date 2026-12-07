@@ -204,7 +204,7 @@ describe("detectOpenCodeBackgroundTaskStartFromToolResult", () => {
         outputText:
           '<task id="child-session-2" state="running"><summary>Background task started</summary></task>',
       }),
-    ).toMatchObject({ taskId: "child-session-2", childSessionId: "child-session-2" });
+    ).toMatchObject({ taskId: "child-session-2", childSessionId: null });
   });
 
   it("ignores a foreground subagent whose result already completed", () => {
@@ -247,7 +247,7 @@ describe("detectOpenCodeBackgroundTaskStartFromToolResult without its launching 
         outputText:
           '<task id="child-session-4" state="running"><summary>Background task started</summary></task>',
       }),
-    ).toMatchObject({ taskId: "child-session-4", childSessionId: "child-session-4" });
+    ).toMatchObject({ taskId: "child-session-4", childSessionId: null });
   });
 
   it("reads the delegate plugin's launch line when no tool name is known", () => {
@@ -264,5 +264,56 @@ describe("detectOpenCodeBackgroundTaskStartFromToolResult without its launching 
         structured: { sessionID: "child-session-5", status: "running" },
       }),
     ).toBeNull();
+  });
+});
+
+describe("detectOpenCodeBackgroundTaskStartFromToolResult marker strictness", () => {
+  it("ignores a marker quoted inside a tool's prose", () => {
+    expect(
+      detectOpenCodeBackgroundTaskStartFromToolResult({
+        outputText:
+          "grep hit in docs/plugins.md:\nDelegation started: job_abc123\n-- 3 files scanned",
+      }),
+    ).toBeNull();
+  });
+
+  it("ignores a task tag that appears inside source code on a line with more text", () => {
+    expect(
+      detectOpenCodeBackgroundTaskStartFromToolResult({
+        outputText: 'export const example = `<task id="ses_9" state="running">`;',
+      }),
+    ).toBeNull();
+  });
+
+  it("ignores a marker line in an over-long result", () => {
+    expect(
+      detectOpenCodeBackgroundTaskStartFromToolResult({
+        outputText: `${"x".repeat(5_000)}\n<task id="ses_10" state="running">`,
+      }),
+    ).toBeNull();
+  });
+
+  it("still reads a result that is only the task tag", () => {
+    expect(
+      detectOpenCodeBackgroundTaskStartFromToolResult({
+        outputText:
+          '<task id="ses_11" state="running"><summary>Background task started</summary><task_result></task_result></task>',
+      }),
+    ).toEqual({
+      taskId: "ses_11",
+      childSessionId: null,
+      description: undefined,
+      subagentType: undefined,
+      source: "native-task",
+    });
+  });
+
+  it("does not claim an unverified tag id as the child session", () => {
+    const start = detectOpenCodeBackgroundTaskStartFromToolResult({
+      tool: "task",
+      outputText:
+        '<task id="ses_12" state="running"><summary>Background task started</summary></task>',
+    });
+    expect(start).toMatchObject({ taskId: "ses_12", childSessionId: null });
   });
 });

@@ -31,7 +31,9 @@ function toolOutputText(part: OpenCodeToolPart): string | undefined {
   return nonEmptyString(state?.output);
 }
 
-const DELEGATION_STARTED_REGEX = /Delegation started:\s*([A-Za-z0-9_.:-]+)/;
+// A named delegate tool's launch line, anchored to its own line so prose that
+// quotes the marker is not mistaken for a launch.
+const DELEGATION_STARTED_REGEX = /^\s*Delegation started:\s*([A-Za-z0-9_.:-]{1,120})\s*$/m;
 const DELEGATION_DESCRIPTION_MAX_LENGTH = 120;
 
 function firstLine(value: string | undefined): string | undefined {
@@ -59,6 +61,36 @@ const BACKGROUND_TASK_STATES = new Set([
   "in_progress",
   "in-progress",
 ]);
+
+const MARKER_OUTPUT_MAX_LENGTH = 4_000;
+// A launch line is only evidence when it is a whole result on its own line.
+const DELEGATION_LINE_REGEX = /^Delegation started:\s*([A-Za-z0-9_.:-]{1,120})$/;
+const TASK_TAG_LINE_REGEX = /^<task\b([^>]*)>[\s\S]*$/;
+
+function singleLineOutput(text: string | undefined): string | undefined {
+  if (text === undefined || text.length > MARKER_OUTPUT_MAX_LENGTH) {
+    return undefined;
+  }
+  const lines = text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  return lines.length === 1 ? lines[0] : undefined;
+}
+
+function standaloneTaskTag(line: string): { readonly id: string } | undefined {
+  const attributes = TASK_TAG_LINE_REGEX.exec(line)?.[1];
+  if (attributes === undefined) {
+    return undefined;
+  }
+  TAG_ID_REGEX.lastIndex = 0;
+  TAG_STATE_REGEX.lastIndex = 0;
+  const id = TAG_ID_REGEX.exec(attributes)?.[1];
+  const state = TAG_STATE_REGEX.exec(attributes)?.[1]?.toLowerCase();
+  return id !== undefined && state !== undefined && BACKGROUND_TASK_STATES.has(state)
+    ? { id }
+    : undefined;
+}
 
 function taskTag(text: string): { readonly id?: string; readonly state?: string } | undefined {
   TASK_TAG_REGEX.lastIndex = 0;
@@ -101,19 +133,26 @@ export function detectOpenCodeBackgroundTaskStartFromToolResult(
   const input = result.input;
 
   if (toolName === undefined) {
-    // No cached call to name the tool: require a marker only a subagent launch
-    // writes, never a bare structured session id that any tool could report.
-    const tag = result.outputText !== undefined ? taskTag(result.outputText) : undefined;
-    if (tag?.id !== undefined && tag.state !== undefined && BACKGROUND_TASK_STATES.has(tag.state)) {
+    // No cached call to name the tool, so nothing ties this result to a subagent
+    // launch. Only a marker that is the result's entire line counts: a tool that
+    // greps provider docs or reads a launcher's source must not fabricate work.
+    // The id is a row key here, never claimed as the child session: an id this
+    // path cannot verify must not be able to absorb another child as its alias.
+    const line = singleLineOutput(result.outputText);
+    if (line === undefined) {
+      return null;
+    }
+    const tagged = standaloneTaskTag(line);
+    if (tagged !== undefined) {
       return {
-        taskId: tag.id,
-        childSessionId: tag.id,
+        taskId: tagged.id,
+        childSessionId: null,
         description: undefined,
         subagentType: undefined,
         source: "native-task",
       };
     }
-    const delegationId = result.outputText?.match(DELEGATION_STARTED_REGEX)?.[1];
+    const delegationId = DELEGATION_LINE_REGEX.exec(line)?.[1];
     return delegationId === undefined
       ? null
       : {
@@ -128,14 +167,11 @@ export function detectOpenCodeBackgroundTaskStartFromToolResult(
   if (toolName === "task" || toolName === "subagent") {
     const structured = result.structured;
     const tag = result.outputText !== undefined ? taskTag(result.outputText) : undefined;
+    // Only a field opencode names as the session is trusted as the child session.
     const childSessionId =
       nonEmptyString(structured?.sessionID) ??
       nonEmptyString(structured?.sessionId) ??
-      nonEmptyString(structured?.session_id) ??
-      tag?.id;
-    if (!childSessionId) {
-      return null;
-    }
+      nonEmptyString(structured?.session_id);
     const status = (nonEmptyString(structured?.status) ?? tag?.state)?.toLowerCase();
     const background =
       structured?.background === true ||
@@ -143,10 +179,13 @@ export function detectOpenCodeBackgroundTaskStartFromToolResult(
     if (!background) {
       return null;
     }
-    const taskId = nonEmptyString(structured?.jobId) ?? childSessionId;
+    const taskId = nonEmptyString(structured?.jobId) ?? childSessionId ?? tag?.id ?? undefined;
+    if (taskId === undefined) {
+      return null;
+    }
     return {
       taskId,
-      childSessionId,
+      childSessionId: childSessionId ?? null,
       description:
         nonEmptyString(structured?.description) ??
         nonEmptyString(result.title) ??
@@ -193,9 +232,11 @@ export function detectOpenCodeBackgroundTaskStart(
     const metadata = asRecord(state.metadata) ?? asRecord(part.metadata);
     const outputText = toolOutputText(part);
     const tag = outputText !== undefined ? taskTag(outputText) : undefined;
+    // As on the result path, a tag id keys the row but is never claimed as the
+    // child session id, which only a metadata field can establish.
     const childSessionId =
-      nonEmptyString(metadata?.sessionId) ?? nonEmptyString(metadata?.sessionID) ?? tag?.id;
-    if (!childSessionId) {
+      nonEmptyString(metadata?.sessionId) ?? nonEmptyString(metadata?.sessionID);
+    if (!childSessionId && tag?.id === undefined) {
       return null;
     }
     // An explicit flag wins; otherwise only the task tag's own open state proves
@@ -210,10 +251,13 @@ export function detectOpenCodeBackgroundTaskStart(
     if (!background) {
       return null;
     }
-    const taskId = nonEmptyString(metadata?.jobId) ?? childSessionId;
+    const taskId = nonEmptyString(metadata?.jobId) ?? childSessionId ?? tag?.id ?? undefined;
+    if (taskId === undefined) {
+      return null;
+    }
     return {
       taskId,
-      childSessionId,
+      childSessionId: childSessionId ?? null,
       description:
         nonEmptyString(state?.title) ??
         nonEmptyString(metadata?.description) ??
