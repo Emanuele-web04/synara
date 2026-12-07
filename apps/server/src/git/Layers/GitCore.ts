@@ -3451,7 +3451,13 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
     // bound that work: `%(ahead-behind:...)` reports the counts for every ref in one cheap
     // call, so current branches are labelled and long-diverged history stays unlabelled
     // instead of stalling the branch list.
-    const BRANCH_MERGE_CHERRY_LIMIT = 300;
+    //
+    // The history pane asks for these hints before it walks the graph, so the bound is the
+    // pane's worst-case load time, not just a background cost. A few dozen branches covers
+    // an ordinary checkout; past that the remaining refs stay `unknown` rather than making
+    // every reader wait. Local branches are labelled before remote-only refs so a fork with
+    // hundreds of `origin/*` refs still answers for the branches the reader works on.
+    const BRANCH_MERGE_CHERRY_LIMIT = 60;
     const BRANCH_MERGE_AHEAD_LIMIT = 200;
     const BRANCH_MERGE_WORK_BUDGET = 120_000;
     const BRANCH_MERGE_MIN_BRANCHES = 40;
@@ -3459,8 +3465,10 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
     const BRANCH_MERGE_LEGACY_CHERRY_LIMIT = 40;
     // One extra merge check per branch is cheap for a shallow repository and slow for one
     // where every branch conflicts across a deep history. Past this budget the branch keeps
-    // the `unmerged` hint `git cherry` gave it, which is what it had before this check.
-    const BRANCH_MERGE_SQUASH_BUDGET_MS = 5_000;
+    // the `unmerged` hint `git cherry` gave it, which is what it had before this check. The
+    // budget is the other half of the pane's worst-case load: keep it well under two seconds
+    // now that it shares the critical path with the branch list.
+    const BRANCH_MERGE_SQUASH_BUDGET_MS = 1_500;
 
     const readBranchMergeStates = (
       cwd: string,
@@ -3553,6 +3561,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           readonly ref: string;
           readonly baseRef: string;
           readonly ahead: number;
+          readonly isRemote: boolean;
         }> = [];
         const legacyPending: Array<{ readonly ref: string; readonly baseRef: string }> = [];
         for (const [baseRef, group] of byBaseRef) {
@@ -3581,7 +3590,12 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
                 // seconds per branch; no badge is more honest than a wrong one.
                 states.set(branch.ref, "unknown");
               } else {
-                pendingByAhead.push({ ref: branch.ref, baseRef, ahead });
+                pendingByAhead.push({
+                  ref: branch.ref,
+                  baseRef,
+                  ahead,
+                  isRemote: branch.remoteName !== undefined,
+                });
               }
             }
             continue;
@@ -3651,7 +3665,13 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         for (const skipped of legacyPending.slice(BRANCH_MERGE_LEGACY_CHERRY_LIMIT)) {
           states.set(skipped.ref, "unknown");
         }
-        pendingByAhead.sort((left, right) => left.ahead - right.ahead);
+        // Local branches first: they are what the reader works on, and a fork mirrors every
+        // upstream branch under its remote, so pure-ahead order would spend the whole bound
+        // on remote refs.
+        pendingByAhead.sort(
+          (left, right) =>
+            Number(left.isRemote) - Number(right.isRemote) || left.ahead - right.ahead,
+        );
         let spent = 0;
         for (const branch of pendingByAhead) {
           if (checked.length >= BRANCH_MERGE_CHERRY_LIMIT) {
@@ -3693,7 +3713,9 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
                 return [branch.ref, lines.length > 0 ? "rebase-merged" : "merged"];
               }),
             ),
-          { concurrency: 4 },
+          // Eight `git cherry` processes at once keep the caller's own limit (git spawns no
+          // children here) while halving the wall time of the bounded batch.
+          { concurrency: 8 },
         );
         for (const [ref, state] of cherryStates) {
           states.set(ref, state);
