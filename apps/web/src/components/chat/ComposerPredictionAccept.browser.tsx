@@ -256,14 +256,17 @@ describe("accepting a composer prediction with Tab", () => {
       );
       expect(preview.scrollHeight).toBeGreaterThan(preview.clientHeight);
 
-      preview.scrollTop = preview.scrollHeight;
-      await waitForFrames();
+      await userEvent.wheel(preview, { delta: { y: preview.scrollHeight } });
+      await expect
+        .poll(() => preview.scrollHeight - preview.scrollTop - preview.clientHeight)
+        .toBeLessThan(1);
       const chip = preview.querySelector("kbd")!;
       expect(chip.getBoundingClientRect().bottom).toBeLessThanOrEqual(
         preview.getBoundingClientRect().bottom + 0.5,
       );
 
-      editor.focus();
+      await userEvent.click(preview, { position: { x: 10, y: preview.clientHeight - 10 } });
+      expect(document.activeElement).toBe(editor);
       await userEvent.keyboard("{Tab}");
       await expect.poll(() => editor.textContent).toBe(suggestion);
     } finally {

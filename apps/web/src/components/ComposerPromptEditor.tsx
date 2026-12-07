@@ -1269,7 +1269,8 @@ function ComposerPromptEditorInner({
             <ContentEditable
               className={cn(
                 "block w-full whitespace-pre-wrap break-words bg-transparent text-foreground focus:outline-none",
-                COMPOSER_TEXT_SCROLL_CLASS_NAME,
+                // The shared grid scrolls the ghost and its editable hit area together.
+                !prediction && COMPOSER_TEXT_SCROLL_CLASS_NAME,
                 COMPOSER_EDITOR_TYPOGRAPHY_CLASS_NAME,
                 COMPOSER_EDITOR_MIN_HEIGHT_CLASS_NAME,
                 COMPOSER_EDITOR_CONTENT_RESET_CLASS_NAME,
