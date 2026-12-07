@@ -105,6 +105,7 @@ import {
 } from "../acp/AcpCoreRuntimeEvents.ts";
 import { makeAcpNativeLoggers } from "../acp/AcpNativeLogging.ts";
 import {
+  type AcpPlanUpdate,
   type AcpToolCallState,
   findSessionConfigOption,
   parsePermissionRequest,
@@ -131,8 +132,10 @@ import {
   readAntigravityAcpModels,
   readAntigravityConfigModels,
   resolveAntigravityAcpModelId,
+  antigravityUpdateStepsPlan,
+  isAntigravityUpdateStepsCall,
+  presentAntigravityToolCall,
   setAntigravityAcpModel,
-  withAntigravityToolSummary,
 } from "../acp/AntigravityAcpSupport.ts";
 import {
   type AntigravityChildWork,
@@ -237,7 +240,10 @@ interface AntigravitySessionContext {
   lastTurnActivityAt: number | undefined;
   finishingTurnId: TurnId | undefined;
   /** Recent tool calls and outstanding calls that can still report after their turn ends. */
-  readonly toolCallOwners: Map<string, { readonly turnId: TurnId; readonly settled: boolean }>;
+  readonly toolCallOwners: Map<
+    string,
+    { readonly turnId: TurnId; readonly settled: boolean; readonly plan?: true }
+  >;
   /** Non-daemon tool calls of the active turn that have not settled yet. */
   readonly runningToolCallIds: Set<string>;
   readonly subagentCalls: Map<
@@ -514,7 +520,7 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
             toolCall: scopeAcpToolCallStateForTurn(
               PROVIDER,
               turnId,
-              withAntigravityToolSummary(enrichedCall),
+              presentAntigravityToolCall(enrichedCall),
             ),
             rawPayload,
           }),
@@ -1213,6 +1219,25 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
               return ctx.activeTurnId;
             });
 
+          const emitPlanUpdate = (turnId: TurnId, payload: AcpPlanUpdate, rawPayload: unknown) =>
+            Effect.gen(function* () {
+              yield* logNative(ctx.threadId, "session/update", rawPayload);
+              if (ctx.activeTurnId !== turnId || !acceptAcpPlanUpdate(ctx, payload)) return;
+              yield* offerRuntimeEvent(
+                ctx.lifecycleGeneration,
+                makeAcpPlanUpdatedEvent({
+                  stamp: yield* makeEventStamp(),
+                  provider: PROVIDER,
+                  threadId: ctx.threadId,
+                  turnId,
+                  payload,
+                  source: "acp.jsonrpc",
+                  method: "session/update",
+                  rawPayload,
+                }),
+              );
+            });
+
           const handleEvent = (
             event: Stream.Success<ReturnType<AcpSessionRuntimeShape["getEvents"]>>,
           ) =>
@@ -1244,25 +1269,26 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
                 }
                 case "PlanUpdated": {
                   const turnId = yield* activeTurnIdFor(event._tag);
-                  if (turnId === undefined) return;
-                  yield* logNative(ctx.threadId, "session/update", event.rawPayload);
-                  if (!acceptAcpPlanUpdate(ctx, event.payload)) return;
-                  yield* offerRuntimeEvent(
-                    ctx.lifecycleGeneration,
-                    makeAcpPlanUpdatedEvent({
-                      stamp: yield* makeEventStamp(),
-                      provider: PROVIDER,
-                      threadId: ctx.threadId,
-                      turnId,
-                      payload: event.payload,
-                      source: "acp.jsonrpc",
-                      method: "session/update",
-                      rawPayload: event.rawPayload,
-                    }),
-                  );
+                  if (turnId !== undefined)
+                    yield* emitPlanUpdate(turnId, event.payload, event.rawPayload);
                   return;
                 }
                 case "ToolCallUpdated": {
+                  const nativeCallId = event.toolCall.toolCallId;
+                  const existingOwner = ctx.toolCallOwners.get(nativeCallId);
+                  if (existingOwner?.plan || isAntigravityUpdateStepsCall(event.toolCall)) {
+                    // A late checklist update still belongs to the turn that opened the call.
+                    const turnId = existingOwner?.turnId ?? (yield* activeTurnIdFor(event._tag));
+                    if (turnId === undefined) return;
+                    const status = event.toolCall.status;
+                    const settled = status === "completed" || status === "failed";
+                    ctx.toolCallOwners.set(nativeCallId, { turnId, settled, plan: true });
+                    if (ctx.activeTurnId !== turnId) return;
+                    ctx.lastTurnActivityAt = Date.now();
+                    const plan = antigravityUpdateStepsPlan(event.toolCall);
+                    if (plan) yield* emitPlanUpdate(turnId, plan, event.rawPayload);
+                    return;
+                  }
                   const preparedLaunch = asAntigravitySubagentCall(
                     event.toolCall,
                     ctx.subagentCalls.get(event.toolCall.toolCallId)?.toolCall,
