@@ -16,6 +16,9 @@
      translucent theme never shows the page through them. */
   --hb-raised: var(--popover);
   --hb-card-hover: color-mix(in srgb, var(--foreground) 7%, var(--background));
+  /* A quiet button on a card: a wash of ink, no ring (OpenBot's and MausBot's secondary). */
+  --hb-btn-wash: color-mix(in srgb, var(--foreground) 6%, transparent);
+  --hb-btn-wash-hover: color-mix(in srgb, var(--foreground) 10%, transparent);
   --hb-bot-bubble: color-mix(in srgb, var(--foreground) 6%, var(--background));
   --hb-user-bubble: color-mix(in srgb, var(--foreground) 94%, var(--background));
   --hb-on-user-bubble: var(--background);
@@ -427,7 +430,7 @@
   outline-offset: 2px;
 }
 .hb-btn--danger {
-  background: var(--hb-danger-fill);
+  background: var(--hb-btn-wash);
   color: var(--hb-danger-text);
 }
 /* Primary: a dark core inside a thin ring of HoloBot's moving liquid metal (the metal fills
@@ -464,12 +467,12 @@
   background: var(--hb-card);
 }
 .hb-btn--card {
-  background: var(--hb-card);
-  box-shadow: inset 0 0 0 1px var(--hb-border-strong);
+  background: var(--hb-btn-wash);
 }
-.hb-btn--card:hover:not(:disabled) {
+.hb-btn--card:hover:not(:disabled),
+.hb-btn--danger:hover:not(:disabled) {
   opacity: 1;
-  background: var(--hb-card-hover);
+  background: var(--hb-btn-wash-hover);
 }
 .hb-btn--compact {
   height: var(--hb-control-sm);
@@ -526,14 +529,18 @@
   align-items: center;
   gap: var(--hb-gap-sm);
   max-width: 100%;
-  height: var(--hb-control-xs);
+  height: 22px;
   box-sizing: border-box;
-  padding: 0 calc(var(--hb-chip-pad) + 2px) 0 var(--hb-chip-pad);
+  padding: 0 var(--hb-chip-pad);
   border-radius: var(--hb-pill);
-  font-size: var(--hb-text-sm);
+  font-size: var(--hb-text-xs);
   font-weight: var(--hb-weight-medium);
-  line-height: 1;
+  /* A line box as tall as the text's cap-to-baseline, so the label sits in the middle. */
+  line-height: normal;
   white-space: nowrap;
+}
+.hb-chip .hb-icon {
+  flex-shrink: 0;
 }
 /* A running chip's spinner turns. */
 .hb-chip--active .hb-icon {

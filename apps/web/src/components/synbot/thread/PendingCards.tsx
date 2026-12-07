@@ -2,14 +2,15 @@
 // Purpose: What the bot's thread waits on the user for, as HoloBot's ask cards at its end: a
 //          pending tool approval as a choice card answered through respondToThreadApproval, with
 //          Synara's own approval panel's wording, Computer scopes, answers and parsed request
-//          (the file, the command, the tool's parameters), "Always allow for <bot>" after Approve
-//          on a command the bot's rules can hold, and "1/3" when more wait; and a
+//          (the file, the command, the tool's parameters): Approve and Decline as buttons, the
+//          other answers ("Always allow for <bot>" on a command the bot's rules can hold, Cancel
+//          turn) as quiet links under them, and "1/3" when more wait; and a
 //          pending question (`ask_user`) as HoloBot's QuestionCard: a page per question,
 //          lettered answers with their descriptions (one to pick, or several: "Choose all that
 //          apply" then Next or Done), Back between pages, dots for where it is, × to skip them
 //          all; Synara's composer answers in words instead. Both run on ChatView's own pending
-//          interactions (its transcript slot input). Their letters answer only while the card
-//          has focus.
+//          interactions (its transcript slot input). A question's letters answer only while
+//          its card has focus.
 // Layer: SynBot thread UI
 // Exports: ApprovalCard, QuestionCard
 
@@ -86,9 +87,12 @@ export function ApprovalCard({
       if (sent.current === attempt) sent.current = null;
     });
   };
-  const onKeyDown = letterKeysFor(rows, !responding, respond);
+  // MausBot's and OpenBot's approval: the answer and the refusal as buttons, every other
+  // answer (always allow, cancel the turn) as a quiet link under them.
+  const main = rows.filter((row) => row.primary || row.danger);
+  const more = rows.filter((row) => !row.primary && !row.danger);
   return (
-    <div className="choice" onKeyDown={onKeyDown}>
+    <div className="choice">
       <div className="choice__head">
         <p className="choice__title">
           {t(approvalPromptKey(approval))}
@@ -104,7 +108,23 @@ export function ApprovalCard({
           {...(approval.toolParamsDisplay ? { toolParamsDisplay: approval.toolParamsDisplay } : {})}
         />
       </div>
-      <ChoiceRows rows={rows} open disabled={responding} onPick={respond} />
+      <Pair buttons={main} disabled={responding} onPick={respond} />
+      {more.length > 0 ? (
+        <div className="choice__more">
+          {more.map((row) => (
+            <button
+              key={row.id}
+              type="button"
+              className="choice__link"
+              title={row.detail}
+              disabled={responding}
+              onClick={() => respond(row)}
+            >
+              {row.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }

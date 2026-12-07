@@ -31,6 +31,9 @@
   --hb-radius-md: calc(var(--radius) * 1.2);
   --hb-radius-lg: var(--radius-2xl);
   --hb-radius-xl: var(--radius-3xl);
+  /* MausBot's and OpenBot's cards: a 14px corner and a hairline that is nearly not there. */
+  --hb-radius-card: 14px;
+  --hb-card-border: color-mix(in srgb, var(--foreground) 9%, transparent);
   --hb-user-bubble: var(--app-user-message-background);
   /* A tint over whatever is behind (a glass window included), so the bot's bubble always reads. */
   --hb-bot-bubble: color-mix(in srgb, var(--foreground) 8%, transparent);
@@ -658,6 +661,15 @@
 .hb .bubble .chat-markdown table {
   margin: 0.6em 0;
 }
+.hb .bubble .chat-markdown .chat-markdown-table {
+  position: relative;
+}
+.hb .bubble .chat-markdown .chat-markdown-table__actions {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  right: 0;
+}
 .hb .bubble .chat-markdown > p + p {
   margin-top: 1lh;
 }
@@ -705,10 +717,10 @@
   display: flex;
   flex-direction: column;
   width: min(var(--hb-choice), 100%);
-  padding: calc(var(--hb-gap) + 2px) var(--hb-gutter);
+  padding: var(--hb-gap) calc(var(--hb-gap) + 2px);
   box-sizing: border-box;
-  border: var(--hb-hairline) solid var(--hb-border-strong);
-  border-radius: var(--hb-radius-lg);
+  border: var(--hb-hairline) solid var(--hb-card-border);
+  border-radius: var(--hb-radius-card);
   background: var(--hb-card);
 }
 /* A card that asks: the question is its title, the answers short lettered rows or answer
@@ -891,6 +903,34 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--hb-gap-sm);
+}
+/* An approval's other answers (always allow, cancel the turn): quiet links under its buttons. */
+.hb .choice__more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--hb-gap-xs) var(--hb-gap);
+  margin-top: calc(-1 * var(--hb-gap-xs));
+}
+.hb .choice__link {
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--hb-muted);
+  font: inherit;
+  font-size: var(--hb-text-sm);
+  cursor: pointer;
+}
+.hb .choice__link:hover:not(:disabled) {
+  color: var(--hb-text);
+}
+.hb .choice__link:focus-visible {
+  outline: 2px solid var(--hb-focus);
+  outline-offset: 2px;
+  border-radius: var(--hb-radius-sm);
+}
+.hb .choice__link:disabled {
+  cursor: default;
+  opacity: var(--hb-disabled-opacity);
 }
 .hb .choice__chosen {
   display: flex;
@@ -1614,17 +1654,21 @@
 
 /* Another bot named in a bot's words: its face and name, in its color; opens its chat. */
 .hb .mention {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
+  display: inline;
   margin: 0 1px;
   padding: 0;
   border: 0;
   background: none;
   font: inherit;
   font-weight: var(--hb-weight-medium);
-  vertical-align: -2px;
+  white-space: nowrap;
   cursor: pointer;
+}
+/* The face sits on the text's middle; the name keeps the line's own baseline. */
+.hb .mention > :first-child {
+  display: inline-block;
+  margin-right: 3px;
+  vertical-align: -0.2em;
 }
 .hb .mention:hover .mention__name {
   text-decoration: underline;
