@@ -6433,6 +6433,8 @@ function createWindow(): BrowserWindow {
   // synchronous `ipcRenderer.sendSync` main-thread stalls during initial boot.
   // Never put the backend URL here: it carries the auth token, and process
   // arguments are readable by other local processes (e.g. `ps`, /proc).
+  const rendererIdleMemoryReclamationEnabled =
+    process.env.SYNARA_RENDERER_IDLE_MEMORY_RECLAMATION !== "off";
   const preloadBootConfig = Buffer.from(
     JSON.stringify({
       windowTranslucency: desktopWindowTranslucency ?? null,
@@ -6440,9 +6442,18 @@ function createWindow(): BrowserWindow {
       hasStorageMigrationSnapshot: FS.existsSync(
         resolveSynaraStorageSnapshotPath(app.getPath("userData")),
       ),
+      rendererIdleMemoryReclamationEnabled,
     }),
     "utf8",
   ).toString("base64url");
+  // Scope V8 idle GC and precise heap metrics strictly to the trusted main app
+  // window via additionalArguments so guest <webview> processes never inherit them.
+  const mainWindowAdditionalArguments = [
+    `--synara-boot-config=${preloadBootConfig}`,
+    ...(rendererIdleMemoryReclamationEnabled
+      ? ["--js-flags=--expose-gc", "--enable-precise-memory-info"]
+      : []),
+  ];
   const window = new BrowserWindow({
     ...restoredBounds,
     minWidth: 840,
@@ -6455,7 +6466,7 @@ function createWindow(): BrowserWindow {
     ...getWindowMaterialOptions(),
     webPreferences: {
       preload: Path.join(__dirname, "preload.js"),
-      additionalArguments: [`--synara-boot-config=${preloadBootConfig}`],
+      additionalArguments: mainWindowAdditionalArguments,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
