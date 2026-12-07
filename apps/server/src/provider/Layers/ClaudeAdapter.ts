@@ -9,6 +9,13 @@ import {
   isClaudeEdgeBlockedError,
 } from "../claudeEdgeBlock.ts";
 import {
+  CLAUDE_AUTH_REFRESH_CONTINUATION_PROMPT,
+  CLAUDE_AUTH_REFRESH_TIMEOUT_MS,
+  claudeLoginIsRefreshable,
+  isClaudeExpiredLoginError,
+} from "../claudeAuthRefreshRetry.ts";
+import { nudgeClaudeTokenRefresh } from "../claudeCredentialKeepalive.ts";
+import {
   claudeUsageLimitWindows,
   usageLimitResetAt,
   type UsageLimitWindows,
@@ -318,15 +325,18 @@ interface ClaudeTurnState {
     readonly message: string;
     readonly httpStatus?: number;
   };
-  // Result legs this turn already retried after an edge block. Their result
-  // usage is not settled separately, so completion folds it into the turn.
-  readonly edgeBlockRetry?: {
-    readonly attempts: number;
+  // Result legs this turn already retried in place (after an edge block or an
+  // expired login). Their result usage is not settled separately, so completion
+  // folds it into the turn.
+  readonly retriedLegs?: {
     readonly processedTokens: number;
     readonly cacheReadTokens: number;
-    // The latest blocked result; a Stop during the wait settles cost and model usage with it.
+    // The latest failed result; a Stop during the wait settles cost and model usage with it.
     readonly lastResult: SDKResultMessage;
   };
+  readonly edgeBlockRetryAttempts?: number;
+  // An expired login is refreshed and retried once per turn.
+  readonly authRefreshRetried?: true;
   nextSyntheticAssistantBlockIndex: number;
   // Offset into assistantTextBlockOrder where the current assistant API
   // message's blocks begin. A turn spans many API messages (tool-use round
@@ -508,9 +518,22 @@ interface ClaudeSessionContext {
   // dropped by runtime ingestion and leaves the projection running forever.
   lastTurnId: TurnId | undefined;
   interruptRequestedTurnId: TurnId | undefined;
-  // An edge-block retry waiting to re-prompt the idle CLI. The turn stays open
-  // meanwhile; whoever takes this entry first owns (or cancels) the retry.
-  pendingEdgeBlockRetry?: { readonly turnId: TurnId; fiber?: Fiber.Fiber<void> } | undefined;
+  // An in-place retry (edge block or expired login) waiting to re-prompt the idle
+  // CLI. The turn stays open meanwhile; whoever takes this entry first owns (or
+  // cancels) the retry.
+  pendingTurnRetry?:
+    | {
+        readonly turnId: TurnId;
+        readonly steersWaitingForRefresh?: SDKUserMessage[];
+        fiber?: Fiber.Fiber<void>;
+      }
+    | undefined;
+  // The CLI and account environment `claude auth status` refreshes this
+  // session's login with. Main sessions only; subagent contexts never retry.
+  readonly credentialRefresh?: {
+    readonly binaryPath: string;
+    readonly env: NodeJS.ProcessEnv;
+  };
   lastKnownContextWindow: number | undefined;
   currentAutoCompactWindow: number | undefined;
   currentAlwaysThinkingEnabled: boolean | undefined;
@@ -796,6 +819,13 @@ export interface ClaudeAdapterLiveOptions {
   readonly workflowRuntimePollIntervalMs?: number;
   // Waits before each automatic retry of an edge-blocked turn. Tests shrink them.
   readonly edgeBlockRetryDelaysMs?: ReadonlyArray<number>;
+  // Refreshes the stored Claude login before an expired-login turn is retried.
+  // Defaults to `claude auth status` under the shared auth-status lock.
+  readonly refreshClaudeCredential?: (input: {
+    readonly binaryPath: string;
+    readonly env: NodeJS.ProcessEnv;
+    readonly signal: AbortSignal;
+  }) => Promise<void>;
   readonly spawnClaudeCodeProcess?: (options: ClaudeSpawnOptions) => ClaudeOwnedProcess;
   readonly teardownProcessTree?: typeof teardownProviderProcessTree;
   readonly readClaudeCliVersion?: (input: {
@@ -1094,6 +1124,21 @@ function isInterruptedResult(result: SDKResultMessage): boolean {
 function hasPendingUserInterrupt(context: ClaudeSessionContext): boolean {
   const activeTurnId = context.turnState?.turnId;
   return activeTurnId !== undefined && context.interruptRequestedTurnId === activeTurnId;
+}
+
+// An expired login this session can refresh and has not yet retried this turn.
+function canRetryExpiredLogin(
+  context: ClaudeSessionContext,
+  error: ClaudeTurnErrorCode,
+  httpStatus: number | undefined,
+): boolean {
+  return (
+    context.credentialRefresh !== undefined &&
+    context.turnState !== undefined &&
+    context.turnState.authRefreshRetried !== true &&
+    isClaudeExpiredLoginError(error, httpStatus) &&
+    claudeLoginIsRefreshable(context.credentialRefresh.env)
+  );
 }
 
 function asRuntimeItemId(value: string): RuntimeItemId {
@@ -3790,9 +3835,9 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           processedTokens: resultProcessedTokens,
           cacheReadTokens: resultCacheReadTokens,
         } = claudeResultLegUsage(context, result);
-        // Legs retried after an edge block left their results unsettled.
-        const retriedLegs = context.turnState?.edgeBlockRetry;
-        // Settling the retained blocked result: the carry already holds its tokens.
+        // Legs retried in place (edge block, expired login) left their results unsettled.
+        const retriedLegs = context.turnState?.retriedLegs;
+        // Settling the retained failed result: the carry already holds its tokens.
         const resultCarried = result !== undefined && result === retriedLegs?.lastResult;
         if (resultProcessedTokens !== undefined && !resultCarried) {
           const reconciledTotal =
@@ -5246,8 +5291,17 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         const errorText = message.error ? extractTextContent(message.message?.content) : "";
         const edgeBlocked =
           message.error !== undefined && isClaudeEdgeBlockedError(message.error, errorText);
+        const httpStatus =
+          message.error === undefined
+            ? undefined
+            : edgeBlocked
+              ? 403
+              : claudeApiErrorStatus(errorText);
+        const expiredLoginRetry =
+          message.error !== undefined &&
+          !edgeBlocked &&
+          canRetryExpiredLogin(context, message.error, httpStatus);
         if (message.error && context.turnState) {
-          const httpStatus = edgeBlocked ? 403 : claudeApiErrorStatus(errorText);
           context.turnState = {
             ...context.turnState,
             assistantError: {
@@ -5255,7 +5309,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
                 ? {
                     code: CLAUDE_EDGE_BLOCKED_ERROR_CODE,
                     message: claudeEdgeBlockedMessage(
-                      context.turnState.edgeBlockRetry?.attempts ?? 0,
+                      context.turnState.edgeBlockRetryAttempts ?? 0,
                     ),
                   }
                 : { code: message.error, message: claudeAssistantErrorMessage(message.error) }),
@@ -5383,9 +5437,12 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
               });
             }
           }
-          // The CLI's "Failed to authenticate" text for an edge block is not
-          // Claude's reply; the retry warning or turn error reports it instead.
-          if (!edgeBlocked) yield* backfillAssistantTextBlocksFromSnapshot(context, message);
+          // The CLI's "Failed to authenticate" text for an edge block, or for an
+          // expired login about to be refreshed and retried, is not Claude's
+          // reply; the retry or the turn error reports it instead.
+          if (!edgeBlocked && !expiredLoginRetry) {
+            yield* backfillAssistantTextBlocksFromSnapshot(context, message);
+          }
         }
 
         // Capture per-API-call usage from the assistant response for accurate
@@ -5474,21 +5531,22 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         yield* updateResumeCursor(context);
       });
 
-    // An edge block leaves the CLI idle with a healthy login. Keep the turn open
-    // and re-prompt the CLI after a backoff; false once the retry budget is spent.
-    const edgeBlockRetryDelaysMs =
-      options?.edgeBlockRetryDelaysMs ?? CLAUDE_EDGE_BLOCK_RETRY_DELAYS_MS;
-    const retryEdgeBlockedTurn = (
+    // Keeps a failed turn open and re-prompts the idle CLI once `waitBeforeRetry`
+    // ends. False when the turn cannot be retried in place.
+    const retryTurnInPlace = (
       context: ClaudeSessionContext,
       result: SDKResultMessage,
+      retry: {
+        readonly retryState: Pick<ClaudeTurnState, "edgeBlockRetryAttempts" | "authRefreshRetried">;
+        readonly waitBeforeRetry: Effect.Effect<void>;
+        readonly waitForCredentialRefresh?: true;
+        readonly continuationPrompt: string;
+      },
     ): Effect.Effect<boolean> =>
       Effect.gen(function* () {
         const turnState = context.turnState;
-        const attempt = (turnState?.edgeBlockRetry?.attempts ?? 0) + 1;
-        const delayMs = edgeBlockRetryDelaysMs[attempt - 1];
         if (
           turnState === undefined ||
-          delayMs === undefined ||
           turnState.explicitCompaction !== undefined ||
           context.stopped ||
           hasPendingUserInterrupt(context)
@@ -5499,38 +5557,46 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         // Settle the failed leg like a failed turn would, but carry it in the
         // turn instead of advancing the result baseline past it.
         const leg = claudeResultLegUsage(context, result);
-        const retried = turnState.edgeBlockRetry;
+        const retried = turnState.retriedLegs;
         context.processedTokenTotal = Math.max(
           context.processedTokenTotal,
           context.processedTokenResultBaseline +
             (retried?.processedTokens ?? 0) +
             (leg.processedTokens ?? 0),
         );
-        const { assistantError: _edgeBlock, ...retryingTurn } = turnState;
+        const { assistantError: _retriedError, ...retryingTurn } = turnState;
         context.turnState = {
           ...retryingTurn,
-          edgeBlockRetry: {
-            attempts: attempt,
+          ...retry.retryState,
+          retriedLegs: {
             processedTokens: context.processedTokenTotal - context.processedTokenResultBaseline,
             cacheReadTokens: (retried?.cacheReadTokens ?? 0) + (leg.cacheReadTokens ?? 0),
             lastResult: result,
           },
         };
-        const pending: NonNullable<ClaudeSessionContext["pendingEdgeBlockRetry"]> = {
+        const pending: NonNullable<ClaudeSessionContext["pendingTurnRetry"]> = {
           turnId: turnState.turnId,
+          ...(retry.waitForCredentialRefresh ? { steersWaitingForRefresh: [] } : {}),
         };
-        context.pendingEdgeBlockRetry = pending;
-        pending.fiber = yield* Effect.sleep(Duration.millis(delayMs)).pipe(
+        context.pendingTurnRetry = pending;
+        pending.fiber = yield* retry.waitBeforeRetry.pipe(
           Effect.andThen(
             Effect.sync(() => {
-              if (context.pendingEdgeBlockRetry !== pending) return;
-              context.pendingEdgeBlockRetry = undefined;
+              if (context.pendingTurnRetry !== pending || hasPendingUserInterrupt(context)) return;
+              context.pendingTurnRetry = undefined;
               if (context.stopped || context.turnState?.turnId !== pending.turnId) return;
+              // Real user input resumes the refreshed turn in place of the synthetic prompt.
+              if (pending.steersWaitingForRefresh?.length) {
+                for (const message of pending.steersWaitingForRefresh) {
+                  Queue.offerUnsafe(context.promptQueue, { type: "message", message });
+                }
+                return;
+              }
               Queue.offerUnsafe(context.promptQueue, {
                 type: "message",
                 message: {
                   ...buildUserMessage({
-                    sdkContent: [{ type: "text", text: CLAUDE_EDGE_BLOCK_CONTINUATION_PROMPT }],
+                    sdkContent: [{ type: "text", text: retry.continuationPrompt }],
                   }),
                   isSynthetic: true,
                 },
@@ -5539,6 +5605,27 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           ),
           Effect.forkIn(adapterScope),
         );
+        return true;
+      });
+
+    // An edge block leaves the CLI idle with a healthy login. Keep the turn open
+    // and re-prompt the CLI after a backoff; false once the retry budget is spent.
+    const edgeBlockRetryDelaysMs =
+      options?.edgeBlockRetryDelaysMs ?? CLAUDE_EDGE_BLOCK_RETRY_DELAYS_MS;
+    const retryEdgeBlockedTurn = (
+      context: ClaudeSessionContext,
+      result: SDKResultMessage,
+    ): Effect.Effect<boolean> =>
+      Effect.gen(function* () {
+        const attempt = (context.turnState?.edgeBlockRetryAttempts ?? 0) + 1;
+        const delayMs = edgeBlockRetryDelaysMs[attempt - 1];
+        if (delayMs === undefined) return false;
+        const retrying = yield* retryTurnInPlace(context, result, {
+          retryState: { edgeBlockRetryAttempts: attempt },
+          waitBeforeRetry: Effect.sleep(Duration.millis(delayMs)),
+          continuationPrompt: CLAUDE_EDGE_BLOCK_CONTINUATION_PROMPT,
+        });
+        if (!retrying) return false;
         yield* emitRuntimeWarning(
           context,
           claudeEdgeBlockRetryWarning({
@@ -5549,6 +5636,48 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           { errorCode: CLAUDE_EDGE_BLOCKED_ERROR_CODE, attempt },
         );
         return true;
+      });
+
+    // An expired login: `claude auth status` refreshes the stored token, then the
+    // CLI is re-prompted and re-reads it after its 401. Once per turn; a second
+    // failure fails the turn and retires the process like any login failure.
+    const refreshClaudeCredential =
+      options?.refreshClaudeCredential ??
+      ((input) => nudgeClaudeTokenRefresh(input.binaryPath, undefined, input.signal, input.env));
+    const retryExpiredLoginTurn = (
+      context: ClaudeSessionContext,
+      result: SDKResultMessage,
+    ): Effect.Effect<boolean> =>
+      Effect.gen(function* () {
+        const credentialRefresh = context.credentialRefresh;
+        const turnId = context.turnState?.turnId;
+        if (credentialRefresh === undefined || turnId === undefined) return false;
+        const logFields = { threadId: context.session.threadId, turnId };
+        const refresh = Effect.tryPromise((signal) =>
+          refreshClaudeCredential({ ...credentialRefresh, signal }),
+        ).pipe(
+          Effect.timeoutOption(Duration.millis(CLAUDE_AUTH_REFRESH_TIMEOUT_MS)),
+          Effect.flatMap((refreshed) =>
+            Option.isNone(refreshed)
+              ? Effect.logWarning("claude.auth_refresh.timed_out", logFields)
+              : Effect.void,
+          ),
+          // The retry still runs: another process may have refreshed the token meanwhile.
+          Effect.catch((error) =>
+            Effect.logWarning("claude.auth_refresh.failed", {
+              ...logFields,
+              detail: toMessage(error, "claude auth status failed."),
+            }),
+          ),
+        );
+        const retrying = yield* retryTurnInPlace(context, result, {
+          retryState: { authRefreshRetried: true },
+          waitBeforeRetry: refresh,
+          waitForCredentialRefresh: true,
+          continuationPrompt: CLAUDE_AUTH_REFRESH_CONTINUATION_PROMPT,
+        });
+        if (retrying) yield* Effect.logInfo("claude.auth_refresh.retrying_turn", logFields);
+        return retrying;
       });
 
     // Moves foreground work (a Bash call or a subagent) to the background so the
@@ -5574,18 +5703,23 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         Effect.asVoid,
       );
 
-    // Cancels a waiting edge-block retry, optionally only for one turn. True
+    // Cancels a waiting in-place retry, optionally only for one turn. True
     // when a retry was waiting: the idle CLI then owes that turn no result.
-    const cancelPendingEdgeBlockRetry = (
+    const cancelPendingTurnRetry = (
       context: ClaudeSessionContext,
       turnId?: TurnId,
+      options?: { readonly preserveCredentialRefresh: true },
     ): Effect.Effect<boolean> =>
       Effect.suspend(() => {
-        const pending = context.pendingEdgeBlockRetry;
-        if (!pending || (turnId !== undefined && pending.turnId !== turnId)) {
+        const pending = context.pendingTurnRetry;
+        if (
+          !pending ||
+          (turnId !== undefined && pending.turnId !== turnId) ||
+          (options?.preserveCredentialRefresh && pending.steersWaitingForRefresh !== undefined)
+        ) {
           return Effect.succeed(false);
         }
-        context.pendingEdgeBlockRetry = undefined;
+        context.pendingTurnRetry = undefined;
         return (pending.fiber ? Fiber.interrupt(pending.fiber) : Effect.void).pipe(Effect.as(true));
       });
 
@@ -5603,6 +5737,14 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         if (
           context.turnState?.assistantError?.code === CLAUDE_EDGE_BLOCKED_ERROR_CODE &&
           (yield* retryEdgeBlockedTurn(context, message))
+        ) {
+          return;
+        }
+        const failure = context.turnState?.assistantError;
+        if (
+          failure !== undefined &&
+          canRetryExpiredLogin(context, failure.code, failure.httpStatus) &&
+          (yield* retryExpiredLoginTurn(context, message))
         ) {
           return;
         }
@@ -6971,7 +7113,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
       Effect.gen(function* () {
         context.stopped = true;
         yield* Deferred.succeed(context.stoppedSignal, undefined);
-        yield* cancelPendingEdgeBlockRetry(context);
+        yield* cancelPendingTurnRetry(context);
         yield* cancelAgentGatewayTurn(context.gatewaySessionLease, context.turnState?.turnId);
         context.gatewaySessionLease?.release();
 
@@ -8148,6 +8290,10 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             ...(claudeSdkEnv.CLAUDE_CONFIG_DIR
               ? { claudeConfigDir: claudeSdkEnv.CLAUDE_CONFIG_DIR }
               : {}),
+            credentialRefresh: {
+              binaryPath: providerOptions?.binaryPath ?? "claude",
+              env: claudeSdkEnv,
+            },
             monitorEventCursor: makeClaudeMonitorEventCursor(),
           };
           installationContext = context;
@@ -8918,24 +9064,35 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           const steerMessage = { ...message, uuid: commandUuid } as SDKUserMessage;
           // The queue is unbounded. Keep ownership validation and admission in
           // one callback so cooperative yielding cannot admit this steer to T2.
-          const enqueued = yield* Effect.sync(() => {
-            if (!originalTurn()) return undefined;
-            const offered = Queue.offerUnsafe(context.promptQueue, {
-              type: "message",
-              message: steerMessage,
-            });
-            if (offered) context.pendingSteers.set(commandUuid, liveTurnState.turnId);
-            return offered;
+          const admission = yield* Effect.sync(() => {
+            if (!originalTurn()) return "stale";
+            const pending = context.pendingTurnRetry;
+            const waitingSteers =
+              pending?.turnId === liveTurnState.turnId
+                ? pending.steersWaitingForRefresh
+                : undefined;
+            if (waitingSteers) {
+              waitingSteers.push(steerMessage);
+            } else if (
+              !Queue.offerUnsafe(context.promptQueue, { type: "message", message: steerMessage })
+            ) {
+              return "closed";
+            }
+            context.pendingSteers.set(commandUuid, liveTurnState.turnId);
+            return "accepted";
           });
-          if (enqueued === undefined) return yield* staleTurnError();
-          if (!enqueued)
+          if (admission === "stale") return yield* staleTurnError();
+          if (admission === "closed")
             return yield* toRequestError(
               input.threadId,
               "turn/steer",
               new Error("Claude's prompt queue is closed."),
             );
-          // The steer itself resumes a CLI idle between edge-block retries.
-          yield* cancelPendingEdgeBlockRetry(context, liveTurnState.turnId);
+          // A steer can replace an edge-block backoff immediately. An auth
+          // refresh must finish before the CLI reads the queued input.
+          yield* cancelPendingTurnRetry(context, liveTurnState.turnId, {
+            preserveCredentialRefresh: true,
+          });
           // Foreground work already running would hold the steer until it returns.
           if (context.foregroundTasks.size > 0) {
             yield* releaseForegroundWorkForSteer(context);
@@ -9032,8 +9189,8 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         if (activeTurnId) {
           context.interruptRequestedTurnId = activeTurnId;
         }
-        const cancelledEdgeBlockRetry =
-          activeTurnId !== undefined && (yield* cancelPendingEdgeBlockRetry(context, activeTurnId));
+        const cancelledTurnRetry =
+          activeTurnId !== undefined && (yield* cancelPendingTurnRetry(context, activeTurnId));
         const acknowledged = yield* withAgentGatewayTurnCancellation(
           context.gatewaySessionLease,
           activeTurnId,
@@ -9042,14 +9199,14 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             catch: (cause) => toRequestError(threadId, "turn/interrupt", cause),
           }).pipe(Effect.timeoutOption(CLAUDE_INTERRUPT_TIMEOUT)),
         );
-        // Between edge-block retries the CLI is idle and emits no result for
+        // Before an in-place retry the CLI is idle and emits no result for
         // this Stop, so the adapter settles the turn itself.
-        if (cancelledEdgeBlockRetry && context.turnState?.turnId === activeTurnId) {
+        if (cancelledTurnRetry && context.turnState?.turnId === activeTurnId) {
           yield* completeTurn(
             context,
             "interrupted",
             undefined,
-            context.turnState.edgeBlockRetry?.lastResult,
+            context.turnState.retriedLegs?.lastResult,
           );
         }
         if (Option.isNone(acknowledged)) {
