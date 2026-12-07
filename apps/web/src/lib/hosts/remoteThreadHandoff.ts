@@ -43,6 +43,9 @@ const HandoffRecord = Schema.Struct({
   request: RemoteThreadHandoffInput,
   result: Schema.optional(RemoteThreadHandoffResult),
   rejected: Schema.optional(Schema.Literal(true)),
+  // Display names captured at send time; older records fall back to the request's IDs.
+  providerLabel: Schema.optional(Schema.String),
+  modelLabel: Schema.optional(Schema.String),
 });
 export type HandoffRecord = typeof HandoffRecord.Type;
 

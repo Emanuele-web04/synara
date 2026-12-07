@@ -261,9 +261,9 @@ it("retries the same paired checkout across a lost acknowledgement and refuses a
   try {
     await openMenu();
     await expect
-      .element(page.getByRole("group", { name: "Destination" }))
-      .toHaveTextContent(/Atlas Web.*MacBook Air/);
-    await expect.element(page.getByText(/unpushed commits and working-tree files/)).toBeVisible();
+      .element(page.getByRole("group", { name: "Handoff summary" }))
+      .toHaveTextContent(/Mac mini.*Fix calendar sync retries.*MacBook Air.*Atlas Web/);
+    await expect.element(page.getByText(/unpushed commits and uncommitted changes/)).toBeVisible();
     await expect.element(page.getByRole("button", { name: "Send handoff" })).toBeDisabled();
     await page.getByRole("combobox", { name: "Provider" }).click();
     await page.getByRole("option", { name: "Codex" }).click();

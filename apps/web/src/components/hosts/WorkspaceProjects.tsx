@@ -12,6 +12,7 @@ import { ThreadId } from "@synara/contracts";
 import { CentralIcon } from "../../lib/central-icons";
 import {
   ArchiveIcon,
+  DeviceComputerIcon,
   EllipsisIcon,
   GlobeIcon,
   HandoffIcon,
@@ -57,7 +58,15 @@ import {
 } from "../sidebarThreadRowGestures";
 import { RenameThreadDialog } from "../RenameThreadDialog";
 import { RenameDialog } from "../RenameDialog";
-import { Menu, MenuItem, MenuSeparator, MenuSub, MenuSubTrigger } from "../ui/menu";
+import {
+  Menu,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuSeparator,
+  MenuSub,
+  MenuSubTrigger,
+} from "../ui/menu";
 import {
   ComposerPickerMenuPopup,
   ComposerPickerMenuSubPopup,
@@ -100,6 +109,19 @@ type SortableProjectHandleProps = Pick<
 >;
 
 type WorkspaceMenuState = { position: { x: number; y: number }; session: WorkspaceSession };
+
+/** Destination projects under one heading per computer, in menu order. */
+function groupHandoffChoicesByComputer<T extends { readonly computer: string }>(
+  choices: readonly T[],
+): [string, T[]][] {
+  const groups = new Map<string, T[]>();
+  for (const choice of choices) {
+    const group = groups.get(choice.computer);
+    if (group) group.push(choice);
+    else groups.set(choice.computer, [choice]);
+  }
+  return [...groups];
+}
 
 type WorkspaceRowMenuItem =
   | { label: string; icon: LucideIcon; onClick: () => void; separator?: boolean }
@@ -263,16 +285,27 @@ export function WorkspaceThreadActions({
           <SidebarContextMenuIcon icon={HandoffIcon} />
           <span className="min-w-0 truncate">{handoffLabel}</span>
         </MenuSubTrigger>
-        <ComposerPickerMenuSubPopup className="min-w-48">
-          {handoffChoices.map((choice) => (
-            <MenuItem
-              key={choice.id}
-              className={SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME}
-              onClick={() => selectHandoff(choice)}
-            >
-              <SidebarContextMenuIcon icon={HandoffIcon} />
-              <span className="min-w-0 truncate">{choice.label}</span>
-            </MenuItem>
+        <ComposerPickerMenuSubPopup className="max-w-80 min-w-48">
+          {groupHandoffChoicesByComputer(handoffChoices).map(([computer, choices], index) => (
+            <MenuGroup key={computer}>
+              {index > 0 ? <MenuSeparator /> : null}
+              <MenuGroupLabel className="flex min-w-0 items-center gap-2">
+                <DeviceComputerIcon className="size-3.5 shrink-0" aria-hidden="true" />
+                <span className="min-w-0 truncate">{computer}</span>
+              </MenuGroupLabel>
+              {choices.map((choice) => (
+                <MenuItem
+                  key={choice.id}
+                  aria-label={choice.label}
+                  title={choice.project}
+                  className={SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME}
+                  onClick={() => selectHandoff(choice)}
+                >
+                  <SidebarContextMenuIcon icon={FolderIcon} />
+                  <span className="min-w-0 truncate">{choice.project}</span>
+                </MenuItem>
+              ))}
+            </MenuGroup>
           ))}
         </ComposerPickerMenuSubPopup>
       </MenuSub>

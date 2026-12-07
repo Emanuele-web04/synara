@@ -3,6 +3,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  PROVIDER_DISPLAY_NAMES,
   REMOTE_THREAD_HANDOFF_VALIDATION_ERROR_CODE,
   type RemoteThreadHandoffInput,
   type ThreadId,
@@ -20,7 +21,7 @@ import {
 import { appHistory } from "../../appNavigation";
 import { useTranslation } from "../../i18n";
 import { accountStatusQueryOptions } from "../../lib/accountReactQuery";
-import { CheckIcon, DeviceComputerIcon, FolderIcon } from "../../lib/icons";
+import { CheckIcon, DeviceComputerIcon } from "../../lib/icons";
 import { accountStatusScope, controlAccountScope } from "../../lib/hosts/controlQueryScope";
 import { readExecutionContext } from "../../lib/hosts/executionContext";
 import { connectionsQueryOptions } from "../../lib/hosts/queries";
@@ -66,6 +67,8 @@ import {
   DialogPanel,
   DialogPopup,
   DialogTitle,
+  dialogCapsulePrimaryButtonClassName,
+  dialogCapsuleSecondaryButtonClassName,
   dialogFieldLabelClassName,
 } from "../ui/dialog";
 import { Select, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
@@ -93,7 +96,10 @@ type HandoffSelection = {
 };
 type HandoffMenuChoice = {
   readonly id: string;
+  /** "{project} on {computer}" for menus that list every destination on one level. */
   readonly label: string;
+  readonly project: string;
+  readonly computer: string;
   readonly select: () => void;
 };
 type ReadMenuChoices = (thread: SourceChat, owner?: WorkspaceSession) => HandoffMenuChoice[];
@@ -189,6 +195,8 @@ export function RemoteThreadHandoffProvider({ children }: { readonly children: R
                 project: project.name,
                 computer: destination.label,
               }),
+              project: project.name,
+              computer: destination.label,
               select: () =>
                 setDialog({
                   key,
@@ -263,8 +271,6 @@ function RemoteThreadHandoffDialog({
   readonly onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const destinationLabelId = useId();
-  const providerLabelId = useId();
   const modelLabelId = useId();
   const [initial] = useState(() => readRecord(selection));
   const [record, setRecord] = useState(initial.record);
@@ -376,7 +382,12 @@ function RemoteThreadHandoffDialog({
             ...(destination.session ? { destinationHostId: destination.session.host.hostId } : {}),
           },
         };
-        const pending = { request, destinationPath: project.cwd };
+        const pending = {
+          request,
+          destinationPath: project.cwd,
+          providerLabel: selectedProvider.label,
+          modelLabel: selectedModel.name,
+        };
         saveHandoffRecord(selection.key, pending);
         return pending;
       };
@@ -469,7 +480,44 @@ function RemoteThreadHandoffDialog({
                   ? { tone: "info", text: t("chat:remoteHandoff_noModels") }
                   : null;
   const sentModel = record?.request.destination.model;
-  const fieldLabelClassName = cn("block", dialogFieldLabelClassName, "text-ui text-foreground");
+  const startNew = () => {
+    if (!record) return;
+    setFreshFrom(record.request.operationId);
+    setRecord(null);
+    setError(null);
+    setInstanceId(defaultModel ? resolveModelSelectionInstanceId(defaultModel) : null);
+    setModel(null);
+  };
+  const primaryLabel = record?.result
+    ? busy
+      ? t("chat:remoteHandoff_opening")
+      : t("chat:remoteHandoff_open")
+    : busy
+      ? t("chat:remoteHandoff_sendingAction")
+      : record
+        ? t("chat:remoteHandoff_retry")
+        : t("chat:remoteHandoff_confirm");
+  const statusAction = canRefresh ? (
+    <Button
+      variant="ghost"
+      size="chip"
+      className="shrink-0 text-muted-foreground hover:text-foreground"
+      disabled={providers.isFetching || models.isFetching}
+      onClick={() => void (refreshProviders ? providers.refetch() : models.refetch())}
+    >
+      {t("chat:remoteHandoff_refreshOptions")}
+    </Button>
+  ) : record?.result ? (
+    <Button
+      variant="ghost"
+      size="chip"
+      className="shrink-0 text-muted-foreground hover:text-foreground"
+      disabled={busy}
+      onClick={startNew}
+    >
+      {t("chat:remoteHandoff_startNew")}
+    </Button>
+  ) : null;
 
   return (
     <Dialog
@@ -478,61 +526,48 @@ function RemoteThreadHandoffDialog({
         if (!open && !busy) onClose();
       }}
     >
-      <DialogPopup className="max-w-md">
-        <DialogHeader>
+      <DialogPopup>
+        <DialogHeader className="px-5 pt-5">
           <DialogTitle>{t("chat:remoteHandoff_title")}</DialogTitle>
-          {!record ? (
-            <DialogDescription>
-              {t("chat:remoteHandoff_included", {
-                title: selection.sourceTitle,
-                computer: selection.source.label,
-              })}
-            </DialogDescription>
-          ) : null}
+          <DialogDescription>{t("chat:remoteHandoff_included")}</DialogDescription>
         </DialogHeader>
-        <DialogPanel className="space-y-4">
-          <div className="mt-2 space-y-2">
-            <span id={destinationLabelId} className={fieldLabelClassName}>
-              {t("chat:remoteHandoff_destinationLabel")}
-            </span>
-            <div
-              aria-labelledby={destinationLabelId}
-              role="group"
-              className={PROJECT_FOLDER_LIST_CLASS_NAME}
-            >
-              <div className={PROJECT_FOLDER_ROW_CLASS_NAME}>
-                <FolderIcon className={PROJECT_FOLDER_ROW_ICON_CLASS_NAME} aria-hidden="true" />
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate text-ui text-foreground">{project.name}</span>
-                  <span
-                    className="truncate text-ui-xs text-[var(--color-text-foreground-tertiary)]"
-                    dir="auto"
-                    title={record?.destinationPath ?? project.cwd}
-                  >
-                    {record?.destinationPath ?? project.cwd}
-                  </span>
-                </span>
-                <span className="flex max-w-[45%] shrink-0 items-center gap-1.5 text-ui-sm text-muted-foreground">
-                  <DeviceComputerIcon className="size-3.5 shrink-0" aria-hidden="true" />
-                  <span className="truncate">{destination.label}</span>
-                </span>
-              </div>
-              {sentModel ? (
-                <div className={PROJECT_FOLDER_ROW_CLASS_NAME}>
-                  <ProviderIcon provider={sentModel.provider} className="size-4 shrink-0" />
-                  <span className="min-w-0 flex-1 truncate text-ui text-foreground">
-                    {sentModel.model}
-                  </span>
-                </div>
-              ) : null}
-            </div>
+        <DialogPanel className="space-y-5 px-5">
+          <div
+            role="group"
+            aria-label={t("chat:remoteHandoff_summaryLabel")}
+            className={cn(PROJECT_FOLDER_LIST_CLASS_NAME, "mt-3")}
+          >
+            <HandoffSummaryRow
+              caption={t("chat:remoteHandoff_from")}
+              icon={<DeviceComputerIcon className={PROJECT_FOLDER_ROW_ICON_CLASS_NAME} />}
+              title={selection.source.label}
+              detail={selection.sourceTitle}
+            />
+            <HandoffSummaryRow
+              caption={t("chat:remoteHandoff_to")}
+              icon={<DeviceComputerIcon className={PROJECT_FOLDER_ROW_ICON_CLASS_NAME} />}
+              title={destination.label}
+              detail={project.name}
+              path={record?.destinationPath ?? project.cwd}
+            />
+            {sentModel ? (
+              <HandoffSummaryRow
+                caption={t("chat:remoteHandoff_modelLabel")}
+                icon={<ProviderIcon provider={sentModel.provider} className="size-4 shrink-0" />}
+                title={record?.modelLabel ?? sentModel.model}
+                detail={record?.providerLabel ?? PROVIDER_DISPLAY_NAMES[sentModel.provider]}
+              />
+            ) : null}
           </div>
           {!record && !initial.error ? (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="min-w-0 space-y-2">
-                <span id={providerLabelId} className={fieldLabelClassName}>
-                  {t("chat:remoteHandoff_providerLabel")}
-                </span>
+            <div className="space-y-2">
+              <span
+                id={modelLabelId}
+                className={cn("block", dialogFieldLabelClassName, "text-ui text-foreground")}
+              >
+                {t("chat:remoteHandoff_modelLabel")}
+              </span>
+              <div role="group" aria-labelledby={modelLabelId} className="grid gap-2">
                 <Select
                   value={selectedProvider?.instanceId ?? null}
                   disabled={!providers.data?.length}
@@ -542,7 +577,7 @@ function RemoteThreadHandoffDialog({
                   }}
                 >
                   <SelectTrigger
-                    aria-labelledby={providerLabelId}
+                    aria-label={t("chat:remoteHandoff_providerLabel")}
                     className={cn(PROJECT_DIALOG_FIELD_CONTROL_CLASS_NAME, "w-full")}
                   >
                     <SelectValue placeholder={t("chat:remoteHandoff_provider")}>
@@ -562,18 +597,13 @@ function RemoteThreadHandoffDialog({
                     ))}
                   </ComposerPickerSelectPopup>
                 </Select>
-              </div>
-              <div className="min-w-0 space-y-2">
-                <span id={modelLabelId} className={fieldLabelClassName}>
-                  {t("chat:remoteHandoff_modelLabel")}
-                </span>
                 <Select
                   value={selectedModel?.slug ?? null}
                   onValueChange={setModel}
                   disabled={!models.data?.length}
                 >
                   <SelectTrigger
-                    aria-labelledby={modelLabelId}
+                    aria-label={t("chat:remoteHandoff_modelLabel")}
                     className={cn(PROJECT_DIALOG_FIELD_CONTROL_CLASS_NAME, "w-full")}
                   >
                     <SelectValue placeholder={t("chat:remoteHandoff_model")}>
@@ -592,7 +622,7 @@ function RemoteThreadHandoffDialog({
             </div>
           ) : null}
           {status ? (
-            <div className="flex items-start gap-2">
+            <div className="flex items-center gap-3">
               <p
                 role={status.tone === "error" ? "alert" : "status"}
                 className={cn(
@@ -607,60 +637,86 @@ function RemoteThreadHandoffDialog({
                 ) : null}
                 <span className="min-w-0">{status.text}</span>
               </p>
-              {canRefresh ? (
-                <Button
-                  variant="ghost"
-                  size="chip"
-                  className="shrink-0 text-muted-foreground hover:text-foreground"
-                  disabled={providers.isFetching || models.isFetching}
-                  onClick={() => void (refreshProviders ? providers.refetch() : models.refetch())}
-                >
-                  {t("chat:remoteHandoff_refreshOptions")}
-                </Button>
-              ) : null}
+              {statusAction}
             </div>
           ) : null}
         </DialogPanel>
-        <DialogFooter>
-          {record?.result || record?.rejected ? (
+        <DialogFooter className="px-5 pb-5">
+          <Button
+            variant="ghost"
+            shape="capsule"
+            className={dialogCapsuleSecondaryButtonClassName}
+            onClick={onClose}
+            disabled={busy}
+          >
+            {record ? t("chat:remoteHandoff_close") : t("common:form_cancel")}
+          </Button>
+          {record?.rejected ? (
             <Button
-              size="sm"
-              variant="ghost"
-              className="sm:me-auto"
+              variant="prominent"
+              className={dialogCapsulePrimaryButtonClassName}
               disabled={busy}
-              onClick={() => {
-                setFreshFrom(record.request.operationId);
-                setRecord(null);
-                setError(null);
-                setInstanceId(defaultModel ? resolveModelSelectionInstanceId(defaultModel) : null);
-                setModel(null);
-              }}
+              onClick={startNew}
             >
               {t("chat:remoteHandoff_startNew")}
             </Button>
-          ) : null}
-          <Button size="sm" variant="outline" onClick={onClose} disabled={busy}>
-            {record ? t("chat:remoteHandoff_close") : t("common:form_cancel")}
-          </Button>
-          {!record?.rejected ? (
+          ) : (
             <Button
-              size="sm"
+              variant="prominent"
+              className={dialogCapsulePrimaryButtonClassName}
               disabled={busy || !canSend || Boolean(initial.error)}
               onClick={() => void run()}
             >
-              {busy
-                ? record?.result
-                  ? t("chat:remoteHandoff_opening")
-                  : t("chat:remoteHandoff_sendingAction")
-                : record?.result
-                  ? t("chat:remoteHandoff_open")
-                  : record
-                    ? t("chat:remoteHandoff_retry")
-                    : t("chat:remoteHandoff_confirm")}
+              {busy ? <Spinner aria-hidden="true" role="presentation" className="size-4" /> : null}
+              {primaryLabel}
             </Button>
-          ) : null}
+          )}
         </DialogFooter>
       </DialogPopup>
     </Dialog>
+  );
+}
+
+/** One line of the handoff summary: a caption, then a title that wraps instead of truncating. */
+function HandoffSummaryRow({
+  caption,
+  icon,
+  title,
+  detail,
+  path,
+}: {
+  readonly caption: string;
+  readonly icon: ReactNode;
+  readonly title: string;
+  readonly detail: string;
+  readonly path?: string;
+}) {
+  return (
+    <div className={cn(PROJECT_FOLDER_ROW_CLASS_NAME, "items-start py-2.5")}>
+      <span className="w-12 shrink-0 text-ui-sm leading-snug text-muted-foreground">{caption}</span>
+      <span className="flex h-[1lh] shrink-0 items-center text-ui leading-snug" aria-hidden="true">
+        {icon}
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="wrap-break-word text-ui leading-snug text-foreground" dir="auto">
+          {title}
+        </span>
+        <span
+          className="line-clamp-2 wrap-break-word text-ui-sm leading-snug text-muted-foreground"
+          dir="auto"
+          title={detail}
+        >
+          {detail}
+        </span>
+        {path ? (
+          <span
+            className="wrap-anywhere text-ui-xs leading-snug text-[var(--color-text-foreground-tertiary)]"
+            dir="auto"
+          >
+            {path}
+          </span>
+        ) : null}
+      </span>
+    </div>
   );
 }
