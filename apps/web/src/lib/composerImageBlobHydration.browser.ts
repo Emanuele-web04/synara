@@ -56,7 +56,7 @@ afterAll(async () => {
   indexedDB.deleteDatabase(executionKey("synara-composer-images"));
 });
 
-it("restores a blob-backed draft image and forgets one whose bytes are gone", async () => {
+it("restores the available draft image and keeps the reference for missing bytes", async () => {
   const blobKey = await storeBlob("img-1", imageFile([1, 2, 3]));
   useComposerDraftStore.setState({
     draftsByThreadId: {
@@ -85,10 +85,67 @@ it("restores a blob-backed draft image and forgets one whose bytes are gone", as
 
   await expect
     .poll(() => useComposerDraftStore.getState().draftsByThreadId[threadId]?.persistedAttachments)
-    .toEqual([expect.objectContaining({ id: "img-1" })]);
+    .toEqual([
+      expect.objectContaining({ id: "img-1" }),
+      expect.objectContaining({ id: "img-gone" }),
+    ]);
   const [restored] = useComposerDraftStore.getState().draftsByThreadId[threadId]!.images;
   expect(restored?.id).toBe("img-1");
   expect(new Uint8Array(await restored!.file.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]));
+});
+
+it("retains a temporarily unreadable image across attachment edits and does not resurrect a removal", async () => {
+  const blobKey = await storeBlob("pending", imageFile([41, 42]));
+  const pending = {
+    id: "pending",
+    name: "pending.png",
+    mimeType: "image/png",
+    sizeBytes: 2,
+    blobKey,
+  };
+  const draft = useComposerDraftStore.getState;
+  useComposerDraftStore.setState({
+    draftsByThreadId: {
+      [threadId]: { ...createEmptyThreadDraft(), persistedAttachments: [pending] },
+    },
+  });
+  const restore = () =>
+    hydratePersistedComposerImageBlobs({
+      include: () => true,
+      resolveSource: async () => undefined,
+      isDisposed: notDisposed,
+      label: "test",
+    });
+  const open = vi.spyOn(indexedDB, "open").mockImplementationOnce(() => {
+    throw new DOMException("Temporary storage read failure", "UnknownError");
+  });
+  try {
+    await restore();
+  } finally {
+    open.mockRestore();
+  }
+  expect(draft().draftsByThreadId[threadId]?.images).toEqual([]);
+
+  const other = makeImage({ id: "another", previewUrl: "blob:another" });
+  draft().addImage(threadId, other);
+  const otherAttachment = {
+    id: other.id,
+    name: other.name,
+    mimeType: other.mimeType,
+    sizeBytes: other.sizeBytes,
+    dataUrl: "data:image/png;base64,QQ==",
+  };
+  await draft().syncPersistedAttachments(threadId, [pending, otherAttachment]);
+  expect(draft().draftsByThreadId[threadId]?.persistedAttachments).toContainEqual(pending);
+  await restore();
+  const recovered = draft().draftsByThreadId[threadId]?.images.find(
+    (image) => image.id === pending.id,
+  );
+  expect(new Uint8Array(await recovered!.file.arrayBuffer())).toEqual(new Uint8Array([41, 42]));
+
+  draft().removeImage(threadId, pending.id);
+  await draft().syncPersistedAttachments(threadId, [pending, otherAttachment]);
+  expect(draft().draftsByThreadId[threadId]?.persistedAttachments).toEqual([otherAttachment]);
 });
 
 it("restores every image of a reloaded draft while the open composer syncs its attachments", async () => {

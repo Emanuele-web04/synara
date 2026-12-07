@@ -19,11 +19,7 @@ import {
   type ComposerThreadDraftState,
   type QueuedComposerTurn,
 } from "./composerDraftDomain";
-import {
-  composerImageBlobHydrationInFlight,
-  deleteComposerImageBlob,
-  persistComposerImageBlob,
-} from "./lib/composerImageBlobStore";
+import { deleteComposerImageBlob, persistComposerImageBlob } from "./lib/composerImageBlobStore";
 import {
   normalizeComposerImageSource,
   toPersistedComposerImageSource,
@@ -434,6 +430,22 @@ interface ComposerAttachmentSlotView {
   readonly persistedAttachments: PersistedComposerImageAttachment[];
 }
 
+function ownedComposerAttachmentReferences(
+  view: ComposerAttachmentSlotView,
+  attachments: ReadonlyArray<PersistedComposerImageAttachment>,
+): PersistedComposerImageAttachment[] {
+  const liveIds = new Set(view.images.map((image) => image.id));
+  const persistedBlobKeys = new Map(
+    view.persistedAttachments.map((attachment) => [attachment.id, attachment.blobKey]),
+  );
+  return attachments.filter(
+    (attachment) =>
+      liveIds.has(attachment.id) ||
+      (attachment.blobKey !== undefined &&
+        persistedBlobKeys.get(attachment.id) === attachment.blobKey),
+  );
+}
+
 interface ComposerAttachmentSlot {
   readonly key: string;
   readonly read: (draft: ComposerThreadDraftState) => ComposerAttachmentSlotView | null;
@@ -521,14 +533,7 @@ function verifyPersistedAttachmentsForSlot(
     const view = slot.read(current);
     if (!view) return null;
     draftPresent = true;
-    const imageIdSet = new Set(view.images.map((image) => image.id));
-    // An entry restored after a reload has no image until its bytes are read back.
-    const retainedAttachments = attachments.filter(
-      (attachment) =>
-        imageIdSet.has(attachment.id) ||
-        (attachment.blobKey !== undefined &&
-          composerImageBlobHydrationInFlight.has(attachment.blobKey)),
-    );
+    const retainedAttachments = ownedComposerAttachmentReferences(view, attachments);
     retainedAttachmentIds = new Set(retainedAttachments.map((attachment) => attachment.id));
     const persistedAttachments = persistedIdsRead.available
       ? retainedAttachments.filter((attachment) => persistedIdSet.has(attachment.id))
@@ -590,14 +595,17 @@ export function syncPersistedAttachmentsForSlot(
     // attempted attachments in the persisted snapshot, even while an earlier
     // sync for this thread is still verifying.
     const currentDraft = get().draftsByThreadId[threadId];
-    const previousAttachments = currentDraft
-      ? (slot.read(currentDraft)?.persistedAttachments ?? [])
+    const currentView = currentDraft ? slot.read(currentDraft) : null;
+    // Filter stale sync results before staging. An explicitly removed image
+    // must not be reintroduced when an earlier IndexedDB write finishes.
+    const stagedAttachments = currentView
+      ? ownedComposerAttachmentReferences(currentView, attachments)
       : [];
     const supersededBlobAttachments = findSupersededComposerImageBlobAttachments(
-      previousAttachments,
-      attachments,
+      currentView?.persistedAttachments ?? [],
+      stagedAttachments,
     );
-    const attachmentIdSet = new Set(attachments.map((attachment) => attachment.id));
+    const attachmentIdSet = new Set(stagedAttachments.map((attachment) => attachment.id));
     set((state) => {
       const current = state.draftsByThreadId[threadId];
       const view = current ? slot.read(current) : null;
@@ -605,7 +613,7 @@ export function syncPersistedAttachmentsForSlot(
         return state;
       }
       const nextDraft = slot.write(current, {
-        persistedAttachments: attachments,
+        persistedAttachments: stagedAttachments,
         nonPersistedImageIds: slot.stageNonPersistedImageIds(view, attachmentIdSet),
       });
       const nextDraftsByThreadId = { ...state.draftsByThreadId };

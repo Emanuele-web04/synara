@@ -26,7 +26,6 @@ interface ComposerImageBlobHydrationTarget {
   images: ReadonlyArray<ComposerImageAttachment>;
   hasAttachment: (attachmentId: string) => boolean;
   addImage: (image: ComposerImageAttachment) => void;
-  removeAttachment: (attachmentId: string) => Promise<unknown>;
 }
 
 /** The live draft and, while prompt history is browsed, its saved snapshot. */
@@ -45,14 +44,6 @@ function hydrationTargetsForDraft(
             (attachment) => attachment.id === attachmentId,
           ) ?? false,
       addImage: (image) => useComposerDraftStore.getState().addImage(threadId, image),
-      removeAttachment: (attachmentId) => {
-        const latestAttachments =
-          useComposerDraftStore.getState().draftsByThreadId[threadId]?.persistedAttachments ?? [];
-        return useComposerDraftStore.getState().syncPersistedAttachments(
-          threadId,
-          latestAttachments.filter((attachment) => attachment.id !== attachmentId),
-        );
-      },
     },
   ];
   if (draft.promptHistorySavedDraft) {
@@ -67,15 +58,6 @@ function hydrationTargetsForDraft(
           ) ?? false,
       addImage: (image) =>
         useComposerDraftStore.getState().addPromptHistorySavedDraftImage(threadId, image),
-      removeAttachment: (attachmentId) => {
-        const latestAttachments =
-          useComposerDraftStore.getState().draftsByThreadId[threadId]?.promptHistorySavedDraft
-            ?.persistedAttachments ?? [];
-        return useComposerDraftStore.getState().syncPromptHistorySavedDraftPersistedAttachments(
-          threadId,
-          latestAttachments.filter((attachment) => attachment.id !== attachmentId),
-        );
-      },
     });
   }
   return targets;
@@ -83,8 +65,8 @@ function hydrationTargetsForDraft(
 
 /**
  * Restores blob-backed draft images (live draft and prompt-history snapshot)
- * that `include` selects. An entry whose bytes are gone is removed from the
- * draft instead of being kept as an image that can never be sent.
+ * that `include` selects. Keep unavailable references so the existing remove
+ * control can let the user decide what to send.
  */
 export async function hydratePersistedComposerImageBlobs(input: {
   include: (attachment: PersistedComposerImageAttachment) => boolean;
@@ -129,12 +111,7 @@ export async function hydratePersistedComposerImageBlobs(input: {
           readComposerImageBlob(blobKey),
           input.resolveSource(attachment),
         ]);
-        if (!file) {
-          composerImageBlobHydrationInFlight.delete(blobKey);
-          await target.removeAttachment(attachment.id);
-          continue;
-        }
-        if (input.isDisposed() || !target.hasAttachment(attachment.id)) continue;
+        if (!file || input.isDisposed() || !target.hasAttachment(attachment.id)) continue;
         target.addImage({
           type: "image",
           id: attachment.id,
