@@ -16056,6 +16056,99 @@ describe("ChatView transcript geometry (full app)", () => {
     }
   });
 
+  it("reveals a transcript that needs no initial scroll on the first frame after it mounts", async () => {
+    onTestFinished(skipReactDevOwnerStacks());
+    useOpenThreadTabsStore.setState({ threadIds: [] });
+    const base = createSnapshotForTargetUser({
+      targetMessageId: MessageId.makeUnsafe("short-transcript-reveal"),
+      targetText: "Short transcript reveal conversation",
+    });
+    // One exchange fits the viewport, so the list's end target is the offset it mounts at.
+    const source = { ...base.threads[0]!, messages: base.threads[0]!.messages.slice(0, 2) };
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: {
+        ...base,
+        threads: [
+          source,
+          {
+            ...source,
+            id: OTHER_THREAD_ID,
+            title: "Other tab",
+            session: source.session ? { ...source.session, threadId: OTHER_THREAD_ID } : null,
+            messages: source.messages.map((message) =>
+              Object.assign({}, message, { id: MessageId.makeUnsafe(`other-${message.id}`) }),
+            ),
+          },
+        ],
+      },
+    });
+    let frameCount = 0;
+    let frameHandle = window.requestAnimationFrame(function countFrame() {
+      frameCount += 1;
+      frameHandle = window.requestAnimationFrame(countFrame);
+    });
+    try {
+      useOpenThreadTabsStore.setState({ threadIds: [THREAD_ID, OTHER_THREAD_ID] });
+      await waitForLayout();
+      const hiddenFrames: number[] = [];
+      for (let index = 0; index < 5; index += 1) {
+        const toSecond = index % 2 === 0;
+        const targetId = toSecond ? OTHER_THREAD_ID : THREAD_ID;
+        const rowSelector = `[data-assistant-message-id="${toSecond ? "other-" : ""}msg-assistant-0"]`;
+        const tabButtons = document.querySelectorAll<HTMLButtonElement>(
+          'nav[aria-label="Open threads"] [data-surface-tab] > button:not([aria-label])',
+        );
+        let mountedAtFrame: number | null = null;
+        let revealedAtFrame: number | null = null;
+        let rowTopAtReveal: number | null = null;
+        const observer = new MutationObserver(() => {
+          if (mounted.router.state.location.pathname !== `/${targetId}`) return;
+          const scrollContainer = document.querySelector<HTMLElement>(
+            '[data-chat-scroll-container="true"]',
+          );
+          const row = scrollContainer?.querySelector<HTMLElement>(rowSelector);
+          if (!scrollContainer || !row) return;
+          mountedAtFrame ??= frameCount;
+          if (revealedAtFrame === null && isTranscriptContentVisible(scrollContainer)) {
+            revealedAtFrame = frameCount;
+            rowTopAtReveal = row.getBoundingClientRect().top;
+          }
+        });
+        observer.observe(document.body, {
+          subtree: true,
+          childList: true,
+          attributes: true,
+          attributeFilter: ["style"],
+        });
+        tabButtons[toSecond ? 1 : 0]!.click();
+        await vi.waitFor(() => expect(revealedAtFrame).not.toBeNull(), {
+          timeout: 5_000,
+          interval: 16,
+        });
+        observer.disconnect();
+        await waitForLayout();
+        // Revealing early must not expose a row that is still about to move.
+        expect(
+          Math.abs(
+            document.querySelector(rowSelector)!.getBoundingClientRect().top - rowTopAtReveal!,
+          ),
+        ).toBeLessThanOrEqual(1);
+        hiddenFrames.push(revealedAtFrame! - mountedAtFrame!);
+      }
+      // The list keeps its rows hidden until its initial scroll counts as finished, and on
+      // the web waits one more frame for the scrolled position to paint. Here nothing
+      // scrolls, so the @legendapp/list patch skips that wait: one frame, against two
+      // without it. The median keeps one slow frame on a busy worker from deciding.
+      const median = hiddenFrames.toSorted((left, right) => left - right)[2]!;
+      expect(median, JSON.stringify(hiddenFrames)).toBeLessThanOrEqual(1);
+    } finally {
+      window.cancelAnimationFrame(frameHandle);
+      await mounted.cleanup();
+      useOpenThreadTabsStore.setState({ threadIds: [] });
+    }
+  });
+
   it("preserves a home-chat draft when the chat.newChat shortcut is reused after a thread switch", async () => {
     const mounted = await mountChatView({
       viewport: DEFAULT_VIEWPORT,
