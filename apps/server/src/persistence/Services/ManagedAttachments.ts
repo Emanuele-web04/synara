@@ -48,6 +48,7 @@ export interface ManagedAttachmentBlob {
   readonly mimeType: string;
   readonly reservedBytes: number;
   readonly sizeBytes: number | null;
+  readonly thumbnailBytes: number;
   readonly sha256: string | null;
   readonly relativePath: string;
   readonly state: ManagedAttachmentState;
@@ -159,6 +160,15 @@ export interface ManagedAttachmentRepositoryShape {
     readonly ownerId: string;
     readonly now: string;
   }) => Effect.Effect<Option.Option<ManagedAttachmentBlob>, PersistenceSqlError>;
+  /** Changes the thumbnail charge for an owned image while keeping both storage limits atomic. */
+  readonly setThumbnailBytes: (input: {
+    readonly attachmentId: string;
+    readonly ownerThreadId: string;
+    readonly ownerKind: string;
+    readonly ownerId: string;
+    readonly now: string;
+    readonly bytes: number;
+  }) => Effect.Effect<boolean, PersistenceSqlError>;
   readonly findClaimedById: (input: {
     readonly attachmentId: string;
   }) => Effect.Effect<Option.Option<ManagedAttachmentBlob>, PersistenceSqlError>;

@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { Effect, Layer, Option } from "effect";
+import { Deferred, Effect, Fiber, Layer } from "effect";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { LOCAL_LOOPBACK_ATTACHMENT_PRINCIPAL } from "./managedAttachmentPrincipal";
@@ -14,27 +14,16 @@ import {
   managedAttachmentThumbnailPath,
   persistManagedAttachmentThumbnail,
   readManagedAttachmentThumbnail,
-  sniffAttachmentThumbnailMimeType,
 } from "./managedAttachmentThumbnails";
-import { ManagedAttachmentRepositoryLive } from "./persistence/Layers/ManagedAttachments";
+import { makeManagedAttachmentRepositoryLive } from "./persistence/Layers/ManagedAttachments";
 import { SqlitePersistenceMemory } from "./persistence/Layers/Sqlite";
 import {
+  DEFAULT_MANAGED_ATTACHMENT_LIMITS,
   ManagedAttachmentRepository,
   type ManagedAttachmentRepositoryShape,
 } from "./persistence/Services/ManagedAttachments";
 
-const WEBP = Uint8Array.from([
-  ...Buffer.from("RIFF"),
-  0x10,
-  0,
-  0,
-  0,
-  ...Buffer.from("WEBPVP8 "),
-  1,
-  2,
-  3,
-  4,
-]);
+const WEBP = Buffer.from("UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA", "base64");
 const threadId = "thread-thumbnails";
 const temporaryRoots: string[] = [];
 
@@ -85,13 +74,17 @@ function uploadAttachment(input: {
 
 function runWithRepository<A, E>(
   program: (repository: ManagedAttachmentRepositoryShape) => Effect.Effect<A, E>,
+  homeBytes = DEFAULT_MANAGED_ATTACHMENT_LIMITS.homeBytes,
 ): Promise<A> {
   return Effect.runPromise(
     Effect.gen(function* () {
       return yield* program(yield* ManagedAttachmentRepository);
     }).pipe(
       Effect.provide(
-        ManagedAttachmentRepositoryLive.pipe(Layer.provideMerge(SqlitePersistenceMemory)),
+        makeManagedAttachmentRepositoryLive({
+          ...DEFAULT_MANAGED_ATTACHMENT_LIMITS,
+          homeBytes,
+        }).pipe(Layer.provideMerge(SqlitePersistenceMemory)),
       ),
     ),
   );
@@ -147,7 +140,10 @@ describe("managed attachment thumbnails", () => {
             Effect.flip,
             Effect.map((error) => (error as { readonly status?: number }).status),
           );
+        const tooWide = Buffer.from(WEBP);
+        tooWide.writeUInt16LE(1025, 26);
         return {
+          tooWide: yield* attempt({ attachmentId: image.attachmentId, bytes: tooWide }),
           otherPrincipal: yield* attempt({ attachmentId: image.attachmentId, ownerId: "other" }),
           otherThread: yield* attempt({ attachmentId: image.attachmentId, threadId: "other" }),
           fileAttachment: yield* attempt({ attachmentId: file.attachmentId }),
@@ -170,53 +166,121 @@ describe("managed attachment thumbnails", () => {
       fileAttachment: 404,
       notAnImage: 415,
       tooLarge: 413,
+      tooWide: 415,
     });
     expect(await readManagedAttachmentThumbnail(failures.imageContentPath)).toBeNull();
   });
 
-  it("removes a thumbnail whose image was deleted while it was being written", async () => {
+  it("finishes thumbnail cleanup even when the upload is interrupted during deletion", async () => {
     const attachmentsDir = await makeAttachmentsDir();
     const outcome = await runWithRepository((repository) =>
       Effect.gen(function* () {
         const uploaded = yield* uploadAttachment({ attachmentsDir, repository });
+        const rechecking = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
         let lookups = 0;
-        // The second ownership check runs after the write; cleanup got there first.
         const racingRepository: ManagedAttachmentRepositoryShape = {
           ...repository,
           findServerOwned: (input) =>
-            ++lookups === 1 ? repository.findServerOwned(input) : Effect.succeed(Option.none()),
+            ++lookups === 1
+              ? repository.findServerOwned(input)
+              : Deferred.succeed(rechecking, undefined).pipe(
+                  Effect.andThen(Deferred.await(resume)),
+                  Effect.andThen(repository.findServerOwned(input)),
+                ),
         };
-        const status = yield* persistManagedAttachmentThumbnail({
-          attachmentId: uploaded.attachmentId,
-          threadId,
-          bytes: WEBP,
-          attachmentsDir,
-          principal: LOCAL_LOOPBACK_ATTACHMENT_PRINCIPAL,
-          repository: racingRepository,
-        }).pipe(
-          Effect.flip,
-          Effect.map((error) => (error as { readonly status?: number }).status),
+        const writing = yield* Effect.forkChild(
+          persistManagedAttachmentThumbnail({
+            attachmentId: uploaded.attachmentId,
+            threadId,
+            bytes: WEBP,
+            attachmentsDir,
+            principal: LOCAL_LOOPBACK_ATTACHMENT_PRINCIPAL,
+            repository: racingRepository,
+          }),
         );
-        return { status, contentPath: uploaded.contentPath };
+        // A post-write ownership read has started, but has yet to see deletion.
+        yield* Deferred.await(rechecking);
+        yield* repository.markCleanupByIds({
+          attachmentIds: [uploaded.attachmentId],
+          ownerThreadId: threadId,
+          reason: "thread-deleted",
+          requestedAt: new Date().toISOString(),
+        });
+        yield* Fiber.interruptFork(writing);
+        yield* Deferred.succeed(resume, undefined);
+        yield* Fiber.await(writing);
+        return uploaded;
       }),
     );
 
-    expect(outcome.status).toBe(404);
     await expect(
       fs.stat(managedAttachmentThumbnailPath(outcome.contentPath)),
     ).rejects.toMatchObject({ code: "ENOENT" });
   });
 
-  it("recognizes only WebP, JPEG and PNG thumbnails", () => {
-    expect(sniffAttachmentThumbnailMimeType(WEBP)).toBe("image/webp");
-    expect(sniffAttachmentThumbnailMimeType(Uint8Array.from([0xff, 0xd8, 0xff, 0xe0]))).toBe(
-      "image/jpeg",
+  it("charges thumbnails to the home quota, including concurrent uploads and retries", async () => {
+    const attachmentsDir = await makeAttachmentsDir();
+    const result = await runWithRepository(
+      (repository) =>
+        Effect.gen(function* () {
+          const first = yield* uploadAttachment({ attachmentsDir, repository });
+          const second = yield* uploadAttachment({ attachmentsDir, repository });
+          const put = (attachmentId: string) =>
+            persistManagedAttachmentThumbnail({
+              attachmentId,
+              threadId,
+              bytes: WEBP,
+              attachmentsDir,
+              principal: LOCAL_LOOPBACK_ATTACHMENT_PRINCIPAL,
+              repository,
+            });
+          const sizes = yield* Effect.all(
+            [first, second].map((image) =>
+              put(image.attachmentId).pipe(
+                Effect.match({
+                  onFailure: (error) => (error as { readonly status?: number }).status,
+                  onSuccess: () => 204,
+                }),
+              ),
+            ),
+            { concurrency: 2 },
+          );
+          const winner = sizes[0] === 204 ? first : second;
+          yield* put(winner.attachmentId);
+          const usage = yield* repository.getUsage(LOCAL_LOOPBACK_ATTACHMENT_PRINCIPAL);
+          const originalRefused = yield* uploadAttachment({ attachmentsDir, repository }).pipe(
+            Effect.match({ onFailure: () => true, onSuccess: () => false }),
+          );
+          return { sizes, usage, originalRefused, contentPath: winner.contentPath };
+        }),
+      8 + WEBP.byteLength + 1,
     );
-    expect(
-      sniffAttachmentThumbnailMimeType(
-        Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-      ),
-    ).toBe("image/png");
-    expect(sniffAttachmentThumbnailMimeType(Buffer.from("GIF89a......"))).toBeNull();
+    expect(result.sizes.toSorted()).toEqual([204, 507]);
+    expect(result.usage.homeBytes).toBe(8 + WEBP.byteLength);
+    expect(result.originalRefused).toBe(true);
+    expect(await readManagedAttachmentThumbnail(result.contentPath)).not.toBeNull();
+  });
+
+  it("releases the reserved quota after a failed thumbnail write", async () => {
+    const attachmentsDir = await makeAttachmentsDir();
+    const result = await runWithRepository((repository) =>
+      Effect.gen(function* () {
+        const original = yield* uploadAttachment({ attachmentsDir, repository });
+        yield* Effect.promise(() => fs.rm(path.dirname(original.contentPath), { recursive: true }));
+        const error = yield* persistManagedAttachmentThumbnail({
+          attachmentId: original.attachmentId,
+          threadId,
+          bytes: WEBP,
+          attachmentsDir,
+          principal: LOCAL_LOOPBACK_ATTACHMENT_PRINCIPAL,
+          repository,
+        }).pipe(Effect.flip);
+        return { error, usage: yield* repository.getUsage(LOCAL_LOOPBACK_ATTACHMENT_PRINCIPAL) };
+      }),
+    );
+    expect(result.error).toMatchObject({ status: 500, code: "attachment_thumbnail_write_failed" });
+    expect(result.usage.homeBytes).toBe(4);
+    expect(await fs.readdir(path.join(attachmentsDir, ".staging"))).toEqual([]);
   });
 });

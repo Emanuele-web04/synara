@@ -840,12 +840,10 @@ describe("attachmentsEffectRouteLayer", () => {
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=",
       "base64",
     );
-    const thumbnail = Buffer.concat([
-      Buffer.from("RIFF"),
-      Buffer.from([0x10, 0, 0, 0]),
-      Buffer.from("WEBPVP8 "),
-      Buffer.from([1, 2, 3, 4]),
-    ]);
+    const thumbnail = Buffer.from(
+      "UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA",
+      "base64",
+    );
     await withEffectServer(config, attachmentsEffectRouteLayer, async (origin, repository) => {
       const threadId = "thumbnail-thread";
       const upload = () =>

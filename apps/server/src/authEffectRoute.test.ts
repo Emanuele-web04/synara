@@ -754,7 +754,7 @@ describe("binaryUploadEffectRouteLayer", () => {
           const stored = await fetch(thumbnailUrl, {
             method: "POST",
             headers: authorization,
-            body: Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10]),
+            body: Buffer.from("UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA", "base64"),
           });
           expect(stored.status).toBe(204);
           const objectFiles = fs
