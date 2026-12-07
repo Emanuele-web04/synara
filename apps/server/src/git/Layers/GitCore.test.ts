@@ -6240,6 +6240,25 @@ it.layer(TestLayer)("git integration", (it) => {
       }),
     );
 
+    it.effect("touches nothing when a later path would be refused", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* initRepoWithCommit(tmp);
+        const core = yield* GitCore;
+
+        yield* writeTextFile(path.join(tmp, "README.md"), "changed\n");
+        yield* Effect.promise(() => fs.mkdir(path.join(tmp, "nested")));
+        yield* writeTextFile(path.join(tmp, "nested", "f"), "untracked\n");
+
+        const failed = yield* Effect.exit(core.discardFiles(tmp, ["README.md", "nested"]));
+
+        expect(Exit.isFailure(failed)).toBe(true);
+        // The untracked-directory refusal happens while planning, before anything is
+        // restored, so the earlier file keeps its change instead of being half-discarded.
+        expect(yield* readTextFile(path.join(tmp, "README.md"))).toBe("changed\n");
+      }),
+    );
+
     it.effect("restores a file whose name looks like a glob", () =>
       Effect.gen(function* () {
         const tmp = yield* makeTmpDir();

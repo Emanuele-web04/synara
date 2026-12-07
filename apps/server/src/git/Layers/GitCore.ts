@@ -5511,6 +5511,15 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           );
         }
 
+        type DiscardStep = {
+          readonly operation: string;
+          readonly args: ReadonlyArray<string>;
+        };
+        const plannedDiscards: Array<{
+          readonly filePath: string;
+          readonly steps: ReadonlyArray<DiscardStep>;
+        }> = [];
+
         for (const filePath of discardPaths) {
           // Match each path literally so a name like `[id].tsx` is not a glob.
           const literal = `:(literal)${filePath}`;
@@ -5617,7 +5626,10 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
                 ),
               );
             }
-            yield* runGit("GitCore.discardFiles.restoreSubmodule", cwd, restoreArgs);
+            plannedDiscards.push({
+              filePath,
+              steps: [{ operation: "GitCore.discardFiles.restoreSubmodule", args: restoreArgs }],
+            });
             continue;
           }
 
@@ -5645,7 +5657,10 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
               );
             }
             // Restore both the index and the working tree to HEAD.
-            yield* runGit("GitCore.discardFiles.restore", cwd, restoreArgs);
+            plannedDiscards.push({
+              filePath,
+              steps: [{ operation: "GitCore.discardFiles.restore", args: restoreArgs }],
+            });
             continue;
           }
 
@@ -5664,41 +5679,42 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             // would delete the nested repository and its history, including
             // work that was never committed. `-f` also unstages a gitlink whose
             // checkout differs from the recorded commit.
-            yield* runGit(
-              "GitCore.discardFiles.unstageNewFile",
-              cwd,
-              headExists
-                ? ["reset", "-q", "HEAD", "--", literal]
-                : ["rm", "--cached", "-q", "-f", "--", literal],
-            );
+            plannedDiscards.push({
+              filePath,
+              steps: [
+                {
+                  operation: "GitCore.discardFiles.unstageNewFile",
+                  args: headExists
+                    ? ["reset", "-q", "HEAD", "--", literal]
+                    : ["rm", "--cached", "-q", "-f", "--", literal],
+                },
+              ],
+            });
             continue;
           }
 
           if (exactIndexMode !== undefined) {
             // A path that only exists in the index was added; unstage it first so
             // the working-tree copy is untracked, then remove that copy.
-            yield* runGit(
-              "GitCore.discardFiles.unstageNewFile",
-              cwd,
-              headExists
-                ? ["reset", "-q", "HEAD", "--", literal]
-                : ["rm", "--cached", "-q", "-f", "--", literal],
-            );
+            const unstageArgs = headExists
+              ? ["reset", "-q", "HEAD", "--", literal]
+              : ["rm", "--cached", "-q", "-f", "--", literal];
             // An index-only blob is untracked after the reset. A directory or a
             // blocking parent file holds content the index never tracked, so
             // leave it in place instead of cleaning it away. `-x` also removes a
             // path the user force-added while an ignore rule matches it; the
             // explicit literal pathspec restricts the clean to the selected path.
             const entryKind = yield* readEntryKind(filePath);
-            if (entryKind === "directory" || entryKind === "blocked") continue;
-            yield* runGit("GitCore.discardFiles.removeUntracked", cwd, [
-              "clean",
-              "-q",
-              "-f",
-              "-x",
-              "--",
-              literal,
-            ]);
+            const steps: DiscardStep[] = [
+              { operation: "GitCore.discardFiles.unstageNewFile", args: unstageArgs },
+            ];
+            if (entryKind !== "directory" && entryKind !== "blocked") {
+              steps.push({
+                operation: "GitCore.discardFiles.removeUntracked",
+                args: ["clean", "-q", "-f", "-x", "--", literal],
+              });
+            }
+            plannedDiscards.push({ filePath, steps });
             continue;
           }
 
@@ -5719,14 +5735,24 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           // A plain untracked entry cannot hold a nested repository, so one `-f`
           // removes it. `-x` also removes a path the user selected while an
           // ignore rule matches it.
-          yield* runGit("GitCore.discardFiles.removeUntracked", cwd, [
-            "clean",
-            "-q",
-            "-f",
-            "-x",
-            "--",
-            literal,
-          ]);
+          plannedDiscards.push({
+            filePath,
+            steps: [
+              {
+                operation: "GitCore.discardFiles.removeUntracked",
+                args: ["clean", "-q", "-f", "-x", "--", literal],
+              },
+            ],
+          });
+        }
+
+        // Every guard above only reads. Nothing is touched until the whole selection has
+        // passed them, so a refusal on a later path cannot leave the earlier paths
+        // half-discarded with no way back.
+        for (const { steps } of plannedDiscards) {
+          for (const step of steps) {
+            yield* runGit(step.operation, cwd, step.args);
+          }
         }
       });
 
