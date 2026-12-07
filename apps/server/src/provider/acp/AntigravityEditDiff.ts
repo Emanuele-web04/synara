@@ -19,6 +19,7 @@ import { isPathInside } from "@synara/shared/pathContainment";
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
 import { Effect, type FileSystem } from "effect";
 
+import { readAuthorizedFileBytes } from "../../workspace/readAuthorizedFileBytes.ts";
 import type { AcpToolCallState } from "./AcpRuntimeModel.ts";
 
 const EDIT_TOOL_NAMES: ReadonlySet<string> = new Set(["edit_file", "write_file"]);
@@ -71,18 +72,19 @@ export const readAntigravityEditedFile = (
   workspaceRoots: ReadonlyArray<string>,
 ): Effect.Effect<string | undefined> =>
   Effect.gen(function* () {
-    const realFile = yield* fileSystem.realPath(path);
-    const realRoots = yield* Effect.forEach(workspaceRoots, (root) =>
-      fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => undefined)),
-    );
-    if (!realRoots.some((root) => root !== undefined && isPathInside(root, realFile))) {
-      return undefined;
+    if (!isAbsolute(path)) return undefined;
+    for (const root of workspaceRoots) {
+      const realRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => undefined));
+      if (realRoot === undefined || (!isPathInside(root, path) && !isPathInside(realRoot, path))) {
+        continue;
+      }
+      const bytes = yield* Effect.tryPromise(() =>
+        readAuthorizedFileBytes(path, root, [realRoot], MAX_EDIT_FILE_CHARS, { allowEmpty: true }),
+      ).pipe(Effect.orElseSucceed(() => null));
+      if (bytes !== null) return bytes.toString("utf8");
     }
-    const info = yield* fileSystem.stat(realFile);
-    return info.type === "File" && Number(info.size) <= MAX_EDIT_FILE_CHARS
-      ? yield* fileSystem.readFileString(realFile)
-      : undefined;
-  }).pipe(Effect.orElseSucceed(() => undefined));
+    return undefined;
+  });
 
 function readDiffEntries(content: unknown): AcpDiffEntry[] {
   if (!Array.isArray(content)) return [];

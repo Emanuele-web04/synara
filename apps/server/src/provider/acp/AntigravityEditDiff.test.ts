@@ -386,6 +386,16 @@ describe("readAntigravityEditedFile", () => {
     expect(await read(join(dir!, "missing.ts"), [dir!])).toBeUndefined();
   });
 
+  it("preserves empty files and refuses text larger than one MiB", async () => {
+    const empty = join(dir!, "empty.txt");
+    writeFileSync(empty, "");
+    expect(await read(empty, [dir!])).toBe("");
+
+    const overLimit = join(dir!, "oversize.txt");
+    writeFileSync(overLimit, Buffer.alloc(1024 * 1024 + 1));
+    expect(await read(overLimit, [dir!])).toBeUndefined();
+  });
+
   it("reads only inside the session's folders, after resolving symlinks", async () => {
     const secret = join(outside!, "secret.txt");
     writeFileSync(secret, "not for the transcript\n");
