@@ -756,7 +756,10 @@ OpenCode's `task` tool creates a child session per subagent. Synara routes that 
 child thread, so it appears in the Environment panel's **Subagents** row and the right-dock list
 whether it ran in the foreground or the background, instead of being listed as a background command.
 The child thread's brief, streamed reply, tool rows and turn outcome arrive on that thread; stopping
-the parent session aborts its child sessions too.
+the parent session aborts its child sessions too. A subagent that keeps running after its launching
+call returns is reported as a live task (and keeps the runtime alive) on both the V2 and the legacy
+tool-event streams. When the OpenCode server exits or the runtime is stopped, its live tasks are
+retired as stopped or failed rather than left running, so no row outlives the work it described.
 
 ### Claude turn plan
 
