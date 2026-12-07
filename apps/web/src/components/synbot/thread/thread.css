@@ -273,7 +273,8 @@
   white-space: nowrap;
 }
 /* "New" before the first row added since the chat was last read (MessageList's NewDivider):
-   the unread dot's blue; its hairlines take the same blue, fainter. */
+   the theme accent, as the unread dot (orange in the default theme); its hairlines take the
+   same accent, fainter. */
 .hb .separator--new {
   color: var(--color-text-accent);
 }
