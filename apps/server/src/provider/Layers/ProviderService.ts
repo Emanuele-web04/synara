@@ -241,6 +241,7 @@ const ProviderRollbackConversationInput = Schema.Struct({
 const ClearSessionResumeCursorInput = Schema.Struct({
   threadId: ThreadId,
   preserveActiveRuntime: Schema.optional(Schema.Boolean),
+  priorTranscriptBootstrapPending: Schema.optional(Schema.Boolean),
 });
 
 const CompletePriorTranscriptBootstrapInput = Schema.Struct({
@@ -5728,6 +5729,9 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 runtimePayload: {
                   ...runtimePayloadRecord(binding.runtimePayload),
                   ...(preserveActive ? {} : { activeTurnId: null }),
+                  ...(input.priorTranscriptBootstrapPending === true
+                    ? { [PRIOR_TRANSCRIPT_BOOTSTRAP_PENDING]: true }
+                    : {}),
                   continuationResetRequested: true,
                   lifecycleGeneration: effectiveGeneration,
                 },
@@ -5900,9 +5904,13 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             });
             if (routed.adapter.capabilities.conversationRollback === "restart-session") {
               // Some provider protocols can resume but cannot rewind. Clear their
-              // native cursor so edit-and-resend cannot continue from stale history;
-              // ProviderCommandReactor bootstraps the retained transcript next turn.
-              yield* clearSessionResumeCursor({ threadId: input.threadId });
+              // native cursor so edit-and-resend or checkpoint revert cannot
+              // continue from stale history, and persist the bootstrap flag so
+              // the next session start injects the retained transcript context.
+              yield* clearSessionResumeCursor({
+                threadId: input.threadId,
+                priorTranscriptBootstrapPending: true,
+              });
             } else {
               const active = routed.isActive
                 ? routed

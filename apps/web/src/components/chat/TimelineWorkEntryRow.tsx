@@ -915,7 +915,7 @@ export const TimelineWorkEntryRow = memo(function TimelineWorkEntryRow(props: {
       (workEntry.liveActivity && !canOpenReadFile),
     );
   const openReadFile = readFilePath
-    ? () => openWorkspaceFileReference(opener, readFilePath)
+    ? () => void openWorkspaceFileReference(opener, readFilePath)
     : undefined;
   const prefetchReadFile =
     readFilePath && opener?.prefetchFile ? () => opener.prefetchFile?.(readFilePath) : undefined;

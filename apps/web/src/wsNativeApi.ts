@@ -681,6 +681,7 @@ export function createWsNativeApi(): NativeApi {
         executionRequest(WS_METHODS.projectsResolveWorkspaceFileReferences, input),
       resolveOutOfRootFileReference: (input) =>
         executionRequest(WS_METHODS.projectsResolveOutOfRootFileReference, input),
+      resolveEntry: (input) => executionRequest(WS_METHODS.projectsResolveEntry, input),
       createLocalFilePreviewGrant: (input) =>
         executionRequest(WS_METHODS.projectsCreateLocalFilePreviewGrant, input),
       writeFile: (input) => executionRequest(WS_METHODS.projectsWriteFile, input),

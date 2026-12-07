@@ -204,6 +204,7 @@ import {
   ProjectPrewarmSearchIndexInput,
   ProjectResolveWorkspaceFileReferencesInput,
   ProjectResolveOutOfRootFileReferenceInput,
+  ProjectResolveEntryInput,
   ProjectRunDevServerInput,
   ProjectSearchEntriesInput,
   ProjectSearchContentInput,
@@ -347,6 +348,7 @@ export const WS_METHODS = {
   projectsSubscribeFileChange: "projects.subscribeFileChange",
   projectsResolveWorkspaceFileReferences: "projects.resolveWorkspaceFileReferences",
   projectsResolveOutOfRootFileReference: "projects.resolveOutOfRootFileReference",
+  projectsResolveEntry: "projects.resolveEntry",
   projectsCreateLocalFilePreviewGrant: "projects.createLocalFilePreviewGrant",
   projectsWriteFile: "projects.writeFile",
   projectsRunDevServer: "projects.runDevServer",
@@ -708,6 +710,7 @@ const WebSocketRequestBody = Schema.Union([
     WS_METHODS.projectsResolveOutOfRootFileReference,
     ProjectResolveOutOfRootFileReferenceInput,
   ),
+  tagRequestBody(WS_METHODS.projectsResolveEntry, ProjectResolveEntryInput),
   tagRequestBody(
     WS_METHODS.projectsCreateLocalFilePreviewGrant,
     ProjectCreateLocalFilePreviewGrantInput,

@@ -547,6 +547,9 @@ export const AppSettingsSchema = Schema.Struct({
   // Reasoning effort as rising bars beside the composer's model trigger; scrolling over
   // them or clicking a bar changes it. Saved settings without the key read as on.
   composerEffortBars: Schema.Boolean.pipe(withDefaults(() => true)),
+  // The effort's name ("High") beside the model. Settings › Chats offers bars, name or
+  // both; off only applies while the bars are shown, so the effort never disappears.
+  composerEffortLabel: Schema.Boolean.pipe(withDefaults(() => true)),
   // After a turn settles, show one predicted next message as ghost text in the
   // empty composer (Tab inserts it as a draft).
   showComposerSuggestions: Schema.Boolean.pipe(withDefaults(() => true)),

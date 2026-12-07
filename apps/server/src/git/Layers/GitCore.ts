@@ -3385,14 +3385,12 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
 
         const branchMetadata = yield* Effect.all(
           [
-            executeGit(
-              "GitCore.listBranches.defaultRef",
-              input.cwd,
-              ["symbolic-ref", "refs/remotes/origin/HEAD"],
-              {
-                timeoutMs: 5_000,
-                allowNonZeroExit: true,
-              },
+            // Same lookup as git status: origin, else another configured remote.
+            resolvePrimaryRemoteName(input.cwd).pipe(
+              Effect.flatMap((primaryRemoteName) =>
+                resolveDefaultBranchName(input.cwd, primaryRemoteName),
+              ),
+              Effect.catch(() => Effect.succeed(null)),
             ),
             executeGit(
               "GitCore.listBranches.worktreeList",
@@ -3415,7 +3413,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         }
 
         const [
-          defaultRef,
+          defaultBranch,
           worktreeList,
           remoteBranchResult,
           remoteNamesResult,
@@ -3437,11 +3435,6 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             `GitCore.listBranches: remote name lookup returned code ${remoteNamesResult.code} for ${input.cwd}: ${remoteNamesResult.stderr.trim()}. Falling back to an empty remote name list.`,
           );
         }
-
-        const defaultBranch =
-          defaultRef.code === 0
-            ? defaultRef.stdout.trim().replace(/^refs\/remotes\/origin\//, "")
-            : null;
 
         const worktreeMap = new Map<string, string>();
         if (worktreeList.code === 0) {

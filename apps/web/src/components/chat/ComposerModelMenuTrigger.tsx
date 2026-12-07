@@ -24,7 +24,6 @@ import {
 } from "./composerPickerStyles";
 import { getProviderIconClassName } from "./ProviderModelPicker";
 import { useTranslation } from "~/i18n";
-import type { ComposerOrderedEffortLadder } from "./composerTraits";
 
 // Effort and context window ("High", "1M") share one muted tone after the model name.
 const TRIGGER_TRAIT_LABEL_CLASS_NAME = cn("shrink-0", COMPOSER_MUTED_ACCENT_TEXT_CLASS_NAME);
@@ -41,7 +40,7 @@ export function ComposerModelMenuTrigger(props: {
   accountAccentColor?: string | undefined;
   modelLabel: string;
   statusLabel: string | null;
-  effortLevels?: ComposerOrderedEffortLadder["levels"] | undefined;
+  hasTrailingEffortBars?: boolean | undefined;
   contextWindowLabel?: string | null | undefined;
   showsFastBadge: boolean;
   /** Codex Ultrafast is on; its stacked bolt replaces the Fast badge. */
@@ -69,7 +68,6 @@ export function ComposerModelMenuTrigger(props: {
   const liveLabel = {
     modelLabel: props.modelLabel,
     statusLabel: props.statusLabel,
-    effortLevels: props.effortLevels,
     contextWindowLabel: props.contextWindowLabel,
     showsFastBadge: props.showsFastBadge,
     showsUltrafastBadge: props.showsUltrafastBadge ?? false,
@@ -81,6 +79,12 @@ export function ComposerModelMenuTrigger(props: {
   // The label only plays its entry once it has actually been covered, never on mount.
   const [hasShownPlaceholder, setHasShownPlaceholder] = useState(false);
   if (freezesLabel && !hasShownPlaceholder) setHasShownPlaceholder(true);
+  // The effort name replays the label entry each time it changes, never on mount.
+  const [initialStatusLabel] = useState(label.statusLabel);
+  const [hasStatusLabelChanged, setHasStatusLabelChanged] = useState(false);
+  if (!hasStatusLabelChanged && label.statusLabel !== initialStatusLabel) {
+    setHasStatusLabelChanged(true);
+  }
   const ProviderIcon = PROVIDER_ICON_COMPONENT_BY_PROVIDER[props.provider];
   const hiddenTriggerTitle = [
     props.accountLabel,
@@ -96,6 +100,7 @@ export function ComposerModelMenuTrigger(props: {
       disabled={props.disabled ?? false}
       className={cn(
         "min-w-0 max-w-full shrink justify-start gap-1.5 whitespace-nowrap px-2 sm:px-2.5 [&_svg]:mx-0",
+        props.hasTrailingEffortBars && "pe-1 sm:pe-1",
         COMPOSER_PICKER_TRIGGER_TEXT_CLASS_NAME,
         COMPOSER_TOOLBAR_CAPSULE_HOVER_CLASS_NAME,
       )}
@@ -154,19 +159,16 @@ export function ComposerModelMenuTrigger(props: {
             />
           ) : null}
           {label.statusLabel ? (
-            <span className={cn("grid", TRIGGER_TRAIT_LABEL_CLASS_NAME)}>
-              <span className="col-start-1 row-start-1 justify-self-start">
-                {label.statusLabel}
-              </span>
-              {/* Size the label to the widest effort so the bars stay under the wheel pointer. */}
-              {label.effortLevels?.map(({ value, label: effortLabel }) => (
-                <span
-                  key={value}
-                  aria-hidden="true"
-                  data-label={effortLabel}
-                  className="invisible col-start-1 row-start-1 before:content-[attr(data-label)]"
-                />
-              ))}
+            // The trigger's group is right-anchored, so a wider effort grows it leftward
+            // and the bars stay under a stationary wheel pointer without reserved width.
+            <span
+              key={label.statusLabel}
+              className={cn(
+                TRIGGER_TRAIT_LABEL_CLASS_NAME,
+                hasStatusLabelChanged && "composer-trigger-label-enter",
+              )}
+            >
+              {label.statusLabel}
             </span>
           ) : null}
           {label.contextWindowLabel ? (
