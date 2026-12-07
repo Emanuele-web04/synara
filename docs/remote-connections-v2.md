@@ -144,7 +144,7 @@ The invitation file is created exclusively with mode `0600`; its secret is not p
 
 Open the settled chat's menu, choose **Continue on another computer**, and select an existing
 destination project. The controller needs a verified connection to each computer involved.
-Choose **Open** after the destination confirms the transfer.
+Choose **Open destination chat** after the destination confirms the transfer.
 
 The owner CLI performs the same operation through the controller's configured home directory.
 Use the environment IDs from
@@ -168,9 +168,11 @@ destination can each be the controller or a connected computer, and must be diff
 The source chat and checkout stay in place. Synara installs the source commits and the staged,
 unstaged, and nonignored untracked changes in a new isolated worktree on the destination. It
 preserves file bytes, executable bits, deletions, and the staging boundary. The destination's
-primary checkout remains intact even when it has separate local changes. Both checkouts need a
-verifiable common Git ancestor. Symlinks, submodules, unresolved conflicts, sparse or partial
-checkouts, and Git packs above 32 MiB can block a transfer. Ignored files stay on their owner.
+primary checkout remains intact even when it has separate local changes. The destination offers
+up to 64 recent commits so the source can identify a common Git ancestor. Git packs can be up to
+32 MiB, with up to 50,000 paths and 512 MiB of file content per snapshot tree. Symlinks,
+submodules, unresolved conflicts, and sparse or partial checkouts can block a transfer.
+Ignored untracked files stay on their owner.
 
 The copied conversation retains its supported text history. Its next prompt starts a fresh
 approval-required provider session with bounded prior context. Finish the current turn and
