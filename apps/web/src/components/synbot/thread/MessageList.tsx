@@ -36,7 +36,6 @@ import { formatDayAwareTimestamp } from "~/timestampFormat";
 import type { ChatAttachment, ChatMessage } from "~/types";
 
 import { BotFace } from "../BotFace";
-import { Text } from "../kit/controls";
 import { useOpenTask } from "../synbotNav";
 import { bubbleInk } from "./bubbleInk";
 import { messageExtras, type ReplyView } from "./messageExtras";
@@ -61,6 +60,7 @@ import {
 import { MessageCopyButton } from "../../chat/MessageCopyButton";
 import { ThreadDetailHydrationState } from "../../chat/ThreadDetailHydrationState";
 import { ThreadErrorBanner } from "../../chat/ThreadErrorBanner";
+import { TranscriptDividerRule } from "../../chat/TranscriptDividerRule";
 import { UsageLimitPauseDivider } from "../../chat/UsageLimitPauseDivider";
 import { UserMessageCollapsibleText } from "../../chat/UserMessageCollapsibleText";
 import { WorkerMonitorNoticePill } from "../../chat/WorkerMonitorNoticePill";
@@ -355,8 +355,13 @@ const Row = memo(function Row({
   switch (row.kind) {
     case "separator":
       return (
+        // The day between the main chat's transcript hairlines.
         <div className="separator" role="separator">
-          {formatDayAwareTimestamp(row.at, settings.timestampFormat)}
+          <TranscriptDividerRule />
+          <span className="separator__label">
+            {formatDayAwareTimestamp(row.at, settings.timestampFormat)}
+          </span>
+          <TranscriptDividerRule />
         </div>
       );
     case "system": {
@@ -519,12 +524,10 @@ function FirstUse({ bot }: { readonly bot: Bot }) {
   return (
     <div className="first-use">
       <BotFace bot={bot} size={72} mood="idle" />
-      <Text variant="title" as="h1">
-        {bot.name}
-      </Text>
-      <Text variant="small" tone="muted">
+      <h1 className="text-ui-lg font-semibold leading-tight text-foreground">{bot.name}</h1>
+      <p className="text-ui-sm leading-normal text-muted-foreground">
         {bot.kind === "main" ? t("synbot:firstUseMain") : bot.role || t("synbot:firstUseBot")}
-      </Text>
+      </p>
     </div>
   );
 }
@@ -585,7 +588,7 @@ export function MessageList({
   readonly bannerTarget: HTMLElement | null;
   readonly onEdges: (edges: TranscriptEdges) => void;
 }) {
-  const { rows, answering, step, threadId } = useBotThread(bot);
+  const { rows, answering, step, startedAt, threadId } = useBotThread(bot);
   // The user's bubbles take the bot's accent, in SynBot's own thread too.
   const tint = bot.mascot.color;
   const approval = slot.pendingApprovals[0] ?? null;
@@ -699,7 +702,9 @@ export function MessageList({
             <QuestionCard pending={slot.pendingUserInput} />
           </BotCardRow>
         ) : null}
-        {answering && approval === null && !asking ? <Typing bot={bot} step={step} /> : null}
+        {answering && approval === null && !asking ? (
+          <Typing bot={bot} step={step} startedAt={startedAt} />
+        ) : null}
       </Transcript>
     </>
   );

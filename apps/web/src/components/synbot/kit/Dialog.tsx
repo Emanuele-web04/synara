@@ -1,20 +1,35 @@
 // FILE: Dialog.tsx
-// Purpose: HoloBot's dialogs (ported from packages/ui Dialog.tsx and AlertDialog.tsx) on
-//          Synara's ui/dialog: the rest of the window is inert and focus stays inside, and
-//          Synara's menus open over it. Esc and a click on the scrim close it only when
-//          `closable`; the title row has a close button. HoloBot's card, title row and scrim; on
-//          a phone-width window ui/dialog's own bottom sheet, its buttons above the home bar.
+// Purpose: SynBot's dialogs in Synara's own dialog chrome (ui/dialog, ui/alert-dialog): the rest
+//          of the window is inert and focus stays inside, and Synara's menus open over it. Esc,
+//          a click on the scrim and the close button close it only when `closable`; on a
+//          phone-width window it is ui/dialog's bottom sheet. The popup carries `.hb`, so the
+//          kit's tokens reach its content through the portal.
 //          AlertDialog: a question before something that cannot be taken back.
 // Layer: SynBot kit
 // Exports: Dialog, AlertDialog
 
-import { useId, useRef, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
-import { Dialog as DialogRoot, DialogPopup } from "~/components/ui/dialog";
+import {
+  AlertDialog as AlertDialogRoot,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "~/components/ui/alert-dialog";
+import {
+  Dialog as DialogRoot,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "~/components/ui/dialog";
 import { useTranslation } from "~/i18n";
 import { cn } from "~/lib/utils";
 
-import { CapsuleButton, IconButton } from "./controls";
+import { CapsuleButton } from "./controls";
 
 interface DialogProps {
   readonly open: boolean;
@@ -23,22 +38,13 @@ interface DialogProps {
   readonly title?: ReactNode;
   /** Esc, the scrim and the close button close it (default true). */
   readonly closable?: boolean;
-  /** The close button in the title row (default: when closable). */
+  /** The close button in the corner (default: when closable). */
   readonly closeButton?: boolean;
-  /** 580 px instead of 460. */
+  /** ui/dialog's wider card. */
   readonly wide?: boolean;
   /** Buttons, right-aligned under the body. */
   readonly footer?: ReactNode;
   readonly children?: ReactNode;
-}
-
-const FOCUSABLE = "button:not(:disabled), input:not(:disabled), textarea:not(:disabled), [href]";
-
-/** The first control takes the focus, as usual, unless it is the title row's close button: the
- * dialog itself takes it then (no ring on a control nobody chose; Tab reaches it). */
-function openingFocus(popup: HTMLElement | null): boolean | HTMLElement {
-  const first = popup?.querySelector(FOCUSABLE);
-  return popup && first?.closest(".hb-dialog__head") ? popup : true;
 }
 
 export function Dialog({
@@ -51,10 +57,6 @@ export function Dialog({
   footer,
   children,
 }: DialogProps) {
-  const { t } = useTranslation();
-  const titleId = useId();
-  const popup = useRef<HTMLDivElement>(null);
-
   return (
     <DialogRoot
       open={open}
@@ -63,28 +65,14 @@ export function Dialog({
       }}
       disablePointerDismissal={!closable}
     >
-      <DialogPopup
-        ref={popup}
-        className={cn("hb hb-dialog", wide && "hb-dialog--wide")}
-        backdropClassName="hb hb-dialog__scrim"
-        showCloseButton={false}
-        initialFocus={() => openingFocus(popup.current)}
-        aria-labelledby={title ? titleId : undefined}
-      >
-        <div className="hb-dialog__box">
-          {title || closeButton ? (
-            <div className="hb-dialog__head">
-              <div className="hb-dialog__title" id={titleId}>
-                {title}
-              </div>
-              {closeButton ? (
-                <IconButton icon="close" label={t("synbot:close")} kind="ghost" onClick={onClose} />
-              ) : null}
-            </div>
-          ) : null}
-          <div className="hb-dialog__body">{children}</div>
-          {footer ? <div className="hb-dialog__footer">{footer}</div> : null}
-        </div>
+      <DialogPopup className={cn("hb hb-dialog", wide && "max-w-xl")} showCloseButton={closeButton}>
+        {title ? (
+          <DialogHeader>
+            <DialogTitle>{title}</DialogTitle>
+          </DialogHeader>
+        ) : null}
+        <DialogPanel className="flex flex-col gap-3 text-ui leading-normal">{children}</DialogPanel>
+        {footer ? <DialogFooter>{footer}</DialogFooter> : null}
       </DialogPopup>
     </DialogRoot>
   );
@@ -112,26 +100,27 @@ export function AlertDialog({
   readonly onCancel: () => void;
 }) {
   const { t } = useTranslation();
-  const footer = (
-    <>
-      <CapsuleButton kind="normal" autoFocus disabled={busy} onClick={onCancel}>
-        {t("common:form_cancel")}
-      </CapsuleButton>
-      <CapsuleButton kind={danger ? "danger" : "primary"} disabled={busy} onClick={onConfirm}>
-        {confirmLabel}
-      </CapsuleButton>
-    </>
-  );
   return (
-    <Dialog
+    <AlertDialogRoot
       open={open}
-      onClose={onCancel}
-      title={title}
-      footer={footer}
-      closeButton={false}
-      closable={!busy}
+      onOpenChange={(next) => {
+        if (!next && !busy) onCancel();
+      }}
     >
-      {message}
-    </Dialog>
+      <AlertDialogPopup className="hb">
+        <AlertDialogHeader>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          {message ? <AlertDialogDescription>{message}</AlertDialogDescription> : null}
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <CapsuleButton kind="normal" autoFocus disabled={busy} onClick={onCancel}>
+            {t("common:form_cancel")}
+          </CapsuleButton>
+          <CapsuleButton kind={danger ? "danger" : "primary"} disabled={busy} onClick={onConfirm}>
+            {confirmLabel}
+          </CapsuleButton>
+        </AlertDialogFooter>
+      </AlertDialogPopup>
+    </AlertDialogRoot>
   );
 }

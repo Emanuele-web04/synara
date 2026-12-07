@@ -1,49 +1,50 @@
 // FILE: Icon.tsx
-// Purpose: The one way the SynBot kit draws icons (ported from HoloBot's packages/ui Icon.tsx):
-//          Hugeicons free, stroke rounded (MIT, kit/NOTICES.md), 24x24 SVGs in ./icons, drawn in
-//          the current text color.
+// Purpose: The SynBot kit's icons by name, drawn with the app's own icon set (~/lib/icons) and
+//          its live-work spinner (ui/spinner) for "loading", in the current text color.
 // Layer: SynBot kit
-// Exports: ICONS, IconName, IconSize, Icon
+// Exports: IconName, IconSize, Icon
 
-import arrowDown from "./icons/arrow-down.svg?raw";
-import arrowRight from "./icons/arrow-right.svg?raw";
-import check from "./icons/check.svg?raw";
-import chevronDown from "./icons/chevron-down.svg?raw";
-import close from "./icons/close.svg?raw";
-import file from "./icons/file.svg?raw";
-import loading from "./icons/loading.svg?raw";
-import search from "./icons/search.svg?raw";
-import settings from "./icons/settings.svg?raw";
-import star from "./icons/star.svg?raw";
-import stop from "./icons/stop.svg?raw";
+import { LiveStatusSpinner } from "~/components/ui/spinner";
+import {
+  ArrowDownIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  FileIcon,
+  SearchIcon,
+  SettingsIcon,
+  SortIcon,
+  StarIcon,
+  StopIcon,
+  XIcon,
+  type LucideIcon,
+} from "~/lib/icons";
+import { cn } from "~/lib/utils";
 
-/** Every icon the SynBot page draws, by name (the file name in `icons/`). */
-export const ICONS = {
-  "arrow-down": arrowDown,
-  "arrow-right": arrowRight,
-  check,
-  "chevron-down": chevronDown,
-  close,
-  file,
-  loading,
-  search,
-  settings,
-  star,
-  stop,
-} as const;
+/** Every icon the SynBot page draws, by name. */
+const ICONS = {
+  "arrow-down": ArrowDownIcon,
+  "arrow-right": ChevronRightIcon,
+  check: CheckIcon,
+  "chevron-down": ChevronDownIcon,
+  close: XIcon,
+  file: FileIcon,
+  search: SearchIcon,
+  settings: SettingsIcon,
+  sort: SortIcon,
+  star: StarIcon,
+  stop: StopIcon,
+} as const satisfies Record<string, LucideIcon>;
 
-export type IconName = keyof typeof ICONS;
+export type IconName = keyof typeof ICONS | "loading";
 
 /** md: buttons; sm: chips and inline text; xs: inside badges. */
 export type IconSize = "md" | "sm" | "xs";
 
+const SIZE_CLASS: Record<IconSize, string> = { md: "size-4", sm: "size-3.5", xs: "size-2.75" };
+
 export function Icon({ name, size = "md" }: { readonly name: IconName; readonly size?: IconSize }) {
-  return (
-    <span
-      className={`hb-icon hb-icon--${size}`}
-      aria-hidden
-      // Static SVG files bundled with the app, never user content.
-      dangerouslySetInnerHTML={{ __html: ICONS[name] }}
-    />
-  );
+  if (name === "loading") return <LiveStatusSpinner className={cn("shrink-0", SIZE_CLASS[size])} />;
+  const Glyph = ICONS[name];
+  return <Glyph aria-hidden className={cn("shrink-0", SIZE_CLASS[size])} />;
 }

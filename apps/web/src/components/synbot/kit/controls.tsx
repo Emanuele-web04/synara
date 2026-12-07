@@ -1,33 +1,42 @@
 // FILE: controls.tsx
-// Purpose: The HoloBot kit's small controls (ported from HoloBot's packages/ui Button.tsx,
-//          IconButton.tsx, Chip.tsx, Text.tsx, TextField.tsx, Field.tsx, Panel.tsx and
-//          DragStrip.tsx): capsule buttons (a primary one is an ink pill), round icon buttons,
-//          chips, counts and dots, text
-//          styles, a capsule text field, a titled field, a pane and a pane's top strip. Switches
-//          and choices are Synara's own (ui/switch, the settings controls).
+// Purpose: The SynBot kit's small controls, thin wrappers over Synara's primitives: capsule
+//          buttons (ui/button; the primary one is an ink pill), round icon buttons
+//          (ui/icon-button), a capsule text field (ui/input), and HoloBot's chips, counts and
+//          dots, titled field, pane and a pane's top strip. Switches and choices are Synara's
+//          own (ui/switch, the settings controls).
 // Layer: SynBot kit
-// Exports: CapsuleButton, ButtonKind, IconButton, Chip, Tone, Dot, DotTone, Text,
-//          TextField, Field, Pane, Strip
+// Exports: CapsuleButton, ButtonKind, IconButton, Chip, Tone, Dot, DotTone, TextField, Field,
+//          Pane, Strip
 
-import {
-  useId,
-  type ButtonHTMLAttributes,
-  type InputHTMLAttributes,
-  type ReactNode,
-  type Ref,
-} from "react";
+import { useId, type ComponentProps, type ReactNode, type Ref } from "react";
+
+import { Button } from "~/components/ui/button";
+import { IconButton as UiIconButton } from "~/components/ui/icon-button";
+import { Input } from "~/components/ui/input";
+import { cn } from "~/lib/utils";
 
 import { Icon, type IconName } from "./Icon";
 import "./holobot.css";
 
-const classes = (...names: Array<string | false | null | undefined>) =>
-  names.filter(Boolean).join(" ");
-
 // ── Buttons ──────────────────────────────────────────────────────────
 
-/** primary: an ink pill (OpenBot's and MausBot's primary); normal, danger, card, ghost: flat
- * capsules. */
+/** primary: an ink pill (OpenBot's and MausBot's primary); normal, card: a quiet filled
+ * capsule; danger: red ink on the same fill; ghost: no fill until hovered. */
 export type ButtonKind = "primary" | "normal" | "danger" | "card" | "ghost";
+
+type ButtonVariant = ComponentProps<typeof Button>["variant"];
+
+/** Each kind on ui/button's closest variant; only the ink pill and the red ink are the kit's. */
+const KIND: Record<ButtonKind, { readonly variant: ButtonVariant; readonly className?: string }> = {
+  primary: {
+    variant: "default",
+    className: "bg-foreground text-background [:hover,[data-pressed]]:bg-foreground/88",
+  },
+  normal: { variant: "subtle" },
+  card: { variant: "subtle" },
+  danger: { variant: "subtle", className: "text-destructive" },
+  ghost: { variant: "ghost" },
+};
 
 export function CapsuleButton({
   kind,
@@ -36,9 +45,8 @@ export function CapsuleButton({
   small,
   className,
   children,
-  ref,
   ...rest
-}: ButtonHTMLAttributes<HTMLButtonElement> & {
+}: Omit<ComponentProps<typeof Button>, "variant" | "size" | "shape"> & {
   readonly kind: ButtonKind;
   /** The answer that was chosen: keeps full opacity and an outline. */
   readonly chosen?: boolean | undefined;
@@ -49,56 +57,60 @@ export function CapsuleButton({
   readonly ref?: Ref<HTMLButtonElement> | undefined;
   readonly children: ReactNode;
 }) {
+  const { variant, className: kindClassName } = KIND[kind];
   return (
-    <button
-      ref={ref}
-      type="button"
-      className={classes(
+    <Button
+      variant={variant}
+      size={small ? "xs" : compact ? "sm" : "default"}
+      shape="capsule"
+      className={cn(
         "hb-btn",
-        `hb-btn--${kind}`,
-        compact && "hb-btn--compact",
-        small && "hb-btn--small",
+        kindClassName,
+        chosen && "ring-1 ring-foreground/45 ring-inset disabled:opacity-100",
         className,
       )}
       data-chosen={chosen || undefined}
       {...rest}
     >
-      <span className="hb-btn__core">{children}</span>
-    </button>
+      {children}
+    </Button>
   );
 }
 
-/** A circular icon button on the card fill, or ghost. The label is its name and tooltip. */
+/** A round icon button on the quiet fill (card), or with none (ghost). The label is its name
+ * and tooltip. */
 export function IconButton({
   icon,
   label,
   kind = "card",
   className,
-  ref,
   ...rest
-}: Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children"> & {
+}: Omit<
+  ComponentProps<typeof UiIconButton>,
+  "children" | "label" | "variant" | "size" | "shape" | "tooltip"
+> & {
   readonly icon: IconName;
   readonly label: string;
   readonly kind?: "card" | "ghost";
-  readonly ref?: Ref<HTMLButtonElement> | undefined;
 }) {
   return (
-    <button
-      ref={ref}
-      type="button"
-      className={classes("hb-icon-btn", `hb-icon-btn--${kind}`, className)}
-      aria-label={label}
-      title={label}
+    <UiIconButton
+      label={label}
+      tooltip={label}
+      variant={kind === "card" ? "circle" : "ghost"}
+      size="icon"
+      shape="capsule"
+      className={cn("hb-icon-btn", className)}
       {...rest}
     >
       <Icon name={icon} />
-    </button>
+    </UiIconButton>
   );
 }
 
 // ── Chips, counts and dots ───────────────────────────────────────────
 
-/** Color family of a chip. */
+/** Color family of a chip or a dot (holobot.css maps `data-tone`). */
 export type Tone = "muted" | "active" | "attention" | "good" | "bad";
 
 export function Chip({
@@ -113,7 +125,7 @@ export function Chip({
   readonly children: ReactNode;
 }) {
   return (
-    <span className={`hb-chip hb-chip--${tone}`}>
+    <span className="hb-chip" data-tone={tone}>
       {dot ? <span className="hb-chip__dot" /> : null}
       {icon ? <Icon name={icon} size="xs" /> : null}
       <span className="hb-chip__label">{children}</span>
@@ -124,67 +136,27 @@ export function Chip({
 export type DotTone = Tone;
 
 export function Dot({ tone, small }: { readonly tone: DotTone; readonly small?: boolean }) {
-  return <span className={`hb-dot hb-dot--${tone}${small ? " hb-dot--sm" : ""}`} aria-hidden />;
-}
-
-// ── Text ─────────────────────────────────────────────────────────────
-
-export type TextVariant = "title" | "label" | "small";
-export type TextTone = "default" | "muted";
-
-export function Text({
-  variant,
-  tone = "default",
-  as: Tag = "p",
-  truncate,
-  className,
-  children,
-}: {
-  readonly variant: TextVariant;
-  readonly tone?: TextTone;
-  readonly as?: "p" | "span" | "div" | "h1" | "h2" | "h3";
-  /** One line, cut with an ellipsis. */
-  readonly truncate?: boolean;
-  readonly className?: string;
-  readonly children: ReactNode;
-}) {
-  return (
-    <Tag
-      className={classes(
-        "hb-text",
-        `hb-text--${variant}`,
-        tone !== "default" && `hb-text--${tone}`,
-        truncate && "hb-text--truncate",
-        className,
-      )}
-    >
-      {children}
-    </Tag>
-  );
+  return <span className={cn("hb-dot", small && "hb-dot--sm")} data-tone={tone} aria-hidden />;
 }
 
 // ── Fields ───────────────────────────────────────────────────────────
 
-/** A one-line text field in a capsule. */
+/** A one-line text field in a capsule (ui/input), its value as a string. */
 export function TextField({
   value,
   onChange,
-  className,
-  ref,
   ...rest
-}: Omit<InputHTMLAttributes<HTMLInputElement>, "onChange" | "value"> & {
+}: Omit<ComponentProps<typeof Input>, "onChange" | "value" | "shape"> & {
   readonly value: string;
   readonly onChange: (value: string) => void;
-  readonly ref?: Ref<HTMLInputElement> | undefined;
 }) {
   return (
-    <input
-      ref={ref}
+    <Input
       type="text"
+      shape="capsule"
       spellCheck={false}
       autoCorrect="off"
       autoCapitalize="off"
-      className={classes("hb-input", className)}
       value={value}
       onChange={(event) => onChange(event.target.value)}
       {...rest}
@@ -206,14 +178,10 @@ export function Field({
   return (
     <section className="hb-field" aria-labelledby={id}>
       <div>
-        <Text variant="label" as="h3">
-          <span id={id}>{title}</span>
-        </Text>
-        {hint ? (
-          <Text variant="small" tone="muted">
-            {hint}
-          </Text>
-        ) : null}
+        <h3 id={id} className="text-ui font-medium leading-snug text-foreground">
+          {title}
+        </h3>
+        {hint ? <p className="text-ui-sm leading-normal text-muted-foreground">{hint}</p> : null}
       </div>
       {children}
     </section>
@@ -236,7 +204,7 @@ export function Pane({
 }) {
   return (
     <section
-      className={classes(
+      className={cn(
         "hb-pane",
         `hb-pane--${width}`,
         edge !== "none" && `hb-pane--edge-${edge}`,
@@ -259,7 +227,7 @@ export function Strip({
   readonly className?: string;
 }) {
   return (
-    <header className={classes("hb-strip", className)}>
+    <header className={cn("hb-strip", className)}>
       <div className="hb-strip__leading">{leading}</div>
       <div className="hb-strip__center" />
       <div className="hb-strip__trailing">{trailing}</div>

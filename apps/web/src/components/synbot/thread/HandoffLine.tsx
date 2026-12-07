@@ -318,7 +318,7 @@ function LiveExchange({
   readonly result: string | null;
   readonly running: boolean;
 }) {
-  const { rows, answering, step, threadId } = useBotThread(to);
+  const { rows, answering, step, startedAt, threadId } = useBotThread(to);
   const replies = useMemo(() => exchangeReplies(rows, delegationId), [rows, delegationId]);
   return (
     <>
@@ -330,7 +330,7 @@ function LiveExchange({
         result={result}
         threadId={threadId}
       />
-      {running && answering ? <Typing bot={to} step={step} /> : null}
+      {running && answering ? <Typing bot={to} step={step} startedAt={startedAt} /> : null}
     </>
   );
 }

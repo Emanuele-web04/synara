@@ -1,11 +1,12 @@
 // FILE: BotInfoPanel.tsx
 // Purpose: A bot's info panel, docked on the right of its chat (the name pill in the chat's top
 //          strip opens and closes it): a gear that opens the bot's settings sheet (BotSheet via
-//          useBotEditor), Close, the bot's face and name, then Activity | Library.
-//          Activity: the bot's watches, then what it did (tasks, hand-offs, its watches' runs),
-//          each row opening its task, the other bot's chat or the watch. Library: the images,
-//          links and files of its chat, searchable, filtered by kind and sorted, in "This week"
-//          and "Older" cards with Show more. The rules are botInfo.logic.ts's.
+//          useBotEditor), Close, the bot's face and name, then Activity | Library (the app's
+//          SegmentedPicker). Activity: the bot's watches, then what it did (tasks, hand-offs,
+//          its watches' runs), each row opening its task, the other bot's chat or the watch.
+//          Library: the images, links and files of its chat, searchable (SearchInput), filtered
+//          by kind (FilterPillGroup) and sorted, in "This week" and "Older" cards with Show
+//          more. The rules are botInfo.logic.ts's.
 //          It slides open with the disclosure width motion (disclosureMotion.ts) and keeps its
 //          content through the closing slide only.
 // Layer: SynBot info UI
@@ -16,7 +17,6 @@ import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { useNowMs } from "~/hooks/useNowMs";
-import { useRadioGroupKeyboardNav } from "~/hooks/useRadioGroupKeyboardNav";
 import { useTranslation } from "~/i18n";
 import { formatCadenceLong } from "~/lib/automationForm";
 import { flashMessageRow } from "~/lib/flashMessageRow";
@@ -25,7 +25,7 @@ import {
   DISCLOSURE_TRANSITION_MS,
   disclosureWidthClassName,
 } from "~/lib/disclosureMotion";
-import { CameraIcon, EyeIcon, FileIcon, ListChecksIcon, SortIcon } from "~/lib/icons";
+import { CameraIcon, EyeIcon, FileIcon, ListChecksIcon } from "~/lib/icons";
 import { openExternalLink } from "~/lib/linkChips";
 import { formatRelativeTimeAgo } from "~/lib/relativeTime";
 import { RunStatusIndicator, runStatusLabel, useAutomations } from "~/routes/-automations.shared";
@@ -34,12 +34,14 @@ import { createThreadSelector } from "~/storeSelectors";
 import { botByThreadId, tasksForBot } from "~/synbot/synbotState.logic";
 import { useSynbotStore } from "~/synbot/synbotStore";
 
+import { FilterPillGroup } from "../../FilterPillGroup";
+import { SegmentedPicker } from "../../SegmentedPicker";
 import { SiteFavicon } from "../../SiteFavicon";
+import { SearchInput } from "../../ui/search-input";
 import { BotFace, botMood } from "../BotFace";
 import { botWatches } from "../editor/botEditor.logic";
 import { useBotEditor } from "../editor/botEditorStore";
-import { Icon } from "../kit/Icon";
-import { IconButton, TextField } from "../kit/controls";
+import { IconButton } from "../kit/controls";
 import { useOpenTask } from "../synbotNav";
 import { useOpenThreadLink } from "../thread/chatLinks";
 import { delegationStateKey, taskStateKey } from "../thread/stateWords";
@@ -145,58 +147,15 @@ function BotInfoBody({ bot, onClose }: { readonly bot: Bot; readonly onClose: ()
         <div className="bot-info__head">
           <BotFace bot={bot} size={88} mood={answering ? "working" : botMood(bot.status)} />
           <h2 className="bot-info__name">{bot.name}</h2>
-          <PillGroup
-            label={t("synbot:infoView")}
-            tone="soft"
-            values={VIEWS}
+          <SegmentedPicker
+            ariaLabel={t("synbot:infoView")}
+            options={VIEWS.map((value) => ({ value, label: t(VIEW_LABEL[value]) }))}
             value={view}
             onValueChange={setView}
-            labelOf={(value) => t(VIEW_LABEL[value])}
           />
         </div>
         {view === "library" ? <LibraryView bot={bot} /> : <ActivityView bot={bot} />}
       </div>
-    </div>
-  );
-}
-
-/** A row of pill radios: "soft" picks with a grey pill (the views), "solid" with the text's
- * color (the Library's kinds). Arrow keys move the choice (useRadioGroupKeyboardNav). */
-function PillGroup<Value extends string>({
-  label,
-  tone,
-  values,
-  value,
-  onValueChange,
-  labelOf,
-}: {
-  readonly label: string;
-  readonly tone: "soft" | "solid";
-  readonly values: readonly Value[];
-  readonly value: Value;
-  readonly onValueChange: (value: Value) => void;
-  readonly labelOf: (value: Value) => string;
-}) {
-  const itemProps = useRadioGroupKeyboardNav({ values, value, onValueChange });
-  return (
-    <div
-      role="radiogroup"
-      aria-label={label}
-      className={`bot-info__pills bot-info__pills--${tone}`}
-    >
-      {values.map((option) => (
-        <button
-          key={option}
-          type="button"
-          role="radio"
-          aria-checked={option === value}
-          className="bot-info__pill"
-          onClick={() => onValueChange(option)}
-          {...itemProps(option)}
-        >
-          {labelOf(option)}
-        </button>
-      ))}
     </div>
   );
 }
@@ -294,33 +253,29 @@ function LibraryView({ bot }: { readonly bot: Bot }) {
   const sortLabel = t(order === "newest" ? "synbot:infoSortNewest" : "synbot:infoSortOldest");
   return (
     <div className="bot-info__view">
-      <label className="bot-info__search">
-        <Icon name="search" size="sm" />
-        <TextField
-          value={query}
-          onChange={setQuery}
-          placeholder={t("synbot:infoSearch")}
-          aria-label={t("synbot:infoSearch")}
-        />
-      </label>
+      <SearchInput
+        type="search"
+        nativeInput
+        shape="capsule"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        placeholder={t("synbot:infoSearch")}
+        aria-label={t("synbot:infoSearch")}
+      />
       <div className="bot-info__filters">
-        <PillGroup
-          label={t("synbot:infoKinds")}
-          tone="solid"
-          values={LIBRARY_FILTERS}
+        <FilterPillGroup
+          ariaLabel={t("synbot:infoKinds")}
+          options={LIBRARY_FILTERS.map((value) => ({ value, label: t(FILTER_LABEL[value]) }))}
           value={filter}
-          onValueChange={setFilter}
-          labelOf={(value) => t(FILTER_LABEL[value])}
+          onChange={setFilter}
         />
-        <button
-          type="button"
-          className="hb-icon-btn hb-icon-btn--ghost bot-info__sort"
-          aria-label={sortLabel}
-          title={sortLabel}
+        <IconButton
+          icon="sort"
+          kind="ghost"
+          label={sortLabel}
+          className="bot-info__sort"
           onClick={() => setOrder((value) => (value === "newest" ? "oldest" : "newest"))}
-        >
-          <SortIcon className="size-4" aria-hidden />
-        </button>
+        />
       </div>
       {items.length === 0 ? (
         <EmptyLine>{t("synbot:infoLibraryEmpty")}</EmptyLine>

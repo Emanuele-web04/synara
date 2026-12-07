@@ -11,9 +11,9 @@
   padding-top: var(--hb-gap-sm);
 }
 .hb .new-bot__eyebrow {
-  font-size: var(--hb-text-sm);
+  font-size: var(--app-font-size-ui-sm);
   font-weight: var(--hb-weight-medium);
-  color: var(--hb-muted);
+  color: var(--muted-foreground);
 }
 
 /* Absolute to the <dialog> itself, so it stays on the top edge while the box scrolls. */
@@ -27,7 +27,7 @@
   display: block;
   height: 100%;
   border-radius: 0 var(--hb-pill) var(--hb-pill) 0;
-  background: var(--hb-text);
+  background: var(--foreground);
   transition: width 220ms ease;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -43,15 +43,15 @@
 }
 .hb .new-bot__title {
   margin: 0;
-  font-size: calc(var(--hb-text-md) + 9px);
+  font-size: calc(var(--app-font-size-ui) + 9px);
   font-weight: var(--hb-weight-semibold);
   line-height: 1.25;
   letter-spacing: -0.02em;
 }
 .hb .new-bot__hint {
   margin: 0;
-  font-size: var(--hb-text-md);
-  color: var(--hb-muted);
+  font-size: var(--app-font-size-ui);
+  color: var(--muted-foreground);
 }
 
 /* Computer */
@@ -66,9 +66,9 @@
   gap: var(--hb-gap);
   padding: 10px var(--hb-gap) 10px 10px;
   border: 0;
-  border-radius: var(--hb-radius-lg);
+  border-radius: var(--radius-2xl);
   background: transparent;
-  color: var(--hb-text);
+  color: var(--foreground);
   font: inherit;
   text-align: left;
   cursor: pointer;
@@ -80,10 +80,6 @@
 .hb .new-bot__computer:disabled {
   cursor: default;
   opacity: var(--hb-disabled-opacity);
-}
-.hb .new-bot__computer:focus-visible {
-  outline: 2px solid var(--hb-focus);
-  outline-offset: 2px;
 }
 .hb .new-bot__computer-icon {
   display: flex;
@@ -99,7 +95,7 @@
   background: var(--hb-card);
   box-shadow:
     0 0 0 var(--hb-hairline) var(--hb-border-strong),
-    0 1px 2px rgb(0 0 0 / 0.06);
+    0 1px 2px color-mix(in srgb, var(--color-black) 6%, transparent);
 }
 .hb .new-bot__computer-text {
   display: flex;
@@ -110,7 +106,7 @@
 }
 .hb .new-bot__computer-name {
   overflow: hidden;
-  font-size: var(--hb-text-lg);
+  font-size: var(--app-font-size-ui-lg);
   font-weight: var(--hb-weight-medium);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -119,8 +115,8 @@
   display: flex;
   align-items: center;
   gap: var(--hb-gap-sm);
-  font-size: var(--hb-text-sm);
-  color: var(--hb-muted);
+  font-size: var(--app-font-size-ui-sm);
+  color: var(--muted-foreground);
 }
 .hb .new-bot__radio {
   display: flex;
@@ -131,10 +127,10 @@
   flex-shrink: 0;
   border-radius: var(--hb-pill);
   box-shadow: inset 0 0 0 1.5px var(--hb-border-strong);
-  color: var(--hb-bg);
+  color: var(--background);
 }
 .hb .new-bot__computer[aria-checked="true"] .new-bot__radio {
-  background: var(--hb-text);
+  background: var(--foreground);
   box-shadow: none;
 }
 
@@ -151,11 +147,11 @@
   width: 76px;
   height: 76px;
   flex-shrink: 0;
-  border-radius: var(--hb-radius-xl);
+  border-radius: var(--radius-3xl);
   background: var(--hb-card);
   box-shadow:
     0 0 0 var(--hb-hairline) var(--hb-border-strong),
-    0 2px 6px rgb(0 0 0 / 0.05);
+    0 2px 6px color-mix(in srgb, var(--color-black) 5%, transparent);
 }
 .hb .new-bot__fields {
   display: flex;
@@ -173,26 +169,26 @@
   border-bottom: 1px solid var(--hb-border-strong);
   border-radius: 0;
   background: transparent;
-  color: var(--hb-text);
+  color: var(--foreground);
   font: inherit;
-  font-family: var(--hb-font);
+  font-family: var(--font-ui-family);
   outline: none;
 }
 .hb .new-bot__name {
-  font-size: calc(var(--hb-text-md) + 9px);
+  font-size: calc(var(--app-font-size-ui) + 9px);
   font-weight: var(--hb-weight-semibold);
   letter-spacing: -0.015em;
 }
 .hb .new-bot__role {
-  font-size: var(--hb-text-lg);
+  font-size: var(--app-font-size-ui-lg);
 }
 .hb .new-bot__name:focus,
 .hb .new-bot__role:focus {
-  border-bottom-color: var(--hb-text);
+  border-bottom-color: var(--foreground);
 }
 .hb .new-bot__name::placeholder,
 .hb .new-bot__role::placeholder {
-  color: var(--hb-muted);
+  color: var(--muted-foreground);
   opacity: 0.7;
 }
 .hb .new-bot__templates {
@@ -201,17 +197,10 @@
   align-items: center;
   gap: var(--hb-gap-sm);
 }
-/* Every role reads as a chip: the unchosen ones get a hairline too. */
-.hb .new-bot__templates .hb-btn--ghost {
-  box-shadow: inset 0 0 0 1px var(--hb-border-strong);
-}
-.hb .new-bot__templates .hb-btn__core {
-  gap: var(--hb-gap-sm);
-}
 .hb .new-bot__templates-label {
   margin-right: var(--hb-gap-xs);
-  font-size: var(--hb-text-md);
-  color: var(--hb-muted);
+  font-size: var(--app-font-size-ui);
+  color: var(--muted-foreground);
 }
 
 /* Where it starts: after the rows (bots.css), the instructions or Add instructions. */
@@ -223,14 +212,14 @@
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--hb-muted);
+  color: var(--muted-foreground);
   font: inherit;
-  font-size: var(--hb-text-md);
+  font-size: var(--app-font-size-ui);
   font-weight: var(--hb-weight-medium);
   cursor: pointer;
 }
 .hb .new-bot__add:hover {
-  color: var(--hb-text);
+  color: var(--foreground);
 }
 .hb .new-bot__instructions {
   padding-top: var(--hb-gap);
@@ -240,5 +229,5 @@
 .hb .new-bot__footer .hb-btn {
   height: 36px;
   padding: 0 var(--hb-gutter-lg);
-  font-size: var(--hb-text-md);
+  font-size: var(--app-font-size-ui);
 }

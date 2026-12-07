@@ -22,9 +22,10 @@ import { errorCodeOf } from "~/synbot/synbotStore";
 import { describeSynbotError, toastSynbotError } from "../synbotErrors";
 import { toastManager } from "../../ui/toast";
 import { AlertDialog } from "../kit/Dialog";
-import { CapsuleButton, Chip } from "../kit/controls";
+import { DiffStat } from "../../ui/diff-stat";
+import { CapsuleButton } from "../kit/controls";
 import { Icon } from "../kit/Icon";
-import { StatusMark, type MarkShape, type MarkTone } from "./CardParts";
+import { StatusChip, StatusMark, type MarkShape, type MarkTone } from "./CardParts";
 
 type LoadState =
   | { readonly kind: "loading" }
@@ -243,7 +244,7 @@ export function ProofCard({
               ? t("synbot:proof_titleClosed")
               : t("synbot:proof_title")}
         </p>
-        <Chip
+        <StatusChip
           tone={
             proof.ready
               ? "good"
@@ -251,16 +252,16 @@ export function ProofCard({
                 ? "muted"
                 : "attention"
           }
-          dot
-        >
-          {proof.ready
-            ? t("synbot:proof_ready")
-            : proof.state === "merged"
-              ? t("synbot:proof_merged")
-              : proof.state === "closed"
-                ? t("synbot:proof_closed")
-                : t("synbot:proof_notReady")}
-        </Chip>
+          label={
+            proof.ready
+              ? t("synbot:proof_ready")
+              : proof.state === "merged"
+                ? t("synbot:proof_merged")
+                : proof.state === "closed"
+                  ? t("synbot:proof_closed")
+                  : t("synbot:proof_notReady")
+          }
+        />
       </div>
       <p className="proof-card__meta">
         <a href={proof.prUrl} target="_blank" rel="noreferrer">
@@ -268,8 +269,7 @@ export function ProofCard({
         </a>
         {" · "}
         <span className="diffstat">
-          <span className="diffstat__add">+{proof.additions}</span>{" "}
-          <span className="diffstat__del">−{proof.deletions}</span>
+          <DiffStat insertions={proof.additions} deletions={proof.deletions} />
           {" · "}
           {t("synbot:files", { count: proof.changedFiles })}
         </span>

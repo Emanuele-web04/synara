@@ -24,7 +24,7 @@ import {
   noopChatSurfaceAction,
 } from "../../chat/ChatThreadSurfacePrimitives";
 import { BotFace, taskMood } from "../BotFace";
-import { CapsuleButton, Chip, IconButton, Pane, Strip, Text } from "../kit/controls";
+import { CapsuleButton, Chip, IconButton, Pane, Strip } from "../kit/controls";
 import { useOpenTask } from "../synbotNav";
 import { useTimeAgo } from "./CardParts";
 import { useEmbeddedChatPanels, useOpenThreadLink } from "./chatLinks";
@@ -61,9 +61,9 @@ export function TaskPane({
         leading={
           <>
             <BotFace bot={bot} size="pill" mood={task ? taskMood(task.state) : "idle"} />
-            <Text variant="label" truncate>
+            <p className="min-w-0 truncate text-ui font-medium leading-snug text-foreground">
               {title}
-            </Text>
+            </p>
           </>
         }
         trailing={

@@ -3,8 +3,8 @@
 //          it is at its end it stays there as rows come and grow (a reply, the typing row, a
 //          card, the composer growing); scrolling up leaves the tail and reading older rows is not
 //          interrupted until the reader scrolls back down, sends (a new message of the user's at
-//          the end, `followKey`), or jumps to the latest (the round button). Rules in
-//          transcriptFollow.ts. It says whether rows run under the
+//          the end, `followKey`), or jumps to the latest (the main chat's own round
+//          ScrollToBottomButton). Rules in transcriptFollow.ts. It says whether rows run under the
 //          top strip or the composer (`onEdges`), so the pane fades and blurs there only. Rows
 //          coming in above the reader leave them on the row they were reading.
 // Layer: SynBot thread UI
@@ -12,10 +12,10 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
-import { useTranslation } from "~/i18n";
-
-import { IconButton } from "../kit/controls";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
+
+import { composerOverlayAffordanceBottomPx } from "../../chat/composerOverlay";
+import { ScrollToBottomButton } from "../../chat/ScrollToBottomButton";
 import {
   afterScroll,
   initialFollow,
@@ -85,7 +85,6 @@ export function Transcript({
   readonly onEdges?: (edges: TranscriptEdges) => void;
   readonly children: ReactNode;
 }) {
-  const { t } = useTranslation();
   const scroller = useRef<HTMLDivElement>(null);
   const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
   const follow = useRef<FollowState>(initialFollow);
@@ -225,14 +224,12 @@ export function Transcript({
       <div className="thread" ref={scroller} onScroll={onScroll}>
         {children}
       </div>
-      {far ? (
-        <IconButton
-          className="thread__latest"
-          icon="arrow-down"
-          label={t("synbot:latest")}
-          onClick={toEnd}
-        />
-      ) : null}
+      {/* The main chat's own button, above the composer as there. */}
+      <ScrollToBottomButton
+        visible={far}
+        onClick={toEnd}
+        frameStyle={{ bottom: composerOverlayAffordanceBottomPx(bottomInsetPx) }}
+      />
     </div>
   );
 }

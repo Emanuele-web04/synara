@@ -3,9 +3,9 @@
             sidebar.css): the thread and the task pane side by side; the task pane over the
             thread behind a scrim when the window is too narrow for both, over the whole page
             when narrower than a phone; the Alto gate. In Synara's sidebar panel, HoloBot's
-            sidebar: the pinned tiles, "My bots" rows and the foot. Rows hover, select and take
-            focus with Synara's own sidebar colors (sidebarRowStyles.ts) and its density; the
-            rest are kit tokens (kit/holobot.css). */
+            sidebar: the pinned tiles, "My bots" rows and the foot. Rows and tiles take Synara's
+            own sidebar row styles (sidebarRowStyles.ts, RowHoverActions) in SynbotSidebar.tsx;
+            the rest are kit tokens (kit/holobot.css). */
 
 .hb.synbot-shell {
   position: relative;
@@ -14,8 +14,8 @@
   min-width: 0;
   height: 100%;
   min-height: 0;
-  background: var(--hb-bg);
-  color: var(--hb-text);
+  background: var(--background);
+  color: var(--foreground);
 }
 /* In the rail layout the route card paints the page's surface under the shell band (its
    ::before), so the page and its thread go clear: the strip sits on the band like every
@@ -48,7 +48,7 @@
   bottom: 0;
   z-index: var(--hb-z-strip);
   width: min(var(--hb-sessions), 100%);
-  background: var(--hb-bg);
+  background: var(--background);
   box-shadow: var(--hb-shadow-dialog);
 }
 .hb.synbot-shell[data-narrow="full"] > .task-pane {
@@ -90,9 +90,9 @@
 }
 .hb .synbot-shell__alto-body {
   margin: 0;
-  font-size: var(--hb-text-sm);
+  font-size: var(--app-font-size-ui-sm);
   line-height: 1.5;
-  color: var(--hb-muted);
+  color: var(--muted-foreground);
 }
 .hb .synbot-shell__alto-actions {
   display: flex;
@@ -103,53 +103,15 @@
   margin-top: var(--hb-gap-xs);
 }
 
-/* The sidebar panel: HoloBot's sidebar on Synara's panel surface. */
+/* The sidebar panel: HoloBot's sidebar on Synara's panel surface. Rows and tiles hover, select,
+   take focus and reveal their "…" with the main sidebar's own row styles (sidebarRowStyles.ts,
+   RowHoverActions); only the tiles' shape and the panel's layout live here. */
 .hb.synbot-sidebar {
   display: flex;
   flex: 1;
   flex-direction: column;
   min-height: 0;
-  color: var(--hb-text);
-  /* Synara's sidebar rows (sidebarRowStyles.ts): hover, selected and the focus ring. */
-  --synbot-row-hover: var(--sidebar-accent);
-  --synbot-row-selected: var(--sidebar-selected);
-  --synbot-row-focus: var(--color-border-focus, var(--ring));
-}
-
-/* A row's or tile's "…": shown while the pointer is over it or it holds the focus, always on a
-   touch screen (no hover there), with a 44 px target on touch. */
-.hb .tile__more,
-.hb .conversation__more {
-  position: absolute;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 120ms ease-out;
-}
-.hb .tile:hover > .tile__more,
-.hb .tile:focus-within > .tile__more,
-.hb .conversation:hover > .conversation__more,
-.hb .conversation:focus-within > .conversation__more {
-  opacity: 1;
-  pointer-events: auto;
-}
-.hb .tile__more::before,
-.hb .conversation__more::before {
-  content: "";
-  position: absolute;
-  inset: min(0px, calc((20px - var(--hb-hit, 32px)) / 2));
-}
-@media (pointer: coarse) {
-  .hb .tile__more,
-  .hb .conversation__more {
-    opacity: 1;
-    pointer-events: auto;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .hb .tile__more,
-  .hb .conversation__more {
-    transition: none;
-  }
+  color: var(--foreground);
 }
 
 /* Pinned bots: three to a row, a row of one or two centered. */
@@ -162,40 +124,15 @@
   flex-shrink: 0;
 }
 .hb .tile {
-  position: relative;
   flex: 0 0 calc((100% - 2 * var(--hb-gap-xs)) / 3);
   min-width: 0;
-  border-radius: var(--radius-md, var(--hb-radius-md));
-}
-.hb .tile:hover {
-  background: var(--synbot-row-hover);
-}
-.hb .tile--selected,
-.hb .tile--selected:hover {
-  background: var(--synbot-row-selected);
 }
 .hb .tile__main {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: var(--hb-gap-sm);
-  width: 100%;
   padding: var(--hb-gap) 0 var(--hb-gap-sm);
-  border: 0;
-  border-radius: inherit;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-  outline: none;
-}
-.hb .tile__more {
-  top: 4px;
-  right: 4px;
-}
-.hb .tile__main:focus-visible,
-.hb .conversation__main:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--synbot-row-focus);
 }
 .hb .tile__mascot {
   position: relative;
@@ -211,10 +148,10 @@
   width: var(--hb-badge);
   height: var(--hb-badge);
   box-sizing: border-box;
-  border: 2px solid var(--sidebar, var(--hb-bg));
+  border: 2px solid var(--sidebar, var(--background));
   border-radius: var(--hb-pill);
-  background: var(--hb-attention);
-  color: var(--hb-on-badge);
+  background: var(--warning);
+  color: var(--color-neutral-900);
 }
 .hb .tile__name {
   display: flex;
@@ -224,14 +161,18 @@
   max-width: 100%;
   padding: 0 var(--hb-gap-sm);
   box-sizing: border-box;
-  font-size: var(--hb-text-sm);
-  color: var(--hb-text);
+  font-size: var(--app-font-size-ui-sm);
 }
 .hb .tile__label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* The computer a bot is on, when it is another one: its chip under the name. */
+.hb .tile__host {
+  display: flex;
+  margin-top: -4px;
 }
 
 /* "My bots": one scroll. */
@@ -247,98 +188,6 @@
   gap: 1px;
   padding: 0 var(--hb-gap-sm);
 }
-.hb .conversation {
-  position: relative;
-  border-radius: var(--radius-md, var(--hb-radius-md));
-}
-.hb .conversation:hover {
-  background: var(--synbot-row-hover);
-}
-.hb .conversation--selected,
-.hb .conversation--selected:hover {
-  background: var(--synbot-row-selected);
-}
-.hb .conversation__main,
-.hb .conversation--skeleton {
-  display: flex;
-  align-items: center;
-  gap: calc(var(--app-density-row-gap, 0.5rem) + 4px);
-  width: 100%;
-  padding: calc(var(--app-density-row-padding-y, 0.125rem) + 8px) 0.5rem;
-  box-sizing: border-box;
-}
-.hb .conversation__main {
-  border: 0;
-  border-radius: inherit;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  outline: none;
-}
-.hb .conversation__more {
-  top: 50%;
-  right: 0.5rem;
-  translate: 0 -50%;
-}
-/* The "…" takes the dot's place while it shows; on touch it always shows, so the text leaves
-   it room. */
-.hb .conversation:hover .conversation__status .hb-dot,
-.hb .conversation:hover .conversation__unread,
-.hb .conversation:focus-within .conversation__status .hb-dot,
-.hb .conversation:focus-within .conversation__unread {
-  visibility: hidden;
-}
-@media (pointer: coarse) {
-  .hb .conversation__main {
-    padding-right: calc(0.5rem + 28px);
-  }
-  .hb .conversation:hover .conversation__status .hb-dot,
-  .hb .conversation:hover .conversation__unread,
-  .hb .conversation:focus-within .conversation__status .hb-dot,
-  .hb .conversation:focus-within .conversation__unread {
-    visibility: visible;
-  }
-}
-.hb .conversation__text {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-.hb .conversation--skeleton .conversation__text {
-  gap: var(--hb-gap-sm);
-}
-.hb .conversation__title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--hb-text-md);
-  font-weight: var(--hb-weight-medium);
-}
-.hb .conversation__status {
-  display: flex;
-  align-items: center;
-  gap: var(--hb-gap-sm);
-  min-width: 0;
-  font-size: var(--hb-text-sm);
-  color: var(--hb-muted);
-}
-/* Waiting for you: amber text dark enough to read on the sidebar (the dot keeps the bright
-   amber). */
-.hb .conversation__status--attention {
-  color: var(--hb-tone-attention-text);
-}
-.hb .conversation__preview {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .hb .conversations__none {
   display: flex;
   flex-direction: column;
@@ -346,9 +195,9 @@
   gap: var(--hb-gap-sm);
   margin: 0;
   padding: var(--hb-gap-sm) var(--hb-gap);
-  font-size: var(--hb-text-sm);
+  font-size: var(--app-font-size-ui-sm);
   line-height: 1.45;
-  color: var(--hb-muted);
+  color: var(--muted-foreground);
 }
 
 /* The foot: New bot, and Stop all while something runs. */
@@ -378,7 +227,7 @@
   background: var(--color-text-accent);
   color: white;
   font: inherit;
-  font-size: var(--hb-text-sm);
+  font-size: var(--app-font-size-ui-sm);
   font-weight: var(--hb-weight-medium);
   box-shadow: var(--hb-shadow-dialog);
   cursor: pointer;
@@ -388,34 +237,4 @@
   .hb .sidebar__more-unreads {
     animation: none;
   }
-}
-
-/* The computer a bot is on, when it is another one (as project rows show theirs). */
-.hb .conversation__top {
-  display: flex;
-  align-items: baseline;
-  gap: var(--hb-gap-sm);
-  min-width: 0;
-}
-.hb .conversation__top .conversation__title {
-  flex: 0 1 auto;
-}
-.hb .conversation__host,
-.hb .tile__host {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--hb-text-xs);
-  color: var(--hb-muted);
-}
-.hb .conversation__host {
-  flex-shrink: 0;
-  max-width: 45%;
-}
-.hb .tile__host {
-  max-width: 100%;
-  margin-top: -4px;
-  padding: 0 var(--hb-gap-sm);
-  box-sizing: border-box;
 }

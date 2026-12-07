@@ -25,6 +25,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { resolveSaveAttemptRequestId } from "~/components/chat/group/groupSettingsDialog.logic";
 import { buildSettingsSkillGroups } from "~/components/settings/skillsSettingsModel";
 import { Switch } from "~/components/ui/switch";
+import { Textarea } from "~/components/ui/textarea";
 import { useTranslation } from "~/i18n";
 import { readWorkspaceFrame } from "~/lib/hosts/workspaceFrame";
 import { skillsCatalogQueryOptions } from "~/lib/providerDiscoveryReactQuery";
@@ -474,8 +475,7 @@ function BotSheet({
               title={t("synbotEditor:instructions")}
               hint={t("synbotEditor:instructionsHelper")}
             >
-              <textarea
-                className="bot-sheet__instructions"
+              <Textarea
                 value={effective.instructions}
                 maxLength={BOT_INSTRUCTIONS_MAX_LENGTH}
                 rows={5}
@@ -492,9 +492,11 @@ function BotSheet({
                   place="below-start"
                   trigger={
                     <CapsuleButton kind="normal" compact className="bot-sheet__engine">
-                      {effective.pinnedSkills.length > 0
-                        ? effective.pinnedSkills.map((skill) => skill.name).join(", ")
-                        : t("synbotEditor:chooseSkills")}
+                      <span className="min-w-0 truncate">
+                        {effective.pinnedSkills.length > 0
+                          ? effective.pinnedSkills.map((skill) => skill.name).join(", ")
+                          : t("synbotEditor:chooseSkills")}
+                      </span>
                     </CapsuleButton>
                   }
                 />

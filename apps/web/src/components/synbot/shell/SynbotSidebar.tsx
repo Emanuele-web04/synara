@@ -11,8 +11,10 @@
 //          (Open, Edit, Pin or Unpin, Mark as read or unread, Stop while it works, Remove) open
 //          in Synara's context menu
 //          (native on desktop) from a right-click, the keyboard's menu key or the row's "…"
-//          button. New bot is the + beside the title; the foot shows Stop all only while there is
-//          something to stop. While
+//          button. Rows and tiles take the main sidebar's row styles (sidebarRowStyles.ts) and
+//          hover strip (RowHoverActions); another computer's name is its meta chip
+//          (SidebarMetaChip). New bot is the + beside the title; the foot shows Stop all only
+//          while there is something to stop. While
 //          the bots load it shows placeholder rows; a failed load offers Retry.
 // Layer: SynBot UI (rendered by Sidebar while the SynBot route is active)
 // Exports: SynbotSidebar
@@ -35,13 +37,21 @@ import {
 import { toastManager } from "~/components/ui/toast";
 import { useTranslation } from "~/i18n";
 import { THREAD_CONTEXT_MENU_ICONS } from "~/lib/contextMenuIcons";
-import { AddPlusIcon, EllipsisIcon } from "~/lib/icons";
+import { AddPlusIcon, EllipsisIcon, GlobeIcon, StopIcon } from "~/lib/icons";
 import type { WorkspaceBotNotice } from "~/lib/hosts/workspaceFrame";
 import {
   readAvailableWorkspaceNavigation,
   useWorkspaceSessions,
 } from "~/lib/hosts/workspaceSessions";
+import { cn } from "~/lib/utils";
 import { readNativeApi } from "~/nativeApi";
+import {
+  SIDEBAR_ROW_ACTIVE_CLASS_NAME,
+  SIDEBAR_ROW_FOCUS_CLASS_NAME,
+  SIDEBAR_ROW_HOVER_CLASS_NAME,
+  SIDEBAR_ROW_RADIUS_CLASS_NAME,
+  sidebarHoverRevealHideClassName,
+} from "~/sidebarRowStyles";
 import { useStore } from "~/store";
 import { latestBotPreview } from "~/synbot/botPreview.logic";
 import {
@@ -66,16 +76,21 @@ import {
   tasksForBot,
 } from "~/synbot/synbotState.logic";
 import { retrySynbotLoad, useSynbotStore } from "~/synbot/synbotStore";
+import { COARSE_HIT_AREA_TALL_CLASS_NAME } from "~/touchTargetStyles";
 
 import { describeSynbotError } from "../synbotErrors";
+import { RowHoverActions } from "../../RowHoverActions";
 import { SidebarIconButton } from "../../SidebarIconButton";
+import { SidebarMetaChipStack } from "../../SidebarMetaChip";
 import { SidebarPanelTitle } from "../../SidebarPanelTitle";
 import { SidebarUnreadCompletionGlyph } from "../../SidebarStatusTrailingGlyph";
 import { Badge } from "../../ui/badge";
+import { Button } from "../../ui/button";
 import { Skeleton } from "../../ui/skeleton";
+import { StatusDot } from "../../ui/status-chip";
 import { BotFace, botMood } from "../BotFace";
 import { useBotEditor } from "../editor/botEditorStore";
-import { CapsuleButton, Dot, type DotTone } from "../kit/controls";
+import { CapsuleButton } from "../kit/controls";
 import { Icon } from "../kit/Icon";
 import { useOpenBot } from "../synbotNav";
 import { useBotStatusLine } from "../useBotStatusLine";
@@ -266,28 +281,34 @@ function useRemoteBotMenu() {
   );
 }
 
-/** The row's or tile's "…": the same actions as a right-click, for touch and the keyboard. */
+/** The row's or tile's "…": the same actions as a right-click, for touch and the keyboard. It
+ * shows on the main sidebar's hover strip (RowHoverActions), always on a touch screen. */
 function BotMoreButton({
   name,
   className,
   onOpen,
 }: {
   readonly name: string;
-  readonly className: string;
+  readonly className?: string;
   readonly onOpen: (at: MenuPoint) => void;
 }) {
   const { t } = useTranslation();
   return (
-    <SidebarIconButton
-      icon={EllipsisIcon}
-      label={t("synbot:botActions", { name })}
-      className={className}
-      onClick={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        onOpen(menuPoint(event, true));
-      }}
-    />
+    <RowHoverActions
+      group="thread-row"
+      className={cn("pointer-coarse:pointer-events-auto pointer-coarse:opacity-100", className)}
+    >
+      <SidebarIconButton
+        icon={EllipsisIcon}
+        label={t("synbot:botActions", { name })}
+        className={COARSE_HIT_AREA_TALL_CLASS_NAME}
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          onOpen(menuPoint(event, true));
+        }}
+      />
+    </RowHoverActions>
   );
 }
 
@@ -304,9 +325,59 @@ function menuTriggers(name: string, moreClassName: string, onMenu: (at: MenuPoin
   };
 }
 
-/** The dot beside a bot: amber while it waits for the user, blue while it works. */
-const statusTone = (status: Bot["status"]): DotTone =>
+/** What a bot's dot says: waiting for the user, working, or neither. */
+type StatusTone = "attention" | "active" | "muted";
+
+const statusTone = (status: Bot["status"]): StatusTone =>
   status === "waiting" ? "attention" : status === "working" ? "active" : "muted";
+
+/** The dot beside a bot: amber while it waits for the user, blue while it works (kit tones). */
+function BotStatusDot({ tone }: { readonly tone: Exclude<StatusTone, "muted"> }) {
+  return (
+    <StatusDot
+      aria-hidden
+      className={tone === "attention" ? "bg-[var(--warning)]" : "bg-[var(--hb-tone-active-text)]"}
+    />
+  );
+}
+
+/** The computer a bot is on, when it is another one: the main sidebar's meta chip (a globe with
+ * the computer's name as its tooltip, as remote chats show theirs). */
+function HostChip({ host }: { readonly host: string }) {
+  return (
+    <>
+      <SidebarMetaChipStack
+        chips={[
+          {
+            id: "host",
+            tooltip: host,
+            icon: <GlobeIcon className="text-sky-600 dark:text-sky-400" aria-hidden />,
+          },
+        ]}
+      />
+      <span className="sr-only">{host}</span>
+    </>
+  );
+}
+
+/** Shared hover, selected and focus styling of the main sidebar's rows (sidebarRowStyles.ts),
+ * on a row's or tile's frame; `group/thread-row` reveals its "…" (RowHoverActions). */
+const rowFrameClassName = (selected: boolean) =>
+  cn(
+    "group/thread-row relative transition-colors",
+    SIDEBAR_ROW_RADIUS_CLASS_NAME,
+    selected ? SIDEBAR_ROW_ACTIVE_CLASS_NAME : SIDEBAR_ROW_HOVER_CLASS_NAME,
+  );
+
+/** The row's and tile's own button: the frame's radius and the sidebar's focus ring. */
+const ROW_BUTTON_CLASS_NAME = cn(
+  "w-full min-w-0 cursor-pointer border-0 bg-transparent text-inherit",
+  SIDEBAR_ROW_RADIUS_CLASS_NAME,
+  SIDEBAR_ROW_FOCUS_CLASS_NAME,
+);
+
+/** Fades a resting dot while the row shows its "…" in the same place. */
+const HIDE_ON_ROW_HOVER_CLASS_NAME = sidebarHoverRevealHideClassName("thread-row");
 
 /** A waiting bot's status line: what it last said, when it said something. */
 const waitingLine = (t: ReturnType<typeof useTranslation>["t"], preview: string | null) =>
@@ -343,10 +414,10 @@ function TileView({
         : undefined;
   const label = [bot.name, host, state].filter(Boolean).join(", ");
   return (
-    <div className={`tile${selected ? " tile--selected" : ""}`}>
+    <div className={cn("tile", rowFrameClassName(selected))}>
       <button
         type="button"
-        className="tile__main"
+        className={cn("tile__main", ROW_BUTTON_CLASS_NAME)}
         aria-current={selected || undefined}
         aria-label={label}
         title={state}
@@ -364,12 +435,16 @@ function TileView({
         <span className="tile__name">
           <span className="tile__label">{bot.name}</span>
           {waiting || busy ? (
-            <Dot tone={waiting ? "attention" : "active"} small />
+            <BotStatusDot tone={waiting ? "attention" : "active"} />
           ) : unread ? (
             <SidebarUnreadCompletionGlyph label={t("synbot:unread")} />
           ) : null}
         </span>
-        {host ? <span className="tile__host">{host}</span> : null}
+        {host ? (
+          <span className="tile__host">
+            <HostChip host={host} />
+          </span>
+        ) : null}
       </button>
       {more}
     </div>
@@ -393,10 +468,24 @@ function Tile({
       selected={selected}
       unread={unread}
       onOpen={() => openBot(bot)}
-      {...menuTriggers(bot.name, "tile__more", (at) => onMenu(bot, at))}
+      {...menuTriggers(bot.name, TILE_MORE_CLASS_NAME, (at) => onMenu(bot, at))}
     />
   );
 }
+
+/** A tile's "…" sits in its top corner; a row's on its right, over the dot it hides. */
+const TILE_MORE_CLASS_NAME = "top-1 right-1 bottom-auto my-0";
+const ROW_MORE_CLASS_NAME = "right-2";
+
+/** Marks a row the "More unreads" pill looks for. */
+const ROW_ATTRIBUTE = "data-bot-row";
+
+/** A two-line row: the main sidebar's density, roomier for the 32 px face. */
+const ROW_LAYOUT_CLASS_NAME =
+  "flex w-full items-center gap-[calc(var(--app-density-row-gap,0.5rem)+4px)] px-2 py-[calc(var(--app-density-row-padding-y,0.125rem)+8px)]";
+
+/** The name over the status line. */
+const ROW_TEXT_CLASS_NAME = "flex min-w-0 flex-1 flex-col gap-px";
 
 function ConversationRow({
   face,
@@ -415,7 +504,7 @@ function ConversationRow({
   /** The computer the bot is on, when it is another one. */
   readonly host?: string | undefined;
   readonly status: string;
-  readonly tone: DotTone;
+  readonly tone: StatusTone;
   /** Something new since the user last read the chat (or they marked it unread). */
   readonly unread: boolean;
   readonly selected: boolean;
@@ -426,31 +515,49 @@ function ConversationRow({
   const { t } = useTranslation();
   return (
     <div
-      className={`conversation${selected ? " conversation--selected" : ""}`}
-      data-unread={unread && tone !== "attention" && tone !== "active" ? "" : undefined}
+      className={rowFrameClassName(selected)}
+      data-bot-row=""
+      data-unread={unread && tone === "muted" ? "" : undefined}
     >
       <button
         type="button"
-        className="conversation__main"
+        className={cn(
+          ROW_BUTTON_CLASS_NAME,
+          ROW_LAYOUT_CLASS_NAME,
+          "text-left select-none",
+          // The "…" covers the row's right end while it shows (always on touch).
+          "group-focus-within/thread-row:pr-8 group-hover/thread-row:pr-8 pointer-coarse:pr-8",
+        )}
         aria-current={selected || undefined}
         onClick={onSelect}
         onContextMenu={onContextMenu}
       >
         {face}
-        <span className="conversation__text">
-          <span className="conversation__top">
-            <span className="conversation__title">{title}</span>
-            {host ? <span className="conversation__host">{host}</span> : null}
+        <span className={ROW_TEXT_CLASS_NAME}>
+          <span className="flex min-w-0 items-center gap-1">
+            <span className="min-w-0 truncate text-ui font-medium">{title}</span>
+            {host ? <HostChip host={host} /> : null}
           </span>
           {/* The last word alone (HoloBot's list); a dot on the right only when the bot is
               working or waiting for you, else Synara's unread dot when it has news. */}
-          <span className={`conversation__status conversation__status--${tone}`}>
-            <span className="conversation__preview">{status}</span>
-            {tone === "attention" || tone === "active" ? (
-              <Dot tone={tone} small />
+          <span
+            className={cn(
+              "flex min-w-0 items-center gap-2 text-ui-sm",
+              // Waiting for you: amber text dark enough to read on the sidebar (the dot keeps
+              // the bright amber).
+              tone === "attention"
+                ? "text-[var(--hb-tone-attention-text)]"
+                : "text-muted-foreground",
+            )}
+          >
+            <span className="min-w-0 flex-1 truncate">{status}</span>
+            {tone !== "muted" ? (
+              <span className={cn("flex", HIDE_ON_ROW_HOVER_CLASS_NAME)}>
+                <BotStatusDot tone={tone} />
+              </span>
             ) : unread ? (
               <SidebarUnreadCompletionGlyph
-                className="conversation__unread"
+                className={HIDE_ON_ROW_HOVER_CLASS_NAME}
                 label={t("synbot:unread")}
               />
             ) : null}
@@ -498,7 +605,7 @@ const BotRow = memo(function BotRow({
       unread={unread}
       selected={selected}
       onSelect={() => openBot(bot)}
-      {...menuTriggers(bot.name, "conversation__more", (at) => onMenu(bot, at))}
+      {...menuTriggers(bot.name, ROW_MORE_CLASS_NAME, (at) => onMenu(bot, at))}
     />
   );
 });
@@ -508,9 +615,9 @@ function SkeletonRows({ label }: { readonly label: string }) {
   return (
     <div className="conversations" role="status" aria-busy="true" aria-label={label}>
       {Array.from({ length: SKELETON_ROWS }, (_, index) => (
-        <div key={index} className="conversation conversation--skeleton" aria-hidden>
+        <div key={index} className={ROW_LAYOUT_CLASS_NAME} aria-hidden>
           <Skeleton className="size-8 shrink-0 rounded-[22%]" />
-          <span className="conversation__text">
+          <span className={cn(ROW_TEXT_CLASS_NAME, "gap-2")}>
             <Skeleton className="h-3 w-24" />
             <Skeleton className="h-2.5 w-36 max-w-full" />
           </span>
@@ -561,7 +668,7 @@ function useUnreadBelow(root: RefObject<HTMLDivElement | null>): (() => void) | 
     const check = () => {
       frame = 0;
       const bottom = view.getBoundingClientRect().bottom;
-      const rows = el.querySelectorAll<HTMLElement>(".conversation[data-unread]");
+      const rows = el.querySelectorAll<HTMLElement>(`[${ROW_ATTRIBUTE}][data-unread]`);
       let next: HTMLElement | null = null;
       for (const row of rows) {
         if (row.getBoundingClientRect().top >= bottom - 8) {
@@ -620,7 +727,7 @@ function RemoteTile({
       unread={entry.bot.unread}
       host={entry.host}
       onOpen={() => openRemoteBot(entry)}
-      {...menuTriggers(entry.bot.name, "tile__more", (at) => onMenu(entry, at))}
+      {...menuTriggers(entry.bot.name, TILE_MORE_CLASS_NAME, (at) => onMenu(entry, at))}
     />
   );
 }
@@ -652,7 +759,7 @@ function RemoteBotRow({
       unread={bot.unread}
       selected={selected}
       onSelect={() => openRemoteBot(entry)}
-      {...menuTriggers(bot.name, "conversation__more", (at) => onMenu(entry, at))}
+      {...menuTriggers(bot.name, ROW_MORE_CLASS_NAME, (at) => onMenu(entry, at))}
     />
   );
 }
@@ -758,10 +865,10 @@ export function SynbotSidebar() {
         ) : null}
         {stoppable ? (
           <footer className="sidebar__foot">
-            <CapsuleButton kind="ghost" compact onClick={askToStopAllBots}>
-              <Icon name="stop" size="sm" />
+            <Button variant="ghost" size="sm" onClick={askToStopAllBots}>
+              <StopIcon aria-hidden />
               {t("synbot:stopAll")}
-            </CapsuleButton>
+            </Button>
           </footer>
         ) : null}
       </>

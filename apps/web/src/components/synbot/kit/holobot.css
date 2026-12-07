@@ -1,45 +1,36 @@
 /* FILE: holobot.css
    Purpose: The HoloBot UI kit's tokens and component styles (ported from HoloBot's
-            packages/ui: tokens.css, layout.css, ui.css and each component's CSS), adapted to
-            Synara: colors come from Synara's theme variables (light by default, `.dark` on
-            <html>), the font is Synara's UI family, and text sizes follow the size chosen in
-            Settings (`--app-font-size-ui*`, `--app-font-size-chat`). Spacing, radii, shapes,
-            layout and motion are HoloBot's. Everything is scoped to `.hb`: the SynBot page, its
-            sidebar panel, dialogs and menus carry it. Small controls keep their look and take a
-            larger hit area around it (32 px, 44 px on touch). */
+            packages/ui), adapted to Synara: colors, borders, radii, focus and type come from
+            Synara's theme (`--foreground`, `--border`, `--ring`, `--radius-*`, the font size
+            chosen in Settings), used directly; a `--hb-*` token exists only where the kit has
+            its own value (spacing, sizes, washes, bubbles, tones, motion). Buttons, icon
+            buttons, text fields and dialogs are Synara's primitives (controls.tsx, Dialog.tsx);
+            this file keeps their SynBot motion. Everything is scoped to `.hb`: the SynBot page,
+            its sidebar panel, dialogs and menus carry it. */
 
 .hb {
   /* Palette (light): Synara's surfaces in HoloBot's roles. */
-  --hb-bg: var(--background);
   --hb-card: var(--card);
-  /* Dialogs and menus float with no blur behind them: Synara's opaque popover fill, so a
-     translucent theme never shows the page through them. */
-  --hb-raised: var(--popover);
   --hb-card-hover: color-mix(in srgb, var(--foreground) 7%, var(--background));
-  /* A quiet button on a card: a wash of ink, no ring (OpenBot's and MausBot's secondary). */
+  /* A quiet fill on a card: a wash of ink, no ring (OpenBot's and MausBot's secondary). */
   --hb-btn-wash: color-mix(in srgb, var(--foreground) 6%, transparent);
-  --hb-btn-wash-hover: color-mix(in srgb, var(--foreground) 10%, transparent);
-  --hb-bot-bubble: color-mix(in srgb, var(--foreground) 6%, var(--background));
-  --hb-user-bubble: color-mix(in srgb, var(--foreground) 94%, var(--background));
-  --hb-on-user-bubble: var(--background);
-  --hb-border: color-mix(in srgb, var(--foreground) 8%, transparent);
+  /* Bubbles: Synara's chat (the user message's surface); the bot's is a tint over whatever is
+     behind (a glass window included), so it always reads. */
+  --hb-user-bubble: var(--app-user-message-background);
+  --hb-on-user-bubble: var(--foreground);
+  --hb-bot-bubble: color-mix(in srgb, var(--foreground) 8%, transparent);
+  /* Borders: Synara's 1px border color; the stronger one for controls and panels. */
+  --hb-hairline: 1px;
+  --hb-border: var(--border);
   --hb-border-strong: color-mix(in srgb, var(--foreground) 16%, transparent);
-  --hb-text: var(--foreground);
   --hb-soft-text: color-mix(in srgb, var(--foreground) 82%, var(--background));
-  --hb-muted: var(--muted-foreground);
-  --hb-danger-fill: color-mix(in srgb, var(--destructive) 12%, transparent);
-  --hb-danger-text: var(--hb-tone-bad-text);
   --hb-chosen-border: color-mix(in srgb, var(--foreground) 45%, transparent);
-  --hb-attention: var(--warning);
-  --hb-on-badge: #111111;
-  --hb-focus: var(--ring);
 
   /* Tones: chips, dots and the proof checklist (fill, text). Synara's `*-foreground` colors
      are the text ON a filled badge, so the tinted text mixes the tone with the foreground,
      enough of it that amber text stays readable on a light surface (about 5:1).
      Work in progress keeps HoloBot's blue (Synara's project blue), apart from amber waiting. */
   --hb-tone-muted-fill: color-mix(in srgb, var(--muted-foreground) 14%, transparent);
-  --hb-tone-muted-text: var(--muted-foreground);
   --hb-tone-active-fill: color-mix(in srgb, var(--project-blue) 16%, transparent);
   --hb-tone-active-text: color-mix(in srgb, var(--project-blue) 80%, var(--foreground));
   --hb-tone-attention-fill: color-mix(in srgb, var(--warning) 16%, transparent);
@@ -56,26 +47,22 @@
   --hb-gap: 12px;
   --hb-gap-sm: 6px;
   --hb-gap-xs: 2px;
-  --hb-bubble-pad: 9px;
   --hb-chip-pad: 8px;
+  /* Bubbles: a messaging app's compact leading and padding (a one-line bubble is ~34px tall). */
+  --hb-bubble-pad: 7px;
+  --hb-bubble-pad-x: 12px;
 
-  /* Icons */
-  --hb-icon: 16px;
+  /* Icons drawn by the kit's own CSS (ui icons size themselves). */
   --hb-icon-sm: 14px;
-  --hb-icon-xs: 11px;
 
   /* Controls and bars */
   --hb-control: 32px;
   --hb-control-sm: 28px;
   --hb-control-xs: 24px;
-  --hb-button: 32px;
   --hb-bar: 48px;
   --hb-badge: 18px;
-  --hb-hairline: 0.5px;
   --hb-dot: 8px;
   --hb-dot-sm: 6px;
-  /* The least hit area of a control, whatever it draws (Apple's 44 pt on touch). */
-  --hb-hit: 32px;
 
   /* Mascots */
   --hb-avatar-tile: 52px;
@@ -83,25 +70,14 @@
   --hb-avatar-pill: 22px;
   --hb-avatar-card: 18px;
 
-  /* Radii: controls are capsules, containers rounded rects. */
-  --hb-radius-sm: 8px;
-  --hb-radius-md: 12px;
-  --hb-radius-lg: 18px;
-  --hb-radius-xl: 23px;
+  /* Radii: Synara's scale (`--radius-md` rows and marks, `--radius-xl` cards, `--radius-2xl`
+     panels, `--radius-3xl` sheets), used directly; between md and xl, the menus' corner. */
+  --hb-radius-md: calc(var(--radius) * 1.2);
   --hb-pill: 999px;
 
-  /* Type: Synara's UI family; sizes follow Settings → font size (13 px by default: 11 / 12 /
-     13 / 14 at that size). Titles take the large UI size; the thread's words are exactly the
-     chat size, as in every other chat. */
-  --hb-font: var(--font-ui-family);
-  --hb-font-mono: var(--font-mono-family);
-  --hb-text-xs: var(--app-font-size-ui-xs, 11px);
-  --hb-text-sm: var(--app-font-size-ui-sm, 12px);
-  --hb-text-md: var(--app-font-size-ui, 13px);
-  --hb-text-lg: var(--app-font-size-ui-lg, 14px);
-  --hb-text-title: var(--app-font-size-ui-lg, 14px);
-  --hb-text-chat: var(--app-font-size-chat, 13px);
-  --hb-line: calc(var(--hb-text-chat) * 1.43);
+  /* Type: Synara's UI family and the sizes chosen in Settings (`--app-font-size-ui*`); the
+     thread's words are exactly the chat size, with the chat's relaxed leading (ChatMarkdown). */
+  --hb-line: calc(var(--app-font-size-chat) * 1.5);
   --hb-weight-medium: 500;
   --hb-weight-semibold: 600;
 
@@ -109,8 +85,6 @@
   --hb-sessions: 380px;
   --hb-thread-min: 440px;
   --hb-choice: 460px;
-  --hb-dialog: 460px;
-  --hb-dialog-wide: 580px;
 
   /* Scroll edges: how far content fades under a bar, and the blur under the top strip. */
   --hb-fade: 28px;
@@ -118,7 +92,6 @@
 
   /* States */
   --hb-disabled-opacity: 0.35;
-  --hb-hover-opacity: 0.88;
 
   /* Motion: one UI ease-out; a hover arrives in 150ms and leaves in 120ms, a press in 90ms. */
   --hb-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -126,19 +99,18 @@
   --hb-out: 120ms;
   --hb-press: 90ms;
 
-  /* Overlays */
-  --hb-scrim: rgb(0 0 0 / 0.2);
-  --hb-shadow-dialog: 0 24px 64px rgb(0 0 0 / 0.16), 0 0 0 0.5px rgb(0 0 0 / 0.08);
-  --hb-shadow-menu: 0 12px 32px rgb(0 0 0 / 0.12), 0 0 0 0.5px rgb(0 0 0 / 0.06);
-  --hb-shadow-float: 0 4px 16px rgb(0 0 0 / 0.06);
+  /* Overlays: the theme's black at the kit's strengths. */
+  --hb-scrim: color-mix(in srgb, var(--color-black) 20%, transparent);
+  --hb-shadow-dialog:
+    0 24px 64px color-mix(in srgb, var(--color-black) 16%, transparent),
+    0 0 0 0.5px color-mix(in srgb, var(--color-black) 8%, transparent);
+  --hb-shadow-menu:
+    0 12px 32px color-mix(in srgb, var(--color-black) 12%, transparent),
+    0 0 0 0.5px color-mix(in srgb, var(--color-black) 6%, transparent);
+  --hb-shadow-float: 0 4px 16px color-mix(in srgb, var(--color-black) 6%, transparent);
   --hb-z-strip: 2;
 
-  font-family: var(--hb-font);
-}
-@media (pointer: coarse) {
-  .hb {
-    --hb-hit: 44px;
-  }
+  font-family: var(--font-ui-family);
 }
 
 /* Dark: the same roles, re-valued (HoloBot's dark is its default). */
@@ -146,40 +118,37 @@
 .dark.hb {
   --hb-card: color-mix(in srgb, var(--foreground) 6%, var(--background));
   --hb-card-hover: color-mix(in srgb, var(--foreground) 10%, var(--background));
-  --hb-bot-bubble: color-mix(in srgb, var(--foreground) 7%, var(--background));
-  --hb-user-bubble: color-mix(in srgb, var(--foreground) 26%, var(--background));
-  --hb-on-user-bubble: var(--foreground);
-  --hb-border: color-mix(in srgb, var(--foreground) 10%, transparent);
   --hb-border-strong: color-mix(in srgb, var(--foreground) 20%, transparent);
   --hb-soft-text: color-mix(in srgb, var(--foreground) 80%, var(--background));
   --hb-chosen-border: color-mix(in srgb, var(--foreground) 40%, transparent);
-  --hb-scrim: rgb(0 0 0 / 0.45);
-  --hb-shadow-dialog: 0 24px 64px rgb(0 0 0 / 0.55);
-  --hb-shadow-menu: 0 12px 32px rgb(0 0 0 / 0.5);
-  --hb-shadow-float: 0 4px 16px rgb(0 0 0 / 0.35);
+  --hb-scrim: color-mix(in srgb, var(--color-black) 45%, transparent);
+  --hb-shadow-dialog: 0 24px 64px color-mix(in srgb, var(--color-black) 55%, transparent);
+  --hb-shadow-menu: 0 12px 32px color-mix(in srgb, var(--color-black) 50%, transparent);
+  --hb-shadow-float: 0 4px 16px color-mix(in srgb, var(--color-black) 35%, transparent);
 }
 
-/* Icons: the SVG takes the current text color. */
-.hb-icon {
-  display: inline-flex;
-  flex-shrink: 0;
+/* Tones: one mapping for every `data-tone` (chips, dots, a hand-off's state): its fill, its
+   text, and a dot's color (amber waiting stays the warning color itself). */
+.hb [data-tone="muted"] {
+  --hb-tone-fill: var(--hb-tone-muted-fill);
+  --hb-tone-text: var(--muted-foreground);
 }
-.hb-icon svg {
-  width: 100%;
-  height: 100%;
-  color: inherit;
+.hb [data-tone="active"] {
+  --hb-tone-fill: var(--hb-tone-active-fill);
+  --hb-tone-text: var(--hb-tone-active-text);
 }
-.hb-icon--md {
-  width: var(--hb-icon);
-  height: var(--hb-icon);
+.hb [data-tone="attention"] {
+  --hb-tone-fill: var(--hb-tone-attention-fill);
+  --hb-tone-text: var(--hb-tone-attention-text);
+  --hb-tone-dot: var(--warning);
 }
-.hb-icon--sm {
-  width: var(--hb-icon-sm);
-  height: var(--hb-icon-sm);
+.hb [data-tone="good"] {
+  --hb-tone-fill: var(--hb-tone-good-fill);
+  --hb-tone-text: var(--hb-tone-good-text);
 }
-.hb-icon--xs {
-  width: var(--hb-icon-xs);
-  height: var(--hb-icon-xs);
+.hb [data-tone="bad"] {
+  --hb-tone-fill: var(--hb-tone-bad-fill);
+  --hb-tone-text: var(--hb-tone-bad-text);
 }
 
 /* Mascots: sized by the slot they sit in. */
@@ -330,160 +299,7 @@
   }
 }
 
-/* Capsule buttons */
-.hb-btn {
-  position: relative;
-  isolation: isolate;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 0;
-  height: var(--hb-control);
-  padding: 0 calc(var(--hb-gutter) - 2px);
-  border: 0;
-  border-radius: var(--hb-pill);
-  font: inherit;
-  font-size: var(--hb-text-md);
-  line-height: 1;
-  font-weight: var(--hb-weight-medium);
-  color: var(--hb-text);
-  background: var(--hb-card-hover);
-  cursor: pointer;
-  user-select: none;
-  -webkit-user-select: none;
-}
-.hb-btn__core {
-  position: relative;
-  z-index: 1;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--hb-gap-sm);
-  min-width: 0;
-  max-width: 100%;
-  overflow-x: clip;
-  white-space: nowrap;
-}
-/* The hit area: at least --hb-hit tall (and wide, for a round control), drawn by nothing, so a
-   24 px pill keeps its look and still takes a 32 px target (44 px on touch). The core clips
-   itself, so nothing hides it. */
-.hb-btn,
-.hb-icon-btn {
-  --hb-hit-size: var(--hb-control);
-  --hb-hit-out: min(0px, calc((var(--hb-hit-size) - var(--hb-hit, 32px)) / 2));
-}
-.hb-btn--compact {
-  --hb-hit-size: var(--hb-control-sm);
-}
-.hb-btn--small {
-  --hb-hit-size: var(--hb-control-xs);
-}
-.hb-icon-btn {
-  --hb-hit-size: var(--hb-button);
-}
-.hb-btn::before,
-.hb-icon-btn::before {
-  content: "";
-  position: absolute;
-  inset: var(--hb-hit-out) 0;
-}
-.hb-icon-btn::before {
-  inset: var(--hb-hit-out);
-}
-.hb-btn:hover:not(:disabled) {
-  opacity: var(--hb-hover-opacity);
-}
-.hb-btn:disabled {
-  cursor: default;
-  opacity: var(--hb-disabled-opacity);
-}
-.hb-btn[data-chosen] {
-  opacity: 1;
-  box-shadow: inset 0 0 0 1px var(--hb-chosen-border);
-}
-.hb-btn:focus-visible {
-  outline: 2px solid var(--hb-focus);
-  outline-offset: 2px;
-}
-.hb-btn--danger {
-  background: var(--hb-btn-wash);
-  color: var(--hb-danger-text);
-}
-/* Primary: an ink pill, the page's own color for its label (OpenBot's and MausBot's primary:
-   no accent, no ring, no glow). */
-.hb-btn--primary {
-  background: var(--hb-text);
-  color: var(--hb-bg);
-}
-.hb-btn--primary:disabled {
-  background: var(--hb-btn-wash-hover);
-  color: var(--hb-muted);
-}
-.hb-btn--ghost {
-  background: transparent;
-  color: var(--hb-soft-text);
-}
-.hb-btn--ghost:hover:not(:disabled) {
-  opacity: 1;
-  background: var(--hb-card);
-}
-.hb-btn--card {
-  background: var(--hb-btn-wash);
-}
-.hb-btn--card:hover:not(:disabled),
-.hb-btn--danger:hover:not(:disabled) {
-  opacity: 1;
-  background: var(--hb-btn-wash-hover);
-}
-.hb-btn--compact {
-  height: var(--hb-control-sm);
-  padding: 0 calc(var(--hb-gap) - 2px);
-  font-size: var(--hb-text-md);
-}
-.hb-btn--small {
-  height: var(--hb-control-xs);
-  padding: 0 var(--hb-chip-pad);
-  font-size: var(--hb-text-sm);
-}
-.hb-btn--small .hb-btn__core {
-  gap: 4px;
-}
-/* IconButton: a circle on the card fill, or with no fill. */
-.hb-icon-btn {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: var(--hb-button);
-  height: var(--hb-button);
-  padding: 0;
-  border: 0;
-  border-radius: var(--hb-pill);
-  background: var(--hb-card);
-  color: var(--hb-text);
-  cursor: pointer;
-}
-.hb-icon-btn:hover:not(:disabled) {
-  background: var(--hb-card-hover);
-}
-.hb-icon-btn--ghost {
-  background: transparent;
-  color: var(--hb-muted);
-}
-.hb-icon-btn--ghost:hover:not(:disabled) {
-  background: var(--hb-card);
-  color: var(--hb-text);
-}
-.hb-icon-btn:disabled {
-  cursor: default;
-  opacity: var(--hb-disabled-opacity);
-}
-.hb-icon-btn:focus-visible {
-  outline: 2px solid var(--hb-focus);
-  outline-offset: 2px;
-}
-
-/* Chips, the count badge and status dots. */
+/* Chips, the count badge and status dots, in their `data-tone`. */
 .hb-chip {
   display: inline-flex;
   align-items: center;
@@ -493,28 +309,13 @@
   box-sizing: border-box;
   padding: 0 var(--hb-chip-pad);
   border-radius: var(--hb-pill);
-  font-size: var(--hb-text-xs);
+  background: var(--hb-tone-fill);
+  color: var(--hb-tone-text);
+  font-size: var(--app-font-size-ui-xs);
   font-weight: var(--hb-weight-medium);
   /* A line box as tall as the text's cap-to-baseline, so the label sits in the middle. */
   line-height: normal;
   white-space: nowrap;
-}
-.hb-chip .hb-icon {
-  flex-shrink: 0;
-}
-/* A running chip's spinner turns. */
-.hb-chip--active .hb-icon {
-  animation: hb-chip-spin 1.2s linear infinite;
-}
-@keyframes hb-chip-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .hb-chip--active .hb-icon {
-    animation: none;
-  }
 }
 .hb-chip__label {
   min-width: 0;
@@ -528,107 +329,17 @@
   border-radius: var(--hb-pill);
   background: currentColor;
 }
-.hb-chip--muted {
-  background: var(--hb-tone-muted-fill);
-  color: var(--hb-tone-muted-text);
-}
-.hb-chip--active {
-  background: var(--hb-tone-active-fill);
-  color: var(--hb-tone-active-text);
-}
-.hb-chip--attention {
-  background: var(--hb-tone-attention-fill);
-  color: var(--hb-tone-attention-text);
-}
-.hb-chip--good {
-  background: var(--hb-tone-good-fill);
-  color: var(--hb-tone-good-text);
-}
-.hb-chip--bad {
-  background: var(--hb-tone-bad-fill);
-  color: var(--hb-tone-bad-text);
-}
 .hb-dot {
   display: inline-block;
   flex-shrink: 0;
   width: var(--hb-dot);
   height: var(--hb-dot);
   border-radius: var(--hb-pill);
+  background: var(--hb-tone-dot, var(--hb-tone-text));
 }
 .hb-dot--sm {
   width: var(--hb-dot-sm);
   height: var(--hb-dot-sm);
-}
-.hb-dot--muted {
-  background: var(--hb-tone-muted-text);
-}
-.hb-dot--active {
-  background: var(--hb-tone-active-text);
-}
-.hb-dot--attention {
-  background: var(--hb-attention);
-}
-.hb-dot--good {
-  background: var(--hb-tone-good-text);
-}
-.hb-dot--bad {
-  background: var(--hb-tone-bad-text);
-}
-
-/* Text styles. */
-.hb-text {
-  margin: 0;
-  color: var(--hb-text);
-}
-.hb-text--title {
-  font-size: var(--hb-text-title);
-  font-weight: var(--hb-weight-semibold);
-  line-height: 1.3;
-}
-.hb-text--label {
-  font-size: var(--hb-text-md);
-  font-weight: var(--hb-weight-medium);
-  line-height: 1.35;
-}
-.hb-text--small {
-  font-size: var(--hb-text-sm);
-  line-height: 1.45;
-}
-.hb-text--muted {
-  color: var(--hb-muted);
-}
-.hb-text--truncate {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* Text field: a capsule, as high as the buttons beside it. */
-.hb-input {
-  width: 100%;
-  height: var(--hb-control);
-  padding: 0 var(--hb-gutter);
-  box-sizing: border-box;
-  border: 1px solid var(--hb-border-strong);
-  border-radius: var(--hb-pill);
-  background: var(--hb-bg);
-  color: var(--hb-text);
-  font: inherit;
-  font-family: var(--hb-font);
-  font-size: var(--hb-text-md);
-  outline: none;
-  user-select: text;
-  -webkit-user-select: text;
-}
-.hb-input::placeholder {
-  color: var(--hb-muted);
-}
-.hb-input:focus {
-  border-color: var(--hb-soft-text);
-}
-.hb-input:disabled {
-  opacity: var(--hb-disabled-opacity);
 }
 
 /* A titled part of a form. */
@@ -663,7 +374,7 @@
   width: var(--hb-sessions);
 }
 .hb-pane--edge-left {
-  border-left: 1px solid var(--hb-border);
+  border-left: var(--hb-hairline) solid var(--hb-border);
 }
 
 /* A pane's top strip: three slots, the middle one centered on the strip. */
@@ -713,16 +424,16 @@
   box-sizing: border-box;
   border-radius: var(--hb-radius-md);
   border: var(--hb-hairline) solid var(--hb-border-strong);
-  background: var(--hb-raised);
+  background: var(--popover);
   box-shadow: var(--hb-shadow-menu);
-  color: var(--hb-text);
+  color: var(--foreground);
   outline: none;
 }
 .hb-menu__section {
   padding: var(--hb-gap-sm) 10px var(--hb-gap-xs);
-  font-size: var(--hb-text-xs);
+  font-size: var(--app-font-size-ui-xs);
   font-weight: var(--hb-weight-medium);
-  color: var(--hb-muted);
+  color: var(--muted-foreground);
 }
 .hb-menu__item {
   display: flex;
@@ -731,11 +442,11 @@
   min-height: var(--hb-control-sm);
   padding: 0 10px;
   border: 0;
-  border-radius: var(--hb-radius-sm);
+  border-radius: var(--radius-md);
   background: none;
-  color: var(--hb-text);
+  color: var(--foreground);
   font: inherit;
-  font-size: var(--hb-text-md);
+  font-size: var(--app-font-size-ui);
   text-align: left;
   cursor: pointer;
 }
@@ -749,7 +460,7 @@
   opacity: var(--hb-disabled-opacity);
 }
 .hb-menu__item[data-variant="destructive"] {
-  color: var(--hb-danger-text);
+  color: var(--hb-tone-bad-text);
 }
 .hb-menu__label {
   flex: 1;
@@ -759,8 +470,8 @@
   padding: 5px 0;
 }
 .hb-menu__detail {
-  font-size: var(--hb-text-xs);
-  color: var(--hb-muted);
+  font-size: var(--app-font-size-ui-xs);
+  color: var(--muted-foreground);
 }
 .hb-menu__icon {
   display: flex;
@@ -772,77 +483,51 @@
   background: var(--hb-border-strong);
 }
 
-/* Dialogs (ui/dialog's popup): from 640 px a card centered over a dim scrim; narrower,
-   ui/dialog's own bottom sheet (its full width, square corners and top edge stay). Heights use
-   the dynamic viewport, so Safari's toolbars never hide the buttons. */
-.hb-dialog {
-  padding: 0;
-  background: var(--hb-raised);
-  color: var(--hb-text);
-  box-shadow: var(--hb-shadow-dialog);
-  overflow: hidden;
-}
-@media (min-width: 640px) {
-  .hb-dialog {
-    width: var(--hb-dialog);
-    max-width: calc(100vw - 2 * var(--hb-gutter-xl));
-    max-height: calc(100dvh - 2 * var(--hb-gutter-xl));
-    border: 1px solid var(--hb-border-strong);
-    border-radius: var(--hb-radius-lg);
-  }
-  .hb-dialog--wide {
-    width: var(--hb-dialog-wide);
-  }
-}
+/* The kit's lighter scrim, for a full-window sheet over the page (HandoffLine's exchange). */
 .hb-dialog__scrim {
   background: var(--hb-scrim);
 }
-.hb-dialog:focus {
-  outline: none;
+
+/* Focus: one ring, Synara's (`--ring`), for every SynBot control that draws its own; the
+   primitives (ui/button, ui/input, ui/menu) bring theirs. Rows take it inside their edge, tight
+   pills just off it, bare text a small corner. */
+.hb .bot-info__more:focus-visible,
+.hb .bot-info__row:focus-visible,
+.hb .bot-row:focus-visible,
+.hb .bot-sheet__color:focus-visible,
+.hb .bot-sheet__swatch:focus-visible,
+.hb .bubble__more:focus-visible,
+.hb .choice__link:focus-visible,
+.hb .from-line:focus-visible,
+.hb .message-image:focus-visible,
+.hb .new-bot__computer:focus-visible,
+.hb .proof-card__meta a:focus-visible,
+.hb .task-bar__pr:focus-visible,
+.hb .task-card__head:focus-visible,
+.hb .thread-pill:focus-visible,
+.hb .timeline__name:focus-visible,
+.hb button.choice__row:focus-visible,
+.hb button.exchange__bot:focus-visible,
+.hb button.reaction--yours:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }
-.hb-dialog__box {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: var(--hb-gutter);
-  min-height: 0;
-  padding: var(--hb-gutter-lg);
-  box-sizing: border-box;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+.hb .bot-info__row:focus-visible,
+.hb button.choice__row:focus-visible {
+  outline-offset: -2px;
 }
-.hb-dialog__head {
-  display: flex;
-  align-items: center;
-  gap: var(--hb-gap);
-  margin: calc(-1 * var(--hb-gap-sm)) calc(-1 * var(--hb-gap)) 0 0;
-  min-height: var(--hb-button);
+.hb button.exchange__bot:focus-visible,
+.hb button.reaction--yours:focus-visible {
+  outline-offset: 1px;
 }
-.hb-dialog__title {
-  flex: 1;
-  min-width: 0;
-  font-size: var(--hb-text-title);
-  font-weight: var(--hb-weight-semibold);
-}
-.hb-dialog__body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--hb-gap);
-  font-size: var(--hb-text-md);
-  line-height: 1.45;
-}
-.hb-dialog__footer {
-  /* A long sheet scrolls under its buttons; they stay in reach. */
-  position: sticky;
-  bottom: calc(-1 * var(--hb-gutter-lg));
-  z-index: 1;
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--hb-gap);
-  margin: 0 calc(-1 * var(--hb-gutter-lg)) calc(-1 * var(--hb-gutter-lg));
-  padding: var(--hb-gap) var(--hb-gutter-lg)
-    calc(var(--hb-gutter-lg) + env(safe-area-inset-bottom, 0px));
-  background: var(--hb-raised);
+.hb .bot-row:focus-visible,
+.hb .bubble__more:focus-visible,
+.hb .choice__link:focus-visible,
+.hb .proof-card__meta a:focus-visible,
+.hb .task-bar__pr:focus-visible,
+.hb .task-card__head:focus-visible,
+.hb .timeline__name:focus-visible {
+  border-radius: var(--radius-md);
 }
 
 /* The hover and press layer: every control and row answers. Colors ease in and out; a button
@@ -850,7 +535,6 @@
    Under reduced motion nothing moves: a press shows as a deeper tone. */
 .hb-btn,
 .hb-icon-btn,
-.hb .conversation,
 .hb .tile,
 .hb .thread-pill,
 .hb button.choice__row,
@@ -865,7 +549,6 @@
 }
 .hb-btn:hover,
 .hb-icon-btn:hover,
-.hb .conversation:hover,
 .hb .tile:hover,
 .hb .thread-pill:hover,
 .hb button.choice__row:hover,

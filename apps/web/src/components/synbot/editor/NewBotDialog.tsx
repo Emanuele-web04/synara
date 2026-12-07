@@ -21,6 +21,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { resolveSaveAttemptRequestId } from "~/components/chat/group/groupSettingsDialog.logic";
 import { useWorkspaceComputers } from "~/components/hosts/ComputerPicker";
 import { useOpenBot } from "~/components/synbot/synbotNav";
+import { Textarea } from "~/components/ui/textarea";
 import { useTranslation } from "~/i18n";
 import { readExecutionContext } from "~/lib/hosts/executionContext";
 import { CheckIcon, MonitorIcon, PlusIcon } from "~/lib/icons";
@@ -389,8 +390,7 @@ function StartStep({
       <AutonomyField value={form.autonomy} onChange={(autonomy) => onChange({ autonomy })} />
       {instructions !== "closed" ? (
         <div className="new-bot__instructions">
-          <textarea
-            className="bot-sheet__instructions"
+          <Textarea
             autoFocus={instructions === "added"}
             value={form.instructions}
             maxLength={BOT_INSTRUCTIONS_MAX_LENGTH}

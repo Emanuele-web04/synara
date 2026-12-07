@@ -2,7 +2,7 @@
 // Purpose: What a bot's thread on the SynBot page reads from Synara: the thread (its detail
 //          subscribed while it shows), its rows (botThread.logic.ts over Synara's timeline
 //          entries and the bot's Hub tasks), whether the bot is
-//          answering and what it is doing.
+//          answering, what it is doing and since when.
 //          An automation check-in runs quietly: its SILENT reply never shows, so no typing row.
 //          Sending, stopping and the queue are Synara's composer's (ChatView).
 // Layer: SynBot thread hooks
@@ -11,7 +11,7 @@
 import type { Bot, HubWorkItem, ThreadId } from "@synara/contracts";
 import { useEffect, useMemo } from "react";
 
-import { derivePhase } from "~/session-logic";
+import { deriveActiveWorkStartedAt, derivePhase } from "~/session-logic";
 import { useStore } from "~/store";
 import { createThreadSelector } from "~/storeSelectors";
 import {
@@ -79,7 +79,11 @@ export function useBotThread(bot: Bot) {
   // Dots while it answers, also under words it already said when it went on working after them.
   const answering =
     running && !checkin && (!replyStreaming(rows) || workingAfterReply(entries, activeTurnId));
-  return { threadId, rows, answering, step };
+  // When the running turn started (the typing row's clock, as the main chat's "Working for").
+  const startedAt = answering
+    ? deriveActiveWorkStartedAt(thread?.latestTurn ?? null, thread?.session ?? null, null)
+    : null;
+  return { threadId, rows, answering, step, startedAt };
 }
 
 export type BotThread = ReturnType<typeof useBotThread>;

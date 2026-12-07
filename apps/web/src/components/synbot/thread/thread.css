@@ -4,16 +4,16 @@
             lines, hand-off lines, cards, report timelines) and the typing row, drawn in ChatView's
             transcript slot over which Synara's own composer floats. The rows fade out only where
             they run under a bar. One card frame (padding, border, radius) for every card, one
-            radius scale (the kit's), one checklist mark (StatusMark). Every value is a kit token
-            (holobot.css). No `:has()`: the pane carries `data-under-top` / `data-under-bottom`
+            radius scale (Synara's), one checklist mark (StatusMark). Every value is a theme variable
+            or a kit token (holobot.css). No `:has()`: the pane carries `data-under-top` / `data-under-bottom`
             itself. */
 
 .hb .thread-pane {
   position: relative;
   container-type: inline-size;
   overflow: hidden;
-  background: var(--hb-bg);
-  color: var(--hb-text);
+  background: var(--background);
+  color: var(--foreground);
   /* Published by ThreadPane (the bars' heights); these hold until the first measure. */
   --thread-top: var(--hb-bar);
   /* The composer's floating height comes from ChatView (MessageList sets it on the list). */
@@ -23,26 +23,10 @@
      with it, up to most of its width. */
   --thread-column: min(100cqw, calc(var(--app-chat-max-width, 46rem) + 2 * var(--hb-gutter)));
   --hb-bubble-max: calc((var(--thread-column) - 2 * var(--hb-gutter)) * 0.74);
-  /* Synara's own chat, not the kit's: the app's radius scale, 1px borders in its border color,
-     the user message's surface and the chat text's relaxed leading (ChatMarkdown). */
-  --hb-hairline: 1px;
-  --hb-border: var(--border);
-  --hb-radius-sm: var(--radius-md);
-  --hb-radius-md: calc(var(--radius) * 1.2);
-  --hb-radius-lg: var(--radius-2xl);
-  --hb-radius-xl: var(--radius-3xl);
-  /* MausBot's and OpenBot's cards: a 14px corner and a hairline that is nearly not there. */
-  --hb-radius-card: 14px;
+  /* Bubbles: a messaging app's compact leading (a one-line bubble is ~34px tall). */
+  --hb-bubble-line: calc(var(--app-font-size-chat) * 1.38);
+  /* MausBot's and OpenBot's cards: a hairline that is nearly not there. */
   --hb-card-border: color-mix(in srgb, var(--foreground) 9%, transparent);
-  --hb-user-bubble: var(--app-user-message-background);
-  /* A tint over whatever is behind (a glass window included), so the bot's bubble always reads. */
-  --hb-bot-bubble: color-mix(in srgb, var(--foreground) 8%, transparent);
-  --hb-on-user-bubble: var(--foreground);
-  --hb-line: calc(var(--hb-text-chat) * 1.5);
-  /* Bubbles: a messaging app's compact leading and padding (a one-line bubble is ~34px tall). */
-  --hb-bubble-line: calc(var(--hb-text-chat) * 1.38);
-  --hb-bubble-pad: 7px;
-  --hb-bubble-pad-x: 12px;
   /* One easing for everything that moves here: quick out, soft landing. */
   --hb-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -114,7 +98,7 @@
   min-height: 0;
   padding-inline: 8px;
   border-radius: var(--hb-pill);
-  font-size: var(--hb-text-xs);
+  font-size: var(--app-font-size-ui-xs);
   gap: 5px;
 }
 .hb .thread-controls button svg {
@@ -156,7 +140,7 @@
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: var(--hb-text-md);
+  font-size: var(--app-font-size-ui);
   font-weight: var(--hb-weight-semibold);
   letter-spacing: -0.005em;
   cursor: pointer;
@@ -164,10 +148,6 @@
 }
 .hb .thread-pill:hover {
   background: var(--hb-card-hover);
-}
-.hb .thread-pill:focus-visible {
-  outline: 2px solid var(--hb-focus);
-  outline-offset: 2px;
 }
 .hb .thread-pill__name {
   min-width: 0;
@@ -200,7 +180,7 @@
       color-mix(in srgb, var(--destructive) 4%, transparent),
       color-mix(in srgb, var(--destructive) 4%, transparent)
     ),
-    var(--hb-bg);
+    var(--background);
 }
 
 /* The bot's thread is Synara's ChatView (its composer, queue and controls) under the strip. */
@@ -261,30 +241,6 @@
   max-width: var(--thread-column);
   margin-inline: auto;
 }
-/* Jump to the latest message: a round button just above the composer. */
-.hb .thread__latest {
-  position: absolute;
-  z-index: var(--hb-z-strip);
-  left: 50%;
-  bottom: calc(var(--thread-bottom) + var(--hb-gap-sm));
-  /* `translate`, not `transform`: the kit's hover and press layer moves the button by transform. */
-  translate: -50% 0;
-  border: var(--hb-hairline) solid var(--hb-border-strong);
-  box-shadow: var(--hb-shadow-float);
-  animation: thread-latest-in 0.16s ease-out;
-}
-@keyframes thread-latest-in {
-  from {
-    opacity: 0;
-    scale: 0.85;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .hb .thread__latest {
-    animation: none;
-  }
-}
-
 .hb .first-use {
   min-height: 100%;
   box-sizing: border-box;
@@ -300,15 +256,21 @@
 }
 
 /* Rows */
+/* A day's date between the main chat's hairlines (TranscriptDividerRule). */
 .hb .separator {
   display: flex;
-  justify-content: center;
+  align-items: center;
+  gap: var(--hb-gap);
   padding: 18px 0 4px;
-  font-size: var(--hb-text-xs);
+  font-size: var(--app-font-size-ui-xs);
   font-weight: var(--hb-weight-medium);
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.01em;
-  color: var(--hb-muted);
+  color: var(--muted-foreground);
+}
+.hb .separator__label {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 .hb .system-line {
   display: flex;
@@ -319,9 +281,9 @@
   padding: var(--hb-gap-sm) var(--hb-gutter);
   overflow: hidden;
   text-align: center;
-  font-size: var(--hb-text-xs);
+  font-size: var(--app-font-size-ui-xs);
   font-weight: var(--hb-weight-medium);
-  color: var(--hb-muted);
+  color: var(--muted-foreground);
 }
 .hb .system-line__text {
   min-width: 0;
@@ -350,9 +312,9 @@
   border: 0;
   border-radius: var(--hb-pill);
   background: none;
-  color: var(--hb-muted);
+  color: var(--muted-foreground);
   font: inherit;
-  font-size: var(--hb-text-sm);
+  font-size: var(--app-font-size-ui-sm);
   white-space: nowrap;
   cursor: pointer;
 }
@@ -364,16 +326,12 @@
   font-weight: var(--hb-weight-medium);
 }
 .hb .from-line:hover .from-line__name {
-  color: var(--hb-text);
-}
-.hb .from-line:focus-visible {
-  outline: 2px solid var(--hb-focus);
-  outline-offset: 2px;
+  color: var(--foreground);
 }
 .hb .from-line__state::before {
   content: "·";
   margin-right: var(--hb-gap-sm);
-  color: var(--hb-muted);
+  color: var(--muted-foreground);
 }
 .hb .from-line__state[data-tone="attention"] {
   color: var(--hb-tone-attention-text);
@@ -412,7 +370,7 @@
   box-sizing: border-box;
   border: var(--hb-hairline) solid var(--hb-border-strong);
   border-radius: var(--hb-pill);
-  background: var(--hb-raised);
+  background: var(--popover);
   box-shadow: var(--hb-shadow-float);
   transform: translateX(-50%);
 }
@@ -426,9 +384,9 @@
   border: 0;
   border-radius: var(--hb-pill);
   background: none;
-  color: var(--hb-text);
+  color: var(--foreground);
   font: inherit;
-  font-size: var(--hb-text-md);
+  font-size: var(--app-font-size-ui);
   font-weight: var(--hb-weight-medium);
 }
 .hb button.exchange__bot {
@@ -436,10 +394,6 @@
 }
 .hb button.exchange__bot:hover {
   background: var(--hb-card-hover);
-}
-.hb button.exchange__bot:focus-visible {
-  outline: 2px solid var(--hb-focus);
-  outline-offset: 1px;
 }
 .hb .exchange__name {
   min-width: 0;
@@ -449,7 +403,7 @@
 }
 .hb .exchange__swap {
   flex-shrink: 0;
-  stroke: var(--hb-muted);
+  stroke: var(--muted-foreground);
 }
 .hb .exchange__scroll {
   flex: 1 1 auto;
@@ -487,7 +441,7 @@
   display: flex;
   /* Messages from the same side sit close; a new side starts a little further down. */
   padding: var(--hb-gap-xs) var(--thread-inline) 0;
-  font-size: var(--hb-text-chat);
+  font-size: var(--app-font-size-chat);
   line-height: var(--hb-line);
 }
 .hb .row--group {
@@ -520,7 +474,7 @@
    read on it (MessageList sets --bubble-ink). */
 .hb .bubble--tinted {
   background: var(--bubble-tint);
-  color: var(--bubble-ink, #ffffff);
+  color: var(--bubble-ink, var(--color-white));
 }
 .hb .bot {
   display: flex;
@@ -541,7 +495,7 @@
 .hb .bot__actions {
   display: flex;
   flex: none;
-  color: var(--hb-muted);
+  color: var(--muted-foreground);
   opacity: 0;
   transition: opacity 0.12s ease-out;
 }
@@ -589,7 +543,7 @@
   background: none;
   color: inherit;
   font: inherit;
-  font-size: var(--hb-text-sm);
+  font-size: var(--app-font-size-ui-sm);
   font-weight: var(--hb-weight-semibold);
   /* High enough to keep 4.5:1 on the deepened bot colors. */
   opacity: 0.88;
@@ -597,11 +551,6 @@
 }
 .hb .bubble__more:hover {
   opacity: 1;
-}
-.hb .bubble__more:focus-visible {
-  outline: 2px solid var(--hb-focus);
-  outline-offset: 2px;
-  border-radius: var(--hb-radius-sm);
 }
 .hb .user-stack {
   display: flex;
@@ -643,10 +592,6 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
-}
-.hb .message-image:focus-visible {
-  outline: 2px solid var(--hb-focus);
-  outline-offset: 2px;
 }
 
 /* The bubble's text: Synara's ChatMarkdown (links, thread links, file paths, code), set in
@@ -705,7 +650,7 @@
 }
 .hb .inline-code {
   color: color-mix(in srgb, currentColor 72%, transparent);
-  font-family: var(--hb-font-mono);
+  font-family: var(--font-mono-family);
   font-size: 0.92em;
 }
 .hb .bubble--tinted .chat-markdown :not(pre) > code,
@@ -724,7 +669,7 @@
   padding: var(--hb-gap) calc(var(--hb-gap) + 2px);
   box-sizing: border-box;
   border: var(--hb-hairline) solid var(--hb-card-border);
-  border-radius: var(--hb-radius-card);
+  border-radius: var(--radius-xl);
   background: var(--hb-card);
 }
 /* A card that asks: the question is its title, the answers short lettered rows or answer
@@ -741,15 +686,15 @@
   flex: 1;
   min-width: 0;
   margin: 0;
-  font-size: var(--hb-text-chat);
+  font-size: var(--app-font-size-chat);
   font-weight: var(--hb-weight-semibold);
   line-height: var(--hb-line);
-  color: var(--hb-text);
+  color: var(--foreground);
   overflow-wrap: anywhere;
 }
 .hb .choice__body {
   margin: 0;
-  font-size: var(--hb-text-md);
+  font-size: var(--app-font-size-ui);
   line-height: 1.45;
   color: var(--hb-soft-text);
   white-space: pre-wrap;
@@ -762,23 +707,23 @@
 .hb .choice__hint,
 .hb .choice__note {
   margin: 0;
-  font-size: var(--hb-text-sm);
-  color: var(--hb-muted);
+  font-size: var(--app-font-size-ui-sm);
+  color: var(--muted-foreground);
 }
 /* An approval: the tool's name after the question, "1/3" when more wait, then what it asks
    for (Synara's own approval detail: the file, the command, the tool's parameters). */
 .hb .choice__tool {
   margin-left: var(--hb-gap-sm);
-  font-size: var(--hb-text-sm);
+  font-size: var(--app-font-size-ui-sm);
   font-weight: var(--hb-weight-medium);
-  color: var(--hb-muted);
+  color: var(--muted-foreground);
 }
 .hb .choice__count {
   flex-shrink: 0;
   padding: 1px var(--hb-gap-sm);
-  border-radius: var(--hb-radius-sm);
+  border-radius: var(--radius-md);
   background: var(--hb-card-hover);
-  font-size: var(--hb-text-xs);
+  font-size: var(--app-font-size-ui-xs);
   font-weight: var(--hb-weight-medium);
   font-variant-numeric: tabular-nums;
   color: var(--hb-soft-text);
@@ -803,26 +748,22 @@
   min-height: var(--hb-control);
   padding: 5px var(--hb-gap-sm);
   border: 0;
-  border-radius: var(--hb-radius-sm);
+  border-radius: var(--radius-md);
   background: none;
-  color: var(--hb-text);
+  color: var(--foreground);
   font: inherit;
-  font-size: var(--hb-text-chat);
+  font-size: var(--app-font-size-chat);
   text-align: left;
   cursor: pointer;
 }
 .hb button.choice__row:hover:not(:disabled) {
   background: var(--hb-card-hover);
 }
-.hb button.choice__row:focus-visible {
-  outline: 2px solid var(--hb-focus);
-  outline-offset: -2px;
-}
 .hb .choice__row:disabled {
   cursor: default;
 }
 .hb .choice__row--danger {
-  color: var(--hb-danger-text);
+  color: var(--hb-tone-bad-text);
 }
 .hb .choice__row[data-primary] .choice__label {
   font-weight: var(--hb-weight-medium);
@@ -835,15 +776,15 @@
   height: 22px;
   box-sizing: border-box;
   border: 1px solid var(--hb-border-strong);
-  border-radius: var(--hb-radius-sm);
-  font-size: var(--hb-text-xs);
+  border-radius: var(--radius-md);
+  font-size: var(--app-font-size-ui-xs);
   font-weight: var(--hb-weight-medium);
   color: var(--hb-soft-text);
 }
 .hb .choice__row[data-picked] .choice__letter {
   border-color: transparent;
   background: var(--project-blue);
-  color: #ffffff;
+  color: var(--color-white);
 }
 .hb .choice__text {
   display: flex;
@@ -858,9 +799,9 @@
 }
 /* An answer's description (a question's option, what an approval answer does). */
 .hb .choice__sub {
-  font-size: var(--hb-text-sm);
+  font-size: var(--app-font-size-ui-sm);
   line-height: 1.4;
-  color: var(--hb-muted);
+  color: var(--muted-foreground);
   overflow-wrap: anywhere;
 }
 .hb .choice--done .choice__sub {
@@ -885,20 +826,20 @@
   background: var(--hb-border-strong);
 }
 .hb .choice__dot[data-on] {
-  background: var(--hb-text);
+  background: var(--foreground);
 }
 .hb .choice__aside {
   margin: 0;
   padding-left: var(--hb-gap-sm);
-  font-size: var(--hb-text-xs);
-  color: var(--hb-muted);
+  font-size: var(--app-font-size-ui-xs);
+  color: var(--muted-foreground);
 }
 .hb .choice--done {
   gap: var(--hb-gap);
 }
 .hb .choice--done .choice__title,
 .hb .choice--done .choice__label {
-  color: var(--hb-muted);
+  color: var(--muted-foreground);
 }
 .hb .choice--done .choice__row {
   min-height: 26px;
@@ -919,18 +860,13 @@
   padding: 2px 0;
   border: 0;
   background: none;
-  color: var(--hb-muted);
+  color: var(--muted-foreground);
   font: inherit;
-  font-size: var(--hb-text-sm);
+  font-size: var(--app-font-size-ui-sm);
   cursor: pointer;
 }
 .hb .choice__link:hover:not(:disabled) {
-  color: var(--hb-text);
-}
-.hb .choice__link:focus-visible {
-  outline: 2px solid var(--hb-focus);
-  outline-offset: 2px;
-  border-radius: var(--hb-radius-sm);
+  color: var(--foreground);
 }
 .hb .choice__link:disabled {
   cursor: default;
@@ -941,24 +877,18 @@
   align-items: center;
   gap: var(--hb-gap-xs);
   margin: 0;
-  font-size: var(--hb-text-sm);
-  color: var(--hb-muted);
+  font-size: var(--app-font-size-ui-sm);
+  color: var(--muted-foreground);
 }
 
 /* The merge proof (ProofCard): the PR and what changed, the checklist, the answers. */
 .hb .proof-card__meta {
   margin: 0;
-  font-size: var(--hb-text-sm);
-  color: var(--hb-muted);
+  font-size: var(--app-font-size-ui-sm);
+  color: var(--muted-foreground);
 }
 .hb .proof-card__meta a {
   color: inherit;
-}
-.hb .proof-card__meta a:focus-visible,
-.hb .task-bar__pr:focus-visible {
-  outline: 2px solid var(--hb-focus);
-  outline-offset: 2px;
-  border-radius: var(--hb-radius-sm);
 }
 /* While the proof loads: the card's frame at its usual height, a title and three lines. */
 .hb .proof-card--loading {
@@ -990,15 +920,10 @@
     animation: none;
   }
 }
+/* What changed: the app's shared DiffStat, then the file count, on one line. */
 .hb .diffstat {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-.hb .diffstat__add {
-  color: var(--hb-tone-good-text);
-}
-.hb .diffstat__del {
-  color: var(--hb-tone-bad-text);
 }
 .hb .checklist {
   display: flex;
@@ -1007,7 +932,7 @@
   margin: 0;
   padding: 0;
   list-style: none;
-  font-size: var(--hb-text-md);
+  font-size: var(--app-font-size-ui);
 }
 .hb .checklist__item {
   display: flex;
@@ -1030,7 +955,7 @@
 .hb .task-card,
 .hb .report {
   gap: var(--hb-gap);
-  font-size: var(--hb-text-chat);
+  font-size: var(--app-font-size-chat);
   line-height: var(--hb-line);
 }
 .hb .task-card__head {
@@ -1049,18 +974,13 @@
 /* A task with no foot opens from its head: a quiet arrow says so. */
 .hb .task-card__go {
   flex: none;
-  color: var(--hb-muted);
-}
-.hb .task-card__head:focus-visible {
-  outline: 2px solid var(--hb-focus);
-  outline-offset: 2px;
-  border-radius: var(--hb-radius-sm);
+  color: var(--muted-foreground);
 }
 .hb .task-card__meta {
   margin: 0;
-  font-size: var(--hb-text-sm);
+  font-size: var(--app-font-size-ui-sm);
   line-height: 1.4;
-  color: var(--hb-muted);
+  color: var(--muted-foreground);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1071,7 +991,7 @@
   gap: var(--hb-gap-sm);
   min-width: 0;
   margin: 0;
-  font-size: var(--hb-text-md);
+  font-size: var(--app-font-size-ui);
   color: var(--hb-soft-text);
 }
 .hb .task-card__live-text {
@@ -1126,7 +1046,7 @@
 }
 
 /* The bot answering (Typing): three dots rising in turn, and under it, small, the bot's face
-   at work and what it is doing, shimmering. */
+   at work and what it is doing, shimmering as the main chat's working line, and its clock. */
 .hb .typing {
   align-items: flex-start;
 }
@@ -1151,7 +1071,7 @@
   width: 6px;
   height: 6px;
   border-radius: var(--hb-pill);
-  background: var(--hb-muted);
+  background: var(--muted-foreground);
   animation: typing-dot 1.3s ease-in-out infinite;
 }
 .hb .typing__dot:nth-child(2) {
@@ -1176,52 +1096,38 @@
   display: flex;
   align-items: center;
   gap: var(--hb-gap-sm);
+  min-width: 0;
   margin: var(--hb-gap-xs) 0 0;
   padding-left: var(--hb-gap-xs);
-  font-size: var(--hb-text-sm);
+  font-size: var(--app-font-size-ui-sm);
+}
+/* The icon and the words under the main chat's shimmer (`shimmer-group`, index.css). */
+.hb .typing__label {
+  display: flex;
+  align-items: center;
+  gap: var(--hb-gap-sm);
+  min-width: 0;
 }
 .hb .typing__icon {
   flex-shrink: 0;
   width: var(--hb-icon-sm);
   height: var(--hb-icon-sm);
-  color: var(--hb-muted);
 }
 .hb .typing__doing {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  background: linear-gradient(
-    90deg,
-    var(--hb-muted) 0%,
-    var(--hb-muted) 40%,
-    var(--hb-text) 50%,
-    var(--hb-muted) 60%,
-    var(--hb-muted) 100%
-  );
-  background-size: 250% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: typing-shimmer 1.6s linear infinite;
 }
-@keyframes typing-shimmer {
-  from {
-    background-position: 100% 0;
-  }
-  to {
-    background-position: -150% 0;
-  }
+/* How long the turn has run (LiveElapsedTimer), still while the label shimmers. */
+.hb .typing__elapsed {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
 }
 @media (prefers-reduced-motion: reduce) {
   .hb .typing__dot {
     animation: none;
     opacity: 0.7;
-  }
-  .hb .typing__doing {
-    animation: none;
-    color: var(--hb-muted);
-    background: none;
   }
 }
 
@@ -1230,7 +1136,7 @@
   /* HoloBot's 380 px pane, wider on a wide window: the worker thread is a full Synara chat. */
   flex: 0 0 clamp(var(--hb-sessions), 40%, 44rem);
   width: auto;
-  background: var(--hb-bg);
+  background: var(--background);
 }
 .hb .task-bar {
   grid-template-columns: minmax(0, 1fr) 0 auto;
@@ -1245,8 +1151,8 @@
   gap: var(--hb-gap-sm);
   min-width: 0;
   padding: 0 var(--hb-gutter) var(--hb-gap-sm);
-  font-size: var(--hb-text-xs);
-  color: var(--hb-muted);
+  font-size: var(--app-font-size-ui-xs);
+  color: var(--muted-foreground);
 }
 .hb .task-bar__meta {
   min-width: 0;
@@ -1297,21 +1203,18 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--hb-text-chat);
+  font-size: var(--app-font-size-chat);
   font-weight: var(--hb-weight-semibold);
   line-height: var(--hb-line);
-  color: var(--hb-text);
+  color: var(--foreground);
 }
 .hb .card-head__sub {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--hb-text-sm);
+  font-size: var(--app-font-size-ui-sm);
   line-height: 1.35;
-  color: var(--hb-muted);
-}
-.hb .card-head .hb-chip {
-  flex-shrink: 0;
+  color: var(--muted-foreground);
 }
 /* A task's plan as a checklist (TaskCard): done lines quiet, the running one in full ink. */
 .hb .steps {
@@ -1321,7 +1224,7 @@
   margin: 0;
   padding: 0 0 0 2px;
   list-style: none;
-  font-size: var(--hb-text-md);
+  font-size: var(--app-font-size-ui);
   line-height: 1.4;
 }
 .hb .steps__item {
@@ -1335,16 +1238,16 @@
 .hb .status-mark {
   flex-shrink: 0;
   margin-top: 1px;
-  --mark: var(--hb-text);
+  --mark: var(--foreground);
   --mark-on: var(--hb-card);
 }
 .hb .status-mark--good {
   --mark: var(--success);
-  --mark-on: #ffffff;
+  --mark-on: var(--color-white);
 }
 .hb .status-mark--bad {
   --mark: var(--destructive);
-  --mark-on: #ffffff;
+  --mark-on: var(--color-white);
 }
 .hb .status-mark--attention {
   --mark: var(--hb-tone-attention-text);
@@ -1364,10 +1267,10 @@
 .hb .steps__text {
   min-width: 0;
   overflow-wrap: anywhere;
-  color: var(--hb-muted);
+  color: var(--muted-foreground);
 }
 .hb .steps__item--current .steps__text {
-  color: var(--hb-text);
+  color: var(--foreground);
   font-weight: var(--hb-weight-medium);
 }
 
@@ -1419,7 +1322,7 @@
   gap: var(--hb-gap-sm);
   min-height: 22px;
   margin: 0;
-  font-size: var(--hb-text-md);
+  font-size: var(--app-font-size-ui);
 }
 .hb .timeline__head--end {
   font-weight: var(--hb-weight-semibold);
@@ -1436,14 +1339,9 @@
 .hb .timeline__name:hover {
   text-decoration: underline;
 }
-.hb .timeline__name:focus-visible {
-  outline: 2px solid var(--hb-focus);
-  outline-offset: 2px;
-  border-radius: var(--hb-radius-sm);
-}
 .hb .timeline__state {
-  font-size: var(--hb-text-xs);
-  color: var(--hb-muted);
+  font-size: var(--app-font-size-ui-xs);
+  color: var(--muted-foreground);
 }
 .hb .timeline__state--good {
   color: var(--hb-tone-good-text);
@@ -1554,7 +1452,7 @@
   background: color-mix(in srgb, currentColor 12%, transparent);
   color: inherit;
   font: inherit;
-  font-size: var(--hb-text-sm);
+  font-size: var(--app-font-size-ui-sm);
   line-height: 1.35;
   text-align: left;
   cursor: pointer;
@@ -1597,18 +1495,18 @@
   padding: 0 5px;
   box-sizing: border-box;
   border-radius: var(--hb-pill);
-  background: var(--hb-bg);
+  background: var(--background);
   box-shadow:
-    0 0 0 1.5px var(--hb-bg),
+    0 0 0 1.5px var(--background),
     inset 0 0 0 1px var(--hb-border);
-  font-size: var(--hb-text-md);
+  font-size: var(--app-font-size-ui);
   line-height: 1;
   animation: hb-pop 320ms var(--hb-ease-out) both;
 }
 /* The user's own emoji: a stronger edge, and a tap takes it back. */
 .hb .reaction--yours {
   box-shadow:
-    0 0 0 1.5px var(--hb-bg),
+    0 0 0 1.5px var(--background),
     inset 0 0 0 1.5px var(--hb-chosen-border);
   border: 0;
   color: inherit;
@@ -1617,10 +1515,6 @@
 }
 .hb button.reaction--yours:hover {
   background: var(--hb-card-hover);
-}
-.hb button.reaction--yours:focus-visible {
-  outline: 2px solid var(--hb-focus);
-  outline-offset: 1px;
 }
 @keyframes hb-pop {
   from {
@@ -1643,7 +1537,7 @@
 @keyframes hb-flash {
   0%,
   30% {
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--hb-focus, var(--ring)) 55%, transparent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 55%, transparent);
   }
   100% {
     box-shadow: 0 0 0 3px transparent;
