@@ -153,6 +153,7 @@ interface BranchFixture {
   isDefault?: boolean;
   lastCommitAt?: string;
   mergeState?: "merged" | "rebase-merged" | "squash-merged" | "unmerged" | "unknown";
+  mergeTargetSha?: string;
 }
 
 /** Replaces the branch list the panel reads, before it mounts. */
@@ -167,6 +168,7 @@ function setBranches(branches: BranchFixture[], remoteNames: string[] = ["origin
       worktreePath: null,
       ...(entry.lastCommitAt ? { lastCommitAt: entry.lastCommitAt } : {}),
       ...(entry.mergeState ? { mergeState: entry.mergeState } : {}),
+      ...(entry.mergeTargetSha ? { mergeTargetSha: entry.mergeTargetSha } : {}),
     })),
     isRepo: true,
     hasOriginRemote: true,
@@ -741,6 +743,83 @@ describe("GitHistoryPanel", () => {
     const plainDot = `[data-git-graph-dot="${plainSha}"]`;
     await vi.waitFor(() => expect(document.querySelector(plainDot)).not.toBeNull());
     expect(document.querySelector(`[data-git-graph-dot-center="${plainSha}"]`)).toBeNull();
+    await screen.unmount();
+  });
+
+  it("draws a dashed hint from a squash-merged branch to the commit that landed it", async () => {
+    const squashSha = "a".repeat(40);
+    const featureSha = "b".repeat(40);
+    const rootSha = "c".repeat(40);
+    harness.listCommitHistory.mockResolvedValue({
+      commits: [
+        {
+          ...commit,
+          sha: squashSha,
+          subject: "squash feature/x",
+          parents: [rootSha],
+          refs: [{ name: "main", kind: "branch", checkedOut: true }],
+        },
+        {
+          ...commit,
+          sha: featureSha,
+          subject: "feature work",
+          parents: [rootSha],
+          refs: [{ name: "feature/x", kind: "branch" }],
+        },
+        { ...commit, sha: rootSha, subject: "root", parents: [], refs: [] },
+      ],
+      hasMore: false,
+    });
+    setBranches([
+      { name: "main", current: true, isDefault: true, mergeState: "merged" },
+      { name: "feature/x", mergeState: "squash-merged", mergeTargetSha: squashSha },
+    ]);
+    const screen = await mount();
+
+    await vi.waitFor(() => {
+      const link = document.querySelector('[data-git-squash-link=""]');
+      expect(link).not.toBeNull();
+      expect(link?.getAttribute("stroke-dasharray")).toBe("3 4");
+      expect(link?.getAttribute("d")).toContain(`M `);
+      expect(document.querySelectorAll('[data-git-squash-link=""]')).toHaveLength(1);
+    });
+    await screen.unmount();
+  });
+
+  it("draws no squash hint for a merged branch without a landing commit", async () => {
+    const squashSha = "a".repeat(40);
+    const featureSha = "b".repeat(40);
+    const rootSha = "c".repeat(40);
+    harness.listCommitHistory.mockResolvedValue({
+      commits: [
+        {
+          ...commit,
+          sha: squashSha,
+          subject: "squash feature/x",
+          parents: [rootSha],
+          refs: [{ name: "main", kind: "branch", checkedOut: true }],
+        },
+        {
+          ...commit,
+          sha: featureSha,
+          subject: "feature work",
+          parents: [rootSha],
+          refs: [{ name: "feature/x", kind: "branch" }],
+        },
+        { ...commit, sha: rootSha, subject: "root", parents: [], refs: [] },
+      ],
+      hasMore: false,
+    });
+    setBranches([
+      { name: "main", current: true, isDefault: true, mergeState: "merged" },
+      { name: "feature/x", mergeState: "unmerged" },
+    ]);
+    const screen = await mount();
+
+    await vi.waitFor(() =>
+      expect(document.querySelector(`[data-git-graph-dot="${featureSha}"]`)).not.toBeNull(),
+    );
+    expect(document.querySelector('[data-git-squash-link=""]')).toBeNull();
     await screen.unmount();
   });
 

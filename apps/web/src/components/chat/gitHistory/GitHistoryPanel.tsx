@@ -49,6 +49,7 @@ import { GitDeleteStashDialog } from "./GitDeleteStashDialog";
 import { GitStashDialog, type GitStashScope } from "./GitStashDialog";
 import { useGitCommitActions } from "./useGitCommitActions";
 import {
+  GIT_COMMIT_DOT_RADIUS,
   GIT_COMMIT_DOT_RADIUS_CHECKED_OUT,
   GIT_GRAPH_ROW_INSET_PX,
   GIT_HISTORY_DAY_ROW_HEIGHT,
@@ -58,6 +59,7 @@ import {
   GitGraphCommitRow,
   GitStashRow,
   GitWorkingTreeRow,
+  SQUASH_LINK_DASH,
   WORKING_TREE_DASH,
   gitGraphColumnWidth,
   laneCenter,
@@ -292,6 +294,18 @@ export function GitHistoryPanel(props: {
   // same-named remotes are one row and walk together, so `main` is listed once while the
   // graph still shows the remote-only commits.
   const branchEntries = useMemo(() => buildBranchEntries(candidateBranches), [candidateBranches]);
+  // A squash merge leaves no ancestry edge, so the graph has to say where the branch landed.
+  // The server resolves the base commit that first carried its content; the panel only needs
+  // the ref-to-commit mapping.
+  const squashTargetByRef = useMemo(() => {
+    const targets = new Map<string, string>();
+    for (const entry of branchEntries) {
+      if (entry.mergeState !== "squash-merged" || entry.mergeTargetSha === undefined) continue;
+      if (entry.localBranch === null) continue;
+      targets.set(entry.localBranch.name, entry.mergeTargetSha);
+    }
+    return targets;
+  }, [branchEntries]);
   // The selected refs are what the graph walks; `git log <refs...>` keeps every lane a
   // chosen row draws. The status read supplies the current branch's upstream, which the
   // default selection follows. The pane persists the selection per repository.
@@ -526,6 +540,49 @@ export function GitHistoryPanel(props: {
     });
     return result;
   }, [formatLocale, isSearching, rowBySha, stashes, t, visibleCommits, workingTree]);
+
+  // One dashed hint per squash-merged branch whose tip and landing commit are both in the
+  // walk. Y comes from the flat entry list because day rows and stashes sit between commits.
+  const squashLinks = useMemo(() => {
+    if (isSearching || squashTargetByRef.size === 0) return [];
+    const centerY = new Map<string, number>();
+    let rowTop = 0;
+    for (const entry of entries) {
+      if (entry.kind === "commit") {
+        centerY.set(entry.commit.sha, rowTop + GIT_GRAPH_ROW_HEIGHT / 2);
+      }
+      rowTop += entry.kind === "day" ? GIT_HISTORY_DAY_ROW_HEIGHT : GIT_GRAPH_ROW_HEIGHT;
+    }
+    const links: Array<{ readonly key: string; readonly d: string; readonly color: string }> = [];
+    const seen = new Set<string>();
+    for (const commit of visibleCommits) {
+      for (const ref of commit.refs) {
+        if (ref.kind !== "branch") continue;
+        const targetSha = squashTargetByRef.get(ref.name);
+        if (targetSha === undefined || targetSha === commit.sha) continue;
+        const fromY = centerY.get(commit.sha);
+        const toY = centerY.get(targetSha);
+        const fromRow = rowBySha.get(commit.sha);
+        const toRow = rowBySha.get(targetSha);
+        if (fromY === undefined || toY === undefined || !fromRow || !toRow) continue;
+        const key = `${commit.sha}->${targetSha}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const fromX = GIT_GRAPH_ROW_INSET_PX + laneCenter(fromRow.lane, GIT_GRAPH_LANE_WIDTH);
+        const toX = GIT_GRAPH_ROW_INSET_PX + laneCenter(toRow.lane, GIT_GRAPH_LANE_WIDTH);
+        const direction = toY > fromY ? 1 : -1;
+        const startY = fromY + direction * GIT_COMMIT_DOT_RADIUS;
+        const endY = toY - direction * GIT_COMMIT_DOT_RADIUS;
+        const bend = Math.min(28, Math.abs(endY - startY) / 2);
+        links.push({
+          key,
+          color: gitGraphLaneColor(fromRow.color),
+          d: `M ${fromX} ${startY} C ${fromX} ${startY + direction * bend}, ${toX} ${endY - direction * bend}, ${toX} ${endY}`,
+        });
+      }
+    }
+    return links;
+  }, [entries, isSearching, rowBySha, squashTargetByRef, visibleCommits]);
 
   // The dashed link joins the working tree to the checked-out commit while that commit is the
   // first one in the walk. It is one path over the whole list, not a segment per row: stashes
@@ -1060,21 +1117,34 @@ export function GitHistoryPanel(props: {
                 </div>
               );
             })}
-            {workingTreeLink ? (
+            {workingTreeLink || squashLinks.length > 0 ? (
               <svg
                 className="pointer-events-none absolute left-0 top-0 z-10"
-                width={workingTreeLink.width}
+                width={workingTreeLink?.width ?? graphColumnWidthValue}
                 height={virtualizer.getTotalSize()}
                 aria-hidden="true"
               >
-                <path
-                  data-git-working-tree-link=""
-                  d={workingTreeLink.d}
-                  stroke={workingTreeLink.color}
-                  strokeWidth={2}
-                  strokeDasharray={WORKING_TREE_DASH}
-                  fill="none"
-                />
+                {workingTreeLink ? (
+                  <path
+                    data-git-working-tree-link=""
+                    d={workingTreeLink.d}
+                    stroke={workingTreeLink.color}
+                    strokeWidth={2}
+                    strokeDasharray={WORKING_TREE_DASH}
+                    fill="none"
+                  />
+                ) : null}
+                {squashLinks.map((link) => (
+                  <path
+                    key={link.key}
+                    data-git-squash-link=""
+                    d={link.d}
+                    stroke={link.color}
+                    strokeWidth={1.5}
+                    strokeDasharray={SQUASH_LINK_DASH}
+                    fill="none"
+                  />
+                ))}
               </svg>
             ) : null}
           </div>

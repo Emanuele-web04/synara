@@ -1620,6 +1620,7 @@ it.layer(TestLayer)("git integration", (it) => {
         yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: defaultBranch });
         yield* git(tmp, ["merge", "--squash", "feature/squashed"]);
         yield* git(tmp, ["commit", "-m", "squash feature/squashed"]);
+        const squashSha = yield* git(tmp, ["rev-parse", "HEAD"]);
         // The default's tree no longer matches the branch tip, so only a real merge check
         // can tell that the branch's work is already here.
         yield* commitWithDate(
@@ -1629,6 +1630,7 @@ it.layer(TestLayer)("git integration", (it) => {
           "Sat, 1 Jan 2037 00:00:00 +0000",
           "later work",
         );
+        const movedOnSha = yield* git(tmp, ["rev-parse", "HEAD"]);
 
         const readLooseObjects = () =>
           git(tmp, ["count-objects", "-v"]).pipe(
@@ -1648,6 +1650,11 @@ it.layer(TestLayer)("git integration", (it) => {
 
         expect(stateOf("feature/squashed")).toBe("squash-merged");
         expect(stateOf(defaultBranch)).toBe("merged");
+        // The dashed hint in the graph points at the squash commit, not at the newer tip
+        // the base has moved on to.
+        const squashed = result.branches.find((branch) => branch.name === "feature/squashed");
+        expect(squashed?.mergeTargetSha).toBe(squashSha);
+        expect(squashed?.mergeTargetSha).not.toBe(movedOnSha);
         // The merge check writes into a scratch object directory, so a badge read adds
         // nothing to the repository's object database.
         expect(after).toBe(before);

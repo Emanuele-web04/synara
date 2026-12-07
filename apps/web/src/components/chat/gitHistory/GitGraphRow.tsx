@@ -43,6 +43,9 @@ export const GIT_COMMIT_DOT_RADIUS_CHECKED_OUT = 4.6;
 /** Dash pattern of the line from the working-tree row down to the checked-out commit. */
 export const WORKING_TREE_DASH = "2 3";
 
+/** Dash pattern of the hint from a squash-merged branch tip to the commit that landed it. */
+export const SQUASH_LINK_DASH = "3 4";
+
 /**
  * Free space a row keeps after its last lane. The svg ends flush with the last lane at
  * `laneCount * laneWidth`; this gutter is added after it, so a lane never sits under the

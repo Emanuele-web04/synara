@@ -97,6 +97,12 @@ export const GitBranch = Schema.Struct({
   lastCommitAt: Schema.optional(Schema.String),
   /** Set only when `listBranches` was asked for merge hints. */
   mergeState: Schema.optional(GitBranchMergeState),
+  /**
+   * Squash-merged branches only: the commit on the default branch that first carried the
+   * branch's content. The history graph draws a dashed hint from the branch tip to it,
+   * because a squash merge leaves no ancestry edge of its own.
+   */
+  mergeTargetSha: Schema.optional(Schema.String),
 });
 export type GitBranch = typeof GitBranch.Type;
 

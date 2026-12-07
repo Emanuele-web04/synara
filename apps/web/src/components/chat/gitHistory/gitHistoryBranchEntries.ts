@@ -31,6 +31,8 @@ export interface GitHistoryBranchEntry {
   readonly current: boolean;
   readonly isDefault: boolean;
   readonly mergeState?: GitBranchMergeState;
+  /** Squash-merged row only: the base commit that first carried its content. */
+  readonly mergeTargetSha?: string;
   readonly lastCommitAt?: string;
 }
 
@@ -91,6 +93,9 @@ function makeEntry(input: {
     : [input.branch, ...input.remoteBranches];
   const mergeState = entryMergeState(branches);
   const lastCommitAt = entryLastCommitAt(branches);
+  const mergeTargetSha = branches.find(
+    (branch) => branch.isRemote !== true && branch.mergeTargetSha !== undefined,
+  )?.mergeTargetSha;
   return {
     key: input.key,
     label: input.label,
@@ -101,6 +106,7 @@ function makeEntry(input: {
     current: input.localBranch?.current === true,
     isDefault: input.localBranch?.isDefault === true,
     ...(mergeState ? { mergeState } : {}),
+    ...(mergeTargetSha ? { mergeTargetSha } : {}),
     ...(lastCommitAt ? { lastCommitAt } : {}),
   };
 }

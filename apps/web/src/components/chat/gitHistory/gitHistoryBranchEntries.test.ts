@@ -41,6 +41,23 @@ describe("buildBranchEntries", () => {
     });
   });
 
+  it("carries the landing commit a squash-merged local branch points at", () => {
+    const entries = buildBranchEntries([
+      branch("main", { current: true, isDefault: true, mergeState: "merged" }),
+      branch("feature/x", { mergeState: "squash-merged", mergeTargetSha: "a".repeat(40) }),
+      remote("origin/feature/x", "origin", {
+        mergeState: "squash-merged",
+        mergeTargetSha: "b".repeat(40),
+      }),
+    ]);
+
+    const feature = entries.find((entry) => entry.label === "feature/x");
+    expect(feature?.mergeState).toBe("squash-merged");
+    // The row walks the local branch and its remote; the local landing commit is the target
+    // the graph links to, because the remote tip can be ahead of it.
+    expect(feature?.mergeTargetSha).toBe("a".repeat(40));
+  });
+
   it("keeps a remote ref without a local branch in its own row with its full name", () => {
     const entries = buildBranchEntries([
       remote("origin/feature/x", "origin", { mergeState: "unmerged" }),

@@ -3469,17 +3469,28 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
     // budget is the other half of the pane's worst-case load: keep it well under two seconds
     // now that it shares the critical path with the branch list.
     const BRANCH_MERGE_SQUASH_BUDGET_MS = 1_500;
+    // A squash merge leaves no ancestry edge, so the graph can only draw a dashed hint to the
+    // commit that first carried the branch's content. Finding it is a binary search over the
+    // base's first-parent history with one merge probe per halving. Bound the window and the
+    // time: a long-lived branch must not turn a badge read into a full history walk.
+    const BRANCH_MERGE_TARGET_CANDIDATE_LIMIT = 512;
+    const BRANCH_MERGE_TARGET_BUDGET_MS = 800;
 
     const readBranchMergeStates = (
       cwd: string,
       branches: ReadonlyArray<{ readonly ref: string; readonly remoteName?: string }>,
       defaultBranch: string | null,
       remoteNames: ReadonlyArray<string>,
-    ): Effect.Effect<ReadonlyMap<string, GitBranchMergeState>> =>
+    ): Effect.Effect<{
+      readonly states: ReadonlyMap<string, GitBranchMergeState>;
+      /** Squash-merged refs only: the commit on the base that first carried their content. */
+      readonly targets: ReadonlyMap<string, string>;
+    }> =>
       Effect.gen(function* () {
         const states = new Map<string, GitBranchMergeState>();
+        const targets = new Map<string, string>();
         if (branches.length === 0) {
-          return states;
+          return { states, targets };
         }
 
         const runMergeGit = (
@@ -3500,7 +3511,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           5_000,
         );
         if (refsResult === null || refsResult.code !== 0) {
-          return states;
+          return { states, targets };
         }
         const existingRefs = new Set(
           refsResult.stdout
@@ -3778,6 +3789,94 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
               });
 
             let unsupported = false;
+
+            const candidateTrees = new Map<string, string | null>();
+            const targetDeadline = Date.now() + BRANCH_MERGE_TARGET_BUDGET_MS;
+            const readCandidateTree = (sha: string): Effect.Effect<string | null> =>
+              Effect.suspend(() => {
+                const cached = candidateTrees.get(sha);
+                if (cached !== undefined) return Effect.succeed(cached);
+                return runMergeGit(
+                  "GitCore.listBranches.mergeStateTargetTree",
+                  ["rev-parse", `${sha}^{tree}`],
+                  5_000,
+                ).pipe(
+                  Effect.map((treeResult) => {
+                    const tree = treeResult?.code === 0 ? treeResult.stdout.trim() : "";
+                    const value = tree.length === 0 ? null : tree;
+                    candidateTrees.set(sha, value);
+                    return value;
+                  }),
+                );
+              });
+
+            // The base commit that first carried the branch's content, so the graph can draw
+            // a dashed hint to the squash merge's landing point. The predicate is monotone
+            // over the first-parent chain; a later revert makes the newest probe fail and the
+            // hint is simply omitted.
+            const findSquashTarget = (ref: string, baseRef: string): Effect.Effect<string | null> =>
+              Effect.gen(function* () {
+                const candidatesResult = yield* runMergeGit(
+                  "GitCore.listBranches.mergeStateTargetCandidates",
+                  [
+                    "rev-list",
+                    "--first-parent",
+                    `--max-count=${BRANCH_MERGE_TARGET_CANDIDATE_LIMIT}`,
+                    baseRef,
+                    "--not",
+                    ref,
+                  ],
+                  5_000,
+                );
+                if (candidatesResult === null || candidatesResult.code !== 0) return null;
+                const candidates = candidatesResult.stdout
+                  .split("\n")
+                  .map((line) => line.trim())
+                  .filter((line) => line.length > 0);
+                if (candidates.length === 0) return null;
+                const containsBranch = (sha: string): Effect.Effect<boolean | null> =>
+                  Effect.gen(function* () {
+                    if (Date.now() > targetDeadline) return null;
+                    const tree = yield* readCandidateTree(sha);
+                    if (tree === null) return null;
+                    const mergeResult = yield* runMergeGit(
+                      "GitCore.listBranches.mergeStateTarget",
+                      ["merge-tree", "--write-tree", "--no-messages", sha, ref],
+                      5_000,
+                      objectsEnv,
+                    );
+                    if (mergeResult === null || mergeResult.code !== 0) return null;
+                    const mergedTree = mergeResult.stdout.split("\n")[0]?.trim() ?? "";
+                    return mergedTree === tree;
+                  });
+                if ((yield* containsBranch(candidates[0]!)) !== true) return null;
+                // Newest first: find the oldest candidate that still contains the content.
+                let low = 0;
+                let high = candidates.length - 1;
+                let answer = 0;
+                while (low <= high) {
+                  const mid = Math.floor((low + high) / 2);
+                  const found = yield* containsBranch(candidates[mid]!);
+                  if (found === null) return null;
+                  if (found) {
+                    answer = mid;
+                    low = mid + 1;
+                  } else {
+                    high = mid - 1;
+                  }
+                }
+                // A truncated window whose oldest candidate already contains the content
+                // cannot prove where the transition is; an arbitrary old row would misdraw
+                // the graph.
+                if (
+                  answer === candidates.length - 1 &&
+                  candidates.length === BRANCH_MERGE_TARGET_CANDIDATE_LIMIT
+                ) {
+                  return null;
+                }
+                return candidates[answer] ?? null;
+              });
+
             const matched = yield* Effect.forEach(
               unmergedRefs,
               (ref) =>
@@ -3803,7 +3902,9 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
                   }
                   if (mergeResult.code !== 0) return null;
                   const mergedTree = mergeResult.stdout.split("\n")[0]?.trim() ?? "";
-                  return mergedTree === baseTree ? ([ref, "squash-merged"] as const) : null;
+                  if (mergedTree !== baseTree) return null;
+                  const target = yield* findSquashTarget(ref, baseRef);
+                  return [ref, "squash-merged", target] as const;
                 }),
               // A merge writes a tree object in the scratch directory; concurrent writers
               // use unique temp names, so eight at a time is safe and keeps the extra read
@@ -3811,7 +3912,9 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
               { concurrency: 8 },
             );
             for (const entry of matched) {
-              if (entry !== null) result.set(entry[0], entry[1]);
+              if (entry === null) continue;
+              result.set(entry[0], entry[1]);
+              if (entry[2] !== null) targets.set(entry[0], entry[2]);
             }
             return result;
           }),
@@ -3823,7 +3926,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         for (const [ref, state] of squashStates) {
           states.set(ref, state);
         }
-        return states;
+        return { states, targets };
       });
 
     const listBranches: GitCoreShape["listBranches"] = (input) =>
@@ -4049,7 +4152,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
                 })
             : [];
 
-        const mergeStates =
+        const mergeStateHints =
           input.includeMergeState === true
             ? yield* readBranchMergeStates(
                 input.cwd,
@@ -4066,10 +4169,15 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             : null;
 
         const branches = [...localBranches, ...remoteBranches].map((branch) => {
-          const mergeState = mergeStates?.get(
-            branch.isRemote === true ? `refs/remotes/${branch.name}` : `refs/heads/${branch.name}`,
-          );
-          return mergeState ? { ...branch, mergeState } : branch;
+          const ref =
+            branch.isRemote === true ? `refs/remotes/${branch.name}` : `refs/heads/${branch.name}`;
+          const mergeState = mergeStateHints?.states.get(ref);
+          const mergeTargetSha = mergeStateHints?.targets.get(ref);
+          return {
+            ...branch,
+            ...(mergeState ? { mergeState } : {}),
+            ...(mergeTargetSha ? { mergeTargetSha } : {}),
+          };
         });
 
         return {
