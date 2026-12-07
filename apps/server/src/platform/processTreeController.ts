@@ -35,6 +35,7 @@ export interface CapturedProcessTree {
   readonly descendants: CapturedProcess[];
   /** False when the platform process snapshot failed and descendant absence is unproven. */
   readonly captureComplete?: boolean;
+  readonly captureError?: string;
 }
 
 export interface CapturedProcessTreeInspection {
@@ -160,34 +161,41 @@ function captureProcessChildrenMapSync(): ProcessChildrenMap | null {
 // The same full process-table scan without blocking the event loop. Reading
 // every process takes tens of milliseconds on a busy machine, and teardown runs
 // for each provider probe, so a synchronous scan stalls unrelated RPCs.
-function captureProcessChildrenMap(timeoutMs: number): Promise<ProcessChildrenMap | null> {
+function captureProcessChildrenMap(timeoutMs: number): Promise<ProcessChildrenMap | string> {
   return new Promise((resolve) => {
     try {
       execProcessFile(
         "ps",
         PROCESS_TABLE_SCAN_ARGS,
         processTableScanOptions(timeoutMs),
-        (error, stdout) => resolve(error ? null : parseProcessChildrenMap(stdout, true)),
+        (error, stdout) => {
+          if (!error) return resolve(parseProcessChildrenMap(stdout, true));
+          const reason = error.code ?? error.signal;
+          // The runtime error can include process-table stderr. Keep only the OS reason.
+          resolve(reason == null ? "ps scan failed" : `ps scan failed (${reason})`);
+        },
       );
     } catch {
-      resolve(null);
+      resolve("ps scan could not start");
     }
   });
 }
 
-async function captureProcessChildrenMapWithRetries(): Promise<ProcessChildrenMap | null> {
-  const deadline = Date.now() + ASYNC_PROCESS_TREE_CAPTURE_BUDGET_MS;
-  let childrenByParentPid = await captureProcessChildrenMap(ASYNC_PROCESS_TREE_SCAN_TIMEOUT_MS);
+async function captureProcessChildrenMapWithRetries(): Promise<ProcessChildrenMap | string> {
+  const deadline = performance.now() + ASYNC_PROCESS_TREE_CAPTURE_BUDGET_MS;
+  let snapshot = await captureProcessChildrenMap(ASYNC_PROCESS_TREE_SCAN_TIMEOUT_MS);
   for (const delayMs of ASYNC_PROCESS_TREE_CAPTURE_RETRY_DELAYS_MS) {
-    if (childrenByParentPid) break;
-    const scanBudgetMs = deadline - Date.now() - delayMs;
-    if (scanBudgetMs < ASYNC_PROCESS_TREE_MIN_SCAN_MS) break;
+    if (typeof snapshot !== "string") break;
+    if (deadline - performance.now() < delayMs + ASYNC_PROCESS_TREE_MIN_SCAN_MS) break;
     await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
-    childrenByParentPid = await captureProcessChildrenMap(
+    // Backoff can wake late if the event loop is busy. Charge the real elapsed time.
+    const scanBudgetMs = Math.floor(deadline - performance.now());
+    if (scanBudgetMs < ASYNC_PROCESS_TREE_MIN_SCAN_MS) break;
+    snapshot = await captureProcessChildrenMap(
       Math.min(ASYNC_PROCESS_TREE_SCAN_TIMEOUT_MS, scanBudgetMs),
     );
   }
-  return childrenByParentPid;
+  return snapshot;
 }
 
 function capturedTreeFromChildrenMap(
@@ -412,7 +420,10 @@ export async function captureProcessTree(
   const platform = options.platform ?? process.platform;
   if (platform !== "win32") {
     if (options.processTreeKiller) return options.processTreeKiller.capture(rootPid);
-    return capturedTreeFromChildrenMap(rootPid, await captureProcessChildrenMapWithRetries());
+    const snapshot = await captureProcessChildrenMapWithRetries();
+    return typeof snapshot === "string"
+      ? { descendants: [], captureComplete: false, captureError: snapshot }
+      : capturedTreeFromChildrenMap(rootPid, snapshot);
   }
 
   const childrenByParentPid = await (

@@ -70,4 +70,8 @@ describe("errorMessages", () => {
       "Failed to open terminal",
     );
   });
+
+  it("ignores a non-string Error message", () => {
+    expect(collectErrorMessages(Object.assign(new Error(), { message: undefined }))).toEqual([]);
+  });
 });

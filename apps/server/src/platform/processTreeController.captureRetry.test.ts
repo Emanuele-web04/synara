@@ -71,7 +71,11 @@ describe.skipIf(process.platform === "win32")("POSIX process-tree capture retrie
 
     const tree = await captureProcessTree(rootPid, { platform: process.platform });
 
-    expect(tree).toEqual({ descendants: [], captureComplete: false });
+    expect(tree).toEqual({
+      descendants: [],
+      captureComplete: false,
+      captureError: "ps scan failed (ENOENT)",
+    });
     expect(scans.timeouts).toHaveLength(3);
   });
 });

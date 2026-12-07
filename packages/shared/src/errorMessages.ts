@@ -39,7 +39,7 @@ export function collectErrorMessages(
   }
 
   if (error instanceof Error) {
-    const message = error.message.trim();
+    const message = typeof error.message === "string" ? error.message.trim() : "";
     if (message.length > 0) messages.push(message);
     collectErrorMessages((error as { cause?: unknown }).cause, messages, seen);
     return messages;
