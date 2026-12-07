@@ -4007,6 +4007,223 @@ describe("OrchestrationEngine", () => {
     }
   });
 
+  it.each([
+    "checkpoint revert",
+    "conversation rollback",
+    "checkpoint revert after an ambiguous commit",
+    "checkpoint revert with an answer in another chat",
+  ] as const)(
+    "keeps the surviving turn and plan after %s with tool output eviction",
+    async (rewind) => {
+      const system = await createOrchestrationSystem();
+      const { engine } = system;
+      const threadId = ThreadId.makeUnsafe("rewind-large-output");
+      const responseThreadId =
+        rewind === "checkpoint revert with an answer in another chat"
+          ? ThreadId.makeUnsafe("rewind-other-chat")
+          : threadId;
+      const projectId = asProjectId("rewind-large-output-project");
+      const createdAt = now();
+      const turnIds = [asTurnId("retained-turn"), asTurnId("removed-turn")];
+      const messageIds = [asMessageId("retained-message"), asMessageId("removed-message")];
+      const planIds = ["retained-plan", "removed-plan"];
+      const questionId = asMessageId("retained-question");
+      const dispatch = (command: OrchestrationCommand) => system.run(engine.dispatch(command));
+      const createThread = (id: ThreadId) =>
+        dispatch({
+          type: "thread.create",
+          commandId: CommandId.makeUnsafe(`rewind-thread-${id}`),
+          threadId: id,
+          projectId,
+          title: "Rewind chat",
+          modelSelection: { provider: "codex", model: "gpt-5-codex" },
+          interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+          runtimeMode: "approval-required",
+          branch: null,
+          worktreePath: null,
+          createdAt,
+        });
+      const recordQuestion = (id: ThreadId, questionAt: string, turnId?: TurnId) =>
+        dispatch({
+          type: "thread.message.assistant.complete",
+          commandId: CommandId.makeUnsafe("rewind-question"),
+          threadId: id,
+          ...(turnId !== undefined ? { turnId } : {}),
+          messageId: questionId,
+          asyncQuestions: [{ title: "Which option?" }],
+          createdAt: questionAt,
+        });
+
+      try {
+        await dispatch({
+          type: "project.create",
+          commandId: CommandId.makeUnsafe("rewind-project"),
+          projectId,
+          title: "Rewind project",
+          workspaceRoot: "/tmp/rewind-project",
+          defaultModelSelection: null,
+          createdAt,
+        });
+        await createThread(threadId);
+        for (const [index, turnId] of turnIds.entries()) {
+          const turnAt = new Date(Date.parse(createdAt) + index + 1).toISOString();
+          const messageId = messageIds[index]!;
+          await dispatch({
+            type: "thread.turn.start",
+            commandId: CommandId.makeUnsafe(`rewind-start-${index}`),
+            threadId,
+            message: { messageId, role: "user", text: `Turn ${index + 1}`, attachments: [] },
+            interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+            runtimeMode: "approval-required",
+            createdAt: turnAt,
+          });
+          await dispatch({
+            type: "thread.message.user.bind-turn",
+            commandId: CommandId.makeUnsafe(`rewind-bind-${index}`),
+            threadId,
+            turnId,
+            messageId,
+            createdAt: turnAt,
+          });
+          if (index === 0 && responseThreadId === threadId) {
+            await recordQuestion(threadId, turnAt, turnId);
+          }
+          await dispatch({
+            type: "thread.turn.diff.complete",
+            commandId: CommandId.makeUnsafe(`rewind-checkpoint-${index}`),
+            threadId,
+            turnId,
+            checkpointTurnCount: index + 1,
+            checkpointRef: asCheckpointRef(`rewind-ref-${index}`),
+            status: "ready",
+            files: [],
+            createdAt: turnAt,
+            completedAt: turnAt,
+          });
+          await dispatch({
+            type: "thread.proposed-plan.upsert",
+            commandId: CommandId.makeUnsafe(`rewind-plan-${index}`),
+            threadId,
+            proposedPlan: {
+              id: planIds[index]!,
+              turnId,
+              planMarkdown: `Plan ${index + 1}`,
+              implementedAt: null,
+              implementationThreadId: null,
+              createdAt: turnAt,
+              updatedAt: turnAt,
+            },
+            createdAt: turnAt,
+          });
+          await dispatch({
+            type: "thread.session.set",
+            commandId: CommandId.makeUnsafe(`rewind-ready-${index}`),
+            threadId,
+            session: {
+              threadId,
+              providerName: "codex",
+              runtimeMode: "approval-required",
+              status: "ready",
+              activeTurnId: null,
+              lastError: null,
+              updatedAt: turnAt,
+            },
+            createdAt: turnAt,
+          });
+        }
+        await dispatch({
+          type: "thread.activity.append",
+          commandId: CommandId.makeUnsafe("rewind-large-tool-output"),
+          threadId,
+          activity: {
+            id: EventId.makeUnsafe("rewind-large-tool-output"),
+            tone: "tool",
+            kind: "tool.completed",
+            summary: "Tool output",
+            payload: { output: "x".repeat(2 * 1024 * 1024) },
+            turnId: turnIds[1]!,
+            createdAt,
+          },
+          createdAt,
+        });
+
+        const rewindAt = new Date(Date.parse(createdAt) + 3).toISOString();
+        const completion = {
+          commandId: CommandId.makeUnsafe("rewind-complete"),
+          threadId,
+          createdAt: rewindAt,
+        };
+        const rewindCommand: OrchestrationCommand =
+          rewind === "conversation rollback"
+            ? {
+                ...completion,
+                type: "thread.conversation.rollback.complete",
+                messageId: messageIds[1]!,
+                numTurns: 1,
+                removedTurnIds: [turnIds[1]!],
+              }
+            : { ...completion, type: "thread.revert.complete", turnCount: 1 };
+        const originalTransaction = system.sql.withTransaction;
+        const transaction =
+          rewind === "checkpoint revert after an ambiguous commit"
+            ? vi
+                .spyOn(system.sql, "withTransaction")
+                .mockImplementationOnce((effect) =>
+                  originalTransaction(effect).pipe(
+                    Effect.andThen(Effect.die(new Error("connection failed after commit"))),
+                  ),
+                )
+            : undefined;
+        const { sequence: rewindSequence } = await dispatch(rewindCommand).finally(() =>
+          transaction?.mockRestore(),
+        );
+        const { sequence: resumeSequence } = await dispatch({
+          type: "thread.turn.resume",
+          commandId: CommandId.makeUnsafe("rewind-resume"),
+          threadId,
+          createdAt: rewindAt,
+        });
+        const [resume] = await system.run(
+          Stream.runCollect(
+            engine.readThreadEventsThrough(threadId, rewindSequence, resumeSequence),
+          ),
+        );
+        expect(resume).toMatchObject({
+          type: "thread.goal-continuation-requested",
+          payload: { sourceTurnId: turnIds[0] },
+        });
+
+        if (responseThreadId !== threadId) {
+          await createThread(responseThreadId);
+          await recordQuestion(responseThreadId, rewindAt);
+        }
+        const implementPlan = (planId: string) =>
+          dispatch({
+            type: "thread.turn.start",
+            commandId: CommandId.makeUnsafe(`rewind-implement-${planId}`),
+            threadId: responseThreadId,
+            message: {
+              messageId: asMessageId(`rewind-implement-${planId}`),
+              role: "user",
+              text: "Implement this plan",
+              attachments: [],
+            },
+            sourceProposedPlan: { threadId, planId },
+            asyncUserInputResponse: { messageId: questionId, answers: ["First"] },
+            interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+            runtimeMode: "approval-required",
+            createdAt: rewindAt,
+          });
+        await expect(implementPlan(planIds[1]!)).rejects.toThrow("does not exist");
+        await expect(implementPlan(planIds[0]!)).resolves.toMatchObject({
+          sequence: expect.any(Number),
+        });
+      } finally {
+        await system.dispose();
+      }
+    },
+  );
+
   it("compacts idle thread detail in commandReadModel beyond LRU cap while preserving durable replay and bind-turn", async () => {
     const system = await createOrchestrationSystem();
     const { engine } = system;

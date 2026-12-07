@@ -356,6 +356,28 @@ const makeOrchestrationEngine = Effect.gen(function* () {
     };
   };
 
+  const refreshLatestTurnsAfterRewind = Effect.fnUntraced(function* (
+    model: OrchestrationReadModel,
+    threadIds: ReadonlyArray<ThreadId>,
+  ) {
+    // The command cache can lack the checkpoints or messages a rewind uses to
+    // find its new latest turn. The hot projection owns the surviving turns.
+    const latestTurns = new Map(
+      yield* Effect.forEach(threadIds, (threadId) =>
+        projectionSnapshotQuery
+          .getLatestTurnByThreadId(threadId)
+          .pipe(Effect.map((latestTurn) => [threadId, latestTurn] as const)),
+      ),
+    );
+    return {
+      ...model,
+      threads: model.threads.map((thread) => {
+        const latestTurn = latestTurns.get(thread.id);
+        return latestTurn === undefined ? thread : { ...thread, latestTurn };
+      }),
+    };
+  });
+
   const eventPubSub = yield* PubSub.sliding<OrchestrationEvent>(
     ORCHESTRATION_EVENT_PUBSUB_CAPACITY,
   );
@@ -812,15 +834,25 @@ const makeOrchestrationEngine = Effect.gen(function* () {
         return command.hold
           ? loadThreadDetailForDecider(command, commandReadModel, command.threadId)
           : Effect.succeed(commandReadModel);
-      case "thread.turn.start":
-        if (command.asyncUserInputResponse) {
-          // Both identities participate in admission. An evicted message is still
-          // reserved in the durable transcript.
-          const messageIds = new Set([
-            command.asyncUserInputResponse.messageId,
-            command.message.messageId,
-          ]);
-          return Effect.forEach(messageIds, (messageId) =>
+      case "thread.turn.start": {
+        const modelWithSourcePlan = command.sourceProposedPlan
+          ? loadThreadDetailForDecider(
+              command,
+              commandReadModel,
+              command.sourceProposedPlan.threadId,
+            )
+          : Effect.succeed(commandReadModel);
+        if (!command.asyncUserInputResponse) return modelWithSourcePlan;
+
+        // Both identities are reserved in the durable transcript. A source plan
+        // can also be present, so overlay the messages on the hydrated model.
+        const messageIds = new Set([
+          command.asyncUserInputResponse.messageId,
+          command.message.messageId,
+        ]);
+        return Effect.all([
+          modelWithSourcePlan,
+          Effect.forEach(messageIds, (messageId) =>
             messageRepository.getByThreadAndMessageId({ threadId: command.threadId, messageId }),
           ).pipe(
             Effect.mapError(
@@ -831,33 +863,26 @@ const makeOrchestrationEngine = Effect.gen(function* () {
                   detail: `Failed to load asynchronous question and response identities: ${error.message}`,
                 }),
             ),
-            Effect.map((stored) => {
-              const thread = commandReadModel.threads.find(
-                (entry) => entry.id === command.threadId,
-              );
-              if (!thread) return commandReadModel;
-              const messages = stored
-                .filter(Option.isSome)
-                .map(({ value }) => orchestrationMessageFromStoredMessage(value));
-              return overlayThread(commandReadModel, {
-                ...thread,
-                messages: [
-                  ...thread.messages.filter(
-                    (entry) => !messages.some((message) => message.id === entry.id),
-                  ),
-                  ...messages,
-                ],
-              });
-            }),
-          );
-        }
-        return command.sourceProposedPlan
-          ? loadThreadDetailForDecider(
-              command,
-              commandReadModel,
-              command.sourceProposedPlan.threadId,
-            )
-          : Effect.succeed(commandReadModel);
+          ),
+        ]).pipe(
+          Effect.map(([model, stored]) => {
+            const thread = model.threads.find((entry) => entry.id === command.threadId);
+            if (!thread) return model;
+            const messages = stored
+              .filter(Option.isSome)
+              .map(({ value }) => orchestrationMessageFromStoredMessage(value));
+            return overlayThread(model, {
+              ...thread,
+              messages: [
+                ...thread.messages.filter(
+                  (entry) => !messages.some((message) => message.id === entry.id),
+                ),
+                ...messages,
+              ],
+            });
+          }),
+        );
+      }
       case "thread.conversation.rollback":
       case "thread.message.edit-and-resend":
       case "thread.approval.respond":
@@ -1113,8 +1138,21 @@ const makeOrchestrationEngine = Effect.gen(function* () {
         }
 
         let nextCommandReadModel = commandReadModel;
+        let rewoundThreadIds: Set<ThreadId> | undefined;
         for (const persistedEvent of persistedEvents) {
           nextCommandReadModel = yield* projectEvent(nextCommandReadModel, persistedEvent);
+          if (
+            persistedEvent.type === "thread.reverted" ||
+            (persistedEvent.type === "thread.conversation-rolled-back" &&
+              persistedEvent.payload.numTurns > 0)
+          ) {
+            (rewoundThreadIds ??= new Set()).add(persistedEvent.payload.threadId);
+          }
+        }
+        if (rewoundThreadIds) {
+          nextCommandReadModel = yield* refreshLatestTurnsAfterRewind(nextCommandReadModel, [
+            ...rewoundThreadIds,
+          ]);
         }
         commandReadModel = compactIdleCommandReadModelDetail(nextCommandReadModel, persistedEvents);
 
@@ -1559,6 +1597,14 @@ const makeOrchestrationEngine = Effect.gen(function* () {
               });
             }
 
+            if (
+              command.type === "thread.revert.complete" ||
+              (command.type === "thread.conversation.rollback.complete" && command.numTurns > 0)
+            ) {
+              nextCommandReadModel = yield* refreshLatestTurnsAfterRewind(nextCommandReadModel, [
+                command.threadId,
+              ]);
+            }
             return {
               committedEvents,
               lastSequence: lastSavedEvent.sequence,
