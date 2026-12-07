@@ -49,7 +49,7 @@ import {
   ModelSelection,
   type ServerSettings,
 } from "@synara/contracts";
-import { Effect, Layer, Option, Schema, Struct } from "effect";
+import { Effect, Layer, Option, Ref, Schema, Struct } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import * as SqlSchema from "effect/unstable/sql/SqlSchema";
 
@@ -589,6 +589,85 @@ export const REQUIRED_SNAPSHOT_PROJECTORS = [
   ORCHESTRATION_PROJECTOR_NAMES.hot,
   ORCHESTRATION_PROJECTOR_NAMES.threadShellSummaries,
 ] as const;
+
+/**
+ * The two shell payload shapes a caller can ask for. They differ in content
+ * (latest reply previews), so they never share a memo entry.
+ */
+type ShellSnapshotMemoVariant = "plain" | "preview";
+
+interface ShellSnapshotMemoKeyOptions {
+  readonly variant: ShellSnapshotMemoVariant;
+  readonly settingsRevision: number;
+}
+
+interface ShellSnapshotMemoEntry {
+  readonly key: string;
+  readonly snapshot: OrchestrationShellSnapshot;
+}
+
+// Length-prefixed so no value can be mistaken for a separator, ordered so the digest is
+// deterministic, and per row so a change to any field of any row changes the key.
+const shellDigestField = (column: string) =>
+  `LENGTH(COALESCE(${column}, '')) || ':' || COALESCE(${column}, '')`;
+
+/**
+ * The session memo dimension digests the **whole** `projection_thread_sessions` row, not
+ * just the two activity columns `touchLastActivity` clamps today: that writer is the
+ * precedent for a session write that moves no projection cursor, and a supervisor path
+ * that stamped `status` or `last_error` directly would need to be covered too. The column
+ * list is read from the schema at layer construction, so a migration that adds a column
+ * widens the digest instead of silently falling outside it.
+ */
+const shellSessionDigest = (columns: ReadonlyArray<string>) => `COALESCE((
+  SELECT group_concat(${columns.map(shellDigestField).join(" || '|' || ")}, ';')
+  FROM (SELECT ${columns.join(", ")} FROM projection_thread_sessions ORDER BY thread_id)
+), '')`;
+
+const shellLinkDigest = `COALESCE((
+  SELECT group_concat(
+    LENGTH(thread_id) || ':' || thread_id
+    || '|' || LENGTH(COALESCE(pull_requests_json, '')) || ':' || COALESCE(pull_requests_json, '')
+    || '|' || LENGTH(COALESCE(last_known_pr_json, '')) || ':' || COALESCE(last_known_pr_json, ''),
+    ';'
+  )
+  FROM (SELECT thread_id, pull_requests_json, last_known_pr_json
+        FROM projection_threads
+        WHERE pull_requests_json IS NOT NULL OR last_known_pr_json IS NOT NULL
+        ORDER BY thread_id)
+), '')`;
+
+/**
+ * The shell snapshot memo's revision: one statement, deterministic text, covering every
+ * input the payload is assembled from (see `getShellSnapshot`).
+ */
+export function buildShellSnapshotRevisionSql(options: {
+  readonly includeLatestReplyPreview: boolean;
+  readonly sessionColumns: ReadonlyArray<string>;
+}): string {
+  return `
+    SELECT
+      COALESCE((
+        SELECT group_concat(projector || ':' || last_applied_sequence, ';')
+        FROM (SELECT projector, last_applied_sequence FROM projection_state ORDER BY projector)
+      ), '')
+      || ';' || COALESCE((SELECT MAX(updated_at) FROM projection_state), '')
+      || ';' || (SELECT COUNT(*) || ':' || COALESCE(MAX(updated_at), '') FROM projection_spaces)
+      || ';' || (SELECT COUNT(*) || ':' || COALESCE(MAX(updated_at), '') FROM projection_projects)
+      || ';' || (SELECT COUNT(*) || ':' || COALESCE(MAX(updated_at), '') FROM projection_threads)
+      || ';' || ${shellLinkDigest}
+      || ';' || (SELECT COUNT(*) FROM project_import_origins WHERE status = 'completed')
+      || ';' || ${shellSessionDigest(options.sessionColumns)}
+      || ';' || (SELECT COUNT(*) || ':' || COALESCE(MAX(requested_at), '')
+                 || ':' || COALESCE(MAX(completed_at), '') FROM projection_turns)
+      ${
+        options.includeLatestReplyPreview
+          ? "|| ';' || COALESCE((SELECT MAX(updated_at) FROM projection_thread_messages), '')"
+          : ""
+      }
+        AS "revision"
+  `;
+}
 
 function maxIso(left: string | null, right: string): string {
   if (left === null) {
@@ -1186,6 +1265,27 @@ function computeSnapshotSequence(
   }
 
   return Effect.succeed(Number.isFinite(minSequence) ? minSequence : 0);
+}
+
+/**
+ * `verifyEmptyThreads` proves an empty shell by reading the journal, which the
+ * shell snapshot revision deliberately does not cover. With a live thread the
+ * answer is the constant `false`, so the proof is layered onto a memoized payload
+ * for those callers instead of forcing a rebuild; only a shell without live
+ * threads (cheap to assemble anyway) takes the unmemoized path.
+ */
+function withEmptyThreadProof(snapshot: OrchestrationShellSnapshot): OrchestrationShellSnapshot {
+  return snapshot.emptyThreadShellVerified === false
+    ? snapshot
+    : { ...snapshot, emptyThreadShellVerified: false };
+}
+
+function withoutEmptyThreadProof(snapshot: OrchestrationShellSnapshot): OrchestrationShellSnapshot {
+  if (snapshot.emptyThreadShellVerified === undefined) {
+    return snapshot;
+  }
+  const { emptyThreadShellVerified: _proof, ...rest } = snapshot;
+  return rest;
 }
 
 const makeProjectionSnapshotQuery = Effect.gen(function* () {
@@ -3669,7 +3769,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       Effect.map(collectLatestReplyPreviews),
     );
 
-  const getShellSnapshot: ProjectionSnapshotQueryShape["getShellSnapshot"] = (options) =>
+  const loadShellSnapshot: ProjectionSnapshotQueryShape["getShellSnapshot"] = (options) =>
     sql
       .withTransaction(
         Effect.gen(function* () {
@@ -3820,6 +3920,115 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           return toPersistenceSqlError("ProjectionSnapshotQuery.getShellSnapshot:query")(error);
         }),
       );
+
+  // One shell snapshot is retained per process, keyed on a projection revision.
+  //
+  // getShellSnapshot costs ~18 ms at 300 threads while its SQL reads in ~2 ms:
+  // the price is decoding and assembling every shell row, and every reconnect
+  // (subscribeShell) and sidebar refresh pays it again on the server's only loop.
+  // The payload is a pure function of the shell tables plus the settings that
+  // decode stored model selections, so a repeat call at an unchanged projection
+  // revision can be answered with the same bytes.
+  //
+  // The revision is read from the database and compared before every serve, so
+  // there is no time-based expiry that a write could hide behind:
+  // - the whole projection_state cursor vector, not just the snapshot fence:
+  //   shell writes are applied by projectors that advance their cursor, and the
+  //   payload's `updatedAt` folds in projection_state.updated_at;
+  // - row counts plus newest timestamps for the shell tables, whose write paths
+  //   all stamp a timestamp;
+  // - content-bearing per-row digests for the writes that move no cursor and no
+  //   timestamp: the whole `projection_thread_sessions` row
+  //   (ProjectionThreadSessionRepository.touchLastActivity clamps activity on the
+  //   runtime ingestion path, so this table is the precedent for an out-of-fence
+  //   writer and the digest covers every column rather than the two it clamps
+  //   today), and the privileged-link columns, which a backfill rewrites without
+  //   touching updated_at. An aggregate cannot see a clamp behind the leader or
+  //   an equal-length rewrite, so neither dimension is an aggregate. Project
+  //   import provenance (project_import_origins.status, which the payload's
+  //   `isProjectImport` decodes) only ever flips toward 'completed', so the
+  //   completed count is exact for it;
+  // - the server settings revision, because stored model selections are decoded
+  //   against current settings.
+  // A hit is impossible while any of those differ, and an assembled snapshot is
+  // retained only when the revision and the settings revision were unchanged
+  // across the read, so an entry always corresponds to the key it is kept under.
+  const shellSnapshotMemoRef = yield* Ref.make<ShellSnapshotMemoEntry | null>(null);
+
+  // Read once: the digest covers whatever columns this database's session table has, so a
+  // migration that adds one widens the revision without anyone remembering to.
+  const shellSessionRevisionColumns = yield* sql<{ name: string }>`
+    SELECT name FROM pragma_table_info('projection_thread_sessions') ORDER BY cid
+  `.pipe(
+    Effect.map((rows) => rows.map((row) => row.name)),
+    Effect.orDie,
+  );
+  const shellSnapshotRevisionSql = {
+    plain: buildShellSnapshotRevisionSql({
+      includeLatestReplyPreview: false,
+      sessionColumns: shellSessionRevisionColumns,
+    }),
+    preview: buildShellSnapshotRevisionSql({
+      includeLatestReplyPreview: true,
+      sessionColumns: shellSessionRevisionColumns,
+    }),
+  };
+
+  const readShellSnapshotRevision = (options: { readonly withPreviews: boolean }) =>
+    sql
+      .unsafe<{ revision: string }>(
+        options.withPreviews ? shellSnapshotRevisionSql.preview : shellSnapshotRevisionSql.plain,
+      )
+      .pipe(
+        Effect.mapError(
+          toPersistenceSqlError("ProjectionSnapshotQuery.getShellSnapshot:revision:query"),
+        ),
+        Effect.map((rows) => rows[0]?.revision ?? ""),
+      );
+
+  const readShellSnapshotMemoKey = (options: ShellSnapshotMemoKeyOptions) =>
+    readShellSnapshotRevision({ withPreviews: options.variant === "preview" }).pipe(
+      Effect.map((revision) => `${options.variant}:${options.settingsRevision}:${revision}`),
+    );
+
+  const readSettingsForShellSnapshotMemo = serverSettings.getSnapshot.pipe(
+    Effect.mapError(toPersistenceSqlError("ProjectionSnapshotQuery.getShellSnapshot:getSettings")),
+  );
+
+  const getShellSnapshot: ProjectionSnapshotQueryShape["getShellSnapshot"] = (options) =>
+    Effect.gen(function* () {
+      const verifiesEmptyThreads = options?.verifyEmptyThreads === true;
+      const variant: ShellSnapshotMemoVariant =
+        options?.includeLatestReplyPreview === true ? "preview" : "plain";
+      const settingsBefore = yield* readSettingsForShellSnapshotMemo;
+      const keyBefore = yield* readShellSnapshotMemoKey({
+        variant,
+        settingsRevision: settingsBefore.revision,
+      });
+      const memoized = yield* Ref.get(shellSnapshotMemoRef);
+      if (memoized !== null && memoized.key === keyBefore) {
+        return verifiesEmptyThreads ? withEmptyThreadProof(memoized.snapshot) : memoized.snapshot;
+      }
+      const snapshot = yield* loadShellSnapshot(options);
+      // Nothing to retain for a shell without live threads: it assembles in well
+      // under a millisecond, and its empty-shell proofs read state the revision
+      // does not cover.
+      if (snapshot.threads.length === 0) {
+        return snapshot;
+      }
+      const settingsAfter = yield* readSettingsForShellSnapshotMemo;
+      const keyAfter = yield* readShellSnapshotMemoKey({
+        variant,
+        settingsRevision: settingsAfter.revision,
+      });
+      if (keyAfter === keyBefore) {
+        yield* Ref.set(shellSnapshotMemoRef, {
+          key: keyAfter,
+          snapshot: withoutEmptyThreadProof(snapshot),
+        });
+      }
+      return snapshot;
+    });
 
   const listStaleInFlightThreadIds: ProjectionSnapshotQueryShape["listStaleInFlightThreadIds"] = (
     input,

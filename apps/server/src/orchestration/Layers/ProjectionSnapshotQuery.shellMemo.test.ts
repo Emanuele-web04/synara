@@ -1,0 +1,359 @@
+import { OrchestrationShellSnapshot } from "@synara/contracts";
+import { assert, it } from "@effect/vitest";
+import { Effect, Layer, Schema } from "effect";
+import * as SqlClient from "effect/unstable/sql/SqlClient";
+
+import { SqlitePersistenceMemory } from "../../persistence/Layers/Sqlite.ts";
+import { ServerSettingsService } from "../../serverSettings.ts";
+import { ProjectionSnapshotQuery } from "../Services/ProjectionSnapshotQuery.ts";
+import {
+  OrchestrationProjectionSnapshotQueryLive,
+  REQUIRED_SNAPSHOT_PROJECTORS,
+} from "./ProjectionSnapshotQuery.ts";
+
+const now = "2026-11-13T10:00:00.000Z";
+const later = "2026-11-13T11:00:00.000Z";
+
+const encodeShell = Schema.encodeSync(OrchestrationShellSnapshot);
+
+const lastKnownPrJson = (title: string) =>
+  JSON.stringify({
+    number: 1,
+    title,
+    url: "https://github.com/example/repo/pull/1",
+    baseBranch: "main",
+    headBranch: "synara/topic",
+    state: "open",
+  });
+const bytesOf = (snapshot: OrchestrationShellSnapshot) => JSON.stringify(encodeShell(snapshot));
+
+const clearShell = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`DELETE FROM projection_thread_messages`;
+  yield* sql`DELETE FROM projection_thread_sessions`;
+  yield* sql`DELETE FROM projection_turns`;
+  yield* sql`DELETE FROM project_import_origins`;
+  yield* sql`DELETE FROM projection_threads`;
+  yield* sql`DELETE FROM projection_projects`;
+  yield* sql`DELETE FROM projection_spaces`;
+  yield* sql`DELETE FROM projection_state`;
+});
+
+const setProjectionFence = (sequence: number, updatedAt = now) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`DELETE FROM projection_state`;
+    for (const projector of REQUIRED_SNAPSHOT_PROJECTORS) {
+      yield* sql`INSERT INTO projection_state (projector, last_applied_sequence, updated_at)
+        VALUES (${projector}, ${sequence}, ${updatedAt})`;
+    }
+  });
+
+const seedThread = (threadId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO projection_projects
+      (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+      VALUES ('memo-project', 'Memo', '/tmp/memo-project', '[]', ${now}, ${now})
+      ON CONFLICT (project_id) DO NOTHING`;
+    yield* sql`INSERT INTO projection_threads
+      (thread_id, project_id, title, model_selection_json, created_at, updated_at)
+      VALUES (${threadId}, 'memo-project', ${`Thread ${threadId}`},
+        '{"provider":"codex","model":"gpt-5"}', ${now}, ${now})`;
+  });
+
+it.layer(
+  OrchestrationProjectionSnapshotQueryLive.pipe(
+    Layer.provideMerge(SqlitePersistenceMemory),
+    Layer.provideMerge(ServerSettingsService.layerTest()),
+  ),
+)("ProjectionSnapshotQuery shell snapshot memo", (it) => {
+  it.effect("serves an unchanged shell snapshot without rebuilding it", () =>
+    Effect.gen(function* () {
+      const query = yield* ProjectionSnapshotQuery;
+      yield* clearShell;
+      yield* seedThread("memo-stable");
+      yield* setProjectionFence(4);
+
+      const first = yield* query.getShellSnapshot();
+      const second = yield* query.getShellSnapshot();
+      assert.strictEqual(second, first);
+      assert.strictEqual(bytesOf(second), bytesOf(first));
+      assert.equal(snapshotSequenceOf(first), 4);
+    }),
+  );
+
+  it.effect("rebuilds after a projection cursor advance", () =>
+    Effect.gen(function* () {
+      const query = yield* ProjectionSnapshotQuery;
+      const sql = yield* SqlClient.SqlClient;
+      yield* clearShell;
+      yield* seedThread("memo-cursor");
+      yield* setProjectionFence(4);
+
+      const before = yield* query.getShellSnapshot();
+      assert.equal(before.threads.length, 1);
+
+      yield* seedThread("memo-cursor-2");
+      yield* setProjectionFence(5);
+      const after = yield* query.getShellSnapshot();
+      assert.notStrictEqual(after, before);
+      assert.equal(after.threads.length, 2);
+      assert.equal(snapshotSequenceOf(after), 5);
+
+      // A cursor that moves without touching this snapshot's rows still invalidates:
+      // the retained payload's `updatedAt` folds the cursor rows in.
+      yield* setProjectionFence(5, later);
+      const revalidated = yield* query.getShellSnapshot();
+      assert.notStrictEqual(revalidated, after);
+      assert.equal(revalidated.updatedAt, later);
+      assert.equal((yield* query.getShellSnapshot()).updatedAt, later);
+      yield* sql`SELECT 1`;
+    }),
+  );
+
+  it.effect("rebuilds after a session activity clamp written outside the projection fence", () =>
+    Effect.gen(function* () {
+      const query = yield* ProjectionSnapshotQuery;
+      const sql = yield* SqlClient.SqlClient;
+      yield* clearShell;
+      yield* seedThread("memo-activity");
+      yield* sql`INSERT INTO projection_thread_sessions
+        (thread_id, status, provider_name, runtime_mode, last_activity_at, updated_at)
+        VALUES ('memo-activity', 'running', 'codex', 'full-access', ${now}, ${now})`;
+      yield* setProjectionFence(4);
+
+      const before = yield* query.getShellSnapshot();
+      assert.equal(before.threads[0]?.session?.lastActivityAt, now);
+
+      yield* sql`UPDATE projection_thread_sessions
+        SET last_activity_at = ${later}
+        WHERE thread_id = 'memo-activity'`;
+      const after = yield* query.getShellSnapshot();
+      assert.notStrictEqual(after, before);
+      assert.equal(after.threads[0]?.session?.lastActivityAt, later);
+    }),
+  );
+
+  it.effect("rebuilds when a session clamp lands behind the newest activity", () =>
+    Effect.gen(function* () {
+      const query = yield* ProjectionSnapshotQuery;
+      const sql = yield* SqlClient.SqlClient;
+      yield* clearShell;
+      yield* seedThread("memo-activity-leader");
+      yield* seedThread("memo-activity-quiet");
+      yield* sql`INSERT INTO projection_thread_sessions
+        (thread_id, status, provider_name, runtime_mode, last_activity_at, updated_at)
+        VALUES ('memo-activity-leader', 'running', 'codex', 'full-access', ${later}, ${later}),
+          ('memo-activity-quiet', 'idle', 'codex', 'full-access', ${now}, ${now})`;
+      yield* setProjectionFence(4);
+
+      const before = yield* query.getShellSnapshot();
+      assert.equal(before.threads[1]?.session?.lastActivityAt, now);
+
+      // A replayed journal row carries its original timestamp, so the clamp can land
+      // behind another thread's activity: the global maximum does not move.
+      const between = "2026-11-13T10:30:00.000Z";
+      yield* sql`UPDATE projection_thread_sessions
+        SET last_activity_at = MAX(COALESCE(last_activity_at, ${between}), ${between})
+        WHERE thread_id = 'memo-activity-quiet'`;
+      const after = yield* query.getShellSnapshot();
+      assert.notStrictEqual(after, before);
+      assert.equal(after.threads[1]?.session?.lastActivityAt, between);
+      assert.equal(after.threads[0]?.session?.lastActivityAt, later);
+    }),
+  );
+
+  it.effect("rebuilds when a session column outside the activity pair changes", () =>
+    Effect.gen(function* () {
+      const query = yield* ProjectionSnapshotQuery;
+      const sql = yield* SqlClient.SqlClient;
+      yield* clearShell;
+      yield* seedThread("memo-session-field");
+      yield* sql`INSERT INTO projection_thread_sessions
+        (thread_id, status, provider_name, runtime_mode, last_activity_at, last_error, updated_at)
+        VALUES ('memo-session-field', 'running', 'codex', 'full-access', ${now}, NULL, ${now})`;
+      yield* setProjectionFence(4);
+
+      const before = yield* query.getShellSnapshot();
+      assert.isNull(before.threads[0]?.session?.lastError ?? null);
+
+      // No cursor, no timestamp, no activity column: the digest has to cover the row.
+      yield* sql`UPDATE projection_thread_sessions SET last_error = 'provider crashed'
+        WHERE thread_id = 'memo-session-field'`;
+      const after = yield* query.getShellSnapshot();
+      assert.notStrictEqual(after, before);
+      assert.equal(after.threads[0]?.session?.lastError, "provider crashed");
+    }),
+  );
+
+  it.effect("rebuilds when a stored PR link is retitled to a value of the same length", () =>
+    Effect.gen(function* () {
+      const query = yield* ProjectionSnapshotQuery;
+      const sql = yield* SqlClient.SqlClient;
+      yield* clearShell;
+      yield* seedThread("memo-retitle");
+      yield* sql`UPDATE projection_threads SET last_known_pr_json = ${lastKnownPrJson("Add temp files")}
+        WHERE thread_id = 'memo-retitle'`;
+      yield* setProjectionFence(4);
+
+      const before = yield* query.getShellSnapshot();
+      assert.equal(before.threads[0]?.lastKnownPr?.title, "Add temp files");
+
+      // Same byte length, different content: a count and a length sum cannot see it.
+      yield* sql`UPDATE projection_threads SET last_known_pr_json = ${lastKnownPrJson("Add temp filez")}
+        WHERE thread_id = 'memo-retitle'`;
+      const after = yield* query.getShellSnapshot();
+      assert.notStrictEqual(after, before);
+      assert.equal(after.threads[0]?.lastKnownPr?.title, "Add temp filez");
+    }),
+  );
+
+  it.effect("rebuilds when project import provenance completes", () =>
+    Effect.gen(function* () {
+      const query = yield* ProjectionSnapshotQuery;
+      const sql = yield* SqlClient.SqlClient;
+      yield* clearShell;
+      yield* seedThread("memo-import");
+      yield* sql`INSERT INTO project_import_origins
+        (source_key, provider, source_home, external_id, project_id, thread_id, status, created_at)
+        VALUES ('memo-import', 'codex', '/tmp/codex', 'memo-import', 'memo-project',
+          'memo-import', 'pending', ${now})`;
+      yield* setProjectionFence(4);
+
+      const before = yield* query.getShellSnapshot();
+      assert.isFalse(before.threads[0]?.isProjectImport ?? false);
+
+      yield* sql`UPDATE project_import_origins SET status = 'completed'
+        WHERE thread_id = 'memo-import'`;
+      const after = yield* query.getShellSnapshot();
+      assert.notStrictEqual(after, before);
+      assert.isTrue(after.threads[0]?.isProjectImport ?? false);
+    }),
+  );
+
+  it.effect("rebuilds when the settings revision the decode depends on changes", () =>
+    Effect.gen(function* () {
+      const query = yield* ProjectionSnapshotQuery;
+      const settings = yield* ServerSettingsService;
+      yield* clearShell;
+      yield* seedThread("memo-settings");
+      yield* setProjectionFence(4);
+
+      const before = yield* query.getShellSnapshot();
+      yield* settings.updateSettings({});
+      const after = yield* query.getShellSnapshot();
+      assert.notStrictEqual(after, before);
+      assert.deepEqual(
+        after.threads.map((thread) => thread.modelSelection),
+        before.threads.map((thread) => thread.modelSelection),
+      );
+    }),
+  );
+
+  it.effect("keeps the reply-preview payload distinct from the stream payload", () =>
+    Effect.gen(function* () {
+      const query = yield* ProjectionSnapshotQuery;
+      const sql = yield* SqlClient.SqlClient;
+      yield* clearShell;
+      yield* seedThread("memo-preview");
+      yield* sql`INSERT INTO projection_thread_messages
+        (thread_id, message_id, turn_id, role, text, text_json, is_streaming, source, sequence,
+         created_at, updated_at)
+        VALUES ('memo-preview', 'memo-message', 'turn-1', 'assistant', 'Answer.', NULL, 0,
+          'native', 1, ${now}, ${now})`;
+      yield* setProjectionFence(4);
+
+      const plain = yield* query.getShellSnapshot();
+      const preview = yield* query.getShellSnapshot({ includeLatestReplyPreview: true });
+      assert.notStrictEqual(preview, plain);
+      assert.isUndefined(plain.threads[0]?.latestReplyPreview);
+      assert.equal(preview.threads[0]?.latestReplyPreview, "Answer.");
+      assert.equal(
+        (yield* query.getShellSnapshot({ includeLatestReplyPreview: true })).threads[0]
+          ?.latestReplyPreview,
+        "Answer.",
+      );
+    }),
+  );
+
+  it.effect("retains a single entry, so a variant switch rebuilds instead of multiplying", () =>
+    Effect.gen(function* () {
+      const query = yield* ProjectionSnapshotQuery;
+      yield* clearShell;
+      yield* seedThread("memo-single");
+      yield* setProjectionFence(4);
+
+      const firstPlain = yield* query.getShellSnapshot();
+      yield* query.getShellSnapshot({ includeLatestReplyPreview: true });
+      const secondPlain = yield* query.getShellSnapshot();
+      assert.notStrictEqual(secondPlain, firstPlain);
+      assert.equal(bytesOf(secondPlain), bytesOf(firstPlain));
+    }),
+  );
+
+  it.effect("layers the empty-thread proof onto a memoized payload", () =>
+    Effect.gen(function* () {
+      const query = yield* ProjectionSnapshotQuery;
+      yield* clearShell;
+      yield* seedThread("memo-proof");
+      yield* setProjectionFence(4);
+
+      const stream = yield* query.getShellSnapshot();
+      const proved = yield* query.getShellSnapshot({ verifyEmptyThreads: true });
+      const provedAgain = yield* query.getShellSnapshot({ verifyEmptyThreads: true });
+      assert.isFalse(proved.emptyThreadShellVerified ?? true);
+      assert.notProperty(stream, "emptyThreadShellVerified");
+      // The proof is a constant for a shell with live threads: the same rows are
+      // reused rather than rebuilt.
+      assert.strictEqual(provedAgain.threads, proved.threads);
+      assert.strictEqual(proved.threads, stream.threads);
+      assert.equal(
+        bytesOf({ ...proved, emptyThreadShellVerified: undefined } as OrchestrationShellSnapshot),
+        bytesOf(stream),
+      );
+    }),
+  );
+
+  it.effect("never memoizes the empty-shell proof that reads the journal", () =>
+    Effect.gen(function* () {
+      const query = yield* ProjectionSnapshotQuery;
+      const sql = yield* SqlClient.SqlClient;
+      yield* clearShell;
+      yield* setProjectionFence(0);
+
+      const first = yield* query.getShellSnapshot({ verifyEmptyThreads: true });
+      const second = yield* query.getShellSnapshot({ verifyEmptyThreads: true });
+      assert.notStrictEqual(second, first);
+      assert.isTrue(first.emptyThreadShellVerified ?? false);
+
+      yield* sql`INSERT INTO orchestration_events
+        (event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
+         command_id, actor_kind, payload_json, metadata_json)
+        VALUES ('memo-journal-event', 'thread', 'memo-unprojected', 0, 'thread.created',
+          ${now}, 'memo-journal-command', 'user', '{}', '{}')`;
+      const unprojected = yield* query.getShellSnapshot({ verifyEmptyThreads: true });
+      assert.isFalse(unprojected.emptyThreadShellVerified ?? true);
+      yield* sql`DELETE FROM orchestration_events`;
+    }),
+  );
+
+  it.effect("leaves the stream payload unverified when the proof is not requested", () =>
+    Effect.gen(function* () {
+      const query = yield* ProjectionSnapshotQuery;
+      yield* clearShell;
+      yield* setProjectionFence(0);
+
+      const stream = yield* query.getShellSnapshot();
+      assert.notProperty(stream, "emptyThreadShellVerified");
+      assert.deepEqual(stream.projects, []);
+      assert.deepEqual(stream.threads, []);
+      assert.equal(stream.snapshotSequence, 0);
+      assert.isFalse(stream.requiresEmptyProjectShellRepair ?? false);
+    }),
+  );
+});
+
+function snapshotSequenceOf(snapshot: OrchestrationShellSnapshot): number {
+  return snapshot.snapshotSequence;
+}
