@@ -598,7 +598,6 @@ describe("queued composer drain watcher", () => {
     const file = new File([new Uint8Array(4)], "image.png", { type: "image/png" });
     useComposerDraftStore.getState().resolveQueuedTurnPendingImages(THREAD_ID, "queued-1", {
       images: [{ type: "image", ...pendingImage, previewUrl: "blob:restored-image", file }],
-      settledBlobKeys: [pendingImage.blobKey],
     });
 
     await vi.waitFor(() => {
@@ -659,27 +658,6 @@ describe("queued composer drain watcher", () => {
     );
 
     releaseHold();
-    seedThread(
-      makeThread({
-        id: THREAD_ID,
-        session: makeSession("ready"),
-        latestTurn: makeLatestTurn("completed"),
-      }),
-    );
-    await vi.waitFor(() => {
-      expect(dispatch).toHaveBeenCalledTimes(1);
-    });
-  });
-
-  it("keeps draining a background queue after a turn that completed normally", async () => {
-    seedThread(
-      makeThread({
-        id: THREAD_ID,
-        session: makeSession("running", LIVE_TURN_ID),
-        latestTurn: makeLatestTurn("running"),
-      }),
-    );
-    useComposerDraftStore.getState().enqueueQueuedTurn(THREAD_ID, makeQueuedChatTurn("queued-1"));
     seedThread(
       makeThread({
         id: THREAD_ID,

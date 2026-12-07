@@ -25,16 +25,24 @@ export function parseFontFaces(css: string): { weight: number; url: string }[] {
   return faces;
 }
 
+/** An HTTP error page is not a font: throw so the caller falls back instead of caching it. */
+async function fetchOk(url: string): Promise<Response> {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`Font request failed with HTTP ${response.status}`);
+  return response;
+}
+
 async function load({ family, weights }: FontRequest): Promise<ImageFont[]> {
   const query = `${family.replaceAll(" ", "+")}:wght@${weights.join(";")}`;
+  const wantedWeights = new Set<number>(weights);
   // No browser user agent: css2 then answers with TTF sources.
-  const css = await (await fetch(`https://fonts.googleapis.com/css2?family=${query}`)).text();
+  const css = await (await fetchOk(`https://fonts.googleapis.com/css2?family=${query}`)).text();
   return Promise.all(
     parseFontFaces(css)
-      .filter((face) => (weights as readonly number[]).includes(face.weight))
+      .filter((face) => wantedWeights.has(face.weight))
       .map(async (face) => ({
         name: family,
-        data: await (await fetch(face.url)).arrayBuffer(),
+        data: await (await fetchOk(face.url)).arrayBuffer(),
         weight: face.weight as ImageFont["weight"],
         style: "normal" as const,
       })),

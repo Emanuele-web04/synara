@@ -1409,8 +1409,7 @@ export const createComposerDraftStoreState =
       if (threadId.length === 0 || queuedTurnId.length === 0) {
         return;
       }
-      const settledBlobKeys = new Set(resolution.settledBlobKeys);
-      if (settledBlobKeys.size === 0) {
+      if (resolution.images.length === 0 && !resolution.missingBlobKeys?.length) {
         return;
       }
       let discardedImages: ComposerImageAttachment[] = [];
@@ -1432,16 +1431,27 @@ export const createComposerDraftStoreState =
             pendingBlobKeys.has(image.blobKey) &&
             !knownImageIds.has(image.id),
         );
-        const acceptedIds = new Set(acceptedImages.map((image) => image.id));
-        discardedImages = resolution.images.filter((image) => !acceptedIds.has(image.id));
+        const acceptedKeys = new Set(acceptedImages.map((image) => image.blobKey));
+        discardedImages = resolution.images.filter((image) => !acceptedKeys.has(image.blobKey));
+        const missingKeys = new Set(queuedTurn.missingBlobImageKeys);
+        for (const key of resolution.missingBlobKeys ?? []) {
+          if (pendingBlobKeys.has(key)) missingKeys.add(key);
+        }
+        if (
+          acceptedImages.length === 0 &&
+          missingKeys.size === (queuedTurn.missingBlobImageKeys?.length ?? 0)
+        ) {
+          return state;
+        }
         const pendingBlobImages = queuedTurn.pendingBlobImages.filter(
-          (image) => !image.blobKey || !settledBlobKeys.has(image.blobKey),
+          (image) => !acceptedKeys.has(image.blobKey),
         );
         const queuedTurns = [...current.queuedTurns];
         queuedTurns[index] = {
           ...queuedTurn,
           images: [...queuedTurn.images, ...acceptedImages],
           pendingBlobImages,
+          missingBlobImageKeys: [...missingKeys].filter((key) => !acceptedKeys.has(key)),
         };
         return {
           draftsByThreadId: {

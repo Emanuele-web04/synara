@@ -349,6 +349,8 @@ function resolveWsRpc(tag: string, body?: unknown): unknown {
   return {};
 }
 
+function noop(): void {}
+
 const worker = setupWorker(
   wsLink.addEventListener("connection", ({ client }) => {
     client.addEventListener("message", (event) => {
@@ -963,7 +965,7 @@ describe("EventRouter scoped orchestration sync", () => {
 
   it("ignores a retry rejection after the thread consumer is disposed", async () => {
     const mounted = await mountApp();
-    let rejectRetry: (error: Error) => void = () => undefined;
+    let rejectRetry: (error: Error) => void = noop;
     const retry = new Promise<void>((_resolve, reject) => {
       rejectRetry = reject;
     });
@@ -2451,27 +2453,27 @@ describe("EventRouter scoped orchestration sync", () => {
         },
       } satisfies Extract<OrchestrationEvent, { type: "thread.message-sent" }>;
 
+      const scheduling = (navigator as Navigator & { scheduling: { isInputPending(): boolean } })
+        .scheduling;
+      const inputPending = vi.spyOn(scheduling, "isInputPending").mockReturnValue(true);
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
       sendThreadEventPush(secondAssistantChunk);
-
-      await new Promise((resolve) => window.setTimeout(resolve, 20));
-
-      const threadBeforeThrottleFlush = getThreadFromState(useStore.getState(), THREAD_ID);
-      const messageBeforeThrottleFlush = threadBeforeThrottleFlush?.messages.find(
-        (entry) => entry.id === MessageId.makeUnsafe("msg-assistant-immediate"),
-      );
-      expect(messageBeforeThrottleFlush?.text).toBe("I’ll start");
-
       await vi.waitFor(
-        () => {
-          const thread = getThreadFromState(useStore.getState(), THREAD_ID);
-          const message = thread?.messages.find(
-            (entry) => entry.id === MessageId.makeUnsafe("msg-assistant-immediate"),
-          );
-          expect(message?.text).toBe("I’ll start by scanning the repository.");
-        },
-        { timeout: 4_000, interval: 16 },
+        () => expect(buildThreadSubscribeInput(THREAD_ID)).toMatchObject({ afterSequence: 3 }),
+        { interval: 1 },
       );
+      const readText = () =>
+        getThreadFromState(useStore.getState(), THREAD_ID)?.messages.find(
+          (entry) => entry.id === secondAssistantChunk.payload.messageId,
+        )?.text;
+      expect(readText()).toBe("I’ll start");
+      // One trailing throttle window plus at most two frame-length input yields.
+      await vi.advanceTimersByTimeAsync(132);
+      expect(inputPending).toHaveBeenCalled();
+      expect(readText()).toBe("I’ll start by scanning the repository.");
     } finally {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
       await mounted.cleanup();
     }
   });

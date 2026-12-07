@@ -73,10 +73,8 @@ export function FolderPathInput({
   } | null>(null);
   const active = editing && !input.disabled && !!value.trim() && !!browse;
   const current =
-    active && result?.value === value && result.browse === browse && result.cwd === cwd
-      ? result
-      : null;
-  const paths = current?.paths ?? [];
+    result?.value === value && result.browse === browse && result.cwd === cwd ? result : null;
+  const paths = active ? (current?.paths ?? []) : [];
   const pendingTab = useRef<{
     value: string;
     browse: BrowseFolders;
@@ -133,11 +131,12 @@ export function FolderPathInput({
     };
   }, [active, browse, cwd, value]);
 
-  const dismiss = () => {
+  const dismiss = (keepError = false) => {
     setEditing(false);
     pendingTab.current = null;
     highlighted.current = undefined;
-    setResult(null);
+    // Removing an inline error on blur can move the target of the pending click.
+    setResult((previous) => (keepError && previous?.error ? previous : null));
   };
   return (
     <Autocomplete
@@ -164,7 +163,7 @@ export function FolderPathInput({
         autoCorrect="off"
         autoCapitalize="off"
         autoComplete="off"
-        onBlur={dismiss}
+        onBlur={() => dismiss(true)}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing) return;
           const selected =

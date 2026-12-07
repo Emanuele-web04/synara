@@ -23,7 +23,7 @@ import type { ManagedTerminalProfile } from "./managedTerminalWrappers.ts";
 
 const GENERIC_DRIVER_BY_PROVIDER = {
   cursor: "cursor",
-  antigravity: "gemini",
+  antigravity: "antigravity",
   grok: "grok",
   droid: "kilo",
   opencode: "opencode",
@@ -34,6 +34,7 @@ const GENERIC_DRIVER_BY_PROVIDER = {
 const PROFILE_ENVIRONMENT_KEYS = new Set([
   "APPDATA",
   "AGENT_CLI_CREDENTIAL_STORE",
+  "AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
   "GEMINI_FORCE_FILE_STORAGE",
   "CLAUDE_CONFIG_DIR",
   "CLAUDE_SECURESTORAGE_CONFIG_DIR",

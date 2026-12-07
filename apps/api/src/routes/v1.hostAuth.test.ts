@@ -1565,7 +1565,7 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
             cancelAtPeriodEnd: false,
             hasSubscription: true,
           });
-        return { billing, provider, paid };
+        return { billing, provider, paid, unpaid: (userId: string) => states.delete(userId) };
       }
 
       it.each([false, true])(
@@ -1594,6 +1594,34 @@ describe.skipIf(!TEST_DATABASE_URL)("Slice A host account API", () => {
           expect(await grant.json()).toMatchObject({ error: "subscription_required" });
         },
       );
+
+      it("grants the SSH host remote entitlement only under the remote access policy", async () => {
+        const { billing, paid, unpaid: removeAlto } = billingFixture();
+        const enforced = buildApp(undefined, true, { billing, remoteBillingEnforced: true }).app;
+        const owner = await signIn();
+        const entitlement = (app: typeof enforced) =>
+          app.request("/api/v1/remote/entitlement", { headers: authHeaders(owner.token) });
+
+        const unpaid = await entitlement(enforced);
+        expect(unpaid.status).toBe(403);
+        expect(await unpaid.json()).toMatchObject({ error: "subscription_required" });
+        paid(owner.userId);
+        await billing.status(owner.userId);
+        const admitted = await entitlement(enforced);
+        expect(admitted.status).toBe(200);
+        expect(await admitted.json()).toEqual({ admitted: true, leaseSeconds: 60 });
+        removeAlto(owner.userId);
+        await billing.status(owner.userId);
+        expect((await entitlement(enforced)).status).toBe(403);
+        paid(owner.userId);
+        await billing.status(owner.userId);
+        expect((await entitlement(enforced)).status).toBe(200);
+
+        expect((await entitlement(buildApp(undefined, true).app)).status).toBe(200);
+        remoteTestUserIds.splice(remoteTestUserIds.indexOf(owner.userId), 1);
+        expect((await entitlement(buildApp(undefined, false).app)).status).toBe(403);
+        expect((await enforced.request("/api/v1/remote/entitlement")).status).toBe(401);
+      });
 
       it("admits a freshly granted owner and binds the grant to its registered device", async () => {
         const { billing, paid } = billingFixture();

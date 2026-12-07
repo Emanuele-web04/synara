@@ -172,13 +172,17 @@ export function GitHubItemPageIconActions({
   url,
   itemLabel,
   pin,
+  openLabel: openLabelProp,
 }: {
   url: string;
   /** "pull request #12", for the pin control's accessible name. */
   itemLabel: string;
   pin: { pinned: boolean; onToggle: () => void } | undefined;
+  /** The external link's name; defaults to "Open on GitHub". */
+  openLabel?: string;
 }) {
   const { t } = useTranslation();
+  const openLabel = openLabelProp ?? t("workspace:openOnGitHub");
 
   return (
     <>
@@ -208,8 +212,8 @@ export function GitHubItemPageIconActions({
       <IconButton
         variant="ghost"
         size="icon-sm"
-        label={t("workspace:openOnGitHub")}
-        tooltip={t("workspace:openOnGitHub")}
+        label={openLabel}
+        tooltip={openLabel}
         tooltipSide="bottom"
         onClick={() => void ensureNativeApi().shell.openExternal(url)}
       >

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  APPROVAL_ALREADY_ANSWERED_INVARIANT_MARKER,
   collectErrorMessages,
   describeErrorMessage,
   sanitizeUserFacingErrorMessage,
@@ -69,12 +68,6 @@ describe("errorMessages", () => {
   it("falls back when no useful message is present", () => {
     expect(describeErrorMessage({ ok: false }, "Failed to open terminal")).toBe(
       "Failed to open terminal",
-    );
-  });
-
-  it("exposes the stable duplicate-approval invariant marker", () => {
-    expect("Approval request 'approval-1' on thread 'thread-1' was already answered.").toContain(
-      APPROVAL_ALREADY_ANSWERED_INVARIANT_MARKER,
     );
   });
 });

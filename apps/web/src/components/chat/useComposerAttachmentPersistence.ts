@@ -5,11 +5,7 @@ import {
   type PersistedComposerImageAttachment,
   useComposerDraftStore,
 } from "../../composerDraftStore";
-import {
-  composerImageBlobHydrationInFlight,
-  composerImageBlobKey,
-  persistComposerImageBlob,
-} from "../../lib/composerImageBlobStore";
+import { composerImageBlobKey, persistComposerImageBlob } from "../../lib/composerImageBlobStore";
 
 // A sync superseded mid-write is followed by another for the same images, so a
 // write already in flight for a key is joined instead of started again.
@@ -40,11 +36,9 @@ function isAwaitingRestore(
   attachment: PersistedComposerImageAttachment,
   liveImageIds: ReadonlySet<string>,
 ): boolean {
-  return (
-    !liveImageIds.has(attachment.id) &&
-    attachment.blobKey !== undefined &&
-    composerImageBlobHydrationInFlight.has(attachment.blobKey)
-  );
+  // Removal updates persisted references explicitly. A transient read error
+  // must not make attachment sync interpret an unrestored image as removed.
+  return !liveImageIds.has(attachment.id) && attachment.blobKey !== undefined;
 }
 
 // Shared by the live-composer and prompt-history attachment sync effects.

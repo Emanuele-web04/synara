@@ -269,6 +269,20 @@ export const ProjectResolveOutOfRootFileReferenceResult = Schema.Struct({
 export type ProjectResolveOutOfRootFileReferenceResult =
   typeof ProjectResolveOutOfRootFileReferenceResult.Type;
 
+// Resolves the kind of an existing chat reference before the dock decides
+// between Explorer, the file preview, and an external editor. Absolute paths
+// are probed directly; relative paths resolve against cwd.
+export const ProjectResolveEntryInput = Schema.Struct({
+  path: TrimmedNonEmptyString.check(Schema.isMaxLength(PROJECT_READ_FILE_PATH_MAX_LENGTH)),
+  cwd: Schema.optional(TrimmedNonEmptyString),
+});
+export type ProjectResolveEntryInput = typeof ProjectResolveEntryInput.Type;
+
+export const ProjectResolveEntryResult = Schema.Struct({
+  kind: Schema.Literals(["file", "directory", "missing"]),
+});
+export type ProjectResolveEntryResult = typeof ProjectResolveEntryResult.Type;
+
 // Relative Markdown references are resolved on the host, never against the
 // client filesystem. A supplied thread owns cwd; cwd is the legacy fallback.
 export const ProjectCreateLocalFilePreviewGrantInput = Schema.Struct({

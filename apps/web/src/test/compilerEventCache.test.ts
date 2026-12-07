@@ -161,28 +161,28 @@ describe("cachedCompilerEvents", () => {
   });
 });
 
-describe("compilerToolchainFingerprint", () => {
-  function installed(root: string, version: string, code: string) {
-    const files: Record<string, string> = {
-      "babel-plugin-react-compiler/package.json": JSON.stringify({
-        name: "babel-plugin-react-compiler",
-        version,
-      }),
-      "babel-plugin-react-compiler/dist/index.js": code,
-      "@babel/core/package.json": JSON.stringify({ name: "@babel/core", version: "8.0.1" }),
-      "@babel/core/lib/index.js": "module.exports = {};",
-    };
-    for (const [file, contents] of Object.entries(files)) {
-      fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
-      fs.writeFileSync(path.join(root, file), contents);
-    }
-    const entry: Record<string, string> = {
-      "babel-plugin-react-compiler": "babel-plugin-react-compiler/dist/index.js",
-      "@babel/core": "@babel/core/lib/index.js",
-    };
-    return (name: string) => path.join(root, entry[name]!);
+function installed(root: string, version: string, code: string) {
+  const files: Record<string, string> = {
+    "babel-plugin-react-compiler/package.json": JSON.stringify({
+      name: "babel-plugin-react-compiler",
+      version,
+    }),
+    "babel-plugin-react-compiler/dist/index.js": code,
+    "@babel/core/package.json": JSON.stringify({ name: "@babel/core", version: "8.0.1" }),
+    "@babel/core/lib/index.js": "module.exports = {};",
+  };
+  for (const [file, contents] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.writeFileSync(path.join(root, file), contents);
   }
+  const entry: Record<string, string> = {
+    "babel-plugin-react-compiler": "babel-plugin-react-compiler/dist/index.js",
+    "@babel/core": "@babel/core/lib/index.js",
+  };
+  return (name: string) => path.join(root, entry[name]!);
+}
 
+describe("compilerToolchainFingerprint", () => {
   it("misses the cache when the compiler plugin's version or code changes", () => {
     const root = scratch();
     const baseline = compilerToolchainFingerprint(installed(root, "1.0.0", "compile()"));

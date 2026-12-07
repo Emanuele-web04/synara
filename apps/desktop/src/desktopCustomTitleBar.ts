@@ -7,6 +7,7 @@
 import * as FS from "node:fs";
 import * as Path from "node:path";
 
+import type { DesktopWindowButtonLayout } from "@synara/contracts";
 import {
   defaultCustomTitleBarPreference,
   resolveCustomTitleBarActive,
@@ -79,6 +80,7 @@ export function resolveDesktopCustomTitleBarState(input: {
   readonly active: boolean;
   readonly roundedCornersPreference: boolean;
   readonly roundedCornersActive: boolean;
+  readonly windowButtonLayout?: DesktopWindowButtonLayout | null;
 }): {
   readonly supported: boolean;
   readonly preference: boolean;
@@ -86,6 +88,7 @@ export function resolveDesktopCustomTitleBarState(input: {
   readonly roundedCornersPreference: boolean;
   readonly roundedCornersActive: boolean;
   readonly restartRequired: boolean;
+  readonly windowButtonLayout: DesktopWindowButtonLayout | null;
 } {
   const supported = supportsCustomTitleBar(input.platform);
   const preference = supported
@@ -103,6 +106,8 @@ export function resolveDesktopCustomTitleBarState(input: {
     roundedCornersPreference: input.roundedCornersPreference,
     roundedCornersActive: input.roundedCornersActive,
     restartRequired: supported && (preference !== active || cornersPending),
+    // Only the frameless window draws its own caption buttons.
+    windowButtonLayout: active ? (input.windowButtonLayout ?? null) : null,
   };
 }
 

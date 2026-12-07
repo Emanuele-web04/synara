@@ -20,7 +20,7 @@ const BUCKET_COLOR_CLASS: Record<RingBucket, string> = {
   success: "text-status-success",
   failure: "text-status-failure",
   pending: "text-warning",
-  neutral: "text-muted-foreground/50",
+  neutral: "text-[var(--color-text-foreground-tertiary)]",
 };
 
 function bucketOf(status: PullRequestCheckStatus): RingBucket {
@@ -86,7 +86,7 @@ export function PullRequestChecksRing({
           r={RADIUS}
           fill="none"
           strokeWidth={STROKE_WIDTH}
-          className="stroke-current text-muted-foreground/40"
+          className="stroke-current text-[var(--color-text-foreground-tertiary)]"
         />
       ) : (
         segments.map((segment) => (

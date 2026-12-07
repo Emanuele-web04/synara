@@ -121,7 +121,10 @@ function CanvasPreview({ work, height }: { work: CanvasWorkSummary; height: numb
       ) : (
         // An empty work's mark, sized to its well: the list's small thumbnail gets a small one.
         <CanvasIcon
-          className={cn("text-muted-foreground/72", height > 100 ? "size-9" : "size-5")}
+          className={cn(
+            "text-[var(--color-text-foreground-tertiary)]",
+            height > 100 ? "size-9" : "size-5",
+          )}
         />
       )}
     </div>
@@ -197,6 +200,17 @@ function descendantsOf(folderId: string, folders: readonly CanvasFolder[]) {
   return found;
 }
 
+/**
+ * A failed action on a work or folder says which, in the app's error toast as the editor's
+ * failures do; the list's own line is only for a list that did not load.
+ */
+const reportFailure = (failedTitle: string, cause: unknown) =>
+  toastManager.add({
+    type: "error",
+    title: failedTitle,
+    description: cause instanceof Error ? cause.message : undefined,
+  });
+
 export default function CanvasLibraryView() {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -259,8 +273,11 @@ export default function CanvasLibraryView() {
   const works = query.data?.works ?? [];
   const folderById = new Map(folders.map((folder) => [folder.id, folder]));
   const trail: CanvasFolder[] = [];
+  // Guards a folder cycle without rescanning the trail on every step.
+  const inTrail = new Set<CanvasFolder>();
   for (let at = folderId ? folderById.get(folderId) : undefined; at; ) {
-    if (trail.includes(at)) break;
+    if (inTrail.has(at)) break;
+    inTrail.add(at);
     trail.unshift(at);
     at = at.folderId ? folderById.get(at.folderId) : undefined;
   }
@@ -283,16 +300,6 @@ export default function CanvasLibraryView() {
       search: { page: undefined, chat: undefined },
     });
   };
-  /**
-   * A failed action on a work or folder says which, in the app's error toast as the editor's
-   * failures do; the list's own line is only for a list that did not load.
-   */
-  const reportFailure = (failedTitle: string, cause: unknown) =>
-    toastManager.add({
-      type: "error",
-      title: failedTitle,
-      description: cause instanceof Error ? cause.message : undefined,
-    });
   const action = async (failedTitle: string, run: () => Promise<unknown>) => {
     if (busy) return;
     setBusy(true);
@@ -301,9 +308,9 @@ export default function CanvasLibraryView() {
       await refreshList(client);
     } catch (cause) {
       reportFailure(failedTitle, cause);
-    } finally {
-      setBusy(false);
     }
+    // Reached on success and failure alike (no `finally`: React Compiler cannot lower one).
+    setBusy(false);
   };
   const update = (
     resource: Resource,
@@ -604,7 +611,9 @@ export default function CanvasLibraryView() {
                     return (
                       <span key={folder?.id ?? "root"} className="flex items-center gap-1">
                         {index > 0 && (
-                          <span className="text-ui-sm text-muted-foreground/72">/</span>
+                          <span className="text-ui-sm text-[var(--color-text-foreground-tertiary)]">
+                            /
+                          </span>
                         )}
                         <Button
                           variant="ghost"
@@ -658,7 +667,7 @@ export default function CanvasLibraryView() {
               <CanvasLibrarySkeleton view={view} label={t("workspace:designLoading")} />
             ) : empty ? (
               <div className="flex flex-col items-center gap-3 py-20 text-center" role="status">
-                <CanvasIcon className="size-10 text-muted-foreground/72" />
+                <CanvasIcon className="size-10 text-[var(--color-text-foreground-tertiary)]" />
                 <h2 className="text-ui-lg font-medium">{emptyTitle}</h2>
                 {emptyHint && (
                   <p className="max-w-md text-ui-sm text-muted-foreground">{emptyHint}</p>

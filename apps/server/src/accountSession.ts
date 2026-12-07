@@ -223,6 +223,8 @@ export interface AccountSessionOptions {
 export interface AccountSession {
   status(): Promise<AccountStatus>;
   billingStatus(): Promise<AccountBillingStatus>;
+  /** Remote access entitlement for desktop-managed SSH hosts (ADR 0017). */
+  remoteEntitlement(): Promise<{ readonly leaseSeconds: number }>;
   billingCheckout(input: AccountBillingCheckoutRequest): Promise<AccountBillingRedirect>;
   billingPortal(): Promise<AccountBillingRedirect>;
   /** Asks the account service to email a 6-digit sign-in code. */
@@ -1221,6 +1223,9 @@ export function createAccountSession(
       billingAccessGranted = granted;
       return status;
     },
+    remoteEntitlement() {
+      return withBillingSession((token, client) => client.remoteEntitlement(token));
+    },
     billingCheckout(input) {
       return withBillingSession((token, client) => client.billingCheckout(token, input));
     },
@@ -1298,24 +1303,19 @@ export function createAccountSession(
     async enrollment() {
       await afterEnrollment();
       const stored = await readAccountFile(credentialDir);
-      const { hosts, organizationMemberCount } = await withSession(async (token, client) => {
-        const [listed, memberCount] = await Promise.all([
-          client.listHosts(token),
-          client.countOrganizationMembers(token).catch(() => null),
-        ]);
-        return { hosts: listed.hosts, organizationMemberCount: memberCount };
+      const hostId = stored?.hostId;
+      const discoverabilityAcknowledged =
+        hostId !== undefined && stored?.discoverabilityAcknowledgedByHostId?.[hostId] === true;
+      return withSession(async (token, client) => {
+        const { hosts } = await client.listHosts(token);
+        const host = hostId ? (hosts.find((candidate) => candidate.id === hostId) ?? null) : null;
+        // The count only decides whether a linked host still needs sharing consent.
+        const organizationMemberCount =
+          host && !discoverabilityAcknowledged
+            ? await client.countOrganizationMembers(token).catch(() => null)
+            : null;
+        return { host, organizationMemberCount, discoverabilityAcknowledged };
       });
-      const host = stored?.hostId
-        ? (hosts.find((candidate) => candidate.id === stored.hostId) ?? null)
-        : null;
-      return {
-        host,
-        organizationMemberCount,
-        discoverabilityAcknowledged:
-          (stored?.hostId !== undefined &&
-            stored.discoverabilityAcknowledgedByHostId?.[stored.hostId] === true) ||
-          false,
-      };
     },
 
     unlinkLocalHost() {

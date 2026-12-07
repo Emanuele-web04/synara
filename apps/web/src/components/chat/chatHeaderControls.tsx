@@ -103,8 +103,7 @@ export const CHAT_HEADER_ICON_STRENGTH_CLASS_NAME =
 export const CHAT_HEADER_CONTROL_CLASS_NAME = "!h-7 shrink-0 rounded-lg squircle";
 
 /** Idle text tone for flat header/dock controls (toggles, tabs, chrome icon buttons). */
-export const CHAT_SURFACE_CONTROL_IDLE_TEXT_CLASS_NAME =
-  "text-[var(--color-text-foreground-secondary)]";
+export const CHAT_SURFACE_CONTROL_IDLE_TEXT_CLASS_NAME = "text-muted-foreground";
 
 /** Active/pressed flat background shared by header toggles and dock tabs. */
 export const CHAT_SURFACE_CONTROL_ACTIVE_CLASS_NAME =
@@ -203,7 +202,7 @@ export const DOCK_TAB_CHIP_CLASS_NAME = cn(
  *  Color is muted while the tab (not the close button) is hovered and brightens to full
  *  foreground on direct hover of the close button so the X reads as interactive. */
 export const DOCK_TAB_ICON_SLOT_CLASS_NAME =
-  "relative flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full bg-transparent text-[var(--color-text-foreground-secondary)] transition-colors group-hover/dock-tab:bg-[var(--color-background-button-secondary-hover)] group-focus-within/dock-tab:bg-[var(--color-background-button-secondary-hover)] hover:bg-[var(--color-background-button-secondary)] hover:text-[var(--color-text-foreground)]";
+  "relative flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full bg-transparent text-muted-foreground transition-colors group-hover/dock-tab:bg-[var(--color-background-button-secondary-hover)] group-focus-within/dock-tab:bg-[var(--color-background-button-secondary-hover)] hover:bg-[var(--color-background-button-secondary)] hover:text-[var(--color-text-foreground)]";
 
 /** Dock-only extra: fade the resting glyph out so the hover X can swap in.
  *  Layered on top of {@link SurfaceChipIcon}'s shared size/strength. */
@@ -217,7 +216,7 @@ export const DOCK_TAB_CLOSE_GLYPH_CLASS_NAME =
 /** Trailing close button for content tabs: a 24px target overlaid on the chip's end with
  *  its own hover disc, so it reads as separate from the (already filled) chip behind it. */
 const SURFACE_TAB_TRAILING_CLOSE_CLASS_NAME =
-  "absolute top-1/2 right-1 flex size-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-sm text-[var(--color-text-foreground-secondary)] outline-none transition-[opacity,background-color,color] hover:bg-[color-mix(in_srgb,var(--foreground)_8%,transparent)] hover:text-[var(--color-text-foreground)] focus-visible:ring-1 focus-visible:ring-ring/60";
+  "absolute top-1/2 right-1 flex size-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-sm text-muted-foreground outline-none transition-[opacity,background-color,color] hover:bg-[color-mix(in_srgb,var(--foreground)_8%,transparent)] hover:text-[var(--color-text-foreground)] focus-visible:ring-1 focus-visible:ring-ring/60";
 
 /** Keyboard focus ring for a chip's select button (the chip itself carries no focus). */
 const SURFACE_TAB_SELECT_FOCUS_CLASS_NAME =
@@ -282,6 +281,7 @@ export function SurfaceTabChip({
   tabId,
   tabPanelId,
   onSelect,
+  onPointerDown,
   onClose,
   onLabelDoubleClick,
   onContextMenu,
@@ -307,6 +307,7 @@ export function SurfaceTabChip({
   tabId?: string | undefined;
   tabPanelId?: string | undefined;
   onSelect?: (() => void) | undefined;
+  onPointerDown?: (() => void) | undefined;
   onClose?: (() => void) | undefined;
   onLabelDoubleClick?: (() => void) | undefined;
   /** Opens the tab's own menu at the pointer, in place of the default context menu. */
@@ -361,6 +362,18 @@ export function SurfaceTabChip({
       ref={sortable?.setNodeRef}
       style={sortable?.style}
       {...sortable?.listeners}
+      onPointerDown={(event) => {
+        if (
+          event.button === 0 &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.shiftKey &&
+          !event.altKey
+        ) {
+          onPointerDown?.();
+        }
+        sortable?.listeners?.onPointerDown?.(event);
+      }}
       data-surface-tab=""
       data-surface-tab-active={active ? "" : undefined}
       className={cn(

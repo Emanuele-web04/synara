@@ -185,7 +185,7 @@ export function readFileAsDataUrl(file: File): Promise<string> {
       ) {
         reject(
           new Error(
-            `Could not read '${file.name || "item"}'. Paths with spaces or special characters may need a path mention (@\"…\") instead of a file attachment.`,
+            `Could not read '${file.name || "item"}'. Paths with spaces or special characters may need a path mention (@"…") instead of a file attachment.`,
           ),
         );
         return;
@@ -419,12 +419,13 @@ export function findPendingBlobComposerAttachments(input: {
   );
 }
 
+export const SAVED_COMPOSER_IMAGE_RESTORE_ERROR = "Could not restore saved images.";
+
 /**
  * Reads pending blob-backed persisted attachments (see
  * `findPendingBlobComposerAttachments`) from IndexedDB and reconstructs them
  * as live `ComposerImageAttachment`s so a send in flight can include them.
- * An attachment whose blob is missing or fails to read is skipped rather than
- * failing the whole send — the caller keeps sending whatever did hydrate.
+ * Missing or unreadable blobs are omitted so callers can refuse a partial send.
  */
 export async function hydratePendingBlobComposerAttachments(
   pending: ReadonlyArray<PersistedComposerImageAttachment>,

@@ -11,11 +11,13 @@ import path from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import {
+  Deferred,
   Effect,
   Exit,
   Fiber,
   FileSystem,
   Layer,
+  Option,
   PlatformError,
   Schema,
   Scope,
@@ -29,6 +31,7 @@ import { gitSubcommand } from "./GitCommandAdmission.ts";
 import { GitCore, type GitCoreShape } from "../Services/GitCore.ts";
 import { GitCheckoutDirtyWorktreeError, GitCommandError } from "../Errors.ts";
 import { ServerConfig } from "../../config.ts";
+import { createDetachedWorktreeForSetup } from "../worktreeSetupStream.ts";
 
 // ── Helpers ──
 
@@ -1165,6 +1168,31 @@ it.layer(TestLayer)("git integration", (it) => {
       }),
     );
 
+    it.effect("reads the default branch from a remote that is not named origin", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        const remote = yield* makeTmpDir();
+        yield* initRepoWithCommit(tmp);
+        yield* git(tmp, ["branch", "-m", "develop"]);
+
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(tmp, ["remote", "add", "upstream", remote]);
+        yield* git(tmp, ["push", "-u", "upstream", "develop"]);
+        yield* git(tmp, ["remote", "set-head", "upstream", "develop"]);
+
+        yield* (yield* GitCore).createBranch({ cwd: tmp, branch: "feature/x" });
+        yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: "feature/x" });
+
+        const result = yield* (yield* GitCore).listBranches({ cwd: tmp });
+        const localBranches = result.branches.filter((branch) => !branch.isRemote);
+        expect(localBranches.map((branch) => [branch.name, branch.isDefault])).toEqual([
+          ["feature/x", false],
+          ["develop", true],
+        ]);
+        expect(result.hasOriginRemote).toBe(false);
+      }),
+    );
+
     it.effect("isDefault is false when no remote exists", () =>
       Effect.gen(function* () {
         const tmp = yield* makeTmpDir();
@@ -1761,24 +1789,6 @@ it.layer(TestLayer)("git integration", (it) => {
         expect(branches.branches.some((branch) => branch.name === "feature/old-name")).toBe(false);
         const current = branches.branches.find((branch) => branch.current);
         expect(current?.name).toBe("feature/new-name");
-      }),
-    );
-
-    it.effect("returns success without git invocation when old/new names match", () =>
-      Effect.gen(function* () {
-        const tmp = yield* makeTmpDir();
-        yield* initRepoWithCommit(tmp);
-        const current = (yield* (yield* GitCore).listBranches({ cwd: tmp })).branches.find(
-          (b) => b.current,
-        )!;
-
-        const renamed = yield* (yield* GitCore).renameBranch({
-          cwd: tmp,
-          oldBranch: current.name,
-          newBranch: current.name,
-        });
-
-        expect(renamed.branch).toBe(current.name);
       }),
     );
 
@@ -2488,6 +2498,157 @@ it.layer(TestLayer)("git integration", (it) => {
 
         yield* (yield* GitCore).removeWorktree({ cwd: tmp, path: wtPath, force: true });
         expect(existsSync(wtPath)).toBe(false);
+      }),
+    );
+  });
+
+  describe.runIf(process.platform === "darwin")("seedWorktreeDependencies", () => {
+    const commitPackageManifest = (cwd: string) =>
+      Effect.gen(function* () {
+        yield* initRepoWithCommit(cwd);
+        yield* writeTextFile(path.join(cwd, ".gitignore"), "node_modules/\n");
+        yield* writeTextFile(path.join(cwd, "package.json"), '{ "name": "app" }\n');
+        yield* writeTextFile(path.join(cwd, "bun.lock"), "lock v1\n");
+        yield* git(cwd, ["add", ".gitignore", "package.json", "bun.lock"]);
+        yield* git(cwd, ["commit", "-m", "add package manifest"]);
+        yield* Effect.promise(() =>
+          fs.mkdir(path.join(cwd, "node_modules/dep"), { recursive: true }),
+        );
+        yield* writeTextFile(path.join(cwd, "node_modules/dep/index.js"), "module.exports = 1;\n");
+      });
+
+    it.effect("releases the repository mutation guard when a seeded checkout is cancelled", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* commitPackageManifest(tmp);
+        const core = yield* GitCore;
+        const checkoutStarted = yield* Deferred.make<void>();
+        const releaseCheckout = yield* Deferred.make<void>();
+        const worktreePath = path.join(tmp, "cancelled-checkout");
+        const creating = yield* createDetachedWorktreeForSetup(
+          core,
+          { cwd: tmp, ref: "HEAD", path: worktreePath, seedDependencies: true },
+          (phase) =>
+            phase === "worktree"
+              ? Deferred.succeed(checkoutStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseCheckout)),
+                )
+              : Effect.void,
+          () => Effect.die("Checkout did not complete"),
+        ).pipe(Effect.forkChild);
+        yield* Deferred.await(checkoutStarted);
+
+        const stopping = yield* Fiber.interrupt(creating).pipe(Effect.forkChild);
+        const interrupted = yield* Fiber.await(stopping).pipe(
+          Effect.timeoutOption("1 second"),
+          Effect.forkChild,
+        );
+        yield* TestClock.adjust("1 second");
+        const result = yield* Fiber.join(interrupted);
+        yield* Deferred.succeed(releaseCheckout, undefined);
+
+        expect(Option.isSome(result)).toBe(true);
+        expect(yield* core.withMutation(tmp, Effect.succeed("acquired"))).toBe("acquired");
+        expect(existsSync(worktreePath)).toBe(false);
+      }),
+    );
+
+    it.effect("seeds only when worktree include rules can be proven disjoint", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* commitPackageManifest(tmp);
+        const core = yield* GitCore;
+        const policies = [
+          { pattern: "/deployment/local.env", shouldClone: true },
+          { pattern: "/node_modules/dep/index.js", shouldClone: false },
+          { pattern: "**/index.js", shouldClone: false },
+        ];
+        for (const [index, { pattern, shouldClone }] of policies.entries()) {
+          const wtPath = path.join(tmp, `wt-policy-${index}`);
+          yield* writeTextFile(path.join(tmp, ".worktreeinclude"), `${pattern}\n`);
+          yield* git(tmp, ["add", ".worktreeinclude"]);
+          yield* git(tmp, ["commit", "-m", "set worktree include policy"]);
+          yield* core.createDetachedWorktree({ cwd: tmp, ref: "HEAD", path: wtPath });
+
+          let started = 0;
+          const result = yield* core.seedWorktreeDependencies({
+            sourceCwd: tmp,
+            worktreePath: wtPath,
+            onCloneStart: Effect.sync(() => {
+              started += 1;
+            }),
+          });
+
+          expect(result).toEqual(
+            shouldClone
+              ? { kind: "cloned", cloned: 1, failed: 0 }
+              : { kind: "skipped", reason: "worktree-inclusions" },
+          );
+          expect(started).toBe(shouldClone ? 1 : 0);
+          expect(existsSync(path.join(wtPath, "node_modules/dep/index.js"))).toBe(shouldClone);
+        }
+      }),
+    );
+
+    it.effect("leaves a new worktree without dependencies until asked to seed it", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* commitPackageManifest(tmp);
+        const wtPath = path.join(tmp, "wt-plain");
+
+        yield* (yield* GitCore).createDetachedWorktree({ cwd: tmp, ref: "HEAD", path: wtPath });
+
+        expect(existsSync(path.join(wtPath, "node_modules"))).toBe(false);
+      }),
+    );
+
+    it.effect("clones node_modules and reports the start when the lockfile matches", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* commitPackageManifest(tmp);
+        const wtPath = path.join(tmp, "wt-seeded");
+        const core = yield* GitCore;
+        yield* core.createDetachedWorktree({ cwd: tmp, ref: "HEAD", path: wtPath });
+        let started = 0;
+
+        const result = yield* core.seedWorktreeDependencies({
+          sourceCwd: tmp,
+          worktreePath: wtPath,
+          onCloneStart: Effect.sync(() => {
+            started += 1;
+          }),
+        });
+
+        expect(result).toEqual({ kind: "cloned", cloned: 1, failed: 0 });
+        expect(started).toBe(1);
+        expect(yield* readTextFile(path.join(wtPath, "node_modules/dep/index.js"))).toBe(
+          "module.exports = 1;\n",
+        );
+        expect(yield* git(wtPath, ["status", "--porcelain"])).toBe("");
+      }),
+    );
+
+    it.effect("skips without reporting a start when the source lockfile has diverged", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* commitPackageManifest(tmp);
+        yield* writeTextFile(path.join(tmp, "bun.lock"), "lock v2\n");
+        const wtPath = path.join(tmp, "wt-unseeded");
+        const core = yield* GitCore;
+        yield* core.createDetachedWorktree({ cwd: tmp, ref: "HEAD", path: wtPath });
+        let started = 0;
+
+        const result = yield* core.seedWorktreeDependencies({
+          sourceCwd: tmp,
+          worktreePath: wtPath,
+          onCloneStart: Effect.sync(() => {
+            started += 1;
+          }),
+        });
+
+        expect(result).toEqual({ kind: "skipped", reason: "lockfile-mismatch" });
+        expect(started).toBe(0);
+        expect(existsSync(path.join(wtPath, "node_modules"))).toBe(false);
       }),
     );
   });

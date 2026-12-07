@@ -51,6 +51,7 @@ import {
   GatewayToolError,
   READ_ONLY_TOOL_ANNOTATIONS,
   type ToolEntry,
+  type ToolContext,
 } from "./toolRuntime.ts";
 
 const LIST_THREADS_DEFAULT_LIMIT = 50;
@@ -72,6 +73,12 @@ export interface ThreadReadToolsInput {
     threadId: string,
   ) => Effect.Effect<OrchestrationThreadShell, unknown, never>;
   readonly workspacePaths: SpaceAssignmentWorkspacePaths;
+  /** Records that the creator read these children's results itself. */
+  readonly markReadByCreator?: (
+    creatorThreadId: string,
+    childThreadIds: ReadonlyArray<string>,
+    requireStoredResult: boolean,
+  ) => Effect.Effect<void, unknown, never>;
 }
 
 export function makeThreadReadTools(input: ThreadReadToolsInput): ReadonlyArray<ToolEntry> {
@@ -82,7 +89,24 @@ export function makeThreadReadTools(input: ThreadReadToolsInput): ReadonlyArray<
     loadProviderAvailabilities,
     requireThreadShell,
     workspacePaths,
+    markReadByCreator,
   } = input;
+  // Bookkeeping only: a failure leaves delivery as it was and never fails the read.
+  const recordReadByCreator = (
+    context: ToolContext,
+    childThreadIds: ReadonlyArray<string>,
+    requireStoredResult: boolean,
+  ) =>
+    markReadByCreator && !context.remoteCaller && childThreadIds.length > 0
+      ? markReadByCreator(context.callerThreadId, childThreadIds, requireStoredResult).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("gateway result-read bookkeeping failed", {
+              callerThreadId: context.callerThreadId,
+              error,
+            }),
+          ),
+        )
+      : Effect.void;
 
   const contextTool: ToolEntry = {
     requiredCapability: "thread:read",
@@ -379,7 +403,7 @@ export function makeThreadReadTools(input: ThreadReadToolsInput): ReadonlyArray<
       },
       annotations: { title: "Read a Synara thread", ...READ_ONLY_TOOL_ANNOTATIONS },
     },
-    handler: (args, _context) =>
+    handler: (args, context) =>
       Effect.gen(function* () {
         const threadId = readStringArg(args, "threadId", { required: true })!;
         const cursor = readStringArg(args, "cursor");
@@ -398,6 +422,10 @@ export function makeThreadReadTools(input: ThreadReadToolsInput): ReadonlyArray<
             }),
           ),
         );
+        // Only the default read returns the final response; a page or a slice may not.
+        if (cursor === undefined && messageIndex === undefined) {
+          yield* recordReadByCreator(context, [threadId], true);
+        }
         return mcpToolResultJson(
           summarizeThreadDetail({
             thread: detail,
@@ -417,7 +445,7 @@ export function makeThreadReadTools(input: ThreadReadToolsInput): ReadonlyArray<
     requiredCapability: "thread:read",
     definition: {
       name: "synara_wait_for_threads",
-      description: `Wait for the pinned turns of 1–20 Synara threads and return every outcome in input order. When results are required, keep calling until allTerminal is true, passing the returned runIds to each subsequent call. A timedOut response is progress, not completion; do not finish or ask the user to check again while required work is pending. Assistant summaries are capped at ${WAIT_THREAD_SUMMARY_MAX_CHARS} characters and can be omitted if collecting them takes too long. Use each result's readThread call to page the full transcript. Timeouts never retry, replace, cancel, or create work.`,
+      description: `Wait for the pinned turns of 1–20 Synara threads and return every outcome in input order. Use it when synara_create_threads reported that this thread will not be resumed, or when this same turn must use the results; results you read here are not delivered or resumed for again. When results are required, keep calling until allTerminal is true, passing the returned runIds to each subsequent call. A timedOut response is progress, not completion; do not finish or ask the user to check again while required work is pending. Assistant summaries are capped at ${WAIT_THREAD_SUMMARY_MAX_CHARS} characters and can be omitted if collecting them takes too long. Use each result's readThread call to page the full transcript. Timeouts never retry, replace, cancel, or create work.`,
       inputSchema: {
         type: "object",
         properties: {
@@ -558,6 +586,16 @@ export function makeThreadReadTools(input: ThreadReadToolsInput): ReadonlyArray<
               error: result.state === "error" ? (detail.session?.lastError ?? result.error) : null,
             };
           }),
+        );
+        yield* recordReadByCreator(
+          context,
+          // A result returned without its summary was not read; delivery still owes it.
+          finalResults
+            .filter(
+              (result) => result.terminal && (result.summary !== null || result.error !== null),
+            )
+            .map((result) => result.threadId),
+          false,
         );
         return mcpToolResultJson({
           callerThreadId: context.callerThreadId,

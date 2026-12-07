@@ -58,6 +58,18 @@ function messageText(event: OrchestrationEvent): string | null {
   return event.type === "thread.message-sent" ? event.payload.text : null;
 }
 
+const withSegment = (event: OrchestrationEvent, segmentSequence: number) =>
+  event.type === "thread.message-sent"
+    ? {
+        ...event,
+        payload: {
+          ...event.payload,
+          segmentStartedAt: event.payload.createdAt,
+          segmentSequence,
+        },
+      }
+    : event;
+
 describe("coalesceOrchestrationUiEvents", () => {
   it("merges deltas for the same message even when other threads interleave", () => {
     const result = coalesceOrchestrationUiEvents([
@@ -81,17 +93,6 @@ describe("coalesceOrchestrationUiEvents", () => {
   });
 
   it("keeps text segment boundaries when merging deltas", () => {
-    const withSegment = (event: OrchestrationEvent, segmentSequence: number) =>
-      event.type === "thread.message-sent"
-        ? {
-            ...event,
-            payload: {
-              ...event.payload,
-              segmentStartedAt: event.payload.createdAt,
-              segmentSequence,
-            },
-          }
-        : event;
     const result = coalesceOrchestrationUiEvents([
       withSegment(delta(THREAD_A, MESSAGE_A, "a1", 1), 100),
       delta(THREAD_A, MESSAGE_A, "a2", 2),

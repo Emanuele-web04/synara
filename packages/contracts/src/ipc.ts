@@ -49,12 +49,16 @@ import type {
 import type { EditorIntelligenceInput, EditorIntelligenceResult } from "./editorIntelligence";
 import { Schema } from "effect";
 import type {
+  FindProjectImportSessionsInput,
+  FindProjectImportSessionsResult,
   LoadProjectImportHistoryInput,
   LoadProjectImportHistoryResult,
   ImportProjectInput,
   ImportProjectResult,
   ListProjectImportsInput,
   ListProjectImportsResult,
+  ListProjectImportThreadsInput,
+  ListProjectImportThreadsResult,
 } from "./projectImport";
 
 import type {
@@ -288,6 +292,8 @@ import type {
   ProjectResolveWorkspaceFileReferencesResult,
   ProjectResolveOutOfRootFileReferenceInput,
   ProjectResolveOutOfRootFileReferenceResult,
+  ProjectResolveEntryInput,
+  ProjectResolveEntryResult,
   ProjectRunDevServerInput,
   ProjectRunDevServerResult,
   ProjectSearchEntriesInput,
@@ -459,7 +465,11 @@ import type {
   ProviderReadPluginInput,
   ProviderReadPluginResult,
 } from "./providerDiscovery";
-import type { ProviderCompactThreadInput } from "./provider";
+import type {
+  ProviderCompactThreadInput,
+  ProviderPrewarmThreadInput,
+  ProviderPrewarmThreadResult,
+} from "./provider";
 import type {
   StatsGetProfileStatsInput,
   StatsGetProfileStatsResult,
@@ -898,6 +908,20 @@ export interface DesktopCustomTitleBarState {
   roundedCornersPreference: boolean;
   roundedCornersActive: boolean;
   restartRequired: boolean;
+  /**
+   * Linux only: the desktop's window button layout (GNOME `button-layout`), read by
+   * the main process. Absent or `null` when it cannot be read; the renderer then keeps
+   * minimize, maximize, and close on the right.
+   */
+  windowButtonLayout?: DesktopWindowButtonLayout | null;
+}
+
+export type DesktopWindowButton = "minimize" | "maximize" | "close";
+
+/** Caption buttons per side of the title bar, each list in left-to-right order. */
+export interface DesktopWindowButtonLayout {
+  readonly left: ReadonlyArray<DesktopWindowButton>;
+  readonly right: ReadonlyArray<DesktopWindowButton>;
 }
 
 /**
@@ -1103,6 +1127,14 @@ export interface DesktopBridge {
     recordActivity?: (breadcrumb: DesktopDiagnosticBreadcrumb) => void;
     reportIssue?: (issue: DesktopDiagnosticIssue) => Promise<string | null>;
     getReportStatus?: (id: string) => Promise<DesktopDiagnosticReportStatus>;
+  };
+  /**
+   * Coordinates event-driven idle memory reclamation (V8/Oilpan GC + Blink WebCache)
+   * on the desktop renderer without polling while idle or interrupting active work.
+   */
+  memoryReclamation?: {
+    notifyCandidate: () => void;
+    setBusy: (busy: boolean) => void;
   };
   safariAccess?: {
     getInfo: () => Promise<DesktopSafariAccessInfo>;
@@ -1361,6 +1393,7 @@ export interface NativeApi {
     resolveOutOfRootFileReference: (
       input: ProjectResolveOutOfRootFileReferenceInput,
     ) => Promise<ProjectResolveOutOfRootFileReferenceResult>;
+    resolveEntry: (input: ProjectResolveEntryInput) => Promise<ProjectResolveEntryResult>;
     createLocalFilePreviewGrant: (
       input: ProjectCreateLocalFilePreviewGrantInput,
     ) => Promise<ProjectCreateLocalFilePreviewGrantResult>;
@@ -1544,6 +1577,7 @@ export interface NativeApi {
       input: ProviderGetComposerCapabilitiesInput,
     ) => Promise<ProviderComposerCapabilities>;
     compactThread: (input: ProviderCompactThreadInput) => Promise<void>;
+    prewarmThread?: (input: ProviderPrewarmThreadInput) => Promise<ProviderPrewarmThreadResult>;
     listCommands: (input: ProviderListCommandsInput) => Promise<ProviderListCommandsResult>;
     listSkills: (input: ProviderListSkillsInput) => Promise<ProviderListSkillsResult>;
     listSkillsCatalog: (input: ProviderSkillsCatalogInput) => Promise<ProviderSkillsCatalogResult>;
@@ -1553,6 +1587,7 @@ export interface NativeApi {
     listAgents: (input: ProviderListAgentsInput) => Promise<ProviderListAgentsResult>;
   };
   orchestration: {
+    supportsSidechatSourceTranscript?: () => boolean;
     getSnapshot: () => Promise<OrchestrationReadModel>;
     getShellSnapshot: () => Promise<OrchestrationShellSnapshot>;
     getThreadDetailSnapshot: (
@@ -1569,6 +1604,12 @@ export interface NativeApi {
       input: OrchestrationImportThreadInput,
     ) => Promise<OrchestrationImportThreadResult>;
     listProjectImports: (input: ListProjectImportsInput) => Promise<ListProjectImportsResult>;
+    listProjectImportThreads: (
+      input: ListProjectImportThreadsInput,
+    ) => Promise<ListProjectImportThreadsResult>;
+    findProjectImportSessions: (
+      input: FindProjectImportSessionsInput,
+    ) => Promise<FindProjectImportSessionsResult>;
     importProject: (input: ImportProjectInput) => Promise<ImportProjectResult>;
     loadProjectImportHistory: (
       input: LoadProjectImportHistoryInput,

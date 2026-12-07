@@ -736,6 +736,16 @@ describe("filters", () => {
   });
 });
 
+const read = (input: Partial<Parameters<typeof readTextVerticalAlign>[0]>) =>
+  readTextVerticalAlign({
+    display: "block",
+    direction: "row",
+    alignItems: "normal",
+    justifyContent: "normal",
+    alignContent: "normal",
+    ...input,
+  });
+
 describe("text formatting", () => {
   it("maps the wrap options to text-wrap", () => {
     expect(readTextWrap({ mode: "wrap", style: "balance", whiteSpace: "normal" })).toBe("balance");
@@ -775,15 +785,6 @@ describe("text formatting", () => {
     expect(textVerticalAlignPatch({ display: "block", direction: "row" }, "top")).toEqual({
       "align-content": null,
     });
-    const read = (input: Partial<Parameters<typeof readTextVerticalAlign>[0]>) =>
-      readTextVerticalAlign({
-        display: "block",
-        direction: "row",
-        alignItems: "normal",
-        justifyContent: "normal",
-        alignContent: "normal",
-        ...input,
-      });
     expect(read({ alignContent: "center" })).toBe("center");
     expect(read({ display: "flex", alignItems: "flex-end" })).toBe("bottom");
     expect(read({ display: "flex", direction: "column", justifyContent: "center" })).toBe("center");

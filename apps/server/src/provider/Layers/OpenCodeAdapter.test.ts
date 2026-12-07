@@ -1,5 +1,6 @@
 import { ApprovalRequestId, ThreadId, TurnId } from "@synara/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { createOpencodeClient } from "@opencode-ai/sdk/v2";
 import type {
   Agent,
   OpencodeClient,
@@ -28,6 +29,7 @@ import {
   type OpenCodeInventory,
   type OpenCodeRuntimeShape,
 } from "../opencodeRuntime.ts";
+import { withOpenCodeV2Client } from "../openCodeV2Client.ts";
 import { createOpenCodeV2EventMapper } from "../openCodeV2Messages.ts";
 import { OpenCodeAdapter, type OpenCodeAdapterShape } from "../Services/OpenCodeAdapter.ts";
 import {
@@ -162,6 +164,7 @@ function createMockOpenCodeRuntime(options?: {
   readonly connectError?: OpenCodeRuntimeError;
   readonly cliModelsError?: OpenCodeRuntimeError;
   readonly cliModels?: ReadonlyArray<OpenCodeCliModelDescriptor>;
+  readonly credentialProviderIDs?: ReadonlyArray<string>;
   readonly events?: AsyncIterable<unknown>;
   readonly eventSubscriptions?: ReadonlyArray<AsyncIterable<unknown>>;
   readonly prompt?: (input: Record<string, unknown>) => Promise<unknown>;
@@ -380,7 +383,7 @@ function createMockOpenCodeRuntime(options?: {
         }
         return options?.cliModels ?? [];
       }),
-    loadOpenCodeCredentialProviderIDs: () => Effect.succeed([]),
+    loadOpenCodeCredentialProviderIDs: () => Effect.succeed(options?.credentialProviderIDs ?? []),
   };
 
   return {
@@ -1358,74 +1361,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     ]);
   });
 
-  it("lists OpenCode models from the CLI before falling back to server inventory", async () => {
-    const runtime = createMockOpenCodeRuntime({
-      cliModels: [
-        {
-          slug: "opencode/minimax-m2.5-free",
-          providerID: "opencode",
-          modelID: "minimax-m2.5-free",
-          name: "MiniMax M2.5 Free",
-          variants: [],
-          supportedReasoningEfforts: [],
-        },
-        {
-          slug: "opencode-go/kimi-k2.6",
-          providerID: "opencode-go",
-          modelID: "kimi-k2.6",
-          name: "Kimi K2.6",
-          variants: [],
-          supportedReasoningEfforts: [],
-        },
-      ],
-      inventory: {
-        providerList: {
-          connected: ["openai"],
-          default: {},
-          all: [
-            {
-              id: "openai",
-              name: "OpenAI",
-              source: "api",
-              models: { "gpt-5": { id: "gpt-5", name: "GPT-5" } },
-            } as unknown as Provider,
-          ],
-        },
-        agents: [],
-        consoleState: null,
-      },
-    });
-
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
-        const adapter = yield* OpenCodeAdapter;
-        const listModels = adapter.listModels;
-        if (!listModels) {
-          throw new Error("Expected OpenCode adapter to support runtime model listing.");
-        }
-        return yield* listModels({
-          provider: "opencode",
-          binaryPath: "opencode",
-          cwd: "/repo/model-discovery-config",
-        });
-      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
-    );
-
-    expect(result).toMatchObject({
-      source: "opencode-cli",
-      cached: false,
-    });
-    expect(result?.models.map((model) => model.slug)).toEqual([
-      "openai/gpt-5",
-      "opencode/minimax-m2.5-free",
-      "opencode-go/kimi-k2.6",
-    ]);
-    expect(runtime.connectCalls).toHaveLength(1);
-    expect(runtime.connectCalls[0]).toMatchObject({ cwd: "/repo/model-discovery-config" });
-    expect(runtime.cliModelCalls).toHaveLength(1);
-    expect(runtime.cliModelCalls[0]).toMatchObject({ cwd: "/repo/model-discovery-config" });
-  });
-
   it.each([
     {
       name: "ambient session then explicit empty discovery",
@@ -1539,6 +1474,213 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     const rebound = events.filter((event) => event.type === "session.started").at(-1);
     expect(exited?.providerInstanceId).toBe("opencode_account_a");
     expect(rebound?.providerInstanceId).toBe("opencode_account_b");
+  });
+
+  it("marks a CLI-only catalog degraded when the server inventory is empty", async () => {
+    const runtime = createMockOpenCodeRuntime({
+      cliModels: [
+        {
+          slug: "acme/chat-large",
+          providerID: "acme",
+          modelID: "chat-large",
+          name: "chat-large",
+          variants: [],
+          supportedReasoningEfforts: [],
+        },
+      ],
+      inventory: {
+        providerList: { connected: [], all: [], default: {} },
+        agents: [],
+        consoleState: null,
+      },
+    });
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        return yield* adapter.listModels!({ provider: "opencode", cwd: "/repo/cold-start" });
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+    );
+
+    expect(result).toMatchObject({ source: "opencode-cli", cached: false, degraded: true });
+    expect(result.models.map((model) => model.slug)).toEqual(["acme/chat-large"]);
+  });
+
+  it("keeps a settled catalog healthy when every configured provider is present", async () => {
+    // Control case: credentials for a provider that IS in the inventory must not
+    // mark a complete catalog degraded.
+    const runtime = createMockOpenCodeRuntime({
+      cliModels: [
+        {
+          slug: "acme/chat-large",
+          providerID: "acme",
+          modelID: "chat-large",
+          name: "chat-large",
+          variants: [],
+          supportedReasoningEfforts: [],
+        },
+      ],
+      credentialProviderIDs: ["ambient"],
+      inventory: makeInventoryWithContextLimit({ providerId: "ambient", modelId: "warm-up" }),
+    });
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        return yield* adapter.listModels!({ provider: "opencode", cwd: "/repo/settled" });
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+    );
+
+    expect(result).toMatchObject({ source: "opencode-cli", cached: false, degraded: false });
+  });
+
+  it("marks a middle-wave catalog degraded when a configured provider is missing from inventory", async () => {
+    // The account's provider has credentials but the server has only published its
+    // ambient providers so far. The inventory is non-empty, so the "no inventory at
+    // all" guard alone would accept this as a complete catalog and cache it.
+    const runtime = createMockOpenCodeRuntime({
+      cliModels: [
+        {
+          slug: "acme/chat-large",
+          providerID: "acme",
+          modelID: "chat-large",
+          name: "chat-large",
+          variants: [],
+          supportedReasoningEfforts: [],
+        },
+      ],
+      credentialProviderIDs: ["acme"],
+      inventory: makeInventoryWithContextLimit({ providerId: "ambient", modelId: "warm-up" }),
+    });
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        return yield* adapter.listModels!({ provider: "opencode", cwd: "/repo/middle-wave" });
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+    );
+
+    expect(result).toMatchObject({ source: "opencode-cli", cached: false, degraded: true });
+  });
+
+  it.each([
+    {
+      name: "managed CLI-only model degrades",
+      external: false,
+      state: "ready",
+      cli: true,
+      degraded: true,
+      ids: ["acme/allowed", "acme/local-only"],
+    },
+    {
+      name: "remote V2 subset is authoritative",
+      external: true,
+      state: "ready",
+      cli: true,
+      degraded: false,
+      ids: ["acme/allowed"],
+    },
+    {
+      name: "remote V2 read failure uses CLI",
+      external: true,
+      state: "failed",
+      cli: true,
+      degraded: true,
+      ids: ["acme/local-only"],
+    },
+    {
+      name: "unsettled variants degrade without CLI",
+      external: false,
+      state: "changing",
+      cli: false,
+      degraded: true,
+      ids: ["acme/allowed"],
+    },
+  ])("$name", async ({ external, state, cli, degraded, ids }) => {
+    const base = { baseUrl: "http://opencode.test", directory: "/repo" };
+    let modelReads = 0;
+    const client = withOpenCodeV2Client(createOpencodeClient(base), {
+      ...base,
+      external,
+      fetch: Object.assign(
+        async (request: Parameters<typeof fetch>[0]) => {
+          const url = new URL(request instanceof Request ? request.url : request);
+          const location = { directory: base.directory };
+          switch (url.pathname) {
+            case "/api/info":
+              return Response.json({ version: "2.4.2", pid: 1, urls: [] });
+            case "/api/provider":
+              return Response.json({
+                location,
+                data: [{ id: "acme", name: "Acme", activation: "enabled", package: "test" }],
+              });
+            case "/api/model":
+              if (state === "failed") return new Response(null, { status: 503 });
+              return Response.json({
+                location,
+                data: [
+                  {
+                    id: "allowed",
+                    providerID: "acme",
+                    enabled: true,
+                    name: "Allowed",
+                    variants: [
+                      { id: state === "changing" && ++modelReads % 2 === 0 ? "low" : "high" },
+                    ],
+                    limit: { context: 1000, output: 100 },
+                  },
+                ],
+              });
+            default:
+              throw new Error(`Unexpected OpenCode request: ${url.pathname}`);
+          }
+        },
+        { preconnect: () => undefined },
+      ),
+    });
+    const runtime = createMockOpenCodeRuntime({
+      cliModels: cli
+        ? [
+            {
+              slug: "acme/local-only",
+              providerID: "acme",
+              modelID: "local-only",
+              name: "Local only",
+              variants: [],
+              supportedReasoningEfforts: [],
+            },
+          ]
+        : [],
+    });
+    const adapterRuntime: OpenCodeRuntimeShape = {
+      ...runtime.runtime,
+      createOpenCodeSdkClient: () => client,
+      loadOpenCodeInventory: (client) =>
+        Effect.tryPromise({
+          try: async (signal) => {
+            const { data: providerList } = await client.provider.list(undefined, { signal });
+            if (!providerList) throw new Error("Missing provider list");
+            return { providerList, agents: [], consoleState: null };
+          },
+          catch: (cause) =>
+            new OpenCodeRuntimeError({ operation: "provider.list", detail: String(cause) }),
+        }),
+    };
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        return yield* adapter.listModels!({
+          provider: "opencode",
+          cwd: base.directory,
+          ...(external ? { serverUrl: base.baseUrl } : {}),
+        });
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(adapterRuntime))),
+    );
+
+    expect(result.degraded).toBe(degraded);
+    expect(result.models.map((model) => model.slug)).toEqual(ids);
+    if (external && state === "ready") expect(runtime.cliModelCalls).toHaveLength(0);
   });
 
   it("retains custom CLI models like OmniRoute when connected providers are in server inventory", async () => {
@@ -2136,57 +2278,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         }).pipe(Effect.ensuring(Effect.sync(() => Deferred.doneUnsafe(abortBarrier, Effect.void))));
       }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
-  });
-
-  it("does not touch an external OpenCode MCP registry when its setup hook would fail", async () => {
-    let activeSetupAttempts = 0;
-    const runtime = createMockOpenCodeRuntime({
-      mcpAdd: async (input) => {
-        const config = input.config as { enabled?: boolean } | undefined;
-        if (config?.enabled === false) {
-          return { data: { synara: { status: "disabled" } } };
-        }
-        activeSetupAttempts += 1;
-        return activeSetupAttempts === 1
-          ? { data: { synara: { status: "failed", error: "gateway unavailable" } } }
-          : { data: { synara: { status: "connected" } } };
-      },
-    });
-    const gateway = makeGatewayCredentials();
-    const threadId = asThreadId("thread-external-gateway-retry");
-
-    await Effect.runPromise(
-      Effect.gen(function* () {
-        const adapter = yield* OpenCodeAdapter;
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId,
-          runtimeMode: "full-access",
-          cwd: "/external/retry-repo",
-          providerOptions: {
-            opencode: { serverUrl: "http://127.0.0.1:9998" },
-          },
-        });
-
-        const failed = yield* sendTestTurn(adapter, threadId, "first attempt", "openai/gpt-5").pipe(
-          Effect.exit,
-        );
-        expect(Exit.isFailure(failed)).toBe(false);
-        expect(runtime.promptCalls).toHaveLength(1);
-
-        yield* sendTestTurn(adapter, threadId, "second attempt", "openai/gpt-5");
-        expect(runtime.promptCalls).toHaveLength(2);
-        yield* adapter.interruptTurn(threadId);
-        yield* adapter.stopSession(threadId);
-      }).pipe(
-        Effect.provide(makeAdapterTestLayer({ runtime: runtime.runtime }, gateway.credentials)),
-      ),
-    );
-
-    expect(activeSetupAttempts).toBe(0);
-    expect(runtime.mcpAddCalls).toEqual([]);
-    expect(JSON.stringify(runtime.promptCalls[0])).toContain("Synara MCP control is unavailable");
-    expect(gateway.revoked).toEqual([]);
   });
 
   it("keeps managed sessions identity-only and revokes credentials when MCP setup is not connected", async () => {

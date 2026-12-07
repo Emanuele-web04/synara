@@ -123,8 +123,11 @@ export async function exportNodeFiles(
 ): Promise<number> {
   const nodes = exportNodes(editor, items);
   if (nodes.length === 0) return 0;
-  const { exportCanvasTarget, exportCanvasTargetsPdf } = await import("~/lib/canvasExport");
-  const assets = await loadCanvasAssets(editor.work.id, editor.work.assets);
+  // The exporter's module and the work's assets load at once.
+  const [{ exportCanvasTarget, exportCanvasTargetsPdf }, assets] = await Promise.all([
+    import("~/lib/canvasExport"),
+    loadCanvasAssets(editor.work.id, editor.work.assets),
+  ]);
   const fallback: readonly CanvasExportEntry[] = [defaultExportEntry(preferredExportFormat())];
   let files = 0;
   for (const node of nodes) {

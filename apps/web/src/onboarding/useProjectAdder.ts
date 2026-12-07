@@ -49,30 +49,33 @@ export function useProjectAdder(props: {
     if (!api || workspaceRoot.length === 0) return false;
     setSubmitting(true);
     setError(null);
-    try {
-      const result = await createOrRecoverProjectFromPath({
-        api,
-        workspaceRoot,
-        // Files the project in Void; the sidebar follows it once the tour closes.
-        spaceId: null,
-        newChatDefault: resolveNewChatDefault(settings),
-        loadSnapshot: () => api.orchestration.getShellSnapshot().catch(() => null),
-      });
-      if (result.snapshot) {
-        syncServerShellSnapshot(result.snapshot);
+    // `.finally` instead of try/finally: React Compiler skips hooks and components that use it.
+    return (async () => {
+      try {
+        const result = await createOrRecoverProjectFromPath({
+          api,
+          workspaceRoot,
+          // Files the project in Void; the sidebar follows it once the tour closes.
+          spaceId: null,
+          newChatDefault: resolveNewChatDefault(settings),
+          loadSnapshot: () => api.orchestration.getShellSnapshot().catch(() => null),
+        });
+        if (result.snapshot) {
+          syncServerShellSnapshot(result.snapshot);
+        }
+        props.onResult({
+          projectId: result.projectId,
+          workspaceRoot: result.project?.workspaceRoot ?? workspaceRoot,
+          created: result.created,
+        });
+        return true;
+      } catch (caught) {
+        setError(caught instanceof Error ? caught.message : t("onboarding:couldNotAddTheProject"));
+        return false;
       }
-      props.onResult({
-        projectId: result.projectId,
-        workspaceRoot: result.project?.workspaceRoot ?? workspaceRoot,
-        created: result.created,
-      });
-      return true;
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : t("onboarding:couldNotAddTheProject"));
-      return false;
-    } finally {
+    })().finally(() => {
       setSubmitting(false);
-    }
+    });
   };
 
   const browse = async () => {
@@ -80,18 +83,21 @@ export function useProjectAdder(props: {
     if (!api || busy) return;
     setPicking(true);
     setError(null);
-    try {
-      const picked = await api.dialogs.pickFolder();
-      if (picked) {
-        await addProject(picked);
+    // `.finally` instead of try/finally: React Compiler skips hooks and components that use it.
+    await (async () => {
+      try {
+        const picked = await api.dialogs.pickFolder();
+        if (picked) {
+          await addProject(picked);
+        }
+      } catch (caught) {
+        setError(
+          caught instanceof Error ? caught.message : t("onboarding:couldNotOpenTheFolderPicker"),
+        );
       }
-    } catch (caught) {
-      setError(
-        caught instanceof Error ? caught.message : t("onboarding:couldNotOpenTheFolderPicker"),
-      );
-    } finally {
+    })().finally(() => {
       setPicking(false);
-    }
+    });
   };
 
   const isDropTarget = useWindowFolderDrop({

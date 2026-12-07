@@ -37,6 +37,7 @@ import {
   selectionKey,
   useActiveAgentFrames,
   useCanvasEditorStore,
+  type CanvasPanelRequest,
   type CanvasSelectionItem,
 } from "../canvasStores";
 import { CanvasAgentIconSlot } from "./CanvasAgentActivity";
@@ -98,6 +99,29 @@ const pickable = (row: Pick<Row, "locked" | "lockedByParent">) =>
 /** The row's own indent (16 px per level). */
 const indentOf = (depth: number) => treeRowIndent(depth, LAYER_INDENT);
 
+/** Hands each new panel request to `handle` once, while rendering (no effect, no extra pass). */
+function useHandledPanelRequest(
+  request: CanvasPanelRequest | null,
+  handle: (request: CanvasPanelRequest) => void,
+) {
+  const [handled, setHandled] = useState(request?.nonce ?? 0);
+  if (request && request.nonce !== handled) {
+    setHandled(request.nonce);
+    handle(request);
+  }
+}
+
+type DragMotion = { x: number; y: number; time: number; speed: number };
+
+/** The pointer's smoothed speed over the rows, from its previous sample. */
+function nextDragMotion(last: DragMotion | null, x: number, y: number): DragMotion {
+  const now = performance.now();
+  const distance = last ? Math.hypot(x - last.x, y - last.y) : 0;
+  const elapsed = last ? Math.max(1, now - last.time) : 1;
+  const speed = last ? last.speed * 0.6 + (distance / elapsed) * 0.4 : 0;
+  return { x, y, time: now, speed };
+}
+
 /**
  * The layers panel: frames and element layers in
  * paint order (front first), synced with the canvas. Shift selects a range, Cmd/Ctrl toggles,
@@ -121,7 +145,7 @@ export function CanvasLayersPanel({ className }: { className?: string }) {
   const [drop, setDrop] = useState<LayerDrop | null>(null);
   const anchor = useRef<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
-  const motion = useRef<{ x: number; y: number; time: number; speed: number } | null>(null);
+  const motion = useRef<DragMotion | null>(null);
   const navigate = useExplorerListNavigation();
 
   /** The canvas this panel belongs to, for centring the camera on a row. */
@@ -235,17 +259,6 @@ export function CanvasLayersPanel({ className }: { className?: string }) {
       ?.scrollIntoView({ block: "nearest" });
   }, [selection]);
 
-  // ⌥L collapses every row; ⌘R renames the selected row in place.
-  const handledRequest = useRef(panelRequest?.nonce ?? 0);
-  useEffect(() => {
-    if (!panelRequest || panelRequest.nonce === handledRequest.current) return;
-    handledRequest.current = panelRequest.nonce;
-    if (panelRequest.kind === "collapse") collapseAll();
-    else if (panelRequest.kind === "rename" && panelRequest.key) setRenaming(panelRequest.key);
-    // `collapseAll` reads the page's frames, which are a dependency.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editor.page.frames, panelRequest]);
-
   /** Closes every frame and layer row (⌥L, and the panel's own menu). */
   function collapseAll() {
     const all: Record<string, boolean> = {};
@@ -256,6 +269,12 @@ export function CanvasLayersPanel({ className }: { className?: string }) {
     }
     setCollapsed(all);
   }
+
+  // ⌥L collapses every row; ⌘R renames the selected row in place.
+  useHandledPanelRequest(panelRequest, (request) => {
+    if (request.kind === "collapse") collapseAll();
+    else if (request.kind === "rename" && request.key) setRenaming(request.key);
+  });
 
   /** The row's key and the keys of every element layer under it, open rows or not. */
   const subtreeKeys = (row: Row): string[] => {
@@ -317,7 +336,8 @@ export function CanvasLayersPanel({ className }: { className?: string }) {
     if (sources[0]?.item.kind === "frame") {
       // The list is front-most first; a frame dropped below another paints behind it.
       const moving = sources.map((source) => source.item.frameId).toReversed();
-      const kept = editor.page.frames.map((frame) => frame.id).filter((id) => !moving.includes(id));
+      const movingIds = new Set(moving);
+      const kept = editor.page.frames.map((frame) => frame.id).filter((id) => !movingIds.has(id));
       const below = target.below ? byKey.get(target.below)?.item.frameId : undefined;
       const at = below ? kept.indexOf(below) : kept.length;
       const order = [...kept.slice(0, at), ...moving, ...kept.slice(at)];
@@ -430,12 +450,9 @@ export function CanvasLayersPanel({ className }: { className?: string }) {
     const element = list.current;
     const box = event.currentTarget.getBoundingClientRect();
     // How fast the pointer moves: "inside" needs it slow.
-    const now = performance.now();
-    const last = motion.current;
-    const distance = last ? Math.hypot(event.clientX - last.x, event.clientY - last.y) : 0;
-    const elapsed = last ? Math.max(1, now - last.time) : 1;
-    const speed = last ? last.speed * 0.6 + (distance / elapsed) * 0.4 : 0;
-    motion.current = { x: event.clientX, y: event.clientY, time: now, speed };
+    const sample = nextDragMotion(motion.current, event.clientX, event.clientY);
+    motion.current = sample;
+    const { speed } = sample;
     // The tree scrolls within 20 px of its edges.
     if (element) {
       const edges = element.getBoundingClientRect();
@@ -472,7 +489,7 @@ export function CanvasLayersPanel({ className }: { className?: string }) {
   let selectedDepth: number | null = null;
   for (const row of rows) {
     if (selectedDepth !== null && row.depth <= selectedDepth) selectedDepth = null;
-    if (selected.has(row.key)) selectedDepth ??= row.depth;
+    if (selected.has(row.key)) selectedDepth = selectedDepth ?? row.depth;
     else if (selectedDepth !== null) tinted.add(row.key);
   }
   // Consecutive filled rows (selected or tinted) read as one block: square corners between them.
@@ -520,7 +537,9 @@ export function CanvasLayersPanel({ className }: { className?: string }) {
             )
             .then((clicked) => {
               if (clicked === "collapse-all") collapseAll();
-            });
+            })
+            // A menu that fails to open leaves the panel as it was.
+            .catch(() => undefined);
         }}
       >
         {rows.length === 0 ? (
@@ -768,7 +787,7 @@ function LayerFlagMarker({
       role="img"
       aria-label={label}
       data-layer-flag-marker={flag}
-      className="flex size-6 items-center justify-center text-[var(--color-text-foreground-secondary)]"
+      className="flex size-6 items-center justify-center text-muted-foreground"
     >
       {children}
     </span>

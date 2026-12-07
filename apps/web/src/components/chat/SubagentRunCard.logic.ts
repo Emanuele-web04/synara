@@ -371,38 +371,54 @@ function threadForInvocation(
   return view;
 }
 
-const childActionByActivities = new WeakMap<
+/** A child's tool work so far: its latest step and how many tool calls it made. */
+export interface SubagentToolProgress {
+  action: SubagentRunAction | null;
+  steps: number;
+}
+
+const childProgressByActivities = new WeakMap<
   SubagentRunThread["activities"],
-  SubagentRunAction | null
+  SubagentToolProgress
 >();
 
-// The child's latest tool step, cached per activity array: rows re-derive every
-// second while a subagent runs, but the step only changes with new activity.
-function latestChildAction(thread: SubagentRunThread): SubagentRunAction | null {
-  const cached = childActionByActivities.get(thread.activities);
+// The child's latest tool step and tool-call count, cached per activity array:
+// rows re-derive every second while a subagent runs, but these only change
+// with new activity.
+export function deriveSubagentToolProgress(
+  activities: SubagentRunThread["activities"],
+): SubagentToolProgress {
+  const cached = childProgressByActivities.get(activities);
   if (cached !== undefined) {
     return cached;
   }
   let action: SubagentRunAction | null = null;
-  if (thread.activities.length > 0) {
+  let steps = 0;
+  if (activities.length > 0) {
     // The activity array already belongs to this invocation, including tools
     // without a provider turn ID and earlier child turns within the same run.
-    const entries = deriveWorkLogEntries(thread.activities, undefined);
+    const entries = deriveWorkLogEntries(activities, undefined);
     for (let index = entries.length - 1; index >= 0; index -= 1) {
       const entry = entries[index]!;
       if (entry.tone !== "tool" || entry.subagentRun || (entry.subagents?.length ?? 0) > 0) {
         continue;
       }
+      steps += 1;
+      if (action) {
+        continue;
+      }
       const command = entry.command?.trim() || null;
       const label = (entry.toolTitle ?? entry.label).trim() || null;
       action = command ? { command, label: null } : label ? { command: null, label } : null;
-      if (action) {
-        break;
-      }
     }
   }
-  childActionByActivities.set(thread.activities, action);
-  return action;
+  const progress = { action, steps };
+  childProgressByActivities.set(activities, progress);
+  return progress;
+}
+
+function latestChildAction(thread: SubagentRunThread): SubagentRunAction | null {
+  return deriveSubagentToolProgress(thread.activities).action;
 }
 
 // Progress steps read "Running <what>"; the row already says the verb.
@@ -421,7 +437,7 @@ export function firstLinePreview(text: string | null | undefined): string | null
         .replace(/\s+/g, " ")
         .trim(),
     )
-    .find((candidate) => candidate.length > 0 && !/^```/.test(candidate));
+    .find((candidate) => candidate.length > 0 && !candidate.startsWith("```"));
   if (!line) {
     return null;
   }

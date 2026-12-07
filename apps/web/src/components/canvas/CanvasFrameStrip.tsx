@@ -74,7 +74,10 @@ export function CanvasFrameStrip({
       )}
     >
       {shown.length === 0 ? (
-        <CanvasIcon className="m-auto size-6 text-muted-foreground/50" aria-hidden />
+        <CanvasIcon
+          className="m-auto size-6 text-[var(--color-text-foreground-tertiary)]"
+          aria-hidden
+        />
       ) : (
         shown.map((frame) => (
           <StripFrame

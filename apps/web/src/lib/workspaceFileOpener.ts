@@ -34,6 +34,16 @@ export interface WorkspaceFileOpener {
    * it when saving fails or another navigation supersedes this one.
    */
   openFile: (path: string, beforeOpen?: () => void) => boolean;
+  /**
+   * Async activation used by chat references. Surfaces that can stat the
+   * reference first implement this so a directory never opens a file tab just
+   * to be closed after its read fails.
+   */
+  openFileReference?: (
+    path: string,
+    beforeOpen?: () => void,
+    position?: { x: number; y: number },
+  ) => Promise<boolean>;
   /** Optional hover warm-up for the file contents + syntax highlighter. */
   prefetchFile?: (path: string) => void;
 }
@@ -182,16 +192,29 @@ export function resolveDockFileOpenTarget(
  * reference isn't viewable in-app (path outside the workspace, no opener).
  * Pass a null opener to force the external editor (e.g. meta/ctrl-click).
  */
-export function openWorkspaceFileReference(opener: WorkspaceFileOpener | null, path: string): void {
-  if (opener?.openFile(path)) {
+export async function openWorkspaceFileReference(
+  opener: WorkspaceFileOpener | null,
+  path: string,
+  position?: { x: number; y: number },
+): Promise<void> {
+  if (opener?.openFileReference) {
+    if (await opener.openFileReference(path, undefined, position)) {
+      return;
+    }
+  } else if (opener?.openFile(path)) {
     return;
   }
+  void openWorkspacePathExternally(path).catch(() => undefined);
+}
+
+/** Opens a workspace path with the preferred external editor, if one is available. */
+export function openWorkspacePathExternally(path: string): Promise<void> {
   const api = readNativeApi();
-  if (api) {
-    void openInPreferredEditor(api, path).catch(() => undefined);
-  } else {
+  if (!api) {
     console.warn("Native API not found. Unable to open file in editor.");
+    return Promise.resolve();
   }
+  return openInPreferredEditor(api, path).then(() => undefined);
 }
 
 /**

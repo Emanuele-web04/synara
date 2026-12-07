@@ -27,4 +27,4 @@ export const PR_FINE_TEXT_CLASS_NAME = "text-ui-sm";
  *  present for a dense list, where it makes every row read as two equal lines. At 70% of that
  *  it lands on the tertiary tier the app already uses for placeholder and label text, so the
  *  title is the only thing with weight and the rest reads as texture. */
-export const PR_QUIET_INK_CLASS_NAME = "text-muted-foreground/70";
+export const PR_QUIET_INK_CLASS_NAME = "text-[var(--color-text-foreground-tertiary)]";

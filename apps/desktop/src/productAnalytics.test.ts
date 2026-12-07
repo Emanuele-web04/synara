@@ -1040,3 +1040,26 @@ it("emits the independent shared native UUID vectors from the real desktop sende
     });
   }
 });
+
+it("keeps zero periodic timers active when analytics is disabled", async () => {
+  vi.useFakeTimers();
+  const homeDir = makeRoot();
+  const fetcher = vi.fn(
+    async (_url: RequestInfo | URL, _init?: RequestInit) => new Response(null, { status: 204 }),
+  );
+  const analytics = createPrimaryAnalytics({
+    homeDir,
+    channel: "stable",
+    appVersion: "1.7.5",
+    platform: "darwin",
+    fetcher,
+  });
+  try {
+    analytics.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(analytics.getState()).toEqual({ enabled: false });
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    analytics.dispose();
+  }
+});

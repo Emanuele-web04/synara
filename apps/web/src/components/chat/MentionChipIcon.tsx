@@ -5,7 +5,7 @@
 // Layer: UI shared component/helper
 // Exports: MentionChipIcon, createMentionChipIconElement
 
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderStaticMarkup } from "~/lib/renderStaticMarkup";
 import { getFileIconName, inferEntryKindFromPath } from "~/file-icons";
 import {
   findThreadProviderMentionReferenceForToken,
@@ -103,7 +103,7 @@ export function createMentionChipIconElement(
   if (iconName === null) {
     const host = document.createElement("span");
     host.ariaHidden = "true";
-    host.innerHTML = renderToStaticMarkup(<FolderIcon aria-hidden="true" className={className} />);
+    host.innerHTML = renderStaticMarkup(<FolderIcon aria-hidden="true" className={className} />);
     return host;
   }
   return (

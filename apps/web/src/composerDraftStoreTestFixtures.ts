@@ -4,6 +4,7 @@ import {
   useComposerDraftStore,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
+  type QueuedComposerChatTurn,
   type QueuedComposerTurn,
 } from "./composerDraftStore";
 import { executionKey } from "./lib/hosts/executionContext";
@@ -165,7 +166,7 @@ export function makeQueuedTurn(id: string): QueuedComposerTurn {
 export function makeQueuedChatTurn(
   id: string,
   image?: ComposerImageAttachment,
-): QueuedComposerTurn {
+): QueuedComposerChatTurn {
   return {
     id,
     kind: "chat",

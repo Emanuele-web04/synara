@@ -160,7 +160,7 @@ export const PROVIDER_INSTALL_SETTINGS: readonly ProviderInstallSettings[] = [
       {
         kind: "boolean",
         settingsKey: "claudeEnableArtifacts",
-        label: "settings:artifactsDesignAndSlides",
+        label: "settings:artifactsAndSlides",
         description: () => (
           <Translation
             message="settings:claudeArtifactsDescription"

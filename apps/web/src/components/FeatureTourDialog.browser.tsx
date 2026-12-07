@@ -113,28 +113,29 @@ it("walks the tour in order, remembers dismissal per installation, and replays a
   await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
 });
 
+const tourAnchorButton = (id: string) => (
+  <button type="button" data-app-tour={id} style={{ width: 40, height: 40 }}>
+    {id}
+  </button>
+);
+
 it("skips controls in a collapsed sidebar or under the rail and rings the visible ones", async () => {
-  const anchor = (id: string) => (
-    <button type="button" data-app-tour={id} style={{ width: 40, height: 40 }}>
-      {id}
-    </button>
-  );
   await show(
     <>
       {/* A collapsed offcanvas sidebar stays laid out, slid off the left edge. */}
       <div
         style={{ position: "fixed", left: 0, top: 0, width: 260, transform: "translateX(-100%)" }}
       >
-        {anchor("newThread")}
+        {tourAnchorButton("newThread")}
       </div>
       {/* Its controls near the edge end up under the rail. */}
-      <div style={{ position: "fixed", left: 0, top: 100 }}>{anchor("tasks")}</div>
+      <div style={{ position: "fixed", left: 0, top: 100 }}>{tourAnchorButton("tasks")}</div>
       <div
         style={{ position: "fixed", left: 0, top: 80, width: 60, height: 80, background: "white" }}
       />
       <div style={{ position: "fixed", left: 200, top: 200 }}>
-        {anchor("activity")}
-        {anchor("inbox")}
+        {tourAnchorButton("activity")}
+        {tourAnchorButton("inbox")}
       </div>
       <FeatureTourDialog />
     </>,
@@ -162,24 +163,25 @@ it("announces again when the browser connects to a different installation", asyn
   ]);
 });
 
+function ExistingSetupFlow() {
+  const [open, setOpen] = useState(true);
+  return (
+    <>
+      <Dialog open={open}>
+        <DialogPopup>
+          <DialogTitle>Existing setup</DialogTitle>
+          <Button onClick={() => setOpen(false)}>Finish setup</Button>
+        </DialogPopup>
+      </Dialog>
+      <FeatureTourDialog />
+    </>
+  );
+}
+
 it("waits for onboarding and other modal flows to close on Beta", async () => {
   flavor = "beta";
   useOnboardingDialogStore.setState({ startupGateSettled: false });
-  function Flow() {
-    const [open, setOpen] = useState(true);
-    return (
-      <>
-        <Dialog open={open}>
-          <DialogPopup>
-            <DialogTitle>Existing setup</DialogTitle>
-            <Button onClick={() => setOpen(false)}>Finish setup</Button>
-          </DialogPopup>
-        </Dialog>
-        <FeatureTourDialog />
-      </>
-    );
-  }
-  await show(<Flow />);
+  await show(<ExistingSetupFlow />);
   useOnboardingDialogStore.getState().markStartupGateSettled();
   await expect.element(page.getByRole("dialog", { name: "Existing setup" })).toBeVisible();
   expect(document.querySelectorAll('[role="dialog"]').length).toBe(1);

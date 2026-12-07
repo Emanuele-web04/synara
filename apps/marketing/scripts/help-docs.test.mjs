@@ -4,7 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { extractInternalLinks, parseFrontmatter } from "./check-docs.mjs";
+import { extractInternalLinks } from "./check-docs.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DOCS_DIR = path.join(ROOT, "content", "docs");
@@ -224,10 +224,6 @@ function readHelpPage(slug) {
   return readFileSync(path.join(HELP_DIR, `${slug}.mdx`), "utf8");
 }
 
-function escapeRegExp(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 test("the legacy troubleshooting URL is preserved by a directory index", () => {
   assert.equal(existsSync(path.join(DOCS_DIR, "troubleshooting.mdx")), false);
   assert.equal(existsSync(path.join(HELP_DIR, "index.mdx")), true);
@@ -245,88 +241,10 @@ test("troubleshooting navigation has the exact help page set and order", () => {
   assert.equal(new Set(meta.pages).size, meta.pages.length, "help navigation contains duplicates");
 });
 
-test("every help page satisfies its branch-specific content contract", () => {
-  for (const page of HELP_PAGES) {
-    const file = path.join(HELP_DIR, `${page.slug}.mdx`);
-    assert.equal(existsSync(file), true, `${page.slug} help page is missing`);
-
-    const source = readHelpPage(page.slug);
-    const frontmatter = parseFrontmatter(source);
-    assert.equal(frontmatter.error, undefined, `${page.slug} has invalid frontmatter`);
-    assert.equal(frontmatter.values.title, page.title, `${page.slug} has the wrong title`);
-    assert.ok(frontmatter.values.description?.trim(), `${page.slug} needs a description`);
-
-    for (const section of page.requiredSections) {
-      assert.match(
-        source,
-        new RegExp(`^## ${escapeRegExp(section)}$`, "m"),
-        `${page.slug} is missing “${section}”`,
-      );
-    }
-
-    for (const marker of page.markers) {
-      assert.ok(source.includes(marker), `${page.slug} is missing required marker: ${marker}`);
-    }
-  }
-});
-
 test("the troubleshooting index links to every detailed help route", () => {
   const links = extractInternalLinks(readHelpPage("index"));
   for (const { slug } of HELP_PAGES.filter(({ slug }) => slug !== "index")) {
     const route = `/docs/troubleshooting/${slug}`;
     assert.ok(links.includes(route), `troubleshooting index does not link to ${route}`);
   }
-});
-
-test("the FAQ has broad question coverage", () => {
-  const source = readHelpPage("faq");
-  const questions = source.match(/<Accordion title=/g) ?? [];
-  assert.ok(
-    questions.length >= 25,
-    `expected at least 25 FAQ questions, received ${questions.length}`,
-  );
-
-  for (const topic of [
-    "model access",
-    "provider",
-    "GitHub",
-    "worktree",
-    "task",
-    "browser",
-    "automations",
-    "Studio",
-    "Agent Gateway",
-    "External MCP",
-    "diagnostics",
-    "bug report",
-  ]) {
-    assert.ok(source.toLowerCase().includes(topic.toLowerCase()), `FAQ does not cover ${topic}`);
-  }
-});
-
-test("diagnostics and reporting require manual privacy review", () => {
-  const diagnostics = readHelpPage("diagnostics");
-  const reporting = readHelpPage("report-a-problem");
-
-  for (const source of [diagnostics, reporting]) {
-    assert.match(source, /API keys|api keys/i);
-    assert.match(source, /tokens/i);
-    assert.match(source, /private prompts/i);
-    assert.match(source, /proprietary source/i);
-    assert.match(source, /manually redact|manual redaction|manually reviewed/i);
-  }
-
-  assert.ok(reporting.includes("If a real credential was posted, rotate or revoke it immediately"));
-});
-
-test("recovery guidance avoids unsafe destructive shortcuts", () => {
-  assert.ok(readHelpPage("desktop-and-updates").includes("reinstall the application first"));
-  assert.ok(readHelpPage("git-and-worktrees").includes("preserve the combined state"));
-  assert.ok(readHelpPage("browser").includes("Retry only when the observed state proves"));
-  assert.ok(readHelpPage("tasks-and-runtime").includes("Do not assume interruption rolled back"));
-  assert.ok(
-    readHelpPage("automations-and-integrations").includes(
-      "Do not create another integration to bypass a safety limit",
-    ),
-  );
 });

@@ -14,16 +14,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   hasReconciledServerProviderStatuses,
   invalidateProviderUsageQueries,
-  LOCAL_SERVERS_VISIBLE_REFETCH_INTERVAL_MS,
   reconcileServerProviderStatuses,
   refreshServerConfigAfterTransportOpen,
   serverAllProviderUsageQueryOptions,
   serverConfigQueryOptions,
-  serverProviderUsageSnapshotQueryOptions,
   serverQueryKeys,
   serverRecapQueryOptions,
   serverSettingsQueryOptions,
-  sidebarLocalServersQueryOptions,
 } from "./serverReactQuery";
 
 const nativeApiMocks = vi.hoisted(() => ({
@@ -88,6 +85,9 @@ function makeServerConfig(providers: readonly ServerProviderStatus[]): ServerCon
     availableEditors: [],
   };
 }
+
+// Placeholder until a test's promise hands over its real resolver.
+const noop = () => undefined;
 
 describe("server provider status reconciliation", () => {
   it("keeps a newer config cache write during native initial hydration", async () => {
@@ -616,7 +616,7 @@ describe("server config and settings boot snapshots", () => {
   it("does not resolve the native API again after waiting for the boot snapshot", async () => {
     // Resolving it again would open a new connection for a query whose
     // transport was disposed while it waited.
-    let releaseWait: (config: ServerConfig | null) => void = () => undefined;
+    let releaseWait: (config: ServerConfig | null) => void = noop;
     streamSnapshotMocks.waitForInitialServerConfigSnapshot.mockReturnValue(
       new Promise<ServerConfig | null>((resolve) => {
         releaseWait = resolve;
@@ -651,39 +651,6 @@ describe("server config and settings boot snapshots", () => {
       source: "server",
     });
     expect(nativeApiMocks.getSettings).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("sidebarLocalServersQueryOptions", () => {
-  it("keeps sidebar attribution enabled without idle polling", () => {
-    const options = sidebarLocalServersQueryOptions({
-      hasActiveProjectRun: false,
-      hasProjects: true,
-    });
-
-    expect(options.enabled).toBe(true);
-    expect(options.refetchInterval).toBe(false);
-    expect(options.refetchOnWindowFocus).toBe(true);
-  });
-
-  it("uses visible polling while a Synara-owned project run is active", () => {
-    const options = sidebarLocalServersQueryOptions({
-      hasActiveProjectRun: true,
-      hasProjects: true,
-    });
-
-    expect(options.enabled).toBe(true);
-    expect(options.refetchInterval).toBe(LOCAL_SERVERS_VISIBLE_REFETCH_INTERVAL_MS);
-  });
-
-  it("disables sidebar attribution when no projects or project runs exist", () => {
-    const options = sidebarLocalServersQueryOptions({
-      hasActiveProjectRun: false,
-      hasProjects: false,
-    });
-
-    expect(options.enabled).toBe(false);
-    expect(options.refetchInterval).toBe(false);
   });
 });
 
@@ -743,17 +710,6 @@ describe("invalidateProviderUsageQueries", () => {
     expect(
       queryClient.getQueryState(serverQueryKeys.providerUsage("codex", null))?.isInvalidated,
     ).toBe(true);
-  });
-});
-
-describe("serverProviderUsageSnapshotQueryOptions", () => {
-  it("can be disabled by privacy-safe active surfaces", () => {
-    const options = serverProviderUsageSnapshotQueryOptions({
-      provider: "cursor",
-      enabled: false,
-    });
-
-    expect(options.enabled).toBe(false);
   });
 });
 

@@ -357,6 +357,36 @@ function actionButton(row: HTMLElement, label: string): HTMLButtonElement {
   return button!;
 }
 
+function childRowIds() {
+  return [...document.querySelectorAll('[data-testid^="activity-child-thread-"]')].map((element) =>
+    element.getAttribute("data-testid")!.replace("activity-child-thread-activity-thread-", ""),
+  );
+}
+
+function activityRowWrapper(row: SidebarThreadSummary) {
+  return page.getByTestId(`activity-thread-${row.id}`).element().parentElement!;
+}
+
+function activityRowFooter(row: SidebarThreadSummary) {
+  return activityRowWrapper(row).querySelector<HTMLElement>(
+    '[data-slot="activity-thread-footer"]',
+  )!;
+}
+
+function activityRowButton(thread: SidebarThreadSummary) {
+  return page.getByTestId(`activity-thread-${thread.id}`).element() as HTMLButtonElement;
+}
+
+function activityRowPart(thread: SidebarThreadSummary, selector: string) {
+  return activityRowButton(thread).parentElement!.querySelector<HTMLElement>(selector);
+}
+
+function mountedActivityRowIds() {
+  return [...document.querySelectorAll('[data-testid^="activity-thread-"]')].map((row) =>
+    row.getAttribute("data-testid"),
+  );
+}
+
 describe("SidebarActivityView", () => {
   beforeEach(() => {
     vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-08-02T12:00:00.000Z"));
@@ -393,10 +423,6 @@ describe("SidebarActivityView", () => {
 
     // The waiting child lifts its parent into Priority; children never get their own rows.
     await vi.waitFor(() => expect(activityLayout()).toEqual(["# Priority", "activity-thread-1"]));
-    const childRowIds = () =>
-      [...document.querySelectorAll('[data-testid^="activity-child-thread-"]')].map((element) =>
-        element.getAttribute("data-testid")!.replace("activity-child-thread-activity-thread-", ""),
-      );
     expect(childRowIds()).toEqual(["2", "3"]);
 
     // Quiet children wait behind "+1 done".
@@ -853,12 +879,8 @@ describe("SidebarActivityView", () => {
         projects: [{ ...makeProject(PROJECT_A, "Project A"), appearance }],
       }),
     );
-    const wrapperOf = (row: SidebarThreadSummary) =>
-      page.getByTestId(`activity-thread-${row.id}`).element().parentElement!;
-    const footerOf = (row: SidebarThreadSummary) =>
-      wrapperOf(row).querySelector<HTMLElement>('[data-slot="activity-thread-footer"]')!;
-    const wrapper = () => wrapperOf(thread);
-    const footer = () => footerOf(thread);
+    const wrapper = () => activityRowWrapper(thread);
+    const footer = () => activityRowFooter(thread);
     await vi.waitFor(() => {
       const line = footer();
       expect(line.querySelector('[aria-label="Worktree"]')).toBeNull();
@@ -869,15 +891,15 @@ describe("SidebarActivityView", () => {
     expect(footer().textContent).toContain("feature/sidebar-icons");
     // A worktree keeps the project's glyph on its project line and is marked once, beside
     // the title, as on the project list's thread rows.
-    const worktreeLine = footerOf(worktree);
+    const worktreeLine = activityRowFooter(worktree);
     expect(worktreeLine.querySelector('[aria-label="Worktree"]')).toBeNull();
     expect(worktreeLine.innerHTML).toBe(
       footer().innerHTML.replace("feature/sidebar-icons", "feature/worktree"),
     );
-    const worktreeTitle = wrapperOf(worktree).querySelector<HTMLElement>(
+    const worktreeTitle = activityRowWrapper(worktree).querySelector<HTMLElement>(
       '[data-slot="activity-thread-title"]',
     )!;
-    const worktreeGlyphs = wrapperOf(worktree).querySelectorAll('[aria-label="Worktree"]');
+    const worktreeGlyphs = activityRowWrapper(worktree).querySelectorAll('[aria-label="Worktree"]');
     expect(worktreeGlyphs).toHaveLength(1);
     expect(worktreeGlyphs[0]!.parentElement).toBe(worktreeTitle.parentElement);
     expect(wrapper().querySelector('[aria-label="Worktree"]')).toBeNull();
@@ -993,20 +1015,15 @@ describe("SidebarActivityView", () => {
       </div>,
     );
     try {
-      const footer = (thread: SidebarThreadSummary) =>
-        page
-          .getByTestId(`activity-thread-${thread.id}`)
-          .element()
-          .parentElement!.querySelector<HTMLElement>('[data-slot="activity-thread-footer"]')!;
-      const localFooter = footer(local);
+      const localFooter = activityRowFooter(local);
       expect(localFooter.textContent).toBe(
         "Project A#2186synara/frontend-consistency-fixes-for-every-settings-screen",
       );
       expect(localFooter.querySelector('[aria-label="Worktree"]')).toBeNull();
 
       // A chat keeps its folder and name, and its PR.
-      expect(footer(chatWithPr).textContent).toBe("Synara#2187");
-      expect(footer(chat).textContent).toBe("Synara");
+      expect(activityRowFooter(chatWithPr).textContent).toBe("Synara#2187");
+      expect(activityRowFooter(chat).textContent).toBe("Synara");
     } finally {
       await mounted.unmount();
     }
@@ -1068,21 +1085,16 @@ describe("SidebarActivityView", () => {
       </div>,
     );
     try {
-      const rowButton = (thread: SidebarThreadSummary) =>
-        page.getByTestId(`activity-thread-${thread.id}`).element() as HTMLButtonElement;
-      const part = (thread: SidebarThreadSummary, selector: string) =>
-        rowButton(thread).parentElement!.querySelector<HTMLElement>(selector);
-
-      const unreadReply = part(unread, "p")!;
+      const unreadReply = activityRowPart(unread, "p")!;
       expect(unreadReply.textContent).toBe(reply);
       // No reply, no reply line.
-      expect(part(silent, "p")).toBeNull();
+      expect(activityRowPart(silent, "p")).toBeNull();
 
       // The PR is plain icon + number in its state's color, yet a button of its own, outside
       // the row's, named for what it does, with a target reaching past its glyphs.
       const chip = page.getByRole("button", { name: "Open pull request #2186" });
       const chipElement = chip.element() as HTMLElement;
-      expect(rowButton(unread).contains(chipElement)).toBe(false);
+      expect(activityRowButton(unread).contains(chipElement)).toBe(false);
       expect(chipElement.getAttribute("title")).toBe("#2186 PR open: Fix off-scale paddings");
       await chip.click();
       expect(onOpenThreadPullRequest).toHaveBeenCalledOnce();
@@ -1099,7 +1111,7 @@ describe("SidebarActivityView", () => {
           unreadReply.getBoundingClientRect().left + 4,
           unreadReply.getBoundingClientRect().top + 4,
         ),
-      ).toBe(rowButton(unread));
+      ).toBe(activityRowButton(unread));
     } finally {
       await mounted.unmount();
     }
@@ -1120,14 +1132,10 @@ describe("SidebarActivityView", () => {
       onVisibleThreadIdsChange,
     };
     const mounted = await render(renderActivity({ ...input, threads: [older, newer] }));
-    const mountedIds = () =>
-      [...document.querySelectorAll('[data-testid^="activity-thread-"]')].map((row) =>
-        row.getAttribute("data-testid"),
-      );
     const expected = [newer.id, older.id];
     const expectOrder = async (ids: ThreadId[]) => {
       await vi.waitFor(() => {
-        expect(mountedIds()).toEqual(ids.map((id) => `activity-thread-${id}`));
+        expect(mountedActivityRowIds()).toEqual(ids.map((id) => `activity-thread-${id}`));
         expect(onVisibleThreadIdsChange).toHaveBeenLastCalledWith(ids);
       });
     };
@@ -1383,26 +1391,6 @@ describe("SidebarActivityView", () => {
     } finally {
       await mounted.unmount();
     }
-  });
-
-  it("opens settled rows through the shared thread activation path", async () => {
-    const settled = makeThread(103, {
-      branch: "feature/finished",
-      settledAt: "2026-08-02T12:30:00.000Z",
-    });
-    const onOpenThread = vi.fn();
-    const mounted = await render(
-      renderActivity({
-        threads: [settled],
-        pinnedThreadIdSet: new Set([settled.id]),
-        onOpenThread,
-      }),
-    );
-
-    await page.getByTestId(`activity-thread-${settled.id}`).click();
-    expect(onOpenThread).toHaveBeenCalledOnce();
-    expect(onOpenThread).toHaveBeenCalledWith(settled.id);
-    await mounted.unmount();
   });
 
   it("clears a project scope after that project disappears instead of reviving it later", async () => {

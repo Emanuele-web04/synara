@@ -90,6 +90,12 @@ it("autosaves without a keyboard shortcut", async () => {
   await expect.element(page.getByText("Saved", { exact: true })).toBeVisible();
 });
 
+const reopened = () =>
+  monaco.editor.getEditors().find((candidate) => {
+    const uri = candidate.getModel()?.uri;
+    return uri?.scheme === "synara-workspace" && uri.path === "/a.ts";
+  });
+
 it("waits for the last edits before switching files", async () => {
   const { editor, writeFile } = await mount();
   let finish!: (value: { relativePath: string; version: string }) => void;
@@ -117,11 +123,6 @@ it("waits for the last edits before switching files", async () => {
   // The saved document is now small, so reopening uses the intelligent editor.
   // Its accessible input is not the document; inspect the real model and rows.
   await expect.element(page.getByRole("textbox", { name: "Edit a.ts" })).toBeInTheDocument();
-  const reopened = () =>
-    monaco.editor.getEditors().find((candidate) => {
-      const uri = candidate.getModel()?.uri;
-      return uri?.scheme === "synara-workspace" && uri.path === "/a.ts";
-    });
   await expect.poll(() => reopened()?.getValue()).toBe("newest edit");
   // Monaco renders ordinary spaces as NBSPs; the model assertion above must
   // remain exact so a real change to the saved text cannot pass unnoticed.

@@ -8,7 +8,10 @@ import {
   queuedComposerTurnHasPendingImages,
   useComposerDraftStore,
 } from "../../composerDraftStore";
-import { cloneComposerImageAttachment } from "../../lib/composerSend";
+import {
+  cloneComposerImageAttachment,
+  SAVED_COMPOSER_IMAGE_RESTORE_ERROR,
+} from "../../lib/composerSend";
 import {
   armQueuedComposerSteerGate,
   canResumeClosedQueuedComposerSession,
@@ -35,6 +38,7 @@ import {
   retargetQueuedTurnToThreadProvider,
   type QueuedSteerGate,
 } from "../ChatView.logic";
+import { toastManager } from "../ui/toast";
 import { useChatComposerDraft } from "./useChatComposerDraft";
 import type { useChatLocalDispatch } from "./useChatLocalDispatch";
 import { useChatPendingInteractions } from "./useChatPendingInteractions";
@@ -407,12 +411,26 @@ export function useChatQueuedTurns({
 
   const onEditQueuedComposerTurn = useCallback(
     (queuedTurn: QueuedComposerTurn) => {
-      // Restored images are still loading; editing now would drop them.
-      if (queuedComposerTurnHasPendingImages(queuedTurn)) return;
-      removeQueuedComposerTurn(queuedTurn.id);
-      restoreQueuedTurnToComposer(queuedTurn);
+      const current = useComposerDraftStore
+        .getState()
+        .draftsByThreadId[threadId]?.queuedTurns.find((entry) => entry.id === queuedTurn.id);
+      if (!current || !activeThread) return;
+      if (current.kind === "chat" && current.pendingBlobImages?.length) {
+        // An explicit edit can recover the prompt and surviving images after loss is confirmed.
+        if (
+          current.pendingBlobImages.some(
+            (image) => !image.blobKey || !current.missingBlobImageKeys?.includes(image.blobKey),
+          )
+        ) {
+          toastManager.add({ type: "warning", title: SAVED_COMPOSER_IMAGE_RESTORE_ERROR });
+          return;
+        }
+        toastManager.add({ type: "warning", title: SAVED_COMPOSER_IMAGE_RESTORE_ERROR });
+      }
+      removeQueuedComposerTurn(current.id);
+      restoreQueuedTurnToComposer(current);
     },
-    [removeQueuedComposerTurn, restoreQueuedTurnToComposer],
+    [activeThread, removeQueuedComposerTurn, restoreQueuedTurnToComposer, threadId],
   );
 
   const onResumeQueuedComposerTurns = useCallback(() => {

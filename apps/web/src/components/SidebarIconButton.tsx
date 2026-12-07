@@ -80,7 +80,7 @@ export function SidebarIconButton({
   const glyph = glyphProp ?? "chrome";
   const size = sizeProp ?? "md";
   const tooltipSide = tooltipSideProp ?? "top";
-  const triggerElement = (render ?? <button type="button" />) as ReactElement<{
+  const triggerElement = (render ?? <button type="button" aria-label={label} />) as ReactElement<{
     className?: string;
   }>;
   const mergedProps: Record<string, unknown> = {

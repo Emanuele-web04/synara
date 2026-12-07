@@ -82,7 +82,7 @@ describe("queued turn image blobs", () => {
     expect(roundTripDraft().persistedDraft?.queuedTurns ?? []).toEqual([]);
   });
 
-  it("moves read-back images into the turn and drops images whose bytes are gone", () => {
+  it("keeps missing queued images pending after adopting the restored images", () => {
     useComposerDraftStore
       .getState()
       .enqueueQueuedTurn(threadId, makeQueuedChatTurn("q1", blobBackedImage("img-1")));
@@ -106,16 +106,14 @@ describe("queued turn image blobs", () => {
 
     useComposerDraftStore.getState().resolveQueuedTurnPendingImages(threadId, "q1", {
       images: [blobBackedImage("img-1")],
-      settledBlobKeys: [first!.blobKey!],
+      missingBlobKeys: ["gone"],
     });
     expect(queuedChatTurn().images.map((image) => image.id)).toEqual(["img-1"]);
     expect(queuedComposerTurnHasPendingImages(queuedChatTurn())).toBe(true);
 
-    useComposerDraftStore
-      .getState()
-      .resolveQueuedTurnPendingImages(threadId, "q1", { images: [], settledBlobKeys: ["gone"] });
-    expect(queuedChatTurn().images.map((image) => image.id)).toEqual(["img-1"]);
-    expect(queuedComposerTurnHasPendingImages(queuedChatTurn())).toBe(false);
+    expect(queuedChatTurn().pendingBlobImages?.map((image) => image.blobKey)).toEqual(["gone"]);
+    expect(queuedChatTurn().missingBlobImageKeys).toEqual(["gone"]);
+    expect(roundTripDraft().hydrated?.queuedTurns[0]).not.toHaveProperty("missingBlobImageKeys");
   });
 
   it("treats queued image bytes as referenced until the turn leaves the queue", () => {

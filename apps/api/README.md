@@ -84,7 +84,10 @@ onboarding handle setup) never need a subscription.
 ### Execution-host policy and manual paid rollout
 
 Alto covers all official Remote ingress, including managed tunnels, LAN/Tailscale,
-SSH forwarding, HTTP/file access, WebSocket sessions and remote UI frames. A
+SSH forwarding, HTTP/file access, WebSocket sessions and remote UI frames.
+Desktop-managed SSH hosts never contact the account API, so the controller enforces
+Alto for them through `GET /v1/remote/entitlement` before every SSH dial and every
+60 seconds while connected (ADR 0017). A
 local-network address, a browser cookie, a legacy pairing or an untagged session
 is not an exemption. Free local desktop admission requires positive local proof:
 the current private startup capability on a loopback-bound desktop process with
@@ -431,6 +434,12 @@ backs both:
 
 Both converge on the same token pair, so everything downstream — workspace
 scoping, credential storage, refresh — is one code path.
+
+In Synara production, a session expires after **7 days without a successful
+refresh**. For example, an iPhone that goes a week without refreshing its session
+will prompt for sign-in even if its paired Mac stays online. Access tokens last
+5 minutes. Both values are configured in the production AuthKit application's
+[session settings](https://workos.com/docs/authkit/sessions#configuring-sessions).
 
 Refresh follows WorkOS's
 [session-resilience contract](https://workos.com/docs/authkit/session-resilience):
