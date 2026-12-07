@@ -207,9 +207,10 @@ describe("managed attachment thumbnails", () => {
           reason: "thread-deleted",
           requestedAt: new Date().toISOString(),
         });
-        yield* Fiber.interruptFork(writing);
+        const interrupting = yield* Effect.forkChild(Fiber.interrupt(writing));
+        yield* Effect.yieldNow;
         yield* Deferred.succeed(resume, undefined);
-        yield* Fiber.await(writing);
+        yield* Fiber.join(interrupting);
         return uploaded;
       }),
     );
@@ -250,7 +251,7 @@ describe("managed attachment thumbnails", () => {
           yield* put(winner.attachmentId);
           const usage = yield* repository.getUsage(LOCAL_LOOPBACK_ATTACHMENT_PRINCIPAL);
           const originalRefused = yield* uploadAttachment({ attachmentsDir, repository }).pipe(
-            Effect.match({ onFailure: () => true, onSuccess: () => false }),
+            Effect.match({ onFailure: (error) => error, onSuccess: () => null }),
           );
           return { sizes, usage, originalRefused, contentPath: winner.contentPath };
         }),
@@ -258,7 +259,10 @@ describe("managed attachment thumbnails", () => {
     );
     expect(result.sizes.toSorted()).toEqual([204, 507]);
     expect(result.usage.homeBytes).toBe(8 + WEBP.byteLength);
-    expect(result.originalRefused).toBe(true);
+    expect(result.originalRefused).toMatchObject({
+      status: 507,
+      code: "attachment_quota_exceeded",
+    });
     expect(await readManagedAttachmentThumbnail(result.contentPath)).not.toBeNull();
   });
 
