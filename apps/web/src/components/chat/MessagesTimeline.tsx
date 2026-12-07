@@ -3168,6 +3168,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                 <LiveToolCallLine
                   entry={liveToolCallDisplay.entry}
                   failed={liveToolCallDisplay.tone === "failed"}
+                  threadId={threadId}
                 />
               ) : (
                 <>

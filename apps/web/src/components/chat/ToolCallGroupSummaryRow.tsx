@@ -2,7 +2,8 @@
 // Purpose: One-line disclosure for a run of tool calls, read as a verb summary
 //          ("Read 2 files, ran 3 commands, 1 failed, 1 running") that expands
 //          to the rows. LiveToolCallLine is the working indicator's line for
-//          the call of the moment: its icon and sentence, or its failure.
+//          the call of the moment: its icon and sentence, or its failure,
+//          plus a forked Skill subagent's progress.
 // Layer: Web chat presentation component
 // Exports: ToolCallGroupSummaryRow, LiveToolCallLine
 // Depends on: DisclosureRegion/DisclosureChevron (shared disclosure motion)
@@ -40,6 +41,7 @@ import {
   workEntryFailureMetaText,
   workEntryLeftIcon,
 } from "./TimelineWorkEntryRow";
+import { formatSkillSubagentProgress, useSkillSubagentProgress } from "./useSkillSubagentProgress";
 
 // One glyph per kind, matching the expanded rows; a mixed group wears the layers. Tool
 // calls and uncategorized calls keep their first entry's own mark (MCP server, Synara,
@@ -101,15 +103,28 @@ function ToolCallLineIcon(props: {
 // MCP server mark or tool glyph) and its sentence, truncated. A failed call
 // adds the failure the expanded row states ("Failed · exit 1"); the indicator
 // sets the failure tone around it.
-export function LiveToolCallLine(props: { entry: WorkLogEntry; failed: boolean }) {
+export function LiveToolCallLine(props: {
+  entry: WorkLogEntry;
+  failed: boolean;
+  threadId?: string | null | undefined;
+}) {
   const { t } = useTranslation();
-  const { entry, failed } = props;
+  const { entry, failed, threadId } = props;
   const failureMetaText = failed ? workEntryFailureMetaText(entry) : null;
+  // A Skill that forked a subagent (e.g. /code-review) runs for minutes behind
+  // this one line; its step count and latest command show it is working.
+  const skillProgressText = formatSkillSubagentProgress(
+    useSkillSubagentProgress({ workEntry: entry, threadId, running: !failed }),
+    t,
+  );
   return (
     <>
       <ToolCallLineIcon icon={workEntryLeftIcon(entry)} entry={entry} showFavicon />
       <span className="min-w-0 truncate" data-working-tool-call="true">
         {multiFileEditLabel(entry, t) ?? renderWorkEntrySentence(workEntryDisplayParts(entry, t))}
+        {skillProgressText ? (
+          <span data-skill-subagent-progress="true"> · {skillProgressText}</span>
+        ) : null}
         {failureMetaText ? (
           <>
             {" · "}
