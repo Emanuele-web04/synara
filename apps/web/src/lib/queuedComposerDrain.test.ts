@@ -578,6 +578,35 @@ describe("queued composer drain watcher", () => {
     );
   });
 
+  it("waits for a restored queue head's images before sending it", async () => {
+    seedThread(makeThread({ id: THREAD_ID, session: makeSession("ready") }));
+    const pendingImage = {
+      id: "img-1",
+      name: "image.png",
+      mimeType: "image/png",
+      sizeBytes: 4,
+      blobKey: `${THREAD_ID}:queued-queued-1-img-1`,
+    };
+    useComposerDraftStore.getState().enqueueQueuedTurn(THREAD_ID, {
+      ...makeQueuedChatTurn("queued-1"),
+      pendingBlobImages: [pendingImage],
+    } as QueuedComposerTurn);
+
+    await flushDrain();
+    expect(dispatch).not.toHaveBeenCalled();
+
+    const file = new File([new Uint8Array(4)], "image.png", { type: "image/png" });
+    useComposerDraftStore.getState().resolveQueuedTurnPendingImages(THREAD_ID, "queued-1", {
+      images: [{ type: "image", ...pendingImage, previewUrl: "blob:restored-image", file }],
+    });
+
+    await vi.waitFor(() => {
+      expect(dispatch).toHaveBeenCalledTimes(1);
+    });
+    const sent = dispatch.mock.calls[0]?.[0].queuedTurn;
+    expect(sent?.kind === "chat" ? sent.images.map((image) => image.id) : []).toEqual(["img-1"]);
+  });
+
   it("holds a background queue after a stopped turn until the user resumes it", async () => {
     seedThread(
       makeThread({
