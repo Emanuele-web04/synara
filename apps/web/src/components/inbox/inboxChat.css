@@ -189,8 +189,7 @@
   color: var(--hb-muted);
 }
 .hb .inbox-message__actions {
-  gap: 2px;
-  margin-left: var(--hb-gap-xs);
+  align-items: center;
 }
 .hb .inbox-message-row:hover .inbox-message__actions,
 .hb .inbox-message__actions:focus-within {

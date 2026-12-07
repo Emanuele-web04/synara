@@ -24,10 +24,11 @@ import {
 
 import { useAppSettings } from "~/appSettings";
 import { useTranslation } from "~/i18n";
-import { ComposerSendArrowIcon, InboxIcon, ReplyIcon } from "~/lib/icons";
+import { ArrowUpRightIcon, ComposerSendArrowIcon, InboxIcon, ReplyIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { formatDayAwareTimestamp, formatShortTimestamp } from "~/timestampFormat";
 
+import { MESSAGE_ACTION_ICON_CLASS_NAME, MessageActionButton } from "../chat/MessageActionButton";
 import { ProviderIcon } from "../ProviderIcon";
 import {
   CHAT_CONTENT_CARD_CLASS_NAME,
@@ -202,13 +203,20 @@ function Message({
           ) : null}
           <span>{formatShortTimestamp(message.at, settings.timestampFormat)}</span>
           <span className="bot__actions inbox-message__actions">
-            <CapsuleButton kind="ghost" small onClick={onReply}>
-              <ReplyIcon aria-hidden />
-              {t("workspace:inboxChat_reply")}
-            </CapsuleButton>
-            <CapsuleButton kind="ghost" small onClick={onOpen}>
-              {t("workspace:inboxChat_open")}
-            </CapsuleButton>
+            <MessageActionButton
+              label={t("workspace:inboxChat_reply")}
+              tooltip={t("workspace:inboxChat_reply")}
+              onClick={onReply}
+            >
+              <ReplyIcon className={MESSAGE_ACTION_ICON_CLASS_NAME} />
+            </MessageActionButton>
+            <MessageActionButton
+              label={t("workspace:inboxChat_open")}
+              tooltip={t("workspace:inboxChat_open")}
+              onClick={onOpen}
+            >
+              <ArrowUpRightIcon className={MESSAGE_ACTION_ICON_CLASS_NAME} />
+            </MessageActionButton>
           </span>
         </div>
       </div>
