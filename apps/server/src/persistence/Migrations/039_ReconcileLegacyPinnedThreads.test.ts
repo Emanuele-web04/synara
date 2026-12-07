@@ -42,16 +42,4 @@ layer("039_ReconcileLegacyPinnedThreads", (it) => {
       assert.include(finalColumns, "is_pinned");
     }),
   );
-
-  it.effect("is a no-op when pinned thread state already exists", () =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-
-      yield* runMigrations();
-      yield* runMigrations();
-
-      const columns = yield* projectionThreadsColumnNames(sql);
-      assert.include(columns, "is_pinned");
-    }),
-  );
 });

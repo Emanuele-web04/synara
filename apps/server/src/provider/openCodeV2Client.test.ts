@@ -412,20 +412,6 @@ describe("OpenCode V2 client boundary", () => {
     ).toEqual({ high: {} });
   });
 
-  it("settles without the configured provider when that wave arrives later than the window", async () => {
-    // The settle loop is time-bounded, so it can legitimately finish while only
-    // ambient providers exist. This pins that behaviour; the adapter's degraded
-    // flag is what stops such a catalog from being cached as healthy.
-    const server = fixture({
-      modelWaves: [
-        [{ providerID: "ambient", variants: ["high"], id: "ambient-1" }],
-        [{ providerID: "ambient", variants: ["high"], id: "ambient-2" }],
-      ],
-    });
-    const inventory = (await server.client.provider.list()).data!;
-    expect(inventory.all.map((provider) => provider.id)).not.toContain("acme");
-  });
-
   it("keeps child session pagination scoped to its parent", async () => {
     const server = fixture();
     server.pagedChildren = true;

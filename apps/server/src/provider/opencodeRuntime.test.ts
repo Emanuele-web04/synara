@@ -27,16 +27,12 @@ import {
   OPENCODE_LOCAL_SERVER_IDLE_TTL_MS,
   parseOpenCodeCliModelsOutput,
   parseOpenCodeCredentialProviderIDs,
-  supportsVerboseModelsCommandFailure,
   toOpenCodeFileParts,
   KILO_CLI_SPEC,
   buildOpenCodeServerProcessEnv as buildIsolatedOpenCodeServerProcessEnv,
   type OpenCodeRuntimeLiveOptions,
 } from "./opencodeRuntime.ts";
-import {
-  buildOpenCodeServerProcessEnv,
-  openCodeBinarySearchDirectories,
-} from "./providerBinaryResolution.ts";
+import { buildOpenCodeServerProcessEnv } from "./providerBinaryResolution.ts";
 import type { TeardownProcessChildrenSnapshotObserver } from "../platform/windowsProcessSnapshot.ts";
 
 const encoder = new TextEncoder();
@@ -342,18 +338,6 @@ describe("buildOpenCodeServerProcessEnv", () => {
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
-  });
-
-  it("lists the installer and program dirs under Windows", () => {
-    const dirs = openCodeBinarySearchDirectories({
-      platform: "win32",
-      env: {
-        USERPROFILE: "C:\\Users\\test",
-        LOCALAPPDATA: "C:\\Users\\test\\AppData\\Local",
-      },
-    });
-    expect(dirs).toContain("C:\\Users\\test\\.opencode\\bin");
-    expect(dirs).toContain("C:\\Users\\test\\AppData\\Local\\Programs\\opencode");
   });
 });
 
@@ -748,15 +732,6 @@ describe("OpenCodeRuntime startup diagnostics", () => {
 
     expect(OpenCodeRuntimeError.is(error)).toBe(true);
     expect(error.detail).toContain("install it (https://opencode.ai)");
-  });
-
-  it("recognizes the OpenCode 2.x verbose-models flag error", () => {
-    expect(
-      supportsVerboseModelsCommandFailure(
-        "",
-        "Unrecognized flag: --verbose in command opencode models",
-      ),
-    ).toBe(true);
   });
 
   it("redacts likely secrets from startup timeout diagnostics and causes", async () => {

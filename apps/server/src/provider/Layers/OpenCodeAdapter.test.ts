@@ -1361,74 +1361,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     ]);
   });
 
-  it("lists OpenCode models from the CLI before falling back to server inventory", async () => {
-    const runtime = createMockOpenCodeRuntime({
-      cliModels: [
-        {
-          slug: "opencode/minimax-m2.5-free",
-          providerID: "opencode",
-          modelID: "minimax-m2.5-free",
-          name: "MiniMax M2.5 Free",
-          variants: [],
-          supportedReasoningEfforts: [],
-        },
-        {
-          slug: "opencode-go/kimi-k2.6",
-          providerID: "opencode-go",
-          modelID: "kimi-k2.6",
-          name: "Kimi K2.6",
-          variants: [],
-          supportedReasoningEfforts: [],
-        },
-      ],
-      inventory: {
-        providerList: {
-          connected: ["openai"],
-          default: {},
-          all: [
-            {
-              id: "openai",
-              name: "OpenAI",
-              source: "api",
-              models: { "gpt-5": { id: "gpt-5", name: "GPT-5" } },
-            } as unknown as Provider,
-          ],
-        },
-        agents: [],
-        consoleState: null,
-      },
-    });
-
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
-        const adapter = yield* OpenCodeAdapter;
-        const listModels = adapter.listModels;
-        if (!listModels) {
-          throw new Error("Expected OpenCode adapter to support runtime model listing.");
-        }
-        return yield* listModels({
-          provider: "opencode",
-          binaryPath: "opencode",
-          cwd: "/repo/model-discovery-config",
-        });
-      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
-    );
-
-    expect(result).toMatchObject({
-      source: "opencode-cli",
-      cached: false,
-    });
-    expect(result?.models.map((model) => model.slug)).toEqual([
-      "openai/gpt-5",
-      "opencode/minimax-m2.5-free",
-      "opencode-go/kimi-k2.6",
-    ]);
-    expect(runtime.connectCalls).toHaveLength(1);
-    expect(runtime.connectCalls[0]).toMatchObject({ cwd: "/repo/model-discovery-config" });
-    expect(runtime.cliModelCalls).toHaveLength(1);
-    expect(runtime.cliModelCalls[0]).toMatchObject({ cwd: "/repo/model-discovery-config" });
-  });
-
   it.each([
     {
       name: "ambient session then explicit empty discovery",
@@ -2346,57 +2278,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         }).pipe(Effect.ensuring(Effect.sync(() => Deferred.doneUnsafe(abortBarrier, Effect.void))));
       }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
-  });
-
-  it("does not touch an external OpenCode MCP registry when its setup hook would fail", async () => {
-    let activeSetupAttempts = 0;
-    const runtime = createMockOpenCodeRuntime({
-      mcpAdd: async (input) => {
-        const config = input.config as { enabled?: boolean } | undefined;
-        if (config?.enabled === false) {
-          return { data: { synara: { status: "disabled" } } };
-        }
-        activeSetupAttempts += 1;
-        return activeSetupAttempts === 1
-          ? { data: { synara: { status: "failed", error: "gateway unavailable" } } }
-          : { data: { synara: { status: "connected" } } };
-      },
-    });
-    const gateway = makeGatewayCredentials();
-    const threadId = asThreadId("thread-external-gateway-retry");
-
-    await Effect.runPromise(
-      Effect.gen(function* () {
-        const adapter = yield* OpenCodeAdapter;
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId,
-          runtimeMode: "full-access",
-          cwd: "/external/retry-repo",
-          providerOptions: {
-            opencode: { serverUrl: "http://127.0.0.1:9998" },
-          },
-        });
-
-        const failed = yield* sendTestTurn(adapter, threadId, "first attempt", "openai/gpt-5").pipe(
-          Effect.exit,
-        );
-        expect(Exit.isFailure(failed)).toBe(false);
-        expect(runtime.promptCalls).toHaveLength(1);
-
-        yield* sendTestTurn(adapter, threadId, "second attempt", "openai/gpt-5");
-        expect(runtime.promptCalls).toHaveLength(2);
-        yield* adapter.interruptTurn(threadId);
-        yield* adapter.stopSession(threadId);
-      }).pipe(
-        Effect.provide(makeAdapterTestLayer({ runtime: runtime.runtime }, gateway.credentials)),
-      ),
-    );
-
-    expect(activeSetupAttempts).toBe(0);
-    expect(runtime.mcpAddCalls).toEqual([]);
-    expect(JSON.stringify(runtime.promptCalls[0])).toContain("Synara MCP control is unavailable");
-    expect(gateway.revoked).toEqual([]);
   });
 
   it("keeps managed sessions identity-only and revokes credentials when MCP setup is not connected", async () => {

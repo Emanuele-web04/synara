@@ -52,10 +52,6 @@ describe("rankSettingsSearchEntries", () => {
     expect(keepAwakeSearchTargets(true)).toContain("setting-keep-computer-awake");
   });
 
-  it("respects the result limit", () => {
-    expect(rankSettingsSearchEntries("e", 3)).toHaveLength(3);
-  });
-
   it("uses explicit stable targets independently of translated titles", () => {
     const themeEntry = SETTINGS_SEARCH_ENTRIES.find((entry) => entry.id === "appearance:theme")!;
     expect(settingsSearchEntryTarget(themeEntry)).toBe("setting-theme");

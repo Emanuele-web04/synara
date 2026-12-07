@@ -666,23 +666,41 @@ function makeProtocolLayer(url: string, hooks?: ProtocolLayerHooks) {
             }),
             Effect.forkScoped,
           );
-        yield* Effect.suspend(() => {
-          if (currentError) return Effect.void;
-          if (
-            lastServerFrameAt !== undefined &&
-            performance.now() - lastServerFrameAt >= SOCKET_SILENCE_TIMEOUT_MS
-          ) {
-            return reportFailure(
-              new RpcClientError.RpcClientError({
-                reason: new Socket.SocketReadError({
-                  cause: new Error("No server frames received for 180000ms"),
+        const SOCKET_PING_INTERVAL_MS = 20_000;
+        yield* Effect.gen(function* () {
+          while (!currentError) {
+            const elapsedMs =
+              lastServerFrameAt === undefined
+                ? 0
+                : Math.max(0, performance.now() - lastServerFrameAt);
+            const delayMs =
+              lastServerFrameAt === undefined
+                ? SOCKET_PING_INTERVAL_MS
+                : Math.min(
+                    SOCKET_PING_INTERVAL_MS,
+                    Math.max(1_000, SOCKET_SILENCE_TIMEOUT_MS - elapsedMs),
+                  );
+            yield* Effect.sleep(delayMs);
+            if (currentError) return;
+            if (
+              lastServerFrameAt !== undefined &&
+              performance.now() - lastServerFrameAt >= SOCKET_SILENCE_TIMEOUT_MS
+            ) {
+              yield* reportFailure(
+                new RpcClientError.RpcClientError({
+                  reason: new Socket.SocketReadError({
+                    cause: new Error("No server frames received for 180000ms"),
+                  }),
                 }),
-              }),
-            );
+              );
+              return;
+            }
+            const encoded = parser.encode({ _tag: "Ping" });
+            if (encoded !== undefined) {
+              yield* write(encoded);
+            }
           }
-          const encoded = parser.encode({ _tag: "Ping" });
-          return encoded === undefined ? Effect.void : write(encoded);
-        }).pipe(Effect.delay("5 seconds"), Effect.ignore, Effect.forever, Effect.forkScoped);
+        }).pipe(Effect.ignore, Effect.forkScoped);
         return {
           send(request) {
             if (currentError) {
@@ -908,6 +926,7 @@ const DEFAULT_STREAM_DUPLICATE_RETRY_MS = 250;
 export const MAX_STREAM_DUPLICATE_RETRY_ATTEMPTS = 5;
 const THREAD_SNAPSHOT_BOOTSTRAP_ERROR_CODE = "THREAD_SNAPSHOT_NOT_FOUND";
 const DEFAULT_THREAD_SNAPSHOT_BOOTSTRAP_RETRY_MS = 100;
+const MAX_THREAD_SNAPSHOT_BOOTSTRAP_RETRY_MS = 2_000;
 export const MAX_THREAD_SNAPSHOT_BOOTSTRAP_RETRY_ATTEMPTS = 12;
 
 /**
@@ -957,7 +976,10 @@ export function getThreadSnapshotBootstrapRetryDelayMs(
     const retryAfterMs = "retryAfterMs" in error ? error.retryAfterMs : undefined;
     return typeof retryAfterMs === "number" && retryAfterMs > 0
       ? retryAfterMs
-      : DEFAULT_THREAD_SNAPSHOT_BOOTSTRAP_RETRY_MS;
+      : Math.min(
+          MAX_THREAD_SNAPSHOT_BOOTSTRAP_RETRY_MS,
+          DEFAULT_THREAD_SNAPSHOT_BOOTSTRAP_RETRY_MS * 2 ** previousAttempts,
+        );
   }
   return null;
 }
