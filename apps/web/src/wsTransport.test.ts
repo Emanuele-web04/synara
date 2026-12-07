@@ -2834,6 +2834,9 @@ describe("WsTransport", () => {
     });
 
     expect(getThreadSnapshotBootstrapRetryDelayMs(projectionLag, 0)).toBe(100);
+    expect(getThreadSnapshotBootstrapRetryDelayMs(projectionLag, 1)).toBe(200);
+    expect(getThreadSnapshotBootstrapRetryDelayMs(projectionLag, 4)).toBe(1600);
+    expect(getThreadSnapshotBootstrapRetryDelayMs(projectionLag, 6)).toBe(2000);
     expect(resolveStreamAdmissionRetry(projectionLag, 0, 0, 0)).toEqual({
       kind: "thread-bootstrap",
       attempt: 1,
