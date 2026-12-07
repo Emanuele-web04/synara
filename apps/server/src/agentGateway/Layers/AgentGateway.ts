@@ -52,7 +52,7 @@ import { runtimeModeEscalatesPrivilege } from "@synara/shared/runtimeMode";
 import { INLINE_VISUALS_BETA_FEATURE } from "@synara/shared/betaFeatures";
 import { pullRequestLinkKey, visiblePullRequestLinks } from "@synara/shared/threadPullRequestLinks";
 import { deriveProviderInstances, isProviderKind } from "@synara/shared/providerInstances";
-import { Effect, Layer, Option, Queue, Schedule, Stream } from "effect";
+import { Effect, Layer, Option, Queue, Stream } from "effect";
 
 import { GitCore } from "../../git/Services/GitCore.ts";
 import { GitManager } from "../../git/Services/GitManager.ts";
@@ -145,7 +145,7 @@ import { makeAgentGatewayKanbanTools } from "../kanbanTools.ts";
 import { makeAgentGatewayTodoTools } from "../todoTools.ts";
 import { makeAgentGatewayInlineVisualTools } from "../inlineVisualTools.ts";
 import { makeAgentGatewaySecretTools } from "../secretTools.ts";
-import { secretRequestGate, sweepExpiredSecretFiles } from "../../secrets/SecretRequestGate.ts";
+import { secretRequestGate } from "../../secrets/SecretRequestGate.ts";
 import { makeAgentGatewayTurnPlanTools } from "../turnPlanTools.ts";
 import { TodoService } from "../../todo/Services/TodoService.ts";
 import { isServerBetaFeatureEnabled } from "../../betaFeatureGate.ts";
@@ -1837,16 +1837,8 @@ export const makeAgentGateway = Effect.gen(function* () {
     },
   });
 
-  const secretFilesDir = path.join(serverConfig.secretsDir, "requests");
-  // Delivered secret files expire after a day, even when no new request arrives.
-  yield* Effect.forkScoped(
-    Effect.promise(() => sweepExpiredSecretFiles(secretFilesDir)).pipe(
-      Effect.repeat(Schedule.spaced("1 hour")),
-    ),
-  );
   const secretTools = makeAgentGatewaySecretTools({
     gate: secretRequestGate,
-    filesDir: secretFilesDir,
     appendActivity: ({ threadId, turnId, requestId, kind, summary, payload }) => {
       const createdAt = isoNow();
       const eventKey = `${requestId}:${kind}`;

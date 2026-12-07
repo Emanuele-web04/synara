@@ -1,33 +1,25 @@
-import { mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
+import { SECRET_VALUE_MAX_LENGTH, SecretRequestAnswerInput, ThreadId } from "@synara/contracts";
+import { Effect, Schema } from "effect";
+import { describe, expect, it, vi } from "vitest";
 
-import { ThreadId } from "@synara/contracts";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-
-import {
-  SECRET_REQUEST_THREAD_LIMIT,
-  SecretRequestGate,
-  sweepExpiredSecretFiles,
-} from "./SecretRequestGate.ts";
+import { SECRET_REQUEST_THREAD_LIMIT, SecretRequestGate } from "./SecretRequestGate.ts";
 
 const THREAD = "thread-secret";
-
-let root: string;
-let filesDir: string;
-
-beforeEach(async () => {
-  root = await mkdtemp(path.join(tmpdir(), "synara-secret-gate-"));
-  filesDir = path.join(root, "requests");
-});
-
-afterEach(async () => {
-  await rm(root, { recursive: true, force: true });
-});
+const issue = {
+  number: 42,
+  title: "Test",
+  state: "open",
+  url: "https://github.com/org/project/issues/42",
+} as const;
 
 function startRequest(
   gate: SecretRequestGate,
-  options: { signal?: AbortSignal; timeoutMs?: number; threadId?: string } = {},
+  options: {
+    signal?: AbortSignal;
+    timeoutMs?: number;
+    threadId?: string;
+    useSecret?: Parameters<SecretRequestGate["request"]>[0]["useSecret"];
+  } = {},
 ) {
   const settled: string[] = [];
   let resolvePublished!: (requestId: string) => void;
@@ -36,7 +28,7 @@ function startRequest(
   });
   const outcome = gate.request({
     threadId: options.threadId ?? THREAD,
-    filesDir,
+    useSecret: options.useSecret ?? (async () => issue),
     timeoutMs: options.timeoutMs ?? 60_000,
     signal: options.signal ?? new AbortController().signal,
     publish: async (requestId) => resolvePublished(requestId),
@@ -52,35 +44,40 @@ const answerInput = (requestId: string, secret: string, threadId = THREAD) => ({
 });
 
 describe("SecretRequestGate", () => {
-  it("writes the saved value to an owner-only file and returns only its path", async () => {
-    const gate = new SecretRequestGate();
-    const { outcome, published, settled } = startRequest(gate);
-    const requestId = await published;
-    await gate.answer(answerInput(requestId, "hunter2 with spaces"));
-    const result = await outcome;
-    expect(result.status).toBe("saved");
-    if (result.status !== "saved") return;
-    expect(path.dirname(result.file)).toBe(filesDir);
-    expect(await readFile(result.file, "utf8")).toBe("hunter2 with spaces");
-    if (process.platform !== "win32") {
-      expect((await stat(result.file)).mode & 0o777).toBe(0o600);
-      expect((await stat(filesDir)).mode & 0o777).toBe(0o700);
+  it("redacts secrets from wire decoding errors", async () => {
+    const decode = Schema.decodeUnknownEffect(Schema.toCodecJson(SecretRequestAnswerInput));
+    const marker = "SYNTHETIC_PROOF";
+    const failures = await Promise.all([
+      Effect.runPromise(
+        Effect.flip(decode(answerInput("request", marker.repeat(SECRET_VALUE_MAX_LENGTH)))),
+      ),
+      Effect.runPromise(
+        Effect.flip(
+          decode({
+            ...answerInput("request", marker),
+            answer: { type: "malformed", secret: marker },
+          }),
+        ),
+      ),
+    ]);
+    for (const failure of failures) {
+      expect(String(failure.issue)).toContain("<redacted>");
+      expect(String(failure.issue)).not.toContain(marker);
     }
-    expect(settled).toEqual(["saved"]);
   });
 
-  it("reports a decline without writing anything", async () => {
+  it("declines the request without calling the host operation", async () => {
     const gate = new SecretRequestGate();
-    const { outcome, published, settled } = startRequest(gate);
-    const requestId = await published;
+    const useSecret = vi.fn(async () => issue);
+    const { outcome, published, settled } = startRequest(gate, { useSecret });
     await gate.answer({
       threadId: ThreadId.makeUnsafe(THREAD),
-      requestId,
+      requestId: await published,
       answer: { type: "decline" },
     });
     expect(await outcome).toEqual({ status: "declined" });
     expect(settled).toEqual(["declined"]);
-    expect(await readdir(filesDir).catch(() => [])).toEqual([]);
+    expect(useSecret).not.toHaveBeenCalled();
   });
 
   it("refuses an answer from another chat", async () => {
@@ -104,32 +101,43 @@ describe("SecretRequestGate", () => {
     expect(await outcome).toEqual({ status: "cancelled" });
     expect(settled).toEqual(["cancelled"]);
     await expect(gate.answer(answerInput(requestId, "late"))).rejects.toThrow(/no longer waiting/);
-    expect(await readdir(filesDir).catch(() => [])).toEqual([]);
   });
 
-  it("frees the slot when a failed write races Stop", async () => {
+  it("cancels the approved operation on Stop and prevents concurrent answers", async () => {
     const gate = new SecretRequestGate();
-    // A regular file where the directory should be makes every write fail.
-    await writeFile(filesDir, "not a directory");
     const controller = new AbortController();
-    const { outcome, published } = startRequest(gate, { signal: controller.signal });
+    const useSecret = vi.fn(
+      async (_token: string, signal: AbortSignal) =>
+        new Promise<typeof issue>((_resolve, reject) => {
+          signal.addEventListener("abort", () => reject(new Error("token must stay private")), {
+            once: true,
+          });
+        }),
+    );
+    const { outcome, published } = startRequest(gate, { signal: controller.signal, useSecret });
     const requestId = await published;
-    // Stop lands first; the request closes while the answer's write is failing.
+    const answer = expect(gate.answer(answerInput(requestId, "private"))).rejects.toThrow(
+      "This secret request is no longer waiting.",
+    );
+    await expect(gate.answer(answerInput(requestId, "another"))).rejects.toThrow(
+      /already being answered/,
+    );
     controller.abort();
-    const answer = gate.answer(answerInput(requestId, "x"));
-    await expect(answer).rejects.toThrow(/Could not store/);
+    await answer;
     expect(await outcome).toEqual({ status: "cancelled" });
-    await rm(filesDir, { force: true });
-    // The failed answer left no stale entry, so the full per-chat limit is free again.
-    const later = new AbortController();
-    const next = Array.from({ length: SECRET_REQUEST_THREAD_LIMIT }, () =>
-      startRequest(gate, { signal: later.signal }),
+    expect(useSecret).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns a fixed error on credential failure and lets the user retry", async () => {
+    const gate = new SecretRequestGate();
+    const useSecret = vi.fn(async () => issue).mockRejectedValueOnce(new Error("leak-me"));
+    const { published, outcome } = startRequest(gate, { useSecret });
+    const requestId = await published;
+    await expect(gate.answer(answerInput(requestId, "wrong"))).rejects.toThrow(
+      "GitHub could not read this issue with the supplied token.",
     );
-    await Promise.all(next.map((request) => request.published));
-    later.abort();
-    expect(await Promise.all(next.map((request) => request.outcome))).toEqual(
-      next.map(() => ({ status: "cancelled" })),
-    );
+    await gate.answer(answerInput(requestId, "right"));
+    expect(await outcome).toEqual({ status: "saved", issue });
   });
 
   it("times out without an answer", async () => {
@@ -148,21 +156,5 @@ describe("SecretRequestGate", () => {
     await expect(startRequest(gate).outcome).rejects.toThrow(/Too many secret requests/);
     controller.abort();
     await Promise.all(waiting.map((request) => request.outcome));
-  });
-
-  it("sweeps files older than a day and keeps fresh ones", async () => {
-    const { mkdir } = await import("node:fs/promises");
-    await mkdir(filesDir, { recursive: true });
-    const oldFile = path.join(filesDir, "a".repeat(32));
-    const freshFile = path.join(filesDir, "b".repeat(32));
-    const unrelated = path.join(filesDir, "keep-me.txt");
-    await Promise.all([oldFile, freshFile, unrelated].map((file) => writeFile(file, "x")));
-    const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
-    await utimes(oldFile, twoDaysAgo, twoDaysAgo);
-    await utimes(unrelated, twoDaysAgo, twoDaysAgo);
-    expect(await sweepExpiredSecretFiles(filesDir)).toBe(1);
-    expect((await readdir(filesDir)).toSorted()).toEqual(
-      [path.basename(freshFile), "keep-me.txt"].toSorted(),
-    );
   });
 });

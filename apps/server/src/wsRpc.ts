@@ -3710,11 +3710,10 @@ const makeWsRpcHandlersLayer = () =>
           whenTasksEnabled(rpcEffect(todoService.update(input), "Failed to update task")),
         [WS_METHODS.todoDelete]: (input) =>
           whenTasksEnabled(rpcEffect(todoService.delete(input), "Failed to delete task")),
-        // The value goes straight to the in-memory gate and its owner-only file,
-        // never into orchestration events, logs, or the error text.
+        // The host operation consumes the value without publishing it as activity.
         [WS_METHODS.secretRequestAnswer]: (input) =>
           Effect.tryPromise({
-            try: () => secretRequestGate.answer(input),
+            try: (signal) => secretRequestGate.answer(input, signal),
             catch: (cause) =>
               new WsRpcError({
                 message:

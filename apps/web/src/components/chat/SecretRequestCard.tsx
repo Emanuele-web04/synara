@@ -1,7 +1,5 @@
 // FILE: SecretRequestCard.tsx
-// Purpose: The private card for an agent's `synara_request_secret` call. The typed value
-//          goes once over the authenticated socket to the server, which writes it to an
-//          owner-only file; it is never stored in the thread, the client log, or chat.
+// Purpose: Lets the user send a one-time credential directly to the host.
 // Layer: Chat transcript card
 // Exports: SecretRequestCard
 
@@ -16,7 +14,7 @@ import { ensureNativeApi } from "~/nativeApi";
 import type { WorkLogSecretRequest } from "~/workLog";
 
 const STATUS_TEXT = {
-  saved: "Saved securely. The agent got a private file path, not the value.",
+  saved: "GitHub issue retrieved. The token was used once and discarded.",
   declined: "Declined",
   cancelled: "Closed before an answer",
   timed_out: "Timed out without an answer",

@@ -1,35 +1,30 @@
-// FILE: SecretRequestGate.ts
-// Purpose: Holds pending agent secret requests in memory and delivers each answer
-//          straight to an owner-only file. The value never enters orchestration
-//          events, projections, logs, or the agent's context; the agent learns the
-//          file path only.
-// Layer: server runtime (shared by the Agent Gateway tool and the WS answer handler)
+// Owns the lifetime of a private answer and hands it directly to the approved host operation.
 
-import { randomBytes, randomUUID } from "node:crypto";
-import fs from "node:fs/promises";
-import path from "node:path";
+import { randomUUID } from "node:crypto";
 
-import {
-  SECRET_FILE_TTL_MS,
-  type SecretRequestAnswerInput,
-  type SecretRequestStatus,
-} from "@synara/contracts";
-
-import { ensurePrivateDirectorySync, PRIVATE_FILE_MODE } from "../privatePathPermissions.ts";
+import type { SecretRequestAnswerInput, SecretRequestStatus } from "@synara/contracts";
 
 export const SECRET_REQUEST_THREAD_LIMIT = 4;
-const SECRET_FILE_NAME_PATTERN = /^[0-9a-f]{32}(\.partial)?$/;
 
-export type SecretRequestOutcome =
-  | { readonly status: "saved"; readonly file: string }
+interface GitHubIssueSummary {
+  readonly number: number;
+  readonly title: string;
+  readonly state: "open" | "closed";
+  readonly url: string;
+}
+
+type UseSecret = (secret: string, signal: AbortSignal) => Promise<GitHubIssueSummary>;
+
+type SecretRequestOutcome =
+  | { readonly status: "saved"; readonly issue: GitHubIssueSummary }
   | { readonly status: Exclude<SecretRequestStatus, "saved"> };
 
 interface PendingSecretRequest {
   readonly threadId: string;
-  readonly filesDir: string;
-  /** False when the request already settled (Stop, timeout, or another answer). */
+  readonly useSecret: UseSecret;
+  readonly signal: AbortSignal;
   readonly settle: (outcome: SecretRequestOutcome) => boolean;
-  readonly isOpen: () => boolean;
+  inUse: boolean;
 }
 
 export class SecretRequestError extends Error {
@@ -37,46 +32,6 @@ export class SecretRequestError extends Error {
     super(message);
     this.name = "SecretRequestError";
   }
-}
-
-/** Writes one secret to a fresh owner-only file and returns its path. */
-export async function writeSecretFile(filesDir: string, value: string): Promise<string> {
-  ensurePrivateDirectorySync(filesDir);
-  const file = path.join(filesDir, randomBytes(16).toString("hex"));
-  const partial = `${file}.partial`;
-  try {
-    // `wx` never follows or replaces an existing path.
-    await fs.writeFile(partial, value, { flag: "wx", mode: PRIVATE_FILE_MODE, encoding: "utf8" });
-    await fs.rename(partial, file);
-  } catch (cause) {
-    await fs.rm(partial, { force: true }).catch(() => undefined);
-    throw cause;
-  }
-  return file;
-}
-
-/** Deletes secret files older than the TTL, plus any leftover partial writes. */
-export async function sweepExpiredSecretFiles(filesDir: string, now = Date.now()): Promise<number> {
-  let names: string[];
-  try {
-    names = await fs.readdir(filesDir);
-  } catch {
-    return 0;
-  }
-  let removed = 0;
-  for (const name of names) {
-    if (!SECRET_FILE_NAME_PATTERN.test(name)) continue;
-    const file = path.join(filesDir, name);
-    try {
-      const stat = await fs.lstat(file);
-      if (now - stat.mtimeMs <= SECRET_FILE_TTL_MS) continue;
-      await fs.rm(file, { force: true });
-      removed += 1;
-    } catch {
-      // Already gone or unreadable; the next sweep retries.
-    }
-  }
-  return removed;
 }
 
 export class SecretRequestGate {
@@ -89,7 +44,7 @@ export class SecretRequestGate {
    */
   async request(input: {
     readonly threadId: string;
-    readonly filesDir: string;
+    readonly useSecret: UseSecret;
     readonly timeoutMs: number;
     readonly signal: AbortSignal;
     readonly publish: (requestId: string) => Promise<void>;
@@ -117,15 +72,20 @@ export class SecretRequestGate {
       resolveAnswer(next);
       return true;
     };
+    const operation = new AbortController();
     this.pending.set(requestId, {
       threadId: input.threadId,
-      filesDir: input.filesDir,
+      useSecret: input.useSecret,
+      signal: operation.signal,
       settle,
-      isOpen: () => !settled,
+      inUse: false,
     });
-    const cancel = () => void settle({ status: "cancelled" });
+    const close = (status: "cancelled" | "timed_out") => {
+      if (settle({ status })) operation.abort();
+    };
+    const cancel = () => close("cancelled");
     input.signal.addEventListener("abort", cancel, { once: true });
-    const timeout = setTimeout(() => void settle({ status: "timed_out" }), input.timeoutMs);
+    const timeout = setTimeout(() => close("timed_out"), input.timeoutMs);
     timeout.unref?.();
     let outcome: SecretRequestOutcome = { status: "cancelled" };
     try {
@@ -135,42 +95,44 @@ export class SecretRequestGate {
     } finally {
       clearTimeout(timeout);
       input.signal.removeEventListener("abort", cancel);
-      // Settle first so an answer still writing its file sees it lost and removes it.
-      settle({ status: "cancelled" });
+      close("cancelled");
       this.pending.delete(requestId);
       await input.onSettled(requestId, outcome.status).catch(() => undefined);
     }
   }
 
-  /** Delivers the user's answer. Throws when the request is gone or another chat's. */
-  async answer(input: SecretRequestAnswerInput): Promise<void> {
+  async answer(input: SecretRequestAnswerInput, answeringSignal?: AbortSignal): Promise<void> {
     const pending = this.pending.get(input.requestId);
-    if (!pending || pending.threadId !== input.threadId) {
-      throw new SecretRequestError(
-        "This secret request is no longer waiting. The agent stopped or the request timed out.",
-      );
+    if (!pending || pending.threadId !== input.threadId || pending.signal.aborted) {
+      throw new SecretRequestError("This secret request is no longer waiting.");
+    }
+    if (pending.inUse) {
+      throw new SecretRequestError("This secret request is already being answered.");
     }
     if (input.answer.type === "decline") {
       this.pending.delete(input.requestId);
       pending.settle({ status: "declined" });
       return;
     }
-    // Claim before the write so a second click cannot write a second file.
-    this.pending.delete(input.requestId);
-    let file: string;
+    const signal = answeringSignal
+      ? AbortSignal.any([pending.signal, answeringSignal])
+      : pending.signal;
+    pending.inUse = true;
     try {
-      file = await writeSecretFile(pending.filesDir, input.answer.secret);
+      signal.throwIfAborted();
+      const issue = await pending.useSecret(input.answer.secret, signal);
+      signal.throwIfAborted();
+      if (!pending.settle({ status: "saved", issue })) {
+        throw new SecretRequestError("This secret request is no longer waiting.");
+      }
+      this.pending.delete(input.requestId);
     } catch {
-      // Let the user try again on the same card, unless Stop or the timeout closed it meanwhile.
-      if (pending.isOpen()) this.pending.set(input.requestId, pending);
-      throw new SecretRequestError("Could not store the secret. Try again.");
-    }
-    if (!pending.settle({ status: "saved", file })) {
-      // Stop or the timeout won while the file was written; no one will read it.
-      await fs.rm(file, { force: true }).catch(() => undefined);
-      throw new SecretRequestError(
-        "This secret request is no longer waiting. The agent stopped or the request timed out.",
-      );
+      if (pending.signal.aborted) {
+        throw new SecretRequestError("This secret request is no longer waiting.");
+      }
+      throw new SecretRequestError("GitHub could not read this issue with the supplied token.");
+    } finally {
+      pending.inUse = false;
     }
   }
 }

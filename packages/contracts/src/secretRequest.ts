@@ -1,8 +1,5 @@
 // FILE: secretRequest.ts
-// Purpose: The wire contract for agent secret requests (`synara_request_secret`).
-//          The thread records only the card's metadata and its outcome; the value
-//          travels once over the authenticated socket to the server, which writes it
-//          to an owner-only file and hands the agent the path.
+// Purpose: Carries a private answer to the host without storing it in thread activity.
 // Layer: contracts (schema-only)
 
 import { Schema } from "effect";
@@ -13,8 +10,6 @@ export const SECRET_REQUEST_TOOL_NAME = "synara_request_secret";
 export const SECRET_REQUESTED_ACTIVITY_KIND = "secret.requested";
 export const SECRET_RESOLVED_ACTIVITY_KIND = "secret.resolved";
 
-/** How long a delivered secret file stays on disk. */
-export const SECRET_FILE_TTL_MS = 24 * 60 * 60 * 1000;
 /** Upper bound on one secret; passwords and tokens are far smaller. */
 export const SECRET_VALUE_MAX_LENGTH = 16 * 1024;
 
@@ -36,7 +31,7 @@ export type SecretResolvedActivityPayload = {
   readonly status: SecretRequestStatus;
 };
 
-export const SecretRequestAnswerInput = Schema.Struct({
+export const SecretRequestAnswerStruct = Schema.Struct({
   threadId: ThreadId,
   requestId: TrimmedNonEmptyString,
   answer: Schema.Union([
@@ -50,4 +45,5 @@ export const SecretRequestAnswerInput = Schema.Struct({
     Schema.Struct({ type: Schema.Literal("decline") }),
   ]),
 });
+export const SecretRequestAnswerInput = Schema.redact(SecretRequestAnswerStruct);
 export type SecretRequestAnswerInput = typeof SecretRequestAnswerInput.Type;

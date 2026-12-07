@@ -1,10 +1,7 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
-
 import { ThreadId } from "@synara/contracts";
+import { outboundHttp } from "@synara/shared/outboundHttp";
 import { Effect } from "effect";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SecretRequestGate } from "../secrets/SecretRequestGate.ts";
 import type { McpToolCallResult } from "./protocol.ts";
@@ -39,20 +36,15 @@ function makeContext(overrides: Partial<ToolContext> = {}): ToolContext {
 const json = (result: McpToolCallResult) =>
   JSON.parse(result.content[0]?.type === "text" ? result.content[0].text : "null");
 
-let root: string;
-beforeEach(async () => {
-  root = await mkdtemp(path.join(tmpdir(), "synara-secret-tool-"));
-});
-afterEach(async () => {
-  await rm(root, { recursive: true, force: true });
-});
+const args = { owner: "org", repo: "project", issueNumber: 42 };
+const token = "github_pat_fixtureSecret";
+afterEach(() => vi.restoreAllMocks());
 
 function setup() {
   const gate = new SecretRequestGate();
   const appended: Appended[] = [];
   const [tool] = makeAgentGatewaySecretTools({
     gate,
-    filesDir: path.join(root, "requests"),
     appendActivity: (input) => Effect.sync(() => void appended.push(input)),
   });
   const requested = async () => {
@@ -67,52 +59,61 @@ function setup() {
 }
 
 describe("synara_request_secret", () => {
-  it("is always loaded for Claude and only accepts file delivery", () => {
-    const { tool } = setup();
-    expect(tool.definition.name).toBe("synara_request_secret");
-    expect(tool.definition._meta?.["anthropic/alwaysLoad"]).toBe(true);
-    expect(tool.requiresActiveTurn).toBe(true);
-  });
-
-  it("publishes a card without the value and returns only the file path", async () => {
+  it("shows the destination before sending the token and gives the agent only issue metadata", async () => {
     const { gate, appended, tool, requested } = setup();
-    const call = Effect.runPromise(
-      tool.handler(
-        {
-          label: "sudo password",
-          reason: "Needed to install a package.",
-          url: "https://example.com/help",
-          delivery: "file",
-        },
-        makeContext(),
+    const request = vi.spyOn(outboundHttp, "request").mockResolvedValue({
+      status: 200,
+      headers: new Headers(),
+      body: new TextEncoder().encode(
+        JSON.stringify({
+          number: 42,
+          title: `Do not echo ${token}`,
+          state: "open",
+          body: token,
+        }),
       ),
-    );
+      url: "https://api.github.com/repos/org/project/issues/42",
+    });
+    const call = Effect.runPromise(tool.handler(args, makeContext()));
     const card = await requested();
-    expect(card.payload).toEqual({
-      requestId: card.requestId,
-      label: "sudo password",
-      reason: "Needed to install a package.",
-      url: "https://example.com/help",
+    expect(request).not.toHaveBeenCalled();
+    expect(card.payload).toMatchObject({
+      label: "GitHub token for org/project #42",
+      url: "https://github.com/org/project/issues/42",
     });
     await gate.answer({
       threadId: ThreadId.makeUnsafe(THREAD_ID),
       requestId: card.requestId,
-      answer: { type: "save", secret: "correct horse" },
+      answer: { type: "save", secret: token },
     });
-    const result = json(await call);
-    expect(result.status).toBe("saved");
-    expect(Object.keys(result)).toEqual(["status", "file"]);
-    expect(await readFile(result.file, "utf8")).toBe("correct horse");
-    expect(appended.map((entry) => entry.kind)).toEqual(["secret.requested", "secret.resolved"]);
-    expect(appended[1]!.payload).toEqual({ requestId: card.requestId, status: "saved" });
-    expect(JSON.stringify(appended)).not.toContain("correct horse");
+    expect(request).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        url: "https://api.github.com/repos/org/project/issues/42",
+        method: "GET",
+        headers: expect.objectContaining({ Authorization: `Bearer ${token}` }),
+        policy: expect.objectContaining({
+          allowedOrigins: ["https://api.github.com"],
+          maxRedirects: 0,
+          requirePublicAddress: true,
+        }),
+      }),
+    );
+    expect(json(await call)).toEqual({
+      status: "saved",
+      issue: {
+        number: 42,
+        title: "[redacted]",
+        state: "open",
+        url: "https://github.com/org/project/issues/42",
+      },
+    });
+    expect(appended[1]?.payload).toEqual({ requestId: card.requestId, status: "saved" });
+    expect(JSON.stringify(appended)).not.toContain(token);
   });
 
   it("tells the agent not to ask again after a decline", async () => {
     const { gate, tool, requested } = setup();
-    const call = Effect.runPromise(
-      tool.handler({ label: "API token", reason: "Deploy." }, makeContext()),
-    );
+    const call = Effect.runPromise(tool.handler(args, makeContext()));
     const card = await requested();
     await gate.answer({
       threadId: ThreadId.makeUnsafe(THREAD_ID),
@@ -127,19 +128,16 @@ describe("synara_request_secret", () => {
   it("rejects bad arguments and calls outside a turn without publishing", async () => {
     const { appended, tool } = setup();
     const bad = [
-      [{ reason: "x" }, /label/],
-      [{ label: "x", reason: "y", url: "javascript:alert(1)" }, /http\(s\) URL/],
-      [{ label: "x", reason: "y", delivery: "secretRef" }, /must be "file"/],
-      [{ label: "\u0007", reason: "y" }, /visible text/],
+      [{ ...args, owner: "other.example/path" }, /owner name/],
+      [{ ...args, repo: ".." }, /repository name/],
+      [{ ...args, issueNumber: 0 }, /positive GitHub issue number/],
     ] as const;
     for (const [args, message] of bad) {
       const result = await Effect.runPromise(tool.handler({ ...args }, makeContext()));
       expect(result.isError).toBe(true);
       expect(result.content[0]?.type === "text" && result.content[0].text).toMatch(message);
     }
-    const noTurn = await Effect.runPromise(
-      tool.handler({ label: "x", reason: "y" }, makeContext({ callerTurnId: null })),
-    );
+    const noTurn = await Effect.runPromise(tool.handler(args, makeContext({ callerTurnId: null })));
     expect(noTurn.isError).toBe(true);
     expect(appended).toEqual([]);
   });

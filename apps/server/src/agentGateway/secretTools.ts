@@ -1,7 +1,5 @@
 // FILE: secretTools.ts
-// Purpose: The `synara_request_secret` gateway tool. The agent asks for a password,
-//          token, or key; the user answers in a private card in the thread; the value
-//          goes to an owner-only file and the agent receives only that file's path.
+// Purpose: Read a GitHub issue with a private, one-use token supplied by the user.
 // Layer: Agent Gateway tool (provider-neutral; every provider with the thread-scoped gateway)
 // Exports: makeAgentGatewaySecretTools
 
@@ -12,6 +10,7 @@ import {
   type SecretRequestedActivityPayload,
   type SecretResolvedActivityPayload,
 } from "@synara/contracts";
+import { decodeOutboundJson, outboundHttp } from "@synara/shared/outboundHttp";
 import { Effect } from "effect";
 
 import type { SecretRequestGate } from "../secrets/SecretRequestGate.ts";
@@ -22,15 +21,11 @@ import type { ToolEntry } from "./toolRuntime.ts";
 export const SECRET_REQUEST_DEFAULT_TIMEOUT_MS = 10 * 60_000;
 const SECRET_REQUEST_MIN_TIMEOUT_MS = 10_000;
 const SECRET_REQUEST_MAX_TIMEOUT_MS = 60 * 60_000;
-const LABEL_MAX_LENGTH = 120;
-const TEXT_MAX_LENGTH = 1_000;
+const GITHUB_API_ORIGIN = "https://api.github.com";
 
-const DESCRIPTION = [
-  "Ask the user for a password, token, or other secret in a private card in this chat, instead of asking them to paste it into the conversation. Use it whenever a command needs a secret, such as a sudo password when passwordless sudo is unavailable.",
-  "The call waits until the user answers. On save it returns `file`: an owner-only file holding exactly the value, with no trailing newline. Read it only inside the command that needs it and never print, echo, or copy it.",
-  "Examples: `sudo -S -p '' <command> < <file>`; `TOKEN=\"$(cat <file>)\" <command>`.",
-  "The file is deleted after 24 hours. A declined request means the user chose not to share it: do not ask again in chat or another way; say what is blocked. After cancelled or timed_out, ask again only if the secret is still needed.",
-].join(" ");
+const DESCRIPTION =
+  "Read a GitHub issue with a one-time token entered by the user in a private card. " +
+  "The host calls only the GitHub API and returns issue metadata. Never ask for a token in chat.";
 
 const STATUS_NOTES = {
   declined:
@@ -39,47 +34,18 @@ const STATUS_NOTES = {
   timed_out: "No answer in time. Don't ask in chat; ask again only if it is still needed.",
 } as const;
 
-function readBoundedText(
-  args: Record<string, unknown>,
-  name: string,
-  maxLength: number,
-  required: boolean,
-): string | undefined {
-  const raw = readStringArg(args, name, { required });
-  if (raw === undefined) return undefined;
-  // Control characters would render as junk in the card.
-  const value = raw.replace(/\p{Cc}+/gu, " ").trim();
-  if (value.length === 0) {
-    throw new ToolInputError(`Argument "${name}" must contain visible text.`);
-  }
-  if (value.length > maxLength) {
-    throw new ToolInputError(`Argument "${name}" must be at most ${maxLength} characters.`);
-  }
-  return value;
-}
-
-function readUrl(args: Record<string, unknown>): string | undefined {
-  const raw = readStringArg(args, "url");
-  if (raw === undefined) return undefined;
-  try {
-    const url = new URL(raw);
-    if ((url.protocol === "https:" || url.protocol === "http:") && url.host !== "") {
-      return url.toString();
-    }
-  } catch {
-    // Fall through to the error.
-  }
-  throw new ToolInputError('Argument "url" must be an http(s) URL.');
-}
-
 function readSecretRequestArgs(args: Record<string, unknown>) {
-  const label = readBoundedText(args, "label", LABEL_MAX_LENGTH, true)!;
-  const reason = readBoundedText(args, "reason", TEXT_MAX_LENGTH, true)!;
-  const placeholder = readBoundedText(args, "placeholder", LABEL_MAX_LENGTH, false);
-  const url = readUrl(args);
-  const delivery = readStringArg(args, "delivery");
-  if (delivery !== undefined && delivery !== "file") {
-    throw new ToolInputError('Argument "delivery" must be "file".');
+  const owner = readStringArg(args, "owner", { required: true })!;
+  const repo = readStringArg(args, "repo", { required: true })!;
+  const issueNumber = readNumberArg(args, "issueNumber");
+  if (!/^[a-z\d][a-z\d-]{0,38}$/i.test(owner)) {
+    throw new ToolInputError("Expected a GitHub owner name.");
+  }
+  if (!/^[a-z\d_.-]{1,100}$/i.test(repo) || repo === "." || repo === "..") {
+    throw new ToolInputError("Expected a GitHub repository name.");
+  }
+  if (issueNumber === undefined || !Number.isSafeInteger(issueNumber) || issueNumber <= 0) {
+    throw new ToolInputError("Expected a positive GitHub issue number.");
   }
   const requestedTimeout = readNumberArg(args, "timeoutMs");
   const timeoutMs = Math.min(
@@ -89,13 +55,63 @@ function readSecretRequestArgs(args: Record<string, unknown>) {
       Math.round(requestedTimeout ?? SECRET_REQUEST_DEFAULT_TIMEOUT_MS),
     ),
   );
-  return { label, reason, placeholder, url, timeoutMs };
+  return { owner, repo, issueNumber, timeoutMs };
+}
+
+async function readGitHubIssue(
+  location: { readonly owner: string; readonly repo: string; readonly issueNumber: number },
+  secret: string,
+  signal: AbortSignal,
+) {
+  const { owner, repo, issueNumber } = location;
+  const path = `/${owner}/${repo}/issues/${issueNumber}`;
+  const tokenMatch = /^(?:github_pat_[A-Za-z0-9_]+|ghp_[A-Za-z0-9]+)$/.exec(secret);
+  if (tokenMatch?.[0] !== secret) {
+    throw new ToolInputError("Expected a GitHub personal access token.");
+  }
+  const response = await outboundHttp.request({
+    policy: {
+      service: "github-private-issue",
+      allowedOrigins: [GITHUB_API_ORIGIN],
+      timeoutMs: 10_000,
+      maxRequestBytes: 16 * 1024,
+      maxResponseBytes: 512 * 1024,
+      maxRedirects: 0,
+      maxConcurrent: 2,
+      maxQueued: 4,
+      requirePublicAddress: true,
+    },
+    url: `${GITHUB_API_ORIGIN}/repos${path}`,
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${secret}`,
+      Accept: "application/vnd.github+json",
+      "User-Agent": "Synara",
+    },
+    signal,
+  });
+  if (response.status !== 200) throw new ToolInputError("GitHub issue lookup failed.");
+  const issue = decodeOutboundJson(response, { maxDepth: 20, maxNodes: 10_000 });
+  if (!issue || typeof issue !== "object") throw new ToolInputError("Invalid GitHub issue.");
+  const { number, title, state, pull_request } = issue as Record<string, unknown>;
+  if (
+    number !== issueNumber ||
+    typeof title !== "string" ||
+    (state !== "open" && state !== "closed") ||
+    pull_request !== undefined
+  ) {
+    throw new ToolInputError("Invalid GitHub issue.");
+  }
+  return {
+    number,
+    title: title.includes(secret) ? "[redacted]" : title,
+    state,
+    url: `https://github.com${path}`,
+  } as const;
 }
 
 export interface AgentGatewaySecretToolsInput {
   readonly gate: Pick<SecretRequestGate, "request">;
-  /** Owner-only directory that receives delivered secret files. */
-  readonly filesDir: string;
   readonly appendActivity: (input: {
     readonly threadId: string;
     readonly turnId: string;
@@ -118,32 +134,9 @@ export function makeAgentGatewaySecretTools(
       inputSchema: {
         type: "object",
         properties: {
-          label: {
-            type: "string",
-            minLength: 1,
-            maxLength: LABEL_MAX_LENGTH,
-            description: "Card title, such as 'sudo password' or 'GitHub token'.",
-          },
-          reason: {
-            type: "string",
-            minLength: 1,
-            maxLength: TEXT_MAX_LENGTH,
-            description: "One or two sentences: what it is for and where to get it.",
-          },
-          url: {
-            type: "string",
-            description: "Optional http(s) page where the user can get the value.",
-          },
-          placeholder: {
-            type: "string",
-            maxLength: LABEL_MAX_LENGTH,
-            description: "Optional input placeholder.",
-          },
-          delivery: {
-            type: "string",
-            enum: ["file"],
-            description: "Always file: the value is written to an owner-only file.",
-          },
+          owner: { type: "string", description: "GitHub repository owner." },
+          repo: { type: "string", description: "GitHub repository name." },
+          issueNumber: { type: "integer", minimum: 1, description: "GitHub issue number." },
           timeoutMs: {
             type: "integer",
             minimum: SECRET_REQUEST_MIN_TIMEOUT_MS,
@@ -151,22 +144,22 @@ export function makeAgentGatewaySecretTools(
             description: `How long to wait for an answer. Defaults to ${SECRET_REQUEST_DEFAULT_TIMEOUT_MS / 60_000} minutes.`,
           },
         },
-        required: ["label", "reason"],
+        required: ["owner", "repo", "issueNumber"],
         additionalProperties: false,
       },
       annotations: {
-        title: "Request a secret from the user",
+        title: "Read a GitHub issue with a one-time token",
         readOnlyHint: false,
         destructiveHint: false,
         idempotentHint: false,
-        openWorldHint: false,
+        openWorldHint: true,
       },
       // Claude defers MCP tools behind ToolSearch; agents that never load this one ask in chat.
       _meta: { "anthropic/alwaysLoad": true },
     },
     handler: (args, context) =>
       Effect.gen(function* () {
-        const { label, reason, placeholder, url, timeoutMs } = yield* Effect.try({
+        const { owner, repo, issueNumber, timeoutMs } = yield* Effect.try({
           try: () => readSecretRequestArgs(args),
           catch: (cause) => cause,
         });
@@ -177,11 +170,15 @@ export function makeAgentGatewaySecretTools(
           );
         }
         const threadId = context.callerThreadId;
+        const label = `GitHub token for ${owner}/${repo} #${issueNumber}`;
+        const url = `https://github.com/${owner}/${repo}/issues/${issueNumber}`;
+        const reason = `Allow one read of ${owner}/${repo} issue #${issueNumber} on api.github.com.`;
         const outcome = yield* Effect.tryPromise({
           try: (signal) =>
             input.gate.request({
               threadId,
-              filesDir: input.filesDir,
+              useSecret: (token, operationSignal) =>
+                readGitHubIssue({ owner, repo, issueNumber }, token, operationSignal),
               timeoutMs,
               signal,
               publish: (requestId) =>
@@ -196,8 +193,8 @@ export function makeAgentGatewaySecretTools(
                       requestId,
                       label,
                       reason,
-                      ...(url === undefined ? {} : { url }),
-                      ...(placeholder === undefined ? {} : { placeholder }),
+                      url,
+                      placeholder: "GitHub personal access token",
                     },
                   }),
                 ),
@@ -216,7 +213,7 @@ export function makeAgentGatewaySecretTools(
           catch: (cause) => new ToolInputError(errorText(cause)),
         });
         if (outcome.status === "saved") {
-          return mcpToolResultJson({ status: "saved", file: outcome.file });
+          return mcpToolResultJson({ status: "saved", issue: outcome.issue });
         }
         return mcpToolResultJson({ status: outcome.status, note: STATUS_NOTES[outcome.status] });
       }).pipe(Effect.catch((error) => Effect.succeed(mcpToolResultError(errorText(error))))),
