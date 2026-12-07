@@ -175,16 +175,29 @@ describe("release source commit", () => {
 });
 
 // The reuse decision compares the release gates with what ci.yml actually
-// runs. If ci.yml covers fewer workspaces than the release test step, reuse
-// must not skip that step. A new workspace or a removed ci.yml filter fails
-// this contract instead of silently dropping a suite.
+// runs. These workspaces have tests but no ci.yml unit filter, so the release
+// job must always run them itself. Losing a ci.yml filter or adding a tested
+// workspace fails this contract instead of silently dropping a suite.
+const EXPECTED_UNCOVERED_RELEASE_TEST_PACKAGES: readonly string[] = [
+  "@synara/api",
+  "@synara/e2e",
+  "@synara/profile-ui",
+  "@synara/profiles",
+];
+
+interface WorkflowStep {
+  if?: string;
+  uses?: string;
+  run?: string;
+}
+
 describe("release test coverage contract", () => {
   const root = fileURLToPath(new URL("../", import.meta.url));
   const ci = parseYaml(readFileSync(join(root, ".github/workflows/ci.yml"), "utf8")) as {
     jobs: { unit: { strategy: { matrix: { include: { filters?: string }[] } } } };
   };
   const release = parseYaml(readFileSync(join(root, ".github/workflows/release.yml"), "utf8")) as {
-    jobs: { quality: { steps: { if?: string; run?: string }[] } };
+    jobs: Record<string, { steps: WorkflowStep[] }>;
   };
 
   const ciTestedPackages = new Set(
@@ -193,19 +206,19 @@ describe("release test coverage contract", () => {
       .map((filter) => filter.replace("--filter=", "")),
   );
 
-  const workspaceTestPackages = ["apps", "packages"].flatMap((directory) =>
-    readdirSync(join(root, directory))
-      .map((name) => join(root, directory, name, "package.json"))
-      .filter((path) => {
-        try {
-          readFileSync(path);
-          return true;
-        } catch {
-          return false;
-        }
-      }),
-  );
-  workspaceTestPackages.push(join(root, "scripts/package.json"));
+  const workspaceTestPackages = ["apps", "packages"]
+    .flatMap((directory) =>
+      readdirSync(join(root, directory)).map((name) => join(root, directory, name, "package.json")),
+    )
+    .concat(join(root, "scripts/package.json"))
+    .filter((path) => {
+      try {
+        readFileSync(path);
+        return true;
+      } catch {
+        return false;
+      }
+    });
   const releaseTestPackages = workspaceTestPackages
     .map(
       (path) =>
@@ -223,12 +236,40 @@ describe("release test coverage contract", () => {
     expect(ciTestedPackages).toContain("@synara/cli");
   });
 
-  it("never skips a release test suite that ci.yml does not run", () => {
-    const testStep = release.jobs.quality.steps.find((step) =>
-      step.run?.includes("turbo run test --filter='!@synara/cli'"),
-    );
-    expect(testStep).toBeDefined();
-    const skipsOnReuse = (testStep?.if ?? "").includes("verified_commit");
-    expect(skipsOnReuse && uncovered.length > 0).toBe(false);
+  it("keeps the known ci.yml coverage gap from growing", () => {
+    expect(
+      EXPECTED_UNCOVERED_RELEASE_TEST_PACKAGES.filter((name) => !uncovered.includes(name)),
+    ).toEqual([]);
+    expect(
+      uncovered.filter((name) => !EXPECTED_UNCOVERED_RELEASE_TEST_PACKAGES.includes(name)),
+    ).toEqual([]);
+  });
+
+  // Evaluate the real step conditions: a test step must never run without the
+  // dependency setup it needs. quality_gates is true in every publication case.
+  function evaluates(condition: string | undefined, verifiedCommit: boolean): boolean {
+    if (!condition) return true;
+    const expression = condition.replace(/^\$\{\{\s*|\s*\}\}$/g, "");
+    const needs = {
+      preflight: {
+        outputs: { verified_commit: verifiedCommit ? "true" : "", quality_gates: "true" },
+      },
+    };
+    return Boolean(new Function("needs", `return ${expression};`)(needs));
+  }
+
+  it.each(["quality", "server_tests"])("runs setup whenever %s tests run", (jobName) => {
+    const steps = release.jobs[jobName]?.steps ?? [];
+    const setup = steps.find((step) => step.uses === "./.github/actions/setup-workspace");
+    expect(setup).toBeDefined();
+    for (const test of steps.filter((step) => step.run?.includes("turbo run test"))) {
+      for (const verified of [true, false]) {
+        if (evaluates(test.if, verified) && !evaluates(setup?.if, verified)) {
+          throw new Error(
+            `${jobName}: a test step runs without its setup when verified_commit=${verified}`,
+          );
+        }
+      }
+    }
   });
 });

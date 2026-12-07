@@ -207,9 +207,10 @@ jobs:
 
       # Five workspace packages patch the one shared TypeScript install in their
       # prepare scripts; concurrent patching of that file is a race, so lifecycle
-      # scripts run one at a time here.
+      # scripts run one at a time here. Dependencies are required whenever any
+      # later step runs, including the non-server tests that reuse never skips.
       - name: Setup workspace
-        if: needs.preflight.outputs.verified_commit != 'true'
+        if: needs.preflight.outputs.verified_commit != 'true' || needs.preflight.outputs.quality_gates == 'true'
         uses: ./.github/actions/setup-workspace
 
       - name: Verify Synara identity
