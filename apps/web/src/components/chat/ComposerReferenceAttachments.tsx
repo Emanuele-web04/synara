@@ -14,6 +14,7 @@ import { type BrowserAnnotationDraft } from "../../lib/browserAnnotations";
 import { type PastedTextDraft } from "../../lib/composerPastedText";
 import { type FileCommentDraft } from "../../lib/fileComments";
 import { type PullRequestContextDraft } from "../../lib/pullRequestContext";
+import { normalizeComposerImageSource } from "../../lib/composerImageSource";
 import { type ChatAssistantSelectionAttachment } from "../../types";
 import { type ExpandedImagePreview } from "./ExpandedImagePreview";
 import { AssistantSelectionsSummaryChip } from "./AssistantSelectionsSummaryChip";
@@ -70,14 +71,23 @@ export function ComposerReferenceAttachments({
 }: ComposerReferenceAttachmentsProps) {
   const pastedTexts = pastedTextsProp ?? [];
   const pullRequestContexts = pullRequestContextsProp ?? [];
-  const visibleImages = persistedImages?.some((image) => image.blobKey)
-    ? [
-        ...images,
-        ...persistedImages
-          .filter((image) => image.blobKey && !images.some((live) => live.id === image.id))
-          .map((image) => ({ ...image, previewUrl: "" })),
-      ]
-    : images;
+  const pendingImages: Array<
+    Pick<ComposerImageAttachment, "id" | "name" | "previewUrl" | "source">
+  > = [];
+  if (persistedImages?.length) {
+    const liveIds = new Set(images.map((image) => image.id));
+    for (const { id, name, blobKey, source } of persistedImages) {
+      if (blobKey && !liveIds.has(id)) {
+        pendingImages.push({
+          id,
+          name,
+          previewUrl: "",
+          source: normalizeComposerImageSource(source),
+        });
+      }
+    }
+  }
+  const visibleImages = pendingImages.length > 0 ? [...images, ...pendingImages] : images;
   if (
     !leadingAttachment &&
     assistantSelections.length === 0 &&
