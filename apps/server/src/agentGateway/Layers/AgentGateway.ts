@@ -51,7 +51,7 @@ import { runtimeModeEscalatesPrivilege } from "@synara/shared/runtimeMode";
 import { INLINE_VISUALS_BETA_FEATURE } from "@synara/shared/betaFeatures";
 import { pullRequestLinkKey, visiblePullRequestLinks } from "@synara/shared/threadPullRequestLinks";
 import { deriveProviderInstances, isProviderKind } from "@synara/shared/providerInstances";
-import { Effect, Layer, Option } from "effect";
+import { Effect, Layer, Option, Queue, Stream } from "effect";
 
 import { GitCore } from "../../git/Services/GitCore.ts";
 import { GitManager } from "../../git/Services/GitManager.ts";
@@ -278,18 +278,55 @@ export const makeAgentGateway = Effect.gen(function* () {
     git,
   });
 
-  yield* Effect.forkScoped(
-    Effect.forever(
-      deliverGatewayCompletions({
-        repository: operationRepository.completions,
-        snapshotQuery,
-        projectionTurns,
-        orchestrationEngine,
-      }).pipe(
-        Effect.catch((error) => Effect.logWarning("gateway completion scan failed", { error })),
-        Effect.andThen(Effect.sleep(1000)),
+  const GATEWAY_LOOP_ACTIVE_INTERVAL_MS = 1_000;
+  const GATEWAY_LOOP_IDLE_INTERVAL_MS = 30_000;
+  const GATEWAY_LOOP_IDLE_STREAK_THRESHOLD = 2;
+
+  const completionWake = yield* Queue.sliding<void>(1);
+  const hubWake = yield* Queue.sliding<void>(1);
+  const domainEventSubscription = orchestrationEngine.subscribeDomainEvents;
+  if (domainEventSubscription) {
+    const gatewayDomainEvents = yield* domainEventSubscription;
+    yield* Effect.forkScoped(
+      Stream.runForEach(gatewayDomainEvents, () =>
+        Effect.sync(() => {
+          Queue.offerUnsafe(completionWake, undefined);
+          Queue.offerUnsafe(hubWake, undefined);
+        }),
+      ).pipe(
+        Effect.catch((error) => Effect.logWarning("gateway domain wake stream failed", { error })),
       ),
-    ),
+    );
+  }
+
+  yield* Effect.forkScoped(
+    Effect.gen(function* () {
+      let idleStreak = 0;
+      while (true) {
+        const hasWork = yield* deliverGatewayCompletions({
+          repository: operationRepository.completions,
+          snapshotQuery,
+          projectionTurns,
+          orchestrationEngine,
+        }).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("gateway completion scan failed", { error }).pipe(Effect.as(true)),
+          ),
+        );
+        idleStreak = hasWork ? 0 : Math.min(idleStreak + 1, GATEWAY_LOOP_IDLE_STREAK_THRESHOLD);
+        const delayMs =
+          idleStreak >= GATEWAY_LOOP_IDLE_STREAK_THRESHOLD
+            ? GATEWAY_LOOP_IDLE_INTERVAL_MS
+            : GATEWAY_LOOP_ACTIVE_INTERVAL_MS;
+        const woke = yield* Effect.sleep(delayMs).pipe(
+          Effect.as(false),
+          Effect.raceFirst(Queue.take(completionWake).pipe(Effect.as(true))),
+        );
+        if (woke) {
+          idleStreak = 0;
+        }
+      }
+    }),
   );
 
   const requireThreadShell = (threadId: string) =>
@@ -455,15 +492,39 @@ export const makeAgentGateway = Effect.gen(function* () {
           createThreads: runCreateThreads,
         })
       : null;
-  if (hubGateway && isServerGroupsEnabled()) {
+  if (hubGateway && projectRepository && isServerGroupsEnabled()) {
     yield* hubGateway.recover;
     yield* Effect.forkScoped(
-      Effect.forever(
-        hubGateway.tick.pipe(
-          Effect.catch((error) => Effect.logWarning("hub work scan failed", { error })),
-          Effect.andThen(Effect.sleep(1000)),
-        ),
-      ),
+      Effect.gen(function* () {
+        let idleStreak = 0;
+        while (true) {
+          const hasHubs = yield* projectRepository.listConfigs().pipe(
+            Effect.map((configs) => configs.length > 0),
+            Effect.catch((error) =>
+              Effect.logWarning("hub config scan failed", { error }).pipe(Effect.as(true)),
+            ),
+          );
+          if (hasHubs) {
+            yield* hubGateway.tick.pipe(
+              Effect.catch((error) => Effect.logWarning("hub work scan failed", { error })),
+            );
+            idleStreak = 0;
+          } else {
+            idleStreak = Math.min(idleStreak + 1, GATEWAY_LOOP_IDLE_STREAK_THRESHOLD);
+          }
+          const delayMs =
+            idleStreak >= GATEWAY_LOOP_IDLE_STREAK_THRESHOLD
+              ? GATEWAY_LOOP_IDLE_INTERVAL_MS
+              : GATEWAY_LOOP_ACTIVE_INTERVAL_MS;
+          const woke = yield* Effect.sleep(delayMs).pipe(
+            Effect.as(false),
+            Effect.raceFirst(Queue.take(hubWake).pipe(Effect.as(true))),
+          );
+          if (woke) {
+            idleStreak = 0;
+          }
+        }
+      }),
     );
   }
   const createWithHubQueue = (
@@ -473,14 +534,19 @@ export const makeAgentGateway = Effect.gen(function* () {
     Effect.gen(function* () {
       const hubResult =
         hubGateway && !context.remoteCaller ? yield* hubGateway.submit(input, context) : null;
-      if (hubResult) return hubResult;
-      return yield* runCreateThreads(input, {
+      if (hubResult) {
+        Queue.offerUnsafe(hubWake, undefined);
+        return hubResult;
+      }
+      const result = yield* runCreateThreads(input, {
         kind: "provider-session",
         callerThreadId: context.callerThreadId,
         callerTurnId: context.callerTurnId,
         assertAuthority: context.assertCallerTurnActive,
         ...(context.remoteCaller ? { remoteCaller: context.remoteCaller } : {}),
       });
+      Queue.offerUnsafe(completionWake, undefined);
+      return result;
     });
   const contextMessageIdsSchema = {
     type: "array",

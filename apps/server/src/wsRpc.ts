@@ -342,7 +342,8 @@ const MAX_DIAGNOSTIC_ARGS_CHARS = 500;
 // Covers subscribe-vs-projection races on freshly created threads; a thread
 // that truly does not exist still fails, just this much later.
 const THREAD_DETAIL_SNAPSHOT_BOOTSTRAP_TIMEOUT_MS = 5_000;
-const THREAD_DETAIL_SNAPSHOT_BOOTSTRAP_POLL_MS = 100;
+const THREAD_DETAIL_SNAPSHOT_BOOTSTRAP_INITIAL_POLL_MS = 100;
+const THREAD_DETAIL_SNAPSHOT_BOOTSTRAP_MAX_POLL_MS = 1_000;
 
 // Optional device, computer, and project-agent link groups are served on the
 // same socket: one connection, one admission middleware, one exhaustive
@@ -826,15 +827,38 @@ const makeWsRpcHandlersLayer = () =>
       // no event that commits during the wait is lost.
       const loadThreadDetailSnapshotWithBootstrapWait = (threadId: ThreadId) =>
         Effect.gen(function* () {
+          const immediate = yield* projectionReadModelQuery.getThreadDetailSnapshotById(threadId);
+          if (Option.isSome(immediate)) {
+            return immediate;
+          }
           const deadline = Date.now() + THREAD_DETAIL_SNAPSHOT_BOOTSTRAP_TIMEOUT_MS;
+          const wake = yield* Queue.sliding<void>(1);
+          const domainEventSubscription = orchestrationEngine.subscribeDomainEvents;
+          if (domainEventSubscription) {
+            const domainEvents = yield* domainEventSubscription;
+            yield* domainEvents.pipe(
+              Stream.filter((event) => isThreadDetailEventFor(event, threadId)),
+              Stream.runForEach(() => Effect.sync(() => Queue.offerUnsafe(wake, undefined))),
+              Effect.forkScoped,
+            );
+          }
+          let pollDelayMs = THREAD_DETAIL_SNAPSHOT_BOOTSTRAP_INITIAL_POLL_MS;
           while (true) {
+            const remainingMs = deadline - Date.now();
+            if (remainingMs <= 0) {
+              return Option.none<OrchestrationThreadDetailSnapshot>();
+            }
+            yield* Effect.sleep(Math.min(pollDelayMs, remainingMs)).pipe(
+              Effect.raceFirst(Queue.take(wake)),
+              Effect.asVoid,
+            );
             const detail = yield* projectionReadModelQuery.getThreadDetailSnapshotById(threadId);
             if (Option.isSome(detail) || Date.now() >= deadline) {
               return detail;
             }
-            yield* Effect.sleep(THREAD_DETAIL_SNAPSHOT_BOOTSTRAP_POLL_MS);
+            pollDelayMs = Math.min(THREAD_DETAIL_SNAPSHOT_BOOTSTRAP_MAX_POLL_MS, pollDelayMs * 2);
           }
-        });
+        }).pipe(Effect.scoped);
 
       const isGlobalGitHubCliError = (error: unknown): error is GitHubCliError =>
         error instanceof GitHubCliError &&
