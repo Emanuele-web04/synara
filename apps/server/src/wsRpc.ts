@@ -249,6 +249,7 @@ import { RecapStatsQuery } from "./recapStats";
 import { UsageAnalyticsQuery } from "./usageAnalyticsStats";
 import { ThreadSearchQuery } from "./threadSearch";
 import { redactSensitiveProcessArgs } from "./processArgumentRedaction";
+import { SecretRequestError, secretRequestGate } from "./secrets/SecretRequestGate.ts";
 import { ServerEnvironment } from "./environment/Services/ServerEnvironment";
 import { ExternalMcpService } from "./externalMcp/Services/ExternalMcpService";
 import { McpConnectors } from "./mcpConnectors/Services/McpConnectors";
@@ -3709,6 +3710,18 @@ const makeWsRpcHandlersLayer = () =>
           whenTasksEnabled(rpcEffect(todoService.update(input), "Failed to update task")),
         [WS_METHODS.todoDelete]: (input) =>
           whenTasksEnabled(rpcEffect(todoService.delete(input), "Failed to delete task")),
+        // The host operation consumes the value without publishing it as activity.
+        [WS_METHODS.secretRequestAnswer]: (input) =>
+          Effect.tryPromise({
+            try: (signal) => secretRequestGate.answer(input, signal),
+            catch: (cause) =>
+              new WsRpcError({
+                message:
+                  cause instanceof SecretRequestError
+                    ? cause.message
+                    : "Could not deliver the secret.",
+              }),
+          }),
         [WS_METHODS.subscribeTodoEvents]: (_, { clientId }) =>
           tasksEnabled
             ? streamAdmission.guard(

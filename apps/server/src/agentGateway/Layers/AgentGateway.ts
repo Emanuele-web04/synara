@@ -21,6 +21,7 @@ import { ProjectionThreadMessageRepository } from "../../persistence/Services/Pr
  */
 import { computerSpaceDesignationForMessages } from "../../computer/computerSpaceDesignation.ts";
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 
 import {
   COMPUTER_SETUP_REQUIRED_ACTIVITY_KIND,
@@ -143,6 +144,8 @@ import { makeThreadDiagnosticTools } from "../threadDiagnosticTools.ts";
 import { makeAgentGatewayKanbanTools } from "../kanbanTools.ts";
 import { makeAgentGatewayTodoTools } from "../todoTools.ts";
 import { makeAgentGatewayInlineVisualTools } from "../inlineVisualTools.ts";
+import { makeAgentGatewaySecretTools } from "../secretTools.ts";
+import { secretRequestGate } from "../../secrets/SecretRequestGate.ts";
 import { makeAgentGatewayTurnPlanTools } from "../turnPlanTools.ts";
 import { TodoService } from "../../todo/Services/TodoService.ts";
 import { isServerBetaFeatureEnabled } from "../../betaFeatureGate.ts";
@@ -1834,6 +1837,31 @@ export const makeAgentGateway = Effect.gen(function* () {
     },
   });
 
+  const secretTools = makeAgentGatewaySecretTools({
+    gate: secretRequestGate,
+    appendActivity: ({ threadId, turnId, requestId, kind, summary, payload }) => {
+      const createdAt = isoNow();
+      const eventKey = `${requestId}:${kind}`;
+      return orchestrationEngine
+        .dispatch({
+          type: "thread.activity.append",
+          commandId: CommandId.makeUnsafe(eventKey),
+          threadId: ThreadId.makeUnsafe(threadId),
+          activity: {
+            id: EventId.makeUnsafe(eventKey),
+            tone: "info",
+            kind,
+            summary,
+            payload,
+            turnId: TurnId.makeUnsafe(turnId),
+            createdAt,
+          },
+          createdAt,
+        })
+        .pipe(Effect.asVoid);
+    },
+  });
+
   // Lazily construct the MCP tool catalog (including canvas JSON schema generation
   // and schema sanitization for ~80 tools) on the first MCP or remote tool call so
   // server startup does not pay Schema.toJsonSchemaDocument cost before any agent runs.
@@ -1891,6 +1919,7 @@ export const makeAgentGateway = Effect.gen(function* () {
       unlinkThreadPullRequest,
       setThreadArchived,
       setThreadGoal,
+      ...secretTools,
       ...automationTools,
       ...connectorTools,
       ...browserTools,
