@@ -4253,7 +4253,7 @@ function compareActivitiesByOrder(
     }
   }
 
-  return compareCodeUnits(left.id, right.id);
+  return left.id.localeCompare(right.id);
 }
 
 function contextCompactionOrderRank(summary: string): number {
