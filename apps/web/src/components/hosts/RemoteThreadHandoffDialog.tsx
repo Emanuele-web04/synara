@@ -8,10 +8,19 @@ import {
   type ThreadId,
 } from "@synara/contracts";
 import { resolveModelSelectionInstanceId } from "@synara/shared/providerInstances";
-import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { appHistory } from "../../appNavigation";
 import { useTranslation } from "../../i18n";
 import { accountStatusQueryOptions } from "../../lib/accountReactQuery";
+import { CheckIcon, DeviceComputerIcon, FolderIcon } from "../../lib/icons";
 import { accountStatusScope, controlAccountScope } from "../../lib/hosts/controlQueryScope";
 import { readExecutionContext } from "../../lib/hosts/executionContext";
 import { connectionsQueryOptions } from "../../lib/hosts/queries";
@@ -37,9 +46,17 @@ import {
   readWorkspaceSessions,
   type WorkspaceSession,
 } from "../../lib/hosts/workspaceSessions";
-import { randomUUID } from "../../lib/utils";
+import { cn, randomUUID } from "../../lib/utils";
 import { useStore } from "../../store";
 import type { Project, SidebarThreadSummary, Thread } from "../../types";
+import { ComposerPickerSelectPopup } from "../chat/ComposerPickerMenuPopup";
+import { PROJECT_DIALOG_FIELD_CONTROL_CLASS_NAME } from "../CreateGitHubProjectFields";
+import {
+  PROJECT_FOLDER_LIST_CLASS_NAME,
+  PROJECT_FOLDER_ROW_CLASS_NAME,
+  PROJECT_FOLDER_ROW_ICON_CLASS_NAME,
+} from "../ProjectFolderList";
+import { ProviderIcon, ProviderOptionLabel } from "../ProviderIcon";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -49,8 +66,10 @@ import {
   DialogPanel,
   DialogPopup,
   DialogTitle,
+  dialogFieldLabelClassName,
 } from "../ui/dialog";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Select, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
+import { Spinner } from "../ui/spinner";
 
 type SourceChat = Pick<
   Thread | SidebarThreadSummary,
@@ -78,6 +97,10 @@ type HandoffMenuChoice = {
   readonly select: () => void;
 };
 type ReadMenuChoices = (thread: SourceChat, owner?: WorkspaceSession) => HandoffMenuChoice[];
+type HandoffStatus = {
+  readonly tone: "info" | "loading" | "error" | "success";
+  readonly text: string;
+};
 
 const RemoteThreadHandoffMenuContext = createContext<ReadMenuChoices>(() => []);
 export const useRemoteThreadHandoffMenu = () => useContext(RemoteThreadHandoffMenuContext);
@@ -240,6 +263,9 @@ function RemoteThreadHandoffDialog({
   readonly onClose: () => void;
 }) {
   const { t } = useTranslation();
+  const destinationLabelId = useId();
+  const providerLabelId = useId();
+  const modelLabelId = useId();
   const [initial] = useState(() => readRecord(selection));
   const [record, setRecord] = useState(initial.record);
   const [freshFrom, setFreshFrom] = useState<string | null>(null);
@@ -421,26 +447,29 @@ function RemoteThreadHandoffDialog({
   const discoveryError = providers.error ?? models.error;
   const refreshProviders = providers.error || providers.data?.length === 0;
   const canRefresh = !record && (refreshProviders || models.error || models.data?.length === 0);
-  const status = initial.error
-    ? t(initial.error)
-    : (error ??
-      (record?.result
-        ? t("chat:remoteHandoff_complete")
+  const status: HandoffStatus | null = initial.error
+    ? { tone: "error", text: t(initial.error) }
+    : error
+      ? { tone: "error", text: error }
+      : record?.result
+        ? { tone: "success", text: t("chat:remoteHandoff_complete") }
         : record
           ? busy
-            ? t("chat:remoteHandoff_sending")
+            ? { tone: "loading", text: t("chat:remoteHandoff_sending") }
             : record.rejected
-              ? t("chat:remoteHandoff_rejected")
-              : t("chat:remoteHandoff_pending")
+              ? { tone: "error", text: t("chat:remoteHandoff_rejected") }
+              : { tone: "info", text: t("chat:remoteHandoff_pending") }
           : discoveryError
-            ? t("chat:remoteHandoff_discoveryFailed")
+            ? { tone: "error", text: t("chat:remoteHandoff_discoveryFailed") }
             : providers.isFetching || models.isFetching
-              ? t("chat:remoteHandoff_loadingProviders")
+              ? { tone: "loading", text: t("chat:remoteHandoff_loadingProviders") }
               : providers.data?.length === 0
-                ? t("chat:remoteHandoff_noProviders")
+                ? { tone: "info", text: t("chat:remoteHandoff_noProviders") }
                 : models.data?.length === 0
-                  ? t("chat:remoteHandoff_noModels")
-                  : null));
+                  ? { tone: "info", text: t("chat:remoteHandoff_noModels") }
+                  : null;
+  const sentModel = record?.request.destination.model;
+  const fieldLabelClassName = cn("block", dialogFieldLabelClassName, "text-ui text-foreground");
 
   return (
     <Dialog
@@ -452,98 +481,152 @@ function RemoteThreadHandoffDialog({
       <DialogPopup className="max-w-md">
         <DialogHeader>
           <DialogTitle>{t("chat:remoteHandoff_title")}</DialogTitle>
-          <DialogDescription>
-            {t("chat:remoteHandoff_destination", {
-              project: project.name,
-              computer: destination.label,
-            })}
-          </DialogDescription>
-        </DialogHeader>
-        <DialogPanel className="space-y-3">
-          <p className="wrap-break-word text-ui-sm text-muted-foreground" dir="auto">
-            {record?.destinationPath ?? project.cwd}
-          </p>
           {!record ? (
-            <p className="text-ui">
+            <DialogDescription>
               {t("chat:remoteHandoff_included", {
                 title: selection.sourceTitle,
                 computer: selection.source.label,
               })}
-            </p>
+            </DialogDescription>
           ) : null}
-          {!record && providers.data && providers.data.length > 0 ? (
-            <div className="grid gap-2">
-              <Select
-                value={selectedProvider?.instanceId ?? null}
-                onValueChange={(value) => {
-                  setInstanceId(value);
-                  setModel(null);
-                }}
-              >
-                <SelectTrigger aria-label={t("chat:remoteHandoff_provider")} className="w-full">
-                  <SelectValue placeholder={t("chat:remoteHandoff_provider")}>
-                    {selectedProvider?.label}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup surface="composer">
-                  {providers.data.map((provider) => (
-                    <SelectItem key={provider.instanceId} value={provider.instanceId}>
-                      {provider.label}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-              <Select
-                value={selectedModel?.slug ?? null}
-                onValueChange={setModel}
-                disabled={!models.data?.length}
-              >
-                <SelectTrigger aria-label={t("chat:remoteHandoff_model")} className="w-full">
-                  <SelectValue placeholder={t("chat:remoteHandoff_model")}>
-                    {selectedModel?.name}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup surface="composer">
-                  {models.data?.map((entry) => (
-                    <SelectItem key={entry.slug} value={entry.slug}>
-                      {entry.name}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
+        </DialogHeader>
+        <DialogPanel className="space-y-4">
+          <div className="mt-2 space-y-2">
+            <span id={destinationLabelId} className={fieldLabelClassName}>
+              {t("chat:remoteHandoff_destinationLabel")}
+            </span>
+            <div
+              aria-labelledby={destinationLabelId}
+              role="group"
+              className={PROJECT_FOLDER_LIST_CLASS_NAME}
+            >
+              <div className={PROJECT_FOLDER_ROW_CLASS_NAME}>
+                <FolderIcon className={PROJECT_FOLDER_ROW_ICON_CLASS_NAME} aria-hidden="true" />
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate text-ui text-foreground">{project.name}</span>
+                  <span
+                    className="truncate text-ui-xs text-[var(--color-text-foreground-tertiary)]"
+                    dir="auto"
+                    title={record?.destinationPath ?? project.cwd}
+                  >
+                    {record?.destinationPath ?? project.cwd}
+                  </span>
+                </span>
+                <span className="flex max-w-[45%] shrink-0 items-center gap-1.5 text-ui-sm text-muted-foreground">
+                  <DeviceComputerIcon className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{destination.label}</span>
+                </span>
+              </div>
+              {sentModel ? (
+                <div className={PROJECT_FOLDER_ROW_CLASS_NAME}>
+                  <ProviderIcon provider={sentModel.provider} className="size-4 shrink-0" />
+                  <span className="min-w-0 flex-1 truncate text-ui text-foreground">
+                    {sentModel.model}
+                  </span>
+                </div>
+              ) : null}
+            </div>
+          </div>
+          {!record && !initial.error ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="min-w-0 space-y-2">
+                <span id={providerLabelId} className={fieldLabelClassName}>
+                  {t("chat:remoteHandoff_providerLabel")}
+                </span>
+                <Select
+                  value={selectedProvider?.instanceId ?? null}
+                  disabled={!providers.data?.length}
+                  onValueChange={(value) => {
+                    setInstanceId(value);
+                    setModel(null);
+                  }}
+                >
+                  <SelectTrigger
+                    aria-labelledby={providerLabelId}
+                    className={cn(PROJECT_DIALOG_FIELD_CONTROL_CLASS_NAME, "w-full")}
+                  >
+                    <SelectValue placeholder={t("chat:remoteHandoff_provider")}>
+                      {selectedProvider ? (
+                        <ProviderOptionLabel
+                          provider={selectedProvider.provider}
+                          label={selectedProvider.label}
+                        />
+                      ) : null}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <ComposerPickerSelectPopup align="start">
+                    {providers.data?.map((provider) => (
+                      <SelectItem key={provider.instanceId} value={provider.instanceId}>
+                        <ProviderOptionLabel provider={provider.provider} label={provider.label} />
+                      </SelectItem>
+                    ))}
+                  </ComposerPickerSelectPopup>
+                </Select>
+              </div>
+              <div className="min-w-0 space-y-2">
+                <span id={modelLabelId} className={fieldLabelClassName}>
+                  {t("chat:remoteHandoff_modelLabel")}
+                </span>
+                <Select
+                  value={selectedModel?.slug ?? null}
+                  onValueChange={setModel}
+                  disabled={!models.data?.length}
+                >
+                  <SelectTrigger
+                    aria-labelledby={modelLabelId}
+                    className={cn(PROJECT_DIALOG_FIELD_CONTROL_CLASS_NAME, "w-full")}
+                  >
+                    <SelectValue placeholder={t("chat:remoteHandoff_model")}>
+                      {selectedModel?.name}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <ComposerPickerSelectPopup align="start">
+                    {models.data?.map((entry) => (
+                      <SelectItem key={entry.slug} value={entry.slug}>
+                        {entry.name}
+                      </SelectItem>
+                    ))}
+                  </ComposerPickerSelectPopup>
+                </Select>
+              </div>
             </div>
           ) : null}
-          {record?.request.destination.model ? (
-            <p className="text-ui-sm text-muted-foreground">
-              {t("chat:remoteHandoff_selectedModel", {
-                model: record.request.destination.model.model,
-              })}
-            </p>
-          ) : null}
           {status ? (
-            <p role="status" className="text-ui">
-              {status}
-            </p>
-          ) : null}
-          {canRefresh ? (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={providers.isFetching || models.isFetching}
-              onClick={() => void (refreshProviders ? providers.refetch() : models.refetch())}
-            >
-              {t("chat:remoteHandoff_refreshOptions")}
-            </Button>
+            <div className="flex items-start gap-2">
+              <p
+                role={status.tone === "error" ? "alert" : "status"}
+                className={cn(
+                  "flex min-w-0 flex-1 gap-2 text-ui leading-snug",
+                  status.tone === "error" ? "text-destructive" : "text-muted-foreground",
+                )}
+              >
+                {status.tone === "loading" ? (
+                  <Spinner aria-hidden="true" role="presentation" className="h-lh w-3.5 shrink-0" />
+                ) : status.tone === "success" ? (
+                  <CheckIcon aria-hidden="true" className="h-lh w-3.5 shrink-0 text-success" />
+                ) : null}
+                <span className="min-w-0">{status.text}</span>
+              </p>
+              {canRefresh ? (
+                <Button
+                  variant="ghost"
+                  size="chip"
+                  className="shrink-0 text-muted-foreground hover:text-foreground"
+                  disabled={providers.isFetching || models.isFetching}
+                  onClick={() => void (refreshProviders ? providers.refetch() : models.refetch())}
+                >
+                  {t("chat:remoteHandoff_refreshOptions")}
+                </Button>
+              ) : null}
+            </div>
           ) : null}
         </DialogPanel>
         <DialogFooter>
-          <Button size="sm" variant="outline" onClick={onClose} disabled={busy}>
-            {record ? t("chat:remoteHandoff_close") : t("common:form_cancel")}
-          </Button>
           {record?.result || record?.rejected ? (
             <Button
               size="sm"
-              variant="outline"
+              variant="ghost"
+              className="sm:me-auto"
               disabled={busy}
               onClick={() => {
                 setFreshFrom(record.request.operationId);
@@ -556,17 +639,24 @@ function RemoteThreadHandoffDialog({
               {t("chat:remoteHandoff_startNew")}
             </Button>
           ) : null}
+          <Button size="sm" variant="outline" onClick={onClose} disabled={busy}>
+            {record ? t("chat:remoteHandoff_close") : t("common:form_cancel")}
+          </Button>
           {!record?.rejected ? (
             <Button
               size="sm"
               disabled={busy || !canSend || Boolean(initial.error)}
               onClick={() => void run()}
             >
-              {record?.result
-                ? t("chat:remoteHandoff_open")
-                : record
-                  ? t("chat:remoteHandoff_retry")
-                  : t("chat:remoteHandoff_confirm")}
+              {busy
+                ? record?.result
+                  ? t("chat:remoteHandoff_opening")
+                  : t("chat:remoteHandoff_sendingAction")
+                : record?.result
+                  ? t("chat:remoteHandoff_open")
+                  : record
+                    ? t("chat:remoteHandoff_retry")
+                    : t("chat:remoteHandoff_confirm")}
             </Button>
           ) : null}
         </DialogFooter>

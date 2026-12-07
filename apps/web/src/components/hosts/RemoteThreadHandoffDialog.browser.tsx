@@ -260,12 +260,14 @@ it("retries the same paired checkout across a lost acknowledgement and refuses a
   let mounted = await mount();
   try {
     await openMenu();
-    await expect.element(page.getByText("Atlas Web on MacBook Air")).toBeVisible();
+    await expect
+      .element(page.getByRole("group", { name: "Destination" }))
+      .toHaveTextContent(/Atlas Web.*MacBook Air/);
     await expect.element(page.getByText(/unpushed commits and working-tree files/)).toBeVisible();
     await expect.element(page.getByRole("button", { name: "Send handoff" })).toBeDisabled();
-    await page.getByRole("combobox", { name: "Choose a destination provider" }).click();
+    await page.getByRole("combobox", { name: "Provider" }).click();
     await page.getByRole("option", { name: "Codex" }).click();
-    await page.getByRole("combobox", { name: "Choose a destination model" }).click();
+    await page.getByRole("combobox", { name: "Model" }).click();
     await page.getByRole("option", { name: "GPT-5.4" }).click();
     await page.getByRole("button", { name: "Send handoff" }).click();
     await expect
@@ -293,7 +295,7 @@ it("retries the same paired checkout across a lost acknowledgement and refuses a
       ],
     };
     await page.getByRole("button", { name: "Retry same handoff" }).click();
-    await expect.element(page.getByRole("status")).toHaveTextContent("Reconnect Mac mini");
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Reconnect Mac mini");
     expect(requests).toHaveLength(1);
     await page.getByRole("button", { name: "Close", exact: true }).last().click();
     liveConnections = {
@@ -308,7 +310,7 @@ it("retries the same paired checkout across a lost acknowledgement and refuses a
     };
     await openMenu();
     await page.getByRole("button", { name: "Retry same handoff" }).click();
-    await expect.element(page.getByRole("status")).toHaveTextContent("Reconnect Mac mini");
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Reconnect Mac mini");
     expect(requests).toHaveLength(1);
     liveConnections = connections;
     await page.getByRole("button", { name: "Retry same handoff" }).click();

@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useMemo,
   useState,
   type CSSProperties,
@@ -100,20 +101,23 @@ type SortableProjectHandleProps = Pick<
 
 type WorkspaceMenuState = { position: { x: number; y: number }; session: WorkspaceSession };
 
+type WorkspaceRowMenuItem =
+  | { label: string; icon: LucideIcon; onClick: () => void; separator?: boolean }
+  // Custom rows (submenus) keep their place among the plain actions.
+  | { key: string; node: ReactNode };
+
 function WorkspaceRowMenu({
   menu,
   onClose,
   items,
   children,
   hasSubmenu,
-  wide,
 }: {
   menu: WorkspaceMenuState | null;
   children?: ReactNode;
   onClose: () => void;
-  items: readonly { label: string; icon: LucideIcon; onClick: () => void; separator?: boolean }[];
+  items: readonly WorkspaceRowMenuItem[];
   hasSubmenu?: boolean;
-  wide?: boolean;
 }) {
   const anchor = useMemo(() => (menu ? createClientPointMenuAnchor(menu.position) : null), [menu]);
   if (!menu || !anchor) return null;
@@ -131,24 +135,29 @@ function WorkspaceRowMenu({
         align="start"
         side="bottom"
         sideOffset={0}
-        className={wide ? "w-72 min-w-72" : SIDEBAR_CONTEXT_MENU_PANEL_CLASS_NAME}
+        // Content-sized past the sidebar minimum, like the native chat menu.
+        className={cn(SIDEBAR_CONTEXT_MENU_PANEL_CLASS_NAME, "w-auto")}
       >
-        {items.map((item) => (
-          <span key={item.label}>
-            {item.separator ? <MenuSeparator /> : null}
-            <MenuItem
-              disabled={!available}
-              className={SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME}
-              onClick={() => {
-                onClose();
-                item.onClick();
-              }}
-            >
-              <SidebarContextMenuIcon icon={item.icon} />
-              <span>{item.label}</span>
-            </MenuItem>
-          </span>
-        ))}
+        {items.map((item) =>
+          "node" in item ? (
+            <Fragment key={item.key}>{item.node}</Fragment>
+          ) : (
+            <span key={item.label}>
+              {item.separator ? <MenuSeparator /> : null}
+              <MenuItem
+                disabled={!available}
+                className={SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME}
+                onClick={() => {
+                  onClose();
+                  item.onClick();
+                }}
+              >
+                <SidebarContextMenuIcon icon={item.icon} />
+                <span>{item.label}</span>
+              </MenuItem>
+            </span>
+          ),
+        )}
         {children}
       </ComposerPickerMenuPopup>
     </Menu>
@@ -241,6 +250,41 @@ export function WorkspaceThreadActions({
   const actionSession = menu?.session ?? session;
   const handoffChoices = menu ? readRemoteHandoffChoices(thread, actionSession) : [];
   const handoffLabel = t("chat:remoteHandoff_title");
+  const selectHandoff = (choice: (typeof handoffChoices)[number]) => {
+    setMenu(null);
+    choice.select();
+  };
+  const onlyHandoffChoice = handoffChoices.length === 1 ? handoffChoices[0] : undefined;
+  // One destination stays a plain row; several share one submenu, like the native chat menu.
+  const handoffMenuRow =
+    handoffChoices.length > 1 ? (
+      <MenuSub keepOpenOnFocusOut>
+        <MenuSubTrigger className={SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME}>
+          <SidebarContextMenuIcon icon={HandoffIcon} />
+          <span className="min-w-0 truncate">{handoffLabel}</span>
+        </MenuSubTrigger>
+        <ComposerPickerMenuSubPopup className="min-w-48">
+          {handoffChoices.map((choice) => (
+            <MenuItem
+              key={choice.id}
+              className={SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME}
+              onClick={() => selectHandoff(choice)}
+            >
+              <SidebarContextMenuIcon icon={HandoffIcon} />
+              <span className="min-w-0 truncate">{choice.label}</span>
+            </MenuItem>
+          ))}
+        </ComposerPickerMenuSubPopup>
+      </MenuSub>
+    ) : onlyHandoffChoice ? (
+      <MenuItem
+        className={SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME}
+        onClick={() => selectHandoff(onlyHandoffChoice)}
+      >
+        <SidebarContextMenuIcon icon={HandoffIcon} />
+        <span className="min-w-0 truncate">{handoffLabel}</span>
+      </MenuItem>
+    ) : null;
   const runAction = (action: (actions: WorkspaceSidebarActions) => Promise<void> | void) => {
     void runWorkspaceSidebarAction(actionSession, action).catch(() => undefined);
   };
@@ -332,7 +376,6 @@ export function WorkspaceThreadActions({
         menu={menu}
         onClose={() => setMenu(null)}
         hasSubmenu={handoffChoices.length > 1}
-        wide={handoffChoices.length > 0}
         items={[
           {
             label: "Rename chat",
@@ -345,6 +388,7 @@ export function WorkspaceThreadActions({
             onClick: () =>
               runAction((actions) => actions.setThreadPinned(thread.id, thread.isPinned !== true)),
           },
+          ...(handoffMenuRow ? [{ key: "remote-handoff", node: handoffMenuRow }] : []),
           ...(!thread.parentThreadId
             ? [
                 {
@@ -356,40 +400,7 @@ export function WorkspaceThreadActions({
               ]
             : []),
         ]}
-      >
-        {handoffChoices.length > 1 ? (
-          <MenuSub keepOpenOnFocusOut>
-            <MenuSubTrigger className={SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME}>
-              <SidebarContextMenuIcon icon={HandoffIcon} />
-              <span>{handoffLabel}</span>
-            </MenuSubTrigger>
-            <ComposerPickerMenuSubPopup className="min-w-56">
-              {handoffChoices.map((choice) => (
-                <MenuItem
-                  key={choice.id}
-                  onClick={() => {
-                    setMenu(null);
-                    choice.select();
-                  }}
-                >
-                  {choice.label}
-                </MenuItem>
-              ))}
-            </ComposerPickerMenuSubPopup>
-          </MenuSub>
-        ) : handoffChoices[0] ? (
-          <MenuItem
-            className={SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME}
-            onClick={() => {
-              setMenu(null);
-              handoffChoices[0]?.select();
-            }}
-          >
-            <SidebarContextMenuIcon icon={HandoffIcon} />
-            <span>{handoffLabel}</span>
-          </MenuItem>
-        ) : null}
-      </WorkspaceRowMenu>
+      />
       <RenameThreadDialog
         open={renameSession !== null}
         currentTitle={thread.title}
