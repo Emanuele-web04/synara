@@ -37,15 +37,7 @@ import {
   RAISED_SURFACE_BORDER_CLASS_NAME,
 } from "../chat/composerPickerStyles";
 import { BotFace } from "../synbot/BotFace";
-import {
-  CapsuleButton,
-  Chip,
-  IconButton,
-  SendRing,
-  Strip,
-  Text,
-  type Tone,
-} from "../synbot/kit/controls";
+import { CapsuleButton, Chip, IconButton, Strip, Text, type Tone } from "../synbot/kit/controls";
 import { useBarHeights } from "../synbot/thread/ThreadPane";
 import { Transcript, type TranscriptEdges } from "../synbot/thread/Transcript";
 import { Typing } from "../synbot/thread/Typing";
@@ -365,13 +357,11 @@ function Composer({
             type="button"
             variant="prominent"
             size="icon-xs"
-            className={cn(COMPOSER_ACTION_CIRCLE_CLASS_NAME, "relative isolate overflow-hidden")}
-            data-send-underlay=""
+            className={COMPOSER_ACTION_CIRCLE_CLASS_NAME}
             disabled={!canSend}
             aria-label={t("chat:composer_sendMessage")}
             onClick={send}
           >
-            <SendRing moving={sending} />
             <ComposerSendArrowIcon aria-hidden className="size-5 shrink-0 translate-y-px" />
           </Button>
         </div>

@@ -214,7 +214,7 @@ layer("reconcileMigrationLineage", (it) => {
       const executed = yield* runMigrations();
       assert.deepStrictEqual(
         executed.map(([id]) => id),
-        [136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150],
+        [136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151],
       );
       assert.deepStrictEqual(yield* read(), before);
       assert.deepStrictEqual(
@@ -798,6 +798,7 @@ managedAttachmentsLegacyLayer("managed attachment migration after private migrat
         [148, "SynBot"],
         [149, "SynBotMessageState"],
         [150, "SynBotApprovalRules"],
+        [151, "InboxChatRecaps"],
       ]);
 
       const tracker = yield* trackerRows(sql);
@@ -900,6 +901,7 @@ managedAttachmentsLegacyLayer("managed attachment migration after private migrat
           { migration_id: 148, name: "SynBot" },
           { migration_id: 149, name: "SynBotMessageState" },
           { migration_id: 150, name: "SynBotApprovalRules" },
+          { migration_id: 151, name: "InboxChatRecaps" },
         ],
       );
       const groupConfigColumns = yield* sql<{ readonly name: string }>`
@@ -1082,6 +1084,7 @@ agentGatewayRetentionLegacyLayer(
           [148, "SynBot"],
           [149, "SynBotMessageState"],
           [150, "SynBotApprovalRules"],
+          [151, "InboxChatRecaps"],
         ]);
 
         const columns = yield* sql<{ readonly name: string }>`
@@ -1227,6 +1230,7 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
         [148, "SynBot"],
         [149, "SynBotMessageState"],
         [150, "SynBotApprovalRules"],
+        [151, "InboxChatRecaps"],
       ]);
 
       const tracker = yield* trackerRows(sql);
@@ -1313,6 +1317,7 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
           [148, "SynBot"],
           [149, "SynBotMessageState"],
           [150, "SynBotApprovalRules"],
+          [151, "InboxChatRecaps"],
         ],
       );
 
@@ -1453,6 +1458,7 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
         [148, "SynBot"],
         [149, "SynBotMessageState"],
         [150, "SynBotApprovalRules"],
+        [151, "InboxChatRecaps"],
       ]);
 
       const tracker = yield* trackerRows(sql);
@@ -1535,6 +1541,7 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
           [148, "SynBot"],
           [149, "SynBotMessageState"],
           [150, "SynBotApprovalRules"],
+          [151, "InboxChatRecaps"],
         ],
       );
       const preservedSpaces = yield* sql<{ readonly spaceId: string }>`
