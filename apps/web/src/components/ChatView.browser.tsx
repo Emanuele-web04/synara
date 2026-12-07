@@ -62,6 +62,7 @@ import { render } from "vitest-browser-react";
 
 import { type ComposerImageAttachment, useComposerDraftStore } from "../composerDraftStore";
 import { deleteComposerImageBlobDatabaseForTests } from "../composerDraftStoreTestFixtures";
+import { persistComposerImageBlob } from "../lib/composerImageBlobStore";
 import {
   AUTO_SCROLL_BOTTOM_THRESHOLD_PX,
   getScrollContainerDistanceFromBottom,
@@ -10571,12 +10572,15 @@ describe("ChatView transcript geometry (full app)", () => {
         }),
       });
       const open = indexedDB.open.bind(indexedDB);
-      const blobStorage = vi.spyOn(indexedDB, "open").mockImplementation((name, version) => {
-        if (name.includes("synara-composer-images")) {
-          throw new DOMException("Temporary image storage failure", "UnknownError");
-        }
-        return open(name, version);
-      });
+      const blobStorage =
+        sessionStatus === "running"
+          ? vi.spyOn(indexedDB, "open").mockImplementation((name, version) => {
+              if (name.includes("synara-composer-images")) {
+                throw new DOMException("Temporary image storage failure", "UnknownError");
+              }
+              return open(name, version);
+            })
+          : undefined;
       const draftStore = useComposerDraftStore.getState();
       const prompt = "Keep this draft when image storage fails";
       const image = createComposerImage({
@@ -10593,9 +10597,39 @@ describe("ChatView transcript geometry (full app)", () => {
 
       try {
         draftStore.setPrompt(THREAD_ID, prompt);
-        draftStore.addImage(THREAD_ID, image);
         if (sessionStatus === "ready") {
-          await draftStore.syncPersistedAttachments(THREAD_ID, [restored]);
+          const blobKey = await persistComposerImageBlob({
+            threadId: THREAD_ID,
+            imageId: image.id,
+            file: image.file,
+          });
+          useComposerDraftStore.setState((state) => ({
+            draftsByThreadId: {
+              ...state.draftsByThreadId,
+              [THREAD_ID]: {
+                ...state.draftsByThreadId[THREAD_ID]!,
+                persistedAttachments: [
+                  {
+                    id: image.id,
+                    name: image.name,
+                    mimeType: image.mimeType,
+                    sizeBytes: image.sizeBytes,
+                    blobKey,
+                  },
+                  restored,
+                ],
+              },
+            },
+          }));
+          // The coordinator has restored the available image; the other must
+          // remain visible and removable despite having no bytes.
+          await vi.waitFor(() =>
+            expect(
+              useComposerDraftStore.getState().draftsByThreadId[THREAD_ID]?.images,
+            ).toHaveLength(1),
+          );
+        } else {
+          draftStore.addImage(THREAD_ID, image);
         }
         const form = await waitForElement(
           () => document.querySelector<HTMLFormElement>('form[data-chat-composer-form="true"]'),
@@ -10619,8 +10653,21 @@ describe("ChatView transcript geometry (full app)", () => {
           if (sessionStatus === "ready")
             expect(draft?.persistedAttachments).toContainEqual(restored);
         });
+
+        if (sessionStatus === "ready") {
+          await page.getByRole("button", { name: "Remove pending.png" }).click();
+          form.requestSubmit();
+          await vi.waitFor(() => {
+            const request = wsRequests.find((candidate) =>
+              turnStartText(candidate)?.includes(prompt),
+            );
+            expect(request && readDispatchedCommand(request)).toMatchObject({
+              message: { attachments: [expect.objectContaining({ name: image.name })] },
+            });
+          });
+        }
       } finally {
-        blobStorage.mockRestore();
+        blobStorage?.mockRestore();
         await mounted.cleanup();
         restoreNativeApi();
       }

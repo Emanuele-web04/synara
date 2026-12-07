@@ -6864,7 +6864,8 @@ export default function ChatView({
                     composerPastedTexts.length > 0 ||
                     composerPullRequestContexts.length > 0 ||
                     composerFiles.length > 0 ||
-                    composerImages.length > 0) && (
+                    composerImages.length > 0 ||
+                    durablyPersistedComposerImageIds.length > 0) && (
                     <ComposerReferenceAttachments
                       leadingAttachment={
                         canvasSelectionCard ? (
@@ -6878,6 +6879,7 @@ export default function ChatView({
                       pullRequestContexts={composerPullRequestContexts}
                       files={composerFiles}
                       images={composerImages}
+                      persistedImages={durablyPersistedComposerImageIds}
                       nonPersistedImageIdSet={nonPersistedComposerImageIdSet}
                       onExpandImage={setExpandedImage}
                       onRemoveAssistantSelections={clearComposerAssistantSelectionsFromDraft}
