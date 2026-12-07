@@ -1029,7 +1029,7 @@ describe("store projection", () => {
     expect(threadsOf(evicted).find((thread) => thread.id === threadId)?.messages).toEqual([]);
   });
 
-  it("preserves assistant image aliases and authenticated attachment preview URLs", () => {
+  it("preserves assistant image aliases and authenticated attachment preview and thumbnail URLs", () => {
     const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
     const testWindow = {
       location: { origin: "synara://app" },
@@ -1058,6 +1058,13 @@ describe("store projection", () => {
                 mimeType: "image/png",
                 sizeBytes: 5,
               },
+              {
+                type: "image",
+                id: "att_v2_0123456789abcdef0123456789abcdef",
+                name: "screen.png",
+                mimeType: "image/png",
+                sizeBytes: 5,
+              },
             ],
             createdAt: "2026-02-27T00:00:00.000Z",
             updatedAt: "2026-02-27T00:00:00.000Z",
@@ -1073,9 +1080,18 @@ describe("store projection", () => {
     try {
       const next = syncServerReadModel(initialState, readModel);
 
-      expect(threadsOf(next)[0]?.messages[0]?.attachments?.[0]).toMatchObject({
+      const [legacy, managed] = threadsOf(next)[0]?.messages[0]?.attachments ?? [];
+      expect(legacy).toMatchObject({
         sourcePath: "./literal%20.png",
         previewUrl: "http://127.0.0.1:53036/attachments/thread-1-image?token=desktop-secret",
+      });
+      // Only managed uploads can carry a stored thumbnail.
+      expect(legacy).not.toHaveProperty("thumbnailUrl");
+      expect(managed).toMatchObject({
+        previewUrl:
+          "http://127.0.0.1:53036/attachments/att_v2_0123456789abcdef0123456789abcdef?token=desktop-secret",
+        thumbnailUrl:
+          "http://127.0.0.1:53036/attachments/att_v2_0123456789abcdef0123456789abcdef?variant=thumbnail&token=desktop-secret",
       });
     } finally {
       if (previousWindow) {

@@ -60,6 +60,8 @@ export interface ChatImageAttachment {
   mimeType: string;
   sizeBytes: number;
   previewUrl?: string;
+  /** Downscaled copy for transcript tiles; `previewUrl` stays the original. */
+  thumbnailUrl?: string;
 }
 
 export interface ChatFileAttachment {

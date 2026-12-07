@@ -169,6 +169,7 @@ import Migration0143 from "./Migrations/143_UsageAnalyticsDeletedTokens.ts";
 import Migration0144 from "./Migrations/144_ProjectionThreadsPullRequestLinks.ts";
 import Migration0145 from "./Migrations/145_ProjectionThreadSessionSteering.ts";
 import Migration0146 from "./Migrations/146_AgentGatewayOperationWaves.ts";
+import Migration0147 from "./Migrations/147_ManagedAttachmentThumbnailQuota.ts";
 
 /**
  * Migration loader with all migrations defined inline.
@@ -331,6 +332,7 @@ export const migrationEntries = [
   [144, "ProjectionThreadsPullRequestLinks", Migration0144],
   [145, "ProjectionThreadSessionSteering", Migration0145],
   [146, "AgentGatewayOperationWaves", Migration0146],
+  [147, "ManagedAttachmentThumbnailQuota", Migration0147],
 ] as const;
 
 export const makeMigrationLoader = (throughId?: number) =>
