@@ -11,6 +11,7 @@ import {
   getRenderablePatch,
   resolveFileDiffIndexPaths,
   resolveFileDiffPath,
+  resolveFileDiffPrevPath,
   sortFileDiffsByPath,
   summarizeFileDiffStats,
 } from "~/lib/diffRendering";
@@ -92,9 +93,16 @@ export function GitWorkingTreeDetail(props: {
       }
       if (action === "discard") {
         const path = resolveFileDiffPath(fileDiff);
-        const confirmed = await api.dialogs.confirm(
-          t("git:historyDiscardConfirm", { value0: path }),
-        );
+        const source = resolveFileDiffPrevPath(fileDiff);
+        // The generic sentence understates two cases: an untracked file is deleted
+        // outright, and a staged rename also restores the path it came from.
+        const message =
+          source !== null
+            ? t("git:historyDiscardConfirmRename", { value0: path, value1: source })
+            : !isStaged && fileDiff.type === "new"
+              ? t("git:historyDiscardConfirmUntracked", { value0: path })
+              : t("git:historyDiscardConfirm", { value0: path });
+        const confirmed = await api.dialogs.confirm(message);
         if (!confirmed) return;
         try {
           await discardMutation.mutateAsync(resolveFileDiffIndexPaths(fileDiff));

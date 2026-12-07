@@ -183,6 +183,10 @@ describe("GitWorkingTreeDetail", () => {
         paths: ["b/new.txt", "b/old.txt"],
       }),
     );
+    // The confirmation names both sides, because discarding a rename restores the source.
+    expect(harness.confirm).toHaveBeenCalledWith(
+      "Discard the rename to b/new.txt and restore its source b/old.txt? Changes to both are lost, and this cannot be undone.",
+    );
     await screen.unmount();
   });
 
@@ -206,6 +210,10 @@ describe("GitWorkingTreeDetail", () => {
 
     await vi.waitFor(() =>
       expect(harness.discardFiles).toHaveBeenCalledWith({ cwd: "/repo", paths: ["notes "] }),
+    );
+    // A new file in the unstaged patch is untracked; discard deletes it, so say so.
+    expect(harness.confirm).toHaveBeenCalledWith(
+      "Delete the untracked file notes ? This cannot be undone.",
     );
     await screen.unmount();
   });

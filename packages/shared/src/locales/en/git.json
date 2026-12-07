@@ -425,6 +425,8 @@
   "historyUnstageFile": "Unstage file",
   "historyDiscardChanges": "Discard changes",
   "historyDiscardConfirm": "Discard all staged and unstaged changes to {{value0}}? This cannot be undone.",
+  "historyDiscardConfirmRename": "Discard the rename to {{value0}} and restore its source {{value1}}? Changes to both are lost, and this cannot be undone.",
+  "historyDiscardConfirmUntracked": "Delete the untracked file {{value0}}? This cannot be undone.",
   "historyDiscardFailed": "Discard changes failed",
   "historyCopy": "Copy",
   "historyCopySha": "Copy commit SHA",
