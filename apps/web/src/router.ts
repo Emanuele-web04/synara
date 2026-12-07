@@ -11,21 +11,11 @@ import { attachRendererIdleMemoryReclamationBridge } from "./lib/rendererIdleMem
 import { routeTree } from "./routeTree.gen";
 import { StoreProvider } from "./store";
 
-// Release inactive thread-scoped queries (git diffs, file reads, status) after
-// 60s instead of TanStack Query's 5-minute default; long-lived catalogs and
-// inbox queries keep their own explicit `gcTime`.
-const DEFAULT_QUERY_GC_TIME_MS = 60_000;
-
 type RouterHistory = NonNullable<Parameters<typeof createRouter>[0]["history"]>;
 
 export function getRouter(history: RouterHistory) {
   const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: {
-        gcTime: DEFAULT_QUERY_GC_TIME_MS,
-        queryKeyHashFn: (key) => hashKey(windowQueryNamespace(key)),
-      },
-    },
+    defaultOptions: { queries: { queryKeyHashFn: (key) => hashKey(windowQueryNamespace(key)) } },
   });
   // Evicts account-scoped caches whenever the signed-in identity changes —
   // including switches this client only observes through a status refetch
