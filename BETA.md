@@ -398,8 +398,11 @@ Remote connections use their separate runtime activation policy.
 Inbox chat recaps (`chat-recaps`): when a chat's turn ends, the Beta server writes a short recap
 of that turn with the text generation model from Settings → Models into `inbox_chat_recaps`
 (migration 150, additive) and serves it over `inbox.recaps.*`. The web shows the recaps as
-messages in the Inbox chat (`/inbox/chat`, where the rail's Inbox opens, with an unread badge);
-a click on a message opens its chat. Settings → Chats → "Chat recaps in the Inbox" turns it off.
+messages in the Inbox chat (`/inbox/chat`, where the rail's Inbox opens, with an unread badge),
+each with the turn's status, files changed and duration; a click on a message opens its chat, and
+Reply sends the user's answer into that chat (`thread.turn.start`, through the navigation bridge
+for another computer's chat). This computer's chats that wait on the user are pinned at the top,
+and those still working show as typing rows. Settings → Chats → "Chat recaps in the Inbox" turns it off.
 A Stable server never writes recaps and refuses the RPCs with `FEATURE_UNAVAILABLE`; the Stable
 web keeps the rail's Inbox on the Inbox page and ignores the setting.
 
