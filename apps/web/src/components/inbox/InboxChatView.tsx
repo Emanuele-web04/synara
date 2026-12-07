@@ -37,7 +37,7 @@ import {
   RAISED_SURFACE_BORDER_CLASS_NAME,
 } from "../chat/composerPickerStyles";
 import { BotFace } from "../synbot/BotFace";
-import { CapsuleButton, Chip, IconButton, Strip, Text, type Tone } from "../synbot/kit/controls";
+import { CapsuleButton, Chip, IconButton, Strip, type Tone } from "../synbot/kit/controls";
 import { useBarHeights } from "../synbot/thread/ThreadPane";
 import { Transcript, type TranscriptEdges } from "../synbot/thread/Transcript";
 import { Typing } from "../synbot/thread/Typing";
@@ -467,12 +467,12 @@ export function InboxChatView({
               {empty ? (
                 <div className="first-use">
                   <InboxFace large />
-                  <Text variant="title" as="h1">
+                  <h1 className="text-ui-lg font-semibold leading-tight text-foreground">
                     {t("workspace:inboxChat_firstUseTitle")}
-                  </Text>
-                  <Text variant="small" tone="muted">
+                  </h1>
+                  <p className="text-ui-sm leading-normal text-muted-foreground">
                     {t("workspace:inboxChat_firstUseDetail")}
-                  </Text>
+                  </p>
                 </div>
               ) : null}
               {hasEarlier ? (
