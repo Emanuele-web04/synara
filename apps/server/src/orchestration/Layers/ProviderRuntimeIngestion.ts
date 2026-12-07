@@ -33,6 +33,7 @@ import {
   Option,
   Queue,
   Ref,
+  Schedule,
   Stream,
 } from "effect";
 import * as Semaphore from "effect/Semaphore";
@@ -222,6 +223,16 @@ const MAX_BUFFERED_TOOL_OUTPUT_CHARS = 24_000;
 const MAX_BUFFERED_REASONING_SUMMARY_CHARS = 8_000;
 const MAX_BUFFERED_REASONING_SUMMARY_PARTS = 24;
 const REASONING_PREVIEW_INTERVAL_MS = 250;
+// Live streaming delivery commits provider assistant deltas in batches. A
+// delta commit costs the same whatever it carries (one event row, one receipt,
+// one chunk insert, ~90 KB of WAL on production pragmas), so one commit per
+// batch instead of one per delta is what removes the cost. A batch closes on
+// the size threshold, on any interleaved event that must be ordered after the
+// text, and after the delivery window so streamed text keeps appearing while
+// the provider is quiet.
+export const LIVE_ASSISTANT_BATCH_MAX_CHARS = 1_024;
+export const LIVE_ASSISTANT_BATCH_WINDOW_MS = 250;
+const LIVE_ASSISTANT_BATCH_STATE_CAPACITY = 2_048;
 const BUFFERED_TEXT_TRUNCATION_MARKER = "... [truncated]";
 const STRICT_PROVIDER_LIFECYCLE_GUARD = process.env.SYNARA_STRICT_PROVIDER_LIFECYCLE_GUARD !== "0";
 
@@ -258,6 +269,12 @@ type RuntimeIngestionInput =
   | {
       source: "domain";
       event: RuntimeIngestionDomainEvent;
+    }
+  // Closes pending live-text batches: "expired" only those that have waited the
+  // delivery window, "all" every one (drain, shutdown, domain boundaries).
+  | {
+      source: "flush-live-text";
+      scope: "expired" | "all";
     };
 
 type AssistantSegmentState = {
@@ -290,6 +307,25 @@ const alreadyApplied = (appliedThroughSequence: number | undefined, sequence: nu
   appliedThroughSequence !== undefined &&
   sequence !== undefined &&
   sequence <= appliedThroughSequence;
+/** Streamed assistant text waiting to be committed as one delta command. */
+type LiveAssistantBatch = {
+  readonly threadId: ThreadId;
+  readonly messageId: MessageId;
+  readonly turnId?: TurnId;
+  /** First delta row of the batch: its command id makes the commit replay-safe. */
+  readonly firstEvent: ProviderRuntimeEvent;
+  lastSequence: number;
+  text: string;
+  /** Timestamp of the newest delta in the batch; also the commit's timestamp. */
+  createdAt: string;
+  readonly segmentStartedAt?: string;
+  readonly segmentSequence?: number;
+};
+type LiveAssistantBatchState = {
+  /** Journal sequence of the newest row whose text is committed. */
+  deliveredThroughSequence: number;
+  pending: LiveAssistantBatch | null;
+};
 type AssistantDeliveryModeBindingState = {
   readonly pendingModesByThreadId: ReadonlyMap<ThreadId, ReadonlyArray<AssistantDeliveryMode>>;
   readonly unmatchedTurnIdsByThreadId: ReadonlyMap<ThreadId, ReadonlyArray<TurnId>>;
@@ -1655,6 +1691,7 @@ const make = Effect.gen(function* () {
       const segmentKey = assistantMessageSegmentKey(threadId, messageId);
       bufferedTextSegmentsByMessageKey.delete(segmentKey);
       bufferedTextSpilledByMessageKey.delete(segmentKey);
+      forgetLiveAssistantBatchState(threadId, messageId);
       const statesForThread = segmentStateByThreadId.get(threadId);
       statesForThread?.delete(messageId);
       if (statesForThread?.size === 0) {
@@ -2510,6 +2547,209 @@ const make = Effect.gen(function* () {
   >();
   const bufferedTextSpilledByMessageKey = new Set<string>();
 
+  // Live (streaming) delivery batches provider assistant deltas into one
+  // `thread.message.assistant.delta` command per batch, so a streamed answer
+  // costs a handful of commits instead of one per provider delta. Ordering is
+  // preserved because every mutation runs on the single runtime-ingest worker
+  // and a batch is closed before anything that must follow it (a tool row, a
+  // completion, an approval, a session exit, a domain boundary).
+  //
+  // Replay safety: the batch command id is derived from the first delta row of
+  // the batch, so a retried or re-delivered row that already led a committed
+  // batch collides with its receipt and commits nothing. `deliveredThrough`
+  // makes rows whose text is already committed (or was rebuilt from accepted
+  // journal rows after a restart) idempotent in-process.
+  const liveAssistantBatchStateByKey = new Map<string, LiveAssistantBatchState>();
+  const liveAssistantBatchOrder: string[] = [];
+  // Keys with text waiting to be committed. Most runtime events arrive while
+  // nothing is buffered (tool rows, reasoning, completions of other threads),
+  // so the flush decision must not walk the whole state map: the pending set is
+  // empty then, and otherwise holds only the messages actually streaming.
+  const pendingLiveAssistantBatchKeys = new Set<string>();
+  const liveTextFlushWakeups = yield* Queue.sliding<void>(1);
+
+  const liveAssistantBatchState = (threadId: ThreadId, messageId: MessageId) => {
+    const key = assistantMessageSegmentKey(threadId, messageId);
+    const existing = liveAssistantBatchStateByKey.get(key);
+    if (existing) return { key, state: existing };
+    if (liveAssistantBatchStateByKey.size >= LIVE_ASSISTANT_BATCH_STATE_CAPACITY) {
+      // Only settled entries are evictable: a pending batch is unflushed text.
+      const evictable = liveAssistantBatchOrder.findIndex(
+        (candidate) => liveAssistantBatchStateByKey.get(candidate)?.pending == null,
+      );
+      if (evictable >= 0) {
+        const [evictedKey] = liveAssistantBatchOrder.splice(evictable, 1);
+        if (evictedKey !== undefined) liveAssistantBatchStateByKey.delete(evictedKey);
+      }
+    }
+    const state: LiveAssistantBatchState = { deliveredThroughSequence: 0, pending: null };
+    liveAssistantBatchStateByKey.set(key, state);
+    liveAssistantBatchOrder.push(key);
+    return { key, state };
+  };
+
+  const forgetLiveAssistantBatchState = (threadId: ThreadId, messageId: MessageId) => {
+    const key = assistantMessageSegmentKey(threadId, messageId);
+    // Pending text is never dropped here: a settled message still owns it, and
+    // the next boundary flush commits it like any other late streamed text.
+    if (liveAssistantBatchStateByKey.get(key)?.pending) return;
+    liveAssistantBatchStateByKey.delete(key);
+    const index = liveAssistantBatchOrder.indexOf(key);
+    if (index >= 0) liveAssistantBatchOrder.splice(index, 1);
+  };
+
+  const hasPendingLiveAssistantBatch = () => pendingLiveAssistantBatchKeys.size > 0;
+
+  const flushLiveAssistantBatch = (key: string) =>
+    Effect.gen(function* () {
+      const state = liveAssistantBatchStateByKey.get(key);
+      const batch = state?.pending;
+      if (!state || !batch) return false;
+      // The batch stays pending until the dispatch succeeds: a failed attempt
+      // is retried by the journal row or the flush ticker with the same
+      // command id, so it can never commit the same text twice.
+      yield* orchestrationEngine.dispatch({
+        type: "thread.message.assistant.delta",
+        commandId: providerCommandId(batch.firstEvent, "assistant-delta", batch.messageId),
+        threadId: batch.threadId,
+        messageId: batch.messageId,
+        delta: batch.text,
+        ...(batch.turnId ? { turnId: batch.turnId } : {}),
+        ...(batch.segmentStartedAt ? { segmentStartedAt: batch.segmentStartedAt } : {}),
+        ...(batch.segmentStartedAt && batch.segmentSequence !== undefined
+          ? { segmentSequence: batch.segmentSequence }
+          : {}),
+        createdAt: batch.createdAt,
+      });
+      state.deliveredThroughSequence = batch.lastSequence;
+      state.pending = null;
+      pendingLiveAssistantBatchKeys.delete(key);
+      return true;
+    });
+
+  /**
+   * Flushes pending live-text batches. `keep` names the one batch the caller is
+   * still accumulating (the message the current delta belongs to); everything
+   * else is committed first so text never lands after a row that followed it.
+   */
+  const flushPendingLiveAssistantBatches = (input?: {
+    readonly keep?: (batch: LiveAssistantBatch) => boolean;
+    readonly onlyExpiredBeforeMs?: number;
+  }) =>
+    Effect.gen(function* () {
+      if (pendingLiveAssistantBatchKeys.size === 0) return;
+      const keys = [...pendingLiveAssistantBatchKeys];
+      for (const key of keys) {
+        const batch = liveAssistantBatchStateByKey.get(key)?.pending;
+        if (!batch) continue;
+        if (input?.keep?.(batch)) continue;
+        if (
+          input?.onlyExpiredBeforeMs !== undefined &&
+          Date.parse(batch.createdAt) > input.onlyExpiredBeforeMs
+        ) {
+          continue;
+        }
+        yield* flushLiveAssistantBatch(key);
+      }
+    });
+
+  const describePendingLiveAssistantBatches = () =>
+    [...pendingLiveAssistantBatchKeys].map((key) => {
+      const batch = liveAssistantBatchStateByKey.get(key)?.pending;
+      return {
+        key,
+        messageId: batch?.messageId ?? null,
+        chars: batch?.text.length ?? 0,
+      };
+    });
+
+  /**
+   * Commits pending live text, retrying once, and reports at error level when
+   * text could not be committed. Its journal rows may already be acknowledged,
+   * so a failure here is unrecoverable: it must be visible rather than silent.
+   */
+  const commitPendingLiveAssistantText = (input?: {
+    readonly keep?: (batch: LiveAssistantBatch) => boolean;
+    readonly onlyExpiredBeforeMs?: number;
+  }) =>
+    flushPendingLiveAssistantBatches(input).pipe(
+      Effect.retry({ times: 1, schedule: Schedule.spaced(Duration.millis(50)) }),
+      Effect.catchCause((cause) =>
+        Effect.gen(function* () {
+          const uncommitted = describePendingLiveAssistantBatches();
+          if (uncommitted.length === 0) {
+            return yield* Effect.logWarning("provider runtime streamed text flush failed", {
+              cause: Cause.pretty(cause),
+            });
+          }
+          return yield* Effect.logError(
+            "provider runtime streamed text could not be committed; its journal rows are already acknowledged and will not be replayed",
+            { batches: uncommitted, cause: Cause.pretty(cause) },
+          );
+        }),
+      ),
+    );
+
+  const recordLiveAssistantDelta = (input: {
+    event: ProviderRuntimeEvent;
+    threadId: ThreadId;
+    messageId: MessageId;
+    turnId?: TurnId;
+    sequence: number;
+    text: string;
+    createdAt: string;
+    segmentStartedAt?: string;
+    segmentSequence?: number;
+    /** Replaying accepted journal rows: their text is already committed. */
+    rebuildAccepted: boolean;
+  }) =>
+    Effect.gen(function* () {
+      const { state } = liveAssistantBatchState(input.threadId, input.messageId);
+      const appliedThrough = Math.max(
+        state.deliveredThroughSequence,
+        state.pending?.lastSequence ?? 0,
+      );
+      if (input.sequence <= appliedThrough) return;
+      if (input.rebuildAccepted) {
+        // Accepted rows of a streaming turn are already in the projection, so
+        // replaying them as text would commit the message twice. Text a hard
+        // kill dropped from the batch that was still buffered is lost with
+        // them: the batch is bounded (LIVE_ASSISTANT_BATCH_MAX_CHARS, one
+        // delivery window) and a crash is the only way to reach this state,
+        // because every boundary flushes first.
+        state.deliveredThroughSequence = input.sequence;
+        return;
+      }
+      const pending = state.pending;
+      if (pending) {
+        pending.text += input.text;
+        pending.lastSequence = input.sequence;
+        pending.createdAt = input.createdAt;
+      } else {
+        state.pending = {
+          threadId: input.threadId,
+          messageId: input.messageId,
+          ...(input.turnId ? { turnId: input.turnId } : {}),
+          firstEvent: input.event,
+          lastSequence: input.sequence,
+          text: input.text,
+          createdAt: input.createdAt,
+          ...(input.segmentStartedAt ? { segmentStartedAt: input.segmentStartedAt } : {}),
+          ...(input.segmentStartedAt && input.segmentSequence !== undefined
+            ? { segmentSequence: input.segmentSequence }
+            : {}),
+        };
+        pendingLiveAssistantBatchKeys.add(
+          assistantMessageSegmentKey(input.threadId, input.messageId),
+        );
+      }
+      if ((state.pending?.text.length ?? 0) >= LIVE_ASSISTANT_BATCH_MAX_CHARS) {
+        yield* flushLiveAssistantBatch(assistantMessageSegmentKey(input.threadId, input.messageId));
+        return;
+      }
+      yield* Queue.offer(liveTextFlushWakeups, undefined);
+    });
+
   const processRuntimeEvent = (
     event: ProviderRuntimeEvent,
     runtimeSequence: number,
@@ -2518,6 +2758,20 @@ const make = Effect.gen(function* () {
   ) =>
     Effect.gen(function* () {
       const now = event.createdAt;
+      // Anything that is not another assistant-text delta has to be ordered
+      // after the text that already streamed, and the projection read below
+      // compares against it: commit pending live text first. Assistant-text
+      // deltas keep their own batch (and close other messages' batches so two
+      // interleaved messages keep their text order).
+      yield* flushPendingLiveAssistantBatches({
+        ...(event.type === "content.delta" && event.payload.streamKind === "assistant_text"
+          ? {
+              keep: (batch: LiveAssistantBatch) =>
+                batch.messageId ===
+                MessageId.makeUnsafe(`assistant:${event.itemId ?? event.turnId ?? event.eventId}`),
+            }
+          : {}),
+      });
       // Load the full (heavy) detail only when this event's handlers actually read
       // thread.messages / proposedPlans / checkpoints; otherwise use the cheap
       // shell so high-frequency streaming events don't re-decode the whole
@@ -3604,16 +3858,17 @@ const make = Effect.gen(function* () {
             segmentState.bufferedThroughSequence = runtimeSequence;
           }
         } else {
-          yield* orchestrationEngine.dispatch({
-            type: "thread.message.assistant.delta",
-            commandId: providerCommandId(event, "assistant-delta", assistantMessageId),
+          yield* recordLiveAssistantDelta({
+            event,
             threadId: thread.id,
             messageId: assistantMessageId,
-            delta: assistantDelta,
             ...(turnId ? { turnId } : {}),
+            sequence: runtimeSequence,
+            text: assistantDelta,
+            createdAt: now,
             ...(segmentStartedAt ? { segmentStartedAt } : {}),
             ...(segmentStartedAt ? { segmentSequence: runtimeSequence } : {}),
-            createdAt: now,
+            rebuildAccepted: rebuildAcceptedProgress,
           });
         }
       }
@@ -4268,7 +4523,16 @@ const make = Effect.gen(function* () {
             }),
           ),
         )
-      : processDomainEvent(input.event);
+      : input.source === "flush-live-text"
+        ? commitPendingLiveAssistantText(
+            input.scope === "expired"
+              ? { onlyExpiredBeforeMs: Date.now() - LIVE_ASSISTANT_BATCH_WINDOW_MS }
+              : {},
+          )
+        : // Pending streamed text is committed before a conversation-level
+          // change (a revert or rollback) settles, so the change applies to the
+          // text the reader already saw.
+          flushPendingLiveAssistantBatches().pipe(Effect.andThen(processDomainEvent(input.event)));
 
   // A failed journal row blocks later runtime rows in the same page. Domain
   // inputs still drain, and the durable poll retries from the exact cursor.
@@ -4365,12 +4629,17 @@ const make = Effect.gen(function* () {
             if (input.source === "runtime") {
               runtimeJournalPageBlocked = true;
             }
-            return Effect.logWarning("provider runtime ingestion failed to process event", {
-              source: input.source,
-              eventId: input.event.eventId,
-              eventType: input.event.type,
-              cause: Cause.pretty(cause),
-            });
+            return Effect.logWarning(
+              "provider runtime ingestion failed to process event",
+              input.source === "flush-live-text"
+                ? { source: input.source, cause: Cause.pretty(cause) }
+                : {
+                    source: input.source,
+                    eventId: input.event.eventId,
+                    eventType: input.event.type,
+                    cause: Cause.pretty(cause),
+                  },
+            );
           }),
         );
 
@@ -4521,6 +4790,21 @@ const make = Effect.gen(function* () {
       }),
     );
 
+  // Which delivery mode a turn used is bound by its `thread.turn.start` request,
+  // which is process-local and lost on restart. Streaming is inferred from the
+  // delta receipt: live delivery commits one batch per message segment, and a
+  // batch's command id is its first delta's id — the same id the per-delta path
+  // used before batching — so a message's first delta carries a receipt exactly
+  // when it streamed. Must-follow: probe the first row of every message (all the
+  // evidence available), never a mid-batch row, which has no receipt of its own;
+  // and never downgrade a turn that already proved streaming, because buffered
+  // and streaming rows are replayed in one pass. Buffered turns are exactly the
+  // turns where no message row carries a receipt. Residual corner: a turn whose
+  // every first-delta row was dead-lettered by the poison gate reads as
+  // buffered — the gate already drops those rows' text permanently, so no text
+  // is committed twice; only that turn's later live tail settles at completion.
+  const deliveryModeProbedMessageKeys = new Set<string>();
+  const streamingProvenTurnKeys = new Set<string>();
   const prepareAcceptedRuntimeEventReplay = Effect.fnUntraced(function* (
     event: ProviderRuntimeEvent,
   ) {
@@ -4533,16 +4817,23 @@ const make = Effect.gen(function* () {
     }
     const turnId = toTurnId(event.turnId);
     if (!turnId) return;
+    const turnKey = providerTurnKey(event.threadId, turnId);
     const messageId = MessageId.makeUnsafe(
       `assistant:${event.itemId ?? event.turnId ?? event.eventId}`,
     );
+    const messageKey = `${turnKey}:${messageId}`;
+    if (deliveryModeProbedMessageKeys.has(messageKey)) return;
+    deliveryModeProbedMessageKeys.add(messageKey);
     const streamingReceipt = yield* commandReceipts.getByCommandId({
       commandId: providerCommandId(event, "assistant-delta", messageId),
     });
-    yield* bindAssistantDeliveryMode(
-      providerTurnKey(event.threadId, turnId),
-      Option.isSome(streamingReceipt) ? "streaming" : "buffered",
-    );
+    if (Option.isSome(streamingReceipt)) {
+      streamingProvenTurnKeys.add(turnKey);
+      yield* bindAssistantDeliveryMode(turnKey, "streaming");
+      return;
+    }
+    if (streamingProvenTurnKeys.has(turnKey)) return;
+    yield* bindAssistantDeliveryMode(turnKey, "buffered");
   });
 
   // This rebuild only restores bounded process-local caches — the durable
@@ -4570,6 +4861,8 @@ const make = Effect.gen(function* () {
   // deduplicate durable effects while the caches are rebuilt in event order.
   const rebuildAcceptedOpenTurnState = Effect.gen(function* () {
     let sequence = 0;
+    deliveryModeProbedMessageKeys.clear();
+    streamingProvenTurnKeys.clear();
     // Log only the first failure for each turn, but keep replaying later rows.
     // A command rejection or identity collision is scoped to that event's
     // command ids, while a transient persistence failure may succeed on the
@@ -4641,6 +4934,43 @@ const make = Effect.gen(function* () {
       let pendingProgressFence = 0;
       const liveDrainWakeups = yield* Queue.sliding<void>(1);
       const progressWakeups = yield* Queue.sliding<void>(1);
+      // Closes live-text batches that have waited the delivery window. Woken by
+      // every buffered delta and by nothing else, so an idle server runs no
+      // timer; the worker keeps the flush on the same serial lane as the rows
+      // it commits, so text can never overtake an event that followed it.
+      yield* Effect.forkScoped(
+        Effect.forever(
+          Effect.gen(function* () {
+            yield* Queue.take(liveTextFlushWakeups);
+            yield* Effect.sleep(Duration.millis(LIVE_ASSISTANT_BATCH_WINDOW_MS));
+            if (!hasPendingLiveAssistantBatch()) return;
+            const admitted = yield* worker.enqueue({ source: "flush-live-text", scope: "expired" });
+            if (admitted) yield* worker.drain;
+          }),
+        ),
+      );
+      // A graceful stop commits pending streamed text before the worker stops.
+      // Its journal rows may already be acknowledged, so a commit that fails
+      // here cannot be replayed: the finalizer reports whatever is left at
+      // error level instead of pretending the tail was written.
+      yield* Effect.addFinalizer(() =>
+        Effect.gen(function* () {
+          const admitted = yield* worker.enqueue({ source: "flush-live-text", scope: "all" });
+          if (admitted) yield* worker.drain;
+          if (hasPendingLiveAssistantBatch()) {
+            yield* Effect.logError(
+              "provider runtime streamed text remained uncommitted at shutdown",
+              { batches: describePendingLiveAssistantBatches() },
+            );
+          }
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logError("provider runtime streamed text flush failed during shutdown", {
+              cause: Cause.pretty(cause),
+            }),
+          ),
+        ),
+      );
       yield* Effect.forkScoped(
         Effect.forever(
           Effect.gen(function* () {
@@ -4742,6 +5072,15 @@ const make = Effect.gen(function* () {
     const replayFence = yield* runtimeEvents.getHighWaterSequence;
     yield* drainRuntimeJournalThrough(replayFence);
     yield* worker.drain;
+    // A drain means "the ingested text is committed": drop the delivery
+    // window and close every batch that is still open.
+    const flushed = yield* worker.enqueue({ source: "flush-live-text", scope: "all" });
+    if (flushed) yield* worker.drain;
+    if (hasPendingLiveAssistantBatch()) {
+      return yield* Effect.die(
+        new Error("provider runtime streamed text could not be committed before drain finished"),
+      );
+    }
     const cursor = yield* runtimeEvents.getConsumerCursor(PROVIDER_RUNTIME_INGESTION_CONSUMER);
     if (cursor < replayFence) {
       return yield* Effect.die(
