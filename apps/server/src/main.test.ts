@@ -16,14 +16,20 @@ import { FetchHttpClient } from "effect/unstable/http";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { afterEach, beforeEach, vi } from "vitest";
 import { NetService } from "@synara/shared/Net";
+import { BETA_IMPORT_REQUEST_FILE_NAME, SYNARA_STABLE_HOME_ENV } from "@synara/shared/betaChannel";
+import {
+  SYNARA_BETA_BUNDLE_ID,
+  SYNARA_DESKTOP_BUNDLE_ID_ENV,
+} from "@synara/shared/desktopIdentity";
 
 import { ServerConfig, type ServerConfigShape } from "./config";
 import {
   computeExternalMcpRuntimeProof,
   EXTERNAL_MCP_RUNTIME_CHALLENGE_HEADER,
 } from "./externalMcp/runtimeProof.ts";
-import { Open, type OpenShape } from "./open";
+import { Open, OpenError, type OpenShape } from "./open";
 import { Server, type ServerShape } from "./effectServer";
+import { withDatabaseLifecycleLock } from "./persistence/DatabaseLifecycleLock";
 import { makeServerShutdownController } from "./serverShutdown";
 
 vi.mock("./threadRetention", async () => {
@@ -43,7 +49,7 @@ import { CliConfig, makeServerStartupLogData, synaraCli, type CliConfigShape } f
 
 const start = vi.fn(() => undefined);
 const stop = vi.fn(() => undefined);
-const openBrowser = vi.fn((_target: string) => Effect.void);
+const openBrowser = vi.fn<OpenShape["openBrowser"]>(() => Effect.void);
 let resolvedConfig: ServerConfigShape | null = null;
 
 function getResolvedConfig(): ServerConfigShape | null {
@@ -587,6 +593,86 @@ it.layer(testLayer)("server CLI command", (it) => {
       assert.notInclude(JSON.stringify(logData), "browser-secret");
       assert.notInclude(JSON.stringify(logData), "shutdown-secret");
       assert.notInclude(JSON.stringify(logData), "migration-secret");
+    }),
+  );
+
+  it.effect("opens the full dev URL but logs only its origin when auto-open fails", () =>
+    Effect.gen(function* () {
+      const devUrl = "http://user:dev-password@127.0.0.1:5173/private?token=dev-token#dev-fragment";
+      openBrowser.mockImplementationOnce(() =>
+        Effect.fail(new OpenError({ message: "Browser auto-open failed" })),
+      );
+
+      yield* runCli(["--browser"], { VITE_DEV_SERVER_URL: devUrl });
+
+      assert.deepStrictEqual(openBrowser.mock.calls, [[devUrl]]);
+      const config = getResolvedConfig();
+      if (!config) throw new Error("Expected resolved server config");
+      const log = fs.readFileSync(config.serverLogPath, "utf8");
+      assert.include(log, "browser auto-open unavailable");
+      assert.include(log, "Open http://127.0.0.1:5173 in your browser.");
+      for (const hidden of ["dev-password", "/private?", "dev-token", "dev-fragment"]) {
+        assert.notInclude(log, hidden);
+      }
+    }),
+  );
+
+  it.effect("preserves a pending Beta import while another server owns the database", () =>
+    Effect.gen(function* () {
+      const stableHome = makeTempHome("synara-main-import-stable-");
+      const betaHome = makeTempHome("synara-main-import-beta-");
+      const { DatabaseSync } = yield* Effect.promise(() => import("node:sqlite"));
+      const seedDatabase = (homeDir: string, value: string) => {
+        const stateDir = path.join(homeDir, "userdata");
+        fs.mkdirSync(stateDir, { mode: 0o700 });
+        const dbPath = path.join(stateDir, "state.sqlite");
+        const database = new DatabaseSync(dbPath);
+        try {
+          database.exec("CREATE TABLE import_probe (value TEXT)");
+          database.prepare("INSERT INTO import_probe VALUES (?)").run(value);
+        } finally {
+          database.close();
+        }
+        return dbPath;
+      };
+      seedDatabase(stableHome, "stable");
+      const betaDbPath = seedDatabase(betaHome, "beta");
+      const previousDatabase = fs.readFileSync(betaDbPath);
+      const markerPath = path.join(betaHome, BETA_IMPORT_REQUEST_FILE_NAME);
+      const marker = JSON.stringify({
+        version: 1,
+        requestedAt: new Date().toISOString(),
+        sourceHomeDir: stableHome,
+      });
+      fs.writeFileSync(markerPath, marker);
+
+      vi.stubEnv(SYNARA_DESKTOP_BUNDLE_ID_ENV, SYNARA_BETA_BUNDLE_ID);
+      vi.stubEnv(SYNARA_STABLE_HOME_ENV, stableHome);
+      try {
+        const firstLaunch = yield* withDatabaseLifecycleLock(
+          betaDbPath,
+          Effect.exit(runCli(["--home-dir", betaHome])),
+        );
+        assert.isTrue(Exit.isFailure(firstLaunch));
+        assert.isTrue(fs.existsSync(markerPath), "the import must remain pending");
+        assert.equal(fs.readFileSync(markerPath, "utf8"), marker);
+        assert.deepEqual(fs.readFileSync(betaDbPath), previousDatabase);
+        assert.equal(start.mock.calls.length, 0);
+
+        yield* runCli(["--home-dir", betaHome]);
+        assert.equal(start.mock.calls.length, 1);
+        assert.isFalse(fs.existsSync(markerPath));
+        const database = new DatabaseSync(betaDbPath, { readOnly: true });
+        try {
+          assert.deepInclude(database.prepare("SELECT value FROM import_probe").get(), {
+            value: "stable",
+          });
+        } finally {
+          database.close();
+        }
+      } finally {
+        vi.unstubAllEnvs();
+      }
     }),
   );
 

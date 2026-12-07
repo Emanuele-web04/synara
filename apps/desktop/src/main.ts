@@ -1859,7 +1859,9 @@ function resolveServedStaticRoot(): ServedStaticRoot | null {
   return servedStaticRootCache;
 }
 
-function computeServedStaticRoot(): ServedStaticRoot | null {
+function computeServedStaticRoot(
+  resolveSnapshotCacheRoot = () => Path.join(app.getPath("userData"), "static-snapshots"),
+): ServedStaticRoot | null {
   const sourceDir = resolveDesktopStaticDir();
   if (!sourceDir) {
     return null;
@@ -1889,7 +1891,7 @@ function computeServedStaticRoot(): ServedStaticRoot | null {
   try {
     snapshot = ensureStaticSnapshot({
       sourceDir,
-      cacheRoot: Path.join(app.getPath("userData"), "static-snapshots"),
+      cacheRoot: resolveSnapshotCacheRoot(),
       signature: `${archiveSignature.size}-${archiveSignature.mtimeMs}-${archiveSignature.inode}`,
     });
   } catch (error) {
@@ -6853,7 +6855,7 @@ function launchDesktopServeCli(serveArgs: ReadonlyArray<string>): void {
 
   const staticRoot = prepareDesktopServeStaticRoot({
     configuredStaticDir: process.env.SYNARA_STATIC_DIR,
-    resolveServedStaticRoot,
+    resolveServedStaticRoot: computeServedStaticRoot,
     onBundleChanged: (error) => {
       process.stderr.write(
         `Synara cannot serve this launch because the packaged application changed during startup: ${error.message}\n`,
@@ -6866,6 +6868,7 @@ function launchDesktopServeCli(serveArgs: ReadonlyArray<string>): void {
   if (!staticRoot.shouldLaunch) {
     return;
   }
+  process.once("exit", staticRoot.cleanup);
   const servedStaticRoot = staticRoot.servedStaticRoot;
 
   const stableAccountUrl = resolvePackagedStableAccountUrl();
@@ -6890,7 +6893,10 @@ function launchDesktopServeCli(serveArgs: ReadonlyArray<string>): void {
     serveArgs,
     cwd: process.cwd(),
     env,
-    onExit: (exitCode) => app.exit(exitCode),
+    onExit: (exitCode) => {
+      staticRoot.cleanup();
+      app.exit(exitCode);
+    },
     onErrorMessage: (message) => {
       process.stderr.write(`${message}\n`);
     },

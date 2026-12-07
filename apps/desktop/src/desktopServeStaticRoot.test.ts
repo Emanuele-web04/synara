@@ -1,3 +1,8 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { ensureStaticSnapshot } from "@synara/shared/staticSnapshot";
 import { describe, expect, it, vi } from "vitest";
 
 import { BundleChangedDuringStartupError } from "./bundleSwapDetection";
@@ -7,7 +12,9 @@ const signature = { size: 10, mtimeMs: 20, inode: 30 };
 
 function prepare(input: {
   readonly configuredStaticDir?: string | undefined;
-  readonly resolveServedStaticRoot: () => { dir: string; snapshotted: boolean } | null;
+  readonly resolveServedStaticRoot: Parameters<
+    typeof prepareDesktopServeStaticRoot
+  >[0]["resolveServedStaticRoot"];
 }) {
   const onBundleChanged = vi.fn();
   const onWarning = vi.fn();
@@ -29,7 +36,7 @@ describe("prepareDesktopServeStaticRoot", () => {
       resolveServedStaticRoot: () => root,
     });
 
-    expect(result).toEqual({ servedStaticRoot: root, shouldLaunch: true });
+    expect(result).toMatchObject({ servedStaticRoot: root, shouldLaunch: true });
     expect(onBundleChanged).not.toHaveBeenCalled();
     expect(onWarning).not.toHaveBeenCalled();
   });
@@ -47,7 +54,7 @@ describe("prepareDesktopServeStaticRoot", () => {
       },
     });
 
-    expect(result).toEqual({ servedStaticRoot: null, shouldLaunch: false });
+    expect(result).toMatchObject({ servedStaticRoot: null, shouldLaunch: false });
     expect(onBundleChanged).toHaveBeenCalledWith(error);
     expect(onWarning).not.toHaveBeenCalled();
   });
@@ -60,11 +67,56 @@ describe("prepareDesktopServeStaticRoot", () => {
       },
     });
 
-    expect(result).toEqual({ servedStaticRoot: null, shouldLaunch: true });
+    expect(result).toMatchObject({ servedStaticRoot: null, shouldLaunch: true });
     expect(onBundleChanged).not.toHaveBeenCalled();
     expect(onWarning).toHaveBeenCalledWith(
       "[desktop] Failed to prepare static asset snapshot for serve: disk full",
     );
+  });
+
+  it("keeps live GUI and serve generations independent and cleans up only its own files", () => {
+    const fixture = mkdtempSync(join(tmpdir(), "synara-serve-static-test-"));
+    const guiCache = join(fixture, "gui");
+    const cleanup: Array<() => void> = [];
+    function makeGeneration(signature: string) {
+      const sourceDir = join(fixture, signature);
+      mkdirSync(sourceDir);
+      writeFileSync(join(sourceDir, "index.html"), signature);
+      return (cacheRoot: string) => ensureStaticSnapshot({ sourceDir, cacheRoot, signature });
+    }
+
+    try {
+      const gui = makeGeneration("gui-generation")(guiCache);
+      const startServe = (signature: string) => {
+        const materialize = makeGeneration(signature);
+        const { result } = prepare({
+          resolveServedStaticRoot: (snapshotCacheRoot) => ({
+            ...materialize(snapshotCacheRoot?.() ?? guiCache),
+            snapshotted: true,
+          }),
+        });
+        if (result.cleanup) cleanup.push(result.cleanup);
+        expect(result.shouldLaunch).toBe(true);
+        return result;
+      };
+      const first = startServe("first-serve-generation");
+      const second = startServe("second-serve-generation");
+      for (const [asset, generation] of [
+        [gui, "gui-generation"],
+        [first.servedStaticRoot!, "first-serve-generation"],
+        [second.servedStaticRoot!, "second-serve-generation"],
+      ] as const) {
+        expect(readFileSync(join(asset.dir, "index.html"), "utf8")).toBe(generation);
+      }
+
+      first.cleanup();
+      expect(existsSync(first.servedStaticRoot!.dir)).toBe(false);
+      expect(existsSync(second.servedStaticRoot!.dir)).toBe(true);
+      expect(existsSync(gui.dir)).toBe(true);
+    } finally {
+      for (const dispose of cleanup) dispose();
+      rmSync(fixture, { recursive: true, force: true });
+    }
   });
 
   it("does not prepare a snapshot when the operator explicitly configured static assets", () => {
@@ -74,7 +126,7 @@ describe("prepareDesktopServeStaticRoot", () => {
       resolveServedStaticRoot,
     });
 
-    expect(result).toEqual({ servedStaticRoot: null, shouldLaunch: true });
+    expect(result).toMatchObject({ servedStaticRoot: null, shouldLaunch: true });
     expect(resolveServedStaticRoot).not.toHaveBeenCalled();
   });
 });

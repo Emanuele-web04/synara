@@ -63,7 +63,9 @@ import {
   SYNARA_REMOTE_BUNDLE_ID,
   SYNARA_DESKTOP_BUNDLE_ID_ENV,
 } from "@synara/shared/desktopIdentity";
+import { BETA_IMPORT_REQUEST_FILE_NAME } from "@synara/shared/betaChannel";
 import { runBetaImportIfRequested } from "./betaImport";
+import { withDatabaseLifecycleLock } from "./persistence/DatabaseLifecycleLock";
 import { startBetaUsageSnapshotJob } from "./betaUsageSnapshot";
 import { startHostUsageSnapshotJob } from "./hostUsageSnapshot";
 import { LATEST_MIGRATION_ID } from "./persistence/Migrations";
@@ -347,20 +349,36 @@ const ServerConfigLive = (input: CliInput) =>
       // Only Synara Beta consumes the marker, so a stray file in any other
       // home can never replace that install's database.
       if (process.env[SYNARA_DESKTOP_BUNDLE_ID_ENV] === SYNARA_BETA_BUNDLE_ID) {
-        const importResult = yield* Effect.tryPromise({
-          try: () =>
-            runBetaImportIfRequested({
-              betaHomeDir: baseDir,
-              stateDir: derivedPaths.stateDir,
-              latestMigrationId: LATEST_MIGRATION_ID,
-            }),
-          catch: (cause) =>
-            new StartupError({ message: "Failed to complete the stable→beta data import", cause }),
-        });
-        if (importResult.consumed) {
-          yield* Effect.logInfo("stable→beta data import finished").pipe(
-            Effect.annotateLogs({ ok: importResult.ok, error: importResult.error ?? null }),
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        if (yield* fileSystem.exists(path.join(baseDir, BETA_IMPORT_REQUEST_FILE_NAME))) {
+          // The import replaces the database. Keep ownership until the import
+          // promise settles, even if server startup is interrupted.
+          const importResult = yield* withDatabaseLifecycleLock(
+            derivedPaths.dbPath,
+            Effect.tryPromise({
+              try: () =>
+                runBetaImportIfRequested({
+                  betaHomeDir: baseDir,
+                  stateDir: derivedPaths.stateDir,
+                  latestMigrationId: LATEST_MIGRATION_ID,
+                }),
+              catch: (cause) => cause,
+            }).pipe(Effect.uninterruptible),
+          ).pipe(
+            Effect.mapError(
+              (cause) =>
+                new StartupError({
+                  message: "Failed to complete the stable→beta data import",
+                  cause,
+                }),
+            ),
           );
+          if (importResult.consumed) {
+            yield* Effect.logInfo("stable→beta data import finished").pipe(
+              Effect.annotateLogs({ ok: importResult.ok, error: importResult.error ?? null }),
+            );
+          }
         }
       }
       yield* Effect.try({
@@ -797,7 +815,8 @@ const makeServerProgram = (input: CliInput, options?: MakeServerProgramOptions) 
       yield* openDeps.openBrowser(target).pipe(
         Effect.catch(() =>
           Effect.logInfo("browser auto-open unavailable", {
-            hint: `Open ${target} in your browser.`,
+            // A dev URL may carry credentials or secrets outside the origin.
+            hint: `Open ${startupPairingUrl ?? config.devUrl?.origin ?? bindUrl} in your browser.`,
           }),
         ),
       );
