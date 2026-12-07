@@ -566,7 +566,7 @@ export default function DecisionsView() {
                       onClick={() => setShowAllIdle((current) => !current)}
                     >
                       {showAllIdle
-                        ? t("common:showLess")
+                        ? t("common:showFewer")
                         : t("workspace:decisionsShowAllIdle", { value0: groups.idle.length })}
                     </Button>
                   ) : null}
