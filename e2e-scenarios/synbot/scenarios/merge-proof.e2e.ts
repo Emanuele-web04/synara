@@ -300,7 +300,7 @@ test("Merge proof warns about files outside the bot's folders and still merges w
       await expect(merge).toBeEnabled();
       await merge.tap();
       // Merging cannot be taken back: the card asks once more before it merges.
-      const confirm = screen.getByRole("dialog", "Merge PR #41?");
+      const confirm = screen.getByRole("alertdialog", "Merge PR #41?");
       await expect(confirm).toBeVisible();
       expect(ghCalls().some((call) => call.startsWith("pr merge"))).toBe(false);
       await app.screenshot("proof-merge-confirm");

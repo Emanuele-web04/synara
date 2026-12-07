@@ -65,7 +65,7 @@ test("Stop all with two hand-offs in flight stops both and wakes nobody afterwar
 
   await screen.getByRole("button", "Stop all").tap();
   // A "finished" notice is a dialog too: pick the confirmation by its title.
-  const dialog = screen.getByRole("dialog", "Stop every bot?");
+  const dialog = screen.getByRole("alertdialog", "Stop every bot?");
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", "Stop all").tap();
   const stoppedAt = Date.now();

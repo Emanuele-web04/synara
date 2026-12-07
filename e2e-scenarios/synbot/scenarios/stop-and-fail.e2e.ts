@@ -39,7 +39,7 @@ test("Stop all stops a bot that is still working", async ({ synbot, screen, brow
 
   await screen.getByRole("button", "Stop all").tap();
   // A bot's "finished" notice is a dialog too: pick the confirmation by its title.
-  const dialog = screen.getByRole("dialog", "Stop every bot?");
+  const dialog = screen.getByRole("alertdialog", "Stop every bot?");
   await expect(dialog).toBeVisible();
   await app.screenshot("stop-all-dialog");
   await dialog.getByRole("button", "Stop all").tap();

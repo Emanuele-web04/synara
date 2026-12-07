@@ -85,7 +85,7 @@ test("Removing a bot deletes its chat and keeps the project threads it worked in
   const remove = screen.getByRole("button", "Remove bot");
   await expect(remove).toBeVisible();
   await remove.tap();
-  const confirm = screen.getByRole("dialog", `Remove ${doomed.name}?`);
+  const confirm = screen.getByRole("alertdialog", `Remove ${doomed.name}?`);
   await expect(confirm).toBeVisible();
   // The warning says what goes (the chat) and what stays (project threads), as checked below.
   await expect(confirm).toContainText(
