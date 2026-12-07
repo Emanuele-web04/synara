@@ -316,13 +316,16 @@ export interface RunDesktopServeCliInput {
 }
 
 export function runDesktopServeCli(input: RunDesktopServeCliInput): ChildProcess.ChildProcess {
+  const env = { ...input.env };
+  setEnvKeyCaselessly(env, "SYNARA_DESKTOP_PARENT_STDIN", "1", process.platform);
   const child = ChildProcess.spawn(
     input.execPath,
     [...input.nodeArgs, input.backendEntry, ...input.serveArgs],
     {
       cwd: input.cwd,
-      env: input.env,
-      stdio: "inherit",
+      env,
+      // EOF tears down the backend if the Electron owner quits or dies.
+      stdio: ["pipe", "inherit", "inherit"],
       detached: process.platform !== "win32",
     },
   );

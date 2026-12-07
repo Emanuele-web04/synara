@@ -85,19 +85,21 @@ describe("formatServeStartupSummary", () => {
     expect(summary).not.toContain("Unencrypted remote access");
   });
 
-  it("includes dev URL and skips missing-bundle notice in dev mode", () => {
+  it("reports only the dev origin and skips the missing-bundle notice", () => {
     const summary = formatServeStartupSummary({
       host: "127.0.0.1",
       port: 3773,
       baseDir: "/home/alice/.synara",
       staticDir: undefined,
-      devUrl: new URL("http://127.0.0.1:5173"),
+      devUrl: new URL("http://user:dev-password@127.0.0.1:5173/private?token=dev-token"),
       publicUrl: undefined,
       allowInsecureRemote: false,
       startupPairingUrl: undefined,
     });
 
-    expect(summary).toContain("  Dev URL: http://127.0.0.1:5173/");
+    expect(summary).toContain("  Dev URL: http://127.0.0.1:5173");
+    expect(summary).not.toContain("dev-password");
+    expect(summary).not.toContain("dev-token");
     expect(summary).not.toContain("Web UI: unavailable");
   });
 });

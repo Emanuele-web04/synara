@@ -466,7 +466,7 @@ export function makeServerStartupLogData(config: ServerConfigShape): Record<stri
 
   return {
     ...safeConfig,
-    devUrl: config.devUrl?.toString(),
+    devUrl: config.devUrl?.origin,
     authEnabled: Boolean(config.authToken),
   };
 }

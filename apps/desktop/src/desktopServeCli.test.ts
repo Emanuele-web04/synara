@@ -353,7 +353,7 @@ describe("runDesktopServeCli", () => {
     }
   });
 
-  it("spawns the backend entry with ELECTRON_RUN_AS_NODE and propagates args and exit code", async () => {
+  it("passes backend args and exits when the desktop owner pipe closes", async () => {
     const dir = FS.mkdtempSync(Path.join(OS.tmpdir(), "synara-desktop-serve-cli-"));
     tempDirs.push(dir);
     const outFile = Path.join(dir, "result.json");
@@ -364,14 +364,16 @@ describe("runDesktopServeCli", () => {
         'import fs from "node:fs";',
         "fs.writeFileSync(",
         `  ${JSON.stringify(outFile)},`,
-        "  JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), runAsNode: process.env.ELECTRON_RUN_AS_NODE }),",
+        "  JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), runAsNode: process.env.ELECTRON_RUN_AS_NODE, checksOwner: process.env.SYNARA_DESKTOP_PARENT_STDIN }),",
         ");",
-        "process.exit(7);",
+        'process.stdin.once("end", () => process.exit(7));',
+        "process.stdin.resume();",
+        "setTimeout(() => process.exit(2), 3000).unref();",
       ].join("\n"),
     );
 
     const exitCode = await new Promise<number>((resolve) => {
-      runDesktopServeCli({
+      const child = runDesktopServeCli({
         execPath: process.execPath,
         nodeArgs: [],
         backendEntry: entryFile,
@@ -380,6 +382,7 @@ describe("runDesktopServeCli", () => {
         env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
         onExit: resolve,
       });
+      child.stdin?.end();
     });
 
     expect(exitCode).toBe(7);
@@ -387,10 +390,12 @@ describe("runDesktopServeCli", () => {
       argv: string[];
       cwd: string;
       runAsNode: string;
+      checksOwner: string;
     };
     expect(recorded.argv).toEqual(["serve", "--port", "4012", "--no-browser"]);
     expect(FS.realpathSync(recorded.cwd)).toBe(FS.realpathSync(dir));
     expect(recorded.runAsNode).toBe("1");
+    expect(recorded.checksOwner).toBe("1");
   });
 
   it("reports spawn failure and removes the process signal handlers", async () => {

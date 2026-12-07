@@ -6883,7 +6883,7 @@ function launchDesktopServeCli(serveArgs: ReadonlyArray<string>): void {
     shellEnvironmentHydrated: shellEnvironmentSync.pathHydrated,
   });
 
-  runDesktopServeCli({
+  const child = runDesktopServeCli({
     execPath: process.execPath,
     nodeArgs: backendNodeArgs(),
     backendEntry,
@@ -6894,6 +6894,11 @@ function launchDesktopServeCli(serveArgs: ReadonlyArray<string>): void {
     onErrorMessage: (message) => {
       process.stderr.write(`${message}\n`);
     },
+  });
+  // macOS Electron can turn SIGTERM into a native quit before Node sees it.
+  app.on("before-quit", (event) => {
+    event.preventDefault();
+    child.stdin?.end();
   });
 }
 
@@ -7225,6 +7230,7 @@ async function bootstrap(browserNetworkGuardReady: Promise<void>): Promise<void>
 }
 
 app.on("before-quit", (event) => {
+  if (desktopServeArgs !== null) return;
   writeDesktopLogHeader("before-quit received");
   if (desktopShutdownComplete) {
     return;

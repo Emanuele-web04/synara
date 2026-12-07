@@ -36,7 +36,7 @@ export function formatServeStartupSummary(input: ServeStartupSummaryInput): stri
   }
 
   if (input.devUrl) {
-    lines.push(`  Dev URL: ${input.devUrl.toString()}`);
+    lines.push(`  Dev URL: ${input.devUrl.origin}`);
   }
 
   if (input.startupPairingUrl) {

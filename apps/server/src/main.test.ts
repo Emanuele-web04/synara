@@ -567,12 +567,13 @@ it.layer(testLayer)("server CLI command", (it) => {
     }),
   );
 
-  it.effect("omits both server authority secrets from startup log data", () =>
+  it.effect("omits server authority and dev URL secrets from startup log data", () =>
     Effect.gen(function* () {
       yield* runCli([], {
         SYNARA_AUTH_TOKEN: "browser-secret",
         SYNARA_DESKTOP_SHUTDOWN_TOKEN: "shutdown-secret",
         SYNARA_MIGRATION_DIVERGENCE_CONSENT: "migration-secret",
+        VITE_DEV_SERVER_URL: "http://user:dev-password@127.0.0.1:5173/private?token=dev-token",
       });
       const config = resolvedConfig;
       if (!config) throw new Error("Expected resolved server config");
@@ -582,6 +583,7 @@ it.layer(testLayer)("server CLI command", (it) => {
       assert.equal(Object.hasOwn(logData, "desktopShutdownToken"), false);
       assert.equal(Object.hasOwn(logData, "migrationDivergenceConsent"), false);
       assert.equal(logData.authEnabled, true);
+      assert.equal(logData.devUrl, "http://127.0.0.1:5173");
       assert.notInclude(JSON.stringify(logData), "browser-secret");
       assert.notInclude(JSON.stringify(logData), "shutdown-secret");
       assert.notInclude(JSON.stringify(logData), "migration-secret");
