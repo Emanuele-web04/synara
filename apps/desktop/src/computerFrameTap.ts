@@ -4,7 +4,7 @@ import { chmod, mkdtemp, rm } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createInterface, type Interface } from "node:readline";
+import { createInterface } from "node:readline";
 import { ByteAccumulator } from "@synara/shared/byteAccumulator";
 import {
   cuaComputerTaskKey,
@@ -37,7 +37,6 @@ interface ActiveTap {
   child: ChildProcess;
   server: Server;
   socketPath: string;
-  lines: Interface;
   connection: Socket | undefined;
   task: CuaComputerTask;
   key: string;
@@ -247,7 +246,6 @@ export class ComputerFrameTap implements ComputerFrameTapHost {
       child,
       server,
       socketPath,
-      lines,
       connection: undefined,
       task: target.task,
       key: tapTargetKey(target),
@@ -268,7 +266,8 @@ export class ComputerFrameTap implements ComputerFrameTapHost {
       );
     });
     child.once("close", () => {
-      // Also covers spawn failure, which has no `exit` event.
+      // Stdout may deliver a final diagnostic after exit. Close the reader
+      // with the child's stdio, which also covers spawn failure without exit.
       tap.exited = true;
       lines.close();
     });
@@ -342,7 +341,8 @@ export class ComputerFrameTap implements ComputerFrameTapHost {
   }
 
   private helperLine(state: ActiveTap, line: string): void {
-    if (line.length > 4096 || this.active !== state) return;
+    // The retired child's final diagnostic is still useful. fail fences state changes.
+    if (line.length > 4096 || (this.active !== state && !state.exited)) return;
     try {
       const message = JSON.parse(line) as { type?: string; code?: string };
       if (message.type === "error") {
@@ -381,7 +381,6 @@ export class ComputerFrameTap implements ComputerFrameTapHost {
     } finally {
       state.connection?.destroy();
       state.connection = undefined;
-      state.lines.close();
       if (state.server.listening) {
         await new Promise<void>((resolve) => state.server.close(() => resolve()));
       }
