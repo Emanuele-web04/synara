@@ -21,7 +21,8 @@ import {
   Stream,
 } from "effect";
 import { ChildProcessSpawner } from "effect/unstable/process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -1462,6 +1463,78 @@ describe("Antigravity ACP adapter", () => {
     // The prompt had returned, so closing the session (not session/cancel)
     // stops the background command.
     expect(fake.cancels()).toBe(0);
+  });
+
+  it("emits a compact line-numbered patch for a completed edit_file instead of whole files", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "synara-agy-edit-"));
+    try {
+      const path = join(dir, "bench.ts");
+      const before = Array.from({ length: 400 }, (_, index) => `line ${index + 1}`).join("\n");
+      const after = before.replace("line 200\n", "line 200 changed\n");
+      writeFileSync(path, after);
+      const fake = makeControllableRuntime();
+      const events = await runWithAdapter({ makeRuntime: fake.makeRuntime }, (adapter) =>
+        Effect.gen(function* () {
+          const threadId = ThreadId.makeUnsafe("thread-agy-edit-diff");
+          yield* adapter.startSession(startInput(threadId, { cwd: dir }));
+          const collector = yield* collectTurn(adapter);
+          yield* adapter.sendTurn({ threadId, input: "edit", attachments: [] });
+          fake.emit({
+            _tag: "ToolCallUpdated",
+            toolCall: {
+              toolCallId: "call-edit",
+              kind: "edit",
+              title: "Edited",
+              status: "completed",
+              detail: path,
+              data: {
+                toolCallId: "call-edit",
+                kind: "edit",
+                rawInput: {
+                  _toolName: "edit_file",
+                  Path: path,
+                  Target: "line 200\n",
+                  Replacement: "line 200 changed\n",
+                },
+                rawOutput: {},
+                content: [{ type: "diff", path, oldText: before, newText: after }],
+                locations: [{ path }],
+              },
+            },
+            rawPayload: {},
+          });
+          yield* Effect.yieldNow;
+          fake.finishPrompt("end_turn");
+          return yield* Fiber.join(collector).pipe(Effect.timeout("2 seconds"));
+        }),
+      );
+      const completed = events.find(
+        (event) => event.type === "item.completed" && event.payload.itemType === "file_change",
+      ) as Extract<ProviderRuntimeEvent, { type: "item.completed" }> | undefined;
+      const data = completed?.payload.data as Record<string, unknown> | undefined;
+      expect(data?.unifiedDiff).toBe(
+        [
+          `--- ${path}`,
+          `+++ ${path}`,
+          "@@ -197,7 +197,7 @@",
+          " line 197",
+          " line 198",
+          " line 199",
+          "-line 200",
+          "+line 200 changed",
+          " line 201",
+          " line 202",
+          " line 203",
+          "",
+        ].join("\n"),
+      );
+      expect(JSON.stringify(data).length).toBeLessThan(4_000);
+    } finally {
+      // Only the directory mkdtemp created above, never a fallback path.
+      if (dir.startsWith(join(tmpdir(), "synara-agy-edit-"))) {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
   });
 
   it("records profile disk space when a prompt loses its ACP connection", async () => {
