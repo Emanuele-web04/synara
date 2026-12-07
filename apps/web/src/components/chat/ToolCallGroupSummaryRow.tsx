@@ -41,7 +41,7 @@ import {
   workEntryFailureMetaText,
   workEntryLeftIcon,
 } from "./TimelineWorkEntryRow";
-import { formatSkillSubagentProgress, useSkillSubagentProgress } from "./useSkillSubagentProgress";
+import { SkillSubagentProgress } from "./SkillSubagentProgress";
 
 // One glyph per kind, matching the expanded rows; a mixed group wears the layers. Tool
 // calls and uncategorized calls keep their first entry's own mark (MCP server, Synara,
@@ -111,20 +111,12 @@ export function LiveToolCallLine(props: {
   const { t } = useTranslation();
   const { entry, failed, threadId } = props;
   const failureMetaText = failed ? workEntryFailureMetaText(entry) : null;
-  // A Skill that forked a subagent (e.g. /code-review) runs for minutes behind
-  // this one line; its step count and latest command show it is working.
-  const skillProgressText = formatSkillSubagentProgress(
-    useSkillSubagentProgress({ workEntry: entry, threadId, running: !failed }),
-    t,
-  );
   return (
     <>
       <ToolCallLineIcon icon={workEntryLeftIcon(entry)} entry={entry} showFavicon />
       <span className="min-w-0 truncate" data-working-tool-call="true">
         {multiFileEditLabel(entry, t) ?? renderWorkEntrySentence(workEntryDisplayParts(entry, t))}
-        {skillProgressText ? (
-          <span data-skill-subagent-progress="true"> · {skillProgressText}</span>
-        ) : null}
+        <SkillSubagentProgress workEntry={entry} threadId={threadId} running={!failed} />
         {failureMetaText ? (
           <>
             {" · "}

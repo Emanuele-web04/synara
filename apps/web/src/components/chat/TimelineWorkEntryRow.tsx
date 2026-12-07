@@ -67,7 +67,7 @@ import { MCP_CONNECTORS_ON } from "~/betaFeatures";
 import { BackgroundTaskRow } from "./BackgroundTaskRow";
 import { getChatTranscriptTextStyle } from "./chatTypography";
 import { SubagentRunCard } from "./SubagentRunCard";
-import { formatSkillSubagentProgress, useSkillSubagentProgress } from "./useSkillSubagentProgress";
+import { SkillSubagentProgress } from "./SkillSubagentProgress";
 import { ConnectedComputerSetupRequiredCard } from "./ComputerSetupRequiredCard";
 import { ComputerControlDeniedCard } from "./ComputerControlDeniedCard";
 import ChatMarkdown from "../ChatMarkdown";
@@ -804,15 +804,6 @@ export const TimelineWorkEntryRow = memo(function TimelineWorkEntryRow(props: {
           subagent: isSubagentTaskRow,
         })
       : null;
-  // A running Skill that forked a subagent (e.g. /code-review) shows that
-  // subagent's step count and latest command, so a long run reads as working.
-  const skillProgress = useSkillSubagentProgress({
-    workEntry,
-    threadId,
-    running: !failureMetaText && toolWorkEntryStatus(workEntry) === "running",
-  });
-  const skillProgressText = formatSkillSubagentProgress(skillProgress, t);
-
   // A computer-control denial renders as an actionable card (enable + retry)
   // instead of a buried tool-error line. Kept after the hooks above so the
   // early return never changes hook order.
@@ -1048,9 +1039,11 @@ export const TimelineWorkEntryRow = memo(function TimelineWorkEntryRow(props: {
                   {liveActivityMetaText ? (
                     <span data-live-activity-meta="true"> · {liveActivityMetaText}</span>
                   ) : null}
-                  {skillProgressText ? (
-                    <span data-skill-subagent-progress="true"> · {skillProgressText}</span>
-                  ) : null}
+                  <SkillSubagentProgress
+                    workEntry={workEntry}
+                    threadId={threadId}
+                    running={!failureMetaText && toolWorkEntryStatus(workEntry) === "running"}
+                  />
                   {failureMetaText ? (
                     <span className="text-destructive" data-tool-failure-meta="true">
                       {" "}
