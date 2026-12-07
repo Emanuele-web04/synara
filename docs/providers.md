@@ -261,6 +261,10 @@ only the first four available selected accounts appear in the rail.
 Usage checks follow each account's configured credentials; unassigned thread telemetry and
 provider-wide local totals are not used as a fallback for an individual account.
 
+Codex usage is read through the installed Codex CLI (`codex app-server`, `account/read` and
+`account/rateLimits/read`). The CLI loads and refreshes its own login; Synara only checks
+whether a login exists and never sends, refreshes or rewrites Codex tokens.
+
 ## Keep Synara responsive
 
 Settings → Agent providers → **Keep Synara responsive** is enabled by default in Stable and Beta.
