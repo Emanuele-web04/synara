@@ -12,6 +12,7 @@ import { APP_VERSION } from "../branding";
 import { RouteInsetSurface } from "../components/RouteInsetSurface";
 import ReleaseHistoryDialog from "../components/ReleaseHistoryDialog";
 import { SidebarHeaderNavigationControls } from "../components/SidebarHeaderNavigationControls";
+import { useHasFullWidthShellTopBar } from "../components/shellTopBarContext";
 import {
   CHAT_SURFACE_HEADER_HEIGHT_CLASS,
   CHAT_SURFACE_HEADER_PADDING_X_CLASS,
@@ -128,6 +129,7 @@ function SettingsRouteView() {
   const desktopTopBarTrafficLightGutterClassName = useDesktopTopBarTrafficLightGutterClassName();
   const [releaseHistoryOpen, setReleaseHistoryOpen] = useState(false);
 
+  const hasFullWidthTopBar = useHasFullWidthShellTopBar();
   const { changedSettingLabels, restoreDefaults, resetEpoch } = useSettingsRestoreDefaults({
     settings,
     defaults,
@@ -222,18 +224,20 @@ function SettingsRouteView() {
           content (hence absolute, not a layout-occupying header row). The strip stays a
           drag-region so the Windows frameless window can be moved by its top edge; the
           caption buttons themselves are a separate fixed cluster (see root route). */}
-        <div
-          className={cn(
-            "drag-region absolute inset-x-0 top-0 z-10 flex items-center",
-            CHAT_SURFACE_HEADER_PADDING_X_CLASS,
-            CHAT_SURFACE_HEADER_HEIGHT_CLASS,
-            desktopTopBarTrafficLightGutterClassName,
-          )}
-        >
-          <div className="pointer-events-auto">
-            <SidebarHeaderNavigationControls />
+        {hasFullWidthTopBar ? null : (
+          <div
+            className={cn(
+              "drag-region absolute inset-x-0 top-0 z-10 flex items-center",
+              CHAT_SURFACE_HEADER_PADDING_X_CLASS,
+              CHAT_SURFACE_HEADER_HEIGHT_CLASS,
+              desktopTopBarTrafficLightGutterClassName,
+            )}
+          >
+            <div className="pointer-events-auto">
+              <SidebarHeaderNavigationControls />
+            </div>
           </div>
-        </div>
+        )}
         <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
           <div ref={contentScrollRef} className="flex-1 overflow-y-auto">
             <div

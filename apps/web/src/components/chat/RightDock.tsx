@@ -31,6 +31,7 @@ import type {
   RightDockThreadState,
 } from "~/rightDockStore.logic";
 import { resolveActivePane } from "~/rightDockStore.logic";
+import { useHasFullWidthShellTopBar } from "../shellTopBarContext";
 import { Button } from "../ui/button";
 import { IconButton } from "../ui/icon-button";
 import { Menu, MenuItem, MenuTrigger } from "../ui/menu";
@@ -192,6 +193,7 @@ export function RightDock(props: RightDockProps) {
   // maximized dock spans the chat column and reaches the window's left edge once the
   // left sidebar is collapsed, where its tabs would sit under the macOS traffic lights.
   const desktopTopBarTrafficLightGutterClassName = useDesktopTopBarTrafficLightGutterClassName();
+  const hasFullWidthTopBar = useHasFullWidthShellTopBar();
 
   const keepMountedPaneIds = useKeepMountedPaneIds(props.state.panes, activePane);
   // Measure the shell for the initial width; a saved resize takes precedence on
@@ -371,6 +373,7 @@ export function RightDock(props: RightDockProps) {
           <div
             className={cn(
               CHAT_SURFACE_HEADER_ROW_CLASS_NAME,
+              hasFullWidthTopBar && "h-9",
               "gap-1 px-1.5 [-webkit-app-region:no-drag]",
               desktopTopBarWindowControlsGutterClassName,
               maximized && desktopTopBarTrafficLightGutterClassName,

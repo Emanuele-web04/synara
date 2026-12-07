@@ -317,6 +317,7 @@ import { PullRequestThreadDialog } from "./PullRequestThreadDialog";
 import { RenameThreadDialog } from "./RenameThreadDialog";
 import { hasUnseenSnoozeReturn, resolveThreadProjectLabel } from "./Sidebar.logic";
 import { SidebarHeaderNavigationControls } from "./SidebarHeaderNavigationControls";
+import { useShellTopBar } from "./shellTopBarContext";
 import { SynaraLogo } from "@synara/profile-ui/logo";
 import { EmptyChatBackdrop } from "./chat/EmptyChatBackdrop";
 import { SponsorLandingBanner } from "./SponsorLandingBanner";
@@ -695,6 +696,12 @@ export default function ChatView({
   const setStoreThreadError = useStore((store) => store.setError);
   const setStoreThreadWorkspace = useStore((store) => store.setThreadWorkspace);
   const { settings, updateSettings } = useAppSettings();
+  const {
+    hasFullWidthTopBar,
+    closeActiveThreadTabRef: shellCloseActiveThreadTabRef,
+    renameActiveThreadRef: shellRenameActiveThreadRef,
+  } = useShellTopBar();
+  const isMobileViewport = useIsMobile();
   const newChatDefault = useNewChatDefault(settings);
   const assistantDeliveryMode = resolveAssistantDeliveryMode(settings);
   const desktopTopBarTrafficLightGutterClassName = useDesktopTopBarTrafficLightGutterClassName();
@@ -729,6 +736,10 @@ export default function ChatView({
     gitCreateDetachedWorktreeMutationOptions({ queryClient }),
   );
   const isEditorRail = presentationMode === "editor";
+  // Open-thread tabs belong to the single chat on desktop; split panes, the editor rail,
+  // phone-width headers, and users who turned tabs off keep the plain thread title.
+  const showOpenThreadTabs =
+    settings.showOpenThreadTabs && !isMobileViewport && surfaceMode === "single" && !isEditorRail;
   const environmentEnabled = !isEditorRail && !hideHeader;
   const isInactiveSplitPane = surfaceMode === "split" && !isFocusedPane;
   const {
@@ -1292,6 +1303,16 @@ export default function ChatView({
   const studioWorkspaceRoot = useWorkspacePathsStore((state) => state.studioWorkspaceRoot);
   const groupsWorkspaceRoot = useWorkspacePathsStore((state) => state.groupsWorkspaceRoot);
   const [renameDialogOpen, setRenameDialogOpen] = useState(false);
+  const openRenameDialog = useStableCallback(() => setRenameDialogOpen(true));
+  useEffect(() => {
+    if (!hasFullWidthTopBar || !showOpenThreadTabs) return;
+    shellRenameActiveThreadRef.current = openRenameDialog;
+    return () => {
+      if (shellRenameActiveThreadRef.current === openRenameDialog) {
+        shellRenameActiveThreadRef.current = null;
+      }
+    };
+  }, [hasFullWidthTopBar, openRenameDialog, shellRenameActiveThreadRef, showOpenThreadTabs]);
   const isHomeChatContainer = isHomeChatContainerProject(activeProject, {
     homeDir,
     chatWorkspaceRoot,
@@ -3346,7 +3367,6 @@ export default function ChatView({
   // The terminal's panel toggle mirrors the right dock's collapse control: it shows
   // or hides the side panel only when this thread already has a pane to show.
   const rightDockOpen = useRightDockStore((store) => selectRightDockState(threadId)(store).open);
-  const isMobileViewport = useIsMobile();
   const [mainContentElement, setMainContentElement] = useState<HTMLDivElement | null>(null);
   const [isNarrowChatColumn, setIsNarrowChatColumn] = useState(false);
   // A sidebar slide changes width every frame. Remember only the docking threshold.
@@ -4255,6 +4275,10 @@ export default function ChatView({
   // false return leaves the chord for the native window-close role.
   const closeActiveThreadTabRef = useRef<(() => boolean) | null>(null);
   const onCloseActiveThreadTab = useStableCallback(() => {
+    if (hasFullWidthTopBar) {
+      if (!showOpenThreadTabs) return false;
+      return shellCloseActiveThreadTabRef.current?.() ?? false;
+    }
     return closeActiveThreadTabRef.current?.() ?? false;
   });
   const onCloseDockTerminalPane = useStableCallback((paneId: string) => {
@@ -5946,10 +5970,7 @@ export default function ChatView({
     );
   }
 
-  // Open-thread tabs belong to the single chat on desktop; split panes, the editor rail,
-  // phone-width headers, and users who turned tabs off keep the plain thread title.
-  const showOpenThreadTabs =
-    settings.showOpenThreadTabs && !isMobileViewport && surfaceMode === "single" && !isEditorRail;
+  const showInlineOpenThreadTabs = showOpenThreadTabs && !hasFullWidthTopBar;
 
   const activeThreadDisplayTitle = resolveActiveThreadTitle({
     title: isCoordinatorConversation
@@ -7014,7 +7035,7 @@ export default function ChatView({
           CHAT_SURFACE_HEADER_DIVIDER_CLASS_NAME,
           !isEditorRail && CHAT_SURFACE_HEADER_PADDING_X_CLASS,
           "flex items-center",
-          isEditorRail ? "h-10" : CHAT_SURFACE_HEADER_HEIGHT_CLASS,
+          isEditorRail ? "h-10" : hasFullWidthTopBar ? "h-9" : CHAT_SURFACE_HEADER_HEIGHT_CLASS,
           isDesktopPresentation && "drag-region",
           // The editor-rail chat header sits in the editor's second row (inside the
           // right-side chat pane), not flush against the window edges — the editor's
@@ -7033,7 +7054,7 @@ export default function ChatView({
           projectCrumb={
             // Only the plain title row (tabs off) names the project. The editor rail already
             // sits inside it, and chats outside a project (home chats, groups) have none.
-            !showOpenThreadTabs &&
+            !showInlineOpenThreadTabs &&
             !isEditorRail &&
             !isContainerLandingProject &&
             activeProject?.kind === "project"
@@ -7048,7 +7069,7 @@ export default function ChatView({
           {...(isEditorRail
             ? { className: cn(CHAT_SURFACE_HEADER_PADDING_X_CLASS, "h-full") }
             : {})}
-          {...(showOpenThreadTabs
+          {...(showInlineOpenThreadTabs
             ? {
                 threadTabs: (
                   <OpenThreadTabStrip

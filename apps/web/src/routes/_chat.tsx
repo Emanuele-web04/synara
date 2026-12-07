@@ -10,9 +10,15 @@ import {
   WorkspaceFrameNavigation,
   useWorkspaceSidebarControls,
 } from "../components/hosts/WorkspacePanels";
-import type { ResolvedKeybindingsConfig } from "@synara/contracts";
+import { ThreadId, type ResolvedKeybindingsConfig } from "@synara/contracts";
 import { useQuery } from "@tanstack/react-query";
-import { Outlet, createFileRoute, useLocation, useNavigate } from "@tanstack/react-router";
+import {
+  Outlet,
+  createFileRoute,
+  useLocation,
+  useMatch,
+  useNavigate,
+} from "@tanstack/react-router";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChatShell } from "../components/ChatShell";
 
@@ -22,7 +28,7 @@ import {
   resolveAppNavigationState,
 } from "../appNavigation";
 import { AppRailSlotProvider } from "../components/AppRail";
-import { AppShellTopStrip } from "../components/AppShellTopStrip";
+import { AppShellFullWidthTopBar, AppShellTopStrip } from "../components/AppShellTopStrip";
 import { SidebarLeadingControlsDock } from "../components/SidebarHeaderNavigationControls";
 import { resolveSelectableProviderInstanceId, useAppSettings } from "../appSettings";
 import { RecentViewSwitcher } from "../components/RecentViewSwitcher";
@@ -37,6 +43,7 @@ import { useIsMobile } from "../hooks/useMediaQuery";
 import { useHandleNewGroupChat } from "../hooks/useHandleNewGroupChat";
 import { useTemporaryThreadLifecycle } from "../hooks/useTemporaryThreadLifecycle";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
+import { useStableCallback } from "../hooks/useStableCallback";
 import { useRecentViewSwitcher } from "../hooks/useRecentViewSwitcher";
 import { useLatestProjectStore } from "../latestProjectStore";
 import {
@@ -58,6 +65,8 @@ import {
   resolveShortcutCommand,
 } from "../keybindings";
 import { isModelPickerShortcutScopeActive } from "../components/chat/ComposerModelPicker.logic";
+import { useComposerDraftStore } from "../composerDraftStore";
+import { useCreateProjectDialogStore } from "../createProjectDialogStore";
 import { useStore } from "../store";
 import { createProjectLastActivityAtSelector } from "../storeSelectors";
 import { useSpacesUiStore } from "../spacesUiStore";
@@ -615,6 +624,14 @@ function ChatRouteGlobalShortcuts() {
 
 function ChatRouteLayout() {
   const workspaceSidebarControls = useWorkspaceSidebarControls();
+  const { settings } = useAppSettings();
+  const serverConfigQuery = useQuery(serverConfigQueryOptions());
+  const keybindings = serverConfigQuery.data?.keybindings ?? EMPTY_KEYBINDINGS;
+  const threadMatch = useMatch({ from: "/_chat/$threadId", shouldThrow: false });
+  const routeThreadIdParam = threadMatch?.params.threadId;
+  const activeRouteThreadId =
+    typeof routeThreadIdParam === "string" ? ThreadId.makeUnsafe(routeThreadIdParam) : null;
+  const { handleNewThread } = useHandleNewThread();
   const isEditorView = useLocation({
     select: (location) => (location.search as { view?: unknown }).view === "editor",
   });
@@ -628,6 +645,35 @@ function ChatRouteLayout() {
   const selectRailPanelItem = useRailShellStore((store) => store.selectPanelItem);
   const railHidesPanel = !railItemShowsPanel(railActiveItem);
   const resolvedSidebarOpen = isEditorView || railHidesPanel ? false : sidebarOpen;
+  const fullWidthTopBar = settings.showOpenThreadTabs && !isMobile;
+  const onNewThreadFromTopBar = useStableCallback(() => {
+    const state = useStore.getState();
+    if (!state.threadsHydrated) return;
+    const activeThreadProjectId = activeRouteThreadId
+      ? (state.sidebarThreadSummaryById[activeRouteThreadId]?.projectId ??
+        useComposerDraftStore.getState().draftThreadsByThreadId[activeRouteThreadId]?.projectId ??
+        null)
+      : null;
+    const spaceId = useSpacesUiStore.getState().activeSpaceId;
+    const projects = state.projects.filter(
+      (project) =>
+        (project.spaceId ?? null) === spaceId &&
+        isOrdinarySpaceProject(project, useWorkspacePathsStore.getState()),
+    );
+    const currentProjectId = projects.find((project) => project.id === activeThreadProjectId)?.id;
+    const targetProjectId =
+      currentProjectId ??
+      resolveLatestProjectTargetIdWithFallback(
+        projects,
+        useLatestProjectStore.getState().latestProjectId,
+        createProjectLastActivityAtSelector()(state),
+      );
+    if (!targetProjectId) {
+      useCreateProjectDialogStore.getState().setOpen(true);
+      return;
+    }
+    void handleNewThread(targetProjectId);
+  });
   // Toggling the panel open on a full-width route brings back the current panel item.
   const handleSidebarOpenChange = useCallback(
     (open: boolean) => {
@@ -667,8 +713,11 @@ function ChatRouteLayout() {
   // would have gotten inside <Sidebar> (otherwise dragging to resize stops working).
   // `data-sidebar-side` on the provider selects the seam geometry.
   const mainContentShell = (
-    <div ref={setRouteColumn} className="relative flex h-svh min-h-0 min-w-0 flex-1">
-      <div aria-hidden className="app-rail-header-divider" />
+    <div
+      ref={setRouteColumn}
+      className={cn("relative flex min-h-0 min-w-0 flex-1", fullWidthTopBar ? "h-full" : "h-svh")}
+    >
+      {fullWidthTopBar ? null : <div aria-hidden className="app-rail-header-divider" />}
       {isEditorView ? null : (
         <SidebarInstanceProvider side="left" resizable={THREAD_SIDEBAR_RESIZABLE}>
           <SidebarRail placement="content-seam" />
@@ -697,28 +746,52 @@ function ChatRouteLayout() {
   // the existing <Sidebar> offcanvas slide and resize run unchanged below the strip and are
   // clipped at the rail. The strip height reaches CSS as a variable (see index.css).
   return (
-    <ChatShell defaultOpen open={resolvedSidebarOpen} onOpenChange={handleSidebarOpenChange}>
+    <ChatShell
+      defaultOpen
+      open={resolvedSidebarOpen}
+      onOpenChange={handleSidebarOpenChange}
+      fullWidthTopBar={fullWidthTopBar}
+    >
       <ThreadRetentionMaintenanceToast />
       <ChatRouteGlobalShortcuts />
       <AppRailSlotProvider value={railSlot}>
-        <SidebarLeadingControlsDock routeColumn={routeColumn} railSlot={railSlot}>
-          {isMobile ? (
-            // Phones show the sidebar as a sheet that carries its own rail (see ThreadSidebar),
-            // so the shell keeps no left column.
-            sidebarElement
-          ) : (
-            <div className="flex min-h-0 shrink-0 flex-col">
-              <AppShellTopStrip />
-              <div className="flex min-h-0 flex-1">
+        {fullWidthTopBar ? (
+          <>
+            <AppShellFullWidthTopBar
+              activeThreadId={activeRouteThreadId}
+              keybindings={keybindings}
+              onNewThread={onNewThreadFromTopBar}
+            />
+            <div className="flex min-h-0 flex-1">
+              <div className="flex min-h-0 shrink-0">
                 <div ref={setRailSlot} className="flex shrink-0" />
                 <div className="app-rail-panel relative flex shrink-0 overflow-hidden [contain:paint]">
                   {sidebarElement}
                 </div>
               </div>
+              {mainContentShell}
             </div>
-          )}
-          {mainContentShell}
-        </SidebarLeadingControlsDock>
+          </>
+        ) : (
+          <SidebarLeadingControlsDock routeColumn={routeColumn} railSlot={railSlot}>
+            {isMobile ? (
+              // Phones show the sidebar as a sheet that carries its own rail (see ThreadSidebar),
+              // so the shell keeps no left column.
+              sidebarElement
+            ) : (
+              <div className="flex min-h-0 shrink-0 flex-col">
+                <AppShellTopStrip />
+                <div className="flex min-h-0 flex-1">
+                  <div ref={setRailSlot} className="flex shrink-0" />
+                  <div className="app-rail-panel relative flex shrink-0 overflow-hidden [contain:paint]">
+                    {sidebarElement}
+                  </div>
+                </div>
+              </div>
+            )}
+            {mainContentShell}
+          </SidebarLeadingControlsDock>
+        )}
       </AppRailSlotProvider>
     </ChatShell>
   );
