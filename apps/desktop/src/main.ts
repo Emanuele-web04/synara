@@ -3144,7 +3144,8 @@ function refreshMacIconCacheOnVersionChange(): void {
 // How often the bundle-swap watcher stats app.asar. A stat is cheap; the cost of
 // missing a swap is every subsequent asar read returning bytes from the wrong
 // file (invisible icons, corrupted lazy-loaded route chunks), so poll briskly.
-const BUNDLE_SWAP_POLL_INTERVAL_MS = 60_000;
+const FOCUSED_BUNDLE_SWAP_POLL_INTERVAL_MS = 15_000;
+const BACKGROUND_BUNDLE_SWAP_POLL_INTERVAL_MS = 60_000;
 
 let bundleSwapPollTimer: NodeJS.Timeout | null = null;
 let bundleSwapPromptOpen = false;
@@ -3253,9 +3254,27 @@ function startBundleSwapWatcher(): void {
       });
   };
 
-  bundleSwapPollTimer = setInterval(checkBundleSwap, BUNDLE_SWAP_POLL_INTERVAL_MS);
-  bundleSwapPollTimer.unref();
-  app.on("browser-window-focus", checkBundleSwap);
+  // Slow the stat only while unfocused. A window that stays focused will
+  // never receive another focus event to catch a replacement.
+  const scheduleBundleSwapCheck = (focused = BrowserWindow.getFocusedWindow() !== null) => {
+    if (bundleSwapPollTimer) clearTimeout(bundleSwapPollTimer);
+    bundleSwapPollTimer = setTimeout(
+      () => {
+        try {
+          checkBundleSwap();
+        } finally {
+          scheduleBundleSwapCheck();
+        }
+      },
+      focused ? FOCUSED_BUNDLE_SWAP_POLL_INTERVAL_MS : BACKGROUND_BUNDLE_SWAP_POLL_INTERVAL_MS,
+    );
+    bundleSwapPollTimer.unref();
+  };
+  scheduleBundleSwapCheck();
+  app.on("browser-window-focus", () => {
+    checkBundleSwap();
+    scheduleBundleSwapCheck(true);
+  });
 }
 
 function clearUpdatePollTimer(): void {

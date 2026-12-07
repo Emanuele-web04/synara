@@ -37,6 +37,28 @@ describe("runGatewayScanLoop", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("spaces no-work passes when more unrelated events arrive during every scan", () =>
+    Effect.gen(function* () {
+      const wake = yield* Queue.sliding<void>(1);
+      let passes = 0;
+      yield* runGatewayScanLoop({
+        wake,
+        pass: Effect.sync(() => {
+          passes += 1;
+          Queue.offerUnsafe(wake, undefined);
+          return false;
+        }),
+      }).pipe(Effect.forkScoped);
+      yield* Effect.yieldNow;
+      assert.equal(passes, 1);
+
+      for (let second = 1; second <= 5; second += 1) {
+        yield* TestClock.adjust("1 second");
+        assert.equal(passes, second + 1);
+      }
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("waits thirty seconds between passes once two passes found nothing", () =>
     Effect.gen(function* () {
       const { counter } = yield* startLoop(() => false);

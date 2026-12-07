@@ -153,8 +153,12 @@ export class ReliabilityReporter {
       this.pruneExpired();
       this.queue.push(record);
       if (this.queue.length > MAX_RECORDS) this.queue.splice(0, this.queue.length - MAX_RECORDS);
-      this.persist();
-      this.syncFlushTimer();
+      try {
+        this.persist();
+      } finally {
+        // A report still needs a retry when the spool write fails.
+        this.syncFlushTimer();
+      }
       if (this.started) void this.flush();
     } catch {
       // Reporting must not change the action being observed.

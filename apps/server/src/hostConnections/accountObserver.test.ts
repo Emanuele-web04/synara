@@ -5,6 +5,7 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { accountCredentialsPath } from "../accountAuth";
 import { observeControllerAccount } from "./accountObserver";
 import { HostConnectionRegistry } from "./registry";
 
@@ -25,12 +26,24 @@ afterEach(() => {
 });
 
 describe("observeControllerAccount", () => {
-  it("uses a 60s safety-net poll while fs.watch is healthy and falls back to 5s on watcher error", async () => {
+  it("invalidates old credentials promptly when the watcher misses a sign-out", async () => {
     vi.useFakeTimers();
     const baseDir = makeTempDir();
     const registry = new HostConnectionRegistry();
-    const invalidateSpy = vi.spyOn(registry, "invalidateAccount");
-
+    const credentialsPath = accountCredentialsPath(baseDir);
+    fs.writeFileSync(
+      credentialsPath,
+      JSON.stringify({
+        accountUrl: "https://accounts.example.test",
+        workosClientId: "client_fixture",
+        workosApiUrl: "https://api.workos.example.test",
+        userId: "user_old",
+        organizationId: "org_old",
+        accessToken: "fixture-access",
+        refreshToken: "fixture-refresh",
+      }),
+    );
+    // A watcher can lose an event without failing or closing.
     const fakeWatcher = Object.assign(new EventEmitter(), {
       close: vi.fn(),
     }) as unknown as fs.FSWatcher & EventEmitter;
@@ -38,21 +51,11 @@ describe("observeControllerAccount", () => {
 
     const stop = observeControllerAccount(registry, baseDir);
     try {
-      // Initial startup check (real async fs.promises read resolves on I/O tick)
-      await vi.waitFor(() => expect(invalidateSpy).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(registry.lifecycleGeneration).toBe(1));
 
-      // No 5s poll while fs.watch is healthy
-      await vi.advanceTimersByTimeAsync(55_000);
-      expect(invalidateSpy).toHaveBeenCalledTimes(1);
-
-      // Safety-net poll fires at 60s
+      fs.rmSync(credentialsPath);
       await vi.advanceTimersByTimeAsync(5_000);
-      await vi.waitFor(() => expect(invalidateSpy).toHaveBeenCalledTimes(2));
-
-      // Watcher error switches immediately to 5s fallback polling
-      fakeWatcher.emit("error", new Error("EMFILE"));
-      await vi.advanceTimersByTimeAsync(5_000);
-      await vi.waitFor(() => expect(invalidateSpy).toHaveBeenCalledTimes(3));
+      await vi.waitFor(() => expect(registry.lifecycleGeneration).toBe(2));
     } finally {
       stop();
     }

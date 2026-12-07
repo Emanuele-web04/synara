@@ -28,14 +28,13 @@ export const runGatewayScanLoop = <E, R>(input: {
       yield* Queue.clear(input.wake);
       const hadWork = yield* input.pass;
       idleStreak = hadWork ? 0 : Math.min(idleStreak + 1, GATEWAY_SCAN_IDLE_STREAK_THRESHOLD);
-      if (idleStreak < GATEWAY_SCAN_IDLE_STREAK_THRESHOLD) {
-        yield* Effect.sleep(GATEWAY_SCAN_ACTIVE_INTERVAL_MS);
-        continue;
-      }
-      const woke = yield* Effect.sleep(GATEWAY_SCAN_IDLE_INTERVAL_MS).pipe(
-        Effect.as(false),
-        Effect.raceFirst(Queue.take(input.wake).pipe(Effect.as(true))),
-      );
+      // A wake queued during the last scan must still respect the active cadence
+      // when two no-work passes have just moved this loop toward idle.
+      yield* Effect.sleep(GATEWAY_SCAN_ACTIVE_INTERVAL_MS);
+      if (idleStreak < GATEWAY_SCAN_IDLE_STREAK_THRESHOLD) continue;
+      const woke = yield* Effect.sleep(
+        GATEWAY_SCAN_IDLE_INTERVAL_MS - GATEWAY_SCAN_ACTIVE_INTERVAL_MS,
+      ).pipe(Effect.as(false), Effect.raceFirst(Queue.take(input.wake).pipe(Effect.as(true))));
       if (woke) idleStreak = 0;
     }
   });
