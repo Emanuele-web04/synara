@@ -72,28 +72,39 @@ export function pairedHandoffComputer(
 ): HandoffComputer | null {
   const { host } = session;
   const { executionScope: scope } = host;
-  const pairs = connections?.pairedHosts?.filter(
-    (pair) => pair.environmentId === scope.environmentId,
-  );
-  if (!accountMatches(scope, account) || pairs?.length !== 1 || pairs[0]?.hostId !== host.hostId) {
+  if (!connections || !accountMatches(scope, account)) return null;
+
+  // SSH and pinned TLS may both pair the same environment. Only the pairing
+  // owned by this frame can authorize its transfer or recover its receipt.
+  const pairings = connections.pairedHosts?.filter((pair) => pair.hostId === host.hostId);
+  if (!pairings?.length || pairings.some((pair) => pair.environmentId !== scope.environmentId)) {
     return null;
   }
-  if (requireOnline) {
-    const connected = connections?.connections.some(
-      (connection) =>
-        connection.hostId === host.hostId &&
-        connection.executionScope?.environmentId === scope.environmentId &&
-        connection.executionScope.channel === scope.channel &&
-        accountMatches(connection.executionScope, account) &&
-        (connection.state === "connected" || connection.state === "idle"),
-    );
-    if (
-      !connected ||
-      !session.summary?.remoteThreadHandoff ||
-      !readAvailableWorkspaceNavigation(session)
-    )
-      return null;
+
+  const hostConnections = connections.connections.filter(
+    (connection) => connection.hostId === host.hostId,
+  );
+  const connection = hostConnections[0];
+  if (
+    hostConnections.length > 1 ||
+    (connection &&
+      (connection.wsPath !== host.wsPath ||
+        (connection.environmentId !== undefined &&
+          connection.environmentId !== scope.environmentId) ||
+        connection.executionScope?.environmentId !== scope.environmentId ||
+        connection.executionScope.channel !== scope.channel ||
+        !accountMatches(connection.executionScope, account)))
+  ) {
+    return null;
   }
+  if (
+    requireOnline &&
+    ((connection?.state !== "connected" && connection?.state !== "idle") ||
+      !session.summary?.remoteThreadHandoff ||
+      !readAvailableWorkspaceNavigation(session))
+  )
+    return null;
+
   return {
     environmentId: EnvironmentId.makeUnsafe(scope.environmentId),
     label: host.hostName,

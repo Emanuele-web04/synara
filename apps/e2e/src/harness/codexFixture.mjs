@@ -68,8 +68,10 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     });
     const approval = inputText.includes("APPROVAL FIXTURE");
     const remoteMcp = inputText.includes("REMOTE MCP FIXTURE");
-    const handoffContinuation = inputText.includes("HANDOFF CONTINUATION FIXTURE");
-    const handoffSource = inputText.includes("HANDOFF SOURCE FIXTURE");
+    const handoffContinuation = inputText.includes(
+      "Pick up the parser work from the transferred checkout.",
+    );
+    const handoffSource = inputText.includes("Please finish the parser update.");
     if (handoffContinuation) {
       record({
         kind: "handoff-continuation",
@@ -81,10 +83,10 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     setTimeout(() => {
       notify("turn/started", { turn: { id: turnId, status: "inProgress", items: [] } });
       notify("item/started", { item: { type: "agentMessage", id: itemId, text: "" } });
-      notify("item/agentMessage/delta", {
-        itemId,
-        delta: "REMOTE STREAM STARTED",
-      });
+      const initialText = handoffSource
+        ? "The parser changes are staged. I left the newest edit in the working tree for the next pass."
+        : "REMOTE STREAM STARTED";
+      notify("item/agentMessage/delta", { itemId, delta: initialText });
       if (remoteMcp) {
         void (async () => {
           const plan = JSON.parse(
@@ -143,7 +145,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
         });
         return;
       }
-      let text = "REMOTE STREAM STARTED";
+      let text = initialText;
       let connectorGapRecorded = false;
       ticker = setInterval(() => {
         if (!connectorGapRecorded && fs.existsSync(path.join(root, "connector-gap-fixture"))) {
@@ -162,15 +164,13 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
         )
           return;
         clearInterval(ticker);
-        notify("item/agentMessage/delta", {
-          itemId,
-          delta: " — COMPLETED WHILE CONTROLLER WAS STOPPED",
-        });
+        const completion = handoffSource ? "" : " — COMPLETED WHILE CONTROLLER WAS STOPPED";
+        if (completion) notify("item/agentMessage/delta", { itemId, delta: completion });
         notify("item/completed", {
           item: {
             type: "agentMessage",
             id: itemId,
-            text: `${text} — COMPLETED WHILE CONTROLLER WAS STOPPED`,
+            text: `${text}${completion}`,
           },
         });
         notify("turn/completed", {

@@ -68,7 +68,7 @@ const descriptor = {
   capabilities: { remoteConnections: true, repositoryIdentity: true },
 } satisfies ExecutionEnvironmentDescriptor;
 
-it("retries the same scoped checkout copy after the acknowledgement is lost and the chat menu remounts", async () => {
+it("retries the same paired checkout across a lost acknowledgement and refuses a remapped host", async () => {
   await page.viewport(900, 600);
   const account = {
     state: "signed-in",
@@ -87,13 +87,24 @@ it("retries the same scoped checkout copy after the acknowledgement is lost and 
       channel: "dev",
     },
   } as const;
+  const sshHost = { ...host, hostId: "ssh:handoff-mini", wsPath: "/ws/remote/ssh%3Ahandoff-mini" };
   const connections = {
-    pairedHosts: [{ hostId: host.hostId, environmentId: host.executionScope.environmentId }],
+    pairedHosts: [sshHost, host].map(({ hostId, executionScope }) => ({
+      hostId,
+      environmentId: executionScope.environmentId,
+    })),
     connections: [
       {
         ...host,
         state: "connected",
         transport: "cloudflare",
+        startedAt: "2026-04-04T10:00:00.000Z",
+        credentialExpiresAt: "2026-04-04T10:10:00.000Z",
+      },
+      {
+        ...sshHost,
+        state: "connected",
+        transport: "ssh",
         startedAt: "2026-04-04T10:00:00.000Z",
         credentialExpiresAt: "2026-04-04T10:10:00.000Z",
       },
@@ -198,9 +209,10 @@ it("retries the same scoped checkout copy after the acknowledgement is lost and 
   });
   mock.listModels.mockResolvedValue({ models: [{ slug: "gpt-5.4", name: "GPT-5.4" }] });
   const requests: RemoteThreadHandoffInput[] = [];
+  let liveConnections: ListHostConnectionsResponse = connections;
   mock.request.mockImplementation(async (method: string, input: RemoteThreadHandoffInput) => {
     if (method === WS_METHODS.accountStatus) return account;
-    if (method === WS_METHODS.hostsListConnections) return connections;
+    if (method === WS_METHODS.hostsListConnections) return liveConnections;
     if (method !== WS_METHODS.remoteThreadHandoff) throw new Error(`Unexpected request ${method}`);
     requests.push(input);
     if (requests.length === 1) throw new Error("Connection interrupted before acknowledgement.");
@@ -273,6 +285,32 @@ it("retries the same scoped checkout copy after the acknowledgement is lost and 
     await mounted.unmount();
     mounted = await mount();
     await openMenu();
+    liveConnections = {
+      ...connections,
+      pairedHosts: [
+        ...connections.pairedHosts,
+        { hostId: host.hostId, environmentId: "different-computer" },
+      ],
+    };
+    await page.getByRole("button", { name: "Retry same handoff" }).click();
+    await expect.element(page.getByRole("status")).toHaveTextContent("Reconnect Mac mini");
+    expect(requests).toHaveLength(1);
+    await page.getByRole("button", { name: "Close", exact: true }).last().click();
+    liveConnections = {
+      ...connections,
+      connections: [
+        {
+          ...connections.connections[0]!,
+          executionScope: { ...host.executionScope, organizationId: "different-workspace" },
+        },
+        connections.connections[1]!,
+      ],
+    };
+    await openMenu();
+    await page.getByRole("button", { name: "Retry same handoff" }).click();
+    await expect.element(page.getByRole("status")).toHaveTextContent("Reconnect Mac mini");
+    expect(requests).toHaveLength(1);
+    liveConnections = connections;
     await page.getByRole("button", { name: "Retry same handoff" }).click();
     await expect.element(page.getByRole("button", { name: "Open destination chat" })).toBeVisible();
     expect(requests).toEqual([requests[0], requests[0]]);

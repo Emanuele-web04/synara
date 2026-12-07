@@ -112,7 +112,8 @@ export async function verifyRemoteThreadHandoff(input: {
   readonly remote: WorkspaceRpc;
   readonly controllerDir: string;
   readonly hostDir: string;
-  readonly captureDestination?: () => Promise<void>;
+  readonly openDestination: () => Promise<void>;
+  readonly sendContinuation: (prompt: string) => Promise<void>;
 }) {
   const { local, remote } = input;
   const repositories = await seedRepositories(input.controllerDir, input.hostDir);
@@ -173,19 +174,27 @@ export async function verifyRemoteThreadHandoff(input: {
       message: { messageId: randomUUID(), role: "user", text, attachments: [] },
       createdAt: new Date().toISOString(),
     });
-  const sourcePrompt = `HANDOFF SOURCE FIXTURE\n${"🙂".repeat(50_000)}`;
+  const prompt =
+    "Please finish the parser update. I staged the parser changes and left a separate draft edit for the next turn.";
+  // Use concise fixture copy for a PR screenshot. The ordinary run retains
+  // the large Unicode payload, and both runs transfer the full binary package.
+  const sourcePrompt =
+    process.env.SYNARA_E2E_HANDOFF_READABLE === "1" ? prompt : `${prompt}\n${"🙂".repeat(50_000)}`;
   await send(local, threadId, sourcePrompt, "full-access");
   const waitSettled = (rpc: WorkspaceRpc, id: string) =>
     expect
-      .poll(async () => {
-        const thread = await readThread(rpc, id);
-        return (
-          thread?.latestTurn?.state === "completed" &&
-          thread.session?.activeTurnId === null &&
-          thread.session.status === "ready"
-        );
-      })
-      .toBe(true);
+      .poll(
+        async () => {
+          const thread = await readThread(rpc, id);
+          return {
+            turn: thread?.latestTurn?.state,
+            session: thread?.session?.status,
+            activeTurn: thread?.session?.activeTurnId,
+          };
+        },
+        { timeout: 15_000 },
+      )
+      .toEqual({ turn: "completed", session: "ready", activeTurn: null });
   await waitSettled(local, threadId);
   const source = await readThread(local, threadId);
   const request = Schema.decodeUnknownSync(RemoteThreadHandoffInput)({
@@ -241,7 +250,7 @@ export async function verifyRemoteThreadHandoff(input: {
     runtimeMode: "full-access",
     messages: source?.messages,
   });
-  await input.captureDestination?.();
+  await input.openDestination();
 
   // Resolve the original lost reply using only the destination's durable state.
   await local.request("orchestration.dispatchCommand", {
@@ -264,7 +273,7 @@ export async function verifyRemoteThreadHandoff(input: {
     }),
   ).rejects.toThrow("already used with different arguments");
 
-  await send(remote, destinationThreadId, "HANDOFF CONTINUATION FIXTURE", "approval-required");
+  await input.sendContinuation("Pick up the parser work from the transferred checkout.");
   await waitSettled(remote, destinationThreadId);
   expect((await readThread(remote, destinationThreadId))?.handoff?.bootstrapStatus).toBe(
     "completed",

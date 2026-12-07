@@ -105,8 +105,8 @@ function WorkspaceRowMenu({
   onClose,
   items,
   children,
-  hasSubmenu = Boolean(children),
-  wide = false,
+  hasSubmenu,
+  wide,
 }: {
   menu: WorkspaceMenuState | null;
   children?: ReactNode;
@@ -121,7 +121,7 @@ function WorkspaceRowMenu({
   return (
     <Menu
       open
-      keepOpenOnSubmenuInteraction={hasSubmenu}
+      keepOpenOnSubmenuInteraction={hasSubmenu ?? Boolean(children)}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
