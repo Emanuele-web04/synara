@@ -104,23 +104,24 @@ function UserBubble({
   // thread.css sets the bubble's text at the chat size on the bubbles' compact leading.
   const lineHeightPx = getAppTypographyScale(settings.chatFontSizePx).chatPx * 1.38;
   const words = reply?.body ?? message.text;
+  // The chat's own user bubble: a capsule on one line, squircle corners once it wraps, and
+  // Show more past twelve lines; only its fill is the bot's color.
   const bubble = words.trim() ? (
-    <div
-      className={tint ? "bubble bubble--user bubble--tinted" : "bubble bubble--user"}
-      style={style}
+    <UserMessageCollapsibleText
+      bubble={{
+        className: tint ? "bubble bubble--user bubble--tinted" : "bubble bubble--user",
+        findDocumentId: message.id,
+        style,
+        header: reply ? <ReplyQuote reply={reply} who={quoteWho} /> : null,
+      }}
+      text={words}
+      expanded={expanded}
+      lineHeightPx={lineHeightPx}
+      toggleClassName="bubble__more"
+      onToggle={() => setExpanded((value) => !value)}
     >
-      {reply ? <ReplyQuote reply={reply} who={quoteWho} /> : null}
-      {/* A long message folds to twelve lines with Show more, as in every Synara chat. */}
-      <UserMessageCollapsibleText
-        text={words}
-        expanded={expanded}
-        lineHeightPx={lineHeightPx}
-        toggleClassName="bubble__more"
-        onToggle={() => setExpanded((value) => !value)}
-      >
-        <ChatText text={words} tone="user" />
-      </UserMessageCollapsibleText>
-    </div>
+      <ChatText text={words} tone="user" />
+    </UserMessageCollapsibleText>
   ) : null;
   if (images.length === 0) return bubble;
   return (

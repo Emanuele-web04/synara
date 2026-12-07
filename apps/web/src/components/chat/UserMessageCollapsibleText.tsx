@@ -42,7 +42,13 @@ export const UserMessageCollapsibleText = memo(function UserMessageCollapsibleTe
    * The chat's bubble around the text. Its corners follow the measured text: a capsule
    * while the message fits on one line, softer squircle corners once it wraps.
    */
-  bubble?: { className: string; findDocumentId: string };
+  bubble?: {
+    className: string;
+    findDocumentId: string;
+    style?: CSSProperties | undefined;
+    /** Drawn inside the bubble above the text (a SynBot reply's quote). */
+    header?: ReactNode;
+  };
   /** The toggle's look; the chat's muted link when unset. */
   toggleClassName?: string;
   toggleStyle?: CSSProperties;
@@ -126,7 +132,9 @@ export const UserMessageCollapsibleText = memo(function UserMessageCollapsibleTe
           : USER_MESSAGE_BUBBLE_RADIUS_CLASS_NAME,
       )}
       data-chat-find-document-id={props.bubble.findDocumentId}
+      style={props.bubble.style}
     >
+      {props.bubble.header}
       {body}
     </div>
   );

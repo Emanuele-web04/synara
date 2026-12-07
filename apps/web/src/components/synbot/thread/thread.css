@@ -496,17 +496,21 @@
 .hb .row--user {
   justify-content: flex-end;
 }
-/* Bubbles are capsules: the corner is half a one-line bubble's height, so a single line reads
+/* Bubbles: the bot's words on grey, the user's on the bot's color; a single line reads
    as a pill and longer messages as a softly rounded block. */
 .hb .bubble {
   min-width: 0;
   max-width: var(--hb-bubble-max);
   padding: var(--hb-bubble-pad) var(--hb-bubble-pad-x);
-  border-radius: calc(var(--hb-bubble-line) / 2 + var(--hb-bubble-pad));
   line-height: var(--hb-bubble-line);
   overflow-wrap: anywhere;
   user-select: text;
   -webkit-user-select: text;
+}
+/* The bot's bubble is a capsule (half a one-line bubble's height); the user's takes the chat's
+   own corners (UserMessageCollapsibleText: capsule on one line, squircle once it wraps). */
+.hb .bubble:not(.chat-user-message-bubble) {
+  border-radius: calc(var(--hb-bubble-line) / 2 + var(--hb-bubble-pad));
 }
 .hb .bubble--user {
   background: var(--hb-user-bubble);
