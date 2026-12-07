@@ -130,7 +130,7 @@ export function SignInOrbit(props: { readonly mail?: boolean }) {
           <span
             key={agent.kind}
             className={cn(
-              "absolute flex items-center justify-center rounded-full border border-foreground/10 bg-popover",
+              "absolute flex items-center justify-center rounded-full border border-border bg-popover",
               props.mail ? "opacity-35" : agent.quiet && "opacity-55",
             )}
             style={{

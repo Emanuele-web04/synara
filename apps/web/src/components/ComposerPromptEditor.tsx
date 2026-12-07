@@ -117,6 +117,9 @@ function terminalContextSignature(contexts: ReadonlyArray<TerminalContextDraft>)
     .join("\u001e");
 }
 
+// Shared fallback so an absent prop keeps one identity across renders (effect deps).
+const EMPTY_MENTION_REFERENCES: ReadonlyArray<ProviderMentionReference> = [];
+
 function mentionReferencesSignature(mentions: ReadonlyArray<ProviderMentionReference>): string {
   return mentions.map((mention) => `${mention.name}\u0000${mention.path}`).join("\u0001");
 }
@@ -506,6 +509,11 @@ export interface ComposerPromptEditorHandle {
   focus: () => void;
   focusAt: (cursor: number) => void;
   focusAtEnd: () => void;
+  /**
+   * Takes DOM focus with the caret at the end, without reporting a change.
+   * For callers inside a commit, where the draft may still be settling.
+   */
+  claimFocusAtEnd: () => void;
   isFocused: () => boolean;
   readSnapshot: () => {
     value: string;
@@ -963,7 +971,7 @@ function ComposerPromptEditorInner({
   onPaste,
   editorRef,
 }: ComposerPromptEditorInnerProps) {
-  const mentionReferences = mentionReferencesProp ?? [];
+  const mentionReferences = mentionReferencesProp ?? EMPTY_MENTION_REFERENCES;
   const [editor] = useLexicalComposerContext();
   const isEditable = useLexicalEditable();
   const onChangeRef = useRef(onChange);
@@ -1103,6 +1111,24 @@ function ComposerPromptEditorInner({
     [editor],
   );
 
+  const claimFocusAtEnd = useCallback(() => {
+    const rootElement = editor.getRootElement();
+    if (!rootElement) return;
+    const endCursor = collapseExpandedComposerCursor(
+      snapshotRef.current.value,
+      snapshotRef.current.value.length,
+    );
+    rootElement.focus();
+    // Same guard as a controlled update: the caret move must not surface as a user edit.
+    isApplyingControlledUpdateRef.current = true;
+    editor.update(() => {
+      $setSelectionAtComposerOffset(endCursor);
+    });
+    queueMicrotask(() => {
+      isApplyingControlledUpdateRef.current = false;
+    });
+  }, [editor]);
+
   const blurEditor = useCallback(() => {
     editor.getRootElement()?.blur();
   }, [editor]);
@@ -1172,10 +1198,11 @@ function ComposerPromptEditorInner({
           ),
         );
       },
+      claimFocusAtEnd,
       isFocused: isEditorFocused,
       readSnapshot,
     }),
-    [blurEditor, focusAt, isEditorFocused, readSnapshot],
+    [blurEditor, claimFocusAtEnd, focusAt, isEditorFocused, readSnapshot],
   );
 
   const handleEditorChange = useCallback((editorState: EditorState) => {

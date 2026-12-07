@@ -44,7 +44,7 @@ function Receipt(props: { readonly rows: readonly OnboardingReceiptRow[] }) {
             />
           ) : (
             <MinusIcon
-              className="size-3.5 shrink-0 text-muted-foreground/60"
+              className="size-3.5 shrink-0 text-[var(--color-text-foreground-tertiary)]"
               aria-label={t("onboarding:receiptSkipped")}
             />
           )}
@@ -129,7 +129,10 @@ export function ReadyStep(props: {
             <form onSubmit={submitPath} className="flex flex-wrap items-center gap-2 pt-1.5">
               <InputGroup className="h-10 w-[340px] max-w-full min-w-0 rounded-full sm:h-9">
                 <InputGroupAddon>
-                  <FolderIcon className="size-4 text-muted-foreground/70" aria-hidden />
+                  <FolderIcon
+                    className="size-4 text-[var(--color-text-foreground-tertiary)]"
+                    aria-hidden
+                  />
                 </InputGroupAddon>
                 <InputGroupInput
                   value={path}

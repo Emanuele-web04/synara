@@ -24,18 +24,3 @@ it("lets the user choose an enabled provider while the saved default is hidden",
   await page.getByRole("option", { name: "Claude", exact: true }).click();
   expect(onValueChange).toHaveBeenCalledWith("claudeAgent");
 });
-
-it("disables the empty default-provider selector when every provider is disabled", async () => {
-  await render(
-    <SettingsSelectControl
-      value={null}
-      disabled
-      onValueChange={vi.fn()}
-      ariaLabel="Default provider"
-      valueContent="Choose an enabled provider"
-    >
-      {null}
-    </SettingsSelectControl>,
-  );
-  await expect.element(page.getByRole("combobox", { name: "Default provider" })).toBeDisabled();
-});

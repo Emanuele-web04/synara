@@ -47,6 +47,7 @@ import {
   type ManagedAttachmentPrincipal,
 } from "../../managedAttachmentPrincipal.ts";
 import {
+  COMMAND_PRODUCED_NO_EVENTS,
   OrchestrationCommandAdmissionError,
   OrchestrationCommandIdentityCollisionError,
   OrchestrationCommandInvariantError,
@@ -634,7 +635,10 @@ const makeOrchestrationEngine = Effect.gen(function* () {
     model: OrchestrationReadModel,
     threadId: ThreadId,
   ): Effect.Effect<OrchestrationReadModel, OrchestrationDispatchError> =>
-    projectionSnapshotQuery.getThreadDetailById(threadId).pipe(
+    (command.type === "thread.fork.create" && command.importedMessages === "source-thread"
+      ? projectionSnapshotQuery.getThreadDetailForExportById(threadId)
+      : projectionSnapshotQuery.getThreadDetailById(threadId)
+    ).pipe(
       Effect.map((threadOption) =>
         Option.match(threadOption, {
           onNone: () => model,
@@ -1213,7 +1217,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             if (Option.isSome(cancellation)) {
               return yield* new OrchestrationCommandInvariantError({
                 commandType: command.type,
-                detail: "Command produced no events.",
+                detail: COMMAND_PRODUCED_NO_EVENTS,
               });
             }
           }
@@ -1349,7 +1353,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             if (lastSavedEvent === null) {
               return yield* new OrchestrationCommandInvariantError({
                 commandType: envelope.command.type,
-                detail: "Command produced no events.",
+                detail: COMMAND_PRODUCED_NO_EVENTS,
               });
             }
 
@@ -1766,13 +1770,15 @@ const makeOrchestrationEngine = Effect.gen(function* () {
     eventTypes,
     limit = Number.MAX_SAFE_INTEGER,
   ) =>
-    eventStore.readThreadEventsFromSequence(
-      threadId,
-      fromSequenceExclusive,
-      limit,
-      throughSequenceInclusive,
-      eventTypes,
-    );
+    fromSequenceExclusive >= throughSequenceInclusive
+      ? Stream.empty
+      : eventStore.readThreadEventsFromSequence(
+          threadId,
+          fromSequenceExclusive,
+          limit,
+          throughSequenceInclusive,
+          eventTypes,
+        );
   const getEventHighWaterSequence = eventStore.getHighWaterSequence();
   const getThreadTitleHighWaterSequence = (threadId: string) =>
     eventStore.getThreadTitleHighWaterSequence(threadId);

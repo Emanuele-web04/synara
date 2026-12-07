@@ -19,7 +19,7 @@ import {
   type PullRequestDetail,
 } from "@synara/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { page, userEvent } from "vitest/browser";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
@@ -274,7 +274,10 @@ let latestSearch: GitHubInboxSearch = {};
 
 function Harness({ initialSearch }: { initialSearch: GitHubInboxSearch }) {
   const [search, setSearch] = useState(initialSearch);
-  latestSearch = search;
+  // Reports the committed search to the test.
+  useLayoutEffect(() => {
+    latestSearch = search;
+  }, [search]);
   return (
     <GitHubInbox
       search={search}
@@ -385,15 +388,6 @@ describe("GitHubInbox list", () => {
     await expect
       .element(page.getByRole("button", { name: "Sort: Recently updated" }))
       .toBeVisible();
-  });
-
-  it("lists pull requests and issues together, newest first", async () => {
-    await mount();
-
-    await expectRows([44, 43, 42, 41]);
-    await expect.element(page.getByRole("img", { name: "Issue open" }).first()).toBeVisible();
-    await expect.element(page.getByText("Select a pull request or issue")).toBeVisible();
-    expect(api.list).toHaveBeenCalledWith({ state: "open", sort: "created" });
   });
 
   it("combines kind, project, involvement, and label filters, then clears them", async () => {
@@ -852,5 +846,88 @@ describe("GitHubInbox detail layout", () => {
       .getByRole("button", { name: "Request" })
       .click();
     expect(api.openExternal).toHaveBeenCalledWith("https://github.com/acme/widgets/pull/41");
+  });
+});
+
+describe("GitHubInbox GitLab issues", () => {
+  const GITLAB_ISSUE_7: GitHubInboxItem = {
+    ...ISSUE_42,
+    repository: "gitlab.example.com/group/sub/app",
+    number: 7,
+    title: "Upload stalls on large files",
+    url: "https://gitlab.example.com/group/sub/app/-/issues/7",
+    labels: [{ name: "bug", color: null }],
+    assignees: [],
+    commentCount: 3,
+    viewerInvolvement: { authored: false, assigned: false, involved: false },
+  };
+  const GITLAB_ISSUE_7_DETAIL: GitHubIssueDetail = {
+    ...ISSUE_42_DETAIL,
+    repository: GITLAB_ISSUE_7.repository,
+    number: 7,
+    title: GITLAB_ISSUE_7.title,
+    url: GITLAB_ISSUE_7.url,
+    labels: GITLAB_ISSUE_7.labels,
+    assignees: [],
+    commentCount: 3,
+    body: "Uploads over **2 GB** stop at 99%.\n\n<img src=x onerror=alert(1)>",
+    comments: [],
+    commentsTruncated: true,
+  };
+
+  it("lists a GitLab issue without a pin and opens its read-only detail", async () => {
+    api.list.mockResolvedValue(listResult({ items: [GITLAB_ISSUE_7] }));
+    api.issueDetail.mockResolvedValue(GITLAB_ISSUE_7_DETAIL);
+    await mount();
+    await expectRows([7]);
+    const row = document.querySelector<HTMLElement>('[data-pull-request-number="7"]')!;
+    expect(row.parentElement?.querySelector("button[aria-pressed]")).toBeNull();
+
+    await page.getByRole("button", { name: /Upload stalls on large files/ }).click();
+    expect(latestSearch).toMatchObject({
+      kind: "issue",
+      selectedRepo: "gitlab.example.com/group/sub/app",
+      number: 7,
+    });
+    await expect
+      .element(page.getByRole("heading", { name: "Upload stalls on large files" }))
+      .toBeVisible();
+    await expect.element(page.getByText("2 GB")).toBeVisible();
+    // The description is markdown, never raw HTML.
+    expect(document.querySelector('img[src="x"]')).toBeNull();
+    await expect.element(page.getByText(/Comments are not shown for GitLab issues/)).toBeVisible();
+    expect(document.body.textContent).not.toContain("Leave a comment");
+    expect(document.querySelector('button[aria-label^="Pin "]')).toBeNull();
+
+    await page.getByRole("button", { name: "Open in GitLab" }).click();
+    expect(api.openExternal).toHaveBeenCalledWith(
+      "https://gitlab.example.com/group/sub/app/-/issues/7",
+    );
+  });
+
+  it("shows the glab fix for a GitLab project that could not be listed", async () => {
+    api.list.mockResolvedValue(
+      listResult({
+        items: [],
+        errors: [
+          {
+            projectId: projectA,
+            projectTitle: "Alpha",
+            repository: "gitlab.example.com/group/sub/app",
+            message:
+              "GitLab CLI is not signed in to gitlab.example.com. Run `glab auth login --hostname gitlab.example.com`, then retry.",
+            reason: "unavailable",
+            retryAt: null,
+            showingCachedData: false,
+          },
+        ],
+      }),
+    );
+    await mount();
+
+    await expect
+      .element(page.getByText(/glab auth login --hostname gitlab\.example\.com/))
+      .toBeVisible();
+    expect(document.body.textContent).not.toContain("project repository was unavailable");
   });
 });

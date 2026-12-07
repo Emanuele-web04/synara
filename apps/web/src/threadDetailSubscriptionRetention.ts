@@ -16,25 +16,54 @@ const THREAD_DETAIL_RETENTION_EVICTION_MS = 15 * 60 * 1000;
 // This is a client-side memory cache, not a stream budget: concurrent server
 // subscriptions stay capped at `WS_STREAM_LIMITS.threadPerClient` by
 // `resolveThreadDetailSubscriptionLeaseIds`, so a larger cache never widens
-// admission. It must exceed everything that retains at once (sidebar prewarm
-// window + split-view threads + a parent's live subagent children), otherwise the
-// map sits permanently over capacity and evicts warm detail on every store write.
-export const MAX_CACHED_THREAD_DETAIL_SUBSCRIPTIONS = 32;
+// admission. Keep it large enough for sidebar prewarm + split-view + active
+// subagents while bounding idle background thread detail retention.
+export const MAX_CACHED_THREAD_DETAIL_SUBSCRIPTIONS = 12;
 
 type RetainedThreadEntry = {
   refCount: number;
+  speculativeOnly: boolean;
   lastAccessedAt: number;
+  lastAccessedSeq: number;
   evictionTimeout: ReturnType<typeof setTimeout> | null;
 };
 
 const retainedThreadEntries = new Map<ThreadId, RetainedThreadEntry>();
 const listeners = new Set<() => void>();
 const evictionListeners = new Set<(threadId: ThreadId) => void>();
+const visibleThreadListeners = new Set<() => void>();
 let cachedSnapshot: readonly ThreadId[] = [];
 let visibleThreadIds: ReadonlySet<ThreadId> = new Set();
+let nextAccessSeq = 0;
+
+function isThreadArchivedInStore(threadId: ThreadId): boolean {
+  const state = useStore.getState();
+  const sidebarThread = state.sidebarThreadSummaryById[threadId];
+  if (sidebarThread && sidebarThread.archivedAt != null) {
+    return true;
+  }
+  const threadShell = state.threadShellById?.[threadId];
+  return threadShell?.archivedAt != null;
+}
+
+export function isThreadDetailVisible(threadId: ThreadId): boolean {
+  return visibleThreadIds.has(threadId);
+}
+
+export function subscribeVisibleThreadDetailIds(listener: () => void): () => void {
+  visibleThreadListeners.add(listener);
+  return () => {
+    visibleThreadListeners.delete(listener);
+  };
+}
 
 function emitChange(): void {
-  cachedSnapshot = [...retainedThreadEntries.keys()];
+  // Emit in most-recently-accessed order (MRU) so the bounded live stream lease
+  // budget always favors the threads the user switched between most recently
+  // rather than the oldest entries still sitting in the 15-minute cache.
+  cachedSnapshot = [...retainedThreadEntries.entries()]
+    .toSorted((left, right) => right[1].lastAccessedSeq - left[1].lastAccessedSeq)
+    .map(([threadId]) => threadId);
   for (const listener of listeners) {
     listener();
   }
@@ -158,6 +187,13 @@ export function setVisibleThreadDetailIds(threadIds: readonly ThreadId[]): void 
     return;
   }
   visibleThreadIds = new Set(threadIds);
+  for (const listener of visibleThreadListeners) {
+    try {
+      listener();
+    } catch {
+      // Visibility listeners must not break retention bookkeeping.
+    }
+  }
   reconcileRetentionEntries();
 }
 
@@ -217,7 +253,11 @@ function evictIdleEntriesToCapacity(): void {
     .filter((entry): entry is [ThreadId, RetainedThreadEntry] =>
       shouldEvictEntry(entry[0], entry[1]),
     )
-    .toSorted((left, right) => left[1].lastAccessedAt - right[1].lastAccessedAt);
+    .toSorted(
+      (left, right) =>
+        left[1].lastAccessedAt - right[1].lastAccessedAt ||
+        left[1].lastAccessedSeq - right[1].lastAccessedSeq,
+    );
 
   let changed = false;
   for (const [threadId] of idleEntries) {
@@ -237,14 +277,23 @@ function evictIdleEntriesToCapacity(): void {
 }
 
 function reconcileRetentionEntries(): void {
-  for (const [threadId, entry] of retainedThreadEntries) {
+  let evictedAny = false;
+  for (const [threadId, entry] of [...retainedThreadEntries.entries()]) {
     if (shouldEvictEntry(threadId, entry)) {
+      if (isThreadArchivedInStore(threadId)) {
+        evictEntry(threadId, entry, { notify: false });
+        evictedAny = true;
+        continue;
+      }
       if (entry.evictionTimeout === null) {
         scheduleEviction(threadId, entry);
       }
     } else {
       clearEvictionTimeout(entry);
     }
+  }
+  if (evictedAny) {
+    emitChange();
   }
   evictIdleEntriesToCapacity();
 }
@@ -262,7 +311,10 @@ useStore.subscribe((current, previous) => {
   reconcileRetentionEntries();
 });
 
-export function retainThreadDetailSubscription(threadId: ThreadId): () => void {
+export function retainThreadDetailSubscription(
+  threadId: ThreadId,
+  options?: { readonly speculative?: boolean },
+): () => void {
   let released = false;
   const release = () => {
     if (released) return;
@@ -273,13 +325,22 @@ export function retainThreadDetailSubscription(threadId: ThreadId): () => void {
   if (existing) {
     clearEvictionTimeout(existing);
     existing.refCount += 1;
+    if (!options?.speculative) existing.speculativeOnly = false;
     existing.lastAccessedAt = Date.now();
+    existing.lastAccessedSeq = nextAccessSeq += 1;
+    // Promote re-accessed threads to the front of the MRU snapshot so they
+    // reclaim a live stream lease ahead of stale idle entries.
+    if (cachedSnapshot[0] !== threadId) {
+      emitChange();
+    }
     return release;
   }
 
   retainedThreadEntries.set(threadId, {
     refCount: 1,
+    speculativeOnly: options?.speculative === true,
     lastAccessedAt: Date.now(),
+    lastAccessedSeq: (nextAccessSeq += 1),
     evictionTimeout: null,
   });
   emitChange();
@@ -300,6 +361,12 @@ export function releaseThreadDetailSubscription(threadId: ThreadId): void {
     return;
   }
 
+  // Replacing a cold prewarm releases the stream budget immediately unless
+  // the user actually opened the thread or it now owns live work.
+  if (entry.speculativeOnly && shouldEvictEntry(threadId, entry)) {
+    evictEntry(threadId, entry);
+    return;
+  }
   scheduleEviction(threadId, entry);
   evictIdleEntriesToCapacity();
 }
@@ -387,5 +454,6 @@ export function resetRetainedThreadDetailSubscriptionsForTests(): void {
   }
   retainedThreadEntries.clear();
   visibleThreadIds = new Set();
+  nextAccessSeq = 0;
   emitChange();
 }

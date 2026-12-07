@@ -36,11 +36,18 @@ import {
   ProjectId,
   ThreadId,
   type AutomationRun,
+  WS_GITHUB_PROJECT_PROVISIONING_CAPABILITY,
+  WS_FILESYSTEM_CREATE_FOLDER_CAPABILITY,
 } from "@synara/contracts";
 import { appHistory } from "../../appNavigation";
 import { useHandleNewChat } from "../../hooks/useHandleNewChat";
 import { resolveNewChatDefault, useAppSettings } from "../../appSettings";
-import { ensureNativeApi } from "../../nativeApi";
+import {
+  ensureNativeApi,
+  onNativeApiServerCapabilitiesChange,
+  readNativeApiServerCapability,
+} from "../../nativeApi";
+import { provisionGitHubProjectOnHost } from "../../lib/hosts/githubProjectCreation";
 import { createOrRecoverProjectFromPath } from "../../lib/projectCreation";
 import { deleteProjectFromClient } from "../../lib/projectDelete";
 import { readExecutionContext } from "../../lib/hosts/executionContext";
@@ -92,6 +99,35 @@ import { useWorkspacePathsStore } from "../../workspacePathsStore";
 import { useTerminalStateStore } from "../../terminalStateStore";
 import { useSidebar } from "../ui/sidebar";
 import { modelPickerShortcutRowIndex } from "../chat/ComposerModelPicker.logic";
+import { t } from "~/i18n";
+
+/**
+ * Sends a project pin change while it is marked pending. A failed write restores the
+ * local pin to the server's value and rethrows; the pending mark clears either way.
+ */
+async function persistProjectPin(
+  projectId: ProjectId,
+  isPinned: boolean,
+  pins: ReturnType<typeof usePinnedProjectsStore.getState>,
+  pending: Map<ProjectId, boolean>,
+): Promise<void> {
+  pending.set(projectId, isPinned);
+  try {
+    await ensureNativeApi().orchestration.dispatchCommand({
+      type: "project.meta.update",
+      commandId: newCommandId(),
+      projectId,
+      isPinned,
+    });
+  } catch (error) {
+    if (useStore.getState().projects.find((project) => project.id === projectId)?.isPinned === true)
+      pins.pinProject(projectId);
+    else pins.unpinProject(projectId);
+    throw error;
+  } finally {
+    pending.delete(projectId);
+  }
+}
 
 function hasUnsentProjectDraft(projectId: ProjectId): boolean {
   const drafts = useComposerDraftStore.getState();
@@ -132,7 +168,6 @@ function WorkspacePanel({
     select: (config) => config.keybindings,
   });
   const keybindingsRef = useRef(keybindingsQuery.data);
-  keybindingsRef.current = keybindingsQuery.data;
   const keybindingsListeners = useRef(new Set<() => void>());
   const keybindingsBridge = useMemo(
     () => ({
@@ -147,6 +182,7 @@ function WorkspacePanel({
     [],
   );
   useLayoutEffect(() => {
+    keybindingsRef.current = keybindingsQuery.data;
     for (const listener of keybindingsListeners.current) listener();
   }, [keybindingsQuery.data]);
   const sidebar = useSidebar();
@@ -389,7 +425,9 @@ export function WorkspacePanels() {
   }, [controller, account.data, connections.data, connections.dataUpdatedAt]);
   const { handleNewChat } = useHandleNewChat();
   const localChatRef = useRef(handleNewChat);
-  localChatRef.current = handleNewChat;
+  useLayoutEffect(() => {
+    localChatRef.current = handleNewChat;
+  });
   const newLocalChat = useCallback(async () => {
     const result = await localChatRef.current();
     if (!result.ok) throw new Error(result.error);
@@ -417,9 +455,25 @@ export function WorkspacePanels() {
   });
 }
 
+const readGitHubProvisioningCapability = () =>
+  readNativeApiServerCapability(WS_GITHUB_PROJECT_PROVISIONING_CAPABILITY);
+const readServerGitHubProvisioningCapability = () => false;
+const readFolderCreationCapability = () =>
+  readNativeApiServerCapability(WS_FILESYSTEM_CREATE_FOLDER_CAPABILITY);
+
 /** Runs inside the host's own router, stores, query client, event router, and transport. */
 export function WorkspaceFrameNavigation() {
   const frame = readWorkspaceFrame();
+  const githubProvisioningAvailable = useSyncExternalStore(
+    onNativeApiServerCapabilitiesChange,
+    readGitHubProvisioningCapability,
+    readServerGitHubProvisioningCapability,
+  );
+  const folderCreationAvailable = useSyncExternalStore(
+    onNativeApiServerCapabilitiesChange,
+    readFolderCreationCapability,
+    readServerGitHubProvisioningCapability,
+  );
   const { data: automationData } = useAutomationList();
   const automations = useMemo(() => {
     const latestRuns = new Map<string, AutomationRun>();
@@ -491,7 +545,6 @@ export function WorkspaceFrameNavigation() {
     threadsHydrated: hydrated,
   });
   const threadActionsRef = useRef(threadActions);
-  threadActionsRef.current = threadActions;
   const projectPinPending = useRef(new Map<ProjectId, boolean>());
   const persistedProjectPins = usePinnedProjectsStore((store) => store.pinnedProjectIds);
   const pinnedProjectIds = useMemo(
@@ -512,15 +565,19 @@ export function WorkspaceFrameNavigation() {
         );
   }, [hydrated, projects]);
   const homeChatRef = useRef(handleNewChat);
-  homeChatRef.current = handleNewChat;
   const settingsRef = useRef(settings);
-  settingsRef.current = settings;
   const newChatRef = useRef(newChat);
-  newChatRef.current = newChat;
   const projectAdditionLockRef = useRef(false);
   const [state, setState] = useState<WsTransportState>("connecting");
   const stateRef = useRef(state);
-  stateRef.current = state;
+  // Latest values for the frame's bridge callbacks, published after each commit.
+  useLayoutEffect(() => {
+    threadActionsRef.current = threadActions;
+    homeChatRef.current = handleNewChat;
+    settingsRef.current = settings;
+    newChatRef.current = newChat;
+    stateRef.current = state;
+  });
   useEffect(() => addWsTransportStateListener(setState, { replayCurrent: true }), []);
   useEffect(() => {
     if (!frame || !hydrated) return;
@@ -580,25 +637,7 @@ export function WorkspaceFrameNavigation() {
           if (isPinned && !pins.pinProject(projectId))
             throw new Error(`You can pin up to ${MAX_PINNED_PROJECTS} projects.`);
           if (!isPinned) pins.unpinProject(projectId);
-          projectPinPending.current.set(projectId, isPinned);
-          try {
-            await ensureNativeApi().orchestration.dispatchCommand({
-              type: "project.meta.update",
-              commandId: newCommandId(),
-              projectId,
-              isPinned,
-            });
-          } catch (error) {
-            if (
-              useStore.getState().projects.find((project) => project.id === projectId)?.isPinned ===
-              true
-            )
-              pins.pinProject(projectId);
-            else pins.unpinProject(projectId);
-            throw error;
-          } finally {
-            projectPinPending.current.delete(projectId);
-          }
+          await persistProjectPin(projectId, isPinned, pins, projectPinPending.current);
         },
       };
       return owner;
@@ -664,6 +703,14 @@ export function WorkspaceFrameNavigation() {
       navigate: (next) => {
         if (isWorkspacePath(next) && next !== appHistory.location.href) appHistory.replace(next);
       },
+      ...(folderCreationAvailable
+        ? ({
+            createFolder: (input) => {
+              if (!available()) throw new Error(t("workspace:createFolderComputerUnavailable"));
+              return ensureNativeApi().filesystem.createFolder(input);
+            },
+          } satisfies Pick<WorkspaceNavigation, "createFolder">)
+        : {}),
       browseFolders: (input) => ensureNativeApi().filesystem.browse(input),
       createProject: (input) =>
         runExclusiveProjectAddition(projectAdditionLockRef, async () => {
@@ -687,6 +734,22 @@ export function WorkspaceFrameNavigation() {
             );
           return { projectId: result.projectId, path: `/${id}` };
         }),
+      ...(githubProvisioningAvailable
+        ? ({
+            cloneGitHubProject: (input, options) =>
+              runExclusiveProjectAddition(projectAdditionLockRef, () =>
+                provisionGitHubProjectOnHost({
+                  api: ensureNativeApi(),
+                  input,
+                  ...options,
+                  available,
+                  syncSnapshot: (snapshot) => useStore.getState().syncServerShellSnapshot(snapshot),
+                  openProject: (projectId, signal) =>
+                    navigation.openProject(projectId, { signal, deferNavigation: true }),
+                }),
+              ),
+          } satisfies Pick<WorkspaceNavigation, "cloneGitHubProject">)
+        : {}),
       newChat: async (projectId) => {
         if (!projectId) {
           const result = await homeChatRef.current();
@@ -706,7 +769,9 @@ export function WorkspaceFrameNavigation() {
         actions();
         openWorkspaceTerminal();
       },
-      openProject: async (projectId) => {
+      openProject: async (projectId, options) => {
+        options?.signal.throwIfAborted();
+        if (!available()) throw new Error(t("git:cloneConnectionChanged"));
         const store = useStore.getState();
         if (!store.projects.some((project) => project.id === projectId))
           throw new Error("This checkout is no longer available on this computer.");
@@ -716,7 +781,8 @@ export function WorkspaceFrameNavigation() {
             (b.updatedAt ?? b.createdAt).localeCompare(a.updatedAt ?? a.createdAt),
           )[0];
         if (thread) return `/${thread.id}`;
-        const id = await newChatRef.current(ProjectId.makeUnsafe(projectId));
+        const id = await newChatRef.current(ProjectId.makeUnsafe(projectId), undefined, options);
+        options?.signal.throwIfAborted();
         if (!id) throw new Error("This project is not ready.");
         return `/${id}`;
       },
@@ -724,7 +790,7 @@ export function WorkspaceFrameNavigation() {
     };
     frame.ready(navigation);
     return () => frame.ready(null);
-  }, [frame, hydrated]);
+  }, [folderCreationAvailable, frame, githubProvisioningAvailable, hydrated]);
   useEffect(() => {
     if (!frame || !hydrated) return;
     const allThreads = Object.values(shell ?? {});
@@ -750,6 +816,7 @@ export function WorkspaceFrameNavigation() {
     const activeProjectId = threadId
       ? (shell[threadId]?.projectId ?? drafts[threadId]?.projectId)
       : undefined;
+    const pinnedProjectIdSet = new Set(pinnedProjectIds);
     frame.publish({
       ...(automations ? { automations } : {}),
       projects: projects.map((project) => ({
@@ -760,7 +827,7 @@ export function WorkspaceFrameNavigation() {
         ...(project.appearance !== undefined ? { appearance: project.appearance } : {}),
         createdAt: project.createdAt,
         updatedAt: project.updatedAt,
-        isPinned: pinnedProjectIds.includes(project.id),
+        isPinned: pinnedProjectIdSet.has(project.id),
         hasThreads: projectsWithThreads.has(project.id),
         section: isHomeChatContainerProject(project, paths)
           ? "chats"

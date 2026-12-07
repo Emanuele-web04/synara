@@ -7,7 +7,7 @@
 
 import { InlineVisualSpec } from "@synara/contracts";
 import { Schema } from "effect";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { getFormatLocale } from "~/i18n";
 
 const decodeSpec = Schema.decodeUnknownOption(Schema.fromJsonString(InlineVisualSpec));
@@ -19,12 +19,13 @@ export function decodeInlineVisualSpec(source: string): InlineVisualSpec | null 
 }
 
 const formatters = new Map<string, Intl.NumberFormat>();
+const DEFAULT_NUMBER_LOCALE = new Intl.NumberFormat().resolvedOptions().locale;
 function numberFormat(
   minimumFractionDigits: number,
   maximumFractionDigits: number,
   locale: string | undefined,
 ) {
-  const resolvedLocale = locale ?? new Intl.NumberFormat().resolvedOptions().locale;
+  const resolvedLocale = locale ?? DEFAULT_NUMBER_LOCALE;
   const key = `${resolvedLocale}:${minimumFractionDigits}:${maximumFractionDigits}`;
   let format = formatters.get(key);
   if (format === undefined) {
@@ -113,6 +114,14 @@ export function sortTableRows(
 const READER_STATE_MAX = 2_000;
 const readerState = new Map<string, unknown>();
 
+function rememberReaderState(key: string, value: unknown): void {
+  readerState.delete(key);
+  readerState.set(key, value);
+  while (readerState.size > READER_STATE_MAX) {
+    readerState.delete(readerState.keys().next().value!);
+  }
+}
+
 export function useInlineVisualState<T>(
   key: string,
   initial: T | (() => T),
@@ -124,17 +133,15 @@ export function useInlineVisualState<T>(
         ? (initial as () => T)()
         : initial,
   );
+  // Only `update` changes the value, so this tracks it exactly and keeps the updater pure.
+  const latestRef = useRef(value);
   const update = useCallback(
     (next: T | ((previous: T) => T)) => {
-      setValue((previous) => {
-        const resolved = typeof next === "function" ? (next as (previous: T) => T)(previous) : next;
-        readerState.delete(key);
-        readerState.set(key, resolved);
-        while (readerState.size > READER_STATE_MAX) {
-          readerState.delete(readerState.keys().next().value!);
-        }
-        return resolved;
-      });
+      const resolved =
+        typeof next === "function" ? (next as (previous: T) => T)(latestRef.current) : next;
+      latestRef.current = resolved;
+      rememberReaderState(key, resolved);
+      setValue(() => resolved);
     },
     [key],
   );

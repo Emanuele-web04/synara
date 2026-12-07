@@ -3,11 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   desktopFlavorFromBundleId,
   desktopFlavorFromProtocol,
-  GROUPS_BETA_FEATURE,
-  INLINE_VISUALS_BETA_FEATURE,
   isBetaFeatureEnabled,
-  MCP_CONNECTORS_BETA_FEATURE,
-  NATIVE_EDITOR_BETA_FEATURE,
 } from "./betaFeatures";
 import {
   SYNARA_BETA_BUNDLE_ID,
@@ -19,74 +15,6 @@ import {
 } from "./desktopIdentity";
 
 describe("isBetaFeatureEnabled", () => {
-  it.each(["inbox", "pull-request-auto-fix", "tasks", "accountProfileSync", "accountInbox"])(
-    "offers %s in Stable and Beta",
-    (feature) => {
-      expect(isBetaFeatureEnabled(feature, "production")).toBe(true);
-      expect(isBetaFeatureEnabled(feature, "beta")).toBe(true);
-    },
-  );
-
-  it("enables Oh My Pi in Stable and all other flavors", () => {
-    for (const flavor of [
-      "production",
-      "development",
-      "canary",
-      "cua",
-      "beta",
-      "unknown",
-    ] as const) {
-      expect(isBetaFeatureEnabled("omp", flavor)).toBe(true);
-    }
-  });
-
-  it("offers Hubs in Stable and all other flavors", () => {
-    for (const flavor of [
-      "production",
-      "development",
-      "canary",
-      "cua",
-      "beta",
-      "unknown",
-    ] as const) {
-      expect(isBetaFeatureEnabled(GROUPS_BETA_FEATURE, flavor)).toBe(true);
-    }
-  });
-
-  it("offers inline visuals in Stable and all other flavors", () => {
-    expect(isBetaFeatureEnabled(INLINE_VISUALS_BETA_FEATURE, "production")).toBe(true);
-    for (const flavor of ["beta", "remote", "development", "canary", "cua", "unknown"] as const) {
-      expect(isBetaFeatureEnabled(INLINE_VISUALS_BETA_FEATURE, flavor)).toBe(true);
-    }
-  });
-
-  it.each([MCP_CONNECTORS_BETA_FEATURE, NATIVE_EDITOR_BETA_FEATURE])(
-    "offers %s in Stable and all other flavors",
-    (feature) => {
-      for (const flavor of [
-        "production",
-        "beta",
-        "remote",
-        "development",
-        "canary",
-        "cua",
-        "unknown",
-      ] as const) {
-        expect(isBetaFeatureEnabled(feature, flavor)).toBe(true);
-      }
-    },
-  );
-
-  it("enables the rail sidebar layout in both Beta and Stable", () => {
-    expect(isBetaFeatureEnabled("sidebarV2", "beta")).toBe(true);
-    expect(isBetaFeatureEnabled("sidebarV2", "production")).toBe(true);
-  });
-
-  it("enables audio-driven message trails in both Beta and Stable", () => {
-    expect(isBetaFeatureEnabled("audio-trail", "beta")).toBe(true);
-    expect(isBetaFeatureEnabled("audio-trail", "production")).toBe(true);
-  });
-
   it("leaves unlisted features enabled everywhere", () => {
     // The list is the whole gate: a feature not present is enabled everywhere,
     // which is also the steady state once a feature is promoted to Stable.

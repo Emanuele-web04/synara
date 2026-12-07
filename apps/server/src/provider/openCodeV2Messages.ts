@@ -27,7 +27,12 @@ export interface OpenCodeExecutionStartedEvent {
 export type NormalizedOpenCodeEvent =
   | Event
   | OpenCodeExecutionEvent
-  | OpenCodeExecutionStartedEvent;
+  | OpenCodeExecutionStartedEvent
+  | {
+      readonly id: string;
+      readonly type: "synara.opencode.prompt.enqueued";
+      readonly properties: { readonly sessionID: string };
+    };
 export interface OpenCodeMessage {
   readonly info: Message;
   readonly parts: Part[];
@@ -345,6 +350,16 @@ export function createOpenCodeV2EventMapper(
       }
       case "session.inbox.enqueued": {
         const item = event.data.item;
+        if (item.type === "user") {
+          // A new prompt admits work before execution, including subagent follow-ups.
+          return [
+            {
+              id: event.id,
+              type: "synara.opencode.prompt.enqueued",
+              properties: { sessionID: event.data.sessionID },
+            },
+          ];
+        }
         if (item.type !== "synthetic") return [];
         const metadata = item.payload.metadata;
         if (metadata?.source !== "subagent" || typeof metadata.childID !== "string") return [];

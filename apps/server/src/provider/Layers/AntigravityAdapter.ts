@@ -9,6 +9,11 @@
  *
  * @module AntigravityAdapterLive
  */
+// @effect-diagnostics nodeBuiltinImport:off -- Effect FileSystem has no filesystem capacity API.
+import { mkdtemp, rm, statfs } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import {
   ApprovalRequestId,
   EventId,
@@ -56,6 +61,7 @@ import {
   type AgentGatewaySessionLease,
   withAgentGatewayTurnCancellation,
 } from "../../agentGateway/sessionLease.ts";
+import { buildProviderProcessEnv } from "../providerProcessEnv.ts";
 import { ServerConfig, type ServerConfigShape } from "../../config.ts";
 import {
   ProviderAdapterRequestError,
@@ -100,6 +106,7 @@ import {
 } from "../acp/AcpCoreRuntimeEvents.ts";
 import { makeAcpNativeLoggers } from "../acp/AcpNativeLogging.ts";
 import {
+  type AcpPlanUpdate,
   type AcpToolCallState,
   findSessionConfigOption,
   parsePermissionRequest,
@@ -126,9 +133,12 @@ import {
   readAntigravityAcpModels,
   readAntigravityConfigModels,
   resolveAntigravityAcpModelId,
+  antigravityUpdateStepsPlan,
+  isAntigravityUpdateStepsCall,
+  presentAntigravityToolCall,
   setAntigravityAcpModel,
-  withAntigravityToolSummary,
 } from "../acp/AntigravityAcpSupport.ts";
+import { readAntigravityEditedFile, withAntigravityEditDiff } from "../acp/AntigravityEditDiff.ts";
 import {
   type AntigravityChildWork,
   asAntigravitySubagentCall,
@@ -160,6 +170,12 @@ const PROVIDER = "antigravity" as const;
 const ANTIGRAVITY_ACP_REQUEST_TIMEOUT_MS = 30_000;
 const ANTIGRAVITY_STARTUP_CONFIG_MAX_WAIT_MS = 3_000;
 const ANTIGRAVITY_MODEL_DISCOVERY_TIMEOUT_MS = 30_000;
+// Thinking levels of every model, read together; a model whose reply crossed with another is
+// read again on its own. The whole read stays within one bound.
+const ANTIGRAVITY_MODEL_LEVELS_CONCURRENCY = 8;
+const ANTIGRAVITY_MODEL_LEVELS_TOGETHER_TIMEOUT_MS = 3_000;
+const ANTIGRAVITY_MODEL_LEVELS_SINGLE_TIMEOUT_MS = 1_000;
+const ANTIGRAVITY_MODEL_LEVELS_TIMEOUT_MS = 5_000;
 const ANTIGRAVITY_TURN_SETTLE_DRAIN_MAX_WAIT_MS = 1_000;
 const ANTIGRAVITY_TURN_SETTLE_DRAIN_POLL_MS = 25;
 const ANTIGRAVITY_CANCEL_GRACE_MS = 5_000;
@@ -232,9 +248,14 @@ interface AntigravitySessionContext {
   lastTurnActivityAt: number | undefined;
   finishingTurnId: TurnId | undefined;
   /** Recent tool calls and outstanding calls that can still report after their turn ends. */
-  readonly toolCallOwners: Map<string, { readonly turnId: TurnId; readonly settled: boolean }>;
+  readonly toolCallOwners: Map<
+    string,
+    { readonly turnId: TurnId; readonly settled: boolean; readonly plan?: true }
+  >;
   /** Non-daemon tool calls of the active turn that have not settled yet. */
   readonly runningToolCallIds: Set<string>;
+  /** Folders the session works in; edit diffs only read files inside them. */
+  readonly workspaceRoots: ReadonlyArray<string>;
   readonly subagentCalls: Map<
     string,
     {
@@ -324,6 +345,17 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
     const agentGatewayCredentials = Option.getOrUndefined(
       yield* Effect.serviceOption(AgentGatewayCredentials),
     );
+    const accountEnvironment = (
+      instanceId?: string,
+      environment?: Readonly<Record<string, string>>,
+    ) =>
+      buildProviderProcessEnv({
+        driver: "antigravity",
+        instanceId,
+        environment,
+        homeDir: serverConfig.homeDir,
+        isolationRootDir: serverConfig.stateDir,
+      });
     const makeRuntime = dependencies.makeRuntime ?? makeAntigravityAcpRuntime;
     const runHelper = dependencies.runHelper ?? runAntigravityHelperProcess;
     const backgroundQuietMs = dependencies.backgroundQuietMs ?? ANTIGRAVITY_BACKGROUND_QUIET_MS;
@@ -488,6 +520,9 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
                 },
               }
             : toolCall;
+        const editedCall = yield* withAntigravityEditDiff(enrichedCall, (path) =>
+          readAntigravityEditedFile(fileSystem, path, ctx.workspaceRoots),
+        );
         yield* offerRuntimeEvent(
           ctx.lifecycleGeneration,
           makeAcpToolCallEvent({
@@ -498,7 +533,7 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
             toolCall: scopeAcpToolCallStateForTurn(
               PROVIDER,
               turnId,
-              withAntigravityToolSummary(enrichedCall),
+              presentAntigravityToolCall(editedCall),
             ),
             rawPayload,
           }),
@@ -906,7 +941,10 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
           const providerOptions = input.providerOptions?.antigravity;
           const antigravitySettings = {
             ...(providerOptions?.binaryPath ? { binaryPath: providerOptions.binaryPath } : {}),
-            ...(providerOptions?.environment ? { environment: providerOptions.environment } : {}),
+            baseEnvironment: accountEnvironment(
+              input.providerInstanceId,
+              providerOptions?.environment,
+            ),
           };
           const acp = yield* makeRuntime({
             antigravitySettings,
@@ -1170,6 +1208,7 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
             finishingTurnId: undefined,
             toolCallOwners: new Map(),
             runningToolCallIds: new Set(),
+            workspaceRoots: [cwd, ...(input.additionalDirectories ?? [])],
             subagentCalls: new Map(),
             subagentChildren: new Map(),
             backgroundWaitTurnId: undefined,
@@ -1192,6 +1231,25 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
                 });
               }
               return ctx.activeTurnId;
+            });
+
+          const emitPlanUpdate = (turnId: TurnId, payload: AcpPlanUpdate, rawPayload: unknown) =>
+            Effect.gen(function* () {
+              yield* logNative(ctx.threadId, "session/update", rawPayload);
+              if (ctx.activeTurnId !== turnId || !acceptAcpPlanUpdate(ctx, payload)) return;
+              yield* offerRuntimeEvent(
+                ctx.lifecycleGeneration,
+                makeAcpPlanUpdatedEvent({
+                  stamp: yield* makeEventStamp(),
+                  provider: PROVIDER,
+                  threadId: ctx.threadId,
+                  turnId,
+                  payload,
+                  source: "acp.jsonrpc",
+                  method: "session/update",
+                  rawPayload,
+                }),
+              );
             });
 
           const handleEvent = (
@@ -1225,25 +1283,26 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
                 }
                 case "PlanUpdated": {
                   const turnId = yield* activeTurnIdFor(event._tag);
-                  if (turnId === undefined) return;
-                  yield* logNative(ctx.threadId, "session/update", event.rawPayload);
-                  if (!acceptAcpPlanUpdate(ctx, event.payload)) return;
-                  yield* offerRuntimeEvent(
-                    ctx.lifecycleGeneration,
-                    makeAcpPlanUpdatedEvent({
-                      stamp: yield* makeEventStamp(),
-                      provider: PROVIDER,
-                      threadId: ctx.threadId,
-                      turnId,
-                      payload: event.payload,
-                      source: "acp.jsonrpc",
-                      method: "session/update",
-                      rawPayload: event.rawPayload,
-                    }),
-                  );
+                  if (turnId !== undefined)
+                    yield* emitPlanUpdate(turnId, event.payload, event.rawPayload);
                   return;
                 }
                 case "ToolCallUpdated": {
+                  const nativeCallId = event.toolCall.toolCallId;
+                  const existingOwner = ctx.toolCallOwners.get(nativeCallId);
+                  if (existingOwner?.plan || isAntigravityUpdateStepsCall(event.toolCall)) {
+                    // A late checklist update still belongs to the turn that opened the call.
+                    const turnId = existingOwner?.turnId ?? (yield* activeTurnIdFor(event._tag));
+                    if (turnId === undefined) return;
+                    const status = event.toolCall.status;
+                    const settled = status === "completed" || status === "failed";
+                    ctx.toolCallOwners.set(nativeCallId, { turnId, settled, plan: true });
+                    if (ctx.activeTurnId !== turnId) return;
+                    ctx.lastTurnActivityAt = Date.now();
+                    const plan = antigravityUpdateStepsPlan(event.toolCall);
+                    if (plan) yield* emitPlanUpdate(turnId, plan, event.rawPayload);
+                    return;
+                  }
                   const preparedLaunch = asAntigravitySubagentCall(
                     event.toolCall,
                     ctx.subagentCalls.get(event.toolCall.toolCallId)?.toolCall,
@@ -1642,6 +1701,25 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
             ? Effect.interrupt
             : ctx.acp.prompt({ prompt: promptParts }),
         ).pipe(
+          Effect.tapError((error) =>
+            error._tag !== "AcpTransportError" || ctx.pendingTurnInterrupted
+              ? Effect.void
+              : Effect.gen(function* () {
+                  // The CLI can lose its transport while persisting the turn.
+                  // Keep support evidence local and omit the native log and profile path.
+                  const availableProfileBytes = yield* Effect.promise(() =>
+                    statfs(join(ctx.antigravityProfile, "antigravity-cli")).then(
+                      ({ bavail, bsize }) => bavail * bsize,
+                      () => null,
+                    ),
+                  ).pipe(Effect.timeoutOption(250), Effect.map(Option.getOrNull));
+                  yield* Effect.logWarning("antigravity.acp.prompt_transport_failed", {
+                    threadId: ctx.threadId,
+                    turnId,
+                    availableProfileBytes,
+                  });
+                }),
+          ),
           Effect.mapError((error) =>
             mapAcpToAdapterError(PROVIDER, input.threadId, "session/prompt", error),
           ),
@@ -1988,7 +2066,7 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
           const result = await runHelper(trim(input.binaryPath) ?? "agy", ["models"], {
             ...(input.cwd ? { cwd: input.cwd } : {}),
             timeoutMs: ANTIGRAVITY_MODEL_DISCOVERY_TIMEOUT_MS,
-            ...(input.environment ? { environment: input.environment } : {}),
+            baseEnvironment: accountEnvironment(input.instanceId, input.environment),
           });
           if (result.code !== 0) throw new Error(result.stderr || "agy models failed");
           const models = parseAntigravityModelLines(result.stdout);
@@ -2020,17 +2098,24 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
 
     const listModels: NonNullable<AntigravityAdapterShape["listModels"]> = (input) =>
       Effect.gen(function* () {
-        const cwd = resolveAntigravitySessionCwd(input.cwd, serverConfig);
-        if (!cwd) return yield* listLegacyModels(input);
         // A disposable session reads this instance's catalog without changing the active thread.
+        // The catalog belongs to the account, not to a project, so the session runs in an empty
+        // folder: no project's settings shape it, and every project can share one cached catalog.
         const discovered = yield* Effect.gen(function* () {
+          const cwd = yield* Effect.acquireRelease(
+            Effect.tryPromise(() => mkdtemp(join(tmpdir(), "synara-agy-models-"))),
+            (directory) =>
+              Effect.promise(() =>
+                rm(directory, { recursive: true, force: true }).catch(() => undefined),
+              ),
+          );
           const acp = yield* makeRuntime({
             cwd,
             childProcessSpawner,
             antigravitySettings: {
               ...(input.binaryPath ? { binaryPath: input.binaryPath } : {}),
-              environment: {
-                ...input.environment,
+              baseEnvironment: {
+                ...accountEnvironment(input.instanceId, input.environment),
                 AGY_CLI_DISABLE_AUTO_UPDATE: "true",
                 NO_BROWSER: "true",
               },
@@ -2049,25 +2134,41 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
           if (!modelConfig) return undefined;
           const modelOptions = flattenConfigOptions(modelConfig.options);
           const descriptors = new Map<string, ReturnType<typeof buildAcpModelDescriptor>>();
-          yield* Effect.forEach(
-            modelOptions,
-            (option) =>
-              Effect.gen(function* () {
-                const response = yield* acp.setConfigOption(modelConfig.id, option.value).pipe(
-                  Effect.timeoutOption(1_000),
-                  Effect.orElseSucceed(() => Option.none()),
-                );
+          // Selecting a model returns the session's options for it, thinking levels included.
+          // The models are selected all at once; a reply counts for a model only when it names
+          // that model as the session's current one, because overlapping changes can answer
+          // with another model's state. The others are selected again one at a time.
+          const readThoughtLevels = (
+            option: (typeof modelOptions)[number],
+            timeoutMs: number,
+          ): Effect.Effect<boolean> =>
+            acp.setConfigOption(modelConfig.id, option.value).pipe(
+              Effect.timeoutOption(timeoutMs),
+              Effect.orElseSucceed(() => Option.none()),
+              Effect.map((response) => {
                 const config = Option.getOrUndefined(response)?.configOptions;
+                if (!config || antigravityModelConfig(config)?.currentValue !== option.value) {
+                  return false;
+                }
                 descriptors.set(
                   option.value,
-                  buildAcpModelDescriptor(
-                    option,
-                    config ? antigravityThoughtLevelConfig(config) : undefined,
-                  ),
+                  buildAcpModelDescriptor(option, antigravityThoughtLevelConfig(config)),
                 );
+                return true;
               }),
-            { discard: true },
-          ).pipe(Effect.timeoutOption(5_000));
+            );
+          yield* Effect.gen(function* () {
+            const read = yield* Effect.forEach(
+              modelOptions,
+              (option) => readThoughtLevels(option, ANTIGRAVITY_MODEL_LEVELS_TOGETHER_TIMEOUT_MS),
+              { concurrency: ANTIGRAVITY_MODEL_LEVELS_CONCURRENCY },
+            );
+            yield* Effect.forEach(
+              modelOptions.filter((_, index) => !read[index]),
+              (option) => readThoughtLevels(option, ANTIGRAVITY_MODEL_LEVELS_SINGLE_TIMEOUT_MS),
+              { discard: true },
+            );
+          }).pipe(Effect.timeoutOption(ANTIGRAVITY_MODEL_LEVELS_TIMEOUT_MS));
           const models = modelOptions.map(
             (option) => descriptors.get(option.value) ?? buildAcpModelDescriptor(option, undefined),
           );
@@ -2080,7 +2181,9 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
           Effect.scoped,
           Effect.orElseSucceed(() => undefined),
         );
-        return discovered ?? (yield* listLegacyModels(input));
+        if (discovered) return discovered;
+        const { cwd: _projectCwd, ...accountInput } = input;
+        return yield* listLegacyModels(accountInput);
       });
 
     const stopAll = () => settleConcurrentTeardowns(sessions.values(), stopSessionInternal);

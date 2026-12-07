@@ -77,6 +77,12 @@ export interface ToolEntry {
    * permission: capability checks, approval and audit all apply unchanged.
    */
   readonly discoveryOnly?: boolean;
+  /**
+   * An entitlement the host can gain or lose while it runs (Synara Pro for the canvas
+   * tools). Read on every `tools/list` and `tools/call`: a non-null error keeps the tool
+   * out of the list and answers a call by name with that error, before the handler runs.
+   */
+  readonly unavailable?: () => GatewayToolError | null;
 }
 
 export interface McpToolEntry<Context, Capability extends string> {

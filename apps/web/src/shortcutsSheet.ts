@@ -8,11 +8,14 @@ import {
   SPACE_JUMP_KEYBINDING_COMMANDS,
   STATIC_KEYBINDING_COMMANDS,
   THREAD_JUMP_KEYBINDING_COMMANDS,
+  THREAD_TAB_JUMP_KEYBINDING_COMMANDS,
   type KeybindingCommand,
   type ResolvedKeybindingRule,
   type ResolvedKeybindingsConfig,
 } from "@synara/contracts";
 import { NATIVE_EDITOR_ON } from "./betaFeatures";
+import { canvasShortcutSheetRows } from "./components/canvas/editor/canvasShortcuts";
+import { t } from "./i18n";
 import { isMacPlatform } from "./lib/utils";
 import { formatShortcutLabel, resolveKeybindingForCommand } from "./keybindings";
 import { commandForProjectScript } from "./projectScripts";
@@ -47,6 +50,8 @@ interface BuildShortcutSheetSectionsOptions {
   projectScripts: ReadonlyArray<ProjectScript>;
   platform: string;
   context: ShortcutSheetContext;
+  /** List the canvas's own keys: only where the host serves the canvas (Synara Pro). */
+  canvas?: boolean;
 }
 
 interface ShortcutDefinition {
@@ -71,6 +76,16 @@ const SPACE_JUMP_DEFINITIONS: readonly ShortcutDefinition[] = Array.from(
       index === 0
         ? "Switch straight to the Void tab of the space switcher."
         : "Switch straight to this tab of the space switcher.",
+  }),
+);
+
+// Tab jumps address the open-thread tab strip from left to right.
+const THREAD_TAB_JUMP_DEFINITIONS: readonly ShortcutDefinition[] = Array.from(
+  { length: 9 },
+  (_, index) => ({
+    command: `threadTab.jump.${index + 1}` as KeybindingCommand,
+    label: `Jump to tab ${index + 1}`,
+    description: "Switch straight to this open thread tab, counted from the left.",
   }),
 );
 
@@ -300,6 +315,7 @@ const AVAILABLE_NOW_DEFINITIONS: readonly ShortcutDefinition[] = [
     label: "Close tab",
     description: "Close the active open-thread tab, like a browser tab.",
   },
+  ...THREAD_TAB_JUMP_DEFINITIONS,
   {
     command: "editor.openFavorite",
     label: "Open in favorite editor",
@@ -458,18 +474,21 @@ function singleCommandEditorDefinitions(
 
 /**
  * Every built-in command in the order Settings → Keybindings lists it, bound or not.
- * The two 1–9 families come back as one definition each so the editor can show and
+ * The three 1–9 families come back as one definition each so the editor can show and
  * rebind them as a single shortcut.
  */
 export function listShortcutEditorDefinitions(): ShortcutEditorDefinition[] {
-  const spaceJumpCommands = new Set<KeybindingCommand>(SPACE_JUMP_KEYBINDING_COMMANDS);
+  const numberedFamilyCommands = new Set<KeybindingCommand>([
+    ...SPACE_JUMP_KEYBINDING_COMMANDS,
+    ...THREAD_TAB_JUMP_KEYBINDING_COMMANDS,
+  ]);
   const definitions: ShortcutEditorDefinition[] = [
     ...singleCommandEditorDefinitions([SIDEBAR_TOGGLE_DEFINITION]),
     ...singleCommandEditorDefinitions(
       AVAILABLE_NOW_DEFINITIONS.filter(
         (definition) =>
           Array.isArray(definition.command) ||
-          !spaceJumpCommands.has(definition.command as KeybindingCommand),
+          !numberedFamilyCommands.has(definition.command as KeybindingCommand),
       ),
     ),
     ...(NATIVE_EDITOR_ON ? singleCommandEditorDefinitions(CODE_EDITOR_DEFINITIONS) : []),
@@ -487,6 +506,13 @@ export function listShortcutEditorDefinitions(): ShortcutEditorDefinition[] {
       description: "Switch straight to a tab of the space switcher. 1 is always Void.",
       commands: SPACE_JUMP_KEYBINDING_COMMANDS,
       members: singleCommandEditorDefinitions(SPACE_JUMP_DEFINITIONS),
+    },
+    {
+      id: "threadTab.jump",
+      label: "Jump to tab 1–9",
+      description: "Switch straight to an open thread tab, counted from the left.",
+      commands: THREAD_TAB_JUMP_KEYBINDING_COMMANDS,
+      members: singleCommandEditorDefinitions(THREAD_TAB_JUMP_DEFINITIONS),
     },
   ];
 
@@ -714,6 +740,25 @@ export function buildShortcutSheetSections(
         entries: composerEntries,
       });
     }
+  }
+
+  // The canvas handles these itself while it has focus. They come from the canvas's own key
+  // rules, so the sheet cannot drift from what the keys do.
+  if (options.canvas === true) {
+    sections.push({
+      id: "canvas",
+      title: t("workspace:canvasShortcutsSection"),
+      description: t("workspace:canvasShortcutsSectionDescription"),
+      tone: "muted",
+      entries: canvasShortcutSheetRows(options.platform).map((row) => ({
+        id: row.id,
+        command: null,
+        binding: null,
+        label: t(row.label),
+        description: "",
+        shortcutLabel: row.shortcutLabel,
+      })),
+    });
   }
 
   return sections;

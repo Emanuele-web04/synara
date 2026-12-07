@@ -14,13 +14,16 @@ import {
   Fiber,
   FileSystem,
   Layer,
+  Logger,
   PlatformError,
   Queue,
   Scope,
   Stream,
 } from "effect";
 import { ChildProcessSpawner } from "effect/unstable/process";
-import { join } from "node:path";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { ServerConfig } from "../../config";
@@ -184,6 +187,14 @@ function makeControllableRuntime(
     emit,
     finishPrompt,
     rejectPrompt,
+    disconnectPrompt: () =>
+      Deferred.fail(
+        pendingPrompts[0]!,
+        new AcpErrors.AcpTransportError({
+          detail: "ACP connection closed",
+          cause: new Error("ACP connection closed"),
+        }),
+      ),
     exit: Deferred.succeed(exited, undefined),
     requestPermission: (request: Acp.RequestPermissionRequest) =>
       Effect.suspend(() => permissionHandler(request)),
@@ -210,6 +221,14 @@ const toolCall = (
     data: { toolCallId, kind, rawInput },
   },
   rawPayload: {},
+});
+
+const updateStepsInput = (second: string) => ({
+  _toolName: "update_steps",
+  steps: [
+    { title: "Read the code", status: "done" },
+    { title: "Build the app", status: second },
+  ],
 });
 
 const assistantText = (text: string): AcpParsedSessionEvent => ({
@@ -1272,6 +1291,112 @@ describe("Antigravity ACP adapter", () => {
     },
   );
 
+  it("shows update_steps as the plan, manage_task readably, and failed exits as failed", async () => {
+    const fake = makeControllableRuntime();
+    const events = await runWithAdapter({ makeRuntime: fake.makeRuntime }, (adapter) =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.makeUnsafe("thread-agy-rows");
+        yield* adapter.startSession(startInput(threadId));
+        const collector = yield* collectTurn(adapter);
+        yield* adapter.sendTurn({ threadId, input: "build it", attachments: [] });
+        fake.emit(toolCall("call-steps", "inProgress", updateStepsInput("in_progress"), "other"));
+        // Later updates of the same call name it by id only.
+        fake.emit(toolCall("call-steps", "completed", {}, "other"));
+        fake.emit(toolCall("call-steps-2", "completed", updateStepsInput("done"), "other"));
+        const failing = { CommandLine: "bun run build", _toolName: "run_command" };
+        const failed = toolCall("call-build", "completed", failing);
+        fake.emit({
+          ...failed,
+          toolCall: {
+            ...failed.toolCall,
+            data: {
+              ...failed.toolCall.data,
+              rawOutput: { output: "Command exited with code 1.\n\nCommand output:\nerror" },
+            },
+          },
+        });
+        const poll = { Action: "status", TaskId: "task-1", _toolName: "manage_task" };
+        const check = toolCall("call-poll", "completed", poll, "other");
+        fake.emit({
+          ...check,
+          toolCall: { ...check.toolCall, title: "manage_task", detail: "manage_task" },
+        });
+        yield* Effect.yieldNow;
+        fake.finishPrompt("end_turn");
+        return yield* Fiber.join(collector).pipe(Effect.timeout("1 second"));
+      }),
+    );
+    const plans = events.flatMap((event) =>
+      event.type === "turn.tasks.updated" ? [event.payload.tasks] : [],
+    );
+    expect(plans).toEqual([
+      [
+        { task: "Read the code", status: "completed" },
+        { task: "Build the app", status: "inProgress" },
+      ],
+      [
+        { task: "Read the code", status: "completed" },
+        { task: "Build the app", status: "completed" },
+      ],
+    ]);
+    const rows = events.flatMap((event) =>
+      event.type === "item.started" ||
+      event.type === "item.updated" ||
+      event.type === "item.completed"
+        ? [event.payload as { readonly data?: { toolCallId?: string; rawInput?: object } }]
+        : [],
+    );
+    const rowOf = (toolName: string) =>
+      rows.find((row) => (row.data?.rawInput as { _toolName?: string })?._toolName === toolName);
+    expect(rows.some((row) => row.data?.toolCallId?.includes("call-steps"))).toBe(false);
+    expect(rowOf("run_command")).toMatchObject({ status: "failed" });
+    const pollRow = rowOf("manage_task");
+    expect(pollRow).toMatchObject({ title: "Checked background task" });
+    expect(pollRow).not.toHaveProperty("detail");
+    // The command failed in the transcript only: agy finished the turn normally.
+    expect(events.at(-1)).toMatchObject({
+      type: "turn.completed",
+      payload: { state: "completed" },
+    });
+  });
+
+  it("preserves the current turn checklist when an earlier update_steps call settles", async () => {
+    const fake = makeControllableRuntime();
+    await runWithAdapter({ makeRuntime: fake.makeRuntime }, (adapter) =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.makeUnsafe("thread-agy-checklist-owner");
+        yield* adapter.startSession(startInput(threadId));
+        const firstCollector = yield* collectTurn(adapter);
+        const first = yield* adapter.sendTurn({ threadId, input: "build it", attachments: [] });
+        fake.emit(toolCall("old-steps", "inProgress", updateStepsInput("in_progress"), "other"));
+        yield* Effect.yieldNow;
+        fake.finishPrompt("end_turn");
+        const firstEvents = yield* Fiber.join(firstCollector).pipe(Effect.timeout("1 second"));
+        expect(firstEvents.find((event) => event.type === "turn.tasks.updated")).toMatchObject({
+          turnId: first.turnId,
+        });
+
+        const secondCollector = yield* collectTurn(adapter);
+        const second = yield* adapter.sendTurn({ threadId, input: "test it", attachments: [] });
+        const newSteps = {
+          _toolName: "update_steps",
+          steps: [{ title: "Run the tests", status: "in_progress" }],
+        };
+        fake.emit(toolCall("new-steps", "completed", newSteps, "other"));
+        fake.emit(toolCall("old-steps", "completed", updateStepsInput("done"), "other"));
+        yield* Effect.yieldNow;
+        fake.finishPrompt("end_turn");
+        const secondEvents = yield* Fiber.join(secondCollector).pipe(Effect.timeout("1 second"));
+        expect(secondEvents.filter((event) => event.type === "turn.tasks.updated")).toMatchObject([
+          {
+            turnId: second.turnId,
+            payload: { tasks: [{ task: "Run the tests", status: "inProgress" }] },
+          },
+        ]);
+      }),
+    );
+  });
+
   it("settles without waiting for a daemon and keeps its updates on the originating turn", async () => {
     const fake = makeControllableRuntime();
     await runWithAdapter({ makeRuntime: fake.makeRuntime }, (adapter) =>
@@ -1338,6 +1463,129 @@ describe("Antigravity ACP adapter", () => {
     // The prompt had returned, so closing the session (not session/cancel)
     // stops the background command.
     expect(fake.cancels()).toBe(0);
+  });
+
+  it("emits a compact line-numbered patch for a completed edit_file instead of whole files", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "synara-agy-edit-"));
+    try {
+      const path = join(dir, "bench.ts");
+      const before = Array.from({ length: 400 }, (_, index) => `line ${index + 1}`).join("\n");
+      const after = before.replace("line 200\n", "line 200 changed\n");
+      writeFileSync(path, after);
+      const fake = makeControllableRuntime();
+      const events = await runWithAdapter({ makeRuntime: fake.makeRuntime }, (adapter) =>
+        Effect.gen(function* () {
+          const threadId = ThreadId.makeUnsafe("thread-agy-edit-diff");
+          yield* adapter.startSession(startInput(threadId, { cwd: dir }));
+          const collector = yield* collectTurn(adapter);
+          yield* adapter.sendTurn({ threadId, input: "edit", attachments: [] });
+          fake.emit({
+            _tag: "ToolCallUpdated",
+            toolCall: {
+              toolCallId: "call-edit",
+              kind: "edit",
+              title: "Edited",
+              status: "completed",
+              detail: path,
+              data: {
+                toolCallId: "call-edit",
+                kind: "edit",
+                rawInput: {
+                  _toolName: "edit_file",
+                  Path: path,
+                  Target: "line 200\n",
+                  Replacement: "line 200 changed\n",
+                },
+                rawOutput: {},
+                content: [{ type: "diff", path, oldText: before, newText: after }],
+                locations: [{ path }],
+              },
+            },
+            rawPayload: {},
+          });
+          yield* Effect.yieldNow;
+          fake.finishPrompt("end_turn");
+          return yield* Fiber.join(collector).pipe(Effect.timeout("2 seconds"));
+        }),
+      );
+      const completed = events.find(
+        (event) => event.type === "item.completed" && event.payload.itemType === "file_change",
+      ) as Extract<ProviderRuntimeEvent, { type: "item.completed" }> | undefined;
+      const data = completed?.payload.data as Record<string, unknown> | undefined;
+      expect(data?.unifiedDiff).toBe(
+        [
+          `--- ${path}`,
+          `+++ ${path}`,
+          "@@ -197,7 +197,7 @@",
+          " line 197",
+          " line 198",
+          " line 199",
+          "-line 200",
+          "+line 200 changed",
+          " line 201",
+          " line 202",
+          " line 203",
+          "",
+        ].join("\n"),
+      );
+      expect(JSON.stringify(data).length).toBeLessThan(4_000);
+    } finally {
+      // Only the directory mkdtemp created above, never a fallback path.
+      if (dir.startsWith(join(tmpdir(), "synara-agy-edit-"))) {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it("records profile disk space when a prompt loses its ACP connection", async () => {
+    const fake = makeControllableRuntime();
+    const warnings: unknown[][] = [];
+    const logger = Logger.make(({ message }) => {
+      if (Array.isArray(message) && message[0] === "antigravity.acp.prompt_transport_failed") {
+        warnings.push(message);
+      }
+    });
+    await runWithAdapter({ makeRuntime: fake.makeRuntime }, (adapter) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const home = yield* fs.makeTempDirectoryScoped({ prefix: "antigravity-acp-disk-" });
+        yield* fs.makeDirectory(join(home, ".gemini", "antigravity-cli"), { recursive: true });
+        const threadId = ThreadId.makeUnsafe("thread-agy-transport");
+        const collector = yield* adapter.streamEvents.pipe(
+          Stream.takeUntil((event) => event.type === "session.exited"),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* adapter.startSession(
+          startInput(threadId, {
+            providerOptions: { antigravity: { environment: { HOME: home, USERPROFILE: home } } },
+          }),
+        );
+        const turn = yield* adapter.sendTurn({
+          threadId,
+          input: "fixture prompt",
+          attachments: [],
+        });
+        yield* Effect.promise(() => waitFor(() => fake.prompts.length === 1));
+        yield* fake.disconnectPrompt();
+        const events = yield* Fiber.join(collector).pipe(Effect.timeout("3 seconds"));
+        expect(Array.from(events).filter((event) => event.type === "turn.completed")).toEqual([
+          expect.objectContaining({
+            turnId: turn.turnId,
+            payload: expect.objectContaining({ state: "failed" }),
+          }),
+        ]);
+        expect(yield* adapter.hasSession(threadId)).toBe(false);
+        expect(fake.prompts).toHaveLength(1);
+      }).pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false }))),
+    );
+    expect(warnings).toEqual([
+      [
+        "antigravity.acp.prompt_transport_failed",
+        expect.objectContaining({ availableProfileBytes: expect.any(Number) }),
+      ],
+    ]);
+    expect(JSON.stringify(warnings)).not.toContain("fixture prompt");
   });
 
   it("refuses to replace a conversation it could not resume", async () => {
@@ -1525,4 +1773,108 @@ claude-sonnet-4-6\tClaude Sonnet 4.6 (Thinking)
       ).toBe(`${model} (${label})`);
     },
   );
+});
+
+const modelConfig = (currentValue: string): Acp.SessionConfigOption => ({
+  id: "model",
+  category: "model",
+  type: "select",
+  name: "Model",
+  currentValue,
+  options: [
+    { value: "neon", name: "Neon" },
+    { value: "carbon", name: "Carbon" },
+    { value: "argon", name: "Argon" },
+  ],
+});
+const thinkingOf = (model: string): Acp.SessionConfigOption => ({
+  id: "thought_level",
+  category: "thought_level",
+  type: "select",
+  name: "Thinking",
+  currentValue: "low",
+  options: [
+    { value: "low", name: "Low" },
+    { value: `${model}-max`, name: "Max" },
+  ],
+});
+
+const noLegacyDiscovery = async (): Promise<never> => {
+  throw new Error("Legacy discovery ran");
+};
+
+describe("Antigravity model discovery", () => {
+  // Like agy answering requests side by side: the model changes at once, and the reply, sent a
+  // moment later, describes whichever model the session has by then.
+  const makeDiscoveryRuntime = () => {
+    let current = "neon";
+    let inFlight = 0;
+    const seen = { maxInFlight: 0, cwds: [] as string[] };
+    const configOptions = () => [modelConfig(current), thinkingOf(current)];
+    const runtime = {
+      ...makeFakeAcpSessionRuntime({ sessionId: SESSION_ID }),
+      start: () =>
+        Effect.succeed({
+          sessionId: SESSION_ID,
+          initializeResult: { protocolVersion: 1 } as Acp.InitializeResponse,
+          sessionSetupResult: {
+            sessionId: SESSION_ID,
+            configOptions: configOptions(),
+          } as Acp.NewSessionResponse,
+          modelConfigId: "model",
+          sessionSetupMethod: "new" as const,
+        }),
+      getConfigOptions: Effect.sync(configOptions),
+      setConfigOption: (_id: string, value: string) =>
+        Effect.gen(function* () {
+          current = value;
+          inFlight += 1;
+          seen.maxInFlight = Math.max(seen.maxInFlight, inFlight);
+          yield* Effect.sleep("20 millis");
+          inFlight -= 1;
+          return { configOptions: configOptions() };
+        }),
+    };
+    const makeRuntime = ((input: AntigravityAcpRuntimeInput) =>
+      Effect.sync(() => {
+        seen.cwds.push(input.cwd);
+        return runtime;
+      })) as unknown as NonNullable<AntigravityAdapterDependencies["makeRuntime"]>;
+    return { makeRuntime, seen };
+  };
+
+  it("reads every model's thinking levels together, and alone again when replies crossed", async () => {
+    const fake = makeDiscoveryRuntime();
+    await runWithAdapter(
+      { makeRuntime: fake.makeRuntime, runHelper: noLegacyDiscovery },
+      (adapter) =>
+        Effect.gen(function* () {
+          const catalog = yield* adapter.listModels!({ provider: "antigravity" });
+          expect(
+            catalog.models.map((model) => [
+              model.slug,
+              model.supportedReasoningEfforts?.map((level) => level.value),
+            ]),
+          ).toEqual([
+            ["neon", ["low", "neon-max"]],
+            ["carbon", ["low", "carbon-max"]],
+            ["argon", ["low", "argon-max"]],
+          ]);
+        }),
+    );
+    expect(fake.seen.maxInFlight).toBe(3);
+  });
+
+  it("reads the catalog in an empty folder instead of the project, then removes it", async () => {
+    const fake = makeDiscoveryRuntime();
+    await runWithAdapter(
+      { makeRuntime: fake.makeRuntime, runHelper: noLegacyDiscovery },
+      (adapter) => adapter.listModels!({ provider: "antigravity", cwd: process.cwd() }),
+    );
+    expect(fake.seen.cwds).toHaveLength(1);
+    const [folder] = fake.seen.cwds;
+    expect(folder).not.toBe(process.cwd());
+    expect(basename(folder!)).toMatch(/^synara-agy-models-/);
+    expect(existsSync(folder!)).toBe(false);
+  });
 });

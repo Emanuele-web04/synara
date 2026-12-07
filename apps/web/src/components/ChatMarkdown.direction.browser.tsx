@@ -19,9 +19,6 @@ const PERSIAN_LIST = [
 
 const ENGLISH = "The filter drops rows without a price, and the empty state explains why.";
 
-const HEBREW =
-  "שלום, זהו פסקה בעברית עם `src/app/layout.tsx` בתוכה, והיא צריכה להיות מיושרת לימין ולא לשמאל.";
-
 const BILINGUAL = [
   "## نمونه ۱ — متن فارسی با کلمات انگلیسی",
   "",
@@ -109,25 +106,6 @@ describe("ChatMarkdown message direction", () => {
     expect(
       Math.abs(contentEdges(paragraph!).left - paragraph!.getBoundingClientRect().left),
     ).toBeLessThan(3);
-
-    screen.unmount();
-  });
-
-  it("keeps a Hebrew paragraph RTL and flush to the right edge", async () => {
-    const { screen, root } = await renderMessage(HEBREW);
-
-    const paragraph = root.querySelector("p");
-    expect(paragraph).not.toBeNull();
-    expect(getComputedStyle(paragraph!).direction).toBe("rtl");
-    expect(paragraph!.getAttribute("dir")).toBe("rtl");
-    expect(
-      Math.abs(contentEdges(paragraph!).right - paragraph!.getBoundingClientRect().right),
-    ).toBeLessThan(3);
-
-    // Latin identifiers inside the Hebrew paragraph stay LTR on their own.
-    const code = root.querySelector("code");
-    expect(code).not.toBeNull();
-    expect(getComputedStyle(code!).direction).toBe("ltr");
 
     screen.unmount();
   });

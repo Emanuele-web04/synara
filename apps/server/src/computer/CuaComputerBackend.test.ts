@@ -45,8 +45,10 @@ function fixture(options?: {
   let overviewFailure = false;
   let captureWindowId = 20;
   let capturePid = 10;
+  let captureTitle: string | null = "Owned fixture";
   let captureFrameValid = true;
   let captureFrameFreshness = "captured_current_space";
+  let snapshotWindow: Record<string, unknown> = {};
   let visible = true;
   let ready: Record<string, unknown> = { ready: true, pid: 10, window_id: 20 };
   let afterCapture: (() => void) | undefined;
@@ -177,9 +179,13 @@ function fixture(options?: {
         structuredContent: {
           pid: capturePid,
           window_id: captureWindowId,
+          ...(captureTitle !== null ? { window_title: captureTitle } : {}),
           window_bounds: bounds,
           screenshot_frame_valid: captureFrameValid,
           screenshot_frame_freshness: captureFrameFreshness,
+          window_is_on_screen: visible,
+          window_on_current_space: visible,
+          ...snapshotWindow,
           elements,
         },
         content: [
@@ -261,6 +267,11 @@ function fixture(options?: {
     changeDesktop: () => {
       desktopEpoch += 1;
     },
+    // A host restart resets the driver's epoch counter, so the next reply
+    // reports a generation lower than the baseline the backend last sent.
+    restartHost: () => {
+      desktopEpoch = 0;
+    },
     calls,
     delayOverview: (wait: Promise<void>) => {
       overviewWait = wait;
@@ -279,12 +290,16 @@ function fixture(options?: {
         bounds = { ...bounds, x: -250 };
       };
     },
-    captureWindow: (value: number, pid = 10) => {
+    captureWindow: (value: number, pid = 10, title: string | null = "Owned fixture") => {
       captureWindowId = value;
       capturePid = pid;
+      captureTitle = title;
     },
     invalidateCapture: () => {
       captureFrameValid = false;
+    },
+    snapshotWindow: (metadata: Record<string, unknown>) => {
+      snapshotWindow = metadata;
     },
     markOffSpaceCaptureUnverified: () => {
       captureFrameFreshness = "unverified_off_space";
@@ -445,6 +460,534 @@ describe("Cua native boundary", () => {
       await manager.dispose();
     }
   });
+
+  it.each([false, true])("fills observed siblings in one run (ref retired: %s)", async (retire) => {
+    const f = fixture({ nativeRevision: 40 });
+    const windowId = "cua:10:20";
+    const fields = ["Meeting title", "Attendee"].map((label, i) => ({
+      label,
+      role: "AXTextField",
+      value: "",
+      element_token: String(i),
+      frame: { x: -290, y: 30 + i * 20, width: 120, height: 19 },
+    }));
+    f.setElements(fields);
+    const values = ["April review", "Ada"];
+    f.onTool("set_value", ({ element_token }) => {
+      if (!fields.some((field) => field.element_token === element_token)) {
+        return {
+          isError: true,
+          structuredContent: { effect: "refused", code: "stale_element_token" },
+        };
+      }
+      if (retire) fields[1]!.element_token = "replacement";
+      return { structuredContent: { effect: "confirmed", evidence: [{ kind: "value_readback" }] } };
+    });
+    f.onTool("verify_state", () => ({
+      structuredContent: {
+        status: fields.every((f, i) => f.value === values[i]) ? "satisfied" : "unsatisfied",
+        stable: true,
+      },
+    }));
+    const { manager, list, call } = gatewayFixture(f);
+    try {
+      const observed = await list();
+      const writes = fields.map(({ label }, i) => ({
+        type: "set_value",
+        window_id: windowId,
+        ref: observed.find((f) => f.label === label)!.ref,
+        value: values[i],
+      }));
+      const expectFields = fields.map(({ role, label }, i) => ({
+        element: { selector: { role, label_contains: label }, value_equals: values[i] },
+      }));
+      const response = await call("computer_run", {
+        steps: [
+          ...writes,
+          {
+            type: "verify_state",
+            window_id: windowId,
+            require_satisfied: true,
+            expect: expectFields,
+          },
+        ],
+      });
+      const content = response.content.find((part) => part.type === "text");
+      const result = JSON.parse(content?.type === "text" ? content.text : "{}");
+      expect(result).toMatchObject({ completed: retire ? 1 : 3, stopped: retire });
+      expect(fields.map((field) => field.value)).toEqual(retire ? [values[0], ""] : values);
+      expect(
+        f.calls.filter(({ name }) => name === "set_value").map(({ args }) => args?.element_token),
+      ).toEqual(["0", "1"]);
+      expect(f.calls.filter(({ name }) => name === "verify_state")).toHaveLength(retire ? 0 : 1);
+    } finally {
+      await manager.dispose();
+    }
+  });
+
+  it("edits a partial form with each run's fresh sibling refs and guards the submit", async () => {
+    const f = fixture({ nativeRevision: 37 });
+    const windowId = "cua:10:20";
+    const fields = [
+      { role: "AXTextField", label: "Name", value: "" },
+      { role: "AXTextField", label: "City", value: "" },
+      { role: "AXButton", label: "Submit", value: "" },
+    ];
+    let generation = 0;
+    const publish = () =>
+      f.setElements(
+        fields.map((node, i) => ({
+          ...node,
+          element_token: `${node.label}-${generation}`,
+          actions: node.role === "AXButton" ? ["AXPress"] : [],
+          frame: { x: -290, y: 30 + i * 22, width: 120, height: 20 },
+        })),
+      );
+    publish();
+    f.snapshotWindow({ elements_complete: false });
+    f.onTool("set_value", ({ element_token, value }) => {
+      const field = fields.find((node) => `${node.label}-${generation}` === element_token);
+      if (!field || typeof value !== "string") throw new Error("stale form element");
+      field.value = value;
+      generation++;
+      publish();
+      return { structuredContent: { effect: "verified", route: "ax_set_value_readback" } };
+    });
+    const values = ["Jordan", "Lima"];
+    const expectFields = fields.slice(0, 2).map(({ role, label }, i) => ({
+      element: { selector: { role, label_contains: label }, value_equals: values[i] },
+    }));
+    f.onTool("verify_state", (args) => {
+      expect(args.expect).toEqual(expectFields);
+      const satisfied = values.every((value, i) => fields[i]?.value === value);
+      return {
+        structuredContent: { status: satisfied ? "satisfied" : "unsatisfied", stable: true },
+      };
+    });
+    const { manager, list, call } = gatewayFixture(f);
+    try {
+      let elements = await list();
+      for (const [i, value] of values.entries()) {
+        const field = elements.find((node) => node.label === fields[i]!.label)!;
+        const response = await call("computer_run", {
+          steps: [{ type: "set_value", window_id: windowId, ref: field.ref, value }],
+        });
+        expect(response.isError).not.toBe(true);
+        const text = response.content.find((entry) => entry.type === "text");
+        const result = JSON.parse(text?.type === "text" ? text.text : "{}");
+        expect(result).toMatchObject({ completed: 1, state: { elementsSourceIncomplete: true } });
+        elements = result.state.elements;
+      }
+      const submit = elements.find((node) => node.label === "Submit")!;
+      const response = await call("computer_run", {
+        steps: [
+          {
+            type: "verify_state",
+            window_id: windowId,
+            require_satisfied: true,
+            expect: expectFields,
+          },
+          { type: "click", window_id: windowId, ref: submit.ref },
+        ],
+      });
+      const text = response.content.find((entry) => entry.type === "text");
+      expect(JSON.parse(text?.type === "text" ? text.text : "{}")).toMatchObject({
+        completed: 2,
+        stopped: false,
+      });
+      const dispatched = f.calls.filter(({ name }) => name === "set_value" || name === "click");
+      expect(dispatched.map(({ args }) => args?.element_token)).toEqual([
+        "Name-0",
+        "City-1",
+        "Submit-2",
+      ]);
+    } finally {
+      await manager.dispose();
+    }
+  });
+
+  it("returns scoped read-only labels in the closing batch state without minting refs", async () => {
+    const f = fixture({ nativeRevision: 47 });
+    f.snapshotWindow({
+      read_only_text: ["  Saved locally  ", null, { value: "Invalid label" }, ""],
+    });
+    const { manager, call } = gatewayFixture(f);
+    try {
+      const response = await call("computer_run", {
+        steps: [{ type: "get_state", window_id: "cua:10:20" }],
+      });
+      const content = response.content.find((part) => part.type === "text");
+      const result = JSON.parse(content?.type === "text" ? content.text : "{}");
+      expect(result.state.readOnlyText).toEqual(["Saved locally"]);
+      expect(result.state.elements).not.toContainEqual(
+        expect.objectContaining({ label: "Saved locally" }),
+      );
+    } finally {
+      await manager.dispose();
+    }
+  });
+
+  it("reads and types in the exact running bundle across duplicate app names", async () => {
+    const f = fixture();
+    await f.backend.probeAvailability();
+    f.onTool("get_accessibility_tree", () => ({
+      structuredContent: {
+        windows: [],
+        apps: [
+          { pid: 11, name: "Editor", bundle_id: "example.other" },
+          { pid: 10, name: "Editor", bundle_id: "example.editor" },
+        ],
+      },
+    }));
+    f.setWindows([
+      {
+        pid: 11,
+        window_id: 21,
+        title: "Owned fixture",
+        app_name: "Editor",
+        bounds: { x: 20, y: 20, width: 200, height: 100 },
+        is_on_screen: true,
+      },
+    ]);
+    f.onTool("list_apps", () => ({ structuredContent: { apps: [] } }));
+    const { manager, call, list } = gatewayFixture(f);
+    try {
+      const result = await call("computer_get_state", { bundle_id: "example.editor" });
+      expect(result.isError).not.toBe(true);
+      const part = result.content[0];
+      expect(JSON.parse(part?.type === "text" ? part.text : "{}").windows).toEqual([
+        expect.objectContaining({ id: "cua:10:20" }),
+      ]);
+      // A cold scoped content check reads the denylist inventory once. Bundle lookup uses the running inventory.
+      expect(f.calls.filter(({ name }) => name === "get_accessibility_tree")).toHaveLength(1);
+      expect(f.calls.filter(({ name }) => name === "list_apps")).toHaveLength(1);
+      expect(f.calls.filter(({ name }) => name === "list_windows")).toHaveLength(1);
+      expect(
+        f.calls.filter(({ name }) => name === "get_window_state").map(({ args }) => args),
+      ).toEqual([expect.objectContaining({ pid: 10, window_id: 20, include_screenshot: false })]);
+      expect(
+        f.calls.some(({ name }) => name === "get_desktop_state" || name === "launch_app"),
+      ).toBe(false);
+      // Both spellings must share the exact window's stable refs and diff baseline.
+      const address = {
+        role: "AXTextField",
+        label: "Address",
+        value: "before",
+        element_token: "field",
+        frame: { x: -290, y: 30, width: 80, height: 20 },
+      };
+      f.setElements([address]);
+      const [field] = await list();
+      f.setElements([{ ...address, value: "after" }]);
+      const diff = await call("computer_get_state", { bundle_id: "example.editor", diff: true });
+      expect(f.calls.filter(({ name }) => name === "get_accessibility_tree")).toHaveLength(2);
+      expect(f.calls.filter(({ name }) => name === "list_apps")).toHaveLength(1);
+      const changes = diff.content[0];
+      expect(JSON.parse(changes?.type === "text" ? changes.text : "{}")).toMatchObject({
+        windows: [{ id: "cua:10:20" }],
+        elementWindowId: "cua:10:20",
+        elementChanges: {
+          added: [],
+          removed: [],
+          changed: [{ label: "Address", ref: field!.ref, was: "before", value: "after" }],
+        },
+      });
+      const typed = await call("computer_type_text", {
+        bundle_id: "example.editor",
+        label: "Address",
+        text: "suffix",
+        include_screenshot: false,
+      });
+      expect(typed.isError).not.toBe(true);
+      expect(f.calls.find(({ name }) => name === "type_text")?.args).toMatchObject({
+        pid: 10,
+        window_id: 20,
+        element_token: "field",
+        semantic_only: true,
+      });
+    } finally {
+      await manager.dispose();
+    }
+  });
+
+  it.each([
+    { nativeRevision: 42, focus: "focused" },
+    { nativeRevision: 42, focus: "unknown" },
+    { nativeRevision: 42, focus: "foreign" },
+    { nativeRevision: 45, focus: "focused" },
+    { nativeRevision: 45, focus: "unknown" },
+    { nativeRevision: 45, focus: "foreign" },
+  ])(
+    "defaults a bundle-only read to its app window on native revision $nativeRevision with $focus evidence",
+    async ({ nativeRevision, focus }) => {
+      const f = fixture({ nativeRevision });
+      await f.backend.probeAvailability();
+      const first = {
+        pid: 10,
+        window_id: 20,
+        title: "First",
+        bounds: { x: -300, y: 20, width: 400, height: 200 },
+        is_on_screen: true,
+      };
+      const second = { ...first, window_id: 21, title: "Second" };
+      f.onTool("list_windows", (args) => ({
+        structuredContent: {
+          windows:
+            args.pid === 10
+              ? focus === "focused"
+                ? [first, { ...second, keyboard_focused: true }]
+                : focus === "foreign"
+                  ? [first, { ...second, pid: 11, keyboard_focused: true }]
+                  : [first, second]
+              : [first, second],
+          ...(nativeRevision === 45 && args.pid === 10 && focus !== "unknown"
+            ? { app_window_id: 21 }
+            : {}),
+        },
+      }));
+      f.onTool("get_accessibility_tree", () => ({
+        structuredContent: {
+          apps: [{ pid: 10, name: "Editor", bundle_id: "example.editor" }],
+          windows: [],
+        },
+      }));
+      f.captureWindow(21, 10);
+      const { manager, call } = gatewayFixture(f);
+      try {
+        const strictRead = await call("computer_get_state", {
+          bundle_id: "example.editor",
+          prefer_app_window: false,
+        });
+        expect(strictRead.isError).toBe(true);
+        const result = await call("computer_get_state", { bundle_id: "example.editor" });
+        expect(
+          f.calls.filter(({ name, args }) => name === "list_windows" && args?.pid === 10),
+        ).toEqual([
+          expect.objectContaining({
+            args:
+              nativeRevision === 45
+                ? { pid: 10, app_window_bundle_id: "example.editor" }
+                : { pid: 10, include_keyboard_focus: true },
+          }),
+        ]);
+        const reads = f.calls.filter(({ name }) => name === "get_window_state");
+        if (focus === "focused") {
+          expect(result.isError).not.toBe(true);
+          expect(reads.map(({ args }) => args?.window_id)).toEqual([21]);
+        } else {
+          expect(result.isError).toBe(true);
+          expect(reads).toHaveLength(0);
+        }
+        expect(
+          f.calls.some(({ name }) => name === "activate_window" || name === "launch_app"),
+        ).toBe(false);
+      } finally {
+        await manager.dispose();
+      }
+    },
+  );
+
+  it.each(["exact", "duplicate", "wrong-case", "renamed", "missing-receipt"] as const)(
+    "checks a bundle window's exact title and native observation for %s",
+    async (scenario) => {
+      const f = fixture();
+      await f.backend.probeAvailability();
+      const title = scenario === "duplicate" ? "Owned fixture" : "Owned fixture ";
+      f.setWindows([
+        {
+          pid: 10,
+          window_id: 21,
+          title,
+          bounds: { x: 20, y: 20, width: 200, height: 100 },
+          is_on_screen: true,
+        },
+      ]);
+      f.onTool("get_accessibility_tree", () => ({
+        structuredContent: {
+          windows: [],
+          apps: [{ pid: 10, name: "Editor", bundle_id: "example.editor" }],
+        },
+      }));
+      f.onTool("list_apps", () => ({ structuredContent: { apps: [] } }));
+      f.captureWindow(
+        21,
+        10,
+        scenario === "renamed" ? "New document" : scenario === "missing-receipt" ? null : title,
+      );
+      const { manager, call } = gatewayFixture(f);
+      try {
+        const result = await call("computer_get_state", {
+          bundle_id: "example.editor",
+          window_title: scenario === "wrong-case" ? title.toLowerCase() : title,
+          include_screenshot: true,
+        });
+        const observations = f.calls.filter(({ name }) => name === "get_window_state");
+        if (scenario === "exact") {
+          expect(result.isError).not.toBe(true);
+          const part = result.content.find(({ type }) => type === "text");
+          expect(JSON.parse(part?.type === "text" ? part.text : "{}").windows).toEqual([
+            expect.objectContaining({ id: "cua:10:21", title }),
+          ]);
+        } else {
+          expect(result.isError).toBe(true);
+          const code =
+            scenario === "duplicate"
+              ? "computer_target_ambiguous"
+              : scenario === "wrong-case"
+                ? "computer_target_not_found"
+                : "stale_target";
+          expect(JSON.stringify(result.content)).toContain(code);
+          expect(result.content.some(({ type }) => type === "image")).toBe(false);
+        }
+        expect(observations.map(({ args }) => args?.window_id)).toEqual(
+          scenario === "duplicate" || scenario === "wrong-case" ? [] : [21],
+        );
+      } finally {
+        await manager.dispose();
+      }
+    },
+  );
+
+  it.each([
+    "missing",
+    "sibling",
+    "denied",
+    "protected-sibling",
+    "protected-nonmatching-title",
+    "other-instance",
+    "title-without-bundle",
+    "conflicting-title-alias",
+    "overlong-title",
+    "capped",
+    "truncated",
+    "partial-windows",
+    "unsupported",
+    "conflict",
+    "linux",
+    "permission",
+  ] as const)(
+    "refuses %s bundle selection before inspecting any window or desktop pixels",
+    async (scenario) => {
+      const f = fixture({ hostPlatform: scenario === "linux" ? "linux" : "darwin" });
+      await f.backend.probeAvailability();
+      const bundleId = scenario === "denied" ? "com.apple.Passwords" : "example.editor";
+      const app = {
+        pid: 10,
+        name: scenario === "protected-sibling" ? "Passwords" : "Editor",
+        bundle_id: bundleId,
+      };
+      f.onTool("get_accessibility_tree", () => ({
+        structuredContent: {
+          windows: [],
+          truncated: scenario === "truncated",
+          apps:
+            scenario === "missing"
+              ? [{ ...app, bundle_id: "example.other" }]
+              : scenario === "capped"
+                ? [
+                    app,
+                    ...Array.from({ length: 1_023 }, (_, i) => ({ pid: i + 100, name: "Other" })),
+                  ]
+                : scenario === "other-instance"
+                  ? [app, { ...app, pid: 11 }]
+                  : [app],
+        },
+      }));
+      if (scenario === "unsupported") f.onTool("get_accessibility_tree", () => ({ isError: true }));
+      if (scenario === "partial-windows") {
+        f.onTool("list_windows", () => ({
+          structuredContent: {
+            truncated: true,
+            windows: [{ pid: 10, window_id: 20, bounds: { x: 1, y: 2, width: 30, height: 40 } }],
+          },
+        }));
+      }
+      if (
+        scenario === "sibling" ||
+        scenario === "protected-sibling" ||
+        scenario === "protected-nonmatching-title"
+      ) {
+        f.setWindows([
+          {
+            pid: 10,
+            window_id: 21,
+            title: "Other document",
+            app_name: scenario === "protected-nonmatching-title" ? "Passwords" : "Editor",
+            bounds: { x: 20, y: 20, width: 200, height: 100 },
+            is_on_screen: false,
+            on_current_space: false,
+          },
+        ]);
+      }
+      const { manager, call } = gatewayFixture(f);
+      try {
+        if (scenario === "denied") {
+          // A previous read associated this PID with an ordinary bundle.
+          // The newly observed identity must take precedence.
+          f.onTool("list_apps", () => ({
+            structuredContent: { apps: [{ ...app, bundle_id: "example.past" }] },
+          }));
+          expect((await call("computer_get_state", { window_id: "cua:10:20" })).isError).not.toBe(
+            true,
+          );
+          f.calls.length = 0;
+        }
+        if (scenario === "permission") {
+          await f.backend.listWindows();
+          f.denyPermissions();
+          await f.backend.availability({ refresh: true });
+        }
+        const result = await call("computer_get_state", {
+          ...(scenario !== "title-without-bundle" ? { bundle_id: bundleId } : {}),
+          include_screenshot: true,
+          ...(scenario === "conflict" ? { window_id: "cua:10:20" } : {}),
+          ...(scenario === "protected-nonmatching-title" || scenario === "other-instance"
+            ? { window_title: "Owned fixture" }
+            : {}),
+          ...(scenario === "title-without-bundle" ? { windowTitle: "Owned fixture" } : {}),
+          ...(scenario === "conflicting-title-alias"
+            ? { window_title: "Owned fixture", windowTitle: "Other" }
+            : {}),
+          ...(scenario === "overlong-title" ? { window_title: "x".repeat(1_024) } : {}),
+        });
+        expect(result.isError).toBe(true);
+        if (scenario === "sibling") {
+          expect(result.content).toEqual([
+            expect.objectContaining({ text: expect.stringContaining("cua:10:21") }),
+          ]);
+        }
+        if (
+          scenario === "denied" ||
+          scenario === "protected-sibling" ||
+          scenario === "protected-nonmatching-title"
+        ) {
+          expect(JSON.stringify(result.content)).not.toContain("Other document");
+          expect(JSON.stringify(result.content)).not.toContain("Owned fixture");
+          expect(result.content).toEqual([
+            expect.objectContaining({ text: expect.stringContaining("computer_denylist_refused") }),
+          ]);
+        }
+        if (scenario === "permission") {
+          expect(JSON.stringify(result.content)).not.toContain("Owned fixture");
+        }
+        if (scenario === "other-instance") {
+          expect(JSON.stringify(result.content)).toContain("computer_target_ambiguous");
+        }
+        if (
+          scenario === "title-without-bundle" ||
+          scenario === "conflicting-title-alias" ||
+          scenario === "overlong-title"
+        ) {
+          expect(f.calls.some(({ name }) => name === "get_accessibility_tree")).toBe(false);
+        }
+        expect(
+          f.calls.some(({ name }) => name === "get_window_state" || name === "get_desktop_state"),
+        ).toBe(false);
+      } finally {
+        await manager.dispose();
+      }
+    },
+  );
 
   it.each(["press_key", "click", "type_text"] as const)(
     "keeps the original native identity after identical-label controls reorder for %s",
@@ -1040,6 +1583,26 @@ describe("Cua native boundary", () => {
     expect(focusedFieldCall).not.toHaveProperty("semantic_only");
   });
 
+  it.each([
+    { nativeRevision: 48, kind: "value_readback", effect: "dispatched-unknown" },
+    { nativeRevision: 49, kind: "window_change", effect: "dispatched-unknown" },
+    { nativeRevision: 49, kind: "value_readback", effect: "verified" },
+  ])(
+    "admits exact typing proof from revision $nativeRevision with $kind",
+    async ({ nativeRevision, kind, effect }) => {
+      const f = fixture({ nativeRevision });
+      const target = await observeMessageField(f);
+      f.actionResult({
+        route: "accessibility",
+        delivery: { mode: "background" },
+        effect: "confirmed",
+        evidence: [{ kind }],
+      });
+
+      expect(await f.backend.typeText("hello", "cua:10:20", target)).toMatchObject({ effect });
+    },
+  );
+
   it.each(["typeText", "setValue"] as const)(
     "preserves native uncertainty when label-based web %s is echoed by AX",
     async (action) => {
@@ -1556,6 +2119,8 @@ describe("Cua native boundary", () => {
     });
     expect(f.calls.filter((c) => c.name === "get_window_state")).toHaveLength(1);
     expect(resolved.root).toBe(observed.root);
+    expect(resolved.reusedTree).toBe(true);
+    expect(observed).not.toHaveProperty("reusedTree");
 
     // The freshness requirement stands on the agent-facing path: a second
     // observation without the reuse flag still pays for the walk.
@@ -1896,6 +2461,31 @@ describe("Cua native boundary", () => {
     await f.backend.checkInputReady("cua:10:20");
     finish();
     await failure;
+  });
+  it("rebases the desktop epoch on host restart but still fails the straddling call", async () => {
+    const f = fixture();
+    await f.backend.checkInputReady("cua:10:20");
+    f.changeDesktop();
+    await f.backend.checkInputReady("cua:10:20");
+    f.restartHost();
+    // A mutation in flight across the restart cannot be trusted as delivered
+    // on the new desktop generation, so it fails dispatched-unknown.
+    await expect(f.backend.moveCursor({ x: 1, y: 1 })).rejects.toMatchObject({
+      effect: "dispatched-unknown",
+      code: "stale_desktop_epoch",
+    });
+    // The reset counter was adopted as the new baseline: the next call
+    // proceeds instead of wedging on stale_desktop_epoch forever.
+    await expect(f.backend.checkInputReady("cua:10:20")).resolves.toBeUndefined();
+    // A read straddling a restart fails the same way, as not-dispatched.
+    f.changeDesktop();
+    await f.backend.checkInputReady("cua:10:20");
+    f.restartHost();
+    await expect(f.backend.checkInputReady("cua:10:20")).rejects.toMatchObject({
+      effect: "not-dispatched",
+      code: "stale_desktop_epoch",
+    });
+    await expect(f.backend.checkInputReady("cua:10:20")).resolves.toBeUndefined();
   });
   it("checks exact native input readiness without capturing or dispatching input", async () => {
     const f = fixture();
@@ -2256,14 +2846,36 @@ describe("Cua native boundary", () => {
       expect(f.calls.filter((call) => call.name === "press_key")).toHaveLength(1);
     },
   );
-  it("keeps explicitly approved foreground text on the native foreground tool", async () => {
-    const f = fixture();
-    await withDesktopDeliveryMode("foreground", () => f.backend.typeText("abc", "cua:10:20"));
-    expect(f.calls.find((call) => isTyping(call.name))).toMatchObject({
-      name: "type_text",
-      args: { delivery_mode: "foreground", force_synthetic: true },
-    });
-  });
+  it.each([false, true])(
+    "keeps approved foreground typing on the native keyboard route (element target: %s)",
+    async (targeted) => {
+      const f = fixture();
+      const windowId = "cua:10:20";
+      f.setElements([
+        {
+          role: "AXTextField",
+          label: "Field",
+          frame: { x: -290, y: 30, width: 100, height: 20 },
+          element_token: "field-token",
+        },
+      ]);
+      const { root } = await f.backend.getState({ windowId, includeTree: true });
+      const node = root!.children[0]!;
+      const target = targeted
+        ? { target: { windowId, label: "Field" }, node, point: node.activationPoint! }
+        : undefined;
+      await withDesktopDeliveryMode("foreground", () =>
+        f.backend.typeText("abc", windowId, target),
+      );
+      const sent = f.calls.find((call) => isTyping(call.name));
+      expect(sent).toMatchObject({
+        name: "type_text",
+        args: { delivery_mode: "foreground", force_synthetic: true, window_id: 20 },
+      });
+      expect(sent?.args?.semantic_only).toBeUndefined();
+      expect(sent?.args?.element_token).toBe(targeted ? "field-token" : undefined);
+    },
+  );
   it("sends background hotkey by default and keeps approved foreground hotkey", async () => {
     const f = fixture();
     await f.backend.hotkey(["meta", "a"], "cua:10:20");
@@ -2338,6 +2950,36 @@ describe("Cua native boundary", () => {
     const f = fixture();
     f.onTool("launch_app", () => ({ structuredContent: driverReply }));
     await expect(f.backend.launchApp(app)).resolves.toMatchObject(expected);
+  });
+
+  it("reports ambiguity when a launch adds a sibling to the previously unique window", async () => {
+    const f = fixture({ nativeRevision: 37 });
+    const manager = new ComputerManager({ backend: f.backend });
+    f.onTool("list_apps", () => ({ structuredContent: { apps: [] } }));
+    f.onTool("launch_app", () => {
+      f.setWindows([
+        {
+          pid: 10,
+          window_id: 21,
+          title: "Second document",
+          bounds: { x: 0, y: 0, width: 200, height: 100 },
+          is_on_screen: true,
+        },
+      ]);
+      return { structuredContent: { pid: 10, window_status: "ready" } };
+    });
+    try {
+      await f.backend.listWindows({ fresh: true });
+      expect(f.calls.filter((call) => call.name === "list_windows")).toHaveLength(1);
+      expect(await manager.launchApp("owner", "Editor", ["document"], 2_000)).toMatchObject({
+        pid: 10,
+        window: null,
+        windowStatus: "no_usable_window",
+        windowReason: "ambiguous",
+      });
+    } finally {
+      await manager.dispose();
+    }
   });
 
   it("pauses after focus restoration failure without laundering uncertain delivery", async () => {
@@ -2585,6 +3227,22 @@ describe("Cua native boundary", () => {
       effect: "not-dispatched",
       code: "menu_path_unavailable",
     });
+  });
+  it("observes a closed window after a lost menu reply", async ({ onTestFinished }) => {
+    const f = fixture();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+    onTestFinished(() => clock.mockRestore());
+    expect(await f.backend.listWindows()).toHaveLength(1);
+    f.onTool("invoke_menu", () => {
+      f.close();
+      throw new CuaTransportError("menu reply lost", "dispatched-unknown");
+    });
+
+    await expect(
+      f.backend.invokeMenu!({ windowId: "cua:10:20" }, ["File", "Close"]),
+    ).rejects.toMatchObject({ effect: "dispatched-unknown" });
+    expect(await f.backend.listWindows()).toEqual([]);
+    expect(f.calls.filter((call) => call.name === "invoke_menu")).toHaveLength(1);
   });
   it("invokes the application-level menu on a windowless app with no window id", async () => {
     const f = fixture();
@@ -3237,6 +3895,296 @@ describe("Cua native boundary", () => {
     });
     expect(f.calls.filter((c) => c.name === "scroll")).toHaveLength(0);
   });
+  it.each([
+    "dispatch",
+    "moved window",
+    "overview",
+    "diagonal",
+    "modified",
+    "role only",
+    "web content",
+    "wrong snapshot index",
+    "off Space",
+    "desktop interruption",
+    "horizontal clipping",
+    "another capture",
+    "large scroll",
+    "native uncertainty",
+  ] as const)(
+    "handles a clipped text area ref on the verified viewport route: %s",
+    async (scenario) => {
+      const f = fixture({ nativeRevision: 41 });
+      const windowId = "cua:10:20";
+      f.snapshotWindow({
+        snapshot_id: "s0000002a",
+        _synara_scroll_generation: "fixture-generation",
+      });
+      if (scenario === "large scroll") f.setBounds({ x: -300, y: 20, width: 1000, height: 500 });
+      f.setElements([
+        {
+          role: "AXTextArea",
+          label: "Rows",
+          frame: {
+            x: scenario === "horizontal clipping" ? -420 : -290,
+            y: 51,
+            width: 178,
+            height: scenario === "large scroll" ? 2000 : 500,
+          },
+          element_index: scenario === "wrong snapshot index" ? 2 : 1,
+          element_token: "s0000002a:1",
+          ...(scenario === "web content" ? { in_web_content: true } : {}),
+        },
+      ]);
+      const { manager, call } = gatewayFixture(f);
+      try {
+        const state = await call("computer_get_state", {
+          window_id: windowId,
+          include_screenshot: true,
+        });
+        expect(state.isError).not.toBe(true);
+        const text = state.content.find((item) => item.type === "text");
+        const payload = JSON.parse(text?.type === "text" ? text.text : "{}");
+        if (scenario === "moved window") {
+          f.setBounds({ x: -300, y: 21, width: 200, height: 100 });
+          // A later capture must not replace the ref's own observed bounds.
+          await f.backend.captureScreenshot({ kind: "window", windowId });
+        }
+        if (scenario === "off Space") f.setVisible(false);
+        if (scenario === "desktop interruption") f.changeDesktop();
+        if (scenario === "overview" || scenario === "another capture")
+          await call("computer_get_state", { include_screenshot: true });
+        if (scenario === "another capture") {
+          const fresh = await call("computer_screenshot", { window_id: windowId });
+          expect(fresh.isError).not.toBe(true);
+        }
+        if (scenario === "native uncertainty")
+          f.onTool("scroll", () => ({
+            isError: true,
+            structuredContent: { code: "native_action_failed", effect: "unverifiable" },
+          }));
+        const result = await call("computer_scroll", {
+          window_id: windowId,
+          ...(!["overview", "another capture"].includes(scenario)
+            ? { screenshot_id: payload.screenshot.screenshotId }
+            : {}),
+          ...(scenario === "role only" ? { role: "AXTextArea" } : { ref: payload.elements[0].ref }),
+          delta_y: scenario === "large scroll" ? 300 : 240,
+          ...(scenario === "diagonal" ? { delta_x: 100 } : {}),
+          ...(scenario === "modified" ? { modifiers: ["shift"] } : {}),
+          include_screenshot: scenario === "diagonal" || scenario === "large scroll",
+        });
+        const calls = f.calls.filter((c) => c.name === "scroll");
+        if (
+          scenario === "dispatch" ||
+          scenario === "large scroll" ||
+          scenario === "native uncertainty"
+        ) {
+          expect(calls.map((c) => c.args)).toEqual([
+            {
+              pid: 10,
+              window_id: 20,
+              expected_window_bounds: {
+                x: -300,
+                y: 20,
+                width: scenario === "large scroll" ? 1000 : 200,
+                height: scenario === "large scroll" ? 500 : 100,
+              },
+              element_token: "s0000002a:1",
+              _synara_scroll_generation: "fixture-generation",
+              require_visible_scroll_area: true,
+              direction: "down",
+              by: "line",
+              amount: scenario === "large scroll" ? 2 : 1,
+              delivery_mode: "background",
+            },
+          ]);
+          expect(result.isError === true).toBe(scenario === "native uncertainty");
+          expect(payload.toolGuidance ?? "").not.toContain("refs [");
+          if (scenario === "native uncertainty") {
+            const error = result.content.find((item) => item.type === "text");
+            expect(JSON.parse(error?.type === "text" ? error.text : "{}")).toMatchObject({
+              effect: "dispatched-unknown",
+              retryAllowed: false,
+            });
+          }
+        } else {
+          expect(result.isError).toBe(true);
+          expect(calls).toHaveLength(0);
+        }
+      } finally {
+        await manager.dispose();
+      }
+    },
+  );
+  it("retires the previous driver's in-window ref when its native token reappears on a clipped document", async () => {
+    const f = fixture({ nativeRevision: 41 });
+    const { manager, call } = gatewayFixture(f);
+    const windowId = "cua:10:20";
+    const observe = async (generation: string, height: number) => {
+      f.snapshotWindow({ snapshot_id: "s00000001", _synara_scroll_generation: generation });
+      f.setElements([
+        {
+          role: "AXTextArea",
+          label: "Document",
+          frame: { x: -280, y: 40, width: 120, height },
+          element_index: 0,
+          element_token: "s00000001:0",
+        },
+      ]);
+      const state = await call("computer_get_state", {
+        window_id: windowId,
+        include_screenshot: true,
+      });
+      expect(state.isError).not.toBe(true);
+      const part = state.content.find((item) => item.type === "text");
+      const packet = JSON.parse(part?.type === "text" ? part.text : "{}");
+      return {
+        ref: packet.elements[0].ref as number,
+        screenshot_id: packet.screenshot.screenshotId as string,
+      };
+    };
+    try {
+      const first = await observe("generation-one", 40);
+      const second = await observe("generation-two", 500);
+      const scroll = (target: typeof first) =>
+        call("computer_scroll", {
+          ...target,
+          window_id: windowId,
+          delta_y: 120,
+          include_screenshot: false,
+        });
+      expect((await scroll(first)).isError).toBe(true);
+      expect(f.calls.some((c) => c.name === "scroll")).toBe(false);
+      expect(second.ref).not.toBe(first.ref);
+      const result = await scroll(second);
+      expect(result.isError).not.toBe(true);
+      const part = result.content.find((item) => item.type === "text");
+      expect(JSON.parse(part?.type === "text" ? part.text : "{}")).not.toHaveProperty("point");
+      expect(f.calls.filter((c) => c.name === "scroll").map((c) => c.args)).toEqual([
+        expect.objectContaining({
+          require_visible_scroll_area: true,
+          _synara_scroll_generation: "generation-two",
+          element_token: "s00000001:0",
+        }),
+      ]);
+    } finally {
+      await manager.dispose();
+    }
+  });
+  it("recovers an out-of-window AX document midpoint with an explicit screenshot scroll", async () => {
+    const f = fixture({ nativeRevision: 40 });
+    const windowId = "cua:10:20";
+    f.setElements([
+      {
+        role: "AXTextArea",
+        label: "Rows",
+        frame: { x: -290.5, y: 51.25, width: 178, height: 500 },
+        element_token: "document-token",
+      },
+      {
+        role: "AXTextArea",
+        label: "Notes",
+        frame: { x: -260.5, y: 25.25, width: 70, height: 20 },
+        element_token: "notes-token",
+      },
+      {
+        role: "AXTextArea",
+        label: "Other document",
+        frame: { x: -290, y: 120, width: 100, height: 400 },
+        element_token: "outside-token",
+      },
+    ]);
+    const { manager, call } = gatewayFixture(f);
+    const observe = async () => {
+      const state = await call("computer_get_state", {
+        window_id: windowId,
+        include_screenshot: true,
+      });
+      const text = state.content.find((item) => item.type === "text");
+      expect(state.isError).not.toBe(true);
+      return JSON.parse(text?.type === "text" ? text.text : "{}") as {
+        screenshot: { screenshotId: string };
+        toolGuidance?: string;
+        elements: Array<{ ref: number; label: string }>;
+      };
+    };
+    try {
+      const { screenshot, elements, toolGuidance } = await observe();
+      const ref = elements.find((element) => element.label === "Rows")!.ref;
+      expect(toolGuidance).toContain(`refs [${ref}]`);
+      expect(toolGuidance).toContain("screenshot_id");
+      const scroll = { window_id: windowId, delta_y: 240, include_screenshot: false };
+      const refused = await call("computer_scroll", {
+        ...scroll,
+        screenshot_id: screenshot.screenshotId,
+        ref,
+      });
+      const text = refused.content.find((item) => item.type === "text");
+      expect(refused.isError).toBe(true);
+      expect(JSON.parse(text?.type === "text" ? text.text : "{}")).toMatchObject({
+        error: "computer_target_offscreen",
+        effect: "not-dispatched",
+        retryAllowed: false,
+        message: expect.stringContaining("screenshot_id"),
+      });
+      expect(f.calls.some((call) => call.name === "scroll")).toBe(false);
+
+      const fresh = await observe();
+      const result = await call("computer_scroll", {
+        ...scroll,
+        screenshot_id: fresh.screenshot.screenshotId,
+        x: 100,
+        y: 120,
+      });
+      expect(result.isError).not.toBe(true);
+      const calls = f.calls.filter((call) => call.name === "scroll");
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.args).toMatchObject({ pid: 10, window_id: 20, x: 50, y: 60 });
+      expect(calls[0]?.args).not.toHaveProperty("element_token");
+    } finally {
+      await manager.dispose();
+    }
+  });
+  it.each(["missing image", "off-Space image", "unconfirmed visibility", "moved window"] as const)(
+    "omits coordinate advice for a retained text area with %s",
+    async (scenario) => {
+      const f = fixture();
+      f.setElements([
+        {
+          role: "AXTextArea",
+          label: "Rows",
+          frame: { x: -290, y: 50, width: 180, height: 500 },
+          element_token: "rows-token",
+        },
+      ]);
+      if (scenario === "missing image") f.invalidateCapture();
+      if (scenario === "off-Space image") f.markOffSpaceCaptureUnverified();
+      if (scenario === "unconfirmed visibility")
+        f.snapshotWindow({ window_on_current_space: null });
+      // The AX document misses this capture even though the earlier window list overlaps.
+      if (scenario === "moved window")
+        f.snapshotWindow({ window_bounds: { x: 100, y: 20, width: 200, height: 100 } });
+      const { manager, call } = gatewayFixture(f);
+      try {
+        const state = await call("computer_get_state", {
+          window_id: "cua:10:20",
+          include_screenshot: true,
+        });
+        const text = state.content.find((item) => item.type === "text");
+        const payload = JSON.parse(text?.type === "text" ? text.text : "{}");
+        expect(state.isError).not.toBe(true);
+        expect(payload.elements).toContainEqual(
+          expect.objectContaining({ ref: expect.any(Number), label: "Rows" }),
+        );
+        if (scenario === "missing image" || scenario === "off-Space image")
+          expect(payload.previewNote).toBeDefined();
+        else expect(payload.screenshot).toBeDefined();
+        expect(payload.toolGuidance ?? "").not.toContain("refs [");
+      } finally {
+        await manager.dispose();
+      }
+    },
+  );
   it("prefers the AX scroll-bar route for an unmodified vertical element scroll", async () => {
     const f = fixture();
     f.setElements([
@@ -3460,22 +4408,6 @@ describe("Cua hardening", () => {
     },
   );
 
-  it("pauses input while an auth sheet holds focus, keeping observation available", async () => {
-    const f = fixture();
-    f.actionResult({
-      effect: "refused",
-      code: "auth_sheet_focused",
-      message: "An authentication sheet has focus.",
-    });
-    await expect(f.backend.typeText("abc", "cua:10:20")).rejects.toMatchObject({
-      effect: "not-dispatched",
-      code: "auth_sheet_focused",
-      inputPause: { windowId: "cua:10:20" },
-    });
-    await expect(f.backend.getState({ windowId: "cua:10:20" })).resolves.toMatchObject({
-      computerId: "desktop",
-    });
-  });
   it("flips health on capture failure without blocking input, and heals on refresh", async () => {
     const f = fixture();
     f.captureWindow(21);

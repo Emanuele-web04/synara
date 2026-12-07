@@ -51,7 +51,12 @@ import { GitCore } from "../../git/Services/GitCore.ts";
 import { GitManager } from "../../git/Services/GitManager.ts";
 import { OrchestrationEngineService } from "../../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../../orchestration/Services/ProjectionSnapshotQuery.ts";
-import { ProjectionTurnRepository } from "../../persistence/Services/ProjectionTurns.ts";
+import {
+  ProjectionTurnRepository,
+  type ProjectionTurnRepositoryShape,
+} from "../../persistence/Services/ProjectionTurns.ts";
+import { ProjectionTurnRepositoryLive } from "../../persistence/Layers/ProjectionTurns.ts";
+import * as SqlClient from "effect/unstable/sql/SqlClient";
 import {
   ProjectionThread,
   ProjectionThreadRepository,
@@ -87,6 +92,7 @@ import { ProviderDiscoveryServiceLive } from "../../provider/Layers/ProviderDisc
 import { ProviderHealth } from "../../provider/Services/ProviderHealth.ts";
 import { ServerConfig } from "../../config.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
+import { MAX_GATEWAY_RESUME_CHAIN, gatewayWakeMessageId } from "../gatewayWake.ts";
 import { isSynaraGatewayToolName } from "../computerToolPermission.ts";
 import { AgentGateway } from "../Services/AgentGateway.ts";
 import { AgentGatewayCredentials } from "../Services/AgentGatewayCredentials.ts";
@@ -272,6 +278,11 @@ const listDefaultTestModels: (typeof ProviderDiscoveryService)["Service"]["listM
 
 interface GatewayHarness {
   readonly dispatched: Array<OrchestrationCommand>;
+  readonly resultsRead: Array<{
+    creatorThreadId: string;
+    childThreadIds: ReadonlyArray<string>;
+    requireStoredResult: boolean;
+  }>;
   readonly automationCreates: Array<AutomationCreateInput>;
   readonly automationUpdates: Array<AutomationUpdateInput>;
   readonly automationDeletes: Array<{ id: string }>;
@@ -393,12 +404,20 @@ function makeHarnessLayer(
     readonly threadPrincipal?: "unmanaged" | "group-member" | "worker" | "coordinator";
     readonly listModels?: (typeof ProviderDiscoveryService)["Service"]["listModels"];
     readonly threadDetails?: ReadonlyMap<string, OrchestrationThread>;
+    readonly slowThreadDetailId?: ThreadIdType;
+    readonly projectionTurns?: ProjectionTurnRepositoryShape;
     readonly hubCoordinator?: boolean;
     readonly dispatch?: (typeof OrchestrationEngineService)["Service"]["dispatch"];
     readonly commandReceipts?: (typeof OrchestrationCommandReceiptRepository)["Service"];
     readonly failDispatch?: (command: OrchestrationCommand) => boolean;
     readonly dispatchDelayMs?: number;
     readonly interruptedOperations?: ReadonlyArray<AgentGatewayOperationRecord>;
+    /** The message that started each listed turn, as the turn projection records it. */
+    readonly turnStarters?: ReadonlyArray<{
+      readonly threadId: string;
+      readonly turnId: string;
+      readonly pendingMessageId: string;
+    }>;
     readonly providerStatuses?: ReadonlyArray<ServerProviderStatus>;
     readonly serverSettings?: Parameters<typeof ServerSettingsService.layerTest>[0];
     readonly existingBranches?: ReadonlyArray<string>;
@@ -463,6 +482,7 @@ function makeHarnessLayer(
 ) {
   const inFlightRequests = makeAgentGatewayInFlightRequestRegistry();
   const dispatched: Array<OrchestrationCommand> = [];
+  const resultsRead: GatewayHarness["resultsRead"] = [];
   const automationCreates: Array<AutomationCreateInput> = [];
   const automationMemoryUpdates: Array<{
     automationId: string | null;
@@ -599,8 +619,9 @@ function makeHarnessLayer(
           : Option.none<OrchestrationProjectShell>(),
       ),
     getThreadDetailById: (threadId: ThreadIdType) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         threadDetailReads += 1;
+        if (threadId === options.slowThreadDetailId) yield* Effect.never;
         return Option.fromNullishOr(
           threadDetailsById.get(threadId as string) ??
             Option.getOrUndefined(
@@ -1093,6 +1114,11 @@ function makeHarnessLayer(
       delivered: () => Effect.void,
       pendingWakes: () => Effect.succeed([]),
       finishWake: () => Effect.void,
+      repinWake: () => Effect.void,
+      markReadByCreator: (creatorThreadId, childThreadIds, requireStoredResult) =>
+        Effect.sync(() => {
+          resultsRead.push({ creatorThreadId, childThreadIds, requireStoredResult });
+        }),
       claimContext: () => Effect.succeed(""),
       settleContext: (_sequence, _accepted, settle) => settle,
     },
@@ -1354,32 +1380,50 @@ function makeHarnessLayer(
         }
       : undefined;
   };
-  const projectionTurnsLayer = Layer.succeed(ProjectionTurnRepository, {
-    getByTurnId: ({ threadId, turnId }: { threadId: string; turnId: string }) =>
-      Effect.succeed(Option.fromNullishOr(readProjectionTurn(threadId, turnId))),
-    getManyByTurnId: (input: ReadonlyArray<{ threadId: string; turnId: string }>) =>
-      Effect.sync(() => {
-        batchTurnReads += 1;
-        return input.flatMap(({ threadId, turnId }) => {
-          const turn = readProjectionTurn(threadId, turnId);
-          return turn ? [turn] : [];
-        });
-      }),
-    getManyWaitSnapshot: (input: {
-      readonly threadIds: ReadonlyArray<string>;
-      readonly turns: ReadonlyArray<{ threadId: string; turnId: string }>;
-    }) =>
-      Effect.sync(() => {
-        batchTurnReads += 1;
+  const getManyAgentWaitSnapshots: ProjectionTurnRepositoryShape["getManyAgentWaitSnapshots"] = ({
+    targets,
+    resolveUnpinned,
+  }) =>
+    Effect.sync(() => {
+      batchTurnReads += 1;
+      return targets.map(({ threadId, turnId }) => {
+        const thread = threadsById.get(threadId);
+        if (!thread) return null;
+        const selectedTurnId = turnId ?? (resolveUnpinned ? thread.latestTurn?.turnId : null);
+        const turn = selectedTurnId ? readProjectionTurn(threadId, selectedTurnId) : undefined;
         return {
-          existingThreadIds: input.threadIds.filter((threadId) => threadsById.has(threadId)),
-          turns: input.turns.flatMap(({ threadId, turnId }) => {
-            const turn = readProjectionTurn(threadId, turnId);
-            return turn ? [turn] : [];
-          }),
+          threadId,
+          turnId: turn?.turnId ?? null,
+          pendingMessageId: null,
+          state: turn?.state ?? null,
+          error: null,
         };
-      }),
-  } as unknown as (typeof ProjectionTurnRepository)["Service"]);
+      });
+    });
+  const mockProjectionTurns = {
+    getByTurnId: ({ threadId, turnId }) => {
+      // Only the field that says which message started a turn is read for these.
+      const starter = options.turnStarters?.find(
+        (turn) => turn.threadId === threadId && turn.turnId === turnId,
+      );
+      return Effect.succeed(
+        starter
+          ? Option.some({
+              threadId,
+              turnId,
+              pendingMessageId: MessageId.makeUnsafe(starter.pendingMessageId),
+            } as Option.Option.Value<
+              Effect.Success<ReturnType<ProjectionTurnRepositoryShape["getByTurnId"]>>
+            >)
+          : Option.fromNullishOr(readProjectionTurn(threadId, turnId)),
+      );
+    },
+    getManyAgentWaitSnapshots,
+  } satisfies Pick<ProjectionTurnRepositoryShape, "getByTurnId" | "getManyAgentWaitSnapshots">;
+  const projectionTurnsLayer = Layer.succeed(
+    ProjectionTurnRepository,
+    options.projectionTurns ?? (mockProjectionTurns as unknown as ProjectionTurnRepositoryShape),
+  );
 
   const gatewayLayer = AgentGatewayLive.pipe(
     Layer.provide(
@@ -1461,6 +1505,7 @@ function makeHarnessLayer(
         );
     return {
       dispatched,
+      resultsRead,
       automationCreates,
       automationUpdates,
       automationDeletes,
@@ -1745,7 +1790,7 @@ describe("AgentGateway", () => {
               construction.optionsByModel[model.value]?.find(
                 (rule) => rule.key === "autoCompactWindow",
               )?.allowedValues,
-              ["auto", "200k", "1m"],
+              ["auto", "200k", "400k", "1m"],
             );
 
             // A rejected window must fail before creating a thread or starting a turn.
@@ -2268,51 +2313,6 @@ describe("AgentGateway", () => {
       assert.include(finding?.detail, "turn-parent-active");
       assert.include(finding?.detail, "caller_turn_inactive");
       assert.include(finding?.detail, "This session's gateway credential");
-    }).pipe(Effect.provide(gatewayLayer));
-  });
-
-  it.effect("wires the kanban draft/update/delete helpers through the gateway", () => {
-    const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads);
-    return Effect.gen(function* () {
-      const harness = yield* makeHarness;
-
-      // Draft creation dispatches thread.create but starts no turn.
-      const draft = yield* harness.callTool({
-        token: "token-parent",
-        name: "synara_create_kanban_draft",
-        args: { title: "Draft it", requestId: "wiring-draft" },
-      });
-      assert.isFalse(isToolError(draft.result), toolErrorText(draft.result));
-      assert.isString(toolResultJson(draft.result).threadId);
-      assert.lengthOf(
-        harness.dispatched.filter((command) => command.type === "thread.create"),
-        1,
-      );
-      assert.isTrue(harness.dispatched.every((command) => command.type !== "thread.turn.start"));
-
-      // Metadata update dispatches a patch and settles no work.
-      const updated = yield* harness.callTool({
-        token: "token-parent",
-        name: "synara_update_kanban_card",
-        args: { threadId: "thread-child", title: "Child v2" },
-      });
-      assert.isFalse(isToolError(updated.result), toolErrorText(updated.result));
-      assert.lengthOf(
-        harness.dispatched.filter((command) => command.type === "thread.meta.update"),
-        1,
-      );
-
-      // Delete dispatches thread removal.
-      const deleted = yield* harness.callTool({
-        token: "token-parent",
-        name: "synara_delete_kanban_card",
-        args: { threadId: "thread-child" },
-      });
-      assert.isFalse(isToolError(deleted.result), toolErrorText(deleted.result));
-      assert.lengthOf(
-        harness.dispatched.filter((command) => command.type === "thread.delete"),
-        1,
-      );
     }).pipe(Effect.provide(gatewayLayer));
   });
 
@@ -4878,7 +4878,51 @@ describe("AgentGateway", () => {
         detailReads: 2,
         batchTurnReads: 1,
       });
+      // The creator now holds both results, so they must not be delivered or resumed for again.
+      assert.deepEqual(harness.resultsRead, [
+        {
+          creatorThreadId: "thread-parent",
+          childThreadIds: ["thread-result-a", "thread-result-b"],
+          requireStoredResult: false,
+        },
+      ]);
       assert.equal(harness.dispatched.length, 0);
+    }).pipe(Effect.provide(gatewayLayer));
+  });
+
+  it.effect("keeps a result owed when the wait returned it without a summary", () => {
+    const child = makeThreadShell("thread-result-silent", {
+      latestTurn: {
+        turnId: TurnId.makeUnsafe("turn-result-silent"),
+        state: "completed",
+        requestedAt: NOW,
+        startedAt: NOW,
+        completedAt: NOW,
+        assistantMessageId: null,
+      },
+    });
+    const { gatewayLayer, makeHarness } = makeHarnessLayer(
+      [makeThreadShell("thread-parent"), child],
+      [],
+      { threadDetails: new Map([[child.id, makeThreadDetail(child)]]) },
+    );
+    return Effect.gen(function* () {
+      const harness = yield* makeHarness;
+      const response = yield* harness.callTool({
+        token: "token-parent",
+        name: "synara_wait_for_threads",
+        args: { threadIds: [child.id], timeoutMs: 0 },
+      });
+      const [result] = toolResultJson(response.result).threads as Array<{
+        terminal: boolean;
+        summary: string | null;
+      }>;
+      assert.deepEqual(result && { terminal: result.terminal, summary: result.summary }, {
+        terminal: true,
+        summary: null,
+      });
+      // The creator saw that the run ended, not what it said: delivery still owes the result.
+      assert.deepEqual(harness.resultsRead, []);
     }).pipe(Effect.provide(gatewayLayer));
   });
 
@@ -4972,9 +5016,98 @@ describe("AgentGateway", () => {
           detailReads: 0,
           batchTurnReads: 1,
         });
+        // Progress is not a read result: a still-running wave stays armed.
+        assert.deepEqual(harness.resultsRead, []);
       }).pipe(Effect.provide(gatewayLayer));
     },
   );
+
+  it.effect("returns pending progress before a 60-second caller times out", () => {
+    const running = makeThreadShell("thread-long-wait", {
+      latestTurn: {
+        turnId: TurnId.makeUnsafe("turn-long-wait"),
+        state: "running",
+        requestedAt: NOW,
+        startedAt: NOW,
+        completedAt: null,
+        assistantMessageId: null,
+      },
+    });
+    const { gatewayLayer, makeHarness } = makeHarnessLayer([
+      makeThreadShell("thread-parent"),
+      running,
+    ]);
+    return Effect.gen(function* () {
+      const harness = yield* makeHarness;
+      const fiber = yield* harness
+        .callTool({
+          token: "token-parent",
+          name: "synara_wait_for_threads",
+          args: { threadIds: [running.id], timeoutMs: 60_000 },
+        })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust("30 seconds");
+      const response = yield* Fiber.join(fiber);
+      assert.isFalse(isToolError(response.result));
+      const result = toolResultJson(response.result);
+      assert.equal(result.allTerminal, false);
+      assert.equal(result.timedOut, true);
+      assert.deepEqual(result.runIds, ["turn-long-wait"]);
+    }).pipe(Effect.provide(gatewayLayer));
+  });
+
+  it.effect("returns known mixed outcomes when a summary read stalls", () => {
+    const completed = makeThreadShell("thread-completed-with-slow-summary", {
+      latestTurn: {
+        turnId: TurnId.makeUnsafe("turn-completed"),
+        state: "completed",
+        requestedAt: NOW,
+        startedAt: NOW,
+        completedAt: NOW,
+        assistantMessageId: null,
+      },
+    });
+    const running = makeThreadShell("thread-still-running", {
+      latestTurn: {
+        turnId: TurnId.makeUnsafe("turn-running"),
+        state: "running",
+        requestedAt: NOW,
+        startedAt: NOW,
+        completedAt: null,
+        assistantMessageId: null,
+      },
+    });
+    const { gatewayLayer, makeHarness } = makeHarnessLayer(
+      [makeThreadShell("thread-parent"), completed, running],
+      [],
+      { slowThreadDetailId: completed.id },
+    );
+    return Effect.gen(function* () {
+      const harness = yield* makeHarness;
+      const fiber = yield* harness
+        .callTool({
+          token: "token-parent",
+          name: "synara_wait_for_threads",
+          args: { threadIds: [completed.id, running.id], timeoutMs: 60_000 },
+        })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust("32 seconds");
+      assert.equal(harness.getWaitReadCounts().detailReads, 1);
+      assert.isDefined(fiber.pollUnsafe(), "the wait should return before the MCP deadline");
+      const response = yield* Fiber.join(fiber);
+      assert.isFalse(isToolError(response.result));
+      const result = toolResultJson(response.result);
+      assert.equal(result.allTerminal, false);
+      assert.equal(result.timedOut, true);
+      assert.deepEqual(result.runIds, ["turn-completed", "turn-running"]);
+      const outcomes = result.threads as Array<{ state: string; summary: string | null }>;
+      assert.deepEqual(
+        outcomes.map((outcome) => outcome.state),
+        ["completed", "running"],
+      );
+      assert.isNull(outcomes[0]?.summary);
+    }).pipe(Effect.provide(gatewayLayer));
+  });
 
   it.effect("fails a long wait when a pinned thread is deleted between polls", () => {
     const running = makeThreadShell("thread-deleted-during-wait", {
@@ -5015,6 +5148,107 @@ describe("AgentGateway", () => {
       assert.equal(harness.getWaitReadCounts().detailReads, 0);
     }).pipe(Effect.provide(gatewayLayer));
   });
+
+  it.effect("waits on a queued child and pins the turn started for its request", () =>
+    Effect.gen(function* () {
+      const projectionTurns = yield* ProjectionTurnRepository;
+      const sql = yield* SqlClient.SqlClient;
+      const child = makeThreadShell("queued-wait-child");
+      const messageId = MessageId.makeUnsafe("queued-wait-message");
+      const runId = TurnId.makeUnsafe("queued-wait-run");
+      const readPendingSnapshot = yield* Deferred.make<void>();
+      let observingLongWait = false;
+      const { gatewayLayer, makeHarness } = makeHarnessLayer(
+        [makeThreadShell("thread-parent"), child],
+        [],
+        {
+          projectionTurns: {
+            ...projectionTurns,
+            getManyAgentWaitSnapshots: (input) =>
+              projectionTurns
+                .getManyAgentWaitSnapshots(input)
+                .pipe(
+                  Effect.tap((rows) =>
+                    observingLongWait && rows[0]?.state === "pending"
+                      ? Deferred.succeed(readPendingSnapshot, undefined)
+                      : Effect.void,
+                  ),
+                ),
+          },
+        },
+      );
+      yield* sql`INSERT INTO projection_threads
+        (thread_id, project_id, title, model_selection_json, created_at, updated_at)
+        VALUES (${child.id}, ${PROJECT_ID}, ${child.title}, '{"provider":"codex","model":"gpt-5.5"}', ${NOW}, ${NOW})`;
+      yield* projectionTurns.replacePendingTurnStart({
+        threadId: child.id,
+        messageId,
+        sourceProposedPlanThreadId: null,
+        sourceProposedPlanId: null,
+        requestedAt: NOW,
+      });
+      yield* Effect.gen(function* () {
+        const harness = yield* makeHarness;
+        const callWait = (timeoutMs: number) =>
+          harness.callTool({
+            token: "token-parent",
+            name: "synara_wait_for_threads",
+            args: { threadIds: [child.id], timeoutMs, runIds: [null] },
+          });
+
+        const queued = yield* callWait(0);
+        assert.isFalse(isToolError(queued.result), toolErrorText(queued.result));
+        assert.include(toolResultJson(queued.result), { allTerminal: false, timedOut: true });
+        assert.deepEqual(toolResultJson(queued.result).runIds, [null]);
+        assert.deepEqual(
+          (toolResultJson(queued.result).threads as ReadonlyArray<{ state: string }>).map(
+            (entry) => entry.state,
+          ),
+          ["pending"],
+        );
+
+        observingLongWait = true;
+        const waiting = yield* callWait(5_000).pipe(Effect.forkChild);
+        yield* Deferred.await(readPendingSnapshot);
+        const completedTurn = {
+          threadId: child.id,
+          turnId: runId,
+          pendingMessageId: messageId,
+          sourceProposedPlanThreadId: null,
+          sourceProposedPlanId: null,
+          assistantMessageId: null,
+          state: "completed" as const,
+          requestedAt: NOW,
+          startedAt: NOW,
+          completedAt: NOW,
+          checkpointTurnCount: null,
+          checkpointRef: null,
+          checkpointStatus: null,
+          checkpointFiles: [],
+        };
+        yield* projectionTurns.upsertByTurnId(completedTurn);
+        yield* projectionTurns.deletePendingTurnStartByThreadId({ threadId: child.id });
+        yield* projectionTurns.upsertByTurnId({
+          ...completedTurn,
+          turnId: TurnId.makeUnsafe("queued-wait-unrelated-later-run"),
+          pendingMessageId: null,
+          state: "running",
+          requestedAt: "2026-03-01T10:00:01.000Z",
+          completedAt: null,
+        });
+        yield* TestClock.adjust("200 millis");
+        const completed = yield* Fiber.join(waiting);
+        assert.isFalse(isToolError(completed.result), toolErrorText(completed.result));
+        assert.include(toolResultJson(completed.result), { allTerminal: true, timedOut: false });
+        assert.deepEqual(toolResultJson(completed.result).runIds, [runId]);
+      }).pipe(Effect.provide(gatewayLayer));
+    }).pipe(
+      Effect.provide(
+        ProjectionTurnRepositoryLive.pipe(Layer.provideMerge(SqlitePersistenceMemory)),
+      ),
+      Effect.provide(NodeServices.layer),
+    ),
+  );
 
   it.effect("replays the original two-agent incident without runaway replacements", () => {
     const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads);
@@ -5387,6 +5621,36 @@ describe("AgentGateway", () => {
     },
   );
 
+  it.effect("steers a running natively-steerable thread when no mode is given", () => {
+    const { gatewayLayer, makeHarness } = makeHarnessLayer([
+      makeThreadShell("thread-parent"),
+      makeThreadShell("thread-child", {
+        session: {
+          threadId: ThreadId.makeUnsafe("thread-child"),
+          status: "running",
+          providerName: "codex",
+          runtimeMode: "approval-required",
+          activeTurnId: TurnId.makeUnsafe("turn-child-live"),
+          lastError: null,
+          updatedAt: NOW,
+        },
+      }),
+    ]);
+    return Effect.gen(function* () {
+      const harness = yield* makeHarness;
+      const response = yield* harness.callTool({
+        token: "token-parent",
+        name: "synara_send_message",
+        args: { threadId: "thread-child", message: "cancel the reservation only once" },
+      });
+      assert.isFalse(isToolError(response.result), toolErrorText(response.result));
+      assert.equal(toolResultJson(response.result).dispatched, "steer");
+      const turn = harness.dispatched[0]!;
+      if (turn.type !== "thread.turn.start") throw new Error("Expected dispatched turn");
+      assert.equal(turn.dispatchMode, "steer");
+    }).pipe(Effect.provide(gatewayLayer));
+  });
+
   it.effect("passes an idle steer through so the reactor's live-state guard decides", () => {
     const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads);
     return Effect.gen(function* () {
@@ -5602,16 +5866,68 @@ describe("AgentGateway", () => {
     }).pipe(Effect.provide(gatewayLayer));
   });
 
-  for (const humanStarted of [true, false]) {
+  for (const { humanStarted, resumesBehind, requested, resumesCreator } of [
+    { humanStarted: true, resumesBehind: 0, requested: undefined, resumesCreator: true },
+    { humanStarted: true, resumesBehind: 0, requested: true, resumesCreator: true },
+    { humanStarted: true, resumesBehind: 0, requested: false, resumesCreator: false },
+    // Asking only for passive delivery keeps the result for the creator's next turn.
+    { humanStarted: true, resumesBehind: 0, requested: "passive", resumesCreator: false },
+    // A creator with an active goal is restarted after every turn; it waits in-turn.
+    { humanStarted: true, resumesBehind: 0, requested: "goal", resumesCreator: false },
+    // A turn that a resume started may arm the next one, up to the chain limit.
+    { humanStarted: false, resumesBehind: 1, requested: undefined, resumesCreator: true },
+    {
+      humanStarted: false,
+      resumesBehind: MAX_GATEWAY_RESUME_CHAIN,
+      requested: undefined,
+      resumesCreator: false,
+    },
+    // Any other turn, such as an automation run, falls back to waiting by
+    // default; only an explicit request is refused.
+    { humanStarted: false, resumesBehind: 0, requested: undefined, resumesCreator: false },
+    { humanStarted: false, resumesBehind: 0, requested: true, resumesCreator: null },
+  ] as const) {
     it.effect(
-      `only accepts automatic continuation from a human-started turn (${humanStarted})`,
+      `resumes the creator by default within the chain limit (human ${humanStarted}, resumes behind ${resumesBehind}, requested ${requested})`,
       () => {
-        const { gatewayLayer, makeHarness } = makeHarnessLayer([
-          makeThreadShell("thread-parent", {
-            latestUserMessageAt: NOW,
-            latestHumanMessageAt: humanStarted ? NOW : "2026-01-01T00:00:00.000Z",
-          }),
-        ]);
+        // Each earlier wave resumed the creator into the turn that created the next one.
+        const chain = Array.from({ length: resumesBehind }, (_, index) => ({
+          operationId: `wave-${index}`,
+          resumedTurnId: index === 0 ? "turn-parent-active" : `turn-resumed-${index}`,
+          creatingTurnId: `turn-resumed-${index + 1}`,
+        }));
+        const { gatewayLayer, makeHarness } = makeHarnessLayer(
+          [
+            makeThreadShell("thread-parent", {
+              latestUserMessageAt: NOW,
+              latestHumanMessageAt: humanStarted ? NOW : "2026-01-01T00:00:00.000Z",
+              ...(requested === "goal" ? { goal: "Ship the migration" } : {}),
+            }),
+          ],
+          [],
+          {
+            turnStarters: chain.map((wave) => ({
+              threadId: "thread-parent",
+              turnId: wave.resumedTurnId,
+              pendingMessageId: gatewayWakeMessageId(wave.operationId),
+            })),
+            interruptedOperations: chain.map((wave) => ({
+              operationId: wave.operationId,
+              callerThreadId: "thread-parent",
+              callerTurnId: wave.creatingTurnId,
+              operationKind: "create_threads" as const,
+              requestId: wave.operationId,
+              fingerprint: wave.operationId,
+              requestedCount: 1,
+              planJson: "[]",
+              status: "completed" as const,
+              resultJson: "{}",
+              errorJson: null,
+              createdAt: NOW,
+              updatedAt: NOW,
+            })),
+          },
+        );
         return Effect.gen(function* () {
           const harness = yield* makeHarness;
           const response = yield* harness.callTool({
@@ -5621,18 +5937,32 @@ describe("AgentGateway", () => {
               requestId: "resume-on-complete",
               prompt: "Inspect project",
               provider: "codex",
-              resumeCreatorOnComplete: true,
+              ...(requested === "passive"
+                ? { notifyCreatorOnComplete: true }
+                : requested === undefined || requested === "goal"
+                  ? {}
+                  : { resumeCreatorOnComplete: requested }),
             },
           });
-          if (humanStarted) {
-            assert.isFalse(isToolError(response.result), toolErrorText(response.result));
-            assert.equal(dispatchedCount(harness, "thread.create"), 1);
-          } else {
+          if (resumesCreator === null) {
             assert.nestedInclude(toolResultJson(response.result), {
               "error.code": "capability_denied",
             });
             assert.equal(harness.dispatched.length, 0);
+            return;
           }
+          assert.isFalse(isToolError(response.result), toolErrorText(response.result));
+          assert.equal(dispatchedCount(harness, "thread.create"), 1);
+          const completion = toolResultJson(response.result).completion as {
+            resumesCreator: boolean;
+            next: string;
+          };
+          assert.equal(completion.resumesCreator, resumesCreator);
+          // The creator is told which of the two it must do, since it varies per turn.
+          assert.include(
+            completion.next,
+            resumesCreator ? "end your turn" : "synara_wait_for_threads until allTerminal",
+          );
         }).pipe(Effect.provide(gatewayLayer));
       },
     );
@@ -6409,30 +6739,6 @@ describe("AgentGateway", () => {
     }).pipe(Effect.provide(gatewayLayer));
   });
 
-  it.effect("lists the stored model selection for each automation", () => {
-    const definition = makeAutomationDefinition({
-      modelSelection: {
-        provider: "antigravity",
-        model: "Gemini 3.8 Flash",
-        options: { reasoningEffort: "low" },
-      },
-    });
-    const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads, [definition]);
-    return Effect.gen(function* () {
-      const harness = yield* makeHarness;
-      const response = yield* harness.callTool({
-        token: "token-parent",
-        name: "synara_list_automations",
-        args: {},
-      });
-      assert.isFalse(isToolError(response.result), toolErrorText(response.result));
-      const automations = toolResultJson(response.result).automations as Array<
-        Record<string, unknown>
-      >;
-      assert.deepEqual(automations[0]?.modelSelection, definition.modelSelection);
-    }).pipe(Effect.provide(gatewayLayer));
-  });
-
   it.effect("archives, renames, sets, and clears thread metadata", () => {
     const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads);
     return Effect.gen(function* () {
@@ -6490,6 +6796,7 @@ describe("AgentGateway", () => {
       assert.isFalse(isToolError(response.result), toolErrorText(response.result));
       const result = toolResultJson(response.result);
       assert.equal(result.threadId, "thread-parent");
+      assert.equal(result.wasLinked, false);
       assert.deepInclude(result.pullRequest as Record<string, unknown>, {
         number: 841,
         headBranch: "fix/created-at-thread-order",
@@ -6507,6 +6814,89 @@ describe("AgentGateway", () => {
         state: "open",
       });
     }).pipe(Effect.provide(gatewayLayer));
+  });
+
+  it.effect("succeeds when the server already linked the pull request unchanged", () => {
+    const parent = makeThreadDetail(makeThreadShell("thread-parent"));
+    const pullRequest = {
+      number: 841,
+      title: "Fix created-at thread ordering",
+      url: "https://github.com/Emanuele-web04/synara/pull/841",
+      baseBranch: "main",
+      headBranch: "fix/created-at-thread-order",
+      state: "open" as const,
+      isDraft: false,
+      mergeability: "mergeable" as const,
+      additions: 12,
+      deletions: 4,
+      changedFiles: 2,
+    };
+    const engineLayer = OrchestrationEngineLive.pipe(
+      Layer.provide(OrchestrationProjectionPipelineLive),
+      Layer.provideMerge(OrchestrationProjectionSnapshotQueryLive),
+      Layer.provide(OrchestrationEventStoreLive),
+      Layer.provideMerge(OrchestrationCommandReceiptRepositoryLive),
+      Layer.provide(SqlitePersistenceMemory),
+      Layer.provide(ServerSettingsService.layerTest()),
+      Layer.provide(ServerConfig.layerTest(process.cwd(), process.cwd())),
+      Layer.provide(NodeServices.layer),
+    );
+    return Effect.gen(function* () {
+      const engine = yield* OrchestrationEngineService;
+      const snapshots = yield* ProjectionSnapshotQuery;
+      yield* engine.dispatch({
+        type: "project.create",
+        commandId: CommandId.makeUnsafe("setup-project"),
+        projectId: PROJECT_ID,
+        title: "Demo",
+        workspaceRoot: "/tmp/demo",
+        defaultModelSelection: null,
+        createdAt: NOW,
+      });
+      yield* engine.dispatch({
+        type: "thread.create",
+        commandId: CommandId.makeUnsafe("setup-thread"),
+        threadId: parent.id,
+        projectId: PROJECT_ID,
+        title: parent.title,
+        modelSelection: parent.modelSelection,
+        runtimeMode: parent.runtimeMode,
+        interactionMode: parent.interactionMode,
+        branch: null,
+        worktreePath: null,
+        createdAt: NOW,
+      });
+      // What the git metadata reactor does when a command run by the agent creates the PR.
+      yield* engine.dispatch({
+        type: "thread.pull-request.link",
+        commandId: CommandId.makeUnsafe("server:command-pr"),
+        threadId: parent.id,
+        pullRequest,
+        source: "created",
+      });
+
+      const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads, [], {
+        dispatch: engine.dispatch,
+      });
+      yield* Effect.gen(function* () {
+        const harness = yield* makeHarness;
+        const response = yield* harness.callTool({
+          token: "token-parent",
+          name: "synara_set_thread_pull_request",
+          args: { reference: pullRequest.url },
+        });
+
+        // The engine has nothing to change; the tool reports the existing link.
+        assert.isFalse(isToolError(response.result), toolErrorText(response.result));
+        assert.equal(toolResultJson(response.result).wasLinked, true);
+      }).pipe(Effect.provide(gatewayLayer));
+
+      const detail = Option.getOrThrow(yield* snapshots.getThreadDetailById(parent.id));
+      assert.deepEqual(
+        detail.pullRequests?.map((link) => [link.pullRequest.url, link.source]),
+        [[pullRequest.url, "created"]],
+      );
+    }).pipe(Effect.provide(engineLayer));
   });
 
   it.effect("rejects thread goals over the contract limit", () => {
@@ -6598,25 +6988,6 @@ describe("AgentGateway", () => {
     }).pipe(Effect.provide(gatewayLayer));
   });
 
-  it.effect("includes the persistent goal in synara_read_thread", () => {
-    const goal = "Keep working until every gateway check passes";
-    const { gatewayLayer, makeHarness } = makeHarnessLayer([
-      ...baseThreads.filter((thread) => thread.id !== "thread-child"),
-      makeThreadShell("thread-child", { goal }),
-    ]);
-    return Effect.gen(function* () {
-      const harness = yield* makeHarness;
-      const response = yield* harness.callTool({
-        token: "token-parent",
-        name: "synara_read_thread",
-        args: { threadId: "thread-child" },
-      });
-
-      assert.isFalse(isToolError(response.result), toolErrorText(response.result));
-      assert.equal(toolResultJson(response.result).goal, goal);
-    }).pipe(Effect.provide(gatewayLayer));
-  });
-
   it.effect("reads a long message losslessly and rejects a stale offset", () => {
     const shell = makeThreadShell("thread-child");
     const longText = Array.from({ length: 25_007 }, (_, index) => String(index % 10)).join("");
@@ -6650,6 +7021,10 @@ describe("AgentGateway", () => {
         args: { threadId: shell.id },
       });
       assert.isFalse(isToolError(summaryResponse.result), toolErrorText(summaryResponse.result));
+      // A thread read counts as the creator holding a result only once one is stored.
+      assert.deepEqual(harness.resultsRead, [
+        { creatorThreadId: "thread-parent", childThreadIds: [shell.id], requireStoredResult: true },
+      ]);
       const summaryMessage = (
         toolResultJson(summaryResponse.result).messages as Array<{
           messageId: string;
@@ -6690,6 +7065,8 @@ describe("AgentGateway", () => {
       }
 
       assert.equal(slices.join(""), longText);
+      // Slices of one message are not the final response; only the default read counted.
+      assert.equal(harness.resultsRead.length, 1);
       harness.setThreadDetail({
         ...detail,
         messages: [

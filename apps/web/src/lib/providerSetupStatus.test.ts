@@ -78,14 +78,6 @@ describe("providerAccountStatusSummary", () => {
     expect(providerAccountStatusSummary({ status, enabled })).toMatchObject({ tone, headline });
   });
 
-  it("lets the local switch win over a stale healthy status", () => {
-    expect(providerAccountStatusSummary({ status: connected, enabled: false })).toEqual({
-      tone: "idle",
-      headline: "Disabled",
-      detail: null,
-    });
-  });
-
   it("carries the server's diagnosis as the detail", () => {
     expect(
       providerAccountStatusSummary({

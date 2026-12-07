@@ -33,28 +33,24 @@ export const ELEVATED_HOVER_SURFACE_CLASS_NAME =
 export const ELEVATED_HOVER_SURFACE_RAISED_TEXT_CLASS_NAME = `${ELEVATED_HOVER_SURFACE_CLASS_NAME} hover:text-foreground`;
 
 /**
- * The app's muted label tone — secondary text that reads as chrome rather than
- * content: transcript tool-call / file rows, the "Worked for" and "Thinking"
- * headers, composer picker labels, the composer placeholder.
+ * The app's muted label tone — chrome rather than content: transcript tool-call / file
+ * rows, the "Worked for" and "Thinking" headers, composer picker labels, the composer
+ * placeholder.
  *
- * The reference surface is the assistant message action bar (copy / branch / fork
- * and its timestamp, see `MessageActionButton`), which is the tone every other
- * quiet label in the transcript is read against.
- *
- * Deliberately the FULL `--muted-foreground`, not a faded slice of it: that token
- * is already translucent ink (`--color-text-foreground-secondary`, ~0.65 alpha),
- * so an extra opacity modifier on top dims it twice. In dark mode that second dim
- * pulls the text toward the background rather than lightening it, which reads as a
- * darker, muddier gray than the action bar right below it.
+ * Uses the tertiary ink (`--color-text-foreground-tertiary`, ~0.33 alpha at the default
+ * contrast), the same level Codex uses for these labels. At that alpha the theme surface
+ * dominates the mix, so the gray takes on each theme's tint instead of reading as the
+ * same neutral gray everywhere. Do not stack an opacity modifier on top: the token is
+ * already translucent.
  */
-export const MUTED_LABEL_TEXT_CLASS_NAME = "text-muted-foreground";
+export const MUTED_LABEL_TEXT_CLASS_NAME = "text-[var(--color-text-foreground-tertiary)]";
 
 /**
  * {@link MUTED_LABEL_TEXT_CLASS_NAME} as a raw CSS color, for the few call sites that
  * must pass a `color` through an inline style (e.g. markdown previews rendered inside
  * a tool row) instead of a class.
  */
-export const MUTED_LABEL_TEXT_COLOR = "var(--muted-foreground)";
+export const MUTED_LABEL_TEXT_COLOR = "var(--color-text-foreground-tertiary)";
 
 /**
  * Opts a surface that paints an opaque fill of its own (a card, a filled control) into the

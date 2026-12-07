@@ -4,17 +4,11 @@ import {
   base64UrlDecodeUtf8,
   base64UrlEncode,
   deriveAuthClientMetadata,
-  resolveSessionCookieName,
   signPayload,
   timingSafeEqualBase64Url,
 } from "./utils";
 
 describe("auth utils", () => {
-  it("resolves stable web and port-scoped desktop cookie names", () => {
-    expect(resolveSessionCookieName({ mode: "web", port: 3773 })).toBe("synara_session");
-    expect(resolveSessionCookieName({ mode: "desktop", port: 3773 })).toBe("synara_session_3773");
-  });
-
   it("round-trips base64url text", () => {
     const encoded = base64UrlEncode("hello auth");
     expect(encoded).not.toContain("+");

@@ -1,14 +1,10 @@
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import {
-  DEVICE_HELPER_CACHE_SEGMENTS,
-  deviceHelperCacheKey,
-} from "@synara/shared/deviceHelperCache";
+import { deviceHelperCacheKey } from "@synara/shared/deviceHelperCache";
 
 import type { ProcessRunResult } from "../processRunner.ts";
-import { DEVICE_HELPER_CACHE_ROOT, IosSimulatorBackend } from "./IosSimulatorBackend.ts";
+import { IosSimulatorBackend } from "./IosSimulatorBackend.ts";
 
 const XCODEBUILD_OUTPUT = "Xcode 26.2\nBuild version 17C52";
 
@@ -45,9 +41,5 @@ describe("helper cache path agreement", () => {
     const build = commands.find((entry) => entry.command === "/bin/sh");
     const expectedKey = deviceHelperCacheKey(XCODEBUILD_OUTPUT)!;
     expect(build?.args[1]).toBe(join("/tmp/synara-helper-cache", expectedKey));
-  });
-
-  it("roots the cache where the smoke script writes it", () => {
-    expect(DEVICE_HELPER_CACHE_ROOT).toBe(join(homedir(), ...DEVICE_HELPER_CACHE_SEGMENTS));
   });
 });

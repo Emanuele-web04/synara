@@ -98,6 +98,7 @@ export interface ThemeDerivedTokens {
   accentBackgroundActive: string;
   accentBackgroundHover: string;
   border: string;
+  borderOpaque: string;
   borderFocus: string;
   borderHeavy: string;
   borderLight: string;
@@ -175,6 +176,9 @@ const CONTRAST_CURVE_BASELINE: Record<ThemeVariant, number> = {
   dark: 60,
   light: 45,
 };
+// Normalized strength of Codex's default light contrast (45 on the slider): the lowest the
+// light tertiary text tone goes.
+const LIGHT_TERTIARY_CONTRAST_FLOOR = CONTRAST_CURVE_BASELINE.light / 100;
 const SURFACE_UNDER_BASE_ALPHA: Record<ThemeVariant, number> = {
   dark: 0.16,
   light: 0.04,
@@ -962,7 +966,7 @@ export function buildThemeCssVariables(
     "--info-foreground": readCodexVariable("--color-text-accent"),
     "--input": readCodexVariable("--color-background-control-opaque"),
     "--muted": readCodexVariable("--color-background-elevated-secondary"),
-    "--muted-foreground": readCodexVariable("--color-text-foreground-secondary"),
+    "--muted-foreground": readCodexVariable("--color-text-secondary"),
     "--popover": readCodexVariable("--color-background-elevated-primary-opaque"),
     "--popover-foreground": readCodexVariable("--color-text-foreground"),
     "--primary": readCodexVariable("--color-background-button-primary"),
@@ -1091,6 +1095,7 @@ function buildCodexCssVariables(
     // (theme ink at ~4% over the background); keep it sourced from there.
     "--color-background-user-message": derivedTokens.buttonSecondaryBackground,
     "--color-border": derivedTokens.border,
+    "--color-border-opaque": derivedTokens.borderOpaque,
     "--color-border-focus": derivedTokens.borderFocus,
     "--color-border-heavy": derivedTokens.borderHeavy,
     "--color-border-light": derivedTokens.borderLight,
@@ -1115,6 +1120,8 @@ function buildCodexCssVariables(
     "--color-text-button-tertiary": derivedTokens.textButtonTertiary,
     "--color-text-foreground": derivedTokens.textForeground,
     "--color-text-foreground-secondary": derivedTokens.textForegroundSecondary,
+    // Codex's everyday secondary text (`--color-text-secondary`): ink at a fixed 65%.
+    "--color-text-secondary": formatRgba(theme.ink, 0.65),
     "--color-text-foreground-tertiary": derivedTokens.textForegroundTertiary,
     "--vscode-terminal-ansiBlack": derivedTokens.textForegroundTertiary,
     "--vscode-terminal-ansiBlue": theme.theme.accent,
@@ -1272,6 +1279,11 @@ function buildLightDerivedTokens(theme: ReturnType<typeof buildComputedTheme>) {
     // seam (--color-border) and chat/header dividers (--color-border-light) read
     // clearly on white surfaces. Keep the bump small; don't exceed borderHeavy.
     border: formatRgba(theme.ink, 0.09 + theme.contrast * 0.04),
+    // The border composited onto the surface: lines that cross or meet (the tool-call
+    // branches) keep one even tone instead of darkening where they overlap.
+    borderOpaque: formatOpaqueRgb(
+      mixRgb(parseHexColor(theme.theme.surface), theme.ink, 0.09 + theme.contrast * 0.04),
+    ),
     borderFocus: theme.theme.accent,
     borderHeavy: formatRgba(theme.ink, 0.09 + theme.contrast * 0.06),
     borderLight: formatRgba(theme.ink, 0.07 + theme.contrast * 0.02),
@@ -1303,7 +1315,13 @@ function buildLightDerivedTokens(theme: ReturnType<typeof buildComputedTheme>) {
     textButtonTertiary: formatRgba(theme.ink, 0.45 + theme.contrast * 0.1),
     textForeground: theme.theme.ink,
     textForegroundSecondary: formatRgba(theme.ink, 0.65 + theme.contrast * 0.1),
-    textForegroundTertiary: formatRgba(theme.ink, 0.45 + theme.contrast * 0.1),
+    // Tool-call rows, "Worked for" and other chrome labels: never lighter than Codex's
+    // default contrast gives, so they stay legible while the surfaces keep the lighter
+    // low-contrast look.
+    textForegroundTertiary: formatRgba(
+      theme.ink,
+      0.45 + Math.max(theme.contrast, LIGHT_TERTIARY_CONTRAST_FLOOR) * 0.1,
+    ),
   };
 }
 
@@ -1318,6 +1336,11 @@ function buildDarkDerivedTokens(theme: ReturnType<typeof buildComputedTheme>) {
     accentBackgroundActive: mixHex("#000000", theme.theme.accent, 0.22 + theme.contrast * 0.12),
     accentBackgroundHover: mixHex("#000000", theme.theme.accent, 0.21 + theme.contrast * 0.1),
     border: formatRgba(theme.ink, 0.1 + theme.contrast * 0.04),
+    // The border composited onto the surface: lines that cross or meet (the tool-call
+    // branches) keep one even tone instead of darkening where they overlap.
+    borderOpaque: formatOpaqueRgb(
+      mixRgb(parseHexColor(theme.theme.surface), theme.ink, 0.1 + theme.contrast * 0.04),
+    ),
     // Opaque, as in the light derivation: at 0.63 alpha a 2px focus ring drew under 3:1
     // against the surface for darker accents (the Codex blue reads 2.56:1).
     borderFocus: formatOpaqueRgb(focusBase),

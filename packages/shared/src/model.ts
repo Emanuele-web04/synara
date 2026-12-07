@@ -789,11 +789,18 @@ export function normalizeClaudeModelOptions(
   return Object.keys(nextOptions).length > 0 ? nextOptions : undefined;
 }
 
+// Windows above 200k need the extended-context id on models whose base window
+// is 200k (Opus/Sonnet 4.6); on native 1M models the `[1m]` tag is a no-op.
+const CLAUDE_EXTENDED_CONTEXT_AUTO_COMPACT_WINDOWS: ReadonlySet<string> = new Set(["400k", "1m"]);
+
 export function resolveApiModelId(modelSelection: ModelSelection): string {
+  const autoCompactWindow =
+    modelSelection.provider === "claudeAgent"
+      ? normalizeClaudeModelOptions(modelSelection.model, modelSelection.options)?.autoCompactWindow
+      : undefined;
   if (
-    modelSelection.provider === "claudeAgent" &&
-    normalizeClaudeModelOptions(modelSelection.model, modelSelection.options)?.autoCompactWindow ===
-      "1m" &&
+    autoCompactWindow !== undefined &&
+    CLAUDE_EXTENDED_CONTEXT_AUTO_COMPACT_WINDOWS.has(autoCompactWindow) &&
     getClaudeContextWindowSuffix(modelSelection.model) === null
   ) {
     return `${modelSelection.model}[1m]`;

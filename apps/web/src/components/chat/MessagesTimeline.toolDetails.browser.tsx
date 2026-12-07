@@ -8,6 +8,7 @@ import { MessageId, TurnId } from "@synara/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
+import { deriveWorkLogToolDetails } from "../../lib/toolCallDetails";
 import { WorkspaceFileOpenerContext } from "../../lib/workspaceFileOpener";
 import { formatTimestamp } from "../../timestampFormat";
 import { deriveTimelineEntries, type TimelineEntry } from "../../workLog";
@@ -64,8 +65,7 @@ function ToolDetailsTimeline({ entries }: { entries?: TimelineEntry[] }) {
   );
 }
 
-function LiveActivityTimeline() {
-  const nowMs = Date.now();
+function LiveActivityTimeline({ nowMs }: { nowMs: number }) {
   return (
     <TimelineWorkEntryRow
       workEntry={{
@@ -102,6 +102,9 @@ function createTimelineHost(): HTMLDivElement {
   document.body.append(host);
   return host;
 }
+
+const fileChangeRow = () =>
+  document.querySelector<HTMLButtonElement>("[data-file-change-row='true']");
 
 async function settleLayout(): Promise<void> {
   await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
@@ -314,7 +317,7 @@ describe("MessagesTimeline tool details", () => {
 
   it("keeps live activity compact and reveals technical metadata on demand", async () => {
     const host = createTimelineHost();
-    const screen = await render(<LiveActivityTimeline />, { container: host });
+    const screen = await render(<LiveActivityTimeline nowMs={Date.now()} />, { container: host });
 
     try {
       // A running call reads like any tool call; timing waits in the details.
@@ -426,6 +429,66 @@ describe("MessagesTimeline tool details", () => {
       fileRow?.click();
       expect(onOpenTurnDiff).toHaveBeenCalledWith(turnId, "src/app.ts");
       expect(document.querySelector("[data-tool-details-inline='true']")).toBeNull();
+    } finally {
+      await screen.unmount();
+      host.remove();
+      await settleLayout();
+    }
+  });
+
+  it("shows an Antigravity edit's patch, or says the diff is unavailable", async () => {
+    const path = "/work/app/bench.ts";
+    const agyEditRow = (data: Record<string, unknown>) => {
+      const toolDetails = deriveWorkLogToolDetails({
+        label: "Edited",
+        itemType: "file_change",
+        changedFiles: [path],
+        payload: {
+          data: {
+            toolCallId: "call-edit",
+            kind: "edit",
+            rawInput: { _toolName: "edit_file", Path: path },
+            rawOutput: {},
+            content: [{ type: "diff", path }],
+            locations: [{ path }],
+            ...data,
+          },
+        },
+      });
+      return (
+        <TimelineWorkEntryRow
+          workEntry={{
+            id: "agy-edit",
+            createdAt: "2026-03-17T19:12:28.000Z",
+            label: "Edited",
+            tone: "tool",
+            itemType: "file_change",
+            changedFiles: [path],
+            ...(toolDetails ? { toolDetails } : {}),
+          }}
+          chatMetaFontSizePx={12}
+          textFontSizePx={13}
+          onImageExpand={() => {}}
+          markdownCwd={undefined}
+          timestampFormat="locale"
+        />
+      );
+    };
+    const patch = `--- ${path}\n+++ ${path}\n@@ -29,3 +29,3 @@\n line 29\n-line 30\n+line 30 changed\n line 31\n`;
+    const host = createTimelineHost();
+    const screen = await render(agyEditRow({ unifiedDiff: patch }), { container: host });
+    try {
+      expect(fileChangeRow()?.textContent).toMatch(/\+1.*-1|\+1.*−1/u);
+      fileChangeRow()?.click();
+      await expect.element(screen.getByText("@@ -29,3 +29,3 @@")).toBeVisible();
+      await expect.element(screen.getByText("+line 30 changed")).toBeVisible();
+
+      await screen.rerender(agyEditRow({ diffUnavailable: true }));
+      if (fileChangeRow()?.getAttribute("aria-expanded") !== "true") fileChangeRow()?.click();
+      await expect
+        .element(screen.getByText("Diff unavailable: the edit could not be placed in the file."))
+        .toBeVisible();
+      expect(document.body.textContent).not.toContain("+line 30 changed");
     } finally {
       await screen.unmount();
       host.remove();

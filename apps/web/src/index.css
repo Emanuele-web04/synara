@@ -132,6 +132,50 @@
 }
 
 @layer components {
+  /* Tool calls a group summary discloses (WORK_ROW_DISCLOSED_CLASS_NAME): one unbroken trunk
+     drops from under the summary's 16px icon and a rounded branch curves off it to each row.
+     Every row draws the straight trunk (::after) from the 14px gap above it down to the next
+     row; the last row stops it where its branch starts. The branch (::before) is a quarter
+     curve plus a short run into the row's first 24px line, painted through an SVG mask: a
+     1px rounded border antialiases lighter than the straight trunk, so the curve's stroke is
+     a touch heavier to read as the same gray and weight. */
+  .work-row-branches {
+    --work-branch-gap: 0.875rem;
+    --work-branch-x: calc(0.5rem - 0.5px - 1.25rem);
+    /* Opaque, so the trunk and a branch curving off it never darken where they meet. */
+    --work-branch-color: var(--color-border-opaque, var(--color-border));
+    padding-left: 1.25rem;
+  }
+  .work-row-branches > * {
+    position: relative;
+  }
+  .work-row-branches > *::before,
+  .work-row-branches > *::after {
+    content: "";
+    position: absolute;
+    left: var(--work-branch-x);
+    pointer-events: none;
+  }
+  .work-row-branches > *::after {
+    top: calc(-1 * var(--work-branch-gap));
+    bottom: 0;
+    border-left: 1px solid var(--work-branch-color);
+  }
+  .work-row-branches > :first-child::after {
+    top: calc(-1 * var(--work-branch-gap) + 0.25rem);
+  }
+  .work-row-branches > :last-child::after {
+    bottom: calc(100% - 0.25rem);
+  }
+  .work-row-branches > *::before {
+    top: 0.25rem;
+    width: 0.5625rem;
+    height: 0.5rem;
+    background: var(--work-branch-color);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 8'%3E%3Cpath d='M0.5 0A7.5 7.5 0 0 0 8 7.5' fill='none' stroke='black' stroke-width='1.35'/%3E%3Cpath d='M7.5 7.5H9' fill='none' stroke='black'/%3E%3C/svg%3E")
+      0 0 / 100% 100% no-repeat;
+  }
+
   /* Empty chat landing over the dithered backdrop (EmptyChatBackdrop.tsx): a soft halo in
      the page background keeps the heading and banner legible over the dots. */
   [data-empty-chat-backdrop-host] [data-empty-chat-backdrop-quiet] {
@@ -820,7 +864,11 @@
   /* Depth of the fade where scrolling content meets an edge (transcript, sidebar
      panel, ScrollArea `scrollFade`). */
   --scroll-edge-fade-size: 1.5rem;
-  --radius-user-message: 1rem;
+  /* User bubbles (chatTypography.ts). One line: half the bubble height (chat line height +
+     py-2.5 + 1px border on each side), a capsule. Wrapped: a softer squircle corner. Both
+     scale with the chat font size. */
+  --radius-user-message: calc(var(--app-font-size-chat, 13px) * 1.625 / 2 + 0.625rem + 1px);
+  --radius-user-message-multiline: calc(var(--app-font-size-chat, 13px) * 1.45);
   --font-ui-family: var(
     --theme-font-ui-family,
     -apple-system,
@@ -1107,6 +1155,22 @@ input {
 
 .dark ::-webkit-scrollbar-thumb:hover {
   background-color: rgba(255, 255, 255, 0.14);
+}
+
+/* Text selection: a light tint of the theme accent with the text keeping its own color, the
+   way native macOS selections look, instead of the system blue. Same accent and strength as
+   the code editor's selection (editorRuntime.ts), so both read as one. It turns neutral grey
+   while the window is in the background, as native selections do. */
+::selection {
+  background-color: color-mix(
+    in srgb,
+    var(--color-text-accent, var(--color-blue-500)) 24%,
+    transparent
+  );
+}
+
+::selection:window-inactive {
+  background-color: color-mix(in srgb, var(--foreground) 10%, transparent);
 }
 
 .turn-chip-strip {
@@ -1411,8 +1475,8 @@ label:has(> select#reasoning-effort) select {
   font-family: var(--font-chat-code-family);
 }
 
-/* User-bubble markdown (sent messages). The bubble tint IS the code surface
-   color, so code needs its own contrast step against the bubble, and block
+/* User-bubble markdown (sent messages). The bubble is already a grey tint, so
+   code needs its own contrast step against the bubble, and block
    margins tighten to read well inside the compact bubble padding. */
 .chat-markdown--user p,
 .chat-markdown--user ul,
@@ -3376,8 +3440,10 @@ diffs-container {
   background: var(--composer-tray-tone);
 }
 
-/* macOS Electron: leading inset for sidebar toggle + route nav past native traffic lights.
-   Value is driven by --desktop-top-bar-traffic-light-gutter (inverse-scaled on View zoom). */
+/* Electron: leading inset for sidebar toggle + route nav past the window controls at the
+   top-left: macOS traffic lights, or Linux caption buttons a GNOME button layout puts there.
+   Value is driven by --desktop-top-bar-traffic-light-gutter (inverse-scaled on View zoom
+   for the traffic lights). */
 :root[data-runtime="electron"] .desktop-top-bar-traffic-light-gutter {
   padding-left: var(--desktop-top-bar-traffic-light-gutter, 90px) !important;
 }
@@ -4177,6 +4243,62 @@ diffs-container {
 /* Expanded document panes retain a readable line length while using more space. */
 [data-dock-maximized="true"] .editor-markdown-preview__body {
   max-width: 1120px;
+}
+
+/* Design canvas: the backdrop behind the frames (the app's background with the muted tint, so
+   white frames keep their edges; a page's own colour replaces it), the selection blue for
+   selection and hover outlines, handles, the size badge and the marquee,
+   the agent's colour for frames an agent is writing, and dark neutral chips, measure lines
+   and the drop bar. Everything drawn on the user's frame content keeps the same colours in light
+   and dark themes, whatever accent the user picked: the selection blue reads 4.9:1 on white and
+   4.3:1 on black, and stands out from mid-grey frames by its hue. */
+:root {
+  --canvas-backdrop: color-mix(in srgb, var(--background) 96%, var(--foreground));
+  --canvas-accent: #1e66f5;
+  --canvas-hover: color-mix(in srgb, var(--canvas-accent) 55%, var(--color-white));
+  --canvas-agent: var(--claude);
+  --canvas-chip: #0e0e0e;
+  --canvas-chip-foreground: #f5f5f5;
+  --canvas-chip-muted: #8a8a8a;
+  --canvas-measure: #525252;
+  --canvas-drop: #171717;
+  /* The Comment tool's cursor: a comment pin's shape (round, its anchor corner square), white
+     with a dark edge so it reads on any frame, the hotspot on the corner the pin anchors to. */
+  --canvas-comment-cursor:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M2.5 21.5V12a9.5 9.5 0 1 1 9.5 9.5z' fill='white' stroke='%230e0e0e' stroke-width='1.5' stroke-linejoin='round'/%3E%3C/svg%3E")
+      2 22,
+    crosshair;
+}
+
+/* Comment pins keep their screen size down to 50% zoom, then shrink with the canvas (half size
+   at 25%), so a pin never covers the small frame it points at. Driven by the camera's live
+   variable, so a zoom renders nothing. */
+[data-canvas-viewport] {
+  --canvas-pin-scale: clamp(0.5, calc(var(--canvas-zoom, 1) * 2), 1);
+}
+
+/* Agent activity: the frame outline pulses and the label row's dots fall. */
+@keyframes canvas-agent-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+@keyframes canvas-agent-rain {
+  0% {
+    opacity: 0;
+    transform: translateY(-1px);
+  }
+  35% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(1px);
+  }
 }
 
 /* Light themes with soft grey text (Solarized, Notion) lose the landing heading and banner

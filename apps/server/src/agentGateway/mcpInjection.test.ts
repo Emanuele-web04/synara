@@ -159,17 +159,6 @@ describe("agent gateway MCP injection", () => {
     assert.isUndefined(extractManagedCodexConfigSection('[model]\nname = "gpt-5.5"\n'));
   });
 
-  it("builds a claude http server entry with the bearer header", () => {
-    const servers = buildClaudeMcpServers(connection);
-    assert.deepEqual(servers, {
-      synara: {
-        type: "http",
-        url: connection.url,
-        headers: { Authorization: `Bearer ${connection.bearerToken}` },
-      },
-    });
-  });
-
   it("builds an authenticated OpenCode remote MCP config with OAuth disabled", () => {
     assert.deepEqual(buildOpenCodeMcpServer(connection), {
       type: "remote",

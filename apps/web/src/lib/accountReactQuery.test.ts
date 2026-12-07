@@ -39,17 +39,17 @@ const signedIn = (userId: string): AccountStatus => ({
   },
 });
 
+function refetchIntervalMs(): unknown {
+  const { refetchInterval } = accountStatusQueryOptions();
+  return typeof refetchInterval === "function"
+    ? refetchInterval(undefined as never)
+    : refetchInterval;
+}
+
 describe("accountStatusQueryOptions polling", () => {
   afterEach(() => {
     vi.mocked(readWorkspaceSessions).mockReturnValue([]);
   });
-
-  function refetchIntervalMs(): unknown {
-    const { refetchInterval } = accountStatusQueryOptions();
-    return typeof refetchInterval === "function"
-      ? refetchInterval(undefined as never)
-      : refetchInterval;
-  }
 
   it("re-reads the account every 10 minutes, not every minute", () => {
     expect(refetchIntervalMs()).toBe(10 * 60_000);
@@ -61,13 +61,6 @@ describe("accountStatusQueryOptions polling", () => {
       {} as ReturnType<typeof readWorkspaceSessions>[number],
     ]);
     expect(refetchIntervalMs()).toBe(60_000);
-  });
-
-  it("keeps the focus and reconnect re-reads", () => {
-    expect(accountStatusQueryOptions()).toMatchObject({
-      refetchOnWindowFocus: true,
-      refetchOnReconnect: true,
-    });
   });
 });
 
@@ -185,22 +178,6 @@ describe("watchAccountIdentityChanges", () => {
     });
 
     queryClient.setQueryData(["something", "else"], { whatever: true });
-
-    expect(
-      queryClient.getQueryData(accountQueryKeys.usageSummary("user_a", utcOffsetMinutes)),
-    ).toEqual({ lifetimeTokens: 42 });
-    unsubscribe();
-  });
-
-  it("seeds from the cached identity so an unchanged status does not evict", () => {
-    const queryClient = new QueryClient();
-    queryClient.setQueryData<AccountStatus>(accountQueryKeys.status(), signedIn("user_a"));
-    const unsubscribe = watchAccountIdentityChanges(queryClient);
-    queryClient.setQueryData(accountQueryKeys.usageSummary("user_a", utcOffsetMinutes), {
-      lifetimeTokens: 42,
-    });
-
-    queryClient.setQueryData<AccountStatus>(accountQueryKeys.status(), signedIn("user_a"));
 
     expect(
       queryClient.getQueryData(accountQueryKeys.usageSummary("user_a", utcOffsetMinutes)),

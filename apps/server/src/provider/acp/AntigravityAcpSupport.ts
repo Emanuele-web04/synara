@@ -22,7 +22,7 @@ import {
   findSelectConfig,
   flattenConfigOptions,
 } from "./AcpConfigOptions.ts";
-import type { AcpToolCallState } from "./AcpRuntimeModel.ts";
+import type { AcpPlanUpdate, AcpToolCallState } from "./AcpRuntimeModel.ts";
 import {
   AcpSessionRuntime,
   type AcpSessionRuntimeOptions,
@@ -32,7 +32,7 @@ import {
 
 export interface AntigravityAcpRuntimeSettings {
   readonly binaryPath?: string;
-  readonly environment?: Readonly<Record<string, string>>;
+  readonly baseEnvironment?: NodeJS.ProcessEnv;
 }
 
 export interface AntigravityAcpRuntimeInput extends Omit<
@@ -86,7 +86,7 @@ export function buildAntigravityAcpSpawnInput(
   cwd: string,
   additionalDirectories: ReadonlyArray<string> = [],
 ): AcpSpawnInput {
-  const baseEnv = { ...process.env, ...settings?.environment };
+  const baseEnv = settings?.baseEnvironment ?? process.env;
   return {
     command: settings?.binaryPath?.trim() || "agy",
     args: [
@@ -250,6 +250,121 @@ export function withAntigravityToolSummary<T extends AcpToolCallState>(toolCall:
   return { ...toolCall, detail: summary };
 }
 
+/** The native tool name `normalizeAntigravityToolCallUpdate` keeps in `rawInput._toolName`. */
+function antigravityToolName(toolCall: AcpToolCallState): string | undefined {
+  const rawInput = toolCall.data.rawInput;
+  return isRecord(rawInput) ? stringField(rawInput, "_toolName") : undefined;
+}
+
+const COMMAND_EXIT_LINE = /^\s*Command exited with code (-?\d+)\b/u;
+
+/** The exit code of a finished `run_command`, from its result text or a structured field. */
+function antigravityCommandExitCode(rawOutput: unknown): number | undefined {
+  if (!isRecord(rawOutput)) return undefined;
+  for (const key of ["exitCode", "exit_code"]) {
+    const value = rawOutput[key];
+    if (typeof value === "number" && Number.isInteger(value)) return value;
+  }
+  const match =
+    typeof rawOutput.output === "string" ? COMMAND_EXIT_LINE.exec(rawOutput.output) : null;
+  return match ? Number(match[1]) : undefined;
+}
+
+/**
+ * agy reports `run_command` as completed whatever the shell's exit code, and only states the
+ * code in the result ("Command exited with code 1."). Such a command shows as failed. Only the
+ * row changes: the turn's own outcome still reads the status agy sent.
+ */
+function withAntigravityCommandOutcome<T extends AcpToolCallState>(toolCall: T): T {
+  const toolName = antigravityToolName(toolCall);
+  const isCommand =
+    toolName === "run_command" || (toolName === undefined && toolCall.kind === "execute");
+  if (!isCommand || toolCall.status !== "completed") return toolCall;
+  const exitCode = antigravityCommandExitCode(toolCall.data.rawOutput);
+  return exitCode === undefined || exitCode === 0 ? toolCall : { ...toolCall, status: "failed" };
+}
+
+const BACKGROUND_TASK_TITLES: Readonly<Record<string, readonly [running: string, done: string]>> = {
+  status: ["Checking background task", "Checked background task"],
+  list: ["Listing background tasks", "Listed background tasks"],
+  kill: ["Stopping background task", "Stopped background task"],
+};
+const OTHER_BACKGROUND_TASK_TITLES = [
+  "Managing background task",
+  "Managed background task",
+] as const;
+
+/**
+ * agy checks, lists, and stops its background commands with `manage_task`, which otherwise
+ * shows as a bare "manage_task" row each time it polls.
+ */
+function withAntigravityBackgroundTaskTitle<T extends AcpToolCallState>(toolCall: T): T {
+  const toolName = antigravityToolName(toolCall) ?? toolCall.title;
+  if (toolName !== "manage_task") return toolCall;
+  const rawInput = toolCall.data.rawInput;
+  const action = isRecord(rawInput) ? stringField(rawInput, "Action")?.toLowerCase() : undefined;
+  const [running, done] =
+    (action && Object.hasOwn(BACKGROUND_TASK_TITLES, action)
+      ? BACKGROUND_TASK_TITLES[action]
+      : undefined) ?? OTHER_BACKGROUND_TASK_TITLES;
+  const settled = toolCall.status === "completed" || toolCall.status === "failed";
+  const { detail, ...rest } = toolCall;
+  return {
+    ...rest,
+    title: settled ? done : running,
+    ...(detail !== undefined && detail !== "manage_task" ? { detail } : {}),
+  } as T;
+}
+
+/** Presents an Antigravity tool call in the transcript; the runtime keeps the call as agy sent it. */
+export function presentAntigravityToolCall<T extends AcpToolCallState>(toolCall: T): T {
+  return withAntigravityToolSummary(
+    withAntigravityCommandOutcome(withAntigravityBackgroundTaskTitle(toolCall)),
+  );
+}
+
+/** agy tracks its checklist with `update_steps` tool calls and never sends ACP `plan` updates. */
+export function isAntigravityUpdateStepsCall(toolCall: AcpToolCallState): boolean {
+  return antigravityToolName(toolCall) === "update_steps";
+}
+
+function recordField(record: Record<string, unknown>, ...keys: string[]): unknown {
+  for (const key of keys) {
+    if (record[key] !== undefined) return record[key];
+  }
+  return undefined;
+}
+
+/**
+ * The plan an `update_steps` call carries. Each call sends the whole list. Steps agy marks
+ * "skipped" or "failed" are no longer open, so they count as finished and say why.
+ */
+export function antigravityUpdateStepsPlan(toolCall: AcpToolCallState): AcpPlanUpdate | undefined {
+  const rawInput = toolCall.data.rawInput;
+  const steps = isRecord(rawInput) ? recordField(rawInput, "steps", "Steps") : undefined;
+  if (!Array.isArray(steps)) return undefined;
+  const plan = steps.flatMap((entry): AcpPlanUpdate["plan"][number][] => {
+    if (!isRecord(entry)) return [];
+    const title = recordField(entry, "title", "Title");
+    if (typeof title !== "string" || !title.trim()) return [];
+    const rawStatus = recordField(entry, "status", "Status");
+    const status = typeof rawStatus === "string" ? rawStatus.trim().toLowerCase() : "";
+    switch (status) {
+      case "done":
+      case "completed":
+        return [{ step: title.trim(), status: "completed" }];
+      case "in_progress":
+        return [{ step: title.trim(), status: "inProgress" }];
+      case "skipped":
+      case "failed":
+        return [{ step: `${title.trim()} (${status})`, status: "completed" }];
+      default:
+        return [{ step: title.trim(), status: "pending" }];
+    }
+  });
+  return plan.length > 0 ? { plan } : undefined;
+}
+
 export const makeAntigravityAcpRuntime = (
   input: AntigravityAcpRuntimeInput,
 ): Effect.Effect<AcpSessionRuntimeShape, AcpErrors.AcpError, Scope.Scope> =>
@@ -287,10 +402,10 @@ export const makeAntigravityAcpRuntime = (
         spawn,
         authPolicy: "on-demand",
         resolveAuthMethodId: (initializeResult) =>
-          resolveAntigravityAcpAuthMethodId(initializeResult, {
-            ...process.env,
-            ...input.antigravitySettings?.environment,
-          }),
+          resolveAntigravityAcpAuthMethodId(
+            initializeResult,
+            input.antigravitySettings?.baseEnvironment ?? process.env,
+          ),
         normalizeIncomingMessage: (message) =>
           normalizeAntigravityToolCallUpdate(message, serverNames),
       }).pipe(

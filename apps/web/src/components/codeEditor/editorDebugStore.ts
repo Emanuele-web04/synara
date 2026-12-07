@@ -398,7 +398,7 @@ export class EditorDebugStore {
       relativePath,
       existing.some((item) => item.line === line)
         ? existing.filter((item) => item.line !== line)
-        : [...existing, { relativePath, line }].sort((a, b) => a.line - b.line),
+        : [...existing, { relativePath, line }].toSorted((a, b) => a.line - b.line),
     );
   }
   async evaluate(expression: string, context: "watch" | "repl") {

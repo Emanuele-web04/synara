@@ -87,7 +87,7 @@ export function GitDialogBody({ children }: { children: ReactNode }) {
 
 /** Borderless authoring field (PR title/description, commit message). */
 export const GIT_DIALOG_FIELD_CLASS =
-  "w-full bg-transparent py-1 font-system-ui text-ui leading-snug outline-none placeholder:text-muted-foreground/70";
+  "w-full bg-transparent py-1 font-system-ui text-ui leading-snug outline-none placeholder:text-[var(--color-text-foreground-tertiary)]";
 
 /** Hairline-separated action strip pinned to the bottom of a git dialog. */
 export function GitDialogActionList({ children }: { children: ReactNode }) {

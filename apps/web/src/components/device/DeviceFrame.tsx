@@ -150,6 +150,11 @@ export function screenGeometry(kind: DeviceKind = "iPhone", pixelW?: number, pix
   };
 }
 
+/** Path coordinates rounded to three decimals keep the SVG `d` string short. */
+function roundPathCoordinate(v: number): number {
+  return +v.toFixed(3);
+}
+
 /**
  * Continuous ("squircle") rounded rectangle. Each corner is three cubic Béziers
  * rather than an arc — that curvature ramp is what makes it read as an Apple
@@ -168,7 +173,7 @@ function squirclePath(x: number, y: number, w: number, h: number, radius: number
 
   const right = x + w;
   const bottom = y + h;
-  const n = (v: number) => +v.toFixed(3);
+  const n = roundPathCoordinate;
   const C = (a: number, b: number, c: number, d: number, e: number, f: number) =>
     `C${n(a)} ${n(b)} ${n(c)} ${n(d)} ${n(e)} ${n(f)}`;
 

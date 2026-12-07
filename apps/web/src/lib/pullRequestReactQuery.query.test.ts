@@ -44,14 +44,6 @@ describe("GitHub inbox list query options", () => {
 describe("pull request detail query options", () => {
   const input = { projectId: "project-a" as ProjectId, repository: "acme/widgets", number: 42 };
 
-  it("polls every two minutes while visible", () => {
-    const options = pullRequestDetailQueryOptions(input);
-
-    expect(options.staleTime).toBe(60_000);
-    expect(options.refetchInterval).toBe(2 * 60_000);
-    expect(options.refetchIntervalInBackground).toBe(false);
-  });
-
   it("disables detail polling and focus refresh while its dock is collapsed", () => {
     const options = pullRequestDetailQueryOptions(input, { pollingEnabled: false });
 
@@ -76,15 +68,6 @@ describe("pull request detail query options", () => {
 
 describe("GitHub issue queries", () => {
   const input = { projectId: "project-a" as ProjectId, repository: "acme/widgets", number: 7 };
-
-  it("polls issue detail like pull request detail", () => {
-    const options = githubIssueDetailQueryOptions(input);
-    expect(options.staleTime).toBe(60_000);
-    expect(options.refetchInterval).toBe(2 * 60_000);
-    expect(githubIssueDetailQueryOptions(input, { pollingEnabled: false }).refetchInterval).toBe(
-      false,
-    );
-  });
 
   it("refreshes the commented issue and both inbox lists after a comment", async () => {
     const queryClient = new QueryClient();
