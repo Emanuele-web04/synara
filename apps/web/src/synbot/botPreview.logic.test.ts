@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { AppState } from "../storeState";
 import type { ChatMessage } from "../types";
-import { latestBotPreview } from "./botPreview.logic";
+import { latestBotActivityAt, latestBotPreview } from "./botPreview.logic";
 
 const thread = ThreadId.makeUnsafe("bot-thread");
 
@@ -70,5 +70,24 @@ describe("latestBotPreview", () => {
 
   it("is null when the thread is not loaded", () => {
     expect(latestBotPreview({} as AppState, thread)).toBeNull();
+  });
+});
+
+describe("latestBotActivityAt", () => {
+  it("takes the shown message's time when the thread is loaded", () => {
+    const state = stateWith([{ text: "Earlier" }, { role: "user", text: "Ship it" }]);
+    expect(latestBotActivityAt(state, thread)).toBe("2026-11-05T09:01:00.000Z");
+  });
+
+  it("falls back to the bot's latest reply when the thread is not loaded", () => {
+    const state = {
+      sidebarThreadSummaryById: {
+        [thread]: {
+          latestTurn: { assistantMessageId: "a1", completedAt: "2026-11-05T09:07:00.000Z" },
+        },
+      },
+    } as unknown as AppState;
+    expect(latestBotActivityAt(state, thread)).toBe("2026-11-05T09:07:00.000Z");
+    expect(latestBotActivityAt({} as AppState, thread)).toBeNull();
   });
 });

@@ -11,7 +11,8 @@
 //          first and last rows clear of them and fades only where it runs under them; the
 //          thread's error banner (Synara's own, drawn by the rows) sits under the strip.
 //          Diffs and browser links open in the thread's own view, thread links in the SynBot
-//          page. While open it keeps the bot's read mark current (useMarkBotReadWhileOpen).
+//          page. While open it keeps the bot's read mark current (useMarkBotReadWhileOpen),
+//          having kept the mark it opened with for the rows' "New" divider.
 // Layer: SynBot thread UI
 // Exports: ThreadPane
 
@@ -19,6 +20,7 @@ import type { Bot, ThreadId } from "@synara/contracts";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 import { useTranslation } from "~/i18n";
+import { useSynbotStore } from "~/synbot/synbotStore";
 
 import {
   DeferredChatView,
@@ -92,6 +94,20 @@ function TopBar({
   );
 }
 
+/**
+ * The bot's read mark as the chat opened, taken before opening marks it read (the pane is keyed
+ * by bot): where the thread's "New" divider goes. A host that keeps no read marks has none; one
+ * whose snapshot arrives after the chat opened fills it in (should that come after opening's
+ * own mark, nothing reads as new, which is right for a bot never read before).
+ */
+function useReadAtOnOpen(bot: Bot): string | null {
+  const messageState = useSynbotStore((store) => store.data.messageState);
+  const readAt = messageState ? (bot.readAt ?? null) : null;
+  const [opened, setOpened] = useState(readAt);
+  if (opened === null && readAt !== null) setOpened(readAt);
+  return opened ?? readAt;
+}
+
 export function ThreadPane({
   bot,
   openWorkerThreadId,
@@ -106,6 +122,7 @@ export function ThreadPane({
   const [edges, setEdges] = useState<TranscriptEdges>({ top: false, bottom: false });
   const answering = useBotAnswering(bot.threadId);
   const [infoOpen, setInfoOpen] = useState(false);
+  const readAtOnOpen = useReadAtOnOpen(bot);
   useMarkBotReadWhileOpen(bot);
   const [controls, setControls] = useState<HTMLDivElement | null>(null);
   const [bannerTarget, setBannerTarget] = useState<HTMLDivElement | null>(null);
@@ -127,9 +144,15 @@ export function ThreadPane({
   // ChatView draws the composer (Synara's own) and hands its transcript's place to the rows.
   const renderTranscript = useCallback(
     (slot: ChatTranscriptSlotInput) => (
-      <MessageList bot={bot} slot={slot} bannerTarget={bannerTarget} onEdges={setEdges} />
+      <MessageList
+        bot={bot}
+        readAtOnOpen={readAtOnOpen}
+        slot={slot}
+        bannerTarget={bannerTarget}
+        onEdges={setEdges}
+      />
     ),
-    [bannerTarget, bot],
+    [bannerTarget, bot, readAtOnOpen],
   );
   return (
     <>

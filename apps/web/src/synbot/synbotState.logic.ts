@@ -142,7 +142,8 @@ export function orderedBots(bots: readonly Bot[]): {
   };
 }
 
-export function botNeedsYou(bot: Bot): boolean {
+/** Waiting on the user: an approval, a question or a proposal to answer. */
+export function botNeedsYou(bot: Pick<Bot, "status">): boolean {
   return bot.status === "waiting";
 }
 

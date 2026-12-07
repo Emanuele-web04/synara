@@ -2,31 +2,37 @@
 // Purpose: The pieces every work card in a bot's thread shares (the task, the report, the
 //          merge proof): the head (faces, a title with a quiet line under it, the state chip on
 //          the right), the state chip (Synara's shared status pill), the one checklist mark (a
-//          task's steps, the proof's checks, a report's outcome) and "5m ago" that keeps itself
-//          current.
+//          task's steps, the proof's checks, a report's outcome), the ring and count of a report's
+//          ended hand-offs by its title, and "5m ago" that keeps itself current.
 // Layer: SynBot thread UI
-// Exports: CardHead, CARD_FACE, StatusChip, StatusMark, MarkShape, MarkTone, useTimeAgo
+// Exports: CardHead, CARD_FACE, StatusChip, StatusMark, MarkShape, MarkTone, ProgressCount,
+//          useTimeAgo
 
 import type { ReactNode } from "react";
 
 import { useNowMs } from "~/hooks/useNowMs";
+import { useTranslation } from "~/i18n";
 import { formatRelativeTimeAgo } from "~/lib/relativeTime";
 
 import { StatusChip as SharedStatusChip } from "../../ui/status-chip";
 import type { Tone } from "../kit/controls";
+import type { HandoffProgress } from "./handoffProgress";
 
 /** The faces' size in a card's head and folded line. */
 export const CARD_FACE = 22;
 
-/** Faces (or one face), the title and a quiet line under it, the state chip on the right. */
+/** Faces (or one face), the title (with how far its work has come, `progress`, beside it) and a
+ * quiet line under it, the state chip on the right. */
 export function CardHead({
   faces,
   title,
+  progress,
   sub,
   status,
 }: {
   readonly faces: ReactNode;
   readonly title: ReactNode;
+  readonly progress?: ReactNode;
   readonly sub?: ReactNode;
   readonly status?: ReactNode;
 }) {
@@ -34,7 +40,14 @@ export function CardHead({
     <div className="card-head">
       <span className="card-head__faces">{faces}</span>
       <span className="card-head__text">
-        <span className="card-head__title">{title}</span>
+        {progress ? (
+          <span className="card-head__line">
+            <span className="card-head__title">{title}</span>
+            {progress}
+          </span>
+        ) : (
+          <span className="card-head__title">{title}</span>
+        )}
         {sub ? <span className="card-head__sub">{sub}</span> : null}
       </span>
       {status}
@@ -120,5 +133,37 @@ export function StatusMark({
         <circle cx="12" cy="12" r="10" fill="none" className="status-mark__ring" strokeWidth="2" />
       )}
     </svg>
+  );
+}
+
+/** The ring's radius in its 16-unit box. */
+const RING_RADIUS = 6;
+
+/** "3/5" and a ring filled as far: how many of a report's hand-offs ended, in the active blue
+ * while any runs, then good (or bad when one failed). */
+export function ProgressCount({ progress }: { readonly progress: HandoffProgress }) {
+  const { t } = useTranslation();
+  const { done, total, tone } = progress;
+  return (
+    <span
+      className={`progress-count progress-count--${tone}`}
+      role="img"
+      aria-label={t("synbot:reportProgressLabel", { done, total })}
+    >
+      <svg className="progress-count__ring" width="14" height="14" viewBox="0 0 16 16" aria-hidden>
+        <circle cx="8" cy="8" r={RING_RADIUS} className="progress-count__track" />
+        {done > 0 ? (
+          <circle
+            cx="8"
+            cy="8"
+            r={RING_RADIUS}
+            pathLength={1}
+            strokeDasharray={`${done / total} 1`}
+            className="progress-count__arc"
+          />
+        ) : null}
+      </svg>
+      <span aria-hidden>{t("synbot:reportProgress", { done, total })}</span>
+    </span>
   );
 }

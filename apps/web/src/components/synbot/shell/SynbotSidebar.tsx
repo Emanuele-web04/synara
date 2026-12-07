@@ -3,8 +3,11 @@
 //          PinnedTiles.tsx, ConversationRow.tsx and SidebarFoot.tsx): SynBot with its star and
 //          the pinned bots as tiles three to a row (an amber dot while one waits for the user, a
 //          blue one while it works, else Synara's unread dot while it has something unread);
-//          a row per other bot with its face, name and a status line (its last word, "Waiting
-//          for you", or its work) ending in the same dots; "More unreads" floats at the foot
+//          a row per other bot with its face, name, role chip and the time of its last activity
+//          over a status line (its last word, "Waiting for you", or its work) ending in the same
+//          dots. Rows waiting on the user sit first under "Needs you" (derived: a row returns to
+//          its place when the wait ends; a waiting tile keeps its place and its amber dot);
+//          "More unreads" floats at the foot
 //          while an unread row is out of view below. Bots on other connected computers sit with
 //          these (their frames publish them), each with its computer's name; one opens on its
 //          own computer. A bot's actions
@@ -13,9 +16,10 @@
 //          (native on desktop) from a right-click, the keyboard's menu key or the row's "…"
 //          button. Rows and tiles take the main sidebar's row styles (sidebarRowStyles.ts) and
 //          hover strip (RowHoverActions); another computer's name is its meta chip
-//          (SidebarMetaChip). New bot is the + beside the title; the foot shows Stop all only
-//          while there is something to stop. While
-//          the bots load it shows placeholder rows; a failed load offers Retry.
+//          (SidebarMetaChip), its role the sidebar's small badge, the "Needs you" label the
+//          sidebar's section label (SidebarSectionLabel). New bot is the + beside the title; the
+//          foot shows Stop all only while there is something to stop. While the bots load it
+//          shows placeholder rows; a failed load offers Retry.
 // Layer: SynBot UI (rendered by Sidebar while the SynBot route is active)
 // Exports: SynbotSidebar
 
@@ -44,7 +48,9 @@ import {
   useWorkspaceSessions,
 } from "~/lib/hosts/workspaceSessions";
 import { cn } from "~/lib/utils";
+import { formatRelativeTime } from "~/lib/relativeTime";
 import { readNativeApi } from "~/nativeApi";
+import { useNowMs } from "~/hooks/useNowMs";
 import {
   SIDEBAR_ROW_ACTIVE_CLASS_NAME,
   SIDEBAR_ROW_FOCUS_CLASS_NAME,
@@ -53,7 +59,7 @@ import {
   sidebarHoverRevealHideClassName,
 } from "~/sidebarRowStyles";
 import { useStore } from "~/store";
-import { latestBotPreview } from "~/synbot/botPreview.logic";
+import { latestBotActivityAt, latestBotPreview } from "~/synbot/botPreview.logic";
 import {
   type SidebarBotEntry,
   openRemoteBot,
@@ -81,6 +87,7 @@ import { COARSE_HIT_AREA_TALL_CLASS_NAME } from "~/touchTargetStyles";
 import { describeSynbotError } from "../synbotErrors";
 import { RowHoverActions } from "../../RowHoverActions";
 import { SidebarIconButton } from "../../SidebarIconButton";
+import { SidebarSectionLabel } from "../../SidebarListSection";
 import { SidebarMetaChipStack } from "../../SidebarMetaChip";
 import { SidebarPanelTitle } from "../../SidebarPanelTitle";
 import { SidebarUnreadCompletionGlyph } from "../../SidebarStatusTrailingGlyph";
@@ -487,9 +494,43 @@ const ROW_LAYOUT_CLASS_NAME =
 /** The name over the status line. */
 const ROW_TEXT_CLASS_NAME = "flex min-w-0 flex-1 flex-col gap-px";
 
+/** The rows' clock: the times move on once a minute, so a memoized row re-renders at most once
+ * a minute (as the Activity view's rows do). */
+const ROW_CLOCK_MS = 60_000;
+
+/** The bot's role beside its name: the sidebar's small badge, muted, truncating first. */
+function RoleChip({ role }: { readonly role: string }) {
+  return (
+    <Badge
+      variant="secondary"
+      size="sm"
+      className="min-w-0 shrink justify-start overflow-hidden font-normal text-muted-foreground sm:min-w-0"
+      title={role}
+    >
+      <span className="min-w-0 truncate">{role}</span>
+    </Badge>
+  );
+}
+
+/** When the bot last did something, at the row's top right ("5m", "2h"): Synara's compact
+ * relative time, as on the main sidebar's hover card. */
+function ActivityTime({ at, now }: { readonly at: string; readonly now: number }) {
+  return (
+    <time
+      dateTime={at}
+      className="ml-auto shrink-0 pl-1 text-ui-xs tabular-nums text-[var(--color-text-foreground-tertiary)]"
+    >
+      {formatRelativeTime(at, now)}
+    </time>
+  );
+}
+
 function ConversationRow({
   face,
   title,
+  role,
+  activityAt,
+  now,
   host,
   status,
   tone,
@@ -501,6 +542,11 @@ function ConversationRow({
 }: {
   readonly face: ReactNode;
   readonly title: string;
+  /** The bot's role; no chip when empty or when the status line already says it. */
+  readonly role?: string | undefined;
+  /** When the bot last did something; no time when unknown. */
+  readonly activityAt?: string | null | undefined;
+  readonly now: number;
   /** The computer the bot is on, when it is another one. */
   readonly host?: string | undefined;
   readonly status: string;
@@ -535,8 +581,13 @@ function ConversationRow({
         {face}
         <span className={ROW_TEXT_CLASS_NAME}>
           <span className="flex min-w-0 items-center gap-1">
-            <span className="min-w-0 truncate text-ui font-medium">{title}</span>
+            {/* The name keeps its width (up to 75% of the line); the role chip gives way first. */}
+            <span className="min-w-0 max-w-[75%] shrink-0 truncate text-ui font-medium">
+              {title}
+            </span>
+            {role && role !== status ? <RoleChip role={role} /> : null}
             {host ? <HostChip host={host} /> : null}
+            {activityAt ? <ActivityTime at={activityAt} now={now} /> : null}
           </span>
           {/* The last word alone (HoloBot's list); a dot on the right only when the bot is
               working or waiting for you, else Synara's unread dot when it has news. */}
@@ -572,10 +623,12 @@ function ConversationRow({
 const BotRow = memo(function BotRow({
   bot,
   selected,
+  now,
   onMenu,
 }: {
   readonly bot: Bot;
   readonly selected: boolean;
+  readonly now: number;
   readonly onMenu: (bot: Bot, at: MenuPoint) => void;
 }) {
   const { t } = useTranslation();
@@ -591,6 +644,7 @@ const BotRow = memo(function BotRow({
   const previewText = useStore(
     (state) => latestBotPreview(state, bot.threadId, briefOf)?.text ?? null,
   );
+  const activityAt = useStore((state) => latestBotActivityAt(state, bot.threadId, briefOf));
   const waiting = bot.status === "waiting";
   const busy = bot.status === "working";
   const unread = useBotUnread(bot);
@@ -600,6 +654,9 @@ const BotRow = memo(function BotRow({
     <ConversationRow
       face={<BotFace bot={bot} size="row" mood={botMood(bot.status)} />}
       title={bot.name}
+      role={bot.role}
+      activityAt={activityAt}
+      now={now}
       status={status}
       tone={statusTone(bot.status)}
       unread={unread}
@@ -735,10 +792,12 @@ function RemoteTile({
 function RemoteBotRow({
   entry,
   selected,
+  now,
   onMenu,
 }: {
   readonly entry: RemoteBot;
   readonly selected: boolean;
+  readonly now: number;
   readonly onMenu: (entry: RemoteBot, at: MenuPoint) => void;
 }) {
   const { t } = useTranslation();
@@ -753,6 +812,9 @@ function RemoteBotRow({
     <ConversationRow
       face={<BotFace bot={bot} size="row" mood={botMood(bot.status)} />}
       title={bot.name}
+      role={bot.role}
+      // Another computer's summary carries no activity time: its row shows none.
+      now={now}
       host={entry.host}
       status={status}
       tone={statusTone(bot.status)}
@@ -774,7 +836,7 @@ export function SynbotSidebar() {
   const openCreate = useBotEditor((store) => store.openCreate);
   const showMenu = useBotMenu();
   const showRemoteMenu = useRemoteBotMenu();
-  const { main, pinned, others } = orderedBots(data.bots);
+  const { main, pinned } = orderedBots(data.bots);
   const location = useLocation({
     select: (current) => ({ pathname: current.pathname, searchStr: current.searchStr }),
   });
@@ -789,8 +851,27 @@ export function SynbotSidebar() {
   const sessions = useWorkspaceSessions();
   const order = useMemo(() => sidebarBotOrder(data.bots, sessions), [data.bots, sessions]);
   const remoteTiles = order.tiles.filter(isRemote);
-  const remoteRows = order.rows.filter(isRemote);
   const stoppable = synbotHasStoppableWork(data);
+  const clockMs = useNowMs(order.rows.length > 0, ROW_CLOCK_MS);
+  const now = Math.floor(clockMs / ROW_CLOCK_MS) * ROW_CLOCK_MS;
+  const renderRow = (entry: SidebarBotEntry) =>
+    entry.where === "here" ? (
+      <BotRow
+        key={entry.bot.id}
+        bot={entry.bot}
+        selected={activeBotId === entry.bot.id}
+        now={now}
+        onMenu={showMenu}
+      />
+    ) : (
+      <RemoteBotRow
+        key={`${entry.session.host.hostId}:${entry.bot.id}`}
+        entry={entry}
+        selected={isRemoteSelected(entry, remote)}
+        now={now}
+        onMenu={showRemoteMenu}
+      />
+    );
 
   let body: ReactNode;
   if (status === "subscription_required") {
@@ -828,24 +909,20 @@ export function SynbotSidebar() {
         ) : null}
         <div className="sidebar__scroll">
           <nav className="conversations" aria-label={t("synbot:myBots")}>
-            {others.length + remoteRows.length > 0 ? (
+            {order.rows.length > 0 ? (
               <>
-                {others.map((bot) => (
-                  <BotRow
-                    key={bot.id}
-                    bot={bot}
-                    selected={activeBotId === bot.id}
-                    onMenu={showMenu}
-                  />
-                ))}
-                {remoteRows.map((entry) => (
-                  <RemoteBotRow
-                    key={`${entry.session.host.hostId}:${entry.bot.id}`}
-                    entry={entry}
-                    selected={isRemoteSelected(entry, remote)}
-                    onMenu={showRemoteMenu}
-                  />
-                ))}
+                {/* Derived from the bots' status: a row leaves when its wait ends. */}
+                {order.needsYou.length > 0 ? (
+                  <div
+                    role="group"
+                    aria-label={t("synbot:needsYou")}
+                    className="mb-3 flex flex-col gap-px"
+                  >
+                    <SidebarSectionLabel label={t("synbot:needsYou")} />
+                    {order.needsYou.map(renderRow)}
+                  </div>
+                ) : null}
+                {order.rest.map(renderRow)}
               </>
             ) : (
               <div className="conversations__none">

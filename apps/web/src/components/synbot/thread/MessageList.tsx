@@ -10,8 +10,10 @@
 //          the line), worker notices as in Synara's own
 //          transcript, failed turns with Continue; at the end the pending approval and question
 //          cards (ChatView's own pending interactions), then the typing row (three dots and what
-//          the bot is doing) while it answers. The thread's error shows under the
-//          top strip (`bannerTarget`). Until the thread's history has loaded, an empty thread
+//          the bot is doing) while it answers. A "New" divider sits before the first row the
+//          bot added since the user last read the chat (placed when the chat opens; it stays
+//          put while the chat is marked read and is gone on the next open). The thread's error
+//          shows under the top strip (`bannerTarget`). Until the thread's history has loaded, an empty thread
 //          shows the loading state, not the first-use intro. ChatView draws this in its
 //          transcript's place, under Synara's own composer.
 // Layer: SynBot thread UI
@@ -39,6 +41,7 @@ import { BotFace } from "../BotFace";
 import { useOpenTask } from "../synbotNav";
 import { bubbleInk } from "./bubbleInk";
 import { messageExtras, type ReplyView } from "./messageExtras";
+import { newDividerRowKey } from "./newDivider";
 import { replyTo } from "./replyStore";
 import { ChatText } from "./ChatText";
 import { ApprovalCard, QuestionCard } from "./PendingCards";
@@ -575,20 +578,68 @@ function useArrivedRows(threadId: string, rows: readonly BotThreadRow[], hydrate
   return (key: string) => seen !== null && seen.threadId === threadId && !seen.keys.has(key);
 }
 
+/** "New" before the first row the bot added since the user last read the chat: the day
+ * separator's hairlines in the unread dot's blue. */
+function NewDivider() {
+  const { t } = useTranslation();
+  return (
+    <div
+      className="separator separator--new"
+      role="separator"
+      aria-label={t("synbot:newDividerLabel")}
+    >
+      <TranscriptDividerRule className={NEW_RULE_CLASS_NAME} />
+      <span className="separator__label">{t("synbot:newDivider")}</span>
+      <TranscriptDividerRule className={NEW_RULE_CLASS_NAME} />
+    </div>
+  );
+}
+
+const NEW_RULE_CLASS_NAME =
+  "bg-[color:color-mix(in_srgb,var(--color-text-accent)_45%,transparent)]";
+
+/**
+ * The row the "New" divider goes before, placed once per opening from the read mark the chat
+ * opened with (`readAtOnOpen`, ThreadPane's), as soon as the thread's rows have loaded: it
+ * neither moves nor vanishes while the chat is marked read, and replies that arrive while it is
+ * open get none. The next opening places it afresh.
+ */
+function useNewDividerKey(input: {
+  readonly threadId: string;
+  readonly readAtOnOpen: string | null;
+  readonly rows: readonly BotThreadRow[];
+  readonly entryAt: ReadonlyMap<string, string>;
+  readonly hydrated: boolean;
+  readonly hidden: (key: string) => boolean;
+}): string | null {
+  const { threadId, readAtOnOpen, rows, entryAt, hydrated, hidden } = input;
+  const [placed, setPlaced] = useState<{
+    readonly threadId: string;
+    readonly key: string | null;
+  } | null>(null);
+  if (hydrated && placed?.threadId !== threadId) {
+    setPlaced({ threadId, key: newDividerRowKey(rows, readAtOnOpen, entryAt, hidden) });
+  }
+  return placed?.threadId === threadId ? placed.key : null;
+}
+
 /** Drawn by ChatView in its transcript's place: the composer above them is Synara's own. */
 export function MessageList({
   bot,
   slot,
+  readAtOnOpen,
   bannerTarget,
   onEdges,
 }: {
   readonly bot: Bot;
+  /** The bot's read mark when its chat opened (before opening marked it read). */
+  readonly readAtOnOpen: string | null;
   readonly slot: ChatTranscriptSlotInput;
   /** Where the thread's error banner goes (under the pane's top strip). */
   readonly bannerTarget: HTMLElement | null;
   readonly onEdges: (edges: TranscriptEdges) => void;
 }) {
-  const { rows, answering, step, startedAt, threadId } = useBotThread(bot);
+  const { rows, entryAt, answering, step, startedAt, threadId } = useBotThread(bot);
   // The user's bubbles take the bot's accent, in SynBot's own thread too.
   const tint = bot.mascot.color;
   const approval = slot.pendingApprovals[0] ?? null;
@@ -616,6 +667,8 @@ export function MessageList({
   );
   const hydrated = slot.threadDetailHydration === "ready";
   const arrived = useArrivedRows(threadId, rows, hydrated);
+  const hidden = (key: string) => mergedCardKeys.has(key) || extras.reactionRowKeys.has(key);
+  const newKey = useNewDividerKey({ threadId, readAtOnOpen, rows, entryAt, hydrated, hidden });
   // A failed turn already drawn in the rows carries the error: no second banner for it.
   const errorInRows =
     slot.threadError !== null &&
@@ -656,8 +709,8 @@ export function MessageList({
             </div>
           )
         ) : null}
-        {rows.map((row) => {
-          if (mergedCardKeys.has(row.key) || extras.reactionRowKeys.has(row.key)) return null;
+        {rows.flatMap((row) => {
+          if (hidden(row.key)) return [];
           const messageId = row.kind === "message" ? row.message.id : null;
           const start = row.kind === "from" ? (starts.get(row.delegationId) ?? null) : null;
           const drawn = (
@@ -678,13 +731,15 @@ export function MessageList({
               onExpandImage={slot.onExpandImage}
             />
           );
-          if (!arrived(row.key)) return drawn;
           const side = row.kind === "message" && row.message.role === "user" ? "user" : "bot";
-          return (
+          const shown = arrived(row.key) ? (
             <div key={row.key} className={`arrive arrive--${side}`}>
               {drawn}
             </div>
+          ) : (
+            drawn
           );
+          return row.key === newKey ? [<NewDivider key="new-divider" />, shown] : [shown];
         })}
         {approval ? (
           <BotCardRow>

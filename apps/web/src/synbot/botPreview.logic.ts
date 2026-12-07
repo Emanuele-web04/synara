@@ -2,9 +2,9 @@
 // Purpose: What a bot's sidebar row says under its name (HoloBot's botRow): the last word of its
 //          thread when the thread is loaded (no check-in, SILENT reply or report wake-up; a
 //          hand-off it received reads as its brief, never the internal prompt) as plain text,
-//          and when it was said.
+//          and when it was said; the time the row shows beside its name.
 // Layer: Web domain logic (pure)
-// Exports: BotPreview, latestBotPreview
+// Exports: BotPreview, latestBotPreview, latestBotActivityAt
 
 import {
   BOT_DELEGATION_MESSAGE_PREFIX,
@@ -19,6 +19,7 @@ import {
 import { summarizeAssistantText } from "../notifications/taskCompletion.logic";
 import type { AppState } from "../storeState";
 import { delegationBriefFromPrompt } from "./botThread.logic";
+import { latestBotReplyAt } from "./botUnread.logic";
 
 export interface BotPreview {
   readonly text: string;
@@ -56,4 +57,17 @@ export function latestBotPreview(
     return { text: text.slice(0, PREVIEW_MAX), at: message.createdAt };
   }
   return null;
+}
+
+/**
+ * When the row's thread last moved: the preview's message when the thread is loaded (the line
+ * the row shows), else the bot's latest reply from its turn state or sidebar summary; null when
+ * neither is known.
+ */
+export function latestBotActivityAt(
+  state: AppState,
+  threadId: ThreadId,
+  briefOf?: (delegationId: string) => string | null,
+): string | null {
+  return latestBotPreview(state, threadId, briefOf)?.at ?? latestBotReplyAt(state, threadId);
 }

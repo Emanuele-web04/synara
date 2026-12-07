@@ -13,7 +13,7 @@ import { openWorkspacePath } from "~/lib/hosts/workspaceCommands";
 import type { WorkspaceSession } from "~/lib/hosts/workspaceSessions";
 
 import { synbotPageSearch } from "./synbotNotifications.logic";
-import { orderedBots } from "./synbotState.logic";
+import { botNeedsYou, orderedBots } from "./synbotState.logic";
 
 /** Which remote bot the page shows: `/remote?environment=…&path=/synbot?bot=…`. */
 export function remoteSelection(
@@ -48,18 +48,32 @@ export type SidebarBotEntry =
     };
 
 /** Every computer's bots in the sidebar's order: tiles (this computer's SynBot and pinned bots,
- * then the other computers'), then rows (this computer's, then the other computers'). Cmd-1..9
- * and Cmd-K follow it. */
+ * then the other computers'), then rows. Rows that wait on the user ("Needs you": an approval,
+ * a question, a proposal) come first, then the rest; each part lists this computer's, then the
+ * other computers'. The group is derived: a row returns to its place when the wait ends. Tiles
+ * keep their place and their amber dot. Cmd-1..9 and Cmd-K follow `tiles` then `rows`. */
 export function sidebarBotOrder(
   bots: readonly Bot[],
   sessions: readonly WorkspaceSession[],
-): { readonly tiles: SidebarBotEntry[]; readonly rows: SidebarBotEntry[] } {
+): {
+  readonly tiles: SidebarBotEntry[];
+  /** `needsYou` then `rest`. */
+  readonly rows: SidebarBotEntry[];
+  readonly needsYou: SidebarBotEntry[];
+  readonly rest: SidebarBotEntry[];
+} {
   const { main, pinned, others } = orderedBots(bots);
   const remote = sessions.flatMap((session) =>
     (session.summary?.bots ?? []).map(
       (bot): SidebarBotEntry => ({ where: "remote", bot, session, host: session.host.hostName }),
     ),
   );
+  const allRows = [
+    ...others.map((bot): SidebarBotEntry => ({ where: "here", bot })),
+    ...remote.filter((entry) => !isTile(entry)),
+  ];
+  const needsYou = allRows.filter((entry) => botNeedsYou(entry.bot));
+  const rest = allRows.filter((entry) => !botNeedsYou(entry.bot));
   return {
     tiles: [
       ...[...(main ? [main] : []), ...pinned].map(
@@ -67,10 +81,9 @@ export function sidebarBotOrder(
       ),
       ...remote.filter(isTile),
     ],
-    rows: [
-      ...others.map((bot): SidebarBotEntry => ({ where: "here", bot })),
-      ...remote.filter((entry) => !isTile(entry)),
-    ],
+    rows: [...needsYou, ...rest],
+    needsYou,
+    rest,
   };
 }
 

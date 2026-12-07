@@ -31,10 +31,18 @@ import { BotFace, delegationMood } from "../BotFace";
 import { IconButton } from "../kit/controls";
 import { Icon } from "../kit/Icon";
 import { useOpenBot } from "../synbotNav";
-import { CARD_FACE, CardHead, StatusChip, StatusMark, useTimeAgo } from "./CardParts";
+import {
+  CARD_FACE,
+  CardHead,
+  ProgressCount,
+  StatusChip,
+  StatusMark,
+  useTimeAgo,
+} from "./CardParts";
 import { LETTERS, letterKeysFor } from "./cardKeys";
 import { ChoiceRows, InlineText, Pair, type ChoiceRow } from "./ChoiceParts";
 import { HandoffLine, type HandoffStart } from "./HandoffLine";
+import { handoffProgress } from "./handoffProgress";
 import { delegationStateKey, delegationTone } from "./stateWords";
 import { useCardAnswer } from "./useCardAnswer";
 
@@ -204,8 +212,8 @@ function reportOutcome(states: readonly BotDelegationState[]): "completed" | "fa
   return states.some((state) => state === "failed") ? "failed" : "completed";
 }
 
-/** The report that woke the requester: a head (the asking bot, "Report · 2 hand-offs", when,
- * and the outcome), then a timeline of each hand-off's bot, how it ended and its result, then
+/** The report that woke the requester: a head (the asking bot, "Report · 2 hand-offs" with how
+ * many ended as "1/2" and a ring, when, and the outcome), then a timeline of each hand-off's bot, how it ended and its result, then
  * the outcome. Live delegations first; the notice's own copy covers ones that left the
  * snapshot. */
 function ReportCard({ notice }: { readonly notice: BotReportNotice }) {
@@ -238,7 +246,9 @@ function ReportCard({ notice }: { readonly notice: BotReportNotice }) {
         ]
       : [];
   });
-  const outcome = reportOutcome(delegations.map((delegation) => delegation.state));
+  const states = delegations.map((delegation) => delegation.state);
+  const outcome = reportOutcome(states);
+  const progress = handoffProgress(states);
   const failed = delegations.filter((delegation) => delegation.state === "failed").length;
   const asker = botById(
     data,
@@ -256,6 +266,7 @@ function ReportCard({ notice }: { readonly notice: BotReportNotice }) {
       <CardHead
         faces={<BotFace bot={asker} size={CARD_FACE} mood="idle" />}
         title={t("synbot:reportHandoffs", { count: notice.delegationIds.length })}
+        progress={progress ? <ProgressCount progress={progress} /> : null}
         sub={when}
         status={
           <StatusChip tone={delegationTone(outcome)} label={t(delegationStateKey(outcome))} />
