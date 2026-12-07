@@ -5,7 +5,7 @@
 import "../../index.css";
 
 import type { LegendListRef } from "@legendapp/list/react";
-import { ThreadId, TurnId } from "@synara/contracts";
+import { COMPOSER_PREDICTION_MAX_CHARS, ThreadId, TurnId } from "@synara/contracts";
 import { useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
@@ -58,7 +58,7 @@ const waitForFrames = (count = 3) =>
     step(count);
   });
 
-function AcceptHarness({ direction }: { direction: "ltr" | "rtl" }) {
+function AcceptHarness({ direction, width = 640 }: { direction: "ltr" | "rtl"; width?: number }) {
   const formRef = useRef<HTMLFormElement>(null);
   const editorRef = useRef<ComposerPromptEditorHandle>(null);
   const transcriptRef = useRef<HTMLDivElement>(null);
@@ -118,7 +118,7 @@ function AcceptHarness({ direction }: { direction: "ltr" | "rtl" }) {
   };
 
   return (
-    <div dir={direction} style={{ position: "relative", width: 640, height: 480 }}>
+    <div dir={direction} style={{ position: "relative", width, height: 480 }}>
       <div data-testid="transcript" ref={transcriptRef} style={{ height: 480, overflow: "auto" }}>
         <div style={{ height: 2000, paddingBottom: insetPx }} />
       </div>
@@ -199,9 +199,13 @@ function recordPaintedLayouts() {
   };
 }
 
-async function mountWithSuggestion(suggestion: string, direction: "ltr" | "rtl" = "ltr") {
+async function mountWithSuggestion(
+  suggestion: string,
+  direction: "ltr" | "rtl" = "ltr",
+  width?: number,
+) {
   nativeApi.suggestion = suggestion;
-  await render(<AcceptHarness direction={direction} />);
+  await render(<AcceptHarness direction={direction} {...(width === undefined ? {} : { width })} />);
   await expect.poll(() => ghostRows()).toBeGreaterThan(0);
   await waitForFrames();
 }
@@ -236,6 +240,35 @@ describe("accepting a composer prediction with Tab", () => {
     expect(gapFromEnd()).toBeLessThan(1);
     expect(document.querySelector('[data-testid="composer-prediction"]')).toBeNull();
     expect(composerPredictionStore.getState().entries.get(TARGET.key)?.status).toBe("done");
+  });
+
+  it("keeps a maximum-length prediction scrollable in a narrow composer and accepts it in full", async () => {
+    const font = document.documentElement.style;
+    font.setProperty("--app-font-size-chat", "18px");
+    try {
+      const suggestion = "W".repeat(COMPOSER_PREDICTION_MAX_CHARS);
+      await mountWithSuggestion(suggestion, "ltr", 240);
+      const editor = document.querySelector<HTMLElement>('[data-testid="composer-editor"]')!;
+      const form = document.querySelector<HTMLElement>('[data-testid="accept-form"]')!;
+      const preview = editor.parentElement!;
+      expect(form.getBoundingClientRect().top).toBeGreaterThan(
+        transcript().getBoundingClientRect().top,
+      );
+      expect(preview.scrollHeight).toBeGreaterThan(preview.clientHeight);
+
+      preview.scrollTop = preview.scrollHeight;
+      await waitForFrames();
+      const chip = preview.querySelector("kbd")!;
+      expect(chip.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+        preview.getBoundingClientRect().bottom + 0.5,
+      );
+
+      editor.focus();
+      await userEvent.keyboard("{Tab}");
+      await expect.poll(() => editor.textContent).toBe(suggestion);
+    } finally {
+      font.removeProperty("--app-font-size-chat");
+    }
   });
 
   it("leaves a reader who scrolled up where they were", async () => {

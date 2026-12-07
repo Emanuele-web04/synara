@@ -96,6 +96,8 @@ import {
 
 const COMPOSER_EDITOR_HMR_KEY = `composer-editor-${Math.random().toString(36).slice(2)}`;
 
+const COMPOSER_TEXT_SCROLL_CLASS_NAME = "max-h-[200px] overflow-y-auto";
+
 const ComposerRemoveTerminalContextContext = createContext<(contextId: string) => void>(() => {});
 
 // Node classes imported from ./composer-nodes
@@ -1259,15 +1261,15 @@ function ComposerPromptEditorInner({
 
   return (
     <ComposerRemoveTerminalContextContext.Provider value={onRemoveTerminalContext}>
-      {/* With a prediction, the editor and its ghost text share one grid cell, so the field is
-          as tall as whichever is taller: the ghost's rows grow the composer instead of
-          spilling over the controls below. */}
-      <div className={cn("relative", prediction && "grid")}>
+      {/* The prediction shares the editor's viewport without letting a narrow composer
+          grow past the draft's scroll limit. */}
+      <div className={cn("relative", prediction && ["grid", COMPOSER_TEXT_SCROLL_CLASS_NAME])}>
         <PlainTextPlugin
           contentEditable={
             <ContentEditable
               className={cn(
-                "block max-h-[200px] w-full overflow-y-auto whitespace-pre-wrap break-words bg-transparent text-foreground focus:outline-none",
+                "block w-full whitespace-pre-wrap break-words bg-transparent text-foreground focus:outline-none",
+                COMPOSER_TEXT_SCROLL_CLASS_NAME,
                 COMPOSER_EDITOR_TYPOGRAPHY_CLASS_NAME,
                 COMPOSER_EDITOR_MIN_HEIGHT_CLASS_NAME,
                 COMPOSER_EDITOR_CONTENT_RESET_CLASS_NAME,
