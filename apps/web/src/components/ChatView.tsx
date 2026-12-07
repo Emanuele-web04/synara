@@ -28,7 +28,10 @@ import {
   type ThreadGoalAchievement,
   type TurnId,
 } from "@synara/contracts";
-import { resolveLatestTailUserMessageEditTarget } from "@synara/shared/conversationEdit";
+import {
+  failedTailTurnHintFor,
+  resolveLatestTailUserMessageEditTarget,
+} from "@synara/shared/conversationEdit";
 import {
   getModelCapabilities,
   resolveApiModelId,
@@ -2007,6 +2010,7 @@ export default function ChatView({
     const editTarget = resolveLatestTailUserMessageEditTarget({
       messages: activeThread.messages,
       activeTurnId: runningSessionActiveTurnId(activeThread.session),
+      failedTailTurn: failedTailTurnHintFor(activeThread.latestTurn),
     });
     return editTarget.editable ? (editTarget.messageId as MessageId) : null;
   }, [activeThread, isServerThread]);
