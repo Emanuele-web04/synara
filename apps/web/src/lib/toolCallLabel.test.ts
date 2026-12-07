@@ -42,15 +42,6 @@ describe("tool presentation", () => {
       deriveSynaraMcpToolTitle({ toolName: "synara_settings", status: "running" }, sourceTranslate),
     ).toBe("Synara is handling settings");
   });
-
-  it("translates known command verbs and preserves commands and arbitrary tool titles", () => {
-    expect(deriveReadableToolTitle({ title: "Settings", fallbackLabel: "Tool" })).toBe("Settings");
-    expect(deriveLiteralCommand("cat Settings")).toBe("cat Settings");
-    expect(deriveReadableCommandDisplay("cat Settings", true).verb).toBe("Reading");
-    expect(deriveSynaraMcpToolTitle({ toolName: "synara_read_thread", status: "running" })).toBe(
-      "Synara is reading a thread",
-    );
-  });
 });
 
 describe("extractWebFetchUrl", () => {

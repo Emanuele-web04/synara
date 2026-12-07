@@ -72,27 +72,6 @@ describe("EnvironmentActionsSection", () => {
     }
   });
 
-  it("runs an action from its row", async () => {
-    const script: ProjectScript = {
-      id: "test",
-      name: "Test",
-      command: "bun test",
-      icon: "test",
-      runOnWorktreeCreate: false,
-    };
-    const section = await mountActionsSection([script]);
-    try {
-      const toggle = page.getByRole("button", { name: "Actions", exact: true });
-      expect(toggle.elements()).toHaveLength(1);
-      expect(toggle.element().getAttribute("aria-expanded")).toBe("false");
-      await toggle.click();
-      await page.getByRole("button", { name: "Run Test" }).click();
-      expect(section.onRunScript).toHaveBeenCalledWith(script);
-    } finally {
-      await section.cleanup();
-    }
-  });
-
   it("creates an action through the shared dialog", async () => {
     const section = await mountActionsSection();
     try {

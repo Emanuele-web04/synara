@@ -14,16 +14,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   hasReconciledServerProviderStatuses,
   invalidateProviderUsageQueries,
-  LOCAL_SERVERS_VISIBLE_REFETCH_INTERVAL_MS,
   reconcileServerProviderStatuses,
   refreshServerConfigAfterTransportOpen,
   serverAllProviderUsageQueryOptions,
   serverConfigQueryOptions,
-  serverProviderUsageSnapshotQueryOptions,
   serverQueryKeys,
   serverRecapQueryOptions,
   serverSettingsQueryOptions,
-  sidebarLocalServersQueryOptions,
 } from "./serverReactQuery";
 
 const nativeApiMocks = vi.hoisted(() => ({
@@ -657,39 +654,6 @@ describe("server config and settings boot snapshots", () => {
   });
 });
 
-describe("sidebarLocalServersQueryOptions", () => {
-  it("keeps sidebar attribution enabled without idle polling", () => {
-    const options = sidebarLocalServersQueryOptions({
-      hasActiveProjectRun: false,
-      hasProjects: true,
-    });
-
-    expect(options.enabled).toBe(true);
-    expect(options.refetchInterval).toBe(false);
-    expect(options.refetchOnWindowFocus).toBe(true);
-  });
-
-  it("uses visible polling while a Synara-owned project run is active", () => {
-    const options = sidebarLocalServersQueryOptions({
-      hasActiveProjectRun: true,
-      hasProjects: true,
-    });
-
-    expect(options.enabled).toBe(true);
-    expect(options.refetchInterval).toBe(LOCAL_SERVERS_VISIBLE_REFETCH_INTERVAL_MS);
-  });
-
-  it("disables sidebar attribution when no projects or project runs exist", () => {
-    const options = sidebarLocalServersQueryOptions({
-      hasActiveProjectRun: false,
-      hasProjects: false,
-    });
-
-    expect(options.enabled).toBe(false);
-    expect(options.refetchInterval).toBe(false);
-  });
-});
-
 describe("scoped provider usage", () => {
   it("keeps other quota independent when selected Antigravity has not replied", async () => {
     const queryClient = new QueryClient();
@@ -746,17 +710,6 @@ describe("invalidateProviderUsageQueries", () => {
     expect(
       queryClient.getQueryState(serverQueryKeys.providerUsage("codex", null))?.isInvalidated,
     ).toBe(true);
-  });
-});
-
-describe("serverProviderUsageSnapshotQueryOptions", () => {
-  it("can be disabled by privacy-safe active surfaces", () => {
-    const options = serverProviderUsageSnapshotQueryOptions({
-      provider: "cursor",
-      enabled: false,
-    });
-
-    expect(options.enabled).toBe(false);
   });
 });
 

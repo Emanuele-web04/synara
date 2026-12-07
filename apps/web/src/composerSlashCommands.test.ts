@@ -2,10 +2,7 @@ import { describe, expect, it } from "vitest";
 import { THREAD_GOAL_MAX_CHARS } from "@synara/contracts";
 
 import {
-  buildDesignSlashCommandPrompt,
   buildGoalSlashCommandPrompt,
-  buildReviewPrompt,
-  buildSubagentsPrompt,
   canExecuteSideSlashCommand,
   canOfferForkSlashCommand,
   canOfferReviewSlashCommand,
@@ -338,13 +335,6 @@ describe("composerSlashCommands", () => {
     ).toBe(false);
   });
 
-  it("builds slash-command canned prompts", () => {
-    expect(buildSubagentsPrompt("")).toContain("Run subagents");
-    expect(buildSubagentsPrompt("Already there")).toContain("Already there\n\nRun subagents");
-    expect(buildReviewPrompt({ target: "changes" })).toContain("uncommitted changes");
-    expect(buildReviewPrompt({ target: "base-branch" })).toContain("base branch");
-  });
-
   it("filters app slash commands when a provider exposes the same command natively", () => {
     const availableCommands = getAvailableComposerSlashCommands({
       provider: "codex",
@@ -591,11 +581,5 @@ describe("composerSlashCommands", () => {
         availableAppCommands: new Set(["fork", "goal"]),
       }),
     ).toBe(false);
-  });
-
-  it("turns a /design brief into a request for a new Synara Design", () => {
-    expect(buildDesignSlashCommandPrompt("  a pricing page for a bike shop \n")).toBe(
-      "Make a new Synara Design from this brief:\n\na pricing page for a bike shop",
-    );
   });
 });

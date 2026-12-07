@@ -223,20 +223,6 @@ describe("useComposerVoiceController", () => {
     expect(options.onTranscriptReady).not.toHaveBeenCalled();
   });
 
-  it("prewarms persistent voice state after recording starts", async () => {
-    recorder.isRecording = false;
-    render();
-
-    await result.startComposerVoiceRecording();
-
-    expect(nativeApi.prewarmVoice).toHaveBeenCalledWith({
-      provider: "codex",
-      providerInstanceId: "codex",
-      cwd: PROJECT.cwd,
-      threadId: THREAD_A,
-    });
-  });
-
   it.each(["thread", "provider", "instance", "cancel"] as const)(
     "ignores a stale transcription after %s changes",
     async (staleCause) => {

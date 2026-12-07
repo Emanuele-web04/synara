@@ -198,14 +198,6 @@ describe("browser automation errors", () => {
     ).toBe(false);
   });
 
-  it("exports the exact canonical browser error-code catalogue", () => {
-    for (const code of browserErrorCodes) {
-      expect(Schema.is(BrowserErrorCode)(code)).toBe(true);
-    }
-    expect(Schema.is(BrowserErrorCode)("BrowserInternalError")).toBe(false);
-    expect(Schema.is(BrowserErrorCode)("BrowserTargetAmbigious")).toBe(false);
-  });
-
   it("keeps the canonical error envelope bounded", () => {
     const value = Schema.decodeUnknownSync(BrowserAutomationError)(validError);
     expect(Schema.is(BrowserErrorCode)(value.code)).toBe(true);

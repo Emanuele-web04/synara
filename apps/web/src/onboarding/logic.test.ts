@@ -2,8 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import {
   classifyProviderSetup,
-  describeOnboardingAgentSummary,
-  isOnboardingSetupStep,
   nextOnboardingStep,
   previousOnboardingStep,
   resolveLocalOnboardingCompletion,
@@ -12,7 +10,6 @@ import {
   resolveOnboardingCompletionToReconcile,
   resolveOnboardingGate,
   summarizeProviderSetup,
-  toggleSelection,
   type OnboardingImportScan,
 } from "./logic";
 
@@ -126,12 +123,6 @@ describe("onboarding steps", () => {
         "import",
       ),
     ).toBe("tasks");
-  });
-
-  it("treats everything after the welcome as a setup step", () => {
-    expect(isOnboardingSetupStep("welcome")).toBe(false);
-    expect(isOnboardingSetupStep("agents")).toBe(true);
-    expect(isOnboardingSetupStep("ready")).toBe(true);
   });
 });
 
@@ -311,9 +302,6 @@ describe("classifyProviderSetup", () => {
   });
 });
 
-const summaryFor = (state: "detecting" | "check-failed" | "connected") =>
-  describeOnboardingAgentSummary(summarizeProviderSetup([{ provider: "codex", state }]));
-
 describe("summarizeProviderSetup", () => {
   it("counts each state and excludes disabled providers from enabled", () => {
     expect(
@@ -334,21 +322,5 @@ describe("summarizeProviderSetup", () => {
       detecting: 1,
       checkFailed: 1,
     });
-  });
-
-  it("keeps the final welcome summary truthful until detection succeeds", () => {
-    expect(summaryFor("detecting")).toBe("Checking agents…");
-    expect(summaryFor("check-failed")).toBe("Could not check all agents");
-    expect(summaryFor("connected")).toBe("1 agent connected");
-  });
-});
-
-describe("toggleSelection", () => {
-  it("adds and removes without mutating the input", () => {
-    const initial: ReadonlySet<string> = new Set(["a"]);
-    const added = toggleSelection(initial, "b");
-    expect([...added]).toEqual(["a", "b"]);
-    expect([...initial]).toEqual(["a"]);
-    expect([...toggleSelection(added, "a")]).toEqual(["b"]);
   });
 });

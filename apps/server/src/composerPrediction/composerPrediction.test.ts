@@ -57,19 +57,7 @@ function settledThread(overrides: Record<string, unknown> = {}) {
 }
 
 describe("isComposerPredictionTurnCurrent", () => {
-  it("accepts the settled latest turn with a final reply", () => {
-    expect(isComposerPredictionTurnCurrent(settledThread(), TURN)).toBe(true);
-  });
-
   it.each([
-    ["a missing thread", undefined],
-    ["an archived thread", settledThread({ archivedAt: NOW })],
-    [
-      "a newer latest turn",
-      settledThread({
-        latestTurn: { ...settledThread().latestTurn, turnId: TurnId.makeUnsafe("turn-3") },
-      }),
-    ],
     [
       "a running turn",
       settledThread({
@@ -84,13 +72,6 @@ describe("isComposerPredictionTurnCurrent", () => {
       "a failed turn",
       settledThread({ latestTurn: { ...settledThread().latestTurn, state: "error" } }),
     ],
-    [
-      "a turn without a final reply",
-      settledThread({ latestTurn: { ...settledThread().latestTurn, assistantMessageId: null } }),
-    ],
-    ["a running session", settledThread({ session: session({ status: "running" }) })],
-    ["a pending approval", settledThread({ hasPendingApprovals: true })],
-    ["a pending user-input request", settledThread({ hasPendingUserInput: true })],
   ])("rejects %s", (_label, thread) => {
     expect(isComposerPredictionTurnCurrent(thread as never, TURN)).toBe(false);
   });

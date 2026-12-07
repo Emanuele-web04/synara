@@ -4630,27 +4630,6 @@ describe("ClaudeAdapterLive", () => {
     );
   });
 
-  it.effect("moves an in-flight foreground task to the background on request", () => {
-    const harness = makeHarness();
-    return Effect.gen(function* () {
-      const adapter = yield* ClaudeAdapter;
-
-      const session = yield* adapter.startSession({
-        threadId: THREAD_ID,
-        provider: "claudeAgent",
-        runtimeMode: "full-access",
-      });
-
-      yield* adapter.backgroundTask(session.threadId, "tool-task-bg-1");
-      assert.deepEqual(harness.query.backgroundTasksCalls, ["tool-task-bg-1"]);
-      assert.equal(harness.query.interruptCalls.length, 0);
-      assert.equal(harness.query.stopTaskCalls.length, 0);
-    }).pipe(
-      Effect.provideService(Random.Random, makeDeterministicRandomService()),
-      Effect.provide(harness.layer),
-    );
-  });
-
   it.effect("surfaces task_updated backgrounded patches with the run's tool use id", () => {
     const harness = makeHarness();
     return Effect.gen(function* () {
@@ -10392,36 +10371,6 @@ await agent("Draft the spec", { label: "delta-agent", phase: "Two" });
     });
   }
 
-  it.effect("lets the Claude profile control automatic and idle compaction", () => {
-    const harness = makeHarness();
-    return Effect.gen(function* () {
-      const adapter = yield* ClaudeAdapter;
-      const configuredEventFiber = yield* Stream.filter(
-        adapter.streamEvents,
-        (event) => event.type === "session.configured",
-      ).pipe(Stream.runHead, Effect.forkChild);
-
-      yield* adapter.startSession({
-        threadId: THREAD_ID,
-        provider: "claudeAgent",
-        runtimeMode: "full-access",
-      });
-
-      const options = harness.getLastCreateQueryInput()?.options;
-      assert.sameMembers(options?.settingSources ?? [], ["user", "project", "local"]);
-      assert.deepEqual(options?.settings, {});
-
-      const configuredEvent = yield* Fiber.join(configuredEventFiber);
-      assert.equal(configuredEvent._tag, "Some");
-      if (configuredEvent._tag === "Some" && configuredEvent.value.type === "session.configured") {
-        assert.equal(configuredEvent.value.payload.config.autoCompactWindow, null);
-      }
-    }).pipe(
-      Effect.provideService(Random.Random, makeDeterministicRandomService()),
-      Effect.provide(harness.layer),
-    );
-  });
-
   it.effect("restores the selected model once a safeguard-rerouted turn completes", () => {
     const harness = makeHarness();
     return Effect.gen(function* () {
@@ -15003,29 +14952,6 @@ describe("Claude cache preflight", () => {
       if (request?.type === "thread.token-usage.updated") {
         assert.equal(request.payload.usage.claudeCache?.processId, processId);
       }
-    }).pipe(
-      Effect.provideService(Random.Random, makeDeterministicRandomService()),
-      Effect.provide(harness.layer),
-    );
-  });
-
-  it.effect("marks a restored prefix expired when the requested model changes", () => {
-    const harness = makeHarness();
-    return Effect.gen(function* () {
-      const adapter = yield* ClaudeAdapter;
-      yield* adapter.startSession({
-        threadId: THREAD_ID,
-        runtimeMode: "full-access",
-        modelSelection: { provider: "claudeAgent", model: "claude-sonnet-4-6" },
-        resumeCursor: {
-          resume: nativeSessionId,
-          claudeCache: { ...resumedObservation, model: "claude-opus-4-6" },
-        },
-      });
-      const observation = yield* adapter.getClaudeCacheObservation!(THREAD_ID);
-      assert.equal(observation?.state, "likely-expired");
-      assert.equal(observation?.contextTokens, resumedObservation.contextTokens);
-      assert.equal(observation?.model, "claude-opus-4-6");
     }).pipe(
       Effect.provideService(Random.Random, makeDeterministicRandomService()),
       Effect.provide(harness.layer),

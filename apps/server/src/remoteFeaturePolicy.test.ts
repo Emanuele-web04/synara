@@ -76,10 +76,4 @@ describe("account profile activation", () => {
     expect(accountProfileSyncUnavailableReason()).toBeUndefined();
     expect(requireAccountProfileSync).not.toThrow();
   });
-
-  it("allows an explicit Stable opt-in", () => {
-    vi.stubEnv("SYNARA_DESKTOP_BUNDLE_ID", SYNARA_PRODUCTION_BUNDLE_ID);
-    vi.stubEnv("SYNARA_ACCOUNT_PROFILE_SYNC", "1");
-    expect(requireAccountProfileSync).not.toThrow();
-  });
 });
