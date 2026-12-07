@@ -157,24 +157,28 @@ export async function hydratePersistedComposerImageBlobs(input: {
 }
 
 /**
- * Reads back the image bytes of queued turns restored from storage. Every
- * pending image settles: missing or unreadable bytes drop that image rather
- * than leaving the turn blocked forever.
+ * Reads queued images back into memory. Missing or temporarily unreadable
+ * images remain pending so a restored turn cannot dispatch incomplete.
  */
 export async function hydrateQueuedTurnPendingImages(input: {
   isDisposed: () => boolean;
-}): Promise<void> {
+}): Promise<boolean> {
+  let shouldRetry = false;
   const draftsByThreadId = useComposerDraftStore.getState().draftsByThreadId;
   for (const [rawThreadId, draft] of Object.entries(draftsByThreadId)) {
     const threadId = rawThreadId as ThreadId;
     for (const queuedTurn of draft.queuedTurns) {
-      if (input.isDisposed()) return;
+      if (input.isDisposed()) return false;
       if (queuedTurn.kind !== "chat" || !queuedTurn.pendingBlobImages?.length) continue;
       const images: ComposerImageAttachment[] = [];
-      const settledBlobKeys: string[] = [];
+      const missingBlobKeys: string[] = [];
+      let retryNeeded = false;
       for (const pending of queuedTurn.pendingBlobImages) {
         const blobKey = pending.blobKey;
-        if (!blobKey || composerImageBlobHydrationInFlight.has(blobKey)) continue;
+        if (!blobKey || composerImageBlobHydrationInFlight.has(blobKey)) {
+          retryNeeded = true;
+          continue;
+        }
         composerImageBlobHydrationInFlight.add(blobKey);
         try {
           const file = await readComposerImageBlob(blobKey);
@@ -190,24 +194,29 @@ export async function hydrateQueuedTurnPendingImages(input: {
               blobKey,
             });
           } else {
-            console.warn("[composer-images] A queued turn image is no longer stored");
+            missingBlobKeys.push(blobKey);
           }
         } catch (error) {
+          retryNeeded = true;
           console.warn("[composer-images] Could not restore a queued turn image", error);
         } finally {
           composerImageBlobHydrationInFlight.delete(blobKey);
-          settledBlobKeys.push(blobKey);
         }
       }
-      if (input.isDisposed()) {
+      const disposed = input.isDisposed();
+      if (disposed || retryNeeded) {
+        // Retry the whole turn on the next hydration pass to preserve attachment order.
         for (const image of images) URL.revokeObjectURL(image.previewUrl);
-        return;
+        if (disposed) return false;
+        shouldRetry = true;
+        continue;
       }
       useComposerDraftStore
         .getState()
-        .resolveQueuedTurnPendingImages(threadId, queuedTurn.id, { images, settledBlobKeys });
+        .resolveQueuedTurnPendingImages(threadId, queuedTurn.id, { images, missingBlobKeys });
     }
   }
+  return shouldRetry;
 }
 
 /** True when a store change can add work for the hydrators above. */

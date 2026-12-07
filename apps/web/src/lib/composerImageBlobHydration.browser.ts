@@ -1,5 +1,5 @@
 import { EnvironmentId, ThreadId } from "@synara/contracts";
-import { afterAll, beforeEach, expect, it } from "vitest";
+import { afterAll, beforeEach, expect, it, vi } from "vitest";
 import { renderHook } from "vitest-browser-react";
 
 import {
@@ -162,7 +162,7 @@ it("stores queued images by reference and reads them back after a reload", async
           {
             ...makeQueuedChatTurn("q1"),
             pendingBlobImages: [{ id, name, mimeType, sizeBytes, blobKey: blobKey! }],
-          } as never,
+          },
         ],
       },
     },
@@ -176,6 +176,52 @@ it("stores queued images by reference and reads them back after a reload", async
   expect(restored?.blobKey).toBe(blobKey);
   expect(new Uint8Array(await restored!.file.arrayBuffer())).toEqual(new Uint8Array([9, 8]));
 });
+
+it.each(["missing", "transient error"] as const)(
+  "keeps a queued image pending on %s and restores it when available",
+  async (failure) => {
+    const id = `img-queued-${failure}`;
+    const queueId = "q1";
+    const file = imageFile([9, 8]);
+    const blobKey =
+      failure === "missing" ? composerImageBlobKey(threadId, id) : await storeBlob(id, file);
+    const pending = { id, name: file.name, mimeType: file.type, sizeBytes: file.size, blobKey };
+    useComposerDraftStore.getState().enqueueQueuedTurn(threadId, {
+      ...makeQueuedChatTurn(queueId),
+      pendingBlobImages: [pending],
+    });
+    const open = failure === "transient error" ? vi.spyOn(indexedDB, "open") : undefined;
+    open?.mockImplementationOnce(() => {
+      throw new DOMException("Temporary storage failure", "UnknownError");
+    });
+
+    try {
+      await hydrateQueuedTurnPendingImages({ isDisposed: notDisposed });
+    } finally {
+      open?.mockRestore();
+    }
+
+    const queued = () =>
+      useComposerDraftStore.getState().draftsByThreadId[threadId]?.queuedTurns[0];
+    expect(queued()).toMatchObject({ images: [], pendingBlobImages: [pending] });
+    const pendingTurn = queued();
+    expect(pendingTurn?.kind === "chat" ? (pendingTurn.missingBlobImageKeys ?? []) : []).toEqual(
+      failure === "missing" ? [blobKey] : [],
+    );
+    const persisted = partializeComposerDraftStoreState(useComposerDraftStore.getState());
+    expect(persisted.draftsByThreadId[threadId]?.queuedTurns?.[0]).toMatchObject({
+      images: [pending],
+    });
+    if (failure === "missing") expect(await storeBlob(id, file)).toBe(blobKey);
+
+    await hydrateQueuedTurnPendingImages({ isDisposed: notDisposed });
+
+    expect(queued()).toMatchObject({
+      images: [expect.objectContaining({ id, blobKey })],
+      pendingBlobImages: [],
+    });
+  },
+);
 
 it("keeps image bytes out of the persisted draft however many images it holds", async () => {
   const imageCount = 20;

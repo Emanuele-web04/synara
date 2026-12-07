@@ -598,7 +598,6 @@ describe("queued composer drain watcher", () => {
     const file = new File([new Uint8Array(4)], "image.png", { type: "image/png" });
     useComposerDraftStore.getState().resolveQueuedTurnPendingImages(THREAD_ID, "queued-1", {
       images: [{ type: "image", ...pendingImage, previewUrl: "blob:restored-image", file }],
-      settledBlobKeys: [pendingImage.blobKey],
     });
 
     await vi.waitFor(() => {

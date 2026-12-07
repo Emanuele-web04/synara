@@ -18,7 +18,7 @@ import {
 } from "../lib/composerImageBlobStore";
 import { normalizeComposerImageSource } from "../lib/composerImageSource";
 
-async function hydrateComposerImageBlobs(isDisposed: () => boolean): Promise<void> {
+async function hydrateComposerImageBlobs(isDisposed: () => boolean): Promise<boolean> {
   // AppSnaps are restored by the AppSnap coordinator, which also caches their app icons.
   await hydratePersistedComposerImageBlobs({
     include: (attachment) => attachment.source?.kind !== "appsnap",
@@ -26,7 +26,7 @@ async function hydrateComposerImageBlobs(isDisposed: () => boolean): Promise<voi
     isDisposed,
     label: "composer-images",
   });
-  await hydrateQueuedTurnPendingImages({ isDisposed });
+  return hydrateQueuedTurnPendingImages({ isDisposed });
 }
 
 export function ComposerImageBlobCoordinator(): null {
@@ -34,9 +34,19 @@ export function ComposerImageBlobCoordinator(): null {
     let disposed = false;
     const isDisposed = () => disposed;
     let hydrationQueue = Promise.resolve();
-    const enqueueHydration = () => {
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    const enqueueHydration = (allowRetry = true) => {
       const hydration = hydrationQueue.then(() => hydrateComposerImageBlobs(isDisposed));
-      hydrationQueue = hydration.catch(() => undefined);
+      hydrationQueue = hydration.then(
+        (shouldRetry) => {
+          if (!shouldRetry || !allowRetry || disposed || retryTimer !== undefined) return;
+          retryTimer = setTimeout(() => {
+            retryTimer = undefined;
+            void enqueueHydration(false);
+          }, 500);
+        },
+        () => undefined,
+      );
       return hydration;
     };
 
@@ -59,6 +69,7 @@ export function ComposerImageBlobCoordinator(): null {
     });
     return () => {
       disposed = true;
+      if (retryTimer !== undefined) clearTimeout(retryTimer);
       unsubscribe();
     };
   }, []);

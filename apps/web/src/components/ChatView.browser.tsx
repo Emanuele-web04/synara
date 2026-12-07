@@ -10290,7 +10290,76 @@ describe("ChatView transcript geometry (full app)", () => {
     }
   });
 
-  async function checkQueuedFollowUpRestore(handedOff: boolean) {
+  it.each(["ready", "running"] as const)(
+    "preserves the prompt and attachments when image storage is unavailable (%s session)",
+    async (sessionStatus) => {
+      const restoreNativeApi = installDeterministicSendNativeApi();
+      const mounted = await mountChatView({
+        viewport: DEFAULT_VIEWPORT,
+        snapshot: createSnapshotForTargetUser({
+          targetMessageId: "msg-user-unavailable-image-storage" as MessageId,
+          targetText: "image storage failure target",
+          sessionStatus,
+        }),
+      });
+      const open = indexedDB.open.bind(indexedDB);
+      const blobStorage = vi.spyOn(indexedDB, "open").mockImplementation((name, version) => {
+        if (name.includes("synara-composer-images")) {
+          throw new DOMException("Temporary image storage failure", "UnknownError");
+        }
+        return open(name, version);
+      });
+      const draftStore = useComposerDraftStore.getState();
+      const prompt = "Keep this draft when image storage fails";
+      const image = createComposerImage({
+        id: "live-image-storage-failure",
+        previewUrl: "blob:live-image-storage-failure",
+      });
+      const restored = {
+        id: "pending-image-storage-failure",
+        name: "pending.png",
+        mimeType: "image/png",
+        sizeBytes: 3,
+        blobKey: "pending-image-storage-failure",
+      };
+
+      try {
+        draftStore.setPrompt(THREAD_ID, prompt);
+        draftStore.addImage(THREAD_ID, image);
+        if (sessionStatus === "ready") {
+          await draftStore.syncPersistedAttachments(THREAD_ID, [restored]);
+        }
+        const form = await waitForElement(
+          () => document.querySelector<HTMLFormElement>('form[data-chat-composer-form="true"]'),
+          "Unable to find composer form.",
+        );
+        form.requestSubmit();
+
+        await vi.waitFor(() => {
+          expect(document.body.textContent).toContain(
+            sessionStatus === "ready"
+              ? "Could not restore saved images."
+              : "Could not save queued images.",
+          );
+          const draft = useComposerDraftStore.getState().draftsByThreadId[THREAD_ID];
+          expect(draft?.prompt).toBe(prompt);
+          expect(draft?.images.map((image) => image.id)).toEqual([image.id]);
+          expect(draft?.queuedTurns).toHaveLength(0);
+          expect(wsRequests.some((request) => turnStartText(request)?.includes(prompt))).toBe(
+            false,
+          );
+          if (sessionStatus === "ready")
+            expect(draft?.persistedAttachments).toContainEqual(restored);
+        });
+      } finally {
+        blobStorage.mockRestore();
+        await mounted.cleanup();
+        restoreNativeApi();
+      }
+    },
+  );
+
+  async function checkQueuedFollowUpRestore(handedOff: boolean, missingImage = false) {
     const queuedImage = createComposerImage({
       id: "queued-image-1",
       previewUrl: "blob:queued-image-1",
@@ -10325,15 +10394,28 @@ describe("ChatView transcript geometry (full app)", () => {
     });
 
     try {
-      useComposerDraftStore.getState().enqueueQueuedTurn(
-        THREAD_ID,
-        createQueuedChatTurn({
+      useComposerDraftStore.getState().enqueueQueuedTurn(THREAD_ID, {
+        ...createQueuedChatTurn({
           id: "queued-turn-1",
           prompt: firstQueuedPrompt,
           images: [queuedImage],
           runtimeMode: handedOff ? "auto" : "full-access",
         }),
-      );
+        ...(missingImage
+          ? {
+              pendingBlobImages: [
+                {
+                  id: "missing",
+                  name: "missing.png",
+                  mimeType: "image/png",
+                  sizeBytes: 8,
+                  blobKey: "missing-key",
+                },
+              ],
+              missingBlobImageKeys: ["missing-key"],
+            }
+          : {}),
+      });
       useComposerDraftStore
         .getState()
         .enqueueQueuedTurn(
@@ -10412,6 +10494,10 @@ describe("ChatView transcript geometry (full app)", () => {
     "editing a queued follow-up restores its content and compatible settings (handed off=%s)",
     checkQueuedFollowUpRestore,
   );
+
+  it("editing a queued follow-up can recover the prompt and surviving image after a missing blob", async () => {
+    await checkQueuedFollowUpRestore(false, true);
+  });
 
   it("auto-dispatches a queued turn without wiping the live composer draft", async () => {
     const restoreNativeApi = installDeterministicSendNativeApi();

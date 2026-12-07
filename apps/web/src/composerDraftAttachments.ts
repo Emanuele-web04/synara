@@ -354,8 +354,8 @@ export function persistQueuedComposerImages(
  * Copies a queued turn's images into IndexedDB so the queued turn persists by
  * reference instead of inlining every image into localStorage. Each copy gets
  * its own preview URL because clearing the composer revokes the draft's URLs.
- * An image whose bytes cannot be stored keeps no key, which leaves the turn
- * in memory only, exactly like a turn with file attachments.
+ * A failed write rolls back this batch so a queued turn never relies on
+ * keeping an image only in memory.
  */
 export async function stageQueuedComposerImageBlobs(input: {
   threadId: ThreadId;
@@ -363,26 +363,24 @@ export async function stageQueuedComposerImageBlobs(input: {
   images: ReadonlyArray<ComposerImageAttachment>;
 }): Promise<ComposerImageAttachment[]> {
   const staged: ComposerImageAttachment[] = [];
-  // One at a time: a queue of maximum-size images must not open every write at once.
-  for (const image of input.images) {
-    const { blobKey: _previousBlobKey, ...rest } = image;
-    let blobKey: string | undefined;
-    try {
-      blobKey = await persistComposerImageBlob({
+  const blobKeys: string[] = [];
+  try {
+    // Limit IndexedDB to one transaction at a time for maximum-size images.
+    for (const image of input.images) {
+      const blobKey = await persistComposerImageBlob({
         threadId: input.threadId,
         imageId: `queued-${input.queuedTurnId}-${image.id}`,
         file: image.file,
       });
-    } catch (error) {
-      console.warn("[composer-images] Could not store a queued turn image", error);
+      blobKeys.push(blobKey);
+      staged.push({ ...image, previewUrl: URL.createObjectURL(image.file), blobKey });
     }
-    staged.push({
-      ...rest,
-      previewUrl: URL.createObjectURL(image.file),
-      ...(blobKey ? { blobKey } : {}),
-    });
+    return staged;
+  } catch (error) {
+    for (const image of staged) URL.revokeObjectURL(image.previewUrl);
+    await Promise.allSettled(blobKeys.map(deleteComposerImageBlob));
+    throw error;
   }
-  return staged;
 }
 
 type PersistedAttachmentIdsRead =
