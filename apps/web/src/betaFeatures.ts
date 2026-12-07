@@ -50,7 +50,7 @@ export const INBOX_ON = isBetaFeatureOn(INBOX_BETA_FEATURE);
 
 /**
  * Inbox chat recaps are Beta-only: the short recap the server writes when a chat's turn ends and
- * the Inbox panel in the sidebar that lists them. The server refuses them on Stable.
+ * the Inbox chat (/inbox/chat) where they arrive as messages. The server refuses them on Stable.
  */
 export const CHAT_RECAPS_ON = isBetaFeatureOn(CHAT_RECAPS_BETA_FEATURE) && INBOX_ON;
 

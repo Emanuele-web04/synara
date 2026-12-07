@@ -18,6 +18,7 @@ import {
   EMPTY_CHAT_RECAPS,
   applyChatRecapEvent,
   mergeChatRecapsPage,
+  threadHasUnreadRecap,
   type ChatRecapsData,
 } from "./chatRecaps.logic";
 
@@ -94,12 +95,12 @@ export function useChatRecapsLiveSync(): void {
   }, []);
 }
 
-/** Marks recaps read on this computer; only unread ones are sent. */
+/** Marks every recap of these chats read on this computer; only chats with unread ones are sent. */
 export async function markChatRecapsRead(threadIds: readonly ThreadId[]): Promise<void> {
   const api = readNativeApi();
   if (!api || !CHAT_RECAPS_ON) return;
-  const { byThreadId } = useChatRecapsStore.getState().data;
-  const unread = threadIds.filter((threadId) => byThreadId[threadId]?.readAt === null);
+  const { data } = useChatRecapsStore.getState();
+  const unread = threadIds.filter((threadId) => threadHasUnreadRecap(data, threadId));
   if (unread.length === 0) return;
   const result = await api.inboxRecaps.markRead({ threadIds: unread });
   useChatRecapsStore.getState().applyEvent({ type: "recaps-read", ...result });

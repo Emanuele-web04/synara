@@ -1409,7 +1409,7 @@
   "signInFlow_unableToClose": "Unable to stop sign-in. Retry closing this window.",
   "signInFlow_unableToSend": "Unable to send that to the sign-in. Try again.",
   "inboxChatRecaps": "Chat recaps in the Inbox",
-  "inboxChatRecapsDescription": "When a chat finishes, write a short recap of what it did in the Inbox panel, with the Git text generation model from Models.",
+  "inboxChatRecapsDescription": "When a chat finishes, send a short recap of what it did as a message in the Inbox, with the Git text generation model from Models.",
   "inboxChatRecapsReset": "chat recaps in the Inbox",
   "inboxChatRecapsAria": "Write chat recaps in the Inbox"
 }

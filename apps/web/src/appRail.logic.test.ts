@@ -174,11 +174,6 @@ describe("railItemShowsPanel", () => {
       expect(railItemShowsPanel(id)).toBe(true);
     }
   });
-
-  it("shows the Inbox panel only where chat recaps give Inbox one (Beta)", () => {
-    expect(railItemShowsPanel("inbox", { inboxPanel: true })).toBe(true);
-    expect(railItemShowsPanel("inbox", { inboxPanel: false })).toBe(false);
-  });
 });
 
 describe("railItemForPathname", () => {

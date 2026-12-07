@@ -7,7 +7,6 @@ import { executionSessionStorage } from "./lib/hosts/executionStorage";
 import type { ProjectId } from "@synara/contracts";
 import { create } from "zustand";
 
-import { CHAT_RECAPS_ON } from "./betaFeatures";
 import {
   RAIL_PANEL_ITEM_IDS,
   reconcileActiveRailItem,
@@ -30,9 +29,7 @@ const DEFAULT_RAIL_SHELL_STATE: PersistedRailShellState = {
   spacesProjectId: null,
 };
 
-/** Inbox is a panel only where chat recaps exist; a saved Inbox panel elsewhere is Home. */
 function isRailPanelItemId(value: unknown): value is RailPanelItemId {
-  if (value === "inbox" && !CHAT_RECAPS_ON) return false;
   return (RAIL_PANEL_ITEM_IDS as ReadonlyArray<unknown>).includes(value);
 }
 

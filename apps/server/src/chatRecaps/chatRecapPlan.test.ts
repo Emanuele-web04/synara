@@ -103,11 +103,41 @@ describe("planChatRecap", () => {
     expect(result.needsYou).toBe(false);
   });
 
-  it("passes the chat's previous recap so the model can keep it when nothing changed", () => {
+  it("covers only the turn that ended: one message per turn, earlier turns left out", () => {
+    const earlier = TurnId.makeUnsafe("turn-1");
     const result = plan({
-      existing: { turnId: TurnId.makeUnsafe("turn-1"), recap: "Old recap", updatedAtMs: 0 },
+      messages: [
+        message("user-0", "user", "Rename the parser", { turnId: earlier }),
+        message("assistant-0", "assistant", "Renamed it.", { turnId: earlier }),
+        ...TURN_MESSAGES,
+      ],
+      existing: { turnId: earlier, recap: "Renamed the parser.", atMs: 0 },
     });
-    expect(result).toMatchObject({ kind: "generate", previousRecap: "Old recap" });
+    if (result.kind !== "generate") throw new Error("expected generate");
+    expect(result.newMaterial).not.toContain("Rename");
+    expect(result.newMaterial).toContain("Fix the failing parser test");
+    expect(result).not.toHaveProperty("previousRecap");
+    expect(result.currentState).toContain("Do not retell earlier turns.");
+  });
+
+  it("keeps the user's message that started the turn, stored without the turn", () => {
+    const earlier = TurnId.makeUnsafe("turn-1");
+    const result = plan({
+      messages: [
+        message("user-0", "user", "Write clamp", { turnId: null }),
+        message("assistant-0", "assistant", "Here is clamp.", { turnId: earlier }),
+        message("user-1", "user", "Now add a JSDoc comment", { turnId: null }),
+        message("assistant-1", "assistant", "Added the JSDoc."),
+      ],
+    });
+    if (result.kind !== "generate") throw new Error("expected generate");
+    expect(result.newMaterial).toBe(
+      [
+        "Thread: Fix the parser",
+        "[user] Now add a JSDoc comment",
+        "[assistant] Added the JSDoc.",
+      ].join("\n"),
+    );
   });
 
   it("marks a chat that waits on the user", () => {
@@ -147,7 +177,7 @@ describe("planChatRecap", () => {
   });
 
   it("writes a turn's recap once", () => {
-    expect(plan({ existing: { turnId: TURN, recap: "Done", updatedAtMs: 0 } })).toEqual({
+    expect(plan({ existing: { turnId: TURN, recap: "Done", atMs: 0 } })).toEqual({
       kind: "skip",
       reason: "already-recapped",
     });
@@ -207,7 +237,7 @@ describe("planChatRecap", () => {
     const recent = {
       turnId: TurnId.makeUnsafe("turn-1"),
       recap: "Earlier",
-      updatedAtMs: NOW_MS - 60_000,
+      atMs: NOW_MS - 60_000,
     };
     const automationTurn = [
       message("run-1", "user", "Nightly check", { dispatchOrigin: "automation" }),
@@ -220,7 +250,7 @@ describe("planChatRecap", () => {
     expect(
       plan({
         messages: automationTurn,
-        existing: { ...recent, updatedAtMs: NOW_MS - CHAT_RECAP_AUTOMATION_MIN_INTERVAL_MS },
+        existing: { ...recent, atMs: NOW_MS - CHAT_RECAP_AUTOMATION_MIN_INTERVAL_MS },
       }),
     ).toMatchObject({ kind: "generate" });
     expect(

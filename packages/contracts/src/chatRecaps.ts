@@ -1,9 +1,9 @@
 // FILE: chatRecaps.ts
 // Purpose: Wire contracts for Inbox chat recaps (Beta): the short AI recap the server writes when
-//          a chat's turn ends, the `inbox.recaps.*` RPCs that list and mark them read, and their
-//          event stream.
+//          a chat's turn ends, shown as a message in the Inbox chat, the `inbox.recaps.*` RPCs
+//          that list and mark them read, and their event stream.
 // Layer: Contracts (schemas only, no runtime orchestration)
-// Notes: One recap per chat; the next turn's recap replaces it and makes it unread again.
+// Notes: One recap per finished turn: a chat that finishes again sends another message.
 
 import { Schema } from "effect";
 
@@ -27,25 +27,28 @@ export const CHAT_RECAPS_MARK_READ_MAX = 200;
 export const ChatRecapOutcome = Schema.Literals(["completed", "failed", "interrupted"]);
 export type ChatRecapOutcome = typeof ChatRecapOutcome.Type;
 
+export const ChatRecapId = TrimmedNonEmptyString.pipe(Schema.brand("ChatRecapId"));
+export type ChatRecapId = typeof ChatRecapId.Type;
+
 export const ChatRecap = Schema.Struct({
+  id: ChatRecapId,
   threadId: ThreadId,
   projectId: ProjectId,
-  turnId: Schema.NullOr(TurnId),
+  turnId: TurnId,
   outcome: ChatRecapOutcome,
   recap: TrimmedNonEmptyString.check(Schema.isMaxLength(CHAT_RECAP_MAX_LENGTH)),
   /** The chat waited on the user when the turn ended (approval, question, plan to approve). */
   needsYou: Schema.Boolean,
   createdAt: IsoDateTime,
-  updatedAt: IsoDateTime,
-  /** Null until the user reads it; a newer recap of the same chat clears it again. */
+  /** Null until the user reads it. */
   readAt: Schema.NullOr(IsoDateTime),
 });
 export type ChatRecap = typeof ChatRecap.Type;
 
-/** Where a page ends: the last recap's `updatedAt` and `threadId` (newest first). */
+/** Where a page ends: the last recap's `createdAt` and `id` (newest first). */
 export const ChatRecapsCursor = Schema.Struct({
-  updatedAt: IsoDateTime,
-  threadId: ThreadId,
+  createdAt: IsoDateTime,
+  id: ChatRecapId,
 });
 export type ChatRecapsCursor = typeof ChatRecapsCursor.Type;
 
@@ -73,6 +76,7 @@ export type ChatRecapsMarkReadInput = typeof ChatRecapsMarkReadInput.Type;
 export const ChatRecapsMarkAllReadInput = Schema.Struct({});
 export type ChatRecapsMarkAllReadInput = typeof ChatRecapsMarkAllReadInput.Type;
 
+/** `threadIds`: the chats that had unread recaps; all their recaps are read now. */
 export const ChatRecapsMarkReadResult = Schema.Struct({
   threadIds: Schema.Array(ThreadId),
   readAt: IsoDateTime,
@@ -92,7 +96,7 @@ export const ChatRecapStreamEvent = Schema.Union([
     unreadCount: NonNegativeInt,
   }),
   Schema.Struct({
-    type: Schema.Literal("recap-upserted"),
+    type: Schema.Literal("recap-added"),
     recap: ChatRecap,
     unreadCount: NonNegativeInt,
   }),
@@ -103,7 +107,8 @@ export const ChatRecapStreamEvent = Schema.Union([
     unreadCount: NonNegativeInt,
   }),
   Schema.Struct({
-    type: Schema.Literal("recap-removed"),
+    /** The chat was deleted or archived: all its recaps are gone. */
+    type: Schema.Literal("thread-recaps-removed"),
     threadId: ThreadId,
     unreadCount: NonNegativeInt,
   }),

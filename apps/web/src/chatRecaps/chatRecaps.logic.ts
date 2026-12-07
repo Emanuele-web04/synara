@@ -1,10 +1,11 @@
 // FILE: chatRecaps.logic.ts
 // Purpose: Pure rules for Inbox chat recaps (Beta): folding the `inbox.recaps.*` stream into the
-//          client's data, and splitting the Inbox panel's rows into its sections (Waiting on you,
-//          Running, Today, Yesterday, Older) across this computer and connected ones.
+//          client's data, and laying the recaps of this computer and connected ones out as the
+//          Inbox chat's messages (oldest first, a day line where the day changes).
 // Layer: Web logic (no React, no stores)
 // Exports: ChatRecapsData, EMPTY_CHAT_RECAPS, applyChatRecapEvent, mergeChatRecapsPage,
-//          orderedChatRecaps, InboxPanelRow, InboxPanelSections, buildInboxPanelSections
+//          orderedChatRecaps, threadHasUnreadRecap, InboxChatRow, InboxChatSource,
+//          buildInboxChatRows
 
 import type {
   ChatRecap,
@@ -15,24 +16,24 @@ import type {
 } from "@synara/contracts";
 
 export interface ChatRecapsData {
-  readonly byThreadId: Readonly<Record<string, ChatRecap>>;
+  readonly byId: Readonly<Record<string, ChatRecap>>;
   /** Where the next older page starts; null when every recap is loaded. */
   readonly nextCursor: ChatRecapsCursor | null;
   readonly unreadCount: number;
 }
 
 export const EMPTY_CHAT_RECAPS: ChatRecapsData = {
-  byThreadId: {},
+  byId: {},
   nextCursor: null,
   unreadCount: 0,
 };
 
 function withRecaps(
-  data: ChatRecapsData,
+  byId: Readonly<Record<string, ChatRecap>>,
   recaps: readonly ChatRecap[],
 ): Readonly<Record<string, ChatRecap>> {
-  const next = { ...data.byThreadId };
-  for (const recap of recaps) next[recap.threadId] = recap;
+  const next = { ...byId };
+  for (const recap of recaps) next[recap.id] = recap;
   return next;
 }
 
@@ -44,154 +45,107 @@ export function applyChatRecapEvent(
     case "snapshot":
       // The first page again (a reconnect): older pages load anew from its cursor.
       return {
-        byThreadId: withRecaps(EMPTY_CHAT_RECAPS, event.recaps),
+        byId: withRecaps({}, event.recaps),
         nextCursor: event.nextCursor,
         unreadCount: event.unreadCount,
       };
-    case "recap-upserted":
+    case "recap-added":
       return {
         ...data,
-        byThreadId: withRecaps(data, [event.recap]),
+        byId: withRecaps(data.byId, [event.recap]),
         unreadCount: event.unreadCount,
       };
     case "recaps-read": {
-      const byThreadId = { ...data.byThreadId };
-      for (const threadId of event.threadIds) {
-        const recap = byThreadId[threadId];
-        if (recap) byThreadId[threadId] = { ...recap, readAt: event.readAt };
+      // Reading a chat reads every message about it.
+      const threads = new Set<string>(event.threadIds);
+      const byId = { ...data.byId };
+      for (const [id, recap] of Object.entries(byId)) {
+        if (recap.readAt === null && threads.has(recap.threadId)) {
+          byId[id] = { ...recap, readAt: event.readAt };
+        }
       }
-      return { ...data, byThreadId, unreadCount: event.unreadCount };
+      return { ...data, byId, unreadCount: event.unreadCount };
     }
-    case "recap-removed": {
-      const { [event.threadId]: _removed, ...byThreadId } = data.byThreadId;
-      return { ...data, byThreadId, unreadCount: event.unreadCount };
+    case "thread-recaps-removed": {
+      const byId: Record<string, ChatRecap> = {};
+      for (const [id, recap] of Object.entries(data.byId)) {
+        if (recap.threadId !== event.threadId) byId[id] = recap;
+      }
+      return { ...data, byId, unreadCount: event.unreadCount };
     }
   }
 }
 
-/** An older page from `inbox.recaps.list`: live rows already held win over the page's. */
+/** An older page from `inbox.recaps.list`: rows already held (live ones) win over the page's. */
 export function mergeChatRecapsPage(
   data: ChatRecapsData,
   page: ChatRecapsListResult,
 ): ChatRecapsData {
-  const byThreadId = { ...data.byThreadId };
-  for (const recap of page.recaps) byThreadId[recap.threadId] ??= recap;
-  return { byThreadId, nextCursor: page.nextCursor, unreadCount: page.unreadCount };
+  const byId = { ...data.byId };
+  for (const recap of page.recaps) byId[recap.id] ??= recap;
+  return { byId, nextCursor: page.nextCursor, unreadCount: page.unreadCount };
 }
 
-/** Newest first, as the server pages them. */
+const oldestFirst = (left: ChatRecap, right: ChatRecap) =>
+  left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id);
+
+/** Oldest first, as a chat reads. */
 export function orderedChatRecaps(data: ChatRecapsData): ChatRecap[] {
-  return Object.values(data.byThreadId).toSorted(
-    (left, right) =>
-      right.updatedAt.localeCompare(left.updatedAt) || right.threadId.localeCompare(left.threadId),
+  return Object.values(data.byId).toSorted(oldestFirst);
+}
+
+/** Whether a message about this chat is still unread. */
+export function threadHasUnreadRecap(data: ChatRecapsData, threadId: ThreadId): boolean {
+  return Object.values(data.byId).some(
+    (recap) => recap.threadId === threadId && recap.readAt === null,
   );
 }
 
-/** Where a chat stands live, on this computer only (other computers publish recaps alone). */
-export type InboxLiveState = "waiting" | "running";
-
-/**
- * One row of the Inbox panel: a chat with its recap, its live state, or both. `key` is unique
- * across computers; `hostKey` is null on this computer.
- */
-export interface InboxPanelRow {
-  readonly key: string;
-  readonly hostKey: string | null;
-  readonly threadId: ThreadId;
-  readonly recap: ChatRecap | null;
-  readonly live: InboxLiveState | null;
-  /** When it last moved: the recap's time, else the live chat's. */
-  readonly atMs: number;
-}
-
-export interface InboxPanelSections {
-  readonly waiting: readonly InboxPanelRow[];
-  readonly running: readonly InboxPanelRow[];
-  readonly today: readonly InboxPanelRow[];
-  readonly yesterday: readonly InboxPanelRow[];
-  readonly older: readonly InboxPanelRow[];
-}
-
-export interface InboxPanelRecapSource {
+/** The recaps one computer holds; `hostKey` is null on this computer. */
+export interface InboxChatSource {
   readonly hostKey: string | null;
   readonly recaps: readonly ChatRecap[];
 }
 
-export interface InboxPanelLiveThread {
-  readonly threadId: ThreadId;
-  readonly state: InboxLiveState;
-  readonly atMs: number;
-}
+/** A row of the Inbox chat: a day line, or a message about one chat on one computer. */
+export type InboxChatRow =
+  | { readonly kind: "day"; readonly key: string; readonly at: string }
+  | {
+      readonly kind: "message";
+      readonly key: string;
+      readonly hostKey: string | null;
+      readonly recap: ChatRecap;
+    };
 
-const rowKey = (hostKey: string | null, threadId: string) =>
-  hostKey === null ? `local:${threadId}` : `host:${JSON.stringify([hostKey, threadId])}`;
+/** The local calendar day a time falls in, for the day lines. */
+const dayOf = (at: string): string => {
+  const date = new Date(at);
+  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+};
 
-const newestFirst = (left: InboxPanelRow, right: InboxPanelRow) =>
-  right.atMs - left.atMs || left.key.localeCompare(right.key);
-
-/**
- * The panel's sections. A chat is listed once: waiting (live, or its unread recap said it waits
- * on the user) before running, then the rest of the recaps by the working day they were written
- * in (`todayStartMs`, `yesterdayStartMs`: the Inbox's 04:00 day).
- */
-export function buildInboxPanelSections(input: {
-  readonly sources: readonly InboxPanelRecapSource[];
-  readonly live: readonly InboxPanelLiveThread[];
-  readonly todayStartMs: number;
-  readonly yesterdayStartMs: number;
-}): InboxPanelSections {
-  const rows = new Map<string, InboxPanelRow>();
-  for (const source of input.sources) {
-    for (const recap of source.recaps) {
-      const key = rowKey(source.hostKey, recap.threadId);
-      rows.set(key, {
-        key,
-        hostKey: source.hostKey,
-        threadId: recap.threadId,
-        recap,
-        live: null,
-        atMs: Date.parse(recap.updatedAt) || 0,
-      });
-    }
-  }
-  for (const thread of input.live) {
-    const key = rowKey(null, thread.threadId);
-    const existing = rows.get(key);
-    rows.set(
-      key,
-      existing
-        ? { ...existing, live: thread.state }
-        : {
-            key,
-            hostKey: null,
-            threadId: thread.threadId,
-            recap: null,
-            live: thread.state,
-            atMs: thread.atMs,
-          },
+/** Every computer's recaps as one conversation, oldest first, a day line before each new day. */
+export function buildInboxChatRows(sources: readonly InboxChatSource[]): InboxChatRow[] {
+  const messages = sources
+    .flatMap((source) => source.recaps.map((recap) => ({ hostKey: source.hostKey, recap })))
+    .toSorted(
+      (left, right) =>
+        oldestFirst(left.recap, right.recap) ||
+        (left.hostKey ?? "").localeCompare(right.hostKey ?? ""),
     );
+  const rows: InboxChatRow[] = [];
+  let day: string | null = null;
+  for (const { hostKey, recap } of messages) {
+    const next = dayOf(recap.createdAt);
+    if (next !== day) {
+      day = next;
+      rows.push({ kind: "day", key: `day:${recap.createdAt}`, at: recap.createdAt });
+    }
+    rows.push({
+      kind: "message",
+      key: hostKey === null ? `local:${recap.id}` : `host:${JSON.stringify([hostKey, recap.id])}`,
+      hostKey,
+      recap,
+    });
   }
-
-  const sections = {
-    waiting: [] as InboxPanelRow[],
-    running: [] as InboxPanelRow[],
-    today: [] as InboxPanelRow[],
-    yesterday: [] as InboxPanelRow[],
-    older: [] as InboxPanelRow[],
-  };
-  for (const row of rows.values()) {
-    const unreadWaiting = row.recap?.needsYou === true && row.recap.readAt === null;
-    if (row.live === "waiting" || (row.live === null && unreadWaiting)) sections.waiting.push(row);
-    else if (row.live === "running") sections.running.push(row);
-    else if (row.atMs >= input.todayStartMs) sections.today.push(row);
-    else if (row.atMs >= input.yesterdayStartMs) sections.yesterday.push(row);
-    else sections.older.push(row);
-  }
-  return {
-    waiting: sections.waiting.toSorted(newestFirst),
-    running: sections.running.toSorted(newestFirst),
-    today: sections.today.toSorted(newestFirst),
-    yesterday: sections.yesterday.toSorted(newestFirst),
-    older: sections.older.toSorted(newestFirst),
-  };
+  return rows;
 }

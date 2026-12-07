@@ -1,6 +1,6 @@
 // FILE: ChatRecapService.ts (service)
-// Purpose: Inbox chat recaps (Beta): one short AI recap per chat, written when a turn ends, read
-//          and marked read by the Inbox panel, with a live event stream.
+// Purpose: Inbox chat recaps (Beta): one short AI recap per finished turn (a message in the Inbox
+//          chat), read and marked read there, with a live event stream.
 // Layer: Server domain service
 // See: packages/contracts/src/chatRecaps.ts
 

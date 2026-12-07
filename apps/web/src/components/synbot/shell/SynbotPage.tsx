@@ -8,7 +8,7 @@
 //          failed load (with Retry) and a host without SynBot each have their own state.
 //          Synara's app rail and sidebar panel (SynbotSidebar) stay around it.
 // Layer: SynBot UI (route component for /synbot)
-// Exports: default SynbotPage
+// Exports: default SynbotPage, PageState (the Inbox chat shares it)
 
 import { ThreadId } from "@synara/contracts";
 import { useNavigate, useSearch } from "@tanstack/react-router";
@@ -71,8 +71,8 @@ function useTaskPaneFit(root: React.RefObject<HTMLElement | null>): "over" | "fu
   return fit;
 }
 
-/** Loading, a failed load and a host without SynBot: the app's empty state in the page. */
-function PageState({
+/** Loading, a failed load and a host without the feature: the app's empty state in the page. */
+export function PageState({
   title,
   description,
   busy,

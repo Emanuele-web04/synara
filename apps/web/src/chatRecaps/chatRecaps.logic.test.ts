@@ -1,117 +1,116 @@
-import { type ChatRecap, ProjectId, ThreadId, TurnId } from "@synara/contracts";
+import { type ChatRecap, ChatRecapId, ProjectId, ThreadId, TurnId } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
 import {
   EMPTY_CHAT_RECAPS,
   applyChatRecapEvent,
-  buildInboxPanelSections,
+  buildInboxChatRows,
   mergeChatRecapsPage,
   orderedChatRecaps,
+  threadHasUnreadRecap,
 } from "./chatRecaps.logic";
 
-const TODAY = Date.parse("2026-12-07T04:00:00.000Z");
-const YESTERDAY = Date.parse("2026-12-06T04:00:00.000Z");
-
-const recap = (id: string, updatedAt: string, overrides: Partial<ChatRecap> = {}): ChatRecap => ({
-  threadId: ThreadId.makeUnsafe(id),
+const recap = (
+  id: string,
+  threadId: string,
+  createdAt: string,
+  overrides: Partial<ChatRecap> = {},
+): ChatRecap => ({
+  id: ChatRecapId.makeUnsafe(id),
+  threadId: ThreadId.makeUnsafe(threadId),
   projectId: ProjectId.makeUnsafe("project-1"),
   turnId: TurnId.makeUnsafe(`${id}-turn`),
   outcome: "completed",
-  recap: `Recap of ${id}`,
+  recap: `Recap ${id}`,
   needsYou: false,
-  createdAt: updatedAt,
-  updatedAt,
+  createdAt,
   readAt: null,
   ...overrides,
 });
 
 describe("applyChatRecapEvent", () => {
-  it("folds a snapshot, upserts, read marks and removals", () => {
-    const a = recap("a", "2026-12-07T09:00:00.000Z");
-    const b = recap("b", "2026-12-07T10:00:00.000Z");
+  it("folds a snapshot, new messages, read marks per chat and a removed chat", () => {
+    const a1 = recap("a1", "a", "2026-12-07T09:00:00.000Z");
+    const a2 = recap("a2", "a", "2026-12-07T10:00:00.000Z");
+    const b1 = recap("b1", "b", "2026-12-07T11:00:00.000Z");
     let data = applyChatRecapEvent(EMPTY_CHAT_RECAPS, {
       type: "snapshot",
-      recaps: [a],
-      nextCursor: { updatedAt: a.updatedAt, threadId: a.threadId },
+      recaps: [a1],
+      nextCursor: { createdAt: a1.createdAt, id: a1.id },
       unreadCount: 1,
     });
-    data = applyChatRecapEvent(data, { type: "recap-upserted", recap: b, unreadCount: 2 });
-    expect(orderedChatRecaps(data).map((item) => item.threadId)).toEqual(["b", "a"]);
-    expect(data.unreadCount).toBe(2);
+    data = applyChatRecapEvent(data, { type: "recap-added", recap: b1, unreadCount: 2 });
+    data = applyChatRecapEvent(data, { type: "recap-added", recap: a2, unreadCount: 3 });
+    expect(orderedChatRecaps(data).map((item) => item.id)).toEqual(["a1", "a2", "b1"]);
+    expect(threadHasUnreadRecap(data, a1.threadId)).toBe(true);
 
+    // Reading a chat reads every message about it.
     data = applyChatRecapEvent(data, {
       type: "recaps-read",
-      threadIds: [a.threadId, ThreadId.makeUnsafe("gone")],
-      readAt: "2026-12-07T11:00:00.000Z",
+      threadIds: [a1.threadId],
+      readAt: "2026-12-07T12:00:00.000Z",
       unreadCount: 1,
     });
-    expect(data.byThreadId.a?.readAt).toBe("2026-12-07T11:00:00.000Z");
-    expect(data.byThreadId.gone).toBeUndefined();
+    expect(data.byId.a1?.readAt).toBe("2026-12-07T12:00:00.000Z");
+    expect(data.byId.a2?.readAt).toBe("2026-12-07T12:00:00.000Z");
+    expect(data.byId.b1?.readAt).toBeNull();
+    expect(threadHasUnreadRecap(data, a1.threadId)).toBe(false);
 
     data = applyChatRecapEvent(data, {
-      type: "recap-removed",
-      threadId: b.threadId,
-      unreadCount: 0,
-    });
-    expect(Object.keys(data.byThreadId)).toEqual(["a"]);
-    expect(data.unreadCount).toBe(0);
-  });
-
-  it("keeps live rows over an older page's copy", () => {
-    const live = recap("a", "2026-12-07T10:00:00.000Z", { recap: "Newest" });
-    const data = applyChatRecapEvent(EMPTY_CHAT_RECAPS, {
-      type: "recap-upserted",
-      recap: live,
+      type: "thread-recaps-removed",
+      threadId: a1.threadId,
       unreadCount: 1,
     });
-    const merged = mergeChatRecapsPage(data, {
-      recaps: [recap("a", "2026-12-07T09:00:00.000Z"), recap("old", "2026-12-01T09:00:00.000Z")],
-      nextCursor: null,
-      unreadCount: 2,
+    expect(Object.keys(data.byId)).toEqual(["b1"]);
+    expect(data.unreadCount).toBe(1);
+  });
+
+  it("keeps the messages it holds over an older page's copy", () => {
+    const live = recap("a1", "a", "2026-12-07T10:00:00.000Z", {
+      readAt: "2026-12-07T10:05:00.000Z",
     });
-    expect(merged.byThreadId.a?.recap).toBe("Newest");
-    expect(merged.byThreadId.old).toBeDefined();
-    expect(merged.unreadCount).toBe(2);
+    const data = applyChatRecapEvent(EMPTY_CHAT_RECAPS, {
+      type: "recap-added",
+      recap: live,
+      unreadCount: 0,
+    });
+    const merged = mergeChatRecapsPage(data, {
+      recaps: [
+        recap("a1", "a", "2026-12-07T10:00:00.000Z"),
+        recap("old", "c", "2026-12-01T09:00:00.000Z"),
+      ],
+      nextCursor: null,
+      unreadCount: 1,
+    });
+    expect(merged.byId.a1?.readAt).toBe("2026-12-07T10:05:00.000Z");
+    expect(merged.byId.old).toBeDefined();
+    expect(merged.nextCursor).toBeNull();
   });
 });
 
-describe("buildInboxPanelSections", () => {
-  it("lists each chat once: waiting, running, then recaps by working day", () => {
-    const sections = buildInboxPanelSections({
-      sources: [
-        {
-          hostKey: null,
-          recaps: [
-            recap("live-waiting", "2026-12-07T08:00:00.000Z"),
-            recap("asks", "2026-12-07T07:00:00.000Z", { needsYou: true }),
-            recap("asked-read", "2026-12-07T06:00:00.000Z", {
-              needsYou: true,
-              readAt: "2026-12-07T06:30:00.000Z",
-            }),
-            recap("today", "2026-12-07T05:00:00.000Z"),
-            recap("yesterday", "2026-12-06T12:00:00.000Z"),
-            recap("older", "2026-12-01T12:00:00.000Z"),
-          ],
-        },
-        { hostKey: "studio-mac", recaps: [recap("today", "2026-12-07T09:30:00.000Z")] },
-      ],
-      live: [
-        { threadId: ThreadId.makeUnsafe("live-waiting"), state: "waiting", atMs: TODAY },
-        { threadId: ThreadId.makeUnsafe("working"), state: "running", atMs: TODAY },
-      ],
-      todayStartMs: TODAY,
-      yesterdayStartMs: YESTERDAY,
-    });
-    expect(sections.waiting.map((row) => row.threadId)).toEqual(["live-waiting", "asks"]);
-    expect(sections.waiting[0]?.recap?.recap).toBe("Recap of live-waiting");
-    expect(sections.running.map((row) => [row.threadId, row.recap])).toEqual([["working", null]]);
-    // The same thread id on another computer is another chat.
-    expect(sections.today.map((row) => [row.hostKey, row.threadId])).toEqual([
-      ["studio-mac", "today"],
-      [null, "asked-read"],
-      [null, "today"],
+describe("buildInboxChatRows", () => {
+  it("reads every computer's messages as one conversation with a line per day", () => {
+    const rows = buildInboxChatRows([
+      {
+        hostKey: null,
+        recaps: [
+          recap("today-2", "a", "2026-12-07T15:00:00"),
+          recap("yesterday", "a", "2026-12-06T12:00:00"),
+          recap("today-1", "b", "2026-12-07T09:00:00"),
+        ],
+      },
+      // The same ids on another computer are other messages.
+      { hostKey: "studio-mac", recaps: [recap("today-1", "b", "2026-12-07T10:00:00")] },
     ]);
-    expect(sections.yesterday.map((row) => row.threadId)).toEqual(["yesterday"]);
-    expect(sections.older.map((row) => row.threadId)).toEqual(["older"]);
+    expect(
+      rows.map((row) => (row.kind === "day" ? `day ${row.at.slice(0, 10)}` : row.key)),
+    ).toEqual([
+      "day 2026-12-06",
+      "local:yesterday",
+      "day 2026-12-07",
+      "local:today-1",
+      'host:["studio-mac","today-1"]',
+      "local:today-2",
+    ]);
   });
 });

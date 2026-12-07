@@ -50,7 +50,7 @@ export type ChatRecapThread = Pick<
 export interface ExistingChatRecap {
   readonly turnId: TurnId | null;
   readonly recap: string;
-  readonly updatedAtMs: number;
+  readonly atMs: number;
 }
 
 export type ChatRecapSkipReason =
@@ -79,7 +79,6 @@ export type ChatRecapPlan =
       readonly kind: "generate";
       readonly newMaterial: string;
       readonly currentState: string;
-      readonly previousRecap: string | undefined;
     });
 
 const skip = (reason: ChatRecapSkipReason): ChatRecapPlan => ({ kind: "skip", reason });
@@ -102,6 +101,27 @@ function outcomeOf(
     case "running":
       return null;
   }
+}
+
+/**
+ * The turn's messages: its own, and the user's messages just before them (a user message is
+ * stored without the turn it starts).
+ */
+function messagesOfTurn(
+  messages: readonly OrchestrationMessage[],
+  turnId: TurnId,
+): OrchestrationMessage[] {
+  const first = messages.findIndex((message) => message.turnId === turnId);
+  if (first === -1) return [];
+  let start = first;
+  while (start > 0) {
+    const before = messages[start - 1]!;
+    if (before.role !== "user" || (before.turnId != null && before.turnId !== turnId)) break;
+    start -= 1;
+  }
+  return messages
+    .slice(start)
+    .filter((message, index) => index < first - start || message.turnId === turnId);
 }
 
 /** The chat waits on the user: an approval, a question, or a plan to approve. */
@@ -145,7 +165,13 @@ function buildState(
   outcome: ChatRecapOutcome,
   changedFiles: readonly string[],
 ): string {
-  const lines = [`Latest turn: ${outcome}`];
+  // The recap is a message about this one turn (the Inbox sends one per turn), so the model gets
+  // no earlier recap to keep and is told what to cover and in which language.
+  const lines = [
+    "This recap is a message to the user about the turn that just ended: what it did and what is next. Do not retell earlier turns.",
+    "Write it in the language the user writes in above.",
+    `Latest turn: ${outcome}`,
+  ];
   if (thread.hasPendingApprovals) lines.push("Pending: approval required");
   if (thread.hasPendingUserInput) lines.push("Pending: user input required");
   if (thread.hasActionableProposedPlan) lines.push("Pending: actionable proposed plan");
@@ -192,7 +218,7 @@ export function planChatRecap(input: {
   const endedAtMs = Date.parse(turn.completedAt ?? turn.startedAt ?? turn.requestedAt) || 0;
   if (input.nowMs - endedAtMs > CHAT_RECAP_MAX_TURN_AGE_MS) return skip("stale");
 
-  const turnMessages = input.messages.filter((message) => message.turnId === turn.turnId);
+  const turnMessages = messagesOfTurn(input.messages, turn.turnId);
   const turnUserMessage = turnMessages.find((message) => message.role === "user");
   const reply = turnMessages
     .filter((message) => message.role === "assistant" && message.text.trim().length > 0)
@@ -207,7 +233,7 @@ export function planChatRecap(input: {
   if (
     existing !== null &&
     automationDriven(thread, turnUserMessage) &&
-    input.nowMs - existing.updatedAtMs < CHAT_RECAP_AUTOMATION_MIN_INTERVAL_MS
+    input.nowMs - existing.atMs < CHAT_RECAP_AUTOMATION_MIN_INTERVAL_MS
   ) {
     return skip("automation-rate-limit");
   }
@@ -231,9 +257,8 @@ export function planChatRecap(input: {
     turnId: turn.turnId,
     outcome,
     needsYou,
-    newMaterial: buildMaterial(thread, input.messages),
+    newMaterial: buildMaterial(thread, turnMessages),
     currentState: buildState(thread, outcome, input.changedFiles),
-    previousRecap: existing?.recap,
   };
 }
 

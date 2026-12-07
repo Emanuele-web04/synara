@@ -126,7 +126,7 @@ const nextEvents = (
   });
 
 describe("ChatRecapService", () => {
-  it("writes one recap per chat when a turn ends, then lists, streams and marks it read", async () => {
+  it("writes one recap per finished turn, then lists, streams and marks them read", async () => {
     const harness = makeHarness();
     await harness.run((service) =>
       Effect.gen(function* () {
@@ -136,9 +136,9 @@ describe("ChatRecapService", () => {
         expect(snapshot).toMatchObject({ type: "snapshot", recaps: [], unreadCount: 0 });
 
         yield* service.noteTurnEnded({ threadId: THREAD, changedFiles: ["src/parser.ts"] });
-        const [upserted] = yield* nextEvents(queue, 1);
-        expect(upserted).toMatchObject({
-          type: "recap-upserted",
+        const [added] = yield* nextEvents(queue, 1);
+        expect(added).toMatchObject({
+          type: "recap-added",
           unreadCount: 1,
           recap: {
             threadId: THREAD,
@@ -157,30 +157,40 @@ describe("ChatRecapService", () => {
           }),
         );
 
-        // The same turn again writes nothing; the next turn replaces the recap and reads unread.
+        // The same turn again writes nothing; the next turn sends another message.
         yield* service.noteTurnEnded({ threadId: THREAD });
         harness.threads.set(THREAD, makeThread(THREAD, "turn-2"));
         yield* service.noteTurnEnded({ threadId: THREAD });
-        const [replaced] = yield* nextEvents(queue, 1);
-        expect(replaced).toMatchObject({ type: "recap-upserted", recap: { turnId: "turn-2" } });
+        const [second] = yield* nextEvents(queue, 1);
+        expect(second).toMatchObject({
+          type: "recap-added",
+          recap: { turnId: "turn-2" },
+          unreadCount: 2,
+        });
         expect(harness.generateThreadRecap).toHaveBeenCalledTimes(2);
-        expect(harness.generateThreadRecap.mock.calls[1]?.[0].previousRecap).toBe(
-          "Recap of Thread: Chat thread-1",
-        );
+        // Each message covers its own turn: no earlier recap to keep.
+        expect(harness.generateThreadRecap.mock.calls[1]?.[0].previousRecap).toBeUndefined();
 
         yield* service.noteTurnEnded({ threadId: OTHER });
         yield* nextEvents(queue, 1);
-        const page = yield* service.list({ limit: 1 });
-        expect(page.recaps.map((recap) => recap.threadId)).toHaveLength(1);
-        expect(page.unreadCount).toBe(2);
+        const page = yield* service.list({ limit: 2 });
+        expect(page.recaps).toHaveLength(2);
+        expect(page.unreadCount).toBe(3);
         expect(page.nextCursor).not.toBeNull();
-        const rest = yield* service.list({ before: page.nextCursor!, limit: 1 });
+        const rest = yield* service.list({ before: page.nextCursor!, limit: 2 });
         expect(rest.recaps).toHaveLength(1);
         expect(rest.nextCursor).toBeNull();
-        expect(new Set([...page.recaps, ...rest.recaps].map((recap) => recap.threadId))).toEqual(
-          new Set([THREAD, OTHER]),
+        const all = [...page.recaps, ...rest.recaps];
+        expect(new Set(all.map((recap) => recap.id)).size).toBe(3);
+        // Newest first.
+        expect(all.map((recap) => recap.createdAt)).toEqual(
+          all
+            .map((recap) => recap.createdAt)
+            .toSorted()
+            .toReversed(),
         );
 
+        // Reading a chat reads all its messages.
         const read = yield* service.markRead({ threadIds: [THREAD] });
         expect(read).toMatchObject({ threadIds: [THREAD], unreadCount: 1 });
         expect(yield* nextEvents(queue, 1)).toMatchObject([
@@ -201,9 +211,12 @@ describe("ChatRecapService", () => {
 
         yield* service.removeThread(OTHER);
         expect(yield* nextEvents(queue, 1)).toMatchObject([
-          { type: "recap-removed", threadId: OTHER, unreadCount: 0 },
+          { type: "thread-recaps-removed", threadId: OTHER, unreadCount: 0 },
         ]);
-        expect((yield* service.list({})).recaps.map((recap) => recap.threadId)).toEqual([THREAD]);
+        expect((yield* service.list({})).recaps.map((recap) => recap.threadId)).toEqual([
+          THREAD,
+          THREAD,
+        ]);
       }),
     );
   });
@@ -271,10 +284,32 @@ describe("chatRecapSignalOf", () => {
 describe("ChatRecapService startup cleanup", () => {
   it("drops recaps whose chat was deleted or archived while the server was down", async () => {
     const harness = makeHarness();
-    const listed = await Effect.runPromise(
+    const result = await Effect.runPromise(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         const at = "2026-12-07T09:00:00.000Z";
+        // Four messages written in the same millisecond.
+        for (const threadId of ["live", "deleted", "archived", "missing"]) {
+          yield* sql`
+            INSERT INTO inbox_chat_recaps (
+              recap_id, thread_id, project_id, turn_id, outcome, recap, needs_you, created_at
+            )
+            VALUES (
+              ${`recap-${threadId}`}, ${threadId}, 'project-1', 'turn-1', 'completed', 'Done.', 0,
+              ${at}
+            )
+          `;
+        }
+        // No chats at all (a projection being rebuilt): nothing is dropped.
+        const before = yield* makeChatRecapService({ enabled: true, debounceMs: 0 });
+        const pages: string[][] = [];
+        let cursor: Parameters<typeof before.list>[0]["before"];
+        do {
+          const page = yield* before.list({ limit: 1, ...(cursor ? { before: cursor } : {}) });
+          pages.push(page.recaps.map((recap) => recap.id));
+          cursor = page.nextCursor ?? undefined;
+        } while (cursor);
+
         for (const [threadId, deletedAt, archivedAt] of [
           ["live", null, null],
           ["deleted", at, null],
@@ -291,20 +326,19 @@ describe("ChatRecapService startup cleanup", () => {
             )
           `;
         }
-        for (const threadId of ["live", "deleted", "archived", "missing"]) {
-          yield* sql`
-            INSERT INTO inbox_chat_recaps (
-              thread_id, project_id, turn_id, outcome, recap, needs_you, created_at, updated_at
-            )
-            VALUES (${threadId}, 'project-1', NULL, 'completed', 'Done.', 0, ${at}, ${at})
-          `;
-        }
-        const service = yield* makeChatRecapService({ enabled: true, debounceMs: 0 });
-        return yield* service.list({});
+        const after = yield* makeChatRecapService({ enabled: true, debounceMs: 0 });
+        return { pages, listed: yield* after.list({}) };
       }).pipe(Effect.provide(harness.layer), Effect.scoped),
     );
-    expect(listed.recaps.map((recap) => recap.threadId)).toEqual(["live"]);
-    expect(listed.unreadCount).toBe(1);
+    // Paged one by one through the tie, each message exactly once.
+    expect(result.pages).toEqual([
+      ["recap-missing"],
+      ["recap-live"],
+      ["recap-deleted"],
+      ["recap-archived"],
+    ]);
+    expect(result.listed.recaps.map((recap) => recap.threadId)).toEqual(["live"]);
+    expect(result.listed.unreadCount).toBe(1);
   });
 });
 

@@ -1,0 +1,81 @@
+/* FILE: inboxChat.css
+   Purpose: The Inbox chat (InboxChat.tsx) on the SynBot page's pieces (kit/holobot.css,
+            shell/shell.css, thread/thread.css): the Inbox's face where a bot shows its mascot,
+            its messages as bot bubbles that open their chat, and the line under each (unread dot,
+            time, computer). Kit tokens only, so text follows the app's font size. */
+
+.hb .inbox-chat__face {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--hb-pill);
+  background: var(--hb-bot-bubble, color-mix(in srgb, var(--foreground) 8%, transparent));
+  color: var(--hb-text);
+}
+.hb .inbox-chat__face svg {
+  width: 13px;
+  height: 13px;
+}
+.hb .inbox-chat__face--large {
+  width: 72px;
+  height: 72px;
+}
+.hb .inbox-chat__face--large svg {
+  width: 32px;
+  height: 32px;
+}
+/* The name pill is not a button here: nothing opens from it. */
+.hb .inbox-chat__pill,
+.hb .inbox-chat__pill:hover {
+  background: transparent;
+  cursor: default;
+}
+
+/* A message is the bot's bubble, and a button: it opens the chat it is about. */
+.hb .inbox-message {
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color 150ms var(--hb-ease-out);
+}
+.hb .inbox-message:hover {
+  background: color-mix(in srgb, var(--foreground) 12%, transparent);
+}
+.hb .inbox-message:focus-visible {
+  outline: 2px solid var(--hb-focus);
+  outline-offset: 2px;
+}
+.hb .inbox-message__title {
+  font-weight: var(--hb-weight-semibold);
+}
+.hb .inbox-message__meta {
+  display: flex;
+  align-items: center;
+  gap: var(--hb-gap-xs);
+  padding-inline: var(--hb-bubble-pad-x);
+  font-size: var(--hb-text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--hb-muted);
+}
+.hb .inbox-message__unread {
+  width: var(--hb-dot-sm);
+  height: var(--hb-dot-sm);
+  border-radius: var(--hb-pill);
+  background: var(--hb-attention);
+}
+@media (prefers-reduced-motion: reduce) {
+  .hb .inbox-message {
+    transition: none;
+  }
+}
+
+.hb .inbox-chat__earlier {
+  display: flex;
+  justify-content: center;
+  padding-top: var(--hb-gap);
+}

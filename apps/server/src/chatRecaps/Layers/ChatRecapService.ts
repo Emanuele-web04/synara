@@ -1,17 +1,18 @@
 // FILE: ChatRecapService.ts (layer)
 // Purpose: Inbox chat recaps (Beta). Listens for chats whose turn ended, waits until the chat has
-//          been quiet a few seconds, then writes one short recap per chat with the text model
-//          chosen in Settings (the same `generateThreadRecap` the chat's side panel uses), and
-//          serves the recaps, their read marks and a live stream to the Inbox panel.
+//          been quiet a few seconds, then writes one short recap of that turn with the text model
+//          chosen in Settings (the same `generateThreadRecap` the chat's side panel uses): a new
+//          message in the Inbox chat. Serves the recaps, their read marks and a live stream.
 // Layer: Server domain service + reactor
 // Notes: Beta-only (CHAT_RECAPS_BETA_FEATURE): on Stable nothing listens, nothing is written and
 //        every RPC is refused. The `inboxChatRecapsEnabled` setting turns the writing off; reading
-//        and marking stay available so the panel can still empty itself.
+//        and marking stay available so the Inbox can still be read.
 
 import {
   CHAT_RECAP_MAX_LENGTH,
   CHAT_RECAPS_PAGE_DEFAULT,
   type ChatRecap,
+  type ChatRecapId,
   type ChatRecapOutcome,
   type ChatRecapStreamEvent,
   type ChatRecapsCursor,
@@ -72,26 +73,26 @@ const GENERATION_CONCURRENCY = 2;
 const STREAM_QUEUE_CAPACITY = 256;
 
 interface ChatRecapRow {
+  readonly id: string;
   readonly threadId: string;
   readonly projectId: string;
-  readonly turnId: string | null;
+  readonly turnId: string;
   readonly outcome: string;
   readonly recap: string;
   readonly needsYou: number;
   readonly createdAt: string;
-  readonly updatedAt: string;
   readonly readAt: string | null;
 }
 
 const toRecap = (row: ChatRecapRow): ChatRecap => ({
+  id: row.id as ChatRecapId,
   threadId: row.threadId as ThreadId,
   projectId: row.projectId as ProjectId,
-  turnId: row.turnId as TurnId | null,
+  turnId: row.turnId as TurnId,
   outcome: row.outcome as ChatRecapOutcome,
   recap: row.recap,
   needsYou: row.needsYou === 1,
   createdAt: row.createdAt,
-  updatedAt: row.updatedAt,
   readAt: row.readAt,
 });
 
@@ -165,14 +166,15 @@ export const makeChatRecapService = (options?: {
     // ── Storage ──────────────────────────────────────────────────────
 
     const selectColumns = sql`
-      thread_id AS "threadId", project_id AS "projectId", turn_id AS "turnId", outcome, recap,
-      needs_you AS "needsYou", created_at AS "createdAt", updated_at AS "updatedAt",
-      read_at AS "readAt"
+      recap_id AS "id", thread_id AS "threadId", project_id AS "projectId", turn_id AS "turnId",
+      outcome, recap, needs_you AS "needsYou", created_at AS "createdAt", read_at AS "readAt"
     `;
 
-    const readRow = (threadId: ThreadId) =>
+    /** The chat's newest recap. */
+    const readLatest = (threadId: ThreadId) =>
       sql<ChatRecapRow>`
         SELECT ${selectColumns} FROM inbox_chat_recaps WHERE thread_id = ${threadId}
+        ORDER BY created_at DESC, recap_id DESC LIMIT 1
       `.pipe(
         Effect.map((rows) => (rows[0] ? toRecap(rows[0]) : null)),
         Effect.mapError(storageError),
@@ -190,12 +192,9 @@ export const makeChatRecapService = (options?: {
         const rows = yield* sql<ChatRecapRow>`
           SELECT ${selectColumns} FROM inbox_chat_recaps
           ${
-            before
-              ? sql`WHERE updated_at < ${before.updatedAt}
-                  OR (updated_at = ${before.updatedAt} AND thread_id < ${before.threadId})`
-              : sql``
+            before ? sql`WHERE (created_at, recap_id) < (${before.createdAt}, ${before.id})` : sql``
           }
-          ORDER BY updated_at DESC, thread_id DESC
+          ORDER BY created_at DESC, recap_id DESC
           LIMIT ${limit + 1}
         `.pipe(Effect.mapError(storageError));
         const recaps = rows.slice(0, limit).map(toRecap);
@@ -203,27 +202,27 @@ export const makeChatRecapService = (options?: {
         return {
           recaps,
           nextCursor:
-            rows.length > limit && last
-              ? { updatedAt: last.updatedAt, threadId: last.threadId }
-              : null,
+            rows.length > limit && last ? { createdAt: last.createdAt, id: last.id } : null,
           unreadCount: yield* unreadCount,
         };
       });
 
-    const upsert = (recap: ChatRecap) =>
-      sql`
+    /** False when this turn already has its recap (written meanwhile). */
+    const insert = (recap: ChatRecap) =>
+      sql<{ readonly id: string }>`
         INSERT INTO inbox_chat_recaps (
-          thread_id, project_id, turn_id, outcome, recap, needs_you, created_at, updated_at, read_at
+          recap_id, thread_id, project_id, turn_id, outcome, recap, needs_you, created_at, read_at
         )
         VALUES (
-          ${recap.threadId}, ${recap.projectId}, ${recap.turnId}, ${recap.outcome}, ${recap.recap},
-          ${recap.needsYou ? 1 : 0}, ${recap.createdAt}, ${recap.updatedAt}, NULL
+          ${recap.id}, ${recap.threadId}, ${recap.projectId}, ${recap.turnId}, ${recap.outcome},
+          ${recap.recap}, ${recap.needsYou ? 1 : 0}, ${recap.createdAt}, NULL
         )
-        ON CONFLICT (thread_id) DO UPDATE SET
-          project_id = excluded.project_id, turn_id = excluded.turn_id,
-          outcome = excluded.outcome, recap = excluded.recap, needs_you = excluded.needs_you,
-          updated_at = excluded.updated_at, read_at = NULL
-      `.pipe(Effect.asVoid, Effect.mapError(storageError));
+        ON CONFLICT (thread_id, turn_id) DO NOTHING
+        RETURNING recap_id AS "id"
+      `.pipe(
+        Effect.map((rows) => rows.length > 0),
+        Effect.mapError(storageError),
+      );
 
     // ── Writing a recap ──────────────────────────────────────────────
 
@@ -254,7 +253,7 @@ export const makeChatRecapService = (options?: {
         const settings = yield* serverSettings.getSettings;
         if (!settings.inboxChatRecapsEnabled) return;
         const thread = yield* readThread(threadId);
-        const existing = yield* readRow(threadId);
+        const existing = yield* readLatest(threadId);
         const context = yield* snapshotQuery.getThreadMentionContextById(threadId, {
           messageLimit: CHAT_RECAP_MESSAGE_LIMIT,
         });
@@ -265,7 +264,7 @@ export const makeChatRecapService = (options?: {
             ? {
                 turnId: existing.turnId,
                 recap: existing.recap,
-                updatedAtMs: Date.parse(existing.updatedAt) || 0,
+                atMs: Date.parse(existing.createdAt) || 0,
               }
             : null,
           changedFiles: pendingFiles.get(threadId) ?? [],
@@ -296,7 +295,6 @@ export const makeChatRecapService = (options?: {
               cwd: cwd ?? process.cwd(),
               newMaterial: plan.newMaterial,
               currentState: plan.currentState,
-              ...(plan.previousRecap ? { previousRecap: plan.previousRecap } : {}),
               ...(routing.codexHomePath ? { codexHomePath: routing.codexHomePath } : {}),
               modelSelection: routing.modelSelection,
               ...(routing.providerOptions ? { providerOptions: routing.providerOptions } : {}),
@@ -316,6 +314,7 @@ export const makeChatRecapService = (options?: {
         if (!latest || !chatRecapStillCurrent(latest, plan.turnId)) return;
         const now = new Date(yield* Clock.currentTimeMillis).toISOString();
         const recap: ChatRecap = {
+          id: crypto.randomUUID() as ChatRecapId,
           threadId,
           projectId: latest.projectId,
           turnId: plan.turnId,
@@ -323,13 +322,12 @@ export const makeChatRecapService = (options?: {
           recap: recapText,
           // Read again: an approval may have opened while the model wrote.
           needsYou: chatRecapNeedsYou(latest),
-          createdAt: existing?.createdAt ?? now,
-          updatedAt: now,
+          createdAt: now,
           readAt: null,
         };
-        yield* upsert(recap);
         pendingFiles.delete(threadId);
-        yield* publish({ type: "recap-upserted", recap, unreadCount: yield* unreadCount });
+        if (!(yield* insert(recap))) return;
+        yield* publish({ type: "recap-added", recap, unreadCount: yield* unreadCount });
       });
 
     const noteTurnEnded: ChatRecapServiceShape["noteTurnEnded"] = (input) =>
@@ -371,13 +369,13 @@ export const makeChatRecapService = (options?: {
           yield* Fiber.interrupt(previous);
         }
         pendingFiles.delete(threadId);
-        const removed = yield* sql<{ readonly threadId: string }>`
+        const removed = yield* sql<{ readonly id: string }>`
           DELETE FROM inbox_chat_recaps WHERE thread_id = ${threadId}
-          RETURNING thread_id AS "threadId"
+          RETURNING recap_id AS "id"
         `;
         if (removed.length === 0) return;
         yield* publish({
-          type: "recap-removed",
+          type: "thread-recaps-removed",
           threadId,
           unreadCount: yield* unreadCount,
         });
@@ -411,7 +409,7 @@ export const makeChatRecapService = (options?: {
                 RETURNING thread_id AS "threadId"
               `
         ).pipe(Effect.mapError(storageError));
-        const changed = rows.map((row) => row.threadId as ThreadId);
+        const changed = [...new Set(rows.map((row) => row.threadId as ThreadId))];
         const count = yield* unreadCount;
         if (changed.length > 0) {
           yield* publish({ type: "recaps-read", threadIds: changed, readAt, unreadCount: count });
@@ -444,14 +442,16 @@ export const makeChatRecapService = (options?: {
       );
 
     // A chat deleted or archived while this server was down, or while the listener missed its
-    // event, would keep its recap: drop every recap whose chat is gone at startup.
+    // event, would keep its recaps: drop every recap whose chat is gone at startup. Not while
+    // the chats are not there at all (a projection being rebuilt): that would drop them all.
     if (enabled) {
       yield* sql`
         DELETE FROM inbox_chat_recaps
-        WHERE thread_id NOT IN (
-          SELECT thread_id FROM projection_threads
-          WHERE deleted_at IS NULL AND archived_at IS NULL
-        )
+        WHERE EXISTS (SELECT 1 FROM projection_threads)
+          AND thread_id NOT IN (
+            SELECT thread_id FROM projection_threads
+            WHERE deleted_at IS NULL AND archived_at IS NULL
+          )
       `.pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("Chat recap cleanup failed", { cause: Cause.pretty(cause) }),

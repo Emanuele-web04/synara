@@ -67,7 +67,7 @@ export interface WorkspaceBotSummary extends Pick<
   readonly preview: string | null;
 }
 
-/** This computer's newest chat recaps, as another computer's Inbox panel lists them. */
+/** This computer's newest chat recaps, as another computer's Inbox chat shows them. */
 export interface WorkspaceChatRecapsSummary {
   readonly recaps: readonly ChatRecap[];
   readonly unreadCount: number;

@@ -78,8 +78,8 @@ export const SSH_HOSTS_BETA_FEATURE = "ssh-hosts";
 
 /**
  * Inbox chat recaps (Beta only): the short AI recap the server writes when a chat's turn ends,
- * its `inbox_chat_recaps` table, the `inbox.recaps.*` RPCs and the Inbox panel in the sidebar.
- * A Stable server writes no recaps and refuses the RPCs; the web hides the panel.
+ * its `inbox_chat_recaps` table, the `inbox.recaps.*` RPCs and the Inbox chat where they arrive
+ * as messages. A Stable server writes no recaps and refuses the RPCs; the web hides the chat.
  */
 export const CHAT_RECAPS_BETA_FEATURE = "chat-recaps";
 
