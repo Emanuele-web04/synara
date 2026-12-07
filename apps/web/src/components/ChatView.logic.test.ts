@@ -102,6 +102,7 @@ const sendInput = (
   terminalContexts: [],
   pastedTexts: [],
   pullRequestContexts: [],
+  workItemCount: 0,
   ...overrides,
 });
 

@@ -2640,6 +2640,8 @@ export type WsFeatureRpc =
   | typeof WsPullRequestsSetPinnedRpc
   | typeof WsPullRequestsGetAutoFixRpc
   | typeof WsPullRequestsSetAutoFixRpc
+  | typeof WsWorkItemsSearchRpc
+  | typeof WsWorkItemsAvailabilityRpc
   | typeof WsGitListBranchesRpc
   | typeof WsGitListRecentCommitsRpc
   | typeof WsGitCreateWorktreeRpc

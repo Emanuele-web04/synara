@@ -62,7 +62,7 @@ describe("draft thread creation", () => {
         threadId,
         projectId,
         thread: null,
-        defaultProvider: "codex",
+        newChatDefault: { defaultProvider: "codex", defaultProviderInstanceId: null },
         assistantDeliveryMode: "buffered",
       });
 
