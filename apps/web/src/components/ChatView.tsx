@@ -493,6 +493,7 @@ import { useChatProviderStatus } from "./chat/useChatProviderStatus";
 import { useChatQueuedTurns } from "./chat/useChatQueuedTurns";
 import { useChatRuntimeModes } from "./chat/useChatRuntimeModes";
 import { useLiveThreadModelSelection } from "./chat/useLiveThreadModelSelection";
+import { useDraftProviderPrewarm } from "../hooks/useDraftProviderPrewarm";
 import { useChatTerminalController } from "./chat/useChatTerminalController";
 import { useChatTimelineMessages } from "./chat/useChatTimelineMessages";
 import { useChatTranscriptScroll } from "./chat/useChatTranscriptScroll";
@@ -1563,6 +1564,18 @@ export default function ChatView({
     threadId,
     serverModelSelection: serverThread?.modelSelection,
     composerModelSelection: selectedModelSelection,
+  });
+  useDraftProviderPrewarm({
+    threadId,
+    enabled:
+      isLocalDraftThread &&
+      (resolvedThreadEnvMode ?? "local") === "local" &&
+      resolvedThreadWorktreePath === null &&
+      resolvedThreadWorkingDirectory === null,
+    projectId: activeProject?.id,
+    modelSelection: selectedModelSelection,
+    runtimeMode,
+    prompt,
   });
   const selectedProviderInstances = useMemo(
     () => providerInstances.filter((instance) => instance.provider === selectedProvider),

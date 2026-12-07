@@ -3430,6 +3430,76 @@ routing.layer("ProviderServiceLive routing", (it) => {
     }),
   );
 
+  it.effect("prewarms a draft through the adapter without binding or starting it", () =>
+    Effect.gen(function* () {
+      const provider = yield* ProviderService;
+      const threadId = asThreadId("thread-draft-prewarm");
+      const otherThreadId = asThreadId("thread-draft-prewarm-other");
+      const draftInput = (id: ThreadId) =>
+        ({ provider: "codex", threadId: id, runtimeMode: "full-access" }) as const;
+      const adapter: {
+        -readonly [K in keyof ProviderAdapterShape<ProviderAdapterError>]: ProviderAdapterShape<ProviderAdapterError>[K];
+      } = routing.codex.adapter;
+      const startsBefore = routing.codex.startSession.mock.calls.length;
+
+      // An adapter without the capability is left exactly as it was.
+      assert.strictEqual(
+        yield* provider.prewarmDraftSession!(threadId, draftInput(threadId)),
+        false,
+      );
+
+      const prewarmSession = vi.fn<NonNullable<typeof adapter.prewarmSession>>(() =>
+        Effect.succeed(true),
+      );
+      const releasePrewarmedSession = vi.fn<NonNullable<typeof adapter.releasePrewarmedSession>>(
+        () => Effect.void,
+      );
+      Object.assign(adapter, { prewarmSession, releasePrewarmedSession });
+      yield* Effect.gen(function* () {
+        assert.strictEqual(
+          yield* provider.prewarmDraftSession!(threadId, draftInput(threadId)),
+          true,
+        );
+        assert.deepInclude(prewarmSession.mock.calls[0]?.[0], {
+          threadId,
+          provider: "codex",
+          runtimeMode: "full-access",
+          enableComputerControl: false,
+          autoApproveSynaraTools: false,
+        });
+        assert.strictEqual(routing.codex.startSession.mock.calls.length, startsBefore);
+        // Nothing was bound: the ordinary prewarm still finds no runtime to resume.
+        assert.strictEqual(yield* provider.prewarmSession!({ threadId }), false);
+
+        // One holder: another draft releases the first before taking its place.
+        yield* provider.prewarmDraftSession!(otherThreadId, draftInput(otherThreadId));
+        assert.deepStrictEqual(releasePrewarmedSession.mock.calls, [[threadId]]);
+
+        yield* provider.releaseDraftPrewarm!(threadId);
+        assert.strictEqual(releasePrewarmedSession.mock.calls.length, 1);
+        yield* provider.releaseDraftPrewarm!(otherThreadId);
+        assert.deepStrictEqual(releasePrewarmedSession.mock.calls.at(-1), [otherThreadId]);
+
+        // A thread that already runs is never prewarmed as a draft.
+        yield* provider.startSession(threadId, draftInput(threadId));
+        const prewarmsBefore = prewarmSession.mock.calls.length;
+        assert.strictEqual(
+          yield* provider.prewarmDraftSession!(threadId, draftInput(threadId)),
+          false,
+        );
+        assert.strictEqual(prewarmSession.mock.calls.length, prewarmsBefore);
+        yield* provider.stopSession({ threadId });
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            delete adapter.prewarmSession;
+            delete adapter.releasePrewarmedSession;
+          }),
+        ),
+      );
+    }),
+  );
+
   it.effect("finishes prewarm recovery when its requesting client disconnects", () =>
     Effect.gen(function* () {
       const provider = yield* ProviderService;
