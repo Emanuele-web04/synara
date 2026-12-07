@@ -391,6 +391,8 @@ import {
   ProjectResolveWorkspaceFileReferencesResult,
   ProjectResolveOutOfRootFileReferenceInput,
   ProjectResolveOutOfRootFileReferenceResult,
+  ProjectResolveEntryInput,
+  ProjectResolveEntryResult,
   ProjectRunDevServerInput,
   ProjectRunDevServerResult,
   ProjectSearchEntriesInput,
@@ -812,6 +814,12 @@ export const WsProjectsResolveOutOfRootFileReferenceRpc = Rpc.make(
     error: WsRpcError,
   },
 );
+
+export const WsProjectsResolveEntryRpc = Rpc.make(WS_METHODS.projectsResolveEntry, {
+  payload: ProjectResolveEntryInput,
+  success: ProjectResolveEntryResult,
+  error: WsRpcError,
+});
 
 export const WsProjectsCreateLocalFilePreviewGrantRpc = Rpc.make(
   WS_METHODS.projectsCreateLocalFilePreviewGrant,
@@ -2580,6 +2588,7 @@ export type WsFeatureRpc =
   | typeof WsProjectsSubscribeFileChangeRpc
   | typeof WsProjectsResolveWorkspaceFileReferencesRpc
   | typeof WsProjectsResolveOutOfRootFileReferenceRpc
+  | typeof WsProjectsResolveEntryRpc
   | typeof WsProjectsCreateLocalFilePreviewGrantRpc
   | typeof WsProjectsWriteFileRpc
   | typeof WsProjectsRunDevServerRpc
@@ -2814,6 +2823,7 @@ const wsApplicationRpcGroup = RpcGroup.make(
   WsProjectsSubscribeFileChangeRpc,
   WsProjectsResolveWorkspaceFileReferencesRpc,
   WsProjectsResolveOutOfRootFileReferenceRpc,
+  WsProjectsResolveEntryRpc,
   WsProjectsCreateLocalFilePreviewGrantRpc,
   WsProjectsWriteFileRpc,
   WsProjectsRunDevServerRpc,

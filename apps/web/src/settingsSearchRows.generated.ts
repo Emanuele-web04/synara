@@ -297,8 +297,8 @@ export const GENERATED_SETTINGS_SEARCH_ROWS: readonly GeneratedSettingsSearchRow
   {
     target: "setting-effort-bars",
     section: "behavior",
-    title: "settings:effortBars",
-    description: "settings:showReasoningEffortAsBarsNextToTheModel",
+    title: "settings:effortDisplay",
+    description: "settings:effortDisplayDescription",
   },
   {
     target: "setting-composer-suggestions",

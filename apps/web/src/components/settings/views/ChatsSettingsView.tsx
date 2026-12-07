@@ -53,6 +53,23 @@ const VOICE_ENTER_BEHAVIOR_OPTIONS = [
   { value: "send", label: "settings:stopAndSend" },
 ] as const satisfies ReadonlyArray<{ value: VoiceEnterBehavior; label: string }>;
 
+type EffortDisplay = "both" | "bars" | "label";
+
+const EFFORT_DISPLAY_OPTIONS = [
+  { value: "both", label: "settings:effortDisplay_both" },
+  { value: "bars", label: "settings:effortDisplay_bars" },
+  { value: "label", label: "settings:effortDisplay_label" },
+] as const satisfies ReadonlyArray<{ value: EffortDisplay; label: string }>;
+
+// Two stored switches back the one choice; bars off always keeps the name.
+function resolveEffortDisplay(settings: {
+  readonly composerEffortBars: boolean;
+  readonly composerEffortLabel: boolean;
+}): EffortDisplay {
+  if (!settings.composerEffortBars) return "label";
+  return settings.composerEffortLabel ? "both" : "bars";
+}
+
 // ── Settings UI primitives ────────────────────────────────────────────────
 
 // Shared settings controls live in ~/components/settings/SettingControls.
@@ -225,14 +242,37 @@ export function ChatsSettingsView(binding: AppSettingsBinding) {
           ariaLabel="settings:showEffortSliderInTheComposer"
         />
 
-        <BooleanSettingRow
-          {...binding}
+        <SettingsRow
           id="setting-effort-bars"
-          settingKey="composerEffortBars"
-          title="settings:effortBars"
-          description="settings:showReasoningEffortAsBarsNextToTheModel"
-          resetLabel="settings:effortBars2"
-          ariaLabel="settings:showEffortBarsInTheComposer"
+          title="settings:effortDisplay"
+          description="settings:effortDisplayDescription"
+          resetAction={
+            settings.composerEffortBars !== defaults.composerEffortBars ||
+            settings.composerEffortLabel !== defaults.composerEffortLabel ? (
+              <SettingResetButton
+                label={t("settings:effortDisplay")}
+                onClick={() =>
+                  updateSettings({
+                    composerEffortBars: defaults.composerEffortBars,
+                    composerEffortLabel: defaults.composerEffortLabel,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <SettingsSegmentedControl
+              value={resolveEffortDisplay(settings)}
+              onValueChange={(value) =>
+                updateSettings({
+                  composerEffortBars: value !== "label",
+                  composerEffortLabel: value !== "bars",
+                })
+              }
+              ariaLabel={t("settings:effortDisplay")}
+              options={EFFORT_DISPLAY_OPTIONS}
+            />
+          }
         />
 
         <BooleanSettingRow

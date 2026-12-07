@@ -419,7 +419,7 @@ export {
   WorkflowCircle06Icon as GitMergedSimpleIcon,
 } from "./hugeicons";
 
-// The design canvas: its glyph wherever the canvas is named (rail, sidebar, chat header, dock tab,
+// The design canvas: its glyph wherever the canvas is named (rail, sidebar, /design, dock tab,
 // library, chat cards), the toolbar's tools, the layers panel's rows and flags, the inspector's
 // field labels and actions, comments, the library's views, and the page icons. Concepts the app
 // already draws with a Hugeicon (folder, plus, more, expand/collapse, the side-panel toggles) use
