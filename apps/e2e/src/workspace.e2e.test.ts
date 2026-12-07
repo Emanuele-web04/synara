@@ -1,4 +1,5 @@
 import { verifyRemoteMcp } from "./harness/remoteMcp";
+import { verifyRemoteThreadHandoff } from "./harness/remoteThreadHandoff";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
@@ -11,6 +12,7 @@ import type {
 } from "@synara/contracts";
 import { workspaceRpc } from "./harness/rpc";
 import fs from "node:fs/promises";
+import { hostname } from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
 import { expect, it } from "vitest";
@@ -391,9 +393,6 @@ it
         return;
       }
       await verifyRemoteMcp({ controller, host, projectId });
-      const providerEvidenceOffset = (
-        await fs.readFile(path.join(host.baseDir, "fixture-provider.jsonl"), "utf8")
-      ).length;
       const projectsList = page.getByTestId("workspace-project-list");
       await projectsList.getByText("REMOTE checkout", { exact: true }).waitFor();
       await projectsList.getByText("LOCAL checkout", { exact: true }).waitFor();
@@ -443,6 +442,33 @@ it
       });
       expect(connection.transport).toBe("cloudflare");
       await using remoteRpc = await workspaceRpc(controller.origin, connection.wsPath);
+      await verifyRemoteThreadHandoff({
+        local: localRpc,
+        remote: remoteRpc,
+        controllerDir: controller.baseDir,
+        hostDir: host.baseDir,
+        captureDestination: async () => {
+          const evidence = process.env.SYNARA_E2E_EVIDENCE;
+          if (!evidence) return;
+          await page
+            .getByRole("button", { name: /^Handoff source fixture, E2E host/ })
+            .first()
+            .click();
+          await remotePage.getByText("Handoff source fixture", { exact: true }).first().waitFor();
+          await fs.mkdir(evidence, { recursive: true });
+          const privateText = [hostname(), fixture.baseDir].filter(Boolean);
+          await page.screenshot({
+            path: path.join(evidence, "handoff-destination.png"),
+            mask: privateText.flatMap((text) => [page.getByText(text), remotePage.getByText(text)]),
+          });
+          await page.getByText("REMOTE checkout", { exact: true }).first().hover();
+          await page.getByRole("button", { name: /^New chat in REMOTE checkout on / }).click();
+          await expect.poll(() => newRemoteComposer.innerText()).toBe("NEW REMOTE DRAFT");
+        },
+      });
+      const providerEvidenceOffset = (
+        await fs.readFile(path.join(host.baseDir, "fixture-provider.jsonl"), "utf8")
+      ).length;
       expect(
         await remoteRpc.request("projects.readFile", { cwd: roots[0], relativePath: "same.txt" }),
       ).toMatchObject({ contents: "REMOTE original" });
@@ -859,9 +885,9 @@ it
       await fs.writeFile(path.join(host.baseDir, "finish-fixture-turn"), "finish");
       await expect
         .poll(async () =>
-          (await fs.readFile(path.join(host.baseDir, "fixture-provider.jsonl"), "utf8")).includes(
-            '"completed"',
-          ),
+          (await fs.readFile(path.join(host.baseDir, "fixture-provider.jsonl"), "utf8"))
+            .slice(providerEvidenceOffset)
+            .includes('"completed"'),
         )
         .toBe(true);
       await using restartedController = await startWorkspace(

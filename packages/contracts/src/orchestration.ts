@@ -42,6 +42,7 @@ import {
   ApprovalRequestId,
   CheckpointRef,
   CommandId,
+  EnvironmentId,
   EventId,
   IsoDateTime,
   MessageId,
@@ -825,6 +826,7 @@ export type OrchestrationMessage = typeof OrchestrationMessage.Type;
 
 export const ThreadHandoff = Schema.Struct({
   sourceThreadId: ThreadId,
+  sourceEnvironmentId: Schema.optional(EnvironmentId),
   // Handoff metadata is durable: a removed source provider must not make the
   // whole thread row (and with it the thread list) undecodable.
   sourceProvider: PersistedProviderKind,
@@ -1635,6 +1637,14 @@ const ThreadHandoffCreateCommand = Schema.Struct({
   createdAt: IsoDateTime,
 });
 
+// Only the checked handoff receiver may create a thread with foreign provenance.
+const ThreadRemoteHandoffCreateCommand = Schema.Struct({
+  ...ThreadHandoffCreateCommand.fields,
+  type: Schema.Literal("thread.remote-handoff.create"),
+  sourceEnvironmentId: EnvironmentId,
+  sourceProvider: PersistedProviderKind,
+});
+
 const ThreadForkCreateCommand = Schema.Struct({
   type: Schema.Literal("thread.fork.create"),
   commandId: CommandId,
@@ -2382,6 +2392,7 @@ const ThreadUsageLimitCancelCommand = Schema.Struct({
 });
 
 const InternalOrchestrationCommand = Schema.Union([
+  ThreadRemoteHandoffCreateCommand,
   ThreadUsageLimitAdmitCommand,
   ThreadUsageLimitSourceCommand,
   ThreadUsageLimitScheduleCommand,

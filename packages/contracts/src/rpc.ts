@@ -43,6 +43,15 @@ import {
   SavedInboxRecapIdInput,
 } from "./inboxRecaps";
 import { RemoteAgentCall, RemoteAgentResult } from "./remoteAgentGateway";
+import {
+  RemoteThreadHandoffInput,
+  RemoteThreadHandoffReceiveInput,
+  RemoteThreadHandoffResult,
+  RemoteThreadHandoffSource,
+  RemoteThreadHandoffTranscript,
+  RemoteThreadHandoffWorkspaceInput,
+  RemoteThreadHandoffWorkspaceResult,
+} from "./remoteThreadHandoff";
 import { RemoteAccessInput, RemoteAccessResult } from "./remotePairing";
 import {
   EditorDebugStartInput,
@@ -2545,9 +2554,34 @@ export const WsAgentGatewayCallRpc = Rpc.make(WS_METHODS.agentGatewayCall, {
   error: WsRpcError,
 });
 
+const WsRemoteThreadHandoffRpc = Rpc.make(WS_METHODS.remoteThreadHandoff, {
+  payload: RemoteThreadHandoffInput,
+  success: RemoteThreadHandoffResult,
+  error: WsRpcError,
+});
+const WsRemoteThreadHandoffExportRpc = Rpc.make(WS_METHODS.remoteThreadHandoffExport, {
+  payload: RemoteThreadHandoffSource,
+  success: RemoteThreadHandoffTranscript,
+  error: WsRpcError,
+});
+const WsRemoteThreadHandoffReceiveRpc = Rpc.make(WS_METHODS.remoteThreadHandoffReceive, {
+  payload: RemoteThreadHandoffReceiveInput,
+  success: Schema.NullOr(RemoteThreadHandoffResult),
+  error: WsRpcError,
+});
+const WsRemoteThreadHandoffWorkspaceRpc = Rpc.make(WS_METHODS.remoteThreadHandoffWorkspace, {
+  payload: RemoteThreadHandoffWorkspaceInput,
+  success: RemoteThreadHandoffWorkspaceResult,
+  error: WsRpcError,
+});
+
 // Keep declaration emission bounded by referencing each RPC instead of expanding every schema.
 export type WsFeatureRpc =
   | typeof WsAgentGatewayCallRpc
+  | typeof WsRemoteThreadHandoffRpc
+  | typeof WsRemoteThreadHandoffExportRpc
+  | typeof WsRemoteThreadHandoffReceiveRpc
+  | typeof WsRemoteThreadHandoffWorkspaceRpc
   | typeof WsOrchestrationDispatchCommandRpc
   | typeof WsOrchestrationSettleTurnDispatchRpc
   | typeof WsOrchestrationImportThreadRpc
@@ -2780,6 +2814,10 @@ export type WsFeatureRpc =
 // Partition construction while the explicit union bounds the exported declaration.
 const wsOrchestrationRpcGroup = RpcGroup.make(
   WsAgentGatewayCallRpc,
+  WsRemoteThreadHandoffRpc,
+  WsRemoteThreadHandoffExportRpc,
+  WsRemoteThreadHandoffReceiveRpc,
+  WsRemoteThreadHandoffWorkspaceRpc,
   WsOrchestrationDispatchCommandRpc,
   WsOrchestrationSettleTurnDispatchRpc,
   WsOrchestrationImportThreadRpc,

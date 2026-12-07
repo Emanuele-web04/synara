@@ -4181,6 +4181,18 @@ const make = Effect.gen(function* () {
         ? buildHandoffBootstrapText(thread, handoffBootstrapAvailableChars)
         : null;
     if (
+      shouldBootstrapHandoff &&
+      thread.handoff?.sourceEnvironmentId !== undefined &&
+      !handoffBootstrapText
+    ) {
+      return yield* new ProviderAdapterValidationError({
+        provider: selectedProvider as ProviderKind,
+        operation: "thread.turn.start",
+        issue:
+          "Shorten the message to leave room for the conversation handed off from the other computer.",
+      });
+    }
+    if (
       providerPromptOverheadChars > 0 &&
       withProviderThreadStatePrompts({
         interactionMode: input.interactionMode,

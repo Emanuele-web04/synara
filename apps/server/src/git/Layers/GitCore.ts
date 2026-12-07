@@ -861,6 +861,28 @@ export const collectGitOutput = Effect.fn(function* <E>(
   return { text, truncated };
 });
 
+// Keep binary Git output out of UTF-8 logs and stop the process at the disk budget.
+const spoolGitOutput = (
+  input: Pick<ExecuteGitInput, "operation" | "cwd" | "args">,
+  stream: Stream.Stream<Uint8Array, PlatformError.PlatformError>,
+  fileSystem: FileSystem.FileSystem,
+  file: NonNullable<ExecuteGitInput["stdoutFile"]>,
+) =>
+  Effect.suspend(() => {
+    let bytes = 0;
+    return stream.pipe(
+      Stream.tap((chunk) => {
+        bytes += chunk.byteLength;
+        return bytes <= file.maxBytes
+          ? Effect.void
+          : Effect.fail(new Error(`Git output exceeded ${file.maxBytes} bytes.`));
+      }),
+      Stream.run(fileSystem.sink(file.path, { flag: "wx", mode: 0o600 })),
+      Effect.mapError(toGitCommandError(input, "could not write bounded binary output.")),
+      Effect.as({ text: "", truncated: false }),
+    );
+  });
+
 export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"] }) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -921,6 +943,16 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
                   ...input.env,
                   ...trace2Monitor.env,
                 },
+                ...(input.stdin === undefined
+                  ? {}
+                  : {
+                      stdin: {
+                        stream:
+                          input.stdin instanceof Uint8Array
+                            ? Stream.make(input.stdin)
+                            : fileSystem.stream(input.stdin.file),
+                      },
+                    }),
               }),
             )
             .pipe(Effect.mapError(toGitCommandError(commandInput, "failed to spawn.")));
@@ -932,14 +964,16 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
 
           const [stdoutResult, stderrResult, exitCode] = yield* Effect.all(
             [
-              collectGitOutput(
-                commandInput,
-                child.stdout,
-                maxOutputBytes,
-                input.progress?.onStdoutLine,
-                outputMode,
-                input.progress?.stdoutLineDelimiter,
-              ),
+              input.stdoutFile
+                ? spoolGitOutput(commandInput, child.stdout, fileSystem, input.stdoutFile)
+                : collectGitOutput(
+                    commandInput,
+                    child.stdout,
+                    maxOutputBytes,
+                    input.progress?.onStdoutLine,
+                    outputMode,
+                    input.progress?.stdoutLineDelimiter,
+                  ),
               collectGitOutput(
                 commandInput,
                 child.stderr,

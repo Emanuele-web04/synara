@@ -13,6 +13,7 @@ const send = (frame) => process.stdout.write(`${JSON.stringify(frame)}\n`);
 const record = (value) =>
   fs.appendFileSync(path.join(root, "fixture-provider.jsonl"), `${JSON.stringify(value)}\n`);
 let threadId = "fixture-thread";
+let threadCwd;
 let gatewayAuthorization;
 let turnId;
 let ticker;
@@ -42,6 +43,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     });
   if (request.method.startsWith("thread/")) {
     if (request.method === "thread/start" || request.method === "thread/resume") {
+      threadCwd = request.params?.cwd;
       gatewayAuthorization =
         request.params?.config?.mcp_servers?.synara?.http_headers?.Authorization;
     }
@@ -64,8 +66,17 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       pid: process.pid,
       ...(routing ? { canvas: { workId: routing[1], pageId: routing[2] } } : {}),
     });
-    const approval = JSON.stringify(request.params?.input).includes("APPROVAL FIXTURE");
-    const remoteMcp = JSON.stringify(request.params?.input).includes("REMOTE MCP FIXTURE");
+    const approval = inputText.includes("APPROVAL FIXTURE");
+    const remoteMcp = inputText.includes("REMOTE MCP FIXTURE");
+    const handoffContinuation = inputText.includes("HANDOFF CONTINUATION FIXTURE");
+    const handoffSource = inputText.includes("HANDOFF SOURCE FIXTURE");
+    if (handoffContinuation) {
+      record({
+        kind: "handoff-continuation",
+        cwd: threadCwd,
+        hasContext: inputText.includes("<handoff_context>") && handoffSource,
+      });
+    }
     reply({ turn: { id: turnId } });
     setTimeout(() => {
       notify("turn/started", { turn: { id: turnId, status: "inProgress", items: [] } });
@@ -144,7 +155,12 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
           });
           record({ kind: "connector-gap", turnId, pid: process.pid });
         }
-        if (!fs.existsSync(path.join(root, "finish-fixture-turn"))) return;
+        if (
+          !handoffSource &&
+          !handoffContinuation &&
+          !fs.existsSync(path.join(root, "finish-fixture-turn"))
+        )
+          return;
         clearInterval(ticker);
         notify("item/agentMessage/delta", {
           itemId,

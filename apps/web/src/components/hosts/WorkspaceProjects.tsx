@@ -13,6 +13,7 @@ import {
   ArchiveIcon,
   EllipsisIcon,
   GlobeIcon,
+  HandoffIcon,
   NewThreadIcon,
   PencilIcon,
   PinIcon,
@@ -55,8 +56,11 @@ import {
 } from "../sidebarThreadRowGestures";
 import { RenameThreadDialog } from "../RenameThreadDialog";
 import { RenameDialog } from "../RenameDialog";
-import { Menu, MenuItem, MenuSeparator } from "../ui/menu";
-import { ComposerPickerMenuPopup } from "../chat/ComposerPickerMenuPopup";
+import { Menu, MenuItem, MenuSeparator, MenuSub, MenuSubTrigger } from "../ui/menu";
+import {
+  ComposerPickerMenuPopup,
+  ComposerPickerMenuSubPopup,
+} from "../chat/ComposerPickerMenuPopup";
 import { Kbd } from "../ui/kbd";
 import {
   SIDEBAR_CONTEXT_MENU_PANEL_CLASS_NAME,
@@ -87,6 +91,7 @@ import { cn, randomUUID } from "../../lib/utils";
 import { showUndoToast } from "../../lib/threadUndoToast";
 import { readNativeApi } from "../../nativeApi";
 import { useTranslation } from "~/i18n";
+import { useRemoteThreadHandoffMenu } from "./RemoteThreadHandoffDialog";
 
 type SortableProjectHandleProps = Pick<
   ReturnType<typeof useSortable>,
@@ -100,11 +105,15 @@ function WorkspaceRowMenu({
   onClose,
   items,
   children,
+  hasSubmenu = Boolean(children),
+  wide = false,
 }: {
   menu: WorkspaceMenuState | null;
   children?: ReactNode;
   onClose: () => void;
   items: readonly { label: string; icon: LucideIcon; onClick: () => void; separator?: boolean }[];
+  hasSubmenu?: boolean;
+  wide?: boolean;
 }) {
   const anchor = useMemo(() => (menu ? createClientPointMenuAnchor(menu.position) : null), [menu]);
   if (!menu || !anchor) return null;
@@ -112,7 +121,7 @@ function WorkspaceRowMenu({
   return (
     <Menu
       open
-      keepOpenOnSubmenuInteraction={Boolean(children)}
+      keepOpenOnSubmenuInteraction={hasSubmenu}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
@@ -122,7 +131,7 @@ function WorkspaceRowMenu({
         align="start"
         side="bottom"
         sideOffset={0}
-        className={SIDEBAR_CONTEXT_MENU_PANEL_CLASS_NAME}
+        className={wide ? "w-72 min-w-72" : SIDEBAR_CONTEXT_MENU_PANEL_CLASS_NAME}
       >
         {items.map((item) => (
           <span key={item.label}>
@@ -221,6 +230,8 @@ export function WorkspaceThreadActions({
   }) => ReactNode;
 }) {
   const href = useLocation({ select: (location) => location.href });
+  const { t } = useTranslation();
+  const readRemoteHandoffChoices = useRemoteThreadHandoffMenu();
   const { session, thread } = entry;
   const [menu, setMenu] = useState<WorkspaceMenuState | null>(null);
   const [renameSession, setRenameSession] = useState<WorkspaceSession | null>(null);
@@ -228,6 +239,8 @@ export function WorkspaceThreadActions({
   const online = Boolean(readAvailableWorkspaceNavigation(session)?.sidebar);
   const openMenu = (position: { x: number; y: number }) => setMenu({ position, session });
   const actionSession = menu?.session ?? session;
+  const handoffChoices = menu ? readRemoteHandoffChoices(thread, actionSession) : [];
+  const handoffLabel = t("chat:remoteHandoff_title");
   const runAction = (action: (actions: WorkspaceSidebarActions) => Promise<void> | void) => {
     void runWorkspaceSidebarAction(actionSession, action).catch(() => undefined);
   };
@@ -318,6 +331,8 @@ export function WorkspaceThreadActions({
       <WorkspaceRowMenu
         menu={menu}
         onClose={() => setMenu(null)}
+        hasSubmenu={handoffChoices.length > 1}
+        wide={handoffChoices.length > 0}
         items={[
           {
             label: "Rename chat",
@@ -341,7 +356,40 @@ export function WorkspaceThreadActions({
               ]
             : []),
         ]}
-      />
+      >
+        {handoffChoices.length > 1 ? (
+          <MenuSub keepOpenOnFocusOut>
+            <MenuSubTrigger className={SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME}>
+              <SidebarContextMenuIcon icon={HandoffIcon} />
+              <span>{handoffLabel}</span>
+            </MenuSubTrigger>
+            <ComposerPickerMenuSubPopup className="min-w-56">
+              {handoffChoices.map((choice) => (
+                <MenuItem
+                  key={choice.id}
+                  onClick={() => {
+                    setMenu(null);
+                    choice.select();
+                  }}
+                >
+                  {choice.label}
+                </MenuItem>
+              ))}
+            </ComposerPickerMenuSubPopup>
+          </MenuSub>
+        ) : handoffChoices[0] ? (
+          <MenuItem
+            className={SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME}
+            onClick={() => {
+              setMenu(null);
+              handoffChoices[0]?.select();
+            }}
+          >
+            <SidebarContextMenuIcon icon={HandoffIcon} />
+            <span>{handoffLabel}</span>
+          </MenuItem>
+        ) : null}
+      </WorkspaceRowMenu>
       <RenameThreadDialog
         open={renameSession !== null}
         currentTitle={thread.title}
