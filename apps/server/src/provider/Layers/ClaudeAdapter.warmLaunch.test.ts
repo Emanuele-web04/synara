@@ -91,12 +91,18 @@ function makeHarness(
     readonly reconnectFails?: boolean;
     /** Give every runtime a process whose exit proof the test settles by hand. */
     readonly processes?: boolean;
+    /** Hold every runtime's creation until the test calls `releaseQueries`. */
+    readonly holdQueries?: boolean;
   } = {},
 ) {
   const queries: FakeQuery[] = [];
   const revokedTokens: string[] = [];
   // One entry per exit proof requested for the prewarmed runtime's process.
   const warmExitProofs: Array<{ readonly succeed: () => void; readonly fail: () => void }> = [];
+  let releaseQueries: () => void = () => undefined;
+  const queriesReleased = new Promise<void>((resolve) => {
+    releaseQueries = resolve;
+  });
   let nextPid = WARM_PID;
   const children = new Map<number, { exitCode: number | null }>();
   let layer = makeClaudeAdapterLive({
@@ -106,7 +112,7 @@ function makeHarness(
       query.reconnectFails = options.reconnectFails === true;
       queries.push(query);
       if (options.processes) input.options.spawnClaudeCodeProcess?.({} as never);
-      return query;
+      return options.holdQueries ? queriesReleased.then(() => query) : query;
     },
     ...(options.processes
       ? {
@@ -178,7 +184,7 @@ function makeHarness(
     const warm = children.get(WARM_PID);
     if (warm) warm.exitCode = 0;
   });
-  return { layer, queries, revokedTokens, warmExitProofs, releaseWarmExit };
+  return { layer, queries, revokedTokens, warmExitProofs, releaseWarmExit, releaseQueries };
 }
 
 const prewarm = (adapter: ClaudeAdapterShape, input: StartInput) => {
@@ -455,6 +461,27 @@ describe("ClaudeAdapterLive draft warm slot", () => {
       yield* adapter.stopAll();
       assert.equal(harness.warmExitProofs.length, 2);
     }).pipe(Effect.ensuring(harness.releaseWarmExit), Effect.provide(harness.layer));
+  });
+
+  it.effect("keeps a runtime owned when its prewarm request is cancelled mid-launch", () => {
+    const harness = makeHarness({ holdQueries: true });
+    return Effect.gen(function* () {
+      const adapter = yield* ClaudeAdapter;
+      const prewarming = yield* prewarm(adapter, startInput(DRAFT)).pipe(Effect.forkChild);
+      yield* settleMicrotasks;
+      assert.equal(harness.queries.length, 1);
+
+      // The socket drops while the CLI is still starting.
+      const cancelling = yield* Fiber.interrupt(prewarming).pipe(Effect.forkChild);
+      yield* settleMicrotasks;
+      harness.releaseQueries();
+      yield* Fiber.join(cancelling);
+
+      // The runtime exists, so something has to own it: the slot does, and stopAll closes it.
+      assert.equal(harness.queries[0]?.closeCalls, 0);
+      yield* adapter.stopAll();
+      assert.equal(harness.queries[0]?.closeCalls, 1);
+    }).pipe(Effect.ensuring(Effect.sync(harness.releaseQueries)), Effect.provide(harness.layer));
   });
 
   it.effect("revokes the gateway credential of a reaped runtime", () => {

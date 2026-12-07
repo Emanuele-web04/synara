@@ -7479,21 +7479,28 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             yield* armWarmLaunchReaper(current);
             return false;
           }
-          // The replaced launch is closed here and its exit proven in the background,
-          // so a send right after a model or draft switch is not held behind it.
-          yield* retireWarmLaunch();
-          const launch = yield* launchClaudeSession(input);
-          // Another draft may have filled the slot while this one spawned.
-          yield* retireWarmLaunch();
-          const slot: ClaudeWarmLaunch = {
-            threadId: input.threadId,
-            key,
-            launch,
-            reaper: undefined,
-          };
-          warmLaunch = slot;
-          yield* armWarmLaunchReaper(slot);
-          return true;
+          // Not interruptible from the spawn to the slot: a cancelled request (a dropped
+          // socket) would otherwise leave a CLI that nothing owns. It lands in the slot
+          // and is released or reaped like any other.
+          return yield* Effect.uninterruptible(
+            Effect.gen(function* () {
+              // The replaced launch is closed here and its exit proven in the background,
+              // so a send right after a model or draft switch is not held behind it.
+              yield* retireWarmLaunch();
+              const launch = yield* launchClaudeSession(input);
+              // Another draft may have filled the slot while this one spawned.
+              yield* retireWarmLaunch();
+              const slot: ClaudeWarmLaunch = {
+                threadId: input.threadId,
+                key,
+                launch,
+                reaper: undefined,
+              };
+              warmLaunch = slot;
+              yield* armWarmLaunchReaper(slot);
+              return true;
+            }),
+          );
         }),
       );
 
