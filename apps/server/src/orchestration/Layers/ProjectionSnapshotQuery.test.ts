@@ -12,6 +12,7 @@ import {
   type PendingClaudeCacheReview,
 } from "@synara/contracts";
 import { derivePendingThreadRequestIds } from "@synara/shared/threadSummary";
+import { appendBrowserAnnotationsToPrompt } from "@synara/shared/browserAnnotationPrompt";
 import { assert, it } from "@effect/vitest";
 import { Effect, Layer, Option } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
@@ -135,6 +136,71 @@ const projectionSnapshotLayer = it.layer(
 );
 
 projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
+  it.effect("only exports complete settled and portable text for another computer", () =>
+    Effect.gen(function* () {
+      const query = yield* ProjectionSnapshotQuery;
+      const sql = yield* SqlClient.SqlClient;
+      const threadId = asThreadId("handoff-source");
+      const messageId = asMessageId("handoff-message");
+      const now = "2026-10-13T10:00:00.000Z";
+      const prose = "A prompt referring to the literal text <browser_annotations>. 🦊";
+      yield* sql`INSERT INTO projection_projects
+        (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+        VALUES ('handoff-project', 'Handoff', '/tmp/handoff-source', '[]', ${now}, ${now})`;
+      yield* sql`INSERT INTO projection_threads
+        (thread_id, project_id, title, model_selection_json, created_at, updated_at)
+        VALUES (${threadId}, 'handoff-project', 'Handoff source',
+          '{"provider":"codex","model":"gpt-5"}', ${now}, ${now})`;
+      yield* sql`INSERT INTO projection_thread_messages
+        (message_id, thread_id, role, text, is_streaming, created_at, updated_at)
+        VALUES (${messageId}, ${threadId}, 'user', ${prose}, 0, ${now}, ${now})`;
+
+      const read = query.readThreadForRemoteHandoff(threadId);
+      const settled = yield* read;
+      assert.equal(settled.status, "ready");
+      if (settled.status === "ready")
+        assert.deepEqual(
+          settled.transcript.messages.map(({ text }) => text),
+          [prose],
+        );
+
+      // The command can be durable before its provider has assigned a turn ID.
+      yield* sql`INSERT INTO projection_turns
+        (thread_id, pending_message_id, state, requested_at, checkpoint_status, checkpoint_files_json)
+        VALUES (${threadId}, ${messageId}, 'pending', ${now}, 'missing', '[]')`;
+      assert.equal((yield* read).status, "busy");
+      yield* sql`DELETE FROM projection_turns WHERE thread_id = ${threadId}`;
+
+      const annotated = appendBrowserAnnotationsToPrompt(
+        prose,
+        [
+          {
+            id: "annotation-id",
+            ordinal: 1,
+            tabId: "source-tab",
+            source: { url: "https://example.test/docs", pageTitle: "Docs" },
+            selector: "#header",
+            tagName: "h1",
+            role: null,
+            name: null,
+            text: "Selected text",
+            fingerprint: "capture-fingerprint",
+            comment: null,
+            capturedAt: now,
+          },
+        ],
+        messageId,
+      );
+      yield* sql`UPDATE projection_thread_messages SET text = ${annotated}
+        WHERE thread_id = ${threadId} AND message_id = ${messageId}`;
+      assert.equal((yield* read).status, "unsupported");
+
+      yield* sql`UPDATE projection_thread_messages SET text = ${"🦊".repeat(140_000)}
+        WHERE thread_id = ${threadId} AND message_id = ${messageId}`;
+      assert.equal((yield* read).status, "oversized");
+    }),
+  );
+
   it.effect(
     "recovers persisted human turn bindings without requiring a visible resume message",
     () =>

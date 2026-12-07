@@ -44,6 +44,7 @@ import {
   DEVICE_WS_METHODS,
   ORCHESTRATION_WS_METHODS,
   ORCHESTRATION_STREAM_OVERFLOW_CODE,
+  REMOTE_THREAD_HANDOFF_COMMAND_PREFIX,
   ThreadId,
   WS_BOOTSTRAP_METHOD,
   WS_BOOTSTRAP_PATH,
@@ -89,6 +90,7 @@ import {
   Option,
   Path,
   Queue,
+  Schedule,
   Schema,
   Scope,
   Stream,
@@ -224,6 +226,8 @@ import {
   makeDispatchCommandNormalizer,
   withoutRemoteResumeComputerGrant,
 } from "./orchestration/dispatchCommandNormalization";
+import { makeRemoteThreadHandoffHandlers } from "./orchestration/remoteThreadHandoff";
+import { OrchestrationCommandReceiptRepository } from "./persistence/Services/OrchestrationCommandReceipts";
 import { sanitizeOrchestrationEventProviderOptions } from "./orchestration/providerOptionsSecurity";
 import { prepareQuitResume } from "./orchestration/quitResume";
 import { makeImportThreadHandler } from "./orchestration/importThreadRoute";
@@ -1470,6 +1474,32 @@ const makeWsRpcHandlersLayer = () =>
         readBinding: readRemoteAccountBinding,
         remoteEntitlement: () => accountSession.remoteEntitlement(),
       });
+      const threadHandoff = makeRemoteThreadHandoffHandlers({
+        environment: serverEnvironment,
+        registry: hostConnectionRegistry,
+        projection: projectionReadModelQuery,
+        receipts: yield* OrchestrationCommandReceiptRepository,
+        discovery: providerDiscoveryService,
+        settings: serverSettings,
+        fileSystem,
+        git,
+        stateDir: config.stateDir,
+        worktreesDir: config.worktreesDir,
+        awaitReady: runtimeStartup.awaitCommandReady,
+        readAccountBinding: readRemoteAccountBinding,
+        isPairedHost: async (environmentId, hostId) => {
+          if (sshHosts.isSshHost(hostId)) {
+            return (await sshHosts.listPaired()).some(
+              (pairing) => pairing.hostId === hostId && pairing.environmentId === environmentId,
+            );
+          }
+          const binding = await readRemoteAccountBinding();
+          if (!binding) return false;
+          const row = await Effect.runPromise(hostTrust.get(binding, environmentId));
+          return Boolean(row?.pairedAt && row.hostId === hostId);
+        },
+        dispatch: dispatchOrchestrationCommand,
+      });
       const hostConnections = makeHostConnectionsPort({
         accountSession,
         registry: hostConnectionRegistry,
@@ -1538,6 +1568,16 @@ const makeWsRpcHandlersLayer = () =>
       if (!remoteConnectionsUnavailableReason(config.stateDir)) {
         const stopConnections = superviseHostConnections(hostConnections, hostConnectionRegistry);
         yield* Effect.addFinalizer(() => Effect.sync(stopConnections));
+        yield* runtimeStartup.awaitCommandReady.pipe(
+          Effect.andThen(
+            threadHandoff.reapWorkspace.pipe(
+              Effect.ignore,
+              Effect.repeat(Schedule.spaced("10 minutes")),
+            ),
+          ),
+          Effect.ignore,
+          Effect.forkScoped,
+        );
       }
       const hostsRpcHandlers = makeHostsRpcHandlers({
         remoteAccess: makeRemoteAccessManagement({
@@ -1686,6 +1726,14 @@ const makeWsRpcHandlersLayer = () =>
       });
 
       return AdmittedWsFeatureRpcGroup.of({
+        [WS_METHODS.remoteThreadHandoff]: (request) =>
+          rpcEffect(threadHandoff.handoff(request), "Conversation handoff failed."),
+        [WS_METHODS.remoteThreadHandoffExport]: (request) =>
+          rpcEffect(threadHandoff.exportToPeer(request), "Conversation handoff export failed."),
+        [WS_METHODS.remoteThreadHandoffReceive]: (request) =>
+          rpcEffect(threadHandoff.receiveFromPeer(request), "Conversation handoff import failed."),
+        [WS_METHODS.remoteThreadHandoffWorkspace]: (request) =>
+          rpcEffect(threadHandoff.workspaceFromPeer(request), "Workspace handoff failed."),
         [WS_METHODS.agentGatewayCall]: (call) =>
           rpcEffect(
             Effect.gen(function* () {
@@ -1702,6 +1750,10 @@ const makeWsRpcHandlersLayer = () =>
         [ORCHESTRATION_WS_METHODS.settleTurnDispatch]: ({ command }) =>
           rpcEffect(
             Effect.gen(function* () {
+              if (command.commandId.startsWith(REMOTE_THREAD_HANDOFF_COMMAND_PREFIX))
+                return yield* new WsRpcError({
+                  message: "This command ID is reserved by the server.",
+                });
               const { command: normalizedCommand } = yield* normalizeDispatchCommand({ command });
               const attachmentPrincipal = yield* CurrentManagedAttachmentPrincipal;
               return yield* runtimeStartup
@@ -1723,6 +1775,16 @@ const makeWsRpcHandlersLayer = () =>
         [ORCHESTRATION_WS_METHODS.dispatchCommand]: (command) =>
           rpcEffect(
             Effect.gen(function* () {
+              // Only the authenticated receiver may assign cross-computer provenance or receipts.
+              if (
+                command.commandId.startsWith(REMOTE_THREAD_HANDOFF_COMMAND_PREFIX) ||
+                (command.type === "thread.meta.update" &&
+                  command.handoff?.sourceEnvironmentId !== undefined)
+              )
+                return yield* new WsRpcError({
+                  message:
+                    "Cross-computer handoff metadata and command IDs are reserved by the server.",
+                });
               const principal = yield* CurrentManagedAttachmentPrincipal;
               if (
                 principal.ownerId.startsWith("remote-device:") &&

@@ -2,12 +2,15 @@ import fs from "node:fs/promises";
 import WebSocket from "ws";
 import {
   RemoteAccessResult,
+  REMOTE_THREAD_HANDOFF_CAPABILITY,
+  RemoteThreadHandoffResult,
   WsBootstrapNegotiateResult,
   WS_METHODS,
   WS_NEGOTIATE_HTTP_PATH,
   WS_NEGOTIATE_QUERY,
   WS_COMPATIBILITY_QUERY,
   type RemoteAccessRequest,
+  type RemoteThreadHandoffInput,
 } from "@synara/contracts";
 import { controllerProtocol } from "../hostConnections/dialer";
 import { Schema } from "effect";
@@ -16,10 +19,17 @@ import { isLoopbackHost } from "../startupAccess";
 
 /** Same owner RPC as Settings, reached only through a verified local runtime.
  * No database side door, mutation replay, or cloud-mediated approval. */
-export async function requestLocalRemoteAccess(
+async function requestLocalOwnerRpc<A>(
   baseDir: string,
-  request: RemoteAccessRequest,
-): Promise<RemoteAccessResult> {
+  input: {
+    readonly method: string;
+    readonly payload: unknown;
+    readonly decode: (value: unknown) => A;
+    readonly timeoutMs: number;
+    readonly refusal: string;
+    readonly capability?: string;
+  },
+): Promise<A> {
   const runtime = discoverServerRuntime(baseDir);
   const url = new URL(runtime.state.origin);
   if (!isLoopbackHost(url.hostname))
@@ -36,6 +46,7 @@ export async function requestLocalRemoteAccess(
   });
   for (const capability of controllerProtocol.requiredCapabilities)
     query.append(WS_NEGOTIATE_QUERY.requiredCapability, capability);
+  if (input.capability) query.append(WS_NEGOTIATE_QUERY.requiredCapability, input.capability);
   url.search = query.toString();
   const response = await fetch(url, { signal: AbortSignal.timeout(5000), redirect: "error" });
   if (!response.ok) throw new Error("The running server is incompatible with this CLI.");
@@ -58,7 +69,7 @@ export async function requestLocalRemoteAccess(
       handshakeTimeout: 10_000,
     });
     let settled = false;
-    const finish = (error?: Error, value?: RemoteAccessResult) => {
+    const finish = (error?: Error, value?: A) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -67,8 +78,9 @@ export async function requestLocalRemoteAccess(
       else resolve(value!);
     };
     const timer = setTimeout(
-      () => finish(new Error("Remote management timed out. Check the host state before retrying.")),
-      30_000,
+      () =>
+        finish(new Error("The local owner interface timed out before confirming the operation.")),
+      input.timeoutMs,
     );
     socket.on("error", () => finish(new Error("Could not connect to the local owner interface.")));
     socket.on("close", () =>
@@ -79,8 +91,8 @@ export async function requestLocalRemoteAccess(
         JSON.stringify({
           _tag: "Request",
           id: "1",
-          tag: WS_METHODS.hostsRemoteAccess,
-          payload: { request },
+          tag: input.method,
+          payload: input.payload,
           headers: [],
         }),
       ),
@@ -90,19 +102,42 @@ export async function requestLocalRemoteAccess(
         const frame = JSON.parse(data.toString());
         if (frame._tag !== "Exit" || String(frame.requestId) !== "1") return;
         if (frame.exit?._tag !== "Success") {
-          // Do not print a raw RPC cause: it may contain invitation material.
-          finish(
-            new Error(
-              "Remote management was refused. Check owner access, the runtime capability and the pending invitation in Settings.",
-            ),
-          );
+          // Handoff handlers return user-facing messages. Trust management keeps
+          // its opaque refusal because its causes can contain invitation material.
+          const failure =
+            input.method === WS_METHODS.remoteThreadHandoff && Array.isArray(frame.exit?.cause)
+              ? frame.exit.cause.find((entry: { _tag?: unknown }) => entry._tag === "Fail")?.error
+              : undefined;
+          finish(new Error(typeof failure?.message === "string" ? failure.message : input.refusal));
           return;
         }
-        finish(undefined, Schema.decodeUnknownSync(RemoteAccessResult)(frame.exit.value));
+        finish(undefined, input.decode(frame.exit.value));
       } catch {
         finish(new Error("The local server returned an invalid remote management response."));
       }
     });
+  });
+}
+
+export function requestLocalRemoteAccess(baseDir: string, request: RemoteAccessRequest) {
+  return requestLocalOwnerRpc(baseDir, {
+    method: WS_METHODS.hostsRemoteAccess,
+    payload: { request },
+    decode: Schema.decodeUnknownSync(RemoteAccessResult),
+    timeoutMs: 30_000,
+    refusal:
+      "Remote management was refused. Check owner access, the runtime capability and the pending invitation in Settings.",
+  });
+}
+
+export function requestLocalThreadHandoff(baseDir: string, request: RemoteThreadHandoffInput) {
+  return requestLocalOwnerRpc(baseDir, {
+    method: WS_METHODS.remoteThreadHandoff,
+    payload: request,
+    decode: Schema.decodeUnknownSync(RemoteThreadHandoffResult),
+    timeoutMs: 310_000,
+    refusal: "Conversation handoff was refused. Check owner access and server compatibility.",
+    capability: REMOTE_THREAD_HANDOFF_CAPABILITY,
   });
 }
 

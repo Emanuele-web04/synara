@@ -140,6 +140,52 @@ synara --home-dir /path/to/isolated-home remote reject --invite-id INVITE_ID
 
 The invitation file is created exclusively with mode `0600`; its secret is not printed. If a response is lost, inspect the host state before retrying. An existing invitation file is never overwritten. Where the loopback server requires a bootstrap token, use its existing `SYNARA_AUTH_TOKEN` environment configuration.
 
+## Continue a settled conversation and Git workspace on another computer
+
+Open the settled chat's menu, choose **Continue on another computer**, and select an existing
+destination project. The controller needs a verified connection to each computer involved.
+Choose **Open destination chat** after the destination confirms the transfer.
+
+The owner CLI performs the same operation through the controller's configured home directory.
+Use the environment IDs from
+`synara_list_connections` and the project and chat IDs from `synara_list_projects` and
+`synara_list_threads` scoped to those environments. The CLI reports the new chat's environment,
+project and thread IDs.
+
+```sh
+synara --home-dir /path/to/controller-home remote handoff \
+  --source-environment SOURCE_ENVIRONMENT_ID \
+  --source-thread SOURCE_THREAD_ID \
+  --destination-environment DESTINATION_ENVIRONMENT_ID \
+  --destination-project DESTINATION_PROJECT_ID
+```
+
+The destination uses its project's configured model. Pass `--provider PROVIDER --model MODEL`
+when choosing an explicit destination model, and add `--instance INSTANCE_ID` for a configured
+non-default provider instance. Both runtimes must support conversation handoff. The source and
+destination can each be the controller or a connected computer, and must be different.
+
+The source chat and checkout stay in place. Synara installs the source commits and the staged,
+unstaged, and nonignored untracked changes in a new isolated worktree on the destination. It
+preserves file bytes, executable bits, deletions, and the staging boundary. The destination's
+primary checkout remains intact even when it has separate local changes. The destination offers
+up to 64 recent commits so the source can identify a common Git ancestor. Git packs can be up to
+32 MiB, with up to 50,000 paths and 512 MiB of file content per snapshot tree. Symlinks,
+submodules, unresolved conflicts, and sparse or partial checkouts can block a transfer.
+Ignored untracked files stay on their owner.
+
+The copied conversation retains its supported text history. Its next prompt starts a fresh
+approval-required provider session with bounded prior context. Finish the current turn and
+resolve pending interactions before copying. Attachments, host-bound browser/terminal/file
+selections, provider-history imports and transcripts over 1,000 messages or 512 KiB are refused.
+Pass `--conversation-only` if you want to copy the transcript without creating a worktree.
+
+The CLI prints a UUID before sending. If confirmation is lost, repeat the same command with
+`--operation-id UUID`. The chat dialog keeps the operation ID while you retry. Interrupted
+workspace transfers can resume from the destination's staged bytes. A committed receipt can
+return the original result even after the source changes or disappears. Keep the same controller,
+pairing and arguments when retrying.
+
 ## Linked projects
 
 “Linked projects” in the host menu opens a controller-origin catalog. Its storage key includes the verified controller EnvironmentId and account authority/user/organization. Opening the catalog records a project-only snapshot of its owning environment; its other entries remain cached metadata. The combined sidebar receives live summaries from every connected workspace. The optional grouping catalog retains its separate snapshot-based behavior.
@@ -196,7 +242,8 @@ capabilities remain denied. Frames stay mounted while another host's chat is vis
 removes remote summaries and frames even if recovery storage is unavailable.
 
 The combined sidebar supports opening existing chats and creating chats in a selected remote
-project. Cross-host split panes and moving an existing chat between computers are not implemented.
+project. The chat menu and owner CLI can copy a settled conversation and Git workspace to
+another computer.
 A frame retains one environment's UI and caches, so memory use grows with connected workspaces;
 large host counts and file-backed Electron behavior need separate qualification.
 

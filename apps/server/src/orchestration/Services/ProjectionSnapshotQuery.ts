@@ -21,6 +21,7 @@ import type {
   EventId,
   ProjectId,
   ProjectKind,
+  RemoteThreadHandoffTranscript,
   SpaceId,
   ThreadId,
   ThreadEnvironmentMode,
@@ -45,6 +46,10 @@ export interface OrchestrationThreadMentionContext {
    */
   readonly totalMessageCount: number;
 }
+
+export type ProjectionThreadHandoffRead =
+  | { readonly status: "ready"; readonly transcript: Omit<RemoteThreadHandoffTranscript, "source"> }
+  | { readonly status: "missing" | "busy" | "empty" | "unsupported" | "oversized" };
 
 /**
  * A full thread detail without its activity timeline. The field is removed at
@@ -442,6 +447,11 @@ export interface ProjectionSnapshotQueryShape {
   readonly getThreadDetailForExportById: (
     threadId: ThreadId,
   ) => Effect.Effect<Option.Option<OrchestrationThread>, ProjectionRepositoryError>;
+
+  /** Read an entire portable transcript with its settlement checks in the same SQL snapshot. */
+  readonly readThreadForRemoteHandoff: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ProjectionThreadHandoffRead, ProjectionRepositoryError>;
 
   /**
    * Read a single active thread detail snapshot and its projection cursor in one transaction.
