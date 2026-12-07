@@ -1,11 +1,15 @@
 import { Effect, Option, Schema, SchemaIssue, SchemaTransformation, Struct } from "effect";
 import {
+  FindProjectImportSessionsInput,
+  FindProjectImportSessionsResult,
   LoadProjectImportHistoryInput,
   LoadProjectImportHistoryResult,
   ImportProjectInput,
   ImportProjectResult,
   ListProjectImportsInput,
-  ListProjectImportsResult,
+  ListProjectImportsWireResult,
+  ListProjectImportThreadsInput,
+  ListProjectImportThreadsResult,
 } from "./projectImport";
 import {
   AntigravityModelOptions,
@@ -61,6 +65,8 @@ export const ORCHESTRATION_WS_METHODS = {
   settleTurnDispatch: "orchestration.settleTurnDispatch",
   importThread: "orchestration.importThread",
   listProjectImports: "orchestration.listProjectImports",
+  listProjectImportThreads: "orchestration.listProjectImportThreads",
+  findProjectImportSessions: "orchestration.findProjectImportSessions",
   importProject: "orchestration.importProject",
   loadProjectImportHistory: "orchestration.loadProjectImportHistory",
   regenerateThreadTitle: "orchestration.regenerateThreadTitle",
@@ -909,12 +915,31 @@ export const OrchestrationThreadActivityTone = Schema.Literals([
 ]);
 export type OrchestrationThreadActivityTone = typeof OrchestrationThreadActivityTone.Type;
 
+// Activity payloads arrive via JSON.parse (SQLite payload_json and WebSocket JSON
+// RPC frames), where nested JSON validity is already guaranteed by the parser.
+// Validating the top-level value in O(1) instead of recursively walking every
+// nested node via Schema.Json avoids ~15–20 ms of redundant traversal per large
+// thread snapshot while keeping the exact Schema.Json type and wire codec.
+const ActivityPayloadJson: Schema.Codec<Schema.Json, Schema.Json> = Schema.declare(
+  (input): input is Schema.Json =>
+    input === null ||
+    typeof input === "string" ||
+    typeof input === "boolean" ||
+    (typeof input === "number" && Number.isFinite(input)) ||
+    typeof input === "object",
+  {
+    identifier: "ActivityPayloadJson",
+    toCodecJson: () => Schema.link<Schema.Json>()(Schema.Any, SchemaTransformation.passthrough()),
+    toJsonSchema: () => ({}),
+  },
+);
+
 export const OrchestrationThreadActivity = Schema.Struct({
   id: EventId,
   tone: OrchestrationThreadActivityTone,
   kind: TrimmedNonEmptyString,
   summary: TrimmedNonEmptyString,
-  payload: Schema.Json,
+  payload: ActivityPayloadJson,
   turnId: Schema.NullOr(TurnId),
   /** Provider runtime sequence, or the orchestration event sequence when `sequenceSource` says so. */
   sequence: Schema.optional(NonNegativeInt),
@@ -1635,7 +1660,11 @@ const ThreadForkCreateCommand = Schema.Struct({
   sidechatSourceThreadId: SidechatSourceThreadId,
   /** Fork from a specific turn: the source message the imported transcript ends at. */
   throughMessageId: Schema.optional(MessageId),
-  importedMessages: Schema.Array(ThreadHandoffImportedMessage),
+  /** Side chats can copy the complete stored transcript without uploading it over RPC. */
+  importedMessages: Schema.Union([
+    Schema.Array(ThreadHandoffImportedMessage),
+    Schema.Literal("source-thread"),
+  ]),
   createdAt: IsoDateTime,
 });
 
@@ -3487,7 +3516,15 @@ export const OrchestrationRpcSchemas = {
     input: OrchestrationImportThreadInput,
     output: OrchestrationImportThreadResult,
   },
-  listProjectImports: { input: ListProjectImportsInput, output: ListProjectImportsResult },
+  listProjectImports: { input: ListProjectImportsInput, output: ListProjectImportsWireResult },
+  listProjectImportThreads: {
+    input: ListProjectImportThreadsInput,
+    output: ListProjectImportThreadsResult,
+  },
+  findProjectImportSessions: {
+    input: FindProjectImportSessionsInput,
+    output: FindProjectImportSessionsResult,
+  },
   importProject: { input: ImportProjectInput, output: ImportProjectResult },
   loadProjectImportHistory: {
     input: LoadProjectImportHistoryInput,

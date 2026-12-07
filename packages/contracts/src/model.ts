@@ -493,6 +493,7 @@ const DROID_CORE_HIGH_ONLY_CAPABILITIES: ModelCapabilities = {
 const CLAUDE_AUTO_COMPACT_WINDOWS: readonly ContextWindowOption[] = [
   { value: "auto", label: "Auto (Claude Code)", isDefault: true },
   { value: "200k", label: "200k" },
+  { value: "400k", label: "400k" },
   { value: "1m", label: "1M" },
 ];
 

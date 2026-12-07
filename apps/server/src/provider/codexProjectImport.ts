@@ -5,7 +5,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 
-import { resolveBaseCodexHomePath } from "../codexHomePaths";
+import { resolveBaseCodexHomePath, withoutInheritedCodexImportHome } from "../codexHomePaths";
 import type {
   NativeImportProject,
   NativeImportSession,
@@ -16,11 +16,17 @@ type Row = Record<string, unknown>;
 interface CodexProjectImportInput {
   homePath?: string;
   env?: NodeJS.ProcessEnv;
+  /** Read only these threads (projects are still read whole). */
+  threadIds?: ReadonlyArray<string>;
+  /** Read only the newest threads; a larger store sets `truncated`. */
+  limit?: number;
 }
 
+type SqlValue = string | number;
+
 interface ReadonlyDatabase {
-  prepare?: (sql: string) => { all: () => ReadonlyArray<Row> };
-  query?: (sql: string) => { all: () => ReadonlyArray<Row> };
+  prepare?: (sql: string) => { all: (...params: SqlValue[]) => ReadonlyArray<Row> };
+  query?: (sql: string) => { all: (...params: SqlValue[]) => ReadonlyArray<Row> };
   exec: (sql: string) => unknown;
   close: () => unknown;
 }
@@ -62,7 +68,10 @@ export async function resolveCodexProjectImportHome(
   input: CodexProjectImportInput = {},
 ): Promise<string> {
   const home = await realpathIfPresent(
-    resolveBaseCodexHomePath(input.env ?? process.env, input.homePath),
+    resolveBaseCodexHomePath(
+      withoutInheritedCodexImportHome(input.env ?? process.env),
+      input.homePath,
+    ),
   );
   try {
     // Synara's overlay links this file to the original home. Keep one provenance identity.
@@ -116,11 +125,15 @@ async function openDatabase(dbPath: string): Promise<ReadonlyDatabase> {
   return new DatabaseSync(dbPath, { readOnly: true }) as unknown as ReadonlyDatabase;
 }
 
-function rows(database: ReadonlyDatabase, sql: string): ReadonlyArray<Row> {
+function rows(
+  database: ReadonlyDatabase,
+  sql: string,
+  params: ReadonlyArray<SqlValue> = [],
+): ReadonlyArray<Row> {
   const statement = database.prepare?.(sql) ?? database.query?.(sql);
   if (!statement)
     throw new CodexProjectImportError("unsupported", "Codex SQLite reader is unavailable.");
-  return statement.all();
+  return statement.all(...params);
 }
 
 function requireColumns(
@@ -220,7 +233,8 @@ function readDatabaseSessions(
   state: Row,
   legacyIds: Map<string, string>,
   projects: ReadonlyArray<NativeImportProject>,
-): NativeImportSession[] {
+  filter: Pick<CodexProjectImportInput, "threadIds" | "limit">,
+): { sessions: NativeImportSession[]; truncated: boolean } {
   const columns = requireColumns(database, "threads", [
     "id",
     "cwd",
@@ -242,6 +256,7 @@ function readDatabaseSessions(
     "archived",
     "thread_source",
     "parent_thread_id",
+    "rollout_path",
   ].filter((column) => columns.has(column));
   const children = new Set(
     tables.has("thread_spawn_edges")
@@ -255,9 +270,23 @@ function readDatabaseSessions(
   const projectless = new Set(
     Array.isArray(state["projectless-thread-ids"]) ? state["projectless-thread-ids"] : [],
   );
-  return rows(database, `SELECT ${selected.join(", ")} FROM threads`).flatMap((row) => {
+  const threadIds = filter.threadIds ?? [];
+  const where =
+    filter.threadIds !== undefined
+      ? ` WHERE id IN (${threadIds.map(() => "?").join(", ") || "NULL"})`
+      : "";
+  const limit =
+    filter.limit !== undefined ? ` LIMIT ${Math.max(0, Math.floor(filter.limit)) + 1}` : "";
+  const found = rows(
+    database,
+    `SELECT ${selected.join(", ")} FROM threads${where}${limit ? ` ORDER BY updated_at DESC, id${limit}` : ""}`,
+    threadIds,
+  );
+  const truncated = filter.limit !== undefined && found.length > filter.limit;
+  const sessions = (truncated ? found.slice(0, filter.limit) : found).flatMap((row) => {
     const id = text(row.id);
     const cwd = text(row.cwd);
+    const rolloutPath = text(row.rollout_path);
     if (!id || !cwd || isInternalThread(row, children)) return [];
     const assignment = object(assignments[id]);
     const legacyId =
@@ -274,9 +303,11 @@ function readDatabaseSessions(
         createdAt: timestamp(row.created_at_ms, row.created_at),
         updatedAt: timestamp(row.updated_at_ms, row.updated_at),
         archived: row.archived === 1 || row.archived === true,
+        ...(rolloutPath ? { rolloutPath } : {}),
       },
     ];
   });
+  return { sessions, truncated };
 }
 
 export async function discoverCodexProjects(
@@ -284,10 +315,10 @@ export async function discoverCodexProjects(
 ): Promise<NativeProjectImportCatalog> {
   let database: ReadonlyDatabase | undefined;
   try {
-    const env = input.env ?? process.env;
+    const env = withoutInheritedCodexImportHome(input.env ?? process.env);
     const configuredHome = path.resolve(resolveBaseCodexHomePath(env, input.homePath));
     const home = await realpathIfPresent(configuredHome);
-    const sourceHome = await resolveCodexProjectImportHome(input);
+    const sourceHome = await resolveCodexProjectImportHome({ ...input, env });
     const state = await readDesktopState(home);
     const sqliteHome = await realpathIfPresent(env.CODEX_SQLITE_HOME?.trim() || sourceHome);
     const dbPath = await findStateDatabase(sqliteHome);
@@ -306,10 +337,10 @@ export async function discoverCodexProjects(
       state,
       [sourceHome, home, configuredHome, sqliteHome],
     );
-    const sessions = database
-      ? readDatabaseSessions(database, tables, state, legacyIds, projects)
-      : [];
-    return { sourceHome, projects, sessions };
+    const { sessions, truncated } = database
+      ? readDatabaseSessions(database, tables, state, legacyIds, projects, input)
+      : { sessions: [], truncated: false };
+    return { sourceHome, projects, sessions, ...(truncated ? { truncated } : {}) };
   } catch (error) {
     if (error instanceof CodexProjectImportError) throw error;
     throw new CodexProjectImportError(

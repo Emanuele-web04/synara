@@ -26,6 +26,17 @@ import { canvasQueryKey, canvasTurnActivityQueryKey, runCanvasWrite } from "./ca
 /** Restore names the frames it puts back while the list stays readable. */
 const MAX_NAMED_FRAMES = 3;
 
+/** One conjunction list formatter per locale, built on first use and reused across renders. */
+const conjunctionListFormats = new Map<string, Intl.ListFormat>();
+function conjunctionListFormat(locale: string): Intl.ListFormat {
+  let format = conjunctionListFormats.get(locale);
+  if (!format) {
+    format = new Intl.ListFormat(locale, { type: "conjunction" });
+    conjunctionListFormats.set(locale, format);
+  }
+  return format;
+}
+
 /**
  * One card per agent turn and canvas: the frames it touched on the canvas backdrop, Open
  * (beside this chat) and Restore (put the frames back as they were before this turn). While the
@@ -97,7 +108,7 @@ export function CanvasTurnCard({
     changedFrames.length > 0 && changedFrames.length <= MAX_NAMED_FRAMES
       ? t("workspace:canvasRestoreTurnDetail", {
           count: changedFrames.length,
-          frames: new Intl.ListFormat(formatLocale, { type: "conjunction" }).format(
+          frames: conjunctionListFormat(formatLocale).format(
             changedFrames.map((item) => item.title),
           ),
         })
@@ -121,9 +132,9 @@ export function CanvasTurnCard({
         title: t("workspace:canvasOperationFailed"),
         description: cause instanceof Error ? cause.message : undefined,
       });
-    } finally {
-      setRestoring(false);
     }
+    // Reached on success and failure alike (no `finally`: React Compiler cannot lower one).
+    setRestoring(false);
   };
   return (
     <div

@@ -116,9 +116,13 @@ export function useSidechatDockPanePruning(input: {
       return;
     }
 
+    const panesById = new Map<string, (typeof dockState.panes)[number]>();
+    for (const candidate of dockState.panes) {
+      if (!panesById.has(candidate.id)) panesById.set(candidate.id, candidate);
+    }
     const timerIds: number[] = [];
     for (const paneId of missingPaneIds) {
-      const pane = dockState.panes.find((candidate) => candidate.id === paneId);
+      const pane = panesById.get(paneId);
       const remainingGraceMs = pane?.threadId ? sidechatPaneRetentionRemainingMs(pane.threadId) : 0;
       if (remainingGraceMs === null) {
         continue;

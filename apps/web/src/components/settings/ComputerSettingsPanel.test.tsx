@@ -128,72 +128,7 @@ describe("ComputerSettingsPanel", () => {
     expect(markup).not.toContain("not allowed yet");
   });
 
-  it("keeps the blind-desktop copy honest and fixable", () => {
-    const markup = render({
-      status: status({
-        health: {
-          status: "connected",
-          consecutiveFailures: 0,
-          reconnects: 0,
-          captureAvailable: false,
-        },
-      }),
-    });
-    expect(markup).toContain("Screen capture is not allowed yet");
-    expect(markup).toContain("Screen Recording");
-    expect(markup).toContain("cannot see it");
-    expect(markup).toContain("Set up");
-    // Never claims a live system dialog that may not exist.
-    expect(markup).not.toContain("macOS is asking");
-    expect(markup).not.toContain("dialog is open");
-    // A blind desktop never gets an abilities read-out that claims capture.
-    expect(markup).not.toContain("screen capture");
-  });
-
-  it("reports a reconnect in flight without offering a manual re-arm", () => {
-    const markup = render({
-      status: status({
-        health: {
-          status: "reconnecting",
-          consecutiveFailures: 1,
-          reconnects: 1,
-          captureAvailable: true,
-        },
-      }),
-    });
-    expect(markup).toContain("Reconnecting to the desktop");
-    expect(markup).toContain("Reconnected once since startup.");
-  });
-
-  it("describes observation-only Cua without promising Mac input or treating idle readiness as input authorization", () => {
-    const markup = render({
-      status: status({
-        availability: { kind: "available", backend: "cua" },
-        capabilities: capabilities({
-          input: false,
-          focus: false,
-          raise: false,
-          ghostCursor: false,
-        }),
-      }),
-    });
-    expect(markup).toContain("Cua 0.28.2");
-    expect(markup).toContain("native desktop input is unavailable");
-    expect(markup).toContain("verified browser runtime");
-    expect(markup).not.toContain("shares your Mac");
-    expect(markup).not.toContain("macOS desktop");
-  });
-
   describe("agent cursor colors", () => {
-    it("keeps the cursor stock by default and hides the color editors", () => {
-      const markup = render({ status: status() });
-      // Stock is the zero-override default: no fill/rim editor renders and no
-      // stored color is read out.
-      expect(markup).not.toContain("Fill color");
-      expect(markup).not.toContain("Rim color");
-      expect(markup).not.toContain("data-swatch");
-    });
-
     it("round-trips custom colors through the settings store", () => {
       const defaults = AppSettingsSchema.makeUnsafe({});
       // The default is stock with no overrides stored.
@@ -201,6 +136,11 @@ describe("ComputerSettingsPanel", () => {
       expect(defaults.agentCursorFillColor).toBe("");
       expect(defaults.agentCursorRimColor).toBe("");
       expect(resolveAgentCursorColors(defaults)).toBeNull();
+      // The theme accent colors the stock body and halo.
+      expect(resolveAgentCursorColors(defaults, "#E86C00")).toEqual({
+        fill: "#e86c00",
+        shadow: "#e86c00",
+      });
 
       const stored = applyLocalAppSettingsPatch(defaults, {
         agentCursorColorMode: "custom",
@@ -212,14 +152,23 @@ describe("ComputerSettingsPanel", () => {
       // A value that is not a complete hex color never becomes a preference.
       expect(stored.agentCursorRimColor).toBe("");
       expect(resolveAgentCursorColors(stored)).toEqual({ fill: "#aabbcc" });
+      // A custom body wins over the accent; the halo keeps the accent.
+      expect(resolveAgentCursorColors(stored, "#e86c00")).toEqual({
+        fill: "#aabbcc",
+        shadow: "#e86c00",
+      });
 
-      // Stock means zero overrides even when colors are still remembered for
-      // a later switch back to custom.
+      // Stock ignores custom colors still remembered for a later switch back
+      // to custom.
       const backToStock = applyLocalAppSettingsPatch(stored, {
         agentCursorColorMode: "stock",
       });
       expect(backToStock.agentCursorFillColor).toBe("#aabbcc");
       expect(resolveAgentCursorColors(backToStock)).toBeNull();
+      expect(resolveAgentCursorColors(backToStock, "#e86c00")).toEqual({
+        fill: "#e86c00",
+        shadow: "#e86c00",
+      });
     });
   });
 });

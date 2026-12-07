@@ -191,8 +191,9 @@ export function makeCanvasCommands(
         .map((item) => item.frameId);
       if (frameIds.length)
         await editor.run({ kind: "layout", frames: frameIds.map((id) => ({ id, remove: true })) });
+      const removedFrames = new Set(frameIds);
       for (const [frameId, ids] of layersByFrame(selection)) {
-        if (frameIds.includes(frameId)) continue;
+        if (removedFrames.has(frameId)) continue;
         await editor.run({
           kind: "edit",
           frameId,

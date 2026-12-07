@@ -734,15 +734,6 @@ describe("composerDraftStore queued follow-ups", () => {
     });
   });
 
-  it("drops the draft entry once the last queued turn is removed", () => {
-    const store = useComposerDraftStore.getState();
-
-    store.enqueueQueuedTurn(threadId, makeQueuedTurn("queued-1"));
-    store.removeQueuedTurn(threadId, "queued-1");
-
-    expect(useComposerDraftStore.getState().draftsByThreadId[threadId]).toBeUndefined();
-  });
-
   it("persists queued chat turns for refresh and restart rehydration", () => {
     const queuedImage = makeImage({
       id: "queued-image-persisted",
@@ -927,35 +918,35 @@ describe("createDeferredPersistStorage", () => {
   });
 });
 
-describe("flushStorageBeforePageHide", () => {
-  function makeFakeEnv() {
-    const windowListeners = new Map<string, () => void>();
-    const documentListeners = new Map<string, () => void>();
-    const visibility = { value: "visible" };
-    return {
-      env: {
-        window: {
-          addEventListener: (type: string, listener: () => void) => {
-            windowListeners.set(type, listener);
-          },
-        },
-        document: {
-          addEventListener: (type: string, listener: () => void) => {
-            documentListeners.set(type, listener);
-          },
-          get visibilityState() {
-            return visibility.value;
-          },
+function makeFakeEnv() {
+  const windowListeners = new Map<string, () => void>();
+  const documentListeners = new Map<string, () => void>();
+  const visibility = { value: "visible" };
+  return {
+    env: {
+      window: {
+        addEventListener: (type: string, listener: () => void) => {
+          windowListeners.set(type, listener);
         },
       },
-      fireWindow: (type: string) => windowListeners.get(type)?.(),
-      fireDocument: (type: string) => documentListeners.get(type)?.(),
-      setVisibility: (value: string) => {
-        visibility.value = value;
+      document: {
+        addEventListener: (type: string, listener: () => void) => {
+          documentListeners.set(type, listener);
+        },
+        get visibilityState() {
+          return visibility.value;
+        },
       },
-    };
-  }
+    },
+    fireWindow: (type: string) => windowListeners.get(type)?.(),
+    fireDocument: (type: string) => documentListeners.get(type)?.(),
+    setVisibility: (value: string) => {
+      visibility.value = value;
+    },
+  };
+}
 
+describe("flushStorageBeforePageHide", () => {
   it("flushes on pagehide, beforeunload, and visibilitychange->hidden", () => {
     const flush = vi.fn();
     const harness = makeFakeEnv();

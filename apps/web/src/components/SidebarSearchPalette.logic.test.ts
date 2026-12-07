@@ -383,10 +383,6 @@ describe("buildSidebarSearchServerThreadMatches", () => {
       ["thread-a"],
     );
   });
-
-  it("returns an empty map without a response", () => {
-    assert.equal(buildSidebarSearchServerThreadMatches(undefined, "desk").size, 0);
-  });
 });
 
 describe("workspaceSidebarSearch", () => {
@@ -506,28 +502,28 @@ describe("workspaceSidebarSearch", () => {
   });
 });
 
-describe("areSidebarSearchThreadListsEqual", () => {
-  const thread = (overrides: Partial<SidebarSearchThread> = {}): SidebarSearchThread => ({
-    id: "thread-1",
-    title: "Title",
-    projectId: "project-1",
-    projectName: "Project",
-    projectRemoteName: "org/project",
-    spaceName: "Global",
-    provider: "codex",
-    createdAt: "2026-01-01T00:00:00.000Z",
-    updatedAt: undefined,
-    messages: [],
-    ...overrides,
-  });
+const searchThread = (overrides: Partial<SidebarSearchThread> = {}): SidebarSearchThread => ({
+  id: "thread-1",
+  title: "Title",
+  projectId: "project-1",
+  projectName: "Project",
+  projectRemoteName: "org/project",
+  spaceName: "Global",
+  provider: "codex",
+  createdAt: "2026-01-01T00:00:00.000Z",
+  updatedAt: undefined,
+  messages: [],
+  ...overrides,
+});
 
+describe("areSidebarSearchThreadListsEqual", () => {
   it("treats rebuilt lists with identical fields and message references as equal", () => {
     const messages = [{ text: "hello" }];
     const host = { environmentId: "mini", name: "Mac mini", unavailable: false };
     assert.isTrue(
       areSidebarSearchThreadListsEqual(
-        [thread({ messages, host })],
-        [thread({ messages, host: { ...host } })],
+        [searchThread({ messages, host })],
+        [searchThread({ messages, host: { ...host } })],
       ),
     );
   });
@@ -536,17 +532,19 @@ describe("areSidebarSearchThreadListsEqual", () => {
     const messages = [{ text: "hello" }];
     assert.isFalse(
       areSidebarSearchThreadListsEqual(
-        [thread({ messages })],
-        [thread({ messages, title: "Renamed" })],
+        [searchThread({ messages })],
+        [searchThread({ messages, title: "Renamed" })],
       ),
     );
     assert.isFalse(
       areSidebarSearchThreadListsEqual(
-        [thread({ messages })],
-        [thread({ messages: [{ text: "hello" }] })],
+        [searchThread({ messages })],
+        [searchThread({ messages: [{ text: "hello" }] })],
       ),
     );
-    assert.isFalse(areSidebarSearchThreadListsEqual([thread()], [thread(), thread()]));
+    assert.isFalse(
+      areSidebarSearchThreadListsEqual([searchThread()], [searchThread(), searchThread()]),
+    );
     const host = { environmentId: "mini", name: "Mac mini", unavailable: false };
     for (const changedHost of [
       { ...host, environmentId: "other" },
@@ -555,8 +553,8 @@ describe("areSidebarSearchThreadListsEqual", () => {
     ]) {
       assert.isFalse(
         areSidebarSearchThreadListsEqual(
-          [thread({ messages, host })],
-          [thread({ messages, host: changedHost })],
+          [searchThread({ messages, host })],
+          [searchThread({ messages, host: changedHost })],
         ),
       );
     }

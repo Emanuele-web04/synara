@@ -153,8 +153,7 @@ export function CanvasSelectionCard({ card }: { card: CanvasSelectionCardData })
     <Tooltip open={removeHint} onOpenChange={(open) => !open && setRemoveHint(false)}>
       <AttachmentCard
         ref={anchor}
-        size="md"
-        className="w-72 transition-colors hover:bg-[var(--color-background-button-secondary-hover)]"
+        className="transition-colors hover:bg-[var(--color-background-button-secondary-hover)]"
         data-canvas-selection-chip=""
         onPointerOver={(event: PointerEvent) => setRemoveHint(isRemoveButton(event.target))}
         onPointerLeave={() => setRemoveHint(false)}
@@ -209,7 +208,7 @@ function SelectionTile({
       {previews.map((preview, index) => (
         <span
           key={`${preview.frame.id}:${preview.layerId ?? ""}`}
-          className="absolute flex size-6 items-center justify-center overflow-hidden rounded-sm border border-foreground/8 bg-card"
+          className="absolute flex size-6 items-center justify-center overflow-hidden rounded-sm border border-border bg-card"
           style={{ left: index * 5, top: index * 4 }}
         >
           <SelectionPreview preview={preview} context={context} size={22} fit={18} />

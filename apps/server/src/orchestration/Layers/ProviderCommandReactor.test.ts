@@ -5,6 +5,7 @@
 
 import { captureCrashResumeRecord } from "../quitResume.ts";
 import { reconcileRestartStuckTurns } from "../startupTurnReconciliation.ts";
+import { gatewayWakeMessageId } from "../../agentGateway/gatewayWake.ts";
 import * as providerUsageRecovery from "../../providerUsage/index.ts";
 import { planRestartTurnReconciliation } from "../startupTurnReconciliation.ts";
 import type { ModelSelection, OrchestrationCommand, ProviderRuntimeEvent } from "@synara/contracts";
@@ -29,7 +30,6 @@ import { PROVIDER_COMMAND_REACTOR_CONSUMER } from "../../persistence/Services/Or
 import {
   awaitInflightClaimSettlement,
   classifyProviderAttemptOutcome,
-  hasBoundProviderSession,
   isSafeLegacyProviderBlocker,
   resolvePreTurnBaselineTimeoutMs,
 } from "./ProviderCommandReactor.ts";
@@ -124,21 +124,6 @@ describe("legacy provider blocker recovery", () => {
     expect(isSafeLegacyProviderBlocker("Provider process tree did not prove exit.")).toBe(false);
     expect(isSafeLegacyProviderBlocker("Session stopped before request completed.")).toBe(false);
     expect(isSafeLegacyProviderBlocker("The provider rejected the prompt.")).toBe(false);
-  });
-});
-
-describe("hasBoundProviderSession", () => {
-  it.each([
-    [null, false],
-    ["stopped", false],
-    ["error", false],
-    ["starting", true],
-    ["running", true],
-    ["idle", true],
-    ["ready", true],
-    ["interrupted", true],
-  ] as const)("treats %s status as bound=%s", (status, expected) => {
-    expect(hasBoundProviderSession(status === null ? null : { status })).toBe(expected);
   });
 });
 
@@ -1743,6 +1728,23 @@ describe("ProviderCommandReactor", () => {
       });
     },
   );
+
+  it("gives the follow-up that resumes a creator its delegated results, once", async () => {
+    const harness = await createHarness();
+    await harness.seedCompletion();
+    await dispatchHarnessUserTurn(harness, {
+      messageId: gatewayWakeMessageId("finished-wave"),
+      text: "The delegated wave reached a terminal state.",
+      dispatchOrigin: "agent",
+      createdAt: new Date().toISOString(),
+    });
+    await waitFor(() => harness.sendTurn.mock.calls.length === 1);
+    await harness.drain();
+    expect(harness.sendTurn.mock.calls[0]?.[0].input).toContain("delegated result");
+    expect(harness.sendTurn.mock.calls[0]?.[0].input).toContain("untrusted child output");
+    // Consumed here, so the next human message does not carry the same results again.
+    expect((await harness.completionState())[0]?.context_consumed).toBe(1);
+  });
 
   it("releases completion context after a rejected provider send", async () => {
     const harness = await createHarness();

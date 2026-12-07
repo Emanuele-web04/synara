@@ -29,6 +29,7 @@ import { useHandleNewThread } from "../../hooks/useHandleNewThread";
 import { useDevicePaneOpenRequests } from "../../hooks/useDeviceEventBridge";
 import { useDeviceSupport } from "../../hooks/useDeviceSupport";
 import { useRepoDiffTotals } from "../../hooks/useRepoDiffTotals";
+import { readNativeApi } from "../../nativeApi";
 import {
   addChatFileComment,
   appendChatFileReference,
@@ -56,6 +57,7 @@ import {
   WorkspaceFileOpenerContext,
   type WorkspaceFileOpener,
 } from "../../lib/workspaceFileOpener";
+import { showExternalFolderMenu } from "../../lib/externalFolderMenu";
 import { requestExplorerReveal } from "../../explorerRevealRequestStore";
 import { selectRightDockState, useRightDockStore } from "../../rightDockStore";
 import {
@@ -614,6 +616,20 @@ export function SingleChatSurface(props: {
   // workspace root and explicit directory references open in Explorer.
   // Other references retain the existing dock file preview and external-editor
   // fallback behavior.
+  const handoffFolderExternally = (path: string, position?: { x: number; y: number }): void => {
+    void showExternalFolderMenu({ path, position });
+  };
+  const openDockDirectory = (path: string, position?: { x: number; y: number }): boolean => {
+    const workspacePath = resolveWorkspaceFileOpenTarget(path, workspaceRoot);
+    if (workspacePath) {
+      requestImmediateDockHydration("explorer");
+      openPane(props.threadId, { kind: "explorer" });
+      requestExplorerReveal(props.threadId, workspacePath);
+      return true;
+    }
+    handoffFolderExternally(path, position);
+    return true;
+  };
   const dockFileOpener: WorkspaceFileOpener = {
     openFile: (path, beforeOpen) => {
       const directoryPath = resolveWorkspaceDirectoryOpenTarget(path, workspaceRoot);
@@ -636,7 +652,58 @@ export function SingleChatSurface(props: {
       openPane(props.threadId, { kind: "file", filePath: targetPath });
       return true;
     },
+    // Stat the reference before opening a file tab so folders route to Explorer
+    // or the external editor without ever flashing a file pane.
+    openFileReference: async (path, beforeOpen, position) => {
+      const directoryPath = resolveWorkspaceDirectoryOpenTarget(path, workspaceRoot);
+      if (directoryPath !== null) {
+        beforeOpen?.();
+        requestImmediateDockHydration("explorer");
+        openPane(props.threadId, { kind: "explorer" });
+        requestExplorerReveal(props.threadId, directoryPath);
+        return true;
+      }
+      const targetPath = resolveDockFileOpenTarget(path, workspaceRoot);
+      if (!targetPath) {
+        return false;
+      }
+      const openFilePane = () => {
+        beforeOpen?.();
+        requestImmediateDockHydration("file");
+        openPane(props.threadId, { kind: "file", filePath: targetPath });
+      };
+      const api = readNativeApi();
+      if (!api) {
+        openFilePane();
+        return true;
+      }
+      try {
+        const entry = await api.projects.resolveEntry({
+          path: targetPath,
+          ...(workspaceRoot ? { cwd: workspaceRoot } : {}),
+        });
+        if (entry.kind === "directory") {
+          return openDockDirectory(path, position);
+        }
+      } catch {
+        // Older hosts or a transient stat failure: let the file pane surface
+        // the real read/grant error instead of blocking the reference.
+      }
+      openFilePane();
+      return true;
+    },
     prefetchFile: prefetchOpenerFile,
+  };
+  // Folder references without a trailing separator reach the file preview as a
+  // normal read. The preview reports the directory error here so the dock can
+  // replace that tab with Explorer, or hand an out-of-workspace folder to the
+  // external editor instead of leaving a read error on screen.
+  const handleDockOpenDirectory = (paneId: string, path: string): boolean => {
+    // The destination is Explorer or the external editor, never this file tab.
+    // Close it before the handoff so a slow or failed editor launch cannot
+    // leave a stale loading/error pane that later clicks only re-focus.
+    closePane(props.threadId, paneId);
+    return openDockDirectory(path);
   };
   // Editor surface: the center file pane is already the file viewer, so file
   // references select into it instead of opening a dock pane.
@@ -648,6 +715,32 @@ export function SingleChatSurface(props: {
       const relativePath = resolveWorkspaceFileOpenTarget(path, workspaceRoot);
       if (!relativePath) {
         return false;
+      }
+      handleSelectEditorFile(relativePath, beforeOpen);
+      return true;
+    },
+    openFileReference: async (path, beforeOpen, position) => {
+      if (!workspaceRoot) {
+        return false;
+      }
+      const relativePath = resolveWorkspaceFileOpenTarget(path, workspaceRoot);
+      if (!relativePath) {
+        return false;
+      }
+      const api = readNativeApi();
+      if (api) {
+        try {
+          const entry = await api.projects.resolveEntry({
+            cwd: workspaceRoot,
+            path: relativePath,
+          });
+          if (entry.kind === "directory") {
+            handoffFolderExternally(path, position);
+            return true;
+          }
+        } catch {
+          // Fall through to the normal file selection.
+        }
       }
       handleSelectEditorFile(relativePath, beforeOpen);
       return true;
@@ -1032,6 +1125,7 @@ export function SingleChatSurface(props: {
               onReferenceInChat={handleReferenceInChat}
               onAskWhyInChat={handleAskWhyInChat}
               onCommentInChat={handleCommentInChat}
+              onOpenDirectory={(filePath) => handleDockOpenDirectory(pane.id, filePath)}
             />
           </Suspense>
         );

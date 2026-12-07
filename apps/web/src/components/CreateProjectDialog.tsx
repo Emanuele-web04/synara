@@ -23,7 +23,7 @@ import { parseGitHubRepositoryInput } from "@synara/shared/githubRepository";
 import { describeErrorMessage } from "@synara/shared/errorMessages";
 import { findProjectFolderProblem } from "@synara/shared/projectFolders";
 import { normalizeProjectDirectoryName } from "@synara/shared/projectDirectoryName";
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 
 import { isElectron } from "../env";
 import { useAdditionalProjectFolders } from "../hooks/useAdditionalProjectFolders";
@@ -62,6 +62,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "./ui/input-group";
 import { Select, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { CentralIcon } from "~/lib/central-icons";
 import { useTranslation } from "~/i18n";
+import { settleAttempt } from "~/lib/settle";
 
 interface CreateLocalProjectSubmitValue {
   readonly source: "local";
@@ -126,7 +127,8 @@ export function CreateProjectDialog(props: {
   const [repositoryInput, setRepositoryInput] = useState("");
   const [destinationParent, setDestinationParent] = useState("");
   const [directoryName, setDirectoryName] = useState("");
-  const [directoryNameEdited, setDirectoryNameEdited] = useState(false);
+  // Read only by the repository-input handler, so a ref avoids a render per edit.
+  const directoryNameEditedRef = useRef(false);
   const [provisionProgress, setProvisionProgress] = useState<string | null>(null);
   /**
    * The last path delivered verbatim by the native picker or an OS drop. Those
@@ -188,7 +190,7 @@ export function CreateProjectDialog(props: {
       requestedComputer && requestedComputer !== localId ? "~/" : props.defaultCloneParent,
     );
     setDirectoryName("");
-    setDirectoryNameEdited(false);
+    directoryNameEditedRef.current = false;
     setProvisionProgress(null);
     submitAbortRef.current = null;
     activeOperationIdRef.current = null;
@@ -212,11 +214,10 @@ export function CreateProjectDialog(props: {
     setAdditionalFolders,
   ]);
 
-  useEffect(() => {
-    if (!submitting && !githubAvailable && source === "github") {
-      setSource("local");
-    }
-  }, [githubAvailable, source, submitting]);
+  // Adjusted during render: GitHub became unavailable while it was the selected source.
+  if (!submitting && !githubAvailable && source === "github") {
+    setSource("local");
+  }
 
   const browseFolders =
     !props.open || !selectedComputer?.available
@@ -250,30 +251,24 @@ export function CreateProjectDialog(props: {
     });
   }, [props.open, remote]);
 
-  const applyPickedFolder = useCallback(
-    (picked: string) => {
-      setPath(picked);
-      if (!nameEdited) setName(picked.split(/[/\\]/).findLast(Boolean) ?? picked);
-      setPickedPath(picked);
-      setFormError(
-        picked !== picked.trim() ? t("workspace:projectFolderPathWhitespaceUnsupported") : null,
-      );
-      // Land focus on the confirm button so a plain Enter finishes the flow.
-      requestAnimationFrame(() => document.getElementById(submitButtonId)?.focus());
-    },
-    [nameEdited, submitButtonId, t],
-  );
+  const applyPickedFolder = (picked: string) => {
+    setPath(picked);
+    if (!nameEdited) setName(picked.split(/[/\\]/).findLast(Boolean) ?? picked);
+    setPickedPath(picked);
+    setFormError(
+      picked !== picked.trim() ? t("workspace:projectFolderPathWhitespaceUnsupported") : null,
+    );
+    // Land focus on the confirm button so a plain Enter finishes the flow.
+    requestAnimationFrame(() => document.getElementById(submitButtonId)?.focus());
+  };
 
-  const applyDestinationParent = useCallback(
-    (picked: string) => {
-      setDestinationParent(picked);
-      setFormError(
-        picked !== picked.trim() ? t("workspace:projectFolderPathWhitespaceUnsupported") : null,
-      );
-      requestAnimationFrame(() => document.getElementById(directoryNameInputId)?.focus());
-    },
-    [directoryNameInputId, t],
-  );
+  const applyDestinationParent = (picked: string) => {
+    setDestinationParent(picked);
+    setFormError(
+      picked !== picked.trim() ? t("workspace:projectFolderPathWhitespaceUnsupported") : null,
+    );
+    requestAnimationFrame(() => document.getElementById(directoryNameInputId)?.focus());
+  };
 
   // Replaces the primary folder (`path`); the rest keep their order.
   const setFolders = (folders: ReadonlyArray<string>) => {
@@ -312,44 +307,50 @@ export function CreateProjectDialog(props: {
       selectedNavigation &&
       readAvailableWorkspaceNavigation(remoteSession) === selectedNavigation;
     setIsPickingFolder(true);
-    // No try/finally: the React Compiler skips optimizing components that use it.
-    try {
-      const picked =
-        !remote && isElectron
-          ? await api.dialogs.pickFolder()
-          : await showExecutionFolderPicker({
-              label: selectedComputer.label,
-              createFolder: remote
-                ? createRemoteFolder &&
-                  ((input) => {
-                    if (generation !== dialogGeneration.current || !connectionIsCurrent())
-                      throw new Error(t("workspace:folderPickerConnectionChanged"));
-                    return createRemoteFolder(input);
-                  })
-                : readNativeApiServerCapability(WS_FILESYSTEM_CREATE_FOLDER_CAPABILITY)
-                  ? api.filesystem.createFolder
-                  : undefined,
-              browse: remote
-                ? selectedNavigation!.browseFolders
-                : (input) => api.filesystem.browse(input),
-            });
-      if (generation !== dialogGeneration.current) return;
-      if (remote && !connectionIsCurrent())
-        throw new Error(t("workspace:folderPickerConnectionChanged"));
-      if (picked) {
-        if (mode === "additional") addAdditionalFolder(picked);
-        else if (source === "github") applyDestinationParent(picked);
-        else applyPickedFolder(picked);
-      }
-    } catch (error) {
-      if (generation !== dialogGeneration.current) return;
-      setFormError(
-        error instanceof Error
-          ? error.message
-          : t("workspace:projectPicker_unableToOpenFolderPicker"),
-      );
-    }
-    setIsPickingFolder(false);
+    // The try/catch lives in `settleAttempt`: React Compiler cannot lower a `throw` or a
+    // value block inside a component's try. `false` means "stop, a newer dialog owns state".
+    const finished = await settleAttempt(
+      async () => {
+        const picked =
+          !remote && isElectron
+            ? await api.dialogs.pickFolder()
+            : await showExecutionFolderPicker({
+                label: selectedComputer.label,
+                createFolder: remote
+                  ? createRemoteFolder &&
+                    ((input) => {
+                      if (generation !== dialogGeneration.current || !connectionIsCurrent())
+                        throw new Error(t("workspace:folderPickerConnectionChanged"));
+                      return createRemoteFolder(input);
+                    })
+                  : readNativeApiServerCapability(WS_FILESYSTEM_CREATE_FOLDER_CAPABILITY)
+                    ? api.filesystem.createFolder
+                    : undefined,
+                browse: remote
+                  ? selectedNavigation!.browseFolders
+                  : (input) => api.filesystem.browse(input),
+              });
+        if (generation !== dialogGeneration.current) return false;
+        if (remote && !connectionIsCurrent())
+          throw new Error(t("workspace:folderPickerConnectionChanged"));
+        if (picked) {
+          if (mode === "additional") addAdditionalFolder(picked);
+          else if (source === "github") applyDestinationParent(picked);
+          else applyPickedFolder(picked);
+        }
+        return true;
+      },
+      (error) => {
+        if (generation !== dialogGeneration.current) return false;
+        setFormError(
+          error instanceof Error
+            ? error.message
+            : t("workspace:projectPicker_unableToOpenFolderPicker"),
+        );
+        return true;
+      },
+    );
+    if (finished) setIsPickingFolder(false);
   };
 
   // While the dialog is open it is the only interactive surface, so a folder dropped
@@ -419,99 +420,104 @@ export function CreateProjectDialog(props: {
     const generation = dialogGeneration.current;
     const abortController = new AbortController();
     submitAbortRef.current = abortController;
-    try {
-      const spaceId = spaces.find((space) => space.id === selectedSpaceKey)?.id ?? null;
-      if (remote) {
-        const navigation = remoteSession?.navigation;
-        if (!navigation) throw new Error("This computer is no longer connected.");
-        const operationId = randomUUID();
-        activeOperationIdRef.current = source === "github" ? operationId : null;
-        let result: { projectId: ProjectId; path: string; created?: boolean };
-        if (source === "github") {
-          if (!navigation.cloneGitHubProject) throw new Error(githubUnavailableReason);
-          result = await navigation.cloneGitHubProject(
+    await settleAttempt(
+      async () => {
+        const spaceId = spaces.find((space) => space.id === selectedSpaceKey)?.id ?? null;
+        if (remote) {
+          const navigation = remoteSession?.navigation;
+          if (!navigation) throw new Error("This computer is no longer connected.");
+          const operationId = randomUUID();
+          activeOperationIdRef.current = source === "github" ? operationId : null;
+          let result: { projectId: ProjectId; path: string; created?: boolean };
+          if (source === "github") {
+            if (!navigation.cloneGitHubProject) throw new Error(githubUnavailableReason);
+            result = await navigation.cloneGitHubProject(
+              {
+                operationId,
+                repository: parsedRepository ?? repositoryInput.trim(),
+                destinationParent: trimmedDestinationParent,
+                directoryName: normalizedDirectoryName ?? trimmedDirectoryName,
+              },
+              {
+                signal: abortController.signal,
+                onProgress: (event) => {
+                  if (
+                    generation !== dialogGeneration.current ||
+                    activeOperationIdRef.current !== event.operationId
+                  )
+                    return;
+                  setProvisionProgress(
+                    event.kind === "completed" ? "Project added" : event.message,
+                  );
+                },
+              },
+            );
+          } else {
+            result = await navigation.createProject({
+              name: name.trim(),
+              workspaceRoot: trimmedPath,
+              additionalFolders,
+              createIfMissing: path !== pickedPath,
+            });
+          }
+          if (generation !== dialogGeneration.current) return;
+          if (readAvailableWorkspaceNavigation(remoteSession) !== navigation)
+            throw new Error("The connection changed. Reconnect to view the project.");
+          if (spaceId !== null && (source === "local" || result.created)) {
+            useRemoteProjectSpacesStore
+              .getState()
+              .assignSpace({ environmentId: computerId, projectId: result.projectId }, spaceId);
+          }
+          navigate(workspaceRoute(computerId, result.path));
+        } else if (source === "github") {
+          const operationId = randomUUID();
+          activeOperationIdRef.current = operationId;
+          await props.onSubmit(
             {
+              source: "github",
               operationId,
               repository: parsedRepository ?? repositoryInput.trim(),
               destinationParent: trimmedDestinationParent,
               directoryName: normalizedDirectoryName ?? trimmedDirectoryName,
+              spaceId,
             },
-            {
-              signal: abortController.signal,
-              onProgress: (event) => {
-                if (
-                  generation !== dialogGeneration.current ||
-                  activeOperationIdRef.current !== event.operationId
-                )
-                  return;
-                setProvisionProgress(event.kind === "completed" ? "Project added" : event.message);
-              },
-            },
+            { signal: abortController.signal },
           );
         } else {
-          result = await navigation.createProject({
-            name: name.trim(),
-            workspaceRoot: trimmedPath,
-            additionalFolders,
-            createIfMissing: path !== pickedPath,
-          });
+          await props.onSubmit(
+            {
+              source: "local",
+              name: name.trim(),
+              workspaceRoot: trimmedPath,
+              additionalFolders,
+              spaceId,
+              createIfMissing: path !== pickedPath,
+            },
+            { signal: abortController.signal },
+          );
         }
         if (generation !== dialogGeneration.current) return;
-        if (readAvailableWorkspaceNavigation(remoteSession) !== navigation)
-          throw new Error("The connection changed. Reconnect to view the project.");
-        if (spaceId !== null && (source === "local" || result.created)) {
-          useRemoteProjectSpacesStore
-            .getState()
-            .assignSpace({ environmentId: computerId, projectId: result.projectId }, spaceId);
-        }
-        navigate(workspaceRoute(computerId, result.path));
-      } else if (source === "github") {
-        const operationId = randomUUID();
-        activeOperationIdRef.current = operationId;
-        await props.onSubmit(
-          {
-            source: "github",
-            operationId,
-            repository: parsedRepository ?? repositoryInput.trim(),
-            destinationParent: trimmedDestinationParent,
-            directoryName: normalizedDirectoryName ?? trimmedDirectoryName,
-            spaceId,
-          },
-          { signal: abortController.signal },
+        submitAbortRef.current = null;
+        activeOperationIdRef.current = null;
+        props.onOpenChange(false);
+      },
+      (error) => {
+        if (generation !== dialogGeneration.current) return;
+        submitAbortRef.current = null;
+        activeOperationIdRef.current = null;
+        setFormError(
+          abortController.signal.aborted
+            ? source === "github"
+              ? remote
+                ? t("git:cloneCancelledCheckProjects")
+                : t("workspace:gitHubCloneCancelledYouCanRetrySafely")
+              : t("workspace:projectCreationCancelled")
+            : describeErrorMessage(error, t("workspace:anErrorOccurredWhileAddingTheProject")),
         );
-      } else {
-        await props.onSubmit(
-          {
-            source: "local",
-            name: name.trim(),
-            workspaceRoot: trimmedPath,
-            additionalFolders,
-            spaceId,
-            createIfMissing: path !== pickedPath,
-          },
-          { signal: abortController.signal },
-        );
-      }
-      if (generation !== dialogGeneration.current) return;
-      submitAbortRef.current = null;
-      activeOperationIdRef.current = null;
-      props.onOpenChange(false);
-    } catch (error) {
-      if (generation !== dialogGeneration.current) return;
-      submitAbortRef.current = null;
-      activeOperationIdRef.current = null;
-      setFormError(
-        abortController.signal.aborted
-          ? source === "github"
-            ? remote
-              ? t("git:cloneCancelledCheckProjects")
-              : t("workspace:gitHubCloneCancelledYouCanRetrySafely")
-            : t("workspace:projectCreationCancelled")
-          : describeErrorMessage(error, t("workspace:anErrorOccurredWhileAddingTheProject")),
-      );
-      setProvisionProgress(null);
-      setSubmitting(false);
-    }
+        setProvisionProgress(null);
+        setSubmitting(false);
+      },
+    );
   };
 
   const submitOnEnter = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -627,8 +633,11 @@ export function CreateProjectDialog(props: {
           {source === "local" ? (
             <>
               <InputGroup className={PROJECT_DIALOG_FIELD_CONTROL_CLASS_NAME}>
-                <InputGroupAddon className="w-10 self-stretch border-e border-foreground/12 ps-0">
-                  <FolderIcon className="size-4 text-muted-foreground/70" aria-hidden="true" />
+                <InputGroupAddon className="w-10 self-stretch border-e border-border ps-0">
+                  <FolderIcon
+                    className="size-4 text-[var(--color-text-foreground-tertiary)]"
+                    aria-hidden="true"
+                  />
                 </InputGroupAddon>
                 <InputGroupInput
                   id={nameInputId}
@@ -703,7 +712,7 @@ export function CreateProjectDialog(props: {
                       aria-labelledby={sourceFolderLabelId}
                       disabled={!selectedComputer?.available || isPickingFolder || submitting}
                       className={cn(
-                        "flex min-h-12 w-full cursor-pointer items-center gap-2.5 rounded-xl border border-foreground/12 px-3.5 text-start text-ui text-[var(--color-text-foreground)] transition-colors outline-none hover:bg-foreground/4 focus-visible:border-foreground/30 disabled:opacity-50",
+                        "flex min-h-12 w-full cursor-pointer items-center gap-2.5 rounded-xl border border-border px-3.5 text-start text-ui text-[var(--color-text-foreground)] transition-colors outline-none hover:bg-foreground/4 focus-visible:border-[color:var(--color-border-heavy)] disabled:opacity-50",
                         isDropTarget && "border-[color:var(--color-border-focus)] bg-foreground/6",
                       )}
                       onClick={() => void handleBrowse()}
@@ -715,7 +724,7 @@ export function CreateProjectDialog(props: {
                         <span className="flex min-w-0 flex-col">
                           <span className="truncate">{pickedFolderName}</span>
                           <span
-                            className="truncate text-ui-xs text-muted-foreground/70"
+                            className="truncate text-ui-xs text-[var(--color-text-foreground-tertiary)]"
                             title={pickedPath ?? undefined}
                           >
                             {pickedPath}
@@ -759,7 +768,7 @@ export function CreateProjectDialog(props: {
                 onRepositoryChange={(nextInput) => {
                   setRepositoryInput(nextInput);
                   const nextRepository = parseGitHubRepositoryInput(nextInput);
-                  if (nextRepository && !directoryNameEdited) {
+                  if (nextRepository && !directoryNameEditedRef.current) {
                     setDirectoryName(nextRepository.split("/").at(-1) ?? "");
                   }
                   setFormError(null);
@@ -770,7 +779,7 @@ export function CreateProjectDialog(props: {
                 }}
                 onDirectoryNameChange={(nextName) => {
                   setDirectoryName(nextName);
-                  setDirectoryNameEdited(true);
+                  directoryNameEditedRef.current = true;
                   setFormError(null);
                 }}
                 onBrowse={() => void handleBrowse()}
@@ -843,7 +852,9 @@ export function CreateProjectDialog(props: {
             <div id={errorId} role="alert" className="space-y-1">
               <p className="text-ui-xs text-destructive">{formError}</p>
               {formErrorMeaning ? (
-                <p className="text-ui-xs text-muted-foreground/70">{formErrorMeaning}</p>
+                <p className="text-ui-xs text-[var(--color-text-foreground-tertiary)]">
+                  {formErrorMeaning}
+                </p>
               ) : null}
             </div>
           ) : null}

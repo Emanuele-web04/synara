@@ -336,6 +336,27 @@ it("keeps checkboxes, radios and sliders enabled-looking but inert: no focus, no
   }
 });
 
+// Exports are Display P3 and rasterization rounds, so colours come back within a rounding step.
+const near = (actual: number[], expected: number[]) =>
+  expect(
+    actual.every((value, index) => Math.abs(value - expected[index]!) <= 3),
+    `${actual}`,
+  ).toBe(true);
+
+const pixels = async (blob: Blob) => {
+  const bitmap = await createImageBitmap(blob);
+  const canvas = document.createElement("canvas");
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
+  const context = canvas.getContext("2d")!;
+  context.drawImage(bitmap, 0, 0);
+  return {
+    width: bitmap.width,
+    height: bitmap.height,
+    at: (x: number, y: number) => [...context.getImageData(x, y, 1, 1).data],
+  };
+};
+
 it("exports a frame, or one layer alone on transparency, at the requested size", async () => {
   const { exportCanvasTarget } = await import("./canvasExport");
   const frame = {
@@ -357,22 +378,6 @@ it("exports a frame, or one layer alone on transparency, at the requested size",
       ],
     },
   };
-  const pixels = async (blob: Blob) => {
-    const bitmap = await createImageBitmap(blob);
-    const canvas = document.createElement("canvas");
-    canvas.width = bitmap.width;
-    canvas.height = bitmap.height;
-    const context = canvas.getContext("2d")!;
-    context.drawImage(bitmap, 0, 0);
-    return {
-      width: bitmap.width,
-      height: bitmap.height,
-      at: (x: number, y: number) => [...context.getImageData(x, y, 1, 1).data],
-    };
-  };
-  // Exports are Display P3, so colours come back within a rounding step.
-  const near = (actual: number[], expected: number[]) =>
-    expect(actual.every((value, index) => Math.abs(value - expected[index]!) <= 3)).toBe(true);
   const png = await exportCanvasTarget(
     { frame, layerId: null, rect: { x: 0, y: 0, width: 200, height: 100 } },
     [],
@@ -604,11 +609,6 @@ it("scopes gradient IDs per SVG, so two icons with the same ID keep their own (p
   const paint = canvas.getContext("2d")!;
   paint.drawImage(bitmap, 0, 0);
   const at = (x: number, y: number) => [...paint.getImageData(x, y, 1, 1).data];
-  const near = (actual: number[], expected: number[]) =>
-    expect(
-      actual.every((value, index) => Math.abs(value - expected[index]!) <= 3),
-      `${actual}`,
-    ).toBe(true);
   // The nested SVG survives the foreignObject rasterization, each with its own gradient.
   near(at(5, 5), [255, 0, 0, 255]);
   near(at(25, 5), [0, 0, 255, 255]);

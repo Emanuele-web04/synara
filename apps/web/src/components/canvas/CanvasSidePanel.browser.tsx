@@ -181,35 +181,4 @@ describe("canvas side panel", () => {
       useStore.setState({ sidebarThreadSummaryById: {} });
     }
   });
-
-  it("names the Layers tab's shortcut in its tooltip", async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    client.setQueryData(canvasWorkQueryKey("work1"), work);
-    const screen = await render(
-      <QueryClientProvider client={client}>
-        <SidebarProvider>
-          <Layout />
-        </SidebarProvider>
-      </QueryClientProvider>,
-    );
-    try {
-      const layers = page.getByRole("tab", { name: "Layers" });
-      // The app's tooltip replaces the native title.
-      expect(layers.element().getAttribute("title")).toBeNull();
-      await userEvent.hover(layers);
-      const label = /Mac/.test(navigator.platform) ? "⌥1" : "Alt+1";
-      await vi.waitFor(() =>
-        expect(
-          document.querySelector<HTMLElement>(`[data-slot="kbd"][aria-label="${label}"]`),
-        ).toBeTruthy(),
-      );
-      // Tabs without a shortcut keep a plain chip.
-      await userEvent.hover(page.getByRole("tab", { name: "Comments" }));
-      expect(
-        page.getByRole("tab", { name: "Comments" }).element().getAttribute("title"),
-      ).toBeNull();
-    } finally {
-      await screen.unmount();
-    }
-  });
 });

@@ -55,7 +55,8 @@ function ProviderAvatarWithTerminal({
       : terminalStatus
         ? t(TERMINAL_STATUS_LABEL_KEYS[terminalStatus.label])
         : t("workspace:status_terminalOpen");
-  const badgeColorClass = terminalStatus?.colorClass ?? "text-muted-foreground/55";
+  const badgeColorClass =
+    terminalStatus?.colorClass ?? "text-[var(--color-text-foreground-tertiary)]";
 
   const hasHandoff = Boolean(handoffSourceProvider);
   const containerClass = hasHandoff

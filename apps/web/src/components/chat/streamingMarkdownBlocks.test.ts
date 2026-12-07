@@ -281,22 +281,22 @@ function childShape(children: readonly ReactNode[]): Array<string | null> {
   );
 }
 
+function countingParser() {
+  const parsed: string[] = [];
+  const parseBlock = (block: StreamingMarkdownBlock): readonly ReactNode[] => {
+    parsed.push(block.text);
+    const children = (ReactMarkdown({ children: block.text }).props as { children?: ReactNode })
+      .children;
+    return Array.isArray(children) ? children : [children];
+  };
+  return { parsed, parseBlock };
+}
+
 describe("buildStreamingMarkdownChildren", () => {
   const settledText = Array.from(
     { length: 10 },
     (_, index) => `## Section ${index}\n\nParagraph ${index} body.\n\n`,
   ).join("");
-
-  function countingParser() {
-    const parsed: string[] = [];
-    const parseBlock = (block: StreamingMarkdownBlock): readonly ReactNode[] => {
-      parsed.push(block.text);
-      const children = (ReactMarkdown({ children: block.text }).props as { children?: ReactNode })
-        .children;
-      return Array.isArray(children) ? children : [children];
-    };
-    return { parsed, parseBlock };
-  }
 
   it("parses settled blocks once while 50 chunks stream into the tail", () => {
     const { parsed, parseBlock } = countingParser();

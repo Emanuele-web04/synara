@@ -1958,6 +1958,17 @@ export function createV1Routes(deps: {
       );
   }
 
+  // Desktop-managed SSH hosts never contact this API, so the controlling desktop asks here
+  // before each SSH dial and every lease while connected (ADR 0017). Same policy as host
+  // authorization: Alto when enforced, otherwise the remote beta allowlist.
+  v1.get("/remote/entitlement", async (c) => {
+    const session = await requireOrgSession(c, { freshMembership: true });
+    if (session instanceof Response) return session;
+    const denied = await requireRemoteAccess(c, session.userId);
+    if (denied) return denied;
+    return c.json({ admitted: true, leaseSeconds: 60 });
+  });
+
   const liveActivityLimiter = createRateLimiter({ limit: 60, windowMs: 60_000 });
   v1.put("/live-activities", async (c) => {
     if (!deps.liveActivities)

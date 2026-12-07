@@ -129,6 +129,7 @@ describe("resolveDesktopCustomTitleBarState", () => {
       roundedCornersPreference: true,
       roundedCornersActive: true,
       restartRequired: true,
+      windowButtonLayout: null,
     });
   });
 
@@ -169,6 +170,28 @@ describe("resolveDesktopCustomTitleBarState", () => {
       roundedCornersPreference: true,
       roundedCornersActive: true,
       restartRequired: false,
+      windowButtonLayout: null,
     });
+  });
+
+  it("passes the desktop button layout only to a frameless window", () => {
+    const windowButtonLayout = { left: [], right: ["close"] } as const;
+    const base = {
+      platform: "linux",
+      preference: true,
+      roundedCornersPreference: true,
+      roundedCornersActive: true,
+      windowButtonLayout,
+    };
+    expect(resolveDesktopCustomTitleBarState({ ...base, active: true }).windowButtonLayout).toEqual(
+      windowButtonLayout,
+    );
+    expect(
+      resolveDesktopCustomTitleBarState({ ...base, active: false }).windowButtonLayout,
+    ).toBeNull();
+    expect(
+      resolveDesktopCustomTitleBarState({ ...base, active: true, windowButtonLayout: null })
+        .windowButtonLayout,
+    ).toBeNull();
   });
 });

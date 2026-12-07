@@ -8,7 +8,7 @@ import {
   type RuntimeMode,
   type SynaraCreateThreadsInput,
 } from "@synara/contracts";
-import { Effect, Layer, Option } from "effect";
+import { Deferred, Effect, Layer, Option } from "effect";
 
 import {
   HubWorkRepositoryError,
@@ -45,7 +45,13 @@ const source = {
   createdAt: now,
   updatedAt: now,
 } as const;
-function harness(name: string) {
+function harness(
+  name: string,
+  options?: {
+    readonly maxConcurrentWorkers?: number;
+    readonly onCreateThreadStart?: () => Effect.Effect<void>;
+  },
+) {
   return Effect.gen(function* () {
     const repository = yield* HubWorkRepository;
     const projectAgentRepository = yield* ProjectAgentRepository;
@@ -75,7 +81,7 @@ function harness(name: string) {
         coordinatorName: "Hub",
         coordinatorModelSelection: { provider: "codex", model: "fixture-model" },
         limits: {
-          maxConcurrentWorkers: 1,
+          maxConcurrentWorkers: options?.maxConcurrentWorkers ?? 1,
           maxNewWorkersPerTurn: 8,
           maxWorkerCreationsPerGoal: 40,
           maxAutomaticContinuationsPerGoal: 20,
@@ -144,6 +150,7 @@ function harness(name: string) {
         Effect.gen(function* () {
           yield* creationContext.assertAuthority();
           calls.push(input);
+          const workerIndex = calls.length;
           inheritedModes.push(
             creationContext.kind === "hub-work" ? creationContext.inheritedRuntimeMode : undefined,
           );
@@ -154,10 +161,11 @@ function harness(name: string) {
           if (failCreation) return mcpToolResultError("Provider preflight failed");
           if (creationContext.kind !== "hub-work")
             throw new Error("Expected durable Hub authority");
-          yield* creationContext.recordWorker(
-            ThreadId.makeUnsafe(`worker-${name}-${calls.length}`),
-          );
-          return mcpToolResultJson({ threadIds: [`worker-${name}-${calls.length}`] });
+          if (options?.onCreateThreadStart && creationContext.callerThreadId === coordinator) {
+            yield* options.onCreateThreadStart();
+          }
+          yield* creationContext.recordWorker(ThreadId.makeUnsafe(`worker-${name}-${workerIndex}`));
+          return mcpToolResultJson({ threadIds: [`worker-${name}-${workerIndex}`] });
         }).pipe(Effect.catch((error) => Effect.succeed(mcpToolResultError(error.message)))),
     } satisfies Dependencies;
     const gateway = makeHubWorkGateway(dependencies);
@@ -511,6 +519,42 @@ tests("Hub work gateway integration", (it) => {
         records.map((record) => record.sourceMessages.map((message) => message.messageId)),
         [[older.id], [source.id]],
       );
+    }),
+  );
+
+  it.effect("dispatches available worker slots concurrently in one wave", () =>
+    Effect.gen(function* () {
+      let inFlight = 0;
+      let peakInFlight = 0;
+      const allStarted = yield* Deferred.make<void>();
+      const h = yield* harness("parallel-wave", {
+        maxConcurrentWorkers: 4,
+        onCreateThreadStart: () =>
+          Effect.gen(function* () {
+            inFlight += 1;
+            peakInFlight = Math.max(peakInFlight, inFlight);
+            if (inFlight === 4) {
+              yield* Deferred.succeed(allStarted, undefined);
+            }
+            yield* Deferred.await(allStarted);
+            inFlight -= 1;
+          }),
+      });
+      const accepted = yield* h.gateway.submit(
+        {
+          requestId: "parallel-wave-req",
+          threads: [1, 2, 3, 4].map((index) => ({
+            prompt: `Parallel task ${index}`,
+            target: { provider: "codex" as const, model: "fixture-model" },
+          })),
+        },
+        h.context,
+      );
+      assert.equal(accepted?.isError, undefined);
+      yield* h.gateway.tick;
+      assert.equal(peakInFlight, 4);
+      const records = yield* h.repository.list(h.projectId);
+      assert.equal(records.filter((record) => record.state === "working").length, 4);
     }),
   );
 });

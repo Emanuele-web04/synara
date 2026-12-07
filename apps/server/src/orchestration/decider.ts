@@ -1,3 +1,4 @@
+import { importedUserMessageText } from "@synara/shared/threadTranscript";
 import { isDeepStrictEqual } from "node:util";
 import type {
   OrchestrationCommand,
@@ -98,6 +99,7 @@ import {
   threadHasCheckpointRevertInProgress,
   threadResumePreconditionDetail,
   threadResumePreconditionViolation,
+  threadTurnWasStopped,
 } from "./commandInvariants.ts";
 
 /** A targeted Stop must not inherit ownership from a newer admitted send. */
@@ -1722,8 +1724,38 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
       // clock floors on the new thread's own createdAt/updatedAt (see
       // `threadRetention.getThreadLastActivityMs`) so a fork of an old conversation
       // is never born past the retention cutoff.
+      if (
+        command.importedMessages === "source-thread" &&
+        (command.sidechatSourceThreadId !== sourceThread.id ||
+          command.throughMessageId !== undefined)
+      ) {
+        return yield* new OrchestrationCommandInvariantError({
+          commandType: command.type,
+          detail: "Copying the complete source transcript requires a Side chat of that thread.",
+        });
+      }
+      const importedMessages =
+        command.importedMessages === "source-thread"
+          ? sourceThread.messages.flatMap((message) =>
+              (message.role === "user" || message.role === "assistant") && !message.streaming
+                ? [
+                    {
+                      messageId: MessageId.makeUnsafe(crypto.randomUUID()),
+                      role: message.role,
+                      text:
+                        message.role === "user"
+                          ? importedUserMessageText(message.text, message.id)
+                          : message.text,
+                      attachments: message.attachments,
+                      createdAt: message.createdAt,
+                      updatedAt: message.updatedAt,
+                    },
+                  ]
+                : [],
+            )
+          : command.importedMessages;
       const importedMessageEvents: ReadonlyArray<Omit<OrchestrationEvent, "sequence">> =
-        command.importedMessages.map((message) => ({
+        importedMessages.map((message) => ({
           ...withEventBase({
             aggregateKind: "thread",
             aggregateId: command.threadId,
@@ -2335,13 +2367,13 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
       });
       yield* validateSidechatExecutionAvailable(command, targetThread);
       const gatewayCompletion = command.gatewayCompletionPrecondition;
-      // Stop records this turn's cancellation before the provider updates its status.
+      // Stop and session-stop requests record this turn's cancellation. A stopped
+      // session status alone is not one: idle provider runtimes are released routinely.
       if (
         gatewayCompletion !== undefined &&
         (targetThread.archivedAt != null ||
           targetThread.snoozedUntil != null ||
-          targetThread.session?.status === "stopped" ||
-          targetThread.usageLimitRecoveryCancelledTurnId === gatewayCompletion.sourceTurnId ||
+          threadTurnWasStopped(targetThread, gatewayCompletion.sourceTurnId) ||
           targetThread.claudeCacheReview != null ||
           targetThread.hasPendingApprovals ||
           targetThread.hasPendingUserInput ||

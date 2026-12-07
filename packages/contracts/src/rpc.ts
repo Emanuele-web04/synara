@@ -179,6 +179,10 @@ import {
   McpConnectorProposal,
   McpConnectorResolveProposalInput,
   McpConnectorResolveProposalResult,
+  McpConnectorGetProposalInput,
+  McpConnectorPairedProposal,
+  McpConnectorCompleteAuthorizationInput,
+  McpConnectorCompleteAuthorizationResult,
 } from "./mcpConnectors";
 import {
   DEVICE_WS_METHODS,
@@ -340,9 +344,11 @@ import {
   OrchestrationImportThreadInput,
   OrchestrationImportThreadResult,
   OrchestrationRpcSchemas,
+  OrchestrationShellSnapshot,
   OrchestrationShellStreamItem,
   OrchestrationThreadStreamItem,
 } from "./orchestration";
+
 import {
   ProviderCompactThreadInput,
   ProviderPrewarmThreadInput,
@@ -385,6 +391,8 @@ import {
   ProjectResolveWorkspaceFileReferencesResult,
   ProjectResolveOutOfRootFileReferenceInput,
   ProjectResolveOutOfRootFileReferenceResult,
+  ProjectResolveEntryInput,
+  ProjectResolveEntryResult,
   ProjectRunDevServerInput,
   ProjectRunDevServerResult,
   ProjectSearchEntriesInput,
@@ -538,6 +546,24 @@ export const WsListProjectImportsRpc = Rpc.make(ORCHESTRATION_WS_METHODS.listPro
   error: WsRpcError,
 });
 
+export const WsListProjectImportThreadsRpc = Rpc.make(
+  ORCHESTRATION_WS_METHODS.listProjectImportThreads,
+  {
+    payload: OrchestrationRpcSchemas.listProjectImportThreads.input,
+    success: OrchestrationRpcSchemas.listProjectImportThreads.output,
+    error: WsRpcError,
+  },
+);
+
+export const WsFindProjectImportSessionsRpc = Rpc.make(
+  ORCHESTRATION_WS_METHODS.findProjectImportSessions,
+  {
+    payload: OrchestrationRpcSchemas.findProjectImportSessions.input,
+    success: OrchestrationRpcSchemas.findProjectImportSessions.output,
+    error: WsRpcError,
+  },
+);
+
 export const WsLoadProjectImportHistoryRpc = Rpc.make(
   ORCHESTRATION_WS_METHODS.loadProjectImportHistory,
   {
@@ -572,7 +598,7 @@ export const WsOrchestrationGetShellSnapshotRpc = Rpc.make(
   ORCHESTRATION_WS_METHODS.getShellSnapshot,
   {
     payload: OrchestrationRpcSchemas.getShellSnapshot.input,
-    success: OrchestrationRpcSchemas.getShellSnapshot.output,
+    success: OrchestrationShellSnapshot,
     error: WsRpcError,
   },
 );
@@ -788,6 +814,12 @@ export const WsProjectsResolveOutOfRootFileReferenceRpc = Rpc.make(
     error: WsRpcError,
   },
 );
+
+export const WsProjectsResolveEntryRpc = Rpc.make(WS_METHODS.projectsResolveEntry, {
+  payload: ProjectResolveEntryInput,
+  success: ProjectResolveEntryResult,
+  error: WsRpcError,
+});
 
 export const WsProjectsCreateLocalFilePreviewGrantRpc = Rpc.make(
   WS_METHODS.projectsCreateLocalFilePreviewGrant,
@@ -1586,6 +1618,22 @@ export const WsServerResolveMcpConnectorProposalRpc = Rpc.make(
   {
     payload: McpConnectorResolveProposalInput,
     success: McpConnectorResolveProposalResult,
+    error: WsRpcError,
+  },
+);
+export const WsServerGetMcpConnectorProposalRpc = Rpc.make(
+  WS_METHODS.serverGetMcpConnectorProposal,
+  {
+    payload: McpConnectorGetProposalInput,
+    success: Schema.NullOr(McpConnectorPairedProposal),
+    error: WsRpcError,
+  },
+);
+export const WsServerCompleteMcpConnectorAuthorizationRpc = Rpc.make(
+  WS_METHODS.serverCompleteMcpConnectorAuthorization,
+  {
+    payload: McpConnectorCompleteAuthorizationInput,
+    success: McpConnectorCompleteAuthorizationResult,
     error: WsRpcError,
   },
 );
@@ -2504,6 +2552,8 @@ export type WsFeatureRpc =
   | typeof WsOrchestrationSettleTurnDispatchRpc
   | typeof WsOrchestrationImportThreadRpc
   | typeof WsListProjectImportsRpc
+  | typeof WsListProjectImportThreadsRpc
+  | typeof WsFindProjectImportSessionsRpc
   | typeof WsImportProjectRpc
   | typeof WsLoadProjectImportHistoryRpc
   | typeof WsOrchestrationRegenerateThreadTitleRpc
@@ -2538,6 +2588,7 @@ export type WsFeatureRpc =
   | typeof WsProjectsSubscribeFileChangeRpc
   | typeof WsProjectsResolveWorkspaceFileReferencesRpc
   | typeof WsProjectsResolveOutOfRootFileReferenceRpc
+  | typeof WsProjectsResolveEntryRpc
   | typeof WsProjectsCreateLocalFilePreviewGrantRpc
   | typeof WsProjectsWriteFileRpc
   | typeof WsProjectsRunDevServerRpc
@@ -2610,6 +2661,8 @@ export type WsFeatureRpc =
   | typeof WsServerListMcpConnectorsRpc
   | typeof WsServerListMcpConnectorProposalsRpc
   | typeof WsServerResolveMcpConnectorProposalRpc
+  | typeof WsServerGetMcpConnectorProposalRpc
+  | typeof WsServerCompleteMcpConnectorAuthorizationRpc
   | typeof WsServerConnectMcpConnectorRpc
   | typeof WsServerDisconnectMcpConnectorRpc
   | typeof WsServerGetMcpConnectorSetupRpc
@@ -2731,6 +2784,8 @@ const wsOrchestrationRpcGroup = RpcGroup.make(
   WsOrchestrationSettleTurnDispatchRpc,
   WsOrchestrationImportThreadRpc,
   WsListProjectImportsRpc,
+  WsListProjectImportThreadsRpc,
+  WsFindProjectImportSessionsRpc,
   WsImportProjectRpc,
   WsLoadProjectImportHistoryRpc,
   WsOrchestrationRegenerateThreadTitleRpc,
@@ -2768,6 +2823,7 @@ const wsApplicationRpcGroup = RpcGroup.make(
   WsProjectsSubscribeFileChangeRpc,
   WsProjectsResolveWorkspaceFileReferencesRpc,
   WsProjectsResolveOutOfRootFileReferenceRpc,
+  WsProjectsResolveEntryRpc,
   WsProjectsCreateLocalFilePreviewGrantRpc,
   WsProjectsWriteFileRpc,
   WsProjectsRunDevServerRpc,
@@ -2840,6 +2896,8 @@ const wsApplicationRpcGroup = RpcGroup.make(
   WsServerListMcpConnectorsRpc,
   WsServerListMcpConnectorProposalsRpc,
   WsServerResolveMcpConnectorProposalRpc,
+  WsServerGetMcpConnectorProposalRpc,
+  WsServerCompleteMcpConnectorAuthorizationRpc,
   WsServerConnectMcpConnectorRpc,
   WsServerDisconnectMcpConnectorRpc,
   WsServerGetMcpConnectorSetupRpc,

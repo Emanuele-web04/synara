@@ -29,7 +29,12 @@ describe("turn measurement display", () => {
     const measured = renderToStaticMarkup(<TurnBreakdownTable rows={[row]} />);
     expect(measured).toContain("0 / Unknown / 2");
     expect(measured).toContain("1 / 0 / 1");
-    const { inputSamples, outputSamples, cachedInputSamples, ...legacy } = row;
+    const {
+      inputSamples: _inputSamples,
+      outputSamples: _outputSamples,
+      cachedInputSamples: _cachedInputSamples,
+      ...legacy
+    } = row;
     const sampled = renderToStaticMarkup(<TurnBreakdownTable rows={[legacy]} legacy />);
     expect(sampled).toContain("Unknown / Unknown / Unknown");
     expect(sampled).not.toContain("0 / Unknown / 2");

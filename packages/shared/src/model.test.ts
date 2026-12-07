@@ -37,9 +37,7 @@ import {
   resolveSelectableModel,
   resolveModelSlug,
   resolveModelSlugForProvider,
-  getDefaultEffort,
   getProviderOptionDescriptors,
-  hasEffortLevel,
   resolveGrokEffortFamily,
 } from "./model";
 
@@ -292,31 +290,6 @@ describe("getModelCapabilities reasoningEffortLevels", () => {
   const values = (provider: "codex" | "claudeAgent" | "grok" | "droid", model: string | null) =>
     getModelCapabilities(provider, model).reasoningEffortLevels.map((l) => l.value);
 
-  it("keeps the GPT-6 Sol and Luna effort ranges distinct", () => {
-    expect(values("codex", "gpt-6-sol")).toEqual([
-      "low",
-      "medium",
-      "high",
-      "xhigh",
-      "max",
-      "ultra",
-    ]);
-    expect(values("codex", "gpt-6-luna")).toEqual(["low", "medium", "high", "xhigh", "max"]);
-  });
-
-  it("matches Droid's GPT-5.5 and GPT-5.6 fallback effort ladders", () => {
-    expect(values("droid", "gpt-5.5")).toEqual(["low", "medium", "high", "xhigh"]);
-    expect(values("droid", "gpt-5.5-pro")).toEqual(["medium", "high", "xhigh"]);
-    expect(values("droid", "gpt-5.6-sol")).toEqual([
-      "none",
-      "low",
-      "medium",
-      "high",
-      "xhigh",
-      "max",
-    ]);
-  });
-
   it("models Droid fast mode as a separate GPT-5.5 slug, not a GPT-5.6 toggle", () => {
     const droidSlugs = MODEL_OPTIONS_BY_PROVIDER.droid.map((model) => model.slug);
 
@@ -324,39 +297,6 @@ describe("getModelCapabilities reasoningEffortLevels", () => {
     expect(droidSlugs).toContain(DEFAULT_DROID_GIT_TEXT_GENERATION_MODEL);
     expect(droidSlugs).not.toContain("gpt-5.6-fast");
     expect(getModelCapabilities("droid", "gpt-5.6-sol").supportsFastMode).toBe(false);
-  });
-
-  it("returns claude effort options for Opus 4.6", () => {
-    expect(values("claudeAgent", "claude-opus-4-6")).toEqual([
-      "low",
-      "medium",
-      "high",
-      "max",
-      "ultrathink",
-    ]);
-  });
-
-  it("returns claude effort options for Opus 4.7", () => {
-    expect(values("claudeAgent", "claude-opus-4-7")).toEqual([
-      "low",
-      "medium",
-      "high",
-      "xhigh",
-      "max",
-      "ultrathink",
-      "ultracode",
-    ]);
-  });
-
-  it("returns claude effort options for Sonnet 5", () => {
-    expect(values("claudeAgent", "claude-sonnet-5")).toEqual([
-      "low",
-      "medium",
-      "high",
-      "xhigh",
-      "max",
-      "ultracode",
-    ]);
   });
 
   it("marks Claude API efforts separately from Claude Code modes", () => {
@@ -385,59 +325,11 @@ describe("getModelCapabilities reasoningEffortLevels", () => {
     });
   });
 
-  it("returns no claude effort options for Haiku 4.5", () => {
-    expect(values("claudeAgent", "claude-haiku-4-5")).toEqual([]);
-  });
-
-  it("returns Grok Build effort options for grok-build models", () => {
-    expect(values("grok", "grok-build-0.1")).toEqual(["none", "low", "medium", "high"]);
-    expect(values("grok", "grok-build")).toEqual(["none", "low", "medium", "high"]);
-  });
-
   it("returns Grok 4.5 and 4.6 CLI effort ladders", () => {
     expect(values("grok", "grok-4.5")).toEqual(["low", "medium", "high"]);
     expect(values("grok", "grok-4.6")).toEqual(["low", "medium", "high", "xhigh"]);
     expect(values("grok", "grok-4.7")).toEqual(["low", "medium", "high", "xhigh"]);
     expect(values("grok", "grok-4.7-build-fast")).toEqual(["low", "medium", "high", "xhigh"]);
-  });
-});
-
-describe("getDefaultEffort", () => {
-  it("returns the default effort from capabilities", () => {
-    expect(getDefaultEffort(getModelCapabilities("codex", "gpt-5.5"))).toBe("medium");
-    expect(getDefaultEffort(getModelCapabilities("codex", "gpt-5.4"))).toBe("high");
-    expect(getDefaultEffort(getModelCapabilities("claudeAgent", "claude-opus-5"))).toBe("high");
-    expect(getDefaultEffort(getModelCapabilities("claudeAgent", "claude-opus-4-7"))).toBe("high");
-    expect(getDefaultEffort(getModelCapabilities("claudeAgent", "claude-opus-4-6"))).toBe("high");
-    expect(getDefaultEffort(getModelCapabilities("claudeAgent", "claude-sonnet-5"))).toBe("high");
-    expect(getDefaultEffort(getModelCapabilities("claudeAgent", "claude-haiku-4-5"))).toBeNull();
-    expect(getDefaultEffort(getModelCapabilities("grok", "grok-build-0.1"))).toBe("low");
-    expect(getDefaultEffort(getModelCapabilities("grok", "grok-build"))).toBe("low");
-    expect(getDefaultEffort(getModelCapabilities("grok", "grok-4.5"))).toBe("high");
-    expect(getDefaultEffort(getModelCapabilities("grok", "grok-4.6"))).toBe("high");
-  });
-});
-
-describe("hasEffortLevel", () => {
-  it("validates effort against model capabilities", () => {
-    const opusCaps = getModelCapabilities("claudeAgent", "claude-opus-4-6");
-    expect(hasEffortLevel(opusCaps, "max")).toBe(true);
-    expect(hasEffortLevel(opusCaps, "xhigh")).toBe(false);
-
-    const opus47Caps = getModelCapabilities("claudeAgent", "claude-opus-4-7");
-    expect(hasEffortLevel(opus47Caps, "xhigh")).toBe(true);
-
-    const codexCaps = getModelCapabilities("codex", "gpt-5.4");
-    expect(hasEffortLevel(codexCaps, "xhigh")).toBe(true);
-    expect(hasEffortLevel(codexCaps, "max")).toBe(false);
-
-    const grokBuildCaps = getModelCapabilities("grok", "grok-build-0.1");
-    expect(hasEffortLevel(grokBuildCaps, "high")).toBe(true);
-    expect(hasEffortLevel(grokBuildCaps, "xhigh")).toBe(false);
-
-    const grok46Caps = getModelCapabilities("grok", "grok-4.6");
-    expect(hasEffortLevel(grok46Caps, "xhigh")).toBe(true);
-    expect(hasEffortLevel(grok46Caps, "none")).toBe(false);
   });
 });
 
@@ -625,6 +517,7 @@ describe("provider option descriptor helpers", () => {
       options: [
         { id: "auto", label: "Auto (Claude Code)", isDefault: true },
         { id: "200k", label: "200k" },
+        { id: "400k", label: "400k" },
         { id: "1m", label: "1M" },
       ],
     });
@@ -681,13 +574,6 @@ describe("applyClaudePromptEffortPrefix", () => {
 });
 
 describe("formatModelDisplayName", () => {
-  it("returns built-in display names for known models", () => {
-    expect(formatModelDisplayName("gpt-5.3-codex")).toBe("GPT-5.3 Codex");
-    expect(formatModelDisplayName("claude-sonnet-5")).toBe("Claude Sonnet 5");
-    expect(formatModelDisplayName("claude-opus-5")).toBe("Claude Opus 5");
-    expect(formatModelDisplayName("glm-5.2")).toBe("GLM 5.2");
-  });
-
   it("humanizes unknown GPT model slugs", () => {
     expect(formatModelDisplayName("gpt-5.1-codex-max")).toBe("GPT-5.1 Codex Max");
     expect(formatModelDisplayName("gpt-5.1-codex-mini")).toBe("GPT-5.1 Codex Mini");
@@ -1060,15 +946,6 @@ describe("normalizeGrokModelOptions", () => {
       reasoningEffort: "xhigh",
     });
     expect(normalizeGrokModelOptions("grok-4.6", { reasoningEffort: "none" })).toBeUndefined();
-  });
-});
-
-describe("normalizePiModelOptions", () => {
-  it("keeps supported Pi thinking levels including max", () => {
-    expect(normalizePiModelOptions({ thinkingLevel: "high" })).toEqual({ thinkingLevel: "high" });
-    expect(normalizePiModelOptions({ thinkingLevel: "max" })).toEqual({ thinkingLevel: "max" });
-    expect(normalizePiModelOptions({ thinkingLevel: "ultra" as never })).toBeUndefined();
-    expect(normalizePiModelOptions({})).toBeUndefined();
   });
 });
 

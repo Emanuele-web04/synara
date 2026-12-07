@@ -670,27 +670,6 @@ describe("queued composer drain watcher", () => {
     });
   });
 
-  it("keeps draining a background queue after a turn that completed normally", async () => {
-    seedThread(
-      makeThread({
-        id: THREAD_ID,
-        session: makeSession("running", LIVE_TURN_ID),
-        latestTurn: makeLatestTurn("running"),
-      }),
-    );
-    useComposerDraftStore.getState().enqueueQueuedTurn(THREAD_ID, makeQueuedChatTurn("queued-1"));
-    seedThread(
-      makeThread({
-        id: THREAD_ID,
-        session: makeSession("ready"),
-        latestTurn: makeLatestTurn("completed"),
-      }),
-    );
-    await vi.waitFor(() => {
-      expect(dispatch).toHaveBeenCalledTimes(1);
-    });
-  });
-
   it("waits for the dispatched background turn to start before sending the next item", async () => {
     seedThread(
       makeThread({

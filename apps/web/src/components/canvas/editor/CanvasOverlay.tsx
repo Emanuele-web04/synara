@@ -304,7 +304,10 @@ export const CanvasOverlay = memo(function CanvasOverlay({
   );
   const chipMeta = (rect: WorldRect) => [sizeBadgeText(rect, singleModes, sizingNames)];
   const latest = useRef({ single, chipMeta });
-  latest.current = { single, chipMeta };
+  // Declared before the measurement effect below, which reads it in the same commit.
+  useLayoutEffect(() => {
+    latest.current = { single, chipMeta };
+  });
 
   useImperativeHandle(
     handle,

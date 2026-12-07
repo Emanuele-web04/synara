@@ -6,6 +6,8 @@ import {
   ORCHESTRATION_STREAM_OVERFLOW_CODE,
   PROVIDER_DISPLAY_NAMES,
   ThreadId,
+  WS_STREAM_LIMITS,
+  type ProjectId,
   type OrchestrationEvent,
   type OrchestrationShellSnapshot,
   type OrchestrationShellStreamEvent,
@@ -24,12 +26,14 @@ import {
   type ErrorComponentProps,
   useNavigate,
   useParams,
+  useRouter,
 } from "@tanstack/react-router";
 import {
   Suspense,
   lazy,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -54,6 +58,7 @@ import { useProjectImportDialogStore } from "../projectImport/projectImportDialo
 import { FeatureTourDialog } from "../components/FeatureTourDialog";
 import { SafariAccessOnboarding } from "../components/SafariAccessOnboarding";
 import { NewThreadDefaultsSyncCoordinator } from "../components/NewThreadDefaultsSyncCoordinator";
+import { AgentCursorDesktopSync } from "../components/settings/agentCursorDesktopSync";
 import { settingsChangedBeyondNewThreadDefaults } from "@synara/shared/serverSettings";
 import { QueuedComposerDrainCoordinator } from "../components/QueuedComposerDrainCoordinator";
 import {
@@ -69,9 +74,14 @@ const FeedbackDialog = lazy(() =>
 );
 import { SETTINGS_TARGETS } from "../settingsNavigation";
 const ShortcutsDialog = lazy(() => import("../components/ShortcutsDialog"));
-import WhatsNewDialog from "../components/WhatsNewDialog";
+const WhatsNewDialog = lazy(() => import("../components/WhatsNewDialog"));
+const WhatsNewPopoutCard = lazy(() =>
+  import("../whatsNew/WhatsNewPopoutCard").then((module) => ({
+    default: module.WhatsNewPopoutCard,
+  })),
+);
 import { useWhatsNew } from "../whatsNew/useWhatsNew";
-import { WhatsNewPopoutCard } from "../whatsNew/WhatsNewPopoutCard";
+import { readSidebarUiState } from "../components/Sidebar.uiState";
 import { shouldRenderTerminalWorkspace } from "../components/ChatView.logic";
 import { terminalEventDispatcher } from "../components/terminal/terminalEventDispatcher";
 import { Button, dialogActionButtonClassName } from "../components/ui/button";
@@ -134,9 +144,11 @@ import { TaskCompletionNotifications } from "../notifications/taskCompletion";
 import { CanvasEventBridge } from "../components/canvas/useCanvasLibrary";
 import { useWorkspacePathsStore } from "../workspacePathsStore";
 import {
+  getRetainedThreadDetailIdsSnapshot,
   isThreadDetailRetained,
   isThreadDetailVisible,
   resolveThreadDetailSubscriptionLeaseIds,
+  retainThreadDetailSubscription,
   setVisibleThreadDetailIds,
   subscribeThreadDetailEvictions,
   subscribeVisibleThreadDetailIds,
@@ -202,6 +214,9 @@ import {
 } from "../hooks/useProviderAuthRefreshOnFocus";
 import { useProviderStatusRefresh } from "../hooks/useProviderStatusRefresh";
 import { resolveSplitViewThreadIds, selectSplitView, useSplitViewStore } from "../splitViewStore";
+import { useProjectAgentSummariesStore } from "../components/chat/project/useProjectAgentSummaries";
+import { collectGroupProjectIds } from "../lib/groupProjects";
+import { resolveChatIndexRestoreRoute } from "./-chatIndexRoute.logic";
 import { useRightDockStore } from "../rightDockStore";
 import {
   canvasDockHostId,
@@ -244,6 +259,7 @@ import {
 import { createDesktopProjectRecoveryAttemptGate } from "./-desktopProjectRecoveryAttempt";
 import { isSidechatThread } from "@synara/shared/sidechatThread";
 import { t, useTranslation } from "~/i18n";
+import { runThenSettle } from "~/lib/settle";
 
 const SHELL_SNAPSHOT_BOOTSTRAP_FALLBACK_DELAY_MS = 1_500;
 const THREAD_DETAIL_CATCHUP_INTERVAL_MS = 1_500;
@@ -348,7 +364,8 @@ function RootRouteView() {
   );
 
   // Single mount point for the Windows caption buttons. The cluster is pinned to the
-  // window's top-right corner (frameless Windows/Linux shell) and renders nothing on macOS
+  // window's top-right corner (frameless Windows/Linux shell; a GNOME button layout can
+  // move buttons to the top-left or drop some) and renders nothing on macOS
   // or the web build, so it is safe to mount unconditionally here — including on
   // the pre-backend "connecting" screen, so the window stays closable before the
   // renderer connects. Top bars reserve space for it via
@@ -362,7 +379,7 @@ function RootRouteView() {
   // swallows the click as a window drag (the buttons render but do nothing). Rendering
   // it last in document order guarantees that subtraction wins. (z above dialogs/toasts
   // so it also stays clickable while a modal is open.)
-  const desktopWindowControls = <DesktopWindowControls className="fixed top-0 right-0 z-[250]" />;
+  const desktopWindowControls = <DesktopWindowControls className="fixed top-0 z-[250]" />;
   const desktopChrome = (
     <>
       <RunningChatsQuitCoordinator />
@@ -418,6 +435,8 @@ function RootRouteView() {
           <NewThreadDefaultsSyncCoordinator />
           {!readWorkspaceFrame() && (
             <>
+              {/* Mirrors the accent-tinted agent cursor to the desktop host. */}
+              <AgentCursorDesktopSync />
               {/* Beta welcome resolves the first-run gate while Safari is queued. */}
               <BetaWelcomeDialog />
               <SafariAccessOnboarding startup>
@@ -465,12 +484,12 @@ function TransportCompatibilityView({ issue }: { issue: WsCompatibilityError }) 
         <div className="absolute inset-x-0 top-0 h-44 bg-[radial-gradient(44rem_16rem_at_top,color-mix(in_srgb,var(--color-amber-500)_16%,transparent),transparent)]" />
         <div className="absolute inset-0 bg-[linear-gradient(145deg,color-mix(in_srgb,var(--background)_90%,var(--color-black))_0%,var(--background)_55%)]" />
       </div>
-      <section className="relative w-full max-w-xl rounded-2xl border border-border/80 bg-card/90 p-6 shadow-2xl shadow-black/20 backdrop-blur-md sm:p-8">
+      <section className="relative w-full max-w-xl rounded-2xl border border-border bg-card/90 p-6 shadow-2xl shadow-black/20 backdrop-blur-md sm:p-8">
         <p className="text-ui-sm font-semibold text-muted-foreground">{APP_DISPLAY_NAME}</p>
         <h1 className="mt-3 text-2xl font-semibold sm:text-3xl">{title}</h1>
         <p className="mt-2 text-ui leading-relaxed text-muted-foreground">{issue.message}</p>
         <p className="mt-2 text-ui leading-relaxed text-muted-foreground">{guidance}</p>
-        <p className="mt-4 text-ui leading-snug text-muted-foreground/80">
+        <p className="mt-4 text-ui leading-snug text-[var(--color-text-foreground-tertiary)]">
           {t("common:client")} {APP_VERSION} {t("common:server")} {issue.serverBuild}
         </p>
         <div className="mt-5">
@@ -525,11 +544,9 @@ function ProviderStatusRefreshCoordinator() {
     [],
   );
 
-  useEffect(() => {
-    if (!providerUpdateChecksEnabled) {
-      setLiveVersionCheckCompleted(false);
-    }
-  }, [providerUpdateChecksEnabled]);
+  if (!providerUpdateChecksEnabled && liveVersionCheckCompleted) {
+    setLiveVersionCheckCompleted(false);
+  }
 
   // Provider latest-version checks are slow/network-backed, so keep this cadence
   // coarse while still honoring the automatic update-check setting.
@@ -561,23 +578,29 @@ function ProviderModelDiscoveryWarmer() {
   // account-global query across projects.
   const { settings } = useAppSettings();
   const queryClient = useQueryClient();
+  const threadsHydrated = useStore((store) => store.threadsHydrated);
   const ompHidden = !isBetaFeatureOn("omp") || settings.hiddenProviders.includes("omp");
   const ompBinaryPath = settings.ompBinaryPath;
   const ompAgentDir = settings.ompAgentDir;
   useEffect(() => {
-    if (ompHidden) return;
-    // Build options from the two primitive fields the omp query reads:
-    // `settings` is rebuilt every render, so depending on it would re-fire the
-    // query (and its retry chain against a failing binary) on every render.
-    void queryClient.prefetchQuery(
-      providerModelsQueryOptions({
-        provider: "omp",
-        binaryPath: ompBinaryPath || null,
-        agentDir: ompAgentDir || null,
-        priority: "background",
-      }),
-    );
-  }, [queryClient, ompHidden, ompBinaryPath, ompAgentDir]);
+    if (ompHidden || !threadsHydrated) return;
+    // Wait briefly after initial thread hydration so `omp models --json` does
+    // not contend with startup snapshot queries on the server.
+    const timeoutId = window.setTimeout(() => {
+      // Build options from the two primitive fields the omp query reads:
+      // `settings` is rebuilt every render, so depending on it would re-fire the
+      // query (and its retry chain against a failing binary) on every render.
+      void queryClient.prefetchQuery(
+        providerModelsQueryOptions({
+          provider: "omp",
+          binaryPath: ompBinaryPath || null,
+          agentDir: ompAgentDir || null,
+          priority: "background",
+        }),
+      );
+    }, 1_500);
+    return () => window.clearTimeout(timeoutId);
+  }, [queryClient, ompHidden, ompBinaryPath, ompAgentDir, threadsHydrated]);
   return null;
 }
 
@@ -793,7 +816,7 @@ function ProviderUpdateNotifications({
   );
   const notificationKey = providerUpdateNotificationKey(outdatedProviders);
 
-  const updateAll = (providers: ReadonlyArray<ServerProviderStatus>) =>
+  const updateAll = useEffectEvent((providers: ReadonlyArray<ServerProviderStatus>) =>
     runProviderUpdateAll({
       providers,
       queryClient,
@@ -801,7 +824,8 @@ function ProviderUpdateNotifications({
       isUpdatingAllRef,
       progressToastDismissedRef,
       setIsUpdatingAll,
-    });
+    }),
+  );
 
   useEffect(() => {
     const activeToast = activeToastRef.current;
@@ -876,15 +900,7 @@ function ProviderUpdateNotifications({
       },
     });
     activeToastRef.current = { kind: "prompt", key: notificationKey, toastId };
-  }, [
-    isUpdatingAll,
-    navigate,
-    notificationKey,
-    oneClickProviders,
-    outdatedProviders,
-    updateAll,
-    t,
-  ]);
+  }, [isUpdatingAll, navigate, notificationKey, oneClickProviders, outdatedProviders, t]);
 
   return null;
 }
@@ -925,9 +941,7 @@ function GlobalShortcutsDialog() {
   }, []);
 
   const [hasOpened, setHasOpened] = useState(false);
-  useEffect(() => {
-    if (open) setHasOpened(true);
-  }, [open]);
+  if (open && !hasOpened) setHasOpened(true);
 
   if (!hasOpened) return null;
 
@@ -976,9 +990,7 @@ function GlobalFeedbackDialog() {
   };
 
   const [hasOpened, setHasOpened] = useState(false);
-  useEffect(() => {
-    if (isOpen) setHasOpened(true);
-  }, [isOpen]);
+  if (isOpen && !hasOpened) setHasOpened(true);
 
   if (!hasOpened) return null;
 
@@ -1002,9 +1014,7 @@ function GlobalOnboardingDialog() {
   // Stay mounted after the first open so the close animation can play and a replay
   // from Settings does not re-suspend.
   const [hasOpened, setHasOpened] = useState(false);
-  useEffect(() => {
-    if (onboarding.isOpen) setHasOpened(true);
-  }, [onboarding.isOpen]);
+  if (onboarding.isOpen && !hasOpened) setHasOpened(true);
   if (!hasOpened) return null;
   return (
     <Suspense fallback={null}>
@@ -1026,9 +1036,7 @@ const ProjectImportDialog = lazy(() =>
 function GlobalProjectImportDialog() {
   const isOpen = useProjectImportDialogStore((store) => store.isOpen);
   const [hasOpened, setHasOpened] = useState(false);
-  useEffect(() => {
-    if (isOpen) setHasOpened(true);
-  }, [isOpen]);
+  if (isOpen && !hasOpened) setHasOpened(true);
   if (!isOpen && !hasOpened) return null;
   return (
     <Suspense fallback={null}>
@@ -1058,7 +1066,7 @@ function GlobalWhatsNewSurface() {
   }
 
   return (
-    <>
+    <Suspense fallback={null}>
       {isPopoutVisible && (
         <WhatsNewPopoutCard
           entry={currentEntry}
@@ -1067,14 +1075,16 @@ function GlobalWhatsNewSurface() {
           onDismiss={dismissPopout}
         />
       )}
-      <WhatsNewDialog
-        open={isDialogOpen}
-        onOpenChange={onDialogOpenChange}
-        currentEntry={currentEntry}
-        allEntries={allEntries}
-        currentVersion={currentVersion}
-      />
-    </>
+      {isDialogOpen ? (
+        <WhatsNewDialog
+          open={isDialogOpen}
+          onOpenChange={onDialogOpenChange}
+          currentEntry={currentEntry}
+          allEntries={allEntries}
+          currentVersion={currentVersion}
+        />
+      ) : null}
+    </Suspense>
   );
 }
 
@@ -1091,7 +1101,7 @@ function RootRouteErrorView({ error, reset }: ErrorComponentProps) {
         <div className="absolute inset-0 bg-[linear-gradient(145deg,color-mix(in_srgb,var(--background)_90%,var(--color-black))_0%,var(--background)_55%)]" />
       </div>
 
-      <section className="relative w-full max-w-xl rounded-2xl border border-border/80 bg-card/90 p-6 shadow-2xl shadow-black/20 backdrop-blur-md sm:p-8">
+      <section className="relative w-full max-w-xl rounded-2xl border border-border bg-card/90 p-6 shadow-2xl shadow-black/20 backdrop-blur-md sm:p-8">
         <p className="text-ui-sm font-semibold text-muted-foreground">{APP_DISPLAY_NAME}</p>
         <h1 className="mt-3 text-2xl font-semibold sm:text-3xl">
           {t("common:somethingWentWrong")}
@@ -1112,12 +1122,12 @@ function RootRouteErrorView({ error, reset }: ErrorComponentProps) {
           </Button>
         </div>
 
-        <details className="group mt-5 overflow-hidden rounded-lg border border-border/70 bg-background/55">
+        <details className="group mt-5 overflow-hidden rounded-lg border border-border bg-background/55">
           <summary className="cursor-pointer list-none px-3 py-2 text-ui leading-snug font-medium text-muted-foreground">
             <span className="group-open:hidden">{t("common:common_showErrorDetails")}</span>
             <span className="hidden group-open:inline">{t("common:common_hideErrorDetails")}</span>
           </summary>
-          <pre className="max-h-56 overflow-auto border-t border-border/70 bg-background/80 px-3 py-2 text-xs text-foreground/85">
+          <pre className="max-h-56 overflow-auto border-t border-border bg-background/80 px-3 py-2 text-xs text-foreground">
             {details}
           </pre>
         </details>
@@ -1329,8 +1339,8 @@ function releaseOrphanedThreadDetail(input: {
 }
 
 function EventRouter() {
-  const { t } = useTranslation();
-
+  // Effects use the module-level `t`: it reads the current catalog when a toast fires,
+  // so the subscription effect does not need to re-run for it.
   useDeviceEventBridge();
   useComputerEventBridge();
   const syncServerShellSnapshot = useStore((store) => store.syncServerShellSnapshot);
@@ -1347,6 +1357,7 @@ function EventRouter() {
   const serverThreadIds = useStore((store) => store.threadIds ?? EMPTY_THREAD_IDS);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const router = useRouter();
   const pathname = useCommittedPathname();
   const canvasWorkId = useParams({ strict: false, select: (params) => params.workId ?? null });
   const routeThreadId = useParams({
@@ -1388,7 +1399,34 @@ function EventRouter() {
     [canvasWorkId, dockStateByThreadId, hostThreadIds, isGitHubInboxRoute, routeSearch.view],
   );
   const retainedThreadIds = useRetainedThreadDetailIds();
+  const threadsHydrated = useStore((store) => store.threadsHydrated);
   const serverThreadIdSet = useMemo(() => new Set(serverThreadIds), [serverThreadIds]);
+  // Pipeline the remembered landing thread's detail subscription alongside
+  // `subscribeShell` when cold-booting onto `/`. Keeping the speculative lease
+  // alive once hydrated (if the thread exists in the shell snapshot) avoids a
+  // drop/resubscribe flicker in the single tick before `RestoreOrCreateChatRoute`
+  // navigates to `/$threadId`.
+  const speculativeRestoredThreadId = useMemo(() => {
+    if (pathname !== "/" || hostThreadIds.length > 0) {
+      return null;
+    }
+    const rememberedThreadId = readSidebarUiState().lastThreadRoute?.threadId?.trim();
+    if (!rememberedThreadId) {
+      return null;
+    }
+    const threadId = ThreadId.makeUnsafe(rememberedThreadId);
+    if (threadsHydrated && !serverThreadIdSet.has(threadId)) {
+      return null;
+    }
+    return threadId;
+  }, [hostThreadIds.length, pathname, serverThreadIdSet, threadsHydrated]);
+  const effectiveVisibleThreadIds = useMemo(
+    () =>
+      speculativeRestoredThreadId
+        ? [...visibleThreadIds, speculativeRestoredThreadId]
+        : visibleThreadIds,
+    [speculativeRestoredThreadId, visibleThreadIds],
+  );
   const sidebarThreadSummaryById = useStore((store) => store.sidebarThreadSummaryById);
   const sidechatThreadIdSet = useMemo(
     () =>
@@ -1399,22 +1437,49 @@ function EventRouter() {
       ),
     [serverThreadIds, sidebarThreadSummaryById],
   );
+  const sidechatThreadIdSetRef = useRef(sidechatThreadIdSet);
+  const currentVisibleThreadIdsRef = useRef(visibleThreadIds);
+  const nextRetainableVisibleThreadIds = useMemo(
+    () =>
+      visibleThreadIds.filter(
+        (threadId) => serverThreadIdSet.has(threadId) && !sidechatThreadIdSet.has(threadId),
+      ),
+    [serverThreadIdSet, sidechatThreadIdSet, visibleThreadIds],
+  );
+  const [stableRetainableVisibleThreadIds, setStableRetainableVisibleThreadIds] = useState(
+    nextRetainableVisibleThreadIds,
+  );
+  const retainableVisibleThreadIdsChanged = !arraysShallowEqual(
+    stableRetainableVisibleThreadIds,
+    nextRetainableVisibleThreadIds,
+  );
+  if (retainableVisibleThreadIdsChanged) {
+    setStableRetainableVisibleThreadIds(nextRetainableVisibleThreadIds);
+  }
+  const retainableVisibleThreadIds = retainableVisibleThreadIdsChanged
+    ? nextRetainableVisibleThreadIds
+    : stableRetainableVisibleThreadIds;
   // Stabilize the lease array by content: `serverThreads` re-emits on every
   // streaming update, and an identity-changing lease list would enqueue a no-op
   // subscription reconcile per render onto the serialized subscribe chain.
   const nextSubscribedThreadIds = resolveThreadDetailSubscriptionLeaseIds({
-    visibleThreadIds,
+    visibleThreadIds: effectiveVisibleThreadIds,
     retainedThreadIds,
     serverThreadIds: serverThreadIdSet,
     retentionExcludedThreadIds: sidechatThreadIdSet,
   });
-  const subscribedThreadIdsRef = useRef(nextSubscribedThreadIds);
-  const subscribedThreadIds = arraysShallowEqual(
-    subscribedThreadIdsRef.current,
+  const [stableSubscribedThreadIds, setStableSubscribedThreadIds] =
+    useState(nextSubscribedThreadIds);
+  const subscribedThreadIdsChanged = !arraysShallowEqual(
+    stableSubscribedThreadIds,
     nextSubscribedThreadIds,
-  )
-    ? subscribedThreadIdsRef.current
-    : nextSubscribedThreadIds;
+  );
+  if (subscribedThreadIdsChanged) {
+    setStableSubscribedThreadIds(nextSubscribedThreadIds);
+  }
+  const subscribedThreadIds = subscribedThreadIdsChanged
+    ? nextSubscribedThreadIds
+    : stableSubscribedThreadIds;
   const pathnameRef = useRef(pathname);
   const handledBootstrapThreadIdRef = useRef<string | null>(null);
   const visibleThreadIdsRef = useRef(subscribedThreadIds);
@@ -1429,11 +1494,26 @@ function EventRouter() {
   useEffect(() => {
     pathnameRef.current = pathname;
     visibleThreadIdsRef.current = subscribedThreadIds;
-    subscribedThreadIdsRef.current = subscribedThreadIds;
+    currentVisibleThreadIdsRef.current = visibleThreadIds;
+    sidechatThreadIdSetRef.current = sidechatThreadIdSet;
     // Retention must know what is on screen: an evicted visible thread keeps its
     // shell row and renders as an empty conversation until a snapshot lands.
     setVisibleThreadDetailIds(visibleThreadIds);
-  }, [pathname, subscribedThreadIds, visibleThreadIds]);
+  }, [pathname, sidechatThreadIdSet, subscribedThreadIds, visibleThreadIds]);
+
+  // Every viewed saved thread enters the bounded 15-minute LRU cache while
+  // visible so switching away releases its refCount to 0 without immediately
+  // wiping cached detail or interrupting-and-resubscribing its live stream.
+  useLayoutEffect(() => {
+    const releases = retainableVisibleThreadIds.map((threadId) =>
+      retainThreadDetailSubscription(threadId),
+    );
+    return () => {
+      for (const release of releases) {
+        release();
+      }
+    };
+  }, [retainableVisibleThreadIds]);
 
   useEffect(() => {
     const api = readNativeApi();
@@ -1456,6 +1536,27 @@ function EventRouter() {
     let backgroundDomainEventFlushTimer: number | null = null;
     const BACKGROUND_DOMAIN_EVENT_FLUSH_VISIBLE_MS = 1_000;
     const BACKGROUND_DOMAIN_EVENT_FLUSH_HIDDEN_MS = 2_500;
+    const QUERY_INVALIDATION_THROTTLE_MS = 1_000;
+    const MAX_CONSECUTIVE_INPUT_YIELD_DEFERRALS = 2;
+    let consecutiveInputYieldDeferrals = 0;
+    let inputYieldFlushTimer: number | null = null;
+    const hasPendingUserInput = (): boolean => {
+      if (typeof navigator === "undefined") return false;
+      const scheduling = (
+        navigator as Navigator & {
+          readonly scheduling?: { readonly isInputPending?: () => boolean };
+        }
+      ).scheduling;
+      return scheduling?.isInputPending?.() === true;
+    };
+    const isPureStreamingTextBatch = (events: ReadonlyArray<OrchestrationEvent>): boolean =>
+      events.length > 0 &&
+      events.every(
+        (event) =>
+          event.type === "thread.message-sent" &&
+          event.payload.role === "assistant" &&
+          event.payload.streaming === true,
+      );
     const immediatelyFlushedAssistantMessageIds = new Set<string>();
     // Set while a batched cursor-resume replay is being queued: the batch ends
     // with one synchronous flush, so no event inside it may flush on its own.
@@ -1588,10 +1689,10 @@ function EventRouter() {
     };
     // Repair paths never back off and never skip: they exist to fix a client that is
     // known (or suspected) to be out of sync, and delaying them delays recovery.
+    // An unsent local draft without an active turn dispatch is not out of sync;
+    // let its projection poll back off instead of polling SQLite every 5s forever.
     const hasThreadProjectionRepairPending = (threadId: ThreadId): boolean =>
-      threadProjectionTerminalFencePending.has(threadId) ||
-      isDraftThreadAwaitingProjection(threadId) ||
-      hasPendingTurnDispatch(threadId);
+      threadProjectionTerminalFencePending.has(threadId) || hasPendingTurnDispatch(threadId);
     const nextThreadProjectionReconcileDelayMs = (threadId: ThreadId): number => {
       if (hasThreadProjectionRepairPending(threadId)) {
         const entry = resolveThreadCatchupBackoff(threadId);
@@ -1713,12 +1814,19 @@ function EventRouter() {
 
     const reconcileThreadSubscriptions = async (threadIds: readonly ThreadId[]) => {
       const nextThreadIds = new Set(threadIds);
+      const activeCountBeforeRemovals = subscribedThreadIds.size;
       const removals = [...subscribedThreadIds].filter((threadId) => !nextThreadIds.has(threadId));
       const additions = [...nextThreadIds].filter((threadId) => !subscribedThreadIds.has(threadId));
+      if (removals.length === 0 && additions.length === 0) {
+        return;
+      }
 
-      // Release dropped leases before subscribing additions: the server enforces a
-      // per-client thread-stream budget, and subscribing while a stale lease still
-      // holds its slot gets the new thread's stream rejected at admission.
+      // Release dropped leases before subscribing additions when the server's
+      // per-client stream budget would otherwise be exceeded; when spare slots
+      // exist, issue subscriptions in parallel so switches do not wait on teardown.
+      const mustReleaseBeforeSubscribing =
+        removals.length > 0 &&
+        activeCountBeforeRemovals + additions.length > WS_STREAM_LIMITS.threadPerClient;
       for (const threadId of removals) {
         threadSnapshotSequenceById.delete(threadId);
         threadResumeSeedSequenceById.delete(threadId);
@@ -1741,23 +1849,38 @@ function EventRouter() {
       // no longer owns the entry, and eviction only runs from retention entries,
       // so without this the restored slices stay in the store forever.
       releaseOrphanedThreadDetail({ releasedThreadIds: removals });
-      await Promise.all(
-        removals.map((threadId) =>
-          api.orchestration.unsubscribeThread({ threadId }).catch(() => undefined),
-        ),
-      );
+      const unsubscribePromise =
+        removals.length > 0
+          ? Promise.all(
+              removals.map((threadId) =>
+                api.orchestration.unsubscribeThread({ threadId }).catch(() => undefined),
+              ),
+            )
+          : null;
+      if (mustReleaseBeforeSubscribing && unsubscribePromise) {
+        await unsubscribePromise;
+      }
 
       for (const threadId of additions) {
         beginThreadSubscription(threadId);
         subscribedThreadIds.add(threadId);
       }
-      await Promise.all(
-        additions.map((threadId) =>
-          api.orchestration
-            .subscribeThread(buildThreadSubscribeInput(threadId))
-            .catch(() => undefined),
-        ),
-      );
+      const subscribePromise =
+        additions.length > 0
+          ? Promise.all(
+              additions.map((threadId) =>
+                api.orchestration
+                  .subscribeThread(buildThreadSubscribeInput(threadId))
+                  .catch(() => undefined),
+              ),
+            )
+          : null;
+      if (subscribePromise) {
+        await subscribePromise;
+      }
+      if (!mustReleaseBeforeSubscribing && unsubscribePromise) {
+        await unsubscribePromise;
+      }
     };
 
     const enqueueThreadSubscriptionOperation = (operation: () => Promise<void>) => {
@@ -1997,10 +2120,13 @@ function EventRouter() {
       const refresh = (async () => {
         shellSnapshotSequence = -1;
         pendingShellEvents = [];
-        await api.orchestration
+        // Pipeline shell and active-thread subscriptions concurrently so the
+        // initial transcript streams alongside the sidebar snapshot instead of
+        // waiting an extra round trip.
+        const subscribeShellPromise = api.orchestration
           .subscribeShell()
           .catch(() => loadBootstrapShellSnapshotIfMissing(generation));
-        await enqueueThreadSubscriptionOperation(async () => {
+        const reconcileThreadsPromise = enqueueThreadSubscriptionOperation(async () => {
           threadSnapshotSequenceById.clear();
           threadResumeSeedSequenceById.clear();
           pendingThreadEventsById.clear();
@@ -2032,6 +2158,7 @@ function EventRouter() {
           );
           await reconcileThreadSubscriptions(visibleThreadIdsRef.current);
         });
+        await Promise.all([subscribeShellPromise, reconcileThreadsPromise]);
       })().finally(() => {
         if (scopedSubscriptionRefresh === refresh) {
           scopedSubscriptionRefresh = null;
@@ -2112,7 +2239,8 @@ function EventRouter() {
         return;
       }
       const drained: OrchestrationEvent[] = [];
-      for (const [threadId, events] of [...pendingBackgroundDomainEventsByThread.entries()]) {
+      // Deleting the entry being visited is safe during Map iteration.
+      for (const [threadId, events] of pendingBackgroundDomainEventsByThread) {
         if (!isThreadDetailVisible(threadId)) continue;
         pendingBackgroundDomainEventsByThread.delete(threadId);
         for (const event of events) {
@@ -2140,20 +2268,7 @@ function EventRouter() {
       }, delayMs);
     };
 
-    const flushPendingDomainEvents = (options?: { readonly includeBackground?: boolean }) => {
-      if (options?.includeBackground) {
-        const backgroundEvents = drainAllBackgroundDomainEvents();
-        if (backgroundEvents.length > 0) {
-          pendingDomainEvents =
-            pendingDomainEvents.length > 0
-              ? [...pendingDomainEvents, ...backgroundEvents]
-              : backgroundEvents;
-        }
-      }
-      if (pendingDomainEvents.length > 0) {
-        applyOrchestrationEventsHotPath(coalesceOrchestrationUiEvents(pendingDomainEvents));
-        pendingDomainEvents = [];
-      }
+    const flushPendingQueryInvalidations = () => {
       if (needsProviderInvalidation) {
         needsProviderInvalidation = false;
         pendingProjectFileInvalidationThreadIds = new Set();
@@ -2243,6 +2358,58 @@ function EventRouter() {
       }
     };
 
+    const queryInvalidationThrottler = new Throttler(
+      () => {
+        if (disposed) return;
+        flushPendingQueryInvalidations();
+      },
+      {
+        wait: QUERY_INVALIDATION_THROTTLE_MS,
+        leading: false,
+        trailing: true,
+      },
+    );
+
+    const hasPendingQueryInvalidations = () =>
+      needsProviderInvalidation ||
+      needsBroadGitInvalidation ||
+      pendingTurnDiffInvalidationThreadIds.size > 0 ||
+      pendingProjectFileInvalidationThreadIds.size > 0 ||
+      pendingStudioOutputInvalidationThreadIds.size > 0 ||
+      pendingGitInvalidationThreadIds.size > 0 ||
+      pendingLocalGitInvalidationThreadIds.size > 0;
+
+    const flushPendingDomainEvents = (options?: { readonly includeBackground?: boolean }) => {
+      if (inputYieldFlushTimer !== null) {
+        window.clearTimeout(inputYieldFlushTimer);
+        inputYieldFlushTimer = null;
+      }
+      consecutiveInputYieldDeferrals = 0;
+      if (options?.includeBackground) {
+        const backgroundEvents = drainAllBackgroundDomainEvents();
+        if (backgroundEvents.length > 0) {
+          pendingDomainEvents =
+            pendingDomainEvents.length > 0
+              ? [...pendingDomainEvents, ...backgroundEvents]
+              : backgroundEvents;
+        }
+      }
+      if (pendingDomainEvents.length > 0) {
+        applyOrchestrationEventsHotPath(coalesceOrchestrationUiEvents(pendingDomainEvents));
+        pendingDomainEvents = [];
+      }
+      if (
+        options?.includeBackground ||
+        needsProviderInvalidation ||
+        pendingTurnDiffInvalidationThreadIds.size > 0
+      ) {
+        queryInvalidationThrottler.cancel();
+        flushPendingQueryInvalidations();
+      } else if (hasPendingQueryInvalidations()) {
+        queryInvalidationThrottler.maybeExecute();
+      }
+    };
+
     // Every queued event already advanced its thread cursor, so any snapshot the
     // router accepts (at or past that cursor) contains it. Apply the queue first:
     // flushing it on top of the snapshot would re-append streamed deltas and
@@ -2313,16 +2480,10 @@ function EventRouter() {
       }
       if (deferBackground) {
         scheduleBackgroundDomainEventFlush();
-        if (
-          needsProviderInvalidation ||
-          needsBroadGitInvalidation ||
-          pendingTurnDiffInvalidationThreadIds.size > 0 ||
-          pendingProjectFileInvalidationThreadIds.size > 0 ||
-          pendingStudioOutputInvalidationThreadIds.size > 0 ||
-          pendingGitInvalidationThreadIds.size > 0 ||
-          pendingLocalGitInvalidationThreadIds.size > 0
-        ) {
+        if (needsProviderInvalidation || pendingTurnDiffInvalidationThreadIds.size > 0) {
           domainEventFlushThrottler.maybeExecute();
+        } else if (hasPendingQueryInvalidations()) {
+          queryInvalidationThrottler.maybeExecute();
         }
         return;
       }
@@ -2416,11 +2577,16 @@ function EventRouter() {
       try {
         const snapshot = await api.orchestration.getThreadDetailSnapshot({ threadId });
         if (
-          snapshot === null ||
           disposed ||
           threadSubscriptionGenerationById.get(threadId) !== subscriptionGeneration ||
           !canApplyThreadSnapshot({ threadId, leasedThreadIds: subscribedThreadIds })
         ) {
+          return;
+        }
+        if (snapshot === null) {
+          if (isDraftThreadAwaitingProjection(threadId)) {
+            noteThreadReconcileResult(threadId, true);
+          }
           return;
         }
         const currentSequence = threadSnapshotSequenceById.get(threadId) ?? -1;
@@ -2534,19 +2700,65 @@ function EventRouter() {
       }
     };
 
-    const domainEventFlushThrottler = new Throttler(
-      () => {
-        flushPendingDomainEvents();
-      },
-      {
-        wait: 100,
-        leading: false,
-        trailing: true,
-      },
-    );
+    const flushAfterInput = () => {
+      if (
+        isPureStreamingTextBatch(pendingDomainEvents) &&
+        hasPendingUserInput() &&
+        consecutiveInputYieldDeferrals < MAX_CONSECUTIVE_INPUT_YIELD_DEFERRALS
+      ) {
+        consecutiveInputYieldDeferrals += 1;
+        if (inputYieldFlushTimer === null) {
+          inputYieldFlushTimer = window.setTimeout(() => {
+            inputYieldFlushTimer = null;
+            if (disposed) return;
+            flushAfterInput();
+          }, 16);
+        }
+        return;
+      }
+      flushPendingDomainEvents();
+    };
+    const domainEventFlushThrottler = new Throttler(flushAfterInput, {
+      wait: 100,
+      leading: false,
+      trailing: true,
+    });
 
     reconcileThreadSubscriptionsRef.current = (threadIds) =>
       enqueueThreadSubscriptionReconcile(threadIds);
+
+    // Kick off the target thread's detail subscription as soon as navigation begins,
+    // overlapping snapshot IO with React rendering the chat surface instead of waiting
+    // 15–35 ms for the post-commit layout effect to send subscribeThread.
+    const unsubRouterBeforeLoad = router.subscribe(
+      "onBeforeLoad",
+      ({ toLocation, pathChanged }) => {
+        if (disposed || !pathChanged) {
+          return;
+        }
+        const match = /^\/([^/]+)$/.exec(toLocation.pathname);
+        if (!match) {
+          return;
+        }
+        let candidateId: ThreadId;
+        try {
+          candidateId = ThreadId.makeUnsafe(decodeURIComponent(match[1]!));
+        } catch {
+          return;
+        }
+        const state = useStore.getState();
+        if (!state.threadShellById?.[candidateId] || subscribedThreadIds.has(candidateId)) {
+          return;
+        }
+        const nextIds = resolveThreadDetailSubscriptionLeaseIds({
+          visibleThreadIds: [candidateId, ...currentVisibleThreadIdsRef.current],
+          retainedThreadIds: getRetainedThreadDetailIdsSnapshot(),
+          serverThreadIds: new Set(state.threadIds ?? EMPTY_THREAD_IDS),
+          retentionExcludedThreadIds: sidechatThreadIdSetRef.current,
+        });
+        void enqueueThreadSubscriptionReconcile(nextIds);
+      },
+    );
 
     const unsubShellEvent = api.orchestration.onShellEvent((item) => {
       if (item.kind === "snapshot") {
@@ -2559,6 +2771,64 @@ function EventRouter() {
         flushShellBuffer(item.snapshot.snapshotSequence);
         removeOrphanedTerminalsForCurrentState();
         reconcileMissingSubscribedThreadProjections(promotedDraftThreadIds);
+        // When cold-booting onto `/`, kick off the remembered-thread route
+        // transition in the same tick as shell+thread hydration so React mounts
+        // Sidebar and ChatView in one commit instead of rendering `/` first.
+        if (pathnameRef.current === "/") {
+          const rawSearch = window.location.hash.includes("?")
+            ? window.location.hash.slice(window.location.hash.indexOf("?"))
+            : window.location.search;
+          const splitViewState = useSplitViewStore.getState();
+          const storeState = useStore.getState();
+          const threadIds = storeState.threadIds ?? EMPTY_THREAD_IDS;
+          const lastThreadRoute = readSidebarUiState().lastThreadRoute;
+          if (
+            !new URLSearchParams(rawSearch).has("space") &&
+            splitViewState.hasHydrated &&
+            threadIds.length > 0 &&
+            lastThreadRoute
+          ) {
+            const workspacePaths = useWorkspacePathsStore.getState();
+            const groupProjectIds = collectGroupProjectIds(storeState.projects, workspacePaths);
+            const draftProjectIdByThreadId = new Map<string, ProjectId>();
+            for (const [draftThreadId, draft] of Object.entries(
+              useComposerDraftStore.getState().draftThreadsByThreadId,
+            )) {
+              if (draft.entryPoint === "chat" && draft.promotedTo === undefined) {
+                draftProjectIdByThreadId.set(draftThreadId, draft.projectId);
+              }
+            }
+            const availableSplitViewIds = new Set(
+              Object.keys(splitViewState.splitViewsById).filter(
+                (splitViewId) => splitViewState.splitViewsById[splitViewId],
+              ),
+            );
+            const rememberedSplitView = lastThreadRoute.splitViewId
+              ? splitViewState.splitViewsById[lastThreadRoute.splitViewId]
+              : undefined;
+            const restorableRoute = resolveChatIndexRestoreRoute({
+              lastThreadRoute,
+              availableSplitViewIds,
+              threadIds,
+              sidebarThreadSummaryById: storeState.sidebarThreadSummaryById,
+              groupProjectIds,
+              summariesByProjectId: useProjectAgentSummariesStore.getState().summariesByProjectId,
+              draftProjectIdByThreadId,
+              rememberedSplitViewThreadIds: rememberedSplitView
+                ? resolveSplitViewThreadIds(rememberedSplitView)
+                : undefined,
+              landingSpace: null,
+            });
+            if (restorableRoute) {
+              void navigate({
+                to: "/$threadId",
+                params: { threadId: ThreadId.makeUnsafe(restorableRoute.threadId) },
+                replace: true,
+                search: () => ({ splitViewId: restorableRoute.splitViewId }),
+              });
+            }
+          }
+        }
         return;
       }
 
@@ -2745,13 +3015,16 @@ function EventRouter() {
         // the per-event path, then commit them in a single store update so a
         // stale cached turn does not flicker through its intermediate states.
         queueingThreadReplayBatch = true;
-        try {
-          for (const event of item.events) {
-            applyThreadStreamEvent(event);
-          }
-        } finally {
-          queueingThreadReplayBatch = false;
-        }
+        runThenSettle(
+          () => {
+            for (const event of item.events) {
+              applyThreadStreamEvent(event);
+            }
+          },
+          () => {
+            queueingThreadReplayBatch = false;
+          },
+        );
         domainEventFlushThrottler.cancel();
         flushPendingDomainEvents({ includeBackground: true });
         return;
@@ -2939,18 +3212,21 @@ function EventRouter() {
       }
       invalidateLocalServers();
     });
-    // The channel's initial snapshot may have arrived before this listener was
-    // registered, so seed from the authoritative registry on mount.
-    void api.projects
-      .listDevServers()
-      .then(({ servers }) => {
-        if (disposed) {
-          return;
-        }
-        useProjectRunStore.getState().replaceAll(servers);
-        invalidateLocalServers();
-      })
-      .catch(() => undefined);
+    const seedDevServers = () => {
+      // The channel's initial snapshot may have arrived before this listener was
+      // registered, so seed from the authoritative registry once the primary
+      // orchestration subscriptions have been dispatched.
+      void api.projects
+        .listDevServers()
+        .then(({ servers }) => {
+          if (disposed) {
+            return;
+          }
+          useProjectRunStore.getState().replaceAll(servers);
+          invalidateLocalServers();
+        })
+        .catch(() => undefined);
+    };
     const unsubWelcome = onServerWelcome((payload) => {
       void (async () => {
         setServerWorkspacePaths({
@@ -3109,7 +3385,11 @@ function EventRouter() {
       }
     });
     subscribed = true;
-    void ensureScopedSubscriptions();
+    void ensureScopedSubscriptions().finally(() => {
+      if (!disposed) {
+        seedDevServers();
+      }
+    });
     const unsubscribeVisibleThreads = subscribeVisibleThreadDetailIds(() => {
       if (disposed) return;
       flushPendingBackgroundDomainEvents(true);
@@ -3259,6 +3539,11 @@ function EventRouter() {
       threadCatchupBackoffById.clear();
       lastLiveThreadEventAtById.clear();
       domainEventFlushThrottler.cancel();
+      queryInvalidationThrottler.cancel();
+      if (inputYieldFlushTimer !== null) {
+        window.clearTimeout(inputYieldFlushTimer);
+        inputYieldFlushTimer = null;
+      }
       reconcileThreadSubscriptionsRef.current = null;
       unregisterEmptyRouteRestoreRefresh();
       unregisterShellSnapshotRefresh();
@@ -3278,6 +3563,7 @@ function EventRouter() {
       );
       unsubShellEvent();
       unsubThreadEvent();
+      unsubRouterBeforeLoad();
       unsubThreadStreamFailure();
       unsubShellStreamFailure();
       unsubThreadDetailEviction();
@@ -3297,6 +3583,7 @@ function EventRouter() {
     navigate,
     queryClient,
     removeOrphanedTerminalStates,
+    router,
     setProjectExpanded,
     setServerWorkspacePaths,
     syncServerShellSnapshot,
@@ -3340,13 +3627,7 @@ function DesktopProjectBootstrap() {
   // recovery without changing the missing-project predicate or rerunning for deltas.
   const projects = useStore((store) => (needsRecovery ? store.projects : null));
   const threadIds = useStore((store) => (needsRecovery ? store.threadIds : null));
-  const recoveryAttemptGateRef = useRef<ReturnType<
-    typeof createDesktopProjectRecoveryAttemptGate
-  > | null>(null);
-  if (recoveryAttemptGateRef.current === null) {
-    recoveryAttemptGateRef.current = createDesktopProjectRecoveryAttemptGate();
-  }
-  const recoveryAttemptGate = recoveryAttemptGateRef.current;
+  const [recoveryAttemptGate] = useState(createDesktopProjectRecoveryAttemptGate);
 
   useEffect(() => {
     let disposed = false;

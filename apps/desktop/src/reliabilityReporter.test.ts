@@ -314,3 +314,47 @@ it("drops invalid, expired, future, and cross-channel records from persisted dat
   await afterCorruption.flush();
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
+
+it("retries a report after an idle spool write fails and storage recovers", async () => {
+  vi.useFakeTimers();
+  const { homeDir, path } = makeHome();
+  const fetcher = vi.fn(acknowledgeBatch);
+  const reporter = makeReporter(homeDir, fetcher);
+  reporter.setEnabled(true);
+  reporter.start();
+
+  const directory = dirname(path);
+  const heldDirectory = join(homeDir, "held-product-analytics");
+  renameSync(directory, heldDirectory);
+  writeFileSync(directory, "blocks spool persistence");
+  reporter.track({ code: "backend.spawn_failed" });
+  expect(fetcher).not.toHaveBeenCalled();
+
+  rmSync(directory);
+  renameSync(heldDirectory, directory);
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(readBatch(fetcher.mock.calls[0]?.[1]).map(({ code }) => code)).toEqual([
+    "backend.spawn_failed",
+  ]);
+  expect(readQueue(path)).toEqual([]);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("leaves no periodic flush interval active while the queue is empty", async () => {
+  vi.useFakeTimers();
+  const { homeDir } = makeHome();
+  const fetcher = vi.fn(acknowledgeBatch);
+  const reporter = makeReporter(homeDir, fetcher);
+  reporter.setEnabled(true);
+  reporter.start();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(vi.getTimerCount()).toBe(0);
+
+  reporter.track({ code: "backend.spawn_failed" });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  // Once drained, the periodic flush interval is cleared until another event arrives.
+  expect(vi.getTimerCount()).toBe(0);
+  reporter.dispose();
+});
