@@ -132,7 +132,7 @@ const createManager = () => {
     threadId: THREAD_ID,
     version: 1,
     open: true,
-    activeTabId: TAB_ID,
+    activeTabId: TAB_ID as string | null,
     tabs: [
       {
         id: TAB_ID,
@@ -443,6 +443,30 @@ describe("DesktopBrowserAutomationHost", () => {
         code: "BrowserNavigationBlocked",
         effectMayHaveCommitted: false,
       },
+    });
+  });
+
+  it("binds one provider session to exactly one thread", async () => {
+    const { manager } = createManager();
+    const host = new DesktopBrowserAutomationHost(manager);
+    await host.executeTool({
+      sessionId: "session-1",
+      provider: "cursor",
+      threadId: THREAD_ID,
+      name: "browser_status",
+      arguments: {},
+    });
+
+    await expect(
+      host.executeTool({
+        sessionId: "session-1",
+        provider: "cursor",
+        threadId: OTHER_THREAD_ID,
+        name: "browser_status",
+        arguments: {},
+      }),
+    ).rejects.toMatchObject({
+      browserError: { code: "BrowserTabScopeViolation" },
     });
   });
 
@@ -892,6 +916,31 @@ describe("DesktopBrowserAutomationHost", () => {
     expect(preparedDuringNavigation).toBe(0);
     expect(activeDuringNavigation).toBe(TAB_ID);
     expect(state.activeTabId).toBe(OPENED_TAB_ID);
+  });
+
+  it("rejects a hidden open without an existing tab as a usage error, not an unavailable host", async () => {
+    const { manager, raw } = createManager();
+    const emptyState = { ...raw.getState(), activeTabId: null, tabs: [] };
+    raw.getState.mockReturnValue(emptyState);
+    const host = new DesktopBrowserAutomationHost(manager);
+
+    await expect(
+      host.executeTool({
+        sessionId: "session-hidden-first-open",
+        provider: "claudeAgent",
+        threadId: THREAD_ID,
+        name: "browser_open",
+        arguments: { url: "http://localhost:5899/", show: false },
+      }),
+    ).rejects.toMatchObject({
+      browserError: {
+        code: "BrowserHiddenOpenWithoutTab",
+        retryable: false,
+        effectMayHaveCommitted: false,
+      },
+    });
+    expect(raw.prepareAutomationTab).not.toHaveBeenCalled();
+    expect(raw.getAutomationRuntime).not.toHaveBeenCalled();
   });
 
   it("reports an unavailable hidden runtime without creating a new tab", async () => {

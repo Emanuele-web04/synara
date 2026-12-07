@@ -188,6 +188,21 @@ describe("Safari access setup IPC", () => {
     }
   });
 
+  it("does not hold startup on a stuck filesystem", async () => {
+    vi.useFakeTimers();
+    try {
+      const stuck = vi.fn(() => new Promise<void>(() => {}));
+      const result = probeSafariFullDiskAccess(HOME, {
+        openAndClose: stuck,
+        listDirectory: stuck,
+      });
+      await vi.advanceTimersByTimeAsync(2_000);
+      await expect(result).resolves.toBe("unknown");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("handles Finder failure without exposing OS details", async () => {
     const { options, call } = setup();
     options.showItemInFolder.mockImplementationOnce(() => {

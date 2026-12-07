@@ -4,7 +4,11 @@
 
 import { describe, expect, it } from "vitest";
 
-import { parseWindowsWslUncPath, prepareWindowsSafeProcess } from "./windowsProcess";
+import {
+  parseWindowsWslUncPath,
+  prepareWindowsSafeProcess,
+  resolveWindowsWslExe,
+} from "./windowsProcess";
 
 describe("windowsProcess WSL routing", () => {
   it("parses modern wsl.localhost UNC workspace paths", () => {
@@ -30,6 +34,12 @@ describe("windowsProcess WSL routing", () => {
 
   it("does not classify unrelated UNC shares as WSL workspaces", () => {
     expect(parseWindowsWslUncPath("\\\\server\\share\\repo")).toBeNull();
+  });
+
+  it("resolves wsl.exe from SystemRoot", () => {
+    expect(resolveWindowsWslExe({ SystemRoot: "D:\\Windows" })).toBe(
+      "D:\\Windows\\System32\\wsl.exe",
+    );
   });
 
   it("routes commands in WSL workspaces through wsl.exe without a shell", () => {

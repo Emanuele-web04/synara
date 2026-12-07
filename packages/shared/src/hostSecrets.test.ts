@@ -284,6 +284,22 @@ describe("AAD binding", () => {
     );
   });
 
+  it("refuses an envelope whose version field was edited under a correct AAD", async () => {
+    // Storage-level tampering with the version column alone must not open.
+    const syncKey = await generateSyncKey();
+    const envelope = await sealForHostA(syncKey);
+
+    await expectOpenRejection(
+      openHostSecret({
+        syncKey,
+        hostId: HOST_A,
+        ownerUserId: OWNER,
+        version: HOST_SECRET_INITIAL_VERSION,
+        envelope: { ...envelope, version: HOST_SECRET_INITIAL_VERSION + 7 },
+      }),
+    );
+  });
+
   it("builds the AAD from the caller's version, never the envelope's claim", async () => {
     // The half the AEAD cannot cover. `envelope.version` here agrees with the
     // ciphertext, so an implementation that fed the envelope's claim into the

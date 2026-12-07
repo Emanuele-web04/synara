@@ -20,6 +20,7 @@ describe("Synara harness policy", () => {
     assert.include(deferred, "synara_create_automation");
     assert.include(deferred, "synara_view_automation");
     assert.include(deferred, "synara_report_automation_result");
+    assert.include(deferred, "fastInterval: true only when the user explicitly accepts");
   });
 
   it("never advertises gateway mutation to providers without scoped MCP", () => {

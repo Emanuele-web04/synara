@@ -112,6 +112,7 @@ describe("providerModelsQueryOptions", () => {
   );
 
   it.each([
+    ["cursor", 1],
     ["droid", 3],
     ["codex", 4],
   ] as const)("preserves ordinary discovery attempts for %s", async (provider, attempts) => {
@@ -358,6 +359,46 @@ describe("providerModelsQueryOptions", () => {
     expect(queryClient.getQueryData(options.queryKey)).toBeUndefined();
   });
 
+  it("shares one Antigravity catalog across projects", async () => {
+    const listModels = mockListModels(
+      vi.fn().mockResolvedValue({
+        models: [{ slug: "gemini-3-pro", name: "Gemini 3 Pro" }],
+        source: "antigravity.acp",
+        cached: false,
+      }),
+    );
+    const first = providerModelsQueryOptions({ provider: "antigravity", cwd: "/work/app" });
+    const other = providerModelsQueryOptions({ provider: "antigravity", cwd: "/work/site" });
+    const queryClient = new QueryClient();
+
+    expect(other.queryKey).toEqual(first.queryKey);
+    await queryClient.fetchQuery({ ...first, retry: 0 });
+    expect(listModels).toHaveBeenCalledWith({ provider: "antigravity" });
+  });
+
+  it("caches runtime catalogs long enough to skip respawning provider CLIs", () => {
+    // Server-side catalogs persist across restarts (30min fresh / 24h SWR), so
+    // the client keeps a matching window; OMP stays short to revalidate its
+    // adapter-owned five-minute catalog cache while observed.
+    expect(providerModelsQueryOptions({ provider: "cursor" }).staleTime).toBe(15 * 60_000);
+    expect(providerModelsQueryOptions({ provider: "codex" }).staleTime).toBe(15 * 60_000);
+    expect(providerModelsQueryOptions({ provider: "droid" }).staleTime).toBe(30 * 60_000);
+    expect(providerModelsQueryOptions({ provider: "droid" }).refetchOnWindowFocus).toBe(false);
+    expect(providerModelsQueryOptions({ provider: "omp" }).staleTime).toBe(30_000);
+    expect(providerModelsQueryOptions({ provider: "omp" }).refetchOnWindowFocus).toBe(true);
+    expect(providerModelsQueryOptions({ provider: "cursor" }).gcTime).toBe(24 * 60 * 60_000);
+  });
+
+  it("does not mask OMP's initial fetch with a placeholder", () => {
+    // OMP has no static model fallback, so an empty placeholder would surface a
+    // false "No matches" during its ~3s `omp models` discovery. OMP opts out of
+    // placeholderData to report a genuine `isLoading` pending state; other
+    // providers keep the placeholder to suppress refetch flicker.
+    expect(providerModelsQueryOptions({ provider: "omp" }).placeholderData).toBeUndefined();
+    expect(providerModelsQueryOptions({ provider: "cursor" }).placeholderData).toBeDefined();
+    expect(providerModelsQueryOptions({ provider: "pi" }).placeholderData).toBeDefined();
+  });
+
   it("preserves the cached catalog when a background refetch fails", async () => {
     const catalog = {
       models: [{ slug: "auto", name: "Auto" }],
@@ -470,6 +511,17 @@ describe("providerModelsQueryOptions", () => {
   it("keeps OMP catalogs isolated by provider instance and agent directory", () => {
     expect(key("omp_work", "/work")).not.toEqual(key("omp_personal", "/work"));
     expect(key("omp_work", "/work")).not.toEqual(key("omp_work", "/other"));
+  });
+
+  it("scopes non-OMP providers by cwd in their query key", () => {
+    const options = providerModelsQueryOptions({
+      provider: "opencode",
+      binaryPath: "/bin/opencode",
+      cwd: "/some/project",
+    });
+    expect(options.queryKey).toEqual(
+      providerDiscoveryQueryKeys.models("opencode", "/bin/opencode", null, null, "/some/project"),
+    );
   });
 });
 

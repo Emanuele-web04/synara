@@ -207,6 +207,17 @@ describe("verifyAccessToken", () => {
     await expect(auth.verifyAccessToken(token)).resolves.toMatchObject({ userId: "user_123" });
   });
 
+  // First sign-in mints org-less tokens, so "no org_id" is the ordinary
+  // case and must verify — the route layer, not this one, decides what to do.
+  it("omits orgId for a token minted without the claim", async () => {
+    const auth = createWorkosAuth(workos.config());
+    const token = await workos.signAccessToken({ sub: "user_123", sid: "session_456" });
+    await expect(auth.verifyAccessToken(token)).resolves.toEqual({
+      userId: "user_123",
+      sessionId: "session_456",
+    });
+  });
+
   it("returns the org_id claim when the token carries one", async () => {
     const auth = createWorkosAuth(workos.config());
     const token = await workos.signAccessToken({
@@ -247,6 +258,16 @@ describe("verifyAccessToken", () => {
       clientId: null,
     });
     await expect(auth.verifyAccessToken(token)).rejects.toThrow();
+  });
+
+  it("accepts a token whose client_id is this application's", async () => {
+    const auth = createWorkosAuth(workos.config());
+    const token = await workos.signAccessToken({
+      sub: "user_123",
+      sid: "session_456",
+      clientId: workos.clientId,
+    });
+    await expect(auth.verifyAccessToken(token)).resolves.toMatchObject({ userId: "user_123" });
   });
 
   it("rejects a malformed token", async () => {

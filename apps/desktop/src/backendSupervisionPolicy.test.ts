@@ -189,6 +189,16 @@ describe("BackendOutputTailDetector", () => {
     );
   });
 
+  it("bounds retained output so a crash loop cannot grow it", () => {
+    const detector = new BackendOutputTailDetector();
+
+    for (let index = 0; index < 50; index += 1) {
+      detector.push("x".repeat(1_000));
+    }
+
+    expect(detector.read().length).toBeLessThanOrEqual(8_192);
+  });
+
   it("returns the exact trailing window across many small chunks", () => {
     const detector = new BackendOutputTailDetector();
     let expected = "";

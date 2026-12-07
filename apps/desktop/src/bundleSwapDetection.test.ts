@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  bundleSignatureFromStats,
   isBundleStable,
   isBundleSwapped,
   isWatchableBundlePath,
@@ -8,6 +9,16 @@ import {
 } from "./bundleSwapDetection";
 
 const baseline: BundleSignature = { size: 100, mtimeMs: 1_000, inode: 42 };
+
+describe("bundleSignatureFromStats", () => {
+  it("captures size, mtime, and inode", () => {
+    expect(bundleSignatureFromStats({ size: 7, mtimeMs: 8, ino: 9 })).toEqual({
+      size: 7,
+      mtimeMs: 8,
+      inode: 9,
+    });
+  });
+});
 
 describe("isWatchableBundlePath", () => {
   it("accepts a packaged asar app path", () => {
@@ -36,6 +47,11 @@ describe("isBundleSwapped", () => {
     ["inode", { ...baseline, inode: 43 }],
   ])("detects a swap when %s changes", (_dimension, current) => {
     expect(isBundleSwapped(baseline, current)).toBe(true);
+  });
+
+  it("detects the archive reappearing with a new identity after a transient gap", () => {
+    expect(isBundleSwapped(baseline, null)).toBe(false);
+    expect(isBundleSwapped(baseline, { size: 100, mtimeMs: 1_000, inode: 77 })).toBe(true);
   });
 });
 

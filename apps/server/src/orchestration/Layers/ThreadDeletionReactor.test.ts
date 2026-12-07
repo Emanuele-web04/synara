@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   cleanupSucceededUnlessInterrupted,
   closeThreadTerminalScopes,
+  isThreadCurrentlyArchived,
 } from "./ThreadDeletionReactor";
 import { TerminalError } from "../../terminal/Services/Manager";
 
@@ -44,6 +45,14 @@ describe("terminal scope cleanup", () => {
       [{ threadId: "host", openedAtOrBefore: archivedAt }],
       [{ threadId: "dock-terminal:host", openedAtOrBefore: archivedAt }],
     ]);
+  });
+});
+
+describe("isThreadCurrentlyArchived", () => {
+  it("rejects stale archive cleanup after an undo has cleared archivedAt", () => {
+    expect(isThreadCurrentlyArchived({ archivedAt: null })).toBe(false);
+    expect(isThreadCurrentlyArchived(undefined)).toBe(false);
+    expect(isThreadCurrentlyArchived({ archivedAt: "2026-07-23T20:00:00.000Z" })).toBe(true);
   });
 });
 

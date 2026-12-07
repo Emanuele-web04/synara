@@ -71,6 +71,8 @@ function ChatThreadRouteContent() {
   const navigate = useNavigate();
   const [missingThreadRecoveryState, setMissingThreadRecoveryState] =
     useState<EmptyRouteRestoreRecoveryState>("idle");
+  const missingThreadRecoveryStateRef = useRef(missingThreadRecoveryState);
+  missingThreadRecoveryStateRef.current = missingThreadRecoveryState;
   const mountedRef = useRef(true);
   const missingThreadRecoveryRunRef = useRef(0);
   // Synchronous re-entry guard: the "pending" transition below is deferred (async
@@ -88,9 +90,12 @@ function ChatThreadRouteContent() {
   useEffect(() => {
     // Invalidate any in-flight recovery and start a fresh episode for the new
     // thread route. The run bump + guard reset are synchronous (so a stale async
-    // completion cannot stamp "done"); the state reset is deferred async setState.
+    // completion cannot stamp "done"); skip scheduling a reset timer when already idle.
     missingThreadRecoveryRunRef.current += 1;
     recoveryStartedRef.current = false;
+    if (missingThreadRecoveryStateRef.current === "idle") {
+      return undefined;
+    }
     const timer = window.setTimeout(() => setMissingThreadRecoveryState("idle"), 0);
     return () => window.clearTimeout(timer);
   }, [threadId]);

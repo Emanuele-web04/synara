@@ -4942,6 +4942,14 @@ describe("driver browser surface", () => {
       }),
     ).rejects.toMatchObject({ code: "gui_host_required" });
   });
+  it("ends the thread's driver browser session through the host", async () => {
+    const f = fixture();
+    await f.backend.browser!.endThread!("thread-1");
+    expect(f.calls.at(-1)).toMatchObject({
+      method: "end_browser_thread",
+      task: { threadId: "thread-1" },
+    });
+  });
 });
 
 describe("host-reported platform and native revision", () => {

@@ -5250,6 +5250,145 @@ describe("AgentGateway", () => {
     ),
   );
 
+  it.effect("replays the original two-agent incident without runaway replacements", () => {
+    const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads);
+    return Effect.gen(function* () {
+      const harness = yield* makeHarness;
+      const args = {
+        requestId: "repo-summary-pair",
+        threads: [
+          {
+            prompt: "What is this repository about?",
+            target: {
+              provider: "codex",
+              model: "gpt-5.6-terra",
+              options: { reasoningEffort: "low" },
+            },
+          },
+          {
+            prompt: "What is this repository about?",
+            target: { provider: "claudeAgent", model: "claude-sonnet-5" },
+          },
+        ],
+      };
+      const created = yield* harness.callTool({
+        token: "token-parent",
+        name: "synara_create_threads",
+        args,
+      });
+      const replay = yield* harness.callTool({
+        token: "token-parent",
+        name: "synara_create_threads",
+        args,
+      });
+      assert.isFalse(isToolError(created.result), toolErrorText(created.result));
+      assert.isFalse(isToolError(replay.result), toolErrorText(replay.result));
+      const threadIds = toolResultJson(created.result).threadIds as string[];
+      assert.deepEqual(toolResultJson(replay.result).threadIds, threadIds);
+      assert.equal(threadIds.length, 2);
+
+      threadIds.forEach((threadId, index) => {
+        const runId = TurnId.makeUnsafe(`turn-repo-summary-${index}`);
+        const messageId = MessageId.makeUnsafe(`message-repo-summary-${index}`);
+        const shell = makeThreadShell(threadId, {
+          modelSelection:
+            index === 0
+              ? {
+                  provider: "codex",
+                  model: "gpt-5.6-terra",
+                  options: { reasoningEffort: "low" },
+                }
+              : { provider: "claudeAgent", model: "claude-sonnet-5" },
+          latestTurn: {
+            turnId: runId,
+            state: "completed",
+            requestedAt: NOW,
+            startedAt: NOW,
+            completedAt: NOW,
+            assistantMessageId: messageId,
+          },
+        });
+        harness.setThreadDetail({
+          ...makeThreadDetail(shell),
+          messages: [
+            {
+              id: messageId,
+              role: "assistant",
+              text: index === 0 ? "Terra repository summary" : "Claude repository summary",
+              turnId: runId,
+              streaming: false,
+              source: "native",
+              createdAt: NOW,
+              updatedAt: NOW,
+            },
+          ],
+        });
+      });
+
+      const waited = yield* harness.callTool({
+        token: "token-parent",
+        name: "synara_wait_for_threads",
+        args: { threadIds, timeoutMs: 0 },
+      });
+      assert.deepEqual(
+        (toolResultJson(waited.result).threads as Array<{ summary: string }>).map(
+          ({ summary }) => summary,
+        ),
+        ["Terra repository summary", "Claude repository summary"],
+      );
+
+      harness.setThreadDetail(
+        makeThreadDetail(
+          makeThreadShell("thread-parent", {
+            latestTurn: {
+              turnId: TurnId.makeUnsafe("turn-parent-active"),
+              state: "completed",
+              requestedAt: NOW,
+              startedAt: NOW,
+              completedAt: NOW,
+              assistantMessageId: null,
+            },
+          }),
+        ),
+      );
+      const detachedFallback = yield* harness.callTool({
+        token: "token-parent",
+        name: "synara_create_threads",
+        args: {
+          requestId: "detached-opencode-fallback",
+          threads: [
+            {
+              prompt: "Try again",
+              target: { provider: "opencode", model: "openai/gpt-5" },
+            },
+          ],
+        },
+      });
+      assert.equal(
+        (toolResultJson(detachedFallback.result).error as { code: string }).code,
+        "caller_turn_inactive",
+      );
+      const creates = harness.dispatched.filter((command) => command.type === "thread.create");
+      assert.equal(creates.length, 2);
+      assert.deepEqual(
+        creates.map((command) => command.modelSelection),
+        [
+          {
+            provider: "codex",
+            instanceId: "codex",
+            model: "gpt-5.6-terra",
+            options: { reasoningEffort: "low" },
+          },
+          {
+            provider: "claudeAgent",
+            instanceId: "claudeAgent",
+            model: "claude-sonnet-5",
+          },
+        ],
+      );
+    }).pipe(Effect.provide(gatewayLayer));
+  });
+
   it.effect("wait reports idle, failure, timeout, and a later-completed pinned run", () => {
     const idle = makeThreadShell("thread-wait-idle");
     const failed = makeThreadShell("thread-wait-failed", {
