@@ -169,6 +169,52 @@ describe("createRendererIdleMemoryReclamation", () => {
     controller.dispose();
   });
 
+  it("does not collect in a hidden window while a turn is running, and does once it settles", () => {
+    vi.useFakeTimers();
+    const clearCache = vi.fn();
+    const collectGarbage = vi.fn();
+
+    const controller = createRendererIdleMemoryReclamation({
+      enabled: true,
+      sampleMemory: () => ({
+        jsHeapUsedBytes: 50 * MB,
+        jsHeapTotalBytes: 90 * MB,
+        blinkTotalBytes: 12 * MB,
+        reclaimableWebCacheBytes: 0,
+      }),
+      clearCache,
+      collectGarbage,
+      now: () => Date.now(),
+      scheduleIdle: (run) => {
+        run();
+        return () => undefined;
+      },
+    });
+
+    // A turn streams in the background while the window is hidden.
+    controller.setBusy(true);
+    controller.onVisibilityChange(true);
+    vi.advanceTimersByTime(30_000);
+    // The cache purge a hidden window always had still runs; the collection waits.
+    expect(clearCache).toHaveBeenCalledTimes(1);
+    expect(collectGarbage).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(300_000);
+    expect(collectGarbage).not.toHaveBeenCalled();
+
+    // The turn settles with the window still hidden: one quiet window, then it collects.
+    controller.setBusy(false);
+    vi.advanceTimersByTime(29_999);
+    expect(collectGarbage).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(collectGarbage).toHaveBeenCalledTimes(1);
+
+    // Nothing stays armed afterwards.
+    vi.advanceTimersByTime(300_000);
+    expect(collectGarbage).toHaveBeenCalledTimes(1);
+
+    controller.dispose();
+  });
+
   it("preserves hidden WebCache clear after 30s even when idle GC is disabled", () => {
     vi.useFakeTimers();
     const clearCache = vi.fn();

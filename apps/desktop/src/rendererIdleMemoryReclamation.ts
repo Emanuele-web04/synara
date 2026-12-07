@@ -185,6 +185,8 @@ export function createRendererIdleMemoryReclamation(
   let busy = false;
   let hidden = false;
   let candidatePending = false;
+  // A hidden pass that met a running turn cleared the cache only; the collection is owed.
+  let hiddenCollectionDeferred = false;
   let lastInputAtMs = Number.NEGATIVE_INFINITY;
   let visibleTimer: ReturnType<typeof setTimeout> | null = null;
   let hiddenTimer: ReturnType<typeof setTimeout> | null = null;
@@ -259,6 +261,14 @@ export function createRendererIdleMemoryReclamation(
       } catch {
         // Best-effort Blink cache purge.
       }
+      if (forceHidden && busy) {
+        // A hidden window keeps the cache purge it always had, but a turn streaming in
+        // the background is not paused for a full collection. That runs once it settles.
+        hiddenCollectionDeferred = true;
+        candidatePending = true;
+        return;
+      }
+      hiddenCollectionDeferred = false;
       try {
         options.collectGarbage?.();
       } catch {
@@ -289,6 +299,25 @@ export function createRendererIdleMemoryReclamation(
     );
   };
 
+  const armHiddenTimer = () => {
+    clearHiddenTimer();
+    hiddenTimer = setTimeout(() => {
+      hiddenTimer = null;
+      if (!disposed && hidden) {
+        if (options.enabled) {
+          runReclamationPass(true);
+        } else {
+          // Preserve the baseline hidden Blink WebCache purge even if idle GC is disabled.
+          try {
+            options.clearCache();
+          } catch {
+            // ignore
+          }
+        }
+      }
+    }, hiddenQuietDelayMs);
+  };
+
   return {
     notifyCandidate() {
       if (disposed || !options.enabled) return;
@@ -312,6 +341,8 @@ export function createRendererIdleMemoryReclamation(
       }
       if (candidatePending && !hidden) {
         armVisibleTimer(visibleQuietDelayMs);
+      } else if (hidden && hiddenCollectionDeferred) {
+        armHiddenTimer();
       }
     },
     recordUserInput() {
@@ -328,21 +359,7 @@ export function createRendererIdleMemoryReclamation(
       clearHiddenTimer();
       if (nextHidden) {
         clearVisibleTimer();
-        hiddenTimer = setTimeout(() => {
-          hiddenTimer = null;
-          if (!disposed && hidden) {
-            if (options.enabled) {
-              runReclamationPass(true);
-            } else {
-              // Preserve the baseline hidden Blink WebCache purge even if idle GC is disabled.
-              try {
-                options.clearCache();
-              } catch {
-                // ignore
-              }
-            }
-          }
-        }, hiddenQuietDelayMs);
+        armHiddenTimer();
       } else if (options.enabled && candidatePending && !busy) {
         armVisibleTimer(visibleQuietDelayMs);
       }
