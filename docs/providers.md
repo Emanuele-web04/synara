@@ -261,9 +261,22 @@ only the first four available selected accounts appear in the rail.
 Usage checks follow each account's configured credentials; unassigned thread telemetry and
 provider-wide local totals are not used as a fallback for an individual account.
 
-Codex usage is read through the installed Codex CLI (`codex app-server`, `account/read` and
-`account/rateLimits/read`). The CLI loads and refreshes its own login; Synara only checks
-whether a login exists and never sends, refreshes or rewrites Codex tokens.
+### How usage is read
+
+Usage checks reuse the login each provider's CLI already stores on this computer. Tokens are
+sent only to that provider's own servers. Some of these endpoints are internal to the provider:
+they are undocumented, can change without notice, and the provider's terms may not cover
+third-party use.
+
+| Provider | Credential Synara reads                                                                      | Requests Synara makes                                                                                                                                                                                        | Token refresh                                                                                                                                                                                                                                                         |
+| -------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Codex    | `auth.json` or the macOS keychain, only to check that a login exists and which account it is | None. The installed Codex CLI answers through `codex app-server` (`account/read`, `account/rateLimits/read`).                                                                                                | Left to the Codex CLI. Synara never sends, refreshes or rewrites Codex tokens.                                                                                                                                                                                        |
+| Claude   | The Claude Code OAuth token in `.credentials.json` or the macOS keychain, read-only          | `GET https://api.anthropic.com/api/oauth/usage`, the internal endpoint Claude Code uses for its own usage display. The request identifies itself as Claude Code (`User-Agent: claude-code/…`).               | Left to the Claude CLI: Synara runs `claude auth status`, which renews a token close to expiry. Synara never redeems Claude refresh tokens.                                                                                                                           |
+| Grok     | The SuperGrok session in `$GROK_HOME/auth.json` (default `~/.grok/auth.json`)                | `https://cli-chat-proxy.grok.com/v1/billing` and `/v1/settings`, the Grok CLI's billing API, with the Grok CLI's `x-xai-token-auth` header. An xAI API key is checked against `https://api.x.ai/v1/api-key`. | **Synara refreshes the session itself.** When the access token is within five minutes of expiry, Synara redeems the stored refresh token at `https://auth.x.ai/oauth2/token` and writes the rotated tokens back to the same `auth.json`, preserving its other fields. |
+
+Unlike Codex and Claude, Grok session renewal is not delegated to its CLI. Refreshes run under a
+per-file lock and re-read `auth.json` first. If another process already rotated the token,
+Synara uses that rotation instead of redeeming a stale one.
 
 ## Keep Synara responsive
 
