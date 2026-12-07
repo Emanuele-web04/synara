@@ -54,7 +54,7 @@ The tools surrounding an agent session remain available from the same task surfa
 | **Terminal**       | Run commands in the project environment.                                                          |
 | **Browser**        | Keep local previews next to the thread and let agents use semantic or page-declared WebMCP tools. |
 | **Files / Editor** | Browse, inspect, and edit project files in context.                                               |
-| **Git**            | Work with branches, commits, pushes, and pull requests.                                           |
+| **Git**            | Work with branches, commits, pushes, pull requests, and the in-app commit history graph.          |
 
 ### 3. Split views and previews
 
