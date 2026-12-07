@@ -396,11 +396,12 @@ saved Inbox history, MCP Connectors, the native editor and SynBot are available 
 Remote connections use their separate runtime activation policy.
 
 Inbox chat recaps (`chat-recaps`): when a chat's turn ends, the Beta server writes a short recap
-with the text generation model from Settings → Models into `inbox_chat_recaps` (migration 150,
-additive), serves it over `inbox.recaps.*`, and the web shows it in the rail's Inbox panel with an
-unread badge. Settings → Chats → "Chat recaps in the Inbox" turns it off. A Stable server never writes
-recaps and refuses the RPCs with `FEATURE_UNAVAILABLE`; the Stable web keeps the Inbox page
-without the panel and ignores the setting.
+of that turn with the text generation model from Settings → Models into `inbox_chat_recaps`
+(migration 150, additive) and serves it over `inbox.recaps.*`. The web shows the recaps as
+messages in the Inbox chat (`/inbox/chat`, where the rail's Inbox opens, with an unread badge);
+a click on a message opens its chat. Settings → Chats → "Chat recaps in the Inbox" turns it off.
+A Stable server never writes recaps and refuses the RPCs with `FEATURE_UNAVAILABLE`; the Stable
+web keeps the rail's Inbox on the Inbox page and ignores the setting.
 
 SynBot (`synbot`, see [docs/synbot.md](docs/synbot.md)) runs on the Hubs engine next to Hubs: a
 bot is a Hub that only the SynBot page lists; the Hubs UI skips it. It is not Beta-only, but it
