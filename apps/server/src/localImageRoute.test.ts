@@ -914,16 +914,18 @@ describe("attachmentsEffectRouteLayer", () => {
       const claimed = Option.getOrThrow(
         await Effect.runPromise(repository.findClaimedById({ attachmentId: withThumbnail.id })),
       );
-      const malformed = Buffer.from(thumbnail);
-      malformed.writeUInt16LE(1025, 26);
-      writeFileSync(
-        managedAttachmentThumbnailPath(path.join(config.attachmentsDir, claimed.relativePath)),
-        malformed,
-      );
-      const invalidThumbnailResponse = await get(withThumbnail.id, "thumbnail");
-      expect(invalidThumbnailResponse.status).toBe(200);
-      expect(invalidThumbnailResponse.headers.get("content-type")).toContain("image/png");
-      expect(Buffer.from(await invalidThumbnailResponse.arrayBuffer())).toEqual(original);
+      const oversized = Buffer.from(thumbnail);
+      oversized.writeUInt16LE(1025, 26);
+      for (const invalid of [oversized, thumbnail.subarray(0, 30)]) {
+        writeFileSync(
+          managedAttachmentThumbnailPath(path.join(config.attachmentsDir, claimed.relativePath)),
+          invalid,
+        );
+        const invalidThumbnailResponse = await get(withThumbnail.id, "thumbnail");
+        expect(invalidThumbnailResponse.status).toBe(200);
+        expect(invalidThumbnailResponse.headers.get("content-type")).toContain("image/png");
+        expect(Buffer.from(await invalidThumbnailResponse.arrayBuffer())).toEqual(original);
+      }
     });
   });
 

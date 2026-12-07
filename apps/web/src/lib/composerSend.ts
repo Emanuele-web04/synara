@@ -317,11 +317,7 @@ export async function stageUploadComposerAttachments(input: {
   // Upload sequentially so selecting several maximum-size files never creates a
   // burst of concurrent body buffers. The RPC turn then carries only short ids.
   const managedAttachmentIds: string[] = [];
-  // Each image's thumbnail is made and uploaded while the next original uploads.
-  const thumbnails = createAttachmentThumbnailUploader({
-    threadId: input.threadId,
-    requestResource,
-  });
+  const thumbnailsToUpload: { readonly file: File; readonly attachmentId: string }[] = [];
   try {
     for (const attachment of [...input.images, ...(input.files ?? [])]) {
       const appSnapSource =
@@ -367,13 +363,21 @@ export async function stageUploadComposerAttachments(input: {
       }
       managedAttachmentIds.push(payload.id);
       attachments.push(payload);
-      if (attachment.type === "image") thumbnails.enqueue(uploadFile, payload.id);
+      if (attachment.type === "image") {
+        thumbnailsToUpload.push({ file: uploadFile, attachmentId: payload.id });
+      }
     }
   } catch (error) {
-    thumbnails.cancel();
     await cancelManagedAttachments(managedAttachmentIds, requestResource);
     throw error;
   }
+
+  // Optional thumbnails share the managed quota. Reserve every original first.
+  const thumbnails = createAttachmentThumbnailUploader({
+    threadId: input.threadId,
+    requestResource,
+  });
+  for (const { file, attachmentId } of thumbnailsToUpload) thumbnails.enqueue(file, attachmentId);
   await thumbnails.settle(ATTACHMENT_THUMBNAIL_DISPATCH_WAIT_MS);
 
   let disposition: "pending" | "committed" | "cleaned" | "unsettled" = "pending";

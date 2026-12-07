@@ -38,11 +38,30 @@ export function managedAttachmentThumbnailStagingPath(
   return path.join(attachmentsDir, ".staging", `${attachmentId}.thumb.part`);
 }
 
+function thumbnailWebpDimensions(bytes: Uint8Array) {
+  const size = webpDimensions(bytes);
+  if (!size) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (view.getUint32(4, true) !== bytes.byteLength - 8) return null;
+  let offset = 12;
+  let hasFrame = false;
+  while (offset + 8 <= bytes.byteLength) {
+    const tag = view.getUint32(offset);
+    const length = view.getUint32(offset + 4, true);
+    // A thumbnail has one static VP8 or VP8L frame. RIFF pads odd chunk lengths.
+    if ((tag === 0x56503820 && length >= 10) || (tag === 0x5650384c && length >= 5)) {
+      hasFrame = true;
+    }
+    offset += 8 + length + (length % 2);
+  }
+  return hasFrame && offset === bytes.byteLength ? size : null;
+}
+
 function thumbnailMimeType(bytes: Uint8Array): AttachmentThumbnailMimeType | null {
   const formats = [
     ["image/png", pngDimensions],
     ["image/jpeg", jpegDimensions],
-    ["image/webp", webpDimensions],
+    ["image/webp", thumbnailWebpDimensions],
   ] as const;
   for (const [mime, dimensions] of formats) {
     const size = dimensions(bytes);
