@@ -153,10 +153,10 @@ export function ResolvedInteractionRow({
             setOpen((value) => !value);
           }}
         >
-          <DisclosureChevron open={open} />
           <span className="resolved__text">
             <InlineText text={summary} />
           </span>
+          <DisclosureChevron open={open} className="turn-fold__chevron" />
         </button>
         <DisclosureRegion open={open} contentClassName="resolved__card">
           {!shown ? null : interaction.kind === "approval" ? (

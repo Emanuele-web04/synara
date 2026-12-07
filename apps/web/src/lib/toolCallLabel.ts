@@ -1320,6 +1320,29 @@ function resolveSynaraMcpToolPresentation(
   return null;
 }
 
+/** The canonical Synara MCP tool (`synara_bot_delegate`, …) a call's name, title or label
+ * points to, however the provider spelled it; null when it is not a known Synara tool. */
+export function resolveSynaraMcpToolName(
+  candidates: ReadonlyArray<string | null | undefined>,
+): string | null {
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    const normalizedCandidate = normalizeSynaraMcpIdentifier(candidate);
+    for (const entry of SYNARA_MCP_TOOL_PRESENTATION_ENTRIES) {
+      if (
+        normalizedCandidate === entry.normalizedRunning ||
+        normalizedCandidate === entry.normalizedCompleted ||
+        normalizedCandidate === entry.normalizedFailed
+      ) {
+        return entry.toolName;
+      }
+    }
+    const toolName = extractSynaraMcpToolName(normalizedCandidate);
+    if (toolName && toolName in SYNARA_MCP_TOOL_PRESENTATIONS) return toolName;
+  }
+  return null;
+}
+
 export type SynaraMcpToolStatus = "running" | "completed" | "failed" | "cancelled";
 
 export interface SynaraMcpToolTitleInput {

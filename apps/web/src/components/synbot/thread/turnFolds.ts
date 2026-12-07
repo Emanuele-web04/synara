@@ -12,6 +12,7 @@
 
 import type { TurnId } from "@synara/contracts";
 
+import { resolveSynaraMcpToolName } from "~/lib/toolCallLabel";
 import type { BotThreadRow } from "~/synbot/botThread.logic";
 import { formatElapsed } from "~/session-logic";
 import type { WorkLogEntry } from "~/workLog";
@@ -33,16 +34,25 @@ export interface TurnFold {
   readonly header: TurnHeader;
 }
 
+/** A SynBot tool call (delegate, propose, report…): the thread already draws it as a hand-off
+ * line or a card, so it is not a step of its own. */
+function isSynbotToolCall(entry: WorkLogEntry): boolean {
+  const tool = resolveSynaraMcpToolName([entry.toolName, entry.toolTitle, entry.label]);
+  return tool?.startsWith("synara_bot_") ?? false;
+}
+
 /** A work-log entry that is one of a turn's steps (not a row the thread draws on its own). */
 export function isFoldStep(entry: WorkLogEntry): boolean {
   if (!entry.turnId) return false;
   if (isStandaloneWorkEntry(entry)) return false;
+  if (isSynbotToolCall(entry)) return false;
   return !entry.ruleAllowedCommand && !entry.userInputExchange && !entry.inlineVisual;
 }
 
-/** A step that went wrong: an error row, or a tool call that failed. */
+/** A step that went wrong: a tool call that failed, or a tool's own error row. Notices (a
+ * session that restarted, a summary carried over) stay inside the fold. */
 export function isTroubleStep(entry: WorkLogEntry): boolean {
-  return entry.tone === "error" || entry.toolStatus === "failed";
+  return entry.toolStatus === "failed" || (entry.tone === "error" && Boolean(entry.toolName));
 }
 
 /** The turn a drawn row answers for: a bot's bubble, or a failed turn's row. */

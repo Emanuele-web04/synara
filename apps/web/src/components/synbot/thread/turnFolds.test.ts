@@ -57,13 +57,20 @@ describe("isFoldStep / isTroubleStep", () => {
       isFoldStep(step("a", "t1", 1, { synbotNotice: { kind: "synbot.card", payload: {} } })),
     ).toBe(false);
     expect(isFoldStep(step("a", "t1", 1, { ruleAllowedCommand: "ls" }))).toBe(false);
+    // SynBot's own tools are drawn as hand-off lines and cards, not as steps.
+    expect(isFoldStep(step("a", "t1", 1, { toolName: "synara_bot_delegate" }))).toBe(false);
+    expect(isFoldStep(step("a", "t1", 1, { toolTitle: "mcp__synara__synara_bot_propose" }))).toBe(
+      false,
+    );
     expect(isFoldStep(step("a", "t1", 1, { turnFailure: { cause: "x", message: "x" } }))).toBe(
       false,
     );
   });
 
-  it("marks errors and failed tool calls as trouble", () => {
-    expect(isTroubleStep(step("a", "t1", 1, { tone: "error" }))).toBe(true);
+  it("marks failed tool calls and tool errors as trouble, not notices", () => {
+    expect(isTroubleStep(step("a", "t1", 1, { tone: "error", toolName: "bash" }))).toBe(true);
+    // A notice such as "The session restarted without its previous history." stays folded.
+    expect(isTroubleStep(step("a", "t1", 1, { tone: "error" }))).toBe(false);
     expect(isTroubleStep(step("a", "t1", 1, { toolStatus: "failed" }))).toBe(true);
     expect(isTroubleStep(step("a", "t1", 1, { toolStatus: "completed" }))).toBe(false);
   });
