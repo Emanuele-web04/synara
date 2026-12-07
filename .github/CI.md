@@ -197,10 +197,10 @@ preflight, the macOS icon catalog, portable JavaScript and Cua preparation;
 (see [the release guide](../docs/release.md)). Publication may reuse the latest
 main-push `ci.yml` run only when every required job succeeded for the exact
 source commit, run, and attempt; docs-only runs with skipped lanes and
-incomplete API evidence fall back to running the release gates. Release installs
-restore the same caches read-only: full lanes reuse the modules and Bun
-archives, filtered lanes only the Bun package archive. Signing, notarization,
-source provenance, publication and production dependency staging are unchanged.
+incomplete API evidence fall back to running the release gates. Release jobs
+that use the shared workspace action reuse its module cache read-only.
+Signing, notarization, source provenance, publication and production dependency
+staging are unchanged.
 
 ## Cross-platform setup measurements: September 14, 2026
 

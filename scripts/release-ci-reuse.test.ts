@@ -1,4 +1,8 @@
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { parse as parseYaml } from "yaml";
 import {
   commitProvesCodeChanges,
   hasVerifiedReleaseCi,
@@ -167,5 +171,64 @@ describe("release source commit", () => {
     { files: Array.from({ length: 300 }, () => ({ filename: "docs/a.md" })) },
   ])("fails closed when code changes cannot be proven: %j", (payload) => {
     expect(commitProvesCodeChanges(payload)).toBe(false);
+  });
+});
+
+// The reuse decision compares the release gates with what ci.yml actually
+// runs. If ci.yml covers fewer workspaces than the release test step, reuse
+// must not skip that step. A new workspace or a removed ci.yml filter fails
+// this contract instead of silently dropping a suite.
+describe("release test coverage contract", () => {
+  const root = fileURLToPath(new URL("../", import.meta.url));
+  const ci = parseYaml(readFileSync(join(root, ".github/workflows/ci.yml"), "utf8")) as {
+    jobs: { unit: { strategy: { matrix: { include: { filters?: string }[] } } } };
+  };
+  const release = parseYaml(readFileSync(join(root, ".github/workflows/release.yml"), "utf8")) as {
+    jobs: { quality: { steps: { if?: string; run?: string }[] } };
+  };
+
+  const ciTestedPackages = new Set(
+    ci.jobs.unit.strategy.matrix.include
+      .flatMap((entry) => entry.filters?.match(/--filter=@synara\/[\w-]+/g) ?? [])
+      .map((filter) => filter.replace("--filter=", "")),
+  );
+
+  const workspaceTestPackages = ["apps", "packages"].flatMap((directory) =>
+    readdirSync(join(root, directory))
+      .map((name) => join(root, directory, name, "package.json"))
+      .filter((path) => {
+        try {
+          readFileSync(path);
+          return true;
+        } catch {
+          return false;
+        }
+      }),
+  );
+  workspaceTestPackages.push(join(root, "scripts/package.json"));
+  const releaseTestPackages = workspaceTestPackages
+    .map(
+      (path) =>
+        JSON.parse(readFileSync(path, "utf8")) as {
+          name?: string;
+          scripts?: Record<string, string>;
+        },
+    )
+    .filter((pkg) => pkg.scripts?.test && pkg.name && pkg.name !== "@synara/cli")
+    .map((pkg) => pkg.name!);
+  const uncovered = releaseTestPackages.filter((name) => !ciTestedPackages.has(name));
+
+  it("finds the packages ci.yml tests from its unit filters", () => {
+    expect(ciTestedPackages).toContain("@synara/contracts");
+    expect(ciTestedPackages).toContain("@synara/cli");
+  });
+
+  it("never skips a release test suite that ci.yml does not run", () => {
+    const testStep = release.jobs.quality.steps.find((step) =>
+      step.run?.includes("turbo run test --filter='!@synara/cli'"),
+    );
+    expect(testStep).toBeDefined();
+    const skipsOnReuse = (testStep?.if ?? "").includes("verified_commit");
+    expect(skipsOnReuse && uncovered.length > 0).toBe(false);
   });
 });
