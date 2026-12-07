@@ -92,6 +92,9 @@ export interface ChatTurnSubmissionInput {
   isConnecting: boolean;
   sendPreflightInFlightRef: RefObject<boolean>;
   sendInFlightRef: RefObject<boolean>;
+  /** A reply's quote (a bot chat's Reply): put before the composer's words as a markdown
+   * quote when they are sent (replyQuote.ts). */
+  composerReplyQuoteRef?: RefObject<string | null>;
   showPlanFollowUpPrompt: boolean;
   activeProposedPlan: LatestProposedPlanState | null;
   hasQueueableLiveTurn: boolean;

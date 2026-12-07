@@ -2283,6 +2283,26 @@ describe("deriveWorkLogEntries", () => {
     });
   });
 
+  it("keeps a SynBot rule's approval line past its turn, with the command it allowed", () => {
+    const activities: OrchestrationThreadActivity[] = [
+      makeActivity({
+        id: "rule-allowed",
+        turnId: "turn-1",
+        kind: "bot-rule.allowed",
+        summary: "Allowed by a rule: bun run test",
+        tone: "info",
+        payload: { botId: "bot-a", botName: "QA", command: "bun run test", requestId: "r1" },
+      }),
+      makeActivity({ id: "turn-2", turnId: "turn-2", kind: "tool.started" }),
+    ];
+
+    const entries = deriveWorkLogEntries(activities, TurnId.makeUnsafe("turn-2"));
+
+    const rule = entries.find((entry) => entry.id === "rule-allowed");
+    expect(rule?.ruleAllowedCommand).toBe("bun run test");
+    expect(rule?.label).toBe("Allowed by a rule: bun run test");
+  });
+
   it("carries pending proposal state into automation transcript cards", () => {
     const activities: OrchestrationThreadActivity[] = [
       makeActivity({

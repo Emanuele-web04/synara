@@ -85,6 +85,7 @@ import {
   workspaceRoute,
   type WorkspaceFrameElement,
   type WorkspaceConnectionRecovery,
+  type WorkspaceBotNotice,
   type WorkspaceNavigation,
   type WorkspaceSidebarActions,
 } from "../../lib/hosts/workspaceFrame";
@@ -106,6 +107,18 @@ import { useTerminalStateStore } from "../../terminalStateStore";
 import { useSidebar } from "../ui/sidebar";
 import { modelPickerShortcutRowIndex } from "../chat/ComposerModelPicker.logic";
 import { t } from "~/i18n";
+import { SYNBOT_ON } from "~/betaFeatures";
+import { useBotEditor } from "~/components/synbot/editor/botEditorStore";
+import { useFrameBotSummaries } from "~/synbot/botSummaries";
+import {
+  type SynbotNotify,
+  askToRemoveBot,
+  setBotPinned,
+  setBotUnread,
+  stopBots,
+} from "~/synbot/synbotActions";
+import { botById } from "~/synbot/synbotState.logic";
+import { useSynbotStore } from "~/synbot/synbotStore";
 
 /**
  * Sends a project pin change while it is marked pending. A failed write restores the
@@ -133,6 +146,16 @@ async function persistProjectPin(
   } finally {
     pending.delete(projectId);
   }
+}
+
+/** Runs a bot action here and hands its toasts back to the window that asked: this frame may
+ * be hidden behind another page. */
+async function collectBotNotices(
+  run: (notify: SynbotNotify) => Promise<void>,
+): Promise<WorkspaceBotNotice[]> {
+  const notices: WorkspaceBotNotice[] = [];
+  await run((notice) => notices.push(notice));
+  return notices;
 }
 
 function hasUnsentProjectDraft(projectId: ProjectId): boolean {
@@ -481,6 +504,7 @@ export function WorkspaceFrameNavigation() {
     readServerGitHubProvisioningCapability,
   );
   const { data: automationData } = useAutomationList();
+  const bots = useFrameBotSummaries();
   const automations = useMemo(() => {
     const latestRuns = new Map<string, AutomationRun>();
     for (const run of automationData?.runs ?? []) {
@@ -668,6 +692,13 @@ export function WorkspaceFrameNavigation() {
         throw new Error("This project is no longer available on this computer.");
       return actions();
     };
+    const botOnThisComputer = (botId: string) => {
+      if (!available())
+        throw new Error("This computer is no longer available. Reconnect before making changes.");
+      const bot = botById(useSynbotStore.getState().data, botId);
+      if (!bot) throw new Error("This bot is no longer on this computer.");
+      return bot;
+    };
     const navigation: WorkspaceNavigation = {
       handoffDestination: {
         providers: async (projectId) => {
@@ -688,6 +719,24 @@ export function WorkspaceFrameNavigation() {
             projectExists(projectId);
           }),
       },
+      ...(SYNBOT_ON
+        ? {
+            bots: {
+              setPinned: (botId, pinned) =>
+                collectBotNotices((notify) =>
+                  setBotPinned(botOnThisComputer(botId), pinned, notify),
+                ),
+              setUnread: (botId, unread) =>
+                collectBotNotices((notify) =>
+                  setBotUnread(botOnThisComputer(botId), unread, notify),
+                ),
+              stop: (botId) =>
+                collectBotNotices((notify) => stopBots(botOnThisComputer(botId), notify)),
+              edit: (botId) => useBotEditor.getState().openEdit(botOnThisComputer(botId).id),
+              remove: (botId) => askToRemoveBot(botOnThisComputer(botId)),
+            },
+          }
+        : {}),
       prepareAutomation: (draft) => {
         actions();
         return prepareWorkspaceAutomation(draft);
@@ -854,6 +903,7 @@ export function WorkspaceFrameNavigation() {
     const pinnedProjectIdSet = new Set(pinnedProjectIds);
     frame.publish({
       ...(automations ? { automations } : {}),
+      ...(bots ? { bots } : {}),
       projects: projects.map((project) => ({
         id: project.id,
         kind: project.kind,
@@ -879,6 +929,7 @@ export function WorkspaceFrameNavigation() {
     });
   }, [
     automations,
+    bots,
     drafts,
     frame,
     hydrated,

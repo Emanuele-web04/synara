@@ -68,6 +68,9 @@ import { TodoServiceLive } from "./todo/Layers/TodoService";
 import { ProjectAgentRepositoryLive } from "./persistence/Layers/ProjectAgentRepository";
 import { ProjectAgentReactorLive } from "./projectAgent/Layers/ProjectAgentReactor";
 import { ProjectAgentServiceLive } from "./projectAgent/Layers/ProjectAgentService";
+import { BotReactorLive } from "./bots/Layers/BotReactor";
+import { BotServiceLive } from "./bots/Layers/BotService";
+import { BotRepositoryLive } from "./persistence/Layers/BotRepository";
 import { ProjectPullRequestPinsLive } from "./persistence/Layers/ProjectPullRequestPins";
 import { ProjectionTurnRepositoryLive } from "./persistence/Layers/ProjectionTurns";
 import { OrchestrationEventDeliveryRepositoryLive } from "./persistence/Layers/OrchestrationEventDeliveries";
@@ -155,6 +158,7 @@ export function makeServerRuntimeServicesLayer(
     QueuedTurnPromotionRepositoryLive,
     HubWorkRepositoryLive,
     ProjectAgentRepositoryLive,
+    BotRepositoryLive,
     ManagedAttachmentRepositoryLive,
     AgentGatewayOperationRepositoryLive,
     OrchestrationEventDeliveryRepositoryLive,
@@ -201,14 +205,18 @@ export function makeServerRuntimeServicesLayer(
     AutomationRunReactorLive,
   ).pipe(Layer.provideMerge(tier2));
 
+  // SynBot shares the initialized Hub and pull request services with the runtime.
+  const tier3WithBots = BotServiceLive.pipe(Layer.provideMerge(tier3));
+
   // Tier 4: Services depending on Tier 3 (AuthControlPlane, ProfileStatsArchive, ProjectAgentService).
   const tier4 = Layer.mergeAll(
     ServerAuthLive,
     ThreadDeletionReactorLive,
     ProviderCommandReactorLive,
     ProjectAgentReactorLive,
+    BotReactorLive,
     AgentGatewayLive,
-  ).pipe(Layer.provideMerge(tier3));
+  ).pipe(Layer.provideMerge(tier3WithBots));
 
   // Tier 5: Top-level orchestration reactors depending on ProviderCommandReactor & ProviderRuntimeIngestion.
   return Layer.mergeAll(OrchestrationReactorLive, UsageLimitRecoveryReactorLive).pipe(

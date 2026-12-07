@@ -40,6 +40,7 @@ async function mountApprovalPanel(input?: {
   approval?: PendingApproval;
   isResponding?: boolean;
   onRespond?: ApprovalResponder;
+  ruleAction?: { label: string; description: string; onSelect: () => Promise<void> };
 }) {
   const onRespond =
     input?.onRespond ??
@@ -59,6 +60,7 @@ async function mountApprovalPanel(input?: {
       pendingCount={1}
       isResponding={isResponding}
       onRespond={onRespond}
+      ruleAction={input?.ruleAction ?? null}
     />
   );
   const screen = await render(renderPanel());
@@ -148,6 +150,28 @@ describe("ComposerPendingApprovalPanel", () => {
         LIFECYCLE_GENERATION,
         "command",
       );
+    } finally {
+      await mounted.cleanup();
+    }
+  });
+
+  it("offers a bot's Always allow right after Approve, and a refused rule can be answered again", async () => {
+    const onSelect = vi
+      .fn<() => Promise<void>>()
+      .mockRejectedValueOnce(new Error("refused"))
+      .mockResolvedValueOnce(undefined);
+    const mounted = await mountApprovalPanel({
+      ruleAction: { label: "Always allow for QA", description: "This exact command", onSelect },
+    });
+
+    try {
+      const buttons = page.getByRole("button");
+      await expect.element(buttons.nth(1)).toHaveTextContent(/Always allow for QA/u);
+      await buttons.nth(1).click();
+      await vi.waitFor(() => expect(onSelect).toHaveBeenCalledTimes(1));
+      await page.getByRole("button", { name: /Always allow for QA/u }).click();
+      await vi.waitFor(() => expect(onSelect).toHaveBeenCalledTimes(2));
+      expect(mounted.onRespond).not.toHaveBeenCalled();
     } finally {
       await mounted.cleanup();
     }

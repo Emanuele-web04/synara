@@ -259,6 +259,17 @@ const SYNARA_GATEWAY_OWNED_TOOL_NAMES = [
   "synara_project_remember",
   "synara_project_report_result",
   "synara_project_write_document",
+  // Hub work tools (hubWorkGateway.ts): a coordinator's own queue, scoped server-side
+  "synara_hub_list_work",
+  "synara_hub_update_progress",
+  "synara_hub_cancel_work",
+  // SynBot tools (botTools.ts; Beta, bot chats only)
+  "synara_bots_list",
+  "synara_bot_delegate",
+  "synara_bot_delegations",
+  "synara_bot_propose",
+  "synara_bot_suggest",
+  "synara_bot_add_project",
   // Browser review tool (browserTools.ts)
   "synara_e2e_review",
   // Capability-gated device tools (deviceTools.ts — not in contracts)
@@ -352,6 +363,13 @@ export function isSynaraGatewayToolCall(input: {
     "tool_name",
   ]);
   if (metadataToolName !== undefined) return isSynaraGatewayToolName(metadataToolName);
+
+  // Devin ACP can omit rawInput entirely on reverse permission requests and
+  // carry only its stable permission rule in `_meta`. The rule is still just a
+  // claimed name, so it must pass the same exact-catalog check as any other
+  // field; non-MCP rules such as `Exec(python3)` fail closed here.
+  const permissionRule = recordString(input.metadata, "cognition.ai/permissionRule");
+  if (permissionRule !== undefined) return isSynaraGatewayToolName(permissionRule);
 
   return false;
 }
