@@ -107,9 +107,10 @@ describe("runBetaImportIfRequested", () => {
   it.each([false, true])(
     "isolates installation identity and suspends imported account data (existing=%s)",
     async (existing) => {
-      const stableHome = await seedStableHome(makeRoot());
+      const root = makeRoot();
+      const stableHome = await seedStableHome(root);
       const source = join(stableHome, "userdata");
-      const betaHome = join(stableHome, ".synara-beta");
+      const betaHome = join(root, "beta-home");
       const destination = join(betaHome, "userdata");
       const remoteFiles = [
         "host-identity.json",
@@ -162,7 +163,7 @@ describe("runBetaImportIfRequested", () => {
 
   it("imports the stable snapshot and reports success", async () => {
     const root = await seedStableHome(makeRoot());
-    const betaHome = join(root, "..", ".synara-beta");
+    const betaHome = join(root, "..", "beta-home");
     const betaState = join(betaHome, "userdata");
     writeMarker(betaHome, root);
 
@@ -193,7 +194,7 @@ describe("runBetaImportIfRequested", () => {
   it("keeps the existing Beta database and settings if a Stable secret is linked", async () => {
     const stableHome = await seedStableHome(makeRoot());
     const stableState = join(stableHome, "userdata");
-    const betaHome = join(stableHome, "..", ".synara-beta");
+    const betaHome = join(stableHome, "..", "beta-home");
     const betaState = join(betaHome, "userdata");
     mkdirSync(betaState, { recursive: true });
     const { DatabaseSync } = await import("node:sqlite");
@@ -222,7 +223,7 @@ describe("runBetaImportIfRequested", () => {
     async (linkedEntry) => {
       const stableHome = await seedStableHome(makeRoot());
       const stableState = join(stableHome, "userdata");
-      const betaHome = join(stableHome, "..", ".synara-beta");
+      const betaHome = join(stableHome, "..", "beta-home");
       const betaState = join(betaHome, "userdata");
       mkdirSync(betaState, { recursive: true });
       writeFileSync(join(betaState, "settings.json"), "beta-only");
@@ -243,7 +244,7 @@ describe("runBetaImportIfRequested", () => {
 
   it("preserves Beta runtime identity and Beta-only entries while re-copying Stable data", async () => {
     const stableHome = await seedStableHome(makeRoot());
-    const betaHome = join(stableHome, "..", ".synara-beta");
+    const betaHome = join(stableHome, "..", "beta-home");
     const betaState = join(betaHome, "userdata");
     mkdirSync(join(betaState, "secrets"), { recursive: true });
     writeFileSync(join(betaState, "secrets", "beta-only.json"), "beta-only");
@@ -271,7 +272,7 @@ describe("runBetaImportIfRequested", () => {
     writeFileSync(join(stableState, "state.sqlite.import-999"), "stale staging file");
     writeFileSync(join(stableState, "other.sqlite.lifecycle-lock"), "foreign lock");
 
-    const betaHome = join(root, "..", ".synara-beta");
+    const betaHome = join(root, "..", "beta-home");
     const betaState = join(betaHome, "userdata");
     writeMarker(betaHome, root);
 
@@ -288,7 +289,7 @@ describe("runBetaImportIfRequested", () => {
   it("imports while the stable database is held under an exclusive lock", async () => {
     const root = await seedStableHome(makeRoot());
     const stableState = join(root, "userdata");
-    const betaHome = join(root, "..", ".synara-beta");
+    const betaHome = join(root, "..", "beta-home");
     const betaState = join(betaHome, "userdata");
     writeMarker(betaHome, root);
 
@@ -446,7 +447,7 @@ describe("runBetaImportIfRequested", () => {
 
   it("discards a stale import request instead of importing over newer data", async () => {
     const stableHome = await seedStableHome(makeRoot());
-    const betaHome = join(stableHome, "..", ".synara-beta");
+    const betaHome = join(stableHome, "..", "beta-home");
     const betaState = join(betaHome, "userdata");
     mkdirSync(betaHome, { recursive: true });
     writeFileSync(
@@ -477,7 +478,7 @@ describe("runBetaImportIfRequested", () => {
 
   it("replaces a stale marker without retry loops", async () => {
     const root = await seedStableHome(makeRoot());
-    const betaHome = join(root, "..", ".synara-beta");
+    const betaHome = join(root, "..", "beta-home");
     writeMarker(betaHome, root);
     writeFileSync(join(betaHome, BETA_IMPORT_REQUEST_FILE_NAME), "garbage");
 
@@ -493,7 +494,7 @@ describe("runBetaImportIfRequested", () => {
 
   it("refuses a source that is not the Synara data folder", async () => {
     const root = await seedStableHome(makeRoot());
-    const betaHome = join(root, "..", ".synara-beta");
+    const betaHome = join(root, "..", "beta-home");
     const betaState = join(betaHome, "userdata");
     writeMarker(betaHome, root);
 
@@ -513,7 +514,7 @@ describe("runBetaImportIfRequested", () => {
     stableDb.exec("CREATE TABLE effect_sql_migrations (migration_id INTEGER, name TEXT)");
     stableDb.exec("INSERT INTO effect_sql_migrations VALUES (1, 'a'), (51, 'from-the-future')");
     stableDb.close();
-    const betaHome = join(root, "..", ".synara-beta");
+    const betaHome = join(root, "..", "beta-home");
     const betaState = join(betaHome, "userdata");
     writeMarker(betaHome, root);
 
@@ -529,7 +530,7 @@ describe("runBetaImportIfRequested", () => {
 
   it("drops a stale beta WAL so it cannot replay over the imported database", async () => {
     const root = await seedStableHome(makeRoot());
-    const betaHome = join(root, "..", ".synara-beta");
+    const betaHome = join(root, "..", "beta-home");
     const betaState = join(betaHome, "userdata");
     mkdirSync(betaState, { recursive: true });
 
@@ -564,7 +565,7 @@ describe("runBetaImportIfRequested", () => {
     "commits browser settings only with a successful database import (failure: %s)",
     async (failImport) => {
       const stableHome = await seedStableHome(makeRoot());
-      const betaHome = join(stableHome, "..", ".synara-beta");
+      const betaHome = join(stableHome, "..", "beta-home");
       const betaState = join(betaHome, "userdata");
       mkdirSync(betaState, { recursive: true });
       const committedSnapshot = join(betaState, BETA_IMPORT_STORAGE_FILE_NAME);
@@ -591,7 +592,7 @@ describe("runBetaImportIfRequested", () => {
 
   it("clears an unacknowledged browser snapshot when a later successful import has none", async () => {
     const stableHome = await seedStableHome(makeRoot());
-    const betaHome = join(stableHome, "..", ".synara-beta");
+    const betaHome = join(stableHome, "..", "beta-home");
     const betaState = join(betaHome, "userdata");
     mkdirSync(betaState, { recursive: true });
     writeFileSync(join(betaState, BETA_IMPORT_STORAGE_FILE_NAME), "old snapshot");
@@ -604,7 +605,7 @@ describe("runBetaImportIfRequested", () => {
 
   it("rejects linked browser snapshots without replacing Beta data", async () => {
     const stableHome = await seedStableHome(makeRoot());
-    const betaHome = join(stableHome, "..", ".synara-beta");
+    const betaHome = join(stableHome, "..", "beta-home");
     const betaState = join(betaHome, "userdata");
     mkdirSync(betaState, { recursive: true });
     writeFileSync(join(betaState, "settings.json"), "beta settings");
@@ -638,7 +639,7 @@ describe("runBetaImportIfRequested", () => {
     // Runtime identity must not ride along even when beta has none of its own.
     writeFileSync(join(stableHome, "userdata", "environment-id"), "stable-env\n");
 
-    const betaHome = join(stableHome, "..", ".synara-beta");
+    const betaHome = join(stableHome, "..", "beta-home");
     mkdirSync(join(betaHome, "skills", "beta-only-skill"), { recursive: true });
     writeFileSync(join(betaHome, "skills", "beta-only-skill", "SKILL.md"), "beta only\n");
     mkdirSync(join(betaHome, "mcp", "credentials"), { recursive: true });
@@ -708,7 +709,7 @@ describe("runBetaImportIfRequested", () => {
       JSON.stringify({ pid: 1, udids: ["stable-device"] }),
     );
 
-    const betaHome = join(stableHome, "..", ".synara-beta");
+    const betaHome = join(stableHome, "..", "beta-home");
     const betaState = join(betaHome, "userdata");
     mkdirSync(betaState, { recursive: true });
     writeFileSync(join(betaState, "environment-id"), "beta-env\n");
@@ -936,7 +937,7 @@ describe("runBetaImportIfRequested", () => {
       join(stableHome, "skills", "linked-skill", "evil.md"),
     );
 
-    const betaHome = join(stableHome, "..", ".synara-beta");
+    const betaHome = join(stableHome, "..", "beta-home");
     const betaState = join(betaHome, "userdata");
     mkdirSync(join(betaHome, "skills", "beta-only-skill"), { recursive: true });
     writeFileSync(join(betaHome, "skills", "beta-only-skill", "SKILL.md"), "beta only\n");
