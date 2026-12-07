@@ -1,9 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 
 it("loads the actual CommonJS updater with its lazy autoUpdater export", () => {
-  const loader = fileURLToPath(new URL("./electronUpdaterModule.ts", import.meta.url));
+  const loader = new URL("./electronUpdaterModule.ts", import.meta.url).href;
   const script = `
     const Module = require("node:module");
     const original = Module._load;
