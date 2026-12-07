@@ -11,6 +11,7 @@ import type {
   ChatRecapsMarkReadInput,
   ChatRecapsMarkReadResult,
   ThreadId,
+  TurnId,
 } from "@synara/contracts";
 import { Effect, Schema, ServiceMap, Stream } from "effect";
 
@@ -37,11 +38,12 @@ export interface ChatRecapServiceShape {
   readonly streamEvents: () => Stream.Stream<ChatRecapStreamEvent, ChatRecapServiceError>;
   /**
    * A turn of `threadId` ended (or its diff landed): (re)arms the chat's recap, written once the
-   * chat has been quiet for a few seconds. `changedFiles` are the turn's diff paths, when known.
+   * chat has been quiet for a few seconds. `changedFiles` are the paths turn `turnId`'s diff
+   * touched, when known; they count only for the recap of that turn.
    */
   readonly noteTurnEnded: (input: {
     readonly threadId: ThreadId;
-    readonly changedFiles?: ReadonlyArray<string>;
+    readonly changedFiles?: { readonly turnId: TurnId; readonly paths: ReadonlyArray<string> };
   }) => Effect.Effect<void>;
   /** The chat is gone (deleted or archived): its recap leaves the Inbox. */
   readonly removeThread: (threadId: ThreadId) => Effect.Effect<void>;

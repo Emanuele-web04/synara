@@ -101,6 +101,28 @@ describe("planChatRecap", () => {
       "Latest changed files: src/parser.ts, test/parser.test.ts",
     );
     expect(result.needsYou).toBe(false);
+    expect(result).toMatchObject({ filesChanged: 2, durationMs: 0 });
+  });
+
+  it("counts the turn's distinct files and how long it ran, or leaves them unknown", () => {
+    const timed = makeThread({
+      latestTurn: {
+        turnId: TURN,
+        state: "completed",
+        requestedAt: "2026-12-07T09:57:00.000Z",
+        startedAt: "2026-12-07T09:57:10.000Z",
+        completedAt: ENDED,
+        assistantMessageId: null,
+      },
+    });
+    expect(plan({ thread: timed, changedFiles: ["a.ts", "a.ts", "b.ts"] })).toMatchObject({
+      filesChanged: 2,
+      durationMs: 160_000,
+    });
+    const unstarted = makeThread({
+      latestTurn: { ...timed.latestTurn!, startedAt: null },
+    });
+    expect(plan({ thread: unstarted })).toMatchObject({ filesChanged: null, durationMs: null });
   });
 
   it("covers only the turn that ended: one message per turn, earlier turns left out", () => {
@@ -218,6 +240,8 @@ describe("planChatRecap", () => {
       turnId: TURN,
       outcome: "failed",
       needsYou: false,
+      filesChanged: null,
+      durationMs: 0,
       recap: "The turn failed: Rate limit reached",
     });
   });

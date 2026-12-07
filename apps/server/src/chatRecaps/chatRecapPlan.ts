@@ -70,6 +70,10 @@ interface ChatRecapTurn {
   readonly turnId: TurnId;
   readonly outcome: ChatRecapOutcome;
   readonly needsYou: boolean;
+  /** Files the turn's diff touched; null when no diff is known. */
+  readonly filesChanged: number | null;
+  /** How long the turn ran; null without both its start and its end. */
+  readonly durationMs: number | null;
 }
 
 export type ChatRecapPlan =
@@ -187,7 +191,7 @@ function buildState(
 
 /**
  * What to do for `thread` now that a turn ended. `messages` are its newest messages, oldest
- * first; `changedFiles` the paths the turn's diff touched, when known.
+ * first; `changedFiles` the paths the turn's diff touched, when known (empty otherwise).
  */
 export function planChatRecap(input: {
   readonly thread: ChatRecapThread | undefined;
@@ -239,6 +243,15 @@ export function planChatRecap(input: {
   }
 
   const needsYou = chatRecapNeedsYou(thread);
+  const startedAtMs = turn.startedAt ? Date.parse(turn.startedAt) : Number.NaN;
+  const completedAtMs = turn.completedAt ? Date.parse(turn.completedAt) : Number.NaN;
+  const facts = {
+    filesChanged: input.changedFiles.length > 0 ? new Set(input.changedFiles).size : null,
+    durationMs:
+      Number.isFinite(startedAtMs) && Number.isFinite(completedAtMs)
+        ? Math.max(0, completedAtMs - startedAtMs)
+        : null,
+  };
   if (!reply) {
     // A failed turn says why without the model; anything else with no reply has nothing to tell.
     if (outcome !== "failed") return skip("no-reply");
@@ -248,6 +261,7 @@ export function planChatRecap(input: {
       turnId: turn.turnId,
       outcome,
       needsYou,
+      ...facts,
       recap: reason ? `The turn failed: ${reason}` : "The turn failed before replying.",
     };
   }
@@ -257,6 +271,7 @@ export function planChatRecap(input: {
     turnId: turn.turnId,
     outcome,
     needsYou,
+    ...facts,
     newMaterial: buildMaterial(thread, turnMessages),
     currentState: buildState(thread, outcome, input.changedFiles),
   };

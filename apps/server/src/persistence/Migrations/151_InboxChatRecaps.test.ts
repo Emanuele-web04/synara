@@ -57,6 +57,31 @@ it.effect("adds the chat-recap table without touching existing data", () =>
     assert.ok(yield* insert("r6", "thread-3", "t", "completed", "", 0).pipe(Effect.flip));
     assert.ok(yield* insert("r6", "thread-3", "t", "completed", "Done", 2).pipe(Effect.flip));
 
+    // A turn's files and duration: unknown (null) by default, never negative.
+    const facts = (id: string, filesChanged: number | null, durationMs: number | null) => sql`
+      INSERT INTO inbox_chat_recaps (
+        recap_id, thread_id, project_id, turn_id, outcome, recap, files_changed, duration_ms,
+        created_at
+      )
+      VALUES (
+        ${id}, 'thread-4', 'project-1', ${id}, 'completed', 'Done.', ${filesChanged},
+        ${durationMs}, '2026-12-01T00:00:00.000Z'
+      )
+    `;
+    yield* facts("f1", 3, 58_000);
+    assert.ok(yield* facts("f2", -1, null).pipe(Effect.flip));
+    assert.ok(yield* facts("f3", null, -5).pipe(Effect.flip));
+    assert.deepEqual(
+      yield* sql`
+        SELECT files_changed, duration_ms FROM inbox_chat_recaps WHERE recap_id IN ('r1', 'f1')
+        ORDER BY recap_id
+      `,
+      [
+        { files_changed: 3, duration_ms: 58_000 },
+        { files_changed: null, duration_ms: null },
+      ],
+    );
+
     // Pages read newest first through the index, without a sort of their own.
     const plan = yield* sql<{ readonly detail: string }>`
       EXPLAIN QUERY PLAN
@@ -84,7 +109,7 @@ it.effect("adds the chat-recap table without touching existing data", () =>
     // Replaying the migration keeps every recap.
     const recaps = sql`SELECT * FROM inbox_chat_recaps ORDER BY recap_id`;
     const saved = yield* recaps;
-    assert.equal(saved.length, 4);
+    assert.equal(saved.length, 5);
     yield* migration;
     assert.deepEqual(yield* recaps, saved);
     assert.deepEqual(yield* sql`PRAGMA integrity_check`, [{ integrity_check: "ok" }]);

@@ -80,6 +80,8 @@ interface ChatRecapRow {
   readonly outcome: string;
   readonly recap: string;
   readonly needsYou: number;
+  readonly filesChanged: number | null;
+  readonly durationMs: number | null;
   readonly createdAt: string;
   readonly readAt: string | null;
 }
@@ -92,6 +94,8 @@ const toRecap = (row: ChatRecapRow): ChatRecap => ({
   outcome: row.outcome as ChatRecapOutcome,
   recap: row.recap,
   needsYou: row.needsYou === 1,
+  filesChanged: row.filesChanged,
+  durationMs: row.durationMs,
   createdAt: row.createdAt,
   readAt: row.readAt,
 });
@@ -108,10 +112,12 @@ export function clipChatRecap(text: string): string {
 }
 
 /** The thread a domain event says ended a turn, removed, or touched files in a finished turn. */
-export function chatRecapSignalOf(
-  event: OrchestrationEvent,
-):
-  | { readonly type: "ended"; readonly threadId: ThreadId; readonly changedFiles?: string[] }
+export function chatRecapSignalOf(event: OrchestrationEvent):
+  | {
+      readonly type: "ended";
+      readonly threadId: ThreadId;
+      readonly changedFiles?: { readonly turnId: TurnId; readonly paths: string[] };
+    }
   | { readonly type: "removed"; readonly threadId: ThreadId }
   | null {
   switch (event.type) {
@@ -123,7 +129,10 @@ export function chatRecapSignalOf(
       return {
         type: "ended",
         threadId: event.payload.threadId,
-        changedFiles: event.payload.files.map((file) => file.path),
+        changedFiles: {
+          turnId: event.payload.turnId,
+          paths: event.payload.files.map((file) => file.path),
+        },
       };
     case "thread.deleted":
     case "thread.archived":
@@ -149,8 +158,11 @@ export const makeChatRecapService = (options?: {
     const generationPermits = yield* Semaphore.make(GENERATION_CONCURRENCY);
     /** The armed recap per chat; a newer turn end replaces it. */
     const armed = new Map<ThreadId, Fiber.Fiber<void>>();
-    /** Paths the latest finished turn of each chat touched, until its recap is written. */
-    const pendingFiles = new Map<ThreadId, ReadonlyArray<string>>();
+    /** Paths the latest diffed turn of each chat touched, until its recap is written. */
+    const pendingFiles = new Map<
+      ThreadId,
+      { readonly turnId: TurnId; readonly paths: ReadonlyArray<string> }
+    >();
 
     const requireEnabled = enabled
       ? Effect.void
@@ -167,7 +179,8 @@ export const makeChatRecapService = (options?: {
 
     const selectColumns = sql`
       recap_id AS "id", thread_id AS "threadId", project_id AS "projectId", turn_id AS "turnId",
-      outcome, recap, needs_you AS "needsYou", created_at AS "createdAt", read_at AS "readAt"
+      outcome, recap, needs_you AS "needsYou", files_changed AS "filesChanged",
+      duration_ms AS "durationMs", created_at AS "createdAt", read_at AS "readAt"
     `;
 
     /** The chat's newest recap. */
@@ -211,11 +224,13 @@ export const makeChatRecapService = (options?: {
     const insert = (recap: ChatRecap) =>
       sql<{ readonly id: string }>`
         INSERT INTO inbox_chat_recaps (
-          recap_id, thread_id, project_id, turn_id, outcome, recap, needs_you, created_at, read_at
+          recap_id, thread_id, project_id, turn_id, outcome, recap, needs_you, files_changed,
+          duration_ms, created_at, read_at
         )
         VALUES (
           ${recap.id}, ${recap.threadId}, ${recap.projectId}, ${recap.turnId}, ${recap.outcome},
-          ${recap.recap}, ${recap.needsYou ? 1 : 0}, ${recap.createdAt}, NULL
+          ${recap.recap}, ${recap.needsYou ? 1 : 0}, ${recap.filesChanged}, ${recap.durationMs},
+          ${recap.createdAt}, NULL
         )
         ON CONFLICT (thread_id, turn_id) DO NOTHING
         RETURNING recap_id AS "id"
@@ -267,7 +282,11 @@ export const makeChatRecapService = (options?: {
                 atMs: Date.parse(existing.createdAt) || 0,
               }
             : null,
-          changedFiles: pendingFiles.get(threadId) ?? [],
+          // Files another turn touched are not this turn's.
+          changedFiles: (() => {
+            const files = pendingFiles.get(threadId);
+            return files && files.turnId === thread?.latestTurn?.turnId ? files.paths : [];
+          })(),
           nowMs: yield* Clock.currentTimeMillis,
         });
         if (plan.kind === "skip" || !thread) {
@@ -322,6 +341,8 @@ export const makeChatRecapService = (options?: {
           recap: recapText,
           // Read again: an approval may have opened while the model wrote.
           needsYou: chatRecapNeedsYou(latest),
+          filesChanged: plan.filesChanged,
+          durationMs: plan.durationMs,
           createdAt: now,
           readAt: null,
         };
@@ -333,7 +354,7 @@ export const makeChatRecapService = (options?: {
     const noteTurnEnded: ChatRecapServiceShape["noteTurnEnded"] = (input) =>
       Effect.suspend(() => {
         if (!enabled) return Effect.void;
-        if (input.changedFiles && input.changedFiles.length > 0) {
+        if (input.changedFiles && input.changedFiles.paths.length > 0) {
           pendingFiles.set(input.threadId, input.changedFiles);
         }
         const previous = armed.get(input.threadId);

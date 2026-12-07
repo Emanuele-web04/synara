@@ -135,7 +135,13 @@ describe("ChatRecapService", () => {
         const [snapshot] = yield* nextEvents(queue, 1);
         expect(snapshot).toMatchObject({ type: "snapshot", recaps: [], unreadCount: 0 });
 
-        yield* service.noteTurnEnded({ threadId: THREAD, changedFiles: ["src/parser.ts"] });
+        yield* service.noteTurnEnded({
+          threadId: THREAD,
+          changedFiles: {
+            turnId: "turn-1" as TurnId,
+            paths: ["src/parser.ts", "src/parser.ts", "a.ts"],
+          },
+        });
         const [added] = yield* nextEvents(queue, 1);
         expect(added).toMatchObject({
           type: "recap-added",
@@ -147,6 +153,8 @@ describe("ChatRecapService", () => {
             outcome: "completed",
             recap: "Recap of Thread: Chat thread-1",
             needsYou: false,
+            filesChanged: 2,
+            durationMs: 0,
             readAt: null,
           },
         });
@@ -270,9 +278,17 @@ describe("chatRecapSignalOf", () => {
     ).toBeNull();
     expect(
       chatRecapSignalOf(
-        event("thread.turn-diff-completed", { threadId: THREAD, files: [{ path: "a.ts" }] }),
+        event("thread.turn-diff-completed", {
+          threadId: THREAD,
+          turnId: "turn-1",
+          files: [{ path: "a.ts" }],
+        }),
       ),
-    ).toEqual({ type: "ended", threadId: THREAD, changedFiles: ["a.ts"] });
+    ).toEqual({
+      type: "ended",
+      threadId: THREAD,
+      changedFiles: { turnId: "turn-1", paths: ["a.ts"] },
+    });
     expect(chatRecapSignalOf(event("thread.archived", { threadId: THREAD }))).toEqual({
       type: "removed",
       threadId: THREAD,

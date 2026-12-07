@@ -12,7 +12,8 @@ export default Effect.gen(function* () {
 
   // `turn_id` is the turn the recap covers (one recap per turn); `outcome` how that turn ended.
   // `needs_you` is 1 when the chat waits on the user (an approval, a question, a plan to
-  // approve). `read_at` is null until the user reads it. The `outcome` check mirrors
+  // approve). `files_changed` is how many files the turn's diff touched and `duration_ms` how
+  // long the turn ran, each null when unknown. `read_at` is null until the user reads it. The `outcome` check mirrors
   // `ChatRecapOutcome` in packages/contracts/src/chatRecaps.ts: a new outcome there needs a
   // migration that rebuilds this table.
   yield* sql`
@@ -24,6 +25,8 @@ export default Effect.gen(function* () {
       outcome TEXT NOT NULL CHECK (outcome IN ('completed', 'failed', 'interrupted')),
       recap TEXT NOT NULL CHECK (length(recap) > 0),
       needs_you INTEGER NOT NULL DEFAULT 0 CHECK (needs_you IN (0, 1)),
+      files_changed INTEGER CHECK (files_changed IS NULL OR files_changed >= 0),
+      duration_ms INTEGER CHECK (duration_ms IS NULL OR duration_ms >= 0),
       created_at TEXT NOT NULL,
       read_at TEXT,
       UNIQUE (thread_id, turn_id)

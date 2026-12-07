@@ -108,7 +108,11 @@ import { useSidebar } from "../ui/sidebar";
 import { modelPickerShortcutRowIndex } from "../chat/ComposerModelPicker.logic";
 import { t } from "~/i18n";
 import { CHAT_RECAPS_ON, SYNBOT_ON } from "~/betaFeatures";
-import { markAllChatRecapsRead, markChatRecapsRead } from "~/chatRecaps/chatRecapsStore";
+import {
+  markAllChatRecapsRead,
+  markChatRecapsRead,
+  replyToChat,
+} from "~/chatRecaps/chatRecapsStore";
 import { useFrameChatRecaps } from "~/chatRecaps/frameChatRecaps";
 import { useBotEditor } from "~/components/synbot/editor/botEditorStore";
 import { useFrameBotSummaries } from "~/synbot/botSummaries";
@@ -734,6 +738,11 @@ export function WorkspaceFrameNavigation() {
                 if (!available())
                   throw new Error("This computer is no longer available. Reconnect and try again.");
                 await markAllChatRecapsRead();
+              },
+              reply: async (threadId, text) => {
+                if (!available())
+                  throw new Error("This computer is no longer available. Reconnect and try again.");
+                await replyToChat(threadId, text);
               },
             },
           }

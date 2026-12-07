@@ -23,6 +23,8 @@ const recap = (
   outcome: "completed",
   recap: `Recap ${id}`,
   needsYou: false,
+  filesChanged: null,
+  durationMs: null,
   createdAt,
   readAt: null,
   ...overrides,

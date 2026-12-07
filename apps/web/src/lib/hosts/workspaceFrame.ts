@@ -77,6 +77,8 @@ export interface WorkspaceChatRecapActions {
   /** Each rejects when the computer is gone. */
   markRead(threadIds: readonly ThreadId[]): Promise<void>;
   markAllRead(): Promise<void>;
+  /** Sends the user's reply into a chat on this computer (replyToChat). */
+  reply(threadId: ThreadId, text: string): Promise<void>;
 }
 
 export interface WorkspaceNavigation {

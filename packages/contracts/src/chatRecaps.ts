@@ -39,6 +39,10 @@ export const ChatRecap = Schema.Struct({
   recap: TrimmedNonEmptyString.check(Schema.isMaxLength(CHAT_RECAP_MAX_LENGTH)),
   /** The chat waited on the user when the turn ended (approval, question, plan to approve). */
   needsYou: Schema.Boolean,
+  /** How many files the turn's diff touched; null when unknown (no diff, not a repository). */
+  filesChanged: Schema.NullOr(NonNegativeInt).pipe(Schema.withDecodingDefault(() => null)),
+  /** How long the turn ran; null when unknown. */
+  durationMs: Schema.NullOr(NonNegativeInt).pipe(Schema.withDecodingDefault(() => null)),
   createdAt: IsoDateTime,
   /** Null until the user reads it. */
   readAt: Schema.NullOr(IsoDateTime),

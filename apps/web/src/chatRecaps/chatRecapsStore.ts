@@ -5,14 +5,16 @@
 //          snapshot on every (re)connect.
 // Layer: UI state store
 // Exports: useChatRecapsStore, ChatRecapsStatus, startChatRecapsLiveSync, useChatRecapsLiveSync,
-//          markChatRecapsRead, markAllChatRecapsRead, loadOlderChatRecaps
+//          markChatRecapsRead, markAllChatRecapsRead, loadOlderChatRecaps, replyToChat
 
 import type { ChatRecapStreamEvent, ThreadId } from "@synara/contracts";
 import { useEffect } from "react";
 import { create } from "zustand";
 
 import { CHAT_RECAPS_ON } from "../betaFeatures";
+import { newCommandId, newMessageId } from "../lib/utils";
 import { readNativeApi } from "../nativeApi";
+import { useStore } from "../store";
 import { errorCodeOf, messageOf } from "../synbot/synbotStore";
 import {
   EMPTY_CHAT_RECAPS,
@@ -112,6 +114,25 @@ export async function markAllChatRecapsRead(): Promise<void> {
   if (useChatRecapsStore.getState().data.unreadCount === 0) return;
   const result = await api.inboxRecaps.markAllRead();
   useChatRecapsStore.getState().applyEvent({ type: "recaps-read", ...result });
+}
+
+/**
+ * Sends `text` into a chat on this computer as the user's next message, in the chat's own
+ * access and mode, as its composer would. A chat still working queues it after its turn.
+ */
+export async function replyToChat(threadId: ThreadId, text: string): Promise<void> {
+  const api = readNativeApi();
+  if (!api) throw new Error("Synara is not connected.");
+  const shell = useStore.getState().threadShellById?.[threadId];
+  await api.orchestration.dispatchCommand({
+    type: "thread.turn.start",
+    commandId: newCommandId(),
+    threadId,
+    message: { messageId: newMessageId(), role: "user", text, attachments: [] },
+    runtimeMode: shell?.runtimeMode ?? "approval-required",
+    interactionMode: shell?.interactionMode ?? "default",
+    createdAt: new Date().toISOString(),
+  });
 }
 
 /** Loads the next older page, if there is one and none is loading. */
