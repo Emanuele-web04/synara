@@ -7358,6 +7358,49 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           }),
         ),
       );
+    // Launches displaced by a turn or a newer prewarm. Each is already closed and
+    // holds no credential; only the proof that its process tree exited is still
+    // running, so the turn that displaced it does not wait on that proof.
+    interface RetiringWarmProcess {
+      readonly threadId: ThreadId;
+      readonly owner: ClaudeProcessOwner;
+      unproven: boolean;
+    }
+    const retiringWarmProcesses = new Set<RetiringWarmProcess>();
+    const proveRetiringWarmProcess = (entry: RetiringWarmProcess) =>
+      teardownClaudeProcess(entry.threadId, entry.owner).pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            retiringWarmProcesses.delete(entry);
+          }),
+        ),
+        Effect.tapError(() =>
+          Effect.sync(() => {
+            entry.unproven = true;
+          }),
+        ),
+      );
+    const retireLaunch = (threadId: ThreadId, launch: ClaudeLaunch) =>
+      Effect.gen(function* () {
+        yield* launch.retire;
+        if (!launch.processOwner.process) return;
+        const entry: RetiringWarmProcess = {
+          threadId,
+          owner: launch.processOwner,
+          unproven: false,
+        };
+        retiringWarmProcesses.add(entry);
+        yield* proveRetiringWarmProcess(entry).pipe(
+          Effect.catch((error) =>
+            // The entry stays owned; the thread's next start or stopAll proves its exit.
+            Effect.logWarning("claude.session.warm_launch_teardown_unproven", {
+              threadId,
+              detail: error.message,
+            }),
+          ),
+          Effect.forkDetach,
+        );
+      });
     // Emptying the slot is synchronous, so a turn and the reaper can never both own a launch.
     const takeWarmLaunch = (threadId?: ThreadId) =>
       Effect.suspend(() => {
@@ -7375,6 +7418,10 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             ? discardLaunch(slot.threadId, slot.launch).pipe(Effect.as(true))
             : Effect.succeed(false),
         ),
+      );
+    const retireWarmLaunch = () =>
+      takeWarmLaunch().pipe(
+        Effect.flatMap((slot) => (slot ? retireLaunch(slot.threadId, slot.launch) : Effect.void)),
       );
     const armWarmLaunchReaper = (slot: ClaudeWarmLaunch) =>
       Effect.gen(function* () {
@@ -7403,7 +7450,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         ) {
           return slot.launch;
         }
-        yield* discardLaunch(slot.threadId, slot.launch);
+        yield* retireLaunch(slot.threadId, slot.launch);
         return undefined;
       });
 
@@ -7432,10 +7479,12 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             yield* armWarmLaunchReaper(current);
             return false;
           }
-          yield* discardWarmLaunch();
+          // The replaced launch is closed here and its exit proven in the background,
+          // so a send right after a model or draft switch is not held behind it.
+          yield* retireWarmLaunch();
           const launch = yield* launchClaudeSession(input);
           // Another draft may have filled the slot while this one spawned.
-          yield* discardWarmLaunch();
+          yield* retireWarmLaunch();
           const slot: ClaudeWarmLaunch = {
             threadId: input.threadId,
             key,
@@ -7470,10 +7519,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
                   Effect.logWarning("claude.session.warm_launch_gateway_reconnect_failed", {
                     threadId: input.threadId,
                     detail: error.message,
-                  }).pipe(
-                    Effect.andThen(discardLaunch(input.threadId, warm)),
-                    Effect.as(undefined),
-                  ),
+                  }).pipe(Effect.andThen(retireLaunch(input.threadId, warm)), Effect.as(undefined)),
                 ),
               );
         const launch = adopted ?? (yield* launchClaudeSession(input, preflight));
@@ -8030,6 +8076,12 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           // not create another runtime until that orphan's exit is proven.
           yield* teardownFailedStartupProcess(threadId, failedStartupProcessOwner);
         }
+        for (const retiring of retiringWarmProcesses) {
+          // Same rule for a displaced prewarm whose background exit proof failed.
+          if (retiring.unproven && retiring.threadId === threadId) {
+            yield* proveRetiringWarmProcess(retiring);
+          }
+        }
         const existing = sessions.get(threadId);
         if (existing) {
           yield* assertSessionReplaceable(threadId);
@@ -8151,7 +8203,8 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         let installationContext: ClaudeSessionContext | undefined;
         let installationComplete = false;
 
-        const discard = Effect.gen(function* () {
+        // Revokes the credential and closes the runtime without waiting for its exit.
+        const retire = Effect.gen(function* () {
           gatewaySessionLease?.release();
           yield* Queue.shutdown(promptQueue);
           const closeExit = yield* Effect.exit(Effect.sync(() => queryRuntime.close()));
@@ -8161,8 +8214,12 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
               cause: Cause.pretty(closeExit.cause),
             });
           }
-          yield* teardownFailedStartupProcess(threadId, processOwner);
         });
+        const discard = retire.pipe(
+          Effect.andThen(
+            Effect.suspend(() => teardownFailedStartupProcess(threadId, processOwner)),
+          ),
+        );
 
         const installSession = Effect.gen(function* () {
           const startedAt = yield* nowIso;
@@ -8424,6 +8481,8 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
               return installSession;
             }),
           discard,
+          retire,
+          processOwner,
           reconnectGateway: gatewaySessionLease
             ? Effect.tryPromise({
                 try: () =>
@@ -9854,6 +9913,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           ),
           teardownFailedDiscoveryProcesses(),
           discardWarmLaunch(),
+          settleConcurrentTeardowns([...retiringWarmProcesses], proveRetiringWarmProcess),
         ],
         (teardown) => teardown,
       );
@@ -9869,6 +9929,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           ),
           teardownFailedDiscoveryProcesses(),
           discardWarmLaunch(),
+          settleConcurrentTeardowns([...retiringWarmProcesses], proveRetiringWarmProcess),
         ],
         (teardown) => teardown,
       ).pipe(Effect.ignore, Effect.andThen(Queue.shutdown(runtimeEventQueue))),
