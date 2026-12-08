@@ -105,6 +105,36 @@ describe("SQLite persistence", () => {
     await runProcess("bun", ["--eval", source, dbPath], { timeoutMs: 10_000 });
   });
 
+  it("preserves Bun's database-full error and recovers the next transaction", async () => {
+    const dbPath = await makeDbPath();
+    const source = `
+      import assert from "node:assert/strict";
+      import { Effect, Layer } from "effect";
+      import * as NodeServices from "@effect/platform-node/NodeServices";
+      import * as SqlClient from "effect/unstable/sql/SqlClient";
+      import { makeSqlitePersistenceLive } from "./src/persistence/Layers/Sqlite.ts";
+
+      await Effect.runPromise(Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql\x60CREATE TABLE recovery_probe(id INTEGER PRIMARY KEY, payload BLOB)\x60;
+        const [{ page_count }] = yield* sql\x60PRAGMA page_count\x60;
+        yield* sql.unsafe("PRAGMA max_page_count = " + (page_count + 1));
+
+        const error = yield* sql.withTransaction(Effect.gen(function* () {
+          yield* sql\x60INSERT INTO recovery_probe VALUES (1, x'01')\x60;
+          yield* sql\x60INSERT INTO recovery_probe VALUES (2, zeroblob(1048576))\x60;
+        })).pipe(Effect.flip);
+        assert.equal(error.cause.errno, 13);
+
+        const explicitRollback = yield* sql\x60ROLLBACK\x60.unprepared.pipe(Effect.flip);
+        assert.match(explicitRollback.cause.message, /no transaction is active/);
+        yield* sql.withTransaction(sql\x60INSERT INTO recovery_probe VALUES (3, x'03')\x60);
+        assert.deepEqual(yield* sql\x60SELECT id FROM recovery_probe ORDER BY id\x60, [{ id: 3 }]);
+      }).pipe(Effect.provide(makeSqlitePersistenceLive(process.argv[1]).pipe(Layer.provide(NodeServices.layer)))));
+    `;
+    await runProcess("bun", ["--eval", source, dbPath], { timeoutMs: 10_000 });
+  });
+
   it.each([0, 1])(
     "reclaims legacy free space on close and preserves existing mode %s",
     async (mode) => {
