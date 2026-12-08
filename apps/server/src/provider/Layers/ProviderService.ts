@@ -1,3 +1,4 @@
+import { accountStartOptions } from "../../providerAccounts/accountStartOptions.ts";
 /**
  * ProviderServiceLive - Cross-provider orchestration layer.
  *
@@ -34,6 +35,9 @@ import {
   ProviderKind,
   TurnId,
   ProviderInstanceId,
+  SupportedAccountProvider,
+  ProviderAccountsRebindThreadInput,
+  type ProviderAccountLaunchContext,
   type ProviderRuntimeEvent,
   type ProviderSession,
 } from "@synara/contracts";
@@ -142,6 +146,11 @@ const isStaleNativeSessionLoadError = (
   (provider === "devin" || provider === "grok") &&
   error instanceof ProviderAdapterProcessError &&
   error.reason === "resume-state-unavailable";
+import {
+  readAccountBindingFromRuntimePayload,
+  type ThreadAccountBinding,
+} from "../accountBindingPayload.ts";
+import { ProviderAccounts } from "../../providerAccounts/Services/ProviderAccounts.ts";
 
 export interface ProviderServiceLiveOptions {
   readonly codexImportHome?: string;
@@ -349,6 +358,7 @@ function toRuntimePayloadFromSession(
      * thread with a home/credentials override the user already removed.
      */
     readonly launchOptionsAuthoritative?: boolean;
+    readonly accountBinding?: ThreadAccountBinding;
   },
 ): Record<string, unknown> {
   const persistedProviderOptions =
@@ -419,6 +429,7 @@ function toRuntimePayloadFromSession(
     ...(extra?.lifecycleGeneration !== undefined
       ? { lifecycleGeneration: extra.lifecycleGeneration }
       : {}),
+    ...(extra?.accountBinding !== undefined ? { accountBinding: extra.accountBinding } : {}),
   };
 }
 
@@ -1122,6 +1133,84 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             ),
           )
         : Effect.void;
+    // Optional so embedded/test layers without account management keep native
+    // launch behavior for every provider — but the degradation is explicit:
+    // it is logged once at startup, never silently skipped per launch.
+    const providerAccounts = Option.getOrUndefined(yield* Effect.serviceOption(ProviderAccounts));
+    if (providerAccounts === undefined) {
+      yield* Effect.logWarning(
+        "ProviderService.provider_accounts_unavailable: managed account resolution is disabled; all launches use native provider accounts.",
+      );
+    }
+    const isSupportedAccountProvider = Schema.is(SupportedAccountProvider);
+
+    const resolveAccountForLaunch = (resolveInput: {
+      readonly operation: string;
+      readonly provider: ProviderKind;
+      readonly persistedBinding?: ProviderRuntimeBinding;
+      readonly explicitOrdinal?: number;
+    }): Effect.Effect<
+      {
+        readonly accountBinding?: ThreadAccountBinding;
+        readonly accountLaunch?: ProviderAccountLaunchContext;
+      },
+      ProviderValidationError
+    > =>
+      Effect.gen(function* () {
+        if (!isSupportedAccountProvider(resolveInput.provider)) return {};
+        if (providerAccounts === undefined) {
+          const binding = readAccountBindingFromRuntimePayload(
+            resolveInput.persistedBinding?.runtimePayload,
+          );
+          if ((resolveInput.explicitOrdinal ?? binding?.ordinal ?? 0) > 0) {
+            return yield* toValidationError(
+              resolveInput.operation,
+              "Managed account service is unavailable; refusing to use a native account.",
+            );
+          }
+          return {};
+        }
+        const persisted =
+          resolveInput.persistedBinding?.provider === resolveInput.provider
+            ? resolveInput.persistedBinding
+            : undefined;
+        // Legacy migration: threads with provider history but no persisted
+        // account binding stay on the native account 0.
+        const threadBinding =
+          readAccountBindingFromRuntimePayload(persisted?.runtimePayload) ??
+          (persisted !== undefined ? { ordinal: 0, agentGeneration: 1 } : undefined);
+        const resolved = yield* providerAccounts
+          .resolveLaunch({
+            provider: resolveInput.provider,
+            surface: "agent",
+            ...(resolveInput.explicitOrdinal !== undefined
+              ? { explicitOrdinal: resolveInput.explicitOrdinal }
+              : {}),
+            ...(threadBinding !== undefined ? { threadBinding } : {}),
+          })
+          .pipe(
+            // A selected managed account that is missing, disconnected, or
+            // generation-mismatched fails closed; never fall back silently.
+            Effect.mapError((cause) =>
+              toValidationError(resolveInput.operation, cause.detail, cause),
+            ),
+          );
+        return {
+          accountBinding: { ordinal: resolved.ordinal, agentGeneration: resolved.generation },
+          ...(resolved.ordinal > 0
+            ? {
+                accountLaunch: {
+                  ordinal: resolved.ordinal,
+                  generation: resolved.generation,
+                  environment: resolved.environment,
+                  ...(resolved.profilePath !== undefined
+                    ? { profilePath: resolved.profilePath }
+                    : {}),
+                },
+              }
+            : {}),
+        };
+      });
     const textBatchFlushers = new Map<ProviderKind, (threadId?: ThreadId) => Effect.Effect<void>>();
     const flushRuntimeText = (threadId?: ThreadId) =>
       Effect.suspend(() =>
@@ -1455,6 +1544,10 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
       });
 
     const resolveLaunchProviderInstance = (input: {
+      readonly accountSelection?: {
+        readonly persistedBinding?: ProviderRuntimeBinding;
+        readonly explicitOrdinal?: number;
+      };
       readonly operation: string;
       readonly provider?: ProviderSessionStartInput["provider"];
       readonly providerInstanceId?: string | undefined;
@@ -1518,17 +1611,45 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             `Model selection provider '${input.modelSelection.provider}' does not match provider instance '${instance.instanceId}' driver '${instance.driver}'.`,
           );
         }
+        // Explicit provider instances already own their credentials and endpoint.
+        // A driver-wide default must never silently replace that identity.
+        const customInstance = instance.instanceId !== instance.driver;
+        if (customInstance && input.accountSelection) {
+          const bound = readAccountBindingFromRuntimePayload(
+            input.accountSelection.persistedBinding?.runtimePayload,
+          );
+          if ((input.accountSelection.explicitOrdinal ?? bound?.ordinal ?? 0) > 0) {
+            return yield* toValidationError(
+              input.operation,
+              "Numbered managed accounts require the default provider instance; custom provider instances retain their own account settings.",
+            );
+          }
+        }
+        const account = input.accountSelection
+          ? yield* resolveAccountForLaunch({
+              operation: input.operation,
+              provider: instance.driver,
+              ...input.accountSelection,
+              ...(customInstance ? { explicitOrdinal: 0 } : {}),
+            })
+          : {};
         const configuredOptions = providerStartOptionsFromInstance(instance);
+        // Pi loads an SDK in-process; only its configured instance selects it.
+        const mergedOptions =
+          instance.driver === "pi"
+            ? configuredOptions
+            : input.providerOptionsPrecedence === "caller"
+              ? mergeProviderStartOptions(configuredOptions, input.providerOptions)
+              : mergeProviderStartOptions(input.providerOptions, configuredOptions);
         return {
           instance,
           modelSelection: modelSelectionForInstance(input.modelSelection, instance),
-          // Pi loads an SDK in-process. Session input, including old bindings, cannot select it.
-          providerOptions:
-            instance.driver === "pi"
-              ? configuredOptions
-              : input.providerOptionsPrecedence === "caller"
-                ? mergeProviderStartOptions(configuredOptions, input.providerOptions)
-                : mergeProviderStartOptions(input.providerOptions, configuredOptions),
+          providerOptions: accountStartOptions(
+            instance.driver,
+            mergedOptions,
+            account.accountLaunch,
+          ),
+          ...account,
         } as const;
       });
 
@@ -1735,6 +1856,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
         readonly lastRuntimeEventAt?: string;
         readonly runtimePayload?: Record<string, unknown>;
         readonly launchOptionsAuthoritative?: boolean;
+        readonly accountBinding?: ThreadAccountBinding;
       },
     ) =>
       directory.upsert({
@@ -2654,6 +2776,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             });
             const resolved = yield* resolveLaunchProviderInstance({
               operation: input.operation,
+              accountSelection: { persistedBinding: binding },
               ...providerKindConstraint(binding.provider),
               providerInstanceId: persistedProviderInstanceId,
               ...(persistedModelSelection ? { modelSelection: persistedModelSelection } : {}),
@@ -2786,6 +2909,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             yield* ensureProviderEnabled(resolved.instance.driver, input.operation);
 
             const resumeStartInput = {
+              ...(resolved.accountLaunch ? { accountLaunch: resolved.accountLaunch } : {}),
               threadId,
               provider: resolved.instance.driver,
               providerInstanceId: resolved.instance.instanceId,
@@ -3287,6 +3411,12 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
               : undefined;
             const resolved = yield* resolveLaunchProviderInstance({
               operation: "ProviderService.startSession",
+              accountSelection: {
+                ...(binding ? { persistedBinding: binding } : {}),
+                ...(input.accountOrdinal !== undefined
+                  ? { explicitOrdinal: input.accountOrdinal }
+                  : {}),
+              },
               provider: parsed.provider,
               providerInstanceId: requestedProviderInstanceId,
               ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
@@ -3317,6 +3447,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
               const { resolved } = yield* resolveStartInstance(binding);
               const prepared = yield* adapter.prepareSessionReplacement!({
                 ...input,
+                ...(resolved.accountLaunch ? { accountLaunch: resolved.accountLaunch } : {}),
                 providerInstanceId: resolved.instance.instanceId,
                 ...(resolved.providerOptions !== undefined
                   ? { providerOptions: resolved.providerOptions }
@@ -3484,8 +3615,24 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                   provider: resolved.instance.driver,
                   providerInstanceId: resolved.instance.instanceId,
                 });
+                // Pin a first launch before the adapter can fail. Keep an existing
+                // binding (including its cursor) until a replacement succeeds.
+                if (resolved.accountBinding && !persistedBinding) {
+                  yield* withBindingWriteLock(
+                    threadId,
+                    directory.upsert({
+                      threadId,
+                      provider: resolved.instance.driver,
+                      providerInstanceId: resolved.instance.instanceId,
+                      runtimeMode: input.runtimeMode,
+                      status: "stopped",
+                      runtimePayload: { accountBinding: resolved.accountBinding },
+                    }),
+                  );
+                }
                 const resolvedAdapterStartInput = {
                   ...adapterStartInput,
+                  ...(resolved.accountLaunch ? { accountLaunch: resolved.accountLaunch } : {}),
                   provider: resolved.instance.driver,
                   providerInstanceId: resolved.instance.instanceId,
                   enableComputerControl: effectiveComputerControl,
@@ -3597,6 +3744,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                   threadId,
                   upsertSessionBinding(sessionWithInstance, threadId, {
                     modelSelection: resolved.modelSelection,
+                    ...(resolved.accountBinding ? { accountBinding: resolved.accountBinding } : {}),
                     providerOptions: effectiveProviderOptions,
                     providerInstanceId: resolved.instance.instanceId,
                     enableComputerControl: effectiveComputerControl,
@@ -3743,6 +3891,16 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                           yield* adapter.stopSession(threadId);
                         }
                         if (!previousSessionLive) return;
+                        const restoredAccount = yield* resolveAccountForLaunch({
+                          operation: "ProviderService.restoreSession",
+                          provider: previousAdapter.provider,
+                          persistedBinding,
+                        });
+                        const restoredOptions = accountStartOptions(
+                          previousAdapter.provider,
+                          previousProviderOptions,
+                          restoredAccount.accountLaunch,
+                        );
                         const restored = yield* previousAdapter.startSession({
                           ...(previousImportHome ? { codexImportHome: previousImportHome } : {}),
                           ...(previousImportHome && previousCodexGeneration
@@ -3750,6 +3908,9 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                             : {}),
                           threadId,
                           provider: persistedBinding.provider,
+                          ...(restoredAccount.accountLaunch
+                            ? { accountLaunch: restoredAccount.accountLaunch }
+                            : {}),
                           ...(persistedProviderInstanceId
                             ? { providerInstanceId: persistedProviderInstanceId }
                             : {}),
@@ -3759,8 +3920,8 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                           ...(previousModelSelection !== undefined
                             ? { modelSelection: previousModelSelection }
                             : {}),
-                          ...(previousProviderOptions !== undefined
-                            ? { providerOptions: previousProviderOptions }
+                          ...(restoredOptions !== undefined
+                            ? { providerOptions: restoredOptions }
                             : {}),
                           ...(restoredComputerControl ? { enableComputerControl: true } : {}),
                           ...(restoredAutoApproveSynaraTools
@@ -3790,7 +3951,10 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                           upsertSessionBinding(restoredWithInstance, threadId, {
                             lifecycleGeneration: previousGeneration,
                             modelSelection: previousModelSelection,
-                            providerOptions: previousProviderOptions,
+                            providerOptions: restoredOptions,
+                            ...(restoredAccount.accountBinding
+                              ? { accountBinding: restoredAccount.accountBinding }
+                              : {}),
                             ...(previousImportHome ? { codexImportHome: previousImportHome } : {}),
                             enableComputerControl: restoredComputerControl,
                             autoApproveSynaraTools: restoredAutoApproveSynaraTools,
@@ -3935,6 +4099,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
           sourcePersistedProviderOptions !== undefined;
         const resolvedSource = yield* resolveLaunchProviderInstance({
           operation: "ProviderService.forkThread",
+          accountSelection: { persistedBinding: sourceBinding },
           providerInstanceId: sourceProviderInstanceId,
           ...(input.modelSelection !== undefined ? { modelSelection: input.modelSelection } : {}),
           providerOptions:
@@ -4107,6 +4272,9 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
               yield* upsertSessionBinding(forkedSessionWithInstance, input.threadId, {
                 lifecycleGeneration: lease.generation,
                 providerInstanceId: resolvedSource.instance.instanceId,
+                ...(resolvedSource.accountBinding
+                  ? { accountBinding: resolvedSource.accountBinding }
+                  : {}),
                 ...(resolvedSource.modelSelection !== undefined
                   ? { modelSelection: resolvedSource.modelSelection }
                   : {}),
@@ -4142,6 +4310,9 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
               yield* upsertSessionBinding(stoppedForkSession, input.threadId, {
                 lifecycleGeneration: lease.generation,
                 providerInstanceId: resolvedSource.instance.instanceId,
+                ...(resolvedSource.accountBinding
+                  ? { accountBinding: resolvedSource.accountBinding }
+                  : {}),
                 ...(resolvedSource.modelSelection !== undefined
                   ? { modelSelection: resolvedSource.modelSelection }
                   : {}),
@@ -5746,6 +5917,106 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
         retireRuntimeIdleGeneration(input.threadId);
       });
 
+    const rebindAccount: NonNullable<ProviderServiceShape["rebindAccount"]> = (rawInput) =>
+      Effect.gen(function* () {
+        const operation = "ProviderService.rebindAccount";
+        const input = yield* decodeInputOrValidationError({
+          operation,
+          schema: ProviderAccountsRebindThreadInput,
+          payload: rawInput,
+        });
+        yield* waitForRuntimeIdleStop(input.threadId);
+        clearRuntimeIdleTimer(input.threadId);
+        return yield* lifecycle.run(input.threadId, (lease) =>
+          Effect.gen(function* () {
+            const binding = Option.getOrUndefined(yield* directory.getBinding(input.threadId));
+            const account = readAccountBindingFromRuntimePayload(binding?.runtimePayload);
+            if (
+              !binding ||
+              !account ||
+              !providerAccounts ||
+              input.ordinal === 0 ||
+              binding.provider !== input.provider ||
+              account.ordinal !== input.ordinal ||
+              account.agentGeneration !== input.expectedGeneration ||
+              binding.providerInstanceId !== defaultInstanceIdForDriver(binding.provider)
+            ) {
+              return yield* toValidationError(
+                operation,
+                "The thread account changed. Refresh before renewing it.",
+              );
+            }
+            const payload = runtimePayloadRecord(binding.runtimePayload);
+            const adapter = yield* getAdapterForBinding(binding);
+            const sessions = yield* adapter.listSessions();
+            const session = sessions.find((entry) => entry.threadId === input.threadId);
+            if (
+              payload.activeTurnId != null ||
+              session?.activeTurnId != null ||
+              (liveRuntimeTaskIds.get(input.threadId)?.size ?? 0) > 0
+            ) {
+              return yield* toValidationError(
+                operation,
+                "Stop the active turn and background tasks before renewing this account.",
+              );
+            }
+            const resolved = yield* providerAccounts
+              .resolveLaunch({
+                provider: input.provider,
+                surface: "agent",
+                explicitOrdinal: input.ordinal,
+              })
+              .pipe(Effect.mapError((cause) => toValidationError(operation, cause.detail, cause)));
+            if (resolved.generation !== input.targetGeneration) {
+              return yield* toValidationError(
+                operation,
+                "The account was reconnected again. Refresh before renewing it.",
+              );
+            }
+            // Prove the old runtime is stopped before replacing its durable identity.
+            yield* adapter.stopSession(input.threadId);
+            clearLiveRuntimeTasks(input.threadId);
+            // Recheck after cleanup, which can outlive another account connect.
+            // Hold the storage lock through the write so rotation cannot win in between.
+            yield* providerAccounts
+              .withCurrentAgentGeneration(
+                {
+                  provider: input.provider,
+                  ordinal: input.ordinal,
+                  generation: resolved.generation,
+                },
+                withBindingWriteLock(
+                  input.threadId,
+                  directory.upsert({
+                    ...binding,
+                    status: "stopped",
+                    lifecycleGeneration: lease.generation,
+                    // A renewed login may belong to a different principal. Never
+                    // carry the old provider-native conversation into that identity.
+                    resumeCursor: null,
+                    runtimePayload: {
+                      accountBinding: {
+                        ordinal: input.ordinal,
+                        agentGeneration: resolved.generation,
+                      },
+                      activeTurnId: null,
+                      continuationResetRequested: true,
+                      lifecycleGeneration: lease.generation,
+                    },
+                  }),
+                ),
+              )
+              .pipe(
+                Effect.catchTag("ProviderAccountsError", (cause) =>
+                  Effect.fail(toValidationError(operation, cause.detail, cause)),
+                ),
+              );
+            lease.commit();
+            retireRuntimeIdleGeneration(input.threadId);
+          }),
+        );
+      });
+
     const listSessions: ProviderServiceShape["listSessions"] = () =>
       Effect.gen(function* () {
         const activeSessions = (yield* Effect.forEach(adapters, (adapter) =>
@@ -5882,6 +6153,48 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
 
     const getCapabilities: ProviderServiceShape["getCapabilities"] = (provider) =>
       registry.getByProvider(provider).pipe(Effect.map((adapter) => adapter.capabilities));
+
+    const launchApp: NonNullable<ProviderServiceShape["launchApp"]> = (input) =>
+      Effect.gen(function* () {
+        const adapter = yield* registry.getByProvider(input.provider);
+        if (!adapter.launchApp) {
+          return yield* toValidationError(
+            "ProviderService.launchApp",
+            `Desktop app launch is unavailable for provider '${input.provider}'.`,
+          );
+        }
+        if (providerAccounts === undefined || !isSupportedAccountProvider(input.provider)) {
+          return yield* adapter.launchApp({ ordinal: input.ordinal ?? 0 });
+        }
+        const resolved = yield* providerAccounts
+          .resolveLaunch({
+            provider: input.provider,
+            surface: "app",
+            ...(input.ordinal !== undefined ? { explicitOrdinal: input.ordinal } : {}),
+          })
+          .pipe(
+            // A selected managed account that is missing or disconnected
+            // fails closed; never fall back to the native app silently.
+            Effect.mapError((cause) =>
+              toValidationError("ProviderService.launchApp", cause.detail, cause),
+            ),
+          );
+        return yield* adapter.launchApp({
+          ordinal: resolved.ordinal,
+          ...(resolved.ordinal > 0
+            ? {
+                accountLaunch: {
+                  ordinal: resolved.ordinal,
+                  generation: resolved.generation,
+                  environment: resolved.environment,
+                  ...(resolved.profilePath !== undefined
+                    ? { profilePath: resolved.profilePath }
+                    : {}),
+                },
+              }
+            : {}),
+        });
+      });
 
     const rollbackConversation: ProviderServiceShape["rollbackConversation"] = (rawInput) =>
       Effect.gen(function* () {
@@ -6037,6 +6350,8 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
           provider: parsed.provider,
           providerInstanceId:
             parsed.providerInstanceId ?? parsed.modelSelection?.instanceId ?? provider,
+          accountSelection:
+            parsed.accountOrdinal !== undefined ? { explicitOrdinal: parsed.accountOrdinal } : {},
           ...(parsed.modelSelection ? { modelSelection: parsed.modelSelection } : {}),
           ...(parsed.providerOptions ? { providerOptions: parsed.providerOptions } : {}),
         });
@@ -6058,6 +6373,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
               providerInstanceId: instanceId,
               enableComputerControl: parsed.enableComputerControl ?? false,
               autoApproveSynaraTools: parsed.autoApproveSynaraTools ?? false,
+              ...(resolved.accountLaunch ? { accountLaunch: resolved.accountLaunch } : {}),
               ...(resolved.modelSelection !== undefined
                 ? { modelSelection: resolved.modelSelection }
                 : {}),
@@ -6293,6 +6609,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
       respondToRequest,
       respondToUserInput,
       stopSession,
+      rebindAccount,
       stopRuntimeSession,
       getRuntimeSessionStopTarget,
       withRuntimeSessionStopTarget,
@@ -6305,6 +6622,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
       getClaudeCacheObservation,
       startClaudeCompaction,
       cancelClaudeCompactionDiscovery,
+      launchApp,
       rollbackConversation,
       compactThread,
       prewarmSession,

@@ -25,6 +25,7 @@ import { ProviderAdapterRegistryLive } from "./Layers/ProviderAdapterRegistry";
 import { ProviderDiscoveryServiceLive } from "./Layers/ProviderDiscoveryService";
 import { ProviderHealthLive } from "./Layers/ProviderHealth";
 import { makeDurableProviderServiceLive } from "./Layers/ProviderService";
+import { ProviderAccountsLive } from "../providerAccounts/Layers/ProviderAccounts";
 import { ProviderSessionDirectoryLive } from "./Layers/ProviderSessionDirectory";
 import { ProviderSessionRuntimeRepositoryLive } from "../persistence/Layers/ProviderSessionRuntime";
 import { ProviderRuntimeEventRepositoryLive } from "../persistence/Layers/ProviderRuntimeEvents";
@@ -76,6 +77,10 @@ export function makeServerProviderLayer(
     const adapterRegistryLayer = ProviderAdapterRegistryLive.pipe(
       Layer.provide(Layer.mergeAll(adaptersLayer, providerSessionDirectoryLayer, settingsLayer)),
     );
+    const providerAccountsLayer = ProviderAccountsLive.pipe(
+      Layer.provide(ServerSecretStoreLive),
+      Layer.provide(providerSessionDirectoryLayer),
+    );
     const providerServiceLayer = makeDurableProviderServiceLive({
       codexImportHome: resolveCodexImportHome(stateDir),
       ...(canonicalEventLogger ? { canonicalEventLogger } : {}),
@@ -88,6 +93,7 @@ export function makeServerProviderLayer(
           // Provider sessions resolve persisted provider-instance settings before launch.
           settingsLayer,
           ServerSecretStoreLive,
+          providerAccountsLayer,
         ),
       ),
     );
@@ -105,6 +111,7 @@ export function makeServerProviderLayer(
       providerDiscoveryLayer,
       adapterRegistryLayer,
       providerSessionDirectoryLayer,
+      providerAccountsLayer,
     );
   }).pipe(Effect.provide(ProviderCredentialsLive.pipe(Layer.orDie)), Layer.unwrap);
 }

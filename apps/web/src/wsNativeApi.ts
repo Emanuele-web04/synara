@@ -53,6 +53,7 @@ import {
   ORCHESTRATION_WS_CHANNELS,
   WS_FILESYSTEM_CREATE_FOLDER_CAPABILITY,
   ORCHESTRATION_WS_METHODS,
+  PROVIDER_ACCOUNTS_WS_METHODS,
   type ContextMenuItem,
   type NativeApi,
   type ListProjectImportsWireResult,
@@ -934,6 +935,28 @@ export function createWsNativeApi(): NativeApi {
       readPlugin: (input) => executionRequest(WS_METHODS.providerReadPlugin, input),
       listModels: (input) => executionRequest(WS_METHODS.providerListModels, input),
       listAgents: (input) => executionRequest(WS_METHODS.providerListAgents, input),
+    },
+    providerAccounts: {
+      getSnapshot: () => transport.request(PROVIDER_ACCOUNTS_WS_METHODS.getSnapshot, {}),
+      beginConnect: (input) => transport.request(PROVIDER_ACCOUNTS_WS_METHODS.beginConnect, input),
+      getConnectStatus: (input) =>
+        transport.request(PROVIDER_ACCOUNTS_WS_METHODS.getConnectStatus, input),
+      cancelConnect: (input) =>
+        transport.request<void>(PROVIDER_ACCOUNTS_WS_METHODS.cancelConnect, input),
+      setActive: (input) => transport.request<void>(PROVIDER_ACCOUNTS_WS_METHODS.setActive, input),
+      disconnectBinding: (input) =>
+        transport.request<void>(PROVIDER_ACCOUNTS_WS_METHODS.disconnectBinding, input),
+      hide: (input) => transport.request<void>(PROVIDER_ACCOUNTS_WS_METHODS.hide, input),
+      rebindThread: (input) =>
+        transport.request<void>(PROVIDER_ACCOUNTS_WS_METHODS.rebindThread, input),
+      launch: (input) => transport.request(PROVIDER_ACCOUNTS_WS_METHODS.launch, input),
+      getIntegrationStatus: () =>
+        transport.request(PROVIDER_ACCOUNTS_WS_METHODS.getIntegrationStatus, {}),
+      updateCliIntegration: (input) =>
+        transport.request(PROVIDER_ACCOUNTS_WS_METHODS.updateCliIntegration, input),
+      getDoctorReport: () => transport.request(PROVIDER_ACCOUNTS_WS_METHODS.getDoctorReport, {}),
+      getThreadBinding: (input) =>
+        transport.request(PROVIDER_ACCOUNTS_WS_METHODS.getThreadBinding, input),
     },
     orchestration: {
       supportsSidechatSourceTranscript: () =>

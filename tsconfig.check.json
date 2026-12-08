@@ -2,6 +2,9 @@
   "files": [],
   "references": [
     {
+      "path": "apps/account-launcher"
+    },
+    {
       "path": "apps/analytics"
     },
     {

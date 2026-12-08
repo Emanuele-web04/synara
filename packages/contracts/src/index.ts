@@ -25,6 +25,7 @@ export * from "./ipc";
 export * from "./desktopUpdate";
 export * from "./terminal";
 export * from "./provider";
+export * from "./providerAccounts";
 export * from "./providerDiscovery";
 export * from "./providerInstance";
 export * from "./providerRuntime";
