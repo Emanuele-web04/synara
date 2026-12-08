@@ -42,6 +42,22 @@ async function makeSessionFile(contents: string, name = "rollout.jsonl"): Promis
   return file;
 }
 
+async function makeCodexArchive(first: Date, contents: string) {
+  const homePath = await fs.mkdtemp(path.join(os.tmpdir(), "synara-codex-usage-"));
+  tempDirs.push(homePath);
+  const dayDir = path.join(
+    homePath,
+    "sessions",
+    String(first.getFullYear()),
+    String(first.getMonth() + 1).padStart(2, "0"),
+    String(first.getDate()).padStart(2, "0"),
+  );
+  await fs.mkdir(dayDir, { recursive: true });
+  const file = path.join(dayDir, "one-session.jsonl");
+  await fs.writeFile(file, contents);
+  return { homePath, file };
+}
+
 afterEach(async () => {
   vi.restoreAllMocks();
   await Promise.all(tempDirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })));
@@ -98,6 +114,86 @@ describe("readCodexSessionSummary", () => {
       timestampMs: Date.parse("2026-08-14T10:00:00.000Z"),
       totalTokens: 250,
     });
+  });
+});
+
+describe("Codex archive usage windows", () => {
+  it("attributes only the increments in each window and skips rate-limit-only and future records", async () => {
+    const nowMs = Date.now();
+    const at = (hoursAgo: number) => new Date(nowMs - hoursAgo * 3_600_000);
+    const first = at(240);
+    const { homePath } = await makeCodexArchive(
+      first,
+      [
+        tokenCountLine(first.toISOString(), 100),
+        tokenCountLine(at(48).toISOString(), 140),
+        JSON.stringify({
+          type: "event_msg",
+          timestamp: at(1).toISOString(),
+          payload: { type: "token_count", rate_limits: { primary: { used_percent: 25 } } },
+        }),
+        tokenCountLine(at(0.5).toISOString(), 180),
+        tokenCountLine(at(-1).toISOString(), 999),
+      ].join("\n"),
+    );
+
+    const lines = await loadLocalProviderUsageLines({
+      provider: "codex",
+      homeDir: homePath,
+      homePath,
+    });
+    expect(lines.map(({ label, value }) => ({ label, value }))).toEqual([
+      { label: "24h", value: "40 tokens" },
+      { label: "7d", value: "80 tokens" },
+      { label: "30d", value: "180 tokens" },
+    ]);
+  });
+
+  it("counts only proven increments when the scan budget excludes earlier records", async () => {
+    const now = Date.now();
+    const first = new Date(now - 3_600_000);
+    const { homePath, file } = await makeCodexArchive(
+      first,
+      tokenCountLine(first.toISOString(), 5),
+    );
+    const handle = await fs.open(file, "r+");
+    try {
+      await handle.write(
+        `\n${tokenCountLine(new Date(now - 20_000).toISOString(), 900)}\n${tokenCountLine(new Date(now - 10_000).toISOString(), 950)}`,
+        64 * 1024 * 1024 + 1,
+      );
+    } finally {
+      await handle.close();
+    }
+
+    const lines = await loadLocalProviderUsageLines({
+      provider: "codex",
+      homeDir: homePath,
+      homePath,
+    });
+    expect(lines.map(({ value }) => value)).toEqual(["50 tokens", "50 tokens", "50 tokens"]);
+  });
+
+  it("uses the selected environment's Codex archive and scopes the cache to the selected root", async () => {
+    const first = new Date(Date.now() - 60_000);
+    const ambient = await makeCodexArchive(first, tokenCountLine(first.toISOString(), 42));
+    const selected = await makeCodexArchive(first, tokenCountLine(first.toISOString(), 73));
+    const input = { provider: "codex", homeDir: ambient.homePath } as const;
+
+    vi.stubEnv("CODEX_HOME", ambient.homePath);
+    try {
+      expect((await loadLocalProviderUsageLines(input))[0]?.value).toBe("42 tokens");
+      expect(
+        (
+          await loadLocalProviderUsageLines({
+            ...input,
+            env: { CODEX_HOME: selected.homePath },
+          })
+        )[0]?.value,
+      ).toBe("73 tokens");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 
@@ -429,5 +525,31 @@ describe("usage reads around server shutdown", () => {
     const lines = await loadLocalProviderUsageLines({ provider: "claudeAgent", homeDir });
     expect(lines.length).toBeGreaterThan(0);
     expect(open).toHaveBeenCalled();
+  });
+
+  it("stops an in-flight Codex archive scan before reading a chunk and skips its result", async () => {
+    const first = new Date(Date.now() - 60_000);
+    const { homePath, file } = await makeCodexArchive(
+      first,
+      tokenCountLine(first.toISOString(), 7),
+    );
+    const input = { provider: "codex", homeDir: homePath, homePath } as const;
+    const probe = await fs.open(file, "r");
+    const handlePrototype: Pick<typeof probe, "read"> = Object.getPrototypeOf(probe);
+    await probe.close();
+    const read = vi.spyOn(handlePrototype, "read");
+    const open = fs.open.bind(fs);
+    vi.spyOn(fs, "open").mockImplementation(async (...args: Parameters<typeof fs.open>) => {
+      const handle = await open(...args);
+      stopProviderUsageScans();
+      return handle;
+    });
+
+    expect(await loadLocalProviderUsageLines(input)).toEqual([]);
+    expect(read).not.toHaveBeenCalled();
+
+    vi.restoreAllMocks();
+    resumeProviderUsageScans();
+    expect((await loadLocalProviderUsageLines(input))[0]?.value).toBe("7 tokens");
   });
 });

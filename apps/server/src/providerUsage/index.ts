@@ -215,7 +215,7 @@ async function getProviderUsageSnapshot(
               ? { resetCredits: { ...snapshot.resetCredits, canUse: false } }
               : {}),
           },
-          ctx,
+          providerContext,
         )
       : null;
     if (!enriched || !retainSnapshot || credentialKey === null) return enriched;
@@ -267,6 +267,10 @@ async function enrichWithLocalUsage(
   const localLines = await loadLocalProviderUsageLines({
     provider: snapshot.provider,
     homeDir: ctx.homeDir,
+    env: {
+      CODEX_HOME: ctx.env.CODEX_HOME,
+      CLAUDE_CONFIG_DIR: ctx.env.CLAUDE_CONFIG_DIR,
+    },
     ...(ctx.localUsageHomePath ? { homePath: ctx.localUsageHomePath } : {}),
   });
   if (localLines.length === 0) {

@@ -194,6 +194,7 @@ export interface CodexTranscriptState {
   model: string;
   cwd: string;
   lastUsageSignature: string | null;
+  lastCumulativeTotal: number | undefined;
   sawSessionMeta: boolean;
   /** While true, leading usage events are copies of the parent's history. */
   suppressingForkCopies: boolean;
@@ -205,6 +206,7 @@ export function initialCodexTranscriptState(): CodexTranscriptState {
     model: "",
     cwd: "",
     lastUsageSignature: null,
+    lastCumulativeTotal: undefined,
     sawSessionMeta: false,
     suppressingForkCopies: false,
     forkCopyAnchorMs: 0,
@@ -233,10 +235,32 @@ function isForkedSessionMeta(payload: Record<string, unknown>): boolean {
   return typeof spawn?.parent_thread_id === "string";
 }
 
+export function readCodexCumulativeTokens(payload: Record<string, unknown>): number | undefined {
+  const info = record(payload.info);
+  const total =
+    record(info?.total_token_usage) ??
+    record(info?.totalTokenUsage) ??
+    record(info?.total) ??
+    record(payload.total_token_usage) ??
+    record(payload.totalTokenUsage) ??
+    record(payload.total);
+
+  return [
+    total?.total_tokens,
+    total?.totalTokens,
+    info?.total_tokens,
+    info?.totalTokens,
+    payload.total_tokens,
+    payload.totalTokens,
+  ].find(
+    (value): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0,
+  );
+}
+
 /**
  * Feeds one Codex session line into `state`. Returns a usage record for a
- * `token_count` event (the delta of one request; identical consecutive events
- * are re-emissions and are skipped) and a turn record for a `turn_context`.
+ * `token_count` event (one request, skipping re-emissions) and a turn record for
+ * a `turn_context`.
  */
 export function parseCodexTranscriptLine(
   line: string,
@@ -283,8 +307,16 @@ export function parseCodexTranscriptLine(
   if (!last || timestampMs === null || !state.model) return null;
 
   const signature = JSON.stringify(last);
-  if (signature === state.lastUsageSignature) return null;
+  const cumulativeTotal = readCodexCumulativeTokens(payload) || undefined;
+  const duplicate =
+    cumulativeTotal !== undefined && state.lastCumulativeTotal !== undefined
+      ? cumulativeTotal === state.lastCumulativeTotal
+      : signature === state.lastUsageSignature;
+  if (!duplicate || cumulativeTotal !== undefined) {
+    state.lastCumulativeTotal = cumulativeTotal;
+  }
   state.lastUsageSignature = signature;
+  if (duplicate) return null;
 
   if (state.suppressingForkCopies) {
     if (timestampMs - state.forkCopyAnchorMs < FORK_COPY_MAX_GAP_MS) {

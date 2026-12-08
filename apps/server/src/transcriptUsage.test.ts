@@ -44,12 +44,19 @@ const claudePrompt = (uuid: string, content: unknown) =>
 const codex = (type: string, payload: Record<string, unknown>, timestamp: string) =>
   JSON.stringify({ type, timestamp, payload });
 
-const tokenCount = (input: number, cached: number, output: number, timestamp: string) =>
+const tokenCount = (
+  input: number,
+  cached: number,
+  output: number,
+  timestamp: string,
+  total?: number,
+) =>
   codex(
     "event_msg",
     {
       type: "token_count",
       info: {
+        ...(total === undefined ? {} : { total_token_usage: { total_tokens: total } }),
         last_token_usage: {
           input_tokens: input,
           cached_input_tokens: cached,
@@ -161,6 +168,27 @@ describe("parseCodexTranscriptLine", () => {
       .filter((record) => record?.kind === "usage");
     expect(usage).toHaveLength(1);
     expect(usage[0]).toMatchObject({ tokens: { inputTokens: 300 } });
+  });
+
+  it("counts equal-size requests when cumulative usage advances and skips re-emissions", () => {
+    const state = initialCodexTranscriptState();
+    const first = "2026-10-01T10:00:03.000Z";
+    const second = "2026-10-01T10:00:09.000Z";
+    const lines = [
+      codex("turn_context", { turn_id: "t1", model: "synthetic" }, "2026-10-01T10:00:01.000Z"),
+      tokenCount(100, 0, 10, first, 110),
+      tokenCount(100, 0, 10, "2026-10-01T10:00:04.000Z", 110),
+      tokenCount(100, 0, 10, second, 220),
+      tokenCount(100, 0, 10, "2026-10-01T10:00:10.000Z"),
+    ];
+    const usage = lines
+      .map((line) => parseCodexTranscriptLine(line, state))
+      .filter((record) => record?.kind === "usage");
+
+    expect(usage.map((record) => record.timestampMs)).toEqual([
+      Date.parse(first),
+      Date.parse(second),
+    ]);
   });
 });
 

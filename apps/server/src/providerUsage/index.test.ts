@@ -388,6 +388,7 @@ describe("listProviderUsage account routing", () => {
       provider: "codex",
       homeDir: expect.any(String),
       homePath: "/accounts/personal",
+      env: expect.objectContaining({ CODEX_HOME: "/accounts/personal" }),
     });
   });
 

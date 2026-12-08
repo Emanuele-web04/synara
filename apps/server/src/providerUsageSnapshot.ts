@@ -16,6 +16,7 @@ import type {
 import { Effect } from "effect";
 
 import { ServerConfig } from "./config";
+import { readCodexCumulativeTokens } from "./transcriptUsageParsers";
 
 const LOOKBACK_DAYS = 30;
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
@@ -28,6 +29,11 @@ const MAX_RECENT_USAGE_FILES = 2_000;
 const PROVIDER_USAGE_FILE_READ_CONCURRENCY = 16;
 const CODEX_SESSION_READ_CHUNK_BYTES = 64 * 1024;
 const MAX_CODEX_SESSION_LINE_BYTES = 1024 * 1024;
+// Recent-window accounting reads past the last record. Bound both a single
+// archive and the combined read so refresh and shutdown remain predictable.
+const MAX_CODEX_SESSION_SCAN_BYTES = 64 * 1024 * 1024;
+const MAX_CODEX_SNAPSHOT_SCAN_BYTES = 128 * 1024 * 1024;
+const CODEX_TOKEN_COUNT_BYTES = Buffer.from('"token_count"');
 const MAX_CLAUDE_TRANSCRIPT_LINE_BYTES = 1024 * 1024;
 // Reads reuse one buffer of this size per transcript. A month of transcripts can be
 // gigabytes, and a fresh buffer per read left that much garbage behind each snapshot.
@@ -58,6 +64,10 @@ interface CodexSessionSummary {
   totalTokens: number;
   limits: ReadonlyArray<ServerProviderUsageLimit>;
 }
+
+type CodexTokenCount = Omit<CodexSessionSummary, "totalTokens"> & {
+  totalTokens: number | undefined;
+};
 
 interface ClaudeUsageSample {
   sessionId: string;
@@ -220,7 +230,7 @@ export async function mapWithConcurrency<T, R>(
 
 async function listRecentFiles(
   paths: ReadonlyArray<string>,
-  maxFiles: number = MAX_RECENT_USAGE_FILES,
+  signal?: AbortSignal,
 ): Promise<ReadonlyArray<string>> {
   const filesWithStats = await mapWithConcurrency(
     paths,
@@ -229,11 +239,12 @@ async function listRecentFiles(
       path,
       mtimeMs: (await safeStat(path))?.mtimeMs ?? 0,
     }),
+    signal,
   );
 
   return filesWithStats
     .toSorted((left, right) => right.mtimeMs - left.mtimeMs)
-    .slice(0, maxFiles)
+    .slice(0, MAX_RECENT_USAGE_FILES)
     .map((entry) => entry.path);
 }
 
@@ -307,32 +318,16 @@ function normalizeCodexUsageLimits(value: unknown): ReadonlyArray<ServerProvider
   return [primary, secondary].filter((limit): limit is ServerProviderUsageLimit => limit !== null);
 }
 
-function readCodexTotalTokens(payload: Record<string, unknown>): number {
-  const info = asRecord(payload.info);
-  const totalUsage =
-    asRecord(info?.total_token_usage) ??
-    asRecord(info?.totalTokenUsage) ??
-    asRecord(info?.total) ??
-    asRecord(payload.total_token_usage) ??
-    asRecord(payload.totalTokenUsage) ??
-    asRecord(payload.total);
-
-  return (
-    asNonNegativeNumber(totalUsage?.total_tokens) ??
-    asNonNegativeNumber(totalUsage?.totalTokens) ??
-    asNonNegativeNumber(info?.total_tokens) ??
-    asNonNegativeNumber(info?.totalTokens) ??
-    asNonNegativeNumber(payload.total_tokens) ??
-    asNonNegativeNumber(payload.totalTokens) ??
-    0
-  );
-}
-
-async function listRecentCodexSessionFiles(sessionsRoot: string): Promise<ReadonlyArray<string>> {
-  const now = new Date();
+async function listRecentCodexSessionFiles(
+  sessionsRoot: string,
+  nowMs: number,
+  signal?: AbortSignal,
+): Promise<ReadonlyArray<string>> {
+  const now = new Date(nowMs);
   const candidates: string[] = [];
 
   for (let offset = 0; offset <= LOOKBACK_DAYS; offset += 1) {
+    signal?.throwIfAborted();
     const current = new Date(now);
     current.setDate(now.getDate() - offset);
     const dayDir = nodePath.join(
@@ -349,7 +344,7 @@ async function listRecentCodexSessionFiles(sessionsRoot: string): Promise<Readon
     }
   }
 
-  return listRecentFiles(candidates);
+  return listRecentFiles(candidates, signal);
 }
 
 async function readFileRange(
@@ -369,14 +364,14 @@ async function readFileRange(
   return buffer.subarray(0, bytesRead);
 }
 
-function parseCodexSessionSummaryLine(line: string): CodexSessionSummary | null {
-  if (!line.trim()) {
+function parseCodexTokenCount(line: Buffer): CodexTokenCount | null {
+  if (!line.includes(CODEX_TOKEN_COUNT_BYTES)) {
     return null;
   }
 
   let parsed: unknown;
   try {
-    parsed = JSON.parse(line);
+    parsed = JSON.parse(line.toString("utf8"));
   } catch {
     return null;
   }
@@ -398,29 +393,38 @@ function parseCodexSessionSummaryLine(line: string): CodexSessionSummary | null 
 
   return {
     timestampMs,
-    totalTokens: readCodexTotalTokens(payload),
+    totalTokens: readCodexCumulativeTokens(payload),
     limits: normalizeCodexUsageLimits(payload.rate_limits ?? payload.rateLimits),
   };
 }
 
-export async function readCodexSessionSummary(path: string): Promise<CodexSessionSummary | null> {
+/** Visits token counts newest first. Returns true only when the start of the file was read. */
+async function scanCodexTokenCounts(
+  path: string,
+  visit: (entry: CodexTokenCount) => boolean,
+  { maxBytes = Infinity, signal }: { maxBytes?: number; signal?: AbortSignal } = {},
+): Promise<boolean> {
+  signal?.throwIfAborted();
   let handle: Awaited<ReturnType<typeof fs.open>>;
   try {
     handle = await fs.open(path, "r");
   } catch {
-    return null;
+    return false;
   }
 
   try {
     const { size } = await handle.stat();
+    const start = Math.max(0, size - maxBytes);
     let position = size;
     let partialLine = Buffer.alloc(0);
     let skippingOversizedLine = false;
 
-    while (position > 0) {
-      const length = Math.min(CODEX_SESSION_READ_CHUNK_BYTES, position);
+    while (position > start) {
+      signal?.throwIfAborted();
+      const length = Math.min(CODEX_SESSION_READ_CHUNK_BYTES, position - start);
       position -= length;
       const bytes = await readFileRange(handle, position, length);
+      signal?.throwIfAborted();
       let lineEnd = bytes.length;
 
       for (let index = bytes.length - 1; index >= 0; index -= 1) {
@@ -434,11 +438,13 @@ export async function readCodexSessionSummary(path: string): Promise<CodexSessio
         } else {
           const lineLength = linePrefix.length + partialLine.length;
           if (lineLength <= MAX_CODEX_SESSION_LINE_BYTES) {
-            const summary = parseCodexSessionSummaryLine(
-              Buffer.concat([linePrefix, partialLine], lineLength).toString("utf8"),
+            const entry = parseCodexTokenCount(
+              partialLine.length === 0
+                ? linePrefix
+                : Buffer.concat([linePrefix, partialLine], lineLength),
             );
-            if (summary) {
-              return summary;
+            if (entry && visit(entry)) {
+              return false;
             }
           }
         }
@@ -461,14 +467,27 @@ export async function readCodexSessionSummary(path: string): Promise<CodexSessio
       partialLine = Buffer.concat([linePrefix, partialLine], lineLength);
     }
 
-    return skippingOversizedLine
-      ? null
-      : parseCodexSessionSummaryLine(partialLine.toString("utf8"));
+    if (start > 0) return false;
+    if (!skippingOversizedLine) {
+      const entry = parseCodexTokenCount(partialLine);
+      if (entry) visit(entry);
+    }
+    return true;
   } catch {
-    return null;
+    signal?.throwIfAborted();
+    return false;
   } finally {
     await handle.close().catch(() => undefined);
   }
+}
+
+export async function readCodexSessionSummary(path: string): Promise<CodexSessionSummary | null> {
+  let summary: CodexSessionSummary | null = null;
+  await scanCodexTokenCounts(path, (entry) => {
+    summary = { ...entry, totalTokens: entry.totalTokens ?? 0 };
+    return true;
+  });
+  return summary;
 }
 
 function readClaudeTotalTokens(value: unknown): number {
@@ -555,8 +574,8 @@ function readClaudeToolResultSample(input: {
 // Claude Code stores transcripts under `<CLAUDE_CONFIG_DIR>/projects`, defaulting to
 // `~/.claude/projects`. Honor the override so the Profile reads the SAME transcripts
 // the active Claude provider does (the adapter inherits `process.env`).
-export function resolveClaudeProjectsRoot(homeDir: string): string {
-  const configDir = process.env.CLAUDE_CONFIG_DIR?.trim();
+export function resolveClaudeProjectsRoot(homeDir: string, env = process.env): string {
+  const configDir = env.CLAUDE_CONFIG_DIR?.trim();
   return nodePath.join(configDir || nodePath.join(homeDir, ".claude"), "projects");
 }
 
@@ -994,74 +1013,103 @@ export async function readRecentClaudeUsageSamples(
   return samplesByFile.flat();
 }
 
-async function loadCodexUsageSnapshot(input: {
-  homeDir: string;
-  homePath?: string;
-  signal?: AbortSignal;
-}): Promise<UsageSnapshot | null> {
-  const codexHomeDir =
-    input.homePath?.trim() || process.env.CODEX_HOME || nodePath.join(input.homeDir, ".codex");
-  const sessionsRoot = nodePath.join(codexHomeDir, "sessions");
-  const sessionFiles = await listRecentCodexSessionFiles(sessionsRoot);
+async function loadCodexUsageSnapshot(
+  sessionsRoot: string,
+  signal: AbortSignal,
+): Promise<UsageSnapshot | null> {
+  const nowMs = Date.now();
+  const sessionFiles = await listRecentCodexSessionFiles(sessionsRoot, nowMs, signal);
   if (sessionFiles.length === 0) {
     return null;
   }
 
+  const cutoff24h = nowMs - ONE_DAY_MS;
+  const cutoff7d = nowMs - LOOKBACK_7D_MS;
+  const cutoff30d = nowMs - LOOKBACK_30D_MS;
+  const maxBytes = Math.min(
+    MAX_CODEX_SESSION_SCAN_BYTES,
+    Math.floor(MAX_CODEX_SNAPSHOT_SCAN_BYTES / sessionFiles.length),
+  );
   const sessionSummaries = (
     await mapWithConcurrency(
       sessionFiles,
       PROVIDER_USAGE_FILE_READ_CONCURRENCY,
-      readCodexSessionSummary,
-      input.signal,
+      async (path) => {
+        let latest: CodexTokenCount | undefined;
+        let newer: { timestampMs: number; totalTokens: number } | undefined;
+        let tokens24h = 0;
+        let tokens7d = 0;
+        let tokens30d = 0;
+        const addDelta = (timestampMs: number, tokens: number) => {
+          if (tokens <= 0) return;
+          if (timestampMs >= cutoff24h) tokens24h += tokens;
+          if (timestampMs >= cutoff7d) tokens7d += tokens;
+          tokens30d += tokens;
+        };
+        const readAll = await scanCodexTokenCounts(
+          path,
+          (entry) => {
+            if (entry.timestampMs > nowMs) return false;
+            latest ??= entry;
+            // A quota-only update supplies no baseline for the running total.
+            if (entry.totalTokens === undefined) return false;
+            if (newer) {
+              addDelta(newer.timestampMs, newer.totalTokens - entry.totalTokens);
+            }
+            if (entry.timestampMs < cutoff30d) {
+              // This total gives the most recent baseline before every window.
+              newer = undefined;
+              return true;
+            }
+            newer = { timestampMs: entry.timestampMs, totalTokens: entry.totalTokens };
+            return false;
+          },
+          { maxBytes, signal },
+        );
+        // Count the initial total only when no earlier event could have been
+        // skipped by the scan budget. A bounded suffix contains deltas only.
+        if (readAll && newer) addDelta(newer.timestampMs, newer.totalTokens);
+        return latest ? { latest, tokens24h, tokens7d, tokens30d } : null;
+      },
+      signal,
     )
-  ).filter((summary): summary is CodexSessionSummary => summary !== null);
+  ).filter((summary) => summary !== null);
+  signal.throwIfAborted();
 
   if (sessionSummaries.length === 0) {
     return null;
   }
 
   const latestSummary = sessionSummaries.reduce((latest, current) =>
-    current.timestampMs > latest.timestampMs ? current : latest,
-  );
-  const nowMs = Date.now();
-  const cutoff24h = nowMs - ONE_DAY_MS;
-  const cutoff7d = nowMs - LOOKBACK_7D_MS;
-  const cutoff30d = nowMs - LOOKBACK_30D_MS;
-
-  const recent24h = sessionSummaries.filter((summary) => summary.timestampMs >= cutoff24h);
-  const recent7d = sessionSummaries.filter((summary) => summary.timestampMs >= cutoff7d);
-  const recent30d = sessionSummaries.filter((summary) => summary.timestampMs >= cutoff30d);
+    current.latest.timestampMs > latest.latest.timestampMs ? current : latest,
+  ).latest;
 
   return {
     provider: "codex",
     updatedAt: toIsoString(latestSummary.timestampMs),
     limits: latestSummary.limits,
     usageLines: buildUsageLines({
-      tokens24h: recent24h.reduce((total, summary) => total + summary.totalTokens, 0),
-      tokens7d: recent7d.reduce((total, summary) => total + summary.totalTokens, 0),
-      tokens30d: recent30d.reduce((total, summary) => total + summary.totalTokens, 0),
-      sessions24h: recent24h.length,
-      sessions7d: recent7d.length,
-      sessions30d: recent30d.length,
+      tokens24h: sessionSummaries.reduce((total, summary) => total + summary.tokens24h, 0),
+      tokens7d: sessionSummaries.reduce((total, summary) => total + summary.tokens7d, 0),
+      tokens30d: sessionSummaries.reduce((total, summary) => total + summary.tokens30d, 0),
+      sessions24h: sessionSummaries.filter((summary) => summary.tokens24h > 0).length,
+      sessions7d: sessionSummaries.filter((summary) => summary.tokens7d > 0).length,
+      sessions30d: sessionSummaries.filter((summary) => summary.tokens30d > 0).length,
     }),
     source: "codex-session-archive",
   };
 }
 
-async function loadClaudeUsageSnapshot(input: {
-  homeDir: string;
-  signal?: AbortSignal;
-}): Promise<UsageSnapshot | null> {
-  const usageSamples = await readRecentClaudeUsageSamples(
-    resolveClaudeProjectsRoot(input.homeDir),
-    Date.now(),
-    input.signal,
-  );
+async function loadClaudeUsageSnapshot(
+  projectsRoot: string,
+  signal: AbortSignal,
+): Promise<UsageSnapshot | null> {
+  const nowMs = Date.now();
+  const usageSamples = await readRecentClaudeUsageSamples(projectsRoot, nowMs, signal);
   if (usageSamples.length === 0) {
     return null;
   }
 
-  const nowMs = Date.now();
   const cutoff24h = nowMs - ONE_DAY_MS;
   const cutoff7d = nowMs - LOOKBACK_7D_MS;
   const cutoff30d = nowMs - LOOKBACK_30D_MS;
@@ -1088,32 +1136,29 @@ async function loadClaudeUsageSnapshot(input: {
   };
 }
 
-async function loadProviderUsageSnapshot(input: {
+interface LocalUsageSource {
   provider: ProviderKind;
   homeDir: string;
   homePath?: string;
-  signal: AbortSignal;
-}): Promise<ServerGetProviderUsageSnapshotResult> {
-  switch (input.provider) {
-    case "codex":
-      return loadCodexUsageSnapshot({
-        homeDir: input.homeDir,
-        ...(input.homePath ? { homePath: input.homePath } : {}),
-        signal: input.signal,
-      });
-    case "claudeAgent":
-      return loadClaudeUsageSnapshot({ homeDir: input.homeDir, signal: input.signal });
-    default:
-      return null;
-  }
+  env?: NodeJS.ProcessEnv;
 }
 
-async function getCachedProviderUsageSnapshot(input: {
-  provider: ProviderKind;
-  homeDir: string;
-  homePath?: string;
-}): Promise<ServerGetProviderUsageSnapshotResult> {
-  const cacheKey = `${input.provider}:${input.homeDir}:${input.homePath?.trim() ?? ""}:${process.env.CLAUDE_CONFIG_DIR?.trim() ?? ""}`;
+async function getCachedProviderUsageSnapshot(
+  input: LocalUsageSource,
+): Promise<ServerGetProviderUsageSnapshotResult> {
+  if (input.provider !== "codex" && input.provider !== "claudeAgent") return null;
+  const env = input.env ?? process.env;
+  const archiveRoot =
+    input.provider === "codex"
+      ? nodePath.join(
+          input.homePath?.trim() ||
+            env.CODEX_HOME?.trim() ||
+            nodePath.join(input.homeDir, ".codex"),
+          "sessions",
+        )
+      : resolveClaudeProjectsRoot(input.homeDir, env);
+  // Resolve once so the cache lookup and filesystem read use the same account root.
+  const cacheKey = JSON.stringify([input.provider, archiveRoot]);
   const nowMs = Date.now();
   const existing = usageSnapshotCache.get(cacheKey);
 
@@ -1129,10 +1174,8 @@ async function getCachedProviderUsageSnapshot(input: {
     // The server is shutting down: answer from what is cached and start nothing.
     return existing?.value ?? null;
   }
-  const pending: Promise<ServerGetProviderUsageSnapshotResult> = loadProviderUsageSnapshot({
-    ...input,
-    signal,
-  })
+  const load = input.provider === "codex" ? loadCodexUsageSnapshot : loadClaudeUsageSnapshot;
+  const pending: Promise<ServerGetProviderUsageSnapshotResult> = load(archiveRoot, signal)
     .catch(() => null)
     .then((value) => {
       if (signal.aborted) {
@@ -1180,11 +1223,9 @@ export const getProviderUsageSnapshot = Effect.fn(function* (
 
 // Reused by the live-usage batch (providerUsage/index.ts) to enrich live snapshots with the
 // locally-derived 24h/7d/30d token-total lines for providers that keep on-disk archives.
-export async function loadLocalProviderUsageLines(input: {
-  provider: ProviderKind;
-  homeDir: string;
-  homePath?: string;
-}): Promise<ReadonlyArray<ServerProviderUsageLine>> {
+export async function loadLocalProviderUsageLines(
+  input: LocalUsageSource,
+): Promise<ReadonlyArray<ServerProviderUsageLine>> {
   try {
     const snapshot = await getCachedProviderUsageSnapshot(input);
     return snapshot?.usageLines ?? [];

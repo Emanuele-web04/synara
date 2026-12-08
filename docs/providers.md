@@ -278,6 +278,11 @@ Unlike Codex and Claude, Grok session renewal is not delegated to its CLI. Refre
 per-file lock and re-read `auth.json` first. If another process already rotated the token,
 Synara uses that rotation instead of redeeming a stale one.
 
+Codex's recent local token totals use the selected archive and attribute each increase in a
+session's recorded token count to its timestamp. When the scan budget cuts off older records,
+the totals include only increases confirmed by the records that were read. Live account quotas
+come from the Codex CLI.
+
 ## Keep Synara responsive
 
 Settings → Agent providers → **Keep Synara responsive** is enabled by default in Stable and Beta.
