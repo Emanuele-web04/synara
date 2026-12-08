@@ -285,6 +285,7 @@ import {
   commitAfterRuntimeModePersistence,
   derivePromptHistoryFromMessages,
   hasFileUndoSettled,
+  hasPriorProviderConversation,
   resolveActiveThreadTitle,
   type TurnDispatchSettings,
   resolveActiveTurnLiveDiffState,
@@ -7351,6 +7352,8 @@ export default function ChatView({
                       isSendBusy,
                       turnTakenOver,
                       isConnecting,
+                      isProviderReconnect:
+                        isConnecting && hasPriorProviderConversation(activeThread),
                       providerName: providerDisplayName,
                       awaitingApproval: activePendingApproval !== null,
                       awaitingUserInput: pendingUserInputs.length > 0,
