@@ -547,6 +547,12 @@ export const GENERATED_SETTINGS_SEARCH_ROWS: readonly GeneratedSettingsSearchRow
     description: "",
   },
   {
+    target: "setting-browser-extension",
+    section: "computer",
+    title: "settings:browserExtensionPair",
+    description: "settings:browserExtensionDescription",
+  },
+  {
     target: "setting-name",
     section: "integrations",
     title: "common:scripts_name",

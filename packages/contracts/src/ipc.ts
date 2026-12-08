@@ -1109,12 +1109,29 @@ export const DesktopDiagnosticIssue = Schema.Struct({
 export type DesktopDiagnosticIssue = typeof DesktopDiagnosticIssue.Type;
 export type DesktopDiagnosticReportStatus = "queued" | "sent" | "unavailable";
 
+export interface DesktopBrowserExtensionStatus {
+  readonly pairingPending: boolean;
+  readonly browsers: ReadonlyArray<{
+    readonly profileId: string;
+    readonly name: string;
+    readonly connected: boolean;
+  }>;
+}
+
+export interface DesktopBrowserExtensionPairing {
+  readonly formatted: string;
+  readonly expiresAt: string;
+  readonly port: number;
+}
+
 export interface DesktopBridge {
   productAnalytics?: DesktopProductAnalyticsBridge;
-  /**
-   * Present only when the desktop main process enables Remote's baked-in
-   * diagnostics. The historical name is kept for the existing IPC surface.
-   */
+  browserExtension?: {
+    getStatus: () => Promise<DesktopBrowserExtensionStatus>;
+    pair: () => Promise<DesktopBrowserExtensionPairing>;
+    revoke: (profileId: string) => Promise<boolean>;
+  };
+  /** Present only when the desktop main process enables baked-in Beta diagnostics. */
   betaDiagnostics?: {
     rendererReady: () => void;
     reportError: (error: DesktopRendererError) => void;

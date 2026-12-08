@@ -106,6 +106,11 @@ export const DESKTOP_IPC_CHANNELS = {
     state: "desktop:appsnap-state",
   },
   browser: {
+    extension: {
+      getStatus: "desktop:browser-extension-status",
+      pair: "desktop:browser-extension-pair",
+      revoke: "desktop:browser-extension-revoke",
+    },
     vault: {
       snapshot: "desktop:browser-vault-snapshot",
       configure: "desktop:browser-vault-configure",

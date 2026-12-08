@@ -326,6 +326,58 @@ export async function callBrowserHostTool(input: BrowserHostToolCall): Promise<u
   }
 }
 
+export interface BrowserHostExtensionCall {
+  readonly pipePath: string;
+  readonly capability: string;
+  readonly sessionKey: string;
+  readonly threadId: ThreadId;
+  readonly name: string;
+  readonly arguments: Record<string, unknown>;
+  readonly timeoutMs: number;
+  readonly signal?: AbortSignal;
+}
+
+/**
+ * One `browser_ext_*` call on the desktop's extension relay. Same pipe and
+ * capability as the integrated browser, so the host proves itself the same way;
+ * the desktop, not this client, decides whether an extension is paired.
+ */
+export async function callBrowserHostExtension(input: BrowserHostExtensionCall): Promise<unknown> {
+  const deadline = makeDeadline(input.timeoutMs);
+  const connection = await BrowserHostRpcConnection.connect(
+    input.pipePath,
+    remainingOrThrow(deadline, "connection"),
+    input.signal,
+  );
+  try {
+    const hostInfo = await connection.request(
+      "getInfo",
+      { session_id: input.sessionKey, capability: input.capability },
+      Math.min(remainingOrThrow(deadline, "getInfo"), INFO_TIMEOUT_MS),
+      input.signal,
+    );
+    assertCompatibleHostInfo(hostInfo, input.sessionKey);
+    const budget = Math.floor(remainingOrThrow(deadline, "executeExtensionTool"));
+    if (budget < MIN_DESKTOP_TIMEOUT_MS) {
+      throw new BrowserHostRpcError("timeout", "Browser host executeExtensionTool timed out.");
+    }
+    return await connection.request(
+      "executeExtensionTool",
+      {
+        session_id: input.sessionKey,
+        thread_id: input.threadId,
+        name: input.name,
+        arguments: input.arguments,
+        timeout_ms: budget,
+      },
+      budget,
+      input.signal,
+    );
+  } finally {
+    connection.close();
+  }
+}
+
 export function resolveBrowserHostPipePath(env: NodeJS.ProcessEnv = process.env): string | null {
   const configured =
     env.SYNARA_BROWSER_HOST_PIPE_PATH?.trim() || env.SYNARA_BROWSER_USE_PIPE_PATH?.trim();

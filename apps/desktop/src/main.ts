@@ -326,6 +326,9 @@ import {
   sendBrowserCopyLink,
   sendBrowserState,
 } from "./browserIpc";
+import { BrowserExtensionHost } from "./browserExtension/host";
+import { defaultRelayPort } from "./browserExtension/relay";
+import { registerBrowserExtensionIpc } from "./browserExtensionIpc";
 import {
   BrowserHostPipeServer,
   SYNARA_BROWSER_HOST_PIPE_PATH,
@@ -686,6 +689,19 @@ const browserOsKeyStore = {
   decrypt: (value: Buffer) => safeStorage.decryptString(value),
 };
 const browserVault = new BrowserVault(Path.join(BASE_DIR, "browser-vault"), browserOsKeyStore);
+/**
+ * Synara Browser: the relay an agent reaches the person's own Chrome through. It
+ * starts with the browser host pipe, so an app run that never exposes browser
+ * tools also never opens the relay's loopback port.
+ */
+const browserExtensionHost = new BrowserExtensionHost({
+  dataDir: BASE_DIR,
+  port: defaultRelayPort(desktopFlavor === "beta" ? "beta" : "stable"),
+  log: (event, fields) =>
+    writeDesktopLogHeader(
+      `browser extension ${event}${fields ? ` ${JSON.stringify(fields)}` : ""}`,
+    ),
+});
 let browserSessionRestore: BrowserSessionRestore | undefined;
 const browserVaultCapture = new BrowserVaultCapture(browserVault);
 const browserManager = new DesktopBrowserManager({
@@ -775,6 +791,7 @@ async function ensureBrowserHostPipeServer(browserSessionReady?: Promise<void>):
   const server = new BrowserHostPipeServer(browserManager, {
     vault: browserVault,
     vaultCapture: browserVaultCapture,
+    extensionHost: browserExtensionHost,
     capability: DESKTOP_BROWSER_HOST_CAPABILITY,
     ...(browserSessionReady ? { browserSessionReady } : {}),
     requestOpenPanel: (threadId) => {
@@ -5549,6 +5566,11 @@ async function disposeBrowserHostPipeServerForShutdown(reason: string): Promise<
   cuaHostEndpoint = undefined;
   const pipeServer = browserHostPipeServer;
   browserHostPipeServer = null;
+  await browserExtensionHost.stop().catch((error: unknown) => {
+    writeDesktopLogHeader(
+      `browser extension relay stop failed message=${formatErrorMessage(error)}`,
+    );
+  });
   if (!pipeServer) return;
 
   try {
@@ -6344,6 +6366,12 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
   registerBrowserIpcHandlers(ipcMain, browserManager, {
     ...(waitForBrowserSessionReady ? { waitForBrowserSessionReady } : {}),
   });
+  registerBrowserExtensionIpc(
+    ipcMain,
+    browserManager,
+    browserExtensionHost,
+    isDevelopment ? process.env.VITE_DEV_SERVER_URL! : desktopIdentity.entryUrl,
+  );
   registerBrowserVaultIpc(
     ipcMain,
     browserManager,

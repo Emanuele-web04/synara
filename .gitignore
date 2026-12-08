@@ -55,3 +55,6 @@ __screenshots__/
 
 # Local Cloudflare deployment bundles and source maps.
 .wrangler/
+
+# Synara Browser extension build output (built by `bun run build:extension`)
+apps/desktop/dist-browser-extension

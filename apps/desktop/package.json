@@ -6,8 +6,9 @@
   "scripts": {
     "dev": "bun run scripts/dev.mjs",
     "dev:bundle": "tsdown --watch",
+    "build:extension": "node scripts/build-browser-extension.mjs",
     "dev:electron": "bun run scripts/dev-electron.mjs",
-    "build": "tsdown",
+    "build": "tsdown && node scripts/build-browser-extension.mjs",
     "start": "bun run scripts/start-electron.mjs",
     "typecheck": "node ../../node_modules/@typescript/native/bin/tsc --noEmit --tsBuildInfoFile node_modules/.cache/typescript-native.tsbuildinfo && bun run typecheck:fixtures",
     "typecheck:fixtures": "node ../../node_modules/@typescript/native/bin/tsc --project tsconfig.fixtures.json",
