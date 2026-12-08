@@ -174,6 +174,7 @@ const fakeTermTrappingChildSource = String.raw`
 function assertCodexTimeoutEscalation<A, R>(
   request: Effect.Effect<A, TextGenerationError, R>,
   markers: CodexTerminationMarkers,
+  { closesSpawnScope = false }: { closesSpawnScope?: boolean } = {},
 ) {
   return Effect.gen(function* () {
     const signalSpy = vi.spyOn(process, "kill");
@@ -203,7 +204,13 @@ function assertCodexTimeoutEscalation<A, R>(
     yield* TestClock.adjust(Duration.millis(1));
     const error = yield* Fiber.join(fiber);
     expect(error.detail).toBe("Codex CLI request timed out.");
-    expect(groupSignals()).toEqual(["SIGTERM", "SIGKILL"]);
+    const [term, escalation, ...cleanupSignals] = groupSignals();
+    expect([term, escalation]).toEqual(["SIGTERM", "SIGKILL"]);
+    // Scoped spawner release can send its fallback to the same owned group
+    // before Node delivers the exit event from the first KILL.
+    expect(cleanupSignals).toEqual(
+      closesSpawnScope && cleanupSignals.length > 0 ? ["SIGKILL"] : [],
+    );
     yield* Effect.promise(() => waitForProcessExit(pid));
   });
 }
@@ -2169,6 +2176,7 @@ it.effect("escalates from TERM to KILL when a timed-out child traps TERM", () =>
             stagedPatch: "diff --git a/README.md b/README.md",
           }),
           markers,
+          { closesSpawnScope: true },
         );
 
         const resourcePaths = JSON.parse(
@@ -2180,42 +2188,48 @@ it.effect("escalates from TERM to KILL when a timed-out child traps TERM", () =>
   }).pipe(Effect.provide(CodexTextGenerationTimeoutTestLayer)),
 );
 
-it.effect("bounds TERM escalation for an owned synthetic process before scope cleanup", () =>
-  Effect.gen(function* () {
-    if (process.platform === "win32") return;
-    const fileSystem = yield* FileSystem.FileSystem;
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const directory = yield* fileSystem.makeTempDirectoryScoped({
-      prefix: "synara-codex-signal-test-",
-    });
-    const markers = makeTerminationMarkerPaths(directory);
-    const child = yield* spawnProviderProcess(
-      spawner,
-      process.execPath,
-      [
-        "-e",
-        fakeTermTrappingChildSource,
-        markers.termMarkerPath,
-        markers.pidMarkerPath,
-        markers.readyMarkerPath,
-      ],
-      { detached: true, killSignal: "SIGKILL", stdin: "ignore", extendEnv: false, env: {} },
-    );
+for (const closesSpawnScope of [false, true]) {
+  const scopeTiming = closesSpawnScope ? "during scope cleanup" : "before scope cleanup";
+  it.effect(`bounds TERM escalation for an owned synthetic process ${scopeTiming}`, () =>
+    Effect.gen(function* () {
+      if (process.platform === "win32") return;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const directory = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "synara-codex-signal-test-",
+      });
+      const markers = makeTerminationMarkerPaths(directory);
+      const request = Effect.gen(function* () {
+        const child = yield* spawnProviderProcess(
+          spawner,
+          process.execPath,
+          [
+            "-e",
+            fakeTermTrappingChildSource,
+            markers.termMarkerPath,
+            markers.pidMarkerPath,
+            markers.readyMarkerPath,
+          ],
+          { detached: true, killSignal: "SIGKILL", stdin: "ignore", extendEnv: false, env: {} },
+        );
+        return yield* collectCodexChildResult({
+          timing: codexTimeoutTestTiming,
+          binaryPath: process.execPath,
+          child,
+          operation: "generateCommitMessage",
+          timeoutMs: codexTimeoutTestTiming.requestTimeoutMs,
+          timeoutDetail: "Codex CLI request timed out.",
+        });
+      });
 
-    // Keep the spawn scope open until both signals and the reap are checked.
-    yield* assertCodexTimeoutEscalation(
-      collectCodexChildResult({
-        timing: codexTimeoutTestTiming,
-        binaryPath: process.execPath,
-        child,
-        operation: "generateCommitMessage",
-        timeoutMs: codexTimeoutTestTiming.requestTimeoutMs,
-        timeoutDetail: "Codex CLI request timed out.",
-      }),
-      markers,
-    );
-  }).pipe(Effect.provide(NodeServices.layer)),
-);
+      yield* assertCodexTimeoutEscalation(
+        closesSpawnScope ? request.pipe(Effect.scoped) : request,
+        markers,
+        { closesSpawnScope },
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+}
 
 for (const [diagnostic, denyTermination, longCleanup] of [
   [
