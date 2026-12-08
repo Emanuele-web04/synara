@@ -41,6 +41,45 @@ const runtimeEvent = (eventId: string, delta: string): ProviderRuntimeEvent => (
   },
 });
 
+it.effect("indexes and deduplicates the canonical identity of a padded native event", () =>
+  Effect.gen(function* () {
+    const repository = yield* ProviderRuntimeEventRepository;
+    const nativeEvent: ProviderRuntimeEvent = {
+      ...runtimeEvent("native-event", ""),
+      type: "event.unmapped",
+      // Simulate producer values that bypassed the schema's branded ID constructors.
+      eventId: " native-event " as EventId,
+      threadId: " native-thread " as ThreadId,
+      turnId: " native-turn " as TurnId,
+      payload: { nativeType: "item/future/outputDelta", detail: "  provider output\n" },
+    };
+
+    const persisted = yield* repository.append(nativeEvent);
+    assert.strictEqual(persisted.event.eventId, "native-event");
+    assert.strictEqual(persisted.event.threadId, "native-thread");
+    assert.strictEqual(persisted.event.turnId, "native-turn");
+    assert.deepEqual(persisted.event.payload, {
+      nativeType: "item/future/outputDelta",
+      detail: "provider output",
+    });
+    assert.deepEqual(yield* repository.append(persisted.event), persisted);
+    assert.deepEqual(
+      yield* repository.readThreadEvents({
+        threadId: ThreadId.makeUnsafe("native-thread"),
+        turnId: TurnId.makeUnsafe("native-turn"),
+        eventId: EventId.makeUnsafe("native-event"),
+        throughSequenceInclusive: persisted.sequence,
+        limit: 10,
+      }),
+      [persisted],
+    );
+  }).pipe(
+    Effect.provide(
+      ProviderRuntimeEventRepositoryLive.pipe(Layer.provideMerge(SqlitePersistenceMemory)),
+    ),
+  ),
+);
+
 const insertLiveProjectionThread = (threadId: string, createdAt: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
