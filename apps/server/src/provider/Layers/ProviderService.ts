@@ -1813,6 +1813,41 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
 
     let runtimeCursorWriteVersion = 0;
     let shutdownStartedAt: string | undefined;
+    let acceptingProviderWork = true;
+    let activeProviderWork = 0;
+    const activeProviderFibers = new Set<Fiber.Fiber<unknown, unknown>>();
+    const providerWorkDrained = yield* Deferred.make<void>();
+    const withProviderWork = <A, E, R>(
+      operation: string,
+      work: Effect.Effect<A, E, R>,
+    ): Effect.Effect<A, E | ProviderValidationError, R> =>
+      // Caller interruption must not split admission from its counter cleanup.
+      Effect.uninterruptibleMask((restore) =>
+        Effect.suspend<A, E | ProviderValidationError, R>(() => {
+          if (!acceptingProviderWork)
+            return Effect.fail(toValidationError(operation, "Provider runtime is closing"));
+          activeProviderWork += 1;
+          return Effect.gen(function* () {
+            const fiber = yield* work.pipe(Effect.interruptible, Effect.forkChild);
+            activeProviderFibers.add(fiber);
+            // Shutdown may have taken its cancellation snapshot while this
+            // admitted child was being registered. Retire that late child too.
+            if (!acceptingProviderWork) yield* Fiber.interrupt(fiber);
+            return yield* restore(Fiber.join(fiber)).pipe(
+              Effect.ensuring(Fiber.interrupt(fiber)),
+              Effect.ensuring(Effect.sync(() => activeProviderFibers.delete(fiber))),
+            );
+          }).pipe(
+            Effect.ensuring(
+              Effect.gen(function* () {
+                activeProviderWork -= 1;
+                if (!acceptingProviderWork && activeProviderWork === 0)
+                  yield* Deferred.succeed(providerWorkDrained, undefined);
+              }),
+            ),
+          );
+        }),
+      );
     let shutdownRetryDeadline: number | undefined;
     let shutdownSessionExits:
       | {
@@ -6115,6 +6150,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
           );
         }).pipe(Effect.ensuring(Effect.sync(() => prewarmsInFlight.delete(input.threadId))));
       }).pipe(
+        (work) => withProviderWork("ProviderService.prewarmSession", work),
         // A client can close its view while a native startup Promise continues.
         // Keep recovery and its generation owned until binding persistence ends.
         Effect.forkIn(runtimeEventProducerScope),
@@ -6123,7 +6159,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
 
     const runStopAll = () =>
       Effect.gen(function* () {
-        const stoppedAt = new Date().toISOString();
+        const stoppedAt = shutdownStartedAt ?? new Date().toISOString();
         shutdownStartedAt = stoppedAt;
         shutdownRetryDeadline =
           performance.now() + Duration.toMillis(PROVIDER_SHUTDOWN_EXIT_DRAIN_TIMEOUT);
@@ -6141,18 +6177,13 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
           // In the durable runtime, even a native-ready session can have a
           // completion queued behind another journal write. Its exit is the
           // barrier for earlier events from that session.
-          const pending = new Map(
-            [...activeSessionByThreadId.values()].map(
-              ({ session }) =>
-                [
-                  session.threadId,
-                  {
-                    provider: session.provider,
-                    generation: lifecycle.currentGeneration(session.threadId),
-                  },
-                ] as const,
-            ),
-          );
+          const pending = new Map(shutdownSessionExits?.pending);
+          for (const { session } of activeSessionByThreadId.values()) {
+            pending.set(session.threadId, {
+              provider: session.provider,
+              generation: lifecycle.currentGeneration(session.threadId),
+            });
+          }
           shutdownSessionExits = { pending, drained: Deferred.makeUnsafe<void>() };
         }
         const activeSessionWrites = yield* Effect.forEach(
@@ -6247,6 +6278,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
     const closeRuntimeEvents = yield* Effect.cached(
       Effect.uninterruptible(
         Effect.sync(() => {
+          acceptingProviderWork = false;
           for (const timer of runtimeIdleTimers.values()) {
             clearTimeout(timer);
           }
@@ -6266,11 +6298,35 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
           stopIdleRuntimeSession = null;
         }).pipe(
           Effect.andThen(
-            runStopAll().pipe(
+            Effect.suspend(() => (activeProviderWork > 0 ? runStopAll() : Effect.void)).pipe(
               Effect.catchCause((cause) =>
                 Effect.logWarning("failed to stop provider sessions", {
                   cause: Cause.pretty(cause),
                 }),
+              ),
+            ),
+          ),
+          // Finish admitted children before the final stop pass. A start that
+          // crossed its last admission check can finish during the first pass.
+          Effect.andThen(
+            Effect.gen(function* () {
+              for (const fiber of activeProviderFibers) fiber.interruptUnsafe();
+              if (activeProviderWork === 0) return;
+              yield* Deferred.await(providerWorkDrained).pipe(
+                Effect.interruptible,
+                Effect.timeoutOrElse({
+                  duration: PROVIDER_SHUTDOWN_EXIT_DRAIN_TIMEOUT,
+                  onTimeout: () =>
+                    Effect.logWarning("provider work did not settle during shutdown"),
+                }),
+                Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
+              );
+            }),
+          ),
+          Effect.andThen(
+            runStopAll().pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("failed final provider teardown", { cause: Cause.pretty(cause) }),
               ),
             ),
           ),
@@ -6290,19 +6346,27 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
     yield* Effect.addFinalizer(() => closeRuntimeEvents);
 
     return {
-      startSession,
-      startSessionWithOutcome,
+      startSession: (...args) =>
+        withProviderWork("ProviderService.startSession", startSession(...args)),
+      startSessionWithOutcome: (...args) =>
+        withProviderWork(
+          "ProviderService.startSessionWithOutcome",
+          startSessionWithOutcome(...args),
+        ),
       getPersistedSessionProfile,
       completePriorTranscriptBootstrap,
-      forkThread,
-      importExternalThread,
-      sendTurn,
-      steerTurn,
-      startReview,
+      forkThread: (...args) => withProviderWork("ProviderService.forkThread", forkThread(...args)),
+      importExternalThread: (...args) =>
+        withProviderWork("ProviderService.importExternalThread", importExternalThread(...args)),
+      sendTurn: (...args) => withProviderWork("ProviderService.sendTurn", sendTurn(...args)),
+      steerTurn: (...args) => withProviderWork("ProviderService.steerTurn", steerTurn(...args)),
+      startReview: (...args) =>
+        withProviderWork("ProviderService.startReview", startReview(...args)),
       interruptTurn,
       stopTask,
       backgroundTask,
-      steerSubagent,
+      steerSubagent: (...args) =>
+        withProviderWork("ProviderService.steerSubagent", steerSubagent(...args)),
       respondToRequest,
       respondToUserInput,
       stopSession,
@@ -6316,12 +6380,16 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
       listRetainedSessions,
       getCapabilities,
       getClaudeCacheObservation,
-      startClaudeCompaction,
+      startClaudeCompaction: (...args) =>
+        withProviderWork("ProviderService.startClaudeCompaction", startClaudeCompaction(...args)),
       cancelClaudeCompactionDiscovery,
-      rollbackConversation,
-      compactThread,
+      rollbackConversation: (...args) =>
+        withProviderWork("ProviderService.rollbackConversation", rollbackConversation(...args)),
+      compactThread: (...args) =>
+        withProviderWork("ProviderService.compactThread", compactThread(...args)),
       prewarmSession,
-      prewarmDraftSession,
+      prewarmDraftSession: (...args) =>
+        withProviderWork("ProviderService.prewarmDraftSession", prewarmDraftSession(...args)),
       releaseDraftPrewarm,
       closeRuntimeEvents,
       getRuntimeEventPumpHealth: () => Effect.sync(runtimeEventPumpHealth.snapshot),

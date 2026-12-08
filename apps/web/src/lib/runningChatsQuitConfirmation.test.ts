@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   isRunningChatForQuit,
@@ -8,6 +8,41 @@ import {
 } from "./runningChatsQuitConfirmation";
 
 describe("running chats quit confirmation", () => {
+  it("waits for every running chat to acknowledge its stop command", async () => {
+    let acknowledgeSecond!: () => void;
+    const pendingStop = new Promise<void>((resolve) => {
+      acknowledgeSecond = resolve;
+    });
+    const dispatchInterrupt = vi.fn((id: string) =>
+      id === "second" ? pendingStop : Promise.resolve(),
+    );
+    const records = recordRunningChatQuitInterrupts({
+      chats: [{ id: "first" }, { id: "second" }],
+      dispatchInterrupt,
+    });
+    const settled = vi.fn();
+    void records.then(settled);
+    await Promise.resolve();
+    expect(dispatchInterrupt.mock.calls).toEqual([["first"], ["second"]]);
+    expect(settled).not.toHaveBeenCalled();
+    acknowledgeSecond();
+    await expect(records).resolves.toBe(true);
+  });
+
+  it("reports an unacknowledged stop at the bounded deadline", async () => {
+    vi.useFakeTimers();
+    try {
+      const records = recordRunningChatQuitInterrupts({
+        chats: [{ id: "pending" }],
+        dispatchInterrupt: () => new Promise(() => {}),
+      });
+      await vi.advanceTimersByTimeAsync(QUIT_RESUME_PREPARE_TIMEOUT_MS);
+      await expect(records).resolves.toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("treats running, connecting, and live-tail chats as in progress", () => {
     expect(isRunningChatForQuit({ session: { status: "running" } })).toBe(true);
     expect(isRunningChatForQuit({ session: { status: "connecting" } })).toBe(true);

@@ -7,6 +7,7 @@ describe("server runtime pipeline shutdown", () => {
   it("persists accepted provider terminal work before the engine stops", async () => {
     const order: string[] = [];
     let terminalAccepted = false;
+    let providerDrains = 0;
     let terminalPersisted = false;
     let attachmentsDrained = false;
     const subscriptionsScope = await Effect.runPromise(Scope.make("sequential"));
@@ -45,6 +46,17 @@ describe("server runtime pipeline shutdown", () => {
             order.push("managed-attachments-drained");
           }),
         },
+        orchestrationReactor: {
+          drainProviderCommands: Effect.sync(() => {
+            expect(terminalAccepted).toBe(providerDrains > 0);
+            expect(terminalPersisted).toBe(false);
+            order.push(
+              providerDrains++ === 0
+                ? "provider-commands-drained-before-close"
+                : "provider-commands-drained",
+            );
+          }),
+        },
         subscriptionsScope,
       }),
     );
@@ -52,11 +64,74 @@ describe("server runtime pipeline shutdown", () => {
     expect(order).toEqual([
       "engine-quiesced",
       "admitted-commands-drained",
+      "provider-commands-drained-before-close",
       "provider-terminal-events-fenced",
+      "provider-commands-drained",
       "reactors-drained-and-persisted",
       "managed-attachments-drained",
       "engine-stopped",
     ]);
+  });
+
+  it("shares the drain deadline and continues cleanup from a scope finalizer", async () => {
+    const order: string[] = [];
+    const startedAt = performance.now();
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const subscriptionsScope = yield* Scope.make("sequential");
+          yield* Effect.addFinalizer(() =>
+            closeServerRuntimePipeline({
+              orchestrationEngine: {
+                quiesce: Effect.void,
+                drain: Effect.void,
+                stop: Effect.sync(() => void order.push("engine")),
+              },
+              orchestrationReactor: {
+                drainProviderCommands: Effect.sync(() => order.push("drain")).pipe(
+                  Effect.andThen(Effect.never),
+                ),
+              },
+              providerService: {
+                closeRuntimeEvents: Effect.sync(() => order.push("provider")).pipe(
+                  Effect.andThen(Effect.sleep("500 millis")),
+                ),
+              },
+              managedAttachmentCleanup: { drain: Effect.void },
+              subscriptionsScope,
+            }),
+          );
+        }),
+      ),
+    );
+    expect(order).toEqual(["drain", "provider", "drain", "engine"]);
+    // Independent per-pass timers would exceed this even without scheduling jitter.
+    expect(performance.now() - startedAt).toBeLessThan(3_000);
+  }, 10_000);
+
+  it("still closes the provider, subscribers and engine when the journal cannot drain", async () => {
+    const order: string[] = [];
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const subscriptionsScope = yield* Scope.make("sequential");
+        yield* Scope.addFinalizer(
+          subscriptionsScope,
+          Effect.sync(() => void order.push("scope")),
+        );
+        yield* closeServerRuntimePipeline({
+          orchestrationEngine: {
+            quiesce: Effect.void,
+            drain: Effect.void,
+            stop: Effect.sync(() => void order.push("engine")),
+          },
+          orchestrationReactor: { drainProviderCommands: Effect.die("journal cursor blocked") },
+          providerService: { closeRuntimeEvents: Effect.sync(() => void order.push("provider")) },
+          managedAttachmentCleanup: { drain: Effect.void },
+          subscriptionsScope,
+        });
+      }),
+    );
+    expect(order).toEqual(["provider", "scope", "engine"]);
   });
 });
 

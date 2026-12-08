@@ -69,6 +69,11 @@ afterEach(() => {
   vi.mocked(getConnectionClients).mockReset();
   if (originalBridge) window.desktopBridge = originalBridge;
   else delete window.desktopBridge;
+  if (originalNativeApi) window.nativeApi = originalNativeApi;
+  else delete window.nativeApi;
+  if (originalSettings === null) localStorage.removeItem(APP_SETTINGS_STORAGE_KEY);
+  else localStorage.setItem(APP_SETTINGS_STORAGE_KEY, originalSettings);
+  window.dispatchEvent(new StorageEvent("storage", { key: APP_SETTINGS_STORAGE_KEY }));
   useStore.setState(originalState, true);
   if (originalStoredSettings === null) window.localStorage.removeItem(APP_SETTINGS_STORAGE_KEY);
   else window.localStorage.setItem(APP_SETTINGS_STORAGE_KEY, originalStoredSettings);
@@ -714,3 +719,123 @@ it("leaves the chats running and clears the question if the commit request rejec
     await screen.unmount();
   }
 });
+
+it.each([false, true])(
+  "retries the local stop acknowledgment for plain Quit (remote view: %s)",
+  async (remote) => {
+    let request: ((payload: DesktopQuitConfirmationRequest) => void) | undefined;
+    const reply = vi.fn();
+    window.desktopBridge = {
+      onQuitConfirmationRequest: (listener) => {
+        request = listener;
+        return () => {
+          request = undefined;
+        };
+      },
+      replyQuitConfirmation: reply,
+    } as Pick<
+      DesktopBridge,
+      "onQuitConfirmationRequest" | "replyQuitConfirmation"
+    > as DesktopBridge;
+    let acknowledge!: (result: { sequence: number }) => void;
+    const pendingStop = new Promise<{ sequence: number }>((resolve) => {
+      acknowledge = resolve;
+    });
+    const dispatchCommand = vi
+      .fn<NativeApi["orchestration"]["dispatchCommand"]>()
+      .mockRejectedValueOnce(new Error("The acknowledgment was lost"))
+      .mockReturnValueOnce(pendingStop);
+    const prepareQuitResume = vi.fn();
+    const remoteRequest = vi.fn();
+    window.nativeApi = {
+      orchestration: { dispatchCommand, prepareQuitResume },
+    } as unknown as NativeApi;
+    const threadId = ThreadId.makeUnsafe("thread-running");
+    const renderedThreadId = remote ? ThreadId.makeUnsafe("remote-thread") : threadId;
+    if (remote) {
+      vi.mocked(readExecutionContext).mockReturnValue({ remote: {} } as NonNullable<
+        ReturnType<typeof readExecutionContext>
+      >);
+      const controllerRequest = vi.fn(
+        (method: string, input?: { command: Parameters<typeof dispatchCommand>[0] }) => {
+          if (method === ORCHESTRATION_WS_METHODS.getShellSnapshot) {
+            return Promise.resolve({
+              threads: [
+                { id: threadId, title: "Local chat still running", session: { status: "running" } },
+              ],
+            });
+          }
+          if (method === ORCHESTRATION_WS_METHODS.dispatchCommand && input) {
+            return dispatchCommand(input.command);
+          }
+          throw new Error("Unexpected controller request");
+        },
+      );
+      vi.mocked(getConnectionClients).mockReturnValue({
+        controller: { request: controllerRequest },
+        execution: { request: remoteRequest },
+      } as unknown as ReturnType<typeof getConnectionClients>);
+    }
+    useStore.setState({
+      sidebarThreadSummaryById: {
+        [renderedThreadId]: {
+          id: renderedThreadId,
+          title: remote ? "Remote chat still running" : "Local chat still running",
+          hasLiveTailWork: true,
+          session: null,
+        } as (typeof originalState.sidebarThreadSummaryById)[string],
+      },
+      threadSessionById: {},
+      threadShellById: {},
+    });
+    localStorage.setItem(APP_SETTINGS_STORAGE_KEY, JSON.stringify({ resumeChatsAfterQuit: false }));
+    window.dispatchEvent(new StorageEvent("storage", { key: APP_SETTINGS_STORAGE_KEY }));
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { enabled: false, retry: false } },
+    });
+    const screen = await render(
+      <QueryClientProvider client={queryClient}>
+        <RunningChatsQuitCoordinator />
+      </QueryClientProvider>,
+    );
+    try {
+      request?.({ requestId: "plain-quit", presentation: "in-app" });
+      const dialog = page.getByRole("alertdialog");
+      const quit = page.getByRole("button", { name: "Quit", exact: true });
+      await expect.element(dialog).toBeVisible();
+      await expect.element(page.getByText("Local chat still running")).toBeVisible();
+      await expect.element(page.getByText("Remote chat still running")).not.toBeInTheDocument();
+      await quit.click();
+      await expect.poll(() => dispatchCommand.mock.calls.length).toBe(1);
+      await expect.element(quit).toBeEnabled();
+      expect(reply).not.toHaveBeenCalledWith(expect.objectContaining({ phase: "decision" }));
+
+      await quit.click();
+      await expect.poll(() => dispatchCommand.mock.calls.length).toBe(2);
+      expect(dispatchCommand.mock.calls[0]).toEqual(dispatchCommand.mock.calls[1]);
+      expect(dispatchCommand.mock.calls[0]?.[0].commandId).not.toMatch(/^quit-resume-interrupt:/);
+      expect(dispatchCommand).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          type: "thread.turn.interrupt",
+          threadId,
+        }),
+      );
+      await expect.element(dialog).toBeVisible();
+      expect(reply).not.toHaveBeenCalledWith(expect.objectContaining({ phase: "decision" }));
+      expect(prepareQuitResume).not.toHaveBeenCalled();
+      expect(remoteRequest).not.toHaveBeenCalled();
+
+      acknowledge({ sequence: 7 });
+      await expect
+        .poll(() => reply.mock.lastCall?.[0])
+        .toEqual({
+          requestId: "plain-quit",
+          phase: "decision",
+          allow: true,
+        });
+    } finally {
+      await screen.unmount();
+    }
+  },
+);

@@ -5,7 +5,7 @@ import { ProviderSessionRuntimeRepositoryLive } from "./persistence/Layers/Provi
 import http from "node:http";
 
 import type { ServerSettingsError } from "@synara/contracts";
-import { Effect, Exit, FileSystem, Layer, Path, Schema, Scope, ServiceMap } from "effect";
+import { Clock, Effect, Exit, FileSystem, Layer, Path, Schema, Scope, ServiceMap } from "effect";
 import { HttpRouter } from "effect/unstable/http";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
@@ -125,19 +125,44 @@ export class ServerLifecycleError extends Schema.TaggedErrorClass<ServerLifecycl
 export function closeServerRuntimePipeline(input: {
   readonly orchestrationEngine: Pick<OrchestrationEngineShape, "quiesce" | "drain" | "stop">;
   readonly providerService: Pick<ProviderServiceShape, "closeRuntimeEvents">;
+  readonly orchestrationReactor: Pick<OrchestrationReactorShape, "drainProviderCommands">;
   readonly managedAttachmentCleanup: Pick<ManagedAttachmentCleanupShape, "drain">;
   readonly subscriptionsScope: Scope.Closeable;
 }): Effect.Effect<void> {
-  return input.orchestrationEngine.quiesce.pipe(
-    // Drain already-admitted commands while every subscriber is live. Provider
-    // close then fences terminal runtime events into subscriber workers; scope
-    // close drains those workers before the engine accepts its final stop.
-    Effect.andThen(input.orchestrationEngine.drain),
-    Effect.andThen(input.providerService.closeRuntimeEvents),
-    Effect.andThen(Scope.close(input.subscriptionsScope, Exit.void)),
-    Effect.andThen(input.managedAttachmentCleanup.drain),
-    Effect.andThen(input.orchestrationEngine.stop),
-  );
+  return Effect.gen(function* () {
+    yield* input.orchestrationEngine.quiesce;
+    yield* input.orchestrationEngine.drain;
+
+    // The desktop may force-stop the backend. Give both passes one budget and
+    // reserve time for adapter teardown and the existing scope finalizers.
+    const drainBudgetMs = 2_000;
+    const startedAt = yield* Clock.currentTimeNanos;
+    const drainProviderCommands = (phase: "before-close" | "after-close") =>
+      Effect.gen(function* () {
+        const elapsedMs = Number((yield* Clock.currentTimeNanos) - startedAt) / 1_000_000;
+        const remainingMs = drainBudgetMs - elapsedMs;
+        const timeLimitMs = phase === "before-close" ? Math.min(1_000, remainingMs) : remainingMs;
+        const timedOut = () =>
+          Effect.logWarning("provider shutdown drain reached its deadline", { phase });
+        if (timeLimitMs <= 0) return yield* timedOut();
+        yield* input.orchestrationReactor.drainProviderCommands.pipe(
+          // Scope finalizers run uninterruptibly. The barrier is a cancellable
+          // wait on durable workers, which remain owned by subscriptionsScope.
+          Effect.interruptible,
+          Effect.timeoutOrElse({ duration: timeLimitMs, onTimeout: timedOut }),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("provider shutdown drain did not complete", { phase, cause }),
+          ),
+        );
+      });
+
+    yield* drainProviderCommands("before-close");
+    yield* input.providerService.closeRuntimeEvents;
+    yield* drainProviderCommands("after-close");
+    yield* Scope.close(input.subscriptionsScope, Exit.void);
+    yield* input.managedAttachmentCleanup.drain;
+    yield* input.orchestrationEngine.stop;
+  });
 }
 
 /**
@@ -279,13 +304,21 @@ export const createEffectServer = Effect.fn(function* (
   yield* readiness.markHttpListening;
 
   const subscriptionsScope = yield* Scope.make("sequential");
+  let runtimePipelineStarted = false;
   yield* Effect.addFinalizer(() =>
-    closeServerRuntimePipeline({
-      orchestrationEngine,
-      providerService,
-      managedAttachmentCleanup,
-      subscriptionsScope,
-    }),
+    Effect.suspend(() =>
+      closeServerRuntimePipeline({
+        orchestrationEngine,
+        providerService,
+        orchestrationReactor: {
+          drainProviderCommands: runtimePipelineStarted
+            ? orchestrationReactor.drainProviderCommands
+            : Effect.void,
+        },
+        managedAttachmentCleanup,
+        subscriptionsScope,
+      }),
+    ),
   );
   const previousResumeRecord = yield* readPendingQuitResumeRecord(config.quitResumeStatePath);
   let inMemoryCrashResume: QuitResumeRecordRead = { kind: "absent" };
@@ -325,6 +358,7 @@ export const createEffectServer = Effect.fn(function* (
     ],
     subscriptionsScope,
   });
+  runtimePipelineStarted = true;
   yield* readiness.markOrchestrationSubscriptionsReady;
   yield* readiness.markTerminalSubscriptionsReady;
   yield* recoverGitHandoffOperations((command) => orchestrationEngine.dispatch(command)).pipe(
