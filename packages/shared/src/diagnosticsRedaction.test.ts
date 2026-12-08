@@ -340,6 +340,44 @@ describe("redactDiagnosticText", () => {
     expect(redact(redact(input))).toBe(input);
   });
 
+  it("masks new Authorization credentials and preserves text after masked headers", () => {
+    const report = [
+      "Authorization: [redacted] Retry was delayed.",
+      "Authorization: Basic dXNlcjpwYXNz",
+      "Composer lost focus.",
+    ].join("\n");
+    const expected = [
+      "Authorization: [redacted] Retry was delayed.",
+      "Authorization: [redacted]",
+      "Composer lost focus.",
+    ].join("\n");
+
+    expect(redact(report)).toBe(expected);
+    expect(redact(redact(report))).toBe(expected);
+  });
+
+  it.each([
+    "Authorization: [redacted], retry delayed.",
+    "Authorization: [redacted]. Retry delayed.",
+    "Authorization: [redacted]—retry delayed.",
+    "Authorization:\nRetry delayed.",
+  ])("keeps punctuation and report text after an empty or masked header: %s", (report) => {
+    expect(redact(report)).toBe(report);
+  });
+
+  it.each([
+    "synthetic-test",
+    "Basic synthetic-test",
+    "Bearer synthetic-test",
+    "Bearer\u00a0synthetic-test",
+    "Bearer",
+  ])("masks Authorization credentials without reading the next line: %s", (value) => {
+    const report = `Authorization: ${value}\nRetry delayed.`;
+    const expected = "Authorization: [redacted]\nRetry delayed.";
+    expect(redact(report)).toBe(expected);
+    expect(redact(redact(report))).toBe(expected);
+  });
+
   it("truncates to maxLength", () => {
     const out = redactDiagnosticText("log line ".repeat(500), { maxLength: 100 });
     expect(out.length).toBeLessThanOrEqual(100);
