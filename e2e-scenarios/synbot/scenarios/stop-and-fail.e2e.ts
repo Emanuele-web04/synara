@@ -48,6 +48,8 @@ test("Stop all stops a bot that is still working", async ({ synbot, screen, brow
   await expect
     .poll(() => readHandoffCard(browser, baton), { timeout: 30_000 })
     .toContain("Stopped");
+  // The line in the chat says so too, without opening the card.
+  await expect(baton.getByRole("button", /^Asked /)).toContainText("Stopped");
   await app.screenshot("stopped");
   // Stop must reach the engine: session/cancel or the process ends, and the turn never finishes.
   await new Promise((resolve) => setTimeout(resolve, 40_000));
@@ -94,6 +96,8 @@ test("A bot whose engine fails shows the hand-off as failed", async ({
   const baton = browser.locator(".handoff").last();
   await expect(baton).toBeVisible({ timeout: 90_000 });
   await expect.poll(() => readHandoffCard(browser, baton), { timeout: 90_000 }).toContain("Failed");
+  // The line in the chat says so too, without opening the card.
+  await expect(baton.getByRole("button", /^Asked /)).toContainText("Failed");
   // The report still answers for the bot that failed: it said nothing back.
   const report = browser.locator(".report-reply").filter({ hasText: broken.name }).last();
   await expect(report).toContainText("No reply", { timeout: 90_000 });

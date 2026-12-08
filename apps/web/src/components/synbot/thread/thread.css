@@ -360,6 +360,14 @@
 .hb .from-line:hover .from-line__name {
   color: var(--foreground);
 }
+/* How a hand-off ended badly, after the name: "· Failed" in the bad tone, "· Stopped" muted. */
+.hb .from-line__ended {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: var(--hb-gap-sm);
+  color: var(--hb-tone-text);
+  font-weight: var(--hb-weight-medium);
+}
 .hb .handoff__answers {
   display: flex;
   align-items: center;

@@ -203,8 +203,8 @@ export { expect };
 
 /**
  * Opens the card a hand-off line opens and returns it. The line ("→ Asked QA", "Message from
- * SynBot") carries no state word: where the hand-off stands (its status chip), the brief in full,
- * Stop and Open are on this card, in a popover.
+ * SynBot") names only a bad ending ("· Failed", "· Stopped"): where the hand-off stands (its
+ * status chip), the brief in full, Stop and Open are on this card, in a popover.
  */
 export async function openHandoffCard(browser: Browser, line: Locator): Promise<Locator> {
   await line.getByRole("button", /^(Asked|Message from) /).tap();

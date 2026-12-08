@@ -1,8 +1,10 @@
 // FILE: HandoffLine.tsx
 // Purpose: A hand-off between two bots, in HoloBot's quiet style (thread/MessageFrom.tsx): a
 //          centered muted line, "→ Asked [face] QA" in the asking bot's thread and "Message from
-//          [face] SynBot" in the receiving bot's, with no state word on it (the asking bot's face
-//          shows while it runs). In the receiving bot's thread the brief follows the line as that
+//          [face] SynBot" in the receiving bot's (the asking bot's face shows while it runs); its
+//          only state word is how it ended badly ("· Failed", "· Stopped"), so a hand-off that
+//          did not finish never reads like one that did. In the receiving bot's thread the brief
+//          follows the line as that
 //          bot's bubble. While the receiving bot waits for the user's Start, Not now and Start sit
 //          under it (A / B answer them while it has focus). A click on the line opens the message
 //          that was sent as a card in a popover: who, when, where it stands, the brief in full,
@@ -110,6 +112,11 @@ export function HandoffLine({
         ? (start?.resolution?.label ?? null)
         : t(delegationStateKey(state));
   const other = side === "from" ? to : from;
+  // A hand-off that failed or was stopped says so on the line too; one that finished does not.
+  const ended =
+    state === "failed" || state === "cancelled"
+      ? { tone: delegationTone(state), label: t(delegationStateKey(state)) }
+      : null;
   // Not now first, Start (primary) last on the right; A / B too.
   const options = startOpen
     ? start.card.options.toSorted(
@@ -129,6 +136,7 @@ export function HandoffLine({
       sentAt={delegation?.createdAt ?? createdAt ?? null}
       threadId={threadId}
       status={word ? { tone, label: word } : null}
+      ended={ended}
       // Not now answers a hand-off still waiting for its Start in the receiving bot's thread.
       onStop={
         !settled && !BOT_DELEGATION_TERMINAL_STATES.has(state) && !startOpen
@@ -170,6 +178,7 @@ export function HandoffMessage({
   sentAt,
   threadId,
   status = null,
+  ended = null,
   onStop = null,
   onKeyDown,
   children,
@@ -181,8 +190,10 @@ export function HandoffMessage({
   readonly brief: string | null;
   readonly sentAt: string | null;
   readonly threadId: ThreadId | null;
-  /** Where it stands, shown on the card (never on the line). */
+  /** Where it stands, shown on the card. */
   readonly status?: { readonly tone: Tone; readonly label: string } | null;
+  /** How it ended badly (Failed, Stopped), shown on the line after the bot's name. */
+  readonly ended?: { readonly tone: Tone; readonly label: string } | null;
   /** Stop on the card while the work runs: returns the stop request. */
   readonly onStop?: (() => Promise<unknown> | undefined) | null;
   readonly onKeyDown?: ((event: KeyboardEvent<HTMLDivElement>) => void) | undefined;
@@ -201,12 +212,18 @@ export function HandoffMessage({
               type="button"
               className="from-line"
               title={t("synbot:openHandoffMessage")}
-              aria-label={title}
+              aria-label={ended ? `${title}, ${ended.label}` : title}
             >
               {side === "from" ? <span aria-hidden>→</span> : null}
               <span>{side === "from" ? t("synbot:asked") : t("synbot:messageFrom")}</span>
               <BotFace bot={other} size="card" mood={mood} still={side === "to"} />
               <span className="from-line__name">{name}</span>
+              {ended ? (
+                <span className="from-line__ended" data-tone={ended.tone}>
+                  <span aria-hidden>·</span>
+                  {ended.label}
+                </span>
+              ) : null}
             </button>
           }
         />

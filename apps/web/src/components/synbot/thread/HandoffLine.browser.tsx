@@ -176,6 +176,32 @@ describe("HandoffLine", () => {
     });
   });
 
+  it.each([
+    { state: "failed", word: "Failed" },
+    { state: "cancelled", word: "Stopped" },
+  ] as const)("says on the line when a hand-off ended $state", async ({ state, word }) => {
+    seed([delegation({ state, settledAt: "2026-11-05T09:05:00.000Z" })]);
+    await renderInApp(
+      <div className="hb">
+        <HandoffLine delegationId="d1" brief="Draft three posts" side="from" />
+      </div>,
+    );
+    const line = page.getByRole("button", { name: `Asked X Post Ideas, ${word}` });
+    await expect.element(line).toHaveTextContent(new RegExp(`^→AskedX Post Ideas·${word}$`));
+  });
+
+  it("keeps a finished hand-off's line free of state words", async () => {
+    seed([delegation({ state: "completed", settledAt: "2026-11-05T09:05:00.000Z" })]);
+    await renderInApp(
+      <div className="hb">
+        <HandoffLine delegationId="d1" brief="Draft three posts" side="from" />
+      </div>,
+    );
+    await expect
+      .element(page.getByRole("button", { name: "Asked X Post Ideas" }))
+      .toHaveTextContent(/^→AskedX Post Ideas$/);
+  });
+
   it("keeps the brief on the card once the hand-off has ended", async () => {
     seed([delegation({ state: "completed", resultSummary: "Three drafts are ready." })]);
     await renderInApp(
