@@ -283,7 +283,11 @@ import { ThreadDiagnosticsQuery } from "./diagnostics/Services/ThreadDiagnostics
 import { makeOwnerThreadDiagnosticReader } from "./diagnostics/ownerThreadDiagnostics";
 import { OrchestrationEventStore } from "./persistence/Services/OrchestrationEventStore";
 import { ProviderRuntimeEventRepository } from "./persistence/Services/ProviderRuntimeEvents";
-import { requireUsageAnalyticsAccess, requireWsOwnerSession } from "./wsOwnerAuthorization";
+import {
+  requireUsageAnalyticsAccess,
+  requireWsOwnerSession,
+  updateWsServerSettings,
+} from "./wsOwnerAuthorization";
 import {
   WsRequestAdmissionMiddleware,
   wsRequestAdmissionMiddlewareLayer,
@@ -2898,10 +2902,7 @@ const makeWsRpcHandlersLayer = () =>
           rpcEffect(serverSettings.getSettingsView, "Failed to load server settings"),
         [WS_METHODS.serverUpdateSettings]: (input) =>
           rpcEffect(
-            (input.legacyProviders === undefined && input.legacyProviderInstances === undefined
-              ? Effect.void
-              : requireWsOwnerSession
-            ).pipe(Effect.andThen(serverSettings.updateSettingsView(input))),
+            updateWsServerSettings(input, serverSettings.updateSettingsView),
             "Failed to update server settings",
           ),
         [WS_METHODS.serverRefreshProviders]: () =>

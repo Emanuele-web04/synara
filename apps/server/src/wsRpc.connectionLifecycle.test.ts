@@ -12,6 +12,7 @@ import {
   WS_METHODS,
   WsGitRunStackedActionRpc,
   WsServerDesktopUpdateStatusRpc,
+  WsServerUpdateSettingsRpc,
   WS_BOOTSTRAP_PATH,
   WS_COMPATIBILITY_QUERY,
   WS_FEATURE_UNCOMPRESSED_QUERY,
@@ -22,6 +23,7 @@ import {
   WS_PROTOCOL_MIN_REVISION,
   type AuthSessionId,
   type ComputerEvent,
+  type ServerUpdateSettingsInput,
   type WsBootstrapNegotiateResult,
 } from "@synara/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -43,6 +45,7 @@ import {
 } from "./auth/Services/SessionCredentialService";
 import { ServerConfig } from "./config";
 import { makeBoundedNodeHttpServer, MAX_WEBSOCKET_MESSAGE_BYTES } from "./nodeHttpServer";
+import { ServerSettingsService } from "./serverSettings";
 import { SqlitePersistenceMemory } from "./persistence/Layers/Sqlite";
 import { makeWebsocketNegotiationRouteLayer, makeWebsocketRpcRouteLayer } from "./wsRpc";
 import {
@@ -67,6 +70,7 @@ import {
   wsRequestAdmissionMiddlewareLayer,
 } from "./wsRequestAdmission";
 import { makeCurrentWsFeatureCompatibilitySearchParams } from "./wsCompatibility";
+import { updateWsServerSettings } from "./wsOwnerAuthorization";
 import { bufferLiveUiStream } from "./wsStreamBackpressure";
 import { makeCursorSafeSnapshotLiveStream } from "./wsSnapshotLiveStream";
 import { ComputerEventInterests } from "./computer/computerEventInterests";
@@ -115,6 +119,7 @@ const PingRpcGroup = RpcGroup.make(
   WsGitRunStackedActionRpc,
   BudgetStreamRpc,
   WsServerDesktopUpdateStatusRpc,
+  WsServerUpdateSettingsRpc,
   ConnectionIdentityRpc,
   NativeStateRpc,
 ).middleware(WsRequestAdmissionMiddleware);
@@ -342,6 +347,7 @@ async function startTestServer(
   const budgetRelease = await Effect.runPromise(Deferred.make<void>());
   const handlerLayer = PingRpcGroup.toLayer(
     Effect.gen(function* () {
+      const settings = yield* ServerSettingsService;
       const runGitAction = yield* makeGitActionRunner((input, publish) =>
         Effect.gen(function* () {
           observedGitAction.started++;
@@ -368,6 +374,10 @@ async function startTestServer(
       return {
         [WS_METHODS.serverDesktopUpdateStatus]: () =>
           makeDesktopUpdateRpcHandlers(Effect.succeed(false)).status,
+        [WS_METHODS.serverUpdateSettings]: (input: ServerUpdateSettingsInput) =>
+          updateWsServerSettings(input, settings.updateSettingsView).pipe(
+            Effect.mapError((error) => new WsRpcError({ message: error.message })),
+          ),
         "test.connection-identity": (_, context) =>
           Effect.gen(function* () {
             const principal = yield* CurrentManagedAttachmentPrincipal;
@@ -469,7 +479,7 @@ async function startTestServer(
           ),
       };
     }),
-  );
+  ).pipe(Layer.provide(ServerSettingsService.layerTest()));
   const connectionSessions = await Effect.runPromise(makeWsConnectionSessions);
   const observedConnectionSessionKeys: string[] = [];
   const rpcHttpEffectSource = Effect.gen(function* () {
@@ -1425,6 +1435,75 @@ describe("websocketRpcRouteLayer connection lifecycle", () => {
       await server.close();
     }
   });
+
+  it.each(["local", "remote"] as const)(
+    "reserves machine account changes for authenticated owners over %s sockets",
+    async (accessOrigin) => {
+      const server = await startTestServer();
+      let requestId = 700;
+      const update = (socket: WebSocket, payload: ServerUpdateSettingsInput) => {
+        const id = String(requestId++);
+        const exit = waitForRpcExit(socket, id);
+        socket.send(
+          JSON.stringify({
+            _tag: "Request",
+            id,
+            tag: WS_METHODS.serverUpdateSettings,
+            payload,
+            headers: [[WS_CONNECTION_SESSION_HEADER, "owner:forged"]],
+          }),
+        );
+        return exit;
+      };
+      const account = { id: "work", label: "Work", homePath: "", shadowHomePath: "" };
+      const accountChanges: ServerUpdateSettingsInput[] = [
+        { providerInstances: { codex_work: { driver: "codex" } } },
+        { providerInstanceChanges: { codex_side: { before: null, after: { driver: "codex" } } } },
+        { codexAccountChanges: [{ accountId: account.id, before: null, after: account }] },
+        { providers: { codex: { accounts: [account] } } },
+        { providers: { codex: { selectedAccountId: account.id } } },
+        { providers: { codex: { homePath: "" } } },
+        { providers: { claudeAgent: { homePath: "" } } },
+        { providers: { cursor: { apiEndpoint: "" } } },
+        { providers: { opencode: { serverUrl: "" } } },
+        { providers: { opencode: { serverPassword: "" } } },
+        { providers: { pi: { agentDir: "" } } },
+        { providers: { omp: { agentDir: "" } } },
+        { legacyProviders: { codex: { accounts: [account] } } },
+        { legacyProviderInstances: { codex_old: { driver: "codex" } } },
+      ];
+
+      try {
+        for (const role of ["client", "owner"] as const) {
+          const issued = await Effect.runPromise(server.sessions.issue({ role, accessOrigin }));
+          const { socket } = await connectExistingSession(server, issued.sessionId);
+          expect(
+            await update(socket, {
+              enableAssistantStreaming: false,
+              providers: { claudeAgent: { enableArtifacts: true } },
+            }),
+          ).toMatchObject({
+            exit: { _tag: "Success", value: { enableAssistantStreaming: false } },
+          });
+          for (const change of accountChanges) {
+            const response = await update(socket, change);
+            if (role === "owner") {
+              expect(response).toMatchObject({ exit: { _tag: "Success" } });
+            } else {
+              expect(response).toMatchObject({ exit: { _tag: "Failure" } });
+              expect(JSON.stringify(response.exit)).toContain(
+                "Owner authorization is required for this operation.",
+              );
+            }
+          }
+          socket.close();
+          await waitForClose(socket);
+        }
+      } finally {
+        await server.close();
+      }
+    },
+  );
 
   it("keeps remote identity and native-method restrictions bound to the upgraded socket", async () => {
     const server = await startTestServer();
