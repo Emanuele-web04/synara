@@ -48,10 +48,9 @@ export function clearThreadDetailResumeCursor(threadId: ThreadId): void {
 }
 
 /**
- * Drops every cursor whose thread is not in the surviving set. Full-sync
- * projections use this: they prune detail slices down to the threads the
- * snapshot reports, and any cursor for a pruned thread would vouch for detail
- * that no longer exists.
+ * Drops every cursor whose thread is not in the surviving set. Shell
+ * projections choose that set before pruning detail slices so no cursor can
+ * vouch for detail that no longer exists.
  */
 export function retainThreadDetailResumeCursors(threadIds: ReadonlySet<ThreadId>): void {
   for (const threadId of resumeCursorByThreadId.keys()) {

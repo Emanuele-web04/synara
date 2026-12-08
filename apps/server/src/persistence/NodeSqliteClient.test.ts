@@ -7,6 +7,31 @@ import * as SqliteClient from "./NodeSqliteClient.ts";
 const layer = it.layer(SqliteClient.layerMemory());
 
 layer("NodeSqliteClient", (it) => {
+  it.effect("preserves the statement error after SQLite automatically rolls back", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE TABLE rollback_entries(id INTEGER PRIMARY KEY ON CONFLICT ROLLBACK)`;
+      yield* sql`INSERT INTO rollback_entries(id) VALUES (1)`;
+
+      const error = yield* sql
+        .withTransaction(sql`INSERT INTO rollback_entries(id) VALUES (1)`)
+        .pipe(Effect.flip);
+      assert.match(String(error.cause), /UNIQUE constraint failed/i);
+
+      yield* sql.withTransaction(sql`INSERT INTO rollback_entries(id) VALUES (2)`);
+      const rows = yield* sql`SELECT id FROM rollback_entries ORDER BY id`;
+      assert.deepStrictEqual(rows, [{ id: 1 }, { id: 2 }]);
+    }),
+  );
+
+  it.effect("still reports an explicit unprepared rollback outside a transaction", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const error = yield* sql`ROLLBACK`.unprepared.pipe(Effect.flip);
+      assert.match(String(error.cause), /no transaction is active/i);
+    }),
+  );
+
   it.effect("runs prepared queries and returns positional values", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
