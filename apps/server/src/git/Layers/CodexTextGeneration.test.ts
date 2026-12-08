@@ -2211,7 +2211,7 @@ for (const closesSpawnScope of [false, true]) {
             markers.readyMarkerPath,
           ],
           { detached: true, killSignal: "SIGKILL", stdin: "ignore", extendEnv: false, env: {} },
-        );
+        ).pipe(Effect.orDie);
         return yield* collectCodexChildResult({
           timing: codexTimeoutTestTiming,
           binaryPath: process.execPath,
