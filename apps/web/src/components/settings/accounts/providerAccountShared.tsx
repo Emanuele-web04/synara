@@ -6,6 +6,7 @@
 // Exports: useProviderAccountSignIn, providerInstanceUpdater, DefaultAccountBadge,
 //          ACCOUNT_STATUS_PILL_CLASS_NAME, ACCOUNT_STATUS_DOT_CLASS_NAME
 
+import type { ProviderAccountsSnapshot } from "@synara/contracts";
 import {
   lazy,
   Suspense,
@@ -26,6 +27,10 @@ import { useTranslation } from "~/i18n";
 import type { ProviderAccountStatusTone } from "~/lib/providerSetupStatus";
 
 import { toastManager } from "../../ui/toast";
+import {
+  ManagedAccountConnectDialog,
+  type ManagedAccountConnectRequest,
+} from "./ManagedAccountConnectDialog";
 
 const ProviderSignInDialog = lazy(() => import("./ProviderSignInDialog"));
 
@@ -81,6 +86,30 @@ export type ProviderSignInAccount = Pick<
 > &
   Partial<ProviderInstanceOption>;
 
+export function managedAccountSignInRequest(
+  account: ProviderSignInAccount,
+  provider: ProviderAccountsSnapshot["providers"][number] | undefined,
+): ManagedAccountConnectRequest | undefined {
+  const managed = provider?.accounts.find((entry) => entry.instanceId === account.instanceId);
+  if (
+    !provider ||
+    !managed?.instanceId ||
+    managed.ordinal === 0 ||
+    (provider.capabilities.agent.oauth === "unsupported" &&
+      provider.capabilities.agent.apiKey === "unsupported")
+  ) {
+    return undefined;
+  }
+  return {
+    provider: provider.provider,
+    ordinal: managed.ordinal,
+    instanceId: managed.instanceId,
+    label: managed.displayName ?? account.label,
+    capabilities: provider.capabilities,
+    method: managed.agent?.authMethod,
+  };
+}
+
 /**
  * Starts an account's sign-in once its pending settings are saved, and owns the sign-in
  * dialog. Render `signInDialog` wherever the caller lays out its content.
@@ -95,13 +124,17 @@ export function useProviderAccountSignIn(
   },
 ): {
   /** Resolves true once the sign-in dialog is open, false when it could not start. */
-  startSignIn: (account: ProviderSignInAccount) => Promise<boolean>;
+  startSignIn: (
+    account: ProviderSignInAccount,
+    managed?: ManagedAccountConnectRequest,
+  ) => Promise<boolean>;
   startingSignIn: boolean;
   signInDialog: ReactNode;
 } {
   const { t } = useTranslation();
 
   const [signInAccount, setSignInAccount] = useState<ProviderSignInAccount | null>(null);
+  const [managedSignIn, setManagedSignIn] = useState<ManagedAccountConnectRequest | null>(null);
   const onClosedRef = useRef(options?.onClosed);
   useLayoutEffect(() => {
     onClosedRef.current = options?.onClosed;
@@ -115,8 +148,15 @@ export function useProviderAccountSignIn(
       mountedRef.current = false;
     };
   }, []);
-  const startSignIn = async (account: ProviderSignInAccount) => {
+  const startSignIn = async (
+    account: ProviderSignInAccount,
+    managed?: ManagedAccountConnectRequest,
+  ) => {
     if (signInPendingRef.current) return false;
+    if (managed) {
+      if (mountedRef.current) setManagedSignIn(managed);
+      return mountedRef.current;
+    }
     signInPendingRef.current = true;
     setStartingSignIn(true);
     // `.finally` instead of try/finally: React Compiler skips hooks that use it.
@@ -142,7 +182,15 @@ export function useProviderAccountSignIn(
     });
   };
 
-  const signInDialog = signInAccount ? (
+  const signInDialog = managedSignIn ? (
+    <ManagedAccountConnectDialog
+      request={managedSignIn}
+      onClose={() => {
+        setManagedSignIn(null);
+        onClosedRef.current?.();
+      }}
+    />
+  ) : signInAccount ? (
     <Suspense
       fallback={<p className="text-ui-sm text-muted-foreground">{t("settings:openingSignIn")}</p>}
     >

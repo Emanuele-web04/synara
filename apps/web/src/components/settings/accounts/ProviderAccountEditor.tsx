@@ -8,6 +8,7 @@ import {
   PROVIDER_DISPLAY_NAMES,
   type ProviderInstanceConfig,
   type ProviderInstanceConfigMap,
+  type ProviderAccountsSnapshot,
   type ServerProviderStatus,
   type ServerProviderUsageSnapshot,
 } from "@synara/contracts";
@@ -48,6 +49,7 @@ import {
   ACCOUNT_STATUS_DOT_CLASS_NAME,
   ACCOUNT_STATUS_PILL_CLASS_NAME,
   DefaultAccountBadge,
+  managedAccountSignInRequest,
   providerInstanceUpdater,
   useProviderAccountSignIn,
 } from "./providerAccountShared";
@@ -61,6 +63,7 @@ export function ProviderAccountEditor(props: {
   providerStatusByInstance: ReadonlyMap<string, ServerProviderStatus>;
   /** Usage snapshots by account, fetched once for the whole Accounts page. */
   usageByInstance: ReadonlyMap<string, ServerProviderUsageSnapshot>;
+  managedAccounts?: ProviderAccountsSnapshot["providers"][number] | undefined;
   settings: AppSettings;
   updateSettings: (patch: Partial<AppSettings>) => void;
   updateSettingsAndWait: (patch: Partial<AppSettings>) => Promise<void>;
@@ -117,6 +120,8 @@ export function ProviderAccountEditor(props: {
     const instanceId = String(account.instanceId);
     const manageable = manageableById.get(instanceId) ?? null;
     const explicit = props.settings.providerInstances[instanceId];
+    const isManaged = Boolean(explicit?.managedAccount);
+    const managedSignIn = managedAccountSignInRequest(account, props.managedAccounts);
     const legacyCodexAccountId = manageable?.legacyCodexAccountId ?? null;
     const liveStatus = props.providerStatusByInstance.get(instanceId);
     const status = providerAccountStatusSummary(
@@ -182,9 +187,14 @@ export function ProviderAccountEditor(props: {
             type="button"
             size="xs"
             variant="outline"
-            disabled={!account.enabled || liveStatus?.available === false || startingSignIn}
+            disabled={
+              startingSignIn ||
+              (isManaged
+                ? managedSignIn === undefined
+                : !account.enabled || liveStatus?.available === false)
+            }
             aria-label={t("settings:signInTo2", { value0: account.label })}
-            onClick={() => void startSignIn(account)}
+            onClick={() => void startSignIn(account, managedSignIn)}
           >
             {startingSignIn ? (
               <Loader2Icon className="size-3.5 animate-spin" />
@@ -193,7 +203,7 @@ export function ProviderAccountEditor(props: {
             )}
             {t("chat:providerModelPicker_signIn")}
           </Button>
-          {account.isDefault ? (
+          {isManaged ? null : account.isDefault ? (
             defaultIsCustomized ? (
               <SettingResetButton
                 label={t("settings:account", { value0: account.label })}
@@ -224,93 +234,97 @@ export function ProviderAccountEditor(props: {
           </div>
         ) : null}
 
-        <ProviderAccountEditorSection title={t("settings:identity")}>
-          <div className="space-y-3">
-            <div className="space-y-1">
-              <label
-                htmlFor={`provider-instance-${instanceId}-label`}
-                className="block text-ui-sm font-medium text-foreground"
-              >
-                {t("common:edit_displayName")}
-              </label>
-              <DebouncedSettingTextInput
-                id={`provider-instance-${instanceId}-label`}
-                size="sm"
-                variant="soft"
-                value={
-                  account.isDefault
-                    ? (explicit?.displayName ?? "")
-                    : (manageable?.instance.displayName ?? "")
-                }
-                onCommit={(displayName) =>
-                  updateInstance(instanceId, { displayName }, legacyCodexAccountId)
-                }
-                placeholder={account.isDefault ? providerLabel : t("common:work")}
-                spellCheck={false}
-              />
-            </div>
-            <div className="space-y-1">
-              <span className="block text-ui-sm font-medium text-foreground">
-                {t("settings:accentColor")}
-              </span>
-              <div className="flex min-h-7 items-center">
-                <ProviderAccentColorControl
-                  value={account.accentColor}
-                  accountLabel={account.label}
-                  onChange={(accentColor) =>
-                    updateInstance(instanceId, { accentColor: accentColor ?? null })
-                  }
-                />
+        {isManaged ? null : (
+          <>
+            <ProviderAccountEditorSection title={t("settings:identity")}>
+              <div className="space-y-3">
+                <div className="space-y-1">
+                  <label
+                    htmlFor={`provider-instance-${instanceId}-label`}
+                    className="block text-ui-sm font-medium text-foreground"
+                  >
+                    {t("common:edit_displayName")}
+                  </label>
+                  <DebouncedSettingTextInput
+                    id={`provider-instance-${instanceId}-label`}
+                    size="sm"
+                    variant="soft"
+                    value={
+                      account.isDefault
+                        ? (explicit?.displayName ?? "")
+                        : (manageable?.instance.displayName ?? "")
+                    }
+                    onCommit={(displayName) =>
+                      updateInstance(instanceId, { displayName }, legacyCodexAccountId)
+                    }
+                    placeholder={account.isDefault ? providerLabel : t("common:work")}
+                    spellCheck={false}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <span className="block text-ui-sm font-medium text-foreground">
+                    {t("settings:accentColor")}
+                  </span>
+                  <div className="flex min-h-7 items-center">
+                    <ProviderAccentColorControl
+                      value={account.accentColor}
+                      accountLabel={account.label}
+                      onChange={(accentColor) =>
+                        updateInstance(instanceId, { accentColor: accentColor ?? null })
+                      }
+                    />
+                  </div>
+                </div>
               </div>
-            </div>
-          </div>
-        </ProviderAccountEditorSection>
+            </ProviderAccountEditorSection>
 
-        <ProviderAccountEditorSection title={t("settings:runtime")}>
-          {account.isDefault ? (
-            <div className="space-y-3">
-              {props.config.fields.filter(isDefaultAccountIdentityField).map((field) => (
-                <ProviderInstallFieldControl
-                  key={field.settingsKey}
-                  field={field}
-                  settings={props.settings}
-                  updateSettings={props.updateSettings}
-                />
-              ))}
-              <span className="block text-ui-sm text-muted-foreground">
-                {t("settings:accounts_providerOptionsInProviders", { value0: providerLabel })}
-              </span>
-              {provider === "codex" && props.settings.codexAccounts.length > 0 ? (
-                <CodexDefaultAccountControl
-                  settings={props.settings}
-                  updateSettings={props.updateSettings}
+            <ProviderAccountEditorSection title={t("settings:runtime")}>
+              {account.isDefault ? (
+                <div className="space-y-3">
+                  {props.config.fields.filter(isDefaultAccountIdentityField).map((field) => (
+                    <ProviderInstallFieldControl
+                      key={field.settingsKey}
+                      field={field}
+                      settings={props.settings}
+                      updateSettings={props.updateSettings}
+                    />
+                  ))}
+                  <span className="block text-ui-sm text-muted-foreground">
+                    {t("settings:accounts_providerOptionsInProviders", { value0: providerLabel })}
+                  </span>
+                  {provider === "codex" && props.settings.codexAccounts.length > 0 ? (
+                    <CodexDefaultAccountControl
+                      settings={props.settings}
+                      updateSettings={props.updateSettings}
+                    />
+                  ) : null}
+                </div>
+              ) : manageable ? (
+                <ProviderAccountRuntimeFields
+                  config={props.config}
+                  entry={manageable}
+                  cliCommand={cliCommand}
+                  cliCommandConflicts={(terminalCommandCounts.get(cliCommand) ?? 0) > 1}
+                  updateInstance={updateInstance}
                 />
               ) : null}
-            </div>
-          ) : manageable ? (
-            <ProviderAccountRuntimeFields
-              config={props.config}
-              entry={manageable}
-              cliCommand={cliCommand}
-              cliCommandConflicts={(terminalCommandCounts.get(cliCommand) ?? 0) > 1}
-              updateInstance={updateInstance}
-            />
-          ) : null}
-        </ProviderAccountEditorSection>
+            </ProviderAccountEditorSection>
 
-        {/* A migrated Codex account is routed by its saved identity; an environment of
+            {/* A migrated Codex account is routed by its saved identity; an environment of
             its own would make the server drop that route, so none is offered. */}
-        {legacyCodexAccountId === null ? (
-          <ProviderAccountEditorSection title={t("chat:general_environmentPanel")}>
-            <ProviderInstanceEnvironmentEditor
-              instanceId={instanceId}
-              environment={
-                account.isDefault ? explicit?.environment : manageable?.instance.environment
-              }
-              onChange={(environment) => updateInstance(instanceId, { environment })}
-            />
-          </ProviderAccountEditorSection>
-        ) : null}
+            {legacyCodexAccountId === null ? (
+              <ProviderAccountEditorSection title={t("chat:general_environmentPanel")}>
+                <ProviderInstanceEnvironmentEditor
+                  instanceId={instanceId}
+                  environment={
+                    account.isDefault ? explicit?.environment : manageable?.instance.environment
+                  }
+                  onChange={(environment) => updateInstance(instanceId, { environment })}
+                />
+              </ProviderAccountEditorSection>
+            ) : null}
+          </>
+        )}
       </div>
     );
   };

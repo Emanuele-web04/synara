@@ -1562,6 +1562,24 @@ describe("provider instance configuration", () => {
 });
 
 describe("resolveSelectableProviderInstanceId", () => {
+  it("keeps a hidden managed instance out of new selections without replacing its saved preference", () => {
+    const hidden = AppSettingsSchema.makeUnsafe({
+      defaultProvider: "codex",
+      defaultProviderInstanceId: "managed-codex-2",
+      providerInstances: {
+        "managed-codex-2": {
+          driver: "codex",
+          displayName: "Team account",
+          enabled: true,
+          managedAccount: { ordinal: 2, createdAt: "2026-01-02T00:00:00.000Z", hidden: true },
+        },
+      },
+    });
+    expect(resolveSelectableProviderInstanceId(hidden, "codex", "managed-codex-2")).toBe("codex");
+    expect(resolveNewChatDefault(hidden).defaultProviderInstanceId).toBeNull();
+    expect(hidden.defaultProviderInstanceId).toBe("managed-codex-2");
+  });
+
   it("uses the selected Codex account when only the provider is requested", () => {
     const settings = {
       codexAccounts: [

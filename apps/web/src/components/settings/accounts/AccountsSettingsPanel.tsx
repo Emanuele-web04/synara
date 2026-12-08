@@ -18,6 +18,7 @@ import {
 import { useProviderStatusesForLocalConfig } from "~/hooks/useProviderStatusesForLocalConfig";
 import { useTranslation } from "~/i18n";
 import { ChevronLeftIcon } from "~/lib/icons";
+import { providerAccountsSnapshotQueryOptions } from "~/lib/providerAccountsReactQuery";
 import { isProviderListedOnAccounts, isProviderOnAccountsPage } from "~/lib/providerAccountSummary";
 import { providerStatusesByInstance } from "~/lib/providerAvailability";
 import { serverAllProviderUsageQueryOptions } from "~/lib/serverReactQuery";
@@ -51,6 +52,11 @@ export function AccountsSettingsPanel({
   const statusByInstance = useMemo(() => providerStatusesByInstance(statuses), [statuses]);
   // One usage fetch for the whole page; nothing is fetched while the page is closed.
   const usageQuery = useQuery(serverAllProviderUsageQueryOptions({ enabled: active }));
+  const managedAccountsQuery = useQuery(providerAccountsSnapshotQueryOptions(active));
+  const managedAccounts =
+    managedAccountsQuery.isSuccess && !managedAccountsQuery.isFetching
+      ? managedAccountsQuery.data
+      : null;
   const usageByInstance = useMemo(
     () =>
       new Map<string, ServerProviderUsageSnapshot>(
@@ -69,8 +75,14 @@ export function AccountsSettingsPanel({
   );
 
   if (accountId !== null) {
+    const hidden = managedAccounts?.providers?.some((entry) =>
+      entry.hiddenAccounts?.some((account) => account.instanceId === accountId),
+    );
     const account = getProviderInstanceOptions(settings).find(
-      (option) => String(option.instanceId) === accountId,
+      (option) =>
+        !hidden &&
+        !settings.providerInstances[option.instanceId]?.managedAccount?.hidden &&
+        String(option.instanceId) === accountId,
     );
     const config = account
       ? enabledConfigs.find((entry) => entry.provider === account.provider)
@@ -103,6 +115,9 @@ export function AccountsSettingsPanel({
             config={config}
             providerStatusByInstance={statusByInstance}
             usageByInstance={usageByInstance}
+            managedAccounts={managedAccounts?.providers?.find(
+              (entry) => entry.provider === account.provider,
+            )}
             settings={settings}
             updateSettings={updateSettings}
             updateSettingsAndWait={updateSettingsAndWait}
@@ -121,7 +136,12 @@ export function AccountsSettingsPanel({
 
   const accounts = getProviderInstanceOptions(settings);
   const isListed = (provider: (typeof enabledConfigs)[number]["provider"]) =>
-    isProviderListedOnAccounts(provider, statusByInstance, accounts);
+    isProviderListedOnAccounts(provider, statusByInstance, accounts) ||
+    managedAccounts?.providers?.some(
+      (entry) =>
+        entry.provider === provider &&
+        entry.hiddenAccounts?.some((account) => account.instanceId && account.displayName),
+    );
   const listedConfigs = enabledConfigs.filter((config) => isListed(config.provider));
   const notInstalled = enabledConfigs.filter((config) => !isListed(config.provider));
 
@@ -133,6 +153,9 @@ export function AccountsSettingsPanel({
           provider={config.provider}
           providerStatusByInstance={statusByInstance}
           usageByInstance={usageByInstance}
+          managedAccounts={managedAccounts?.providers?.find(
+            (entry) => entry.provider === config.provider,
+          )}
           settings={settings}
           updateSettings={updateSettings}
           updateSettingsAndWait={updateSettingsAndWait}

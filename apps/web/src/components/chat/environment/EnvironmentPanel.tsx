@@ -66,6 +66,8 @@ import {
 } from "./EnvironmentSidechatsSection";
 import { EnvironmentNotesSection } from "./EnvironmentNotesSection";
 import { EnvironmentBackgroundTasksSection } from "./EnvironmentBackgroundTasksSection";
+import { EnvironmentAccountSection } from "./EnvironmentAccountSection";
+import { countBackgroundTasks } from "../backgroundTaskRow.logic";
 import { EnvironmentDelegatedThreadsSection } from "./EnvironmentDelegatedThreadsSection";
 import { EnvironmentSubagentsSection } from "./EnvironmentSubagentsSection";
 import { useThreadBackgroundTasks } from "../useThreadBackgroundTasks";
@@ -118,6 +120,7 @@ export interface EnvironmentPanelProps {
   keybindings: ResolvedKeybindingsConfig;
   availableEditors: ReadonlyArray<EditorId>;
   activeThreadId: ThreadId | null;
+  canRenewAccount?: boolean | undefined;
   /** Active provider for the usage row (same chip the header shows). */
   activeProvider: ProviderKind;
   /**
@@ -258,6 +261,7 @@ export function EnvironmentPanel({
   keybindings,
   availableEditors,
   activeThreadId,
+  canRenewAccount = false,
   activeProvider,
   activeProviderInstanceId,
   rateLimitStatus,
@@ -519,6 +523,14 @@ export function EnvironmentPanel({
             openRightDockPane(activeThreadId, { kind: "backgroundTasks" });
             onClose();
           }}
+        />
+      ) : null}
+
+      {activeThreadId ? (
+        <EnvironmentAccountSection
+          key={activeThreadId}
+          threadId={activeThreadId}
+          enabled={open && canRenewAccount && countBackgroundTasks(backgroundTasks).running === 0}
         />
       ) : null}
 

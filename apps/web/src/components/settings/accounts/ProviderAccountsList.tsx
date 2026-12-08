@@ -6,6 +6,8 @@
 
 import {
   PROVIDER_DISPLAY_NAMES,
+  type ProviderAccountView,
+  type ProviderAccountsSnapshot,
   type ProviderInstanceConfig,
   type ProviderInstanceConfigMap,
   type ProviderInstanceId,
@@ -14,6 +16,7 @@ import {
   type ServerProviderUsageSnapshot,
 } from "@synara/contracts";
 import { providerImportedDirectoryConfig } from "@synara/shared/providerInstances";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import {
@@ -24,6 +27,8 @@ import {
 import { resolveProviderUsageSummary } from "~/hooks/useProviderUsageSummary";
 import { t, useTranslation } from "~/i18n";
 import { ChevronRightIcon, FolderOpenIcon, PlusIcon } from "~/lib/icons";
+import { controlAccountScope } from "~/lib/hosts/controlQueryScope";
+import { providerAccountsQueryKeys } from "~/lib/providerAccountsReactQuery";
 import { providerAccountIdentityLabel } from "~/lib/providerInstancePresentation";
 import {
   type ProviderAccountStatusSummary,
@@ -32,6 +37,7 @@ import {
 } from "~/lib/providerSetupStatus";
 import { deriveProviderUsageDisplayRows } from "~/lib/providerUsageDisplay";
 import { rateLimitWindowDisplayLabel } from "~/lib/rateLimits";
+import { serverQueryKeys } from "~/lib/serverReactQuery";
 import { cn } from "~/lib/utils";
 import { ensureNativeApi } from "~/nativeApi";
 import { providerAccountAnchorId, providerAccountsSectionId } from "~/settingsNavigation";
@@ -59,6 +65,7 @@ import {
 import {
   ACCOUNT_STATUS_DOT_CLASS_NAME,
   DefaultAccountBadge,
+  managedAccountSignInRequest,
   providerInstanceUpdater,
   useProviderAccountSignIn,
 } from "./providerAccountShared";
@@ -105,6 +112,7 @@ export function ProviderAccountsList(props: {
   providerStatusByInstance: ReadonlyMap<string, ServerProviderStatus>;
   /** Usage snapshots by account, fetched once for the whole Accounts page. */
   usageByInstance: ReadonlyMap<string, ServerProviderUsageSnapshot>;
+  managedAccounts?: ProviderAccountsSnapshot["providers"][number] | undefined;
   settings: AppSettings;
   updateSettings: (patch: Partial<AppSettings>) => void;
   updateSettingsAndWait: (patch: Partial<AppSettings>) => Promise<void>;
@@ -116,9 +124,45 @@ export function ProviderAccountsList(props: {
   const provider = props.provider;
   const providerLabel = PROVIDER_DISPLAY_NAMES[provider];
   const allAccounts = getProviderInstanceOptions(props.settings);
+  const hiddenAccounts = props.managedAccounts?.hiddenAccounts ?? [];
+  const hiddenInstanceIds = new Set(hiddenAccounts.map((account) => account.instanceId));
   // Default first, then the provider's other accounts by name.
-  const accounts = allAccounts.filter((account) => account.provider === provider);
+  const accounts = allAccounts.filter(
+    (account) =>
+      account.provider === provider &&
+      !hiddenInstanceIds.has(account.instanceId) &&
+      !props.settings.providerInstances[account.instanceId]?.managedAccount?.hidden,
+  );
   const [addDialogOpen, setAddDialogOpen] = useState(false);
+  const queryClient = useQueryClient();
+  const restoreAccount = useMutation({
+    mutationFn: async (account: ProviderAccountView) => {
+      const api = ensureNativeApi().providerAccounts;
+      const scope = controlAccountScope();
+      const snapshot = await api.getSnapshot();
+      const stillHidden = snapshot.providers
+        .find((entry) => entry.provider === account.provider)
+        ?.hiddenAccounts?.some(
+          (entry) => entry.ordinal === account.ordinal && entry.instanceId === account.instanceId,
+        );
+      if (!stillHidden || controlAccountScope() !== scope) {
+        throw new Error(t("The account changed. Refresh before restoring it."));
+      }
+      await api.hide({ provider: account.provider, ordinal: account.ordinal, hidden: false });
+    },
+    onSettled: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: providerAccountsQueryKeys.snapshot }),
+        queryClient.invalidateQueries({ queryKey: serverQueryKeys.settings() }),
+      ]);
+    },
+    onError: (error) =>
+      toastManager.add({
+        type: "error",
+        title: t("Could not restore account"),
+        description: error.message,
+      }),
+  });
   const { startSignIn, startingSignIn, signInDialog } = useProviderAccountSignIn(
     props.updateSettingsAndWait,
   );
@@ -202,6 +246,8 @@ export function ProviderAccountsList(props: {
 
   const renderListRow = (account: ProviderInstanceOption) => {
     const instanceId = String(account.instanceId);
+    const isManaged = Boolean(props.settings.providerInstances[instanceId]?.managedAccount);
+    const managedSignIn = managedAccountSignInRequest(account, props.managedAccounts);
     const liveStatus = props.providerStatusByInstance.get(instanceId);
     const usageSnapshot = props.usageByInstance.get(instanceId);
     const status = providerAccountStatusSummary(
@@ -211,10 +257,11 @@ export function ProviderAccountsList(props: {
     const identity = providerAccountIdentityLabel(liveStatus);
     const planName =
       usageSnapshot && (usageSnapshot.status ?? "ok") === "ok" ? usageSnapshot.planName : undefined;
-    const needsSignIn = providerAccountNeedsSignIn({
-      status: liveStatus,
-      enabled: account.enabled,
-    });
+    const needsSignIn = isManaged
+      ? managedSignIn !== undefined &&
+        props.managedAccounts?.accounts.find((entry) => entry.instanceId === instanceId)?.agent
+          ?.state !== "connected"
+      : providerAccountNeedsSignIn({ status: liveStatus, enabled: account.enabled });
     return (
       <div
         key={instanceId}
@@ -253,18 +300,20 @@ export function ProviderAccountsList(props: {
                   variant="outline"
                   disabled={startingSignIn}
                   aria-label={t("settings:signInTo2", { value0: account.label })}
-                  onClick={() => void startSignIn(account)}
+                  onClick={() => void startSignIn(account, managedSignIn)}
                 >
                   {t("chat:providerModelPicker_signIn")}
                 </Button>
               ) : null}
-              <Switch
-                checked={account.enabled}
-                onCheckedChange={(enabled) =>
-                  updateInstance(account.instanceId, { enabled: Boolean(enabled) })
-                }
-                aria-label={t("workspace:enable", { value0: account.label })}
-              />
+              {!isManaged ? (
+                <Switch
+                  checked={account.enabled}
+                  onCheckedChange={(enabled) =>
+                    updateInstance(account.instanceId, { enabled: Boolean(enabled) })
+                  }
+                  aria-label={t("workspace:enable", { value0: account.label })}
+                />
+              ) : null}
               <IconButton
                 label={t("settings:accounts_openAccount", { value0: account.label })}
                 onClick={() => props.onOpenAccount(instanceId)}
@@ -316,6 +365,29 @@ export function ProviderAccountsList(props: {
         className={cn(SETTINGS_CARD_CLASS_NAME, SETTINGS_STACKED_ROWS_DIVIDER_CLASS_NAME)}
       >
         {accounts.map(renderListRow)}
+        {hiddenAccounts.map((account) =>
+          account.instanceId && account.displayName ? (
+            <div key={account.instanceId} role="listitem">
+              <SettingsListRow
+                leading={<ProviderAccountAvatar provider={provider} />}
+                title={account.displayName}
+                description={t("Hidden")}
+                actions={
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    aria-label={`Restore ${account.displayName}`}
+                    disabled={restoreAccount.isPending}
+                    onClick={() => restoreAccount.mutate(account)}
+                  >
+                    {t("Restore")}
+                  </Button>
+                }
+              />
+            </div>
+          ) : null,
+        )}
       </div>
 
       {signInDialog}

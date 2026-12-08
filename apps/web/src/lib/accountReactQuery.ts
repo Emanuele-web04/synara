@@ -15,6 +15,7 @@ import type { AccountStatus, UsageSummary } from "@synara/contracts";
 import { hashKey, queryOptions, type QueryClient } from "@tanstack/react-query";
 import { ensureNativeApi } from "~/nativeApi";
 import { runAccountBillingOperation } from "./accountBilling";
+import { providerAccountsQueryKeys } from "./providerAccountsReactQuery";
 
 export const accountQueryKeys = {
   all: ["account"] as const,
@@ -138,6 +139,7 @@ export function removeAccountScopedQueries(queryClient: QueryClient): void {
   const filter = {
     predicate: (query: { queryKey: readonly unknown[] }) =>
       (query.queryKey[0] === "account" && query.queryKey[1] !== "status") ||
+      query.queryKey[0] === providerAccountsQueryKeys.all[0] ||
       query.queryKey[0] === remoteHostQueryKeys.all[0],
   };
   void queryClient.cancelQueries(filter);

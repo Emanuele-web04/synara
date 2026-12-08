@@ -236,6 +236,7 @@ import {
   hasLiveTurnTailWork,
   isLatestTurnSettled,
   isSessionAliveForSubagents,
+  isSessionOrLatestTurnStartingOrRunning,
   runningSessionActiveTurnId,
   type ActiveTaskListState,
 } from "../session-logic";
@@ -6309,6 +6310,15 @@ export default function ChatView({
     keybindings,
     availableEditors,
     activeThreadId: activeThread.id,
+    canRenewAccount:
+      isServerThread &&
+      !latestTurnLive &&
+      !activeThread.session?.activeTurnId &&
+      !isSessionOrLatestTurnStartingOrRunning(
+        activeThread.session?.orchestrationStatus,
+        activeLatestTurnState,
+      ) &&
+      optimisticUserMessages.length === 0,
     activeProvider: activeThread.session?.provider ?? activeThread.modelSelection.provider,
     activeProviderInstanceId: quotaInstanceId,
     rateLimitStatus: enabledRateLimitStatus,

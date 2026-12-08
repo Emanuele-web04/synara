@@ -9,6 +9,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { remoteHostQueryKeys } from "./hosts/queries";
 import { readWorkspaceSessions } from "./hosts/workspaceSessions";
+import { providerAccountsQueryKeys } from "./providerAccountsReactQuery";
 
 import {
   accountQueryKeys,
@@ -143,12 +144,14 @@ describe("watchAccountIdentityChanges", () => {
     queryClient.setQueryData(accountQueryKeys.usageSummary("user_a", utcOffsetMinutes), {
       lifetimeTokens: 42,
     });
+    queryClient.setQueryData(providerAccountsQueryKeys.snapshot, { providers: [] });
 
     queryClient.setQueryData<AccountStatus>(accountQueryKeys.status(), { state: "signed-out" });
 
     expect(
       queryClient.getQueryData(accountQueryKeys.usageSummary("user_a", utcOffsetMinutes)),
     ).toBeUndefined();
+    expect(queryClient.getQueryData(providerAccountsQueryKeys.snapshot)).toBeUndefined();
     unsubscribe();
   });
 

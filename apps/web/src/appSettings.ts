@@ -1136,7 +1136,7 @@ export function getProviderInstanceOptions(
       driver: raw.driver,
       label,
       ...(accentColor ? { accentColor } : {}),
-      enabled: raw.enabled !== false && config.enabled !== false,
+      enabled: raw.enabled !== false && config.enabled !== false && !raw.managedAccount?.hidden,
       isDefault,
       supported: true,
     });

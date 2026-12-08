@@ -2,12 +2,18 @@ import "../../../index.css";
 
 import {
   ThreadId,
+  type ProviderAccountView,
+  type ProviderAccountsBeginConnectInput,
+  type ProviderAccountsConnectStatus,
+  type ProviderAccountsRebindThreadInput,
+  type ProviderAccountsSnapshot,
   type ServerProviderStatus,
   type ServerProviderUsageSnapshot,
   type TerminalEvent,
   type TerminalOpenInput,
 } from "@synara/contracts";
 import { PROVIDER_DESCRIPTORS } from "@synara/shared/providerMetadata";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { page, userEvent } from "vitest/browser";
 import { beforeEach, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
@@ -17,9 +23,18 @@ const harness = vi.hoisted(() => ({
   statuses: [] as ServerProviderStatus[],
   usage: [] as ServerProviderUsageSnapshot[],
   refresh: vi.fn(),
-  invalidate: vi.fn(async () => {}),
   terminalListener: null as ((event: TerminalEvent) => void) | null,
   api: {
+    providerAccounts: {
+      getSnapshot: vi.fn<() => Promise<ProviderAccountsSnapshot>>(),
+      hide: vi.fn(async () => {}),
+      beginConnect:
+        vi.fn<(input: ProviderAccountsBeginConnectInput) => Promise<{ operationId: string }>>(),
+      getConnectStatus: vi.fn<() => Promise<ProviderAccountsConnectStatus>>(),
+      getThreadBinding: vi.fn(),
+      rebindThread: vi.fn(async (_input: ProviderAccountsRebindThreadInput) => {}),
+      setActive: vi.fn(async () => {}),
+    },
     terminal: {
       open: vi.fn(),
       write: vi.fn(async () => {}),
@@ -33,17 +48,30 @@ const harness = vi.hoisted(() => ({
 }));
 
 vi.mock("@tanstack/react-query", async (importOriginal) => {
-  const queryClient = { invalidateQueries: harness.invalidate };
+  const actual = await importOriginal<typeof import("@tanstack/react-query")>();
   return {
-    ...(await importOriginal<typeof import("@tanstack/react-query")>()),
-    useQueryClient: () => queryClient,
-    useQuery: (options: { queryKey?: readonly string[] }) => ({
-      data:
-        options.queryKey?.[1] === "allProviderUsage"
-          ? harness.usage
-          : { providers: harness.statuses, cwd: "/tmp" },
-      isPending: false,
-    }),
+    ...actual,
+    useQuery: (options: { queryKey?: readonly string[] }) => {
+      const managedAccounts = options.queryKey?.[0] === "provider-accounts";
+      const result = actual.useQuery(
+        managedAccounts
+          ? (options as Parameters<typeof actual.useQuery>[0])
+          : {
+              queryKey: ["fixture", ...(options.queryKey ?? [])],
+              queryFn: async () => null,
+              enabled: false,
+            },
+      );
+      return managedAccounts
+        ? result
+        : {
+            data:
+              options.queryKey?.[1] === "allProviderUsage"
+                ? harness.usage
+                : { providers: harness.statuses, cwd: "/tmp" },
+            isPending: false,
+          };
+    },
   };
 });
 vi.mock("~/lib/serverReactQuery", async (importOriginal) => ({
@@ -78,6 +106,7 @@ vi.mock("~/nativeApi", () => ({
 }));
 
 import { AppSettingsSchema, type AppSettings } from "~/appSettings";
+import { EnvironmentAccountSection } from "../../chat/environment/EnvironmentAccountSection";
 import TerminalViewport from "../../terminal/TerminalViewport";
 import { terminalRuntimeRegistry } from "../../terminal/terminalRuntimeRegistry";
 import { AccountsSettingsPanel } from "./AccountsSettingsPanel";
@@ -101,22 +130,36 @@ function AccountsHarness(harnessProps: {
   updateSettings: (patch: Partial<AppSettings>) => void;
   updateSettingsAndWait: (patch: Partial<AppSettings>) => Promise<void>;
   initialAccountId?: string | null;
+  showThreadRenewal?: boolean;
 }) {
   const [accountId, setAccountId] = useState<string | null>(harnessProps.initialAccountId ?? null);
+  const [queryClient] = useState(() => new QueryClient());
   return (
-    <AccountsSettingsPanel
-      active
-      settings={harnessProps.settings}
-      defaults={harnessProps.defaults}
-      updateSettings={harnessProps.updateSettings}
-      updateSettingsAndWait={harnessProps.updateSettingsAndWait}
-      accountId={accountId}
-      onOpenAccount={setAccountId}
-    />
+    <QueryClientProvider client={queryClient}>
+      <AccountsSettingsPanel
+        active
+        settings={harnessProps.settings}
+        defaults={harnessProps.defaults}
+        updateSettings={harnessProps.updateSettings}
+        updateSettingsAndWait={harnessProps.updateSettingsAndWait}
+        accountId={accountId}
+        onOpenAccount={setAccountId}
+      />
+      {harnessProps.showThreadRenewal ? (
+        <EnvironmentAccountSection threadId={ThreadId.makeUnsafe("managed-thread")} enabled />
+      ) : null}
+    </QueryClientProvider>
   );
 }
 
 beforeEach(() => {
+  harness.api.providerAccounts.getSnapshot.mockReset().mockResolvedValue({ providers: [] });
+  harness.api.providerAccounts.hide.mockReset().mockResolvedValue(undefined);
+  harness.api.providerAccounts.beginConnect.mockReset();
+  harness.api.providerAccounts.getConnectStatus.mockReset();
+  harness.api.providerAccounts.getThreadBinding.mockReset();
+  harness.api.providerAccounts.rebindThread.mockClear();
+  harness.api.providerAccounts.setActive.mockClear();
   harness.usage = [];
   harness.refresh.mockReset();
   harness.api.terminal.open.mockReset().mockImplementation(async (input: TerminalOpenInput) => ({
@@ -199,6 +242,147 @@ function codexAccountRow(name: string) {
     .element()
     .closest<HTMLElement>('[role="listitem"]')!;
 }
+
+const hiddenManagedAccount: ProviderAccountView = {
+  provider: "codex",
+  ordinal: 2,
+  instanceId: "managed-codex-2",
+  displayName: "Team account",
+  createdAt: "2026-01-02T00:00:00.000Z",
+  agent: { generation: 1, authMethod: "oauth", state: "connected" },
+};
+
+function managedSnapshot(hidden: boolean, generation = 1) {
+  const account = {
+    ...hiddenManagedAccount,
+    agent: { generation, authMethod: "oauth", state: "connected" },
+  } satisfies ProviderAccountView;
+  return {
+    providers: [
+      {
+        provider: "codex",
+        activeOrdinal: 0,
+        accounts: hidden ? [] : [account],
+        hiddenAccounts: hidden ? [account] : [],
+        capabilities: {
+          agent: { oauth: "supported", apiKey: "supported" },
+          app: { oauth: "unsupported", supportLevel: "unsupported" },
+        },
+      },
+    ],
+  } satisfies ProviderAccountsSnapshot;
+}
+
+function managedSettings(hidden: boolean): Partial<AppSettings> {
+  return {
+    defaultProviderInstanceId: "codex_work",
+    providerInstances: {
+      codex_work: { driver: "codex", displayName: "Work", enabled: true, config: {} },
+      "managed-codex-2": {
+        driver: "codex",
+        displayName: "Team account",
+        enabled: !hidden,
+        managedAccount: { ordinal: 2, createdAt: hiddenManagedAccount.createdAt, hidden },
+        config: {},
+      },
+    },
+  };
+}
+
+it("restores the managed account in the named list without changing the saved default", async () => {
+  let hidden = true;
+  harness.api.providerAccounts.getSnapshot.mockImplementation(async () => managedSnapshot(hidden));
+  harness.api.providerAccounts.hide.mockImplementation(async () => {
+    hidden = false;
+  });
+  const { props: panelProps, updateSettings } = accountProps(managedSettings(true));
+  const rendered = await render(<AccountsHarness {...panelProps} />);
+
+  const accounts = page.getByRole("list", { name: "Codex accounts" });
+  const restore = accounts.getByRole("button", { name: "Restore Team account" });
+  await expect.element(restore).toBeVisible();
+  await expect
+    .element(accounts.getByRole("button", { name: "Select Team account" }))
+    .not.toBeInTheDocument();
+  await restore.click();
+  await vi.waitFor(() => expect(harness.api.providerAccounts.hide).toHaveBeenCalledOnce());
+  await rendered.rerender(
+    <AccountsHarness
+      {...panelProps}
+      settings={{ ...panelProps.settings, ...managedSettings(false) }}
+    />,
+  );
+  await expect.element(accounts.getByRole("button", { name: "Select Team account" })).toBeVisible();
+  await expect.element(restore).not.toBeInTheDocument();
+  expect(harness.api.providerAccounts.hide).toHaveBeenCalledExactlyOnceWith({
+    provider: "codex",
+    ordinal: 2,
+    hidden: false,
+  });
+  expect(updateSettings).not.toHaveBeenCalled();
+  expect(panelProps.updateSettingsAndWait).not.toHaveBeenCalled();
+});
+
+it("does not display or offer Restore for hidden managed accounts to a paired session", async () => {
+  harness.api.providerAccounts.getSnapshot.mockRejectedValue(
+    new Error("Only the owner can restore accounts"),
+  );
+  await render(<AccountsHarness {...accountProps(managedSettings(true)).props} />);
+  await vi.waitFor(() => expect(harness.api.providerAccounts.getSnapshot).toHaveBeenCalled());
+  const accounts = page.getByRole("list", { name: "Codex accounts" });
+  await expect.element(accounts.getByText("Team account")).not.toBeInTheDocument();
+  await expect
+    .element(accounts.getByRole("button", { name: "Restore Team account" }))
+    .not.toBeInTheDocument();
+  expect(harness.api.providerAccounts.hide).not.toHaveBeenCalled();
+});
+
+it("keeps the existing named default and chat pin after signing in again", async () => {
+  let generation = 1;
+  harness.api.providerAccounts.getSnapshot.mockImplementation(async () =>
+    managedSnapshot(false, generation),
+  );
+  harness.api.providerAccounts.getThreadBinding.mockResolvedValue({
+    binding: {
+      provider: "codex",
+      ordinal: 2,
+      instanceId: "managed-codex-2",
+      boundInstanceId: "managed-codex-2",
+      agentGeneration: 1,
+    },
+  });
+  harness.api.providerAccounts.beginConnect.mockResolvedValue({ operationId: "test-reconnect" });
+  harness.api.providerAccounts.getConnectStatus.mockImplementation(async () => {
+    generation = 2;
+    return {
+      operationId: "test-reconnect",
+      state: "succeeded",
+      provider: "codex",
+      surface: "agent",
+      ordinal: 2,
+    };
+  });
+  const { props: panelProps, updateSettings } = accountProps(managedSettings(false));
+  await render(<AccountsHarness {...panelProps} showThreadRenewal />);
+
+  await page.getByRole("button", { name: "Select Team account" }).click();
+  await page.getByRole("button", { name: "Sign in to Team account" }).click();
+  const dialog = page.getByRole("dialog", { name: "Team account" });
+  await dialog.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect.element(dialog.getByText("Signed in successfully.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect.element(page.getByRole("button", { name: "Use reconnected account" })).toBeVisible();
+  expect(harness.api.providerAccounts.beginConnect).toHaveBeenCalledExactlyOnceWith({
+    kind: "agent-oauth",
+    provider: "codex",
+    ordinal: 2,
+  });
+  expect(harness.api.providerAccounts.rebindThread).not.toHaveBeenCalled();
+  expect(harness.api.providerAccounts.setActive).not.toHaveBeenCalled();
+  expect(harness.api.terminal.open).not.toHaveBeenCalled();
+  expect(updateSettings).not.toHaveBeenCalled();
+  expect(panelProps.updateSettingsAndWait).not.toHaveBeenCalled();
+});
 
 it("keeps the default account name when restoring its account defaults", async () => {
   const { props: panelProps, updateSettings } = accountProps({
