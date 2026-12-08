@@ -12,7 +12,13 @@
 
 import type { Bot, ThreadId } from "@synara/contracts";
 
-import { OPEN_TASK_STATES, taskEntryForThread, type SynbotData } from "./synbotState.logic";
+import {
+  botById,
+  botByThreadId,
+  OPEN_TASK_STATES,
+  taskEntryForThread,
+  type SynbotData,
+} from "./synbotState.logic";
 
 /** The SynBot page's search for `bot`'s chat (SynBot's is the page without `?bot`). */
 export function synbotPageSearch(bot: Pick<Bot, "id" | "kind">): { readonly bot?: string } {
@@ -27,10 +33,9 @@ export function synbotPageForThread(
   data: SynbotData,
   threadId: string,
 ): { readonly bot?: string; readonly task?: string } | null {
-  const bot = data.bots.find((candidate) => candidate.threadId === threadId);
+  const bot = botByThreadId(data, threadId);
   if (bot) return synbotPageSearch(bot);
-  const entry = taskEntryForThread(data, threadId);
-  const owner = entry ? data.bots.find((candidate) => candidate.id === entry.botId) : undefined;
+  const owner = botById(data, taskEntryForThread(data, threadId)?.botId);
   return owner ? { ...synbotPageSearch(owner), task: threadId } : null;
 }
 

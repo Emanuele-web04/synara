@@ -17,11 +17,12 @@ import { useProviderModelCatalog } from "~/hooks/useProviderModelCatalog";
 import { useProviderStatusesForLocalConfig } from "~/hooks/useProviderStatusesForLocalConfig";
 import { useTranslation } from "~/i18n";
 import { buildModelSelection } from "~/providerModelOptions";
-import { compareProvidersByOrder, isProviderKind } from "~/providerOrdering";
 
+import { availableBotProviders } from "../editor/newBot.logic";
 import type { MenuEntry } from "../kit/Menu";
 
-const providerName = (provider: ProviderKind) => PROVIDER_DISPLAY_NAMES[provider];
+// A provider a newer host knows but this build does not keeps its id as its name.
+const providerName = (provider: ProviderKind) => PROVIDER_DISPLAY_NAMES[provider] ?? provider;
 
 /** "Codex · gpt-6-luna": the engine and its model, for a pill or a capsule. */
 export function engineLabel(selection: ModelSelection): string {
@@ -53,19 +54,16 @@ export function useEngineMenu({
     modelHintByProvider,
     prefetchProviders: [selection.provider],
   });
-  const providers = useMemo(() => {
-    const hidden = new Set<string>(settings.hiddenProviders);
-    const seen = new Set<ProviderKind>();
-    for (const status of statuses) {
-      const provider = status.driver ?? status.provider;
-      if (!isProviderKind(provider) || hidden.has(provider) || !status.available) continue;
-      seen.add(provider);
-    }
-    seen.add(selection.provider);
-    return [...seen].toSorted((left, right) =>
-      compareProvidersByOrder(settings.providerOrder as ProviderKind[], left, right),
-    );
-  }, [selection.provider, settings.hiddenProviders, settings.providerOrder, statuses]);
+  const providers = useMemo(
+    () =>
+      availableBotProviders({
+        statuses,
+        hiddenProviders: settings.hiddenProviders,
+        providerOrder: settings.providerOrder as ProviderKind[],
+        include: selection.provider,
+      }),
+    [selection.provider, settings.hiddenProviders, settings.providerOrder, statuses],
+  );
   const models = catalog.modelOptionsByProvider[selection.provider] ?? [];
   const current = models.find((model) => model.slug === selection.model);
 

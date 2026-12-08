@@ -4,13 +4,43 @@
 //          row's value, and how picking a project changes where the bot starts.
 // Layer: Web domain logic (no React, no I/O)
 // Exports: NewBotStep, newBotSteps, newBotStepIssue, projectsSummary, toggleBotProject,
-//          chooseAllProjects, newBotEngineProvider
+//          chooseAllProjects, newBotEngineProvider, availableBotProviders
 
 import type { ProjectId, ProviderKind } from "@synara/contracts";
 
 import { compareProvidersByOrder, isProviderKind } from "~/providerOrdering";
 
 import { botEditorIssue, type BotEditorForm, type BotEditorIssue } from "./botEditor.logic";
+
+/** A provider's status, as the provider status hooks report it. */
+interface ProviderStatusLike {
+  readonly provider: string;
+  readonly driver?: string | undefined;
+  readonly available: boolean;
+}
+
+/**
+ * The providers a bot can run on: available on this Synara and not hidden, in the user's order.
+ * `include` joins the list whatever its status (the engine a bot already runs on).
+ */
+export function availableBotProviders(input: {
+  readonly statuses: ReadonlyArray<ProviderStatusLike>;
+  readonly hiddenProviders: ReadonlyArray<string>;
+  readonly providerOrder: ReadonlyArray<ProviderKind>;
+  readonly include?: ProviderKind | undefined;
+}): ProviderKind[] {
+  const hidden = new Set(input.hiddenProviders);
+  const available = new Set<ProviderKind>();
+  for (const status of input.statuses) {
+    const kind = status.driver ?? status.provider;
+    if (!isProviderKind(kind) || hidden.has(kind) || !status.available) continue;
+    available.add(kind);
+  }
+  if (input.include !== undefined) available.add(input.include);
+  return [...available].toSorted((left, right) =>
+    compareProvidersByOrder(input.providerOrder, left, right),
+  );
+}
 
 /**
  * The provider a new bot starts on. The preferred one (the new-chat default) stays while this
@@ -20,11 +50,7 @@ import { botEditorIssue, type BotEditorForm, type BotEditorIssue } from "./botEd
  */
 export function newBotEngineProvider(input: {
   readonly preferred: ProviderKind;
-  readonly statuses: ReadonlyArray<{
-    readonly provider: string;
-    readonly driver?: string | undefined;
-    readonly available: boolean;
-  }>;
+  readonly statuses: ReadonlyArray<ProviderStatusLike>;
   readonly hiddenProviders: ReadonlyArray<string>;
   readonly providerOrder: ReadonlyArray<ProviderKind>;
   readonly hasDefaultModel: (provider: ProviderKind) => boolean;
@@ -38,17 +64,7 @@ export function newBotEngineProvider(input: {
   ) {
     return input.preferred;
   }
-  const available = new Set<ProviderKind>();
-  for (const status of input.statuses) {
-    const kind = kindOf(status);
-    if (!isProviderKind(kind) || hidden.has(kind) || !status.available) continue;
-    if (input.hasDefaultModel(kind)) available.add(kind);
-  }
-  return (
-    [...available].toSorted((left, right) =>
-      compareProvidersByOrder(input.providerOrder, left, right),
-    )[0] ?? input.preferred
-  );
+  return availableBotProviders(input).find(input.hasDefaultModel) ?? input.preferred;
 }
 
 export type NewBotStep = "computer" | "bot" | "start";

@@ -30,12 +30,15 @@ import { deriveTimelineEntries, deriveWorkLogEntries } from "~/workLog";
 
 const EMPTY_TASKS: readonly HubWorkItem[] = [];
 
+/** A session that runs a turn, or is starting one. */
+const isRunningPhase = (phase: ReturnType<typeof derivePhase>) =>
+  phase === "running" || phase === "connecting";
+
 /** The bot's chat runs a turn (the face works, the typing row shows). */
 export function useBotAnswering(threadId: ThreadId): boolean {
-  return useStore((state) => {
-    const phase = derivePhase(state.threadSessionById?.[threadId] ?? null);
-    return phase === "running" || phase === "connecting";
-  });
+  return useStore((state) =>
+    isRunningPhase(derivePhase(state.threadSessionById?.[threadId] ?? null)),
+  );
 }
 
 export function useBotThread(bot: Bot) {
@@ -80,8 +83,7 @@ export function useBotThread(bot: Bot) {
     [delegations, entries, tasks],
   );
 
-  const phase = derivePhase(thread?.session ?? null);
-  const running = phase === "running" || phase === "connecting";
+  const running = isRunningPhase(derivePhase(thread?.session ?? null));
   const checkin = running && checkinTurnRunning(thread?.messages ?? [], activeTurnId);
   const step = running && !checkin ? latestWorkEntry(entries, activeTurnId) : null;
   // Dots while it answers, also under words it already said when it went on working after them.
