@@ -1,4 +1,4 @@
-import { Effect, Scope } from "effect";
+import { Cause, Effect, Scope } from "effect";
 import { describe, expect, it } from "vitest";
 
 import { closeServerRuntimePipeline, startServerRuntimePipeline } from "./effectServer.ts";
@@ -132,6 +132,46 @@ describe("server runtime pipeline shutdown", () => {
       }),
     );
     expect(order).toEqual(["provider", "scope", "engine"]);
+  });
+
+  it("finishes shutdown and preserves defects from provider and subscriber teardown", async () => {
+    const order: string[] = [];
+    const subscriptionsScope = await Effect.runPromise(Scope.make("sequential"));
+    await Effect.runPromise(
+      Scope.addFinalizer(
+        subscriptionsScope,
+        Effect.sync(() => {
+          order.push("scope");
+          throw new Error("subscriber cleanup failed");
+        }),
+      ),
+    );
+    const outcome = await Effect.runPromise(
+      closeServerRuntimePipeline({
+        orchestrationEngine: {
+          quiesce: Effect.void,
+          drain: Effect.void,
+          stop: Effect.sync(() => void order.push("engine")),
+        },
+        orchestrationReactor: {
+          drainProviderCommands: Effect.sync(() => void order.push("drain")),
+        },
+        providerService: {
+          closeRuntimeEvents: Effect.sync(() => {
+            order.push("provider");
+            throw new Error("provider cleanup failed");
+          }),
+        },
+        managedAttachmentCleanup: { drain: Effect.sync(() => void order.push("attachments")) },
+        subscriptionsScope,
+      }).pipe(Effect.exit),
+    );
+    expect(order).toEqual(["drain", "provider", "drain", "scope", "attachments", "engine"]);
+    if (outcome._tag !== "Failure") throw new Error("Expected shutdown defects");
+    expect(Cause.prettyErrors(outcome.cause).map((error) => error.message)).toEqual([
+      "provider cleanup failed",
+      "subscriber cleanup failed",
+    ]);
   });
 });
 

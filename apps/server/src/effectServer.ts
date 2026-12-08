@@ -5,7 +5,18 @@ import { ProviderSessionRuntimeRepositoryLive } from "./persistence/Layers/Provi
 import http from "node:http";
 
 import type { ServerSettingsError } from "@synara/contracts";
-import { Clock, Effect, Exit, FileSystem, Layer, Path, Schema, Scope, ServiceMap } from "effect";
+import {
+  Cause,
+  Clock,
+  Effect,
+  Exit,
+  FileSystem,
+  Layer,
+  Path,
+  Schema,
+  Scope,
+  ServiceMap,
+} from "effect";
 import { HttpRouter } from "effect/unstable/http";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
@@ -130,8 +141,19 @@ export function closeServerRuntimePipeline(input: {
   readonly subscriptionsScope: Scope.Closeable;
 }): Effect.Effect<void> {
   return Effect.gen(function* () {
-    yield* input.orchestrationEngine.quiesce;
-    yield* input.orchestrationEngine.drain;
+    // Each owner still releases its resources if earlier teardown fails.
+    let failure: Cause.Cause<never> | undefined;
+    const settle = (operation: Effect.Effect<unknown>) =>
+      Effect.exit(operation).pipe(
+        Effect.map((exit) => {
+          if (Exit.isFailure(exit)) {
+            failure = failure ? Cause.combine(failure, exit.cause) : exit.cause;
+          }
+        }),
+      );
+    yield* settle(
+      input.orchestrationEngine.quiesce.pipe(Effect.andThen(input.orchestrationEngine.drain)),
+    );
 
     // The desktop may force-stop the backend. Give both passes one budget and
     // reserve time for adapter teardown and the existing scope finalizers.
@@ -156,13 +178,16 @@ export function closeServerRuntimePipeline(input: {
         );
       });
 
-    yield* drainProviderCommands("before-close");
-    yield* input.providerService.closeRuntimeEvents;
-    yield* drainProviderCommands("after-close");
-    yield* Scope.close(input.subscriptionsScope, Exit.void);
-    yield* input.managedAttachmentCleanup.drain;
-    yield* input.orchestrationEngine.stop;
-  });
+    yield* settle(drainProviderCommands("before-close"));
+    yield* settle(input.providerService.closeRuntimeEvents);
+    yield* settle(drainProviderCommands("after-close"));
+    yield* settle(
+      Scope.close(input.subscriptionsScope, failure ? Exit.failCause(failure) : Exit.void),
+    );
+    yield* settle(input.managedAttachmentCleanup.drain);
+    yield* settle(input.orchestrationEngine.stop);
+    if (failure) yield* Effect.failCause(failure);
+  }).pipe(Effect.uninterruptible);
 }
 
 /**
