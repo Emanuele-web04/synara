@@ -56,6 +56,7 @@ import {
   TerminalError,
   TerminalManager,
   TerminalManagerShape,
+  type TerminalAccess,
   type TerminalCloseOpenedAtOrBeforeInput,
   TerminalSessionState,
   TerminalStartInput,
@@ -747,7 +748,16 @@ function sanitizePersistedTerminalHistory(history: string): string {
 }
 
 interface TerminalManagerEvents {
-  event: [event: TerminalEvent];
+  event: [event: TerminalEvent, providerAuthentication: boolean];
+}
+
+function assertProviderAuthenticationAccess(
+  access: TerminalAccess | undefined,
+  providerAuthentication: string | boolean | undefined,
+): void {
+  if (providerAuthentication && access?.allowProviderAuthentication === false) {
+    throw new Error("Owner authorization is required for this operation.");
+  }
 }
 
 interface TerminalManagerOptions {
@@ -905,14 +915,16 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
     return { maxLines: this.historyLineLimit, maxBytes: this.historyByteLimit };
   }
 
-  async open(raw: TerminalOpenInput): Promise<TerminalSessionSnapshot> {
+  async open(raw: TerminalOpenInput, access?: TerminalAccess): Promise<TerminalSessionSnapshot> {
     const input = decodeTerminalOpenInput(raw);
+    assertProviderAuthenticationAccess(access, input.providerAuthInstanceId);
     await this.refreshManagedProfileWrappers();
     return this.runWithThreadLock(input.threadId, async () => {
       await this.assertValidCwd(input.cwd);
 
       const sessionKey = toSessionKey(input.threadId, input.terminalId);
       const existing = this.sessions.get(sessionKey);
+      assertProviderAuthenticationAccess(access, existing?.providerAuthInstanceId);
       if (!existing) {
         await this.flushPersistQueue(input.threadId, input.terminalId);
         const history = input.providerAuthInstanceId
@@ -1056,15 +1068,20 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
     });
   }
 
-  async write(raw: TerminalWriteInput): Promise<void> {
+  async write(raw: TerminalWriteInput, access?: TerminalAccess): Promise<void> {
     const input = decodeTerminalWriteInput(raw);
     if (input.onlyIfIdle) {
       return this.runWithThreadLock(input.threadId, async () => {
+        assertProviderAuthenticationAccess(
+          access,
+          this.sessions.get(toSessionKey(input.threadId, input.terminalId))?.providerAuthInstanceId,
+        );
         await this.assertSessionIdle(input.threadId, input.terminalId);
-        await this.write({ ...input, onlyIfIdle: false });
+        await this.write({ ...input, onlyIfIdle: false }, access);
       });
     }
     const session = this.requireSession(input.threadId, input.terminalId);
+    assertProviderAuthenticationAccess(access, session.providerAuthInstanceId);
     if (!session.process || session.status !== "running") {
       if (session.status === "exited") {
         return;
@@ -1094,10 +1111,11 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
     session.process.write(input.data);
   }
 
-  async ackOutput(raw: TerminalAckOutputInput): Promise<void> {
+  async ackOutput(raw: TerminalAckOutputInput, access?: TerminalAccess): Promise<void> {
     const input = decodeTerminalAckOutputInput(raw);
     const session = this.sessions.get(toSessionKey(input.threadId, input.terminalId));
     if (!session) return;
+    assertProviderAuthenticationAccess(access, session.providerAuthInstanceId);
 
     session.outputAckObserved = true;
     session.outputUnackedBytes = Math.max(0, session.outputUnackedBytes - input.bytes);
@@ -1110,9 +1128,10 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
     this.syncOutputReadPause(session);
   }
 
-  async resize(raw: TerminalResizeInput): Promise<void> {
+  async resize(raw: TerminalResizeInput, access?: TerminalAccess): Promise<void> {
     const input = decodeTerminalResizeInput(raw);
     const session = this.requireSession(input.threadId, input.terminalId);
+    assertProviderAuthenticationAccess(access, session.providerAuthInstanceId);
     if (!session.process || session.status !== "running") {
       throw new Error(
         `Terminal is not running for thread: ${input.threadId}, terminal: ${input.terminalId}`,
@@ -1125,14 +1144,15 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
     session.modeReplayTracker?.resize(input.cols, input.rows);
   }
 
-  async clear(raw: TerminalClearInput): Promise<void> {
+  async clear(raw: TerminalClearInput, access?: TerminalAccess): Promise<void> {
     const input = decodeTerminalClearInput(raw);
     await this.runWithThreadLock(input.threadId, async () => {
       const session = this.requireSession(input.threadId, input.terminalId);
+      assertProviderAuthenticationAccess(access, session.providerAuthInstanceId);
       resetSessionHistory(session);
       session.updatedAt = new Date().toISOString();
       await this.persistHistory(input.threadId, input.terminalId, session.history.toString());
-      this.emitEvent({
+      this.emitEvent(session, {
         type: "cleared",
         threadId: input.threadId,
         terminalId: input.terminalId,
@@ -1141,7 +1161,10 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
     });
   }
 
-  async restart(raw: TerminalRestartInput): Promise<TerminalSessionSnapshot> {
+  async restart(
+    raw: TerminalRestartInput,
+    access?: TerminalAccess,
+  ): Promise<TerminalSessionSnapshot> {
     const input = decodeTerminalRestartInput(raw);
     await this.refreshManagedProfileWrappers();
     return this.runWithThreadLock(input.threadId, async () => {
@@ -1149,6 +1172,7 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
 
       const sessionKey = toSessionKey(input.threadId, input.terminalId);
       let session = this.sessions.get(sessionKey);
+      assertProviderAuthenticationAccess(access, session?.providerAuthInstanceId);
       if (session?.providerAuthInstanceId)
         throw new Error("Close this authentication window and start a new sign-in attempt.");
       if (!session) {
@@ -1222,13 +1246,17 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
     });
   }
 
-  async close(raw: TerminalCloseInput): Promise<void> {
+  async close(raw: TerminalCloseInput, access?: TerminalAccess): Promise<void> {
     const input = decodeTerminalCloseInput(raw);
     await this.runWithThreadLock(input.threadId, async () => {
       if (input.onlyIfIdle && !input.terminalId) {
         throw new Error("An idle-only close requires a terminalId.");
       }
       if (input.terminalId) {
+        assertProviderAuthenticationAccess(
+          access,
+          this.sessions.get(toSessionKey(input.threadId, input.terminalId))?.providerAuthInstanceId,
+        );
         if (input.onlyIfIdle) {
           await this.assertSessionIdle(input.threadId, input.terminalId);
         }
@@ -1236,7 +1264,12 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
         return;
       }
 
-      await this.closeThreadSessions(input.threadId, input.deleteHistory === true);
+      await this.closeThreadSessions(
+        input.threadId,
+        input.deleteHistory === true,
+        undefined,
+        access,
+      );
     });
   }
 
@@ -1298,8 +1331,13 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
     threadId: string,
     deleteHistory: boolean,
     shouldClose: (session: TerminalSessionState) => boolean = () => true,
+    access?: TerminalAccess,
   ): Promise<void> {
     const threadSessions = this.sessionsForThread(threadId).filter(shouldClose);
+    assertProviderAuthenticationAccess(
+      access,
+      threadSessions.some((session) => session.providerAuthInstanceId),
+    );
     for (const session of threadSessions) {
       this.stopProcess(session);
       this.sessions.delete(toSessionKey(session.threadId, session.terminalId));
@@ -1482,7 +1520,7 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
         this.onProcessExit(session, event);
       });
       this.updateSubprocessPollingState();
-      this.emitEvent({
+      this.emitEvent(session, {
         type: eventType,
         threadId: session.threadId,
         terminalId: session.terminalId,
@@ -1509,7 +1547,7 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
       this.evictInactiveSessionsIfNeeded();
       this.updateSubprocessPollingState();
       const message = describeErrorMessage(error, "Terminal start failed");
-      this.emitEvent({
+      this.emitEvent(session, {
         type: "error",
         threadId: session.threadId,
         terminalId: session.terminalId,
@@ -1626,7 +1664,7 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
     // history above, but skip the live broadcast so unviewed background output
     // never reaches the WebSocket fanout.
     if (session.streamOutput) {
-      this.emitEvent({
+      this.emitEvent(session, {
         type: "output",
         threadId: session.threadId,
         terminalId: session.terminalId,
@@ -1793,7 +1831,7 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
     session.exitCode = Number.isInteger(event.exitCode) ? event.exitCode : null;
     session.exitSignal = Number.isInteger(event.signal) ? event.signal : null;
     session.updatedAt = new Date().toISOString();
-    this.emitEvent({
+    this.emitEvent(session, {
       type: "exited",
       threadId: session.threadId,
       terminalId: session.terminalId,
@@ -2464,7 +2502,7 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
   }
 
   private emitActivityEvent(session: TerminalSessionState): void {
-    this.emitEvent({
+    this.emitEvent(session, {
       type: "activity",
       threadId: session.threadId,
       terminalId: session.terminalId,
@@ -2475,8 +2513,17 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
     });
   }
 
-  private emitEvent(event: TerminalEvent): void {
-    this.emit("event", event);
+  private emitEvent(session: TerminalSessionState, event: TerminalEvent): void {
+    // Teardown can flush output after the session has left the lookup map.
+    this.emit("event", event, session.providerAuthInstanceId !== undefined);
+  }
+
+  subscribe(listener: (event: TerminalEvent) => void, access?: TerminalAccess): () => void {
+    const forward = (event: TerminalEvent, providerAuthentication: boolean) => {
+      if (!providerAuthentication || access?.allowProviderAuthentication !== false) listener(event);
+    };
+    this.on("event", forward);
+    return () => this.off("event", forward);
   }
 
   private historyPath(threadId: string, terminalId: string): string {
@@ -2565,39 +2612,39 @@ export const TerminalManagerLive = Layer.effect(
     );
 
     return {
-      open: (input) =>
+      open: (input, access) =>
         Effect.tryPromise({
-          try: () => runtime.open(input),
+          try: () => runtime.open(input, access),
           catch: (cause) => terminalErrorFromCause("Failed to open terminal", cause),
         }),
-      write: (input) =>
+      write: (input, access) =>
         Effect.tryPromise({
-          try: () => runtime.write(input),
+          try: () => runtime.write(input, access),
           catch: (cause) => terminalErrorFromCause("Failed to write to terminal", cause),
         }),
-      ackOutput: (input) =>
+      ackOutput: (input, access) =>
         Effect.tryPromise({
-          try: () => runtime.ackOutput(input),
+          try: () => runtime.ackOutput(input, access),
           catch: (cause) => terminalErrorFromCause("Failed to acknowledge terminal output", cause),
         }),
-      resize: (input) =>
+      resize: (input, access) =>
         Effect.tryPromise({
-          try: () => runtime.resize(input),
+          try: () => runtime.resize(input, access),
           catch: (cause) => terminalErrorFromCause("Failed to resize terminal", cause),
         }),
-      clear: (input) =>
+      clear: (input, access) =>
         Effect.tryPromise({
-          try: () => runtime.clear(input),
+          try: () => runtime.clear(input, access),
           catch: (cause) => terminalErrorFromCause("Failed to clear terminal", cause),
         }),
-      restart: (input) =>
+      restart: (input, access) =>
         Effect.tryPromise({
-          try: () => runtime.restart(input),
+          try: () => runtime.restart(input, access),
           catch: (cause) => terminalErrorFromCause("Failed to restart terminal", cause),
         }),
-      close: (input) =>
+      close: (input, access) =>
         Effect.tryPromise({
-          try: () => runtime.close(input),
+          try: () => runtime.close(input, access),
           catch: (cause) => terminalErrorFromCause("Failed to close terminal", cause),
         }),
       closeSessionsOpenedAtOrBefore: (input) =>
@@ -2606,13 +2653,7 @@ export const TerminalManagerLive = Layer.effect(
           catch: (cause) =>
             terminalErrorFromCause("Failed to close archived thread terminals", cause),
         }),
-      subscribe: (listener) =>
-        Effect.sync(() => {
-          runtime.on("event", listener);
-          return () => {
-            runtime.off("event", listener);
-          };
-        }),
+      subscribe: (listener, access) => Effect.sync(() => runtime.subscribe(listener, access)),
       dispose: Effect.promise(() => runtime.disposeForShutdown()),
     } satisfies TerminalManagerShape;
   }),

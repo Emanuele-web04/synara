@@ -113,6 +113,11 @@ export interface TerminalCloseOpenedAtOrBeforeInput {
   readonly openedAtOrBefore: string;
 }
 
+/** Access resolved by the transport from the authenticated connection. */
+export interface TerminalAccess {
+  readonly allowProviderAuthentication: boolean;
+}
+
 /**
  * TerminalManagerShape - Service API for terminal session lifecycle operations.
  */
@@ -125,27 +130,40 @@ export interface TerminalManagerShape {
    */
   readonly open: (
     input: TerminalOpenInput,
+    access?: TerminalAccess,
   ) => Effect.Effect<TerminalSessionSnapshot, TerminalError>;
 
   /**
    * Write input bytes to a terminal session.
    */
-  readonly write: (input: TerminalWriteInput) => Effect.Effect<void, TerminalError>;
+  readonly write: (
+    input: TerminalWriteInput,
+    access?: TerminalAccess,
+  ) => Effect.Effect<void, TerminalError>;
 
   /**
    * Acknowledge terminal output after the renderer's xterm parser consumes it.
    */
-  readonly ackOutput: (input: TerminalAckOutputInput) => Effect.Effect<void, TerminalError>;
+  readonly ackOutput: (
+    input: TerminalAckOutputInput,
+    access?: TerminalAccess,
+  ) => Effect.Effect<void, TerminalError>;
 
   /**
    * Resize the PTY backing a terminal session.
    */
-  readonly resize: (input: TerminalResizeInput) => Effect.Effect<void, TerminalError>;
+  readonly resize: (
+    input: TerminalResizeInput,
+    access?: TerminalAccess,
+  ) => Effect.Effect<void, TerminalError>;
 
   /**
    * Clear terminal output history.
    */
-  readonly clear: (input: TerminalClearInput) => Effect.Effect<void, TerminalError>;
+  readonly clear: (
+    input: TerminalClearInput,
+    access?: TerminalAccess,
+  ) => Effect.Effect<void, TerminalError>;
 
   /**
    * Restart a terminal session in place.
@@ -154,6 +172,7 @@ export interface TerminalManagerShape {
    */
   readonly restart: (
     input: TerminalRestartInput,
+    access?: TerminalAccess,
   ) => Effect.Effect<TerminalSessionSnapshot, TerminalError>;
 
   /**
@@ -161,7 +180,10 @@ export interface TerminalManagerShape {
    *
    * When `terminalId` is omitted, closes all sessions for the thread.
    */
-  readonly close: (input: TerminalCloseInput) => Effect.Effect<void, TerminalError>;
+  readonly close: (
+    input: TerminalCloseInput,
+    access?: TerminalAccess,
+  ) => Effect.Effect<void, TerminalError>;
 
   /**
    * Close only sessions whose latest open/reattach predates an archive event.
@@ -174,7 +196,10 @@ export interface TerminalManagerShape {
   /**
    * Subscribe to terminal runtime events.
    */
-  readonly subscribe: (listener: (event: TerminalEvent) => void) => Effect.Effect<() => void>;
+  readonly subscribe: (
+    listener: (event: TerminalEvent) => void,
+    access?: TerminalAccess,
+  ) => Effect.Effect<() => void>;
 
   /**
    * Dispose all managed terminal resources.

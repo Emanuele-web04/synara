@@ -311,6 +311,137 @@ describe("TerminalManager", () => {
     }
   });
 
+  it("only launches a provider authentication terminal for a host owner", async () => {
+    const providerAuthResolver = vi.fn(async () => ({
+      command: process.execPath,
+      args: ["login"],
+      cwd: process.cwd(),
+      env: {},
+    }));
+    const { manager, ptyAdapter } = makeManager(5000, { providerAuthResolver });
+    try {
+      const input = openInput({ providerAuthInstanceId: "codex_work" });
+      await expect(manager.open(input, { allowProviderAuthentication: false })).rejects.toThrow(
+        /Owner authorization/,
+      );
+      expect(providerAuthResolver).not.toHaveBeenCalled();
+      expect(ptyAdapter.processes).toHaveLength(0);
+      expect((await manager.open(input, { allowProviderAuthentication: true })).status).toBe(
+        "running",
+      );
+      expect(providerAuthResolver).toHaveBeenCalledExactlyOnceWith("codex_work");
+    } finally {
+      await manager.dispose();
+    }
+  });
+
+  it("keeps provider authentication events on the owner stream through terminal teardown", async () => {
+    const { manager, ptyAdapter } = makeManager(5000, {
+      providerAuthResolver: async () => ({
+        command: process.execPath,
+        args: ["login"],
+        cwd: process.cwd(),
+        env: {},
+      }),
+    });
+    const ownerEvents: TerminalEvent[] = [];
+    const clientEvents: TerminalEvent[] = [];
+    const unsubscribeOwner = manager.subscribe((event) => ownerEvents.push(event), {
+      allowProviderAuthentication: true,
+    });
+    const unsubscribeClient = manager.subscribe((event) => clientEvents.push(event), {
+      allowProviderAuthentication: false,
+    });
+    try {
+      const authThread = "synthetic-auth-terminal";
+      const shellThread = "synthetic-shared-terminal";
+      const authInput = openInput({ threadId: authThread, providerAuthInstanceId: "codex_work" });
+      await manager.open(authInput);
+      await manager.open(openInput({ threadId: shellThread }));
+      ptyAdapter.processes[0]!.emitData("synthetic authentication output\n");
+      ptyAdapter.processes[1]!.emitData("synthetic shell output\n");
+      const resumed = await manager.open(authInput, { allowProviderAuthentication: true });
+      expect(resumed.history).toContain("synthetic authentication output");
+      expect(ptyAdapter.processes).toHaveLength(2);
+      await manager.dispose();
+      expect(ownerEvents).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ threadId: authThread, type: "output" }),
+          expect.objectContaining({ threadId: shellThread, type: "output" }),
+        ]),
+      );
+      expect(clientEvents.map((event) => event.threadId)).not.toContain(authThread);
+      expect(clientEvents).toContainEqual(
+        expect.objectContaining({ type: "output", threadId: shellThread }),
+      );
+    } finally {
+      unsubscribeOwner();
+      unsubscribeClient();
+      await manager.dispose();
+    }
+  });
+
+  it("keeps a running authentication terminal under owner control while shared terminals still work", async () => {
+    let finish!: (launch: import("../providerAuthentication").ProviderAuthenticationLaunch) => void;
+    const providerAuthResolver = vi.fn(
+      () =>
+        new Promise<import("../providerAuthentication").ProviderAuthenticationLaunch>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const { manager, ptyAdapter } = makeManager(5000, { providerAuthResolver });
+    const client = { allowProviderAuthentication: false };
+    const owner = { allowProviderAuthentication: true };
+    const terminal = { threadId: "synthetic-auth-terminal", terminalId: "default" };
+    const layout = { cols: 80, rows: 24 };
+    const authInput = openInput({ ...terminal, providerAuthInstanceId: "codex_work" });
+    try {
+      const opening = manager.open(authInput, owner);
+      await waitFor(() => providerAuthResolver.mock.calls.length === 1);
+      const deniedWhileStarting = expect(
+        manager.close({ threadId: terminal.threadId }, client),
+      ).rejects.toThrow(/Owner authorization/);
+      finish({ command: process.execPath, args: ["login"], cwd: process.cwd(), env: {} });
+      await opening;
+      await deniedWhileStarting;
+
+      const attempts = [
+        manager.open(openInput(terminal), client),
+        manager.write({ ...terminal, data: "synthetic input" }, client),
+        manager.write({ ...terminal, data: "synthetic input", onlyIfIdle: true }, client),
+        manager.ackOutput({ ...terminal, bytes: 1 }, client),
+        manager.resize({ ...terminal, ...layout }, client),
+        manager.clear(terminal, client),
+        manager.restart({ ...terminal, ...layout, cwd: process.cwd() }, client),
+        manager.close(terminal, client),
+      ];
+      await Promise.all(
+        attempts.map((attempt) => expect(attempt).rejects.toThrow(/Owner authorization/)),
+      );
+      const authProcess = ptyAdapter.processes[0]!;
+      expect(authProcess.writes).toEqual([]);
+      expect(authProcess.resizeCalls).toEqual([]);
+      expect(authProcess.killed).toBe(false);
+
+      await manager.write({ ...terminal, data: "synthetic owner input" }, owner);
+      expect(authProcess.writes).toEqual(["synthetic owner input"]);
+      await manager.close(terminal, owner);
+      expect(authProcess.killed).toBe(true);
+
+      const shell = { threadId: "synthetic-shell-terminal", terminalId: "default" };
+      await manager.open(openInput(shell), client);
+      await manager.write({ ...shell, data: "synthetic shell input" }, client);
+      await manager.ackOutput({ ...shell, bytes: 1 }, client);
+      await manager.resize({ ...shell, ...layout }, client);
+      await manager.clear(shell, client);
+      expect(ptyAdapter.processes[1]!.writes).toEqual(["synthetic shell input"]);
+      await manager.close({ threadId: shell.threadId }, client);
+      expect(ptyAdapter.processes[1]!.killed).toBe(true);
+    } finally {
+      await manager.dispose();
+    }
+  });
+
   it("uses embedded terminal capabilities for authentication without changing the account home", async () => {
     const { manager, ptyAdapter } = makeManager(5000, {
       providerAuthResolver: async () => ({

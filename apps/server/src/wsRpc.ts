@@ -262,7 +262,7 @@ import { ServerRuntimeStartup } from "./serverRuntimeStartup";
 import { KeepAwakeService } from "./keepAwake";
 import { ServerSettingsService } from "./serverSettings";
 import { isLoopbackHost } from "./startupAccess";
-import { TerminalManager } from "./terminal/Services/Manager";
+import { TerminalManager, type TerminalAccess } from "./terminal/Services/Manager";
 import { TerminalThreadTitleTracker } from "./terminal/terminalThreadTitleTracker";
 import { resolveOutOfRootFileReference } from "./workspace/outOfRootFileReference";
 import { listLocalPreviewWorktreeRoots } from "./workspace/localPreviewWorktrees";
@@ -294,6 +294,7 @@ import {
 } from "./wsRequestAdmission";
 import { voiceUploadAdmissionGate } from "./voiceUploadAdmission";
 import {
+  CurrentWsSessionRole,
   withoutWsConnectionSessionHeaders,
   WS_CONNECTION_SESSION_HEADER,
   WsConnectionSessions,
@@ -1107,6 +1108,9 @@ const makeWsRpcHandlersLayer = () =>
       const terminalTitleTracker = new TerminalThreadTitleTracker();
       const resetTerminalTitleBuffer = (threadId: string, terminalId: string | null) =>
         Effect.sync(() => terminalTitleTracker.reset(threadId, terminalId));
+      const terminalAccess = CurrentWsSessionRole.pipe(
+        Effect.map((role): TerminalAccess => ({ allowProviderAuthentication: role === "owner" })),
+      );
       // Terminal auto-titles are best-effort metadata and must never block or fail terminal writes.
       const maybeAutoRenameTerminalThread = Effect.fnUntraced(function* (input: {
         threadId: string;
@@ -2836,14 +2840,20 @@ const makeWsRpcHandlersLayer = () =>
 
         [WS_METHODS.terminalOpen]: (input) =>
           rpcEffect(
-            resetTerminalTitleBuffer(input.threadId, input.terminalId ?? DEFAULT_TERMINAL_ID).pipe(
-              Effect.andThen(terminalManager.open(input)),
+            terminalAccess.pipe(
+              Effect.flatMap((access) =>
+                resetTerminalTitleBuffer(
+                  input.threadId,
+                  input.terminalId ?? DEFAULT_TERMINAL_ID,
+                ).pipe(Effect.andThen(terminalManager.open(input, access))),
+              ),
             ),
             "Failed to open terminal",
           ),
         [WS_METHODS.terminalWrite]: (input) =>
           rpcEffect(
-            terminalManager.write(input).pipe(
+            terminalAccess.pipe(
+              Effect.flatMap((access) => terminalManager.write(input, access)),
               Effect.tap(() =>
                 maybeAutoRenameTerminalThread({
                   threadId: input.threadId,
@@ -2855,22 +2865,42 @@ const makeWsRpcHandlersLayer = () =>
             "Failed to write terminal",
           ),
         [WS_METHODS.terminalAckOutput]: (input) =>
-          rpcEffect(terminalManager.ackOutput(input), "Failed to acknowledge terminal output"),
+          rpcEffect(
+            terminalAccess.pipe(
+              Effect.flatMap((access) => terminalManager.ackOutput(input, access)),
+            ),
+            "Failed to acknowledge terminal output",
+          ),
         [WS_METHODS.terminalResize]: (input) =>
-          rpcEffect(terminalManager.resize(input), "Failed to resize terminal"),
+          rpcEffect(
+            terminalAccess.pipe(Effect.flatMap((access) => terminalManager.resize(input, access))),
+            "Failed to resize terminal",
+          ),
         [WS_METHODS.terminalClear]: (input) =>
-          rpcEffect(terminalManager.clear(input), "Failed to clear terminal"),
+          rpcEffect(
+            terminalAccess.pipe(Effect.flatMap((access) => terminalManager.clear(input, access))),
+            "Failed to clear terminal",
+          ),
         [WS_METHODS.terminalRestart]: (input) =>
           rpcEffect(
-            resetTerminalTitleBuffer(input.threadId, input.terminalId ?? DEFAULT_TERMINAL_ID).pipe(
-              Effect.andThen(terminalManager.restart(input)),
+            terminalAccess.pipe(
+              Effect.flatMap((access) =>
+                resetTerminalTitleBuffer(
+                  input.threadId,
+                  input.terminalId ?? DEFAULT_TERMINAL_ID,
+                ).pipe(Effect.andThen(terminalManager.restart(input, access))),
+              ),
             ),
             "Failed to restart terminal",
           ),
         [WS_METHODS.terminalClose]: (input) =>
           rpcEffect(
-            resetTerminalTitleBuffer(input.threadId, input.terminalId ?? null).pipe(
-              Effect.andThen(terminalManager.close(input)),
+            terminalAccess.pipe(
+              Effect.flatMap((access) =>
+                resetTerminalTitleBuffer(input.threadId, input.terminalId ?? null).pipe(
+                  Effect.andThen(terminalManager.close(input, access)),
+                ),
+              ),
             ),
             "Failed to close terminal",
           ),
@@ -2882,9 +2912,10 @@ const makeWsRpcHandlersLayer = () =>
             { key: "terminal.events" },
             Stream.callback((queue) =>
               Effect.gen(function* () {
+                const access = yield* terminalAccess;
                 const unsubscribe = yield* terminalManager.subscribe((event) => {
                   Effect.runFork(Queue.offer(queue, event).pipe(Effect.asVoid));
-                });
+                }, access);
                 yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
               }),
             ),
