@@ -82,6 +82,7 @@ import {
   shouldHandlePromptHistoryNavigationKey,
   shouldShowComposerModelBootstrapSkeleton,
   shouldShowComposerProviderInstancePicker,
+  shouldShowResolveApprovalPlaceholder,
   shouldStartActiveTurnLayoutGrace,
   worktreeSetupHasError,
 } from "./ChatView.logic";
@@ -3133,5 +3134,25 @@ describe("resolveComposerHighlightedItemId", () => {
     expect(
       resolveComposerHighlightedItemId({ menuOpen, highlightedItemId, items: menuItems }),
     ).toBe(expected);
+  });
+});
+
+describe("shouldShowResolveApprovalPlaceholder", () => {
+  it("asks to resolve a pending approval in a coding chat", () => {
+    expect(
+      shouldShowResolveApprovalPlaceholder({ isComposerApprovalState: true, isBotChat: false }),
+    ).toBe(true);
+  });
+
+  it("keeps a bot chat's own placeholder while an approval waits", () => {
+    expect(
+      shouldShowResolveApprovalPlaceholder({ isComposerApprovalState: true, isBotChat: true }),
+    ).toBe(false);
+  });
+
+  it("is off without a pending approval", () => {
+    expect(
+      shouldShowResolveApprovalPlaceholder({ isComposerApprovalState: false, isBotChat: false }),
+    ).toBe(false);
   });
 });

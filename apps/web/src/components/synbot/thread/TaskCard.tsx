@@ -1,11 +1,13 @@
 // FILE: TaskCard.tsx
 // Purpose: A Hub task in a bot's thread (HoloBot's thread/TaskCard.tsx): the head (who works on
-//          it, its title, when it started, its state chip), its plan as a checklist (done,
-//          running, to do; long plans fold their finished lines), its latest word once it stops
-//          running, then the step count (or why it is queued) with small Stop
-//          (projectAgent.resolveWorker, as the Hub's own stop does) and Open (its own thread in
-//          the right pane) capsules. Without a plan it shows the live step while it runs (the
-//          worker's progress line, else its thread's newest tool step) or the latest word.
+//          it, its title, when it started, its state chip), then what its state calls for, read
+//          from the same state as the chip (stateWords' taskPhase): while it runs, HoloBot's live
+//          line (a pulsing dot, what it does now in plain words, "· 2m 4s · 14 steps"); while it
+//          waits on an approval, SynBot's approval card right in the card; once it ended, its
+//          plan as a checklist (long plans fold their finished lines) and its summary. The foot
+//          says where the plan is ("Step 1 of 1", or "1 of 1 step" once ended) or why it is
+//          queued, with small Stop (projectAgent.resolveWorker, as the Hub's own stop does) and
+//          Open (its own thread in the right pane) capsules.
 // Layer: SynBot thread UI
 // Exports: TaskCard
 
@@ -15,8 +17,9 @@ import { useMemo } from "react";
 
 import { useTranslation } from "~/i18n";
 import { readNativeApi } from "~/nativeApi";
+import { deriveActiveWorkStartedAt } from "~/session-logic";
 import { useStore } from "~/store";
-import { latestWorkEntry } from "~/synbot/botThread.logic";
+import { latestStep } from "~/synbot/botThread.logic";
 import { OPEN_TASK_STATES } from "~/synbot/synbotState.logic";
 import { deriveWorkLogEntries, type TimelineEntry } from "~/workLog";
 
@@ -24,11 +27,23 @@ import { BotFace, taskMood } from "../BotFace";
 import { CapsuleButton } from "../kit/controls";
 import { Icon } from "../kit/Icon";
 import { useOpenTask } from "../synbotNav";
+import { ApprovalCard } from "./ApprovalCard";
 import { useStopAction } from "./useStopAction";
 import { CARD_FACE, CardHead, StatusChip, StatusMark, useTimeAgo } from "./CardParts";
 import { InlineText } from "./ChoiceParts";
-import { queueReasonKey, taskStateKey, taskTone } from "./stateWords";
-import { workEntryDisplayParts } from "../../chat/TimelineWorkEntryRow";
+import {
+  liveStepWords,
+  queueReasonKey,
+  taskPhase,
+  taskStateKey,
+  taskStepWords,
+  taskTone,
+} from "./stateWords";
+import { LiveElapsedTimer } from "../../chat/LiveElapsedTimer";
+import {
+  useThreadApprovalResponder,
+  useThreadPendingApprovals,
+} from "../../chat/group/HubPendingApprovals";
 
 /** Checklist lines a card shows before the finished ones fold into "N earlier steps done". */
 const MAX_STEPS = 6;
@@ -51,60 +66,79 @@ function StepMark({ status }: { readonly status: StepStatus }) {
   );
 }
 
-/** The worker thread's newest tool step while it runs, when its activity is loaded (read only
- * for a running task without a plan or a progress line; no subscription of its own). */
-function useWorkerStep(threadId: ThreadId | null, enabled: boolean): string | null {
-  const ids = useStore((state) =>
-    enabled && threadId ? (state.activityIdsByThreadId?.[threadId] ?? null) : null,
-  );
-  const byId = useStore((state) =>
-    enabled && threadId ? (state.activityByThreadId?.[threadId] ?? null) : null,
-  );
+/**
+ * The worker thread at work, for the live line (read while the task runs; no subscription of
+ * its own): its newest tool step and how many tool steps its running turn took, when its
+ * activity is loaded, and since when the turn runs.
+ */
+function useWorkerLive(threadId: ThreadId | null, enabled: boolean) {
+  const on = enabled && threadId !== null;
+  const ids = useStore((state) => (on ? (state.activityIdsByThreadId?.[threadId] ?? null) : null));
+  const byId = useStore((state) => (on ? (state.activityByThreadId?.[threadId] ?? null) : null));
   const activeTurnId = useStore((state) =>
-    enabled && threadId ? (state.threadSessionById?.[threadId]?.activeTurnId ?? null) : null,
+    on ? (state.threadSessionById?.[threadId]?.activeTurnId ?? null) : null,
   );
-  return useMemo(() => {
-    if (!ids || !byId || !activeTurnId) return null;
+  const startedAt = useStore((state) => {
+    const summary = on ? state.sidebarThreadSummaryById[threadId] : undefined;
+    return summary ? deriveActiveWorkStartedAt(summary.latestTurn, summary.session, null) : null;
+  });
+  const work = useMemo(() => {
+    if (!ids || !byId || !activeTurnId) return { step: null, count: null };
     const activities = ids.flatMap((id) => (byId[id] ? [byId[id]] : []));
     const entries: TimelineEntry[] = deriveWorkLogEntries(activities, activeTurnId, {
       activeTurnId,
       latestTurnState: "running",
     }).map((entry) => ({ id: entry.id, kind: "work", createdAt: entry.createdAt, entry }));
-    const entry = latestWorkEntry(entries, activeTurnId);
-    return entry ? workEntryDisplayParts(entry).displayText : null;
+    const step = latestStep(entries, activeTurnId);
+    const count = entries.filter(
+      (item) =>
+        item.kind === "work" && item.entry.tone === "tool" && item.entry.turnId === activeTurnId,
+    ).length;
+    return { step, count };
   }, [ids, byId, activeTurnId]);
+  return { ...work, startedAt };
 }
 
 export function TaskCard({ task, bot }: { readonly task: HubWorkItem; readonly bot: Bot }) {
   const { t } = useTranslation();
   const openTask = useOpenTask();
   const { stopping, stop: runStop } = useStopAction();
-  const running = task.state === "working" || task.state === "starting";
+  // One state for the chip and for what the card shows under its head.
+  const phase = taskPhase(task.state);
   const steps = task.progress?.steps ?? [];
-  const done = steps.filter((step) => step.status === "completed").length;
   const worker = task.workerThreadId;
   const progressLine = task.progress?.summary?.trim() || null;
-  const workerStep = useWorkerStep(worker, running && steps.length === 0 && !progressLine);
-  // Without a plan, what it is doing now: its own progress line, else its newest tool step.
-  const live = running && steps.length === 0 ? (progressLine ?? workerStep) : null;
+  const live = useWorkerLive(worker, phase === "live");
+  // What it does now: its own progress line, else its newest tool step, else its plan's step.
+  const liveText =
+    progressLine ??
+    live.step ??
+    steps.find((step) => step.status === "inProgress")?.text ??
+    t(taskStateKey(task.state));
+  // Waiting: the approval it waits on, answered right here.
+  const waiting = useThreadPendingApprovals(phase === "waiting" ? worker : null);
+  const approval = waiting.approvals?.[0] ?? null;
+  const responder = useThreadApprovalResponder(waiting.thread);
   // Long plans keep their last few lines; the finished ones before them fold into one line.
   const firstOpen = steps.findIndex((step) => step.status !== "completed");
   const leadingDone = firstOpen === -1 ? steps.length : firstOpen;
   const hiddenDone =
     steps.length > MAX_STEPS ? Math.min(steps.length - MAX_STEPS + 1, leadingDone) : 0;
-  const reasonKey = task.state === "queued" ? queueReasonKey(task.queueReason) : null;
+  const stepWords = taskStepWords(task.state, steps);
+  const reasonKey = phase === "queued" ? queueReasonKey(task.queueReason) : null;
   const meta = [
-    steps.length > 0 ? t("synbot:taskSteps", { done, total: steps.length }) : null,
+    stepWords ? t(stepWords.key, stepWords.values) : null,
     // The chip already says Queued: only a known reason adds a line.
     reasonKey && reasonKey !== taskStateKey("queued") ? t(reasonKey) : null,
   ]
     .filter(Boolean)
     .join(" · ");
-  const latest = task.resultSummary ?? task.progress?.summary ?? null;
+  const summary = phase === "ended" ? (task.resultSummary ?? progressLine) : null;
   const when = useTimeAgo(task.createdAt);
-  // Nothing to stop and nothing to count: no foot, so a finished task is one compact card
-  // whose head opens it (an arrow says so), not a head over an empty rule.
-  const hasFoot = OPEN_TASK_STATES.has(task.state) || meta.length > 0;
+  const canStop = OPEN_TASK_STATES.has(task.state);
+  // The approval card is the card's answer: no foot under it. A finished task with nothing to
+  // count is one compact card whose head opens it (an arrow says so).
+  const hasFoot = !approval && (canStop || meta.length > 0);
   const stop = () =>
     runStop(() => {
       const api = readNativeApi();
@@ -119,6 +153,7 @@ export function TaskCard({ task, bot }: { readonly task: HubWorkItem; readonly b
       }
       return api.bots.stopAll({ botId: bot.id, taskId: task.id });
     });
+  const liveCount = live.count !== null && live.count > 0 ? liveStepWords(live.count) : null;
   return (
     <article className="task-card">
       <button
@@ -134,14 +169,41 @@ export function TaskCard({ task, bot }: { readonly task: HubWorkItem; readonly b
           sub={`${bot.name} · ${when}`}
           status={<StatusChip tone={taskTone(task.state)} label={t(taskStateKey(task.state))} />}
         />
-        {!hasFoot && worker ? (
+        {!hasFoot && !approval && worker ? (
           <span className="task-card__go">
             <Icon name="arrow-right" size="xs" />
           </span>
         ) : null}
       </button>
-      {steps.length > 0 ? (
-        <ol className="steps" aria-label={t("synbot:taskSteps", { done, total: steps.length })}>
+      {phase === "live" ? (
+        <p className="task-card__live">
+          <span className="task-card__pulse" />
+          <span className="task-card__live-text">
+            <InlineText text={liveText} />
+          </span>
+          {live.startedAt || liveCount ? (
+            <span className="task-card__progress">
+              {live.startedAt ? <LiveElapsedTimer startedAt={live.startedAt} /> : null}
+              {live.startedAt && liveCount ? " · " : null}
+              {liveCount ? t(liveCount.key, liveCount.values) : null}
+            </span>
+          ) : null}
+        </p>
+      ) : null}
+      {approval && worker ? (
+        <ApprovalCard
+          key={approval.requestId}
+          approval={approval}
+          place="task"
+          asker={bot.name}
+          pendingCount={waiting.approvals?.length ?? 1}
+          responding={responder.responding}
+          onRespond={responder.respond}
+          threadId={worker}
+        />
+      ) : null}
+      {phase === "ended" && steps.length > 0 ? (
+        <ol className="steps" aria-label={meta}>
           {hiddenDone > 0 ? (
             <li className="steps__item steps__item--done">
               <StepMark status="completed" />
@@ -160,23 +222,16 @@ export function TaskCard({ task, bot }: { readonly task: HubWorkItem; readonly b
           ))}
         </ol>
       ) : null}
-      {steps.length > 0 && running ? null : live ? (
-        <p className="task-card__live">
-          <span className="task-card__pulse" />
-          <span className="task-card__live-text">
-            <InlineText text={live} />
-          </span>
-        </p>
-      ) : latest && !running ? (
+      {summary ? (
         <p className="task-card__text">
-          <InlineText text={latest} />
+          <InlineText text={summary} />
         </p>
       ) : null}
       {hasFoot ? (
         <div className="task-card__foot">
           <p className="task-card__meta">{meta}</p>
           <div className="task-card__actions">
-            {OPEN_TASK_STATES.has(task.state) ? (
+            {canStop ? (
               <CapsuleButton kind="danger" small disabled={stopping} onClick={stop}>
                 {t("synbot:stop")}
               </CapsuleButton>

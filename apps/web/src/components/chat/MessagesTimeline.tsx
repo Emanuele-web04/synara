@@ -93,9 +93,12 @@ import { SynaraThreadCreationCard } from "./SynaraThreadCreationCard";
 import { CanvasTurnCard } from "../canvas/CanvasTurnCard";
 import { WorkerMonitorNoticePill } from "./WorkerMonitorNoticePill";
 import {
+  SynbotHubBriefRow,
   SynbotMessageFromRow,
   SynbotNoticeRow,
+  hubWorkBriefFromPrompt,
   isSynbotDelegationMessageId,
+  useSynbotSourceBot,
 } from "../synbot/SynbotNoticeRow";
 import { buildExpandedImagePreview, ExpandedImagePreview } from "./ExpandedImagePreview";
 import { ProposedPlanCard } from "./ProposedPlanCard";
@@ -737,6 +740,8 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     setSettledTailAnchorMessageId((current) => (current === messageId ? current : messageId));
   }, []);
   const crossTaskOrigin = crossTaskOriginProp ?? null;
+  // A task thread a SynBot bot started shows its brief from that bot, not the Hub protocol.
+  const synbotSourceBot = useSynbotSourceBot(crossTaskOrigin?.sourceThreadId ?? null);
   const subagentThread = subagentThreadProp ?? null;
   const normalizedChatFontSizePx = normalizeChatFontSizePx(
     chatFontSizePxProp ?? DEFAULT_CHAT_FONT_SIZE_PX,
@@ -2153,6 +2158,20 @@ export const MessagesTimeline = memo(function MessagesTimeline({
           const isTailContentRow = row.id === tailContentRowId;
           const showCrossTaskOrigin =
             crossTaskOrigin !== null && row.message.id === firstUserMessageId;
+          const synbotHubBrief =
+            showCrossTaskOrigin && synbotSourceBot
+              ? hubWorkBriefFromPrompt(row.message.text)
+              : null;
+          if (synbotSourceBot && synbotHubBrief !== null) {
+            return (
+              <SynbotHubBriefRow
+                bot={synbotSourceBot}
+                brief={synbotHubBrief}
+                sentAt={row.message.createdAt}
+                threadId={threadId ? ThreadId.makeUnsafe(threadId) : null}
+              />
+            );
+          }
           // A subagent's brief (and later messages from its parent) came from the
           // launching agent, not the user: a card, not a sent bubble.
           if (subagentThread && row.message.dispatchOrigin === "agent") {

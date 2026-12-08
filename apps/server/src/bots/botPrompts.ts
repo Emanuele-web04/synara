@@ -1,10 +1,11 @@
 // FILE: botPrompts.ts
 // Purpose: Texts SynBot sends to models: the per-turn bot context section (identity, scope,
-//          pinned skills, roster, delegation rules), the delegation message a target bot
+//          pinned skills, roster, delegation rules, and the chat style: short messages, a short
+//          progress line while it works, the answer last), the delegation message a target bot
 //          receives, and the report a requester receives when delegated work settles.
 // Layer: Pure domain logic (no I/O)
-// Exports: renderBotContextSection, renderDelegationMessage, renderDelegationReport,
-//          summarizeDelegationResult
+// Exports: BOT_CHAT_STYLE_LINES, renderBotContextSection, renderDelegationMessage,
+//          renderDelegationReport, summarizeDelegationResult, renderBotGreeting
 
 import {
   BOT_DELEGATION_MAX_DEPTH,
@@ -58,6 +59,19 @@ export function describeBotScope(scope: BotScope, projectNames: readonly string[
   const paths = scope.paths.length > 0 ? `, paths ${scope.paths.join(", ")}` : "";
   return `${projects}${paths}`;
 }
+
+/**
+ * How a bot writes (HoloBot's chat logic): its chat is a messaging app, so it answers short, in
+ * plain words, and may send a short line while it works. Each text it writes between tool calls
+ * shows as its own message; once the turn ends the earlier ones fold away and its last message
+ * stands, so the answer goes last.
+ */
+export const BOT_CHAT_STYLE_LINES: readonly string[] = [
+  "- Your chat is a messaging app, not a terminal. Write like a person texting: short, plain words, one idea per message.",
+  "- Answer in at most 3 short lines: the result, then anything that needs a decision. No headings, tables, raw command output, file dumps, JSON or tool names unless the user asks for them. Never shorten errors.",
+  '- While you work through several steps, you may send a short progress line before a step ("Checking the README…"): each text you write between tool calls shows as its own message. Keep them rare and one line each.',
+  "- Your last message of a turn is the one that stays in view (the earlier ones fold away), so put the answer there, complete on its own.",
+];
 
 export function renderBotContextSection(input: {
   readonly bot: BotContextIdentity;
@@ -121,9 +135,7 @@ export function renderBotContextSection(input: {
   lines.push(
     "- When a message needs no words back (thanks, an OK, a done), you may answer with one emoji alone: the chat shows it as your reaction on their message.",
   );
-  lines.push(
-    "- Reply in at most 3 short lines: the result, then anything that needs a decision. Never shorten errors.",
-  );
+  lines.push(...BOT_CHAT_STYLE_LINES);
   if (delegation.chainNames.length > 0) {
     lines.push("");
     lines.push(
@@ -143,6 +155,142 @@ export function renderBotContextSection(input: {
   }
   lines.push("</synbot_bot>");
   return clip(lines.join("\n"), BOT_CONTEXT_MAX_CHARS);
+}
+
+/** Verbs a bot role usually starts with, in their base form. Words outside it still count as a
+ * verb when an object follows ("Wrangles the data", "QA the notes"). */
+const ROLE_VERBS: ReadonlySet<string> = new Set(
+  (
+    "analyze analyse answer approve archive automate check clean coordinate create curate debug " +
+    "deploy edit explain find fix generate guard handle improve investigate keep lint maintain " +
+    "manage merge migrate monitor optimize organize own prepare proofread publish refactor reply " +
+    "respond review run ship sort summarize sync translate validate verify watch write"
+  ).split(" "),
+);
+
+/**
+ * Verbs that are just as often a noun at the start of an area ("Release notes", "Test
+ * coverage"): their "-s" form is still a verb ("Releases the app"), but their base form counts
+ * only when an object follows ("Test the app").
+ */
+const ROLE_VERBS_ALSO_NOUNS: ReadonlySet<string> = new Set(
+  (
+    "audit build design document draft format help label measure plan profile release report " +
+    "research route scan schedule support test track triage update"
+  ).split(" "),
+);
+
+/** Words that open an object, so the word before them reads as a verb ("QA the notes"). */
+const OBJECT_OPENERS: ReadonlySet<string> = new Set(
+  (
+    "the a an all any each every some its their your our my his her this that these those it " +
+    "them new no"
+  ).split(" "),
+);
+
+/** Words after which an "-s" word is a plural noun, not a verb ("notes and docs for the team"). */
+const NOUN_FOLLOWERS: ReadonlySet<string> = new Set(
+  (
+    "for to in on at of with from by about into onto across over under and or but nor as than " +
+    "via per before after without within between during through like so then while when if " +
+    "until unless"
+  ).split(" "),
+);
+
+/** Third-person verbs whose first person is not the "-s"-less form. */
+const IRREGULAR_FIRST_PERSON: ReadonlyMap<string, string> = new Map([
+  ["is", "am"],
+  ["has", "have"],
+  ["does", "do"],
+  ["goes", "go"],
+]);
+
+/** "reviews" → "review", "fixes" → "fix", "carries" → "carry", "has" → "have"; else null. */
+function firstPersonOf(word: string): string | null {
+  const lower = word.toLowerCase();
+  const irregular = IRREGULAR_FIRST_PERSON.get(lower);
+  if (irregular) return irregular;
+  if (lower.length < 3 || !lower.endsWith("s") || /(?:ss|us)$/u.test(lower)) return null;
+  if (/(?:ss|sh|ch|x|zz|o)es$/u.test(lower)) return lower.slice(0, -2);
+  if (/[^aeiou]ies$/u.test(lower) && lower.length > 4) return `${lower.slice(0, -3)}y`;
+  return lower.slice(0, -1);
+}
+
+/** Lowercase a sentence-initial word unless it is an acronym or mixed case ("QA", "TypeScript"). */
+function lowerLead(word: string): string {
+  const rest = word.slice(1);
+  return rest === rest.toLowerCase() ? word.toLowerCase() : word;
+}
+
+/**
+ * The role as the bot's own sentence after "I'm <name>.". Roles are written as imperatives
+ * ("Review the source"), in the third person ("Runs the tests and reviews changes") or as a
+ * plain area ("Web UI in every project"); they become "I review the source.", "I run the tests
+ * and review changes." and "I work on web UI in every project.". Every coordinated third-person
+ * verb turns first person too, while plural nouns stay ("Summarizes notes and docs" → "I
+ * summarize notes and docs"). A role already in the first person keeps its words; an acronym
+ * keeps its capitals. Always one full stop at the end.
+ */
+function roleSentence(role: string): string {
+  const text = role.trim().replace(/[.!?…\s]+$/u, "");
+  if (!text) return "";
+  if (/^I(?:'m|’m|\s)/u.test(text)) return `${text}.`;
+  const words = Array.from(text.matchAll(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu));
+  const first = words[0];
+  if (!first || first.index !== 0) return `I work on ${text}.`;
+  const lead = first[0];
+  const next = words[1]?.[0].toLowerCase();
+  const opensObject = next !== undefined && OBJECT_OPENERS.has(next);
+  const thirdPerson = firstPersonOf(lead);
+  const isThirdPersonVerb =
+    thirdPerson !== null &&
+    (IRREGULAR_FIRST_PERSON.has(lead.toLowerCase()) ||
+      ROLE_VERBS.has(thirdPerson) ||
+      ROLE_VERBS_ALSO_NOUNS.has(thirdPerson) ||
+      opensObject);
+  if (!isThirdPersonVerb) {
+    const isVerb = ROLE_VERBS.has(lead.toLowerCase()) || opensObject;
+    return isVerb
+      ? `I ${lowerLead(lead)}${text.slice(lead.length)}.`
+      : `I work on ${lowerLead(lead)}${text.slice(lead.length)}.`;
+  }
+  // Rewrite the lead verb and each verb coordinated with it ("…, fixes bugs and opens PRs").
+  let out = thirdPerson;
+  let cursor = lead.length;
+  for (let index = 1; index < words.length; index += 1) {
+    const match = words[index]!;
+    const word = match[0];
+    const start = match.index ?? cursor;
+    const gap = text.slice(cursor, start);
+    out += gap;
+    cursor = start + word.length;
+    const previous = words[index - 1]![0].toLowerCase();
+    const coordinated =
+      /[,;&]/u.test(gap) || previous === "and" || previous === "or" || previous === "then";
+    const verb = coordinated ? firstPersonOf(word) : null;
+    if (verb === null || word !== word.toLowerCase()) {
+      out += word;
+      continue;
+    }
+    const after = words[index + 1]?.[0].toLowerCase();
+    const isVerb =
+      IRREGULAR_FIRST_PERSON.has(word) || (after !== undefined && !NOUN_FOLLOWERS.has(after));
+    out += isVerb ? verb : word;
+  }
+  return `I ${out}${text.slice(cursor)}.`;
+}
+
+/** The first message of a bot's chat: who it is, its role in its own words, what to ask it. */
+export function renderBotGreeting(input: {
+  readonly kind: "main" | "bot";
+  readonly name: string;
+  readonly role: string;
+}): string {
+  if (input.kind === "main") {
+    return `I'm ${input.name}. Ask me for anything: I answer quick questions myself, hand work to the bot that fits, and give you one short recap when it's done. Tasks run in their own worktree.`;
+  }
+  const role = roleSentence(input.role);
+  return `I'm ${input.name}.${role ? ` ${role}` : ""} Ask me for anything in my area: I answer directly or start tasks in their own worktree, and report back when they finish.`;
 }
 
 export function renderDelegationMessage(input: {

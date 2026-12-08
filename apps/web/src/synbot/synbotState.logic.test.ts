@@ -12,8 +12,11 @@ import {
   orderedBots,
   ruleBotForThread,
   selectedBot,
+  sidebarRowLine,
+  sidebarRowMark,
   synbotHasStoppableWork,
   synbotNeedsYouCount,
+  synbotRunningCount,
   taskEntryForThread,
   tasksForBot,
 } from "./synbotState.logic";
@@ -159,6 +162,63 @@ describe("synbotHasStoppableWork", () => {
         delegations: [{ id: "d1", state: "awaiting-start" } as BotDelegation],
       }),
     ).toBe(true);
+  });
+});
+
+describe("synbotRunningCount", () => {
+  it("counts each bot once, whatever keeps it running", () => {
+    const front = ProjectId.makeUnsafe("front");
+    const docs = ProjectId.makeUnsafe("docs");
+    expect(synbotRunningCount(EMPTY_SYNBOT_DATA)).toBe(0);
+    expect(
+      synbotRunningCount({
+        ...EMPTY_SYNBOT_DATA,
+        bots: [bot({ id: front, status: "working" }), bot({ id: docs, status: "idle" })],
+        tasks: [
+          { botId: front, task: task({ state: "working" }) },
+          { botId: docs, task: task({ state: "completed" }) },
+        ],
+        delegations: [
+          { id: "d1", state: "working", toBotId: front } as BotDelegation,
+          { id: "d2", state: "sent", toBotId: docs } as BotDelegation,
+          { id: "d3", state: "completed", toBotId: docs } as BotDelegation,
+        ],
+      }),
+    ).toBe(2);
+  });
+});
+
+describe("sidebarRowLine", () => {
+  it("says what waits on the user, with its last word when there is one", () => {
+    expect(sidebarRowLine("waiting", "Check the project")).toEqual({
+      kind: "waiting",
+      preview: "Check the project",
+    });
+    expect(sidebarRowLine("waiting", "  ")).toEqual({ kind: "waiting", preview: null });
+  });
+
+  it("shows the last word while idle or paused, the status while working or silent", () => {
+    expect(sidebarRowLine("idle", "README checked")).toEqual({
+      kind: "preview",
+      text: "README checked",
+    });
+    expect(sidebarRowLine("paused", "Paused here")).toEqual({
+      kind: "preview",
+      text: "Paused here",
+    });
+    expect(sidebarRowLine("working", "README checked")).toEqual({ kind: "status" });
+    expect(sidebarRowLine("idle", null)).toEqual({ kind: "status" });
+  });
+});
+
+describe("sidebarRowMark", () => {
+  it("is amber while the bot waits, else the unread dot, never a working dot", () => {
+    expect(sidebarRowMark("waiting", true)).toBe("waiting");
+    expect(sidebarRowMark("waiting", false)).toBe("waiting");
+    expect(sidebarRowMark("idle", true)).toBe("unread");
+    expect(sidebarRowMark("working", true)).toBe("unread");
+    expect(sidebarRowMark("working", false)).toBeNull();
+    expect(sidebarRowMark("idle", false)).toBeNull();
   });
 });
 

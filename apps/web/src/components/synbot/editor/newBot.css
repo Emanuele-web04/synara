@@ -8,12 +8,21 @@
   display: flex;
   flex-direction: column;
   gap: var(--hb-gutter-lg);
-  padding-top: var(--hb-gap-sm);
+  /* Room under the progress line before the question. */
+  padding-top: var(--hb-gutter-lg);
 }
+/* "New bot" and, quieter beside it, "Step 1 of 2". */
 .hb .new-bot__eyebrow {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--hb-gap-sm);
   font-size: var(--app-font-size-ui-sm);
   font-weight: var(--hb-weight-medium);
   color: var(--muted-foreground);
+}
+.hb .new-bot__step {
+  font-weight: normal;
+  color: color-mix(in srgb, var(--muted-foreground) 75%, transparent);
 }
 
 /* Absolute to the <dialog> itself, so it stays on the top edge while the box scrolls. */
@@ -191,16 +200,25 @@
   color: var(--muted-foreground);
   opacity: 0.7;
 }
+/* "Or start from" over one row of filled capsules that wraps evenly. */
 .hb .new-bot__templates {
+  display: flex;
+  flex-direction: column;
+  gap: var(--hb-gap-sm);
+}
+.hb .new-bot__templates-label {
+  font-size: var(--app-font-size-ui);
+  color: var(--muted-foreground);
+}
+.hb .new-bot__template-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--hb-gap-sm);
 }
-.hb .new-bot__templates-label {
-  margin-right: var(--hb-gap-xs);
-  font-size: var(--app-font-size-ui);
-  color: var(--muted-foreground);
+.hb .new-bot__crew-faces {
+  display: inline-flex;
+  align-items: center;
 }
 
 /* Where it starts: after the rows (bots.css), the instructions or Add instructions. */

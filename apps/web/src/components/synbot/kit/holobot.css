@@ -560,11 +560,6 @@
   background: var(--hb-border-strong);
 }
 
-/* The kit's lighter scrim, for a full-window sheet over the page (HandoffLine's exchange). */
-.hb-dialog__scrim {
-  background: var(--hb-scrim);
-}
-
 /* Focus: one ring, Synara's (`--ring`), for every SynBot control that draws its own; the
    primitives (ui/button, ui/input, ui/menu) bring theirs. Rows take it inside their edge, tight
    pills just off it, bare text a small corner. */
@@ -582,9 +577,8 @@
 .hb .task-bar__pr:focus-visible,
 .hb .task-card__head:focus-visible,
 .hb .thread-pill:focus-visible,
-.hb .timeline__name:focus-visible,
 .hb button.choice__row:focus-visible,
-.hb button.exchange__bot:focus-visible,
+.hb button.report-reply__who:focus-visible,
 .hb button.reaction--yours:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
@@ -593,7 +587,7 @@
 .hb button.choice__row:focus-visible {
   outline-offset: -2px;
 }
-.hb button.exchange__bot:focus-visible,
+.hb button.report-reply__who:focus-visible,
 .hb button.reaction--yours:focus-visible {
   outline-offset: 1px;
 }
@@ -603,7 +597,7 @@
 .hb .proof-card__meta a:focus-visible,
 .hb .task-bar__pr:focus-visible,
 .hb .task-card__head:focus-visible,
-.hb .timeline__name:focus-visible {
+.hb button.report-reply__who:focus-visible {
   border-radius: var(--radius-md);
 }
 
@@ -616,7 +610,6 @@
 .hb .thread-pill,
 .hb button.choice__row,
 .hb .task-bar__pr,
-.hb .timeline__name,
 .hb .bubble__more,
 .hb .new-bot__computer,
 .hb .new-bot__add {
@@ -630,7 +623,6 @@
 .hb .thread-pill:hover,
 .hb button.choice__row:hover,
 .hb .task-bar__pr:hover,
-.hb .timeline__name:hover,
 .hb .bubble__more:hover,
 .hb .new-bot__computer:hover,
 .hb .new-bot__add:hover {

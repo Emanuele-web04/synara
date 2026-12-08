@@ -3,7 +3,8 @@
 //          sheet, the bot chat and the desktop app menu: pin a bot, stop one bot or all of them,
 //          remove a bot, mark a bot read or unread, react to a message, make a command approval a
 //          bot's rule or remove one.
-//          Each applies the server's answer to the store and reports failures in a toast. Stop
+//          Each applies the server's answer to the store and reports failures in a toast (a stop's
+//          result in the open bot chat's top-right corner). Stop
 //          all and Remove ask first, always in SynBot's own confirmation (SynbotConfirmDialog
 //          renders the question kept here), whichever surface asked.
 // Layer: SynBot client actions (I/O through the native API)
@@ -15,7 +16,7 @@
 import type { ApprovalRequestId, Bot, ProjectId, ThreadId } from "@synara/contracts";
 import { create } from "zustand";
 
-import { toastManager } from "~/components/ui/toast";
+import { anchoredToastManager, toastManager } from "~/components/ui/toast";
 import { t } from "~/i18n";
 import type { WorkspaceBotNotice } from "~/lib/hosts/workspaceFrame";
 import { readNativeApi } from "~/nativeApi";
@@ -30,6 +31,27 @@ export type SynbotNotify = (notice: SynbotNotice) => void;
 
 const toastNotice: SynbotNotify = (notice) => {
   toastManager.add(notice);
+};
+
+/** The open bot chat's top strip (ThreadPane marks it): a stop's result shows at its top-right
+ * corner, clear of the transcript. */
+const CORNER_ANCHOR = "[data-synbot-toast-anchor]";
+
+/** A stop's result in the open bot chat's top-right corner; the app's toast when no bot chat is
+ * open, and for a failure. */
+const cornerNotice: SynbotNotify = (notice) => {
+  const anchor =
+    notice.type === "success" && typeof document !== "undefined"
+      ? document.querySelector<HTMLElement>(CORNER_ANCHOR)
+      : null;
+  if (!anchor) {
+    toastNotice(notice);
+    return;
+  }
+  anchoredToastManager.add({
+    ...notice,
+    positionerProps: { anchor, side: "bottom", align: "end", sideOffset: 8 },
+  });
 };
 
 export async function setBotPinned(
@@ -54,7 +76,7 @@ export async function setBotPinned(
 /** Stops `bot` (its turn, its tasks and the work handed to it), or every bot without one. */
 export async function stopBots(
   bot?: Pick<Bot, "id" | "name">,
-  notify: SynbotNotify = toastNotice,
+  notify: SynbotNotify = cornerNotice,
 ): Promise<void> {
   const api = readNativeApi();
   if (!api) return;

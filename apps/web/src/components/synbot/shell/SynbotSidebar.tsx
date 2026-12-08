@@ -3,9 +3,11 @@
 //          PinnedTiles.tsx, ConversationRow.tsx and SidebarFoot.tsx): SynBot with its star and
 //          the pinned bots as tiles three to a row (an amber dot while one waits for the user, a
 //          blue one while it works, else Synara's unread dot while it has something unread);
-//          a row per other bot with its face, name, role chip and the time of its last activity
-//          over a status line (its last word, "Waiting for you", or its work) ending in the same
-//          dots. Rows waiting on the user sit first under "Needs you" (derived: a row returns to
+//          a row per other bot as in HoloBot's list: its face, name and the time of its last
+//          activity over a status line (its last word, amber "Waiting on you: …", or its work),
+//          ending in one mark (amber while it waits on the user, else a blue unread dot); its full
+//          role shows in a tooltip over the row. Rows waiting on the user sit first under "Needs
+//          you" (derived: a row returns to
 //          its place when the wait ends; a waiting tile keeps its place and its amber dot);
 //          "More unreads" floats at the foot
 //          while an unread row is out of view below. Bots on other connected computers sit with
@@ -16,10 +18,10 @@
 //          (native on desktop) from a right-click, the keyboard's menu key or the row's "…"
 //          button. Rows and tiles take the main sidebar's row styles (sidebarRowStyles.ts) and
 //          hover strip (RowHoverActions); another computer's name is its meta chip
-//          (SidebarMetaChip), its role the sidebar's small badge, the "Needs you" label the
-//          sidebar's section label (SidebarSectionLabel). New bot is the + beside the title; the
-//          foot shows Stop all only while there is something to stop. While the bots load it
-//          shows placeholder rows; a failed load offers Retry.
+//          (SidebarMetaChip), the "Needs you" label the sidebar's section label
+//          (SidebarSectionLabel). New bot is the + beside the title; the foot shows Stop all (the
+//          composer's stop button and how much runs) only while there is something to stop. While
+//          the bots load it shows placeholder rows; a failed load offers Retry.
 // Layer: SynBot UI (rendered by Sidebar while the SynBot route is active)
 // Exports: SynbotSidebar
 
@@ -41,7 +43,7 @@ import {
 import { toastManager } from "~/components/ui/toast";
 import { useTranslation } from "~/i18n";
 import { THREAD_CONTEXT_MENU_ICONS } from "~/lib/contextMenuIcons";
-import { AddPlusIcon, EllipsisIcon, GlobeIcon, StopIcon } from "~/lib/icons";
+import { AddPlusIcon, EllipsisIcon, GlobeIcon } from "~/lib/icons";
 import type { WorkspaceBotNotice } from "~/lib/hosts/workspaceFrame";
 import {
   readAvailableWorkspaceNavigation,
@@ -79,7 +81,9 @@ import {
   delegationBrief,
   orderedBots,
   selectedBot,
-  synbotHasStoppableWork,
+  sidebarRowLine,
+  sidebarRowMark,
+  synbotRunningCount,
   tasksForBot,
 } from "~/synbot/synbotState.logic";
 import { retrySynbotLoad, useSynbotStore } from "~/synbot/synbotStore";
@@ -92,10 +96,12 @@ import { SidebarSectionLabel } from "../../SidebarListSection";
 import { SidebarMetaChipStack } from "../../SidebarMetaChip";
 import { SidebarPanelTitle } from "../../SidebarPanelTitle";
 import { SidebarUnreadCompletionGlyph } from "../../SidebarStatusTrailingGlyph";
+import { ComposerStopButton } from "../../chat/ComposerStopButton";
 import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
 import { Skeleton } from "../../ui/skeleton";
 import { StatusDot } from "../../ui/status-chip";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
 import { BotFace, botMood } from "../BotFace";
 import { useBotEditor } from "../editor/botEditorStore";
 import { CapsuleButton } from "../kit/controls";
@@ -349,6 +355,17 @@ function BotStatusDot({ tone }: { readonly tone: Exclude<StatusTone, "muted"> })
   );
 }
 
+/** The blue unread dot of a row (HoloBot's list). */
+function UnreadDot({ label }: { readonly label: string }) {
+  return (
+    <StatusDot
+      role="img"
+      aria-label={label}
+      className={cn("bg-[var(--project-blue)]", HIDE_ON_ROW_HOVER_CLASS_NAME)}
+    />
+  );
+}
+
 /** The computer a bot is on, when it is another one: the main sidebar's meta chip (a globe with
  * the computer's name as its tooltip, as remote chats show theirs). */
 function HostChip({ host }: { readonly host: string }) {
@@ -499,20 +516,6 @@ const ROW_TEXT_CLASS_NAME = "flex min-w-0 flex-1 flex-col gap-px leading-tight";
  * a minute (as the Activity view's rows do). */
 const ROW_CLOCK_MS = 60_000;
 
-/** The bot's role beside its name: the sidebar's small badge, muted, truncating first. */
-function RoleChip({ role }: { readonly role: string }) {
-  return (
-    <Badge
-      variant="secondary"
-      size="sm"
-      className="min-w-0 shrink justify-start overflow-hidden font-normal text-muted-foreground sm:min-w-0"
-      title={role}
-    >
-      <span className="min-w-0 truncate">{role}</span>
-    </Badge>
-  );
-}
-
 /** When the bot last did something, at the row's top right ("5m", "2h"): Synara's compact
  * relative time, as on the main sidebar's hover card. */
 function ActivityTime({ at, now }: { readonly at: string; readonly now: number }) {
@@ -535,7 +538,7 @@ function ConversationRow({
   host,
   status,
   tone,
-  unread,
+  mark,
   selected,
   more,
   onSelect,
@@ -543,7 +546,7 @@ function ConversationRow({
 }: {
   readonly face: ReactNode;
   readonly title: string;
-  /** The bot's role; no chip when empty or when the status line already says it. */
+  /** The bot's role, in full in a tooltip over the row (none when empty). */
   readonly role?: string | undefined;
   /** When the bot last did something; no time when unknown. */
   readonly activityAt?: string | null | undefined;
@@ -552,70 +555,74 @@ function ConversationRow({
   readonly host?: string | undefined;
   readonly status: string;
   readonly tone: StatusTone;
-  /** Something new since the user last read the chat (or they marked it unread). */
-  readonly unread: boolean;
+  /** The one mark at the far right (sidebarRowMark): waiting on the user, or unread news. */
+  readonly mark: "waiting" | "unread" | null;
   readonly selected: boolean;
   readonly more?: ReactNode;
   readonly onSelect: () => void;
   readonly onContextMenu?: ((event: MouseEvent<HTMLButtonElement>) => void) | undefined;
 }) {
   const { t } = useTranslation();
+  const button = (
+    <button
+      type="button"
+      className={cn(
+        ROW_BUTTON_CLASS_NAME,
+        ROW_LAYOUT_CLASS_NAME,
+        "text-left select-none",
+        // The "…" covers the row's right end while it shows (always on touch).
+        "group-focus-within/thread-row:pr-8 group-hover/thread-row:pr-8 pointer-coarse:pr-8",
+      )}
+      aria-current={selected || undefined}
+      onClick={onSelect}
+      onContextMenu={onContextMenu}
+    >
+      {face}
+      <span className={ROW_TEXT_CLASS_NAME}>
+        <span className="flex min-w-0 items-center gap-1">
+          <span className="min-w-0 truncate text-ui font-medium">{title}</span>
+          {host ? <HostChip host={host} /> : null}
+          {activityAt ? <ActivityTime at={activityAt} now={now} /> : null}
+        </span>
+        {/* The last word alone (HoloBot's list), then the row's one mark: amber while the
+              bot waits for you, else the blue unread dot. */}
+        <span
+          className={cn(
+            "flex min-w-0 items-center gap-2 text-ui-sm",
+            // Waiting for you: amber text dark enough to read on the sidebar (the dot keeps
+            // the bright amber).
+            tone === "attention" ? "text-[var(--hb-tone-attention-text)]" : "text-muted-foreground",
+          )}
+        >
+          <span className="min-w-0 flex-1 truncate">{status}</span>
+          {mark === "waiting" ? (
+            <span className={cn("flex", HIDE_ON_ROW_HOVER_CLASS_NAME)}>
+              <BotStatusDot tone="attention" />
+            </span>
+          ) : mark === "unread" ? (
+            <UnreadDot label={t("synbot:unread")} />
+          ) : null}
+        </span>
+      </span>
+    </button>
+  );
   return (
     <div
       className={rowFrameClassName(selected)}
       data-bot-row=""
-      data-unread={unread && tone === "muted" ? "" : undefined}
+      data-unread={mark === "unread" ? "" : undefined}
     >
-      <button
-        type="button"
-        className={cn(
-          ROW_BUTTON_CLASS_NAME,
-          ROW_LAYOUT_CLASS_NAME,
-          "text-left select-none",
-          // The "…" covers the row's right end while it shows (always on touch).
-          "group-focus-within/thread-row:pr-8 group-hover/thread-row:pr-8 pointer-coarse:pr-8",
-        )}
-        aria-current={selected || undefined}
-        onClick={onSelect}
-        onContextMenu={onContextMenu}
-      >
-        {face}
-        <span className={ROW_TEXT_CLASS_NAME}>
-          <span className="flex min-w-0 items-center gap-1">
-            {/* The name keeps its width (up to 75% of the line); the role chip gives way first. */}
-            <span className="min-w-0 max-w-[75%] shrink-0 truncate text-ui font-medium">
-              {title}
-            </span>
-            {role && role !== status ? <RoleChip role={role} /> : null}
-            {host ? <HostChip host={host} /> : null}
-            {activityAt ? <ActivityTime at={activityAt} now={now} /> : null}
-          </span>
-          {/* The last word alone (HoloBot's list); a dot on the right only when the bot is
-              working or waiting for you, else Synara's unread dot when it has news. */}
-          <span
-            className={cn(
-              "flex min-w-0 items-center gap-2 text-ui-sm",
-              // Waiting for you: amber text dark enough to read on the sidebar (the dot keeps
-              // the bright amber).
-              tone === "attention"
-                ? "text-[var(--hb-tone-attention-text)]"
-                : "text-muted-foreground",
-            )}
-          >
-            <span className="min-w-0 flex-1 truncate">{status}</span>
-            {tone !== "muted" ? (
-              <span className={cn("flex", HIDE_ON_ROW_HOVER_CLASS_NAME)}>
-                <BotStatusDot tone={tone} />
-              </span>
-            ) : unread ? (
-              <SidebarUnreadCompletionGlyph
-                className={HIDE_ON_ROW_HOVER_CLASS_NAME}
-                label={t("synbot:unread")}
-              />
-            ) : null}
-          </span>
-        </span>
-      </button>
+      {role?.trim() ? (
+        <Tooltip>
+          <TooltipTrigger render={button} />
+          <TooltipPopup side="right" className="max-w-64">
+            <span className="block text-ui-xs text-muted-foreground">{t("synbot:roleLabel")}</span>
+            <span className="block">{role}</span>
+          </TooltipPopup>
+        </Tooltip>
+      ) : (
+        button
+      )}
       {more}
     </div>
   );
@@ -646,11 +653,14 @@ const BotRow = memo(function BotRow({
     (state) => latestBotPreview(state, bot.threadId, briefOf)?.text ?? null,
   );
   const activityAt = useStore((state) => latestBotActivityAt(state, bot.threadId, briefOf));
-  const waiting = bot.status === "waiting";
-  const busy = bot.status === "working";
   const unread = useBotUnread(bot);
-  const line = waiting || busy || !previewText ? statusLine(bot, tasks) : previewText;
-  const status = waiting ? waitingLine(t, previewText) : line;
+  const rowLine = sidebarRowLine(bot.status, previewText);
+  const status =
+    rowLine.kind === "waiting"
+      ? waitingLine(t, rowLine.preview)
+      : rowLine.kind === "preview"
+        ? rowLine.text
+        : statusLine(bot, tasks);
   return (
     <ConversationRow
       face={<BotFace bot={bot} size="row" mood={botMood(bot.status)} />}
@@ -660,7 +670,7 @@ const BotRow = memo(function BotRow({
       now={now}
       status={status}
       tone={statusTone(bot.status)}
-      unread={unread}
+      mark={sidebarRowMark(bot.status, unread)}
       selected={selected}
       onSelect={() => openBot(bot)}
       {...menuTriggers(bot.name, ROW_MORE_CLASS_NAME, (at) => onMenu(bot, at))}
@@ -819,7 +829,7 @@ function RemoteBotRow({
       host={entry.host}
       status={status}
       tone={statusTone(bot.status)}
-      unread={bot.unread}
+      mark={sidebarRowMark(bot.status, bot.unread)}
       selected={selected}
       onSelect={() => openRemoteBot(entry)}
       {...menuTriggers(bot.name, ROW_MORE_CLASS_NAME, (at) => onMenu(entry, at))}
@@ -852,7 +862,7 @@ export function SynbotSidebar() {
   const sessions = useWorkspaceSessions();
   const order = useMemo(() => sidebarBotOrder(data.bots, sessions), [data.bots, sessions]);
   const remoteTiles = order.tiles.filter(isRemote);
-  const stoppable = synbotHasStoppableWork(data);
+  const running = synbotRunningCount(data);
   const clockMs = useNowMs(order.rows.length > 0, ROW_CLOCK_MS);
   const now = Math.floor(clockMs / ROW_CLOCK_MS) * ROW_CLOCK_MS;
   const renderRow = (entry: SidebarBotEntry) =>
@@ -945,11 +955,20 @@ export function SynbotSidebar() {
             {t("synbot:moreUnreads")}
           </button>
         ) : null}
-        {stoppable ? (
+        {running > 0 ? (
           <footer className="sidebar__foot">
-            <Button variant="ghost" size="sm" onClick={askToStopAllBots}>
-              <StopIcon aria-hidden />
-              {t("synbot:stopAll")}
+            {/* The composer's own stop button, then how much runs; the whole row asks first. */}
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-auto gap-2 py-1 ps-1"
+              onClick={askToStopAllBots}
+            >
+              <ComposerStopButton render={<span />} aria-hidden tabIndex={-1} />
+              <span>{t("synbot:stopAll")}</span>
+              <span className="text-muted-foreground">
+                {t("synbot:stopAllRunning", { count: running })}
+              </span>
             </Button>
           </footer>
         ) : null}

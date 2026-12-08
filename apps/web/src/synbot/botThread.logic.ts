@@ -3,21 +3,29 @@
 //          engine/view/thread.ts + thread/fold.ts), built from Synara's timeline entries: a date
 //          separator at the start, after an hour's gap and on a new day; messages grouped by side
 //          within five minutes; SynBot cards, hand-offs received and task cards among them; worker
-//          status rows; failed turns. Each Hub task of the bot shows once, as a card at the place
-//          of its latest activity. Tool rows stay out (the typing row says what the bot is
-//          doing); SILENT replies and automation check-ins never show, and neither does a
-//          delegation's internal prompt (its brief stands in). Also where a hand-off stands once
-//          its delegation left the client's snapshot, what the receiving bot said in a hand-off
-//          (its exchange), and whether the running turn is a check-in.
+//          status rows; failed turns; answered approvals (their card settled on the answer,
+//          where it waited). Each Hub task of the bot shows once, as a card at the place of
+//          its latest activity. It is a chat of messages: tool, reasoning and rule rows stay out
+//          (the typing row says what the bot is doing, in plain words: stepWords.ts, never a step
+//          it was refused); SILENT replies and automation check-ins never show, and neither does a
+//          delegation's internal prompt (its brief stands in). A reply written in parts (text
+//          between tool calls) is a bubble per part; once its turn is over, all but the last fold
+//          into one "earlier messages" row (HoloBot's message logic). Also where a hand-off stands
+//          once its delegation left the client's snapshot, the brief inside a Hub delegation's
+//          prompt (a bot's task thread), whether the running turn is a check-in, and which
+//          replies a stop cut off.
 // Layer: Web domain logic (pure)
-// Exports: BotThreadRow, buildBotThreadRows, latestWorkEntry, replyStreaming,
-//          delegationBriefFromPrompt, checkinTurnRunning, handoffState, HandoffState,
-//          withinHandoffGrace, workingAfterReply, exchangeReplies
+// Exports: BotThreadRow, BotMessageRow, buildBotThreadRows, answeredApprovalsOf, latestStep,
+//          replyStreaming, delegationBriefFromPrompt, hubWorkBriefFromPrompt, checkinTurnRunning,
+//          handoffState, HandoffState, withinHandoffGrace, workingAfterReply, foldEarlierReplies,
+//          stoppedReplyKeys
 
 import {
   BOT_DELEGATION_MESSAGE_PREFIX,
+  BOT_RULE_ALLOWED_ACTIVITY_KIND,
   type BotDelegationState,
   type HubWorkItem,
+  type OrchestrationThreadActivity,
   type TurnId,
 } from "@synara/contracts";
 import {
@@ -25,8 +33,11 @@ import {
   isSilentCoordinatorCheckinReply,
 } from "@synara/shared/coordinatorCheckin";
 
+import { textSegmentsCoverText } from "../messageTextSegments";
+import { deriveAnsweredApprovals, type AnsweredApproval } from "../pendingInteractionDerivation";
 import type { ChatMessage } from "../types";
 import type { TimelineEntry, WorkLogEntry, WorkLogSynbotNotice } from "../workLog";
+import { stepWords, type StepNames } from "./stepWords";
 
 /** A separator follows an hour's silence and opens each new day. */
 const SEPARATOR_GAP_MS = 60 * 60 * 1000;
@@ -63,14 +74,23 @@ export type BotThreadRow =
     }
   /** A worker status row (a worker notice no task card stands for). */
   | { readonly kind: "system"; readonly key: string; readonly entry: WorkLogEntry }
-  /** A command the bot's approval rule approved without asking. */
-  | { readonly kind: "rule"; readonly key: string; readonly command: string }
+  /** The replies a settled turn said before its last one, folded (foldEarlierReplies). */
+  | {
+      readonly kind: "earlier";
+      readonly key: string;
+      readonly turnId: TurnId;
+      readonly rows: readonly BotMessageRow[];
+    }
+  /** An approval the user answered: its card, settled on the answer, where it waited. */
+  | { readonly kind: "approval"; readonly key: string; readonly answered: AnsweredApproval }
   /** A turn that failed (or paused at a usage limit), with its recovery. */
   | { readonly kind: "failure"; readonly key: string; readonly entry: WorkLogEntry }
   /** One Hub task of this bot, as a card. */
   | { readonly kind: "task"; readonly key: string; readonly task: HubWorkItem };
 
-type Content = Exclude<BotThreadRow, { kind: "separator" }>;
+export type BotMessageRow = Extract<BotThreadRow, { kind: "message" }>;
+
+type Content = Exclude<BotThreadRow, { kind: "separator" | "earlier" }>;
 type Placed = { readonly row: Content; readonly at: number; readonly iso: string };
 
 const parse = (iso: string, fallback: number) => {
@@ -85,11 +105,65 @@ const localDay = (ms: number) => {
 
 const isUserSide = (row: Content) => row.kind === "message" && row.message.role === "user";
 
+/** `rows` in their order with `joining` (oldest first) each before the first row after it;
+ * a tie goes after what is already there, or before it with `tiesFirst`. */
+function joinByTime(
+  rows: readonly Placed[],
+  joining: readonly Placed[],
+  tiesFirst = false,
+): Placed[] {
+  if (joining.length === 0) return [...rows];
+  const goesBefore = tiesFirst
+    ? (joiningAt: number, at: number) => joiningAt <= at
+    : (joiningAt: number, at: number) => joiningAt < at;
+  const joined: Placed[] = [];
+  let next = 0;
+  for (const item of rows) {
+    while (next < joining.length && goesBefore(joining[next]!.at, item.at)) {
+      joined.push(joining[next]!);
+      next += 1;
+    }
+    joined.push(item);
+  }
+  joined.push(...joining.slice(next));
+  return joined;
+}
+
 /** An assistant message with nothing to show: empty and settled, or the SILENT sentinel. */
 export function isQuietReply(message: ChatMessage): boolean {
   if (message.role !== "assistant") return false;
   if (message.streaming) return false;
   return isSilentCoordinatorCheckinReply(message.text);
+}
+
+/** One bubble of a reply: a run of its text between tool calls (`index`: its segment), or the
+ * whole text (`index` null). Only the last part of a streaming reply is still streaming. */
+interface MessagePart {
+  readonly index: number | null;
+  readonly at: string;
+  readonly message: ChatMessage;
+}
+
+function messageParts(message: ChatMessage): MessagePart[] {
+  const segments = message.role === "assistant" ? message.textSegments : undefined;
+  if (!segments || segments.length < 2 || !textSegmentsCoverText(segments, message.text)) {
+    return [{ index: null, at: message.createdAt, message }];
+  }
+  const parts: MessagePart[] = [];
+  segments.forEach((segment, index) => {
+    if (!segment.text.trim()) return;
+    const last = index === segments.length - 1;
+    parts.push({
+      index,
+      at: segment.startedAt,
+      message: {
+        ...message,
+        text: segment.text.trim(),
+        streaming: last && message.streaming,
+      },
+    });
+  });
+  return parts;
 }
 
 /** The worker threads a worker notice is about. */
@@ -110,6 +184,26 @@ export function delegationBriefFromPrompt(text: string): string | null {
   const start = open + BRIEF_OPEN.length;
   // The JSON after the brief has no raw newlines, so the last marker closes the brief.
   const close = text.lastIndexOf(BRIEF_CLOSE);
+  const brief = (close > start ? text.slice(start, close) : "").trim();
+  return brief.length > 0 ? brief : null;
+}
+
+const HUB_PROMPT_HEAD = "Synara Hub delegation.";
+const HUB_BRIEF_OPEN = "\n\nCoordinator brief:\n\n";
+const HUB_BRIEF_CLOSE = "\n\nOriginal human messages";
+
+/**
+ * The coordinator's brief inside a Hub delegation's prompt (the server's renderHubWorkPrompt: the
+ * protocol lines, "Coordinator brief:" then the brief, then the source messages as one-line
+ * JSON), or null when the text is not such a prompt. A worker thread shows this, never the rest.
+ */
+export function hubWorkBriefFromPrompt(text: string): string | null {
+  if (!text.startsWith(HUB_PROMPT_HEAD)) return null;
+  const open = text.indexOf(HUB_BRIEF_OPEN);
+  if (open < 0) return null;
+  const start = open + HUB_BRIEF_OPEN.length;
+  // The JSON after the brief has no raw newlines, so the last marker closes the brief.
+  const close = text.lastIndexOf(HUB_BRIEF_CLOSE);
   const brief = (close > start ? text.slice(start, close) : "").trim();
   return brief.length > 0 ? brief : null;
 }
@@ -137,6 +231,8 @@ export function buildBotThreadRows(input: {
   readonly entries: readonly TimelineEntry[];
   readonly tasks: readonly HubWorkItem[];
   readonly briefOf?: (delegationId: string) => string | null;
+  /** The approvals the user answered in this thread (answeredApprovalsOf). */
+  readonly answered?: readonly AnsweredApproval[];
 }): BotThreadRow[] {
   const tasksByWorker = new Map<string, HubWorkItem>();
   for (const task of input.tasks) {
@@ -156,9 +252,14 @@ export function buildBotThreadRows(input: {
     if (entry.kind === "proposed-plan") continue;
     if (entry.kind === "message" || entry.kind === "message-segment") {
       const message = entry.message;
-      // A reply split around tool rows is one bubble here.
-      if (seenMessages.has(message.id)) continue;
-      seenMessages.add(message.id);
+      const whole = messageParts(message);
+      const split = whole.some((part) => part.index !== null);
+      const seen =
+        entry.kind === "message-segment" && split
+          ? `${message.id}#${entry.segmentIndex}`
+          : message.id;
+      if (seenMessages.has(seen)) continue;
+      seenMessages.add(seen);
       if (message.role === "system") continue;
       if (message.role === "user" && message.id.startsWith(BOT_DELEGATION_MESSAGE_PREFIX)) {
         const delegationId = message.id.slice(BOT_DELEGATION_MESSAGE_PREFIX.length);
@@ -179,11 +280,25 @@ export function buildBotThreadRows(input: {
         continue;
       }
       if (isQuietReply(message)) continue;
-      placed.push({
-        row: { kind: "message", key: `msg:${message.id}`, message, groupStart: false },
-        at,
-        iso: entry.createdAt,
-      });
+      // A reply written in parts (text between tool calls) is a bubble per part: a settled one
+      // comes as its segments, each at its place; a streaming one as one entry with them all.
+      const parts =
+        entry.kind === "message-segment" && split
+          ? whole.filter((part) => part.index === entry.segmentIndex)
+          : whole;
+      for (const part of parts) {
+        const partAt = entry.kind === "message" && part.index !== null ? parse(part.at, at) : at;
+        placed.push({
+          row: {
+            kind: "message",
+            key: part.index === null ? `msg:${message.id}` : `msg:${message.id}#${part.index}`,
+            message: part.message,
+            groupStart: false,
+          },
+          at: partAt,
+          iso: entry.kind === "message" && part.index !== null ? part.at : entry.createdAt,
+        });
+      }
       continue;
     }
     const work = entry.entry;
@@ -207,14 +322,6 @@ export function buildBotThreadRows(input: {
       });
       continue;
     }
-    if (work.ruleAllowedCommand) {
-      placed.push({
-        row: { kind: "rule", key: `rule:${work.id}`, command: work.ruleAllowedCommand },
-        at,
-        iso: entry.createdAt,
-      });
-      continue;
-    }
     if (work.synaraWorkerNotice) {
       const threadIds = noticeThreadIds(work);
       const folded = threadIds.length > 0 && threadIds.every((id) => tasksByWorker.has(id));
@@ -232,8 +339,30 @@ export function buildBotThreadRows(input: {
         iso: entry.createdAt,
       });
     }
-    // Tool and reasoning rows stay out of a bot's thread.
+    // Tool, reasoning and rule rows (a command a rule allowed) stay out of a bot's thread.
   }
+  // Each answered approval settles where it stood while it waited (the end of the thread, as
+  // the turn could not go on): after everything before its answer, before what followed it. Its
+  // request's own time is no guide: an ACP agent's text before the call can be stamped a few
+  // milliseconds after the request it led to, and the card would jump above it (and the fold
+  // of the turn's earlier replies below it) once answered.
+  const approvals: Placed[] = (input.answered ?? [])
+    .map((answered) => {
+      const iso = Number.isFinite(Date.parse(answered.answeredAt))
+        ? answered.answeredAt
+        : answered.approval.createdAt;
+      return {
+        row: {
+          kind: "approval" as const,
+          key: `approval:${answered.approval.requestId}:${answered.approval.lifecycleGeneration ?? ""}`,
+          answered,
+        },
+        at: parse(iso, 0),
+        iso,
+      };
+    })
+    .toSorted((left, right) => left.at - right.at);
+  const timeline = joinByTime(placed, approvals, true);
 
   // Task cards join at their place; ties go after what is already there.
   const tasks = input.tasks
@@ -242,16 +371,7 @@ export function buildBotThreadRows(input: {
       ...(taskAt.get(task.id) ?? { at: 0, iso: task.createdAt }),
     }))
     .toSorted((left, right) => left.at - right.at);
-  const merged: Placed[] = [];
-  let taskIndex = 0;
-  for (const item of placed) {
-    while (taskIndex < tasks.length && tasks[taskIndex]!.at < item.at) {
-      merged.push(tasks[taskIndex]!);
-      taskIndex += 1;
-    }
-    merged.push(item);
-  }
-  merged.push(...tasks.slice(taskIndex));
+  const merged = joinByTime(timeline, tasks);
 
   const rows: BotThreadRow[] = [];
   let previous: { readonly row: Content; readonly at: number } | null = null;
@@ -284,12 +404,32 @@ export function buildBotThreadRows(input: {
   });
 }
 
-/** What the bot is doing now, for the typing row: the newest tool step of the running turn. It
- * reads as in Synara's own transcript (TimelineWorkEntryRow's sentence and icon). */
-export function latestWorkEntry(
+/**
+ * The approvals the user answered in a bot's thread, from its activities: the ones its bot's
+ * rule answered without asking stay out (their "Allowed by a rule" line stands for them).
+ */
+export function answeredApprovalsOf(
+  activities: readonly OrchestrationThreadActivity[],
+): AnsweredApproval[] {
+  const byRule = new Set<string>();
+  for (const activity of activities) {
+    if (activity.kind !== BOT_RULE_ALLOWED_ACTIVITY_KIND) continue;
+    const requestId = (activity.payload as { requestId?: unknown } | null)?.requestId;
+    if (typeof requestId === "string") byRule.add(requestId);
+  }
+  return deriveAnsweredApprovals(activities).filter(
+    (answered) => !byRule.has(answered.approval.requestId),
+  );
+}
+
+/** What the bot is doing now, for the typing row: its newest tool step of the running turn in
+ * plain words (stepWords.ts), or null before its first step ("Thinking"). A bookkeeping step
+ * says nothing, so the step before it stays. */
+export function latestStep(
   entries: readonly TimelineEntry[],
   activeTurnId: TurnId | null | undefined,
-): WorkLogEntry | null {
+  names?: StepNames,
+): string | null {
   if (!activeTurnId) return null;
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index]!;
@@ -298,8 +438,10 @@ export function latestWorkEntry(
     if (work.turnId !== activeTurnId) continue;
     if (work.synbotNotice || work.synaraWorkerNotice) continue;
     if (work.tone !== "tool") continue;
-    const step = work.displayToolTitle ?? work.toolTitle ?? work.label;
-    if (step.trim()) return work;
+    // A declined (or otherwise cancelled) step never ran: the bot is past it, thinking.
+    if (work.toolStatus === "cancelled") return null;
+    const words = stepWords(work, names);
+    if (words) return words;
   }
   return null;
 }
@@ -388,23 +530,92 @@ export function handoffState(input: {
     : "settled";
 }
 
+const isBotReply = (row: BotThreadRow): row is BotMessageRow =>
+  row.kind === "message" && row.message.role === "assistant";
+
 /**
- * What the receiving bot said in a hand-off, from the rows of its own thread: its replies after
- * the delegation's message, up to the next message it was sent (by the user or another bot).
- * Null when the thread does not hold the delegation's message (not started yet, or not loaded).
+ * HoloBot's message logic: while a turn runs, each of its replies shows as it comes; once it is
+ * over, all but its last fold into one "earlier messages" row where the first of them was, and
+ * only the last stands. `runningTurnId`: the turn still at work (its replies stay open).
+ * `skip`: replies drawn otherwise (an emoji drawn as a reaction), which neither fold nor count.
+ * Bubbles next to a fold start a new run; those in a fold run among themselves.
  */
-export function exchangeReplies(
+export function foldEarlierReplies(
   rows: readonly BotThreadRow[],
-  delegationId: string,
-): ChatMessage[] | null {
-  const start = rows.findIndex((row) => row.kind === "from" && row.delegationId === delegationId);
-  if (start < 0) return null;
-  const replies: ChatMessage[] = [];
-  for (const row of rows.slice(start + 1)) {
-    if (row.kind === "from") break;
-    if (row.kind !== "message") continue;
-    if (row.message.role === "user") break;
-    replies.push(row.message);
+  input: {
+    readonly runningTurnId: TurnId | null | undefined;
+    readonly skip?: (key: string) => boolean;
+  },
+): BotThreadRow[] {
+  const repliesByTurn = new Map<TurnId, BotMessageRow[]>();
+  const live = new Set<TurnId>();
+  for (const row of rows) {
+    if (!isBotReply(row) || input.skip?.(row.key)) continue;
+    const turnId = row.message.turnId;
+    if (!turnId) continue;
+    if (row.message.streaming) live.add(turnId);
+    repliesByTurn.set(turnId, [...(repliesByTurn.get(turnId) ?? []), row]);
   }
-  return replies;
+  const folded = new Map<string, TurnId>();
+  for (const [turnId, replies] of repliesByTurn) {
+    if (turnId === input.runningTurnId || live.has(turnId) || replies.length < 2) continue;
+    for (const reply of replies.slice(0, -1)) folded.set(reply.key, turnId);
+  }
+  if (folded.size === 0) return [...rows];
+
+  const out: BotThreadRow[] = [];
+  const opened = new Set<TurnId>();
+  rows.forEach((row, index) => {
+    const turnId = folded.get(row.key);
+    if (turnId === undefined) {
+      // A separator before a reply that folds into an earlier row goes with it.
+      const nextTurn =
+        row.kind === "separator" ? folded.get(rows[index + 1]?.key ?? "") : undefined;
+      if (nextTurn !== undefined && opened.has(nextTurn)) return;
+      out.push(row);
+      return;
+    }
+    if (opened.has(turnId)) return;
+    opened.add(turnId);
+    const inFold = (repliesByTurn.get(turnId) ?? []).filter((reply) => folded.has(reply.key));
+    out.push({
+      kind: "earlier",
+      key: `earlier:${turnId}`,
+      turnId,
+      rows: inFold.map((reply, at) => {
+        const { joinedBelow: _joined, ...rest } = reply;
+        const joinedBelow = at < inFold.length - 1 && !inFold[at + 1]!.groupStart;
+        return {
+          ...rest,
+          groupStart: at === 0 || reply.groupStart,
+          ...(joinedBelow ? { joinedBelow } : {}),
+        };
+      }),
+    });
+  });
+  // Runs restart around a fold: a bubble whose neighbour folded away no longer joins it.
+  return out.map((row, index) => {
+    if (row.kind !== "message") return row;
+    const previous = out[index - 1];
+    const next = out[index + 1];
+    const groupStart = row.groupStart || previous?.kind !== "message";
+    const joinedBelow = next?.kind === "message" && !next.groupStart;
+    if (groupStart === row.groupStart && joinedBelow === (row.joinedBelow ?? false)) return row;
+    const { joinedBelow: _joined, ...rest } = row;
+    return { ...rest, groupStart, ...(joinedBelow ? { joinedBelow } : {}) };
+  });
+}
+
+/** The keys of the replies a stop cut off: the last reply of each turn in `stoppedTurnIds`. */
+export function stoppedReplyKeys(
+  rows: readonly BotThreadRow[],
+  stoppedTurnIds: ReadonlySet<TurnId>,
+): ReadonlySet<string> {
+  const lastByTurn = new Map<TurnId, string>();
+  for (const row of rows) {
+    if (!isBotReply(row)) continue;
+    const turnId = row.message.turnId;
+    if (turnId && stoppedTurnIds.has(turnId)) lastByTurn.set(turnId, row.key);
+  }
+  return new Set(lastByTurn.values());
 }

@@ -189,7 +189,14 @@ export function NewBotDialog({
       open
       onClose={() => !saving && onClose()}
       closable={!saving}
-      title={<span className="new-bot__eyebrow">{t("synbotEditor:newTitle")}</span>}
+      title={
+        <span className="new-bot__eyebrow">
+          {t("synbotEditor:newTitle")}
+          <span className="new-bot__step">
+            {t("synbotEditor:stepOf", { current: index + 1, total: steps.length })}
+          </span>
+        </span>
+      }
       footer={footer}
     >
       <div className="new-bot">
@@ -354,26 +361,41 @@ function BotStep({
       {templates.length > 0 || crew.length > 1 ? (
         <div className="new-bot__templates" role="group" aria-label={t("synbotEditor:orStartFrom")}>
           <span className="new-bot__templates-label">{t("synbotEditor:orStartFrom")}</span>
-          {templates.map((template) => (
-            <BotTemplateChip
-              key={template.name}
-              template={template}
-              chosen={form.name === template.name}
-              size="compact"
-              onPick={() => onChange(applyBotTemplate(form, template))}
-            />
-          ))}
-          {crew.length > 1 ? (
-            <CapsuleButton
-              kind="ghost"
-              compact
-              onClick={() =>
-                useBotEditor.getState().openCreate({ template: BOT_EDITOR_CREW_TEMPLATE })
-              }
-            >
-              {t("synbotEditor:crewButton", { count: crew.length })}
-            </CapsuleButton>
-          ) : null}
+          <div className="new-bot__template-row">
+            {templates.map((template) => (
+              <BotTemplateChip
+                key={template.name}
+                template={template}
+                chosen={form.name === template.name}
+                size="compact"
+                filled
+                onPick={() => onChange(applyBotTemplate(form, template))}
+              />
+            ))}
+            {crew.length > 1 ? (
+              <CapsuleButton
+                kind="normal"
+                compact
+                onClick={() =>
+                  useBotEditor.getState().openCreate({ template: BOT_EDITOR_CREW_TEMPLATE })
+                }
+              >
+                {/* The team's faces, a little stack of the bots it adds. */}
+                <span className="new-bot__crew-faces" aria-hidden>
+                  {crew.slice(0, 3).map((template) => (
+                    <BotMascot
+                      key={template.name}
+                      shape={template.mascot.shape}
+                      color={template.mascot.color}
+                      size={12}
+                      still
+                    />
+                  ))}
+                </span>
+                {t("synbotEditor:crewChip", { count: crew.length })}
+              </CapsuleButton>
+            ) : null}
+          </div>
         </div>
       ) : null}
     </>

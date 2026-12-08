@@ -307,6 +307,7 @@ import {
   resolveWorkingLabel,
   shouldEnableComposerPastedTextCollapse,
   shouldRenderProviderHealthBanner,
+  shouldShowResolveApprovalPlaceholder,
   shouldShowComposerProviderInstancePicker,
   shouldStartActiveTurnLayoutGrace,
   turnNeedsProviderHandoff,
@@ -362,8 +363,14 @@ import {
 } from "./chat/ComposerModelPicker";
 import { ProviderInstancePicker } from "./chat/ProviderInstancePicker";
 import { ComposerPendingApprovalPanel } from "./chat/ComposerPendingApprovalPanel";
-import type { ChatTranscriptSlotInput } from "./chat/chatTranscriptSlot";
-import { HubPendingApprovals } from "./chat/group/HubPendingApprovals";
+import type {
+  ChatPendingApprovalSlotInput,
+  ChatTranscriptSlotInput,
+} from "./chat/chatTranscriptSlot";
+import {
+  HubPendingApprovals,
+  type HubPendingApprovalsProps,
+} from "./chat/group/HubPendingApprovals";
 import { ComposerDelegatedThreadsCapsule } from "./chat/ComposerDelegatedThreadsCapsule";
 import { ComposerRunningAgentsCapsule } from "./chat/ComposerRunningAgentsCapsule";
 import {
@@ -655,6 +662,16 @@ interface ChatViewProps {
    * and questions are answered in those rows, so the composer's own cards stand down.
    */
   renderTranscript?: (input: ChatTranscriptSlotInput) => ReactNode;
+  /**
+   * SynBot (Beta): draws the pending approval over the composer in place of Synara's own
+   * approval panel (a bot's task thread shows SynBot's approval card). Same answer path.
+   */
+  renderPendingApproval?: (input: ChatPendingApprovalSlotInput) => ReactNode;
+  /**
+   * SynBot (Beta): draws the Hub's waiting workers over the composer in place of Synara's
+   * own list of their approval panels (a bot's chat shows its approval tray).
+   */
+  renderHubApprovals?: (input: HubPendingApprovalsProps) => ReactNode;
   /** The composer's resting placeholder in place of "Do anything in Synara" (a bot's chat). */
   composerPlaceholder?: string;
   /** Where the row of permission, model and context controls goes instead of under the
@@ -705,6 +722,8 @@ export default function ChatView({
   onOpenLinkedThread,
   openHubWorkerThreadId,
   renderTranscript,
+  renderPendingApproval,
+  renderHubApprovals,
   composerPlaceholder,
   composerStatusTarget: composerStatusTargetProp,
   composerReply,
@@ -724,6 +743,9 @@ export default function ChatView({
   // A surface that takes the status row (a bot chat's top bar) draws it there, not under the
   // composer.
   const composerStatusInBar = composerStatusTargetProp !== undefined;
+  // SynBot (Beta): a bot's chat draws its own rows; its composer chats (no queue, one send/stop
+  // button, the bot's placeholder while it works).
+  const isBotChat = renderTranscript !== undefined;
   const composerStatusTarget = composerStatusTargetProp ?? null;
   const markThreadVisited = useStore((store) => store.markThreadVisited);
   const syncServerShellSnapshot = useStore((store) => store.syncServerShellSnapshot);
@@ -4888,6 +4910,8 @@ export default function ChatView({
     threadId,
     composerReplyQuoteRef,
     hasLiveTurn,
+    // A bot's chat has no queue: what is sent while it works steers the running turn.
+    steerFollowUps: isBotChat,
     canSendWithProviderHandoff,
     prepareProviderHandoffForSend,
     lateComposerSendHandlersRef,
@@ -6015,7 +6039,8 @@ export default function ChatView({
           CHAT_BACKGROUND_CLASS_NAME,
         )}
       >
-        {!isDesktopPresentation && (
+        {/* An embedding surface that hides the header draws its own title. */}
+        {!hideHeader && !isDesktopPresentation && (
           <header className={cn(CHAT_SURFACE_HEADER_DIVIDER_CLASS_NAME, "px-3 py-2 md:hidden")}>
             <div className="flex items-center gap-2">
               <SidebarHeaderTrigger className="size-7 shrink-0" />
@@ -6025,7 +6050,7 @@ export default function ChatView({
             </div>
           </header>
         )}
-        {isDesktopPresentation && (
+        {!hideHeader && isDesktopPresentation && (
           <div
             className={cn(
               CHAT_SURFACE_HEADER_ROW_CLASS_NAME,
@@ -6730,28 +6755,52 @@ export default function ChatView({
                   instead of a banner fused into the composer surface. An approval takes
                   precedence and suppresses the question card while one is active. */}
             {isCoordinatorConversation && activeThread ? (
-              <HubPendingApprovals
-                threadIds={hubApprovalThreadIds}
-                hubProjectId={activeThread.projectId}
-                coordinatorThreadId={activeThread.id}
-                openWorkerThreadId={openHubWorkerThreadId ?? null}
-                onOpenThread={onNavigateToThread}
-              />
+              renderHubApprovals ? (
+                renderHubApprovals({
+                  threadIds: hubApprovalThreadIds,
+                  hubProjectId: activeThread.projectId,
+                  coordinatorThreadId: activeThread.id,
+                  openWorkerThreadId: openHubWorkerThreadId ?? null,
+                  onOpenThread: onNavigateToThread,
+                })
+              ) : (
+                <HubPendingApprovals
+                  threadIds={hubApprovalThreadIds}
+                  hubProjectId={activeThread.projectId}
+                  coordinatorThreadId={activeThread.id}
+                  openWorkerThreadId={openHubWorkerThreadId ?? null}
+                  onOpenThread={onNavigateToThread}
+                />
+              )
             ) : null}
             {renderTranscript ? null : activePendingApproval ? (
               <div className="pb-2">
-                <ComposerPendingApprovalPanel
-                  approval={activePendingApproval}
-                  pendingCount={pendingApprovals.length}
-                  isResponding={respondingRequestKeys.includes(
-                    pendingRequestInstanceKey(
-                      activePendingApproval.requestId,
-                      activePendingApproval.lifecycleGeneration,
+                {renderPendingApproval ? (
+                  renderPendingApproval({
+                    approval: activePendingApproval,
+                    pendingCount: pendingApprovals.length,
+                    isResponding: respondingRequestKeys.includes(
+                      pendingRequestInstanceKey(
+                        activePendingApproval.requestId,
+                        activePendingApproval.lifecycleGeneration,
+                      ),
                     ),
-                  )}
-                  onRespond={onRespondToApproval}
-                  ruleAction={approvalRuleAction}
-                />
+                    onRespond: onRespondToApproval,
+                  })
+                ) : (
+                  <ComposerPendingApprovalPanel
+                    approval={activePendingApproval}
+                    pendingCount={pendingApprovals.length}
+                    isResponding={respondingRequestKeys.includes(
+                      pendingRequestInstanceKey(
+                        activePendingApproval.requestId,
+                        activePendingApproval.lifecycleGeneration,
+                      ),
+                    )}
+                    onRespond={onRespondToApproval}
+                    ruleAction={approvalRuleAction}
+                  />
+                )}
               </div>
             ) : pendingUserInputs.length > 0 && pendingQuestionOpen ? (
               <div className="pb-2">
@@ -7011,7 +7060,10 @@ export default function ChatView({
                   placeholder={
                     isNativeSubagentMessagingUnavailable
                       ? t("chat:subagentReadOnly")
-                      : isComposerApprovalState
+                      : shouldShowResolveApprovalPlaceholder({
+                            isComposerApprovalState,
+                            isBotChat,
+                          })
                         ? t("chat:placeholder_resolveApproval")
                         : activePendingProgress
                           ? activePendingProgress.activeQuestion?.allowCustomAnswer === false
@@ -7023,7 +7075,7 @@ export default function ChatView({
                             ? t("chat:placeholder_refinePlan")
                             : activeThread?.parentThreadId
                               ? t("chat:messageThisSubagent")
-                              : hasLiveTurn
+                              : hasLiveTurn && !isBotChat
                                 ? t("chat:placeholder_followUp")
                                 : standaloneSidechatContext
                                   ? t("chat:askAboutItem", { item: standaloneSidechatItemNoun })
@@ -7102,7 +7154,10 @@ export default function ChatView({
                     hasPrompt: prompt.trim().length > 0,
                     onInterrupt: onInterruptFromStopControl,
                     onImplementInNewThread: onImplementPlanInNewThread,
-                    ...(showComposerResume ? { onResume: onResumeFromComposer } : {}),
+                    // A bot's chat: one round button, Send while there are words (they steer
+                    // the running turn), else Stop while it works; never Resume.
+                    ...(isBotChat ? { sendsWhileRunning: true } : {}),
+                    ...(showComposerResume && !isBotChat ? { onResume: onResumeFromComposer } : {}),
                   }}
                 />
               )}

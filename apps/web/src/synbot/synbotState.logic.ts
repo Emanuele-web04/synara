@@ -3,7 +3,8 @@
 //          what the page shows (sidebar order, attention counts, a bot's tasks and delegations).
 // Layer: Web domain logic (no React, no I/O)
 // Exports: SynbotData, EMPTY_SYNBOT_DATA, applyBotStreamEvent, reactionKey, orderedBots, botNeedsYou,
-//          synbotNeedsYouCount, synbotHasStoppableWork, tasksForBot,
+//          synbotNeedsYouCount, synbotHasStoppableWork, synbotRunningCount, sidebarRowLine,
+//          SidebarRowLine, sidebarRowMark, tasksForBot,
 //          delegationById, botById, selectedBot, botByThreadId, ruleBotForThread,
 //          offersBotRule, altoGrantRetry
 
@@ -166,11 +167,51 @@ export const OPEN_TASK_STATES: ReadonlySet<HubWorkItem["state"]> = new Set([
  * or running, or a hand-off that has not ended.
  */
 export function synbotHasStoppableWork(data: SynbotData): boolean {
-  return (
-    data.bots.some((bot) => bot.status === "working" || bot.status === "waiting") ||
-    data.tasks.some((entry) => OPEN_TASK_STATES.has(entry.task.state)) ||
-    data.delegations.some((delegation) => !BOT_DELEGATION_TERMINAL_STATES.has(delegation.state))
-  );
+  return synbotRunningCount(data) > 0;
+}
+
+/**
+ * How many bots Stop all would stop, for its "· 2 running": each bot counted once whether it
+ * works or waits for the user, has a task queued or running, or was handed a hand-off that has
+ * not ended.
+ */
+export function synbotRunningCount(data: SynbotData): number {
+  const running = new Set<string>();
+  for (const bot of data.bots) {
+    if (bot.status === "working" || bot.status === "waiting") running.add(bot.id);
+  }
+  for (const entry of data.tasks) {
+    if (OPEN_TASK_STATES.has(entry.task.state)) running.add(entry.botId);
+  }
+  for (const delegation of data.delegations) {
+    if (!BOT_DELEGATION_TERMINAL_STATES.has(delegation.state)) running.add(delegation.toBotId);
+  }
+  return running.size;
+}
+
+/** What a sidebar row's status line says (HoloBot's list): "Waiting on you: <its last word>"
+ * while it waits on the user, its last word while idle, else its status (its work, or its role
+ * when it has said nothing yet). */
+export type SidebarRowLine =
+  | { readonly kind: "waiting"; readonly preview: string | null }
+  | { readonly kind: "preview"; readonly text: string }
+  | { readonly kind: "status" };
+
+export function sidebarRowLine(status: Bot["status"], preview: string | null): SidebarRowLine {
+  const words = preview?.trim() ? preview : null;
+  if (status === "waiting") return { kind: "waiting", preview: words };
+  if (status === "working" || words === null) return { kind: "status" };
+  return { kind: "preview", text: words };
+}
+
+/** A sidebar row's one mark at its far right: amber while the bot waits on the user, else the
+ * blue unread dot while its chat has news; none while it only works (its face shows that). */
+export function sidebarRowMark(
+  status: Bot["status"],
+  unread: boolean,
+): "waiting" | "unread" | null {
+  if (status === "waiting") return "waiting";
+  return unread ? "unread" : null;
 }
 
 /** A bot's tasks, newest first. */

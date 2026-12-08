@@ -2,14 +2,7 @@ import "../../../index.css";
 import "../kit/holobot.css";
 import "./thread.css";
 
-import {
-  MessageId,
-  ProjectId,
-  ThreadId,
-  type Bot,
-  type BotCard,
-  type BotDelegation,
-} from "@synara/contracts";
+import { ProjectId, ThreadId, type Bot, type BotCard, type BotDelegation } from "@synara/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { page, userEvent } from "vitest/browser";
@@ -25,9 +18,8 @@ const api = vi.hoisted(() => ({
   cancelDelegation: vi.fn(async () => undefined),
   cardAction: vi.fn(async () => undefined),
 }));
-const thread = vi.hoisted(() => ({ rows: [] as unknown[], answering: false }));
 
-/** The exchange's bubbles read the app settings (Synara's chat bubble), which need a query client. */
+/** The brief's bubble reads the app settings (Synara's chat bubble), which need a query client. */
 function renderInApp(ui: ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(ui, {
@@ -44,14 +36,6 @@ vi.mock("../synbotNav", () => ({
 vi.mock("~/nativeApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/nativeApi")>()),
   readNativeApi: () => ({ bots: api }),
-}));
-vi.mock("./useBotThread", () => ({
-  useBotThread: (bot: Bot) => ({
-    rows: thread.rows,
-    answering: thread.answering,
-    step: null,
-    threadId: bot.threadId,
-  }),
 }));
 
 import { HandoffLine } from "./HandoffLine";
@@ -72,6 +56,8 @@ const jarvis = bot({
 });
 const posts = bot({});
 
+const BRIEF = "Take over the account's goal and today's insights.";
+
 const delegation = (overrides: Partial<BotDelegation>): BotDelegation => ({
   id: "d1",
   requestId: "r1",
@@ -81,7 +67,7 @@ const delegation = (overrides: Partial<BotDelegation>): BotDelegation => ({
   fromThreadId: jarvis.threadId,
   toBotId: posts.id,
   toThreadId: posts.threadId,
-  brief: "Take over the account's goal and today's insights.",
+  brief: BRIEF,
   state: "working",
   humanRooted: true,
   resultSummary: null,
@@ -90,26 +76,6 @@ const delegation = (overrides: Partial<BotDelegation>): BotDelegation => ({
   startedAt: "2026-11-05T09:00:01.000Z",
   settledAt: null,
   ...overrides,
-});
-
-const fromRow = {
-  kind: "from",
-  key: "from:synbot:delegation:d1",
-  delegationId: "d1",
-  brief: "Take over the account's goal and today's insights.",
-  at: "2026-11-05T09:00:00.000Z",
-};
-const reply = (id: string, text: string) => ({
-  kind: "message",
-  key: `msg:${id}`,
-  groupStart: true,
-  message: {
-    id: MessageId.makeUnsafe(id),
-    role: "assistant",
-    text,
-    createdAt: "2026-11-05T09:01:00.000Z",
-    streaming: false,
-  },
 });
 
 function seed(delegations: readonly BotDelegation[]) {
@@ -121,8 +87,6 @@ function seed(delegations: readonly BotDelegation[]) {
 }
 
 beforeEach(() => {
-  thread.rows = [];
-  thread.answering = false;
   api.cancelDelegation.mockClear();
   api.cardAction.mockClear();
   nav.openBot.mockClear();
@@ -132,48 +96,40 @@ afterEach(() => {
 });
 
 describe("HandoffLine", () => {
-  it("reads as one quiet line in the asking bot's thread and opens the exchange", async () => {
+  it("reads as one quiet line in the asking bot's thread and opens the message sent", async () => {
     seed([delegation({})]);
-    thread.rows = [
-      fromRow,
-      reply("a1", "Got it: the goal and the insights are mine now."),
-      { ...reply("u2", "Something else"), message: { ...reply("u2", "x").message, role: "user" } },
-      reply("a2", "Not part of the exchange"),
-    ];
     await renderInApp(
       <div className="hb">
         <HandoffLine
           delegationId="d1"
           fromBotId={jarvis.id}
           toBotId={posts.id}
-          brief="Take over the account's goal and today's insights."
+          brief={BRIEF}
           side="from"
         />
       </div>,
     );
-    const line = page.getByRole("button", { name: /^Messaged/ });
-    await expect.element(line).toHaveTextContent("MessagedX Post IdeasWorking");
-    await expect.element(page.getByText("Take over the account's goal")).not.toBeInTheDocument();
+    const line = page.getByRole("button", { name: "Asked X Post Ideas" });
+    // No state word on the line, and no brief until it is opened.
+    await expect.element(line).toHaveTextContent("→AskedX Post Ideas");
+    await expect.element(page.getByText(BRIEF)).not.toBeInTheDocument();
 
     await line.click();
-    const exchange = page.getByRole("dialog", { name: "X Post Ideas and Jarvis" });
-    await expect.element(exchange).toBeVisible();
-    await expect
-      .element(exchange.getByText("Take over the account's goal and today's insights."))
-      .toBeVisible();
-    await expect
-      .element(exchange.getByText("Got it: the goal and the insights are mine now."))
-      .toBeVisible();
-    await expect.element(exchange.getByText("Not part of the exchange")).not.toBeInTheDocument();
+    const card = page.getByRole("dialog");
+    await expect.element(card.getByText(BRIEF)).toBeVisible();
+    await expect.element(card.getByText("Working")).toBeVisible();
 
-    await exchange.getByRole("button", { name: "Stop", exact: true }).click();
+    await card.getByRole("button", { name: "Stop", exact: true }).click();
     expect(api.cancelDelegation).toHaveBeenCalledWith({ delegationId: "d1" });
 
+    await card.getByRole("button", { name: "Open X Post Ideas" }).click();
+    expect(nav.openBot).toHaveBeenCalledWith(posts);
+
     await userEvent.keyboard("{Escape}");
-    await expect.element(exchange).not.toBeInTheDocument();
+    await expect.element(card).not.toBeInTheDocument();
   });
 
-  it("keeps Start / Not now under the line while the receiving bot waits for them", async () => {
+  it("shows the brief as the sender's bubble and Start / Not now under it", async () => {
     seed([delegation({ state: "awaiting-start" })]);
     const card: BotCard = {
       id: "synbot:card:start:d1",
@@ -199,45 +155,39 @@ describe("HandoffLine", () => {
       </div>,
     );
     await expect
-      .element(page.getByRole("button", { name: /^Message from/ }))
-      .toHaveTextContent("Message fromJarvisWaiting for your Start");
+      .element(page.getByRole("button", { name: "Message from Jarvis" }))
+      .toHaveTextContent("Message fromJarvis");
+    await expect.element(page.getByText("Take over", { exact: true })).toBeVisible();
+
+    // Waiting for its Start, the card offers no Stop: Not now answers it.
+    await page.getByRole("button", { name: "Message from Jarvis" }).click();
+    const message = page.getByRole("dialog");
+    await expect.element(message.getByText("Waiting for your Start")).toBeVisible();
+    await expect
+      .element(message.getByRole("button", { name: "Stop", exact: true }))
+      .not.toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+
     await page.getByRole("button", { name: "Start", exact: true }).click();
     expect(api.cardAction).toHaveBeenCalledWith({
       threadId: posts.threadId,
       cardId: card.id,
       optionId: "start",
     });
-    await expect
-      .element(page.getByRole("button", { name: /^Message from/ }))
-      .toHaveTextContent("Message fromJarvisStart");
-
-    // Waiting for its Start, the exchange offers no Stop: Not now answers it.
-    await page.getByRole("button", { name: /^Message from/ }).click();
-    const exchange = page.getByRole("dialog");
-    await expect.element(exchange.getByRole("button", { name: "Close chat" })).toBeVisible();
-    await expect
-      .element(exchange.getByRole("button", { name: "Stop", exact: true }))
-      .not.toBeInTheDocument();
-    await exchange.getByRole("button", { name: "Close chat" }).click();
-    await expect.element(exchange).not.toBeInTheDocument();
   });
 
-  it("shows the delegation's result when the receiving bot's thread no longer holds its replies", async () => {
+  it("keeps the brief on the card once the hand-off has ended", async () => {
     seed([delegation({ state: "completed", resultSummary: "Three drafts are ready." })]);
     await renderInApp(
       <div className="hb">
         <HandoffLine delegationId="d1" brief="Draft three posts" side="from" />
       </div>,
     );
-    const line = page.getByRole("button", { name: /^Messaged/ });
-    await expect.element(line).toHaveTextContent("MessagedX Post IdeasFinished");
-    await line.click();
-    const exchange = page.getByRole("dialog");
-    await expect.element(exchange.getByText("Three drafts are ready.")).toBeVisible();
+    await page.getByRole("button", { name: "Asked X Post Ideas" }).click();
+    const card = page.getByRole("dialog");
+    await expect.element(card.getByText("Draft three posts")).toBeVisible();
     await expect
-      .element(exchange.getByRole("button", { name: "Stop", exact: true }))
+      .element(card.getByRole("button", { name: "Stop", exact: true }))
       .not.toBeInTheDocument();
-    await exchange.getByRole("button", { name: "X Post Ideas", exact: false }).first().click();
-    expect(nav.openBot).toHaveBeenCalledWith(posts);
   });
 });

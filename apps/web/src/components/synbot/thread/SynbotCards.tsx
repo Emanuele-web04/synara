@@ -1,23 +1,24 @@
 // FILE: SynbotCards.tsx
 // Purpose: SynBot's cards in a bot's thread: choice cards (suggestions, proposals, git init)
-//          answered through bots.cardAction; a hand-off as a quiet line in both bots' threads,
-//          "Messaged <bot>" and "Message from <bot>", that opens the exchange (HandoffLine; a
-//          hand-off's Start / Not now sits under its line); the report that stands in for the
-//          requester's wake-up message, as a timeline of its hand-offs; and the quiet "From
+//          answered through bots.cardAction (a confirmed bot proposal settles into the bot it
+//          created: its face, "<name> created", Created, Open); a hand-off as a quiet line in both bots' threads,
+//          "→ Asked <bot>" and "Message from <bot>" (the brief under it as a bubble), that opens
+//          the message sent as a card (HandoffLine; a hand-off's Start / Not now sits under it);
+//          the report that stands in for the requester's wake-up message, as each asked bot's
+//          reply bubble under its face and name; and the quiet "From
 //          <bot>" line in a chat a bot wrote to. The same cards render in Synara's transcript
 //          when a bot thread opens there (SynbotNoticeRow). A choice card's letters answer it
 //          while it has focus.
 // Layer: SynBot thread UI
-// Exports: SynbotCard, MessageFromRow, delegationStartCard, isLineCard
+// Exports: SynbotCard, MessageFromRow, delegationStartCard, isLineCard, createdDrafts
 
 import {
-  BOT_DELEGATION_TERMINAL_STATES,
   BotCard,
   BotControlNotice,
   BotDelegationNotice,
   BotReportNotice,
-  type BotDelegationState,
-  type ProjectId,
+  type BotDraft,
+  ProjectId,
   type ThreadId,
 } from "@synara/contracts";
 import { Option, Schema } from "effect";
@@ -27,22 +28,15 @@ import { botById, delegationById } from "~/synbot/synbotState.logic";
 import { useSynbotStore } from "~/synbot/synbotStore";
 import type { WorkLogSynbotNotice } from "~/workLog";
 
-import { BotFace, delegationMood } from "../BotFace";
-import { IconButton } from "../kit/controls";
+import { BotFace } from "../BotFace";
+import { CapsuleButton, Chip, IconButton } from "../kit/controls";
+import { Icon } from "../kit/Icon";
 import { useOpenBot } from "../synbotNav";
-import {
-  CARD_FACE,
-  CardHead,
-  ProgressCount,
-  StatusChip,
-  StatusMark,
-  useTimeAgo,
-} from "./CardParts";
 import { LETTERS, letterKeysFor } from "./cardKeys";
 import { ChoiceRows, InlineText, Pair, type ChoiceRow } from "./ChoiceParts";
+import { BotBubble } from "./BotBubble";
+import { useTimeAgo } from "./CardParts";
 import { HandoffLine, type HandoffStart } from "./HandoffLine";
-import { handoffProgress } from "./handoffProgress";
-import { delegationStateKey, delegationTone } from "./stateWords";
 import { useCardAnswer } from "./useCardAnswer";
 
 const decodeCard = Schema.decodeUnknownOption(BotCard);
@@ -63,6 +57,17 @@ function BotChoiceCard({
 }) {
   const { pending, answered, answer } = useCardAnswer(card, threadId);
   const chosen = resolution ?? answered;
+  const created = chosen ? createdDrafts(card, chosen.optionId) : [];
+  if (created.length > 0) {
+    // Confirmed, the proposal becomes what it made: one settled card per new bot.
+    return (
+      <div className="bot-created-list">
+        {created.map((draft) => (
+          <BotCreatedCard key={draft.name} draft={draft} />
+        ))}
+      </div>
+    );
+  }
   const open = chosen === null && threadId !== null;
   const close = card.options.find((option) => option.tone === "dismiss");
   const choices = card.options.filter((option) => option.tone !== "dismiss");
@@ -119,6 +124,66 @@ function BotChoiceCard({
   );
 }
 
+/**
+ * The drafts a proposal's answer created: `create:<n>` one, `create:all` every one; none for any
+ * other answer (or a card without drafts).
+ */
+export function createdDrafts(card: BotCard, optionId: string): readonly BotDraft[] {
+  if (card.kind !== "bot-proposal" && card.kind !== "bot-suggestions") return [];
+  const drafts = card.drafts ?? [];
+  if (optionId === "create:all") return drafts;
+  if (!optionId.startsWith("create:")) return [];
+  const draft = drafts[Number(optionId.slice("create:".length))];
+  return draft ? [draft] : [];
+}
+
+/** A confirmed proposal, settled: the new bot's face, "<name> created" and its role, a green
+ * Created, then "Added to your bots · just now" and Open (its chat). Nothing left to answer. */
+function BotCreatedCard({ draft }: { readonly draft: BotDraft }) {
+  const { t } = useTranslation();
+  const openBot = useOpenBot();
+  // The bot the answer made (the newest of that name); the draft's look until it arrives.
+  const bot = useSynbotStore(
+    (store) => store.data.bots.findLast((candidate) => candidate.name === draft.name) ?? null,
+  );
+  const when = useTimeAgo(bot?.createdAt ?? null);
+  const face =
+    bot ??
+    (draft.mascot
+      ? { id: ProjectId.makeUnsafe(draft.name), kind: "bot" as const, mascot: draft.mascot }
+      : null);
+  return (
+    <article className="choice bot-created">
+      <div className="bot-created__head">
+        <BotFace bot={face} size={CREATED_FACE} still />
+        <span className="bot-created__text">
+          <span className="bot-created__title">
+            {t("synbot:botCreated", { name: bot?.name ?? draft.name })}
+          </span>
+          {draft.role ? <span className="bot-created__role">{draft.role}</span> : null}
+        </span>
+        <Chip tone="good" icon="check">
+          {t("synbot:botCreatedChip")}
+        </Chip>
+      </div>
+      <div className="bot-created__foot">
+        <span className="bot-created__when">
+          {when ? t("synbot:botAddedWhen", { when }) : t("synbot:botAdded")}
+        </span>
+        {bot ? (
+          <CapsuleButton kind="normal" small onClick={() => openBot(bot)}>
+            {t("synbot:openCreatedBot")}
+            <Icon name="arrow-right" size="xs" />
+          </CapsuleButton>
+        ) : null}
+      </div>
+    </article>
+  );
+}
+
+/** The new bot's face on its settled card. */
+const CREATED_FACE = 28;
+
 // ── Delegations ──────────────────────────────────────────────────────
 
 /**
@@ -131,11 +196,13 @@ export function MessageFromRow({
   brief,
   createdAt,
   start,
+  threadId = null,
 }: {
   readonly delegationId: string;
   readonly brief: string | null;
   readonly createdAt?: string | null;
   readonly start?: HandoffStart | null;
+  readonly threadId?: ThreadId | null;
 }) {
   return (
     <HandoffLine
@@ -144,6 +211,7 @@ export function MessageFromRow({
       createdAt={createdAt ?? null}
       side="to"
       start={start ?? null}
+      threadId={threadId}
     />
   );
 }
@@ -173,6 +241,7 @@ function StartLine({
       createdAt={card.createdAt}
       side="to"
       start={{ card, threadId, resolution }}
+      threadId={threadId}
     />
   );
 }
@@ -188,134 +257,69 @@ export function delegationStartCard(notice: WorkLogSynbotNotice): BotCard | null
 
 // ── Reports ──────────────────────────────────────────────────────────
 
-/** One hand-off in a report: who asked (unknown once it left the snapshot), who did it, how it
- * ended and its result. */
-interface ReportLine {
+/** One hand-off's answer in a report: who did it and what it said back. */
+interface ReportReply {
   readonly id: string;
-  readonly fromBotId: ProjectId | null;
   readonly toBotId: ProjectId;
-  readonly state: BotDelegationState;
   readonly resultSummary: string | null;
 }
 
-/** Settlement records whether the hand-off ended, without judging its reply as successful. */
-function reportOutcome(states: readonly BotDelegationState[]): "completed" | "failed" | "working" {
-  if (states.some((state) => !BOT_DELEGATION_TERMINAL_STATES.has(state))) return "working";
-  return states.some((state) => state === "failed") ? "failed" : "completed";
-}
-
-/** The report that woke the requester: a head (the asking bot, "Report · 2 hand-offs" with how
- * many ended as "1/2" and a ring, when, and the outcome), then a timeline of each hand-off's bot, how it ended and its result, then
- * the outcome. Live delegations first; the notice's own copy covers ones that left the
- * snapshot. */
-function ReportCard({ notice }: { readonly notice: BotReportNotice }) {
+/**
+ * The report that woke the requester, as HoloBot shows an answer: each bot that was asked
+ * replies as a bubble under its face and name (its name opens its chat). Live delegations first;
+ * the notice's own copy covers ones that left the snapshot. No state words: the asking line
+ * ("→ Asked") and its card say where a hand-off stands.
+ */
+function ReportReplies({
+  notice,
+  threadId,
+}: {
+  readonly notice: BotReportNotice;
+  readonly threadId: ThreadId | null;
+}) {
   const { t } = useTranslation();
   const openBot = useOpenBot();
   const data = useSynbotStore((store) => store.data);
-  const delegations = notice.delegationIds.flatMap((id): ReportLine[] => {
+  const replies = notice.delegationIds.flatMap((id): ReportReply[] => {
     const live = delegationById(data, id);
-    if (live) {
-      return [
-        {
-          id,
-          fromBotId: live.fromBotId,
-          toBotId: live.toBotId,
-          state: live.state,
-          resultSummary: live.resultSummary,
-        },
-      ];
-    }
+    if (live) return [{ id, toBotId: live.toBotId, resultSummary: live.resultSummary }];
     const kept = notice.entries?.find((entry) => entry.delegationId === id);
-    return kept
-      ? [
-          {
-            id,
-            fromBotId: null,
-            toBotId: kept.toBotId,
-            state: kept.state,
-            resultSummary: kept.resultSummary,
-          },
-        ]
-      : [];
+    return kept ? [{ id, toBotId: kept.toBotId, resultSummary: kept.resultSummary }] : [];
   });
-  const states = delegations.map((delegation) => delegation.state);
-  const outcome = reportOutcome(states);
-  const progress = handoffProgress(states);
-  const failed = delegations.filter((delegation) => delegation.state === "failed").length;
-  const asker = botById(
-    data,
-    delegations.find((delegation) => delegation.fromBotId)?.fromBotId ?? null,
-  );
-  const outcomeLabel =
-    outcome === "completed"
-      ? t("synbot:reportFinished")
-      : outcome === "failed"
-        ? t("synbot:reportFailed", { count: failed })
-        : t("synbot:reportGoing");
-  const when = useTimeAgo(notice.createdAt);
   return (
-    <article className="report">
-      <CardHead
-        faces={<BotFace bot={asker} size={CARD_FACE} mood="idle" />}
-        title={t("synbot:reportHandoffs", { count: notice.delegationIds.length })}
-        progress={progress ? <ProgressCount progress={progress} /> : null}
-        sub={when}
-        status={
-          <StatusChip tone={delegationTone(outcome)} label={t(delegationStateKey(outcome))} />
-        }
-      />
-      <ol className="timeline">
-        {delegations.map((delegation) => {
-          const bot = botById(data, delegation.toBotId);
-          return (
-            <li key={delegation.id} className="timeline__item">
-              <span className="timeline__rail" aria-hidden>
-                <BotFace bot={bot} size={22} mood={delegationMood(delegation.state)} />
-                <span className="timeline__line" />
-              </span>
-              <div className="timeline__body">
-                <p className="timeline__head">
-                  {bot ? (
-                    <button
-                      type="button"
-                      className="timeline__name"
-                      title={t("synbot:openBot", { name: bot.name })}
-                      onClick={() => openBot(bot)}
-                    >
-                      {bot.name}
-                    </button>
-                  ) : (
-                    <span>{t("synbot:removedBot")}</span>
-                  )}
-                  <span
-                    className={`timeline__state timeline__state--${delegationTone(delegation.state)}`}
-                  >
-                    {t(delegationStateKey(delegation.state))}
-                  </span>
-                </p>
-                {delegation.resultSummary ? (
-                  <p className="timeline__text">
-                    <InlineText text={delegation.resultSummary} />
-                  </p>
-                ) : null}
+    <>
+      {replies.map((reply) => {
+        const bot = botById(data, reply.toBotId);
+        return (
+          <div key={reply.id} className="row row--group row--bot report-reply">
+            <div className="bot">
+              {bot ? (
+                <button
+                  type="button"
+                  className="report-reply__who"
+                  title={t("synbot:openBot", { name: bot.name })}
+                  onClick={() => openBot(bot)}
+                >
+                  <BotFace bot={bot} size="card" still />
+                  <span className="report-reply__name">{bot.name}</span>
+                </button>
+              ) : (
+                <span className="report-reply__who">
+                  <BotFace bot={null} size="card" still />
+                  <span className="report-reply__name">{t("synbot:removedBot")}</span>
+                </span>
+              )}
+              <div className="bot bot--reply">
+                <BotBubble
+                  text={reply.resultSummary?.trim() || t("synbot:reportNoReply")}
+                  threadId={threadId}
+                />
               </div>
-            </li>
-          );
-        })}
-        <li className="timeline__item timeline__item--end">
-          <span className="timeline__rail" aria-hidden>
-            {outcome === "failed" ? (
-              <StatusMark shape="cross" tone="bad" />
-            ) : (
-              <StatusMark shape="dot" />
-            )}
-          </span>
-          <div className="timeline__body">
-            <p className="timeline__head timeline__head--end">{outcomeLabel}</p>
+            </div>
           </div>
-        </li>
-      </ol>
-    </article>
+        );
+      })}
+    </>
   );
 }
 
@@ -360,6 +364,7 @@ export function SynbotCard({
           brief={decoded.value.brief}
           createdAt={decoded.value.createdAt}
           side="from"
+          threadId={threadId}
         />
       ) : null;
     }
@@ -383,7 +388,9 @@ export function SynbotCard({
     }
     case "synbot.report": {
       const decoded = decodeReportNotice(notice.payload);
-      return Option.isSome(decoded) ? <ReportCard notice={decoded.value} /> : null;
+      return Option.isSome(decoded) ? (
+        <ReportReplies notice={decoded.value} threadId={threadId} />
+      ) : null;
     }
     case "synbot.control": {
       const decoded = decodeControlNotice(notice.payload);
@@ -394,12 +401,13 @@ export function SynbotCard({
   }
 }
 
-/** Card kinds that are a quiet line, not a card in the bot's column: control lines and
- * hand-offs (a delegation, or its Start card on its own). */
+/** Card kinds that are not a card in the bot's column but lay out their own rows: control
+ * lines, hand-offs (a delegation, or its Start card on its own) and a report's reply bubbles. */
 export function isLineCard(notice: WorkLogSynbotNotice): boolean {
   return (
     notice.kind === "synbot.control" ||
     notice.kind === "synbot.delegation" ||
+    notice.kind === "synbot.report" ||
     delegationStartCard(notice) !== null
   );
 }

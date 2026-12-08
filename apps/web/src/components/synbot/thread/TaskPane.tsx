@@ -4,7 +4,8 @@
 //          state, when it started and its pull request; the merge proof when that setting is on
 //          and the task has a pull request; then the worker's thread itself in Synara's chat view
 //          (tool work and follow-ups as in any Synara thread; a diff or a browser link opens in
-//          the thread's own view, a thread link in this pane).
+//          the thread's own view, a thread link in this pane), its pending approval as SynBot's
+//          approval card over the composer.
 // Layer: SynBot thread UI
 // Exports: TaskPane
 
@@ -26,6 +27,7 @@ import {
 import { BotFace, taskMood } from "../BotFace";
 import { CapsuleButton, Chip, IconButton, Pane, Strip } from "../kit/controls";
 import { useOpenTask } from "../synbotNav";
+import { ApprovalCard } from "./ApprovalCard";
 import { useTimeAgo } from "./CardParts";
 import { useEmbeddedChatPanels, useOpenThreadLink } from "./chatLinks";
 import { ProofCard } from "./ProofCard";
@@ -111,6 +113,18 @@ export function TaskPane({
           onOpenBrowserUrl={openBrowserUrl}
           onOpenTurnDiff={openTurnDiff}
           onOpenLinkedThread={openThreadLink}
+          renderPendingApproval={(input) => (
+            <ApprovalCard
+              key={input.approval.requestId}
+              approval={input.approval}
+              place="panel"
+              asker={bot?.name ?? null}
+              pendingCount={input.pendingCount}
+              responding={input.isResponding}
+              onRespond={input.onRespond}
+              threadId={threadId}
+            />
+          )}
         />
       </div>
     </Pane>

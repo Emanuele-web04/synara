@@ -6,11 +6,15 @@
 //          bot you are talking to; Copy shows on hover), Reply and React on every message (React
 //          picks one of five quick emoji; the user's emoji sit under the bubble with the bot's,
 //          and a tap on one takes it back), SynBot cards, task cards, hand-offs as quiet
-//          "Messaged" / "Message from" lines that open the exchange (their Start / Not now under
-//          the line), worker notices as in Synara's own
-//          transcript, failed turns with Continue; at the end the pending approval and question
+//          "→ Asked" / "Message from" lines that open the message sent (the brief under a
+//          "Message from" line as a bubble, then its Start / Not now), a report as the asked
+//          bots' reply bubbles, worker notices as in Synara's own
+//          transcript, failed turns with Continue, answered approvals (their card settled on
+//          the answer, where it was asked); at the end the pending approval and question
 //          cards (ChatView's own pending interactions), then the typing row (three dots and what
-//          the bot is doing) while it answers. A "New" divider sits before the first row the
+//          the bot is doing) while it answers. Only messages: no tool rows, commands or JSON. A
+//          settled turn's earlier replies fold into one "N earlier messages" capsule (its last
+//          reply stands), and a reply a stop cut off says "Stopped" under it. A "New" divider sits before the first row the
 //          bot added since the user last read the chat (placed when the chat opens; it stays
 //          put while the chat is marked read and is gone on the next open). The thread's error
 //          shows under the top strip (`bannerTarget`). Until the thread's history has loaded, an empty thread
@@ -20,6 +24,7 @@
 // Exports: MessageList
 
 import type { Bot, TurnId } from "@synara/contracts";
+import { pendingRequestInstanceKey } from "@synara/shared/threadSummary";
 import { memo, useCallback, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
@@ -30,7 +35,7 @@ import { ReplyIcon, SmileIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { quoteOf } from "~/lib/replyQuote";
 import { getAppTypographyScale } from "~/lib/appTypography";
-import type { BotThreadRow } from "~/synbot/botThread.logic";
+import { foldEarlierReplies, stoppedReplyKeys, type BotThreadRow } from "~/synbot/botThread.logic";
 import { reactToMessage } from "~/synbot/synbotActions";
 import { reactionKey } from "~/synbot/synbotState.logic";
 import { useSynbotStore } from "~/synbot/synbotStore";
@@ -40,13 +45,14 @@ import type { ChatAttachment, ChatMessage } from "~/types";
 import { BotFace } from "../BotFace";
 import { useOpenTask } from "../synbotNav";
 import { botAccent } from "../kit/mascotTones";
-import { bubbleInk } from "./bubbleInk";
+import { bubbleColors } from "./bubbleInk";
 import { messageExtras, type ReplyView } from "./messageExtras";
 import { newDividerRowKey } from "./newDivider";
 import { replyTo } from "./replyStore";
 import { BotBubble } from "./BotBubble";
 import { ChatText } from "./ChatText";
-import { ApprovalCard, QuestionCard } from "./PendingCards";
+import { ApprovalCard } from "./ApprovalCard";
+import { QuestionCard } from "./PendingCards";
 import type { HandoffStart } from "./HandoffLine";
 import { MessageFromRow, SynbotCard, delegationStartCard, isLineCard } from "./SynbotCards";
 import { TaskCard } from "./TaskCard";
@@ -70,6 +76,8 @@ import { UsageLimitPauseDivider } from "../../chat/UsageLimitPauseDivider";
 import { CHAT_BUBBLE_CHROME_CLASS_NAME } from "../../chat/chatTypography";
 import { UserMessageCollapsibleText } from "../../chat/UserMessageCollapsibleText";
 import { WorkerMonitorNoticePill } from "../../chat/WorkerMonitorNoticePill";
+import { DisclosureChevron } from "../../ui/DisclosureChevron";
+import { DisclosureRegion } from "../../ui/DisclosureRegion";
 import { Popover, PopoverPopup, PopoverTrigger } from "../../ui/popover";
 
 type ImageAttachment = Extract<ChatAttachment, { type: "image" }>;
@@ -81,8 +89,9 @@ function imagesOf(message: ChatMessage): readonly ImageAttachment[] {
   );
 }
 
-/** The user's words: a bubble of the bot's accent (SynBot's too), its text white unless white
- * would not read on it; images above it, each opening the chat's image viewer. */
+/** The user's words: a bubble of the bot's accent (SynBot's too) with white text, the accent
+ * darkened as far as white needs to read on it (bubbleInk.ts); images above it, each opening
+ * the chat's image viewer. */
 function UserBubble({
   message,
   tint,
@@ -101,10 +110,11 @@ function UserBubble({
   const { settings } = useAppSettings();
   const [expanded, setExpanded] = useState(false);
   const images = imagesOf(message);
-  const style = tint
+  const colors = tint ? bubbleColors(tint) : null;
+  const style = colors
     ? ({
-        ["--bubble-tint" as string]: tint,
-        ["--bubble-ink" as string]: bubbleInk(tint),
+        ["--bubble-tint" as string]: colors.fill,
+        ["--bubble-ink" as string]: colors.ink,
       } as CSSProperties)
     : undefined;
   // thread.css sets the bubble's text at the chat size on the bubbles' compact leading.
@@ -342,6 +352,7 @@ const Row = memo(function Row({
   yourReactions,
   onReact,
   onExpandImage,
+  stopped,
 }: {
   readonly row: BotThreadRow;
   readonly bot: Bot;
@@ -358,6 +369,8 @@ const Row = memo(function Row({
   /** Toggles the user's emoji on a message; null where the host keeps no reactions. */
   readonly onReact: ((messageId: string, emoji: string, on: boolean) => void) | null;
   readonly onExpandImage: (preview: ExpandedImagePreview) => void;
+  /** A reply a stop cut off: a quiet "Stopped" under it. */
+  readonly stopped: boolean;
 }) {
   const { t } = useTranslation();
   const { settings } = useAppSettings();
@@ -427,16 +440,23 @@ const Row = memo(function Row({
           brief={row.brief}
           createdAt={row.at}
           start={start}
+          threadId={thread}
         />
       );
-    case "rule":
-      // A command the bot's rule approved without asking: a quiet line, like a control line.
+    case "earlier":
+      // Drawn by MessageList (EarlierReplies), around rows of its own.
+      return null;
+    case "approval":
+      // An approval the user answered: its card settled on the answer.
       return (
-        <p className="system-line">
-          <span className="system-line__text" title={row.command}>
-            {t("synbot:ruleAllowed", { command: row.command })}
-          </span>
-        </p>
+        <BotCardRow>
+          <ApprovalCard
+            approval={row.answered.approval}
+            place="chat"
+            asker={bot.name}
+            answer={row.answered.decision}
+          />
+        </BotCardRow>
       );
     case "card":
       // A quiet line (a control line, a hand-off) centers itself across the column.
@@ -525,6 +545,12 @@ const Row = memo(function Row({
                 </div>
               ) : null}
             </div>
+            {stopped ? (
+              <p className="bot-turn__stopped text-ui-xs text-muted-foreground">
+                <span className="bot-turn__stopped-mark" aria-hidden />
+                {t("synbot:replyStopped")}
+              </p>
+            ) : null}
             <Reactions emoji={NO_EMOJI} yours={yourReactions} mine={false} onTakeBack={takeBack} />
           </div>
         </div>
@@ -532,6 +558,38 @@ const Row = memo(function Row({
     }
   }
 });
+
+/** The replies a settled turn said before its last one: one quiet capsule on the bot's side,
+ * "N earlier messages", that opens them in place with the shared disclosure motion. */
+function EarlierReplies({
+  count,
+  open,
+  onToggle,
+  children,
+}: {
+  readonly count: number;
+  readonly open: boolean;
+  readonly onToggle: () => void;
+  readonly children: ReactNode;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="earlier">
+      <div className="row row--group row--bot">
+        <button
+          type="button"
+          className="earlier__toggle text-ui-sm font-medium text-muted-foreground"
+          aria-expanded={open}
+          onClick={onToggle}
+        >
+          {t("synbot:earlierMessages", { count })}
+          <DisclosureChevron open={open} />
+        </button>
+      </div>
+      <DisclosureRegion open={open}>{children}</DisclosureRegion>
+    </div>
+  );
+}
 
 function FirstUse({ bot }: { readonly bot: Bot }) {
   const { t } = useTranslation();
@@ -650,13 +708,32 @@ export function MessageList({
   readonly bannerTarget: HTMLElement | null;
   readonly onEdges: (edges: TranscriptEdges) => void;
 }) {
-  const { rows, entryAt, answering, step, startedAt, threadId } = useBotThread(bot);
+  const { rows, entryAt, answering, step, runningTurnId, stoppedTurnIds, threadId } =
+    useBotThread(bot);
   // The user's bubbles take the bot's accent, in SynBot's own thread too.
   const tint = botAccent(bot);
   const approval = slot.pendingApprovals[0] ?? null;
   const asking = slot.pendingUserInput.input !== null;
   const { starts, mergedCardKeys } = useMemo(() => threadShape(rows, threadId), [rows, threadId]);
   const extras = useMemo(() => messageExtras(rows), [rows]);
+  // HoloBot's message logic: a settled turn's earlier replies fold; only its last one stands.
+  const shownRows = useMemo(
+    () =>
+      foldEarlierReplies(rows, {
+        runningTurnId,
+        skip: (key) => extras.reactionRowKeys.has(key),
+      }),
+    [extras, rows, runningTurnId],
+  );
+  const stoppedKeys = useMemo(() => stoppedReplyKeys(rows, stoppedTurnIds), [rows, stoppedTurnIds]);
+  const [openEarlier, setOpenEarlier] = useState<ReadonlySet<string>>(() => new Set());
+  const toggleEarlier = useCallback((key: string) => {
+    setOpenEarlier((open) => {
+      const next = new Set(open);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+  }, []);
   const reactions = useSynbotStore((store) => store.data.reactions);
   const canReact = useSynbotStore((store) => store.data.messageState);
   const onReact = useCallback(
@@ -677,9 +754,16 @@ export function MessageList({
     [recoverableTurnId, turnRecoveryDisabled, onContinueFailedTurn, onChangeRecoveryModel],
   );
   const hydrated = slot.threadDetailHydration === "ready";
-  const arrived = useArrivedRows(threadId, rows, hydrated);
+  const arrived = useArrivedRows(threadId, shownRows, hydrated);
   const hidden = (key: string) => mergedCardKeys.has(key) || extras.reactionRowKeys.has(key);
-  const newKey = useNewDividerKey({ threadId, readAtOnOpen, rows, entryAt, hydrated, hidden });
+  const newKey = useNewDividerKey({
+    threadId,
+    readAtOnOpen,
+    rows: shownRows,
+    entryAt,
+    hydrated,
+    hidden,
+  });
   // A failed turn already drawn in the rows carries the error: no second banner for it.
   const errorInRows =
     slot.threadError !== null &&
@@ -704,7 +788,7 @@ export function MessageList({
       {banner}
       <Transcript
         opens={threadId}
-        watch={[rows, answering, step, approval, asking, hydrated]}
+        watch={[shownRows, answering, step, approval, asking, hydrated, openEarlier]}
         followKey={newestUserMessageId(rows)}
         bottomInsetPx={slot.contentInsetBottomPx}
         onEdges={onEdges}
@@ -721,28 +805,43 @@ export function MessageList({
             </div>
           )
         ) : null}
-        {rows.flatMap((row) => {
+        {shownRows.flatMap((row) => {
           if (hidden(row.key)) return [];
-          const messageId = row.kind === "message" ? row.message.id : null;
-          const start = row.kind === "from" ? (starts.get(row.delegationId) ?? null) : null;
-          const drawn = (
-            <Row
-              key={row.key}
-              row={row}
-              bot={bot}
-              thread={threadId}
-              tint={tint}
-              start={start}
-              recovery={recovery}
-              reply={messageId ? (extras.replies.get(messageId) ?? null) : null}
-              botReactions={messageId ? (extras.botReactions.get(messageId) ?? null) : null}
-              yourReactions={
-                messageId ? (reactions[reactionKey(threadId, messageId)] ?? NO_EMOJI) : NO_EMOJI
-              }
-              onReact={canReact ? onReact : null}
-              onExpandImage={slot.onExpandImage}
-            />
-          );
+          const draw = (one: BotThreadRow) => {
+            const messageId = one.kind === "message" ? one.message.id : null;
+            return (
+              <Row
+                key={one.key}
+                row={one}
+                bot={bot}
+                thread={threadId}
+                tint={tint}
+                start={one.kind === "from" ? (starts.get(one.delegationId) ?? null) : null}
+                recovery={recovery}
+                reply={messageId ? (extras.replies.get(messageId) ?? null) : null}
+                botReactions={messageId ? (extras.botReactions.get(messageId) ?? null) : null}
+                yourReactions={
+                  messageId ? (reactions[reactionKey(threadId, messageId)] ?? NO_EMOJI) : NO_EMOJI
+                }
+                onReact={canReact ? onReact : null}
+                onExpandImage={slot.onExpandImage}
+                stopped={stoppedKeys.has(one.key)}
+              />
+            );
+          };
+          const drawn =
+            row.kind === "earlier" ? (
+              <EarlierReplies
+                key={row.key}
+                count={row.rows.length}
+                open={openEarlier.has(row.key)}
+                onToggle={() => toggleEarlier(row.key)}
+              >
+                {row.rows.map(draw)}
+              </EarlierReplies>
+            ) : (
+              draw(row)
+            );
           const side = row.kind === "message" && row.message.role === "user" ? "user" : "bot";
           const shown = arrived(row.key) ? (
             <div key={row.key} className={`arrive arrive--${side}`}>
@@ -758,8 +857,13 @@ export function MessageList({
             <ApprovalCard
               key={approval.requestId}
               approval={approval}
+              place="chat"
+              asker={bot.name}
               pendingCount={slot.pendingApprovals.length}
-              pending={slot}
+              responding={slot.respondingRequestKeys.includes(
+                pendingRequestInstanceKey(approval.requestId, approval.lifecycleGeneration),
+              )}
+              onRespond={slot.onRespondToApproval}
               threadId={threadId}
             />
           </BotCardRow>
@@ -769,9 +873,7 @@ export function MessageList({
             <QuestionCard pending={slot.pendingUserInput} />
           </BotCardRow>
         ) : null}
-        {answering && approval === null && !asking ? (
-          <Typing bot={bot} step={step} startedAt={startedAt} />
-        ) : null}
+        {answering && approval === null && !asking ? <Typing bot={bot} step={step} /> : null}
       </Transcript>
     </>
   );

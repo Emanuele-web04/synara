@@ -101,6 +101,7 @@ function notifyBlockedComposerSend(threadId: ThreadId, reason: BlockedComposerSe
 export function useChatTurnSubmission({
   threadId,
   hasLiveTurn,
+  steerFollowUps = false,
   canSendWithProviderHandoff,
   prepareProviderHandoffForSend,
   lateComposerSendHandlersRef,
@@ -280,11 +281,13 @@ export function useChatTurnSubmission({
       queuedTurn?: QueuedComposerChatTurn,
     ): Promise<boolean> => {
       const dispatchMode =
-        requestedDispatchMode ??
-        resolveFollowUpDispatchMode({
-          behavior: settings.followUpBehavior,
-          hasLiveTurn,
-        });
+        steerFollowUps && hasLiveTurn && !queuedTurn
+          ? "steer"
+          : (requestedDispatchMode ??
+            resolveFollowUpDispatchMode({
+              behavior: settings.followUpBehavior,
+              hasLiveTurn,
+            }));
       e?.preventDefault();
       const api = readNativeApi();
       const lateSendHandlers = lateComposerSendHandlersRef.current;
@@ -1079,6 +1082,7 @@ export function useChatTurnSubmission({
     [
       threadId,
       hasLiveTurn,
+      steerFollowUps,
       lateComposerSendHandlersRef,
       activeThread,
       isConnecting,

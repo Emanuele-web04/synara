@@ -6,7 +6,7 @@
 //          questions with their responders, so the rows can answer them while the composer, its
 //          send paths and its queue stay ChatView's.
 // Layer: Chat surface contract (types only)
-// Exports: ChatTranscriptSlotInput
+// Exports: ChatTranscriptSlotInput, ChatPendingApprovalSlotInput
 
 import type {
   ApprovalRequestId,
@@ -58,4 +58,14 @@ export interface ChatTranscriptSlotInput {
     readonly onPrevious: () => void;
     readonly onCancel: () => void;
   };
+}
+
+/** What ChatView hands a surface that draws its pending approval itself over the composer
+ * (`renderPendingApproval`: a bot's task thread): the approval waiting first, how many wait,
+ * whether an answer is on its way, and ChatView's own responder. */
+export interface ChatPendingApprovalSlotInput {
+  readonly approval: PendingApproval;
+  readonly pendingCount: number;
+  readonly isResponding: boolean;
+  readonly onRespond: ChatTranscriptSlotInput["onRespondToApproval"];
 }

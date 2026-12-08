@@ -1,18 +1,22 @@
 // FILE: ThreadPane.tsx
 // Purpose: A bot's thread on the SynBot page (HoloBot's thread/TopBar.tsx and ThreadPane.tsx):
-//          the rows scroll under a floating top strip (on the left the name pill with the bot's
+//          the rows scroll under a floating top strip (on the left, in a narrow window, "‹" back
+//          to the bot list, then the name pill with the bot's
 //          face and name, which opens and closes the bot's info panel docked on the right,
 //          BotInfoPanel; on the right only the chat's model
 //          and access controls, which ChatView draws there instead of under the composer; the
 //          bot's default engine, projects and start mode live in its sheet) and Synara's own
 //          composer floats over their end: the pane is Synara's ChatView for the bot's thread, with
-//          HoloBot's rows (MessageList) in its transcript's place. The strip publishes its
+//          HoloBot's rows (MessageList) in its transcript's place and the bot's approval tray
+//          (ApprovalTray) over the composer for its waiting task threads. The strip publishes its
 //          height (--thread-top) and the composer's comes from ChatView, so the list keeps its
 //          first and last rows clear of them and fades only where it runs under them; the
 //          thread's error banner (Synara's own, drawn by the rows) sits under the strip.
 //          Diffs and browser links open in the thread's own view, thread links in the SynBot
 //          page. While open it keeps the bot's read mark current (useMarkBotReadWhileOpen),
-//          having kept the mark it opened with for the rows' "New" divider.
+//          having kept the mark it opened with for the rows' "New" divider. Until the bot's
+//          thread reaches the app's threads (a new bot, SynBot on first launch) the chat shows
+//          the loading state under the strip.
 // Layer: SynBot thread UI
 // Exports: ThreadPane
 
@@ -20,6 +24,7 @@ import type { Bot, ThreadId } from "@synara/contracts";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 import { useTranslation } from "~/i18n";
+import { useStore } from "~/store";
 import { useSynbotStore } from "~/synbot/synbotStore";
 
 import {
@@ -28,12 +33,18 @@ import {
   noopChatSurfaceAction,
 } from "../../chat/ChatThreadSurfacePrimitives";
 import type { ChatTranscriptSlotInput } from "../../chat/chatTranscriptSlot";
-import { SidebarTrigger } from "../../ui/sidebar";
+import type { HubPendingApprovalsProps } from "../../chat/group/HubPendingApprovals";
+import { ThreadDetailHydrationState } from "../../chat/ThreadDetailHydrationState";
+import { ChevronLeftIcon } from "~/lib/icons";
+
+import { Button } from "../../ui/button";
+import { useOptionalSidebar } from "../../ui/sidebar";
 import { BotFace, botMood } from "../BotFace";
 import { BotInfoPanel } from "../info/BotInfoPanel";
 import { Strip } from "../kit/controls";
 import { botAccent } from "../kit/mascotTones";
 import { useMarkBotReadWhileOpen } from "../useBotUnread";
+import { ApprovalTray } from "./ApprovalTray";
 import { useEmbeddedChatPanels, useOpenThreadLink } from "./chatLinks";
 import { MessageList } from "./MessageList";
 import { replyTo, useBotReplies } from "./replyStore";
@@ -52,6 +63,25 @@ function useBarHeights(pane: RefObject<HTMLElement | null>, top: RefObject<HTMLE
     publish();
     return () => observer.disconnect();
   }, [pane, top]);
+}
+
+/** In a narrow window, where the bot list is hidden: "‹" opens it again (HoloBot's back). */
+function BackToBots() {
+  const { t } = useTranslation();
+  const sidebar = useOptionalSidebar();
+  if (!sidebar) return null;
+  return (
+    <Button
+      variant="ghost"
+      size="icon-xs"
+      className="size-11 shrink-0 md:hidden"
+      aria-label={t("synbot:backToBots")}
+      title={t("synbot:backToBots")}
+      onClick={sidebar.toggleSidebar}
+    >
+      <ChevronLeftIcon aria-hidden className="size-5" />
+    </Button>
+  );
 }
 
 function TopBar({
@@ -74,10 +104,7 @@ function TopBar({
       className="thread-strip"
       leading={
         <>
-          <SidebarTrigger
-            aria-label={t("workspace:sidebar_toggleThreadSidebar")}
-            className="size-11 shrink-0 md:hidden"
-          />
+          <BackToBots />
           <button
             type="button"
             className="thread-pill"
@@ -131,6 +158,9 @@ export function ThreadPane({
   const openThreadLink = useOpenThreadLink();
   const reply = useBotReplies((state) => state.byThread[bot.threadId] ?? null);
   const accent = botAccent(bot);
+  // A bot's thread reaches the app's threads a moment after the bot itself (SynBot's own on
+  // first launch): until then the chat waits, rather than ChatView's "no thread" state.
+  const threadKnown = useStore((state) => state.threadShellById?.[bot.threadId] != null);
   const composerReply = useMemo(
     () =>
       reply
@@ -156,6 +186,11 @@ export function ThreadPane({
     ),
     [bannerTarget, bot, readAtOnOpen],
   );
+  // The bot's task threads waiting on an approval: its tray over the composer.
+  const renderHubApprovals = useCallback(
+    (hub: HubPendingApprovalsProps) => <ApprovalTray bot={bot} {...hub} />,
+    [bot],
+  );
   return (
     <>
       <section
@@ -164,7 +199,8 @@ export function ThreadPane({
         data-under-top={edges.top || undefined}
         data-under-bottom={edges.bottom || undefined}
       >
-        <div className="thread-pane__top" ref={top}>
+        {/* A stop's result shows at its top-right corner (synbotActions' cornerNotice). */}
+        <div className="thread-pane__top" ref={top} data-synbot-toast-anchor="">
           <TopBar
             bot={bot}
             answering={answering}
@@ -175,26 +211,33 @@ export function ThreadPane({
           <div className="thread-pane__banner" ref={setBannerTarget} />
         </div>
         <div className="thread-pane__chat">
-          <DeferredChatView
-            key={bot.threadId}
-            threadId={bot.threadId}
-            hideHeader
-            paneScopeId={`synbot:${bot.id}`}
-            deferMount={false}
-            surfaceMode="single"
-            isFocusedPane
-            panelState={EMBEDDED_CHAT_PANEL_STATE}
-            onToggleDiff={noopChatSurfaceAction}
-            onToggleBrowser={noopChatSurfaceAction}
-            onOpenBrowserUrl={openBrowserUrl}
-            onOpenTurnDiff={openTurnDiff}
-            onOpenLinkedThread={openThreadLink}
-            openHubWorkerThreadId={openWorkerThreadId}
-            renderTranscript={renderTranscript}
-            composerPlaceholder={t("synbot:placeholder", { name: bot.name })}
-            composerStatusTarget={controls}
-            composerReply={composerReply}
-          />
+          {threadKnown ? (
+            <DeferredChatView
+              key={bot.threadId}
+              threadId={bot.threadId}
+              hideHeader
+              paneScopeId={`synbot:${bot.id}`}
+              deferMount={false}
+              surfaceMode="single"
+              isFocusedPane
+              panelState={EMBEDDED_CHAT_PANEL_STATE}
+              onToggleDiff={noopChatSurfaceAction}
+              onToggleBrowser={noopChatSurfaceAction}
+              onOpenBrowserUrl={openBrowserUrl}
+              onOpenTurnDiff={openTurnDiff}
+              onOpenLinkedThread={openThreadLink}
+              openHubWorkerThreadId={openWorkerThreadId}
+              renderTranscript={renderTranscript}
+              renderHubApprovals={renderHubApprovals}
+              composerPlaceholder={t("synbot:placeholder", { name: bot.name })}
+              composerStatusTarget={controls}
+              composerReply={composerReply}
+            />
+          ) : (
+            <div className="first-use">
+              <ThreadDetailHydrationState state="loading" onRetry={noopChatSurfaceAction} />
+            </div>
+          )}
         </div>
       </section>
       <BotInfoPanel bot={bot} open={infoOpen} onClose={() => setInfoOpen(false)} />

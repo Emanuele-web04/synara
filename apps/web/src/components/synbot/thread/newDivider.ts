@@ -3,7 +3,7 @@
 //          bot handing it work) added after the user last read the chat (the bot's `readAt`,
 //          taken when the chat opens). Only when the bot replied since, as the unread mark
 //          counts; never for the user's own messages. A row without its own time (a task card,
-//          a rule line) goes with the next row that has one; a SynBot card takes its activity's
+//          a card whose activity time is unknown) goes with the next row that has one; a SynBot card takes its activity's
 //          time.
 // Layer: SynBot thread UI (pure)
 // Exports: newDividerRowKey
@@ -15,13 +15,15 @@ function rowTime(row: BotThreadRow, entryAt: ReadonlyMap<string, string>): numbe
   const iso =
     row.kind === "message"
       ? row.message.createdAt
-      : row.kind === "from"
-        ? row.at
-        : row.kind === "failure" || row.kind === "system"
-          ? row.entry.createdAt
-          : row.kind === "card"
-            ? (entryAt.get(row.entryId) ?? null)
-            : null;
+      : row.kind === "earlier"
+        ? (row.rows[0]?.message.createdAt ?? null)
+        : row.kind === "from"
+          ? row.at
+          : row.kind === "failure" || row.kind === "system"
+            ? row.entry.createdAt
+            : row.kind === "card"
+              ? (entryAt.get(row.entryId) ?? null)
+              : null;
   if (!iso) return null;
   const ms = Date.parse(iso);
   return Number.isNaN(ms) ? null : ms;

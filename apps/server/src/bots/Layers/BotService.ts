@@ -106,6 +106,7 @@ import {
   clip,
   describeBotScope,
   renderBotContextSection,
+  renderBotGreeting,
   renderDelegationMessage,
   renderDelegationReport,
   summarizeDelegationResult,
@@ -842,10 +843,7 @@ const make = Effect.gen(function* () {
                 : {}),
               coordinatorColor: spec.mascot.color,
               autoMemoryEnabled: true,
-              greeting:
-                spec.kind === "main"
-                  ? `I'm ${spec.name}. Ask me for anything: I answer quick questions myself, hand work to the bot that fits, and give you one short recap when it's done. Tasks run in their own worktree.`
-                  : `I'm ${spec.name}${spec.role ? `, ${spec.role}` : ""}. Ask me for anything in my area: I answer directly or start tasks in their own worktree, and report back when they finish.`,
+              greeting: renderBotGreeting({ kind: spec.kind, name: spec.name, role: spec.role }),
             },
             USER,
           )

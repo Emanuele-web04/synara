@@ -28,8 +28,6 @@ const card = (entryId: string): BotThreadRow => ({
   notice: { kind: "synbot.report", payload: null } as WorkLogSynbotNotice,
 });
 
-const rule = (id: string): BotThreadRow => ({ kind: "rule", key: `rule:${id}`, command: "ls" });
-
 const NO_TIMES: ReadonlyMap<string, string> = new Map();
 const hidden = (key: string) => key === "msg:a2";
 
@@ -76,9 +74,10 @@ describe("newDividerRowKey", () => {
   });
 
   it("puts a row with no time of its own with the next row that has one", () => {
-    const withRule = [message("a1", "assistant", 1), rule("x"), message("a2", "assistant", 6)];
-    expect(newDividerRowKey(withRule, at(3), NO_TIMES)).toBe("rule:x");
-    expect(newDividerRowKey(withRule, at(0), NO_TIMES)).toBe("msg:a1");
+    // A card whose activity time is not known.
+    const untimed = [message("a1", "assistant", 1), card("x"), message("a2", "assistant", 6)];
+    expect(newDividerRowKey(untimed, at(3), NO_TIMES)).toBe("card:x");
+    expect(newDividerRowKey(untimed, at(0), NO_TIMES)).toBe("msg:a1");
   });
 
   it("goes before the next drawn row when the first new one is not drawn", () => {

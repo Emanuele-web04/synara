@@ -1,24 +1,26 @@
 // FILE: useBotThread.ts
 // Purpose: What a bot's thread on the SynBot page reads from Synara: the thread (its detail
 //          subscribed while it shows), its rows (botThread.logic.ts over Synara's timeline
-//          entries and the bot's Hub tasks), whether the bot is
-//          answering, what it is doing and since when, and when each activity happened (by its
+//          entries, the bot's Hub tasks and the approvals it answered), whether the bot is
+//          answering and what it is doing (one step in plain words), the turn still at work (its
+//          replies stay open), the turns a stop ended, and when each activity happened (by its
 //          entry id: a SynBot card's time).
 //          An automation check-in runs quietly: its SILENT reply never shows, so no typing row.
 //          Sending, stopping and the queue are Synara's composer's (ChatView).
 // Layer: SynBot thread hooks
 // Exports: BotThread, useBotThread, useBotAnswering
 
-import type { Bot, HubWorkItem, ThreadId } from "@synara/contracts";
+import type { Bot, HubWorkItem, ThreadId, TurnId } from "@synara/contracts";
 import { useEffect, useMemo } from "react";
 
-import { deriveActiveWorkStartedAt, derivePhase } from "~/session-logic";
+import { derivePhase } from "~/session-logic";
 import { useStore } from "~/store";
 import { createThreadSelector } from "~/storeSelectors";
 import {
+  answeredApprovalsOf,
   buildBotThreadRows,
   checkinTurnRunning,
-  latestWorkEntry,
+  latestStep,
   replyStreaming,
   workingAfterReply,
   type BotThreadRow,
@@ -28,7 +30,10 @@ import { useSynbotStore } from "~/synbot/synbotStore";
 import { retainThreadDetailSubscription } from "~/threadDetailSubscriptionRetention";
 import { deriveTimelineEntries, deriveWorkLogEntries } from "~/workLog";
 
+import { deriveTurnTimingByTurnId } from "../../chat/MessagesTimeline.logic";
+
 const EMPTY_TASKS: readonly HubWorkItem[] = [];
+const EMPTY_TURN_IDS: ReadonlySet<TurnId> = new Set();
 
 /** A session that runs a turn, or is starting one. */
 const isRunningPhase = (phase: ReturnType<typeof derivePhase>) =>
@@ -48,6 +53,7 @@ export function useBotThread(bot: Bot) {
   const thread = useStore(useMemo(() => createThreadSelector(threadId), [threadId]));
   const allTasks = useSynbotStore((store) => store.data.tasks);
   const delegations = useSynbotStore((store) => store.data.delegations);
+  const bots = useSynbotStore((store) => store.data.bots);
   const tasks = useMemo(() => {
     const own = allTasks
       .filter((entry) => entry.task.sourceThreadId === threadId)
@@ -73,27 +79,55 @@ export function useBotThread(bot: Bot) {
     }
     return times;
   }, [entries]);
+  const activities = thread?.activities;
+  const answered = useMemo(() => (activities ? answeredApprovalsOf(activities) : []), [activities]);
   const rows: BotThreadRow[] = useMemo(
     () =>
       buildBotThreadRows({
         entries,
         tasks,
         briefOf: (id) => delegationBrief(delegations, id),
+        answered,
       }),
-    [delegations, entries, tasks],
+    [answered, delegations, entries, tasks],
   );
 
   const running = isRunningPhase(derivePhase(thread?.session ?? null));
   const checkin = running && checkinTurnRunning(thread?.messages ?? [], activeTurnId);
-  const step = running && !checkin ? latestWorkEntry(entries, activeTurnId) : null;
+  // A hand-off's step names the bot it asks.
+  const step =
+    running && !checkin
+      ? latestStep(entries, activeTurnId, {
+          bot: (botId) => bots.find((candidate) => candidate.id === botId)?.name ?? null,
+        })
+      : null;
   // Dots while it answers, also under words it already said when it went on working after them.
   const answering =
     running && !checkin && (!replyStreaming(rows) || workingAfterReply(entries, activeTurnId));
-  // When the running turn started (the typing row's clock, as the main chat's "Working for").
-  const startedAt = answering
-    ? deriveActiveWorkStartedAt(thread?.latestTurn ?? null, thread?.session ?? null, null)
-    : null;
-  return { threadId, rows, entryAt, answering, step, startedAt };
+  // The turns a stop ended: their last reply says so.
+  const stoppedTurnIds = useMemo(() => {
+    if (!thread) return EMPTY_TURN_IDS;
+    const timings = deriveTurnTimingByTurnId({
+      turnDiffSummaries: thread.turnDiffSummaries,
+      latestTurn: thread.latestTurn,
+      activities: thread.activities,
+    });
+    const stopped = new Set<TurnId>();
+    for (const [turnId, timing] of timings) {
+      if (timing.interrupted && !timing.failed) stopped.add(turnId);
+    }
+    return stopped.size > 0 ? stopped : EMPTY_TURN_IDS;
+  }, [thread]);
+  return {
+    threadId,
+    rows,
+    entryAt,
+    answering,
+    step,
+    /** The turn at work: its replies stay open until it is over. */
+    runningTurnId: running ? activeTurnId : null,
+    stoppedTurnIds,
+  };
 }
 
 export type BotThread = ReturnType<typeof useBotThread>;

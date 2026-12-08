@@ -322,6 +322,15 @@ export function shouldEnableComposerPastedTextCollapse(input: {
   );
 }
 
+// A pending approval takes the coding composer over ("Resolve this approval request…").
+// A bot chat answers it from its own approval card, so its composer keeps "Message <bot>".
+export function shouldShowResolveApprovalPlaceholder(input: {
+  isComposerApprovalState: boolean;
+  isBotChat: boolean;
+}): boolean {
+  return input.isComposerApprovalState && !input.isBotChat;
+}
+
 export function buildTranscriptAutoFollowSignal(input: {
   readonly messageCount: number;
   readonly tailKey: string;

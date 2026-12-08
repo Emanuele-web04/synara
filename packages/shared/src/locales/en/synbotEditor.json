@@ -35,6 +35,7 @@
   "createCrew_other": "Create {{count}} bots",
   "createNamed": "Create {{value0}}",
   "crewButton": "Coding team ({{count}})",
+  "crewChip": "Coding team · {{count}}",
   "crewComplete": "You already have the whole coding team.",
   "crewDescription": "Creates {{names}} in one step, each from its role, in every project.",
   "crewSection": "Bots to create",

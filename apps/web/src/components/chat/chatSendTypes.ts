@@ -74,6 +74,11 @@ export interface ChatTurnSubmissionInput {
   threadId: ThreadId;
   hasLiveTurn: boolean;
   /**
+   * A bot's chat (SynBot): a message sent while a turn runs always steers it, never queues,
+   * whatever the follow-up setting or the modifier key says.
+   */
+  steerFollowUps?: boolean | undefined;
+  /**
    * Refuses a send up front (before the message is shown) when the
    * composer picked another provider but the thread cannot hand off yet.
    */

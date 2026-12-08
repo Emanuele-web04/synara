@@ -46,12 +46,19 @@ export function useBotRuleAction(
     lifecycleGeneration?: string,
     requestKind?: PendingApproval["requestKind"],
   ) => Promise<void>,
-): { label: string; description: string; onSelect: () => Promise<void> } | null {
+): {
+  label: string;
+  description: string;
+  /** The bot the rule would be for (SynBot's card says "For <bot>" under "Always allow"). */
+  botName: string;
+  onSelect: () => Promise<void>;
+} | null {
   const { t } = useTranslation();
   const bot = useBotRuleOffer(threadId, approval);
   if (!bot || !approval || !threadId) return null;
   return {
     label: t("synbot:ruleAllowAlways", { name: bot.name }),
+    botName: bot.name,
     description: t("synbot:ruleAllowAlwaysDesc", { name: bot.name }),
     onSelect: async () => {
       if (!(await addBotRule({ threadId, requestId: approval.requestId }))) {

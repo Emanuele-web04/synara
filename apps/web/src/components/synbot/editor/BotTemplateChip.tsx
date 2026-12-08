@@ -1,6 +1,7 @@
 // FILE: BotTemplateChip.tsx
 // Purpose: One role a new bot can start from, as a chip: the role's mascot and its name, filled
-//          while it is the chosen one. Shared by the bot sheet and the New bot steps.
+//          while it is the chosen one (always, in the New bot steps' row of capsules). Shared by
+//          the bot sheet and the New bot steps.
 // Layer: SynBot editor UI
 // Exports: BotTemplateChip
 
@@ -13,17 +14,20 @@ export function BotTemplateChip({
   template,
   chosen,
   size,
+  filled = false,
   onPick,
 }: {
   readonly template: BotTemplate;
   readonly chosen: boolean;
   /** "small": the sheet's 24 px pill; "compact": the New bot steps' 28 px pill. */
   readonly size: "small" | "compact";
+  /** A filled capsule even when not chosen (the chosen one adds its outline). */
+  readonly filled?: boolean;
   readonly onPick: () => void;
 }) {
   return (
     <CapsuleButton
-      kind={chosen ? "normal" : "ghost"}
+      kind={chosen || filled ? "normal" : "ghost"}
       small={size === "small"}
       compact={size === "compact"}
       chosen={chosen}
