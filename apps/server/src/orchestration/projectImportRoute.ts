@@ -1,7 +1,5 @@
 // FILE: projectImportRoute.ts
-// Purpose: The one engine through which Codex and Claude Code conversations enter
-//          Synara: catalog discovery, single-conversation lookup, and durable
-//          independent copies.
+// Purpose: Discover and import Codex, Claude Code, and Devin conversations.
 // Layer: Server orchestration (project import)
 
 import { resolveCodexImportHome } from "../codexHomePaths";
@@ -53,6 +51,8 @@ import {
   readClaudeSessionInfoInEnvironment,
 } from "../provider/claudeSessionStore";
 import { discoverCodexProjects } from "../provider/codexProjectImport";
+import { discoverDevinProjects, lookupDevinSession } from "../provider/devinProjectImport";
+import { devinStorePathForEnvironment } from "../provider/devinSessionHistory";
 import { ensureProviderEnabled } from "../provider/enabledProviderAdapter";
 import { makeKeyedLock } from "../provider/keyedLock";
 import type { NativeProjectImportCatalog } from "../provider/projectImportTypes";
@@ -119,7 +119,7 @@ interface ProjectImportRouteOptions {
 }
 
 const CATALOG_TTL_MS = 30 * 60 * 1000;
-const IMPORT_PROVIDERS: ReadonlyArray<ProjectImportProvider> = ["codex", "claudeAgent"];
+const IMPORT_PROVIDERS: ReadonlyArray<ProjectImportProvider> = ["codex", "claudeAgent", "devin"];
 
 type ReadModelProject = OrchestrationReadModel["projects"][number];
 
@@ -223,6 +223,12 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
           ...(source.codexHomePath ? { homePath: source.codexHomePath } : {}),
         });
       }
+      if (provider === "devin") {
+        return discoverDevinProjects({
+          dbPath: devinStorePathForEnvironment(source.environment),
+          limit,
+        });
+      }
       const claudeEnvironment = source.claudeEnvironment;
       return discoverClaudeProjects({
         limit,
@@ -243,6 +249,12 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
           env: source.environment,
           threadIds: [externalId],
           ...(source.codexHomePath ? { homePath: source.codexHomePath } : {}),
+        });
+      }
+      if (provider === "devin") {
+        return lookupDevinSession({
+          dbPath: devinStorePathForEnvironment(source.environment),
+          sessionId: externalId,
         });
       }
       return lookupClaudeSession({
@@ -370,7 +382,12 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
     const bindings = yield* options.repository.listNativeBindings();
     const known = new Map<string, { projectId: ProjectId; threadId: ThreadId }>();
     for (const binding of bindings) {
-      if (binding.provider !== "codex" && binding.provider !== "claudeAgent") continue;
+      if (
+        binding.provider !== "codex" &&
+        binding.provider !== "claudeAgent" &&
+        binding.provider !== "devin"
+      )
+        continue;
       const destination = destinations.findThread(binding.threadId);
       if (!destination) continue;
       let cursor: unknown;
@@ -1177,9 +1194,15 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
             threadId: null,
             status: "project-linked",
           } satisfies ImportProjectResult;
+        // Devin's adapter cannot fork a native copy, so its import is
+        // history-only: messages come from the store and no provider process,
+        // session or turn is created.
+        const provider = source.provider;
+        const canCopyNative = provider !== "devin";
         if (
-          !options.providerService.importExternalThread ||
-          !options.providerService.stopRuntimeSession
+          canCopyNative &&
+          (!options.providerService.importExternalThread ||
+            !options.providerService.stopRuntimeSession)
         ) {
           return yield* new ProjectImportError({
             message: "Native conversation copying is unavailable.",
@@ -1298,35 +1321,46 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
         const providerOptions: ProviderStartOptions =
           source.provider === "codex"
             ? { codex: copyAccount.providerOptions?.codex ?? {} }
-            : {
-                claudeAgent:
-                  mergeProviderStartOptions(
-                    providerStartOptionsFromServerSettings(
-                      yield* options.serverSettings.getSettings,
-                    ),
-                    copyAccount.providerOptions,
-                  )?.claudeAgent ?? {},
-              };
+            : source.provider === "devin"
+              ? { devin: copyAccount.providerOptions?.devin ?? {} }
+              : {
+                  claudeAgent:
+                    mergeProviderStartOptions(
+                      providerStartOptionsFromServerSettings(
+                        yield* options.serverSettings.getSettings,
+                      ),
+                      copyAccount.providerOptions,
+                    )?.claudeAgent ?? {},
+                };
         const runtimeCwd = workingDirectory ?? (directoryExists ? workspaceRoot : undefined);
         // The ledger and native binding survive failures. Retrying the same origin
         // resumes this frozen copy, while deterministic command IDs prevent replay.
         const importHistory = Effect.gen(function* () {
-          const copied = yield* options.providerService.importExternalThread!({
-            threadId,
-            provider: source.provider,
-            externalThreadId: source.id,
-            sourceCwd: source.cwd,
-            ...(source.provider === "codex" && source.rolloutPath
-              ? { codexImportSource: { home: source.sourceHome, rolloutPath: source.rolloutPath } }
-              : {}),
-            ...(runtimeCwd ? { cwd: runtimeCwd } : {}),
-            modelSelection,
-            runtimeMode: "approval-required",
-            providerOptions,
-            ...(movesCopy ? { sourceProviderInstanceId: sourceAccount.instanceId } : {}),
-          });
-          const nativeId = nativeImportId(source.provider, copied.resumeCursor);
-          if (!nativeId || nativeId === source.id)
+          const copied = canCopyNative
+            ? yield* options.providerService.importExternalThread!({
+                threadId,
+                provider,
+                externalThreadId: source.id,
+                sourceCwd: source.cwd,
+                ...(source.provider === "codex" && source.rolloutPath
+                  ? {
+                      codexImportSource: {
+                        home: source.sourceHome,
+                        rolloutPath: source.rolloutPath,
+                      },
+                    }
+                  : {}),
+                ...(runtimeCwd ? { cwd: runtimeCwd } : {}),
+                modelSelection,
+                runtimeMode: "approval-required",
+                providerOptions,
+                ...(movesCopy ? { sourceProviderInstanceId: sourceAccount.instanceId } : {}),
+              })
+            : null;
+          const nativeId = copied
+            ? nativeImportId(source.provider, copied.resumeCursor)
+            : source.id;
+          if (!nativeId || (canCopyNative && nativeId === source.id))
             return yield* new ProjectImportError({
               message: "The provider did not create an independent conversation copy.",
             });
@@ -1365,7 +1399,7 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
               threadId,
               nativeId,
               codexImportHome,
-              codexImportGeneration: copied.codexImportGeneration,
+              codexImportGeneration: copied?.codexImportGeneration,
               sourceHome: copyHome,
               sourceCwd: source.cwd,
               sourceCreatedAt: source.createdAt,
@@ -1420,7 +1454,7 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
               provider: source.provider,
               threadId,
               nativeId,
-              ...(copied.codexImportGeneration
+              ...(copied?.codexImportGeneration
                 ? { codexImportGeneration: copied.codexImportGeneration }
                 : {}),
               providerInstanceId: copyAccount.instanceId,
@@ -1439,13 +1473,17 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
         });
         // Cleanup failure must be surfaced. It cannot be silently reported as a
         // successful import with an unproven provider process still attached.
-        yield* Effect.uninterruptibleMask((restore) =>
-          Effect.gen(function* () {
-            const result = yield* Effect.exit(restore(importHistory));
-            yield* options.providerService.stopRuntimeSession!({ threadId });
-            yield* result;
-          }),
-        );
+        if (canCopyNative) {
+          yield* Effect.uninterruptibleMask((restore) =>
+            Effect.gen(function* () {
+              const result = yield* Effect.exit(restore(importHistory));
+              yield* options.providerService.stopRuntimeSession!({ threadId });
+              yield* result;
+            }),
+          );
+        } else {
+          yield* importHistory;
+        }
         yield* options.orchestrationEngine.dispatch({
           type: "thread.session.set",
           commandId: CommandId.makeUnsafe(crypto.randomUUID()),

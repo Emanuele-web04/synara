@@ -10,7 +10,7 @@ import {
 } from "./baseSchemas";
 import { ProviderInstanceId } from "./providerInstance";
 
-export const ProjectImportProvider = Schema.Literals(["codex", "claudeAgent"]);
+export const ProjectImportProvider = Schema.Literals(["codex", "claudeAgent", "devin"]);
 export type ProjectImportProvider = typeof ProjectImportProvider.Type;
 
 /** Conversations a project carries inline when the catalog is requested with this limit. */

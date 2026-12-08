@@ -150,9 +150,11 @@ import {
   isFormElicitationRequest,
 } from "../acp/AcpElicitationSupport.ts";
 import {
+  DEVIN_RESUME_VERSION,
   hasDevinApiKeyEnv,
   mapDevinAcpCommands,
   makeDevinAcpRuntime,
+  parseDevinResume,
   resolveDevinBinaryPath,
   runDevinAcpCompactionCommand,
   type DevinAcpRuntimeSettings,
@@ -176,8 +178,6 @@ export const takeDevinSynaraHarnessPolicyTextPart = (
     provider: PROVIDER,
     scopedGatewayConnectionAvailable,
   });
-
-const DEVIN_RESUME_VERSION = 1 as const;
 
 const DEVIN_TURN_IDLE_TIMEOUT_MS = resolveAcpTurnIdleTimeoutMs({
   envVar: "SYNARA_DEVIN_TURN_IDLE_TIMEOUT_MS",
@@ -744,25 +744,6 @@ function readDevinProviderStartOptions(providerOptions: unknown):
     ...(typeof binaryPath === "string" ? { binaryPath } : {}),
     ...(environment && Object.keys(environment).length > 0 ? { environment } : {}),
   };
-}
-
-function parseDevinResume(
-  resumeCursor: unknown,
-): { readonly sessionId: string; readonly model?: string } | undefined {
-  if (!isRecord(resumeCursor)) {
-    return undefined;
-  }
-  const schemaVersion = resumeCursor.schemaVersion;
-  const sessionId = resumeCursor.sessionId;
-  if (
-    schemaVersion !== DEVIN_RESUME_VERSION ||
-    typeof sessionId !== "string" ||
-    !sessionId.trim()
-  ) {
-    return undefined;
-  }
-  const model = typeof resumeCursor.model === "string" ? resumeCursor.model.trim() : "";
-  return { sessionId: sessionId.trim(), ...(model ? { model } : {}) };
 }
 
 function normalizeModeToken(value: string): string {

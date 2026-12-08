@@ -1,21 +1,22 @@
-# Import from Codex and Claude Code
+# Import from Codex, Claude Code, and Devin
 
-Codex and Claude Code conversations enter Synara through one engine. There are three ways in:
+The project importer reads local Codex, Claude Code, and Devin conversations. There are three ways in:
 
-- **Import projects from…** in the command palette asks for Claude Code, Codex, or both, then opens
-  the Import projects dialog for many projects at once.
+- **Import projects from…** in the command palette lets you choose Claude Code, Codex, Devin, or all
+  supported tools, then opens the Import projects dialog for many projects at once.
 - **Import thread** in the command palette (keybinding `sidebar.importThread`) imports one chat.
 - First-run onboarding offers an import step when Codex or Claude Code is connected.
 
 Discovery reads local history stores on the machine running the Synara server. A browser connected
 to a remote server sees that server's stores. Codex's configured home and `CODEX_SQLITE_HOME`, and
-Claude Code's `CLAUDE_CONFIG_DIR`, are respected. Cloud-only conversations are not supported.
+Claude Code's `CLAUDE_CONFIG_DIR`, are respected. Devin discovery uses the selected account's local
+session database. Cloud-only conversations are not supported.
 
 ## What an import does
 
 - A project links the existing folder. Nothing is moved, cloned, or created on disk.
-- Each conversation becomes an independent provider-native copy. The original is never resumed,
-  appended to, moved, or deleted.
+- Codex and Claude Code conversations become independent provider-native copies. Devin import copies
+  the visible transcript into a new Synara chat. The original conversation stays in its source store.
 - By default the copy continues with the account (provider instance) whose history store it was
   found in. Another account can be chosen where one is possible (see below).
 - Synara stores new Codex copies in its own server data. Imports and later turns use that copy
@@ -23,7 +24,7 @@ Claude Code's `CLAUDE_CONFIG_DIR`, are respected. Cloud-only conversations are n
 - Imported copies start in approval-required mode.
 - Imports are idempotent. Importing the same conversation again returns the existing Synara chat.
 
-Codex and Claude conversations from the same canonical folder are grouped into one Synara project.
+Conversations from the same canonical folder are grouped into one Synara project.
 Existing Synara projects keep their names, settings, and conversations. Equal names or Git remotes
 alone do not make two folders the same project. Existing Git worktrees keep their task working
 directories. Codex projects with multiple roots are listed as separate folders.
@@ -40,6 +41,9 @@ The account a copy continues with can differ from the account it was found in:
   The selected account supplies the Codex settings and authentication. The copy and its
   continuation stay in Synara's storage. Other Codex accounts are refused with an error naming
   both stores.
+- **Devin:** only enabled accounts that share the source history store. When you send the first new
+  message in the imported chat, Devin starts a fresh provider session without the original session's
+  native context.
 
 The original conversation never moves and is never resumed. Credentials are not read or copied. The
 native copy is bound to the chosen account before it moves, so it stays hidden from discovery in
@@ -53,7 +57,7 @@ Scanning starts when the dialog opens. **Refresh** rescans.
 
 ### Accounts
 
-The left rail lists one row per Codex or Claude Code account, with its history store path (shown
+The left rail lists one row per supported account, with its history store path (shown
 with `~`) and conversation count. Checking or unchecking an account filters the list and what gets
 imported.
 
@@ -120,7 +124,7 @@ Open the command palette and choose **Import thread**. One field accepts:
 - an absolute transcript path
 - title text
 
-An empty field lists recent conversations from Codex and Claude Code. One match shows a card:
+An empty field lists recent conversations from Codex, Claude Code, and Devin. One match shows a card:
 
 - **Account**, with its store path, and **Continues with …** when another account can continue the
   copy.
@@ -166,7 +170,7 @@ Earlier Codex imports still use the native copies saved by those versions.
 ## Imported history
 
 Native copies preserve provider conversation context independently of the messages displayed in
-Synara. Import does not force compaction or replace native context with a summary. Initially, Codex
+Synara. Devin displays the original's visible user and assistant text in the new Synara chat. Initially, Codex
 imports display up to ten recent turn summaries (the user message and final assistant reply), and
 Claude imports display up to twenty recent text messages from the SDK-selected conversation chain.
 Original timestamps are retained where available; older pages stay ordered before newer messages.
@@ -188,9 +192,9 @@ imports.
 
 Codex must support `thread/turns/list` with lightweight item views. Older incompatible CLI versions
 are reported with an upgrade instruction instead of falling back to an unbounded full-history read.
-Each display page is bounded to 1 MiB, below the transport envelope limit. A single oversized display
-message or unavailable native history produces an explicit error; Synara never silently truncates
-native context or treats a failed initial import as complete.
+Codex and Claude Code display pages are bounded to 1 MiB, below the transport envelope limit. A
+single oversized display message or unavailable native history produces an explicit error. Devin
+loads the visible transcript in one read.
 
 ## Limits
 

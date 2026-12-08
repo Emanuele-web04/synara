@@ -15,10 +15,11 @@ import type {
 } from "@synara/contracts";
 import { PROJECT_IMPORT_RECENT_WINDOW_MS } from "@synara/shared/projectImport";
 
-export const IMPORT_PROVIDERS: readonly ProjectImportProvider[] = ["codex", "claudeAgent"];
+export const IMPORT_PROVIDERS: readonly ProjectImportProvider[] = ["codex", "claudeAgent", "devin"];
 export const IMPORT_PROVIDER_LABELS: Record<ProjectImportProvider, string> = {
   codex: "Codex",
   claudeAgent: "Claude Code",
+  devin: "Devin",
 };
 
 /** "Claude Code", or "Claude Code · Work" for a non-default account. */

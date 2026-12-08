@@ -44,6 +44,26 @@ export interface DevinAcpRuntimeSettings {
   readonly model?: string;
 }
 
+export const DEVIN_RESUME_VERSION = 1 as const;
+
+export function parseDevinResume(
+  resumeCursor: unknown,
+): { readonly sessionId: string; readonly model?: string } | undefined {
+  if (!resumeCursor || typeof resumeCursor !== "object" || Array.isArray(resumeCursor)) {
+    return undefined;
+  }
+  const { schemaVersion, sessionId, model } = resumeCursor as Record<string, unknown>;
+  if (
+    schemaVersion !== DEVIN_RESUME_VERSION ||
+    typeof sessionId !== "string" ||
+    !sessionId.trim()
+  ) {
+    return undefined;
+  }
+  const nativeModel = typeof model === "string" ? model.trim() : "";
+  return { sessionId: sessionId.trim(), ...(nativeModel ? { model: nativeModel } : {}) };
+}
+
 export interface DevinAcpRuntimeInput extends Omit<
   AcpSessionRuntimeOptions,
   "authMethodId" | "resolveAuthMethodId" | "spawn"

@@ -30,6 +30,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type {
@@ -38,6 +39,8 @@ import type {
   ProjectImportRepository,
 } from "../persistence/projectImportRepository";
 import { claudeConfigDirForEnvironment } from "../provider/claudeSessionStore";
+import { devinStorePathForEnvironment } from "../provider/devinSessionHistory";
+import { providerHomeEnvironment } from "../provider/providerProcessEnv";
 import type { NativeProjectImportCatalog } from "../provider/projectImportTypes";
 import type { ProviderAdapterRegistryShape } from "../provider/Services/ProviderAdapterRegistry";
 import type { ProviderServiceShape } from "../provider/Services/ProviderService";
@@ -101,6 +104,7 @@ function harness(input: {
   root: string;
   projects?: OrchestrationProject[];
   providers?: ProjectImportProvider[];
+  useProviderStore?: boolean;
   disabled?: ProjectImportProvider;
   paths?: {
     codexBinaryPath?: string;
@@ -312,9 +316,7 @@ function harness(input: {
       } as unknown as ProviderServiceShape,
       providerAdapterRegistry: {} as ProviderAdapterRegistryShape,
       serverSettings: { getSettings: Effect.succeed(settings) } as unknown as ServerSettingsShape,
-      discover,
-      lookup,
-      readHistory,
+      ...(input.useProviderStore ? {} : { discover, lookup, readHistory }),
       relocateClaudeCopy,
       homeDir: path.join(path.dirname(input.root), "server-home"),
       stateDir: path.join(path.dirname(input.root), "server-state"),
@@ -448,6 +450,119 @@ describe("project import routes", () => {
     expect(sessionSet?.type === "thread.session.set" && sessionSet.session.providerInstanceId).toBe(
       "codex_work",
     );
+  });
+
+  it("imports a history-only provider's conversation without starting a provider process", async () => {
+    const { root } = await workspace();
+    const test = harness({
+      root,
+      providers: ["devin"],
+      accounts: [{ instanceId: "devin", provider: "devin", catalog: nativeCatalog(root, "devin") }],
+    });
+
+    const result = await Effect.runPromise(test.importProject(await test.request("devin")));
+
+    expect(result.status).toBe("imported");
+    // No fork call: the copy is the store's own conversation, not a new session.
+    expect(test.importExternalThread).not.toHaveBeenCalled();
+    expect(test.stopRuntimeSession).not.toHaveBeenCalled();
+    expect(test.readHistory.mock.calls[0]?.[0]).toMatchObject({
+      provider: "devin",
+      nativeId: "devin-original",
+    });
+    expect(test.importedMessages.get(result.threadId!)).toHaveLength(1);
+    const created = test.commands.find((command) => command.type === "thread.create");
+    expect(created?.type === "thread.create" && created.modelSelection).toMatchObject({
+      provider: "devin",
+      model: "adaptive",
+    });
+  });
+
+  it("discovers and imports a Devin session from an isolated SQLite store", async () => {
+    const { directory, root } = await workspace();
+    const profile = path.join(directory, "devin-profile");
+    const ambient = path.join(directory, "ambient-data");
+    vi.stubEnv("XDG_DATA_HOME", ambient);
+    vi.stubEnv("LOCALAPPDATA", ambient);
+    const storePath = devinStorePathForEnvironment(
+      providerHomeEnvironment(profile, process.platform),
+    );
+    await mkdir(path.dirname(storePath), { recursive: true });
+    const store = new DatabaseSync(storePath);
+    const sessionId = "11111111-1111-4111-8111-111111111111";
+    try {
+      store.exec(`
+        CREATE TABLE sessions (
+          id TEXT PRIMARY KEY, working_directory TEXT, created_at INTEGER,
+          last_activity_at INTEGER, title TEXT, main_chain_id INTEGER, hidden INTEGER
+        );
+        CREATE TABLE message_nodes (
+          session_id TEXT, node_id INTEGER, parent_node_id INTEGER,
+          chat_message TEXT, created_at INTEGER
+        );
+      `);
+      store
+        .prepare("INSERT INTO sessions VALUES (?, ?, 1, 2, 'Fixture', 1, 0)")
+        .run(sessionId, root);
+      store.prepare("INSERT INTO message_nodes VALUES (?, 1, NULL, ?, 1)").run(
+        sessionId,
+        JSON.stringify({
+          role: "user",
+          content: "Synthetic Devin input",
+          metadata: { is_user_input: true },
+        }),
+      );
+    } finally {
+      store.close();
+    }
+    const test = harness({
+      root,
+      providers: ["devin"],
+      useProviderStore: true,
+      paths: { codexHomePath: path.join(directory, "empty-codex-store") },
+      accounts: [
+        {
+          instanceId: "devin_work",
+          provider: "devin",
+          config: { profileDir: profile },
+          catalog: nativeCatalog(root, "devin"),
+        },
+        {
+          instanceId: "devin_unconfigured",
+          provider: "devin",
+          catalog: nativeCatalog(root, "devin"),
+        },
+      ],
+    });
+    const preview = await test.preview();
+    const project = preview.projects[0]!;
+    const thread = project.threads[0]!;
+    expect(thread).toMatchObject({ externalId: sessionId, providerInstanceId: "devin_work" });
+    expect(
+      preview.sources
+        .filter((source) => source.sessionCount > 0)
+        .map((source) => source.providerInstanceId),
+    ).toEqual(["devin_work"]);
+    const request = {
+      projectKey: project.key,
+      threadKey: thread.key,
+      session: {
+        provider: "devin",
+        providerInstanceId: ProviderInstanceId.makeUnsafe("devin_work"),
+        externalId: sessionId,
+      },
+    } as const;
+    const result = await Effect.runPromise(test.restart().importProject(request));
+    expect(result.status).toBe("imported");
+    expect(test.importedMessages.get(result.threadId!)?.map((message) => message.text)).toEqual([
+      "Synthetic Devin input",
+    ]);
+    expect(test.importExternalThread).not.toHaveBeenCalled();
+    expect(test.stopRuntimeSession).not.toHaveBeenCalled();
+    await expect(Effect.runPromise(test.restart().importProject(request))).resolves.toMatchObject({
+      threadId: result.threadId,
+      status: "already-present",
+    });
   });
 
   it("lists a conversation shared by several accounts once, under the default account", async () => {
@@ -779,27 +894,33 @@ describe("project import routes", () => {
     expect(test.commands.some((command) => command.type === "project.create")).toBe(false);
   });
 
-  it("skips a native session already owned by Synara even without an import origin", async () => {
-    const { root } = await workspace();
-    const project = existingProject(root);
-    const test = harness({ root, projects: [project] });
-    const threadId = ThreadId.makeUnsafe("original-synara-thread");
-    test.threads.push({ id: threadId, projectId: project.id, deletedAt: null });
-    test.bindings.push({
-      threadId,
-      projectId: project.id,
-      provider: "codex",
-      cursor: JSON.stringify({ threadId: "codex-original" }),
-    });
-    const request = await test.request();
+  it.each([
+    ["codex", { threadId: "codex-original" }],
+    ["devin", { schemaVersion: 1, sessionId: "devin-original" }],
+  ] as const)(
+    "skips a %s session already owned by Synara even without an import origin",
+    async (provider, resumeCursor) => {
+      const { root } = await workspace();
+      const project = existingProject(root);
+      const test = harness({ root, projects: [project], providers: [provider] });
+      const threadId = ThreadId.makeUnsafe("original-synara-thread");
+      test.threads.push({ id: threadId, projectId: project.id, deletedAt: null });
+      test.bindings.push({
+        threadId,
+        projectId: project.id,
+        provider,
+        cursor: JSON.stringify(resumeCursor),
+      });
+      const request = await test.request();
 
-    const result = await Effect.runPromise(test.importProject(request));
+      const result = await Effect.runPromise(test.importProject(request));
 
-    expect(result).toEqual({ projectId: project.id, threadId, status: "already-present" });
-    expect(test.commands).toEqual([]);
-    expect(test.importExternalThread).not.toHaveBeenCalled();
-    expect(test.origins.size).toBe(0);
-  });
+      expect(result).toEqual({ projectId: project.id, threadId, status: "already-present" });
+      expect(test.commands).toEqual([]);
+      expect(test.importExternalThread).not.toHaveBeenCalled();
+      expect(test.origins.size).toBe(0);
+    },
+  );
 
   it("ignores a stale native binding belonging to a deleted conversation", async () => {
     const { root } = await workspace();
@@ -1157,6 +1278,7 @@ describe("project import routes", () => {
     expect(test.discover.mock.calls.map(([provider]) => provider)).toEqual([
       "codex",
       "claudeAgent",
+      "devin",
     ]);
   });
 
