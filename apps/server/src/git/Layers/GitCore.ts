@@ -3225,9 +3225,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
 
     const pullCurrentBranch: GitCoreShape["pullCurrentBranch"] = (cwd) =>
       Effect.gen(function* () {
-        // Pull already refreshes its upstream. A status-triggered fetch here
-        // would race the pull while both update the same remote-tracking ref.
-        const details = yield* readStatusDetails(cwd, false);
+        const details = yield* statusDetails(cwd);
         const branch = details.branch;
         if (!branch) {
           return yield* createGitCommandError(
@@ -3274,7 +3272,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           true,
         ).pipe(Effect.map((stdout) => stdout.trim()));
 
-        const refreshed = yield* readStatusDetails(cwd, false);
+        const refreshed = yield* statusDetails(cwd);
         return {
           status: beforeSha.length > 0 && beforeSha === afterSha ? "skipped_up_to_date" : "pulled",
           branch,
