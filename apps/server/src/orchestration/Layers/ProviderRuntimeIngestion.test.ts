@@ -916,6 +916,8 @@ describe("ProviderRuntimeIngestion", () => {
 
   it("persists inline assistant image bytes without moving text, including old events and late deltas", async () => {
     const harness = await createHarness();
+    const append = (event: ProviderRuntimeEvent) =>
+      Effect.runPromise(harness.runtimeEventRepository.append(event));
     const source = path.join(harness.workspaceRoot, "inline image.png");
     const ignoredCodeImage = path.join(harness.workspaceRoot, "code-only.png");
     const outside = path.join(makeTempDir("inline-outside-"), "private.png");
@@ -938,25 +940,28 @@ describe("ProviderRuntimeIngestion", () => {
       itemId: asItemId("inline-image-answer"),
       createdAt,
     };
-    harness.emit({ ...base, type: "turn.started", eventId: asEventId("inline-image-start") });
-    harness.emit({
+    await append({
+      ...base,
+      type: "turn.started",
+      eventId: asEventId("inline-image-start"),
+      payload: {},
+    });
+    await append({
       ...base,
       type: "content.delta",
       eventId: asEventId("inline-image-text"),
       payload: { streamKind: "assistant_text", delta: text },
     });
-    harness.emit({
+    await append({
       ...base,
       type: "item.completed",
       eventId: asEventId("inline-image-final"),
       payload: { itemType: "assistant_message", status: "completed" },
     });
-    const first = await waitForProjectedThread(harness.readProjectedThread, (thread) =>
-      thread.messages.some(
-        (message) => message.id === "assistant:inline-image-answer" && !message.streaming,
-      ),
-    );
-    const message = first.messages.find((entry) => entry.id === "assistant:inline-image-answer")!;
+    await harness.drain();
+    const message = await projectedMessage(harness, "assistant:inline-image-answer");
+    expect(message?.streaming).toBe(false);
+    if (!message) throw new Error("Expected a settled assistant image message");
     expect(message.text).toBe(text);
     expect(message.attachments).toHaveLength(1);
     expect(message.attachments?.[0]).toMatchObject({
@@ -966,7 +971,7 @@ describe("ProviderRuntimeIngestion", () => {
     });
     const storedId = message.attachments![0]!.id;
     fs.unlinkSync(source);
-    harness.emit({
+    await append({
       ...base,
       type: "turn.completed",
       eventId: asEventId("inline-image-turn-final"),
@@ -977,19 +982,18 @@ describe("ProviderRuntimeIngestion", () => {
     const lateSource = path.join(harness.workspaceRoot, "late image.png");
     fs.writeFileSync(lateSource, bytes);
     const lateDelta = "\n\nLate tail\n\n![late](./late%20image.png)";
-    harness.emit({
+    await append({
       ...base,
       type: "content.delta",
       eventId: asEventId("inline-image-late-text"),
       payload: { streamKind: "assistant_text", delta: lateDelta },
     });
     // No item/turn terminal follows: the late delta itself must settle and claim.
-    const replayed = await waitForProjectedThread(harness.readProjectedThread, (thread) =>
-      thread.messages.some(
-        (entry) => entry.id === message.id && entry.text === text + lateDelta && !entry.streaming,
-      ),
-    );
-    const lateMessage = replayed.messages.find((entry) => entry.id === message.id)!;
+    await harness.drain();
+    const lateMessage = await projectedMessage(harness, message.id);
+    expect(lateMessage).toMatchObject({ text: text + lateDelta, streaming: false });
+    if (!lateMessage)
+      throw new Error("Expected the settled assistant message after its late delta");
     expect(lateMessage.attachments).toHaveLength(2);
     expect(lateMessage.attachments?.[0]).toEqual(message.attachments![0]);
     expect(lateMessage.attachments?.[1]).toMatchObject({ sourcePath: "./late image.png" });

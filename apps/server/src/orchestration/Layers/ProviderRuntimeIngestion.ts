@@ -2772,7 +2772,9 @@ const make = Effect.gen(function* () {
         Option.isNone(result) ||
         result.value.type !== "thread.message-sent" ||
         result.value.commandId !== commandId ||
-        result.value.payload.messageId !== messageId
+        result.value.payload.threadId !== threadId ||
+        result.value.payload.messageId !== messageId ||
+        result.value.payload.role !== "assistant"
       ) {
         return false;
       }
