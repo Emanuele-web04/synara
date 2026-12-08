@@ -82,7 +82,7 @@ const STATUS_UPSTREAM_REFRESH_FAILURE_INTERVAL_MAX = Duration.seconds(300);
 // latency). Align with the success refresh interval.
 const STATUS_UPSTREAM_REFRESH_TIMEOUT = Duration.seconds(15);
 const STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY = 2_048;
-type StatusUpstreamRefreshResult = "refreshed" | "failed" | "skipped";
+type StatusUpstreamRefreshResult = "refreshed" | "failed" | "skipped" | "missing-remote";
 
 interface StatusUpstreamRefreshCacheKeyFields {
   readonly cwd: string;
@@ -110,7 +110,7 @@ export function makeStatusUpstreamRefreshCacheTimeToLive() {
     ): Duration.Duration {
       const mapKey = statusUpstreamRefreshBackoffMapKey(key);
       if (Exit.isSuccess(exit) && exit.value === "skipped") return Duration.seconds(1);
-      if (Exit.isSuccess(exit) && exit.value === "refreshed") {
+      if (Exit.isSuccess(exit) && (exit.value === "refreshed" || exit.value === "missing-remote")) {
         consecutiveFailures.delete(mapKey);
         return STATUS_UPSTREAM_REFRESH_INTERVAL;
       }
@@ -1411,10 +1411,31 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
     const statusUpstreamRefreshCache = yield* Cache.makeWith({
       capacity: STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY,
       lookup: (cacheKey: StatusUpstreamRefreshCacheKey) =>
-        fetchUpstreamRefForStatus(cacheKey.cwd, {
-          upstreamRef: cacheKey.upstreamRef,
-          remoteName: cacheKey.remoteName,
-          upstreamBranch: cacheKey.upstreamBranch,
+        Effect.gen(function* () {
+          // An upstream can still resolve from tracking configuration when
+          // its remote was removed. Check on a refresh cache miss so an
+          // ordinary status request doesn't pay for another Git process.
+          const operation = "GitCore.checkStatusUpstreamRemote";
+          const args = ["remote", "get-url", "--", cacheKey.remoteName];
+          const remote = yield* tryExecute({
+            operation,
+            cwd: cacheKey.cwd,
+            args,
+            allowNonZeroExit: true,
+            timeoutMs: 5_000,
+          });
+          if (Option.isNone(remote)) return "skipped" as const;
+          if (remote.value.code === 2) return "missing-remote" as const;
+          if (remote.value.code !== 0) {
+            return yield* createGitCommandError(
+              operation,
+              cacheKey.cwd,
+              args,
+              remote.value.stderr.trim() ||
+                `${commandLabel(args)} failed: code=${remote.value.code}`,
+            );
+          }
+          return yield* fetchUpstreamRefForStatus(cacheKey.cwd, cacheKey);
         }).pipe(
           Effect.catch((cause) => {
             const failures = upstreamRefreshPolicy.getFailureCount(cacheKey);
@@ -3204,8 +3225,8 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
 
     const pullCurrentBranch: GitCoreShape["pullCurrentBranch"] = (cwd) =>
       Effect.gen(function* () {
-        // Pull already refreshes its upstream. An extra fetch would compete
-        // with the pull to update the same remote-tracking ref.
+        // Pull already refreshes its upstream. A status-triggered fetch here
+        // would race the pull while both update the same remote-tracking ref.
         const details = yield* readStatusDetails(cwd, false);
         const branch = details.branch;
         if (!branch) {

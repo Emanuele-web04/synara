@@ -1705,6 +1705,72 @@ describe("store projection", () => {
     });
   });
 
+  describe("shell refresh during thread promotion", () => {
+    const promotedId = ThreadId.makeUnsafe("promoted-detail-first");
+
+    function promoteBeforeShellRefresh() {
+      const shell = makeShellSnapshot(makeReadModelThread({}));
+      const initial = syncServerShellSnapshot(makeState(makeThread()), shell);
+      const promoted = syncServerThreadDetailHotPath(
+        initial,
+        makeReadModelThread({ id: promotedId, title: "New draft promoted" }),
+        4,
+      );
+      // The subscription records the cursor only after applying coherent detail.
+      setThreadDetailResumeCursor(promotedId, 4);
+      return { promoted, shell };
+    }
+
+    it("retains newer detail when an older shell refresh omits its thread", () => {
+      const { promoted, shell } = promoteBeforeShellRefresh();
+      const existing = shell.threads[0]!;
+      const refreshed = syncServerShellSnapshot(promoted, {
+        ...shell,
+        snapshotSequence: 3,
+        threads: [{ ...existing, title: "Updated by shell" }],
+      });
+
+      expect(refreshed.threadShellById?.[promotedId]).toBe(promoted.threadShellById?.[promotedId]);
+      expect(refreshed.threadDetailSyncById?.[promotedId]).toBe("synced");
+      expect(refreshed.sidebarThreadSummaryById[promotedId]?.title).toBe("New draft promoted");
+      expect(refreshed.threadShellById?.[existing.id]?.title).toBe("Updated by shell");
+      expect(hasThreadDetailResumeCursor(promotedId)).toBe(true);
+    });
+
+    it.each([4, 5])("prunes an absent thread at shell sequence %i", (snapshotSequence) => {
+      const { promoted, shell } = promoteBeforeShellRefresh();
+      const refreshed = syncServerShellSnapshot(promoted, { ...shell, snapshotSequence });
+
+      expect(refreshed.threadShellById?.[promotedId]).toBeUndefined();
+      expect(refreshed.threadDetailSyncById?.[promotedId]).toBeUndefined();
+      expect(hasThreadDetailResumeCursor(promotedId)).toBe(false);
+    });
+
+    it("does not retain a thread marked as deleted", () => {
+      const { promoted, shell } = promoteBeforeShellRefresh();
+      const refreshed = syncServerShellSnapshot(
+        { ...promoted, deletedThreadIdsById: { [promotedId]: 5 } },
+        { ...shell, snapshotSequence: 3 },
+      );
+
+      expect(refreshed.threadShellById?.[promotedId]).toBeUndefined();
+      expect(hasThreadDetailResumeCursor(promotedId)).toBe(false);
+    });
+
+    it("does not retain a thread when its project is missing", () => {
+      const { promoted, shell } = promoteBeforeShellRefresh();
+      const refreshed = syncServerShellSnapshot(promoted, {
+        ...shell,
+        snapshotSequence: 3,
+        projects: [],
+        threads: [],
+      });
+
+      expect(refreshed.threadShellById?.[promotedId]).toBeUndefined();
+      expect(hasThreadDetailResumeCursor(promotedId)).toBe(false);
+    });
+  });
+
   it("keeps createBranchFlowCompleted sticky during stale hot-path detail syncs", () => {
     const threadId = ThreadId.makeUnsafe("thread-hot-path-branch-flow");
     const liveState = makeState(

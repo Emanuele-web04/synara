@@ -112,4 +112,14 @@ describe("status-upstream-refresh cache TTL (#515)", () => {
     // After success the remote is back to the baseline failure TTL.
     expect(Duration.toMillis(policy.timeToLive(failed, key))).toBe(30_000);
   });
+
+  it("caches a missing remote as a configuration change without retaining its backoff", () => {
+    const key = cacheKey();
+    const failed = Exit.succeed("failed" as const);
+    policy.timeToLive(failed, key);
+    expect(policy.getFailureCount(key)).toBe(1);
+
+    expect(Duration.toMillis(policy.timeToLive(Exit.succeed("missing-remote"), key))).toBe(15_000);
+    expect(policy.getFailureCount(key)).toBe(0);
+  });
 });

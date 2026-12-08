@@ -23,6 +23,7 @@ import { SqlError } from "effect/unstable/sql/SqlError";
 import * as Statement from "effect/unstable/sql/Statement";
 
 const ATTR_DB_SYSTEM_NAME = "db.system.name";
+const TRANSACTION_ROLLBACK_SQL = "ROLLBACK /* Synara transaction cleanup */";
 
 export const TypeId: TypeId = "~local/sqlite-node/SqliteClient";
 
@@ -205,7 +206,21 @@ const makeWithDatabase = (
         },
         executeUnprepared(sql, params, rowTransform) {
           const effect = runUnprepared(sql, params ?? []);
-          return rowTransform ? Effect.map(effect, rowTransform) : effect;
+          // SQLite can roll back on a statement error. Only Effect's cleanup
+          // should accept that already-rolled-back state so the statement's
+          // original error survives and caller-issued SQL still reports errors.
+          const result =
+            sql === TRANSACTION_ROLLBACK_SQL
+              ? effect.pipe(
+                  Effect.catchTag("SqlError", (error) =>
+                    error.cause instanceof Error &&
+                    /^cannot rollback - no transaction is active$/i.test(error.cause.message)
+                      ? Effect.succeed([])
+                      : Effect.fail(error),
+                  ),
+                )
+              : effect;
+          return rowTransform ? Effect.map(result, rowTransform) : result;
         },
         executeStream(_sql, _params) {
           return Stream.die("executeStream not implemented");
@@ -232,6 +247,7 @@ const makeWithDatabase = (
       acquirer,
       compiler,
       transactionAcquirer,
+      rollback: TRANSACTION_ROLLBACK_SQL,
       spanAttributes: [
         ...(options.spanAttributes ? Object.entries(options.spanAttributes) : []),
         [ATTR_DB_SYSTEM_NAME, "sqlite"],

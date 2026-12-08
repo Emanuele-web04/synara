@@ -15,6 +15,7 @@ import { deriveThreadSummaryMetadata } from "@synara/shared/threadSummary";
 
 import {
   clearThreadDetailResumeCursor,
+  getThreadDetailResumeCursor,
   resetThreadDetailResumeCursors,
   retainThreadDetailResumeCursors,
 } from "./threadDetailResumeCursors";
@@ -625,6 +626,7 @@ function rebuildThreadShellRecords(
   state: AppState,
   snapshotThreads: readonly OrchestrationShellSnapshot["threads"][number][],
   snapshotSequence: number,
+  retainedThreadIds: ReadonlyArray<ThreadId>,
 ): {
   threadShellById: Record<ThreadId, ThreadShell>;
   threadSessionById: Record<ThreadId, ThreadSession | null>;
@@ -665,6 +667,14 @@ function rebuildThreadShellRecords(
       previousTurnStateById[threadId],
       next.turnState,
     );
+  }
+
+  for (const threadId of retainedThreadIds) {
+    threadShellById[threadId] = previousShellById[threadId]!;
+    const session = previousSessionById[threadId];
+    if (session !== undefined) threadSessionById[threadId] = session;
+    const turnState = previousTurnStateById[threadId];
+    if (turnState !== undefined) threadTurnStateById[threadId] = turnState;
   }
 
   return {
@@ -1343,14 +1353,42 @@ export function syncServerShellSnapshot(
   const projects = mapProjects(snapshotProjects, state.projects);
   rememberProjectState(projects);
   const nextThreadIds = new Set(snapshotThreads.map((thread) => thread.id));
-  // The retains below prune detail slices down to the snapshot's threads; any
-  // resume cursor for a pruned thread must fall with its detail.
+  const snapshotProjectIds = new Set(snapshotProjects.map((project) => project.id));
+  const retainedThreadIds: ThreadId[] = [];
+  // A detail snapshot can confirm a just-created draft before a slower shell
+  // snapshot arrives. Keep the coherent row when the same server's detail
+  // cursor proves it exists after that shell snapshot. Deletion stays
+  // authoritative when its sequence is as new as the cached detail.
+  for (const threadId of Object.keys(state.threadDetailSyncById ?? {}) as ThreadId[]) {
+    if (nextThreadIds.has(threadId) || state.threadDetailSyncById?.[threadId] !== "synced") {
+      continue;
+    }
+    const shell = state.threadShellById?.[threadId];
+    const cursor = getThreadDetailResumeCursor(threadId);
+    if (
+      cursor === undefined ||
+      cursor <= snapshot.snapshotSequence ||
+      !shell ||
+      deletedThreadIdsById[threadId] !== undefined ||
+      !snapshotProjectIds.has(shell.projectId)
+    ) {
+      continue;
+    }
+    retainedThreadIds.push(threadId);
+    nextThreadIds.add(threadId);
+  }
+  // A pruned detail slice must lose its resume cursor in the same step.
   retainThreadDetailResumeCursors(nextThreadIds);
 
   const normalizedState: AppState = {
     ...state,
     threadIds: reuseThreadIdRegistry(state.threadIds, nextThreadIds),
-    ...rebuildThreadShellRecords(state, snapshotThreads, snapshot.snapshotSequence),
+    ...rebuildThreadShellRecords(
+      state,
+      snapshotThreads,
+      snapshot.snapshotSequence,
+      retainedThreadIds,
+    ),
     messageIdsByThreadId: retainThreadScopedRecord(state.messageIdsByThreadId, nextThreadIds),
     messageByThreadId: retainThreadScopedRecord(state.messageByThreadId, nextThreadIds),
     activityIdsByThreadId: retainThreadScopedRecord(state.activityIdsByThreadId, nextThreadIds),
