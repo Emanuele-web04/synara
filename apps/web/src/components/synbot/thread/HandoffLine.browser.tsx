@@ -10,6 +10,8 @@ import {
   type BotCard,
   type BotDelegation,
 } from "@synara/contracts";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
 import { page, userEvent } from "vitest/browser";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
@@ -24,6 +26,16 @@ const api = vi.hoisted(() => ({
   cardAction: vi.fn(async () => undefined),
 }));
 const thread = vi.hoisted(() => ({ rows: [] as unknown[], answering: false }));
+
+/** The exchange's bubbles read the app settings (Synara's chat bubble), which need a query client. */
+function renderInApp(ui: ReactNode) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(ui, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
+}
 
 vi.mock("../synbotNav", () => ({
   useOpenBot: () => nav.openBot,
@@ -128,7 +140,7 @@ describe("HandoffLine", () => {
       { ...reply("u2", "Something else"), message: { ...reply("u2", "x").message, role: "user" } },
       reply("a2", "Not part of the exchange"),
     ];
-    await render(
+    await renderInApp(
       <div className="hb">
         <HandoffLine
           delegationId="d1"
@@ -175,7 +187,7 @@ describe("HandoffLine", () => {
       delegationId: "d1",
       createdAt: "2026-11-05T09:00:00.000Z",
     };
-    await render(
+    await renderInApp(
       <div className="hb">
         <HandoffLine
           delegationId="d1"
@@ -212,7 +224,7 @@ describe("HandoffLine", () => {
 
   it("shows the delegation's result when the receiving bot's thread no longer holds its replies", async () => {
     seed([delegation({ state: "completed", resultSummary: "Three drafts are ready." })]);
-    await render(
+    await renderInApp(
       <div className="hb">
         <HandoffLine delegationId="d1" brief="Draft three posts" side="from" />
       </div>,

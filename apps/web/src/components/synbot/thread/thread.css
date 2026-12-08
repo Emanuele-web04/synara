@@ -781,6 +781,9 @@
   place-items: center;
   width: 22px;
   height: 22px;
+  /* The capital sits on the box's middle, not on its line box's baseline. */
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
   box-sizing: border-box;
   border: 1px solid var(--hb-border-strong);
   border-radius: var(--radius-md);
@@ -798,10 +801,11 @@
   flex-direction: column;
   gap: 1px;
   min-width: 0;
-  padding-top: 1px;
 }
+/* The answer's first line is as tall as its letter, so the two share a middle. */
 .hb .choice__label {
   min-width: 0;
+  line-height: 22px;
   overflow-wrap: anywhere;
 }
 /* An answer's description (a question's option, what an approval answer does). */

@@ -65,6 +65,8 @@ export function CapsuleButton({
       shape="capsule"
       className={cn(
         "hb-btn",
+        // A capsule keeps its label off the round ends: about half its height on each side.
+        small ? "px-3" : compact ? "px-3.5" : "px-4",
         kindClassName,
         chosen && "ring-1 ring-foreground/45 ring-inset disabled:opacity-100",
         className,
