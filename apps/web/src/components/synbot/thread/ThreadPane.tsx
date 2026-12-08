@@ -32,6 +32,7 @@ import { SidebarTrigger } from "../../ui/sidebar";
 import { BotFace, botMood } from "../BotFace";
 import { BotInfoPanel } from "../info/BotInfoPanel";
 import { Strip } from "../kit/controls";
+import { botAccent } from "../kit/mascotTones";
 import { useMarkBotReadWhileOpen } from "../useBotUnread";
 import { useEmbeddedChatPanels, useOpenThreadLink } from "./chatLinks";
 import { MessageList } from "./MessageList";
@@ -129,17 +130,18 @@ export function ThreadPane({
   const { openTurnDiff, openBrowserUrl } = useEmbeddedChatPanels(bot.threadId);
   const openThreadLink = useOpenThreadLink();
   const reply = useBotReplies((state) => state.byThread[bot.threadId] ?? null);
+  const accent = botAccent(bot);
   const composerReply = useMemo(
     () =>
       reply
         ? {
             who: reply.who,
             quote: reply.quote,
-            tint: bot.mascot.color,
+            tint: accent,
             onClear: () => replyTo(bot.threadId, null),
           }
         : null,
-    [reply, bot.mascot.color, bot.threadId],
+    [reply, accent, bot.threadId],
   );
   // ChatView draws the composer (Synara's own) and hands its transcript's place to the rows.
   const renderTranscript = useCallback(

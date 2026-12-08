@@ -16,7 +16,7 @@ A bot is a role with a scope:
 
 | Field              | What it does                                                                                                                                                                                  |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Name, role, mascot | How the bot appears in the SynBot panel and in its chat. Pick an outfit and a tile color.                                                                                                     |
+| Name, role, mascot | How the bot appears in the SynBot panel and in its chat. Pick a shape and a color.                                                                                                            |
 | Instructions       | Rules the bot and its tasks follow.                                                                                                                                                           |
 | Scope              | All projects or chosen ones, plus optional folders such as `apps/web/**`. The scope decides which bot gets work and is told to the bot; a task that changes files outside it shows a warning. |
 | Engine             | The provider and model of the bot's chat, and optionally a different one for its tasks. New bots start on an economy model; SynBot uses the model you pick.                                   |
@@ -112,14 +112,22 @@ with the same bots, chats, cards and Merge.
 
 ## Mascot artwork
 
-The [SVG artwork](../apps/web/src/components/synbot/kit/synbot-mascots.svg) has separate
-layers for the profile, its visible eye, and each outfit. The angled horns echo the Synara mark,
-and the dot nose and flat shadows stay part of the profile as the eye blinks. The outfit follows
-the creature's motion.
-The saved mascot IDs still select the same slot in the picker. Frontend starts with the
-designer, Backend with the terminal, QA with the inspector, Docs with the archivist, and iOS
-with the mobile outfit. The main SynBot wears the captain's uniform.
+Each bot is a soft 3D shape (velvet with a little felt grain) with two eyes. The 3D bodies are
+baked ahead of time into small WebP images in
+[`kit/mascots/`](../apps/web/src/components/synbot/kit/mascots/); the app shows those images and
+moves them with CSS transforms only, so no 3D work runs while you use it. The eyes are drawn live
+on top, so they can blink, glance and show the bot's state. Every body carries pale eyes. The main
+SynBot is the page's inverse: dark with pale eyes on a light theme, light with dark eyes on a dark
+one. Bots smaller than a sidebar row hold still, and all of them honor Reduce Motion.
 
-To sync the SVG layers into an iOS checkout, run
+The saved mascot IDs and colors are unchanged: a saved color is drawn in its palette tone
+([`mascotTones.ts`](../apps/web/src/components/synbot/kit/mascotTones.ts)). Each bot's chat pieces
+(your bubbles, its mentions, the reply note) take its color; SynBot's follow its body, so they are
+dark on a light theme and light on a dark one. Pinned tiles stay three to a row: on a narrow
+sidebar their mascots shrink to fit.
+
+To change the look, edit
+[`renderer.js`](../apps/web/scripts/synbot-mascots/renderer.js) or the tones and run
+`bun run synbot-mascots:generate` in `apps/web`. To sync the images into an iOS checkout, run
 `python3 scripts/export-synbot-mascots.py /path/to/SynaraIOS/Synara/SynaraIOS/Assets.xcassets`
-from this repository. Both apps use the same artwork and honor Reduce Motion.
+from this repository (macOS, it uses `sips`).

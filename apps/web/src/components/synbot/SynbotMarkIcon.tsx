@@ -1,19 +1,29 @@
 // FILE: SynbotMarkIcon.tsx
-// Purpose: Monochrome profile of the Synara mascot for the app rail.
+// Purpose: SynBot's mark for the app rail: the main mascot's speech-bubble outline and its two
+//          eyes, stroked like the rail's other outline icons.
 // Layer: SynBot UI primitive
 // Exports: SynbotMarkIcon
 
+/** HoloBot's ghost outline, in its 100 x 100 box (scripts/synbot-mascots/outlines.json). */
+const OUTLINE =
+  "M47.98 93.7C43.9 93.39 40.68 92.79 37.41 91.74C35.54 91.13 34.31 90.63 32.05 89.56 C28.7 87.96 27.94 87.92 24.89 89.15C20.36 90.98 16.05 91.81 12.85 91.49 C9.55 91.15 7.83 90.2 7.84 88.71C7.84 87.97 8.19 87.21 9.64 84.8 C12.56 79.94 13.47 77.46 13.32 74.67C13.24 73.01 12.82 71.85 11.22 68.84 C8.45 63.61 7.21 60.2 6.47 55.81C6.11 53.67 6 52.24 6 49.79 C6 43.37 7.47 37.38 10.53 31.34C16.21 20.11 26.64 11.5 38.85 7.96 C52.73 3.94 67.44 7.2 78.41 16.71C79.79 17.9 82.17 20.3 83.25 21.58 C89.11 28.52 92.88 37.25 93.81 46.06C93.99 47.81 94.07 52.59 93.93 53.86 C93.7 56.01 93.6 56.74 93.39 57.93C92.13 65.13 88.72 72.33 83.77 78.2 C77.83 85.23 69.74 90.27 60.9 92.43C58.96 92.91 56.43 93.35 54.64 93.53 C53.31 93.67 48.96 93.77 47.98 93.7Z";
+
 export function SynbotMarkIcon({ className }: { readonly className?: string | undefined }) {
   return (
-    <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden>
-      <path
-        fillRule="evenodd"
-        d={
-          "M4.56 2.91 10.43 7.28 11.38 9.58Q12.32 9.25 13.32 9.35L14.07 6.90 19.39 2.92Q20.07 2.41 19.86 3.28L18.63 8.06 17.47 10.18Q19.00 9.12 21.16 9.02Q20.68 11.63 18.77 12.39L19.23 13.54 21.37 14.53Q23.04 15.33 22.41 17.15Q21.56 19.77 17.23 20.05L16.2 22H11.55L12.38 19.6Q9.86 19 8.35 17.42Q7.2 16.19 7.84 13.69Q4.42 13.2 2.72 9.85Q2.48 9.39 3 9.39Q5.57 9.4 8.22 11.19L6.45 8.41 4.01 3.48Q3.56 2.17 4.56 2.91Z" +
-          "M12.21 12.85H15.76Q16.08 12.85 16.08 13.18Q16.08 13.54 15.74 13.54H15.42Q15.34 14.63 14.25 14.63Q13.17 14.63 13.01 13.54H12.21Q11.86 13.54 11.86 13.18Q11.86 12.85 12.21 12.85Z" +
-          "M21.2 16.1A.81.81 0 1 0 19.58 16.1A.81.81 0 1 0 21.2 16.1Z"
-        }
-      />
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <g transform="translate(0.636 1.091) scale(0.2273)" strokeWidth={1.5 / 0.2273}>
+        <path d={OUTLINE} />
+        <path d="M0 -7.5V7.5" transform="translate(56.29 38.65) rotate(-29.62)" />
+        <path d="M0 -7.5V7.5" transform="translate(76.03 29.99) rotate(-29.52)" />
+      </g>
     </svg>
   );
 }

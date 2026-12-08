@@ -1,42 +1,59 @@
 #!/usr/bin/env python3
-"""Export SynBot's SVG layers into individual iOS vector image sets."""
+"""Export SynBot's baked mascot bodies and eye placement into an iOS asset catalog.
+
+The bodies are the web app's baked images (apps/web/src/components/synbot/kit/mascots/,
+made by `bun run synbot-mascots:generate` in apps/web). Each is converted to PNG with macOS
+`sips`; the eyes are drawn live by the app, so their placement is exported as a data asset.
+"""
 
 import argparse
 import json
-import xml.etree.ElementTree as ET
+import re
+import subprocess
 from pathlib import Path
 
-ARTWORK = Path(__file__).resolve().parents[1] / (
-    "apps/web/src/components/synbot/kit/synbot-mascots.svg"
-)
-SVG = "http://www.w3.org/2000/svg"
+ROOT = Path(__file__).resolve().parents[1]
+KIT = ROOT / "apps/web/src/components/synbot/kit"
+IMAGES = KIT / "mascots"
+FACES = KIT / "mascotFaces.generated.ts"
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("catalog", type=Path, help="Path to SynaraIOS's Assets.xcassets")
 args = parser.parse_args()
 
-ET.register_namespace("", SVG)
-artwork = ET.parse(ARTWORK)
-for layer in artwork.findall(f"./{{{SVG}}}defs/{{{SVG}}}g"):
-    name = f"synbot-mascot-{layer.attrib.pop('id')}"
-    image_set = args.catalog / "SynBotMascots" / f"{name}.imageset"
+folder = args.catalog / "SynBotMascots"
+folder.mkdir(parents=True, exist_ok=True)
+for image in sorted(IMAGES.glob("*-256.webp")):
+    name = f"synbot-mascot-{image.stem.removesuffix('-256')}"
+    image_set = folder / f"{name}.imageset"
     image_set.mkdir(parents=True, exist_ok=True)
-    # Leave room below the tile for the bust to move. SwiftUI clips at the tile's edge.
-    graphic = ET.Element(
-        f"{{{SVG}}}svg", width="100", height="110", viewBox="0 0 100 110"
-    )
-    graphic.append(layer)
-    ET.indent(graphic, space="  ")
-    filename = f"{name}.svg"
-    (image_set / filename).write_text(
-        ET.tostring(graphic, encoding="unicode", short_empty_elements=True) + "\n",
-        encoding="utf-8",
+    filename = f"{name}.png"
+    subprocess.run(
+        ["sips", "-s", "format", "png", str(image), "--out", str(image_set / filename)],
+        check=True,
+        capture_output=True,
     )
     contents = {
         "images": [{"filename": filename, "idiom": "universal"}],
         "info": {"author": "xcode", "version": 1},
-        "properties": {"preserves-vector-representation": True},
     }
-    (image_set / "Contents.json").write_text(
-        json.dumps(contents, indent=2) + "\n", encoding="utf-8"
+    (image_set / "Contents.json").write_text(json.dumps(contents, indent=2) + "\n", encoding="utf-8")
+
+# The generated module's object literal, read as JSON once its keys are quoted.
+source = FACES.read_text(encoding="utf-8")
+literal = source[source.index("= {", source.index("MASCOT_FACES")) + 2 :].rstrip().rstrip(";")
+faces = json.loads(re.sub(r",(\s*[}\]])", r"\1", re.sub(r"(\w+):", r'"\1":', literal)))
+data_set = folder / "synbot-mascot-faces.dataset"
+data_set.mkdir(parents=True, exist_ok=True)
+(data_set / "faces.json").write_text(json.dumps(faces, indent=2) + "\n", encoding="utf-8")
+(data_set / "Contents.json").write_text(
+    json.dumps(
+        {
+            "data": [{"filename": "faces.json", "idiom": "universal"}],
+            "info": {"author": "xcode", "version": 1},
+        },
+        indent=2,
     )
+    + "\n",
+    encoding="utf-8",
+)

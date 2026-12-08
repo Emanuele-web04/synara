@@ -65,8 +65,8 @@
   --hb-dot-sm: 6px;
 
   /* Mascots */
-  --hb-avatar-tile: 52px;
-  --hb-avatar-row: 32px;
+  --hb-avatar-tile: 62px;
+  --hb-avatar-row: 36px;
   --hb-avatar-pill: 22px;
   --hb-avatar-card: 18px;
 
@@ -157,12 +157,12 @@
   display: block;
 }
 .hb-mascot--tile {
-  width: var(--hb-avatar-tile, 52px);
-  height: var(--hb-avatar-tile, 52px);
+  width: var(--hb-avatar-tile, 62px);
+  height: var(--hb-avatar-tile, 62px);
 }
 .hb-mascot--row {
-  width: var(--hb-avatar-row, 32px);
-  height: var(--hb-avatar-row, 32px);
+  width: var(--hb-avatar-row, 36px);
+  height: var(--hb-avatar-row, 36px);
 }
 .hb-mascot--pill {
   width: var(--hb-avatar-pill, 22px);
@@ -172,65 +172,133 @@
   width: var(--hb-avatar-card, 18px);
   height: var(--hb-avatar-card, 18px);
 }
-.hb-bot-tile {
-  border-radius: 22%;
-  overflow: hidden;
+/* A bot: a baked soft 3D body (an image), its live face on top, and a contact shadow. Everything
+   moves with transforms only, so a moving bot costs the compositor and no script runs per frame.
+   Every body carries pale eyes; SynBot is the page's inverse, ink with pale eyes on a light page
+   and paper with dark eyes on a dark one. */
+.hb-bot {
+  position: relative;
+  --hb-bot-eye: #f6f3ee;
 }
-/* A bot alive, its mood in its head and eyes, calm and slow (each bot keeps its own phase).
-   Only a bot that is doing something moves, so a list of idle bots stays still. Nothing hops,
-   squashes or nods: the head turns and tilts by a degree or two and the eyes glide, every
-   move eased in and out.
-   - idle: still, eyes open.
-   - working (running): leans gently side to side, eyes narrowed in focus, sweeping with it.
-   - waiting for you: tilts its head one way, then the other, eyes a little wider and up.
-   - done: still, eyes softly closed in a content squint.
-   - paused: still, drooping a little, eyes nearly shut.
-   Reduce Motion holds the moving ones still, in their pose. */
-.hb-bot--alive .hb-bot__body,
-.hb-bot--alive .hb-bot__eyes {
+.hb-bot__shadow {
+  position: absolute;
+  inset: auto 20% 2% 20%;
+  height: 11%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgb(0 0 0 / 0.24), transparent);
+}
+.dark .hb-bot__shadow {
+  background: radial-gradient(closest-side, rgb(0 0 0 / 0.55), transparent);
+}
+.hb-bot__body,
+.hb-bot__bob {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 88%;
+}
+.hb-bot__img,
+.hb-bot__face {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  user-select: none;
+}
+.hb-bot__eye {
+  fill: var(--hb-bot-eye);
+}
+.hb-bot__eyes,
+.hb-bot__eye {
   transform-box: fill-box;
+  transform-origin: center;
+}
+.hb-bot--synbot .hb-bot__img--paper {
+  display: none;
+}
+:root {
+  --synbot-accent: #2b2a30;
+  --synbot-accent-ink: #f6f3ee;
+}
+.dark {
+  --synbot-accent: #f6f3ee;
+  --synbot-accent-ink: #17151d;
+}
+.dark .hb-bot--synbot {
+  --hb-bot-eye: #17151d;
+}
+.dark .hb-bot--synbot .hb-bot__img--ink {
+  display: none;
+}
+.dark .hb-bot--synbot .hb-bot__img--paper {
+  display: block;
+}
+
+/* Moods. Eyes hold the mood even when still; motion is only for bots at row size and up.
+   - idle: blinks, glances aside now and then.
+   - working: sways side to side with a small bounce, eyes narrowed and following.
+   - waiting for you: leans in toward you, eyes widening.
+   - done: a slow happy bounce, eyes in a content squint.
+   - paused: tilted and drowsy, eyes nearly shut, colours dimmed. */
+.hb-bot[data-mood="working"] .hb-bot__eyes {
+  scale: 1 0.85;
+}
+.hb-bot[data-mood="done"] .hb-bot__eyes {
+  scale: 1.03 0.55;
+}
+.hb-bot[data-mood="paused"] .hb-bot__eyes {
+  scale: 1 0.22;
+}
+.hb-bot[data-mood="paused"] .hb-bot__body {
+  rotate: 7deg;
+  filter: saturate(0.55) brightness(0.72);
+}
+.hb-bot--alive .hb-bot__body,
+.hb-bot--alive .hb-bot__bob,
+.hb-bot--alive .hb-bot__eyes,
+.hb-bot--alive .hb-bot__eye {
   animation-delay: var(--hb-bot-phase, 0s);
   animation-timing-function: ease-in-out;
   animation-iteration-count: infinite;
 }
-.hb-bot--alive .hb-bot__body {
-  transform-box: view-box;
-  transform-origin: 50% 100%;
+.hb-bot--alive[data-mood="idle"] .hb-bot__eyes {
+  animation-name: hb-bot-glance;
+  animation-duration: 6s;
 }
-.hb-bot--alive .hb-bot__eyes {
-  transform-origin: 50% 60%;
+.hb-bot--alive[data-mood="idle"] .hb-bot__eye {
+  animation-name: hb-bot-blink;
+  animation-duration: 4.2s;
+  animation-timing-function: linear;
 }
 .hb-bot--alive[data-mood="working"] .hb-bot__body {
-  animation-name: hb-bot-lean;
-  animation-duration: 3.6s;
+  animation-name: hb-bot-sway;
+  animation-duration: 1.6s;
+}
+.hb-bot--alive[data-mood="working"] .hb-bot__bob {
+  animation-name: hb-bot-bounce;
+  animation-duration: 0.45s;
+  animation-delay: 0s;
 }
 .hb-bot--alive[data-mood="working"] .hb-bot__eyes {
-  scale: 1 0.85;
-  animation-name: hb-bot-blink, hb-bot-scan;
-  animation-duration: 6.2s, 3.6s;
-  animation-timing-function: ease, ease-in-out;
+  animation-name: hb-bot-look;
+  animation-duration: 1.6s;
 }
 .hb-bot--alive[data-mood="waiting"] .hb-bot__body {
-  animation-name: hb-bot-ask;
-  animation-duration: 6.4s;
+  animation-name: hb-bot-lean;
+  animation-duration: 1.8s;
+  animation-delay: 0s;
 }
-.hb-bot--alive[data-mood="waiting"] .hb-bot__eyes {
-  translate: 0 -2px;
-  scale: 1.05 1.06;
-  animation-name: hb-bot-blink, hb-bot-up;
-  animation-duration: 4.6s, 6.4s;
-  animation-timing-function: ease, ease-in-out;
+.hb-bot--alive[data-mood="waiting"] .hb-bot__eye {
+  animation-name: hb-bot-widen;
+  animation-duration: 1.8s;
+  animation-delay: 0s;
 }
-.hb-bot--alive[data-mood="done"] .hb-bot__eyes {
-  translate: 0 -0.5px;
-  scale: 1.03 0.55;
+.hb-bot--alive[data-mood="done"] .hb-bot__bob {
+  animation-name: hb-bot-bounce;
+  animation-duration: 2.4s;
 }
-.hb-bot--alive[data-mood="paused"] .hb-bot__body {
-  rotate: 1.5deg;
-}
-.hb-bot--alive[data-mood="paused"] .hb-bot__eyes {
-  translate: 0 1.5px;
-  scale: 1 0.22;
+.hb-bot--alive[data-mood="paused"] .hb-bot__bob {
+  animation-name: hb-bot-snooze;
+  animation-duration: 4.6s;
 }
 @keyframes hb-bot-blink {
   0%,
@@ -242,59 +310,77 @@
     transform: scaleY(0.1);
   }
 }
-/* Working: a slow lean side to side; the narrowed eyes sweep with it. */
+@keyframes hb-bot-glance {
+  0%,
+  40%,
+  78%,
+  100% {
+    translate: 0 0;
+  }
+  48%,
+  70% {
+    translate: 2.6px -0.6px;
+  }
+}
+@keyframes hb-bot-sway {
+  0%,
+  100% {
+    transform: rotate(-5deg) translateX(-2%) scaleX(0.97);
+  }
+  50% {
+    transform: rotate(5deg) translateX(2%) scaleX(0.97);
+  }
+}
+@keyframes hb-bot-bounce {
+  0%,
+  100% {
+    transform: translateY(0) scale(1.03, 0.97);
+  }
+  50% {
+    transform: translateY(-5%) scale(0.98, 1.02);
+  }
+}
+@keyframes hb-bot-look {
+  0%,
+  100% {
+    translate: -3px 0;
+  }
+  50% {
+    translate: 3px 0;
+  }
+}
 @keyframes hb-bot-lean {
   0%,
   100% {
-    translate: -1px 0;
-    rotate: -1.2deg;
+    transform: translateY(0) scale(1);
   }
   50% {
-    translate: 1px 0;
-    rotate: 1.2deg;
+    transform: translateY(-4%) scale(1.06);
   }
 }
-@keyframes hb-bot-scan {
+@keyframes hb-bot-widen {
   0%,
   100% {
-    translate: -3.5px 0;
-    scale: 1 0.85;
+    transform: scale(1);
   }
   50% {
-    translate: 3.5px 0;
-    scale: 1 0.85;
+    transform: scale(1.18);
   }
 }
-/* Waiting for you: the head tilts one way, rests, then the other; the eyes are up at the user. */
-@keyframes hb-bot-ask {
-  0%,
-  50%,
-  100% {
-    rotate: 0deg;
-  }
-  18%,
-  36% {
-    rotate: -2.5deg;
-  }
-  68%,
-  86% {
-    rotate: 2.5deg;
-  }
-}
-@keyframes hb-bot-up {
+@keyframes hb-bot-snooze {
   0%,
   100% {
-    translate: -0.5px -2px;
-    scale: 1.05 1.06;
+    transform: scale(1.02, 0.96);
   }
   50% {
-    translate: 1px -2.5px;
-    scale: 1.05 1.06;
+    transform: scale(1, 0.99);
   }
 }
 @media (prefers-reduced-motion: reduce) {
   .hb-bot--alive .hb-bot__body,
-  .hb-bot--alive .hb-bot__eyes {
+  .hb-bot--alive .hb-bot__bob,
+  .hb-bot--alive .hb-bot__eyes,
+  .hb-bot--alive .hb-bot__eye {
     animation: none;
   }
 }

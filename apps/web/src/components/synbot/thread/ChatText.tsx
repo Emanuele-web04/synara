@@ -17,6 +17,7 @@ import { useSynbotStore } from "~/synbot/synbotStore";
 
 import ChatMarkdown from "../../ChatMarkdown";
 import { BotFace } from "../BotFace";
+import { botAccent } from "../kit/mascotTones";
 import { useOpenThreadLink } from "./chatLinks";
 
 export function ChatText({
@@ -52,7 +53,7 @@ export function ChatText({
         <button
           type="button"
           className="mention"
-          style={{ color: bot.mascot.color }}
+          style={{ color: botAccent(bot) }}
           onClick={() => openThread(linked)}
         >
           <BotFace bot={bot} size={16} />

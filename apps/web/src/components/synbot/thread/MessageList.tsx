@@ -39,6 +39,7 @@ import type { ChatAttachment, ChatMessage } from "~/types";
 
 import { BotFace } from "../BotFace";
 import { useOpenTask } from "../synbotNav";
+import { botAccent } from "../kit/mascotTones";
 import { bubbleInk } from "./bubbleInk";
 import { messageExtras, type ReplyView } from "./messageExtras";
 import { newDividerRowKey } from "./newDivider";
@@ -641,7 +642,7 @@ export function MessageList({
 }) {
   const { rows, entryAt, answering, step, startedAt, threadId } = useBotThread(bot);
   // The user's bubbles take the bot's accent, in SynBot's own thread too.
-  const tint = bot.mascot.color;
+  const tint = botAccent(bot);
   const approval = slot.pendingApprovals[0] ?? null;
   const asking = slot.pendingUserInput.input !== null;
   const { starts, mergedCardKeys } = useMemo(() => threadShape(rows, threadId), [rows, threadId]);

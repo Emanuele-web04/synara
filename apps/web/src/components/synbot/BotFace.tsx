@@ -1,5 +1,5 @@
 // FILE: BotFace.tsx
-// Purpose: A bot's outfit and state wherever its face appears in SynBot.
+// Purpose: A bot's mascot and state wherever its face appears in SynBot.
 //          A bot that was removed shows as the gray pebble.
 // Layer: SynBot UI primitive
 // Exports: BotFace, botMood, taskMood, delegationMood

@@ -109,7 +109,7 @@ const RAIL_SINGLE_GLYPHS: Record<SingleGlyphRailItemId, AppRailGlyphs> = {
   spaces: sameGlyphs(FoldersIcon),
   // Hubs (stored id "studio"): the Hugeicons `dashboard-circle` circles.
   studio: sameGlyphs(HubIcon),
-  // SynBot: the mascot's horned profile.
+  // SynBot: the main mascot's outline.
   synbot: sameGlyphs(SynbotMarkIcon),
 };
 

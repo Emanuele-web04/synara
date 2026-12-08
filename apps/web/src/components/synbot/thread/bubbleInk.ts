@@ -7,11 +7,15 @@
 
 import { relativeLuminance } from "~/lib/relativeLuminance";
 
+import { SYNBOT_ACCENT } from "../kit/mascotTones";
+
 const WHITE = "#ffffff";
 const INK = "#111111";
 
-/** The text color for a bubble of `hex` (`#rrggbb`); white for anything else. */
+/** The text color for a bubble of `hex` (`#rrggbb`); SynBot's themed accent takes its eye colour;
+ * white for anything else. */
 export function bubbleInk(hex: string): string {
+  if (hex === SYNBOT_ACCENT) return "var(--synbot-accent-ink)";
   const luminance = relativeLuminance(hex);
   if (luminance === null) return WHITE;
   return 1.05 / (luminance + 0.05) >= 3 ? WHITE : INK;

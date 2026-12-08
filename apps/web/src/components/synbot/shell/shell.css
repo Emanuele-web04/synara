@@ -126,6 +126,12 @@
 .hb .tile {
   flex: 0 0 calc((100% - 2 * var(--hb-gap-xs)) / 3);
   min-width: 0;
+  container-type: inline-size;
+}
+/* Three to a row at any sidebar width: a narrow sidebar shrinks the mascot to its tile. */
+.hb .tile .hb-mascot--tile {
+  width: min(var(--hb-avatar-tile), 100cqi);
+  height: min(var(--hb-avatar-tile), 100cqi);
 }
 .hb .tile__main {
   display: flex;
