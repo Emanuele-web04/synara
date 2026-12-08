@@ -11,7 +11,7 @@ import {
   deriveProviderInstances,
   providerStartOptionsFromInstance,
 } from "@synara/shared/providerInstances";
-import { Effect, FileSystem, Layer, Schema, Stream } from "effect";
+import { Effect, FileSystem, Layer, Path, Schema, Stream } from "effect";
 import { isBetaFeatureEnabled } from "@synara/shared/betaFeatures";
 import { describe, expect, it, vi } from "vitest";
 import { providerDisabledSettingsMessage } from "./provider/enabledProviderAdapter";
@@ -39,8 +39,17 @@ const makeTestLayer = Layer.merge(NodeServices.layer, serverConfigLayer);
 const testLayer = Layer.merge(makeTestLayer, ServerSettingsLive.pipe(Layer.provide(makeTestLayer)));
 
 const runWithSettings = <A, E>(
-  effect: Effect.Effect<A, E, ServerSettingsService | ServerConfig | FileSystem.FileSystem>,
+  effect: Effect.Effect<
+    A,
+    E,
+    ServerSettingsService | ServerConfig | FileSystem.FileSystem | Path.Path
+  >,
 ) => Effect.runPromise(effect.pipe(Effect.provide(testLayer)) as Effect.Effect<A, E, never>);
+
+const syntheticProviderAccount = (value: string) => ({
+  driver: "grok" as const,
+  environment: [{ name: "SYNTHETIC_TOKEN", value, sensitive: true }],
+});
 
 describe("ServerSettingsService", () => {
   it("defaults usage-limit recovery off and persists policy invalidation across restart", async () => {
@@ -985,10 +994,8 @@ describe("ServerSettingsService", () => {
     const syncDirectory = privatePathPermissions.syncDirectoryEntry;
     const injectedFailure = new Error("synthetic settings directory sync failure");
     const directorySync = vi.spyOn(privatePathPermissions, "syncDirectoryEntry");
-    const account = (value: string) => ({
-      driver: "grok" as const,
-      environment: [{ name: "SYNTHETIC_TOKEN", value, sensitive: true }],
-    });
+    const originalAccount = syntheticProviderAccount("old-fixture");
+    const newAccount = syntheticProviderAccount("new-fixture");
     try {
       await runWithSettings(
         Effect.gen(function* () {
@@ -997,12 +1004,12 @@ describe("ServerSettingsService", () => {
           const fs = yield* FileSystem.FileSystem;
           yield* service.start;
           yield* service.updateSettings({
-            providerInstances: { old_account: account("old-fixture") },
+            providerInstances: { old_account: originalAccount },
           });
           const oldSecretFiles = yield* fs.readDirectory(secretsDir);
           expect(oldSecretFiles).toHaveLength(1);
           const original = yield* fs.readFileString(settingsPath);
-          const patch = { providerInstances: { new_account: account("new-fixture") } };
+          const patch = { providerInstances: { new_account: newAccount } };
 
           // A staging failure occurs before settings publication and still rolls back.
           directorySync.mockImplementation(async (directory) => {
@@ -1044,12 +1051,10 @@ describe("ServerSettingsService", () => {
             yield* reopenedService.start;
             return yield* reopenedService.getSettings;
           }).pipe(Effect.provide(Layer.fresh(ServerSettingsLive)));
-          expect(reopened.providerInstances.new_account).toMatchObject(account("new-fixture"));
+          expect(reopened.providerInstances.new_account).toMatchObject(newAccount);
           const current = yield* service.getSnapshot;
           expect(current.revision).toBe(2);
-          expect(current.settings.providerInstances.new_account).toMatchObject(
-            account("new-fixture"),
-          );
+          expect(current.settings.providerInstances.new_account).toMatchObject(newAccount);
 
           yield* service.updateSettings({ enableAssistantStreaming: false });
           const durableSecretFiles = yield* fs.readDirectory(secretsDir);
@@ -1066,7 +1071,7 @@ describe("ServerSettingsService", () => {
     const syncDirectory = privatePathPermissions.syncDirectoryEntry;
     const injectedFailure = new Error("synthetic migration directory sync failure");
     const directorySync = vi.spyOn(privatePathPermissions, "syncDirectoryEntry");
-    const environment = [{ name: "SYNTHETIC_TOKEN", value: "migration-fixture", sensitive: true }];
+    const account = syntheticProviderAccount("migration-fixture");
     try {
       await runWithSettings(
         Effect.gen(function* () {
@@ -1078,7 +1083,7 @@ describe("ServerSettingsService", () => {
             settingsPath,
             JSON.stringify({
               ...DEFAULT_SERVER_SETTINGS,
-              providerInstances: { grok_work: { driver: "grok", environment } },
+              providerInstances: { grok_work: account },
             }),
           );
           directorySync.mockImplementation(async (directory) => {
@@ -1106,7 +1111,7 @@ describe("ServerSettingsService", () => {
             yield* reopenedService.start;
             return yield* reopenedService.getSettings;
           }).pipe(Effect.provide(Layer.fresh(ServerSettingsLive)));
-          expect(reopened.providerInstances.grok_work?.environment).toEqual(environment);
+          expect(reopened.providerInstances.grok_work?.environment).toEqual(account.environment);
         }),
       );
     } finally {

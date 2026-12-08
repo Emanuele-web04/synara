@@ -479,7 +479,7 @@ async function startTestServer(
           ),
       };
     }),
-  ).pipe(Layer.provide(ServerSettingsService.layerTest()));
+  ).pipe(Layer.provide(ServerSettingsService.layerTest().pipe(Layer.orDie)));
   const connectionSessions = await Effect.runPromise(makeWsConnectionSessions);
   const observedConnectionSessionKeys: string[] = [];
   const rpcHttpEffectSource = Effect.gen(function* () {

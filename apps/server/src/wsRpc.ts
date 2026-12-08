@@ -1108,9 +1108,10 @@ const makeWsRpcHandlersLayer = () =>
       const terminalTitleTracker = new TerminalThreadTitleTracker();
       const resetTerminalTitleBuffer = (threadId: string, terminalId: string | null) =>
         Effect.sync(() => terminalTitleTracker.reset(threadId, terminalId));
-      const terminalAccess = CurrentWsSessionRole.pipe(
-        Effect.map((role): TerminalAccess => ({ allowProviderAuthentication: role === "owner" })),
-      );
+      const terminalAccess = Effect.gen(function* () {
+        const role = yield* CurrentWsSessionRole;
+        return { allowProviderAuthentication: role === "owner" } satisfies TerminalAccess;
+      });
       // Terminal auto-titles are best-effort metadata and must never block or fail terminal writes.
       const maybeAutoRenameTerminalThread = Effect.fnUntraced(function* (input: {
         threadId: string;

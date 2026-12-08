@@ -38,9 +38,10 @@ export function updateWsServerSettings(
     providers?.opencode?.serverPassword !== undefined ||
     providers?.pi?.agentDir !== undefined ||
     providers?.omp?.agentDir !== undefined;
-  return (changesAccount ? requireWsOwnerSession : Effect.void).pipe(
-    Effect.flatMap(() => updateSettingsView(input)),
-  );
+  return Effect.gen(function* () {
+    if (changesAccount) yield* requireWsOwnerSession;
+    return yield* updateSettingsView(input);
+  });
 }
 
 /** Provider session files can include activity outside the paired Synara workspace. */
