@@ -189,10 +189,12 @@ function DecisionRow({
       data-bucket={card.bucket}
       tabIndex={focused ? 0 : -1}
       aria-label={`${decisionLine(card, t)} — ${card.thread.title}`}
-      onFocus={onFocus}
+      onFocus={(event) => {
+        if (event.target === event.currentTarget) onFocus();
+      }}
       onClick={onOpen}
       onKeyDown={(event) => {
-        if (event.key !== "Enter") return;
+        if (event.target !== event.currentTarget || event.key !== "Enter") return;
         event.preventDefault();
         onPrimary();
       }}
@@ -333,11 +335,11 @@ export default function DecisionsView() {
   const [focusIndex, setFocusIndex] = useState(0);
   const listRef = useRef<HTMLDivElement | null>(null);
 
-  const flatCards = useMemo(
-    () => [...groups.needsYou, ...groups.running, ...groups.done, ...groups.idle],
-    [groups],
-  );
-  const clampedFocusIndex = Math.min(focusIndex, Math.max(flatCards.length - 1, 0));
+  const idleCards = showAllIdle ? groups.idle : groups.idle.slice(0, IDLE_PREVIEW_LIMIT);
+  const visibleCardCount =
+    groups.needsYou.length + groups.running.length + groups.done.length + idleCards.length;
+  const maxFocusIndex = Math.max(visibleCardCount - 1, 0);
+  const clampedFocusIndex = Math.min(focusIndex, maxFocusIndex);
 
   const openThread = useCallback(
     (threadId: ThreadId, reply: boolean) => {
@@ -367,28 +369,33 @@ export default function DecisionsView() {
   );
 
   const markAllDone = useCallback(() => {
-    for (const card of groups.done) markThreadVisited(card.thread.id, card.state.since);
+    for (const card of groups.done) {
+      if (card.canDismiss) markThreadVisited(card.thread.id, card.state.since);
+    }
   }, [groups.done, markThreadVisited]);
 
   const moveFocus = useCallback(
     (delta: number) => {
-      if (flatCards.length === 0) return;
-      setFocusIndex((current) =>
-        Math.min(Math.max(current + delta, 0), Math.max(flatCards.length - 1, 0)),
-      );
+      setFocusIndex((current) => {
+        const currentVisibleIndex = Math.min(current, maxFocusIndex);
+        return Math.min(Math.max(currentVisibleIndex + delta, 0), maxFocusIndex);
+      });
     },
-    [flatCards.length],
+    [maxFocusIndex],
   );
 
   useEffect(() => {
-    if (flatCards.length === 0) return;
     const list = listRef.current;
-    if (!list || !list.contains(document.activeElement)) return;
+    const active = document.activeElement;
+    if (!list || !active?.matches("[data-decision-card]") || !list.contains(active)) return;
     const next = list.querySelector<HTMLElement>(`[data-decision-card][tabindex="0"]`);
     next?.focus();
-  }, [clampedFocusIndex, flatCards.length]);
+  }, [clampedFocusIndex, visibleCardCount]);
 
   const handleListKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!(event.target instanceof HTMLElement) || !event.target.matches("[data-decision-card]")) {
+      return;
+    }
     if (event.key === "ArrowDown" || event.key === "j") {
       event.preventDefault();
       moveFocus(1);
@@ -400,12 +407,9 @@ export default function DecisionsView() {
       setFocusIndex(0);
     } else if (event.key === "End") {
       event.preventDefault();
-      setFocusIndex(Math.max(flatCards.length - 1, 0));
+      setFocusIndex(maxFocusIndex);
     }
   };
-
-  const idleCards = showAllIdle ? groups.idle : groups.idle.slice(0, IDLE_PREVIEW_LIMIT);
-  const anyCards = flatCards.length > 0;
 
   return (
     <RouteInsetSurface>
@@ -424,7 +428,7 @@ export default function DecisionsView() {
                   {t("workspace:decisionsSubtitle")}
                 </p>
               </div>
-              {groups.done.length > 0 ? (
+              {groups.done.some((card) => card.canDismiss) ? (
                 <Button variant="outline" size="sm" className="rounded-full" onClick={markAllDone}>
                   {t("workspace:decisionsMarkAllRead")}
                 </Button>
@@ -453,7 +457,7 @@ export default function DecisionsView() {
               <p className="px-1 py-10 text-ui text-muted-foreground">
                 {t("workspace:decisionsLoading")}
               </p>
-            ) : !anyCards ? (
+            ) : visibleCardCount === 0 ? (
               <div className="flex flex-col items-start gap-2 rounded-2xl bg-muted/40 px-5 py-8">
                 <span className="text-ui-lg font-medium text-foreground">
                   {t("workspace:decisionsEmptyTitle")}

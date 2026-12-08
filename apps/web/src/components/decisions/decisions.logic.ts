@@ -25,7 +25,7 @@ export interface DecisionCard {
   readonly state: ThreadInboxState;
   /** The one action the card leads with, from the state's `action`. */
   readonly primaryAction: ThreadInboxState["action"];
-  /** Results can be dismissed (marked read); an open ask cannot be dismissed away. */
+  /** Whether marking this result read moves it out of its action group. */
   readonly canDismiss: boolean;
   /** A dead session cannot receive an answer, so its ask opens the thread instead. */
   readonly canAnswer: boolean;
@@ -89,10 +89,7 @@ export function buildDecisionGroups(threads: readonly SidebarThreadSummary[]): D
       state: entry.state,
       primaryAction: canAnswer ? entry.state.action : "open",
       canAnswer,
-      canDismiss:
-        entry.state.reason === "completed" ||
-        entry.state.reason === "pull-request" ||
-        entry.state.reason === "failed",
+      canDismiss: entry.state.reason === "completed" || entry.state.reason === "failed",
     };
     cards.set(entry.threadId, next);
     return next;

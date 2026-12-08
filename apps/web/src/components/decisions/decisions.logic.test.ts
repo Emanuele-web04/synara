@@ -136,6 +136,7 @@ describe("buildDecisionGroups", () => {
       }),
     ]);
     expect(groups.done.map((card) => card.thread.id)).toEqual(["pr"]);
+    expect(groups.done[0]?.canDismiss).toBe(false);
   });
 
   it("marks only results dismissible", () => {
