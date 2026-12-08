@@ -18,10 +18,7 @@ import {
   ProjectionSnapshotQuery,
   type ProjectionSnapshotQueryShape,
 } from "../../orchestration/Services/ProjectionSnapshotQuery.ts";
-import {
-  ProviderSessionDirectory,
-  type ProviderSessionDirectoryShape,
-} from "../../provider/Services/ProviderSessionDirectory.ts";
+import { ProviderSessionDirectory } from "../../provider/Services/ProviderSessionDirectory.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { ComposerPredictionService } from "../Services/ComposerPredictionService.ts";
 import {
@@ -134,6 +131,11 @@ function makeHarness(
     ),
     Layer.provide(
       Layer.succeed(ProviderSessionDirectory, {
+        upsert: () => Effect.die("unused"),
+        getProvider: () => Effect.die("unused"),
+        remove: () => Effect.die("unused"),
+        listThreadIds: () => Effect.die("unused"),
+        listBindings: () => Effect.die("unused"),
         getBinding: () =>
           Effect.succeed(
             options.runtimeAccountOrdinal === undefined
@@ -148,7 +150,7 @@ function makeHarness(
                   },
                 }),
           ),
-      } as ProviderSessionDirectoryShape),
+      }),
     ),
     Layer.provide(
       ServerSettingsService.layerTest(

@@ -140,7 +140,7 @@ describe("ProviderAccounts live service", () => {
     });
 
     await Effect.runPromise(service.hide({ provider: "grok", ordinal: 1, hidden: true }));
-    expect((await getGrokAccounts()).hiddenAccounts[0]).toMatchObject({ instanceId });
+    expect((await getGrokAccounts()).hiddenAccounts?.[0]).toMatchObject({ instanceId });
     expect(
       (await Effect.runPromise(settings.getSettings)).providerInstances[instanceId]?.managedAccount
         ?.hidden,
