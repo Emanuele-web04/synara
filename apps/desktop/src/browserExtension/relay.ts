@@ -1,0 +1,383 @@
+// FILE: browserExtension/relay.ts
+// Purpose: The loopback relay an agent reaches the user's own Chrome through: one
+//          HTTP listener for the extension's WebSocket, the open /version probe,
+//          the pairing authority and the registry of authenticated browsers.
+// Layer: Desktop browser extension relay
+
+import * as FS from "node:fs";
+import * as HTTP from "node:http";
+import * as Net from "node:net";
+import * as Path from "node:path";
+
+import { WebSocketServer, type WebSocket } from "ws";
+
+import { ExtensionConnection, type HandshakeHost, type RelayLog } from "./connection.ts";
+import { ExtensionLink, type LinkEventListener } from "./link.ts";
+import { PairingAuthority } from "./pairing.ts";
+import { PairingStore } from "./store.ts";
+import { DEFAULT_SETTINGS, SettingsStore, type BrowserExtensionSettings } from "./settings.ts";
+import {
+  DEFAULT_RELAY_PORT,
+  EXTENSION_PATH,
+  EXTENSION_PROTOCOL_VERSION,
+  VERSION_PATH,
+} from "./wire.ts";
+
+const CHROME_EXTENSION_ORIGIN = /^chrome-extension:\/\/[a-p]{32}$/;
+const MAX_SOCKET_PAYLOAD_BYTES = 32 * 1024 * 1024;
+const AUDIT_LIMIT = 200;
+
+/** The name this relay answers a /version probe with. */
+export const RELAY_NAME = "synara-browser";
+
+export interface BrowserExtensionRelayOptions {
+  readonly port?: number;
+  /** Data directory for pairings and settings; defaults to the app's browser-extension home. */
+  readonly dataDir: string;
+  /** Extra origins to accept besides `chrome-extension://…` (tests, dev tooling). */
+  readonly allowedOrigins?: readonly string[];
+  readonly log?: RelayLog;
+  readonly now?: () => number;
+}
+
+export interface RelayBrowserStatus {
+  readonly profileId: string;
+  readonly name: string;
+  readonly profileName?: string;
+  readonly version?: string;
+  readonly protocolVersion?: number;
+  readonly connected: boolean;
+  readonly connectedAt?: string;
+}
+
+export interface RelayStatus {
+  readonly relay: "running" | "stopped";
+  readonly port: number | null;
+  readonly protocolVersion?: number;
+  readonly connected: boolean;
+  readonly browsers: readonly RelayBrowserStatus[];
+  readonly pairingPending: boolean;
+  readonly settings: BrowserExtensionSettings;
+  readonly audit: readonly RelayAuditEntry[];
+}
+
+export interface RelayAuditEntry {
+  readonly at: string;
+  readonly event: string;
+  readonly fields?: Record<string, unknown>;
+}
+
+export interface RelayPaths {
+  readonly pairings: string;
+  readonly settings: string;
+}
+
+export function relayPaths(dataDir: string): RelayPaths {
+  return {
+    pairings: Path.join(dataDir, "pairing.json"),
+    settings: Path.join(dataDir, "settings.json"),
+  };
+}
+
+function isLoopback(address: string | undefined): boolean {
+  if (!address) return false;
+  return address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1";
+}
+
+/**
+ * Runs the whole extension-facing surface. It owns no page state: the controller
+ * above it decides what an agent may do with a linked browser.
+ */
+export class BrowserExtensionRelay {
+  readonly pairing: PairingAuthority;
+  readonly settings: SettingsStore;
+  private readonly options: BrowserExtensionRelayOptions;
+  private readonly log: RelayLog;
+  private readonly links = new Map<string, ExtensionLink>();
+  private readonly audit: RelayAuditEntry[] = [];
+  private readonly listeners = new Set<(link: ExtensionLink | null) => void>();
+  private readonly eventListeners = new Set<LinkEventListener>();
+  private server: HTTP.Server | null = null;
+  private sockets: WebSocketServer | null = null;
+  private boundPort = 0;
+  private keepalive: NodeJS.Timeout | null = null;
+
+  constructor(options: BrowserExtensionRelayOptions) {
+    this.options = options;
+    const paths = relayPaths(options.dataDir);
+    this.pairing = new PairingAuthority(new PairingStore(paths.pairings, options.now));
+    this.settings = new SettingsStore(paths.settings, DEFAULT_SETTINGS);
+    this.log = (event, fields) => {
+      this.record(event, fields);
+      this.options.log?.(event, fields);
+    };
+  }
+
+  get port(): number {
+    return this.boundPort;
+  }
+
+  get running(): boolean {
+    return this.server !== null;
+  }
+
+  get paths(): RelayPaths {
+    return relayPaths(this.options.dataDir);
+  }
+
+  async start(): Promise<number> {
+    if (this.server) return this.boundPort;
+    FS.mkdirSync(this.options.dataDir, { recursive: true, mode: 0o700 });
+    this.settings.load();
+    this.pairing.hasPendingCodes();
+
+    const server = HTTP.createServer((request, response) => this.onHttp(request, response));
+    const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_SOCKET_PAYLOAD_BYTES });
+    sockets.on("connection", (socket: WebSocket, request: HTTP.IncomingMessage) => {
+      this.onSocket(socket, request);
+    });
+    server.on("upgrade", (request, socket, head) => {
+      if (this.rejectUpgrade(request, socket as Net.Socket)) return;
+      sockets.handleUpgrade(request, socket as Net.Socket, head, (ws) => {
+        sockets.emit("connection", ws, request);
+      });
+    });
+
+    const desired = this.options.port ?? defaultRelayPort();
+    const port = await new Promise<number>((resolve, reject) => {
+      const onError = (error: Error) => reject(error);
+      server.once("error", onError);
+      server.listen(desired, "127.0.0.1", () => {
+        server.off("error", onError);
+        const address = server.address();
+        resolve(typeof address === "object" && address !== null ? address.port : desired);
+      });
+    });
+    this.server = server;
+    this.sockets = sockets;
+    this.boundPort = port;
+    // Chrome idles an MV3 worker after ~30 s; a ping keeps it awake and finds a
+    // socket whose browser went away without closing it.
+    this.keepalive = setInterval(() => {
+      for (const link of [...this.links.values()]) {
+        void link.ping().catch(() => {
+          if (this.links.get(link.profileId) === link) {
+            this.links.delete(link.profileId);
+            link.close(4003, "Stopped answering");
+            this.emit(null);
+          }
+        });
+      }
+    }, 20_000);
+    this.keepalive.unref?.();
+    this.log("relay.started", { port });
+    return port;
+  }
+
+  async stop(): Promise<void> {
+    if (this.keepalive) clearInterval(this.keepalive);
+    this.keepalive = null;
+    for (const link of [...this.links.values()]) link.close(1001, "Relay stopped");
+    this.links.clear();
+    const sockets = this.sockets;
+    const server = this.server;
+    this.sockets = null;
+    this.server = null;
+    this.boundPort = 0;
+    const closedServer = server
+      ? new Promise<void>((resolve) => {
+          server.close(() => resolve());
+          server.closeAllConnections();
+        })
+      : Promise.resolve();
+    if (sockets) {
+      // The server waits for every upgraded socket, including clients that
+      // never finished pairing. Shutdown cannot depend on their close handshake.
+      for (const socket of sockets.clients) socket.terminate();
+      await new Promise<void>((resolve) => sockets.close(() => resolve()));
+    }
+    await closedServer;
+    this.log("relay.stopped");
+  }
+
+  linksSnapshot(): readonly ExtensionLink[] {
+    return [...this.links.values()];
+  }
+
+  link(profileId?: string): ExtensionLink | undefined {
+    if (profileId !== undefined) return this.links.get(profileId);
+    return this.links.values().next().value;
+  }
+
+  subscribe(listener: (link: ExtensionLink | null) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  /** Every event an authenticated extension pushes, for the controller above this relay. */
+  onLinkEvent(listener: LinkEventListener): () => void {
+    this.eventListeners.add(listener);
+    return () => this.eventListeners.delete(listener);
+  }
+
+  /** Mints a pairing code and answers with the formatted code a person types. */
+  async mintPairingCode(): Promise<{ code: string; formatted: string; expiresAt: string }> {
+    if (!this.running) await this.start();
+    const minted = this.pairing.mint();
+    this.log("pairing.code.minted");
+    return minted;
+  }
+
+  revoke(profileId: string): boolean {
+    const link = this.links.get(profileId);
+    if (link) {
+      this.links.delete(profileId);
+      link.close(4001, "Pairing revoked");
+      this.emit(null);
+    }
+    const revoked = this.pairing.revoke(profileId);
+    if (revoked) this.log("pairing.revoked", { profileId });
+    return revoked;
+  }
+
+  updateSettings(patch: unknown): BrowserExtensionSettings {
+    const next = this.settings.update(patch);
+    this.log("settings.updated");
+    return next;
+  }
+
+  status(): RelayStatus {
+    const browsers: RelayBrowserStatus[] = [];
+    for (const link of this.links.values()) {
+      browsers.push({
+        profileId: link.profileId,
+        name: link.displayName,
+        protocolVersion: link.profile.protocolVersion,
+        connected: true,
+        connectedAt: new Date(link.connectedAt).toISOString(),
+        ...(link.profile.profileName ? { profileName: link.profile.profileName } : {}),
+        ...(link.profile.version ? { version: link.profile.version } : {}),
+      });
+    }
+    for (const entry of this.pairing.list()) {
+      if (this.links.has(entry.profileId)) continue;
+      browsers.push({
+        profileId: entry.profileId,
+        name: entry.name ?? entry.profileName ?? "Chrome",
+        connected: false,
+        ...(entry.profileName ? { profileName: entry.profileName } : {}),
+      });
+    }
+    return {
+      relay: this.running ? "running" : "stopped",
+      port: this.running ? this.boundPort : null,
+      protocolVersion: EXTENSION_PROTOCOL_VERSION,
+      connected: this.links.size > 0,
+      browsers,
+      pairingPending: this.pairing.hasPendingCodes(),
+      settings: this.settings.get(),
+      audit: this.audit.slice(-50),
+    };
+  }
+
+  private emit(link: ExtensionLink | null): void {
+    for (const listener of this.listeners) listener(link);
+  }
+
+  private record(event: string, fields?: Record<string, unknown>): void {
+    this.audit.push({
+      at: new Date().toISOString(),
+      event,
+      ...(fields === undefined ? {} : { fields }),
+    });
+    if (this.audit.length > AUDIT_LIMIT) this.audit.splice(0, this.audit.length - AUDIT_LIMIT);
+  }
+
+  private onHttp(request: HTTP.IncomingMessage, response: HTTP.ServerResponse): void {
+    const url = new URL(request.url ?? "/", "http://127.0.0.1");
+    if (!isLoopback(request.socket.remoteAddress)) {
+      response.writeHead(403).end();
+      return;
+    }
+    if (request.method === "GET" && (url.pathname === VERSION_PATH || url.pathname === "/")) {
+      response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+      response.end(
+        JSON.stringify({
+          name: RELAY_NAME,
+          product: "Synara Browser",
+          protocolVersion: EXTENSION_PROTOCOL_VERSION,
+          path: EXTENSION_PATH,
+        }),
+      );
+      return;
+    }
+    response.writeHead(404, { "content-type": "application/json" });
+    response.end(JSON.stringify({ error: "not found" }));
+  }
+
+  /**
+   * Only a browser extension may hold the socket. A web page's origin is http(s),
+   * so it is refused here even before pairing — the pairing proof is the boundary,
+   * this keeps arbitrary sites from even attempting it.
+   */
+  private rejectUpgrade(request: HTTP.IncomingMessage, socket: Net.Socket): boolean {
+    const refuse = (status: string) => {
+      socket.write(`HTTP/1.1 ${status}\r\nconnection: close\r\n\r\n`);
+      socket.destroy();
+      return true;
+    };
+    if (!isLoopback(request.socket.remoteAddress)) {
+      this.log("extension.rejected", { reason: "non-loopback peer" });
+      return refuse("403 Forbidden");
+    }
+    const path = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
+    if (path !== EXTENSION_PATH) return refuse("404 Not Found");
+    const origin = request.headers.origin;
+    const allowed =
+      origin !== undefined &&
+      (CHROME_EXTENSION_ORIGIN.test(origin) ||
+        (this.options.allowedOrigins ?? []).includes(origin));
+    if (!allowed) {
+      this.log("extension.rejected", { reason: "origin", origin: origin ?? null });
+      return refuse("403 Forbidden");
+    }
+    return false;
+  }
+
+  private onSocket(socket: WebSocket, request: HTTP.IncomingMessage): void {
+    const host: HandshakeHost = {
+      port: this.boundPort,
+      pairing: this.pairing,
+      log: this.log,
+      onAuthenticated: (link) => {
+        const previous = this.links.get(link.profileId);
+        if (previous) {
+          this.links.delete(link.profileId);
+          previous.close(4001, "Extension replaced");
+        }
+        this.links.set(link.profileId, link);
+        link.subscribe((source, event) => {
+          this.record("extension.event", { method: event.method });
+          for (const listener of this.eventListeners) listener(source, event);
+        });
+        this.emit(link);
+      },
+      onClosed: (link) => {
+        this.log("extension.link.closed", { profile: link.profileId });
+        if (this.links.get(link.profileId) === link) {
+          this.links.delete(link.profileId);
+          this.emit(null);
+        }
+      },
+    };
+    void request;
+    new ExtensionConnection(socket, host);
+  }
+}
+
+export function defaultRelayPort(flavor: "stable" | "beta" = "stable"): number {
+  const raw = process.env.SYNARA_BROWSER_EXTENSION_PORT?.trim();
+  const parsed = raw === undefined ? Number.NaN : Number.parseInt(raw, 10);
+  if (Number.isInteger(parsed) && parsed > 0 && parsed < 65_536) return parsed;
+  return flavor === "beta" ? 19_998 : DEFAULT_RELAY_PORT;
+}

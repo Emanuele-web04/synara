@@ -1119,8 +1119,28 @@ export type DesktopDiagnosticIssue = typeof DesktopDiagnosticIssue.Type;
 export const DESKTOP_DIAGNOSTIC_ISSUE_PREFIX = "SYNARA_DIAGNOSTIC_ISSUE ";
 export type DesktopDiagnosticReportStatus = "queued" | "sent" | "unavailable";
 
+export interface DesktopBrowserExtensionStatus {
+  readonly pairingPending: boolean;
+  readonly browsers: ReadonlyArray<{
+    readonly profileId: string;
+    readonly name: string;
+    readonly connected: boolean;
+  }>;
+}
+
+export interface DesktopBrowserExtensionPairing {
+  readonly formatted: string;
+  readonly expiresAt: string;
+  readonly port: number;
+}
+
 export interface DesktopBridge {
   productAnalytics?: DesktopProductAnalyticsBridge;
+  browserExtension?: {
+    getStatus: () => Promise<DesktopBrowserExtensionStatus>;
+    pair: () => Promise<DesktopBrowserExtensionPairing>;
+    revoke: (profileId: string) => Promise<boolean>;
+  };
   /** Present only when the desktop main process enables baked-in Beta diagnostics. */
   betaDiagnostics?: {
     rendererReady: () => void;

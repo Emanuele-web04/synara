@@ -1,0 +1,252 @@
+// FILE: browserExtension.e2e.test.ts
+// Purpose: The whole Synara Browser loop in a real Chrome profile, driven through the
+//          entry point the model uses (the host's `browser_ext_*` dispatch): pair the
+//          unpacked extension, open a tab, read it, click, type, screenshot, hand a
+//          login to the person, and pick the page back up after Continue with no
+//          resume verb and no controller call.
+// Layer: E2E harness
+
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
+
+import { chromium, type BrowserContext, type Page } from "playwright";
+import { expect, it } from "vitest";
+
+import { BrowserExtensionHost } from "../../desktop/src/browserExtension/host.ts";
+
+const EXTENSION_DIR = path.resolve(import.meta.dirname, "../../desktop/dist-browser-extension");
+const DESKTOP_DIR = path.resolve(import.meta.dirname, "../../desktop");
+const THREAD = "thread-1";
+
+const FIXTURE = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Synara fixture</title></head>
+<body>
+  <main>
+    <h1>Synara fixture home</h1>
+    <a id="next" href="/account">Open account</a>
+    <p id="home-note">Nothing else here.</p>
+  </main>
+</body></html>`;
+
+const ACCOUNT = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Account</title></head>
+<body>
+  <main>
+    <h1>Account</h1>
+    <label>Email <input id="email" name="email" autocomplete="off" /></label>
+    <button id="signin" type="button">Sign in</button>
+    <p id="status">Not signed in</p>
+    <script>
+      document.getElementById("signin").addEventListener("click", () => {
+        const email = document.getElementById("email").value;
+        document.getElementById("status").textContent = "Signed in as " + email;
+      });
+    </script>
+  </main>
+</body></html>`;
+
+const LOGIN = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Sign in</title></head>
+<body>
+  <main>
+    <h1>Sign in to continue</h1>
+    <label>Email <input id="person-email" autocomplete="off" /></label>
+    <label>Password <input id="person-password" type="password" /></label>
+    <button id="person-go" type="button">Enter</button>
+    <p id="person-status">Waiting for you</p>
+    <script>
+      document.getElementById("person-go").addEventListener("click", () => {
+        document.getElementById("person-status").textContent =
+          "Welcome, " + document.getElementById("person-email").value;
+      });
+    </script>
+  </main>
+</body></html>`;
+
+function serve(): Promise<{ origin: string; close: () => Promise<void> }> {
+  const server = http.createServer((request, response) => {
+    const url = new URL(request.url ?? "/", "http://127.0.0.1");
+    const page =
+      url.pathname === "/account" ? ACCOUNT : url.pathname === "/login" ? LOGIN : FIXTURE;
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    response.end(page);
+  });
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address() as AddressInfo;
+      resolve({
+        origin: `http://127.0.0.1:${address.port}`,
+        close: () => new Promise<void>((done) => server.close(() => done())),
+      });
+    });
+  });
+}
+
+function buildExtension(): void {
+  if (fs.existsSync(path.join(EXTENSION_DIR, "background.js"))) return;
+  execFileSync("bun", ["run", "build:extension"], { cwd: DESKTOP_DIR, stdio: "inherit" });
+}
+
+interface ToolCall {
+  readonly name: string;
+  readonly arguments: Record<string, unknown>;
+}
+
+it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
+  "an agent drives a real Chrome tab and hands a login back to the person",
+  async () => {
+    buildExtension();
+    const site = await serve();
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "synara-browser-e2e-"));
+    const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "synara-chrome-profile-"));
+    const host = new BrowserExtensionHost({ dataDir, port: 0 });
+    const call = (input: ToolCall): Promise<Record<string, unknown>> =>
+      host.execute({ ...input, threadId: THREAD, timeoutMs: 60_000 }) as Promise<
+        Record<string, unknown>
+      >;
+    const context: BrowserContext = await chromium.launchPersistentContext(profileDir, {
+      // The headless shell cannot load extensions; `chromium` runs the full
+      // browser in new headless mode, which can.
+      channel: "chromium",
+      headless: true,
+      args: [
+        `--disable-extensions-except=${EXTENSION_DIR}`,
+        `--load-extension=${EXTENSION_DIR}`,
+        "--no-first-run",
+        "--no-default-browser-check",
+      ],
+    });
+
+    try {
+      expect(host.getPairingStatus()).toEqual({ pairingPending: false, browsers: [] });
+      const minted = await host.pair();
+      expect(minted.port).toBeGreaterThan(0);
+      const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
+      const extensionId = new URL(worker.url()).host;
+      expect(extensionId).toMatch(/^[a-p]{32}$/);
+
+      const options = await context.newPage();
+      await options.goto(`chrome-extension://${extensionId}/options.html`);
+      await options.fill("#relayPort", String(minted.port));
+      await options.fill("#code", minted.formatted);
+      await options.click("#pair");
+      await expect
+        .poll(async () => (await call({ name: "browser_ext_status", arguments: {} })).connected, {
+          timeout: 20_000,
+        })
+        .toBe(true);
+
+      // 1. Open and read a real tab.
+      const opened = await call({
+        name: "browser_ext_open",
+        arguments: { url: `${site.origin}/` },
+      });
+      const tabId = opened.tabId as number;
+      expect(tabId).toBeGreaterThan(0);
+      const home = await call({ name: "browser_ext_read", arguments: { tabId } });
+      expect(home.title).toBe("Synara fixture");
+      expect(String(home.text)).toContain("Synara fixture home");
+      const link = (home.elements as Array<{ ref: string; tag: string }>).find(
+        (element) => element.tag === "a",
+      );
+      expect(link?.ref).toBeDefined();
+
+      // 2. Clicking navigates the real page.
+      const account = await call({
+        name: "browser_ext_click",
+        arguments: { tabId, ref: link?.ref },
+      });
+      expect(account.url).toBe(`${site.origin}/account`);
+
+      // 3. Typing reaches the page's own listeners.
+      await call({
+        name: "browser_ext_type",
+        arguments: { tabId, selector: "#email", text: "agent@example.com" },
+      });
+      await call({ name: "browser_ext_click", arguments: { tabId, selector: "#signin" } });
+      const signedIn = await call({ name: "browser_ext_read", arguments: { tabId } });
+      expect(String(signedIn.text)).toContain("Signed in as agent@example.com");
+
+      // 4. Screenshots are real PNG bytes from the person's tab.
+      const shot = await call({ name: "browser_ext_screenshot", arguments: { tabId } });
+      const bytes = Buffer.from(String(shot.data), "base64");
+      expect(bytes.subarray(0, 8)).toEqual(
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      );
+      expect(bytes.byteLength).toBeGreaterThan(1_000);
+
+      // 5. A login wall is handed to the person, who signs in and presses Continue.
+      const loginOpened = await call({
+        name: "browser_ext_open",
+        arguments: { url: `${site.origin}/login` },
+      });
+      const loginTabId = loginOpened.tabId as number;
+      const loginPage = await call({ name: "browser_ext_read", arguments: { tabId: loginTabId } });
+      expect(String(loginPage.text)).toContain("Sign in to continue");
+      const page = context
+        .pages()
+        .find((candidate: Page) => candidate.url().startsWith(`${site.origin}/login`));
+      expect(page).toBeDefined();
+      const pendingHandoff = call({
+        name: "browser_ext_handoff",
+        arguments: { tabId: loginTabId, message: "Sign in here, then press Continue." },
+      });
+      const continueButton = page!.getByRole("button", { name: "Continue" });
+      await continueButton.waitFor({ timeout: 15_000 });
+      await page!.fill("#person-email", "person@example.com");
+      await page!.fill("#person-password", "not-a-real-password");
+      await page!.click("#person-go");
+      await continueButton.click();
+      const handoff = await pendingHandoff;
+      expect(handoff.resumed).toBe(true);
+      expect(String(handoff.note)).toContain("browser_ext_read");
+
+      // 6. The next action alone picks the tab back up: no resume verb, no controller.
+      const after = await call({ name: "browser_ext_read", arguments: { tabId: loginTabId } });
+      expect(String(after.text)).toContain("Welcome, person@example.com");
+      const clicked = await call({
+        name: "browser_ext_click",
+        arguments: { tabId: loginTabId, selector: "#person-go" },
+      });
+      expect(clicked.tabId).toBe(loginTabId);
+
+      // 7. A handoff nobody answers expires: the card stops offering Continue, and the
+      //    next action is refused rather than silently driving a page nobody lent.
+      const expired = await call({
+        name: "browser_ext_handoff",
+        arguments: { tabId: loginTabId, timeoutMs: 1_500, message: "Confirm the payment." },
+      });
+      expect(expired).toMatchObject({ resumed: false, timedOut: true, stopped: "timeout" });
+      await expect(page!.getByRole("button", { name: "Continue" }).count()).resolves.toBe(0);
+      await expect(
+        call({ name: "browser_ext_read", arguments: { tabId: loginTabId } }),
+      ).rejects.toThrow(/browser_ext_handoff/);
+
+      host.updateSettings({ blockedHosts: [new URL(site.origin).hostname] });
+      await expect(call({ name: "browser_ext_read", arguments: { tabId } })).rejects.toThrow(
+        /blocked in Synara Browser settings/,
+      );
+
+      const [browser] = host.getPairingStatus().browsers;
+      expect(browser?.connected).toBe(true);
+      await host.stop();
+      const restarted = new BrowserExtensionHost({ dataDir, port: 0 });
+      expect(restarted.getPairingStatus().browsers).toEqual([{ ...browser, connected: false }]);
+      expect(restarted.port).toBeNull();
+      expect(restarted.revoke(browser!.profileId)).toBe(true);
+      expect(restarted.getPairingStatus().browsers).toEqual([]);
+      expect(restarted.port).toBeNull();
+    } finally {
+      await host.stop();
+      await context.close();
+      await site.close();
+      fs.rmSync(profileDir, { recursive: true, force: true });
+      fs.rmSync(dataDir, { recursive: true, force: true });
+    }
+  },
+  180_000,
+);

@@ -14,10 +14,23 @@ export interface BrowserAutomationHostCall {
   readonly timeoutMs: number;
 }
 
+/** One `browser_ext_*` call: the person's own browser, through the desktop relay. */
+export interface BrowserExtensionHostCall {
+  readonly sessionKey: string;
+  readonly threadId: ThreadId;
+  readonly name: string;
+  readonly arguments: Record<string, unknown>;
+  readonly timeoutMs: number;
+}
+
 export interface BrowserAutomationHostShape {
   readonly available: boolean;
   readonly execute: (
     input: BrowserAutomationHostCall,
+  ) => Effect.Effect<unknown, BrowserHostRpcError>;
+  /** Absent on hosts without the extension relay; the tools then answer with that. */
+  readonly executeExtension?: (
+    input: BrowserExtensionHostCall,
   ) => Effect.Effect<unknown, BrowserHostRpcError>;
 }
 

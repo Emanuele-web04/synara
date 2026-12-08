@@ -7,6 +7,6 @@
     "noEmit": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["src", "tsdown.config.mts"],
+  "include": ["src", "extension/src", "tsdown.config.mts"],
   "exclude": ["src/cuaFixtures"]
 }
