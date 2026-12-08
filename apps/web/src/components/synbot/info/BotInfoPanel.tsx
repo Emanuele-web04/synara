@@ -14,17 +14,14 @@
 
 import type { AutomationDefinition, Bot, ThreadId } from "@synara/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 
+import { useDisclosurePresence } from "~/hooks/useDisclosurePresence";
 import { useNowMs } from "~/hooks/useNowMs";
 import { useTranslation } from "~/i18n";
 import { formatCadenceLong } from "~/lib/automationForm";
 import { flashMessageRow } from "~/lib/flashMessageRow";
-import {
-  DISCLOSURE_CLEANUP_BUFFER_MS,
-  DISCLOSURE_TRANSITION_MS,
-  disclosureWidthClassName,
-} from "~/lib/disclosureMotion";
+import { disclosureWidthClassName } from "~/lib/disclosureMotion";
 import { CameraIcon, EyeIcon, FileIcon, ListChecksIcon } from "~/lib/icons";
 import { openExternalLink } from "~/lib/linkChips";
 import { formatRelativeTimeAgo } from "~/lib/relativeTime";
@@ -84,22 +81,6 @@ const GROUP_LABEL: Record<TimeGroup<unknown>["key"], string> = {
   older: "synbot:infoOlder",
 };
 
-/** True while `open`, and on through the closing slide, so the content does not vanish first. */
-function usePresent(open: boolean): boolean {
-  const [present, setPresent] = useState(open);
-  // Opening shows the content at once (state adjusted while rendering, not in an effect).
-  if (open && !present) setPresent(true);
-  useEffect(() => {
-    if (open) return;
-    const timer = window.setTimeout(
-      () => setPresent(false),
-      DISCLOSURE_TRANSITION_MS + DISCLOSURE_CLEANUP_BUFFER_MS,
-    );
-    return () => window.clearTimeout(timer);
-  }, [open]);
-  return open || present;
-}
-
 export function BotInfoPanel({
   bot,
   open,
@@ -110,7 +91,8 @@ export function BotInfoPanel({
   readonly onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const present = usePresent(open);
+  // The content stays through the closing slide, so it does not vanish first.
+  const present = useDisclosurePresence(open);
   return (
     <aside
       className={disclosureWidthClassName(open, "w-(--bot-info-width)", "bot-info")}
