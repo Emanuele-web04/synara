@@ -1,4 +1,4 @@
-import { expect, test, type LogEntry } from "./synbot.ts";
+import { countHandoffLines, expect, test, type LogEntry } from "./synbot.ts";
 
 const delegateResults = (log: LogEntry[]) =>
   log.filter((e) => e.event === "tool_result" && e.tool === "synara_bot_delegate");
@@ -75,11 +75,11 @@ test("Delegation refuses self, a fifth hand-off in one turn, and a cycle", async
   const five = delegateResults(synbot.log()).slice(1, 6);
   expect(five.map((e) => e.failed)).toEqual([false, false, false, false, true]);
   // A hand-off is a one-line "Messaged <bot>" (its brief shows in the exchange), so count them by their target's name.
-  await expect(
-    browser
-      .locator(".handoff")
-      .filter({ hasText: new RegExp(`(Alpha|Beta|Gamma|Delta) ${stamp}`) }),
-  ).toHaveCount(4, { timeout: 30_000 });
+  await expect
+    .poll(() => countHandoffLines(browser, new RegExp(`(Alpha|Beta|Gamma|Delta) ${stamp}`)), {
+      timeout: 30_000,
+    })
+    .toBe(4);
   const fiveReport = browser.locator("article.report").filter({ hasText: delta!.name }).last();
   await expect(fiveReport).toBeVisible({ timeout: 90_000 });
   await expect(fiveReport).toContainText("4 hand-offs");

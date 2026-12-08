@@ -1,4 +1,4 @@
-import { expect, test } from "./synbot.ts";
+import { countHandoffLines, expect, test } from "./synbot.ts";
 
 // Found by these scenarios: when one request hands two pieces of work to the same bot, the bot
 // answers both, but the first hand-off stays "sent" forever and SynBot never gets its report.
@@ -34,8 +34,7 @@ test("Two hand-offs to the same bot in one request both settle and report once",
   );
 
   // A hand-off is a one-line "Messaged <bot>" (its brief shows in the exchange), so match the target's name.
-  const batons = browser.locator(".handoff").filter({ hasText: worker.name });
-  await expect(batons).toHaveCount(2, { timeout: 30_000 });
+  await expect.poll(() => countHandoffLines(browser, worker.name), { timeout: 30_000 }).toBe(2);
   await new Promise((resolve) => setTimeout(resolve, 30_000));
   await app.screenshot("two-batons-after-30s");
 

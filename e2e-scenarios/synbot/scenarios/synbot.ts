@@ -29,6 +29,31 @@ import { RUN_DIR, runPaths } from "../paths.ts";
 
 export { ENGINE, sleep };
 
+/** A single hand-off line ("Messaged <bot> · Finished"), not the marker of a folded group. */
+export const HANDOFF_LINE = ".handoff:not(:has(.handoff-group__marker))";
+
+/** Two or more hand-off lines in a row fold into one "N messages with" marker: open every
+ * folded group so the lines inside can be read. */
+export async function openHandoffGroups(browser: Browser): Promise<void> {
+  const markers = browser.locator('.handoff-group__marker[aria-expanded="false"]');
+  const count = await markers.count();
+  for (let index = 0; index < count; index += 1) await markers.first().tap();
+}
+
+/** How many hand-off lines match `name`, with every folded group opened first (groups can
+ * re-fold while new rows arrive, so callers poll this). */
+export async function countHandoffLines(browser: Browser, name: string | RegExp): Promise<number> {
+  await openHandoffGroups(browser);
+  return browser.locator(HANDOFF_LINE).filter({ hasText: name }).count();
+}
+
+/** The text of the last hand-off line that matches `name`, every folded group opened first. */
+export async function lastHandoffLineText(browser: Browser, name: string): Promise<string> {
+  await openHandoffGroups(browser);
+  const line = browser.locator(HANDOFF_LINE).filter({ hasText: name });
+  return (await line.count()) === 0 ? "" : ((await line.last().textContent()) ?? "");
+}
+
 /** How a report for delegated work opens in the prompt of the bot that asked. */
 export const REPORT = "SynBot report for work you delegated";
 

@@ -1,4 +1,4 @@
-import { REPORT, expect, sleep, test } from "./synbot.ts";
+import { REPORT, expect, lastHandoffLineText, sleep, test } from "./synbot.ts";
 
 // One request, three hand-offs: one finishes first (settled, its recap held for the others), two
 // are still working when the user presses Stop all. Both stop, and the held recap never wakes
@@ -76,10 +76,9 @@ test("Stop all with two hand-offs in flight stops both and wakes nobody afterwar
     "slow-b": "cancelled",
   });
   for (const bot of [slowA!, slowB!]) {
-    await expect(browser.locator(".handoff").filter({ hasText: bot.name }).last()).toContainText(
-      "Stopped",
-      { timeout: 30_000 },
-    );
+    await expect
+      .poll(() => lastHandoffLineText(browser, bot.name), { timeout: 30_000 })
+      .toContain("Stopped");
   }
 
   // Wait out more than one settle sweep.
