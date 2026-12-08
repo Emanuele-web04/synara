@@ -8,6 +8,7 @@ import {
   type MessageId,
   type OrchestrationLatestTurn,
   type OrchestrationThreadActivity,
+  type ThreadId,
   type TurnId,
 } from "@synara/contracts";
 import { readInlineVisualEmbedIds } from "@synara/shared/inlineVisual";
@@ -687,7 +688,7 @@ export interface TimelineDurationMessage {
 interface TimelineDiffMessage {
   id: MessageId;
   role: "user" | "assistant" | "system";
-  turnId: TurnId | null;
+  turnId?: TurnId | null;
 }
 
 /** A background task whose completion woke the agent into a new turn. */
@@ -1024,6 +1025,43 @@ export function resolveAssistantMessageDisplayText(
   return hasVisibleGeneratedImage ? null : "(empty response)";
 }
 
+/**
+ * The assistant message each turn's diff anchors to: the last assistant message of
+ * that turn, walked forward to the end of its user-delimited segment. One pass, and
+ * `wantedTurnIds` keeps it to the turns that actually carry a diff summary, so a
+ * caller can recompute the anchors on every streaming flush without a Map write per
+ * assistant message.
+ */
+export function resolveTurnDiffAnchors(
+  messages: ReadonlyArray<TimelineDiffMessage>,
+  wantedTurnIds?: ReadonlySet<string>,
+): Map<string, MessageId> {
+  const lastAssistantIdBySegment: (MessageId | null)[] = [null];
+  const segmentByTurnId = new Map<string, number>();
+  let segment = 0;
+  for (const message of messages) {
+    if (message.role === "user") {
+      segment += 1;
+      lastAssistantIdBySegment[segment] = null;
+      continue;
+    }
+    if (message.role !== "assistant") continue;
+    lastAssistantIdBySegment[segment] = message.id;
+    if (message.turnId && (!wantedTurnIds || wantedTurnIds.has(message.turnId))) {
+      segmentByTurnId.set(message.turnId, segment);
+    }
+  }
+
+  const anchorByTurnId = new Map<string, MessageId>();
+  for (const [turnId, segmentIndex] of segmentByTurnId) {
+    const terminalAssistantMessageId = lastAssistantIdBySegment[segmentIndex];
+    if (terminalAssistantMessageId) {
+      anchorByTurnId.set(turnId, terminalAssistantMessageId);
+    }
+  }
+  return anchorByTurnId;
+}
+
 // Builds the "Files changed" lookup keyed by the last assistant row in the
 // user-visible response segment. Provider mini-turns can emit diffs before the
 // final answer, so the card follows the segment tail instead of the raw turn.
@@ -1039,24 +1077,9 @@ export function buildTurnDiffSummaryByAssistantMessageId(input: {
     summaryByTurnId.set(summary.turnId, summary);
   }
 
-  const messageIndexByTurnId = new Map<string, number>();
-  for (let index = 0; index < input.messages.length; index += 1) {
-    const message = input.messages[index]!;
-    if (message.role !== "assistant" || !message.turnId) continue;
-    messageIndexByTurnId.set(message.turnId, index);
-  }
-
+  const anchorByTurnId = resolveTurnDiffAnchors(input.messages, new Set(summaryByTurnId.keys()));
   for (const [turnId, summary] of summaryByTurnId) {
-    const anchorIndex = messageIndexByTurnId.get(turnId);
-    if (anchorIndex === undefined) continue;
-    let terminalAssistantMessageId: MessageId | null = null;
-    for (let index = anchorIndex; index < input.messages.length; index += 1) {
-      const message = input.messages[index]!;
-      if (index > anchorIndex && message.role === "user") break;
-      if (message.role === "assistant") {
-        terminalAssistantMessageId = message.id;
-      }
-    }
+    const terminalAssistantMessageId = anchorByTurnId.get(turnId);
     if (!terminalAssistantMessageId) continue;
 
     byMessageId.set(
@@ -1065,6 +1088,123 @@ export function buildTurnDiffSummaryByAssistantMessageId(input: {
     );
   }
   return byMessageId;
+}
+
+/**
+ * Everything the diff lookup is a function of, kept in the order it was derived in.
+ * `summaries`, `terminalAssistantMessageIds`, and `checkpointTurnCounts` share an
+ * index; a streaming chunk changes none of them, so an unchanged signature means the
+ * previous lookup is still exact.
+ */
+export interface TurnDiffSummaryIndex {
+  readonly byAssistantMessageId: Map<MessageId, TurnDiffSummary>;
+  readonly summaries: ReadonlyArray<TurnDiffSummary>;
+  readonly terminalAssistantMessageIds: ReadonlyArray<MessageId | null>;
+  readonly checkpointTurnCounts: ReadonlyArray<number | undefined>;
+}
+
+const EMPTY_TURN_DIFF_SUMMARY_INDEX: TurnDiffSummaryIndex = {
+  byAssistantMessageId: new Map(),
+  summaries: [],
+  terminalAssistantMessageIds: [],
+  checkpointTurnCounts: [],
+};
+
+function sameElements<T>(left: ReadonlyArray<T>, right: ReadonlyArray<T>): boolean {
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) return false;
+  }
+  return true;
+}
+
+// One previous lookup per thread, so the reuse check below has something to compare
+// against without ChatView holding mutable state across renders. A miss only costs a
+// rebuild, so the bound is about holding summary references, not correctness.
+const turnDiffSummaryIndexByThreadId = new Map<ThreadId, TurnDiffSummaryIndex>();
+const MAX_CACHED_TURN_DIFF_SUMMARY_INDEXES = 8;
+
+function rememberTurnDiffSummaryIndex(
+  threadId: ThreadId,
+  index: TurnDiffSummaryIndex,
+): TurnDiffSummaryIndex {
+  turnDiffSummaryIndexByThreadId.delete(threadId);
+  turnDiffSummaryIndexByThreadId.set(threadId, index);
+  if (turnDiffSummaryIndexByThreadId.size > MAX_CACHED_TURN_DIFF_SUMMARY_INDEXES) {
+    const oldestThreadId = turnDiffSummaryIndexByThreadId.keys().next().value;
+    if (oldestThreadId !== undefined) {
+      turnDiffSummaryIndexByThreadId.delete(oldestThreadId);
+    }
+  }
+  return index;
+}
+
+/**
+ * `buildTurnDiffSummaryByAssistantMessageId` plus a signature kept per thread. A
+ * streamed chunk only rewrites one assistant message's text, which nothing here reads,
+ * so the map — and every row memo keyed on its identity — is reused until a turn's
+ * diff, its inferred checkpoint count, or its terminal assistant message actually
+ * changes.
+ */
+export function deriveTurnDiffSummaryIndex(input: {
+  threadId: ThreadId;
+  turnDiffSummaries: ReadonlyArray<TurnDiffSummary>;
+  messages: ReadonlyArray<TimelineDiffMessage>;
+  inferredCheckpointTurnCountByTurnId: Readonly<Record<string, number | undefined>>;
+}): TurnDiffSummaryIndex {
+  const previous = turnDiffSummaryIndexByThreadId.get(input.threadId) ?? null;
+  if (input.turnDiffSummaries.length === 0) {
+    return rememberTurnDiffSummaryIndex(
+      input.threadId,
+      previous?.summaries.length === 0 ? previous : EMPTY_TURN_DIFF_SUMMARY_INDEX,
+    );
+  }
+
+  const summaryByTurnId = new Map<string, TurnDiffSummary>();
+  for (const summary of input.turnDiffSummaries) {
+    summaryByTurnId.set(summary.turnId, summary);
+  }
+  const anchorByTurnId = resolveTurnDiffAnchors(input.messages, new Set(summaryByTurnId.keys()));
+
+  const summaries: TurnDiffSummary[] = [];
+  const terminalAssistantMessageIds: (MessageId | null)[] = [];
+  const checkpointTurnCounts: (number | undefined)[] = [];
+  for (const [turnId, summary] of summaryByTurnId) {
+    summaries.push(summary);
+    terminalAssistantMessageIds.push(anchorByTurnId.get(turnId) ?? null);
+    checkpointTurnCounts.push(
+      summary.checkpointTurnCount ?? input.inferredCheckpointTurnCountByTurnId[turnId],
+    );
+  }
+
+  if (
+    previous &&
+    sameElements(previous.summaries, summaries) &&
+    sameElements(previous.terminalAssistantMessageIds, terminalAssistantMessageIds) &&
+    sameElements(previous.checkpointTurnCounts, checkpointTurnCounts)
+  ) {
+    return rememberTurnDiffSummaryIndex(input.threadId, previous);
+  }
+
+  const byAssistantMessageId = new Map<MessageId, TurnDiffSummary>();
+  for (let index = 0; index < summaries.length; index += 1) {
+    const terminalAssistantMessageId = terminalAssistantMessageIds[index];
+    if (!terminalAssistantMessageId) continue;
+    const summary = {
+      ...summaries[index]!,
+      checkpointTurnCount: checkpointTurnCounts[index],
+    };
+    byAssistantMessageId.set(
+      terminalAssistantMessageId,
+      mergeTurnDiffSummaries(byAssistantMessageId.get(terminalAssistantMessageId), summary),
+    );
+  }
+  return rememberTurnDiffSummaryIndex(input.threadId, {
+    byAssistantMessageId,
+    summaries,
+    terminalAssistantMessageIds,
+    checkpointTurnCounts,
+  });
 }
 
 const checkpointTurnCountsFor = (summary: TurnDiffSummary): number[] => {
