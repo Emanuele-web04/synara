@@ -29,8 +29,10 @@ selected provider. Explicit account picks and live sessions keep their exact acc
 
 When clients and the server support account-level updates, edits to individual
 provider-instance records are stored independently. The server rejects a stale
-edit if that instance's settings have already changed. Removing a standalone
-instance leaves the legacy Codex account list and selection alone.
+edit if that instance's settings have already changed. Legacy Codex account
+edits also work by account ID when supported. Removing a legacy account resets
+the selection only if that account is still selected when the change is saved.
+Older servers continue to receive legacy Codex account updates as a whole list.
 
 For Codex, the model picker's Speed menu offers Ultrafast when the selected account's
 Codex CLI catalog advertises it for that model. Availability depends on the account

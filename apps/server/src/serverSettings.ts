@@ -8,6 +8,8 @@
 import { isDeepStrictEqual } from "node:util";
 
 import {
+  type CodexAccountConfig,
+  DEFAULT_CODEX_ACCOUNT_ID,
   DEFAULT_DROID_GIT_TEXT_GENERATION_MODEL,
   DEFAULT_GIT_TEXT_GENERATION_MODEL,
   DEFAULT_MODEL_BY_PROVIDER,
@@ -156,7 +158,11 @@ export function withoutNewThreadDefaultsOnlyChanges<E, R>(
 }
 
 export function toServerSettingsView(settings: ServerSettings): ServerSettingsView {
-  return { ...redactServerSettingsForClient(settings), supportsProviderInstanceChanges: true };
+  return {
+    ...redactServerSettingsForClient(settings),
+    supportsProviderInstanceChanges: true,
+    supportsCodexAccountChanges: true,
+  };
 }
 
 export class ServerSettingsService extends ServiceMap.Service<
@@ -187,7 +193,7 @@ export class ServerSettingsService extends ServiceMap.Service<
         ) =>
           Effect.gen(function* () {
             const current = yield* Ref.get(currentSettingsRef);
-            const effectivePatch = yield* prepareProviderInstanceChanges(
+            const effectivePatch = yield* prepareAccountChanges(
               "<memory>",
               current,
               derivePatch?.(projectSettings(current)) ?? patch,
@@ -573,6 +579,83 @@ function prepareProviderInstanceChanges(
     else providerInstances[id] = after;
   }
   return Effect.succeed({ ...patch, providerInstances });
+}
+
+function prepareCodexAccountChanges(
+  settingsPath: string,
+  current: ServerSettings,
+  input: ServerUpdateSettingsInput,
+): Effect.Effect<ServerUpdateSettingsInput, ServerSettingsError> {
+  const { codexAccountChanges, ...patch } = input;
+  if (codexAccountChanges === undefined) return Effect.succeed(patch);
+
+  const codexPatch = patch.providers?.codex;
+  const fail = (detail: string) => Effect.fail(new ServerSettingsError({ settingsPath, detail }));
+  if (codexPatch?.accounts !== undefined || patch.legacyProviders?.codex !== undefined) {
+    return fail("Codex account changes cannot be combined with replacement or import.");
+  }
+
+  const codex = current.providers.codex;
+  const existingById = new Map<string, CodexAccountConfig | null>();
+  for (const account of codex.accounts) {
+    existingById.set(account.id, existingById.has(account.id) ? null : account);
+  }
+
+  const seen = new Set<string>();
+  const changesById = new Map<string, CodexAccountConfig | null>();
+  for (const { accountId, before, after } of codexAccountChanges) {
+    if (
+      accountId === DEFAULT_CODEX_ACCOUNT_ID ||
+      seen.has(accountId) ||
+      (before !== null && before.id !== accountId) ||
+      (after !== null && after.id !== accountId)
+    ) {
+      return fail("Invalid Codex account change.");
+    }
+    seen.add(accountId);
+    const existing = existingById.get(accountId);
+    if (existing === null) return fail("The Codex account has more than one record.");
+    if (isDeepStrictEqual(existing ?? null, after)) continue;
+    if (!isDeepStrictEqual(existing ?? null, before)) {
+      return fail("The Codex account changed.");
+    }
+    changesById.set(accountId, after);
+  }
+  if (changesById.size === 0) return Effect.succeed(patch);
+
+  const resetSelection =
+    codexPatch?.selectedAccountId === undefined &&
+    changesById.get(codex.selectedAccountId) === null;
+  const accounts = codex.accounts.flatMap((account) => {
+    if (!changesById.has(account.id)) return [account];
+    const replacement = changesById.get(account.id);
+    changesById.delete(account.id);
+    return replacement ? [replacement] : [];
+  });
+  for (const account of changesById.values()) {
+    if (account !== null) accounts.push(account);
+  }
+  return Effect.succeed({
+    ...patch,
+    providers: {
+      ...patch.providers,
+      codex: {
+        ...codexPatch,
+        accounts,
+        ...(resetSelection ? { selectedAccountId: DEFAULT_CODEX_ACCOUNT_ID } : {}),
+      },
+    },
+  });
+}
+
+function prepareAccountChanges(
+  settingsPath: string,
+  current: ServerSettings,
+  input: ServerUpdateSettingsInput,
+): Effect.Effect<ServerUpdateSettingsInput, ServerSettingsError> {
+  return prepareProviderInstanceChanges(settingsPath, current, input).pipe(
+    Effect.flatMap((patch) => prepareCodexAccountChanges(settingsPath, current, patch)),
+  );
 }
 
 function prepareLegacyProviderImport(
@@ -1372,7 +1455,7 @@ const makeServerSettings = Effect.gen(function* () {
           Effect.gen(function* () {
             const disk = yield* loadSettingsFromDisk(providerPasswordSnapshots);
             const current = disk.settings;
-            const effectivePatch = yield* prepareProviderInstanceChanges(
+            const effectivePatch = yield* prepareAccountChanges(
               settingsPath,
               current,
               derivePatch?.(projectSettings(current)) ?? initialPatch,

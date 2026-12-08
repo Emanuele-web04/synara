@@ -17,7 +17,13 @@ import {
   ProviderInstanceConfigMap,
   ProviderInstanceId,
 } from "./providerInstance";
-import { KeepAwakeMode, ServerSettingsPatch, ServerSettingsView } from "./settings";
+import {
+  CodexAccountConfig,
+  CodexAccountId,
+  KeepAwakeMode,
+  ServerSettingsPatch,
+  ServerSettingsView,
+} from "./settings";
 import { ExecutionEnvironmentDescriptor } from "./environment";
 import { AutomationCompletionPolicy, AutomationMode, AutomationSchedule } from "./automation";
 
@@ -762,6 +768,16 @@ export type ServerGetEnvironmentResult = typeof ServerGetEnvironmentResult.Type;
 
 export const ServerUpdateSettingsInput = Schema.Struct({
   ...ServerSettingsPatch.fields,
+  /** Update specific legacy Codex account records against the records used to edit them. */
+  codexAccountChanges: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        accountId: CodexAccountId.check(Schema.isMinLength(1)),
+        before: Schema.NullOr(CodexAccountConfig),
+        after: Schema.NullOr(CodexAccountConfig),
+      }),
+    ),
+  ),
   /** Update specific instances against the client-visible records used to edit them. */
   providerInstanceChanges: Schema.optionalKey(
     Schema.Record(

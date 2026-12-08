@@ -1843,10 +1843,29 @@ function pruneProviderPatchAgainstCurrentSettings(
   }
 }
 
+function diffCodexAccounts(
+  rendered: ReadonlyArray<CodexAccountSettings>,
+  next: ReadonlyArray<CodexAccountSettings>,
+): NonNullable<ServerUpdateSettingsInput["codexAccountChanges"]> {
+  const renderedById = new Map(
+    normalizeCodexAccounts(rendered).map((account) => [account.id, account]),
+  );
+  const nextById = new Map(next.map((account) => [account.id, account]));
+  return [...new Set([...renderedById.keys(), ...nextById.keys()])].flatMap((accountId) => {
+    const before = renderedById.get(accountId) ?? null;
+    const after = nextById.get(accountId) ?? null;
+    return serverSettingValuesEqual(before, after) ? [] : [{ accountId, before, after }];
+  });
+}
+
 export function appSettingsPatchToServerSettingsPatch(
   patch: Partial<AppSettings>,
-  currentSettings?: Pick<ServerSettingsView, "providers" | "supportsProviderInstanceChanges">,
+  currentSettings?: Pick<
+    ServerSettingsView,
+    "providers" | "supportsProviderInstanceChanges" | "supportsCodexAccountChanges"
+  >,
   renderedProviderInstances?: ProviderInstanceConfigMap,
+  renderedCodexSettings?: Pick<AppSettings, "codexAccounts" | "selectedCodexAccountId">,
 ): ServerUpdateSettingsInput {
   const providers: MutableServerSettingsProvidersPatch = {};
   const serverPatch: MutableServerUpdateSettingsInput = {};
@@ -1925,11 +1944,35 @@ export function appSettingsPatchToServerSettingsPatch(
       ? normalizeCodexAccounts(patch.codexAccounts)
       : undefined;
     const selectedCodexAccountId = patch.selectedCodexAccountId?.trim();
+    const accountChanges =
+      codexAccounts !== undefined &&
+      renderedCodexSettings &&
+      currentSettings?.supportsCodexAccountChanges
+        ? diffCodexAccounts(renderedCodexSettings.codexAccounts, codexAccounts)
+        : undefined;
+    if (accountChanges && accountChanges.length > 0) {
+      serverPatch.codexAccountChanges = accountChanges;
+    }
+    const renderedSelection = renderedCodexSettings?.selectedCodexAccountId.trim();
+    // The account editor includes the unchanged selection or a default reset
+    // when deleting its selected row. Let the server evaluate that reset
+    // against the selection current at commit time.
+    const implicitSelection =
+      accountChanges !== undefined &&
+      (selectedCodexAccountId === renderedSelection ||
+        (selectedCodexAccountId === DEFAULT_CODEX_ACCOUNT_ID &&
+          accountChanges.some(
+            ({ accountId, after }) => accountId === renderedSelection && after === null,
+          )));
     providers.codex = {
       ...(hasOwn(patch, "codexBinaryPath") ? { binaryPath: patch.codexBinaryPath ?? "" } : {}),
       ...(hasOwn(patch, "codexHomePath") ? { homePath: patch.codexHomePath ?? "" } : {}),
-      ...(codexAccounts !== undefined ? { accounts: codexAccounts } : {}),
-      ...(selectedCodexAccountId && isValidCodexAccountId(selectedCodexAccountId)
+      ...(codexAccounts !== undefined && accountChanges === undefined
+        ? { accounts: codexAccounts }
+        : {}),
+      ...(selectedCodexAccountId &&
+      !implicitSelection &&
+      isValidCodexAccountId(selectedCodexAccountId)
         ? { selectedAccountId: selectedCodexAccountId }
         : {}),
       ...(hasOwn(patch, "customCodexModels")
@@ -3043,7 +3086,10 @@ export function useAppSettings() {
         queryClient.getQueryData<ServerSettingsView>(serverQueryKeys.settings()) ??
         serverSettingsQuery.data;
       try {
-        if (patch.providerInstances !== undefined && currentServerSettings === undefined) {
+        if (
+          (patch.providerInstances !== undefined || patch.codexAccounts !== undefined) &&
+          currentServerSettings === undefined
+        ) {
           currentServerSettings = await ensureNativeApi().server.getSettings();
         }
         // The rendered settings are the basis for the edit. A newer cache entry
@@ -3052,6 +3098,7 @@ export function useAppSettings() {
           patch,
           currentServerSettings,
           settings.providerInstances,
+          settings,
         );
         if (isServerSettingsPatchEmpty(serverPatch)) return;
         const nextSettings = await ensureNativeApi().server.updateSettings(serverPatch);

@@ -786,6 +786,88 @@ describe("ServerSettingsService", () => {
     );
   });
 
+  it("keeps a new legacy Codex account when an older view renames a different account", async () => {
+    await runWithSettings(
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsService;
+        const work = { id: "work", label: "Work", homePath: "", shadowHomePath: "" };
+        const side = { id: "side", label: "Side", homePath: "", shadowHomePath: "" };
+        yield* service.start;
+        const rendered = yield* service.updateSettingsView({
+          providers: { codex: { accounts: [work], selectedAccountId: work.id } },
+        });
+        yield* service.updateSettingsView({
+          providers: { codex: { accounts: [work, side], selectedAccountId: side.id } },
+        });
+        const renamed = { ...rendered.providers.codex.accounts[0]!, label: "Renamed Work" };
+        expect(rendered.supportsCodexAccountChanges).toBe(true);
+        expect(
+          Schema.decodeUnknownSync(ServerSettingsSchema)(rendered).providers.codex.accounts,
+        ).toEqual([work]);
+        const update = yield* service.updateSettingsView(
+          Schema.decodeSync(ServerUpdateSettingsInput)({
+            codexAccountChanges: [{ accountId: work.id, before: work, after: renamed }],
+          }),
+        );
+        expect(update.providers.codex.accounts).toEqual([renamed, side]);
+        expect(update.providers.codex.selectedAccountId).toBe(side.id);
+        const oldClientReset = yield* service.updateSettingsView({
+          providers: { codex: { accounts: [], selectedAccountId: "default" } },
+        });
+        expect(oldClientReset.providers.codex.accounts).toEqual([]);
+        expect(oldClientReset.providers.codex.selectedAccountId).toBe("default");
+      }),
+    );
+  });
+
+  it("resets a removed Codex selection only while that account is still selected", async () => {
+    await runWithSettings(
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsService;
+        const work = { id: "work", label: "Work", homePath: "", shadowHomePath: "" };
+        const side = { id: "side", label: "Side", homePath: "", shadowHomePath: "" };
+        yield* service.start;
+        yield* service.updateSettingsView({
+          providers: { codex: { accounts: [work, side], selectedAccountId: side.id } },
+        });
+        const removal = yield* service.updateSettingsView({
+          codexAccountChanges: [{ accountId: work.id, before: work, after: null }],
+        });
+        expect(removal.providers.codex.accounts).toEqual([side]);
+        expect(removal.providers.codex.selectedAccountId).toBe(side.id);
+        const reset = yield* service.updateSettingsView({
+          codexAccountChanges: [{ accountId: side.id, before: side, after: null }],
+        });
+        expect(reset.providers.codex.accounts).toEqual([]);
+        expect(reset.providers.codex.selectedAccountId).toBe("default");
+      }),
+    );
+  });
+
+  it("rejects a stale Codex account change along with other edits in the request", async () => {
+    await runWithSettings(
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsService;
+        const work = { id: "work", label: "Work", homePath: "", shadowHomePath: "" };
+        const updated = { ...work, label: "Newer Work" };
+        yield* service.start;
+        yield* service.updateSettingsView({ providers: { codex: { accounts: [updated] } } });
+        const error = yield* Effect.flip(
+          service.updateSettingsView({
+            codexAccountChanges: [{ accountId: work.id, before: work, after: null }],
+            providerInstanceChanges: {
+              claude_new: { before: null, after: { driver: "claudeAgent" } },
+            },
+          }),
+        );
+        expect(error.detail).toBe("The Codex account changed.");
+        const current = yield* service.getSettingsView;
+        expect(current.providers.codex.accounts).toEqual([updated]);
+        expect(current.providerInstances).toEqual({});
+      }),
+    );
+  });
+
   it("redacts sensitive provider-instance environment and config values for clients", () => {
     const settings = redactServerSettingsForClient({
       ...DEFAULT_SERVER_SETTINGS,

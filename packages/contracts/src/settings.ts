@@ -220,6 +220,7 @@ export const DEFAULT_SERVER_SETTINGS: ServerSettings = Schema.decodeSync(ServerS
 export const ServerSettingsView = Schema.Struct({
   ...ServerSettings.fields,
   supportsProviderInstanceChanges: Schema.optionalKey(Schema.Literal(true)),
+  supportsCodexAccountChanges: Schema.optionalKey(Schema.Literal(true)),
 });
 export type ServerSettingsView = typeof ServerSettingsView.Type;
 

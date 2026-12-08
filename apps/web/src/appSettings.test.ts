@@ -128,6 +128,61 @@ it("does not overwrite a newer Codex legacy account or selection when removing a
   });
 });
 
+it("sends only the edited legacy Codex account to a supporting server", () => {
+  const work = { id: "work@example.com", label: "Work", homePath: "", shadowHomePath: "" };
+  const side = { id: "side", label: "Side", homePath: "", shadowHomePath: "" };
+  const rendered = AppSettingsSchema.makeUnsafe({
+    codexAccounts: [work],
+    selectedCodexAccountId: work.id,
+  });
+  const server = {
+    ...DEFAULT_SERVER_SETTINGS_VIEW,
+    supportsProviderInstanceChanges: true as const,
+    providers: {
+      ...DEFAULT_SERVER_SETTINGS_VIEW.providers,
+      codex: {
+        ...DEFAULT_SERVER_SETTINGS_VIEW.providers.codex,
+        accounts: [work, side],
+        selectedAccountId: side.id,
+      },
+    },
+  };
+  const scopedServer = { ...server, supportsCodexAccountChanges: true as const };
+  const instanceId = codexAccountInstanceId(work.id);
+  const rename = buildProviderInstanceSettingsPatch(
+    rendered,
+    instanceId,
+    { displayName: "Renamed Work" },
+    work.id,
+  )!;
+  const renamed = { ...work, label: "Renamed Work" };
+  expect(appSettingsPatchToServerSettingsPatch(rename, scopedServer, {}, rendered)).toEqual({
+    codexAccountChanges: [{ accountId: work.id, before: work, after: renamed }],
+  });
+  expect(appSettingsPatchToServerSettingsPatch(rename, server, {}, rendered)).toEqual({
+    providers: { codex: { accounts: [renamed] } },
+  });
+
+  const removal = removeManageableProviderInstance(rendered, instanceId);
+  expect(appSettingsPatchToServerSettingsPatch(removal, scopedServer, {}, rendered)).toEqual({
+    codexAccountChanges: [{ accountId: work.id, before: work, after: null }],
+  });
+  expect(
+    appSettingsPatchToServerSettingsPatch(
+      { codexAccounts: [], selectedCodexAccountId: "default" },
+      scopedServer,
+    ),
+  ).toEqual({ providers: { codex: { accounts: [], selectedAccountId: "default" } } });
+  expect(
+    appSettingsPatchToServerSettingsPatch(
+      { selectedCodexAccountId: work.id },
+      scopedServer,
+      {},
+      rendered,
+    ),
+  ).toEqual({ providers: { codex: { selectedAccountId: work.id } } });
+});
+
 describe("retired interface language preference", () => {
   it("ignores a stored language choice without resetting other settings", () => {
     for (const language of ["system", "en", "es", "zh-CN", "fr", 42, null, { code: "es" }]) {
