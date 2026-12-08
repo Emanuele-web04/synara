@@ -242,6 +242,7 @@ export function useChatTurnFollowUps({
         role: "user",
         text: outgoingMessageText,
         dispatchMode,
+        ...(queuedTurn ? { queuedTurnId: queuedTurn.id } : {}),
         createdAt: messageCreatedAt,
         streaming: false,
         source: "native",

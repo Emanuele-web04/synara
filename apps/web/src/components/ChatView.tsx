@@ -2055,6 +2055,15 @@ export default function ChatView({
       activeThread,
       pendingAutomationConversation,
     });
+  const visibleQueuedComposerTurns = useMemo(() => {
+    if (optimisticUserMessages.length === 0 || queuedComposerTurns.length === 0) {
+      return queuedComposerTurns;
+    }
+    const optimisticQueueIds = new Set(
+      optimisticUserMessages.map((message) => message.queuedTurnId),
+    );
+    return queuedComposerTurns.filter((turn) => !optimisticQueueIds.has(turn.id));
+  }, [optimisticUserMessages, queuedComposerTurns]);
   const promptHistory = useMemo(() => {
     const activeMessages = activeThread?.messages ?? EMPTY_MESSAGES;
     // Optimistic messages exist only briefly after a send; skip the full-transcript
@@ -3805,7 +3814,7 @@ export default function ChatView({
         canvasSelectionCard !== null,
       menuOpen: composerMenuOpen,
       hasLiveTurn: isWorking,
-      hasQueuedTurns: queuedComposerTurns.length > 0,
+      hasQueuedTurns: visibleQueuedComposerTurns.length > 0,
       hasPendingUserInput: pendingUserInputs.length > 0 || activePendingProgress !== null,
       isApprovalState: isComposerApprovalState,
       isReadOnly:
@@ -4739,6 +4748,7 @@ export default function ChatView({
     onSteerQueuedComposerTurn,
     onEditQueuedComposerTurn,
     queuePause,
+    steerInFlight,
     onResumeQueuedComposerTurns,
     onEditPausedQueuedComposerTurn,
   } = useChatQueuedTurns({
@@ -5076,7 +5086,7 @@ export default function ChatView({
       hasLiveWork: isWorking,
       hasPendingRequests: pendingApprovals.length > 0 || pendingUserInputs.length > 0,
       hasUsageLimitRecovery: activeThread?.usageLimitRecovery != null,
-      hasQueuedTurns: queuedComposerTurns.length > 0,
+      hasQueuedTurns: visibleQueuedComposerTurns.length > 0,
       hasCacheReview: activeThread?.claudeCacheReview != null,
       deliveryBlocked: isProviderDeliveryBlockDetail(activeThread?.error),
     });
@@ -6622,7 +6632,7 @@ export default function ChatView({
               <ExpiredSidechatNotice onStartNew={startReplacementSidechat} />
             ) : null}
             <ComposerQueuedHeader
-              queuedTurns={queuedComposerTurns}
+              queuedTurns={visibleQueuedComposerTurns}
               onSteer={onSteerQueuedComposerTurn}
               onRemove={removeQueuedComposerTurn}
               onEdit={onEditQueuedComposerTurn}
@@ -6932,7 +6942,7 @@ export default function ChatView({
                             ? t("chat:placeholder_refinePlan")
                             : activeThread?.parentThreadId
                               ? t("chat:messageThisSubagent")
-                              : hasLiveTurn
+                              : hasLiveTurn || steerInFlight
                                 ? t("chat:placeholder_followUp")
                                 : standaloneSidechatContext
                                   ? t("chat:askAboutItem", { item: standaloneSidechatItemNoun })
@@ -6996,6 +7006,7 @@ export default function ChatView({
                   }
                   submission={{
                     phase,
+                    steerInFlight,
                     recoveryStopAvailable: isProviderDeliveryBlockDetail(activeThread?.error),
                     usageLimitStopAvailable:
                       activeThread?.usageLimitRecovery != null && phase !== "running",

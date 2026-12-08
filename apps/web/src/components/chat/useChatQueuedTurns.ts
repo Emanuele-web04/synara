@@ -630,6 +630,10 @@ export function useChatQueuedTurns({
     onSteerQueuedComposerTurn,
     onEditQueuedComposerTurn,
     queuePause,
+    // A steer on a provider without native mid-turn steering interrupts the live
+    // turn before re-dispatching. The composer must keep its working presentation
+    // through that gap instead of flashing back to an idle Send button.
+    steerInFlight: queuedSteerGate !== null,
     onResumeQueuedComposerTurns,
     onEditPausedQueuedComposerTurn,
   };
