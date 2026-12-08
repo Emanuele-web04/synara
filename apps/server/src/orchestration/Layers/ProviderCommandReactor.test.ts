@@ -3,7 +3,7 @@
 // Layer: Orchestration integration tests
 // Depends on: ProviderCommandReactorLive with in-memory provider and persistence services.
 
-import { captureCrashResumeRecord } from "../quitResume.ts";
+import { captureCrashResumeRecord, planQuitResumeTurns } from "../quitResume.ts";
 import { reconcileRestartStuckTurns } from "../startupTurnReconciliation.ts";
 import { gatewayWakeMessageId } from "../../agentGateway/gatewayWake.ts";
 import * as providerUsageRecovery from "../../providerUsage/index.ts";
@@ -1882,7 +1882,7 @@ describe("ProviderCommandReactor", () => {
   });
 
   it.each(["thread.turn.interrupt", "thread.session.stop"] as const)(
-    "replays a pending %s before considering crash continuation",
+    "fences a pending %s from crash recovery and replays it on boot",
     async (type) => {
       const harness = await createHarness({ startReactor: false });
       const threadId = ThreadId.makeUnsafe("thread-1");
@@ -1929,27 +1929,51 @@ describe("ProviderCommandReactor", () => {
           createdAt,
         }),
       );
+      const capture = () => harness.runtime.runPromise(captureCrashResumeRecord);
+      const beforeStop = await capture();
+      if (beforeStop.kind !== "record")
+        throw new Error("Expected to capture the orphan before Stop");
+      expect(beforeStop.record.threads).toEqual([{ threadId, turnId }]);
+
       const control = {
         commandId: CommandId.makeUnsafe("pending-durable-stop"),
         threadId,
-        createdAt,
+        createdAt: new Date().toISOString(),
       };
-      await Effect.runPromise(
+      const stop = await Effect.runPromise(
         harness.engine.dispatch(
           type === "thread.turn.interrupt"
             ? { ...control, type, turnId, requestedBy: "user" }
             : { ...control, type },
         ),
       );
+      const readStopDelivery = () =>
+        Effect.runPromise(
+          harness.deliveryRepository.getDelivery({
+            consumerName: PROVIDER_COMMAND_REACTOR_CONSUMER,
+            eventSequence: stop.sequence,
+          }),
+        );
       expect((await readHarnessThread(harness))?.session?.activeTurnId).toBe(turnId);
-      const capture = () => harness.runtime.runPromise(captureCrashResumeRecord);
-      expect(await capture()).toMatchObject({
-        kind: "record",
-        record: { threads: [{ threadId, turnId }] },
-      });
+      expect(await readStopDelivery()).toEqual(Option.none());
+      expect(await capture()).toEqual({ kind: "absent" });
+
       await harness.startReactor();
+      expect(Option.getOrThrow(await readStopDelivery())).toMatchObject({
+        state: "succeeded",
+        attemptCount: 1,
+      });
       expect((await readHarnessThread(harness))?.session?.activeTurnId).toBeNull();
       expect(await capture()).toEqual({ kind: "absent" });
+      const { threads, projects } = await Effect.runPromise(harness.engine.getReadModel());
+      expect(
+        planQuitResumeTurns({
+          record: beforeStop.record,
+          threads,
+          projects,
+          now: new Date().toISOString(),
+        }),
+      ).toEqual({ commands: [], skipped: [{ threadId, reason: "turn-stopped" }] });
       expect(harness.sendTurn).not.toHaveBeenCalled();
     },
   );
