@@ -13907,6 +13907,7 @@ describe("ChatView transcript geometry (full app)", () => {
       await goToChat();
       await expect.element(page.getByTestId("empty-landing-heading")).toBeVisible();
       expect(emptyChatBackdropElement()).toBeNull();
+      expect(document.querySelector("[data-shell-atmosphere]")).toBeNull();
       await goToSettings();
       await expect.element(appearanceRadio("Off")).toHaveAttribute("aria-checked", "true");
       await expect.element(intensity).toBeDisabled();
@@ -13918,6 +13919,7 @@ describe("ChatView transcript geometry (full app)", () => {
       await expect.poll(emptyChatBackdropStyle).toBe("temple");
       useTerminalStateStore.getState().openTerminalThreadPage(THREAD_ID, { terminalOnly: false });
       await expect.poll(emptyChatBackdropElement).toBeNull();
+      await expect.poll(() => document.querySelector("[data-shell-atmosphere]")).not.toBeNull();
       useTerminalStateStore.getState().setTerminalWorkspaceTab(THREAD_ID, "chat");
       await expect.poll(emptyChatBackdropElement).not.toBeNull();
     } finally {
