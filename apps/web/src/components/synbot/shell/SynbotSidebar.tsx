@@ -933,7 +933,19 @@ export function SynbotSidebar() {
                     {order.needsYou.map(renderRow)}
                   </div>
                 ) : null}
-                {order.rest.map(renderRow)}
+                {/* With a "Needs you" group above, the bots that wait for nothing get a label too. */}
+                {order.needsYou.length > 0 && order.rest.length > 0 ? (
+                  <div
+                    role="group"
+                    aria-label={t("synbot:otherBots")}
+                    className="flex flex-col gap-px"
+                  >
+                    <SidebarSectionLabel label={t("synbot:otherBots")} />
+                    {order.rest.map(renderRow)}
+                  </div>
+                ) : (
+                  order.rest.map(renderRow)
+                )}
               </>
             ) : (
               <div className="conversations__none">

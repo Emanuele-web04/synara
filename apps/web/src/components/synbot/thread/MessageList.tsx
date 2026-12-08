@@ -353,6 +353,7 @@ const Row = memo(function Row({
   onReact,
   onExpandImage,
   stopped,
+  close,
 }: {
   readonly row: BotThreadRow;
   readonly bot: Bot;
@@ -371,6 +372,8 @@ const Row = memo(function Row({
   readonly onExpandImage: (preview: ExpandedImagePreview) => void;
   /** A reply a stop cut off: a quiet "Stopped" under it. */
   readonly stopped: boolean;
+  /** Right under an "earlier messages" capsule or a hand-off: sits close to it. */
+  readonly close: boolean;
 }) {
   const { t } = useTranslation();
   const { settings } = useAppSettings();
@@ -474,7 +477,11 @@ const Row = memo(function Row({
         </div>
       );
     case "message": {
-      const spacing = row.groupStart ? "row row--group" : "row";
+      const spacing = row.groupStart
+        ? close
+          ? "row row--group row--close"
+          : "row row--group"
+        : "row";
       // Bubbles of one run join: the corners facing a neighbour of the run turn tight.
       const joined = {
         "data-joined-above": row.groupStart ? undefined : "",
@@ -559,6 +566,14 @@ const Row = memo(function Row({
   }
 });
 
+/** A bot's bubble right under an "earlier messages" capsule, a hand-off's "Message from" line
+ * (and its brief) or a report's replies: it belongs to that row, so it sits close under it. */
+function sitsClose(above: BotThreadRow | null, row: BotThreadRow): boolean {
+  if (row.kind !== "message" || row.message.role === "user" || above === null) return false;
+  if (above.kind === "earlier" || above.kind === "from") return true;
+  return above.kind === "card" && above.notice.kind === "synbot.report";
+}
+
 /** The replies a settled turn said before its last one: one quiet capsule on the bot's side,
  * "N earlier messages", that opens them in place with the shared disclosure motion. */
 function EarlierReplies({
@@ -578,7 +593,7 @@ function EarlierReplies({
       <div className="row row--group row--bot">
         <button
           type="button"
-          className="earlier__toggle text-ui-sm font-medium text-muted-foreground"
+          className="earlier__toggle text-ui-xs font-medium text-muted-foreground"
           aria-expanded={open}
           onClick={onToggle}
         >
@@ -783,6 +798,8 @@ export function MessageList({
           bannerTarget,
         )
       : null;
+  // The row drawn above the current one (hidden rows skipped), for `close`.
+  let previousShown: BotThreadRow | null = null;
   return (
     <>
       {banner}
@@ -807,6 +824,8 @@ export function MessageList({
         ) : null}
         {shownRows.flatMap((row) => {
           if (hidden(row.key)) return [];
+          const above = previousShown;
+          previousShown = row;
           const draw = (one: BotThreadRow) => {
             const messageId = one.kind === "message" ? one.message.id : null;
             return (
@@ -826,6 +845,7 @@ export function MessageList({
                 onReact={canReact ? onReact : null}
                 onExpandImage={slot.onExpandImage}
                 stopped={stoppedKeys.has(one.key)}
+                close={one === row && sitsClose(above, one)}
               />
             );
           };

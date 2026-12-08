@@ -357,7 +357,7 @@ function BotStep({
           />
         </div>
       </div>
-      <MascotPicker mascot={form.mascot} onChange={(mascot) => onChange({ mascot })} />
+      <MascotPicker mascot={form.mascot} onChange={(mascot) => onChange({ mascot })} large />
       {templates.length > 0 || crew.length > 1 ? (
         <div className="new-bot__templates" role="group" aria-label={t("synbotEditor:orStartFrom")}>
           <span className="new-bot__templates-label">{t("synbotEditor:orStartFrom")}</span>

@@ -8,6 +8,7 @@
   "remoteUnavailable": "{{host}} is not connected. Reconnect it to change its bots.",
   "myBots": "My bots",
   "needsYou": "Needs you",
+  "otherBots": "Other bots",
   "noBotsYet": "No bots yet. Create one, or start with a ready-made team of bots.",
   "createCrew": "Create a team of bots",
   "loading": "Loading bots…",

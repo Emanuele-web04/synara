@@ -366,6 +366,18 @@
   gap: var(--hb-gap-sm);
 }
 
+/* A hand-off's replies stay with it: the asked bot's reply under "→ Asked", and a bubble under
+   an "earlier messages" capsule, a brief or a reply (MessageList's `close`), sit as close as
+   bubbles of one run. Every row is wrapped (arrive), so this is a class, not a sibling rule. */
+.hb .report-reply.row--group,
+.hb .row--group.row--close {
+  padding-top: 4px;
+}
+/* The asked bot's face and name sit right on top of its bubble. */
+.hb .report-reply > .bot {
+  gap: var(--hb-gap-xs);
+}
+
 /* SynBot rows in Synara's own transcript (SynbotNoticeRow): the transcript sets the column, so
    rows take no inset of their own and bubbles keep a readable measure. */
 .hb.synbot-notice {
@@ -1575,8 +1587,8 @@
   display: inline-flex;
   align-items: center;
   gap: var(--hb-gap-xs);
-  padding: var(--hb-gap-xs) var(--hb-gap-sm) var(--hb-gap-xs) calc(var(--hb-gap) + 2px);
-  border: var(--hb-hairline) solid var(--hb-border-strong);
+  padding: 1px var(--hb-gap-sm) 1px var(--hb-gap);
+  border: var(--hb-hairline) solid var(--hb-border);
   border-radius: var(--hb-pill);
   background: none;
   cursor: pointer;

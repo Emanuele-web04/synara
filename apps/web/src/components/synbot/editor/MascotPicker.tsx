@@ -31,9 +31,12 @@ function tabStop<T extends string>(values: readonly T[], value: T, item: T, tabI
 export function MascotPicker({
   mascot,
   onChange,
+  large = false,
 }: {
   readonly mascot: BotMascot;
   readonly onChange: (mascot: BotMascot) => void;
+  /** The New bot step, where the look is the choice: bigger faces and colors, more room. */
+  readonly large?: boolean;
 }) {
   const { t } = useTranslation();
   const shapeItem = useRadioGroupKeyboardNav<BotMascotShape>({
@@ -47,7 +50,7 @@ export function MascotPicker({
     onValueChange: (color) => onChange({ ...mascot, color }),
   });
   return (
-    <div className="bot-sheet__pickers">
+    <div className={large ? "bot-sheet__pickers bot-sheet__pickers--large" : "bot-sheet__pickers"}>
       <div className="bot-sheet__row" role="radiogroup" aria-label={t("synbotEditor:shape")}>
         {PICKER_SHAPES.map((shape) => {
           const item = shapeItem(shape);
@@ -65,7 +68,7 @@ export function MascotPicker({
               onKeyDown={item.onKeyDown}
               onClick={() => onChange({ ...mascot, shape })}
             >
-              <MascotGlyph shape={shape} color={mascot.color} size={22} still />
+              <MascotGlyph shape={shape} color={mascot.color} size={large ? 30 : 22} still />
             </button>
           );
         })}

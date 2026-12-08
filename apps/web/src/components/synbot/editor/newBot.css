@@ -52,7 +52,7 @@
 }
 .hb .new-bot__title {
   margin: 0;
-  font-size: calc(var(--app-font-size-ui) + 9px);
+  font-size: calc(var(--app-font-size-ui) + 5px);
   font-weight: var(--hb-weight-semibold);
   line-height: 1.25;
   letter-spacing: -0.02em;
@@ -184,7 +184,7 @@
   outline: none;
 }
 .hb .new-bot__name {
-  font-size: calc(var(--app-font-size-ui) + 9px);
+  font-size: calc(var(--app-font-size-ui) + 5px);
   font-weight: var(--hb-weight-semibold);
   letter-spacing: -0.015em;
 }

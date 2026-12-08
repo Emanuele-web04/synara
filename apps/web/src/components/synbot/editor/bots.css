@@ -78,6 +78,25 @@
     inset: calc(-1 * var(--hb-gap) / 2);
   }
 }
+/* The New bot step's picker: the look is the choice there, so faces and colors are bigger. */
+.hb .bot-sheet__pickers--large {
+  gap: var(--hb-gap);
+}
+.hb .bot-sheet__pickers--large .bot-sheet__row {
+  gap: 10px;
+}
+.hb .bot-sheet__pickers--large .bot-sheet__swatch {
+  width: 40px;
+  height: 40px;
+}
+.hb .bot-sheet__pickers--large .bot-sheet__color {
+  width: 26px;
+  height: 26px;
+}
+.hb .bot-sheet__pickers--large .bot-sheet__swatch::before,
+.hb .bot-sheet__pickers--large .bot-sheet__color::before {
+  inset: -5px;
+}
 .hb .bot-sheet__swatch[aria-checked="true"],
 .hb .bot-sheet__color[aria-checked="true"] {
   box-shadow:
