@@ -49,7 +49,7 @@ export function ManagedAccountConnectDialog({
   const oauthSupported = request.capabilities.agent.oauth !== "unsupported";
   const apiKeySupported = request.capabilities.agent.apiKey !== "unsupported";
   const [scope] = useState(controlAccountScope);
-  const [method, setMethod] = useState(
+  const [method, setMethod] = useState<"oauth" | "apiKey">(
     request.method === "apiKey" && apiKeySupported ? "apiKey" : oauthSupported ? "oauth" : "apiKey",
   );
   const [apiKey, setApiKey] = useState("");
