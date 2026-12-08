@@ -441,13 +441,19 @@ function toProcessError(
   provider: OpenCodeCompatibleProvider,
   threadId: ThreadId,
   cause: unknown,
+  reason?: "startup-failed",
 ): ProviderAdapterProcessError {
   return new ProviderAdapterProcessError({
     provider,
     threadId,
     detail: OpenCodeRuntimeError.is(cause) ? cause.detail : openCodeRuntimeErrorDetail(cause),
+    ...(reason !== undefined ? { reason } : {}),
     cause,
   });
+}
+
+function isOpenCodeServerTeardownError(cause: unknown): cause is OpenCodeRuntimeError {
+  return OpenCodeRuntimeError.is(cause) && cause.operation === "stopOpenCodeServerProcess";
 }
 
 function asRuntimeItemId(value: string) {
@@ -1582,8 +1588,11 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
         });
       const toAdapterRequestError = (cause: OpenCodeRuntimeError) =>
         toRequestError(provider, cause);
-      const toAdapterProcessError = (threadId: ThreadId, cause: unknown) =>
-        toProcessError(provider, threadId, cause);
+      const toAdapterProcessError = (
+        threadId: ThreadId,
+        cause: unknown,
+        reason?: "startup-failed",
+      ) => toProcessError(provider, threadId, cause, reason);
       const ensureAdapterSessionContext = (threadId: ThreadId) =>
         ensureSessionContext(provider, sessions, threadId);
       const promptSubmissionInlineWaitMs =
@@ -4459,9 +4468,27 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
           const persistedHarnessPolicyDelivery = extractHarnessPolicyDelivery(input.resumeCursor);
           const existing = sessions.get(input.threadId);
           if (existing) {
+            // The previous session is being retired, not resumed: a cleanup that
+            // cannot prove its tree stopped must not wedge the new start behind an
+            // unprovable teardown. The pool entry is detached either way, so this
+            // attempt starts against a fresh server.
             yield* stopOpenCodeContextTree(
               existing,
               settleAllOpenCodeBackgroundTasks(existing, { status: "stopped" }),
+            ).pipe(
+              // The server-teardown wrapper funnels every teardown exception into
+              // one operation, so tolerate exactly that failure and re-propagate
+              // every other cause instead of collapsing it into a log line.
+              Effect.catchCause((cause) => {
+                const failure = Cause.squash(cause);
+                if (isOpenCodeServerTeardownError(failure)) {
+                  return Effect.logWarning(
+                    `${adapterConfig.displayName} could not prove the previous session stopped before restart`,
+                    { threadId: input.threadId, cause: failure.detail },
+                  );
+                }
+                return Effect.failCause(cause);
+              }),
             );
             sessions.delete(input.threadId);
           }
@@ -4493,6 +4520,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
             Scope.make(),
             (sessionScope) =>
               Effect.gen(function* () {
+                let acquiredSharedServer = false;
                 const startedExit = yield* Effect.exit(
                   Effect.gen(function* () {
                     const server = yield* openCodeRuntime.connectToOpenCodeServer({
@@ -4509,6 +4537,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                       ...(experimentalWebSockets ? { experimentalWebSockets: true } : {}),
                       ...(poolIsolationKey ? { poolIsolationKey } : {}),
                     });
+                    acquiredSharedServer = !server.external && poolIsolationKey === undefined;
                     const clientServerPassword = serverPasswordForOpenCodeClient(
                       server,
                       serverPassword,
@@ -4633,7 +4662,26 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                   }).pipe(Effect.provideService(Scope.Scope, sessionScope)),
                 );
                 if (Exit.isFailure(startedExit)) {
+                  if (Cause.hasInterruptsOnly(startedExit.cause)) {
+                    return yield* Effect.interrupt;
+                  }
                   const startError = Cause.squash(startedExit.cause);
+                  const stopped = yield* Effect.exit(Scope.close(sessionScope, Exit.void));
+                  if (Exit.isFailure(stopped)) {
+                    return yield* toAdapterProcessError(
+                      input.threadId,
+                      Cause.squash(stopped.cause),
+                    );
+                  }
+                  // The server scope can fail before the caller scope acquired
+                  // anything. An empty caller scope is not stop evidence.
+                  const startupTeardownError = startedExit.cause.reasons
+                    .filter(Cause.isDieReason)
+                    .map((reason) => reason.defect)
+                    .find(isOpenCodeServerTeardownError);
+                  if (startupTeardownError) {
+                    return yield* toAdapterProcessError(input.threadId, startupTeardownError);
+                  }
                   if (
                     resumedSessionId &&
                     OpenCodeRuntimeError.is(startError) &&
@@ -4641,7 +4689,17 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                   ) {
                     return yield* toAdapterRequestError(startError);
                   }
-                  return yield* toAdapterProcessError(input.threadId, startError);
+                  // Releasing a shared connection leaves its pool alive. It
+                  // cannot stand in for proof that an owned process stopped.
+                  return yield* toAdapterProcessError(
+                    input.threadId,
+                    startError,
+                    !acquiredSharedServer &&
+                      !Cause.hasDies(startedExit.cause) &&
+                      !isOpenCodeServerTeardownError(startError)
+                      ? "startup-failed"
+                      : undefined,
+                  );
                 }
 
                 const started = startedExit.value;

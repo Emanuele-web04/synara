@@ -122,6 +122,7 @@ interface PooledOpenCodeServer {
   readonly scope: Scope.Closeable;
   readonly closeOnRelease: boolean;
   refCount: number;
+  teardownFailure: Cause.Cause<never> | null;
   idleCloseFiber: Fiber.Fiber<void, never> | null;
   exitWatchFiber: Fiber.Fiber<void, never> | null;
 }
@@ -1352,6 +1353,18 @@ const makeOpenCodeRuntime = (options?: OpenCodeRuntimeLiveOptions) =>
       yield* cancelPooledServerIdleClose(pooledServer);
     });
 
+    const closePooledServerScope = (pooledServer: PooledOpenCodeServer) =>
+      Scope.close(pooledServer.scope, Exit.void).pipe(
+        Effect.tapCause((cause) =>
+          Effect.sync(() => {
+            pooledServer.teardownFailure = cause;
+          }),
+        ),
+        // A half-closed entry is never reusable. Retain its outcome on the
+        // entry so the caller's later release still sees a failed exit proof.
+        Effect.ensuring(detachPooledServer(pooledServer)),
+      );
+
     const closePooledServer = Effect.fn("closePooledServer")(function* (
       pooledServer: PooledOpenCodeServer,
     ) {
@@ -1365,8 +1378,7 @@ const makeOpenCodeRuntime = (options?: OpenCodeRuntimeLiveOptions) =>
         yield* Fiber.interrupt(exitWatchFiber).pipe(Effect.ignore);
       }
 
-      yield* Scope.close(pooledServer.scope, Exit.void);
-      yield* detachPooledServer(pooledServer);
+      yield* closePooledServerScope(pooledServer);
     });
 
     const schedulePooledServerIdleClose = Effect.fn("schedulePooledServerIdleClose")(function* (
@@ -1404,8 +1416,7 @@ const makeOpenCodeRuntime = (options?: OpenCodeRuntimeLiveOptions) =>
                 return;
               }
               pooledServer.exitWatchFiber = null;
-              yield* Scope.close(pooledServer.scope, Exit.void);
-              yield* detachPooledServer(pooledServer);
+              yield* closePooledServerScope(pooledServer);
             }),
           ),
         ),
@@ -1469,8 +1480,12 @@ const makeOpenCodeRuntime = (options?: OpenCodeRuntimeLiveOptions) =>
               );
 
               if (Exit.isFailure(startedExit)) {
-                yield* Scope.close(serverScope, Exit.void).pipe(Effect.ignore);
-                return yield* Effect.failCause(startedExit.cause);
+                const stopped = yield* Effect.exit(Scope.close(serverScope, Exit.void));
+                return yield* Effect.failCause(
+                  Exit.isFailure(stopped)
+                    ? Cause.combine(startedExit.cause, stopped.cause)
+                    : startedExit.cause,
+                );
               }
 
               const pooledServer: PooledOpenCodeServer = {
@@ -1479,6 +1494,7 @@ const makeOpenCodeRuntime = (options?: OpenCodeRuntimeLiveOptions) =>
                 scope: serverScope,
                 closeOnRelease: pooledInput.poolIsolationKey !== undefined,
                 refCount: 1,
+                teardownFailure: null,
                 idleCloseFiber: null,
                 exitWatchFiber: null,
               };
@@ -1494,6 +1510,9 @@ const makeOpenCodeRuntime = (options?: OpenCodeRuntimeLiveOptions) =>
       pooledServerMutex.withPermit(
         Effect.gen(function* () {
           if (pooledServers.get(pooledServer.key) !== pooledServer) {
+            if (pooledServer.teardownFailure !== null) {
+              return yield* Effect.failCause(pooledServer.teardownFailure);
+            }
             return;
           }
           pooledServer.refCount = Math.max(0, pooledServer.refCount - 1);
@@ -1511,7 +1530,16 @@ const makeOpenCodeRuntime = (options?: OpenCodeRuntimeLiveOptions) =>
       pooledServerMutex.withPermit(
         Effect.gen(function* () {
           for (const pooledServer of Array.from(pooledServers.values())) {
-            yield* closePooledServer(pooledServer);
+            // Shutdown must keep retiring the remaining entries even when one
+            // cannot prove its tree stopped.
+            yield* closePooledServer(pooledServer).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("OpenCode server pool entry closed without process-exit proof", {
+                  poolKey: pooledServer.key,
+                  cause: Cause.pretty(cause),
+                }),
+              ),
+            );
           }
         }),
       ),
