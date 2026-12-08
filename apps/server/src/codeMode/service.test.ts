@@ -15,7 +15,8 @@ import {
   type CodeModeHostDeps,
 } from "./hostFunctions.ts";
 import { CodeModeHostCallError } from "./errors.ts";
-import { CodeModeTerminalJobs } from "./terminalJob.ts";
+import { CodeModeRunStore } from "./runStore.ts";
+import { codeModeTerminalJobId, CodeModeTerminalJobs } from "./terminalJob.ts";
 import { makeCodeModeHostDeps } from "./hostDeps.ts";
 
 interface FakeFiles {
@@ -116,7 +117,11 @@ describe("code mode service", () => {
 
   const makeService = async (
     deps: FakeDeps,
-    reuse?: { readonly stateDir?: string; readonly workspace?: string },
+    reuse?: {
+      readonly stateDir?: string;
+      readonly workspace?: string;
+      readonly suspendMaxBytes?: number;
+    },
   ) => {
     const stateDir =
       reuse?.stateDir ?? (await fs.mkdtemp(path.join(os.tmpdir(), "synara-codemode-")));
@@ -128,6 +133,7 @@ describe("code mode service", () => {
       stateDir,
       hostDeps: deps.deps,
       resolveWorkspaceRoot: async () => workspace,
+      ...(reuse?.suspendMaxBytes !== undefined ? { suspendMaxBytes: reuse.suspendMaxBytes } : {}),
     });
     services.push(service);
     await service.initialize();
@@ -615,6 +621,57 @@ describe("code mode service", () => {
       timedOut: true,
     });
   }, 15_000);
+
+  it.each([false, true])(
+    "cancels a detached terminal job when the REPL snapshot could not be saved (legacy record: %s)",
+    async (legacy) => {
+      const deps = fakeDeps();
+      const first = await makeService(deps, { suspendMaxBytes: 1 });
+      const command = `"${process.execPath}" -e "setTimeout(() => {}, 30000)"`;
+      const started = await first.service.start({
+        code: `await terminal.run(${JSON.stringify(command)});`,
+      });
+      const request = await waitFor("terminal approval", async () => {
+        const run = await first.service.get(started.id);
+        return run.approvals.find((entry) => entry.status === "pending") ?? null;
+      });
+      await first.service.approve(started.id, request.requestId, "accept");
+      const pending = await waitFor("the detached terminal job", async () => {
+        const run = await first.service.get(started.id);
+        return run.pendingHostCall?.name === "terminal.run" ? run.pendingHostCall : null;
+      });
+      const jobId = codeModeTerminalJobId(started.id, pending.key);
+      const jobs = new CodeModeTerminalJobs(first.stateDir);
+      try {
+        await first.service.shutdown();
+        if (legacy) {
+          const store = new CodeModeRunStore(first.stateDir);
+          const record = await store.readRun(started.id);
+          if (!record) throw new Error("Expected a persisted Code Mode run");
+          await store.writeRun({ ...record, pendingHostCall: null });
+        }
+        const second = await makeService(deps, {
+          stateDir: first.stateDir,
+          workspace: first.workspace,
+        });
+        const interrupted = await second.service.get(started.id);
+        expect(interrupted.status).toBe("interrupted");
+        expect(interrupted.resumable).toBe(false);
+        expect(await jobs.read(jobId)).toMatchObject({ status: "running" });
+        expect(interrupted.pendingHostCall?.key ?? null).toBe(legacy ? null : pending.key);
+
+        expect((await second.service.cancel(started.id)).status).toBe("cancelled");
+        expect(await jobs.wait(jobId, AbortSignal.timeout(6_000))).toMatchObject({
+          status: "interrupted",
+          exitCode: null,
+        });
+      } finally {
+        await jobs.cancel(jobId);
+        await jobs.wait(jobId, AbortSignal.timeout(6_000));
+      }
+    },
+    20_000,
+  );
 
   it("cancels a live terminal job from a replacement backend", async () => {
     const { stateDir, workspace } = await makeService(fakeDeps());

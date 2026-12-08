@@ -356,7 +356,7 @@ export class CodeModeService {
         active.controller.abort(new CodeModeRunCancelledError());
         const state = this.states.get(runId);
         if (state && state.view.status !== "cancelled") {
-          await this.cancelTerminalJob(state.view);
+          await this.cancelTerminalJobs(state.view);
           await this.store.deleteSnapshot(runId);
           await this.finish(runId, {
             ...state.view,
@@ -380,18 +380,26 @@ export class CodeModeService {
         pendingHostCall: null,
         updatedAt: this.timestamp(),
       };
-      await this.cancelTerminalJob(record);
+      await this.cancelTerminalJobs(record);
       await this.store.deleteSnapshot(runId);
       await this.finish(runId, cancelled);
       return this.toView(cancelled);
     });
   }
 
-  private async cancelTerminalJob(record: PersistedCodeModeRun): Promise<void> {
+  private async cancelTerminalJobs(record: PersistedCodeModeRun): Promise<void> {
+    const keys = new Set(
+      record.approvals
+        .filter((request) => request.name === "terminal.run" && request.status === "accepted")
+        .map((request) => request.key),
+    );
     const pending = record.pendingHostCall;
     if (pending?.name === "terminal.run") {
-      await this.terminal.cancel(codeModeTerminalJobId(record.id, pending.key));
+      keys.add(pending.key);
     }
+    await Promise.all(
+      [...keys].map((key) => this.terminal.cancel(codeModeTerminalJobId(record.id, key))),
+    );
   }
 
   /** Registers one event subscription and returns its cleanup. */
@@ -524,7 +532,12 @@ export class CodeModeService {
               logs: [...state.logs],
               status: "interrupted",
               updatedAt: this.timestamp(),
-              pendingHostCall: null,
+              // A detached job can outlive an interpreter with no saved
+              // snapshot. Its call key is needed to cancel it after restart.
+              pendingHostCall:
+                state.view.pendingHostCall?.name === "terminal.run"
+                  ? state.view.pendingHostCall
+                  : null,
             };
             state.view = interrupted;
             await this.store.writeRun(interrupted);
