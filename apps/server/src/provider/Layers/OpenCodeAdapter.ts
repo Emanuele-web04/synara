@@ -4481,7 +4481,13 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
               // every other cause instead of collapsing it into a log line.
               Effect.catchCause((cause) => {
                 const failure = Cause.squash(cause);
-                if (isOpenCodeServerTeardownError(failure)) {
+                if (
+                  isOpenCodeServerTeardownError(failure) &&
+                  cause.reasons.every(
+                    (reason) =>
+                      Cause.isDieReason(reason) && isOpenCodeServerTeardownError(reason.defect),
+                  )
+                ) {
                   return Effect.logWarning(
                     `${adapterConfig.displayName} could not prove the previous session stopped before restart`,
                     { threadId: input.threadId, cause: failure.detail },

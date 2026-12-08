@@ -2655,8 +2655,11 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     expect(runtime.connectCalls).toHaveLength(2);
   });
 
-  it("propagates a defect thrown while retiring the previous session", async () => {
-    const runtime = createMockOpenCodeRuntime({ scopeCloseDefect: true });
+  it.each([
+    { circumstance: "on its own", scopeCloseFailure: false },
+    { circumstance: "combined with an unproven teardown", scopeCloseFailure: true },
+  ])("propagates an unrelated retirement defect $circumstance", async ({ scopeCloseFailure }) => {
+    const runtime = createMockOpenCodeRuntime({ scopeCloseDefect: true, scopeCloseFailure });
     const threadId = asThreadId("thread-restart-defect");
 
     await Effect.runPromise(
@@ -2667,6 +2670,19 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         // log line and let the restart proceed as if cleanup had succeeded.
         const restartExit = yield* Effect.exit(startFullAccess(adapter, threadId));
         expect(Exit.isFailure(restartExit)).toBe(true);
+        if (Exit.isFailure(restartExit)) {
+          const defects = restartExit.cause.reasons
+            .filter(Cause.isDieReason)
+            .map((reason) => reason.defect);
+          expect(defects).toContainEqual(
+            expect.objectContaining({ message: "scope close defect" }),
+          );
+          if (scopeCloseFailure) {
+            expect(defects).toContainEqual(
+              expect.objectContaining({ operation: "stopOpenCodeServerProcess" }),
+            );
+          }
+        }
       }).pipe(Effect.provide(makeAdapterTestLayer({ runtime: runtime.runtime }))),
     );
 
