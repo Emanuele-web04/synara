@@ -335,6 +335,8 @@ provider feature is supported through Synara.
 
 ## Connect a provider
 
+Managing provider accounts and opening their sign-in terminals requires a host owner session.
+
 1. **Install the official runtime.** Use the provider's official installation instructions.
 2. **Open Settings → Providers.** Confirm that the provider is detected and enabled, then select
    its account and choose **Sign in**. Synara starts the provider's authentication flow in the

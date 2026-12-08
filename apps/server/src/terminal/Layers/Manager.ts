@@ -989,9 +989,12 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
       // Reconnect preserves a finished login; it must never start another login.
       if (existing.providerAuthInstanceId) {
         if (existing.process) {
+          this.resetOutputAckTracking(existing);
           existing.cols = input.cols ?? existing.cols;
           existing.rows = input.rows ?? existing.rows;
           existing.process.resize(existing.cols, existing.rows);
+          existing.modeReplayTracker?.resize(existing.cols, existing.rows);
+          this.flushOutputBuffer(existing);
         }
         return this.snapshot(existing);
       }

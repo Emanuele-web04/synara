@@ -363,10 +363,15 @@ describe("TerminalManager", () => {
       const resumed = await manager.open(authInput, { allowProviderAuthentication: true });
       expect(resumed.history).toContain("synthetic authentication output");
       expect(ptyAdapter.processes).toHaveLength(2);
+      ptyAdapter.processes[0]!.emitData("synthetic teardown output\n");
       await manager.dispose();
       expect(ownerEvents).toEqual(
         expect.arrayContaining([
-          expect.objectContaining({ threadId: authThread, type: "output" }),
+          expect.objectContaining({
+            threadId: authThread,
+            type: "output",
+            data: "synthetic teardown output\n",
+          }),
           expect.objectContaining({ threadId: shellThread, type: "output" }),
         ]),
       );
