@@ -128,6 +128,7 @@ export function useProviderAccountSignIn(
     account: ProviderSignInAccount,
     managed?: ManagedAccountConnectRequest,
   ) => Promise<boolean>;
+  startManagedSignIn: (request: ManagedAccountConnectRequest) => boolean;
   startingSignIn: boolean;
   signInDialog: ReactNode;
 } {
@@ -148,15 +149,17 @@ export function useProviderAccountSignIn(
       mountedRef.current = false;
     };
   }, []);
+  const startManagedSignIn = (request: ManagedAccountConnectRequest) => {
+    if (signInPendingRef.current || !mountedRef.current) return false;
+    setManagedSignIn(request);
+    return true;
+  };
   const startSignIn = async (
     account: ProviderSignInAccount,
     managed?: ManagedAccountConnectRequest,
   ) => {
     if (signInPendingRef.current) return false;
-    if (managed) {
-      if (mountedRef.current) setManagedSignIn(managed);
-      return mountedRef.current;
-    }
+    if (managed) return startManagedSignIn(managed);
     signInPendingRef.current = true;
     setStartingSignIn(true);
     // `.finally` instead of try/finally: React Compiler skips hooks that use it.
@@ -207,5 +210,5 @@ export function useProviderAccountSignIn(
     </Suspense>
   ) : null;
 
-  return { startSignIn, startingSignIn, signInDialog };
+  return { startSignIn, startManagedSignIn, startingSignIn, signInDialog };
 }

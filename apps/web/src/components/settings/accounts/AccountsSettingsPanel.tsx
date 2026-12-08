@@ -153,9 +153,7 @@ export function AccountsSettingsPanel({
           provider={config.provider}
           providerStatusByInstance={statusByInstance}
           usageByInstance={usageByInstance}
-          managedAccounts={managedAccounts?.providers?.find(
-            (entry) => entry.provider === config.provider,
-          )}
+          managedProviders={managedAccounts?.providers}
           settings={settings}
           updateSettings={updateSettings}
           updateSettingsAndWait={updateSettingsAndWait}

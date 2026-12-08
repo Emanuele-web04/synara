@@ -112,7 +112,7 @@ export function ProviderAccountsList(props: {
   providerStatusByInstance: ReadonlyMap<string, ServerProviderStatus>;
   /** Usage snapshots by account, fetched once for the whole Accounts page. */
   usageByInstance: ReadonlyMap<string, ServerProviderUsageSnapshot>;
-  managedAccounts?: ProviderAccountsSnapshot["providers"][number] | undefined;
+  managedProviders?: ProviderAccountsSnapshot["providers"] | undefined;
   settings: AppSettings;
   updateSettings: (patch: Partial<AppSettings>) => void;
   updateSettingsAndWait: (patch: Partial<AppSettings>) => Promise<void>;
@@ -124,7 +124,8 @@ export function ProviderAccountsList(props: {
   const provider = props.provider;
   const providerLabel = PROVIDER_DISPLAY_NAMES[provider];
   const allAccounts = getProviderInstanceOptions(props.settings);
-  const hiddenAccounts = props.managedAccounts?.hiddenAccounts ?? [];
+  const managedAccounts = props.managedProviders?.find((entry) => entry.provider === provider);
+  const hiddenAccounts = managedAccounts?.hiddenAccounts ?? [];
   const hiddenInstanceIds = new Set(hiddenAccounts.map((account) => account.instanceId));
   // Default first, then the provider's other accounts by name.
   const accounts = allAccounts.filter(
@@ -163,10 +164,26 @@ export function ProviderAccountsList(props: {
         description: error.message,
       }),
   });
-  const { startSignIn, startingSignIn, signInDialog } = useProviderAccountSignIn(
-    props.updateSettingsAndWait,
-  );
+  const { startSignIn, startManagedSignIn, startingSignIn, signInDialog } =
+    useProviderAccountSignIn(props.updateSettingsAndWait);
   const updateInstance = providerInstanceUpdater(props.settings, props.updateSettings);
+  const managedSignInFor = (selectedProvider: ProviderKind) => {
+    const selected = props.managedProviders?.find((entry) => entry.provider === selectedProvider);
+    if (
+      !selected ||
+      (selected.capabilities.agent.oauth === "unsupported" &&
+        selected.capabilities.agent.apiKey === "unsupported")
+    ) {
+      return undefined;
+    }
+    return () =>
+      startManagedSignIn({
+        provider: selected.provider,
+        label: PROVIDER_DISPLAY_NAMES[selected.provider],
+        capabilities: selected.capabilities,
+        method: undefined,
+      });
+  };
 
   const updateInstances = (next: Record<string, ProviderInstanceConfig>) => {
     props.updateSettings({ providerInstances: next as ProviderInstanceConfigMap });
@@ -247,7 +264,7 @@ export function ProviderAccountsList(props: {
   const renderListRow = (account: ProviderInstanceOption) => {
     const instanceId = String(account.instanceId);
     const isManaged = Boolean(props.settings.providerInstances[instanceId]?.managedAccount);
-    const managedSignIn = managedAccountSignInRequest(account, props.managedAccounts);
+    const managedSignIn = managedAccountSignInRequest(account, managedAccounts);
     const liveStatus = props.providerStatusByInstance.get(instanceId);
     const usageSnapshot = props.usageByInstance.get(instanceId);
     const status = providerAccountStatusSummary(
@@ -259,8 +276,8 @@ export function ProviderAccountsList(props: {
       usageSnapshot && (usageSnapshot.status ?? "ok") === "ok" ? usageSnapshot.planName : undefined;
     const needsSignIn = isManaged
       ? managedSignIn !== undefined &&
-        props.managedAccounts?.accounts.find((entry) => entry.instanceId === instanceId)?.agent
-          ?.state !== "connected"
+        managedAccounts?.accounts.find((entry) => entry.instanceId === instanceId)?.agent?.state !==
+          "connected"
       : providerAccountNeedsSignIn({ status: liveStatus, enabled: account.enabled });
     return (
       <div
@@ -410,6 +427,7 @@ export function ProviderAccountsList(props: {
         }
         configFieldsFor={providerAccountIdentityFields}
         onAdd={addAccount}
+        managedSignInFor={managedSignInFor}
       />
     </SettingsSectionShell>
   );

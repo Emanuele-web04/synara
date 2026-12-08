@@ -56,6 +56,7 @@ export function AddProviderAccountDialog(props: {
   existingIds: ReadonlySet<string>;
   configFieldsFor: (provider: ProviderKind) => ReadonlyArray<AddProviderAccountConfigField>;
   onAdd: (input: AddProviderAccountInput) => void;
+  managedSignInFor: (provider: ProviderKind) => (() => boolean) | undefined;
 }) {
   const { t } = useTranslation();
 
@@ -87,6 +88,7 @@ export function AddProviderAccountDialog(props: {
   const instanceId = idOverride ?? deriveProviderAccountId(provider, label);
   const idError = validateProviderAccountId(instanceId, props.existingIds);
   const configFields = props.configFieldsFor(provider);
+  const startManagedSignIn = props.managedSignInFor(provider);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -142,6 +144,18 @@ export function AddProviderAccountDialog(props: {
                 ))}
               </SettingsSelectControl>
             </div>
+            {startManagedSignIn ? (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => {
+                  if (startManagedSignIn()) props.onOpenChange(false);
+                }}
+              >
+                {t("Managed sign-in")}
+              </Button>
+            ) : null}
             <label className="block space-y-1">
               <span className={dialogFieldLabelClassName}>
                 {t("chat:pinned_renamePlaceholder")}

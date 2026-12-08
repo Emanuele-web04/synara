@@ -31,6 +31,7 @@ const harness = vi.hoisted(() => ({
       beginConnect:
         vi.fn<(input: ProviderAccountsBeginConnectInput) => Promise<{ operationId: string }>>(),
       getConnectStatus: vi.fn<() => Promise<ProviderAccountsConnectStatus>>(),
+      cancelConnect: vi.fn(async () => {}),
       getThreadBinding: vi.fn(),
       rebindThread: vi.fn(async (_input: ProviderAccountsRebindThreadInput) => {}),
       setActive: vi.fn(async () => {}),
@@ -157,6 +158,7 @@ beforeEach(() => {
   harness.api.providerAccounts.hide.mockReset().mockResolvedValue(undefined);
   harness.api.providerAccounts.beginConnect.mockReset();
   harness.api.providerAccounts.getConnectStatus.mockReset();
+  harness.api.providerAccounts.cancelConnect.mockReset().mockResolvedValue(undefined);
   harness.api.providerAccounts.getThreadBinding.mockReset();
   harness.api.providerAccounts.rebindThread.mockClear();
   harness.api.providerAccounts.setActive.mockClear();
@@ -288,6 +290,119 @@ function managedSettings(hidden: boolean): Partial<AppSettings> {
     },
   };
 }
+
+function availableForFirstManagedAccount() {
+  const shown = managedSnapshot(false);
+  return {
+    providers: shown.providers.map((provider) => ({ ...provider, accounts: [] })),
+  };
+}
+
+it("starts first managed sign-in from Add account without changing the selected default", async () => {
+  let accountCreated = false;
+  harness.api.providerAccounts.getSnapshot.mockImplementation(async () =>
+    accountCreated ? managedSnapshot(false) : availableForFirstManagedAccount(),
+  );
+  harness.api.providerAccounts.beginConnect.mockResolvedValue({ operationId: "test-first-add" });
+  harness.api.providerAccounts.getConnectStatus.mockImplementation(async () => {
+    accountCreated = true;
+    return {
+      operationId: "test-first-add",
+      state: "succeeded",
+      provider: "codex",
+      surface: "agent",
+      ordinal: 2,
+    };
+  });
+  const { props: panelProps, updateSettings } = accountProps({
+    defaultProviderInstanceId: "codex_work",
+  });
+  const rendered = await render(<AccountsHarness {...panelProps} />);
+
+  await page.getByRole("button", { name: "Add account", exact: true }).first().click();
+  const add = page.getByRole("dialog", { name: "Add account" });
+  await add.getByRole("button", { name: "Managed sign-in", exact: true }).click();
+  const managed = page.getByRole("dialog", { name: "Codex", exact: true });
+  await managed.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect.element(managed.getByText("Signed in successfully.")).toBeVisible();
+  await managed.getByRole("button", { name: "Done" }).click();
+  await rendered.rerender(
+    <AccountsHarness
+      {...panelProps}
+      settings={{ ...panelProps.settings, ...managedSettings(false) }}
+    />,
+  );
+  await expect
+    .element(
+      page
+        .getByRole("list", { name: "Codex accounts" })
+        .getByRole("button", { name: "Select Team account" }),
+    )
+    .toBeVisible();
+  expect(harness.api.providerAccounts.beginConnect).toHaveBeenCalledExactlyOnceWith({
+    kind: "agent-oauth",
+    provider: "codex",
+  });
+  expect(harness.api.providerAccounts.setActive).not.toHaveBeenCalled();
+  expect(updateSettings).not.toHaveBeenCalled();
+  expect(panelProps.updateSettingsAndWait).not.toHaveBeenCalled();
+});
+
+it.each(["unsupported", "paired"] as const)(
+  "keeps custom Add usable without a managed action for %s sessions",
+  async (kind) => {
+    const shown = availableForFirstManagedAccount();
+    const supported = shown.providers[0]!;
+    const managed = {
+      ...supported,
+      capabilities: {
+        ...supported.capabilities,
+        agent: { apiKey: "unsupported" as const, oauth: "unsupported" as const },
+      },
+    };
+    if (kind === "paired") {
+      harness.api.providerAccounts.getSnapshot.mockRejectedValue(
+        new Error("Only the owner can add accounts"),
+      );
+    } else {
+      harness.api.providerAccounts.getSnapshot.mockResolvedValue({ providers: [managed] });
+    }
+    const { props: panelProps } = accountProps();
+    await render(<AccountsHarness {...panelProps} />);
+    await page.getByRole("button", { name: "Add account", exact: true }).first().click();
+    const add = page.getByRole("dialog", { name: "Add account" });
+    await expect
+      .element(add.getByRole("button", { name: "Managed sign-in" }))
+      .not.toBeInTheDocument();
+    await expect.element(add.getByRole("textbox", { name: "Account ID" })).toBeVisible();
+    expect(harness.api.providerAccounts.beginConnect).not.toHaveBeenCalled();
+  },
+);
+
+it("cancels the pending first managed sign-in without writing account preferences", async () => {
+  harness.api.providerAccounts.getSnapshot.mockResolvedValue(availableForFirstManagedAccount());
+  harness.api.providerAccounts.beginConnect.mockResolvedValue({ operationId: "test-cancel" });
+  harness.api.providerAccounts.getConnectStatus.mockResolvedValue({
+    operationId: "test-cancel",
+    state: "waiting-for-user",
+    provider: "codex",
+    surface: "agent",
+  });
+  const { props: panelProps, updateSettings } = accountProps();
+  await render(<AccountsHarness {...panelProps} />);
+  await page.getByRole("button", { name: "Add account", exact: true }).first().click();
+  const add = page.getByRole("dialog", { name: "Add account" });
+  await add.getByRole("button", { name: "Managed sign-in" }).click();
+  const managed = page.getByRole("dialog", { name: "Codex", exact: true });
+  await managed.getByRole("button", { name: "Sign in", exact: true }).click();
+  await managed.getByRole("button", { name: "Cancel sign-in" }).click();
+  await expect.element(managed).not.toBeInTheDocument();
+  expect(harness.api.providerAccounts.cancelConnect).toHaveBeenCalledExactlyOnceWith({
+    operationId: "test-cancel",
+  });
+  expect(harness.api.providerAccounts.setActive).not.toHaveBeenCalled();
+  expect(updateSettings).not.toHaveBeenCalled();
+});
 
 it("restores the managed account in the named list without changing the saved default", async () => {
   let hidden = true;
@@ -548,12 +663,14 @@ it("leaves Artifacts to the default Claude account and keeps another account's b
 });
 
 it("adds an account from a dialog that derives its id from the label", async () => {
+  harness.api.providerAccounts.getSnapshot.mockResolvedValue(availableForFirstManagedAccount());
   const { props: panelProps, updateSettings } = accountProps();
   await render(<AccountsHarness {...panelProps} />);
 
   await page.getByRole("button", { name: "Add account", exact: true }).first().click();
   const dialog = page.getByRole("dialog", { name: "Add account" });
   await expect.element(dialog).toBeVisible();
+  await expect.element(dialog.getByRole("button", { name: "Managed sign-in" })).toBeVisible();
 
   // An id that is already taken is refused when submitting.
   await dialog.getByRole("textbox", { name: "Label" }).fill("Work");

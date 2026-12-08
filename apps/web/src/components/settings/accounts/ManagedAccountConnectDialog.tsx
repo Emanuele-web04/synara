@@ -5,7 +5,7 @@ import type {
   SupportedAccountProvider,
 } from "@synara/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useId, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "~/components/ui/button";
 import {
@@ -26,14 +26,15 @@ import { providerAccountsQueryKeys } from "~/lib/providerAccountsReactQuery";
 import { serverQueryKeys } from "~/lib/serverReactQuery";
 import { ensureNativeApi } from "~/nativeApi";
 
-export interface ManagedAccountConnectRequest {
+export type ManagedAccountConnectRequest = {
   readonly provider: SupportedAccountProvider;
-  readonly ordinal: AccountOrdinal;
-  readonly instanceId: ProviderInstanceId;
   readonly label: string;
   readonly capabilities: ProviderAccountCapabilities;
   readonly method: "oauth" | "apiKey" | undefined;
-}
+} & (
+  | { readonly ordinal: AccountOrdinal; readonly instanceId: ProviderInstanceId }
+  | { readonly ordinal?: undefined; readonly instanceId?: undefined }
+);
 
 export function ManagedAccountConnectDialog({
   request,
@@ -56,6 +57,13 @@ export function ManagedAccountConnectDialog({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const statusQuery = useQuery({
     queryKey: [...providerAccountsQueryKeys.all, "connect-status", operationId],
     queryFn: () =>
@@ -90,31 +98,46 @@ export function ManagedAccountConnectDialog({
     const api = ensureNativeApi().providerAccounts;
     try {
       const snapshot = await api.getSnapshot();
-      const stillCurrent = snapshot.providers
-        .find((entry) => entry.provider === request.provider)
-        ?.accounts.some(
+      if (!mounted.current) return;
+      const provider = snapshot.providers.find((entry) => entry.provider === request.provider);
+      const supported =
+        provider !== undefined && provider.capabilities.agent[method] !== "unsupported";
+      const stillCurrent =
+        request.ordinal === undefined ||
+        provider?.accounts.some(
           (account) =>
             account.ordinal === request.ordinal && account.instanceId === request.instanceId,
         );
-      if (!stillCurrent || scope !== controlAccountScope()) {
+      if (!supported || !stillCurrent || scope !== controlAccountScope()) {
         throw new Error(t("The account changed. Refresh before signing in."));
       }
+      const identity = {
+        provider: request.provider,
+        ...(request.ordinal === undefined ? {} : { ordinal: request.ordinal }),
+      };
       const result = await api.beginConnect(
         method === "oauth"
-          ? { kind: "agent-oauth", provider: request.provider, ordinal: request.ordinal }
+          ? { kind: "agent-oauth", ...identity }
           : {
               kind: "agent-api-key",
-              provider: request.provider,
-              ordinal: request.ordinal,
+              ...identity,
               apiKey: providedKey,
             },
       );
+      if (!mounted.current) {
+        if (scope === controlAccountScope()) {
+          await api.cancelConnect({ operationId: result.operationId });
+        }
+        return;
+      }
       setOperationId(result.operationId);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("settings:unableToStartSignIn"));
+      if (mounted.current) {
+        setError(cause instanceof Error ? cause.message : t("settings:unableToStartSignIn"));
+      }
     } finally {
       busyRef.current = false;
-      setBusy(false);
+      if (mounted.current) setBusy(false);
     }
   };
 
@@ -145,7 +168,9 @@ export function ManagedAccountConnectDialog({
         <DialogHeader>
           <DialogTitle>{request.label}</DialogTitle>
           <DialogDescription>
-            {t("Sign in to this account. Existing chats keep their assigned login.")}
+            {request.ordinal === undefined
+              ? t("Sign in to add a managed account. Existing chats keep their assigned login.")
+              : t("Sign in to this account. Existing chats keep their assigned login.")}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
