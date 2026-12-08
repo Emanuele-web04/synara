@@ -50,6 +50,7 @@ import {
   type SynaraHarnessPolicyDeliveryState,
   takeSynaraHarnessPolicyForProviderSession,
 } from "../../agentGateway/harnessPolicy.ts";
+import { RUN_CODE_TOOL_NAME } from "../../agentGateway/codeModeTool.ts";
 import {
   callAgentGatewayMcpTool,
   listAgentGatewayMcpTools,
@@ -60,6 +61,7 @@ import {
   type AgentGatewayMcpConnection,
 } from "../../agentGateway/Services/AgentGatewayCredentials.ts";
 import { SYNARA_COMPUTER_TOOL_NAMES } from "../../agentGateway/computerToolPermission.ts";
+import { CALL_TOOL_TOOL_NAME, FIND_TOOLS_TOOL_NAME } from "../../agentGateway/toolFallback.ts";
 import {
   acquireAgentGatewaySessionLease,
   cancelAgentGatewayTurn,
@@ -651,6 +653,34 @@ export function piInstalledGatewayToolNames(freshNames: Iterable<string>): Set<s
   return installed;
 }
 
+async function canFindPiGatewayTool(input: {
+  readonly connection: AgentGatewayMcpConnection;
+  readonly name: string;
+  readonly fetch?: AgentGatewayMcpFetch;
+  readonly signal?: AbortSignal;
+}): Promise<boolean> {
+  const result = piGatewayToolResult(
+    await callAgentGatewayMcpTool({
+      ...input,
+      name: FIND_TOOLS_TOOL_NAME,
+      arguments: { query: input.name },
+    }),
+  );
+  const text = result.content.find((entry) => entry.type === "text")?.text;
+  if (text === undefined) return false;
+  let reply: unknown;
+  try {
+    reply = JSON.parse(text);
+  } catch {
+    return false;
+  }
+  return (
+    isRecord(reply) &&
+    Array.isArray(reply.tools) &&
+    reply.tools.some((tool) => isRecord(tool) && tool.name === input.name)
+  );
+}
+
 /**
  * Project the canonical MCP catalog into Pi's native custom-tool API. Tool
  * schemas and execution both remain owned by the gateway; Pi only adapts the
@@ -661,25 +691,39 @@ export async function buildPiAgentGatewayCustomTools(input: {
   readonly defineTool: (tool: ToolDefinition) => ToolDefinition;
   readonly enableComputerControl?: boolean;
   readonly fetch?: AgentGatewayMcpFetch;
+  readonly signal?: AbortSignal;
 }): Promise<ReadonlyArray<ToolDefinition>> {
-  const tools = await listAgentGatewayMcpTools({
+  const gateway = {
     connection: input.connection,
     ...(input.fetch === undefined ? {} : { fetch: input.fetch }),
-  });
+    ...(input.signal === undefined ? {} : { signal: input.signal }),
+  };
+  const tools = await listAgentGatewayMcpTools(gateway);
   if (tools.length === 0) {
     throw new Error("Synara MCP returned an empty tool catalog.");
   }
   const catalog = new Map(tools.map((tool) => [tool.name, tool]));
   if (input.enableComputerControl === true) {
-    // These are always advertised by the shared Computer catalog. Check the
-    // negotiated definitions before compatibility forwarders fill hidden names;
-    // a help-only catalog must not masquerade as observation and action support.
-    const missing = [
+    // Verify observation and action support before compatibility forwarders
+    // fill hidden names. Code Mode makes the same operations discoverable
+    // under the current credential while keeping the native Pi catalog small.
+    let missing = [
       "computer_get_state",
       "computer_click",
       "computer_press_key",
       "computer_run",
     ].filter((name) => !catalog.has(name));
+    if (
+      missing.length > 0 &&
+      [RUN_CODE_TOOL_NAME, FIND_TOOLS_TOOL_NAME, CALL_TOOL_TOOL_NAME].every((name) =>
+        catalog.has(name),
+      )
+    ) {
+      const discovered = await Promise.all(
+        missing.map((name) => canFindPiGatewayTool({ ...gateway, name })),
+      );
+      missing = missing.filter((_, index) => !discovered[index]);
+    }
     if (missing.length > 0) {
       throw new Error(
         `Synara MCP catalog is missing required Computer tools: ${missing.join(", ")}.`,
@@ -3471,11 +3515,12 @@ const makePiAdapter = (options?: PiAdapterLiveOptions) =>
           ? yield* releaseAgentGatewaySessionLeaseOnInterrupt(
               agentGatewaySessionLease,
               Effect.tryPromise({
-                try: () =>
+                try: (signal) =>
                   buildPiAgentGatewayCustomTools({
                     connection: agentGatewayConnection,
                     defineTool: (tool) => piSdk.defineTool(tool),
                     enableComputerControl: input.enableComputerControl === true,
+                    signal,
                     ...(options?.agentGatewayFetch === undefined
                       ? {}
                       : { fetch: options.agentGatewayFetch }),

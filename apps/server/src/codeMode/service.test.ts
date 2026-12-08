@@ -143,6 +143,28 @@ describe("code mode service", () => {
     }
   });
 
+  it("rejects new programs that exceed the UTF-8 byte budget", async () => {
+    const { service } = await makeService(fakeDeps());
+    const prefix = "/*";
+    const suffix = "*/\nreturn 1;";
+    const maxBytes = service.catalog().programMaxBytes;
+    const smallEnough =
+      prefix + "é".repeat(Math.floor((maxBytes - prefix.length - suffix.length) / 2));
+    const allowed =
+      smallEnough + "a".repeat(maxBytes - Buffer.byteLength(smallEnough + suffix)) + suffix;
+    const oversized = prefix + "é" + allowed.slice(prefix.length);
+
+    expect(Buffer.byteLength(allowed)).toBe(maxBytes);
+    expect(oversized.length).toBeLessThan(maxBytes);
+    const request = { clientRunId: "byte-limited-run", code: oversized };
+    await expect(service.start(request)).rejects.toThrow(/program.*bytes/i);
+    expect(await service.list(1)).toEqual([]);
+
+    const allowedRequest = { ...request, code: allowed };
+    const started = await service.start(allowedRequest);
+    expect((await service.start(allowedRequest)).id).toBe(started.id);
+  });
+
   it("runs a program to completion, streaming console logs and a structured value", async () => {
     const deps = fakeDeps();
     const { service } = await makeService(deps);
@@ -450,13 +472,20 @@ describe("code mode service", () => {
     ).rejects.toThrow(/not watching code-mode events/);
     expect(deps.files["guarded.txt"]).toBeUndefined();
 
-    service.beginWatching(7);
+    const stopOlderStream = service.beginWatching(7);
+    const stopCurrentStream = service.beginWatching(7);
+    stopOlderStream();
+    stopOlderStream();
     const accepted = await service.approve(started.id, request.requestId, "accept", {
       clientId: 7,
     });
     expect(accepted.approvals.find((entry) => entry.requestId === request.requestId)?.status).toBe(
       "accepted",
     );
+    stopCurrentStream();
+    await expect(
+      service.approve(started.id, request.requestId, "accept", { clientId: 7 }),
+    ).rejects.toThrow(/not watching code-mode events/);
   });
 
   it("refuses a decision taken in another conversation", async () => {

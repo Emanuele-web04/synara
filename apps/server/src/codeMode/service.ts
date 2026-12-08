@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import {
   CODEMODE_LOG_MAX_ENTRIES,
   CODEMODE_LOG_TEXT_MAX_LENGTH,
+  CODEMODE_PROGRAM_MAX_BYTES,
   CODEMODE_RESUME_MAX_BYTES,
   type CodeModeApprovalDecision,
   type CodeModeApprovalRequest,
@@ -129,7 +130,7 @@ export class CodeModeService {
    * card cannot answer it, which is the code-mode form of a Computer approval
    * belonging to the thread that showed it.
    */
-  private readonly approvers = new Set<number>();
+  private readonly approvalSubscriptions = new Map<number, Set<symbol>>();
   /**
    * Background record writes. Host-call progress is written without blocking the
    * run, and a graceful stop waits for these so a shrunken shutdown never races
@@ -181,7 +182,7 @@ export class CodeModeService {
   catalog() {
     return {
       hostFunctions: CODE_MODE_HOST_FUNCTIONS,
-      programMaxBytes: 200_000,
+      programMaxBytes: CODEMODE_PROGRAM_MAX_BYTES,
       logMaxEntries: DEFAULT_LOG_LIMIT,
     };
   }
@@ -242,6 +243,9 @@ export class CodeModeService {
       };
       const existing = this.states.get(id)?.view ?? (await this.store.readRun(id));
       if (existing) return sameStart(existing);
+      if (Buffer.byteLength(input.code, "utf8") > CODEMODE_PROGRAM_MAX_BYTES) {
+        throw new CodeModeRunStateError(`The program exceeds ${CODEMODE_PROGRAM_MAX_BYTES} bytes.`);
+      }
       const workspaceRoot = await this.options.resolveWorkspaceRoot(input.workingDirectory ?? null);
       const createdAt = this.timestamp();
       const record: PersistedCodeModeRun = {
@@ -390,13 +394,17 @@ export class CodeModeService {
     }
   }
 
-  /** Marks a client as watching code-mode events, so its decisions are accepted. */
-  beginWatching(clientId: number): void {
-    this.approvers.add(clientId);
-  }
-
-  endWatching(clientId: number): void {
-    this.approvers.delete(clientId);
+  /** Registers one event subscription and returns its cleanup. */
+  beginWatching(clientId: number): () => void {
+    const subscriptions = this.approvalSubscriptions.get(clientId) ?? new Set<symbol>();
+    const subscription = Symbol();
+    subscriptions.add(subscription);
+    this.approvalSubscriptions.set(clientId, subscriptions);
+    return () => {
+      if (subscriptions.delete(subscription) && subscriptions.size === 0) {
+        this.approvalSubscriptions.delete(clientId);
+      }
+    };
   }
 
   /**
@@ -427,7 +435,7 @@ export class CodeModeService {
           "That run was started in another conversation; only that conversation can answer it.",
         );
       }
-      if (caller?.clientId !== undefined && !this.approvers.has(caller.clientId)) {
+      if (caller?.clientId !== undefined && !this.approvalSubscriptions.has(caller.clientId)) {
         throw new CodeModeRunStateError(
           "This client is not watching code-mode events, so it cannot answer the prompt.",
         );

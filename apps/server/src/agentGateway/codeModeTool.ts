@@ -100,65 +100,85 @@ export function executeGatewayCode(input: {
     return Effect.succeed(mcpToolResultError("Program exceeded 16 KiB."));
   }
 
-  return Effect.tryPromise({
-    try: async (signal) => {
-      let calls = 0;
-      const ignoreConsole = Host.fn(() => null);
-      const runtime = Runtime.make({
-        limits: { timeoutMs: 60_000, maxOutputBytes: MAX_REPLY_BYTES },
-        translate: { functions: "drop", promises: "await" },
-        globals: () => ({
-          console: {
-            log: ignoreConsole,
-            info: ignoreConsole,
-            warn: ignoreConsole,
-            error: ignoreConsole,
-            debug: ignoreConsole,
-          },
-          tools: {
-            call: Host.fn(
-              async ([name, args], call) => {
-                if (
-                  typeof name !== "string" ||
-                  !name ||
-                  args === null ||
-                  typeof args !== "object" ||
-                  Array.isArray(args)
-                ) {
-                  throw Host.fail("BadArguments", "Use tools.call(name, { ...arguments }).", []);
-                }
-                if (calls >= MAX_TOOL_CALLS) {
-                  throw Host.fail("ToolCallLimit", "A program can call at most 24 tools.", []);
-                }
-                const callSignal = AbortSignal.any([signal, call.signal]);
-                callSignal.throwIfAborted();
-                const result = await Effect.runPromise(
-                  input.invoke(name, args as Record<string, unknown>, ++calls),
-                  { signal: callSignal },
-                );
-                return prepareToolValue(result);
-              },
-              { type: "async", idempotent: false },
-            ),
-          },
-        }),
-      });
-      const program = runtime.compile(code);
-      if (!program.ok) return mcpToolResultError(program.error.message.slice(0, 1024));
+  const runProgram = (pendingCalls: Set<Promise<McpToolCallResult>>, cleanupSignal: AbortSignal) =>
+    Effect.tryPromise({
+      try: async (signal) => {
+        let calls = 0;
+        const ignoreConsole = Host.fn(() => null);
+        const runtime = Runtime.make({
+          limits: { timeoutMs: 60_000, maxOutputBytes: MAX_REPLY_BYTES },
+          translate: { functions: "drop", promises: "await" },
+          globals: () => ({
+            console: {
+              log: ignoreConsole,
+              info: ignoreConsole,
+              warn: ignoreConsole,
+              error: ignoreConsole,
+              debug: ignoreConsole,
+            },
+            tools: {
+              call: Host.fn(
+                async ([name, args], call) => {
+                  if (
+                    typeof name !== "string" ||
+                    !name ||
+                    args === null ||
+                    typeof args !== "object" ||
+                    Array.isArray(args)
+                  ) {
+                    throw Host.fail("BadArguments", "Use tools.call(name, { ...arguments }).", []);
+                  }
+                  if (calls >= MAX_TOOL_CALLS) {
+                    throw Host.fail("ToolCallLimit", "A program can call at most 24 tools.", []);
+                  }
+                  const callSignal = AbortSignal.any([signal, call.signal, cleanupSignal]);
+                  callSignal.throwIfAborted();
+                  const pending = Effect.runPromise(
+                    input.invoke(name, args as Record<string, unknown>, ++calls),
+                    { signal: callSignal },
+                  );
+                  pendingCalls.add(pending);
+                  try {
+                    return prepareToolValue(await pending);
+                  } finally {
+                    pendingCalls.delete(pending);
+                  }
+                },
+                { type: "async", idempotent: false },
+              ),
+            },
+          }),
+        });
+        const program = runtime.compile(code);
+        if (!program.ok) return mcpToolResultError(program.error.message.slice(0, 1024));
 
-      const outcome = await runtime.program(program.value).run({ signal });
-      if (outcome.ok === true) {
-        return compactCodeModeReply({ value: outcome.value ?? null });
-      }
-      const error = outcome.ok === "suspended" ? "Program interrupted." : outcome.error.message;
-      return mcpToolResultError(
-        error.slice(0, 1024) +
-          (calls > 0
-            ? " Earlier calls may have completed. Check their state before retrying."
-            : ""),
-      );
-    },
-    catch: (error) => error,
+        const outcome = await runtime.program(program.value).run({ signal });
+        if (outcome.ok === true) {
+          return compactCodeModeReply({ value: outcome.value ?? null });
+        }
+        const error = outcome.ok === "suspended" ? "Program interrupted." : outcome.error.message;
+        return mcpToolResultError(
+          error.slice(0, 1024) +
+            (calls > 0
+              ? " Earlier calls may have completed. Check their state before retrying."
+              : ""),
+        );
+      },
+      catch: (error) => error,
+    });
+  return Effect.suspend(() => {
+    const pendingCalls = new Set<Promise<McpToolCallResult>>();
+    const cleanup = new AbortController();
+    return runProgram(pendingCalls, cleanup.signal).pipe(
+      // The interpreter is promise-based. Keep the gateway's turn-drain
+      // barrier open until the Effect fibers behind those promises settle.
+      Effect.ensuring(
+        Effect.promise(async () => {
+          cleanup.abort();
+          await Promise.allSettled(pendingCalls);
+        }),
+      ),
+    );
   }).pipe(
     Effect.catch((error) => Effect.succeed(mcpToolResultError(errorText(error).slice(0, 1024)))),
   );

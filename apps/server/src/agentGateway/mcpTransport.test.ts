@@ -19,6 +19,7 @@ import { Deferred, Effect, Fiber, Option } from "effect";
 import { vi } from "vitest";
 
 import type { ProjectionSnapshotQueryShape } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
+import { buildPiAgentGatewayCustomTools } from "../provider/Layers/PiAdapter.ts";
 import { makeAgentGatewayBrowserTools } from "./browserTools.ts";
 import { BrowserHostRpcError } from "../browserAutomation/browserHostRpcClient.ts";
 import { makeAgentGatewayKanbanTools } from "./kanbanTools.ts";
@@ -682,6 +683,82 @@ describe("makeAgentGatewayMcpTransport tools/list", () => {
     }),
   );
 
+  it.effect(
+    "starts Pi Computer sessions with the compact catalog and preserves direct image results",
+    () =>
+      Effect.gen(function* () {
+        const computerNames = [
+          "computer_get_state",
+          "computer_click",
+          "computer_press_key",
+          "computer_run",
+        ];
+        const toolCalls: string[] = [];
+        const computerTools: ReadonlyArray<ToolEntry> = computerNames.map((name) => ({
+          definition: { name, description: name, inputSchema: { type: "object" } },
+          requiredCapability: "computer:control",
+          handler: () =>
+            Effect.sync(() => {
+              toolCalls.push(name);
+              return { content: [{ type: "image", data: "c3ludGhldGlj", mimeType: "image/png" }] };
+            }),
+        }));
+        for (const enableComputerControl of [true, false]) {
+          const transport = makeTransport({
+            provider: "pi",
+            threads: [makeThread("thread-code-pi", "pi")],
+            tools: computerTools,
+            leaseCapabilities: { enableComputerControl },
+            agentCodeMode: true,
+          });
+          const fetch = async (_input: string | URL | Request, init?: RequestInit) => {
+            const body: unknown = JSON.parse(String(init?.body));
+            const response = await Effect.runPromise(
+              transport({
+                authorizationHeader: new Headers(init?.headers).get("Authorization") ?? undefined,
+                body,
+              }),
+            );
+            return Response.json(response.body, { status: response.status });
+          };
+          const build = () =>
+            buildPiAgentGatewayCustomTools({
+              connection: {
+                url: "http://127.0.0.1:48123/mcp",
+                bearerToken: transport.resolveToken("token-1"),
+              },
+              enableComputerControl: true,
+              defineTool: (tool) => tool,
+              fetch,
+            });
+          if (!enableComputerControl) {
+            const denied = yield* Effect.flip(Effect.tryPromise(build));
+            assert.include(String(denied.cause), "missing required Computer tools");
+            continue;
+          }
+          const tools = yield* Effect.tryPromise(build);
+          assert.deepEqual(
+            tools.map((tool) => tool.name),
+            [RUN_CODE_TOOL_NAME, FIND_TOOLS_TOOL_NAME, CALL_TOOL_TOOL_NAME],
+          );
+          const directTool = tools.find((tool) => tool.name === CALL_TOOL_TOOL_NAME)!;
+          const result = yield* Effect.tryPromise(() =>
+            directTool.execute(
+              "call-image",
+              { name: "computer_get_state" },
+              undefined,
+              undefined,
+              {} as never,
+            ),
+          );
+          assert.deepEqual(result.content, [
+            { type: "image", data: "c3ludGhldGlj", mimeType: "image/png" },
+          ]);
+        }
+        assert.deepEqual(toolCalls, ["computer_get_state"]);
+      }),
+  );
+
   it.effect("returns a compact value after multiple calls through the ordinary dispatcher", () =>
     Effect.gen(function* () {
       const calls: unknown[] = [];
@@ -768,16 +845,21 @@ describe("makeAgentGatewayMcpTransport tools/list", () => {
     }),
   );
 
-  it.effect("cancels an in-flight program and its tool when the turn is retired", () =>
+  it.effect("waits for in-flight program tool cleanup when the turn is retired", () =>
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>();
-      const interrupted = yield* Deferred.make<void>();
+      const cleanupStarted = yield* Deferred.make<void>();
+      const releaseCleanup = yield* Deferred.make<void>();
       const read: ToolEntry = {
         ...catalog[0]!,
         handler: () =>
           Deferred.succeed(started, undefined).pipe(
             Effect.andThen(Effect.never),
-            Effect.ensuring(Deferred.succeed(interrupted, undefined)),
+            Effect.ensuring(
+              Deferred.succeed(cleanupStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseCleanup)),
+              ),
+            ),
           ),
       };
       const transport = makeTransport({
@@ -794,8 +876,16 @@ describe("makeAgentGatewayMcpTransport tools/list", () => {
       ).pipe(Effect.forkChild);
       yield* Deferred.await(started);
       const cancellation = transport.cancelTurn("session-1", "turn-thread-code");
-      yield* Effect.promise(() => cancellation.settled);
-      yield* Deferred.await(interrupted);
+      let acknowledged = false;
+      const settled = cancellation.settled.then(() => {
+        acknowledged = true;
+      });
+      yield* Deferred.await(cleanupStarted);
+      yield* Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)));
+      const acknowledgedBeforeCleanup = acknowledged;
+      yield* Deferred.succeed(releaseCleanup, undefined);
+      yield* Effect.promise(() => settled);
+      assert.isFalse(acknowledgedBeforeCleanup);
       assert.deepEqual(yield* Fiber.join(pending), { status: 202 });
     }),
   );
@@ -814,6 +904,53 @@ describe("makeAgentGatewayMcpTransport tools/list", () => {
       );
       assert.isBelow(Buffer.byteLength(JSON.stringify(response.body)), 9_216);
       assert.notInclude(JSON.stringify(response.body), "x".repeat(8_192));
+    }),
+  );
+
+  it.effect("bounds the size and number of nested tool results", () =>
+    Effect.gen(function* () {
+      let calls = 0;
+      const marker = "synthetic-private-value";
+      const read: ToolEntry = {
+        ...catalog[0]!,
+        handler: (args) =>
+          Effect.sync(() => {
+            calls += 1;
+            return {
+              content: [
+                {
+                  type: "text",
+                  text: args.large === true ? marker.repeat(9_000) : "ok",
+                },
+              ],
+            };
+          }),
+      };
+      const transport = makeTransport({
+        threads: [makeThread("thread-code")],
+        tools: [read],
+        agentCodeMode: true,
+      });
+      const oversized = yield* post(
+        transport,
+        "token-1",
+        toolCallBody(RUN_CODE_TOOL_NAME, {
+          code: 'return await tools.call("synara_read_thread", { large: true });',
+        }),
+      );
+      assert.include(JSON.stringify(oversized.body), "Tool returned more than 128 KiB");
+      assert.notInclude(JSON.stringify(oversized.body), marker);
+      assert.equal(calls, 1);
+
+      const limited = yield* post(
+        transport,
+        "token-1",
+        toolCallBody(RUN_CODE_TOOL_NAME, {
+          code: 'for (let i = 0; i < 25; i++) await tools.call("synara_read_thread", {});',
+        }),
+      );
+      assert.include(JSON.stringify(limited.body), "A program can call at most 24 tools.");
+      assert.equal(calls, 25);
     }),
   );
 

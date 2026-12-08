@@ -40,10 +40,10 @@ export function makeCodeModeRpcHandlers(deps: CodeModeRpcHandlerDeps) {
           Effect.runFork(Queue.offer(queue, event).pipe(Effect.asVoid));
         };
         const unsubscribe = deps.service.subscribe(publish);
-        deps.service.beginWatching(clientId);
+        const stopWatching = deps.service.beginWatching(clientId);
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
-            deps.service.endWatching(clientId);
+            stopWatching();
             unsubscribe();
           }),
         );
