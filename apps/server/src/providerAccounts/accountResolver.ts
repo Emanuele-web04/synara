@@ -78,10 +78,20 @@ export function makeAccountResolver(input: AccountResolverInput) {
       // A selected managed account must never silently fall back to another
       // account: every failure below is fail-closed.
       const account = yield* storage.readAccount(provider, ordinal);
-      if (account === null) {
+      if (
+        account === null ||
+        (launchInput.expectedAccountCreatedAt !== undefined &&
+          account.createdAt !== launchInput.expectedAccountCreatedAt)
+      ) {
         return yield* new ProviderAccountResolutionError({
           code: "account-not-found",
           detail: `Account '${provider}' ordinal ${ordinal} does not exist.`,
+        });
+      }
+      if (launchInput.requireVisible && (yield* storage.isAccountHidden(provider, ordinal))) {
+        return yield* new ProviderAccountResolutionError({
+          code: "binding-unavailable",
+          detail: `Account '${provider}' ordinal ${ordinal} is hidden. Restore the account first.`,
         });
       }
 

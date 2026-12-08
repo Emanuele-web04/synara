@@ -2685,6 +2685,37 @@ it.effect(
 );
 
 routing.layer("ProviderServiceLive routing", (it) => {
+  it.effect("refuses native fallback for a managed thread without account resolution", () =>
+    Effect.gen(function* () {
+      const provider = yield* ProviderService;
+      const directory = yield* ProviderSessionDirectory;
+      const threadId = asThreadId("managed-account-resolution-unavailable");
+      yield* directory.upsert({
+        threadId,
+        provider: "codex",
+        status: "stopped",
+        runtimePayload: {
+          accountBinding: { ordinal: 2, agentGeneration: 6 },
+          continuationResetRequested: true,
+        },
+      });
+      const original = Option.getOrThrow(yield* directory.getBinding(threadId));
+      const launches = routing.codex.startSession.mock.calls.length;
+      const error = yield* provider
+        .startSession(threadId, {
+          threadId,
+          provider: "codex",
+          accountOrdinal: 0,
+          runtimeMode: "full-access",
+        })
+        .pipe(Effect.flip);
+
+      assert.include(error.message, "Managed account service is unavailable", error.message);
+      assert.lengthOf(routing.codex.startSession.mock.calls, launches);
+      assert.deepEqual(Option.getOrThrow(yield* directory.getBinding(threadId)), original);
+    }),
+  );
+
   it.effect("does not stop a replacement runtime even when its createdAt is unchanged", () =>
     Effect.gen(function* () {
       const provider = yield* ProviderService;
@@ -12596,45 +12627,64 @@ managedAccountRouting.layer("ProviderService managed account lifecycle", (it) =>
     }),
   );
 
-  it.effect(
-    "prewarms new chats with the same managed credential generation as a normal launch",
-    () =>
-      Effect.gen(function* () {
-        const provider = yield* ProviderService;
-        const directory = yield* ProviderSessionDirectory;
-        const threadId = asThreadId("managed-draft-prewarm");
-        const adapter = managedAccountRouting.claude.adapter;
-        const prewarmSession = vi.fn<NonNullable<typeof adapter.prewarmSession>>(() =>
-          Effect.succeed(true),
+  it.effect("keeps native drafts native and prewarms an explicit managed route", () =>
+    Effect.gen(function* () {
+      const provider = yield* ProviderService;
+      const directory = yield* ProviderSessionDirectory;
+      const settings = yield* ServerSettingsService;
+      const threadId = asThreadId("managed-draft-prewarm");
+      const configured = yield* settings.syncManagedProviderSlots("claudeAgent", [
+        {
+          ordinal: 2,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          connected: true,
+          hidden: false,
+        },
+      ]);
+      const managedInstanceId = Object.keys(configured.providerInstances).find(
+        (id) => configured.providerInstances[id]?.managedAccount?.ordinal === 2,
+      )!;
+      const adapter = managedAccountRouting.claude.adapter;
+      const prewarmSession = vi.fn<NonNullable<typeof adapter.prewarmSession>>(() =>
+        Effect.succeed(true),
+      );
+      const releasePrewarmedSession = () => Effect.void;
+      Object.assign(adapter, { prewarmSession, releasePrewarmedSession });
+      yield* Effect.gen(function* () {
+        assert.isTrue(
+          yield* provider.prewarmDraftSession!(threadId, {
+            provider: "claudeAgent",
+            threadId,
+            runtimeMode: "full-access",
+          }),
         );
-        const releasePrewarmedSession = () => Effect.void;
-        Object.assign(adapter, { prewarmSession, releasePrewarmedSession });
-        yield* Effect.gen(function* () {
-          assert.isTrue(
-            yield* provider.prewarmDraftSession!(threadId, {
-              provider: "claudeAgent",
-              threadId,
-              runtimeMode: "full-access",
-            }),
-          );
-          assert.deepInclude(prewarmSession.mock.calls[0]?.[0]?.accountLaunch, {
-            ordinal: 2,
-            generation: 7,
-          });
-          assert.isTrue(Option.isNone(yield* directory.getBinding(threadId)));
-        }).pipe(
-          Effect.ensuring(
-            provider.releaseDraftPrewarm!(threadId).pipe(
-              Effect.ensuring(
-                Effect.sync(() => {
-                  Reflect.deleteProperty(adapter, "prewarmSession");
-                  Reflect.deleteProperty(adapter, "releasePrewarmedSession");
-                }),
-              ),
+        assert.equal(prewarmSession.mock.calls[0]?.[0]?.accountLaunch, undefined);
+        assert.isTrue(
+          yield* provider.prewarmDraftSession!(threadId, {
+            provider: "claudeAgent",
+            providerInstanceId: managedInstanceId,
+            threadId,
+            runtimeMode: "full-access",
+          }),
+        );
+        assert.deepInclude(prewarmSession.mock.calls.at(-1)?.[0]?.accountLaunch, {
+          ordinal: 2,
+          generation: 7,
+        });
+        assert.isTrue(Option.isNone(yield* directory.getBinding(threadId)));
+      }).pipe(
+        Effect.ensuring(
+          provider.releaseDraftPrewarm!(threadId).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                Reflect.deleteProperty(adapter, "prewarmSession");
+                Reflect.deleteProperty(adapter, "releasePrewarmedSession");
+              }),
             ),
           ),
-        );
-      }),
+        ),
+      );
+    }),
   );
 
   it.effect("rejects a confirmed renewal after the login changes during runtime cleanup", () =>
@@ -12708,6 +12758,36 @@ managedAccountRouting.layer("ProviderService managed account lifecycle", (it) =>
       const after = Option.getOrThrow(yield* directory.getBinding(threadId));
       assert.deepEqual(after.resumeCursor, original.resumeCursor);
       assert.deepEqual(after, persisted);
+    }),
+  );
+
+  it.effect("requires a newer account generation before stopping an idle runtime for renewal", () =>
+    Effect.gen(function* () {
+      const provider = yield* ProviderService;
+      const directory = yield* ProviderSessionDirectory;
+      const threadId = asThreadId("managed-renew-no-new-generation");
+      const stops = managedAccountRouting.claude.stopSession.mock.calls.length;
+      for (const expectedGeneration of [7, 8]) {
+        yield* directory.upsert({
+          threadId,
+          provider: "claudeAgent",
+          status: "stopped",
+          resumeCursor: { sessionId: "current-principal-session" },
+          runtimePayload: { accountBinding: { ordinal: 2, agentGeneration: expectedGeneration } },
+        });
+        const original = Option.getOrThrow(yield* directory.getBinding(threadId));
+        const error = yield* provider.rebindAccount!({
+          threadId,
+          provider: "claudeAgent",
+          ordinal: 2,
+          expectedGeneration,
+          targetGeneration: 7,
+        }).pipe(Effect.flip);
+
+        assert.include(error.message, "The thread account changed");
+        assert.deepEqual(Option.getOrThrow(yield* directory.getBinding(threadId)), original);
+      }
+      assert.lengthOf(managedAccountRouting.claude.stopSession.mock.calls, stops);
     }),
   );
 
@@ -12812,6 +12892,57 @@ managedAccountRouting.layer("ProviderService managed account lifecycle", (it) =>
         (yield* provider.rebindAccount!(input).pipe(Effect.flip)).message,
         "thread account changed",
       );
+    }),
+  );
+
+  it.effect("renews the same managed named instance without discarding its runtime mode", () =>
+    Effect.gen(function* () {
+      const settings = yield* ServerSettingsService;
+      const provider = yield* ProviderService;
+      const directory = yield* ProviderSessionDirectory;
+      const threadId = asThreadId("renew-managed-named-instance");
+      const configured = yield* settings.syncManagedProviderSlots("claudeAgent", [
+        {
+          ordinal: 2,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          connected: true,
+          hidden: false,
+        },
+      ]);
+      const instanceId = Object.keys(configured.providerInstances).find(
+        (id) => configured.providerInstances[id]?.managedAccount?.ordinal === 2,
+      )!;
+      yield* directory.upsert({
+        threadId,
+        provider: "claudeAgent",
+        providerInstanceId: instanceId,
+        runtimeMode: "auto",
+        status: "stopped",
+        resumeCursor: { sessionId: "old-managed-session" },
+        runtimePayload: { accountBinding: { ordinal: 2, agentGeneration: 6 } },
+      });
+      const original = Option.getOrThrow(yield* directory.getBinding(threadId));
+      const request = {
+        threadId,
+        provider: "claudeAgent" as const,
+        ordinal: 2,
+        expectedGeneration: 6,
+        targetGeneration: 7,
+      };
+      const wrongRoute = yield* provider.rebindAccount!({
+        ...request,
+        expectedInstanceId: "claudeAgent",
+      }).pipe(Effect.flip);
+      assert.include(wrongRoute.message, "The thread account changed");
+      assert.deepEqual(Option.getOrThrow(yield* directory.getBinding(threadId)), original);
+      yield* provider.rebindAccount!({ ...request, expectedInstanceId: instanceId });
+      const next = Option.getOrThrow(yield* directory.getBinding(threadId));
+      assert.equal(next.providerInstanceId, instanceId);
+      assert.equal(next.runtimeMode, "auto");
+      assert.equal(next.resumeCursor, null);
+      assert.deepInclude(next.runtimePayload as Record<string, unknown>, {
+        accountBinding: { ordinal: 2, agentGeneration: 7 },
+      });
     }),
   );
 

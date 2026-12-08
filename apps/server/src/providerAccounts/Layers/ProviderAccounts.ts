@@ -5,13 +5,16 @@ import {
   SupportedAccountProvider,
   type ProviderAccountRecord,
   type ProviderAccountView,
+  type ServerSettings,
 } from "@synara/contracts";
 import { authCapabilities } from "@synara/shared/providerAccounts/capabilities";
 import { resolveAccountRoot } from "@synara/shared/providerAccounts/accountPaths";
+import { resolveProviderInstance } from "@synara/shared/providerInstances";
 import { Effect, Layer, Option, Schema } from "effect";
 
 import { ProviderSessionDirectory } from "../../provider/Services/ProviderSessionDirectory";
 import { readAccountBindingFromRuntimePayload } from "../../provider/accountBindingPayload";
+import { ServerSettingsService } from "../../serverSettings";
 import { makeAccountConnect } from "../accountConnect";
 import { makeAccountResolver } from "../accountResolver";
 import { makeAppLaunch } from "../appLaunch";
@@ -69,10 +72,11 @@ const toView = (record: ProviderAccountRecord): ProviderAccountView => ({
 
 export const makeProviderAccounts = Effect.gen(function* () {
   const directory = yield* ProviderSessionDirectory;
+  const serverSettings = yield* ServerSettingsService;
   const storage = makeAccountStorage({
     root: resolveAccountRoot({ env: process.env }),
   });
-  const connect = makeAccountConnect({ storage });
+  const connect = makeAccountConnect({ storage, activateFirstAccount: false });
   const resolver = makeAccountResolver({ storage });
   const appLaunch = makeAppLaunch({ storage, resolver });
   const cliIntegration = makeCliIntegration({ root: storage.root });
@@ -102,11 +106,63 @@ export const makeProviderAccounts = Effect.gen(function* () {
       cause,
     });
 
+  const routeForSlot = (
+    settings: ServerSettings,
+    provider: SupportedAccountProvider,
+    ordinal: number,
+    createdAt: string | undefined,
+  ) => {
+    if (ordinal === 0) return resolveProviderInstance(settings, { instanceId: provider });
+    const matches = Object.entries(settings.providerInstances).filter(
+      ([, instance]) =>
+        instance.driver === provider &&
+        instance.managedAccount?.ordinal === ordinal &&
+        instance.managedAccount.createdAt === createdAt,
+    );
+    if (matches.length !== 1) return null;
+    return resolveProviderInstance(settings, { instanceId: matches[0]![0] });
+  };
+
+  // Account storage owns visibility and credential state. Project only the
+  // non-secret route while the provider lock keeps these records current.
+  const readProviderAccounts = (provider: SupportedAccountProvider) =>
+    storage.withProviderLock(
+      provider,
+      Effect.gen(function* () {
+        const records = yield* storage.listAccounts(provider);
+        const views = yield* Effect.forEach(records, (record) =>
+          storage
+            .isAccountHidden(provider, record.ordinal)
+            .pipe(Effect.map((hidden) => ({ record, hidden }))),
+        );
+        const settings = yield* serverSettings.syncManagedProviderSlots(
+          provider,
+          views.map(({ record, hidden }) => ({
+            ordinal: record.ordinal,
+            createdAt: record.createdAt,
+            connected: record.agent?.state === "connected",
+            hidden,
+          })),
+        );
+        return { settings, views };
+      }),
+    );
+
+  // Load durable settings before backfilling old account records. The start
+  // operation is idempotent with other server layers.
+  yield* serverSettings.start.pipe(Effect.mapError(fail("providerAccounts.startSettings")));
+  yield* Effect.forEach(SUPPORTED_PROVIDERS, readProviderAccounts, { discard: true }).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("providerAccounts.route_recovery_failed", { cause }),
+    ),
+  );
+
   // The native account 0 is not stored on disk, but it is always a valid
   // selection: synthesize a permanent view so every selector can offer it.
   const nativeAccountView = (provider: SupportedAccountProvider): ProviderAccountView => ({
     provider,
     ordinal: 0,
+    instanceId: provider,
     createdAt: NATIVE_ACCOUNT_CREATED_AT,
     agent: { generation: 1, state: "connected", authMethod: "oauth" },
   });
@@ -114,15 +170,16 @@ export const makeProviderAccounts = Effect.gen(function* () {
   const getSnapshot: ProviderAccountsShape["getSnapshot"] = Effect.gen(function* () {
     const providers = yield* Effect.forEach(SUPPORTED_PROVIDERS, (provider) =>
       Effect.gen(function* () {
-        const records = yield* storage.listAccounts(provider);
+        const { settings, views } = yield* readProviderAccounts(provider);
         const visible: Array<ProviderAccountView> = [nativeAccountView(provider)];
         const hiddenAccounts: Array<ProviderAccountView> = [];
-        for (const record of records) {
-          if (!(yield* storage.isAccountHidden(provider, record.ordinal))) {
-            visible.push(toView(record));
-          } else {
-            hiddenAccounts.push(toView(record));
-          }
+        for (const { record, hidden } of views) {
+          const route = routeForSlot(settings, provider, record.ordinal, record.createdAt);
+          const view = {
+            ...toView(record),
+            ...(route ? { instanceId: route.instanceId, displayName: route.displayName } : {}),
+          };
+          (hidden ? hiddenAccounts : visible).push(view);
         }
         return {
           provider,
@@ -139,11 +196,19 @@ export const makeProviderAccounts = Effect.gen(function* () {
   const service: ProviderAccountsShape = {
     getSnapshot,
     beginConnect: (input) =>
-      connect.beginConnect(input).pipe(Effect.mapError(fail("providerAccounts.beginConnect"))),
+      connect.beginConnect(input).pipe(
+        Effect.tap(() =>
+          input.kind === "agent-api-key" ? readProviderAccounts(input.provider) : Effect.void,
+        ),
+        Effect.mapError(fail("providerAccounts.beginConnect")),
+      ),
     getConnectStatus: (input) =>
-      connect
-        .getConnectStatus(input.operationId)
-        .pipe(Effect.mapError(fail("providerAccounts.getConnectStatus"))),
+      connect.getConnectStatus(input.operationId).pipe(
+        Effect.tap((status) =>
+          status.state === "succeeded" ? readProviderAccounts(status.provider) : Effect.void,
+        ),
+        Effect.mapError(fail("providerAccounts.getConnectStatus")),
+      ),
     cancelConnect: (input) =>
       connect
         .cancelConnect(input.operationId)
@@ -153,13 +218,18 @@ export const makeProviderAccounts = Effect.gen(function* () {
         .setActive(input.provider, input.ordinal)
         .pipe(Effect.mapError(fail("providerAccounts.setActive"))),
     disconnectBinding: (input) =>
-      connect
-        .disconnectBinding(input.provider, input.ordinal, input.surface)
-        .pipe(Effect.mapError(fail("providerAccounts.disconnectBinding"))),
+      connect.disconnectBinding(input.provider, input.ordinal, input.surface).pipe(
+        Effect.tap(() => readProviderAccounts(input.provider)),
+        Effect.mapError(fail("providerAccounts.disconnectBinding")),
+      ),
     hide: (input) =>
       connect
         .hide(input.provider, input.ordinal, input.hidden)
-        .pipe(Effect.mapError(fail("providerAccounts.hide"))),
+        .pipe(
+          Effect.andThen(readProviderAccounts(input.provider)),
+          Effect.asVoid,
+          Effect.mapError(fail("providerAccounts.hide")),
+        ),
     launch: (input) =>
       input.surface === "app"
         ? appLaunch
@@ -218,11 +288,26 @@ export const makeProviderAccounts = Effect.gen(function* () {
         ) {
           return {};
         }
+        const settings = yield* serverSettings.getSettings;
+        const boundInstanceId = binding.providerInstanceId ?? binding.provider;
+        const existingRoute = resolveProviderInstance(settings, { instanceId: boundInstanceId });
+        const route = existingRoute?.raw.managedAccount
+          ? existingRoute
+          : routeForSlot(
+              settings,
+              binding.provider,
+              accountBinding.ordinal,
+              accountBinding.ordinal > 0
+                ? (yield* storage.readAccount(binding.provider, accountBinding.ordinal))?.createdAt
+                : undefined,
+            );
         return {
           binding: {
             provider: binding.provider,
             ordinal: accountBinding.ordinal,
             agentGeneration: accountBinding.agentGeneration,
+            ...(route ? { instanceId: route.instanceId } : {}),
+            boundInstanceId,
           },
         };
       }).pipe(Effect.mapError(fail("providerAccounts.getThreadBinding"))),
@@ -230,13 +315,22 @@ export const makeProviderAccounts = Effect.gen(function* () {
       resolver
         .resolveAccountLaunch(input)
         .pipe(Effect.mapError(fail("providerAccounts.resolveLaunch"))),
-    withCurrentAgentGeneration: ({ provider, ordinal, generation }, commit) =>
+    withCurrentAgentGeneration: (
+      { provider, ordinal, generation, expectedAccountCreatedAt, requireVisible },
+      commit,
+    ) =>
       storage
         .withProviderLock(
           provider,
           Effect.gen(function* () {
             const account = yield* storage.readAccount(provider, ordinal);
-            if (account?.agent?.state !== "connected" || account.agent.generation !== generation) {
+            if (
+              account?.agent?.state !== "connected" ||
+              account.agent.generation !== generation ||
+              (expectedAccountCreatedAt !== undefined &&
+                account.createdAt !== expectedAccountCreatedAt) ||
+              (requireVisible === true && (yield* storage.isAccountHidden(provider, ordinal)))
+            ) {
               return yield* new ProviderAccountsError({
                 operation: "providerAccounts.withCurrentAgentGeneration",
                 detail: "The account was reconnected again. Refresh before renewing it.",

@@ -1149,6 +1149,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
       readonly provider: ProviderKind;
       readonly persistedBinding?: ProviderRuntimeBinding;
       readonly explicitOrdinal?: number;
+      readonly expectedAccountCreatedAt?: string;
     }): Effect.Effect<
       {
         readonly accountBinding?: ThreadAccountBinding;
@@ -1157,14 +1158,22 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
       ProviderValidationError
     > =>
       Effect.gen(function* () {
-        if (!isSupportedAccountProvider(resolveInput.provider)) return {};
+        if (!isSupportedAccountProvider(resolveInput.provider)) {
+          if ((resolveInput.explicitOrdinal ?? 0) > 0) {
+            return yield* toValidationError(
+              resolveInput.operation,
+              "This provider does not support managed accounts.",
+            );
+          }
+          return {};
+        }
         const persisted =
           resolveInput.persistedBinding?.provider === resolveInput.provider
             ? resolveInput.persistedBinding
             : undefined;
         if (providerAccounts === undefined) {
           const binding = readAccountBindingFromRuntimePayload(persisted?.runtimePayload);
-          if ((resolveInput.explicitOrdinal ?? binding?.ordinal ?? 0) > 0) {
+          if ((resolveInput.explicitOrdinal ?? 0) > 0 || (binding?.ordinal ?? 0) > 0) {
             return yield* toValidationError(
               resolveInput.operation,
               "Managed account service is unavailable; refusing to use a native account.",
@@ -1177,14 +1186,20 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
         const threadBinding =
           readAccountBindingFromRuntimePayload(persisted?.runtimePayload) ??
           (persisted !== undefined ? { ordinal: 0, agentGeneration: 1 } : undefined);
+        // New conversations select a named route from Settings. Never apply
+        // the standalone launcher's older per-driver ordinal default here.
+        const explicitOrdinal =
+          resolveInput.explicitOrdinal ?? (threadBinding === undefined ? 0 : undefined);
         const resolved = yield* providerAccounts
           .resolveLaunch({
             provider: resolveInput.provider,
             surface: "agent",
-            ...(resolveInput.explicitOrdinal !== undefined
-              ? { explicitOrdinal: resolveInput.explicitOrdinal }
-              : {}),
+            ...(explicitOrdinal !== undefined ? { explicitOrdinal } : {}),
             ...(threadBinding !== undefined ? { threadBinding } : {}),
+            ...(threadBinding === undefined ? { requireVisible: true } : {}),
+            ...(resolveInput.expectedAccountCreatedAt !== undefined
+              ? { expectedAccountCreatedAt: resolveInput.expectedAccountCreatedAt }
+              : {}),
           })
           .pipe(
             // A selected managed account that is missing, disconnected, or
@@ -1564,6 +1579,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
        * created before the instance was disabled.
        */
       readonly allowDisabled?: boolean;
+      readonly nativeImport?: boolean;
     }) =>
       Effect.gen(function* () {
         const explicitProvider = input.provider !== undefined;
@@ -1612,7 +1628,32 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
         // Explicit provider instances already own their credentials and endpoint.
         // A driver-wide default must never silently replace that identity.
         const customInstance = instance.instanceId !== instance.driver;
-        if (customInstance && input.accountSelection) {
+        const managed = instance.raw.managedAccount;
+        if (managed && input.nativeImport) {
+          return yield* toValidationError(
+            input.operation,
+            "Managed accounts do not support importing native conversations.",
+          );
+        }
+        if (managed && input.accountSelection) {
+          const matchingRoutes = Object.values(settings.providerInstances).filter(
+            (entry) =>
+              entry.driver === instance.driver &&
+              entry.managedAccount?.ordinal === managed.ordinal &&
+              entry.managedAccount.createdAt === managed.createdAt,
+          );
+          if (
+            matchingRoutes.length !== 1 ||
+            (input.accountSelection.explicitOrdinal !== undefined &&
+              input.accountSelection.explicitOrdinal !== managed.ordinal)
+          ) {
+            return yield* toValidationError(
+              input.operation,
+              "The managed account route has changed. Refresh before continuing.",
+            );
+          }
+        }
+        if (customInstance && !managed && input.accountSelection) {
           const persisted = input.accountSelection.persistedBinding;
           const bound = readAccountBindingFromRuntimePayload(
             persisted?.provider === instance.driver ? persisted.runtimePayload : undefined,
@@ -1629,7 +1670,14 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
               operation: input.operation,
               provider: instance.driver,
               ...input.accountSelection,
-              ...(customInstance ? { explicitOrdinal: 0 } : {}),
+              ...(managed
+                ? {
+                    explicitOrdinal: managed.ordinal,
+                    expectedAccountCreatedAt: managed.createdAt,
+                  }
+                : customInstance
+                  ? { explicitOrdinal: 0 }
+                  : {}),
             })
           : {};
         const configuredOptions = providerStartOptionsFromInstance(instance);
@@ -3411,7 +3459,14 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             const resolved = yield* resolveLaunchProviderInstance({
               operation: "ProviderService.startSession",
               accountSelection: {
-                ...(binding ? { persistedBinding: binding } : {}),
+                ...(binding &&
+                !(
+                  outcomeOptions?.startFreshForAccountHandoff === true &&
+                  binding.provider === parsed.provider &&
+                  persistedProviderInstanceId !== requestedProviderInstanceId
+                )
+                  ? { persistedBinding: binding }
+                  : {}),
                 ...(input.accountOrdinal !== undefined
                   ? { explicitOrdinal: input.accountOrdinal }
                   : {}),
@@ -4412,6 +4467,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
               operation,
               provider: input.provider,
               providerInstanceId: resolveModelSelectionInstanceId(input.modelSelection),
+              nativeImport: true,
               modelSelection: input.modelSelection,
               ...(input.providerOptions !== undefined
                 ? { providerOptions: input.providerOptions }
@@ -4432,6 +4488,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                     provider: input.provider,
                     providerInstanceId: requestedSourceInstanceId,
                     allowDisabled: true,
+                    nativeImport: true,
                   }).pipe(
                     Effect.map((source) => ({
                       providerInstanceId: source.instance.instanceId,
@@ -5924,21 +5981,42 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
           schema: ProviderAccountsRebindThreadInput,
           payload: rawInput,
         });
+        if (input.targetGeneration <= input.expectedGeneration) {
+          return yield* toValidationError(
+            operation,
+            "The thread account changed. Refresh before renewing it.",
+          );
+        }
         yield* waitForRuntimeIdleStop(input.threadId);
-        clearRuntimeIdleTimer(input.threadId);
         return yield* lifecycle.run(input.threadId, (lease) =>
           Effect.gen(function* () {
             const binding = Option.getOrUndefined(yield* directory.getBinding(input.threadId));
             const account = readAccountBindingFromRuntimePayload(binding?.runtimePayload);
+            const bindingInstanceId = binding ? providerInstanceIdFromBinding(binding) : undefined;
+            const settings = yield* serverSettings.getSettings.pipe(
+              Effect.mapError((cause) =>
+                toValidationError(operation, "Failed to load provider instance settings.", cause),
+              ),
+            );
+            const instance =
+              bindingInstanceId === undefined
+                ? null
+                : resolveProviderInstance(settings, {
+                    instanceId: bindingInstanceId,
+                    provider: input.provider,
+                  });
             if (
               !binding ||
               !account ||
               !providerAccounts ||
+              !instance ||
               input.ordinal === 0 ||
               binding.provider !== input.provider ||
               account.ordinal !== input.ordinal ||
               account.agentGeneration !== input.expectedGeneration ||
-              binding.providerInstanceId !== defaultInstanceIdForDriver(binding.provider)
+              (input.expectedInstanceId !== undefined &&
+                bindingInstanceId !== input.expectedInstanceId) ||
+              (!instance.isDefault && instance.raw.managedAccount?.ordinal !== input.ordinal)
             ) {
               return yield* toValidationError(
                 operation,
@@ -5946,7 +6024,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
               );
             }
             const payload = runtimePayloadRecord(binding.runtimePayload);
-            const adapter = yield* getAdapterForBinding(binding);
+            const adapter = yield* getAdapterForInstance(instance, { allowDisabled: true });
             const sessions = yield* adapter.listSessions();
             const session = sessions.find((entry) => entry.threadId === input.threadId);
             if (
@@ -5964,6 +6042,10 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 provider: input.provider,
                 surface: "agent",
                 explicitOrdinal: input.ordinal,
+                requireVisible: true,
+                ...(instance.raw.managedAccount
+                  ? { expectedAccountCreatedAt: instance.raw.managedAccount.createdAt }
+                  : {}),
               })
               .pipe(Effect.mapError((cause) => toValidationError(operation, cause.detail, cause)));
             if (resolved.generation !== input.targetGeneration) {
@@ -5973,7 +6055,23 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
               );
             }
             // Prove the old runtime is stopped before replacing its durable identity.
-            yield* adapter.stopSession(input.threadId);
+            const displacedIdleTimer = runtimeIdleTimers.has(input.threadId);
+            clearRuntimeIdleTimer(input.threadId);
+            yield* Effect.gen(function* () {
+              yield* adapter.stopSession(input.threadId);
+              if (yield* (adapter.hasRetainedSession ?? adapter.hasSession)(input.threadId)) {
+                return yield* toValidationError(
+                  operation,
+                  "The provider session is still active. Stop it before renewing this account.",
+                );
+              }
+            }).pipe(
+              Effect.onError(() =>
+                displacedIdleTimer
+                  ? Effect.sync(() => scheduleRuntimeIdleStop(input.threadId))
+                  : Effect.void,
+              ),
+            );
             clearLiveRuntimeTasks(input.threadId);
             // Recheck after cleanup, which can outlive another account connect.
             // Hold the storage lock through the write so rotation cannot win in between.
@@ -5983,6 +6081,10 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                   provider: input.provider,
                   ordinal: input.ordinal,
                   generation: resolved.generation,
+                  requireVisible: true,
+                  ...(instance.raw.managedAccount
+                    ? { expectedAccountCreatedAt: instance.raw.managedAccount.createdAt }
+                    : {}),
                 },
                 withBindingWriteLock(
                   input.threadId,

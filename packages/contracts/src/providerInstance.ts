@@ -4,7 +4,7 @@
 // Exports: ProviderInstanceId, ProviderDriverKind, config map schemas, helpers
 
 import { Schema, SchemaTransformation } from "effect";
-import { TrimmedNonEmptyString } from "./baseSchemas";
+import { IsoDateTime, TrimmedNonEmptyString } from "./baseSchemas";
 
 const PROVIDER_SLUG_MAX_CHARS = 64;
 const PROVIDER_SLUG_PATTERN = /^[A-Za-z][A-Za-z0-9_-]*$/;
@@ -69,6 +69,16 @@ export const ProviderInstanceConfig = Schema.Struct({
   accentColor: Schema.optional(TrimmedNonEmptyString),
   environment: Schema.optionalKey(ProviderInstanceEnvironment),
   enabled: Schema.optionalKey(Schema.Boolean),
+  managedAccount: Schema.optionalKey(
+    Schema.Struct({
+      ordinal: Schema.Int.check(
+        Schema.isGreaterThan(0),
+        Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER),
+      ),
+      createdAt: IsoDateTime,
+      hidden: Schema.Boolean,
+    }),
+  ),
   config: Schema.optionalKey(JsonUnknown),
 });
 export type ProviderInstanceConfig = typeof ProviderInstanceConfig.Type;

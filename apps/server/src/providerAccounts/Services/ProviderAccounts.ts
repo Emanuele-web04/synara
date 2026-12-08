@@ -75,6 +75,8 @@ export interface ProviderAccountsShape {
       readonly provider: SupportedAccountProvider;
       readonly ordinal: number;
       readonly generation: number;
+      readonly expectedAccountCreatedAt?: string;
+      readonly requireVisible?: boolean;
     },
     commit: Effect.Effect<A, E, R>,
   ) => Effect.Effect<A, E | ProviderAccountsError, R>;

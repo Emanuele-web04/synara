@@ -17,6 +17,7 @@ import {
   type ModelSelection,
   type GitTextGenerationProvider,
   type ProviderInstanceConfig,
+  type ProviderInstanceId,
   type ProviderInstanceEnvironmentVariable,
   ServerSettings,
   ServerSettingsError,
@@ -25,9 +26,11 @@ import {
   type ServerSettingsView,
   type ServerUpdateSettingsInput,
   type ServerUpdateSettingsResult,
+  type SupportedAccountProvider,
 } from "@synara/contracts";
 import type { DeepPartial } from "@synara/shared/Struct";
 import {
+  deriveProviderInstanceConfigMap,
   deriveProviderInstances,
   type ResolvedProviderInstance,
   resolveModelSelectionInstanceId,
@@ -82,10 +85,98 @@ export interface ServerSettingsShape {
   readonly updateSettingsView: (
     patch: ServerUpdateSettingsInput,
   ) => Effect.Effect<ServerUpdateSettingsResult, ServerSettingsError>;
+  readonly syncManagedProviderSlots: (
+    provider: SupportedAccountProvider,
+    slots: ReadonlyArray<ManagedProviderSlot>,
+  ) => Effect.Effect<ServerSettings, ServerSettingsError>;
   /** Attach before returning so startup snapshot reads cannot race live updates. */
   readonly subscribeChanges: Effect.Effect<Stream.Stream<ServerSettings>, never, Scope.Scope>;
   readonly streamChanges: Stream.Stream<ServerSettings>;
   readonly streamViews: Stream.Stream<ServerSettingsView>;
+}
+
+interface ManagedProviderSlot {
+  readonly ordinal: number;
+  readonly createdAt: string;
+  readonly connected: boolean;
+  readonly hidden: boolean;
+}
+
+function managedProviderSlotsPatch(
+  current: ServerSettings,
+  provider: SupportedAccountProvider,
+  slots: ReadonlyArray<ManagedProviderSlot>,
+): ServerSettingsPatch {
+  const providerInstances = { ...current.providerInstances };
+  const occupied = deriveProviderInstanceConfigMap(current);
+  const byOrdinal = new Map(slots.map((slot) => [slot.ordinal, slot]));
+  for (const [instanceId, instance] of Object.entries(providerInstances)) {
+    if (instance.driver !== provider || instance.managedAccount === undefined) continue;
+    const slot = byOrdinal.get(instance.managedAccount.ordinal);
+    const sameRecord = slot?.createdAt === instance.managedAccount.createdAt ? slot : undefined;
+    if (sameRecord) byOrdinal.delete(instance.managedAccount.ordinal);
+    // Keep old routes reserved, even when their record has been removed.
+    providerInstances[instanceId] = {
+      ...instance,
+      enabled: sameRecord?.connected === true,
+      managedAccount: {
+        ...instance.managedAccount,
+        hidden: sameRecord?.hidden ?? true,
+      },
+    };
+  }
+  for (const slot of byOrdinal.values()) {
+    const prefix = `managed-${provider}-${slot.ordinal}`;
+    let instanceId: ProviderInstanceId = prefix;
+    for (let suffix = 2; Object.hasOwn(occupied, instanceId); suffix += 1) {
+      instanceId = `${prefix}-${suffix}`;
+    }
+    providerInstances[instanceId] = {
+      driver: provider,
+      enabled: slot.connected,
+      managedAccount: { ordinal: slot.ordinal, createdAt: slot.createdAt, hidden: slot.hidden },
+    };
+  }
+  return isDeepStrictEqual(providerInstances, current.providerInstances)
+    ? {}
+    : { providerInstances };
+}
+
+function protectManagedProviderSlots(
+  settingsPath: string,
+  current: ServerSettings,
+  next: ServerSettings,
+  changes: ServerUpdateSettingsInput["providerInstanceChanges"],
+): Effect.Effect<ServerSettings, ServerSettingsError> {
+  const fail = () =>
+    Effect.fail(
+      new ServerSettingsError({
+        settingsPath,
+        detail: "Managed provider instances are owned by provider accounts.",
+      }),
+    );
+  const proposed = { ...next.providerInstances };
+  for (const [instanceId, instance] of Object.entries(current.providerInstances)) {
+    if (instance.managedAccount === undefined) continue;
+    if (changes && Object.hasOwn(changes, instanceId)) return fail();
+    const candidate = Object.hasOwn(proposed, instanceId) ? proposed[instanceId] : undefined;
+    const { managedAccount: _oldClientMarker, ...legacyShape } = instance;
+    if (
+      candidate &&
+      !isDeepStrictEqual(candidate, instance) &&
+      !isDeepStrictEqual(candidate, legacyShape)
+    ) {
+      return fail();
+    }
+    // A legacy whole-map writer may not know about managed rows or their metadata.
+    proposed[instanceId] = instance;
+  }
+  for (const [instanceId, instance] of Object.entries(proposed)) {
+    if (instance.managedAccount && !current.providerInstances[instanceId]?.managedAccount) {
+      return fail();
+    }
+  }
+  return Effect.succeed({ ...next, providerInstances: proposed });
 }
 
 export interface ServerSettingsSnapshot {
@@ -179,6 +270,7 @@ export class ServerSettingsService extends ServiceMap.Service<
           overrides as ServerSettingsPatch,
         );
         const currentSettingsRef = yield* Ref.make<ServerSettings>(initialSettings);
+        const writeSemaphore = yield* Semaphore.make(1);
         const changesPubSub = yield* PubSub.unbounded<ServerSettings>();
         const revisionRef = yield* Ref.make(0);
         const legacyProviderImports = yield* Ref.make(EMPTY_LEGACY_PROVIDER_IMPORTS);
@@ -190,27 +282,38 @@ export class ServerSettingsService extends ServiceMap.Service<
         const updateSettings = (
           patch: ServerUpdateSettingsInput,
           derivePatch?: (current: ServerSettings) => ServerSettingsPatch,
+          syncManagedSlots = false,
         ) =>
-          Effect.gen(function* () {
-            const current = yield* Ref.get(currentSettingsRef);
-            const effectivePatch = yield* prepareAccountChanges(
-              "<memory>",
-              current,
-              derivePatch?.(projectSettings(current)) ?? patch,
-            );
-            const prepared = prepareLegacyProviderImport(
-              current,
-              effectivePatch,
-              yield* Ref.get(legacyProviderImports),
-            );
-            const next = yield* normalizeSettings("<memory>", current, prepared.patch);
-            yield* Ref.set(legacyProviderImports, prepared.imports);
-            return next;
-          }).pipe(
-            Effect.tap((nextSettings) => Ref.set(currentSettingsRef, nextSettings)),
-            Effect.tap(() => Ref.update(revisionRef, (revision) => revision + 1)),
-            Effect.tap(emitChange),
-            Effect.map(projectSettings),
+          writeSemaphore.withPermits(1)(
+            Effect.gen(function* () {
+              const current = yield* Ref.get(currentSettingsRef);
+              const effectivePatch = yield* prepareAccountChanges(
+                "<memory>",
+                current,
+                derivePatch?.(syncManagedSlots ? current : projectSettings(current)) ?? patch,
+              );
+              const prepared = prepareLegacyProviderImport(
+                current,
+                effectivePatch,
+                yield* Ref.get(legacyProviderImports),
+              );
+              const normalized = yield* normalizeSettings("<memory>", current, prepared.patch);
+              const next = syncManagedSlots
+                ? normalized
+                : yield* protectManagedProviderSlots(
+                    "<memory>",
+                    current,
+                    normalized,
+                    patch.providerInstanceChanges,
+                  );
+              yield* Ref.set(legacyProviderImports, prepared.imports);
+              return next;
+            }).pipe(
+              Effect.tap((nextSettings) => Ref.set(currentSettingsRef, nextSettings)),
+              Effect.tap(() => Ref.update(revisionRef, (revision) => revision + 1)),
+              Effect.tap(emitChange),
+              Effect.map(projectSettings),
+            ),
           );
 
         return {
@@ -232,6 +335,12 @@ export class ServerSettingsService extends ServiceMap.Service<
           updateSettingsView: (patch) =>
             updateSettings(patch).pipe(
               Effect.map((settings) => toServerSettingsUpdateView(settings, patch)),
+            ),
+          syncManagedProviderSlots: (provider, slots) =>
+            updateSettings(
+              {},
+              (current) => managedProviderSlotsPatch(current, provider, slots),
+              true,
             ),
           subscribeChanges: PubSub.subscribe(changesPubSub).pipe(
             Effect.map((subscription) =>
@@ -1454,6 +1563,7 @@ const makeServerSettings = Effect.gen(function* () {
   const updateSettings = (
     initialPatch: ServerUpdateSettingsInput,
     derivePatch?: (current: ServerSettings) => ServerSettingsPatch,
+    syncManagedSlots = false,
   ) =>
     writeSemaphore.withPermits(1)(
       Effect.gen(function* () {
@@ -1466,7 +1576,7 @@ const makeServerSettings = Effect.gen(function* () {
             const effectivePatch = yield* prepareAccountChanges(
               settingsPath,
               current,
-              derivePatch?.(projectSettings(current)) ?? initialPatch,
+              derivePatch?.(syncManagedSlots ? current : projectSettings(current)) ?? initialPatch,
             );
             const { patch, imports } = prepareLegacyProviderImport(
               current,
@@ -1488,7 +1598,15 @@ const makeServerSettings = Effect.gen(function* () {
               current,
               omitProviderPasswords(patch),
             );
-            const next = yield* withCredentialState(normalized);
+            const protectedSettings = syncManagedSlots
+              ? normalized
+              : yield* protectManagedProviderSlots(
+                  settingsPath,
+                  current,
+                  normalized,
+                  initialPatch.providerInstanceChanges,
+                );
+            const next = yield* withCredentialState(protectedSettings);
             const nextRevision = Math.max(disk.revision, yield* Ref.get(revisionRef)) + 1;
             const {
               settings: persistedSettings,
@@ -1554,6 +1672,18 @@ const makeServerSettings = Effect.gen(function* () {
     updateSettingsView: (patch) =>
       updateSettings(patch).pipe(
         Effect.map((settings) => toServerSettingsUpdateView(settings, patch)),
+      ),
+    syncManagedProviderSlots: (provider, slots) =>
+      getSettings.pipe(
+        Effect.flatMap((current) =>
+          managedProviderSlotsPatch(current, provider, slots).providerInstances === undefined
+            ? Effect.succeed(current)
+            : updateSettings(
+                {},
+                (latest) => managedProviderSlotsPatch(latest, provider, slots),
+                true,
+              ),
+        ),
       ),
     subscribeChanges: PubSub.subscribe(changesPubSub).pipe(
       Effect.map((subscription) =>

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { ProviderSessionDirectory } from "../../provider/Services/ProviderSessionDirectory";
 import type { ProviderSessionDirectoryShape } from "../../provider/Services/ProviderSessionDirectory";
+import { ServerSettingsService } from "../../serverSettings";
 import { makeProviderAccounts } from "./ProviderAccounts";
 
 const stubDirectory: ProviderSessionDirectoryShape = {
@@ -37,10 +38,19 @@ describe("ProviderAccounts live service", () => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  const makeService = () =>
+  const makeHarness = (providerInstances = {}) =>
     Effect.runPromise(
-      makeProviderAccounts.pipe(Effect.provideService(ProviderSessionDirectory, stubDirectory)),
+      Effect.gen(function* () {
+        return {
+          service: yield* makeProviderAccounts,
+          settings: yield* ServerSettingsService,
+        };
+      }).pipe(
+        Effect.provideService(ProviderSessionDirectory, stubDirectory),
+        Effect.provide(ServerSettingsService.layerTest({ providerInstances })),
+      ),
     );
+  const makeService = () => makeHarness().then(({ service }) => service);
 
   it("synthesizes the native account zero for every provider in the snapshot", async () => {
     const service = await makeService();
@@ -69,7 +79,95 @@ describe("ProviderAccounts live service", () => {
     const snapshot = await Effect.runPromise(service.getSnapshot);
     const grok = snapshot.providers.find((entry) => entry.provider === "grok");
     expect(grok?.accounts.map((account) => account.ordinal)).toEqual([0, 1]);
-    expect(grok?.activeOrdinal).toBe(1);
+    expect(grok?.activeOrdinal).toBe(0);
+  });
+
+  it("publishes a stable managed route without changing other routes or selecting a default", async () => {
+    const occupied = "managed-grok-1";
+    const { service, settings } = await makeHarness({ [occupied]: { driver: "grok" } });
+    const initialSettings = await Effect.runPromise(settings.getSettings);
+    await Effect.runPromise(
+      service.beginConnect({ kind: "agent-api-key", provider: "grok", apiKey: "xai-test-first" }),
+    );
+    const getGrokAccounts = () =>
+      Effect.runPromise(service.getSnapshot).then(
+        (snapshot) => snapshot.providers.find((provider) => provider.provider === "grok")!,
+      );
+    const first = await getGrokAccounts();
+    const instanceId = first.accounts.find((account) => account.ordinal === 1)!.instanceId!;
+    expect(instanceId).not.toBe(occupied);
+    expect(first.activeOrdinal).toBe(0);
+    const connected = await Effect.runPromise(settings.getSettings);
+    expect(connected.newThreadDefaults).toEqual(initialSettings.newThreadDefaults);
+    expect(connected.providerInstances[occupied]).toEqual(
+      initialSettings.providerInstances[occupied],
+    );
+    expect(connected.providerInstances[instanceId]).toMatchObject({
+      driver: "grok",
+      enabled: true,
+      managedAccount: { ordinal: 1, hidden: false },
+    });
+    expect(JSON.stringify(connected.providerInstances[instanceId])).not.toContain("xai-test-first");
+
+    await Effect.runPromise(
+      settings.updateSettings({
+        providerInstances: { [occupied]: { driver: "grok", displayName: "Existing" } },
+      }),
+    );
+    expect((await Effect.runPromise(settings.getSettings)).providerInstances[instanceId]).toEqual(
+      connected.providerInstances[instanceId],
+    );
+    await expect(
+      Effect.runPromise(
+        settings.updateSettingsView({
+          providerInstanceChanges: {
+            [instanceId]: { before: connected.providerInstances[instanceId]!, after: null },
+          },
+        }),
+      ),
+    ).rejects.toMatchObject({
+      detail: "Managed provider instances are owned by provider accounts.",
+    });
+
+    await Effect.runPromise(service.hide({ provider: "grok", ordinal: 1, hidden: true }));
+    expect((await getGrokAccounts()).hiddenAccounts[0]).toMatchObject({ instanceId });
+    expect(
+      (await Effect.runPromise(settings.getSettings)).providerInstances[instanceId]?.managedAccount
+        ?.hidden,
+    ).toBe(true);
+    await expect(
+      Effect.runPromise(
+        service.resolveLaunch({
+          provider: "grok",
+          explicitOrdinal: 1,
+          surface: "agent",
+          requireVisible: true,
+        }),
+      ),
+    ).rejects.toMatchObject({ detail: expect.stringContaining("hidden") });
+
+    await Effect.runPromise(service.hide({ provider: "grok", ordinal: 1, hidden: false }));
+    await Effect.runPromise(
+      service.beginConnect({
+        kind: "agent-api-key",
+        provider: "grok",
+        ordinal: 1,
+        apiKey: "xai-test-second",
+      }),
+    );
+    expect((await getGrokAccounts()).accounts[1]).toMatchObject({
+      instanceId,
+      agent: { generation: 2 },
+    });
+    expect((await Effect.runPromise(settings.getSettings)).newThreadDefaults).toEqual(
+      initialSettings.newThreadDefaults,
+    );
+    await Effect.runPromise(
+      service.disconnectBinding({ provider: "grok", ordinal: 1, surface: "agent" }),
+    );
+    expect(
+      (await Effect.runPromise(settings.getSettings)).providerInstances[instanceId]?.enabled,
+    ).toBe(false);
   });
 
   it("commits a binding only to the current connected credential generation", async () => {

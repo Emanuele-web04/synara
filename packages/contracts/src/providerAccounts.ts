@@ -6,6 +6,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas";
+import { ProviderInstanceId } from "./providerInstance";
 
 export const SupportedAccountProvider = Schema.Literals(["codex", "claudeAgent", "cursor", "grok"]);
 export type SupportedAccountProvider = typeof SupportedAccountProvider.Type;
@@ -100,6 +101,8 @@ export type ProviderAccountRecord = typeof ProviderAccountRecord.Type;
 export const ProviderAccountView = Schema.Struct({
   provider: SupportedAccountProvider,
   ordinal: AccountOrdinal,
+  instanceId: Schema.optional(ProviderInstanceId),
+  displayName: Schema.optional(TrimmedNonEmptyString),
   createdAt: IsoDateTime,
   identity: Schema.optional(IdentitySummary),
   agent: Schema.optional(
@@ -145,6 +148,8 @@ export const ResolveAccountLaunchInput = Schema.Struct({
   surface: AccountSurface,
   explicitOrdinal: Schema.optional(AccountOrdinal),
   threadBinding: Schema.optional(ThreadAccountBinding),
+  requireVisible: Schema.optional(Schema.Boolean),
+  expectedAccountCreatedAt: Schema.optional(IsoDateTime),
 });
 export type ResolveAccountLaunchInput = typeof ResolveAccountLaunchInput.Type;
 
@@ -352,6 +357,7 @@ export const ProviderAccountsRebindThreadInput = Schema.Struct({
   ordinal: AccountOrdinal,
   expectedGeneration: BindingGeneration,
   targetGeneration: BindingGeneration,
+  expectedInstanceId: Schema.optional(ProviderInstanceId),
 });
 export type ProviderAccountsRebindThreadInput = typeof ProviderAccountsRebindThreadInput.Type;
 
@@ -361,6 +367,8 @@ export const ProviderAccountsThreadBinding = Schema.Struct({
       provider: SupportedAccountProvider,
       ordinal: AccountOrdinal,
       agentGeneration: BindingGeneration,
+      instanceId: Schema.optional(ProviderInstanceId),
+      boundInstanceId: Schema.optional(ProviderInstanceId),
     }),
   ),
 });

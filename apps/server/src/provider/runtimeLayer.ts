@@ -80,6 +80,7 @@ export function makeServerProviderLayer(
     const providerAccountsLayer = ProviderAccountsLive.pipe(
       Layer.provide(ServerSecretStoreLive),
       Layer.provide(providerSessionDirectoryLayer),
+      Layer.provide(settingsLayer),
     );
     const providerServiceLayer = makeDurableProviderServiceLive({
       codexImportHome: resolveCodexImportHome(stateDir),

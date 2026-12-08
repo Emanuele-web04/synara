@@ -68,6 +68,7 @@ const toStatus = (operation: ConnectOperation): ProviderAccountsConnectStatus =>
 
 export interface AccountConnectInput {
   readonly storage: AccountStorageShape;
+  readonly activateFirstAccount?: boolean;
   readonly now?: () => string;
   readonly oauthLoginRunners?: Partial<Record<SupportedAccountProvider, OAuthLoginRunner>>;
 }
@@ -163,6 +164,7 @@ export function makeAccountConnect(input: AccountConnectInput) {
 
   const activateIfFirst = (provider: SupportedAccountProvider, ordinal: number) =>
     Effect.gen(function* () {
+      if (input.activateFirstAccount === false) return;
       // First connected account becomes active so new threads use it. A
       // corrupted pointer read must not fail the connect itself (the doctor
       // report and pointer repair handle it), but a failed pointer write is
