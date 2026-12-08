@@ -24,6 +24,29 @@ import * as Statement from "effect/unstable/sql/Statement";
 
 const ATTR_DB_SYSTEM_NAME = "db.system.name";
 const TRANSACTION_ROLLBACK_SQL = "ROLLBACK /* Synara transaction cleanup */";
+const rollbackSavepointSql = (name: string) =>
+  `ROLLBACK TO SAVEPOINT ${name} /* Synara transaction cleanup */`;
+const TRANSACTION_SAVEPOINT_ROLLBACK =
+  /^ROLLBACK TO SAVEPOINT effect_sql_\d+ \/\* Synara transaction cleanup \*\/$/;
+
+function readTransactionState(db: DatabaseSync): "active" | "rolled-back" | "unknown" {
+  try {
+    if (typeof db.isTransaction === "boolean") {
+      return db.isTransaction ? "active" : "rolled-back";
+    }
+
+    // Older Node releases lack the autocommit getter. A deferred BEGIN in
+    // an active transaction fails before ROLLBACK runs. Outside one, this
+    // synchronously opens and closes an empty transaction without any writes.
+    db.exec("BEGIN DEFERRED; ROLLBACK");
+    return "rolled-back";
+  } catch (cause) {
+    return cause instanceof Error &&
+      cause.message === "cannot start a transaction within a transaction"
+      ? "active"
+      : "unknown";
+  }
+}
 
 export const TypeId: TypeId = "~local/sqlite-node/SqliteClient";
 
@@ -85,6 +108,11 @@ const makeWithDatabase = (
     const transformRows = options.transformResultNames
       ? Statement.defaultTransforms(options.transformResultNames).array
       : undefined;
+    // The semaphore keeps this state with one outer transaction lease.
+    let transactionFailure: { readonly error: SqlError; readonly rolledBack: boolean } | undefined;
+    const requireActiveTransaction = Effect.suspend(() =>
+      transactionFailure === undefined ? Effect.void : Effect.fail(transactionFailure.error),
+    );
 
     const makeConnection = Effect.gen(function* () {
       const scope = yield* Effect.scope;
@@ -93,6 +121,26 @@ const makeWithDatabase = (
         scope,
         Effect.sync(() => db.close()),
       );
+
+      const statementError = (
+        cause: unknown,
+        message: string,
+        driverRollback = false,
+      ): SqlError => {
+        const error = new SqlError({ cause, message });
+        const fiber = Fiber.getCurrent();
+        if (
+          !driverRollback &&
+          transactionFailure === undefined &&
+          fiber &&
+          ServiceMap.getOption(fiber.services, Client.TransactionConnection)._tag === "Some"
+        ) {
+          const state = readTransactionState(db);
+          if (state !== "active")
+            transactionFailure = { error, rolledBack: state === "rolled-back" };
+        }
+        return error;
+      };
 
       const statementReaderCache = new WeakMap<StatementSync, boolean>();
       const hasRows = (statement: StatementSync): boolean => {
@@ -108,6 +156,7 @@ const makeWithDatabase = (
       const prepareCacheCapacity = options.prepareCacheSize ?? 512;
       const prepareCache = new Map<string, StatementSync>();
       const getPreparedStatement = (sql: string): Effect.Effect<StatementSync, SqlError> => {
+        if (transactionFailure) return Effect.fail(transactionFailure.error);
         const cached = prepareCache.get(sql);
         if (cached !== undefined) {
           // Maintain LRU order when cache is near capacity.
@@ -128,11 +177,15 @@ const makeWithDatabase = (
           prepareCache.set(sql, statement);
           return Effect.succeed(statement);
         } catch (cause) {
-          return Effect.fail(new SqlError({ cause, message: "Failed to prepare statement" }));
+          return Effect.fail(statementError(cause, "Failed to prepare statement"));
         }
       };
 
-      const prepareDirect = (sql: string): Effect.Effect<StatementSync, SqlError> => {
+      const prepareDirect = (
+        sql: string,
+        driverRollback: boolean,
+      ): Effect.Effect<StatementSync, SqlError> => {
+        if (transactionFailure && !driverRollback) return Effect.fail(transactionFailure.error);
         const cached = prepareCache.get(sql);
         if (cached !== undefined) {
           return Effect.succeed(cached);
@@ -140,7 +193,7 @@ const makeWithDatabase = (
         try {
           return Effect.succeed(db.prepare(sql));
         } catch (cause) {
-          return Effect.fail(new SqlError({ cause, message: "Failed to prepare statement" }));
+          return Effect.fail(statementError(cause, "Failed to prepare statement", driverRollback));
         }
       };
 
@@ -148,8 +201,10 @@ const makeWithDatabase = (
         statement: StatementSync,
         params: ReadonlyArray<unknown>,
         raw: boolean,
+        driverRollback = false,
       ) =>
         Effect.withFiber<ReadonlyArray<any>, SqlError>((fiber) => {
+          if (transactionFailure && !driverRollback) return Effect.fail(transactionFailure.error);
           statement.setReadBigInts(Boolean(ServiceMap.get(fiber.services, Client.SafeIntegers)));
           try {
             if (hasRows(statement)) {
@@ -158,33 +213,45 @@ const makeWithDatabase = (
             const result = statement.run(...(params as any));
             return Effect.succeed(raw ? (result as unknown as ReadonlyArray<any>) : []);
           } catch (cause) {
-            return Effect.fail(new SqlError({ cause, message: "Failed to execute statement" }));
+            return Effect.fail(
+              statementError(cause, "Failed to execute statement", driverRollback),
+            );
           }
         });
 
       const run = (sql: string, params: ReadonlyArray<unknown>, raw = false) =>
         Effect.flatMap(getPreparedStatement(sql), (s) => runStatement(s, params, raw));
 
-      const runUnprepared = (sql: string, params: ReadonlyArray<unknown>) =>
-        Effect.flatMap(prepareDirect(sql), (s) => runStatement(s, params, false));
+      const runUnprepared = (
+        sql: string,
+        params: ReadonlyArray<unknown>,
+        driverRollback: boolean,
+      ) =>
+        Effect.flatMap(prepareDirect(sql, driverRollback), (s) =>
+          runStatement(s, params, false, driverRollback),
+        );
 
       const runValues = (sql: string, params: ReadonlyArray<unknown>) =>
         Effect.acquireUseRelease(
           getPreparedStatement(sql),
           (statement) =>
-            Effect.try({
-              try: () => {
+            Effect.suspend(() => {
+              if (transactionFailure) return Effect.fail(transactionFailure.error);
+              try {
                 if (hasRows(statement)) {
                   statement.setReturnArrays(true);
                   // Safe to cast to array after we've setReturnArrays(true)
-                  return statement.all(...(params as any)) as unknown as ReadonlyArray<
-                    ReadonlyArray<unknown>
-                  >;
+                  return Effect.succeed(
+                    statement.all(...(params as any)) as unknown as ReadonlyArray<
+                      ReadonlyArray<unknown>
+                    >,
+                  );
                 }
                 statement.run(...(params as any));
-                return [];
-              },
-              catch: (cause) => new SqlError({ cause, message: "Failed to execute statement" }),
+                return Effect.succeed([]);
+              } catch (cause) {
+                return Effect.fail(statementError(cause, "Failed to execute statement"));
+              }
             }),
           (statement) =>
             Effect.sync(() => {
@@ -205,7 +272,13 @@ const makeWithDatabase = (
           return runValues(sql, params);
         },
         executeUnprepared(sql, params, rowTransform) {
-          const effect = runUnprepared(sql, params ?? []);
+          const driverRollback =
+            sql === TRANSACTION_ROLLBACK_SQL || TRANSACTION_SAVEPOINT_ROLLBACK.test(sql);
+          const effect = Effect.suspend(() =>
+            driverRollback && transactionFailure?.rolledBack
+              ? Effect.succeed([])
+              : runUnprepared(sql, params ?? [], driverRollback),
+          );
           // SQLite can roll back on a statement error. Only Effect's cleanup
           // should accept that already-rolled-back state so the statement's
           // original error survives and caller-issued SQL still reports errors.
@@ -237,22 +310,33 @@ const makeWithDatabase = (
       const scope = ServiceMap.getUnsafe(fiber.services, Scope.Scope);
       return Effect.as(
         Effect.tap(restore(semaphore.take(1)), () =>
-          Scope.addFinalizer(scope, semaphore.release(1)),
+          Scope.addFinalizer(
+            scope,
+            Effect.sync(() => {
+              transactionFailure = undefined;
+            }).pipe(Effect.andThen(semaphore.release(1))),
+          ),
         ),
         connection,
       );
     });
 
-    return yield* Client.make({
+    const client = yield* Client.make({
       acquirer,
       compiler,
       transactionAcquirer,
       rollback: TRANSACTION_ROLLBACK_SQL,
+      rollbackSavepoint: rollbackSavepointSql,
       spanAttributes: [
         ...(options.spanAttributes ? Object.entries(options.spanAttributes) : []),
         [ATTR_DB_SYSTEM_NAME, "sqlite"],
       ],
       transformRows,
+    });
+    const withTransaction = client.withTransaction;
+    return Object.assign(client, {
+      withTransaction: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        withTransaction(effect.pipe(Effect.tap(() => requireActiveTransaction))),
     });
   });
 
