@@ -572,6 +572,7 @@ describe("ServerAuthLive", () => {
             cookies: {},
             url: new URL(`http://127.0.0.1/ws?wsToken=${encodeURIComponent(ticket.token)}`),
           },
+          sessionCookieName: (yield* SessionCredentialService).cookieName,
           serverAuth,
           remoteSessions,
         });
@@ -600,6 +601,7 @@ describe("ServerAuthLive", () => {
             cookies: {},
             url: new URL("ws://192.168.1.50:3773/ws?token=remote-startup-secret"),
           },
+          sessionCookieName: (yield* SessionCredentialService).cookieName,
           serverAuth,
           remoteSessions,
         }).pipe(Effect.flip, Effect.orDie);
@@ -619,6 +621,7 @@ describe("ServerAuthLive", () => {
             ...makeCookieRequest(exchanged.sessionToken),
             url: new URL("ws://192.168.1.50:3773/ws?token=remote-startup-secret"),
           },
+          sessionCookieName: (yield* SessionCredentialService).cookieName,
           serverAuth,
           remoteSessions,
         });

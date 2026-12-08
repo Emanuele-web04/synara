@@ -48,7 +48,75 @@ function settingsShortcutLabel(): string {
 
 export function AccountFooterControl() {
   const account = useAccount();
-  return account.me ? <SignedInFooter /> : <SignedOutFooter />;
+  if (account.me) return <SignedInFooter />;
+  // A read that has not answered is not a sign-out. Until the server says
+  // otherwise, offer the neutral "checking" entry point: presenting the
+  // local-mode sign-in menu here is what made a slow network at launch look
+  // like a lost session.
+  if (!account.signedOut)
+    return (
+      <AccountStatusUnknownFooter
+        unavailable={account.statusUnavailable === true}
+        retry={() => void account.refetchStatus?.()}
+      />
+    );
+  return <SignedOutFooter />;
+}
+
+function AccountStatusUnknownFooter({
+  unavailable,
+  retry,
+}: {
+  readonly unavailable: boolean;
+  readonly retry: () => void;
+}) {
+  const navigate = useNavigate();
+  const label = unavailable ? "Account unavailable" : "Checking your account";
+
+  return (
+    <Menu>
+      <SidebarIconButton
+        render={<MenuTrigger />}
+        icon={UserIcon}
+        iconClassName="size-5"
+        label={label}
+        className={appRailButtonClassName(false)}
+      />
+      <ComposerPickerMenuPopup side="right" align="end" className="w-64 min-w-64">
+        <MenuGroup>
+          <div className="flex flex-col gap-0.5 px-2 py-1.5">
+            <span className="text-ui font-medium text-foreground">{label}</span>
+            <span className="text-ui-sm leading-snug text-muted-foreground">
+              {unavailable
+                ? "Synara could not reach your account. Your session is still stored on this machine."
+                : "Reaching your account…"}
+            </span>
+          </div>
+          {unavailable ? (
+            <div className="px-2 pt-1 pb-1.5">
+              <MenuItem
+                className="w-full justify-center rounded-lg border border-transparent bg-primary text-primary-foreground data-highlighted:bg-primary/90 data-highlighted:text-primary-foreground"
+                onClick={retry}
+              >
+                Retry now
+              </MenuItem>
+            </div>
+          ) : null}
+        </MenuGroup>
+        <MenuSeparator />
+        <MenuGroup>
+          <MenuItem
+            className={SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME}
+            onClick={() => void navigate({ to: "/settings" })}
+          >
+            <SidebarContextMenuIcon icon={SettingsIcon} />
+            <span>Settings</span>
+            <MenuShortcut>{settingsShortcutLabel()}</MenuShortcut>
+          </MenuItem>
+        </MenuGroup>
+      </ComposerPickerMenuPopup>
+    </Menu>
+  );
 }
 
 function SignedInFooter() {

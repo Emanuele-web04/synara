@@ -15,9 +15,24 @@ type HistoryProps = {
 };
 
 export function InboxRecapHistory(props: HistoryProps) {
-  const { status } = useAccount();
+  const account = useAccount();
+  const status = account.status;
   const openSignIn = useAccountDialogStore((store) => store.openSignIn);
   if (status?.state !== "signed-in") {
+    // Only an authoritative signed-out answer asks for a sign-in: a read that
+    // has not answered yet (launch, wake, network blip) must not present a
+    // live session as a lost one.
+    if (!account.signedOut) {
+      return (
+        <div className="flex items-center justify-between gap-3 text-ui-sm text-muted-foreground">
+          <span>
+            {account.statusUnavailable
+              ? "Your account is unavailable; saved recaps resume when Synara can reach it."
+              : "Checking your account…"}
+          </span>
+        </div>
+      );
+    }
     return (
       <div className="flex items-center justify-between gap-3 text-ui-sm text-muted-foreground">
         <span>Sign in to automatically save private recaps across your devices.</span>

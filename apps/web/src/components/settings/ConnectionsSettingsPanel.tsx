@@ -65,8 +65,10 @@ export function ConnectionsSettingsPanel({
       </SettingsSection>
     );
 
-  const signedIn = account.me !== null;
-  if (!signedIn)
+  // Only an authoritative signed-out answer asks for a sign-in. An unanswered
+  // read (launch, wake from sleep, a network blip) keeps this section neutral,
+  // so a live session is never presented as a lost one.
+  if (account.signedOut === true)
     return (
       <SettingsSection title="Connections">
         <SettingsListRow
@@ -76,6 +78,28 @@ export function ConnectionsSettingsPanel({
             <Button size="xs" shape="capsule" onClick={openSignIn}>
               Sign in
             </Button>
+          }
+        />
+      </SettingsSection>
+    );
+  if (account.me === null)
+    return (
+      <SettingsSection title="Connections">
+        <SettingsListRow
+          title={
+            account.statusUnavailable ? "Your account is unavailable" : "Checking your account…"
+          }
+          description={
+            account.statusUnavailable
+              ? "Synara could not reach your account. Your session is still stored on this computer."
+              : "Reaching your account…"
+          }
+          actions={
+            account.statusUnavailable ? (
+              <Button size="xs" shape="capsule" onClick={() => void account.refetchStatus?.()}>
+                Retry
+              </Button>
+            ) : undefined
           }
         />
       </SettingsSection>

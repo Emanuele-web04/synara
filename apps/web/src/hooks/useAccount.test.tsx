@@ -109,6 +109,32 @@ describe("useAccount", () => {
     expect(account.me).toBeNull();
   });
 
+  it("reports an unanswered status read as unknown rather than signed out", () => {
+    // A fresh client has no status yet: the read is pending, which is not a
+    // sign-out. Only an authoritative { state: "signed-out" } is.
+    const account = renderUseAccount(new QueryClient());
+
+    expect(account.me).toBeNull();
+    expect(account.signedOut).toBe(false);
+    expect(account.statusPending).toBe(true);
+    expect(account.statusUnavailable).toBe(false);
+  });
+
+  it("keeps signed-in availability when a later read fails", () => {
+    const queryClient = new QueryClient();
+    const me = makeMe();
+    queryClient.setQueryData<AccountStatus>(accountQueryKeys.status(), {
+      state: "signed-in",
+      me,
+    });
+
+    const account = renderUseAccount(queryClient);
+
+    expect(account.me).toEqual(me);
+    expect(account.signedOut).toBe(false);
+    expect(account.statusUnavailable).toBe(false);
+  });
+
   it("passes a code send through without touching the status cache", async () => {
     const queryClient = new QueryClient();
     queryClient.setQueryData<AccountStatus>(accountQueryKeys.status(), { state: "signed-out" });

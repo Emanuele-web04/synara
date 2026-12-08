@@ -524,6 +524,25 @@ describe("status", () => {
     await expect(session.status()).rejects.toThrow("ECONNREFUSED");
   });
 
+  it("recovers status after a temporary local credential read failure", async () => {
+    const baseDir = makeBaseDir();
+    await writeAccountCredentials(baseDir, credentials());
+    const session = sessionFor(baseDir, makeClient({ me: async () => meResponse() }));
+    const readFile = vi
+      .spyOn(fs.promises, "readFile")
+      .mockRejectedValueOnce(Object.assign(new Error("Permission denied"), { code: "EACCES" }));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await expect(session.status()).rejects.toThrow(
+        "Stored account credentials are temporarily unavailable.",
+      );
+      await expect(session.status()).resolves.toMatchObject({ state: "signed-in" });
+    } finally {
+      readFile.mockRestore();
+      warn.mockRestore();
+    }
+  });
+
   it("logs once, without secrets, why status reports signed out after a renewed token is refused", async () => {
     const baseDir = makeBaseDir();
     await writeAccountCredentials(baseDir, credentials({ userId: "user_1" }));

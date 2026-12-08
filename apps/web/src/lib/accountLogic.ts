@@ -9,6 +9,7 @@ import {
   type AccountErrorCode,
   type AccountMe,
   type AccountProfile,
+  type AccountStatus,
 } from "@synara/contracts";
 import { Schema } from "effect";
 
@@ -162,4 +163,38 @@ export function profileShareUrl(
   return profile?.public === true && publicProfileAvailable === true
     ? publicProfileUrl(profile.handle)
     : null;
+}
+
+/** How the account status read may be presented, once, for every surface. */
+export interface AccountAvailability {
+  /** The signed-in identity, or null while signed out or not yet known. */
+  readonly me: AccountMe | null;
+  /** No answer yet: the first read (or a retry series) is still running. */
+  readonly statusPending: boolean;
+  /** The read failed and nothing was known before it. */
+  readonly statusUnavailable: boolean;
+  /** The server answered that this machine has no account session. */
+  readonly signedOut: boolean;
+}
+
+/**
+ * Separates "signed out" from "could not ask".
+ *
+ * `me === null` alone cannot tell the two apart, and every surface that keyed
+ * the local-mode sign-in entry point off it presented a failed read as a lost
+ * session — the exact window in which a launch, a wake from sleep, or a
+ * network blip leaves the account service briefly unreachable while the
+ * stored session is still valid.
+ */
+export function resolveAccountAvailability(input: {
+  readonly status: AccountStatus | null;
+  readonly pending: boolean;
+  readonly error: boolean;
+}): AccountAvailability {
+  return {
+    me: input.status?.state === "signed-in" ? input.status.me : null,
+    statusPending: input.status === null && input.pending,
+    statusUnavailable: input.status === null && input.error,
+    signedOut: input.status?.state === "signed-out",
+  };
 }

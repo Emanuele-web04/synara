@@ -151,27 +151,57 @@ export function accountCredentialsPath(baseDir: string): string {
  * reported as absent rather than an error: the CLI must always be able to
  * recover by running `synara auth` again.
  *
+ * Absence and "we could not read it" are not the same answer to a status
+ * read, though: the first is a machine that never signed in, the second is a
+ * stored session the app just could not see. Status reads can surface that
+ * I/O failure while recovery callers still treat it as absent. Unparseable
+ * files stay recoverable by signing in again. The failures are logged without
+ * exposing credential contents.
+ *
  * A pre-WorkOS file (identified by its `deviceToken`) is also treated as
- * absent. Those tokens were minted by an endpoint that no longer exists, so
- * there is nothing to migrate — re-authenticating is the only path forward.
+ * absent, deliberately and silently. Those tokens were minted by an endpoint
+ * that no longer exists, so there is nothing to migrate — re-authenticating is
+ * the only path forward.
  */
-export async function readAccountFile(baseDir: string): Promise<StoredAccountFile | undefined> {
+export async function readAccountFile(
+  baseDir: string,
+  options?: { readonly throwOnReadError?: boolean },
+): Promise<StoredAccountFile | undefined> {
   let raw: string;
   try {
     raw = await fs.readFile(accountCredentialsPath(baseDir), "utf8");
-  } catch {
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return undefined;
+    logAccountSession(baseDir, "credentials_unreadable", {
+      failure: "read",
+      code: code ?? "unknown",
+    });
+    if (options?.throwOnReadError) {
+      throw new Error("Stored account credentials are temporarily unavailable.");
+    }
     return undefined;
   }
+  let parsed: unknown;
   try {
-    const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null) return undefined;
-    const record = parsed as Record<string, unknown>;
-    if (typeof record.deviceToken === "string") return undefined;
+    parsed = JSON.parse(raw);
+  } catch {
+    logAccountSession(baseDir, "credentials_unreadable", { failure: "parse" });
+    return undefined;
+  }
+  if (typeof parsed !== "object" || parsed === null) {
+    logAccountSession(baseDir, "credentials_unreadable", { failure: "shape" });
+    return undefined;
+  }
+  const record = parsed as Record<string, unknown>;
+  if (typeof record.deviceToken === "string") return undefined;
+  try {
     if (
       typeof record.accountUrl !== "string" ||
       typeof record.workosClientId !== "string" ||
       typeof record.workosApiUrl !== "string"
     ) {
+      logAccountSession(baseDir, "credentials_unreadable", { failure: "shape" });
       return undefined;
     }
     const hasLinkedHost =
@@ -240,6 +270,7 @@ export async function readAccountFile(baseDir: string): Promise<StoredAccountFil
         : {}),
     };
   } catch {
+    logAccountSession(baseDir, "credentials_unreadable", { failure: "shape" });
     return undefined;
   }
 }
@@ -256,8 +287,9 @@ export async function readAccountFile(baseDir: string): Promise<StoredAccountFil
  */
 export async function readAccountCredentials(
   baseDir: string,
+  options?: Parameters<typeof readAccountFile>[1],
 ): Promise<AccountCredentials | undefined> {
-  const stored = await readAccountFile(baseDir);
+  const stored = await readAccountFile(baseDir, options);
   if (!stored?.accessToken || !stored.refreshToken || !stored.organizationId) return undefined;
   return {
     ...stored,
@@ -528,6 +560,8 @@ export type AccountSessionLogReason =
   | "identity_fence"
   /** `/me` still answered 401 after renewal; status reports signed out. */
   | "status_unauthorized"
+  /** The stored credential file exists but could not be read, parsed, or understood. */
+  | "credentials_unreadable"
   /** A renewal series ended without a new pair; the session is kept. */
   | "refresh_failed"
   /** One sign-in's per-step durations (step names and milliseconds only). */

@@ -52,7 +52,11 @@ export function useProfileIdentity(defaults: { name: string; handle: string }) {
   const me = account.me;
   const savedProfile = me?.profile ?? null;
   const accountProfile: AccountProfile | null = account.profileSyncEnabled ? savedProfile : null;
-  const canEdit = me === null || account.profileSyncEnabled;
+  // Editing is available to a machine-local identity (the server said there is
+  // no account session) or to an account with profile sync. A read that has
+  // not answered is neither: treating it as "signed out" would let an edit
+  // land locally and be shadowed a moment later.
+  const canEdit = account.signedOut || account.profileSyncEnabled;
   const name = savedProfile?.displayName ?? me?.name ?? localName;
   // Placeholder-avatar initials from the RESOLVED name — the account display
   // name may differ from the machine-local default, and initials derived from

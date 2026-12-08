@@ -91,8 +91,10 @@ export function useOpenSynaraPlan() {
  * never flashes a guess.
  */
 export function useSynaraPlan(): { readonly granted: boolean; readonly open: () => void } | null {
-  const { status } = useAccount();
-  const signedIn = status?.state === "signed-in";
+  const { status, me } = useAccount();
+  // `me` is the availability projection: an unanswered read is not a signed-in
+  // account, and it is not a sign-out either — this hook simply stays null.
+  const signedIn = me !== null;
   const query = useQuery({
     ...accountBillingQueryOptions(status),
     enabled: ACCOUNT_BILLING_ENABLED && signedIn,
@@ -103,9 +105,17 @@ export function useSynaraPlan(): { readonly granted: boolean; readonly open: () 
 }
 
 export function BillingSettingsPanel() {
-  const { status } = useAccount();
-  const scope = accountStatusScope(status ?? { state: "signed-out" });
-  return <BillingAccountPanel key={scope} status={status} scope={scope} />;
+  const account = useAccount();
+  const scope = accountStatusScope(account.status ?? { state: "signed-out" });
+  return (
+    <BillingAccountPanel
+      key={scope}
+      status={account.status}
+      scope={scope}
+      signedOut={account.signedOut === true}
+      statusUnavailable={account.statusUnavailable === true}
+    />
+  );
 }
 
 /** Rejects a billing redirect that left the vendor origin for the current environment. */
@@ -118,7 +128,17 @@ function assertVerifiedBillingRedirect(
   }
 }
 
-function BillingAccountPanel({ status, scope }: { status: AccountStatus | null; scope: string }) {
+function BillingAccountPanel({
+  status,
+  scope,
+  signedOut,
+  statusUnavailable,
+}: {
+  status: AccountStatus | null;
+  scope: string;
+  signedOut: boolean;
+  statusUnavailable: boolean;
+}) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const query = useQuery(accountBillingQueryOptions(status));
@@ -194,21 +214,30 @@ function BillingAccountPanel({ status, scope }: { status: AccountStatus | null; 
       }
     >
       {!signedIn ? (
-        <SettingsCard>
-          <SettingsListRow
-            title="Sign in to subscribe"
-            actions={
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={!status}
-                onClick={() => useAccountDialogStore.getState().openSignIn()}
-              >
-                Sign in
-              </Button>
-            }
-          />
-        </SettingsCard>
+        // A status read that has not answered is not a sign-out: offer the
+        // sign-in only when the server said there is no session.
+        signedOut ? (
+          <SettingsCard>
+            <SettingsListRow
+              title="Sign in to subscribe"
+              actions={
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => useAccountDialogStore.getState().openSignIn()}
+                >
+                  Sign in
+                </Button>
+              }
+            />
+          </SettingsCard>
+        ) : (
+          <SettingsCard>
+            <SettingsListRow
+              title={statusUnavailable ? "Your account is unavailable" : "Checking your account…"}
+            />
+          </SettingsCard>
+        )
       ) : query.isPending ? (
         <SettingsCard>
           <SettingsListRow title="Loading plans…" />

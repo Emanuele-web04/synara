@@ -43,7 +43,7 @@ import { resolveAttachmentPathById } from "./attachmentStore.ts";
 import { authErrorResponse, makeEffectAuthRequest } from "./auth/effectHttp";
 import { AuthError, ServerAuth } from "./auth/Services/ServerAuth";
 import { SessionCredentialService } from "./auth/Services/SessionCredentialService";
-import { deriveAuthClientMetadata } from "./auth/utils";
+import { deriveAuthClientMetadata, isLegacyDesktopSessionCookieName } from "./auth/utils";
 import {
   codexConfiguredHomePathsFromSettings,
   type CodexGeneratedImageHomeCandidate,
@@ -556,16 +556,42 @@ export const authEffectRouteLayer = HttpRouter.add(
           remoteAddress: request.remoteAddress ?? null,
         }),
       });
-      return HttpServerResponse.jsonUnsafe(result.response, {
+      const secure = config.publicUrl !== undefined;
+      let response = HttpServerResponse.jsonUnsafe(result.response, {
         headers: {
           "Set-Cookie": encodeCookie({
             name: sessions.cookieName,
             value: result.sessionToken,
             expiresAt: result.response.expiresAt,
-            secure: config.publicUrl !== undefined,
+            secure,
           }),
         },
       });
+      if (config.mode === "desktop") {
+        // A browser sends cookies from every app on this loopback host. A
+        // port-scoped name identifies an older build, but only this install's
+        // signing key and session store can prove the cookie belongs to it.
+        for (const [name, token] of Object.entries(request.cookies)) {
+          if (!token || name === sessions.cookieName || !isLegacyDesktopSessionCookieName(name))
+            continue;
+          const belongsToInstall = yield* sessions.verify(token).pipe(
+            Effect.match({
+              onSuccess: (session) => session.method === "browser-session-cookie",
+              onFailure: () => false,
+            }),
+          );
+          if (!belongsToInstall) continue;
+          response = HttpServerResponse.setCookieUnsafe(response, name, "", {
+            expires: new Date(0),
+            maxAge: 0,
+            httpOnly: true,
+            path: "/",
+            sameSite: "lax",
+            ...(secure ? { secure: true } : {}),
+          });
+        }
+      }
+      return response;
     }
 
     if (request.method === "POST" && url.pathname === "/api/auth/bootstrap/bearer") {
