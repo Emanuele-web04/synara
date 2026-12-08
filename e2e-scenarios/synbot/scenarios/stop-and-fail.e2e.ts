@@ -1,4 +1,4 @@
-import { expect, test } from "./synbot.ts";
+import { expect, readHandoffCard, test } from "./synbot.ts";
 
 test("Stop all stops a bot that is still working", async ({ synbot, screen, browser, app }) => {
   const slow = await synbot.bot({ name: `Slow ${Date.now() % 100000}` });
@@ -37,14 +37,17 @@ test("Stop all stops a bot that is still working", async ({ synbot, screen, brow
   await expect(baton).toBeVisible();
   await app.screenshot("slow-working");
 
-  await screen.getByRole("button", "Stop all").tap();
+  // Stop all sits at the foot of the bot list: "Stop all · N running".
+  await screen.getByRole("button", /^Stop all\b/).tap();
   // A bot's "finished" notice is a dialog too: pick the confirmation by its title.
   const dialog = screen.getByRole("alertdialog", "Stop every bot?");
   await expect(dialog).toBeVisible();
   await app.screenshot("stop-all-dialog");
   await dialog.getByRole("button", "Stop all").tap();
 
-  await expect(baton).toContainText("Stopped", { timeout: 30_000 });
+  await expect
+    .poll(() => readHandoffCard(browser, baton), { timeout: 30_000 })
+    .toContain("Stopped");
   await app.screenshot("stopped");
   // Stop must reach the engine: session/cancel or the process ends, and the turn never finishes.
   await new Promise((resolve) => setTimeout(resolve, 40_000));
@@ -89,9 +92,11 @@ test("A bot whose engine fails shows the hand-off as failed", async ({
   await synbot.open();
   await synbot.send("FAIL-1 please");
   const baton = browser.locator(".handoff").last();
-  await expect(baton).toContainText("Failed", { timeout: 90_000 });
-  const report = browser.locator("article.report").last();
-  await expect(report).toContainText("failed", { timeout: 90_000 });
+  await expect(baton).toBeVisible({ timeout: 90_000 });
+  await expect.poll(() => readHandoffCard(browser, baton), { timeout: 90_000 }).toContain("Failed");
+  // The report still answers for the bot that failed: it said nothing back.
+  const report = browser.locator(".report-reply").filter({ hasText: broken.name }).last();
+  await expect(report).toContainText("No reply", { timeout: 90_000 });
   await expect(screen.getByText("Recap: Broken failed.").last()).toBeVisible({ timeout: 60_000 });
   await app.screenshot("failed-handoff");
 

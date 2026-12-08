@@ -1,4 +1,4 @@
-import { expect, test } from "./synbot.ts";
+import { expect, readHandoffCard, test } from "./synbot.ts";
 
 test("A bot that asks first waits for Start, and Not now wakes nobody", async ({
   synbot,
@@ -49,10 +49,13 @@ test("A bot that asks first waits for Start, and Not now wakes nobody", async ({
 
   await synbot.open();
   await synbot.send("ASK-ONE please");
-  // A hand-off is one line, "Messaged <bot>" (its brief shows in the exchange): the first one to
-  // the careful bot is ASK-ONE's, the last ASK-TWO's.
+  // A hand-off is one line, "→ Asked <bot>"; where it stands shows on the card the line opens.
+  // The first one to the careful bot is ASK-ONE's, the last ASK-TWO's.
   const sent = browser.locator(".handoff").filter({ hasText: careful.name }).first();
-  await expect(sent).toContainText("Waiting for your Start", { timeout: 60_000 });
+  await expect(sent).toBeVisible({ timeout: 60_000 });
+  await expect
+    .poll(() => readHandoffCard(browser, sent), { timeout: 60_000 })
+    .toContain("Waiting for your Start");
   await app.screenshot("synbot-side-waiting");
 
   // Start / Not now sit on the receiving bot's copy of the card.
@@ -74,15 +77,18 @@ test("A bot that asks first waits for Start, and Not now wakes nobody", async ({
   await app.screenshot("after-not-now");
 
   await synbot.open();
-  await expect(sent).not.toContainText("Waiting for your Start", { timeout: 30_000 });
+  await expect
+    .poll(() => readHandoffCard(browser, sent), { timeout: 30_000 })
+    .not.toContain("Waiting for your Start");
   await app.screenshot("synbot-side-after-not-now");
 
   // Start: the careful bot runs and SynBot recaps.
   await synbot.send("ASK-TWO please");
-  await expect(browser.locator(".handoff").filter({ hasText: careful.name }).last()).toContainText(
-    "Waiting for your Start",
-    { timeout: 60_000 },
-  );
+  const second = browser.locator(".handoff").filter({ hasText: careful.name }).last();
+  await expect(second).toContainText("Asked", { timeout: 60_000 });
+  await expect
+    .poll(() => readHandoffCard(browser, second), { timeout: 60_000 })
+    .toContain("Waiting for your Start");
   await synbot.open(careful);
   await browser
     .locator(".handoff")

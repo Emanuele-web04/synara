@@ -1,4 +1,15 @@
-import { REPORT, expect, sleep, test, type Bot, type LogEntry, type Synbot } from "./synbot.ts";
+import {
+  REPORT,
+  closeHandoffCard,
+  expect,
+  openHandoffCard,
+  readHandoffCard,
+  sleep,
+  test,
+  type Bot,
+  type LogEntry,
+  type Synbot,
+} from "./synbot.ts";
 
 // SynBot → Frontend → QA: work handed on belongs to the hand-off that handed it on, so SynBot
 // hears the end of the chain (QA reported to Frontend and Frontend answered), once.
@@ -91,14 +102,13 @@ test("SynBot recaps a SynBot → Frontend → QA chain once, after Frontend answ
   // Exactly one recap: no second wake and one report card for the request.
   await sleep(15_000);
   expect(mainReports(synbot)).toHaveLength(1);
-  await expect(browser.locator("article.report").filter({ hasText: frontend.name })).toHaveCount(1);
+  await expect(browser.locator(".report-reply").filter({ hasText: frontend.name })).toHaveCount(1);
   expect((await delegationTo(synbot, frontend, "Build CHAIN-1."))?.state).toBe("completed");
   expect((await delegationTo(synbot, qa, "Test CHAIN-1."))?.state).toBe("completed");
 });
 
 test("Stopping Frontend's hand-off also stops the QA hand-off it made, and QA never wakes Frontend", async ({
   synbot,
-  screen,
   browser,
   app,
 }) => {
@@ -141,12 +151,13 @@ test("Stopping Frontend's hand-off also stops the QA hand-off it made, and QA ne
   const baton = browser.locator(".handoff").filter({ hasText: frontend.name }).last();
   await expect(baton).toBeVisible({ timeout: 30_000 });
   await app.screenshot("cascade-working");
-  // Stop sits in the hand-off's exchange, which its line opens.
-  await baton.getByRole("button", /^Messaged/).tap();
-  const exchange = screen.getByRole("dialog");
-  await exchange.getByRole("button", "Stop").tap();
-  await exchange.getByRole("button", "Close chat").tap();
-  await expect(baton).toContainText("Stopped", { timeout: 30_000 });
+  // Stop sits on the hand-off's card, which its line opens.
+  const card = await openHandoffCard(browser, baton);
+  await card.getByRole("button", "Stop").tap();
+  await closeHandoffCard(browser);
+  await expect
+    .poll(() => readHandoffCard(browser, baton), { timeout: 30_000 })
+    .toContain("Stopped");
 
   await expect
     .poll(async () => (await delegationTo(synbot, qa, "Test CASCADE-1."))?.state, {
@@ -213,7 +224,7 @@ test("A Frontend wake turn that fails after QA reported fails Frontend's hand-of
   expect((await delegationTo(synbot, qa, "Test WAKEFAIL-1."))?.state).toBe("completed");
 
   const baton = browser.locator(".handoff").filter({ hasText: frontend.name }).last();
-  await expect(baton).toContainText("Failed", { timeout: 30_000 });
+  await expect.poll(() => readHandoffCard(browser, baton), { timeout: 30_000 }).toContain("Failed");
   await expect(screen.getByText("Recap: WAKEFAIL-1 reported.").last()).toBeVisible({
     timeout: 60_000,
   });
