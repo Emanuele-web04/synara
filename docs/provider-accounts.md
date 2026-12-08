@@ -2,6 +2,8 @@
 
 Settings → Accounts shows managed logins beside existing named provider instances. Each managed slot has a stable instance ID, and the existing new-chat account selection determines the default. Connecting or restoring an account leaves that default alone. Existing chats keep their persisted provider, instance, slot, and binding generation. Native account 0 uses the provider's own login. Older managed chat pins keep their saved slot, and other legacy and externally imported chats remain on native account 0 unless explicitly created with a managed binding.
 
+To create a managed account, open **Add account**, select a supported provider, and choose **Managed sign-in**. Choose the available sign-in method and complete the connection. The existing Add account form still creates ordinary named profiles, including profiles that point at a custom directory.
+
 ## Supported surfaces
 
 - Agent API keys: Codex, Claude Code, Cursor, and Grok.
