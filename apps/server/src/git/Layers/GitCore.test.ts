@@ -1610,16 +1610,16 @@ it.layer(TestLayer)("git integration", (it) => {
           expect(stateOf(defaultBranch)).toBe("merged");
           expect(stateOf("feature/merged-in")).toBe("merged");
           expect(stateOf("feature/still-open")).toBe("unmerged");
-          // Without the merge check the squash keeps the `git cherry` answer instead of
-          // claiming a state the Git in use cannot prove.
-          expect(stateOf("feature/squashed")).toBe("unmerged");
+          // `ahead-behind` and `merge-tree` are unavailable, but patch ids still prove the
+          // squash; older Git keeps the same answer without either read.
+          expect(stateOf("feature/squashed")).toBe("squash-merged");
           // Proves both reads went through the shim.
           expect(existsSync(path.join(shimDir, "ahead-behind"))).toBe(true);
           expect(existsSync(path.join(shimDir, "merge-tree"))).toBe(true);
         }),
     );
 
-    it.effect("labels a squash merge after the default branch has moved on", () =>
+    it.effect("labels a squash merge after the default branch changed the same files", () =>
       Effect.gen(function* () {
         const tmp = yield* makeTmpDir();
         yield* initRepoWithCommit(tmp);
@@ -1646,6 +1646,15 @@ it.layer(TestLayer)("git integration", (it) => {
         yield* git(tmp, ["merge", "--squash", "feature/squashed"]);
         yield* git(tmp, ["commit", "-m", "squash feature/squashed"]);
         const squashSha = yield* git(tmp, ["rev-parse", "HEAD"]);
+        // A later edit to a file the branch touched makes merging the branch back
+        // non-empty, so the tree check cannot prove the squash; the patch-id fallback must.
+        yield* commitWithDate(
+          tmp,
+          "squashed-a.txt",
+          "a changed\n",
+          "Sat, 1 Jan 2037 00:00:00 +0000",
+          "later edit to the same file",
+        );
         // The default's tree no longer matches the branch tip, so only a real merge check
         // can tell that the branch's work is already here.
         yield* commitWithDate(
@@ -1683,6 +1692,58 @@ it.layer(TestLayer)("git integration", (it) => {
         // The merge check writes into a scratch object directory, so a badge read adds
         // nothing to the repository's object database.
         expect(after).toBe(before);
+      }),
+    );
+
+    it.effect("compares a local branch with the remote default when the local one is behind", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* initRepoWithCommit(tmp);
+        const defaultBranch = yield* currentBranchName(tmp);
+        const lastLocalCommit = yield* git(tmp, ["rev-parse", "HEAD"]);
+
+        yield* (yield* GitCore).createBranch({ cwd: tmp, branch: "feature/upstream" });
+        yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: "feature/upstream" });
+        yield* commitWithDate(
+          tmp,
+          "up.txt",
+          "up\n",
+          "Thu, 1 Jan 2037 00:00:00 +0000",
+          "upstream work",
+        );
+        yield* commitWithDate(
+          tmp,
+          "up-b.txt",
+          "up b\n",
+          "Fri, 1 Jan 2037 00:00:00 +0000",
+          "upstream work b",
+        );
+        yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: defaultBranch });
+        yield* git(tmp, ["merge", "--squash", "feature/upstream"]);
+        yield* git(tmp, ["commit", "-m", "squash feature/upstream"]);
+        const squashSha = yield* git(tmp, ["rev-parse", "HEAD"]);
+
+        // The remote already has the squash; the local default never pulled it, which is
+        // the ordinary state of a checkout after a PR merges upstream.
+        yield* git(tmp, ["remote", "add", "origin", "https://example.invalid/synara.git"]);
+        yield* git(tmp, ["update-ref", `refs/remotes/origin/${defaultBranch}`, squashSha]);
+        yield* git(tmp, [
+          "symbolic-ref",
+          "refs/remotes/origin/HEAD",
+          `refs/remotes/origin/${defaultBranch}`,
+        ]);
+        yield* git(tmp, ["reset", "--hard", lastLocalCommit]);
+
+        const result = yield* (yield* GitCore).listBranches({
+          cwd: tmp,
+          includeMergeState: true,
+        });
+        const branch = result.branches.find((candidate) => candidate.name === "feature/upstream");
+        expect(branch?.mergeState).toBe("squash-merged");
+        expect(branch?.mergeTargetSha).toBe(squashSha);
+        // The local default lost the squash, so proving it required the remote default.
+        const localDefault = result.branches.find((candidate) => candidate.name === defaultBranch);
+        expect(localDefault?.mergeState).toBe("merged");
       }),
     );
 

@@ -80,6 +80,8 @@ export interface ExecuteGitInput {
   readonly timeoutMs?: number | null;
   readonly maxOutputBytes?: number;
   readonly outputMode?: "error" | "truncate";
+  /** Piped to the child's stdin, for filters such as `git patch-id`. */
+  readonly stdin?: string;
   readonly progress?: ExecuteGitProgress;
 }
 

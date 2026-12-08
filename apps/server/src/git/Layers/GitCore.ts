@@ -213,6 +213,7 @@ export interface ExecuteGitOptions {
   progress?: ExecuteGitProgress | undefined;
   maxOutputBytes?: number | undefined;
   outputMode?: "error" | "truncate" | undefined;
+  stdin?: string | undefined;
 }
 
 type WorkingTreeStatSummary = ReturnType<typeof summarizeGitNumstatOutputs>;
@@ -1064,6 +1065,13 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
                   ...input.env,
                   ...trace2Monitor.env,
                 },
+                ...(commandInput.stdin !== undefined
+                  ? {
+                      stdin: {
+                        stream: Stream.make(new TextEncoder().encode(commandInput.stdin)),
+                      },
+                    }
+                  : {}),
               }),
             )
             .pipe(Effect.mapError(toGitCommandError(commandInput, "failed to spawn.")));
@@ -1192,6 +1200,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         ...(options.progress ? { progress: options.progress } : {}),
         ...(options.maxOutputBytes !== undefined ? { maxOutputBytes: options.maxOutputBytes } : {}),
         ...(options.outputMode !== undefined ? { outputMode: options.outputMode } : {}),
+        ...(options.stdin !== undefined ? { stdin: options.stdin } : {}),
       }).pipe(
         Effect.flatMap((result) => {
           if (options.allowNonZeroExit || result.code === 0) {
@@ -3475,6 +3484,17 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
     // time: a long-lived branch must not turn a badge read into a full history walk.
     const BRANCH_MERGE_TARGET_CANDIDATE_LIMIT = 512;
     const BRANCH_MERGE_TARGET_BUDGET_MS = 800;
+    // A later change to the same files makes merging the branch back non-empty, so the tree
+    // check above cannot prove the squash. Fall back to patch ids: a squash commit carries
+    // exactly the branch's cumulative diff, independent of what happened afterwards. One log
+    // scan per base tip is shared by every branch and cached.
+    const BRANCH_MERGE_PATCH_ID_COMMIT_LIMIT = 512;
+    const BRANCH_MERGE_PATCH_ID_MAX_LOG_BYTES = 48 * 1024 * 1024;
+    const BRANCH_MERGE_PATCH_ID_MAX_DIFF_BYTES = 16 * 1024 * 1024;
+    const BRANCH_MERGE_PATCH_ID_BRANCH_LIMIT = 24;
+    const BRANCH_MERGE_PATCH_ID_BUDGET_MS = 1_500;
+    /** Base tip sha -> patch id -> the commit that carries it. */
+    const branchMergePatchIdCache = new Map<string, ReadonlyMap<string, string>>();
 
     const readBranchMergeStates = (
       cwd: string,
@@ -3504,6 +3524,102 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             allowNonZeroExit: true,
             ...(env ? { env } : {}),
           }).pipe(Effect.catch(() => Effect.succeed(null)));
+
+        const readPatchIdsForBase = (
+          baseRef: string,
+        ): Effect.Effect<ReadonlyMap<string, string> | null> =>
+          Effect.gen(function* () {
+            const tipResult = yield* runMergeGit(
+              "GitCore.listBranches.patchIdBaseTip",
+              ["rev-parse", baseRef],
+              5_000,
+            );
+            const tip = tipResult?.code === 0 ? tipResult.stdout.trim() : "";
+            if (tip.length === 0) return null;
+            const cached = branchMergePatchIdCache.get(tip);
+            if (cached !== undefined) return cached;
+            const log = yield* executeGit(
+              "GitCore.listBranches.patchIdLog",
+              cwd,
+              [
+                "log",
+                "-p",
+                "--first-parent",
+                "--no-color",
+                "--format=commit %H",
+                `--max-count=${BRANCH_MERGE_PATCH_ID_COMMIT_LIMIT}`,
+                baseRef,
+              ],
+              {
+                timeoutMs: 10_000,
+                allowNonZeroExit: true,
+                maxOutputBytes: BRANCH_MERGE_PATCH_ID_MAX_LOG_BYTES,
+                outputMode: "truncate",
+              },
+            ).pipe(Effect.catch(() => Effect.succeed(null)));
+            if (log === null || log.code !== 0 || log.stdoutTruncated === true) return null;
+            const filtered = yield* executeGit(
+              "GitCore.listBranches.patchIdFilter",
+              cwd,
+              ["patch-id", "--stable"],
+              {
+                timeoutMs: 5_000,
+                allowNonZeroExit: true,
+                maxOutputBytes: 8 * 1024 * 1024,
+                stdin: log.stdout,
+              },
+            ).pipe(Effect.catch(() => Effect.succeed(null)));
+            if (filtered === null || filtered.code !== 0) return null;
+            const byPatchId = new Map<string, string>();
+            for (const line of filtered.stdout.split("\n")) {
+              const [patchId, sha] = line.trim().split(/\s+/);
+              if (!patchId || !sha || /^0+$/.test(sha) || byPatchId.has(patchId)) continue;
+              byPatchId.set(patchId, sha);
+            }
+            if (branchMergePatchIdCache.size >= 4) {
+              const oldest = branchMergePatchIdCache.keys().next().value;
+              if (oldest !== undefined) branchMergePatchIdCache.delete(oldest);
+            }
+            branchMergePatchIdCache.set(tip, byPatchId);
+            return byPatchId;
+          });
+
+        const readBranchPatchId = (ref: string, baseRef: string): Effect.Effect<string | null> =>
+          Effect.gen(function* () {
+            const mergeBaseResult = yield* runMergeGit(
+              "GitCore.listBranches.patchIdMergeBase",
+              ["merge-base", baseRef, ref],
+              5_000,
+            );
+            const mergeBase = mergeBaseResult?.code === 0 ? mergeBaseResult.stdout.trim() : "";
+            if (mergeBase.length === 0) return null;
+            const diff = yield* executeGit(
+              "GitCore.listBranches.patchIdDiff",
+              cwd,
+              ["diff", "--no-color", "--no-ext-diff", mergeBase, ref],
+              {
+                timeoutMs: 10_000,
+                allowNonZeroExit: true,
+                maxOutputBytes: BRANCH_MERGE_PATCH_ID_MAX_DIFF_BYTES,
+                outputMode: "truncate",
+              },
+            ).pipe(Effect.catch(() => Effect.succeed(null)));
+            if (diff === null || diff.code !== 0 || diff.stdoutTruncated === true) return null;
+            const filtered = yield* executeGit(
+              "GitCore.listBranches.patchIdBranch",
+              cwd,
+              ["patch-id", "--stable"],
+              {
+                timeoutMs: 5_000,
+                allowNonZeroExit: true,
+                maxOutputBytes: 1024,
+                stdin: diff.stdout,
+              },
+            ).pipe(Effect.catch(() => Effect.succeed(null)));
+            if (filtered === null || filtered.code !== 0) return null;
+            const patchId = filtered.stdout.split("\n")[0]?.trim().split(/\s+/)[0] ?? "";
+            return patchId.length > 0 && !/^0+$/.test(patchId) ? patchId : null;
+          });
 
         const refsResult = yield* runMergeGit(
           "GitCore.listBranches.mergeStateRefs",
@@ -3538,9 +3654,31 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             (name) => `refs/remotes/${remoteName}/${name}`,
           ),
         );
+        // A checkout that has not pulled has a local default behind the remote one. Comparing
+        // a branch with that stale tip hides every squash merge that landed upstream since, so
+        // prefer the primary remote's default whenever the local tip is its ancestor.
+        const primaryRemoteName = remoteNames.includes("origin")
+          ? "origin"
+          : (remoteNames[0] ?? null);
+        const localDefaultRef = localDefaultRefs.find((ref) => existingRefs.has(ref)) ?? null;
+        const primaryRemoteDefaultRef =
+          primaryRemoteName === null
+            ? null
+            : (remoteDefaultRefs.find((ref) =>
+                ref.startsWith(`refs/remotes/${primaryRemoteName}/`),
+              ) ?? null);
+        const preferRemoteDefault =
+          localDefaultRef !== null &&
+          primaryRemoteDefaultRef !== null &&
+          (yield* runMergeGit(
+            "GitCore.listBranches.mergeStateBaseAncestry",
+            ["merge-base", "--is-ancestor", localDefaultRef, primaryRemoteDefaultRef],
+            5_000,
+          ))?.code === 0;
         const resolveBaseRef = (branch: { readonly remoteName?: string }): string | null => {
           // A remote branch is compared with its own remote's default, a local branch with
-          // the local default; each falls back to the other when the preferred one is gone.
+          // the local default (or the newer remote default); each falls back to the other
+          // when the preferred one is gone.
           const candidates = branch.remoteName
             ? [
                 ...remoteDefaultRefs.filter((ref) =>
@@ -3549,7 +3687,9 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
                 ...localDefaultRefs,
                 ...remoteDefaultRefs,
               ]
-            : [...localDefaultRefs, ...remoteDefaultRefs];
+            : preferRemoteDefault && primaryRemoteDefaultRef !== null
+              ? [primaryRemoteDefaultRef, ...localDefaultRefs, ...remoteDefaultRefs]
+              : [...localDefaultRefs, ...remoteDefaultRefs];
           return candidates.find((ref) => existingRefs.has(ref)) ?? null;
         };
 
@@ -3925,6 +4065,37 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         );
         for (const [ref, state] of squashStates) {
           states.set(ref, state);
+        }
+
+        // Refs the tree check could not prove: compare the branch's cumulative patch id with
+        // the base's recent first-parent commits. A match is the squash commit even when the
+        // default branch changed the same files afterwards.
+        const patchCandidates = unmergedRefs
+          .filter((ref) => !squashStates.has(ref))
+          .slice(0, BRANCH_MERGE_PATCH_ID_BRANCH_LIMIT);
+        if (patchCandidates.length > 0) {
+          // The shared log scan is the expensive part and is cached by base tip; keep it out
+          // of the per-branch budget so a first scan cannot consume the whole allowance.
+          const mapsByBase = new Map<string, ReadonlyMap<string, string> | null>();
+          for (const ref of patchCandidates) {
+            const baseRef = baseRefByCheckedRef.get(ref);
+            if (baseRef === undefined || mapsByBase.has(baseRef)) continue;
+            mapsByBase.set(baseRef, yield* readPatchIdsForBase(baseRef));
+          }
+          const patchDeadline = Date.now() + BRANCH_MERGE_PATCH_ID_BUDGET_MS;
+          for (const ref of patchCandidates) {
+            if (Date.now() > patchDeadline) break;
+            const baseRef = baseRefByCheckedRef.get(ref);
+            if (baseRef === undefined) continue;
+            const patchIds = mapsByBase.get(baseRef);
+            if (patchIds === null || patchIds === undefined) continue;
+            const patchId = yield* readBranchPatchId(ref, baseRef);
+            if (patchId === null) continue;
+            const target = patchIds.get(patchId);
+            if (target === undefined) continue;
+            states.set(ref, "squash-merged");
+            targets.set(ref, target);
+          }
         }
         return { states, targets };
       });
