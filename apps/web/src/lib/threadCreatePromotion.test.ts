@@ -131,7 +131,10 @@ describe("threadCreatePromotion", () => {
   });
 
   it("does not retain a create receipt from the previous execution generation", async () => {
-    const { promise, resolve } = Promise.withResolvers<{ sequence: number }>();
+    let resolve!: (receipt: { sequence: number }) => void;
+    const promise = new Promise<{ sequence: number }>((complete) => {
+      resolve = complete;
+    });
     const command = makeThreadCreateCommand("create-receipt-old-server");
     useComposerDraftStore.getState().setProjectDraftThreadId(command.projectId, command.threadId);
     const create = promoteThreadCreate(command, makeApi({ dispatchCommand: vi.fn(() => promise) }));
