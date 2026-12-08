@@ -1811,8 +1811,8 @@ export default function ChatView({
   );
   const [openAgentActivityId, setOpenAgentActivityId] = useState<string | null>(null);
   const agentActivityTimelineState = useMemo(
-    () => deriveAgentActivityTimelineState(workLogEntries, threadProvider),
-    [workLogEntries, threadProvider],
+    () => deriveAgentActivityTimelineState(workLogEntries),
+    [workLogEntries],
   );
   const openAgentActivityDetail = openAgentActivityId
     ? (agentActivityTimelineState.detailById.get(openAgentActivityId) ?? null)
