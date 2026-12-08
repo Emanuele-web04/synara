@@ -12,5 +12,6 @@ folder keeps a small set of focused guides that stay in sync with the repository
 - [Release process](./release.md) — release and signing setup checklist.
 - [Beta channel](../BETA.md) — the packaged Synara Beta flavor, its isolated update feed, and how beta releases are cut.
 - [Canary workflow](./canary.md) — install, update, operate, and roll back an isolated Canary build.
+- [Product end-to-end suite](./e2e-product.md) — one-command disposable stack covering sign-in, chat, steering, models, and provider recovery.
 
 Other material lives in [docs/archive](./archive/) for historical reference.

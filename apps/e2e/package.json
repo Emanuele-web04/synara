@@ -7,6 +7,7 @@
     "build": "echo 'no build step'",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --maxWorkers=1 --no-file-parallelism",
+    "test:product": "vitest run --config vitest.product.config.ts",
     "test:workspace": "SYNARA_E2E_WORKSPACE=1 vitest run src/workspace.e2e.test.ts src/pairing.e2e.test.ts --maxWorkers=1 --no-file-parallelism"
   },
   "dependencies": {
