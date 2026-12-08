@@ -1453,18 +1453,13 @@ export function removeManageableProviderInstance(
     "codexAccounts" | "codexHomePath" | "providerInstances" | "selectedCodexAccountId"
   >,
   instanceId: string,
-): Pick<AppSettings, "codexAccounts" | "providerInstances" | "selectedCodexAccountId"> {
+): Pick<AppSettings, "providerInstances"> &
+  Partial<Pick<AppSettings, "codexAccounts" | "selectedCodexAccountId">> {
   const preferences = removeProviderInstancePreferences(settings, instanceId);
   const legacyAccount = normalizeCodexAccounts(settings.codexAccounts).find(
     (account) => providerInstanceIdForCodexAccount(account.id) === instanceId,
   );
-  if (!legacyAccount) {
-    return {
-      ...preferences,
-      codexAccounts: settings.codexAccounts,
-      selectedCodexAccountId: settings.selectedCodexAccountId,
-    };
-  }
+  if (!legacyAccount) return preferences;
 
   return {
     ...preferences,

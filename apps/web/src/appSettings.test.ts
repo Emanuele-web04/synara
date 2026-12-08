@@ -101,6 +101,33 @@ it("sends only changed account records and preserves explicit reset and legacy c
   ).toEqual({ providerInstances: next });
 });
 
+it("does not overwrite a newer Codex legacy account or selection when removing an explicit account", () => {
+  const workAccount = { id: "work", label: "Work", homePath: "", shadowHomePath: "" };
+  const sideAccount = { id: "side", label: "Side", homePath: "", shadowHomePath: "" };
+  const settings = AppSettingsSchema.makeUnsafe({
+    codexAccounts: [workAccount],
+    selectedCodexAccountId: workAccount.id,
+    providerInstances: { claude_remove: { driver: "claudeAgent" } },
+  });
+  const server = {
+    ...DEFAULT_SERVER_SETTINGS_VIEW,
+    supportsProviderInstanceChanges: true as const,
+    providers: {
+      ...DEFAULT_SERVER_SETTINGS_VIEW.providers,
+      codex: {
+        ...DEFAULT_SERVER_SETTINGS_VIEW.providers.codex,
+        accounts: [workAccount, sideAccount],
+        selectedAccountId: sideAccount.id,
+      },
+    },
+  };
+
+  const patch = removeManageableProviderInstance(settings, "claude_remove");
+  expect(appSettingsPatchToServerSettingsPatch(patch, server, settings.providerInstances)).toEqual({
+    providerInstanceChanges: { claude_remove: { before: { driver: "claudeAgent" }, after: null } },
+  });
+});
+
 describe("retired interface language preference", () => {
   it("ignores a stored language choice without resetting other settings", () => {
     for (const language of ["system", "en", "es", "zh-CN", "fr", 42, null, { code: "es" }]) {
