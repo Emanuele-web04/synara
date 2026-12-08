@@ -3489,7 +3489,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
     // exactly the branch's cumulative diff, independent of what happened afterwards. One log
     // scan per base tip is shared by every branch and cached.
     const BRANCH_MERGE_PATCH_ID_COMMIT_LIMIT = 512;
-    const BRANCH_MERGE_PATCH_ID_MAX_LOG_BYTES = 48 * 1024 * 1024;
+    const BRANCH_MERGE_PATCH_ID_MAX_LOG_BYTES = 64 * 1024 * 1024;
     const BRANCH_MERGE_PATCH_ID_MAX_DIFF_BYTES = 16 * 1024 * 1024;
     const BRANCH_MERGE_PATCH_ID_BRANCH_LIMIT = 24;
     const BRANCH_MERGE_PATCH_ID_BUDGET_MS = 1_500;
