@@ -276,8 +276,9 @@ export class CodeModeTerminalJobs {
 
   async cancel(jobId: string): Promise<void> {
     const directory = this.directory(jobId);
-    const reservation = await readRecord<JobReservation>(path.join(directory, "job.json"));
-    if (!reservation || (await readExit(directory))) return;
+    if (await readExit(directory)) return;
+    // An approved call may still be reserving the job. Its supervisor checks
+    // the marker before starting the command.
     await Effect.runPromise(
       createFileStringExclusively({
         filePath: path.join(directory, DURABLE_SHELL_CANCEL_FILE),

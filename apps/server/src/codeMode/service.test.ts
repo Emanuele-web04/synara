@@ -2,7 +2,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Effect } from "effect";
 
@@ -327,6 +327,82 @@ describe("code mode service", () => {
       return run.status === "cancelled" ? run : null;
     });
     expect(settled.resumable).toBe(false);
+  });
+
+  it("persists cancellation before acknowledging a retry queued behind a failed write", async () => {
+    const { service, stateDir } = await makeService(fakeDeps({ readDelayMs: 5_000 }));
+    const started = await service.start({ code: `await files.read("notes.txt");` });
+    await waitFor(
+      "the file read to start",
+      async () => (await service.get(started.id)).pendingHostCall,
+    );
+
+    const originalWrite = CodeModeRunStore.prototype.writeRun;
+    const writeFailure = new Error("Could not write the cancelled run.");
+    let cancellationWrites = 0;
+    let releaseWrite!: () => void;
+    const writeGate = new Promise<void>((resolve) => {
+      releaseWrite = resolve;
+    });
+    const write = vi
+      .spyOn(CodeModeRunStore.prototype, "writeRun")
+      .mockImplementation(async function (this: CodeModeRunStore, record) {
+        if (record.id === started.id && record.status === "cancelled") {
+          cancellationWrites += 1;
+          if (cancellationWrites === 1) throw writeFailure;
+          await writeGate;
+        }
+        await originalWrite.call(this, record);
+      });
+    let retryFinished = false;
+    const first = service.cancel(started.id);
+    const retry = service.cancel(started.id).then((run) => {
+      retryFinished = true;
+      return run;
+    });
+    try {
+      await expect(first).rejects.toBe(writeFailure);
+      await waitFor("the next cancelled record write", async () => cancellationWrites >= 2);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(retryFinished).toBe(false);
+      releaseWrite();
+      expect(await retry).toMatchObject({ status: "cancelled", resumable: false });
+      expect(await new CodeModeRunStore(stateDir).readRun(started.id)).toMatchObject({
+        status: "cancelled",
+      });
+    } finally {
+      releaseWrite();
+      await Promise.allSettled([first, retry]);
+      write.mockRestore();
+    }
+  });
+
+  it("cancels only the approval owned by the exact run id", async () => {
+    const deps = fakeDeps();
+    const { service } = await makeService(deps);
+    const first = await service.start({
+      clientRunId: "job",
+      code: `await files.write("first.txt", "first");`,
+    });
+    const second = await service.start({
+      clientRunId: "job:other",
+      code: `await files.write("second.txt", "second");`,
+    });
+    await waitFor("the first approval", async () =>
+      (await service.get(first.id)).approvals.find((entry) => entry.status === "pending"),
+    );
+    const approval = await waitFor("the second approval", async () =>
+      (await service.get(second.id)).approvals.find((entry) => entry.status === "pending"),
+    );
+
+    expect((await service.cancel(first.id)).status).toBe("cancelled");
+    await service.approve(second.id, approval.requestId, "accept");
+    await waitFor("the second run to finish", async () => {
+      const run = await service.get(second.id);
+      return run.status === "completed" || run.status === "failed" ? run : null;
+    });
+    expect((await service.get(second.id)).status).toBe("completed");
+    expect(deps.writes).toEqual(["second.txt"]);
   });
 
   it("reports a syntax error at once and never starts a run", async () => {
@@ -686,6 +762,68 @@ describe("code mode service", () => {
     const second = new CodeModeTerminalJobs(stateDir);
     await second.cancel(job.jobId);
     expect(await second.wait(job.jobId, AbortSignal.timeout(10_000))).toMatchObject({
+      status: "interrupted",
+      exitCode: null,
+    });
+  }, 15_000);
+
+  it("keeps a terminal run retryable when its cancellation marker cannot be written", async () => {
+    const { service, stateDir } = await makeService(fakeDeps());
+    const command = `"${process.execPath}" -e "setTimeout(() => {}, 20000)"`;
+    const started = await service.start({
+      code: `await terminal.run(${JSON.stringify(command)});`,
+    });
+    const approval = await waitFor("terminal approval", async () => {
+      const run = await service.get(started.id);
+      return run.approvals.find((entry) => entry.status === "pending");
+    });
+    const jobId = codeModeTerminalJobId(started.id, approval.key);
+    const jobs = new CodeModeTerminalJobs(stateDir);
+    const wait = vi.spyOn(CodeModeTerminalJobs.prototype, "wait");
+    const cancel = vi.spyOn(CodeModeTerminalJobs.prototype, "cancel");
+    try {
+      await service.approve(started.id, approval.requestId, "accept");
+      const signal = await waitFor(
+        "the terminal job waiter",
+        async () => wait.mock.calls.find(([id]) => id === jobId)?.[1],
+      );
+      const writeFailure = new Error("Could not write the terminal cancellation marker.");
+      cancel.mockRejectedValueOnce(writeFailure);
+      await expect(service.cancel(started.id)).rejects.toBe(writeFailure);
+      expect(signal.aborted).toBe(false);
+      expect(await service.get(started.id)).toMatchObject({
+        status: "waiting",
+        pendingHostCall: { key: approval.key, name: "terminal.run" },
+      });
+
+      expect(await service.cancel(started.id)).toMatchObject({
+        status: "cancelled",
+        resumable: false,
+      });
+      expect(await jobs.wait(jobId, AbortSignal.timeout(6_000))).toMatchObject({
+        status: "interrupted",
+        exitCode: null,
+      });
+    } finally {
+      wait.mockRestore();
+      cancel.mockRestore();
+      await jobs.cancel(jobId);
+      await jobs.wait(jobId, AbortSignal.timeout(6_000));
+    }
+  }, 15_000);
+
+  it("honors a cancellation marker when its terminal job starts late", async () => {
+    const { stateDir, workspace } = await makeService(fakeDeps());
+    const jobs = new CodeModeTerminalJobs(stateDir);
+    const jobId = "late-cancelled-job";
+    await jobs.cancel(jobId);
+    await jobs.start({
+      jobId,
+      cwd: workspace,
+      command: `"${process.execPath}" -e "process.exit(0)"`,
+      timeoutMs: 5_000,
+    });
+    expect(await jobs.wait(jobId, AbortSignal.timeout(6_000))).toMatchObject({
       status: "interrupted",
       exitCode: null,
     });

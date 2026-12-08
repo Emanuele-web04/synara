@@ -350,37 +350,30 @@ export class CodeModeService {
     if (this.shutdownTask) throw new CodeModeRunStateError("Code mode is stopping.");
     return this.mutateRun(runId, async () => {
       const active = this.active.get(runId);
+      const state = active ? this.states.get(runId) : undefined;
+      const record = state?.view ?? (await this.store.readRun(runId));
+      if (!record) throw new CodeModeRunNotFoundError(runId);
+      if (record.status === "cancelled" || (!active && record.status === "completed")) {
+        // finish keeps the active entry until the cancelled record is durable.
+        if (active) await this.finish(runId, record);
+        return this.viewOf(record);
+      }
+
+      // Aborting the interpreter can finish the run. Preserve its ownership
+      // until the terminal supervisor has a durable cancellation request.
+      await this.cancelTerminalJobs(record);
       this.approvals.cancelRun(runId);
       if (active) {
         active.cancelRequested = true;
         active.controller.abort(new CodeModeRunCancelledError());
-        const state = this.states.get(runId);
-        if (state && state.view.status !== "cancelled") {
-          await this.cancelTerminalJobs(state.view);
-          await this.store.deleteSnapshot(runId);
-          await this.finish(runId, {
-            ...state.view,
-            status: "cancelled",
-            finishedAt: this.timestamp(),
-            updatedAt: this.timestamp(),
-            pendingHostCall: null,
-          });
-        }
-        return this.get(runId);
-      }
-      const record = await this.store.readRun(runId);
-      if (!record) throw new CodeModeRunNotFoundError(runId);
-      if (record.status === "completed" || record.status === "cancelled") {
-        return this.viewOf(record);
       }
       const cancelled: PersistedCodeModeRun = {
-        ...record,
+        ...(state?.view ?? record),
         status: "cancelled",
         finishedAt: this.timestamp(),
         pendingHostCall: null,
         updatedAt: this.timestamp(),
       };
-      await this.cancelTerminalJobs(record);
       await this.store.deleteSnapshot(runId);
       await this.finish(runId, cancelled);
       return this.toView(cancelled);

@@ -27,7 +27,7 @@ export class CodeModeApprovalCancelledError extends Error {
 }
 
 interface PendingPrompt {
-  readonly requestId: string;
+  readonly runId: string;
   readonly settle: (decision: CodeModeApprovalDecision | "cancelled") => void;
 }
 
@@ -82,7 +82,7 @@ export class CodeModeApprovals {
       requestedAt: new Date().toISOString(),
     };
     const outcome = new Promise<CodeModeApprovalDecision | "cancelled">((resolve) => {
-      this.pending.set(requestId, { requestId, settle: resolve });
+      this.pending.set(requestId, { runId: input.runId, settle: resolve });
     });
     const onAbort = () => this.cancel(requestId);
     input.signal.addEventListener("abort", onAbort, { once: true });
@@ -118,10 +118,9 @@ export class CodeModeApprovals {
   }
 
   cancelRun(runId: string): void {
-    const prefix = `codemode:${runId}:`;
     // Deleting the current entry during Map iteration is well defined.
-    for (const requestId of this.pending.keys()) {
-      if (requestId.startsWith(prefix)) this.cancel(requestId);
+    for (const [requestId, prompt] of this.pending) {
+      if (prompt.runId === runId) this.cancel(requestId);
     }
   }
 
