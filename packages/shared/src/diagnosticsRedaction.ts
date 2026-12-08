@@ -335,11 +335,13 @@ const RULES: ReadonlyArray<Replacement> = [
   },
   // Bearer tokens and Authorization header values.
   {
-    pattern: /\bBearer\s+\S+/gi,
+    pattern: /\bBearer[\t\p{Zs}]+\S+/giu,
     replace: "Bearer [redacted]",
   },
   {
-    pattern: /\bAuthorization\s*[:=]\s*\S+(\s+\S+)?/gi,
+    // A repeated pass must leave the report text after an already masked header intact.
+    pattern:
+      /\bAuthorization[\t\p{Zs}]*[:=][\t\p{Zs}]*(?:\[redacted\](?=$|[\s\p{P}])|\S+(?:[\t\p{Zs}]+\S+)?)/giu,
     replace: `Authorization: ${REDACTED}`,
   },
   // A Cookie/Set-Cookie header value is replaced whole — the individual
@@ -368,6 +370,8 @@ const RULES: ReadonlyArray<Replacement> = [
     pattern: /\b(["']?)([A-Za-z0-9_-]{1,64})(["']?)(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;&]+)/g,
     replace: (match, openQ, key, closeQ, separator, value) => {
       if (typeof key !== "string" || !SENSITIVE_KEY.test(key)) return match;
+      // The dedicated header rule handles unquoted Authorization with single-line separators.
+      if (!openQ && !closeQ && /^authorization$/i.test(key)) return match;
       const v = String(value);
       const redacted = v.startsWith('"')
         ? `"${REDACTED}"`
