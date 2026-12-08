@@ -4,9 +4,13 @@
 // Exports: promoteThreadCreate, readPendingThreadCreate
 
 import type { ClientOrchestrationCommand, NativeApi, ThreadId } from "@synara/contracts";
-import { markPromotedDraftThreads } from "../composerDraftStore";
+import { markPromotedDraftThreads, useComposerDraftStore } from "../composerDraftStore";
 import { readNativeApi } from "../nativeApi";
 import { useStore } from "../store";
+import {
+  getThreadCreateReceiptGeneration,
+  recordThreadCreateReceipt,
+} from "../threadCreateReceipts";
 import { getThreadFromState } from "../threadDerivation";
 
 type ThreadCreateCommand = Extract<ClientOrchestrationCommand, { type: "thread.create" }>;
@@ -62,7 +66,18 @@ async function dispatchPromoteThreadCreate(
   }
 
   try {
-    await api.orchestration.dispatchCommand(command);
+    const generation = getThreadCreateReceiptGeneration();
+    const receipt = await api.orchestration.dispatchCommand(command);
+    const state = useStore.getState();
+    if (
+      receipt?.sequence !== undefined &&
+      receipt.sequence > (state.shellSnapshotSequence ?? 0) &&
+      useComposerDraftStore.getState().draftThreadsByThreadId[command.threadId] &&
+      !state.threadShellById?.[command.threadId] &&
+      state.deletedThreadIdsById?.[command.threadId] === undefined
+    ) {
+      recordThreadCreateReceipt(command.threadId, receipt.sequence, generation);
+    }
     markPromotedDraftThreads(new Set([command.threadId]));
     return "created";
   } catch (error) {

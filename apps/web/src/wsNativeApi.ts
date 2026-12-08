@@ -9,6 +9,7 @@ import {
   setExecutionGenerationHandler,
   disposeConnectionClients,
 } from "./lib/hosts/connectionClients";
+import { resetThreadCreateReceipts } from "./threadCreateReceipts";
 import { resetThreadDetailResumeCursors } from "./threadDetailResumeCursors";
 import { useDeviceStateStore } from "./deviceStateStore";
 import { useComputerStateStore } from "./computerStateStore";
@@ -518,6 +519,7 @@ export function createWsNativeApi(): NativeApi {
 
   setExecutionGenerationHandler(() => {
     resetThreadDetailResumeCursors();
+    resetThreadCreateReceipts();
     useDeviceStateStore.getState().clear();
     useComputerStateStore.getState().clear();
   });

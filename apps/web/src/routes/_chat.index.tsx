@@ -5,9 +5,8 @@
 // Layer: Routing
 // Depends on: the shared restore/create route surface plus the home-chat new-chat handler.
 
-import { SpaceId, type ProjectId } from "@synara/contracts";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { SpaceId } from "@synara/contracts";
+import { createFileRoute } from "@tanstack/react-router";
 
 import { MATES_ON } from "../betaFeatures";
 import {
@@ -25,7 +24,11 @@ import { resolveSplitViewThreadIds, useSplitViewStore } from "../splitViewStore"
 import { EMPTY_THREAD_IDS, useStore } from "../store";
 import { readMatesPageMemory } from "../mates/matesRouteMemory";
 import { useWorkspacePathsStore } from "../workspacePathsStore";
-import { resolveChatIndexRestoreRoute, type ChatIndexLandingSpace } from "./-chatIndexRoute.logic";
+import {
+  collectRestorableChatDraftProjects,
+  resolveChatIndexRestoreRoute,
+  type ChatIndexLandingSpace,
+} from "./-chatIndexRoute.logic";
 
 /**
  * Set by the Space switcher when the selected Space has nothing to open (`spaceKey`, so Void
@@ -68,16 +71,6 @@ function ChatIndexRouteView() {
   // /groups surface, and restoring one from "/" would silently switch the user into the Groups
   // segment. A group lastThreadRoute falls through to a fresh home-chat draft instead.
   const groupProjectIds = collectGroupProjectIds(projects, workspacePaths);
-  // Only plain, still-unsent chat drafts qualify as restore targets: a non-"chat" entry point
-  // isn't a home-chat draft, and `promotedTo` means the draft already became a real thread, so
-  // its stale id is no longer valid (matches the filtering findGroupDraftThreadId applies).
-  const draftProjectIdByThreadId = new Map<string, ProjectId>();
-  for (const [threadId, draft] of Object.entries(draftThreadsByThreadId)) {
-    if (draft.entryPoint === "chat" && draft.promotedTo === undefined) {
-      draftProjectIdByThreadId.set(threadId, draft.projectId);
-    }
-  }
-
   const landingSpace: ChatIndexLandingSpace | null =
     landingSpaceKey === undefined
       ? null
@@ -89,6 +82,7 @@ function ChatIndexRouteView() {
 
   const resolveRestoreRoute: RestoreRouteResolver = ({ availableSplitViewIds }) => {
     const lastThreadRoute = readSidebarUiState().lastThreadRoute;
+    const state = useStore.getState();
     const rememberedSplitView = lastThreadRoute?.splitViewId
       ? useSplitViewStore.getState().splitViewsById[lastThreadRoute.splitViewId]
       : undefined;
@@ -99,7 +93,10 @@ function ChatIndexRouteView() {
       sidebarThreadSummaryById,
       groupProjectIds,
       summariesByProjectId,
-      draftProjectIdByThreadId,
+      draftProjectIdByThreadId: collectRestorableChatDraftProjects(draftThreadsByThreadId, {
+        shellSequence: state.shellSnapshotSequence ?? 0,
+        deletedThreadIds: state.deletedThreadIdsById,
+      }),
       rememberedSplitViewThreadIds: rememberedSplitView
         ? resolveSplitViewThreadIds(rememberedSplitView)
         : undefined,
