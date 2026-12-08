@@ -7,6 +7,8 @@
 // Layer: Web lib
 // Exports: QUOTE_MAX, ReplyParts, withQuote, splitReply, quoteOf, quotedMessageIndex
 
+import { truncatePlainText } from "@synara/shared/markdownPlainText";
+
 /** The most of a message a reply quotes. */
 export const QUOTE_MAX = 4000;
 
@@ -16,14 +18,9 @@ export interface ReplyParts {
   readonly body: string;
 }
 
-/** `text` cut to `max` characters, ending in an ellipsis when cut. */
-function cut(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
-}
-
 /** What a reply to a message quotes: its words, cut to QUOTE_MAX. */
 export function quoteOf(words: string): string {
-  return cut(words.trim(), QUOTE_MAX);
+  return truncatePlainText(words.trim(), QUOTE_MAX);
 }
 
 /** The words sent: `quote` as a markdown quote, a blank line, then `text`. */

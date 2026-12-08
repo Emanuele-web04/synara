@@ -9,18 +9,9 @@
 
 import type { KeyboardEvent } from "react";
 
-export const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+import { isEditableEventTarget } from "~/lib/editableEventTarget";
 
-function isTyping(target: EventTarget | null): boolean {
-  if (typeof HTMLElement === "undefined" || !(target instanceof HTMLElement)) return false;
-  return (
-    target.isContentEditable ||
-    target.tagName === "INPUT" ||
-    target.tagName === "TEXTAREA" ||
-    target.tagName === "SELECT" ||
-    target.closest('[contenteditable]:not([contenteditable="false"])') !== null
-  );
-}
+export const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
 /** The answer index `event` stands for: 0 for A, 1 for B… (-1: not a plain letter). */
 export function letterIndex(
@@ -51,7 +42,7 @@ export function letterKeyHandler(
   pick: (index: number) => void,
 ): (event: KeyboardEvent<HTMLElement>) => void {
   return (event) => {
-    if (count === 0 || event.defaultPrevented || isTyping(event.target)) return;
+    if (count === 0 || event.defaultPrevented || isEditableEventTarget(event.nativeEvent)) return;
     const index = letterIndex({
       key: event.key,
       metaKey: event.metaKey,

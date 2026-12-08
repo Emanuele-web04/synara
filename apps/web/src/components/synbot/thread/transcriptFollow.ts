@@ -9,6 +9,8 @@
 // Exports: TAIL_SLACK, FAR, ScrollMetrics, FollowState, initialFollow, afterScroll,
 //          shouldPin, showsLatest
 
+import { getScrollContainerDistanceFromBottom as below } from "~/chat-scroll";
+
 /** Within this many pixels of the end counts as at the end. */
 export const TAIL_SLACK = 48;
 /** The jump to the latest shows once the list is this far above its end, and hides again
@@ -29,9 +31,6 @@ export interface FollowState {
 }
 
 export const initialFollow: FollowState = { following: true, lastTop: 0 };
-
-const below = (metrics: ScrollMetrics) =>
-  metrics.scrollHeight - metrics.scrollTop - metrics.clientHeight;
 
 /** A scroll event: an upward move off the end leaves the tail; reaching the end follows again. */
 export function afterScroll(state: FollowState, metrics: ScrollMetrics): FollowState {

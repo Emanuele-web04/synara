@@ -1,9 +1,19 @@
 import type { KeyboardEvent } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { letterIndex, letterKeyHandler, letterKeysFor } from "./cardKeys";
 
 const plain = { metaKey: false, ctrlKey: false, altKey: false, shiftKey: false };
+
+// The handler asks the shared editable-target check, which reads the DOM element classes.
+class FakeElement {}
+beforeEach(() => {
+  vi.stubGlobal("Element", FakeElement);
+  vi.stubGlobal("HTMLElement", FakeElement);
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 /** A keydown as React hands it to the card container's onKeyDown. */
 function keydown(key: string, extra: Partial<typeof plain> = {}) {
@@ -14,7 +24,7 @@ function keydown(key: string, extra: Partial<typeof plain> = {}) {
     ...extra,
     target: null,
     defaultPrevented: false,
-    nativeEvent: { isComposing: false },
+    nativeEvent: { isComposing: false, target: null },
     preventDefault,
   } as unknown as KeyboardEvent<HTMLElement>;
   return { event, preventDefault };

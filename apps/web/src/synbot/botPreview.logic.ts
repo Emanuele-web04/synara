@@ -26,8 +26,6 @@ export interface BotPreview {
   readonly at: string;
 }
 
-const PREVIEW_MAX = 140;
-
 /**
  * The newest message worth showing in `threadId`, or null when none is loaded. A hand-off's
  * brief comes from `briefOf` (the live delegation), else from inside its prompt.
@@ -51,10 +49,10 @@ export function latestBotPreview(
         delegationBriefFromPrompt(message.text))
       : message.text;
     if (!words) continue;
-    // Plain words on one line: a reply's `code` and **bold** marks would show raw.
+    // Plain words on one line (a reply's `code` and **bold** marks would show raw), capped.
     const text = summarizeAssistantText(words);
     if (!text) continue;
-    return { text: text.slice(0, PREVIEW_MAX), at: message.createdAt };
+    return { text, at: message.createdAt };
   }
   return null;
 }

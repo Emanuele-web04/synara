@@ -7,9 +7,8 @@
 // Layer: SynBot hooks
 // Exports: useEngineMenu, engineLabel
 
-import type { ModelSelection, ProviderKind } from "@synara/contracts";
+import { PROVIDER_DISPLAY_NAMES, type ModelSelection, type ProviderKind } from "@synara/contracts";
 import { getDefaultModel } from "@synara/shared/model";
-import { PROVIDER_DESCRIPTORS } from "@synara/shared/providerMetadata";
 import { createElement, useMemo, useState } from "react";
 
 import { useAppSettings } from "~/appSettings";
@@ -22,8 +21,7 @@ import { compareProvidersByOrder, isProviderKind } from "~/providerOrdering";
 
 import type { MenuEntry } from "../kit/Menu";
 
-const providerName = (provider: ProviderKind) =>
-  PROVIDER_DESCRIPTORS.find((descriptor) => descriptor.kind === provider)?.displayName ?? provider;
+const providerName = (provider: ProviderKind) => PROVIDER_DISPLAY_NAMES[provider];
 
 /** "Codex · gpt-6-luna": the engine and its model, for a pill or a capsule. */
 export function engineLabel(selection: ModelSelection): string {
