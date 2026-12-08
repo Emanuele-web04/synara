@@ -3453,12 +3453,21 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         existingTurnId: existingMessage?.turnId,
         incomingTurnId: command.turnId,
       });
+      const batchMetadata =
+        command.providerRuntimeThroughSequence === undefined
+          ? {}
+          : {
+              metadata: {
+                providerRuntimeThroughSequence: command.providerRuntimeThroughSequence,
+              },
+            };
       const deltaEvent: Omit<OrchestrationEvent, "sequence"> = {
         ...withEventBase({
           aggregateKind: "thread",
           aggregateId: command.threadId,
           occurredAt: command.createdAt,
           commandId: command.commandId,
+          ...batchMetadata,
         }),
         type: "thread.message-sent",
         payload: {
@@ -3491,6 +3500,7 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
             aggregateId: command.threadId,
             occurredAt: command.createdAt,
             commandId: command.commandId,
+            ...batchMetadata,
           }),
           type: "thread.message-sent",
           payload: {

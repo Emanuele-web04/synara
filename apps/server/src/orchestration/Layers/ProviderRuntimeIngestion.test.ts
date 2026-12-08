@@ -64,7 +64,6 @@ import { OrchestrationProjectionPipelineLive } from "./ProjectionPipeline.ts";
 import { OrchestrationProjectionSnapshotQueryLive } from "./ProjectionSnapshotQuery.ts";
 import {
   collectPersistedGeneratedImagePaths,
-  LIVE_ASSISTANT_BATCH_MAX_CHARS,
   nextRuntimeJournalSafetyPollDelayMs,
   ProviderRuntimeIngestionLive,
   selectProviderRuntimeJournalStream,
@@ -1826,94 +1825,131 @@ describe("ProviderRuntimeIngestion", () => {
       expect(finalizeReceipts).toHaveLength(1);
     }, 30_000);
 
-    it("never repeats accepted text a crash left unflushed, and bounds that loss to one batch", async () => {
-      const harness = await createHarness();
-      const sql = await runtime!.runPromise(Effect.service(SqlClient.SqlClient));
-      const settledNow = new Date().toISOString();
-      const settledTurnId = asTurnId("turn-crash-settled");
-      const settledItemId = asItemId("item-crash-settled");
-      await requestTurn(
-        harness,
-        "cmd-turn-start-crash-settled",
-        "thread-1",
-        "message-crash-settled",
-        "settle a full answer",
-        "streaming",
-        settledNow,
-      );
-      await harness.drain();
-      emitCodex(harness, settledNow, {
-        type: "turn.started",
-        eventId: asEventId("evt-turn-started-crash-settled"),
-        turnId: settledTurnId,
-      });
-      await harness.drain();
-      const settledText = "settled answer ".repeat(20);
-      for (const [index, delta] of settledText.match(/(.{1,20})/g)!.entries()) {
-        emitCodex(harness, settledNow, {
-          type: "content.delta",
-          eventId: asEventId(`evt-crash-settled-${index}`),
-          turnId: settledTurnId,
-          itemId: settledItemId,
-          payload: { streamKind: "assistant_text", delta },
+    it.each(["before-commit", "after-commit"] as const)(
+      "recovers text exactly once after a restart %s and before cursor acknowledgement",
+      async (failure) => {
+        const harness = await createHarness();
+        const sql = await runtime!.runPromise(Effect.service(SqlClient.SqlClient));
+        const createdAt = new Date().toISOString();
+        const threadId = asThreadId("thread-1");
+        const turnId = asTurnId("turn-crash-recovery");
+        const itemId = asItemId("item-crash-recovery");
+        const messageId = `assistant:${itemId}`;
+        const cursor = () =>
+          Effect.runPromise(
+            harness.runtimeEventRepository.getConsumerCursor(PROVIDER_RUNTIME_INGESTION_CONSUMER),
+          );
+        const append = (eventId: string, delta: string) =>
+          harness.runtimeEventRepository.append({
+            type: "content.delta",
+            eventId: asEventId(eventId),
+            provider: "codex",
+            threadId,
+            turnId,
+            itemId,
+            createdAt,
+            payload: { streamKind: "assistant_text", delta },
+          });
+        emitCodex(harness, createdAt, {
+          type: "turn.started",
+          eventId: asEventId("evt-turn-started-crash-recovery"),
+          turnId,
         });
-      }
-      emitCodex(harness, settledNow, {
-        type: "turn.completed",
-        eventId: asEventId("evt-turn-completed-crash-settled"),
-        turnId: settledTurnId,
-        payload: { state: "completed" },
-      });
-      await harness.drain();
-      expect((await projectedMessage(harness, `assistant:${settledItemId}`))?.text).toBe(
-        settledText,
-      );
-      const commitsBeforeCrash = await countDeltaCommands(sql);
-
-      // The durable state a hard kill leaves behind: rows of an in-flight turn
-      // are in the journal and already acknowledged (the crash landed after the
-      // page's cursor advance), while their text was still buffered in memory.
-      const inFlightTurnId = asTurnId("turn-crash-inflight");
-      const inFlightItemId = asItemId("item-crash-inflight");
-      const inFlightText = "l".repeat(LIVE_ASSISTANT_BATCH_MAX_CHARS - 1);
-      const appended = await Effect.runPromise(
-        harness.runtimeEventRepository.append({
-          type: "content.delta",
-          eventId: asEventId("evt-crash-inflight-0"),
-          provider: "codex",
-          threadId: asThreadId("thread-1"),
-          turnId: inFlightTurnId,
-          itemId: inFlightItemId,
-          createdAt: settledNow,
-          payload: { streamKind: "assistant_text", delta: inFlightText },
-        }),
-      );
-      await Effect.runPromise(
-        harness.runtimeEventRepository.advanceConsumerCursor({
-          consumerName: PROVIDER_RUNTIME_INGESTION_CONSUMER,
-          eventSequence: appended.sequence,
-          updatedAt: settledNow,
-        }),
-      );
-
-      await Effect.runPromise(Scope.close(scope!, Exit.void));
-      const restartedDrain = await harness.restartIngestion();
-      await restartedDrain();
-
-      // The settled message a reader already saw is untouched.
-      expect((await projectedMessage(harness, `assistant:${settledItemId}`))?.text).toBe(
-        settledText,
-      );
-      expect(await countDeltaCommands(sql)).toBe(commitsBeforeCrash);
-      // The in-flight text was never flushed, so it is dropped rather than
-      // committed twice, and what can be lost is one batch at most.
-      const inFlight = await projectedMessage(harness, `assistant:${inFlightItemId}`);
-      expect((inFlight?.text ?? "").length).toBeLessThanOrEqual(LIVE_ASSISTANT_BATCH_MAX_CHARS);
-      expect((inFlight?.text ?? "").includes("l".repeat(64))).toBe(false);
-      expect((await projectedMessage(harness, `assistant:${settledItemId}`))?.text).not.toContain(
-        "l".repeat(64),
-      );
-    }, 30_000);
+        await harness.drain();
+        const before = await cursor();
+        const dispatch = harness.engine.dispatch;
+        const blockedDispatch =
+          failure === "before-commit"
+            ? vi
+                .spyOn(harness.engine, "dispatch")
+                .mockImplementation((command, context) =>
+                  command.type === "thread.message.assistant.delta"
+                    ? Effect.die(new Error("injected interrupted assistant commit"))
+                    : dispatch(command, context),
+                )
+            : undefined;
+        if (failure === "after-commit") {
+          await Effect.runPromise(Scope.close(scope!, Exit.void));
+          scope = null;
+        }
+        // The committed case spans two replay pages. A later start must not
+        // acknowledge the first page while the batch tail is still unread.
+        const deltas =
+          failure === "after-commit"
+            ? ["Keep ", ...Array<string>(128).fill("x"), "this"]
+            : ["Keep ", "this"];
+        const text = deltas.join("");
+        let batchTail = 0;
+        try {
+          const rows = await Effect.runPromise(
+            sql.withTransaction(
+              Effect.forEach(deltas, (delta, index) =>
+                append(`evt-crash-recovery-${index}`, delta),
+              ),
+            ),
+          );
+          batchTail = rows.at(-1)!.sequence;
+          if (failure === "after-commit") {
+            // Model the durable state exactly between the two transactions.
+            // Dispatch the same command the batch worker dispatches; choosing
+            // the boundaries explicitly keeps the timer out of this fixture.
+            await Effect.runPromise(
+              harness.engine.dispatch({
+                type: "thread.message.assistant.delta",
+                commandId: CommandId.makeUnsafe(
+                  `provider:${rows[0]!.event.eventId}:assistant-delta:${messageId}`,
+                ),
+                threadId,
+                turnId,
+                messageId: asMessageId(messageId),
+                delta: text,
+                segmentStartedAt: createdAt,
+                segmentSequence: rows[0]!.sequence,
+                providerRuntimeThroughSequence: batchTail,
+                createdAt,
+              }),
+            );
+          } else {
+            await expect(harness.drain()).rejects.toThrow();
+          }
+          expect(await cursor()).toBe(before);
+          expect((await projectedMessage(harness, messageId))?.text).toBe(
+            failure === "after-commit" ? text : undefined,
+          );
+          // Close with the same failure active to model a stopped process
+          // without letting the graceful flush change the crash snapshot.
+          if (scope !== null) {
+            await Effect.runPromise(Scope.close(scope, Exit.void));
+            scope = null;
+          }
+        } finally {
+          blockedDispatch?.mockRestore();
+        }
+        const suffix = await Effect.runPromise(append("evt-crash-recovery-suffix", " tail"));
+        if (failure === "after-commit") {
+          // The target is a checked integer above. SQLite DDL does not support
+          // statement placeholders in trigger conditions.
+          await Effect.runPromise(
+            sql.unsafe(`
+            CREATE TRIGGER fail_partial_batch_ack BEFORE UPDATE ON provider_runtime_event_consumers
+            WHEN NEW.last_acked_sequence < ${batchTail}
+            BEGIN SELECT RAISE(ABORT, 'attempted to acknowledge part of a batch'); END
+          `),
+          );
+        }
+        try {
+          const restartedDrain = await harness.restartIngestion();
+          await restartedDrain();
+        } finally {
+          if (failure === "after-commit")
+            await Effect.runPromise(sql`DROP TRIGGER fail_partial_batch_ack`);
+        }
+        expect(await cursor()).toBe(suffix.sequence);
+        expect((await projectedMessage(harness, messageId))?.text).toBe(`${text} tail`);
+        expect(await countDeltaCommands(sql)).toBe(failure === "after-commit" ? 2 : 1);
+      },
+      30_000,
+    );
   });
 
   it.each(["replay", "live"] as const)(
