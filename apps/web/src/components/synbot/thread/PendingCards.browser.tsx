@@ -48,7 +48,12 @@ const card = (threadId: ThreadId) => (
     <ApprovalCard approval={approval} pendingCount={1} pending={slot} threadId={threadId} />
   </div>
 );
-const always = () => page.getByRole("button", { name: /Always allow for Frontend/ });
+const always = () => page.getByRole("menuitem", { name: /Always allow for Frontend/ });
+/** Opens "Always allow" and picks the bot's rule. */
+const pickRule = async () => {
+  await page.getByRole("button", { name: "Always allow", exact: true }).click();
+  await always().click();
+};
 
 beforeEach(() => {
   api.addRule.mockReset();
@@ -71,7 +76,7 @@ describe("ApprovalCard", () => {
   it("keeps the command as the bot's rule, then approves the request once", async () => {
     api.addRule.mockResolvedValue(frontend);
     await render(card(frontend.threadId));
-    await always().click();
+    await pickRule();
     await expect.poll(() => onRespondToApproval.mock.calls).toHaveLength(1);
     expect(api.addRule).toHaveBeenCalledExactlyOnceWith({
       threadId: frontend.threadId,
@@ -83,16 +88,32 @@ describe("ApprovalCard", () => {
   it("does not approve when the rule is refused, and can be answered again", async () => {
     api.addRule.mockRejectedValue(new Error("refused"));
     await render(card(frontend.threadId));
-    await always().click();
+    await pickRule();
     await expect.poll(() => api.addRule.mock.calls).toHaveLength(1);
-    await always().click();
+    await pickRule();
     await expect.poll(() => api.addRule.mock.calls).toHaveLength(2);
     expect(onRespondToApproval).not.toHaveBeenCalled();
   });
 
-  it("offers no rule in a thread that is not the bot's", async () => {
+  it("offers no rule in a thread that is not the bot's: the session is a plain button", async () => {
     await render(card(ThreadId.makeUnsafe("thread-other")));
-    await expect.element(page.getByRole("button", { name: /Approve|Allow/ }).first()).toBeVisible();
-    await expect.element(always()).not.toBeInTheDocument();
+    await page.getByRole("button", { name: "Always allow this session" }).click();
+    await expect.poll(() => onRespondToApproval.mock.calls).toHaveLength(1);
+    expect(onRespondToApproval).toHaveBeenCalledWith(
+      requestId,
+      "acceptForSession",
+      undefined,
+      "command",
+    );
+    await expect
+      .element(page.getByRole("button", { name: "Always allow", exact: true }))
+      .not.toBeInTheDocument();
+  });
+
+  it("cancels the turn from the ×", async () => {
+    await render(card(frontend.threadId));
+    await page.getByRole("button", { name: "Cancel turn" }).click();
+    await expect.poll(() => onRespondToApproval.mock.calls).toHaveLength(1);
+    expect(onRespondToApproval).toHaveBeenCalledWith(requestId, "cancel", undefined, "command");
   });
 });

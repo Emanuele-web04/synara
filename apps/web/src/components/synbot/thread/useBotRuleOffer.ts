@@ -52,7 +52,7 @@ export function useBotRuleAction(
   if (!bot || !approval || !threadId) return null;
   return {
     label: t("synbot:ruleAllowAlways", { name: bot.name }),
-    description: t("synbot:ruleAllowAlwaysDesc"),
+    description: t("synbot:ruleAllowAlwaysDesc", { name: bot.name }),
     onSelect: async () => {
       if (!(await addBotRule({ threadId, requestId: approval.requestId }))) {
         throw new Error("The rule was not kept.");

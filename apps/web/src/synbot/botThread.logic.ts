@@ -36,12 +36,14 @@ const GROUP_MS = 5 * 60 * 1000;
 export type BotThreadRow =
   /** A centered date over what follows (`at`: when it is labeled from). */
   | { readonly kind: "separator"; readonly key: string; readonly at: string }
-  /** A bubble; `groupStart`: the first of a run from one side (more space above). */
+  /** A bubble; `groupStart`: the first of a run from one side (more space above);
+   * `joinedBelow`: the next bubble continues its run (their facing corners join). */
   | {
       readonly kind: "message";
       readonly key: string;
       readonly message: ChatMessage;
       readonly groupStart: boolean;
+      readonly joinedBelow?: boolean;
     }
   /** Work another bot handed to this one: its "Message from" line, with the brief (null when no
    * brief is known: never the internal prompt). `at`: when it arrived. */
@@ -273,7 +275,13 @@ export function buildBotThreadRows(input: {
     }
     previous = { row: item.row, at: item.at };
   }
-  return rows;
+  // A bubble whose next row continues its run joins it.
+  return rows.map((row, index) => {
+    const next = rows[index + 1];
+    return row.kind === "message" && next?.kind === "message" && !next.groupStart
+      ? { ...row, joinedBelow: true }
+      : row;
+  });
 }
 
 /** What the bot is doing now, for the typing row: the newest tool step of the running turn. It

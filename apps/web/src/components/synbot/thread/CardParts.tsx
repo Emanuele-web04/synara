@@ -66,10 +66,14 @@ const STATUS_PILL: Record<Tone, string> = {
 };
 
 /** Where a card's work stands, as Synara's shared status pill: a dot and the state, the dot
- * pulsing while the work runs. */
+ * pulsing while the work runs; a touch roomier than the shared one, like the kit's chips. */
 export function StatusChip({ tone, label }: { readonly tone: Tone; readonly label: string }) {
   return (
-    <SharedStatusChip variant="pill" pulse={tone === "active"} className={STATUS_PILL[tone]}>
+    <SharedStatusChip
+      variant="pill"
+      pulse={tone === "active"}
+      className={`h-6 px-2.5 ${STATUS_PILL[tone]}`}
+    >
       {label}
     </SharedStatusChip>
   );

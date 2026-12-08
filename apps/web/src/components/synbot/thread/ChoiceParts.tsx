@@ -93,7 +93,6 @@ export function Pair({
         <CapsuleButton
           key={button.id}
           kind={button.primary ? "primary" : button.danger ? "danger" : "normal"}
-          compact
           disabled={disabled}
           title={button.detail}
           onClick={() => onPick(button)}

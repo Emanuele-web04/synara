@@ -72,6 +72,7 @@ export function CapsuleButton({
         className,
       )}
       data-chosen={chosen || undefined}
+      data-kind={kind}
       {...rest}
     >
       {children}

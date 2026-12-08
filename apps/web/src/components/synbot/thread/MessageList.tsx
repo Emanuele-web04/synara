@@ -365,13 +365,14 @@ const Row = memo(function Row({
   switch (row.kind) {
     case "separator":
       return (
-        // The day between the main chat's transcript hairlines.
-        <div className="separator" role="separator">
-          <TranscriptDividerRule />
+        // When the next run was written, centered over it ("Today 1:39 PM").
+        <div className="separator separator--time" role="separator">
           <span className="separator__label">
-            {formatDayAwareTimestamp(row.at, settings.timestampFormat)}
+            {formatDayAwareTimestamp(row.at, settings.timestampFormat, undefined, undefined, {
+              today: (time) => t("synbot:separatorToday", { time }),
+              yesterday: (time) => t("synbot:separatorYesterday", { time }),
+            })}
           </span>
-          <TranscriptDividerRule />
         </div>
       );
     case "system": {
@@ -454,6 +455,11 @@ const Row = memo(function Row({
       );
     case "message": {
       const spacing = row.groupStart ? "row row--group" : "row";
+      // Bubbles of one run join: the corners facing a neighbour of the run turn tight.
+      const joined = {
+        "data-joined-above": row.groupStart ? undefined : "",
+        "data-joined-below": row.joinedBelow ? "" : undefined,
+      };
       const messageId = row.message.id;
       const react = onReact ? (emoji: string, on: boolean) => onReact(messageId, emoji, on) : null;
       const takeBack = react ? (emoji: string) => react(emoji, false) : null;
@@ -462,7 +468,7 @@ const Row = memo(function Row({
         const quoteWho =
           reply?.fromUser === true ? t("synbot:you") : reply?.fromUser === false ? bot.name : null;
         return (
-          <div className={`${spacing} row--user`} data-message={row.message.id}>
+          <div className={`${spacing} row--user`} data-message={row.message.id} {...joined}>
             <div className="user-turn">
               <div className="bot bot--reply bot--mine">
                 {words.trim() || react ? (
@@ -498,7 +504,7 @@ const Row = memo(function Row({
       }
       const settled = !row.message.streaming && row.message.text.trim().length > 0;
       return (
-        <div className={`${spacing} row--bot`} data-message={row.message.id}>
+        <div className={`${spacing} row--bot`} data-message={row.message.id} {...joined}>
           <div className="bot-turn">
             <div className="bot bot--reply">
               <BotBubble
@@ -684,6 +690,7 @@ export function MessageList({
           <div className="thread-banner">
             <ThreadErrorBanner
               error={slot.threadError}
+              copyable={false}
               unblocking={slot.unblockingThread}
               onDismiss={slot.onDismissThreadError}
               onUnblock={slot.onUnblockThread}

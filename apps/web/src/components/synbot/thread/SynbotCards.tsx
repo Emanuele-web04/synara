@@ -29,7 +29,6 @@ import type { WorkLogSynbotNotice } from "~/workLog";
 
 import { BotFace, delegationMood } from "../BotFace";
 import { IconButton } from "../kit/controls";
-import { Icon } from "../kit/Icon";
 import { useOpenBot } from "../synbotNav";
 import {
   CARD_FACE,
@@ -112,15 +111,8 @@ function BotChoiceCard({
       ) : null}
       {pair ? (
         <Pair buttons={rows} disabled={pending !== null} onPick={pick} />
-      ) : chosen !== null ? (
-        // Answered: one quiet confirmation line reads as done. Rendering the pick as a
-        // disabled button instead looked exactly like the unanswered card, so a created
-        // bot left the user guessing whether anything had happened.
-        <p className="choice__chosen">
-          <Icon name="check" size="sm" />
-          {chosen.label}
-        </p>
       ) : rows.length > 0 ? (
+        // Answered, only the pick stays, its letter filled dark on the dimmed card.
         <ChoiceRows rows={rows} open={open} disabled={pending !== null} onPick={pick} />
       ) : null}
     </div>

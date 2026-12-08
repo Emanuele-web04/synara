@@ -142,7 +142,6 @@
   font: inherit;
   font-size: var(--app-font-size-ui);
   font-weight: var(--hb-weight-semibold);
-  letter-spacing: -0.005em;
   cursor: pointer;
   transition: background-color 150ms var(--hb-ease-out);
 }
@@ -172,8 +171,27 @@
   width: 100%;
   max-width: calc(var(--thread-column) - 2 * var(--hb-gutter));
 }
-/* Synara's alerts are tinted glass; over the rows they get the page's ground under the tint. */
+/* A SynBot notice (the thread's error, a proof that could not load): Synara's error alert as a
+   borderless pink box, its text at full ink. */
 .hb .thread-banner [data-slot="alert"],
+.hb .proof-card--error [data-slot="alert"] {
+  border-color: transparent;
+  box-shadow: none;
+  background:
+    linear-gradient(
+      color-mix(in srgb, var(--destructive) 8%, transparent),
+      color-mix(in srgb, var(--destructive) 8%, transparent)
+    ),
+    var(--hb-notice-ground, var(--background));
+}
+.hb .proof-card--error {
+  --hb-notice-ground: var(--hb-card);
+}
+.hb .thread-banner [data-slot="alert-description"],
+.hb .proof-card--error [data-slot="alert-description"] {
+  color: var(--foreground);
+}
+/* Synara's alerts are tinted glass; over the rows they get the page's ground under the tint. */
 .hb .failure-row [data-slot="alert"] {
   background:
     linear-gradient(
@@ -263,10 +281,11 @@
   gap: var(--hb-gap);
   padding: 18px 0 4px;
   font-size: var(--app-font-size-ui-xs);
-  font-weight: var(--hb-weight-medium);
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0.01em;
   color: var(--muted-foreground);
+}
+/* When a run was written: the time alone, centered, no hairlines. */
+.hb .separator--time {
+  justify-content: center;
 }
 .hb .separator__label {
   flex-shrink: 0;
@@ -451,7 +470,27 @@
   line-height: var(--hb-line);
 }
 .hb .row--group {
-  padding-top: 10px;
+  padding-top: 16px;
+}
+/* Bubbles of one run from one side sit 4px apart and join as in Messages: the corners on the
+   sender's side that face another bubble of the run turn tight. */
+.hb .row {
+  --hb-bubble-joint: 4px;
+}
+.hb .row[data-joined-above] {
+  padding-top: 4px;
+}
+.hb .row--bot[data-joined-above] .bubble {
+  border-start-start-radius: var(--hb-bubble-joint);
+}
+.hb .row--bot[data-joined-below] .bubble {
+  border-end-start-radius: var(--hb-bubble-joint);
+}
+.hb .row--user[data-joined-above] .bubble {
+  border-start-end-radius: var(--hb-bubble-joint);
+}
+.hb .row--user[data-joined-below] .bubble {
+  border-end-end-radius: var(--hb-bubble-joint);
 }
 .hb .row--user {
   justify-content: flex-end;
@@ -721,10 +760,9 @@
    for (Synara's own approval detail: the file, the command, the tool's parameters). */
 .hb .choice__tool {
   margin-left: var(--hb-gap-sm);
-  font-size: var(--app-font-size-ui-sm);
-  font-weight: var(--hb-weight-medium);
-  color: var(--muted-foreground);
+  vertical-align: 1px;
 }
+.hb .choice__tool,
 .hb .choice__count {
   flex-shrink: 0;
   padding: 1px var(--hb-gap-sm);
@@ -855,33 +893,28 @@
 .hb .choice--done .choice__row {
   min-height: 26px;
 }
+.hb .choice--done .choice__row[data-picked] .choice__letter {
+  background: var(--foreground);
+  color: var(--background);
+}
 .hb .choice__pair {
   display: flex;
   flex-wrap: wrap;
   gap: var(--hb-gap-sm);
 }
-/* An approval's other answers (always allow, cancel the turn): quiet links under its buttons. */
-.hb .choice__more {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--hb-gap-xs) var(--hb-gap);
-  margin-top: calc(-1 * var(--hb-gap-xs));
+/* A card's buttons sit on the card's own fill, so the quiet ones get a tint of their own to
+   read as buttons: a grey one, and a red one for a refusal. */
+.hb .choice .hb-btn[data-kind="normal"] {
+  background: color-mix(in srgb, var(--foreground) 6%, transparent);
 }
-.hb .choice__link {
-  padding: 2px 0;
-  border: 0;
-  background: none;
-  color: var(--muted-foreground);
-  font: inherit;
-  font-size: var(--app-font-size-ui-sm);
-  cursor: pointer;
+.hb .choice .hb-btn[data-kind="normal"]:is(:hover, [data-pressed]):not(:disabled) {
+  background: color-mix(in srgb, var(--foreground) 10%, transparent);
 }
-.hb .choice__link:hover:not(:disabled) {
-  color: var(--foreground);
+.hb .choice .hb-btn[data-kind="danger"] {
+  background: color-mix(in srgb, var(--destructive) 10%, transparent);
 }
-.hb .choice__link:disabled {
-  cursor: default;
-  opacity: var(--hb-disabled-opacity);
+.hb .choice .hb-btn[data-kind="danger"]:is(:hover, [data-pressed]):not(:disabled) {
+  background: color-mix(in srgb, var(--destructive) 16%, transparent);
 }
 .hb .choice__chosen {
   display: flex;

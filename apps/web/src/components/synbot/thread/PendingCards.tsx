@@ -2,9 +2,9 @@
 // Purpose: What the bot's thread waits on the user for, as HoloBot's ask cards at its end: a
 //          pending tool approval as a choice card answered through respondToThreadApproval, with
 //          Synara's own approval panel's wording, Computer scopes, answers and parsed request
-//          (the file, the command, the tool's parameters): Approve and Decline as buttons, the
-//          other answers ("Always allow for <bot>" on a command the bot's rules can hold, Cancel
-//          turn) as quiet links under them, and "1/3" when more wait; and a
+//          (the file, the command, the tool's parameters): Approve, Decline and "Always allow"
+//          as three capsules ("Always allow" a menu of "for <bot>", on a command the bot's rules
+//          can hold, and "this session"), Cancel turn as the ×, and "1/3" when more wait; and a
 //          pending question (`ask_user`) as HoloBot's QuestionCard: a page per question,
 //          lettered answers with their descriptions (one to pick, or several: "Choose all that
 //          apply" then Next or Done), Back between pages, dots for where it is, × to skip them
@@ -22,6 +22,8 @@ import { useTranslation } from "~/i18n";
 import type { PendingApproval } from "~/session-logic";
 
 import { CapsuleButton, IconButton } from "../kit/controls";
+import { Icon } from "../kit/Icon";
+import { Menu } from "../kit/Menu";
 import { letterKeysFor } from "./cardKeys";
 import { ChoiceRows, InlineText, Pair, type ChoiceRow } from "./ChoiceParts";
 import { useBotRuleAction } from "./useBotRuleOffer";
@@ -35,6 +37,7 @@ import {
 
 /** The row that makes the command the bot's rule, then approves it. */
 const RULE_ROW_ID = "synbot-rule";
+const APPROVE_ONCE_KEY = "chat:approvalActions_approveOnce";
 
 export function ApprovalCard({
   approval,
@@ -61,8 +64,13 @@ export function ApprovalCard({
   const rows: ChoiceRow[] = approvalActionsFor(approval).flatMap((action) => {
     const row: ChoiceRow = {
       id: action.decision,
-      label: t(action.labelKey),
-      detail: t(action.descriptionKey),
+      // Synara's "Approve once" reads as plain "Approve" next to "Always allow".
+      label: t(action.labelKey === APPROVE_ONCE_KEY ? "synbot:approve" : action.labelKey),
+      detail: t(
+        action.decision === "acceptForSession"
+          ? "synbot:alwaysAllowSessionDesc"
+          : action.descriptionKey,
+      ),
       primary: action.tone === "primary",
       danger: action.tone === "destructive",
     };
@@ -87,10 +95,13 @@ export function ApprovalCard({
       if (sent.current === attempt) sent.current = null;
     });
   };
-  // The approval: the answer and the refusal as buttons, every other
-  // answer (always allow, cancel the turn) as a quiet link under them.
+  // The approval as three capsules: the answer, the refusal, and "Always allow" (a menu when
+  // there is both the bot's rule and the session to pick from, a plain button for one). Cancel
+  // turn is the ×.
   const main = rows.filter((row) => row.primary || row.danger);
-  const more = rows.filter((row) => !row.primary && !row.danger);
+  const always = rows.filter((row) => row.id === RULE_ROW_ID || row.id === "acceptForSession");
+  const cancel = rows.find((row) => row.id === "cancel");
+  const [onlyAlways] = always;
   return (
     <div className="choice">
       <div className="choice__head">
@@ -99,6 +110,16 @@ export function ApprovalCard({
           {toolName ? <span className="choice__tool">{toolName}</span> : null}
         </p>
         {pendingCount > 1 ? <span className="choice__count">1/{pendingCount}</span> : null}
+        {cancel ? (
+          <IconButton
+            icon="close"
+            kind="ghost"
+            className="choice__close"
+            label={cancel.label}
+            disabled={responding}
+            onClick={() => respond(cancel)}
+          />
+        ) : null}
       </div>
       <div className="choice__request">
         <ApprovalDetail
@@ -108,23 +129,47 @@ export function ApprovalCard({
           {...(approval.toolParamsDisplay ? { toolParamsDisplay: approval.toolParamsDisplay } : {})}
         />
       </div>
-      <Pair buttons={main} disabled={responding} onPick={respond} />
-      {more.length > 0 ? (
-        <div className="choice__more">
-          {more.map((row) => (
-            <button
-              key={row.id}
-              type="button"
-              className="choice__link"
-              title={row.detail}
-              disabled={responding}
-              onClick={() => respond(row)}
-            >
-              {row.label}
-            </button>
-          ))}
-        </div>
-      ) : null}
+      <div className="choice__pair" role="group" aria-label={t("synbot:answers")}>
+        {main.map((row) => (
+          <CapsuleButton
+            key={row.id}
+            kind={row.primary ? "primary" : "danger"}
+            disabled={responding}
+            title={row.detail}
+            onClick={() => respond(row)}
+          >
+            {row.label}
+          </CapsuleButton>
+        ))}
+        {always.length > 1 ? (
+          <Menu
+            label={t("synbot:alwaysAllow")}
+            place="below-start"
+            items={always.map((row) => ({
+              id: row.id,
+              label: row.label,
+              ...(row.detail ? { detail: row.detail } : {}),
+              disabled: responding,
+              onSelect: () => respond(row),
+            }))}
+            trigger={
+              <CapsuleButton kind="normal" disabled={responding}>
+                {t("synbot:alwaysAllow")}
+                <Icon name="chevron-down" size="xs" />
+              </CapsuleButton>
+            }
+          />
+        ) : onlyAlways ? (
+          <CapsuleButton
+            kind="normal"
+            disabled={responding}
+            title={onlyAlways.detail}
+            onClick={() => respond(onlyAlways)}
+          >
+            {onlyAlways.label}
+          </CapsuleButton>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -212,19 +257,14 @@ export function QuestionCard({
               </span>
             ) : null}
             {page > 0 ? (
-              <CapsuleButton
-                kind="normal"
-                small
-                disabled={sending}
-                onClick={() => pending.onPrevious()}
-              >
+              <CapsuleButton kind="normal" disabled={sending} onClick={() => pending.onPrevious()}>
                 {t("synbot:back")}
               </CapsuleButton>
             ) : null}
             {question.multiSelect || paged ? (
               <CapsuleButton
                 kind="primary"
-                small
+                className="min-w-20"
                 disabled={sending || !progress.canAdvance}
                 onClick={() => pending.onAdvance()}
               >

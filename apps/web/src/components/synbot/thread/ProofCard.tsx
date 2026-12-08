@@ -16,10 +16,12 @@ import type { BotMergeProof, HubWorkState, ThreadId } from "@synara/contracts";
 import { useEffect, useRef, useState } from "react";
 
 import { useTranslation } from "~/i18n";
+import { CircleAlertIcon } from "~/lib/icons";
 import { readNativeApi } from "~/nativeApi";
 import { errorCodeOf } from "~/synbot/synbotStore";
 
 import { describeSynbotError, toastSynbotError } from "../synbotErrors";
+import { Alert, AlertDescription } from "../../ui/alert";
 import { toastManager } from "../../ui/toast";
 import { AlertDialog } from "../kit/Dialog";
 import { DiffStat } from "../../ui/diff-stat";
@@ -185,8 +187,11 @@ export function ProofCard({
   if (state.kind === "none") return null;
   if (state.kind === "error") {
     return (
-      <div className="choice proof-card proof-card--error" role="status">
-        <p className="choice__note">{t("synbot:proofUnavailable")}</p>
+      <div className="choice proof-card proof-card--error">
+        <Alert variant="error" size="sm">
+          <CircleAlertIcon />
+          <AlertDescription>{t("synbot:proofUnavailable")}</AlertDescription>
+        </Alert>
         <div className="choice__pair">
           <CapsuleButton kind="ghost" compact disabled={busy !== null} onClick={() => load(false)}>
             {t("synbot:proof_refresh")}

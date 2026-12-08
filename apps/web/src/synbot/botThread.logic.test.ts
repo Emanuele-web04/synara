@@ -89,6 +89,24 @@ describe("buildBotThreadRows", () => {
     ]);
   });
 
+  it("joins each bubble to the next one of its run, never across a side or a gap", () => {
+    const rows = buildBotThreadRows({
+      entries: [
+        message("a1", "assistant", 0),
+        message("a2", "assistant", 1),
+        message("a3", "assistant", 2),
+        message("u1", "user", 3),
+        message("a4", "assistant", 20),
+      ],
+      tasks: [],
+    });
+    expect(
+      rows.flatMap((row) =>
+        row.kind === "message" ? [`${row.key}:${row.joinedBelow === true}`] : [],
+      ),
+    ).toEqual(["msg:a1:true", "msg:a2:true", "msg:a3:false", "msg:u1:false", "msg:a4:false"]);
+  });
+
   it("hides SILENT and empty settled replies but keeps a streaming one", () => {
     const rows = buildBotThreadRows({
       entries: [

@@ -47,7 +47,7 @@
   --hb-gap: 12px;
   --hb-gap-sm: 6px;
   --hb-gap-xs: 2px;
-  --hb-chip-pad: 8px;
+  --hb-chip-pad: 10px;
   /* Bubbles: the chat bubble's padding plus its 1px border (chatTypography.ts), for the kit's
      bubble-shaped pieces that are not chat bubbles (a worker note, typing dots). */
   --hb-bubble-pad: calc(0.625rem + 1px);
@@ -382,7 +382,7 @@
   align-items: center;
   gap: var(--hb-gap-sm);
   max-width: 100%;
-  height: 22px;
+  height: 24px;
   box-sizing: border-box;
   padding: 0 var(--hb-chip-pad);
   border-radius: var(--hb-pill);
