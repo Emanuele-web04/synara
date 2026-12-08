@@ -182,6 +182,19 @@ const makeProviderTextGeneration = Effect.gen(function* () {
           detail: `Provider instance '${instance.instanceId}' is disabled.`,
         });
       }
+      // A claimed driver without text generation support can select the Git-writing fallback.
+      // Honor the managed-account boundary for both the requested and fallback instances.
+      const requestedInstanceId =
+        input.modelSelection && resolveModelSelectionInstanceId(input.modelSelection);
+      if (
+        instance.raw.managedAccount ||
+        (requestedInstanceId && settings.providerInstances[requestedInstanceId]?.managedAccount)
+      ) {
+        return yield* new TextGenerationError({
+          operation,
+          detail: "Text generation is unavailable for managed provider accounts.",
+        });
+      }
 
       const implementation = yield* implementationForDriver(operation, instance.driver);
       const routedSelection = selectedModelSelection

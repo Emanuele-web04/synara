@@ -166,6 +166,61 @@ describe("ProviderTextGenerationLive", () => {
     diffPatch: "+ setting",
   };
 
+  it.each([
+    {
+      name: "the selected route is managed",
+      selection: { provider: "codex", instanceId: "managed-codex-1", model: "gpt-5.5" },
+      fallback: { provider: "codex", model: "gpt-5.5" },
+    },
+    {
+      name: "the configured fallback route is managed",
+      selection: { provider: "antigravity", model: "Gemini 3.5 Flash" },
+      fallback: { provider: "codex", instanceId: "managed-codex-1", model: "gpt-5.5" },
+    },
+    {
+      name: "a claimed driver disagrees with the requested managed instance",
+      selection: {
+        provider: "antigravity",
+        instanceId: "managed-codex-1",
+        model: "Gemini 3.5 Flash",
+      },
+      fallback: { provider: "codex", model: "gpt-5.5" },
+    },
+  ] as const)(
+    "does not launch native text generation when $name",
+    async ({ selection, fallback }) => {
+      const { layer, claude, codex, cursor, droid, opencode } = makeProviderTextGenerationTestLayer(
+        {
+          providerInstances: {
+            "managed-codex-1": {
+              driver: "codex",
+              managedAccount: { ordinal: 1, createdAt: "2026-01-01T00:00:00.000Z", hidden: false },
+            },
+          },
+          textGenerationModelSelection: fallback,
+        },
+      );
+
+      await expect(
+        Effect.runPromise(
+          Effect.gen(function* () {
+            const service = yield* TextGeneration;
+            return yield* service.generateCommitMessage({
+              ...commitInput,
+              modelSelection: selection,
+            });
+          }).pipe(Effect.provide(layer)),
+        ),
+      ).rejects.toMatchObject({
+        _tag: "TextGenerationError",
+        detail: "Text generation is unavailable for managed provider accounts.",
+      });
+      for (const provider of [claude, codex, cursor, droid, opencode]) {
+        expect(provider.generateCommitMessage).not.toHaveBeenCalled();
+      }
+    },
+  );
+
   it("routes server writing preferences and repository examples to commits and PRs", async () => {
     const { layer, codex, listRecentCommits, execute } = makeProviderTextGenerationTestLayer();
     await Effect.runPromise(

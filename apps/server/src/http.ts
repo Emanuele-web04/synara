@@ -26,11 +26,19 @@ import {
 } from "@synara/shared/binaryTransfer";
 import { EDITOR_ICON_ROUTE_PATH } from "@synara/shared/editorIcons";
 import { threadExportBlockedReason } from "@synara/shared/threadExport";
+import { providerStartOptionsFromInstance } from "@synara/shared/providerInstances";
 import {
-  providerStartOptionsFromInstance,
-  resolveProviderInstance,
-} from "@synara/shared/providerInstances";
-import { Cause, DateTime, Effect, FileSystem, Layer, Option, Path, Schema, Stream } from "effect";
+  Cause,
+  DateTime,
+  Effect,
+  FileSystem,
+  Layer,
+  Option,
+  Path,
+  Result,
+  Schema,
+  Stream,
+} from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/unstable/http";
 
 import {
@@ -119,6 +127,7 @@ import {
 } from "./trustedOrigins";
 import {
   VOICE_UPLOAD_CAPACITY_ERROR_MESSAGE,
+  resolveVoiceUploadProviderInstance,
   voiceUploadAdmissionGate,
 } from "./voiceUploadAdmission";
 
@@ -1399,18 +1408,16 @@ const binaryUploadEffectHandler = Effect.gen(function* () {
       const registry = yield* ProviderAdapterRegistry;
       const serverSettings = yield* ServerSettingsService;
       const settings = yield* serverSettings.getSettings;
-      const instance = resolveProviderInstance(settings, {
-        provider,
-        ...(providerInstanceId ? { instanceId: providerInstanceId } : {}),
-      });
-      if (!instance || instance.driver !== provider || !instance.enabled) {
+      const resolved = yield* Effect.result(
+        resolveVoiceUploadProviderInstance(settings, { provider, providerInstanceId }),
+      );
+      if (Result.isFailure(resolved)) {
         return HttpServerResponse.jsonUnsafe(
-          {
-            error: `Voice transcription provider instance '${providerInstanceId ?? provider}' is unavailable.`,
-          },
+          { error: resolved.failure.message },
           { status: 409, headers: corsHeaders },
         );
       }
+      const instance = resolved.success;
       const adapter = yield* getEnabledProviderAdapter(instance.driver, serverSettings, registry);
       if (!adapter.transcribeVoice) {
         return HttpServerResponse.jsonUnsafe(

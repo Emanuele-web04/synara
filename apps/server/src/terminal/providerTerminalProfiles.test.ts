@@ -33,6 +33,31 @@ function installCli(binDir: string, name: string): void {
 }
 
 describe("deriveManagedTerminalProfiles", () => {
+  it("does not create a native terminal wrapper for a numbered managed account", async () => {
+    const { binDir, homeDir, stateDir } = fixture();
+    installCli(binDir, "claude");
+    const settings: ServerSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: {
+        claude_work: { driver: "claudeAgent" },
+        "managed-claude-1": {
+          driver: "claudeAgent",
+          managedAccount: { ordinal: 1, createdAt: "2026-01-01T00:00:00.000Z", hidden: false },
+        },
+      },
+    };
+
+    const profiles = await deriveManagedTerminalProfiles({
+      settings,
+      baseEnv: { PATH: binDir, HOME: homeDir },
+      homeDir,
+      stateDir,
+    });
+
+    expect(profiles.map((profile) => profile.instanceId)).toContain("claude_work");
+    expect(profiles.map((profile) => profile.instanceId)).not.toContain("managed-claude-1");
+  });
+
   it("maps Claude config paths and omits sensitive environment", async () => {
     const { binDir, homeDir, stateDir } = fixture();
     installCli(binDir, "claude");

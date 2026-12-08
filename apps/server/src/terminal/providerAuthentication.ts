@@ -24,16 +24,24 @@ export interface ProviderAuthenticationLaunch {
   readonly cwd: string;
 }
 
+function resolveProviderAuthenticationInstance(settings: ServerSettings, instanceId: string) {
+  const instance = deriveProviderInstances(settings).find(
+    (candidate) => candidate.instanceId === instanceId,
+  );
+  if (!instance?.enabled) throw new Error("This provider account is missing or disabled.");
+  if (instance.raw.managedAccount) {
+    throw new Error("Use Accounts to sign in to this managed provider account.");
+  }
+  return instance;
+}
+
 export function prepareProviderAuthenticationSettings(input: {
   readonly settings: ServerSettings;
   readonly instanceId: string;
   readonly homeDir: string;
   readonly stateDir: string;
 }): ServerSettingsPatch | null {
-  const instance = deriveProviderInstances(input.settings).find(
-    (candidate) => candidate.instanceId === input.instanceId,
-  );
-  if (!instance?.enabled) throw new Error("This provider account is missing or disabled.");
+  const instance = resolveProviderAuthenticationInstance(input.settings, input.instanceId);
   if (instance.driver === "opencode" && instance.config.serverUrl) {
     throw new Error(
       "This account uses an external OpenCode server. Authenticate on that server, then refresh status.",
@@ -105,10 +113,7 @@ export async function resolveProviderAuthenticationLaunch(input: {
   readonly stateDir: string;
   readonly baseEnv: NodeJS.ProcessEnv;
 }): Promise<ProviderAuthenticationLaunch> {
-  const instance = deriveProviderInstances(input.settings).find(
-    (candidate) => candidate.instanceId === input.instanceId,
-  );
-  if (!instance?.enabled) throw new Error("This provider account is missing or disabled.");
+  const instance = resolveProviderAuthenticationInstance(input.settings, input.instanceId);
   const profile = (
     await deriveManagedTerminalProfiles({
       ...input,

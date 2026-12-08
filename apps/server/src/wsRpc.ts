@@ -294,7 +294,10 @@ import {
   WsRequestAdmissionMiddleware,
   wsRequestAdmissionMiddlewareLayer,
 } from "./wsRequestAdmission";
-import { voiceUploadAdmissionGate } from "./voiceUploadAdmission";
+import {
+  resolveVoiceUploadProviderInstance,
+  voiceUploadAdmissionGate,
+} from "./voiceUploadAdmission";
 import {
   CurrentWsSessionRole,
   withoutWsConnectionSessionHeaders,
@@ -3064,18 +3067,10 @@ const makeWsRpcHandlersLayer = () =>
         [WS_METHODS.serverPrewarmVoice]: (input) =>
           rpcEffect(
             Effect.gen(function* () {
-              const settings = yield* serverSettings.getSettings;
-              const instance = resolveProviderInstance(settings, {
-                provider: input.provider,
-                ...(input.providerInstanceId ? { instanceId: input.providerInstanceId } : {}),
-              });
-              if (!instance || instance.driver !== input.provider || !instance.enabled) {
-                return yield* Effect.fail(
-                  new Error(
-                    `Voice transcription provider instance '${input.providerInstanceId ?? input.provider}' is unavailable.`,
-                  ),
-                );
-              }
+              const instance = yield* resolveVoiceUploadProviderInstance(
+                yield* serverSettings.getSettings,
+                input,
+              );
               const adapter = yield* providerAdapterRegistry.getByProvider(instance.driver);
               if (!adapter.prewarmVoice) {
                 return yield* Effect.fail(
@@ -3097,18 +3092,10 @@ const makeWsRpcHandlersLayer = () =>
           rpcEffect(
             voiceUploadAdmissionGate.run(
               Effect.gen(function* () {
-                const settings = yield* serverSettings.getSettings;
-                const instance = resolveProviderInstance(settings, {
-                  provider: input.provider,
-                  ...(input.providerInstanceId ? { instanceId: input.providerInstanceId } : {}),
-                });
-                if (!instance || instance.driver !== input.provider || !instance.enabled) {
-                  return yield* Effect.fail(
-                    new Error(
-                      `Voice transcription provider instance '${input.providerInstanceId ?? input.provider}' is unavailable.`,
-                    ),
-                  );
-                }
+                const instance = yield* resolveVoiceUploadProviderInstance(
+                  yield* serverSettings.getSettings,
+                  input,
+                );
                 const adapter = yield* providerAdapterRegistry.getByProvider(instance.driver);
                 if (!adapter.transcribeVoice) {
                   return yield* Effect.fail(

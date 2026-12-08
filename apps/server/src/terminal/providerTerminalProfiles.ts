@@ -115,7 +115,11 @@ export async function deriveManagedTerminalProfiles(input: {
   const commandNames = new Set<string>();
 
   for (const instance of deriveProviderInstances(input.settings)) {
-    if (!instance.enabled || (input.onlyInstanceId && instance.instanceId !== input.onlyInstanceId))
+    if (
+      !instance.enabled ||
+      instance.raw.managedAccount ||
+      (input.onlyInstanceId && instance.instanceId !== input.onlyInstanceId)
+    )
       continue;
     const commandName = providerCliCommandName({
       provider: instance.driver,

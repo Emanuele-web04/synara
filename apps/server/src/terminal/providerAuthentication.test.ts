@@ -95,6 +95,24 @@ async function until(predicate: () => boolean) {
   }
 }
 
+it("does not prepare or resolve native terminal sign-in for a managed account", async () => {
+  const input = fixture("codex");
+  const settings: ServerSettings = {
+    ...input.settings,
+    providerInstances: {
+      [input.instanceId]: {
+        ...input.settings.providerInstances[input.instanceId]!,
+        managedAccount: { ordinal: 1, createdAt: "2026-01-01T00:00:00.000Z", hidden: false },
+      },
+    },
+  };
+  const selected = { ...input, settings };
+
+  expect.soft(() => prepareProviderAuthenticationSettings(selected)).toThrow("Accounts");
+  await expect(resolveProviderAuthenticationLaunch(selected)).rejects.toThrow("Accounts");
+  expect(readdirSync(input.stateDir)).toEqual([]);
+});
+
 it.skipIf(process.platform === "win32").each([
   ["codex", ["login"]],
   ["claudeAgent", ["auth", "login"]],

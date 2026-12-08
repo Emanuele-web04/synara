@@ -1,13 +1,41 @@
 // FILE: voiceUploadAdmission.ts
-// Purpose: Bounds voice uploads before request bodies are buffered in server memory.
+// Purpose: Bounds voice uploads and restricts them to supported provider accounts.
 // Layer: Server transport utility
 // Exports: VoiceUploadAdmissionGate, voiceUploadAdmissionGate
 
+import type { ServerSettings, ServerVoiceTranscriptionInput } from "@synara/contracts";
+import {
+  resolveProviderInstance,
+  type ResolvedProviderInstance,
+} from "@synara/shared/providerInstances";
 import { Effect } from "effect";
 
 const MAX_CONCURRENT_VOICE_UPLOADS = 2;
 export const VOICE_UPLOAD_CAPACITY_ERROR_MESSAGE =
   "Too many voice uploads are already in progress. Try again shortly.";
+
+export function resolveVoiceUploadProviderInstance(
+  settings: ServerSettings,
+  input: Pick<ServerVoiceTranscriptionInput, "provider" | "providerInstanceId">,
+): Effect.Effect<ResolvedProviderInstance, Error> {
+  const instance = resolveProviderInstance(settings, {
+    provider: input.provider,
+    ...(input.providerInstanceId ? { instanceId: input.providerInstanceId } : {}),
+  });
+  if (!instance || instance.driver !== input.provider || !instance.enabled) {
+    return Effect.fail(
+      new Error(
+        `Voice transcription provider instance '${input.providerInstanceId ?? input.provider}' is unavailable.`,
+      ),
+    );
+  }
+  if (instance.raw.managedAccount) {
+    return Effect.fail(
+      new Error("Voice transcription is unavailable for managed provider accounts."),
+    );
+  }
+  return Effect.succeed(instance);
+}
 
 export class VoiceUploadAdmissionGate {
   private active = 0;
