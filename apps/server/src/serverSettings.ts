@@ -1355,6 +1355,7 @@ const makeServerSettings = Effect.gen(function* () {
   const writeSettingsAtomically = (
     snapshot: ServerSettingsSnapshot,
     imports: LegacyProviderImports,
+    afterRename: () => void,
   ) => {
     const envelope =
       imports.providerKinds.length > 0 || imports.instanceIds.length > 0
@@ -1363,6 +1364,7 @@ const makeServerSettings = Effect.gen(function* () {
     return writeFileStringAtomically({
       filePath: settingsPath,
       contents: `${JSON.stringify(envelope, null, 2)}\n`,
+      afterRename,
     }).pipe(
       Effect.mapError(
         (cause) =>
@@ -1383,6 +1385,7 @@ const makeServerSettings = Effect.gen(function* () {
 
     const providerSecretSnapshots: ProviderSecretSnapshots = new Map();
     const providerPasswordSnapshots: ProviderPasswordSnapshots = new Map();
+    let migrationPublished = false;
     const startup = Effect.gen(function* () {
       yield* fs.makeDirectory(path.dirname(settingsPath), { recursive: true }).pipe(
         Effect.mapError(
@@ -1411,6 +1414,9 @@ const makeServerSettings = Effect.gen(function* () {
             settings: persisted.settings,
           },
           loaded.legacyProviderImports,
+          () => {
+            migrationPublished = true;
+          },
         );
         markLiveSecrets(persisted.liveSecretNames);
       }
@@ -1423,7 +1429,9 @@ const makeServerSettings = Effect.gen(function* () {
 
     const startupExit = yield* Effect.exit(startup);
     if (startupExit._tag === "Failure") {
-      yield* rollbackCredentialWrites(providerSecretSnapshots, providerPasswordSnapshots);
+      if (!migrationPublished) {
+        yield* rollbackCredentialWrites(providerSecretSnapshots, providerPasswordSnapshots);
+      }
       yield* Deferred.failCause(startedDeferred, startupExit.cause).pipe(Effect.orDie);
       return yield* Effect.failCause(startupExit.cause);
     }
@@ -1487,16 +1495,27 @@ const makeServerSettings = Effect.gen(function* () {
               liveSecretNames,
               obsoleteSecretNames,
             } = yield* persistProviderEnvironmentSecrets(current, next, providerSecretSnapshots);
-            yield* writeSettingsAtomically(
-              {
-                revision: nextRevision,
-                migrationVersion: SERVER_SETTINGS_MIGRATION_VERSION,
-                settings: persistedSettings,
-              },
-              imports,
+            let published = false;
+            const writeOutcome = yield* Effect.exit(
+              writeSettingsAtomically(
+                {
+                  revision: nextRevision,
+                  migrationVersion: SERVER_SETTINGS_MIGRATION_VERSION,
+                  settings: persistedSettings,
+                },
+                imports,
+                () => {
+                  published = true;
+                },
+              ),
             );
+            // The renamed settings already refer to the new credentials. Rollback
+            // is safe only while the previous file is still the published record.
+            if (writeOutcome._tag === "Failure" && !published) {
+              return yield* Effect.failCause(writeOutcome.cause);
+            }
             markLiveSecrets(liveSecretNames);
-            return { next, nextRevision, obsoleteSecretNames };
+            return { next, nextRevision, obsoleteSecretNames, writeOutcome };
           }),
         );
         if (updateExit._tag === "Failure") {
@@ -1504,10 +1523,16 @@ const makeServerSettings = Effect.gen(function* () {
           return yield* Effect.failCause(updateExit.cause);
         }
 
-        const { next, nextRevision, obsoleteSecretNames } = updateExit.value;
+        const { next, nextRevision, obsoleteSecretNames, writeOutcome } = updateExit.value;
         yield* Ref.set(settingsRef, next);
         yield* Ref.set(revisionRef, nextRevision);
         yield* emitChange(next);
+        if (writeOutcome._tag === "Failure") {
+          // The previous directory entry may still survive a crash. Retain its
+          // credentials until a later successful write confirms durability.
+          for (const name of obsoleteSecretNames) pendingObsoleteSecretNames.add(name);
+          return yield* Effect.failCause(writeOutcome.cause);
+        }
         yield* runObsoleteSecretCleanup(obsoleteSecretNames);
         return projectSettings(next);
       }),

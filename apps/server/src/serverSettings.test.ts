@@ -13,9 +13,10 @@ import {
 } from "@synara/shared/providerInstances";
 import { Effect, FileSystem, Layer, Schema, Stream } from "effect";
 import { isBetaFeatureEnabled } from "@synara/shared/betaFeatures";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { providerDisabledSettingsMessage } from "./provider/enabledProviderAdapter";
 import { ServerConfig } from "./config";
+import * as privatePathPermissions from "./privatePathPermissions";
 import { ProviderCredentials, ProviderCredentialsLive } from "./providerCredentials";
 import {
   gateBetaOnlyProviders,
@@ -978,6 +979,139 @@ describe("ServerSettingsService", () => {
         },
       },
     });
+  });
+
+  it("keeps published account credentials when syncing the settings directory fails", async () => {
+    const syncDirectory = privatePathPermissions.syncDirectoryEntry;
+    const injectedFailure = new Error("synthetic settings directory sync failure");
+    const directorySync = vi.spyOn(privatePathPermissions, "syncDirectoryEntry");
+    const account = (value: string) => ({
+      driver: "grok" as const,
+      environment: [{ name: "SYNTHETIC_TOKEN", value, sensitive: true }],
+    });
+    try {
+      await runWithSettings(
+        Effect.gen(function* () {
+          const service = yield* ServerSettingsService;
+          const { settingsPath, secretsDir } = yield* ServerConfig;
+          const fs = yield* FileSystem.FileSystem;
+          yield* service.start;
+          yield* service.updateSettings({
+            providerInstances: { old_account: account("old-fixture") },
+          });
+          const oldSecretFiles = yield* fs.readDirectory(secretsDir);
+          expect(oldSecretFiles).toHaveLength(1);
+          const original = yield* fs.readFileString(settingsPath);
+          const patch = { providerInstances: { new_account: account("new-fixture") } };
+
+          // A staging failure occurs before settings publication and still rolls back.
+          directorySync.mockImplementation(async (directory) => {
+            if (directory === secretsDir)
+              throw new Error("synthetic staging directory sync failure");
+            await syncDirectory(directory);
+          });
+          yield* Effect.flip(service.updateSettings(patch));
+          expect(yield* fs.readFileString(settingsPath)).toBe(original);
+          expect(yield* fs.readDirectory(secretsDir)).toEqual(oldSecretFiles);
+
+          directorySync.mockImplementation(async (directory) => {
+            if (directory === dirname(settingsPath)) throw injectedFailure;
+            await syncDirectory(directory);
+          });
+
+          const update = yield* Effect.flip(service.updateSettings(patch));
+          directorySync.mockRestore();
+          expect(update).toMatchObject({
+            detail: "failed to write settings file",
+            cause: injectedFailure,
+          });
+
+          const published = yield* fs.readFileString(settingsPath);
+          expect(JSON.parse(published)).toMatchObject({
+            revision: 2,
+            settings: {
+              providerInstances: {
+                new_account: { environment: [{ value: "", sensitive: true, valueRedacted: true }] },
+              },
+            },
+          });
+          expect(published).not.toContain("new-fixture");
+          const uncertainSecretFiles = yield* fs.readDirectory(secretsDir);
+          expect(uncertainSecretFiles).toHaveLength(2);
+          expect(uncertainSecretFiles).toEqual(expect.arrayContaining(oldSecretFiles));
+          const reopened = yield* Effect.gen(function* () {
+            const reopenedService = yield* ServerSettingsService;
+            yield* reopenedService.start;
+            return yield* reopenedService.getSettings;
+          }).pipe(Effect.provide(Layer.fresh(ServerSettingsLive)));
+          expect(reopened.providerInstances.new_account).toMatchObject(account("new-fixture"));
+          const current = yield* service.getSnapshot;
+          expect(current.revision).toBe(2);
+          expect(current.settings.providerInstances.new_account).toMatchObject(
+            account("new-fixture"),
+          );
+
+          yield* service.updateSettings({ enableAssistantStreaming: false });
+          const durableSecretFiles = yield* fs.readDirectory(secretsDir);
+          expect(durableSecretFiles).toHaveLength(1);
+          expect(durableSecretFiles).not.toEqual(oldSecretFiles);
+        }),
+      );
+    } finally {
+      directorySync.mockRestore();
+    }
+  });
+
+  it("keeps credentials selected by a migration that published before directory sync failed", async () => {
+    const syncDirectory = privatePathPermissions.syncDirectoryEntry;
+    const injectedFailure = new Error("synthetic migration directory sync failure");
+    const directorySync = vi.spyOn(privatePathPermissions, "syncDirectoryEntry");
+    const environment = [{ name: "SYNTHETIC_TOKEN", value: "migration-fixture", sensitive: true }];
+    try {
+      await runWithSettings(
+        Effect.gen(function* () {
+          const service = yield* ServerSettingsService;
+          const { settingsPath } = yield* ServerConfig;
+          const fs = yield* FileSystem.FileSystem;
+          yield* fs.makeDirectory(dirname(settingsPath), { recursive: true });
+          yield* fs.writeFileString(
+            settingsPath,
+            JSON.stringify({
+              ...DEFAULT_SERVER_SETTINGS,
+              providerInstances: { grok_work: { driver: "grok", environment } },
+            }),
+          );
+          directorySync.mockImplementation(async (directory) => {
+            if (directory === dirname(settingsPath)) throw injectedFailure;
+            await syncDirectory(directory);
+          });
+          const failedStartup = yield* Effect.flip(service.start);
+          directorySync.mockRestore();
+          expect(failedStartup).toMatchObject({
+            detail: "failed to write settings file",
+            cause: injectedFailure,
+          });
+
+          const published = yield* fs.readFileString(settingsPath);
+          expect(published).not.toContain("migration-fixture");
+          expect(JSON.parse(published)).toMatchObject({
+            settings: {
+              providerInstances: {
+                grok_work: { environment: [{ value: "", sensitive: true, valueRedacted: true }] },
+              },
+            },
+          });
+          const reopened = yield* Effect.gen(function* () {
+            const reopenedService = yield* ServerSettingsService;
+            yield* reopenedService.start;
+            return yield* reopenedService.getSettings;
+          }).pipe(Effect.provide(Layer.fresh(ServerSettingsLive)));
+          expect(reopened.providerInstances.grok_work?.environment).toEqual(environment);
+        }),
+      );
+    } finally {
+      directorySync.mockRestore();
+    }
   });
 
   it("forces known provider credential environment variables into secret storage", async () => {

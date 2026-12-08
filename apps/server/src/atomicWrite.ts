@@ -144,6 +144,8 @@ export const writeFileStringAtomically = (input: {
   readonly mode?: number;
   /** Revalidate mutation authority after preparing the file, immediately before publication. */
   readonly beforeCommit?: () => Promise<void>;
+  /** Observe a successful rename even if the subsequent directory sync fails. */
+  readonly afterRename?: () => void;
 }) => {
   const directoryPath = path.dirname(input.filePath);
   const mode = input.mode ?? PRIVATE_FILE_MODE;
@@ -152,6 +154,7 @@ export const writeFileStringAtomically = (input: {
     await writeDurableTempFile(directoryPath, tempPath, input.contents, mode);
     await input.beforeCommit?.();
     await fs.rename(tempPath, input.filePath);
+    input.afterRename?.();
     await syncDirectoryEntry(directoryPath);
   });
 };
