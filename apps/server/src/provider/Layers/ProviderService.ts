@@ -40,6 +40,7 @@ import {
   type ProviderAccountLaunchContext,
   type ProviderRuntimeEvent,
   type ProviderSession,
+  type ServerSettings,
 } from "@synara/contracts";
 import { reportReliabilityIssue } from "../../reliability";
 import {
@@ -301,6 +302,14 @@ const PROVIDER_STOP_SESSION_TIMEOUT = Duration.seconds(10);
 // Leave the rest of the desktop watchdog budget for provider teardown and finalizers.
 const PROVIDER_SHUTDOWN_EXIT_DRAIN_TIMEOUT = Duration.seconds(1);
 const PRIOR_TRANSCRIPT_BOOTSTRAP_PENDING = "priorTranscriptBootstrapPending";
+
+function managedSlotReferences(settings: ServerSettings, provider: ProviderKind, ordinal: number) {
+  return Object.values(settings.providerInstances).flatMap((instance) =>
+    instance.driver === provider && instance.managedAccount?.ordinal === ordinal
+      ? [instance.managedAccount]
+      : [],
+  );
+}
 
 function toValidationError(
   operation: string,
@@ -1629,6 +1638,22 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
         // A driver-wide default must never silently replace that identity.
         const customInstance = instance.instanceId !== instance.driver;
         const managed = instance.raw.managedAccount;
+        const persistedAccount = input.accountSelection?.persistedBinding;
+        const bound = readAccountBindingFromRuntimePayload(
+          persistedAccount?.provider === instance.driver
+            ? persistedAccount.runtimePayload
+            : undefined,
+        );
+        const legacyRefs =
+          !customInstance && bound?.ordinal
+            ? managedSlotReferences(settings, instance.driver, bound.ordinal)
+            : [];
+        if (legacyRefs.length > 1) {
+          return yield* toValidationError(
+            input.operation,
+            "The managed account route has changed. Refresh before continuing.",
+          );
+        }
         if (managed && input.nativeImport) {
           return yield* toValidationError(
             input.operation,
@@ -1636,12 +1661,11 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
           );
         }
         if (managed && input.accountSelection) {
-          const matchingRoutes = Object.values(settings.providerInstances).filter(
-            (entry) =>
-              entry.driver === instance.driver &&
-              entry.managedAccount?.ordinal === managed.ordinal &&
-              entry.managedAccount.createdAt === managed.createdAt,
-          );
+          const matchingRoutes = managedSlotReferences(
+            settings,
+            instance.driver,
+            managed.ordinal,
+          ).filter((entry) => entry.createdAt === managed.createdAt);
           if (
             matchingRoutes.length !== 1 ||
             (input.accountSelection.explicitOrdinal !== undefined &&
@@ -1654,11 +1678,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
           }
         }
         if (customInstance && !managed && input.accountSelection) {
-          const persisted = input.accountSelection.persistedBinding;
-          const bound = readAccountBindingFromRuntimePayload(
-            persisted?.provider === instance.driver ? persisted.runtimePayload : undefined,
-          );
-          if ((input.accountSelection.explicitOrdinal ?? bound?.ordinal ?? 0) > 0) {
+          if ((input.accountSelection.explicitOrdinal ?? 0) > 0 || (bound?.ordinal ?? 0) > 0) {
             return yield* toValidationError(
               input.operation,
               "Numbered managed accounts require the default provider instance; custom provider instances retain their own account settings.",
@@ -1677,7 +1697,9 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                   }
                 : customInstance
                   ? { explicitOrdinal: 0 }
-                  : {}),
+                  : legacyRefs[0]
+                    ? { expectedAccountCreatedAt: legacyRefs[0].createdAt }
+                    : {}),
             })
           : {};
         const configuredOptions = providerStartOptionsFromInstance(instance);
@@ -6023,6 +6045,17 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 "The thread account changed. Refresh before renewing it.",
               );
             }
+            const legacyRefs = instance.isDefault
+              ? managedSlotReferences(settings, input.provider, input.ordinal)
+              : [];
+            if (legacyRefs.length > 1) {
+              return yield* toValidationError(
+                operation,
+                "The thread account changed. Refresh before renewing it.",
+              );
+            }
+            const expectedAccountCreatedAt =
+              instance.raw.managedAccount?.createdAt ?? legacyRefs[0]?.createdAt;
             const payload = runtimePayloadRecord(binding.runtimePayload);
             const adapter = yield* getAdapterForInstance(instance, { allowDisabled: true });
             const sessions = yield* adapter.listSessions();
@@ -6043,9 +6076,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 surface: "agent",
                 explicitOrdinal: input.ordinal,
                 requireVisible: true,
-                ...(instance.raw.managedAccount
-                  ? { expectedAccountCreatedAt: instance.raw.managedAccount.createdAt }
-                  : {}),
+                ...(expectedAccountCreatedAt ? { expectedAccountCreatedAt } : {}),
               })
               .pipe(Effect.mapError((cause) => toValidationError(operation, cause.detail, cause)));
             if (resolved.generation !== input.targetGeneration) {
@@ -6082,9 +6113,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                   ordinal: input.ordinal,
                   generation: resolved.generation,
                   requireVisible: true,
-                  ...(instance.raw.managedAccount
-                    ? { expectedAccountCreatedAt: instance.raw.managedAccount.createdAt }
-                    : {}),
+                  ...(expectedAccountCreatedAt ? { expectedAccountCreatedAt } : {}),
                 },
                 withBindingWriteLock(
                   input.threadId,

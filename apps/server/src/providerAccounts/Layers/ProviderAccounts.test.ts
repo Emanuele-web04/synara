@@ -108,6 +108,16 @@ describe("ProviderAccounts live service", () => {
       managedAccount: { ordinal: 1, hidden: false },
     });
     expect(JSON.stringify(connected.providerInstances[instanceId])).not.toContain("xai-test-first");
+    await expect(
+      Effect.runPromise(
+        service.resolveLaunch({
+          provider: "grok",
+          surface: "agent",
+          explicitOrdinal: 1,
+          expectedAccountCreatedAt: "1970-01-01T00:00:00.000Z",
+        }),
+      ),
+    ).rejects.toMatchObject({ detail: expect.stringContaining("does not exist") });
 
     await Effect.runPromise(
       settings.updateSettings({
@@ -168,6 +178,45 @@ describe("ProviderAccounts live service", () => {
     expect(
       (await Effect.runPromise(settings.getSettings)).providerInstances[instanceId]?.enabled,
     ).toBe(false);
+  });
+
+  it("does not reuse a missing account's route when a new record has the same ordinal", async () => {
+    const { settings } = await makeHarness();
+    const original = await Effect.runPromise(
+      settings.syncManagedProviderSlots("grok", [
+        {
+          ordinal: 2,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          connected: true,
+          hidden: false,
+        },
+      ]),
+    );
+    const oldId = Object.keys(original.providerInstances).find(
+      (id) => original.providerInstances[id]?.managedAccount?.ordinal === 2,
+    )!;
+    await Effect.runPromise(settings.syncManagedProviderSlots("grok", []));
+    const replacement = await Effect.runPromise(
+      settings.syncManagedProviderSlots("grok", [
+        {
+          ordinal: 2,
+          createdAt: "2026-02-01T00:00:00.000Z",
+          connected: true,
+          hidden: false,
+        },
+      ]),
+    );
+    expect(replacement.providerInstances[oldId]).toMatchObject({
+      enabled: false,
+      managedAccount: { hidden: true, createdAt: "2026-01-01T00:00:00.000Z" },
+    });
+    const replacementId = Object.keys(replacement.providerInstances).find(
+      (id) =>
+        replacement.providerInstances[id]?.managedAccount?.createdAt === "2026-02-01T00:00:00.000Z",
+    )!;
+    expect(replacementId).toBeTruthy();
+    expect(replacementId).not.toBe(oldId);
+    expect(replacement.providerInstances[replacementId]?.enabled).toBe(true);
   });
 
   it("commits a binding only to the current connected credential generation", async () => {
