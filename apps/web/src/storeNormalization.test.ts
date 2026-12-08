@@ -511,7 +511,12 @@ describe("mergeReadModelThreadDetailWithLiveHotPath", () => {
     }
   });
 
-  it("prefers longer local assistant text while the live message is still streaming", () => {
+  const ownershipCases = [
+    { providerName: "codex", expectedInstanceId: "codex_running" },
+    { providerName: "claudeAgent", expectedInstanceId: undefined },
+  ] as const;
+  it.each(ownershipCases)("preserves streaming $providerName account ownership", (testCase) => {
+    const { providerName, expectedInstanceId } = testCase;
     const assistantId = MessageId.makeUnsafe("assistant-still-streaming");
     const turnId = TurnId.makeUnsafe("turn-still-streaming");
     const localText = "I'll start by scanning the repo. Then I'll summarize.";
@@ -519,6 +524,7 @@ describe("mergeReadModelThreadDetailWithLiveHotPath", () => {
     const previousThread = makeThread({
       session: {
         provider: "codex",
+        providerInstanceId: "codex_running",
         status: "running",
         orchestrationStatus: "running",
         activeTurnId: turnId,
@@ -550,11 +556,11 @@ describe("mergeReadModelThreadDetailWithLiveHotPath", () => {
       session: {
         threadId: previousThread.id,
         status: "running",
-        providerName: "codex",
+        providerName,
         runtimeMode: "full-access",
         activeTurnId: turnId,
         lastError: null,
-        updatedAt: "2026-02-27T00:00:02.000Z",
+        updatedAt: "2026-02-27T00:00:01.900Z",
       },
       latestTurn: {
         turnId,
@@ -581,6 +587,8 @@ describe("mergeReadModelThreadDetailWithLiveHotPath", () => {
 
     const merged = mergeReadModelThreadDetailWithLiveHotPath(incoming, previousThread);
 
+    expect(merged.session?.providerName).toBe(providerName);
+    expect(merged.session?.providerInstanceId).toBe(expectedInstanceId);
     expect(merged.messages.find((message) => message.id === assistantId)?.text).toBe(localText);
     expect(merged.messages.find((message) => message.id === assistantId)?.streaming).toBe(true);
   });
