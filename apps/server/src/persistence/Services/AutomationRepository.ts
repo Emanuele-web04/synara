@@ -13,6 +13,7 @@ import {
   AutomationRun,
   AutomationRunResult,
   AutomationRunId,
+  AutomationRunStatus,
   AutomationTrigger,
   AutomationWatchGate,
   AutomationWatchGateState,
@@ -244,6 +245,7 @@ export const MarkAutomationRunResultInput = Schema.Struct({
   id: AutomationRunId,
   result: Schema.NullOr(AutomationRunResult),
   updatedAt: Schema.String,
+  expectedStatus: Schema.optional(AutomationRunStatus),
 });
 export type MarkAutomationRunResultInput = typeof MarkAutomationRunResultInput.Type;
 

@@ -1771,6 +1771,7 @@ export const AutomationServiceLive = Layer.effect(
             : automationRepository
                 .markRunResult({
                   id: interrupted.id,
+                  expectedStatus: "interrupted",
                   result: resultForRunStatus("interrupted", {
                     summary: "Automation run was interrupted during recovery.",
                     now,
@@ -2338,6 +2339,12 @@ export const AutomationServiceLive = Layer.effect(
           ),
         );
 
+    // Due runs and definition changes can wake the scheduler sooner than its idle interval.
+    const recoverPendingDisableActivitiesOnScheduler = yield* Effect.cachedWithTTL(
+      recoverPendingDisableActivities(),
+      "1 minute",
+    );
+
     const finishFailedRunAccounting = (result: MarkAutomationRunFailedResult, now: string) =>
       Option.match(result.failureAccounting, {
         onNone: () => Effect.void,
@@ -2424,6 +2431,7 @@ export const AutomationServiceLive = Layer.effect(
       automationRepository
         .markRunResult({
           id: run.id,
+          expectedStatus: status,
           result: resultForRunStatus(status, {
             ...(summary !== undefined ? { summary } : {}),
             now,
@@ -2587,6 +2595,7 @@ export const AutomationServiceLive = Layer.effect(
             const cleared = yield* automationRepository
               .markRunResult({
                 id: running.id,
+                expectedStatus: "running",
                 result: null,
                 updatedAt: now,
               })
@@ -2675,7 +2684,7 @@ export const AutomationServiceLive = Layer.effect(
       );
 
     const reconcileActiveRuns: AutomationServiceShape["reconcileActiveRuns"] = () =>
-      recoverPendingDisableActivities().pipe(
+      recoverPendingDisableActivitiesOnScheduler.pipe(
         Effect.andThen(
           automationRepository
             .listRecoverableRuns({
@@ -2937,7 +2946,7 @@ export const AutomationServiceLive = Layer.effect(
           unread: false,
         };
         const updated = yield* automationRepository
-          .markRunResult({ id: run.id, result, updatedAt: now })
+          .markRunResult({ id: run.id, result, updatedAt: now, expectedStatus: run.status })
           .pipe(Effect.mapError(toServiceError("Failed to report automation result.")));
         yield* publish({ type: "run-upserted", run: updated });
         return updated;

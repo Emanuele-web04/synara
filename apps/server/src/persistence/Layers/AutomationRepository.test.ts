@@ -981,8 +981,22 @@ layer("AutomationRepository", (it) => {
       assert.isFalse(replay.transitioned);
       assert.deepEqual(replay.run, committed.run);
 
+      const stale = yield* repository.markRunResult({
+        id,
+        expectedStatus: "waiting-for-approval",
+        result: {
+          outcome: "needs-attention",
+          summary: "Old approval",
+          unread: true,
+          archivedAt: null,
+        },
+        updatedAt: now,
+      });
+      assert.deepEqual(stale.result, committed.run.result);
+
       const archived = yield* repository.archiveRun({ runId: id, archived: true, now });
       assert.strictEqual(archived.result?.archivedAt, now);
+      assert.strictEqual(archived.result?.summary, committed.run.result?.summary);
       const result = Option.getOrThrow(Option.fromNullOr(archived.result));
       const smuggled = {
         ...result,

@@ -156,16 +156,12 @@ type AutomationRunDbRow = typeof AutomationRunDbRow.Type;
 
 const AutomationMemoryDbRow = AutomationMemory;
 
-function withResultDefaults(run: AutomationRun): NonNullable<AutomationRun["result"]> {
-  return (
-    run.result ?? {
-      outcome: "unknown",
-      summary: null,
-      unread: true,
-      archivedAt: null,
-    }
-  );
-}
+const emptyRunResultJson = JSON.stringify({
+  outcome: "unknown",
+  summary: null,
+  unread: true,
+  archivedAt: null,
+} satisfies NonNullable<AutomationRun["result"]>);
 
 const decodeDefinition = Schema.decodeUnknownEffect(AutomationDefinition);
 const decodeRun = Schema.decodeUnknownEffect(AutomationRun);
@@ -1156,12 +1152,12 @@ const makeAutomationRepository = Effect.gen(function* () {
 
   const markRunResultRow = SqlSchema.void({
     Request: MarkAutomationRunResultInput,
-    execute: ({ id, result, updatedAt }) =>
+    execute: ({ id, result, updatedAt, expectedStatus }) =>
       sql`
         UPDATE automation_runs
         SET result_json = ${preservePendingDisableActivity(sql`${result === null ? null : JSON.stringify(result)}`)},
             updated_at = ${updatedAt}
-        WHERE run_id = ${id}
+        WHERE run_id = ${id} AND status = COALESCE(${expectedStatus ?? null}, status)
       `,
   });
 
@@ -1172,12 +1168,12 @@ const makeAutomationRepository = Effect.gen(function* () {
   // 0/1 that json_extract yields.
   const markRunResultPreservingTriageRow = SqlSchema.void({
     Request: MarkAutomationRunResultInput,
-    execute: ({ id, result, updatedAt }) =>
+    execute: ({ id, result, updatedAt, expectedStatus }) =>
       result === null
         ? sql`
             UPDATE automation_runs
             SET result_json = ${preservePendingDisableActivity(sql`NULL`)}, updated_at = ${updatedAt}
-            WHERE run_id = ${id}
+            WHERE run_id = ${id} AND status = COALESCE(${expectedStatus ?? null}, status)
           `
         : sql`
             UPDATE automation_runs
@@ -1204,7 +1200,7 @@ const makeAutomationRepository = Effect.gen(function* () {
                   )
                 END`)},
                 updated_at = ${updatedAt}
-            WHERE run_id = ${id}
+            WHERE run_id = ${id} AND status = COALESCE(${expectedStatus ?? null}, status)
           `,
   });
 
@@ -2241,29 +2237,26 @@ const makeAutomationRepository = Effect.gen(function* () {
     );
 
   const markRunRead: AutomationRepositoryShape["markRunRead"] = ({ runId, unread, now }) =>
-    requireRunById(runId, "AutomationRepository.markRunRead:load").pipe(
-      Effect.flatMap((run) =>
-        markRunResult({
-          id: run.id,
-          result: { ...withResultDefaults(run), unread },
-          updatedAt: now,
-        }),
-      ),
+    sql`
+      UPDATE automation_runs
+      SET result_json = json_set(COALESCE(result_json, ${emptyRunResultJson}), '$.unread', json(${JSON.stringify(unread)})),
+          updated_at = ${now}
+      WHERE run_id = ${runId}
+    `.pipe(
+      Effect.mapError(toPersistenceSqlError("AutomationRepository.markRunRead:update")),
+      Effect.flatMap(() => requireRunById(runId, "AutomationRepository.markRunRead:load")),
     );
 
   const archiveRun: AutomationRepositoryShape["archiveRun"] = ({ runId, archived, now }) =>
-    requireRunById(runId, "AutomationRepository.archiveRun:load").pipe(
-      Effect.flatMap((run) =>
-        markRunResult({
-          id: run.id,
-          result: {
-            ...withResultDefaults(run),
-            unread: archived ? false : withResultDefaults(run).unread,
-            archivedAt: archived ? now : null,
-          },
-          updatedAt: now,
-        }),
-      ),
+    sql`
+      UPDATE automation_runs
+      SET result_json = json_set(COALESCE(result_json, ${emptyRunResultJson}),
+        '$.archivedAt', ${archived ? now : null}${archived ? sql`, '$.unread', json('false')` : sql``}),
+          updated_at = ${now}
+      WHERE run_id = ${runId}
+    `.pipe(
+      Effect.mapError(toPersistenceSqlError("AutomationRepository.archiveRun:update")),
+      Effect.flatMap(() => requireRunById(runId, "AutomationRepository.archiveRun:load")),
     );
 
   const getMemory: AutomationRepositoryShape["getMemory"] = (input) =>
