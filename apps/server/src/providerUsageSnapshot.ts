@@ -402,7 +402,11 @@ function parseCodexTokenCount(line: Buffer): CodexTokenCount | null {
 async function scanCodexTokenCounts(
   path: string,
   visit: (entry: CodexTokenCount) => boolean,
-  { maxBytes = Infinity, signal }: { maxBytes?: number; signal?: AbortSignal } = {},
+  {
+    maxBytes = Infinity,
+    budget,
+    signal,
+  }: { maxBytes?: number; budget?: { remainingBytes: number }; signal?: AbortSignal } = {},
 ): Promise<boolean> {
   signal?.throwIfAborted();
   let handle: Awaited<ReturnType<typeof fs.open>>;
@@ -421,7 +425,14 @@ async function scanCodexTokenCounts(
 
     while (position > start) {
       signal?.throwIfAborted();
-      const length = Math.min(CODEX_SESSION_READ_CHUNK_BYTES, position - start);
+      const length = Math.min(
+        CODEX_SESSION_READ_CHUNK_BYTES,
+        position - start,
+        budget?.remainingBytes ?? Infinity,
+      );
+      if (length === 0) return false;
+      // Reserve the read before yielding so the concurrent scans share one cap.
+      if (budget) budget.remainingBytes -= length;
       position -= length;
       const bytes = await readFileRange(handle, position, length);
       signal?.throwIfAborted();
@@ -1026,10 +1037,7 @@ async function loadCodexUsageSnapshot(
   const cutoff24h = nowMs - ONE_DAY_MS;
   const cutoff7d = nowMs - LOOKBACK_7D_MS;
   const cutoff30d = nowMs - LOOKBACK_30D_MS;
-  const maxBytes = Math.min(
-    MAX_CODEX_SESSION_SCAN_BYTES,
-    Math.floor(MAX_CODEX_SNAPSHOT_SCAN_BYTES / sessionFiles.length),
-  );
+  const budget = { remainingBytes: MAX_CODEX_SNAPSHOT_SCAN_BYTES };
   const sessionSummaries = (
     await mapWithConcurrency(
       sessionFiles,
@@ -1064,7 +1072,7 @@ async function loadCodexUsageSnapshot(
             newer = { timestampMs: entry.timestampMs, totalTokens: entry.totalTokens };
             return false;
           },
-          { maxBytes, signal },
+          { maxBytes: MAX_CODEX_SESSION_SCAN_BYTES, budget, signal },
         );
         // Count the initial total only when no earlier event could have been
         // skipped by the scan budget. A bounded suffix contains deltas only.

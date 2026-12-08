@@ -195,6 +195,33 @@ describe("Codex archive usage windows", () => {
       vi.unstubAllEnvs();
     }
   });
+
+  it("uses the aggregate scan budget left over by smaller Codex archives", async () => {
+    const first = new Date(Date.now() - 60_000);
+    const tokenCount = tokenCountLine(first.toISOString(), 50);
+    const { homePath, file } = await makeCodexArchive(first, `${tokenCount}\n`);
+    const handle = await fs.open(file, "r+");
+    try {
+      // The first count is beyond an equal one-third share of the aggregate
+      // budget, but all three files together are still well inside it.
+      await handle.write(`\n${tokenCount}\n`, 43 * 1024 * 1024);
+    } finally {
+      await handle.close();
+    }
+    for (const name of ["small-1.jsonl", "small-2.jsonl"]) {
+      await fs.writeFile(
+        path.join(path.dirname(file), name),
+        tokenCountLine(first.toISOString(), 1),
+      );
+    }
+
+    const lines = await loadLocalProviderUsageLines({
+      provider: "codex",
+      homeDir: homePath,
+      homePath,
+    });
+    expect(lines.map(({ value }) => value)).toEqual(["52 tokens", "52 tokens", "52 tokens"]);
+  });
 });
 
 function assistantLine(input: {
