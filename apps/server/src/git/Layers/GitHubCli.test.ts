@@ -244,6 +244,8 @@ layer("GitHubCliLive", (it) => {
             baseRefName: "main",
             headRefName: "feature/snapshot",
             headRefOid: "abc123",
+            headRepository: { name: "fork-copy" },
+            headRepositoryOwner: { login: "snapshot-owner" },
             state: "OPEN",
             statusCheckRollup: [
               {
@@ -298,6 +300,8 @@ layer("GitHubCliLive", (it) => {
         { name: "ci/legacy", status: "failure", url: "https://ci.example/build/3" },
       ]);
       assert.strictEqual(result.summary.number, 42);
+      assert.strictEqual(result.summary.headRepositoryNameWithOwner, "snapshot-owner/fork-copy");
+      assert.strictEqual(result.summary.headRepositoryOwnerLogin, "snapshot-owner");
       assert.strictEqual(result.summary.state, "open");
       assert.strictEqual(result.headSha, "abc123");
       // Fields gh did not report normalize to safe fallbacks, not fabricated values.
