@@ -22,7 +22,7 @@ export function automationRunResultSummary(
   return trimmed ? trimmed.slice(0, AUTOMATION_RUN_RESULT_SUMMARY_MAX_CHARS) : null;
 }
 
-export function automationRunResultSummaryWithNotice(
+function automationRunResultSummaryWithNotice(
   baseSummary: string | null | undefined,
   notice: string,
 ): string | null {
@@ -37,6 +37,26 @@ export function automationRunResultSummaryWithNotice(
   );
   const truncatedBase = normalizedBase.slice(0, availableBaseChars).trimEnd();
   return automationRunResultSummary(`${truncatedBase}${separator}${notice}`);
+}
+
+export function failedAutomationRunResult(
+  error: string | null | undefined,
+  stoppedAfter?: number,
+): AutomationRunResult {
+  const summary = automationRunResultSummary(error, "Automation run needs attention.");
+  return {
+    outcome: "needs-attention",
+    summary:
+      stoppedAfter === undefined
+        ? summary
+        : automationRunResultSummaryWithNotice(
+            summary,
+            `Automation was stopped after ${stoppedAfter} consecutive failed runs.`,
+          ),
+    severity: "error",
+    unread: true,
+    archivedAt: null,
+  };
 }
 
 export function normalizeAutomationCompletionReason(value: string | null | undefined): string {
