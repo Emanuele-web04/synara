@@ -492,8 +492,80 @@ export type ServerVoiceTranscriptionInput = typeof ServerVoiceTranscriptionInput
 
 export const ServerVoiceTranscriptionResult = Schema.Struct({
   text: TrimmedNonEmptyString,
+  // Which engine produced the text. Absent from hosts older than on-device dictation.
+  engine: Schema.optional(Schema.Literals(["on-device", "cloud"])),
+  // Why an "auto" request did not use the on-device engine, for diagnostics.
+  fallbackReason: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
+  // Wall-clock milliseconds the transcription took on the host.
+  durationMs: Schema.optional(NonNegativeInt),
 });
 export type ServerVoiceTranscriptionResult = typeof ServerVoiceTranscriptionResult.Type;
+
+// On-device dictation status: engine presence, installed models, and a
+// download the settings screen is polling.
+export const ServerVoiceModelStatus = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  installed: Schema.Boolean,
+  verified: Schema.Boolean,
+  downloadBytes: Schema.NullOr(NonNegativeInt),
+  languages: Schema.Array(Schema.String),
+  detectsLanguage: Schema.Boolean,
+  realtime: Schema.NullOr(Schema.String),
+});
+export type ServerVoiceModelStatus = typeof ServerVoiceModelStatus.Type;
+
+export const ServerVoiceDownloadState = Schema.Union([
+  Schema.Struct({ state: Schema.Literal("idle") }),
+  Schema.Struct({
+    state: Schema.Literal("downloading"),
+    model: Schema.String,
+    downloadedBytes: NonNegativeInt,
+    totalBytes: NonNegativeInt,
+  }),
+  Schema.Struct({ state: Schema.Literal("verifying"), model: Schema.String }),
+  Schema.Struct({ state: Schema.Literal("loading"), model: Schema.String }),
+  Schema.Struct({ state: Schema.Literal("ready"), model: Schema.String }),
+  Schema.Struct({ state: Schema.Literal("failed"), model: Schema.String, message: Schema.String }),
+]);
+export type ServerVoiceDownloadState = typeof ServerVoiceDownloadState.Type;
+
+export const ServerLocalVoiceStatus = Schema.Struct({
+  available: Schema.Boolean,
+  version: Schema.NullOr(Schema.String),
+  // Whether the helper on disk is byte-identical to the release Synara pins.
+  verified: Schema.Boolean,
+  pinnedVersion: Schema.String,
+  engineSource: Schema.NullOr(Schema.Literals(["explicit", "env", "bundled", "path"])),
+  unavailableReason: Schema.NullOr(Schema.String),
+  models: Schema.Array(ServerVoiceModelStatus),
+  selected: Schema.Struct({
+    model: Schema.String,
+    language: Schema.String,
+  }),
+  // What the server will do with the next dictation.
+  engine: Schema.Literals(["on-device", "cloud"]),
+  download: Schema.Union([
+    ServerVoiceDownloadState,
+    Schema.Struct({ state: Schema.Literal("idle") }),
+  ]),
+});
+export type ServerLocalVoiceStatus = typeof ServerLocalVoiceStatus.Type;
+
+export const ServerLocalVoiceStatusInput = Schema.Struct({});
+export type ServerLocalVoiceStatusInput = typeof ServerLocalVoiceStatusInput.Type;
+
+export const ServerPrepareLocalVoiceModelInput = Schema.Struct({
+  // Defaults to the model in settings.
+  model: Schema.optional(Schema.String.check(Schema.isMaxLength(64))),
+});
+export type ServerPrepareLocalVoiceModelInput = typeof ServerPrepareLocalVoiceModelInput.Type;
+
+export const ServerPrepareLocalVoiceModelResult = Schema.Struct({
+  started: Schema.Boolean,
+  model: Schema.String,
+});
+export type ServerPrepareLocalVoiceModelResult = typeof ServerPrepareLocalVoiceModelResult.Type;
 
 // Compact, stateless recap generation. The caller owns debounce/cache policy so
 // this endpoint never participates in the hot transcript projection path.

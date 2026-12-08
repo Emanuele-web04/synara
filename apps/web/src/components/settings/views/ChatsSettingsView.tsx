@@ -17,6 +17,7 @@ import {
 import { CHAT_RECAPS_ON } from "~/betaFeatures";
 import { useChatRecapsStore } from "~/chatRecaps/chatRecapsStore";
 import { BooleanSettingRow } from "~/components/settings/BooleanSettingRow";
+import { DictationSettingsSection } from "~/components/settings/DictationSettingsSection";
 import {
   SettingResetButton,
   SettingsSegmentedControl,
@@ -204,6 +205,8 @@ export function ChatsSettingsView(binding: AppSettingsBinding) {
             />
           }
         />
+
+        <DictationSettingsSection {...binding} />
 
         <BooleanSettingRow
           {...binding}

@@ -3370,6 +3370,7 @@ export default function ChatView({
     selectedProviderInstanceId,
     voiceProviderInstanceId: voiceProviderTarget?.instanceId ?? "codex",
     activeProviderStatus: voiceProviderStatus,
+    voiceEngine: settings.voice?.engine,
     pendingUserInputCount: pendingUserInputs.length,
     onTranscriptReady: appendVoiceTranscriptToComposer,
     refreshVoiceStatus: refreshProviderStatuses,

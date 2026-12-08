@@ -1284,6 +1284,11 @@ export function deriveComposerVoiceState(input: {
   available: boolean;
   authStatus: ServerProviderAuthStatus | null | undefined;
   voiceTranscriptionAvailable: boolean | undefined;
+  /**
+   * The host has an on-device dictation model ready. Dictation then needs no
+   * provider session at all, so provider auth and availability stop gating it.
+   */
+  localVoiceReady?: boolean;
   isRecording: boolean;
   isTranscribing: boolean;
 }): {
@@ -1291,6 +1296,13 @@ export function deriveComposerVoiceState(input: {
   canStartVoiceNotes: boolean;
   showVoiceNotesControl: boolean;
 } {
+  if (input.localVoiceReady === true) {
+    return {
+      canRenderVoiceNotes: true,
+      canStartVoiceNotes: true,
+      showVoiceNotesControl: true,
+    };
+  }
   const canRenderVoiceNotes =
     input.enabled !== false && input.available && input.authStatus !== "unauthenticated";
   const canStartVoiceNotes = canRenderVoiceNotes && input.voiceTranscriptionAvailable === true;

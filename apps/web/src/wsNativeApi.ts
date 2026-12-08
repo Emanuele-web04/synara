@@ -903,6 +903,11 @@ export function createWsNativeApi(): NativeApi {
           timeoutMs: null,
         }),
       prewarmVoice: (input) => executionRequest(WS_METHODS.serverPrewarmVoice, input),
+      getLocalVoiceStatus: () => executionRequest(WS_METHODS.serverLocalVoiceStatus, {}),
+      prepareLocalVoiceModel: (input) =>
+        executionRequest(WS_METHODS.serverPrepareLocalVoiceModel, input),
+      cancelLocalVoiceDownload: () =>
+        executionRequest(WS_METHODS.serverCancelLocalVoiceDownload, {}),
       transcribeVoice: async (input) => {
         try {
           return await requestVoiceTranscriptionUpload(input);

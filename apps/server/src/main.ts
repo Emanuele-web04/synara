@@ -522,6 +522,7 @@ const makeServerProgram = (input: CliInput) =>
       }),
     );
     yield* Effect.sync(() => startServerMemoryDiagnostics({ mode: config.mode }));
+    yield* Effect.addFinalizer(() => Effect.promise(closeLocalVoiceEngine));
     // Usage snapshots read local archives, and live usage reads call the provider, in
     // promises that no request owns. Stop them on shutdown, and refuse new ones from then
     // on, so they do not hold the process open after the server has closed.

@@ -106,6 +106,14 @@ function serverSettings(overrides: Partial<ServerSettings["providers"]> = {}): S
     },
     providerInstances: {},
     skills: { disabled: [] },
+    voice: {
+      engine: "auto-with-cloud-fallback",
+      model: "",
+      language: "",
+      vocabulary: [],
+      vocabularyBoost: "normal",
+      enginePath: "",
+    },
     newThreadDefaults: { modelSelectionByProvider: {}, activeProvider: null, runtimeMode: null },
   };
 }

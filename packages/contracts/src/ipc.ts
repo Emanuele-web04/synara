@@ -439,6 +439,9 @@ import type {
   ServerUpsertKeybindingInput,
   ServerUpsertKeybindingResult,
   ServerVoicePrewarmInput,
+  ServerLocalVoiceStatus,
+  ServerPrepareLocalVoiceModelInput,
+  ServerPrepareLocalVoiceModelResult,
   ServerVoicePrewarmResult,
   ServerVoiceTranscriptionInput,
   ServerVoiceTranscriptionResult,
@@ -1559,6 +1562,11 @@ export interface NativeApi {
     transcribeVoice: (
       input: ServerVoiceTranscriptionInput,
     ) => Promise<ServerVoiceTranscriptionResult>;
+    getLocalVoiceStatus?: () => Promise<ServerLocalVoiceStatus>;
+    prepareLocalVoiceModel?: (
+      input: ServerPrepareLocalVoiceModelInput,
+    ) => Promise<ServerPrepareLocalVoiceModelResult>;
+    cancelLocalVoiceDownload?: () => Promise<void>;
     upsertKeybinding: (input: ServerUpsertKeybindingInput) => Promise<ServerUpsertKeybindingResult>;
     editKeybindings: (input: ServerEditKeybindingsInput) => Promise<ServerEditKeybindingsResult>;
   };

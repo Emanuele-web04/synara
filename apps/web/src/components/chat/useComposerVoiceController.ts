@@ -4,10 +4,12 @@
 // Depends on: useVoiceRecorder, ChatView voice helper logic, and the native API voice endpoint.
 
 import {
+  DEFAULT_VOICE_ENGINE_MODE,
   type ProviderInstanceId,
   type ProviderKind,
   type ServerProviderStatus,
   type ThreadId,
+  type VoiceEngineMode,
 } from "@synara/contracts";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
@@ -18,6 +20,7 @@ import {
   useVoiceRecorder,
 } from "../../lib/voiceRecorder";
 import { readNativeApi } from "../../nativeApi";
+import { useLocalVoiceStatusSync, useOnDeviceDictationReady } from "../../localVoiceStatusStore";
 import type { RefreshProviderStatusesNow } from "../../hooks/useProviderStatusRefresh";
 import { toastManager, reportToastIssue } from "../ui/toast";
 import { diagnosticIssueReason } from "../../lib/rendererErrorDiagnostics";
@@ -48,6 +51,7 @@ export interface UseComposerVoiceControllerOptions {
   selectedProviderInstanceId: ProviderInstanceId;
   voiceProviderInstanceId: ProviderInstanceId;
   activeProviderStatus: ServerProviderStatus | null;
+  voiceEngine?: VoiceEngineMode | undefined;
   pendingUserInputCount: number;
   onTranscriptReady: (transcript: string) => void;
   refreshVoiceStatus: RefreshProviderStatusesNow;
@@ -93,6 +97,7 @@ export function useComposerVoiceController(
     selectedProviderInstanceId,
     voiceProviderInstanceId,
     activeProviderStatus,
+    voiceEngine = DEFAULT_VOICE_ENGINE_MODE,
     pendingUserInputCount,
     onTranscriptReady,
     refreshVoiceStatus,
@@ -101,6 +106,12 @@ export function useComposerVoiceController(
     onGuardWarning,
   } = options;
   const actionArmDelayMs = actionArmDelayMsProp ?? 0;
+  // On-device dictation needs no provider session, so its readiness is what
+  // gates the composer when the host has a model installed.
+  useLocalVoiceStatusSync();
+  const onDeviceReady = useOnDeviceDictationReady();
+  const localVoiceReady = voiceEngine !== "cloud" && onDeviceReady;
+  const cloudVoiceAllowed = voiceEngine !== "on-device";
   const {
     isRecording: isVoiceRecording,
     isStarting: isVoiceStarting,
@@ -133,10 +144,11 @@ export function useComposerVoiceController(
 
   const voiceRecordingDurationLabel = formatVoiceRecordingDuration(voiceRecordingDurationMs);
   const { canStartVoiceNotes, showVoiceNotesControl } = deriveComposerVoiceState({
-    enabled: activeProviderStatus?.enabled,
+    enabled: cloudVoiceAllowed ? activeProviderStatus?.enabled : false,
     available: activeProviderStatus?.available === true,
     authStatus: activeProviderStatus?.authStatus,
     voiceTranscriptionAvailable: activeProviderStatus?.voiceTranscriptionAvailable,
+    localVoiceReady,
     isRecording: isVoiceRecording,
     isTranscribing: isVoiceTranscribing,
   });
@@ -212,7 +224,11 @@ export function useComposerVoiceController(
     if (!activeProject) {
       return;
     }
-    if (activeProviderStatus?.authStatus === "unauthenticated") {
+    if (
+      cloudVoiceAllowed &&
+      !localVoiceReady &&
+      activeProviderStatus?.authStatus === "unauthenticated"
+    ) {
       toastManager.add({
         type: "error",
         title: "Sign in to ChatGPT in Codex before using voice notes.",
@@ -222,7 +238,7 @@ export function useComposerVoiceController(
     if (!canStartVoiceNotes) {
       toastManager.add({
         type: "error",
-        title: "Voice notes require a ChatGPT-authenticated Codex session.",
+        title: "Voice notes are not available yet.",
       });
       return;
     }
@@ -237,15 +253,17 @@ export function useComposerVoiceController(
     try {
       await startVoiceRecording();
       voiceRecordingStartedAtRef.current = performance.now();
-      const api = readNativeApi();
-      void api?.server
-        .prewarmVoice?.({
-          provider: "codex",
-          providerInstanceId: voiceProviderInstanceId,
-          cwd: activeProject.cwd,
-          ...(activeThreadId ? { threadId: activeThreadId } : {}),
-        })
-        .catch(() => undefined);
+      if (cloudVoiceAllowed && !localVoiceReady) {
+        const api = readNativeApi();
+        void api?.server
+          .prewarmVoice?.({
+            provider: "codex",
+            providerInstanceId: voiceProviderInstanceId,
+            cwd: activeProject.cwd,
+            ...(activeThreadId ? { threadId: activeThreadId } : {}),
+          })
+          .catch(() => undefined);
+      }
     } catch (error) {
       if (isVoiceRecordingCancelledError(error)) {
         return;
@@ -343,7 +361,7 @@ export function useComposerVoiceController(
           error instanceof Error
             ? sanitizeVoiceErrorMessage(error.message)
             : failureCopy.fallbackDescription;
-        const authExpired = isVoiceAuthExpiredMessage(description);
+        const authExpired = cloudVoiceAllowed && isVoiceAuthExpiredMessage(description);
         if (authExpired) {
           void refreshVoiceStatus();
         }

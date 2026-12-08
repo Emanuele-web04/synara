@@ -306,6 +306,7 @@ export function KanbanNewTaskDialog({
     selectedProviderInstanceId,
     voiceProviderInstanceId: voiceProviderTarget?.instanceId ?? "codex",
     activeProviderStatus: voiceProviderStatus,
+    voiceEngine: settings.voice?.engine,
     pendingUserInputCount: 0,
     onTranscriptReady: handleTranscriptReady,
     refreshVoiceStatus: refreshProviderStatuses,

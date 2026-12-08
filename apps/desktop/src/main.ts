@@ -4705,6 +4705,17 @@ function backendEnv(): NodeJS.ProcessEnv {
     ...(stableAccountUrl && process.env.SYNARA_REMOTE_CONNECTIONS === undefined
       ? { SYNARA_REMOTE_CONNECTIONS: "1" }
       : {}),
+    // On-device dictation: point the backend at the helper this build ships.
+    // A build without it still works and falls back to cloud transcription.
+    ...(app.isPackaged
+      ? {
+          SYNARA_HEX_ENGINE: Path.join(
+            process.resourcesPath,
+            "hex",
+            process.platform === "win32" ? "hex.exe" : "hex",
+          ),
+        }
+      : {}),
     ...(app.isPackaged
       ? {
           SYNARA_CLOUDFLARED_PATH: Path.join(

@@ -435,6 +435,13 @@ describe("authEffectRouteLayer", () => {
   });
 });
 
+const VOICE_WAV_FIXTURE = Uint8Array.from(
+  Buffer.from(
+    "524946462600000057415645666d74201000000001000100c05d000080bb00000200100064617461020000000000",
+    "hex",
+  ),
+);
+
 describe("binaryUploadEffectRouteLayer", () => {
   it.each([
     { origin: "synara-remote://app", authorized: true, status: 500 },
@@ -455,7 +462,7 @@ describe("binaryUploadEffectRouteLayer", () => {
             provider: "codex",
             cwd: "/tmp/project",
             mimeType: "audio/wav",
-            sampleRateHz: "16000",
+            sampleRateHz: "24000",
             durationMs: "250",
           });
           const response = await fetch(
@@ -466,7 +473,7 @@ describe("binaryUploadEffectRouteLayer", () => {
                 Origin: origin,
                 ...(authorized ? { Authorization: "Bearer bearer-token" } : {}),
               },
-              body: Uint8Array.from([1]),
+              body: status === 400 ? Uint8Array.from([1]) : VOICE_WAV_FIXTURE,
             },
           );
           expect(response.status).toBe(status);
@@ -489,6 +496,7 @@ describe("binaryUploadEffectRouteLayer", () => {
             getByProvider: () => Effect.succeed({ provider: "codex", transcribeVoice } as never),
             listProviders: () => Effect.succeed(["codex"]),
           },
+          serverSettingsLayer: ServerSettingsService.layerTest({ voice: { engine: "cloud" } }),
         },
       );
     },
@@ -505,7 +513,7 @@ describe("binaryUploadEffectRouteLayer", () => {
           providerInstanceId: "codex_work",
           cwd: "/tmp/project",
           mimeType: "audio/wav",
-          sampleRateHz: "16000",
+          sampleRateHz: "24000",
           durationMs: "250",
         });
         const response = await fetch(
@@ -513,11 +521,12 @@ describe("binaryUploadEffectRouteLayer", () => {
           {
             method: "POST",
             headers: { Authorization: "Bearer bearer-token" },
-            body: Uint8Array.from([1]),
+            body: VOICE_WAV_FIXTURE,
           },
         );
 
         expect(response.status).toBe(200);
+        // Cloud was chosen, so no fallback happened and no fallbackReason is added.
         await expect(response.json()).resolves.toEqual({ text: "hello from work" });
         expect(transcribeVoice).toHaveBeenCalledWith(
           expect.objectContaining({
@@ -540,6 +549,9 @@ describe("binaryUploadEffectRouteLayer", () => {
           listProviders: () => Effect.succeed(["codex"]),
         },
         serverSettingsLayer: ServerSettingsService.layerTest({
+          // Dictation tries on-device first; "cloud" states this contract
+          // explicitly: with cloud chosen the requested provider instance runs.
+          voice: { engine: "cloud" },
           providerInstances: {
             codex_work: {
               driver: "codex",
@@ -549,6 +561,84 @@ describe("binaryUploadEffectRouteLayer", () => {
             },
           },
         }),
+      },
+    );
+  });
+
+  it("labels a cloud result with the on-device fallback that preceded it", async () => {
+    const transcribeVoice = vi.fn(() => Effect.succeed({ text: "hello from the cloud" }));
+    await withAuthEffectServer(
+      { host: "127.0.0.1", publicUrl: undefined } as ServerConfigShape,
+      makeServerAuth({ count: 0 }),
+      async (serverOrigin) => {
+        const params = new URLSearchParams({
+          provider: "codex",
+          cwd: "/tmp/project",
+          mimeType: "audio/wav",
+          sampleRateHz: "24000",
+          durationMs: "250",
+        });
+        const response = await fetch(
+          `${serverOrigin}${VOICE_TRANSCRIPTION_UPLOAD_ROUTE_PATH}?${params.toString()}`,
+          {
+            method: "POST",
+            headers: { Authorization: "Bearer bearer-token" },
+            body: VOICE_WAV_FIXTURE,
+          },
+        );
+
+        expect(response.status).toBe(200);
+        // No on-device engine exists in this environment, so the opt-in mode falls
+        // back and the client is told why instead of believing it was local.
+        const body = (await response.json()) as { text: string; fallbackReason?: string };
+        expect(body.text).toBe("hello from the cloud");
+        expect(body.fallbackReason).toMatch(/^on-device-/u);
+        expect(transcribeVoice).toHaveBeenCalledTimes(1);
+      },
+      binaryUploadEffectRouteLayer,
+      {
+        providerAdapterRegistry: {
+          getByProvider: () => Effect.succeed({ provider: "codex", transcribeVoice } as never),
+          listProviders: () => Effect.succeed(["codex"]),
+        },
+        serverSettingsLayer: ServerSettingsService.layerTest({
+          voice: { engine: "auto-with-cloud-fallback" },
+        }),
+      },
+    );
+  });
+
+  it("defaults to local-only and never calls the provider when the helper is absent", async () => {
+    const transcribeVoice = vi.fn(() => Effect.succeed({ text: "unexpected" }));
+    await withAuthEffectServer(
+      { host: "127.0.0.1", publicUrl: undefined } as ServerConfigShape,
+      makeServerAuth({ count: 0 }),
+      async (serverOrigin) => {
+        const params = new URLSearchParams({
+          provider: "codex",
+          cwd: "/tmp/project",
+          mimeType: "audio/wav",
+          sampleRateHz: "24000",
+          durationMs: "250",
+        });
+        const response = await fetch(
+          `${serverOrigin}${VOICE_TRANSCRIPTION_UPLOAD_ROUTE_PATH}?${params.toString()}`,
+          {
+            method: "POST",
+            headers: { Authorization: "Bearer bearer-token" },
+            body: VOICE_WAV_FIXTURE,
+          },
+        );
+
+        expect(response.status).toBe(409);
+        expect(transcribeVoice).not.toHaveBeenCalled();
+      },
+      binaryUploadEffectRouteLayer,
+      {
+        providerAdapterRegistry: {
+          getByProvider: () => Effect.succeed({ provider: "codex", transcribeVoice } as never),
+          listProviders: () => Effect.succeed(["codex"]),
+        },
       },
     );
   });
@@ -563,7 +653,7 @@ describe("binaryUploadEffectRouteLayer", () => {
           provider: "codex",
           cwd: "/tmp/project",
           mimeType: "audio/wav",
-          sampleRateHz: "16000",
+          sampleRateHz: "24000",
           durationMs: "250",
         });
         const response = await fetch(
@@ -571,7 +661,7 @@ describe("binaryUploadEffectRouteLayer", () => {
           {
             method: "POST",
             headers: { Authorization: "Bearer bearer-token" },
-            body: Uint8Array.from([1]),
+            body: VOICE_WAV_FIXTURE,
           },
         );
 
@@ -589,6 +679,7 @@ describe("binaryUploadEffectRouteLayer", () => {
         },
         serverSettingsLayer: ServerSettingsService.layerTest({
           providers: { codex: { enabled: false } },
+          voice: { engine: "cloud" },
         }),
       },
     );

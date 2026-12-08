@@ -128,6 +128,13 @@ vi.mock("../../nativeApi", () => ({
       : null,
 }));
 
+const localVoice = vi.hoisted(() => ({ ready: false }));
+
+vi.mock("../../localVoiceStatusStore", () => ({
+  useLocalVoiceStatusSync: () => {},
+  useOnDeviceDictationReady: () => localVoice.ready,
+}));
+
 vi.mock("../ui/toast", () => ({ toastManager: toast, reportToastIssue: toast.reportIssue }));
 
 vi.mock("../ChatView.logic", () => ({
@@ -195,6 +202,7 @@ describe("useComposerVoiceController", () => {
     nativeApi.available = true;
     voiceAvailability.canStartVoiceNotes = true;
     voiceAvailability.showVoiceNotesControl = true;
+    localVoice.ready = false;
     toast.add.mockReset();
     toast.reportIssue.mockReset();
     options = {
@@ -205,6 +213,7 @@ describe("useComposerVoiceController", () => {
       selectedProviderInstanceId: "codex",
       voiceProviderInstanceId: "codex",
       activeProviderStatus: null,
+      voiceEngine: "auto-with-cloud-fallback",
       pendingUserInputCount: 0,
       onTranscriptReady: vi.fn(),
       refreshVoiceStatus: vi.fn(),
@@ -236,6 +245,17 @@ describe("useComposerVoiceController", () => {
     expect(recorder.stopRecording).not.toHaveBeenCalled();
     expect(nativeApi.transcribeVoice).not.toHaveBeenCalled();
     expect(options.onTranscriptReady).not.toHaveBeenCalled();
+  });
+
+  it("starts a local-only voice note without contacting the cloud adapter", async () => {
+    recorder.isRecording = false;
+    localVoice.ready = true;
+    render({ voiceEngine: "on-device" });
+
+    await result.startComposerVoiceRecording();
+
+    expect(recorder.startRecording).toHaveBeenCalledOnce();
+    expect(nativeApi.prewarmVoice).not.toHaveBeenCalled();
   });
 
   it.each(["thread", "provider", "instance", "cancel"] as const)(

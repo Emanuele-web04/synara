@@ -50,6 +50,7 @@
     "@peculiar/x509": "2.1.0",
     "@pierre/diffs": "^1.2.12",
     "@synara/contracts": "workspace:*",
+    "@synara/hex-stt": "workspace:*",
     "@synara/shared": "workspace:*",
     "@synara/web": "workspace:*",
     "@types/bun": "catalog:",

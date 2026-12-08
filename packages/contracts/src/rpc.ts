@@ -498,6 +498,10 @@ import {
   ServerVoicePrewarmInput,
   ServerVoicePrewarmResult,
   ServerVoiceTranscriptionInput,
+  ServerLocalVoiceStatus,
+  ServerLocalVoiceStatusInput,
+  ServerPrepareLocalVoiceModelInput,
+  ServerPrepareLocalVoiceModelResult,
   ServerVoiceTranscriptionResult,
 } from "./server";
 import {
@@ -1798,6 +1802,27 @@ export const WsServerTranscribeVoiceRpc = Rpc.make(WS_METHODS.serverTranscribeVo
   error: WsRpcError,
 });
 
+export const WsServerLocalVoiceStatusRpc = Rpc.make(WS_METHODS.serverLocalVoiceStatus, {
+  payload: ServerLocalVoiceStatusInput,
+  success: ServerLocalVoiceStatus,
+  error: WsRpcError,
+});
+
+export const WsServerPrepareLocalVoiceModelRpc = Rpc.make(WS_METHODS.serverPrepareLocalVoiceModel, {
+  payload: ServerPrepareLocalVoiceModelInput,
+  success: ServerPrepareLocalVoiceModelResult,
+  error: WsRpcError,
+});
+
+export const WsServerCancelLocalVoiceDownloadRpc = Rpc.make(
+  WS_METHODS.serverCancelLocalVoiceDownload,
+  {
+    payload: ServerLocalVoiceStatusInput,
+    success: Schema.Void,
+    error: WsRpcError,
+  },
+);
+
 export const WsServerGenerateThreadRecapRpc = Rpc.make(WS_METHODS.serverGenerateThreadRecap, {
   payload: ServerGenerateThreadRecapInput,
   success: ServerGenerateThreadRecapResult,
@@ -2769,6 +2794,9 @@ export type WsFeatureRpc =
   | typeof WsServerReadThreadDiagnosticsRpc
   | typeof WsServerPrewarmVoiceRpc
   | typeof WsServerTranscribeVoiceRpc
+  | typeof WsServerLocalVoiceStatusRpc
+  | typeof WsServerPrepareLocalVoiceModelRpc
+  | typeof WsServerCancelLocalVoiceDownloadRpc
   | typeof WsServerGenerateThreadRecapRpc
   | typeof WsServerGenerateComposerPredictionRpc
   | typeof WsServerGenerateAutomationIntentRpc
@@ -3010,6 +3038,9 @@ const wsApplicationRpcGroup = RpcGroup.make(
   WsServerReadThreadDiagnosticsRpc,
   WsServerPrewarmVoiceRpc,
   WsServerTranscribeVoiceRpc,
+  WsServerLocalVoiceStatusRpc,
+  WsServerPrepareLocalVoiceModelRpc,
+  WsServerCancelLocalVoiceDownloadRpc,
   WsServerGenerateThreadRecapRpc,
   WsServerGenerateComposerPredictionRpc,
   WsServerGenerateAutomationIntentRpc,
