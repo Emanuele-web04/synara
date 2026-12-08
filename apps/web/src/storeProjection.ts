@@ -13,6 +13,7 @@ import {
 } from "@synara/contracts";
 import { deriveThreadSummaryMetadata } from "@synara/shared/threadSummary";
 
+import { resetThreadCreateReceipts, retireThreadCreateReceipts } from "./threadCreateReceipts";
 import {
   clearThreadDetailResumeCursor,
   getThreadDetailResumeCursor,
@@ -1333,6 +1334,7 @@ export function syncServerShellSnapshot(
   if (isStaleSnapshot(state, snapshot.snapshotSequence)) {
     return state;
   }
+  retireThreadCreateReceipts(snapshot.snapshotSequence);
   rememberProjectState(state.projects);
   const deletedProjectIdsById = state.deletedProjectIdsById ?? {};
   const deletedThreadIdsById = state.deletedThreadIdsById ?? {};
@@ -1613,6 +1615,7 @@ export function syncServerReadModel(state: AppState, readModel: OrchestrationRea
   // contain. No cursor survives — the next subscribe takes a snapshot and
   // re-establishes one that matches what is actually cached.
   resetThreadDetailResumeCursors();
+  resetThreadCreateReceipts();
   let normalizedState: AppState = {
     ...state,
     threadIds: reuseThreadIdRegistry(state.threadIds, nextThreadIds),

@@ -8,7 +8,12 @@ import {
 } from "@synara/contracts";
 
 import { useComposerDraftStore } from "../composerDraftStore";
+import {
+  collectRestorableChatDraftProjects,
+  resolveChatIndexRestoreRoute,
+} from "../routes/-chatIndexRoute.logic";
 import { useStore } from "../store";
+import { hasThreadCreateReceiptAfter, resetThreadCreateReceipts } from "../threadCreateReceipts";
 import { getThreadFromState } from "../threadDerivation";
 import { promoteThreadCreate } from "./threadCreatePromotion";
 
@@ -16,6 +21,7 @@ const initialStoreState = useStore.getState();
 const initialComposerDraftState = useComposerDraftStore.getState();
 
 afterEach(() => {
+  resetThreadCreateReceipts();
   useStore.setState(initialStoreState, true);
   useComposerDraftStore.setState(initialComposerDraftState, true);
 });
@@ -53,6 +59,53 @@ function makeThreadCreateCommand(threadId = "thread-promote") {
 }
 
 describe("threadCreatePromotion", () => {
+  it("restores an acknowledged draft from home until an authoritative shell says it is absent", async () => {
+    const command = makeThreadCreateCommand("acknowledged-before-shell");
+    const { threadId, projectId } = command;
+    const knownThreadId = ThreadId.makeUnsafe("earlier-registered-chat");
+    useComposerDraftStore.getState().setProjectDraftThreadId(projectId, threadId);
+    useStore.setState({ shellSnapshotSequence: 1 });
+    const restore = () =>
+      resolveChatIndexRestoreRoute({
+        lastThreadRoute: { threadId },
+        availableSplitViewIds: new Set(),
+        threadIds: [knownThreadId],
+        sidebarThreadSummaryById: { [knownThreadId]: { projectId } },
+        groupProjectIds: new Set(),
+        draftProjectIdByThreadId: collectRestorableChatDraftProjects(
+          useComposerDraftStore.getState().draftThreadsByThreadId,
+          {
+            shellSequence: useStore.getState().shellSnapshotSequence ?? 0,
+            deletedThreadIds: useStore.getState().deletedThreadIdsById,
+          },
+        ),
+        rememberedSplitViewThreadIds: undefined,
+        landingSpace: null,
+      });
+    expect(restore()).toEqual({ threadId });
+    await promoteThreadCreate(
+      command,
+      makeApi({ dispatchCommand: vi.fn().mockResolvedValue({ sequence: 4 }) }),
+    );
+    expect(useComposerDraftStore.getState().getDraftThread(threadId)?.promotedTo).toBe(threadId);
+    expect(getThreadFromState(useStore.getState(), threadId)).toBeUndefined();
+
+    useStore.setState({ shellSnapshotSequence: 3 });
+    expect(restore()).toEqual({ threadId });
+
+    useStore.setState({ deletedThreadIdsById: { [threadId]: 4 } });
+    expect(restore()).toBeNull();
+
+    useStore.getState().syncServerShellSnapshot({
+      snapshotSequence: 4,
+      spaces: [],
+      projects: [],
+      threads: [],
+      updatedAt: command.createdAt,
+    });
+    expect(restore()).toBeNull();
+  });
+
   it("joins concurrent promotions for the same thread id", async () => {
     let resolveDispatch: (() => void) | null = null;
     const dispatchCommand = vi.fn(
@@ -75,6 +128,17 @@ describe("threadCreatePromotion", () => {
     await expect(first).resolves.toBe("created");
     await expect(second).resolves.toBe("exists");
     expect(dispatchCommand).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not retain a create receipt from the previous execution generation", async () => {
+    const { promise, resolve } = Promise.withResolvers<{ sequence: number }>();
+    const command = makeThreadCreateCommand("create-receipt-old-server");
+    useComposerDraftStore.getState().setProjectDraftThreadId(command.projectId, command.threadId);
+    const create = promoteThreadCreate(command, makeApi({ dispatchCommand: vi.fn(() => promise) }));
+    resetThreadCreateReceipts();
+    resolve({ sequence: 4 });
+    await create;
+    expect(hasThreadCreateReceiptAfter(command.threadId, 1)).toBe(false);
   });
 
   it("marks the draft as promoted when the thread already exists locally", async () => {
