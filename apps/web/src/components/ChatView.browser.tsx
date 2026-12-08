@@ -85,6 +85,7 @@ import { extractTrailingBrowserAnnotations } from "../lib/browserAnnotations";
 import { isMacNavigatorPlatform, randomUUID } from "../lib/utils";
 import { STARRED_MODELS_STORAGE_KEY } from "../lib/starredModels";
 import { readNativeApi } from "../nativeApi";
+import { deferred } from "../lib/pullRequestReactQuery.testUtils";
 import { DEFAULT_THEME_STATE, getCodeThemeSeed } from "~/theme/theme.logic";
 import { emitWsTransportState } from "../wsTransportEvents";
 import { dispatchKanbanDraftThread } from "../lib/kanbanDispatch";
@@ -10452,7 +10453,7 @@ describe("ChatView transcript geometry (full app)", () => {
 
   it("queues a send-while-running as one row and hands it to the transcript without a duplicate", async () => {
     const prompt = "queued mid-turn prompt";
-    const dispatchBarrier = Promise.withResolvers<void>();
+    const dispatchBarrier = deferred<void>();
     const restoreNativeApi = installDeterministicSendNativeApi({
       beforeTurnStart: () => dispatchBarrier.promise,
     });
@@ -11336,50 +11337,68 @@ describe("ChatView transcript geometry (full app)", () => {
     );
 
     it("preserves the last queued item and stop hold when Steer fails", async () => {
-      let releaseSend!: () => void;
-      const sendBarrier = new Promise<void>((resolve) => {
-        releaseSend = resolve;
-      });
+      const sendBarrier = deferred<void>();
+      let rejectFirstStart = true;
       const restoreNativeApi = installDeterministicSendNativeApi({
-        beforeTurnStart: () => sendBarrier,
-        rejectTurnStart: true,
+        beforeTurnStart: async () => {
+          await sendBarrier.promise;
+          if (rejectFirstStart) {
+            rejectFirstStart = false;
+            throw new Error("Turn start failed for test.");
+          }
+        },
       });
       const mounted = await mountPausedQueue();
-      const originalQueue =
-        useComposerDraftStore.getState().draftsByThreadId[THREAD_ID]!.queuedTurns;
+      const readDraft = () => useComposerDraftStore.getState().draftsByThreadId[THREAD_ID];
+      const originalQueue = readDraft()!.queuedTurns;
+      const queuedRows = () => document.querySelectorAll('[data-testid="queued-follow-up-row"]');
+      const transcriptRows = () =>
+        [...document.querySelectorAll('[data-message-role="user"]')].filter((row) =>
+          (row.textContent ?? "").includes(queuedPrompt),
+        );
+      const matchingStarts = () =>
+        wsRequests.filter((request) => turnStartText(request)?.includes(queuedPrompt));
       try {
         const steer = page.getByRole("button", { name: "Steer", exact: true }).first();
         await steer.click();
-        await vi.waitFor(() => expect(sentQueuedPrompt()).toBe(true));
-        // The row leaves the composer while its steer dispatches (the transcript owns
-        // it from that commit); the stop hold stays so a rejected steer restores it.
-        expect(
-          useComposerDraftStore.getState().draftsByThreadId[THREAD_ID]?.queuedTurns ?? [],
-        ).toEqual([]);
-        expect(
-          useComposerDraftStore.getState().draftsByThreadId[THREAD_ID]?.queueStoppedTurnId,
-        ).toBe(stoppedTurnId);
+        await vi.waitFor(() => {
+          expect(matchingStarts()).toHaveLength(1);
+          expect(queuedRows()).toHaveLength(0);
+          expect(transcriptRows()).toHaveLength(1);
+        });
+        // Keep the backing queue and Stop hold until the in-flight steer is acknowledged.
+        expect(readDraft()?.queuedTurns).toEqual(originalQueue);
+        expect(readDraft()?.queueStoppedTurnId).toBe(stoppedTurnId);
+        flushComposerDraftStorage();
+        expect(executionStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY)).toContain(queuedPrompt);
         const acquired = tryBeginQueuedComposerAutoDispatch(THREAD_ID);
         if (acquired) endQueuedComposerAutoDispatch(THREAD_ID);
         expect(acquired).toBe(false);
-        // The row is gone for the duration of its steer, so a second click cannot
-        // dispatch the same turn twice.
-        expect(document.querySelectorAll('[data-testid="queued-follow-up-row"]')).toHaveLength(0);
-        expect(
-          wsRequests.filter((request) => turnStartText(request)?.includes(queuedPrompt)),
-        ).toHaveLength(1);
-        releaseSend();
-        await vi.waitFor(() =>
-          expect(document.body.textContent).toContain("Turn start failed for test."),
+
+        sendBarrier.resolve();
+        await vi.waitFor(() => {
+          expect(document.body.textContent).toContain("Turn start failed for test.");
+          expect(queuedRows()).toHaveLength(1);
+          expect(transcriptRows()).toHaveLength(0);
+        });
+        expect(readDraft()?.queuedTurns).toEqual(originalQueue);
+        expect(readDraft()?.queueStoppedTurnId).toBe(stoppedTurnId);
+        expect(matchingStarts()).toHaveLength(1);
+
+        await page.getByRole("button", { name: "Resume", exact: true }).click();
+        await vi.waitFor(
+          () => {
+            expect(matchingStarts()).toHaveLength(2);
+            expect(readDraft()?.queuedTurns ?? []).toHaveLength(0);
+            expect(readDraft()?.queueStoppedTurnId ?? null).toBeNull();
+            expect(queuedRows()).toHaveLength(0);
+            expect(transcriptRows()).toHaveLength(1);
+          },
+          { timeout: 8_000, interval: 16 },
         );
-        expect(useComposerDraftStore.getState().draftsByThreadId[THREAD_ID]?.queuedTurns).toEqual(
-          originalQueue,
-        );
-        expect(
-          useComposerDraftStore.getState().draftsByThreadId[THREAD_ID]?.queueStoppedTurnId,
-        ).toBe(stoppedTurnId);
+        expect(executionStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY)).not.toContain(queuedPrompt);
       } finally {
-        releaseSend();
+        sendBarrier.resolve();
         await mounted.cleanup();
         restoreNativeApi();
       }
