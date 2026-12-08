@@ -8,6 +8,7 @@ import type { ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 
 import type { AntigravityModelOptions, ProviderListModelsResult } from "@synara/contracts";
+import { reasoningValueSemantics } from "@synara/shared/model";
 import { spawnProcess as spawnPlatformProcess } from "@synara/shared/processRuntime";
 
 import { buildProviderChildEnvironment } from "../providerChildEnvironment.ts";
@@ -253,6 +254,23 @@ function effortLabel(value: string): string {
     .join(" ");
 }
 
+function antigravityReasoningEffort(effort: string) {
+  const orderIndex = EFFORT_ORDER.indexOf(effort as (typeof EFFORT_ORDER)[number]);
+  if (orderIndex >= 0) {
+    return {
+      value: effort,
+      label: effortLabel(effort),
+      kind: "level" as const,
+      rank: 3 + orderIndex,
+    };
+  }
+  return {
+    value: effort,
+    label: effortLabel(effort),
+    ...reasoningValueSemantics(effort),
+  };
+}
+
 export function parseAntigravityCliModelLabel(
   value: string,
 ): { model: string; effort?: string } | null {
@@ -302,10 +320,7 @@ export function parseAntigravityModelLines(output: string): ProviderListModelsRe
       name: model,
       ...(efforts.length > 0
         ? {
-            supportedReasoningEfforts: efforts.map((effort) => ({
-              value: effort,
-              label: effortLabel(effort),
-            })),
+            supportedReasoningEfforts: efforts.map(antigravityReasoningEffort),
             ...(defaultEffort ? { defaultReasoningEffort: defaultEffort } : {}),
           }
         : {}),

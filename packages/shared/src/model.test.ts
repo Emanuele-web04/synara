@@ -7,6 +7,7 @@ import {
   DEFAULT_MODEL,
   DEFAULT_MODEL_BY_PROVIDER,
   MODEL_OPTIONS_BY_PROVIDER,
+  type ProviderOptionDescriptor,
 } from "@synara/contracts";
 
 import {
@@ -28,6 +29,7 @@ import {
   normalizeCursorModelOptions,
   normalizeGrokModelOptions,
   normalizeModelDisplayName,
+  resolveReasoningControl,
   normalizeOmpModelOptions,
   normalizeModelSlug,
   normalizeStoredModelSlug,
@@ -1099,5 +1101,171 @@ describe("isClaudeUltrathinkPrompt", () => {
     expect(isClaudeUltrathinkPrompt("Ultrathink:\nInvestigate")).toBe(true);
     expect(isClaudeUltrathinkPrompt("Think hard about this")).toBe(false);
     expect(isClaudeUltrathinkPrompt(undefined)).toBe(false);
+  });
+});
+
+function reasoningDescriptor(
+  options: ReadonlyArray<{
+    id: string;
+    kind?: "level" | "mode" | "preset";
+    rank?: number;
+    controlSource?: "api-effort" | "provider-setting" | "prompt-prefix" | "model-variant";
+    apiEffortValue?: string;
+  }>,
+): Extract<ProviderOptionDescriptor, { type: "select" }> {
+  return {
+    id: "reasoningEffort",
+    label: "Reasoning",
+    type: "select",
+    role: "reasoning",
+    options: options.map((option) => ({
+      id: option.id,
+      label: option.id,
+      ...(option.kind ? { kind: option.kind } : {}),
+      ...(option.rank !== undefined ? { rank: option.rank } : {}),
+      ...(option.controlSource ? { controlSource: option.controlSource } : {}),
+      ...(option.apiEffortValue ? { apiEffortValue: option.apiEffortValue } : {}),
+    })),
+  };
+}
+
+describe("resolveReasoningControl", () => {
+  it("splits levels, modes, and presets and keys the active value", () => {
+    const control = resolveReasoningControl({
+      descriptor: reasoningDescriptor([
+        { id: "low", kind: "level", rank: 3 },
+        { id: "high", kind: "level", rank: 5 },
+        { id: "ultracode", kind: "mode", apiEffortValue: "high" },
+        { id: "creative", kind: "preset" },
+      ]),
+      activeValue: "ultracode",
+    });
+
+    expect(control.levels.map((choice) => choice.value)).toEqual(["low", "high"]);
+    expect(control.modes.map((choice) => choice.value)).toEqual(["ultracode"]);
+    expect(control.presets.map((choice) => choice.value)).toEqual(["creative"]);
+    expect(control.activeKind).toBe("mode");
+    expect(control.activeLevelValue).toBe("high");
+    expect(control.isSelector).toBe(true);
+  });
+
+  it("does not fill a preset from the model default", () => {
+    const control = resolveReasoningControl({
+      descriptor: reasoningDescriptor([
+        { id: "low", kind: "level", rank: 3 },
+        { id: "high", kind: "level", rank: 5 },
+        { id: "creative", kind: "preset" },
+      ]),
+      activeValue: "creative",
+    });
+
+    expect(control.activeKind).toBe("preset");
+    expect(control.activeLevelValue).toBeNull();
+    expect(control.isSelector).toBe(false);
+  });
+
+  it("fails closed when a level has no rank", () => {
+    const control = resolveReasoningControl({
+      descriptor: reasoningDescriptor([
+        { id: "custom", kind: "level" },
+        { id: "high", kind: "level", rank: 5 },
+      ]),
+      activeValue: "high",
+    });
+
+    expect(control.isSelector).toBe(false);
+  });
+
+  it("demotes a duplicate rank to a preset without hiding the ladder", () => {
+    const control = resolveReasoningControl({
+      descriptor: reasoningDescriptor([
+        { id: "low", kind: "level", rank: 3 },
+        { id: "high", kind: "level", rank: 3 },
+        { id: "max", kind: "level", rank: 7 },
+      ]),
+      activeValue: "low",
+    });
+
+    expect(control.levels.map((choice) => choice.value)).toEqual(["low", "max"]);
+    expect(control.presets.map((choice) => choice.value)).toEqual(["high"]);
+    expect(control.presets[0]?.rank).toBe(3);
+    expect(control.isSelector).toBe(true);
+  });
+
+  it("fills a demoted alias from the level that shares its rank", () => {
+    const control = resolveReasoningControl({
+      descriptor: reasoningDescriptor([
+        { id: "low", kind: "level", rank: 3 },
+        { id: "high", kind: "level", rank: 3 },
+        { id: "max", kind: "level", rank: 7 },
+      ]),
+      activeValue: "high",
+    });
+
+    expect(control.activeKind).toBe("preset");
+    expect(control.activeLevelValue).toBe("low");
+    expect(control.isSelector).toBe(true);
+  });
+
+  it("accepts a model-variant control with an explicit rank", () => {
+    const control = resolveReasoningControl({
+      descriptor: reasoningDescriptor([
+        { id: "fast", controlSource: "model-variant", rank: 3 },
+        { id: "high", kind: "level", rank: 5 },
+      ]),
+      activeValue: "fast",
+    });
+
+    expect(control.levels.map((choice) => choice.value)).toEqual(["fast", "high"]);
+    expect(control.isSelector).toBe(true);
+  });
+
+  it("does not fill a prompt-prefix mode from apiEffortValue", () => {
+    const control = resolveReasoningControl({
+      descriptor: reasoningDescriptor([
+        { id: "low", kind: "level", rank: 3 },
+        { id: "high", kind: "level", rank: 5 },
+        {
+          id: "ultrathink",
+          kind: "mode",
+          controlSource: "prompt-prefix",
+          apiEffortValue: "high",
+        },
+      ]),
+      activeValue: "ultrathink",
+    });
+
+    expect(control.activeKind).toBe("mode");
+    expect(control.activeLevelValue).toBeNull();
+    expect(control.isSelector).toBe(false);
+  });
+
+  it("falls back to canonical effort ids when metadata is absent", () => {
+    const control = resolveReasoningControl({
+      descriptor: reasoningDescriptor([{ id: "low" }, { id: "high" }]),
+      activeValue: "low",
+    });
+
+    expect(control.levels.map((choice) => choice.rank)).toEqual([3, 5]);
+    expect(control.isSelector).toBe(true);
+  });
+
+  it("fails closed when an unmarked unknown is mixed into a ladder", () => {
+    const control = resolveReasoningControl({
+      descriptor: reasoningDescriptor([{ id: "low" }, { id: "turbo" }]),
+      activeValue: "low",
+    });
+
+    expect(control.isSelector).toBe(false);
+  });
+
+  it("keeps a single level as a label, not a selector", () => {
+    const control = resolveReasoningControl({
+      descriptor: reasoningDescriptor([{ id: "high", kind: "level", rank: 5 }]),
+      activeValue: "high",
+    });
+
+    expect(control.levels).toHaveLength(1);
+    expect(control.isSelector).toBe(false);
   });
 });

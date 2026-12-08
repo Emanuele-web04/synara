@@ -641,6 +641,7 @@ function makeInventoryWithContextLimit(input: {
   readonly providerId?: string;
   readonly modelId?: string;
   readonly contextLimit?: number;
+  readonly variants?: Record<string, Record<string, unknown>>;
 }): OpenCodeInventory {
   const providerId = input.providerId ?? "openai";
   const modelId = input.modelId ?? "gpt-5.4";
@@ -656,6 +657,7 @@ function makeInventoryWithContextLimit(input: {
             [modelId]: {
               id: modelId,
               name: "GPT-5.4",
+              variants: input.variants,
               limit: {
                 context: input.contextLimit ?? 200_000,
                 output: 8_192,
@@ -3739,6 +3741,57 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     });
   });
 
+  it.each(["startup", "refresh"])(
+    "sends the native variant from %s inventory on the first resumed turn",
+    async (inventorySource) => {
+      const runtime = createMockOpenCodeRuntime();
+      const inventory = makeInventoryWithContextLimit({
+        variants: { "provider-balanced": { reasoningEffort: "high" } },
+      });
+      let inventoryLoads = 0;
+      const adapterRuntime = {
+        ...runtime.runtime,
+        loadOpenCodeInventory: () =>
+          ++inventoryLoads === 1 && inventorySource === "refresh"
+            ? Effect.never
+            : Effect.succeed(inventory),
+      };
+      const cwd = "/repo/resume";
+      const modelSelection = {
+        provider: "opencode" as const,
+        model: "openai/gpt-5.4",
+        options: { variant: "high" },
+      };
+
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const adapter = yield* OpenCodeAdapter;
+          const session = yield* adapter.startSession({
+            provider: "opencode",
+            threadId: asThreadId("thread-resume-variant"),
+            runtimeMode: "full-access",
+            modelSelection,
+            resumeCursor: { openCodeSessionId: "existing-session-1", cwd },
+          });
+          if (inventorySource === "refresh") {
+            yield* adapter.listModels!({ provider: "opencode", cwd });
+          }
+          yield* adapter.sendTurn({
+            threadId: session.threadId,
+            input: "hello",
+            attachments: [],
+            modelSelection,
+          });
+        }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(adapterRuntime))),
+      );
+
+      expect(runtime.connectCalls).toHaveLength(1);
+      expect(runtime.promptCalls).toMatchObject([
+        { sessionID: "existing-session-1", variant: "provider-balanced" },
+      ]);
+    },
+  );
+
   it("reports no native resume when a supplied cursor has no session id", async () => {
     const runtime = createMockOpenCodeRuntime();
 
@@ -5833,7 +5886,16 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         const adapter = yield* OpenCodeAdapter;
         return yield* Effect.gen(function* () {
           const session = yield* startFullAccess(adapter, asThreadId("thread-stalled-inventory"));
-          const turn = yield* sendTestTurn(adapter, session.threadId, "hello");
+          const turn = yield* adapter.sendTurn({
+            threadId: session.threadId,
+            input: "hello",
+            attachments: [],
+            modelSelection: {
+              provider: "opencode",
+              model: "openai/gpt-5.4",
+              options: { variant: "saved-variant" },
+            },
+          });
           yield* adapter.stopSession(session.threadId);
           return { session, turn };
         }).pipe(Effect.timeoutOption("1 second"));
@@ -5841,7 +5903,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     );
 
     expect(Option.isSome(result)).toBe(true);
-    expect(runtime.promptCalls).toHaveLength(1);
+    expect(runtime.promptCalls).toMatchObject([{ variant: "saved-variant" }]);
     expect(inventoryCancelled).toBe(true);
   });
 

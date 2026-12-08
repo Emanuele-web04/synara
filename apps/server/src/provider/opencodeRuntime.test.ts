@@ -2177,9 +2177,13 @@ opencode/gpt-5-nano
         supportedReasoningEfforts: [
           {
             value: "low",
+            kind: "level",
+            rank: 3,
           },
           {
             value: "high",
+            kind: "level",
+            rank: 5,
           },
         ],
       },
@@ -2276,10 +2280,10 @@ openai/gpt-5.4
         name: "GPT-5.4",
         variants: ["high", "low", "medium", "none"],
         supportedReasoningEfforts: [
-          { value: "none" },
-          { value: "low" },
-          { value: "medium" },
-          { value: "high" },
+          { value: "none", kind: "level", rank: 1 },
+          { value: "low", kind: "level", rank: 3 },
+          { value: "medium", kind: "level", rank: 4 },
+          { value: "high", kind: "level", rank: 5 },
         ],
         defaultReasoningEffort: "medium",
       },
@@ -2296,9 +2300,30 @@ openai/gpt-5.4
         })}`,
       );
 
-      expect(models[0]?.supportedReasoningEfforts).toEqual([{ value: "high" }]);
+      expect(models[0]?.supportedReasoningEfforts).toEqual([
+        { value: "high", kind: "level", rank: 5 },
+      ]);
     },
   );
+
+  it("keeps a default that names a preset effort", () => {
+    const models = parseOpenCodeCliModelsOutput(`
+openai/gpt-5.4
+{
+  "id": "gpt-5.4",
+  "providerID": "openai",
+  "name": "GPT-5.4",
+  "options": { "effort": "turbo" },
+  "reasoning_options": [{ "type": "effort", "values": ["turbo", "low"] }]
+}
+`);
+
+    expect(models[0]?.supportedReasoningEfforts).toEqual([
+      { value: "low", kind: "level", rank: 3 },
+      { value: "turbo", kind: "preset" },
+    ]);
+    expect(models[0]?.defaultReasoningEffort).toBe("turbo");
+  });
 
   it.each([{ variants: {} }, { variants: { creative: { temperature: 0.9 } } }])(
     "does not restore reasoning disabled in normalized CLI variants: %j",
@@ -2338,11 +2363,11 @@ opencode-go/muse-spark-1.3-contributor
         name: "Muse Spark 1.3 Contributor",
         variants: [],
         supportedReasoningEfforts: [
-          { value: "minimal" },
-          { value: "low" },
-          { value: "medium" },
-          { value: "high" },
-          { value: "xhigh" },
+          { value: "minimal", kind: "level", rank: 2 },
+          { value: "low", kind: "level", rank: 3 },
+          { value: "medium", kind: "level", rank: 4 },
+          { value: "high", kind: "level", rank: 5 },
+          { value: "xhigh", kind: "level", rank: 6 },
         ],
       },
     ]);
@@ -2449,11 +2474,11 @@ amazon-bedrock/nova-reel
         name: "Claude Opus 4.7",
         variants: ["high", "low", "max", "medium", "xhigh"],
         supportedReasoningEfforts: [
-          { value: "low" },
-          { value: "medium" },
-          { value: "high" },
-          { value: "xhigh" },
-          { value: "max" },
+          { value: "low", kind: "level", rank: 3 },
+          { value: "medium", kind: "level", rank: 4 },
+          { value: "high", kind: "level", rank: 5 },
+          { value: "xhigh", kind: "level", rank: 6 },
+          { value: "max", kind: "level", rank: 7 },
         ],
         defaultReasoningEffort: "high",
       },
@@ -2463,7 +2488,10 @@ amazon-bedrock/nova-reel
         modelID: "gemini-3-flash",
         name: "Gemini 3 Flash",
         variants: ["high", "minimal"],
-        supportedReasoningEfforts: [{ value: "minimal" }, { value: "high" }],
+        supportedReasoningEfforts: [
+          { value: "minimal", kind: "level", rank: 2 },
+          { value: "high", kind: "level", rank: 5 },
+        ],
       },
       {
         slug: "openrouter/grok-3-mini",
@@ -2471,7 +2499,10 @@ amazon-bedrock/nova-reel
         modelID: "grok-3-mini",
         name: "Grok 3 Mini",
         variants: ["high", "low"],
-        supportedReasoningEfforts: [{ value: "low" }, { value: "high" }],
+        supportedReasoningEfforts: [
+          { value: "low", kind: "level", rank: 3 },
+          { value: "high", kind: "level", rank: 5 },
+        ],
       },
       {
         slug: "amazon-bedrock/nova-reel",
@@ -2479,9 +2510,30 @@ amazon-bedrock/nova-reel
         modelID: "nova-reel",
         name: "Nova Reel",
         variants: ["medium"],
-        supportedReasoningEfforts: [{ value: "medium" }],
+        supportedReasoningEfforts: [{ value: "medium", kind: "level", rank: 4 }],
       },
     ]);
+  });
+  it("keeps a variant key that differs from its inner effort", () => {
+    const models = parseOpenCodeCliModelsOutput(`
+openai/gpt-5.4
+{
+  "id": "gpt-5.4",
+  "providerID": "openai",
+  "name": "GPT-5.4",
+  "options": { "effort": "high" },
+  "variants": {
+    "fast": { "reasoningEffort": "high" },
+    "deep": { "reasoningEffort": "xhigh" }
+  }
+}
+`);
+
+    expect(models[0]?.supportedReasoningEfforts).toEqual([
+      { value: "fast", kind: "level", rank: 5, apiEffortValue: "high" },
+      { value: "deep", kind: "level", rank: 6, apiEffortValue: "xhigh" },
+    ]);
+    expect(models[0]?.defaultReasoningEffort).toBe("fast");
   });
 });
 

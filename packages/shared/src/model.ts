@@ -10,6 +10,7 @@ import {
   type ClaudeModelOptions,
   type ClaudeCodeEffort,
   type CursorModelOptions,
+  type EffortOption,
   type GrokModelOptions,
   type GrokReasoningEffort,
   type ModelCapabilities,
@@ -18,8 +19,11 @@ import {
   type OpenCodeModelOptions,
   type ProviderModelDescriptor,
   type ProviderModelVariantDescriptor,
+  type ProviderOptionChoice,
+  type ProviderOptionControlSource,
   type ProviderOptionDescriptor,
   type ProviderOptionSelection,
+  type ReasoningChoiceKind,
   type PiModelOptions,
   type PiThinkingLevel,
   type OmpModelOptions,
@@ -429,6 +433,19 @@ function reasoningDescriptorId(provider: ProviderKind): string {
   return "reasoningEffort";
 }
 
+function reasoningChoiceFromEffort(option: EffortOption): ProviderOptionChoice {
+  return {
+    id: option.value,
+    label: option.label,
+    ...(option.description ? { description: option.description } : {}),
+    ...(option.isDefault ? { isDefault: true as const } : {}),
+    ...(option.kind ? { kind: option.kind } : {}),
+    ...(option.rank !== undefined ? { rank: option.rank } : {}),
+    ...(option.controlSource ? { controlSource: option.controlSource } : {}),
+    ...(option.apiEffortValue ? { apiEffortValue: option.apiEffortValue } : {}),
+  };
+}
+
 function legacyCapabilityDescriptors(
   provider: ProviderKind,
   caps: ModelCapabilities,
@@ -442,12 +459,8 @@ function legacyCapabilityDescriptors(
       id: reasoningDescriptorId(provider),
       label: provider === "opencode" ? "Variant" : "Reasoning",
       type: "select",
-      options: primaryOptions.map((option) => ({
-        id: option.value,
-        label: option.label,
-        ...(option.description ? { description: option.description } : {}),
-        ...(option.isDefault ? { isDefault: true as const } : {}),
-      })),
+      role: "reasoning",
+      options: primaryOptions.map(reasoningChoiceFromEffort),
       ...(defaultPrimaryOption ? { currentValue: defaultPrimaryOption.value } : {}),
       ...(caps.promptInjectedEffortLevels.length > 0
         ? { promptInjectedValues: [...caps.promptInjectedEffortLevels] }
@@ -460,6 +473,7 @@ function legacyCapabilityDescriptors(
       id: "contextWindow",
       label: "Context Window",
       type: "select",
+      role: "context",
       options: caps.contextWindowOptions.map((option) => ({
         id: option.value,
         label: option.label,
@@ -474,6 +488,7 @@ function legacyCapabilityDescriptors(
       id: "autoCompactWindow",
       label: "Auto-compact",
       type: "select",
+      role: "context",
       options: caps.autoCompactWindowOptions.map((option) => ({
         id: option.value,
         label: option.label,
@@ -501,16 +516,29 @@ export function getProviderOptionDescriptors(input: {
     legacyCapabilityDescriptors(input.provider, input.caps);
   return descriptors.map((descriptor) => {
     let resolvedDescriptor = descriptor;
+    if (
+      resolvedDescriptor.type === "select" &&
+      resolvedDescriptor.role === undefined &&
+      resolvedDescriptor.id === reasoningDescriptorId(input.provider)
+    ) {
+      resolvedDescriptor = { ...resolvedDescriptor, role: "reasoning" };
+    } else if (
+      resolvedDescriptor.type === "select" &&
+      resolvedDescriptor.role === undefined &&
+      (resolvedDescriptor.id === "contextWindow" || resolvedDescriptor.id === "autoCompactWindow")
+    ) {
+      resolvedDescriptor = { ...resolvedDescriptor, role: "context" };
+    }
     // Remove the synthetic default also from catalogs cached by the old Claude adapter.
     if (
       input.provider === "claudeAgent" &&
-      descriptor.type === "select" &&
-      descriptor.id === "effort"
+      resolvedDescriptor.type === "select" &&
+      resolvedDescriptor.id === "effort"
     ) {
-      const { currentValue, ...rest } = descriptor;
+      const { currentValue, ...rest } = resolvedDescriptor;
       resolvedDescriptor = {
         ...rest,
-        options: descriptor.options.filter((option) => option.id !== "default"),
+        options: resolvedDescriptor.options.filter((option) => option.id !== "default"),
         ...(currentValue && currentValue !== "default" ? { currentValue } : {}),
       };
     }
@@ -531,6 +559,195 @@ export function getProviderOptionCurrentValue(
     return descriptor.currentValue;
   }
   return descriptor.currentValue ?? descriptor.options.find((option) => option.isDefault)?.id;
+}
+
+// ── Reasoning control resolution ──────────────────────────────────────
+
+// Canonical effort order shared by every provider. It is an ordering, not a
+// visual magnitude: the composer draws one evenly spaced bar per supported
+// level.
+const CANONICAL_REASONING_RANK: ReadonlyMap<string, number> = new Map(
+  ["off", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"].map(
+    (value, rank) => [value, rank] as const,
+  ),
+);
+
+function canonicalReasoningRank(value: string): number | null {
+  return CANONICAL_REASONING_RANK.get(value.trim().toLowerCase()) ?? null;
+}
+
+// Classifies a provider's raw effort token. Known effort ids are levels; the
+// mode sentinels keep their place in the menu but never become bars.
+export function reasoningValueSemantics(value: string): {
+  kind: "level" | "mode" | "preset";
+  rank?: number;
+} {
+  const rank = canonicalReasoningRank(value);
+  if (rank !== null) {
+    return { kind: "level", rank };
+  }
+  const normalized = value.trim().toLowerCase();
+  if (normalized === "auto" || normalized === "thinking") {
+    return { kind: "mode" };
+  }
+  return { kind: "preset" };
+}
+
+export type ReasoningChoice = {
+  readonly value: string;
+  readonly label: string;
+  readonly kind: ReasoningChoiceKind;
+  readonly rank: number | null;
+  readonly controlSource?: ProviderOptionControlSource;
+  readonly apiEffortValue?: string;
+};
+
+export type ReasoningControlView = {
+  readonly levels: ReadonlyArray<ReasoningChoice>;
+  readonly modes: ReadonlyArray<ReasoningChoice>;
+  readonly presets: ReadonlyArray<ReasoningChoice>;
+  readonly activeValue: string | null;
+  readonly activeKind: ReasoningChoiceKind | "none";
+  /**
+   * The level a bar can fill. A level is its own value; a mode may name the
+   * API effort it runs at. Presets and prompt-only modes have none.
+   */
+  readonly activeLevelValue: string | null;
+  readonly isSelector: boolean;
+};
+
+const EMPTY_REASONING_CONTROL: ReasoningControlView = {
+  levels: [],
+  modes: [],
+  presets: [],
+  activeValue: null,
+  activeKind: "none",
+  activeLevelValue: null,
+  isSelector: false,
+};
+
+function isReasoningSelect(
+  descriptor: ProviderOptionDescriptor,
+): descriptor is Extract<ProviderOptionDescriptor, { type: "select" }> {
+  return descriptor.type === "select";
+}
+
+/**
+ * Turns optional provider semantics into one view every surface can read.
+ * Explicit `kind`/`rank` wins; absent metadata falls back to the canonical
+ * effort ids. Unmarked unknown values and malformed level ranks invalidate the
+ * ladder; a duplicate rank demotes only that alias to a preset.
+ */
+export function resolveReasoningControl(input: {
+  readonly descriptor: ProviderOptionDescriptor | null | undefined;
+  readonly activeValue?: string | null;
+  readonly promptInjectedValues?: ReadonlyArray<string>;
+  readonly legacyModeValues?: ReadonlyArray<string>;
+}): ReasoningControlView {
+  const descriptor = input.descriptor;
+  if (!descriptor || !isReasoningSelect(descriptor)) {
+    return EMPTY_REASONING_CONTROL;
+  }
+
+  const promptInjected = new Set(input.promptInjectedValues ?? []);
+  const legacyModes = new Set(input.legacyModeValues ?? []);
+  const levels: ReasoningChoice[] = [];
+  const modes: ReasoningChoice[] = [];
+  const presets: ReasoningChoice[] = [];
+  const seenRanks = new Set<number>();
+  let invalid = false;
+
+  for (const option of descriptor.options) {
+    const explicitKind = option.kind;
+    const controlSource = option.controlSource;
+    const explicitSemantics = explicitKind !== undefined || controlSource !== undefined;
+    const canonicalRank = canonicalReasoningRank(option.id);
+    const isPromptInjected = promptInjected.has(option.id);
+    const isLegacyMode = legacyModes.has(option.id);
+    const isControlMode = controlSource === "prompt-prefix" || controlSource === "provider-setting";
+
+    let kind: ReasoningChoiceKind;
+    if (explicitKind) {
+      kind = explicitKind;
+    } else if (isPromptInjected || isLegacyMode || isControlMode) {
+      kind = "mode";
+    } else if (
+      controlSource === "model-variant" &&
+      (option.rank !== undefined || canonicalRank !== null)
+    ) {
+      kind = "level";
+    } else if (canonicalRank !== null) {
+      kind = "level";
+    } else {
+      // An explicit mode/preset is safe. An unmarked unknown value is not:
+      // the adapter did not say what it is, so the ladder fails closed.
+      kind = "preset";
+      if (!explicitSemantics) invalid = true;
+    }
+
+    let rank: number | null = null;
+    if (kind === "level") {
+      // An explicit level must carry its rank. Metadata without a kind may fall
+      // back to the canonical id.
+      const resolvedRank = option.rank ?? (explicitKind === "level" ? null : canonicalRank);
+      if (resolvedRank === null || !Number.isInteger(resolvedRank) || resolvedRank < 0) {
+        invalid = true;
+        kind = "preset";
+      } else if (seenRanks.has(resolvedRank)) {
+        // Two variants can share one effort. Keep the first level; the alias
+        // stays in the menu as a preset and points at the same rank.
+        kind = "preset";
+        rank = resolvedRank;
+      } else {
+        seenRanks.add(resolvedRank);
+        rank = resolvedRank;
+      }
+    }
+
+    const choice: ReasoningChoice = {
+      value: option.id,
+      label: option.label,
+      kind,
+      rank,
+      ...(option.controlSource ? { controlSource: option.controlSource } : {}),
+      ...(option.apiEffortValue ? { apiEffortValue: option.apiEffortValue } : {}),
+    };
+    if (kind === "level") {
+      levels.push(choice);
+    } else if (kind === "mode") {
+      modes.push(choice);
+    } else {
+      presets.push(choice);
+    }
+  }
+
+  levels.sort((left, right) => (left.rank ?? 0) - (right.rank ?? 0));
+
+  const activeValue = input.activeValue?.trim() || null;
+  const active =
+    activeValue === null
+      ? undefined
+      : [...levels, ...modes, ...presets].find((choice) => choice.value === activeValue);
+  const activeLevelValue =
+    active?.kind === "level"
+      ? active.value
+      : active?.rank != null
+        ? (levels.find((level) => level.rank === active.rank)?.value ?? null)
+        : active?.apiEffortValue &&
+            active.controlSource !== "prompt-prefix" &&
+            levels.some((level) => level.value === active.apiEffortValue)
+          ? active.apiEffortValue
+          : null;
+
+  return {
+    levels,
+    modes,
+    presets,
+    activeValue,
+    activeKind: active?.kind ?? "none",
+    activeLevelValue,
+    isSelector: !invalid && levels.length >= 2 && activeLevelValue !== null,
+  };
 }
 
 // ── Data-driven capability resolver ───────────────────────────────────

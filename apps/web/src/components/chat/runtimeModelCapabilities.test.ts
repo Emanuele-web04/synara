@@ -1,24 +1,14 @@
-import type { ProviderModelDescriptor } from "@synara/contracts";
+import type { ProviderModelDescriptor, ProviderOptionDescriptor } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
 import { providerModelSupportsAutoRuntimeMode } from "../../lib/runtimeMode";
 import { mergeDynamicModelOptions, type ProviderOptions } from "../../providerModelOptions";
 import { getComposerProviderState } from "./composerProviderRegistry";
-import { getComposerTraitSelection } from "./composerTraits";
+import { getComposerTraitSelection, resolveComposerOrderedEffortLadder } from "./composerTraits";
 import {
-  matchesPersistedClaudeModel,
+  resolveOpenCodeVariantKey,
   resolveRuntimeModelDescriptor,
 } from "./runtimeModelCapabilities";
-
-it("retains saved Auto support for a floating Claude alias without live discovery", () => {
-  expect(matchesPersistedClaudeModel("opus", "claude-opus-5-5", [])).toBe(true);
-  expect(matchesPersistedClaudeModel("opus", "claude-sonnet-5-5", [])).toBe(false);
-  expect(
-    matchesPersistedClaudeModel("sonnet", "claude-sonnet-5", [
-      { slug: "claude-sonnet-5", name: "Sonnet 5", aliases: ["sonnet"] },
-    ]),
-  ).toBe(true);
-});
 
 describe("resolveRuntimeModelDescriptor", () => {
   it("matches a Claude model by its resolved canonical id", () => {
@@ -140,5 +130,118 @@ describe("Claude runtime effort default", () => {
     expect(modelOptionsForDispatch).toBeUndefined();
     expect(selection(modelOptionsForDispatch).effort).toBe("high");
     expect(selection({ effort: "medium" }).effort).toBe("medium");
+  });
+});
+
+describe("runtime reasoning semantics", () => {
+  const reasoningSelect: Extract<ProviderOptionDescriptor, { type: "select" }> = {
+    id: "effort",
+    label: "Reasoning",
+    type: "select",
+    role: "reasoning",
+    options: [
+      { id: "low", label: "Low", kind: "level", rank: 3 },
+      { id: "high", label: "High", kind: "level", rank: 5 },
+      { id: "xhigh", label: "Extra High", kind: "level", rank: 6 },
+      {
+        id: "ultracode",
+        label: "Ultracode",
+        kind: "mode",
+        controlSource: "provider-setting",
+        apiEffortValue: "xhigh",
+      },
+    ],
+  };
+  const runtimeModel: ProviderModelDescriptor = {
+    slug: "claude-opus-5-5",
+    name: "Claude Opus 5.5",
+    optionDescriptors: [reasoningSelect],
+  };
+
+  it("keeps a mode on its underlying effort while the mode name stays active", () => {
+    const selection = getComposerTraitSelection(
+      "claudeAgent",
+      "claude-opus-5-5",
+      "",
+      {
+        effort: "ultracode",
+      },
+      runtimeModel,
+    );
+
+    expect(selection.reasoningControl.activeKind).toBe("mode");
+    expect(selection.reasoningControl.activeLevelValue).toBe("xhigh");
+    expect(resolveComposerOrderedEffortLadder(selection)?.index).toBe(2);
+  });
+
+  it("does not treat a prompt-prefix mode as a level", () => {
+    const selection = getComposerTraitSelection(
+      "claudeAgent",
+      "claude-opus-5-5",
+      "Ultrathink:\nInvestigate",
+      { effort: "high" },
+      {
+        ...runtimeModel,
+        optionDescriptors: [
+          {
+            ...reasoningSelect,
+            promptInjectedValues: ["ultrathink"],
+            options: [
+              ...reasoningSelect.options,
+              {
+                id: "ultrathink",
+                label: "Ultrathink",
+                kind: "mode",
+                controlSource: "prompt-prefix",
+              },
+            ],
+          },
+        ],
+      },
+    );
+
+    expect(selection.reasoningControl.activeKind).toBe("mode");
+    expect(selection.reasoningControl.activeLevelValue).toBeNull();
+    expect(resolveComposerOrderedEffortLadder(selection)).toBeNull();
+  });
+});
+
+describe("resolveOpenCodeVariantKey", () => {
+  const runtimeModel: ProviderModelDescriptor = {
+    slug: "openai/gpt-5.6",
+    name: "GPT-5.6",
+    supportedReasoningEfforts: [
+      { value: "fast", label: "Fast", kind: "level", rank: 5, apiEffortValue: "high" },
+      { value: "deep", label: "Deep", kind: "level", rank: 6, apiEffortValue: "xhigh" },
+    ],
+    defaultReasoningEffort: "deep",
+  };
+
+  it("maps a saved inner effort to its variant key", () => {
+    expect(resolveOpenCodeVariantKey("high", runtimeModel)).toBe("fast");
+  });
+
+  it("keeps a saved variant key unchanged", () => {
+    expect(resolveOpenCodeVariantKey("deep", runtimeModel)).toBe("deep");
+  });
+
+  it("prefers an exact variant key over another variant's effort", () => {
+    const collision: ProviderModelDescriptor = {
+      ...runtimeModel,
+      supportedReasoningEfforts: [
+        { value: "fast", kind: "level", rank: 5, apiEffortValue: "high" },
+        { value: "high", kind: "level", rank: 4, apiEffortValue: "medium" },
+      ],
+    };
+
+    expect(resolveOpenCodeVariantKey("high", collision)).toBe("high");
+  });
+
+  it("keeps an unknown value unchanged", () => {
+    expect(resolveOpenCodeVariantKey("turbo", runtimeModel)).toBe("turbo");
+  });
+
+  it("keeps a value when the catalog is unavailable", () => {
+    expect(resolveOpenCodeVariantKey("high", undefined)).toBe("high");
   });
 });

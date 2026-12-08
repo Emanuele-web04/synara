@@ -257,8 +257,8 @@ describe("discoverDroidAcpModels", () => {
           expect.objectContaining({ id: "reasoningEffort", currentValue: "medium" }),
         ],
         supportedReasoningEfforts: [
-          { value: "low", label: "Low" },
-          { value: "medium", label: "Medium" },
+          { value: "low", label: "Low", kind: "level", rank: 3 },
+          { value: "medium", label: "Medium", kind: "level", rank: 4 },
         ],
       }),
       expect.objectContaining({
@@ -267,8 +267,8 @@ describe("discoverDroidAcpModels", () => {
           expect.objectContaining({ id: "reasoningEffort", currentValue: "max" }),
         ],
         supportedReasoningEfforts: [
-          { value: "high", label: "High" },
-          { value: "max", label: "Max" },
+          { value: "high", label: "High", kind: "level", rank: 5 },
+          { value: "max", label: "Max", kind: "level", rank: 7 },
         ],
       }),
     ]);

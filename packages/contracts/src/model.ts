@@ -65,11 +65,31 @@ export type ProviderReasoningEffort =
   | GrokReasoningEffort
   | DroidReasoningEffort;
 
+export const ReasoningChoiceKind = Schema.Literals(["level", "mode", "preset"]);
+export type ReasoningChoiceKind = typeof ReasoningChoiceKind.Type;
+
+export const ProviderOptionControlSource = Schema.Literals([
+  "api-effort",
+  "provider-setting",
+  "prompt-prefix",
+  "model-variant",
+]);
+export type ProviderOptionControlSource = typeof ProviderOptionControlSource.Type;
+
+export const ReasoningChoiceRank = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+
 export const ProviderOptionChoice = Schema.Struct({
   id: TrimmedNonEmptyString,
   label: TrimmedNonEmptyString,
   description: Schema.optional(TrimmedNonEmptyString),
   isDefault: Schema.optional(Schema.Literal(true)),
+  // Reasoning semantics. Optional so old hosts, cached catalogs, and
+  // non-reasoning selects keep decoding unchanged.
+  kind: Schema.optional(ReasoningChoiceKind),
+  // Ordering only: bars are evenly spaced, never sized from this number.
+  rank: Schema.optional(ReasoningChoiceRank),
+  controlSource: Schema.optional(ProviderOptionControlSource),
+  apiEffortValue: Schema.optional(TrimmedNonEmptyString),
 });
 export type ProviderOptionChoice = typeof ProviderOptionChoice.Type;
 
@@ -79,12 +99,18 @@ const ProviderOptionDescriptorBase = {
   description: Schema.optional(TrimmedNonEmptyString),
 } as const;
 
+export const ProviderOptionDescriptorRole = Schema.Literals(["reasoning", "context"]);
+export type ProviderOptionDescriptorRole = typeof ProviderOptionDescriptorRole.Type;
+
 export const SelectProviderOptionDescriptor = Schema.Struct({
   ...ProviderOptionDescriptorBase,
   type: Schema.Literal("select"),
   options: Schema.Array(ProviderOptionChoice),
   currentValue: Schema.optional(TrimmedNonEmptyString),
   promptInjectedValues: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  // Descriptor-level hint that removes the web's id-based guess for which
+  // select owns reasoning.
+  role: Schema.optional(ProviderOptionDescriptorRole),
 });
 export type SelectProviderOptionDescriptor = typeof SelectProviderOptionDescriptor.Type;
 
@@ -192,28 +218,21 @@ export const ProviderModelOptions = Schema.Struct({
 });
 export type ProviderModelOptions = typeof ProviderModelOptions.Type;
 
-export type ReasoningControlSource = "api-effort" | "provider-setting" | "prompt-prefix";
-
 type EffortOptionBase = {
   readonly value: string;
   readonly label: string;
   readonly description?: string;
   readonly isDefault?: true;
+  /** Reasoning semantics; absent means canonical-id inference. */
+  readonly kind?: ReasoningChoiceKind;
+  /** Ordering only, never bar height. */
+  readonly rank?: number;
 };
 
-export type EffortOption =
-  | (EffortOptionBase & {
-      readonly controlSource?: "api-effort";
-      readonly apiEffortValue?: never;
-    })
-  | (EffortOptionBase & {
-      readonly controlSource: "provider-setting";
-      readonly apiEffortValue: string;
-    })
-  | (EffortOptionBase & {
-      readonly controlSource: "prompt-prefix";
-      readonly apiEffortValue?: never;
-    });
+export type EffortOption = EffortOptionBase & {
+  readonly controlSource?: ProviderOptionControlSource;
+  readonly apiEffortValue?: string;
+};
 
 export type ContextWindowOption = {
   readonly value: string;

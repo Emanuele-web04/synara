@@ -38,6 +38,7 @@ import {
   getProviderOptionDescriptors,
   humanizeModelSlug,
   normalizeModelSlug,
+  reasoningValueSemantics,
   resolveDevinModelVariant,
   trimOrNull,
 } from "@synara/shared/model";
@@ -1365,6 +1366,8 @@ export function mergeDevinModelDescriptors(
               supportedReasoningEfforts: effortValues.map((value) => ({
                 value,
                 label: DEVIN_EFFORT_LABELS[value] ?? humanizeModelSlug(value),
+                controlSource: "model-variant" as const,
+                ...reasoningValueSemantics(value),
               })),
               ...(defaultReasoningEffort ? { defaultReasoningEffort } : {}),
             }

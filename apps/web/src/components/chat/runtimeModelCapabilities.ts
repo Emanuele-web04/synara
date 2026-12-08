@@ -23,6 +23,26 @@ import {
 import { normalizeCursorModelVariantBaseId } from "../../cursorModelVariants";
 import { normalizeClaudeModelOptionSlug } from "../../providerModelOptions";
 
+function reasoningControlSourceFields(
+  controlSource: string | undefined,
+  apiEffortValue: string | undefined,
+): Partial<Pick<EffortOption, "controlSource" | "apiEffortValue">> {
+  switch (controlSource) {
+    case "api-effort":
+      return { controlSource: "api-effort" };
+    case "prompt-prefix":
+      return { controlSource: "prompt-prefix" };
+    case "model-variant":
+      return { controlSource: "model-variant" };
+    case "provider-setting":
+      return apiEffortValue
+        ? { controlSource: "provider-setting", apiEffortValue }
+        : { controlSource: "provider-setting" };
+    default:
+      return {};
+  }
+}
+
 function runtimeEffortLabel(value: string): string {
   switch (value) {
     case "none":
@@ -103,6 +123,28 @@ export function resolveRuntimeModelDescriptor(input: {
   );
 }
 
+/**
+ * A persisted OpenCode `variant` may predate dispatching the variant key: older
+ * catalogs listed the inner effort as the option value. Keep the saved key when
+ * it is still a real variant; otherwise map its effort back to the owning
+ * variant instead of dropping the selection. Unchanged input is returned as-is.
+ */
+export function resolveOpenCodeVariantKey(
+  variant: string | null | undefined,
+  runtimeModel: ProviderModelDescriptor | undefined,
+): string | undefined {
+  const saved = variant?.trim();
+  if (!saved) return undefined;
+  const efforts = runtimeModel?.supportedReasoningEfforts;
+  if (!efforts || efforts.length === 0) return saved;
+  // A real variant key always wins, even when another variant shares its name.
+  if (efforts.some((effort) => effort.value === saved)) return saved;
+  const matches = efforts.filter((effort) => effort.apiEffortValue === saved);
+  const match =
+    matches.find((effort) => effort.value === runtimeModel?.defaultReasoningEffort) ?? matches[0];
+  return match?.value ?? saved;
+}
+
 // Older hosts publish Claude effort descriptors without a default. Composer normalization
 // drops the default level, so without it an unset effort reads as the first level.
 function withClaudeEffortDefault(
@@ -123,6 +165,22 @@ function withClaudeEffortDefault(
         }
       : descriptor,
   );
+}
+
+function runtimeEffortOption(
+  effort: NonNullable<ProviderModelDescriptor["supportedReasoningEfforts"]>[number],
+  defaultEffort: string | null,
+): EffortOption {
+  const description = trimOrNull(effort.description);
+  return {
+    value: effort.value,
+    label: trimOrNull(effort.label) ?? runtimeEffortLabel(effort.value),
+    ...(description ? { description } : {}),
+    ...(effort.value === defaultEffort ? { isDefault: true as const } : {}),
+    ...(effort.kind ? { kind: effort.kind } : {}),
+    ...(effort.rank !== undefined ? { rank: effort.rank } : {}),
+    ...reasoningControlSourceFields(effort.controlSource, effort.apiEffortValue),
+  };
 }
 
 // Reuses static capability flags but lets runtime-discovered models override exposed effort menus.
@@ -191,15 +249,9 @@ export function getRuntimeAwareModelCapabilities(input: {
       ? staticDefaultEffort
       : null);
 
-  const runtimeOptions: EffortOption[] = runtimeEfforts.map((effort) => {
-    const description = trimOrNull(effort.description);
-    return {
-      value: effort.value,
-      label: trimOrNull(effort.label) ?? runtimeEffortLabel(effort.value),
-      ...(description ? { description } : {}),
-      ...(effort.value === runtimeDefaultEffort ? { isDefault: true as const } : {}),
-    };
-  });
+  const runtimeOptions: EffortOption[] = runtimeEfforts.map((effort) =>
+    runtimeEffortOption(effort, runtimeDefaultEffort),
+  );
 
   if (input.provider === "opencode") {
     return {

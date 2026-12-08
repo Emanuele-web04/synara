@@ -26,7 +26,10 @@ import {
   trimOrNull,
 } from "@synara/shared/model";
 import { classifyCodexReasoningEffortSupport } from "../../lib/codexReasoningEffort";
-import { getRuntimeAwareModelCapabilities } from "./runtimeModelCapabilities";
+import {
+  getRuntimeAwareModelCapabilities,
+  resolveOpenCodeVariantKey,
+} from "./runtimeModelCapabilities";
 
 export type ComposerProviderStateInput = {
   provider: ProviderKind;
@@ -131,7 +134,12 @@ export function getComposerProviderState(input: ComposerProviderStateInput): Com
       break;
     }
     case "opencode": {
-      const providerOptions = modelOptions?.opencode;
+      const rawProviderOptions = modelOptions?.opencode;
+      const variant = resolveOpenCodeVariantKey(rawProviderOptions?.variant, runtimeModel);
+      const providerOptions =
+        rawProviderOptions && variant && variant !== rawProviderOptions.variant
+          ? { ...rawProviderOptions, variant }
+          : rawProviderOptions;
       rawEffort = trimOrNull(providerOptions?.variant);
       const variantOptions = caps.variantOptions ?? [];
       const reasoningVariant =
