@@ -85,7 +85,6 @@ export interface DevinSessionRow {
   readonly lastActivityAt: string | null;
   readonly title: string | null;
   readonly mainChainId: number | null;
-  readonly hidden: boolean;
 }
 
 export interface DevinSessionMessage {
@@ -106,9 +105,37 @@ const SESSION_COLUMNS = [
   "main_chain_id",
   "hidden",
 ] as const;
+const MESSAGE_NODE_COLUMNS = [
+  "session_id",
+  "node_id",
+  "parent_node_id",
+  "chat_message",
+  "created_at",
+] as const;
 
-const SESSION_SELECT = `SELECT id, working_directory, created_at, last_activity_at,
-              title, main_chain_id, hidden FROM sessions`;
+function validEpochSeconds(column: "created_at" | "last_activity_at"): string {
+  // Filter before returning an invalid date or a SQLite integer too large for Node's reader.
+  return `CASE WHEN typeof(${column}) IN ('integer', 'real')
+    AND ${column} BETWEEN -8640000000000 AND 8640000000000 THEN ${column} END`;
+}
+
+const SESSION_SELECT = `SELECT id, working_directory,
+    ${validEpochSeconds("created_at")} AS valid_created_at,
+    ${validEpochSeconds("last_activity_at")} AS valid_last_activity_at,
+    title,
+    CASE WHEN main_chain_id BETWEEN -${Number.MAX_SAFE_INTEGER} AND ${Number.MAX_SAFE_INTEGER} THEN main_chain_id END AS main_chain_id
+  FROM sessions`;
+const SESSION_ACTIVITY = "COALESCE(valid_last_activity_at, valid_created_at)";
+const ABSOLUTE_WORKING_DIRECTORY =
+  path.sep === path.win32.sep
+    ? `(substr(working_directory, 1, 1) IN ('/', char(92))
+        OR (substr(working_directory, 1, 2) GLOB '[A-Za-z]:'
+          AND substr(working_directory, 3, 1) IN ('/', char(92))))`
+    : "substr(working_directory, 1, 1) = '/'";
+const DISCOVERABLE_SESSION = `COALESCE(hidden, 0) = 0
+    AND typeof(id) = 'text' AND id <> '' AND instr(id, char(0)) = 0
+    AND typeof(working_directory) = 'text' AND instr(working_directory, char(0)) = 0
+    AND ${ABSOLUTE_WORKING_DIRECTORY} AND ${SESSION_ACTIVITY} IS NOT NULL`;
 
 function requireColumns(
   database: ReadonlyDatabase,
@@ -142,11 +169,10 @@ function sessionRow(raw: unknown): DevinSessionRow | null {
   return {
     sessionId,
     workingDirectory,
-    createdAt: epochSecondsToIso(row?.created_at),
-    lastActivityAt: epochSecondsToIso(row?.last_activity_at),
+    createdAt: epochSecondsToIso(row?.valid_created_at),
+    lastActivityAt: epochSecondsToIso(row?.valid_last_activity_at),
     title: asText(row?.title),
     mainChainId: asNumber(row?.main_chain_id),
-    hidden: asNumber(row?.hidden) === 1,
   };
 }
 
@@ -167,7 +193,7 @@ function readStore<A>(database: ReadonlyDatabase, run: (database: ReadonlyDataba
     // Keep the session pointer and the message chain in the same read snapshot.
     database.exec("BEGIN");
     requireColumns(database, "sessions", SESSION_COLUMNS);
-    requireColumns(database, "message_nodes", ["session_id"]);
+    requireColumns(database, "message_nodes", MESSAGE_NODE_COLUMNS);
     return run(database);
   } finally {
     database.close();
@@ -249,28 +275,31 @@ async function withStore<A>(dbPath: string, run: (database: ReadonlyDatabase) =>
   }
 }
 
-/** Visible sessions, newest first, with an optional bound on the SQLite read. */
-export async function listDevinSessions(
-  input: { dbPath?: string; limit?: number } = {},
-): Promise<ReadonlyArray<DevinSessionRow>> {
-  const dbPath = input.dbPath ?? defaultDevinStorePath();
-  return withStore(dbPath, (database) =>
+/** Importable sessions, newest first, with the bound applied after filtering. */
+export async function listDevinSessions(input: {
+  dbPath: string;
+  limit: number;
+}): Promise<ReadonlyArray<DevinSessionRow>> {
+  return withStore(input.dbPath, (database) =>
     statement(
       database,
-      `${SESSION_SELECT} WHERE COALESCE(hidden, 0) <> 1
-       ORDER BY COALESCE(last_activity_at, created_at) DESC, id ASC LIMIT ?`,
+      `${SESSION_SELECT} WHERE ${DISCOVERABLE_SESSION}
+       ORDER BY ${SESSION_ACTIVITY} DESC, id ASC LIMIT ?`,
     )
-      .all(input.limit ?? -1)
+      .all(input.limit)
       .flatMap((raw) => {
         const row = sessionRow(raw);
-        return row !== null && !row.hidden ? [row] : [];
+        return row ? [row] : [];
       }),
   );
 }
 
 function findVisibleSession(database: ReadonlyDatabase, sessionId: string): DevinSessionRow | null {
-  const row = sessionRow(statement(database, `${SESSION_SELECT} WHERE id = ?`).get(sessionId));
-  return row !== null && !row.hidden ? row : null;
+  return sessionRow(
+    statement(database, `${SESSION_SELECT} WHERE id = ? AND ${DISCOVERABLE_SESSION}`).get(
+      sessionId,
+    ),
+  );
 }
 
 /** Read only the requested session's metadata through its primary key. */

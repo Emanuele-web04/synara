@@ -8,7 +8,11 @@
 import * as crypto from "node:crypto";
 import path from "node:path";
 
-import { MessageId, type ThreadHandoffImportedMessage } from "@synara/contracts";
+import {
+  MessageId,
+  PROJECT_IMPORT_SOURCE_SESSION_LIMIT,
+  type ThreadHandoffImportedMessage,
+} from "@synara/contracts";
 
 import {
   defaultDevinStorePath,
@@ -36,12 +40,16 @@ export async function discoverDevinProjects(
   input: DevinProjectImportInput & { readonly limit?: number } = {},
 ): Promise<NativeProjectImportCatalog> {
   const sourceHome = input.dbPath ?? defaultDevinStorePath();
-  const rows = await listDevinSessions({
-    dbPath: sourceHome,
-    ...(input.limit === undefined ? {} : { limit: input.limit + 1 }),
-  });
-  const truncated = input.limit !== undefined && rows.length > input.limit;
-  return devinCatalog(sourceHome, truncated ? rows.slice(0, input.limit) : rows, truncated);
+  const limit = Math.max(
+    0,
+    Math.min(
+      input.limit ?? PROJECT_IMPORT_SOURCE_SESSION_LIMIT,
+      PROJECT_IMPORT_SOURCE_SESSION_LIMIT,
+    ),
+  );
+  const rows = await listDevinSessions({ dbPath: sourceHome, limit: limit + 1 });
+  const truncated = rows.length > limit;
+  return devinCatalog(sourceHome, truncated ? rows.slice(0, limit) : rows, truncated);
 }
 
 export async function lookupDevinSession(input: {

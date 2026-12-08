@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
+import { PROJECT_IMPORT_SOURCE_SESSION_LIMIT } from "@synara/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
@@ -158,6 +159,23 @@ describe("discoverDevinProjects", () => {
     await expect(discoverDevinProjects({ dbPath })).rejects.toThrow(/stores sessions differently/u);
   });
 
+  it("does not offer sessions from an unsupported message table", async () => {
+    const dbPath = writeStore([{ id: "fixture" }], []);
+    const database = new DatabaseSync(dbPath);
+    try {
+      database.exec("ALTER TABLE message_nodes DROP COLUMN chat_message");
+    } finally {
+      database.close();
+    }
+
+    await expect(discoverDevinProjects({ dbPath })).rejects.toThrow(
+      /stores message_nodes differently \(missing chat_message\)/u,
+    );
+    await expect(lookupDevinSession({ dbPath, sessionId: "fixture" })).rejects.toThrow(
+      /stores message_nodes differently \(missing chat_message\)/u,
+    );
+  });
+
   it("caps discovery and still finds a visible session beyond the cap by ID", async () => {
     const dbPath = writeStore(
       [
@@ -179,6 +197,61 @@ describe("discoverDevinProjects", () => {
     await expect(
       readDevinImportHistory({ dbPath, sessionId: "hidden", importedAt: "2026-11-24T00:00:00Z" }),
     ).rejects.toThrow(/was not found/u);
+  });
+
+  it("fills the cap with importable sessions and uses creation time when activity is invalid", async () => {
+    const invalidDate = 8_640_000_000_001;
+    const dbPath = writeStore(
+      [
+        { id: "valid-activity", createdAt: 100, lastActivityAt: 200 },
+        { id: "valid-creation", createdAt: 300, lastActivityAt: invalidDate },
+        { id: "relative-path", cwd: "relative/path", lastActivityAt: 1_000 },
+        { id: "invalid-path", cwd: "/workspace/invalid\0path", lastActivityAt: 1_100 },
+        { id: "invalid-dates", createdAt: invalidDate, lastActivityAt: invalidDate },
+        { id: "hidden", hidden: 2, lastActivityAt: 1_200 },
+      ],
+      [],
+    );
+
+    const first = await discoverDevinProjects({ dbPath, limit: 1 });
+    expect(first.truncated).toBe(true);
+    expect(first.sessions).toMatchObject([
+      { id: "valid-creation", updatedAt: new Date(300_000).toISOString() },
+    ]);
+
+    const all = await discoverDevinProjects({ dbPath, limit: 2 });
+    expect(all.truncated).toBeUndefined();
+    expect(all.sessions.map((session) => session.id)).toEqual(["valid-creation", "valid-activity"]);
+    for (const sessionId of ["relative-path", "invalid-path", "invalid-dates", "hidden"]) {
+      expect((await lookupDevinSession({ dbPath, sessionId })).sessions).toEqual([]);
+    }
+  });
+
+  it("keeps discovery bounded when a caller does not request a limit", async () => {
+    const dbPath = writeStore([], []);
+    const database = new DatabaseSync(dbPath);
+    try {
+      database
+        .prepare(`
+          WITH RECURSIVE sequence(n) AS (
+            VALUES (1) UNION ALL SELECT n + 1 FROM sequence WHERE n < ?
+          )
+          INSERT INTO sessions (id, working_directory, backend_type, model, agent_mode,
+            created_at, last_activity_at)
+          SELECT 'fixture-' || n, '/workspace/app', 'cli', 'adaptive', 'smart', n, n FROM sequence
+        `)
+        .run(PROJECT_IMPORT_SOURCE_SESSION_LIMIT + 1);
+    } finally {
+      database.close();
+    }
+
+    const catalog = await discoverDevinProjects({ dbPath });
+    expect(catalog.sessions).toHaveLength(PROJECT_IMPORT_SOURCE_SESSION_LIMIT);
+    expect(catalog.truncated).toBe(true);
+    expect(catalog.sessions.at(-1)?.id).toBe("fixture-2");
+    expect((await lookupDevinSession({ dbPath, sessionId: "fixture-1" })).sessions).toMatchObject([
+      { id: "fixture-1" },
+    ]);
   });
 });
 
