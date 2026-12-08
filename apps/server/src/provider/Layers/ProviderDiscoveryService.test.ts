@@ -238,6 +238,60 @@ describe("ProviderDiscoveryService.listSkills", () => {
 });
 
 describe("ProviderDiscoveryService provider instances", () => {
+  it("keeps managed account capability metadata without native discovery using another login", async () => {
+    const nativeDiscovery = vi.fn(() => Effect.die("must not use native discovery"));
+    const getComposerCapabilities = vi.fn(() =>
+      Effect.succeed({
+        provider: "codex",
+        supportsSkillMentions: false,
+        supportsSkillDiscovery: false,
+        supportsNativeSlashCommandDiscovery: false,
+        supportsPluginMentions: false,
+        supportsPluginDiscovery: false,
+        supportsRuntimeModelList: true,
+        supportsThreadCompaction: true,
+        supportsThreadImport: true,
+      } satisfies ProviderComposerCapabilities),
+    );
+    const input = { provider: "codex", instanceId: "managed-codex-1", cwd } as const;
+    await runDiscovery({
+      adapter: {
+        getComposerCapabilities,
+        listModels: nativeDiscovery,
+        listSkills: nativeDiscovery,
+        listCommands: nativeDiscovery,
+        listPlugins: nativeDiscovery,
+        readPlugin: nativeDiscovery,
+        listAgents: nativeDiscovery,
+      },
+      settings: {
+        providerInstances: {
+          "managed-codex-1": {
+            driver: "codex",
+            managedAccount: { ordinal: 1, createdAt: "2026-06-16T12:00:00.000Z", hidden: false },
+          },
+        },
+      },
+      effect: Effect.gen(function* () {
+        const discovery = yield* ProviderDiscoveryService;
+        const capabilities = yield* discovery.getComposerCapabilities(input);
+        expect(capabilities.supportsRuntimeModelList).toBe(true);
+        expect(capabilities.supportsSkillDiscovery).toBe(true);
+        expect((yield* discovery.listModels(input)).source).toBe("unsupported");
+        expect((yield* discovery.listSkills(input)).source).toBe("synara.catalog");
+        expect((yield* discovery.listCommands(input)).source).toBe("unsupported");
+        expect((yield* discovery.listPlugins(input)).source).toBe("unsupported");
+        expect((yield* discovery.listAgents(input)).source).toBe("unsupported");
+        const pluginError = yield* discovery
+          .readPlugin({ ...input, marketplacePath: cwd, pluginName: "example" })
+          .pipe(Effect.flip);
+        expect(pluginError.message).toContain("Plugin discovery is unavailable");
+      }),
+    });
+    expect(getComposerCapabilities).toHaveBeenCalledOnce();
+    expect(nativeDiscovery).not.toHaveBeenCalled();
+  });
+
   it("clears stale Codex account fields when resolving the explicit default instance", async () => {
     let captured: Record<string, unknown> | undefined;
 

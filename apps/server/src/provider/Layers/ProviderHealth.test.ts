@@ -743,6 +743,99 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
   });
 
   describe("disabled provider handling", () => {
+    it("projects managed account availability without borrowing another login or cached identity", () => {
+      const statuses = projectProviderStatusesForSettings(
+        [
+          { ...cachedReadyCodexStatus, version: "0.134.0", accountEmail: "native@example.test" },
+          {
+            ...cachedReadyCodexStatus,
+            instanceId: "managed-codex-1",
+            authLabel: "Stale account",
+            accountEmail: "stale@example.test",
+            voiceTranscriptionAvailable: true,
+          },
+        ],
+        {
+          ...DEFAULT_SERVER_SETTINGS,
+          providerInstances: {
+            "managed-codex-1": {
+              driver: "codex",
+              displayName: "Codex Work",
+              managedAccount: {
+                ordinal: 1,
+                createdAt: cachedReadyCodexStatus.checkedAt,
+                hidden: false,
+              },
+            },
+          },
+        },
+      );
+      const managed = statuses.find((status) => status.instanceId === "managed-codex-1");
+      assert.strictEqual(managed?.available, true);
+      assert.strictEqual(managed?.authStatus, "unknown");
+      assert.strictEqual(managed?.version, "0.134.0");
+      assert.strictEqual(managed?.authLabel, undefined);
+      assert.strictEqual(managed?.accountEmail, undefined);
+      assert.strictEqual(managed?.voiceTranscriptionAvailable, undefined);
+    });
+
+    it.effect("does not run provider health commands for a managed route", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "provider-health-managed-",
+        });
+        const nativeExecutable = path.join(baseDir, "native-codex");
+        const managedExecutable = path.join(baseDir, "managed-codex");
+        const commands: string[] = [];
+        const settings = {
+          ...allProvidersDisabledServerSettings,
+          enableProviderUpdateChecks: false,
+          providers: {
+            ...allProvidersDisabledServerSettings.providers,
+            codex: { ...DEFAULT_SERVER_SETTINGS.providers.codex, enabled: true },
+          },
+          providerInstances: {
+            codex: {
+              driver: "codex",
+              config: { binaryPath: nativeExecutable, homePath: path.join(baseDir, "native") },
+            },
+            "managed-codex-1": {
+              driver: "codex",
+              managedAccount: {
+                ordinal: 1,
+                createdAt: cachedReadyCodexStatus.checkedAt,
+                hidden: false,
+              },
+              config: { binaryPath: managedExecutable, homePath: path.join(baseDir, "managed") },
+            },
+          },
+        } satisfies typeof DEFAULT_SERVER_SETTINGS;
+        const layer = makeProviderHealthLive().pipe(
+          Layer.provideMerge(ServerSettingsService.layerTest(settings)),
+          Layer.provideMerge(ServerConfig.layerTest(process.cwd(), baseDir)),
+          Layer.provideMerge(
+            mockSpawnerLayer((args, command) => {
+              commands.push(command);
+              return args.includes("--version")
+                ? { stdout: "codex-cli 0.134.0", stderr: "", code: 0 }
+                : { stdout: "not logged in", stderr: "", code: 1 };
+            }),
+          ),
+        );
+        const statuses = yield* Effect.gen(function* () {
+          const health = yield* ProviderHealth;
+          return yield* health.refresh;
+        }).pipe(Effect.provide(layer));
+        assert.include(commands, nativeExecutable);
+        assert.notInclude(commands, managedExecutable);
+        const managed = statuses.find((status) => status.instanceId === "managed-codex-1");
+        assert.strictEqual(managed?.available, true);
+        assert.strictEqual(managed?.authStatus, "unknown");
+      }),
+    );
+
     it("changes projected statuses for settings-only instance updates", () => {
       const previousStatuses = projectProviderStatusesForSettings(
         [cachedReadyCodexStatus],

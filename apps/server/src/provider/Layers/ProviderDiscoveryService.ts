@@ -223,7 +223,12 @@ const make = Effect.gen(function* () {
   >(
     parsed: T,
   ): Effect.Effect<
-    T & { readonly provider: ProviderKind; readonly instanceId: string; readonly enabled: boolean },
+    T & {
+      readonly provider: ProviderKind;
+      readonly instanceId: string;
+      readonly enabled: boolean;
+      readonly managedAccount: boolean;
+    },
     ProviderValidationError,
     never
   > =>
@@ -252,12 +257,11 @@ const make = Effect.gen(function* () {
         provider: instance.driver as ProviderKind,
         instanceId: instance.instanceId,
         enabled: instance.enabled,
-      } as T & {
-        readonly provider: ProviderKind;
-        readonly instanceId: string;
-        readonly enabled: boolean;
+        managedAccount: instance.raw.managedAccount !== undefined,
       };
-      return instance.enabled
+      // A virtual managed instance has no credentials in its discovery options.
+      // Never pass it to a provider-native discovery path with ordinary CLI settings.
+      return instance.enabled && !resolved.managedAccount
         ? applyProviderStartOptions(
             resolved,
             providerStartOptionsFromInstance(instance),
@@ -266,6 +270,11 @@ const make = Effect.gen(function* () {
           )
         : resolved;
     });
+
+  const nativeAdapterFor = (input: {
+    readonly provider: ProviderKind;
+    readonly managedAccount: boolean;
+  }) => (input.managedAccount ? Effect.succeed(undefined) : registry.getByProvider(input.provider));
 
   const getComposerCapabilities: ProviderDiscoveryServiceShape["getComposerCapabilities"] = (
     input,
@@ -308,8 +317,8 @@ const make = Effect.gen(function* () {
           cached: false,
         };
       }
-      const adapter = yield* registry.getByProvider(resolved.provider);
-      const nativeResult: ProviderListSkillsResult | null = adapter.listSkills
+      const adapter = yield* nativeAdapterFor(resolved);
+      const nativeResult: ProviderListSkillsResult | null = adapter?.listSkills
         ? yield* adapter
             .listSkills(resolved)
             .pipe(
@@ -367,8 +376,8 @@ const make = Effect.gen(function* () {
           cached: false,
         };
       }
-      const adapter = yield* registry.getByProvider(resolved.provider);
-      if (!adapter.listCommands) {
+      const adapter = yield* nativeAdapterFor(resolved);
+      if (!adapter?.listCommands) {
         return {
           commands: [],
           source: "unsupported",
@@ -407,8 +416,8 @@ const make = Effect.gen(function* () {
           cached: false,
         };
       }
-      const adapter = yield* registry.getByProvider(resolved.provider);
-      if (!adapter.listPlugins) {
+      const adapter = yield* nativeAdapterFor(resolved);
+      if (!adapter?.listPlugins) {
         return {
           marketplaces: [],
           marketplaceLoadErrors: [],
@@ -435,8 +444,8 @@ const make = Effect.gen(function* () {
           issue: `Provider instance '${resolved.instanceId}' is disabled in Synara settings.`,
         });
       }
-      const adapter = yield* registry.getByProvider(resolved.provider);
-      if (!adapter.readPlugin) {
+      const adapter = yield* nativeAdapterFor(resolved);
+      if (!adapter?.readPlugin) {
         return yield* new ProviderValidationError({
           operation: "ProviderDiscoveryService.readPlugin",
           issue: `Plugin discovery is unavailable for provider '${resolved.provider}'.`,
@@ -460,8 +469,8 @@ const make = Effect.gen(function* () {
           cached: false,
         };
       }
-      const adapter = yield* registry.getByProvider(resolved.provider);
-      if (!adapter.listModels) {
+      const adapter = yield* nativeAdapterFor(resolved);
+      if (!adapter?.listModels) {
         return {
           models: [],
           source: "unsupported",
@@ -549,8 +558,8 @@ const make = Effect.gen(function* () {
           cached: false,
         };
       }
-      const adapter = yield* registry.getByProvider(resolved.provider);
-      if (!adapter.listAgents) {
+      const adapter = yield* nativeAdapterFor(resolved);
+      if (!adapter?.listAgents) {
         return {
           agents: [],
           source: "unsupported",

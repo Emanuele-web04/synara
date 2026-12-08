@@ -6,6 +6,7 @@ import {
   type ModelSelection,
   type OrchestrationMessage,
   type OrchestrationThreadShell,
+  type ServerSettings,
 } from "@synara/contracts";
 import { Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Scope } from "effect";
 import { TestClock } from "effect/testing";
@@ -17,6 +18,10 @@ import {
   ProjectionSnapshotQuery,
   type ProjectionSnapshotQueryShape,
 } from "../../orchestration/Services/ProjectionSnapshotQuery.ts";
+import {
+  ProviderSessionDirectory,
+  type ProviderSessionDirectoryShape,
+} from "../../provider/Services/ProviderSessionDirectory.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { ComposerPredictionService } from "../Services/ComposerPredictionService.ts";
 import {
@@ -82,6 +87,8 @@ const CLAUDE_CHAT = {
 function makeHarness(
   options: {
     readonly modelSelection?: ModelSelection;
+    readonly providerInstances?: ServerSettings["providerInstances"];
+    readonly runtimeAccountOrdinal?: number;
     /** The production delay where a test is about it; none elsewhere, so timings stay exact. */
     readonly startDelay?: Duration.Input;
   } = {},
@@ -91,19 +98,21 @@ function makeHarness(
     messages: MESSAGES,
     missing: false,
   };
+  const readConversation = vi.fn(() =>
+    Effect.succeed(
+      Option.some({
+        id: THREAD_ID,
+        title: "Thread",
+        modelSelection: state.thread.modelSelection,
+        messages: state.messages,
+        totalMessageCount: state.messages.length,
+      }),
+    ),
+  );
   const snapshotQuery = {
     getThreadShellById: () =>
       Effect.sync(() => (state.missing ? Option.none() : Option.some(state.thread))),
-    getThreadMentionContextById: () =>
-      Effect.succeed(
-        Option.some({
-          id: THREAD_ID,
-          title: "Thread",
-          modelSelection: state.thread.modelSelection,
-          messages: state.messages,
-          totalMessageCount: state.messages.length,
-        }),
-      ),
+    getThreadMentionContextById: readConversation,
     getProjectShellById: () =>
       Effect.succeed(
         Option.some({ id: ProjectId.makeUnsafe("project-1"), workspaceRoot: "/tmp/project-1" }),
@@ -123,7 +132,29 @@ function makeHarness(
         generateComposerPrediction,
       } as unknown as TextGenerationShape),
     ),
-    Layer.provide(ServerSettingsService.layerTest()),
+    Layer.provide(
+      Layer.succeed(ProviderSessionDirectory, {
+        getBinding: () =>
+          Effect.succeed(
+            options.runtimeAccountOrdinal === undefined
+              ? Option.none()
+              : Option.some({
+                  threadId: THREAD_ID,
+                  provider: state.thread.modelSelection.provider,
+                  providerInstanceId:
+                    state.thread.modelSelection.instanceId ?? state.thread.modelSelection.provider,
+                  runtimePayload: {
+                    accountBinding: { ordinal: options.runtimeAccountOrdinal, agentGeneration: 1 },
+                  },
+                }),
+          ),
+      } as ProviderSessionDirectoryShape),
+    ),
+    Layer.provide(
+      ServerSettingsService.layerTest(
+        options.providerInstances ? { providerInstances: options.providerInstances } : undefined,
+      ),
+    ),
     Layer.provideMerge(TestClock.layer()),
     Layer.provideMerge(Logger.layer([logger], { mergeWithExisting: false })),
   );
@@ -144,6 +175,7 @@ function makeHarness(
   return {
     state,
     logs,
+    readConversation,
     generateComposerPrediction,
     run,
     generate,
@@ -175,6 +207,27 @@ describe("ComposerPredictionServiceLive", () => {
       }),
     );
   });
+
+  it.each([
+    {
+      modelSelection: { ...CLAUDE_CHAT, instanceId: "managed-claudeAgent-1" },
+      providerInstances: {
+        "managed-claudeAgent-1": {
+          driver: "claudeAgent",
+          managedAccount: { ordinal: 1, createdAt: NOW, hidden: false },
+        },
+      },
+    },
+    { runtimeAccountOrdinal: 1 },
+  ] satisfies Array<Parameters<typeof makeHarness>[0]>)(
+    "does not read or send transcript context from a managed account without a matching generation route",
+    async (options) => {
+      const harness = makeHarness(options);
+      await expect(harness.run(harness.generate)).resolves.toEqual(UNAVAILABLE);
+      expect(harness.readConversation).not.toHaveBeenCalled();
+      expect(harness.generateComposerPrediction).not.toHaveBeenCalled();
+    },
+  );
 
   it("is unavailable without generating when the expected turn is no longer the latest", async () => {
     const harness = makeHarness();

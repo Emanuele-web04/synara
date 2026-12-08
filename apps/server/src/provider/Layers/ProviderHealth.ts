@@ -2932,6 +2932,21 @@ export function projectProviderStatusesForSettings(
     }
 
     for (const instance of instances) {
+      if (instance.enabled && instance.raw.managedAccount !== undefined) {
+        // The provider's native probe establishes executable availability only.
+        // Its login, identity, and maintenance state do not belong to this slot.
+        projected.push({
+          ...makeUncheckedProviderInstanceStatus(
+            provider,
+            instance,
+            defaultStatus?.checkedAt ?? checkedAt,
+          ),
+          available: defaultStatus?.available === true,
+          ...(defaultStatus?.installed !== undefined ? { installed: defaultStatus.installed } : {}),
+          ...(defaultStatus?.version !== undefined ? { version: defaultStatus.version } : {}),
+        });
+        continue;
+      }
       const exactStatus = statusByInstance.get(
         providerTargetIdentityKey({
           provider: instance.driver,
@@ -3024,7 +3039,9 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
       const initialSettings = yield* serverSettings.ready.pipe(
         Effect.flatMap(() => serverSettings.getSettings),
       );
-      const initialInstances = deriveProviderInstances(initialSettings);
+      const initialInstances = deriveProviderInstances(initialSettings).filter(
+        (instance) => instance.raw.managedAccount === undefined,
+      );
       const cachedStatuses: ProviderStatuses = yield* Effect.forEach(
         initialInstances,
         (instance) =>
@@ -3153,7 +3170,7 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
         }) {
           const settings = yield* serverSettings.getSettings;
           const instance = resolveProviderInstanceTarget(settings, target);
-          if (!instance || !instance.enabled) {
+          if (!instance || !instance.enabled || instance.raw.managedAccount !== undefined) {
             return makeManualProviderMaintenanceCapabilities(target.provider);
           }
           if (target.provider === "opencode" && readInstanceConfigString(instance, "serverUrl")) {
@@ -3351,6 +3368,9 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
         never,
         ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
       > => {
+        if (instance.raw.managedAccount !== undefined) {
+          return Effect.succeed(Option.none());
+        }
         const binaryPath = readInstanceConfigString(instance, "binaryPath");
         switch (instance.driver) {
           case "codex": {
@@ -3782,7 +3802,11 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
 
         const run = Effect.gen(function* () {
           const currentInstance = yield* resolveEnabledInstance;
-          if (!currentInstance || !currentInstance.enabled) {
+          if (
+            !currentInstance ||
+            !currentInstance.enabled ||
+            currentInstance.raw.managedAccount !== undefined
+          ) {
             const finishedAt = yield* nowIso;
             yield* setProviderUpdateState(
               target,
@@ -3810,7 +3834,10 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
           const waitForProviderDisablement = Effect.gen(function* () {
             while (
               yield* resolveEnabledInstance.pipe(
-                Effect.map((instance) => Boolean(instance?.enabled)),
+                Effect.map(
+                  (instance) =>
+                    instance?.enabled === true && instance.raw.managedAccount === undefined,
+                ),
                 Effect.catch(() => Effect.succeed(true)),
               )
             ) {

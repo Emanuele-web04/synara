@@ -14,6 +14,8 @@ import { TextGenerationError } from "../../git/Errors.ts";
 import { TextGeneration } from "../../git/Services/TextGeneration.ts";
 import { COMPOSER_PREDICTION_CONTEXT_BUDGET } from "../../git/textGenerationShared.ts";
 import { ProjectionSnapshotQuery } from "../../orchestration/Services/ProjectionSnapshotQuery.ts";
+import { readAccountBindingFromRuntimePayload } from "../../provider/accountBindingPayload.ts";
+import { ProviderSessionDirectory } from "../../provider/Services/ProviderSessionDirectory.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import {
   buildComposerPredictionConversation,
@@ -83,6 +85,7 @@ const make = Effect.fnUntraced(function* (options: { readonly startDelay: Durati
   const snapshotQuery = yield* ProjectionSnapshotQuery;
   const serverSettings = yield* ServerSettingsService;
   const textGeneration = yield* TextGeneration;
+  const providerDirectory = yield* ProviderSessionDirectory;
   const layerScope = yield* Effect.scope;
   const pending = new Map<string, SharedPrediction>();
   // Keyed by provider instance and model: how long this route's generations usually take.
@@ -100,6 +103,17 @@ const make = Effect.fnUntraced(function* (options: { readonly startDelay: Durati
 
   const readThread = (threadId: ThreadId) =>
     snapshotQuery.getThreadShellById(threadId).pipe(Effect.map(Option.getOrUndefined));
+
+  // Older managed chats can still use the provider's default instance ID in
+  // their projection. The persisted numbered binding is authoritative for those.
+  const canAccessPredictionAccount = (threadId: ThreadId) =>
+    providerDirectory.getBinding(threadId).pipe(
+      Effect.map((binding) => {
+        const payload = Option.getOrUndefined(binding)?.runtimePayload;
+        return (readAccountBindingFromRuntimePayload(payload)?.ordinal ?? 0) === 0;
+      }),
+      Effect.orElseSucceed(() => false),
+    );
 
   const generateOnce = (
     threadId: ThreadId,
@@ -131,7 +145,9 @@ const make = Effect.fnUntraced(function* (options: { readonly startDelay: Durati
         thread,
         settings: yield* serverSettings.getSettings,
       });
-      if (!routing) return yield* unavailable("no-routing");
+      if (!routing || !(yield* canAccessPredictionAccount(threadId))) {
+        return yield* unavailable("no-routing");
+      }
       const routeKey = JSON.stringify([
         routing.modelSelection.instanceId ?? routing.modelSelection.provider,
         routing.modelSelection.model,
@@ -145,6 +161,7 @@ const make = Effect.fnUntraced(function* (options: { readonly startDelay: Durati
         expectedTurnId,
       );
       if (delayedBlocker !== null) return yield* unavailable(delayedBlocker);
+      if (!(yield* canAccessPredictionAccount(threadId))) return yield* unavailable("no-routing");
 
       const context = yield* snapshotQuery.getThreadMentionContextById(threadId, {
         messageLimit: COMPOSER_PREDICTION_CONTEXT_BUDGET.messageLimit,

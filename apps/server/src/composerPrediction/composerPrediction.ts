@@ -327,7 +327,7 @@ export function resolveComposerPredictionRouting(input: {
   if (sessionInstanceId !== undefined && sessionInstanceId !== chatInstanceId) return null;
 
   const instance = resolveProviderInstance(input.settings, { instanceId: chatInstanceId });
-  if (!instance || !instance.enabled) return null;
+  if (!instance || !instance.enabled || instance.raw.managedAccount !== undefined) return null;
   const driver = instance.driver;
   if (!hasDedicatedTextGenerationProvider(driver) || driver !== chatSelection.provider) return null;
 
