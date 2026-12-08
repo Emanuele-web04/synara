@@ -56,6 +56,51 @@ import {
   serverSettingsToAppSettings,
 } from "./appSettings";
 
+it("sends only changed account records and preserves explicit reset and legacy calls", () => {
+  const existing = {
+    codex_team: { driver: "codex", displayName: "Team" },
+    claude_keep: { driver: "claudeAgent" },
+    claude_remove: { driver: "claudeAgent" },
+  };
+  const settings = AppSettingsSchema.makeUnsafe({ providerInstances: existing });
+  const edited = buildProviderInstanceSettingsPatch(settings, "codex_team", {
+    displayName: "Renamed",
+  });
+  if (!edited || !("providerInstances" in edited)) throw new Error("Expected an account edit");
+  const { claude_remove: _removed, ...retained } = edited.providerInstances;
+  const next = {
+    ...retained,
+    claude_add: { driver: "claudeAgent" },
+  };
+  const server = {
+    ...DEFAULT_SERVER_SETTINGS_VIEW,
+    supportsProviderInstanceChanges: true as const,
+  };
+
+  expect(
+    appSettingsPatchToServerSettingsPatch({ providerInstances: next }, server, existing),
+  ).toEqual({
+    providerInstanceChanges: {
+      codex_team: {
+        before: existing.codex_team,
+        after: { driver: "codex", displayName: "Renamed" },
+      },
+      claude_add: { before: null, after: { driver: "claudeAgent" } },
+      claude_remove: { before: existing.claude_remove, after: null },
+    },
+  });
+  expect(appSettingsPatchToServerSettingsPatch({ providerInstances: {} }, server)).toEqual({
+    providerInstances: {},
+  });
+  expect(
+    appSettingsPatchToServerSettingsPatch(
+      { providerInstances: next },
+      DEFAULT_SERVER_SETTINGS_VIEW,
+      existing,
+    ),
+  ).toEqual({ providerInstances: next });
+});
+
 describe("retired interface language preference", () => {
   it("ignores a stored language choice without resetting other settings", () => {
     for (const language of ["system", "en", "es", "zh-CN", "fr", 42, null, { code: "es" }]) {

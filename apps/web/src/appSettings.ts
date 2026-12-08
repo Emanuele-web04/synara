@@ -698,7 +698,7 @@ export function isGitTextGenerationSettingsDirty(
 }
 
 type Mutable<T> = { -readonly [Key in keyof T]: T[Key] };
-type MutableServerSettingsPatch = Mutable<ServerSettingsPatch>;
+type MutableServerUpdateSettingsInput = Mutable<ServerUpdateSettingsInput>;
 type MutableServerSettingsProvidersPatch = Mutable<NonNullable<ServerSettingsPatch["providers"]>>;
 
 export interface AppModelOption extends ProviderModelOption {
@@ -1850,10 +1850,11 @@ function pruneProviderPatchAgainstCurrentSettings(
 
 export function appSettingsPatchToServerSettingsPatch(
   patch: Partial<AppSettings>,
-  currentSettings?: Pick<ServerSettingsView, "providers">,
-): ServerSettingsPatch {
+  currentSettings?: Pick<ServerSettingsView, "providers" | "supportsProviderInstanceChanges">,
+  renderedProviderInstances?: ProviderInstanceConfigMap,
+): ServerUpdateSettingsInput {
   const providers: MutableServerSettingsProvidersPatch = {};
-  const serverPatch: MutableServerSettingsPatch = {};
+  const serverPatch: MutableServerUpdateSettingsInput = {};
 
   if (hasOwn(patch, "enableAssistantStreaming")) {
     serverPatch.enableAssistantStreaming = Boolean(patch.enableAssistantStreaming);
@@ -2075,8 +2076,26 @@ export function appSettingsPatchToServerSettingsPatch(
   if (Object.keys(providers).length > 0) {
     serverPatch.providers = providers;
   }
-  if (hasOwn(patch, "providerInstances") && patch.providerInstances !== undefined) {
-    serverPatch.providerInstances = patch.providerInstances;
+  const nextInstances = patch.providerInstances;
+  if (hasOwn(patch, "providerInstances") && nextInstances !== undefined) {
+    if (renderedProviderInstances && currentSettings?.supportsProviderInstanceChanges) {
+      const instanceIds = new Set([
+        ...Object.keys(renderedProviderInstances),
+        ...Object.keys(nextInstances),
+      ]);
+      const changes: Mutable<NonNullable<ServerUpdateSettingsInput["providerInstanceChanges"]>> =
+        {};
+      for (const id of instanceIds) {
+        const before = Object.hasOwn(renderedProviderInstances, id)
+          ? (renderedProviderInstances[id] ?? null)
+          : null;
+        const after = Object.hasOwn(nextInstances, id) ? (nextInstances[id] ?? null) : null;
+        if (!serverSettingValuesEqual(before, after)) changes[id] = { before, after };
+      }
+      if (Object.keys(changes).length > 0) serverPatch.providerInstanceChanges = changes;
+    } else {
+      serverPatch.providerInstances = nextInstances;
+    }
   }
   return serverPatch;
 }
@@ -3025,17 +3044,22 @@ export function useAppSettings() {
       };
     });
     await enqueueServerSettingsMutation(async () => {
-      const currentServerSettings =
+      let currentServerSettings =
         queryClient.getQueryData<ServerSettingsView>(serverQueryKeys.settings()) ??
         serverSettingsQuery.data;
-      const serverPatch = appSettingsPatchToServerSettingsPatch(patch, currentServerSettings);
-      if (isServerSettingsPatchEmpty(serverPatch)) {
-        return;
-      }
-
-      const api = ensureNativeApi();
       try {
-        const nextSettings = await api.server.updateSettings(serverPatch);
+        if (patch.providerInstances !== undefined && currentServerSettings === undefined) {
+          currentServerSettings = await ensureNativeApi().server.getSettings();
+        }
+        // The rendered settings are the basis for the edit. A newer cache entry
+        // may contain unrelated accounts that should never appear as deletions.
+        const serverPatch = appSettingsPatchToServerSettingsPatch(
+          patch,
+          currentServerSettings,
+          settings.providerInstances,
+        );
+        if (isServerSettingsPatchEmpty(serverPatch)) return;
+        const nextSettings = await ensureNativeApi().server.updateSettings(serverPatch);
         queryClient.setQueryData(serverQueryKeys.settings(), nextSettings);
         if (hasOwn(patch, "githubInboxIncludeUpstreams")) {
           // The repository set changed, so the inbox lists (and the review badge) are stale.

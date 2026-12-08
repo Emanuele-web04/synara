@@ -156,7 +156,7 @@ export function withoutNewThreadDefaultsOnlyChanges<E, R>(
 }
 
 export function toServerSettingsView(settings: ServerSettings): ServerSettingsView {
-  return redactServerSettingsForClient(settings);
+  return { ...redactServerSettingsForClient(settings), supportsProviderInstanceChanges: true };
 }
 
 export class ServerSettingsService extends ServiceMap.Service<
@@ -187,9 +187,14 @@ export class ServerSettingsService extends ServiceMap.Service<
         ) =>
           Effect.gen(function* () {
             const current = yield* Ref.get(currentSettingsRef);
-            const prepared = prepareLegacyProviderImport(
+            const effectivePatch = yield* prepareProviderInstanceChanges(
+              "<memory>",
               current,
               derivePatch?.(projectSettings(current)) ?? patch,
+            );
+            const prepared = prepareLegacyProviderImport(
+              current,
+              effectivePatch,
               yield* Ref.get(legacyProviderImports),
             );
             const next = yield* normalizeSettings("<memory>", current, prepared.patch);
@@ -504,21 +509,23 @@ function redactProviderEnvironmentVariable(
   };
 }
 
+function redactProviderInstanceForClient(instance: ProviderInstanceConfig): ProviderInstanceConfig {
+  return {
+    ...instance,
+    ...(instance.config !== undefined
+      ? { config: redactProviderInstanceConfig(instance.config) }
+      : {}),
+    ...(instance.environment
+      ? { environment: instance.environment.map(redactProviderEnvironmentVariable) }
+      : {}),
+  };
+}
+
 export function redactServerSettingsForClient(settings: ServerSettings): ServerSettings {
   const providerInstances = Object.fromEntries(
     Object.entries(settings.providerInstances).map(([instanceId, instance]) => [
       instanceId,
-      {
-        ...instance,
-        ...(instance.config !== undefined
-          ? { config: redactProviderInstanceConfig(instance.config) }
-          : {}),
-        ...(instance.environment
-          ? {
-              environment: instance.environment.map(redactProviderEnvironmentVariable),
-            }
-          : {}),
-      },
+      redactProviderInstanceForClient(instance),
     ]),
   );
   return { ...settings, providerInstances };
@@ -532,6 +539,40 @@ function toServerSettingsUpdateView(
   return input.legacyProviders !== undefined || input.legacyProviderInstances !== undefined
     ? { ...view, legacyProviderImportAcknowledged: true }
     : view;
+}
+
+function prepareProviderInstanceChanges(
+  settingsPath: string,
+  current: ServerSettings,
+  input: ServerUpdateSettingsInput,
+): Effect.Effect<ServerUpdateSettingsInput, ServerSettingsError> {
+  const { providerInstanceChanges, ...patch } = input;
+  if (providerInstanceChanges === undefined) return Effect.succeed(patch);
+  if (patch.providerInstances !== undefined || patch.legacyProviderInstances !== undefined) {
+    return Effect.fail(
+      new ServerSettingsError({
+        settingsPath,
+        detail: "Provider instance changes cannot be combined with replacement or import.",
+      }),
+    );
+  }
+
+  const providerInstances = { ...current.providerInstances };
+  for (const [id, { before, after }] of Object.entries(providerInstanceChanges)) {
+    const stored = Object.hasOwn(current.providerInstances, id)
+      ? current.providerInstances[id]
+      : undefined;
+    const instance = stored === undefined ? null : redactProviderInstanceForClient(stored);
+    if (isDeepStrictEqual(instance, after)) continue;
+    if (!isDeepStrictEqual(instance, before)) {
+      return Effect.fail(
+        new ServerSettingsError({ settingsPath, detail: `Provider instance '${id}' changed.` }),
+      );
+    }
+    if (after === null) delete providerInstances[id];
+    else providerInstances[id] = after;
+  }
+  return Effect.succeed({ ...patch, providerInstances });
 }
 
 function prepareLegacyProviderImport(
@@ -1331,9 +1372,14 @@ const makeServerSettings = Effect.gen(function* () {
           Effect.gen(function* () {
             const disk = yield* loadSettingsFromDisk(providerPasswordSnapshots);
             const current = disk.settings;
-            const { patch, imports } = prepareLegacyProviderImport(
+            const effectivePatch = yield* prepareProviderInstanceChanges(
+              settingsPath,
               current,
               derivePatch?.(projectSettings(current)) ?? initialPatch,
+            );
+            const { patch, imports } = prepareLegacyProviderImport(
+              current,
+              effectivePatch,
               disk.legacyProviderImports,
             );
             for (const provider of EXTERNAL_SERVER_PROVIDERS) {

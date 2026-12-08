@@ -710,6 +710,82 @@ describe("ServerSettingsService", () => {
     expect(settings.providerInstances.codex_work).toBeUndefined();
   });
 
+  it("commits account edits and explicit deletion without dropping accounts added by another client", async () => {
+    await runWithSettings(
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsService;
+        yield* service.start;
+        const mockEnvironment = [{ name: "EXAMPLE_TOKEN", value: "fixture", sensitive: true }];
+        const firstView = yield* service.updateSettingsView({
+          providerInstances: {
+            codex_team: { driver: "codex", displayName: "Team", environment: mockEnvironment },
+            claude_obsolete: { driver: "claudeAgent" },
+          },
+        });
+        expect(firstView.supportsProviderInstanceChanges).toBe(true);
+        const original = firstView.providerInstances.codex_team!;
+        expect(original.environment).toEqual([
+          { name: "EXAMPLE_TOKEN", value: "", sensitive: true, valueRedacted: true },
+        ]);
+        yield* service.updateSettingsView({
+          providerInstanceChanges: {
+            claude_new: { before: null, after: { driver: "claudeAgent", displayName: "New" } },
+          },
+        });
+        const rename = { ...original, displayName: "Renamed" };
+        const update = Schema.decodeUnknownSync(ServerUpdateSettingsInput)(
+          Schema.encodeSync(ServerUpdateSettingsInput)({
+            providerInstanceChanges: {
+              codex_team: { before: original, after: rename },
+              claude_obsolete: {
+                before: firstView.providerInstances.claude_obsolete!,
+                after: null,
+              },
+            },
+          }),
+        );
+        yield* service.updateSettingsView(update);
+        const current = yield* service.getSettingsView;
+        expect(current.providerInstances).toEqual({
+          codex_team: rename,
+          claude_new: { driver: "claudeAgent", displayName: "New" },
+        });
+        const runtime = yield* service.getSettings;
+        expect(runtime.providerInstances.codex_team?.environment).toEqual(mockEnvironment);
+      }),
+    );
+  });
+
+  it("rejects stale account changes before applying any of the request", async () => {
+    await runWithSettings(
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsService;
+        yield* service.start;
+        const original = { driver: "codex", displayName: "Original" };
+        yield* service.updateSettingsView({
+          providerInstances: { codex_team: original },
+        });
+        yield* service.updateSettingsView({
+          providerInstanceChanges: {
+            codex_team: { before: original, after: null },
+          },
+        });
+
+        const error = yield* Effect.flip(
+          service.updateSettingsView({
+            providerInstanceChanges: {
+              claude_new: { before: null, after: { driver: "claudeAgent" } },
+              codex_team: { before: original, after: { ...original, displayName: "Stale edit" } },
+            },
+          }),
+        );
+        expect(error.detail).toContain("codex_team");
+        const current = yield* service.getSettingsView;
+        expect(current.providerInstances).toEqual({});
+      }),
+    );
+  });
+
   it("redacts sensitive provider-instance environment and config values for clients", () => {
     const settings = redactServerSettingsForClient({
       ...DEFAULT_SERVER_SETTINGS,

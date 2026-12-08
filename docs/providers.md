@@ -27,6 +27,10 @@ A ready secondary account keeps the provider available when its default account 
 disabled. Implicit new-chat selection prefers a usable configured account from the
 selected provider. Explicit account picks and live sessions keep their exact account.
 
+When both clients and the server support account-level updates, edits to different
+accounts are stored independently. The server rejects a stale edit if the same
+account's settings have already changed.
+
 For Codex, the model picker's Speed menu offers Ultrafast when the selected account's
 Codex CLI catalog advertises it for that model. Availability depends on the account
 and its workspace permissions. [Codex speed modes](https://learn.chatgpt.com/docs/agent-configuration/speed#ultrafast-mode)

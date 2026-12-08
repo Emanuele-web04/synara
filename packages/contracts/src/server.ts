@@ -13,6 +13,7 @@ import { EditorId } from "./editor";
 import { ModelSelection, ProviderKind, ProviderStartOptions } from "./orchestration";
 import {
   ProviderDriverKind,
+  ProviderInstanceConfig,
   ProviderInstanceConfigMap,
   ProviderInstanceId,
 } from "./providerInstance";
@@ -761,6 +762,16 @@ export type ServerGetEnvironmentResult = typeof ServerGetEnvironmentResult.Type;
 
 export const ServerUpdateSettingsInput = Schema.Struct({
   ...ServerSettingsPatch.fields,
+  /** Update specific instances against the client-visible records used to edit them. */
+  providerInstanceChanges: Schema.optionalKey(
+    Schema.Record(
+      ProviderInstanceId,
+      Schema.Struct({
+        before: Schema.NullOr(ProviderInstanceConfig),
+        after: Schema.NullOr(ProviderInstanceConfig),
+      }),
+    ),
+  ),
   /** Import provider defaults and explicit instances from the owner's legacy browser settings. */
   legacyProviders: ServerSettingsPatch.fields.providers,
   legacyProviderInstances: Schema.optionalKey(ProviderInstanceConfigMap),

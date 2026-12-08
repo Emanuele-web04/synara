@@ -217,7 +217,10 @@ export const DEFAULT_SERVER_SETTINGS: ServerSettings = Schema.decodeSync(ServerS
 
 // Public settings are structurally separate so the RPC contract can remain an
 // explicitly redacted boundary if server-only settings gain more fields later.
-export const ServerSettingsView = ServerSettings;
+export const ServerSettingsView = Schema.Struct({
+  ...ServerSettings.fields,
+  supportsProviderInstanceChanges: Schema.optionalKey(Schema.Literal(true)),
+});
 export type ServerSettingsView = typeof ServerSettingsView.Type;
 
 export const DEFAULT_SERVER_SETTINGS_VIEW: ServerSettingsView = Schema.decodeSync(
