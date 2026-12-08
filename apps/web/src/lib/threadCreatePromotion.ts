@@ -1,7 +1,7 @@
 // FILE: threadCreatePromotion.ts
 // Purpose: Makes draft-to-server thread promotion idempotent across racing UI callers.
 // Layer: Web orchestration helper
-// Exports: promoteThreadCreate, isDuplicateThreadCreateError
+// Exports: promoteThreadCreate, readPendingThreadCreate
 
 import type { ClientOrchestrationCommand, NativeApi, ThreadId } from "@synara/contracts";
 import { markPromotedDraftThreads } from "../composerDraftStore";
@@ -18,6 +18,12 @@ interface PromoteThreadCreateOptions {
 }
 
 const inFlightThreadCreateById = new Map<ThreadId, Promise<PromoteThreadCreateResult>>();
+
+export function readPendingThreadCreate(
+  threadId: ThreadId,
+): Promise<PromoteThreadCreateResult> | undefined {
+  return inFlightThreadCreateById.get(threadId);
+}
 
 function isDuplicateThreadCreateError(error: unknown, threadId: ThreadId): boolean {
   const message =
