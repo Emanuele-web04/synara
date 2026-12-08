@@ -6,7 +6,7 @@ import { letterIndex, letterKeyHandler, letterKeysFor } from "./cardKeys";
 const plain = { metaKey: false, ctrlKey: false, altKey: false, shiftKey: false };
 
 // The handler asks the shared editable-target check, which reads the DOM element classes.
-class FakeElement {}
+class FakeElement extends EventTarget {}
 beforeEach(() => {
   vi.stubGlobal("Element", FakeElement);
   vi.stubGlobal("HTMLElement", FakeElement);

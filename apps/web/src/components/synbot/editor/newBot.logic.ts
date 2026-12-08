@@ -19,6 +19,9 @@ interface ProviderStatusLike {
   readonly available: boolean;
 }
 
+/** The provider kind a status is for (an instance's driver, else its provider). */
+const kindOf = (status: ProviderStatusLike) => status.driver ?? status.provider;
+
 /**
  * The providers a bot can run on: available on this Synara and not hidden, in the user's order.
  * `include` joins the list whatever its status (the engine a bot already runs on).
@@ -32,7 +35,7 @@ export function availableBotProviders(input: {
   const hidden = new Set(input.hiddenProviders);
   const available = new Set<ProviderKind>();
   for (const status of input.statuses) {
-    const kind = status.driver ?? status.provider;
+    const kind = kindOf(status);
     if (!isProviderKind(kind) || hidden.has(kind) || !status.available) continue;
     available.add(kind);
   }
@@ -56,7 +59,6 @@ export function newBotEngineProvider(input: {
   readonly hasDefaultModel: (provider: ProviderKind) => boolean;
 }): ProviderKind {
   const hidden = new Set(input.hiddenProviders);
-  const kindOf = (status: (typeof input.statuses)[number]) => status.driver ?? status.provider;
   const preferred = input.statuses.filter((status) => kindOf(status) === input.preferred);
   if (
     preferred.length === 0 ||
