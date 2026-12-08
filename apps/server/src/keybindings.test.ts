@@ -146,6 +146,26 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
     }),
   );
 
+  it.effect("splits mod+s between the sidebar and the code editor", () =>
+    Effect.sync(() => {
+      const modSRules = DEFAULT_KEYBINDINGS.filter((rule) => rule.key === "mod+s");
+      assert.deepEqual(
+        modSRules.map((rule) => [rule.command, rule.when] as const),
+        [
+          ["sidebar.toggle", "!editorFocus && (!terminalFocus || isMac)"],
+          ["editor.file.save", "editorFocus"],
+        ],
+      );
+      // Mod+B keeps toggling the sidebar for anyone who never presses Mod+S.
+      assert.deepEqual(
+        DEFAULT_KEYBINDINGS.filter((rule) => rule.command === "sidebar.toggle").map(
+          (rule) => rule.key,
+        ),
+        ["mod+b", "mod+s"],
+      );
+    }),
+  );
+
   it.effect("encodes resolved plus-key shortcuts", () =>
     Effect.gen(function* () {
       const encoded = yield* Schema.encodeEffect(ResolvedKeybindingFromConfig)({

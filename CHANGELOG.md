@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **⌘S toggles the sidebar.** On Windows and Linux the chord is Ctrl+S. While the in-app code editor has focus it still saves the file, a focused terminal on Windows and Linux keeps Ctrl+S for the shell, and ⌘B toggles the sidebar everywhere.
+
 ## 1.8.1 — 2026-12-07
 
 **Restores desktop update checks and adds chat handoff between paired computers.**

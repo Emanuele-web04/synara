@@ -9,7 +9,7 @@ import {
 } from "@synara/contracts";
 
 import { resolveDesktopMenuShortcuts } from "./useDesktopMenuShortcuts";
-import { resolveShortcutCommand } from "~/keybindings";
+import { DEFAULT_SHORTCUT_FALLBACKS, resolveShortcutCommand } from "~/keybindings";
 
 const MAC = "MacIntel";
 const terminalFocus: KeybindingWhenNode = { type: "identifier", name: "terminalFocus" };
@@ -48,6 +48,41 @@ describe("resolveDesktopMenuShortcuts", () => {
       "sidebar.toggle": null,
       "browser.toggle": null,
     });
+  });
+
+  it("reports no accelerator for the shipped sidebar bindings", () => {
+    // End to end from the web side: the defaults the renderer actually ships produce a
+    // null report, which is what leaves the desktop Toggle Sidebar item accelerator-free.
+    expect(
+      resolveDesktopMenuShortcuts(DEFAULT_SHORTCUT_FALLBACKS, MAC)["sidebar.toggle"],
+    ).toBeNull();
+    expect(
+      resolveDesktopMenuShortcuts(DEFAULT_SHORTCUT_FALLBACKS, "Linux")["sidebar.toggle"],
+    ).toBeNull();
+  });
+
+  it("never hands the save chord to the native menu", () => {
+    // Mod+S toggles the sidebar outside the editor, but the editor keeps it as save.
+    // A native accelerator runs regardless of focus, so it must stay in the renderer.
+    const editorFocus: KeybindingWhenNode = { type: "identifier", name: "editorFocus" };
+    const keybindings = [
+      rule("sidebar.toggle", mod("b"), notTerminalFocus),
+      rule("sidebar.toggle", mod("s"), {
+        type: "and",
+        left: { type: "not", node: editorFocus },
+        right: {
+          type: "or",
+          left: notTerminalFocus,
+          right: { type: "identifier", name: "isMac" },
+        },
+      }),
+      rule("editor.file.save", mod("s"), editorFocus),
+      rule("terminal.new", mod("t"), terminalFocus),
+      rule("browser.toggle", mod("b", { shiftKey: true }), notTerminalFocus),
+    ];
+
+    expect(resolveDesktopMenuShortcuts(keybindings, MAC)["sidebar.toggle"]).toBeNull();
+    expect(resolveDesktopMenuShortcuts(keybindings, "Linux")["sidebar.toggle"]).toBeNull();
   });
 
   it("follows a rebinding", () => {

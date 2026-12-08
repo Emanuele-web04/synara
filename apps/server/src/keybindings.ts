@@ -247,7 +247,13 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "meta+ctrl+p", command: "git.commitAndPush", when: "!terminalFocus && isMac" },
   { key: "ctrl+alt+p", command: "git.commitAndPush", when: "!terminalFocus && !isMac" },
   { key: "mod+o", command: "editor.openFavorite" },
-  { key: "mod+s", command: "editor.file.save", when: "!terminalFocus" },
+  // Mod+S is the sidebar toggle everywhere except inside the in-app code editor, where it
+  // saves the focused file, and inside a terminal on Windows/Linux, where the chord is
+  // Ctrl+S — real shell input (XOFF, a pager, an editor running in the PTY). macOS keeps
+  // the `|| isMac` escape hatch used by the other Cmd chords: xterm never forwards a
+  // Cmd-chord to the PTY, so Cmd+S would do nothing there. Editor focus wins over both.
+  { key: "mod+s", command: "sidebar.toggle", when: "!editorFocus && (!terminalFocus || isMac)" },
+  { key: "mod+s", command: "editor.file.save", when: "editorFocus" },
   // In-app code editor. The editor only runs these while it has focus; the guard keeps
   // F-keys flowing to terminal programs. Go to symbol, Go to line and Show problems ship
   // unassigned: their usual chords (Mod+Shift+O / Mod+G / Mod+Shift+M) already add a

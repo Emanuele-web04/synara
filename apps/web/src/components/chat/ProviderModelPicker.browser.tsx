@@ -6,7 +6,7 @@ import {
 } from "@synara/contracts";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import {
@@ -1013,6 +1013,248 @@ describe("ProviderModelPicker", () => {
       await expect.element(page.getByText("Unavailable")).not.toBeInTheDocument();
     } finally {
       await mounted.cleanup();
+    }
+  });
+});
+
+// Every way out of the open panel: picking a row, picking the row that is already
+// selected, clicking away, Escape, arrow keys, and an in-app navigation. A panel that
+// survives any of them leaves the composer blocked behind a popup the user cannot close.
+describe("ProviderModelPicker dismissal", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+    localStorage.clear();
+  });
+
+  function openMenuPopups(): Element[] {
+    return Array.from(document.querySelectorAll('[data-slot="menu-popup"]'));
+  }
+
+  function triggerButton(): HTMLElement {
+    const trigger = document.querySelector<HTMLElement>('[data-slot="menu-trigger"]');
+    if (!trigger) throw new Error("picker trigger is missing");
+    return trigger;
+  }
+
+  it("closes after picking another model", async () => {
+    const mounted = await mountPicker({
+      provider: "claudeAgent",
+      model: "claude-opus-4-6",
+      lockedProvider: "claudeAgent",
+    });
+
+    try {
+      await page.getByRole("button").click();
+      await vi.waitFor(() => expect(openMenuPopups()).toHaveLength(1));
+      await page.getByRole("menuitemradio", { name: "Claude Sonnet 4.6" }).click();
+
+      await vi.waitFor(() => expect(openMenuPopups()).toHaveLength(0));
+      expect(mounted.onProviderModelChange).toHaveBeenCalledWith(
+        "claudeAgent",
+        "claude-sonnet-4-6",
+        "claudeAgent",
+      );
+    } finally {
+      await mounted.cleanup();
+    }
+  });
+
+  it("closes when the model already in use is picked again", async () => {
+    const mounted = await mountPicker({
+      provider: "claudeAgent",
+      model: "claude-opus-4-6",
+      lockedProvider: "claudeAgent",
+    });
+
+    try {
+      await page.getByRole("button").click();
+      await vi.waitFor(() => expect(openMenuPopups()).toHaveLength(1));
+      await page.getByRole("menuitemradio", { name: "Claude Opus 4.6" }).click();
+
+      await vi.waitFor(() => expect(openMenuPopups()).toHaveLength(0));
+    } finally {
+      await mounted.cleanup();
+    }
+  });
+
+  it("closes when the account already in use is picked again", async () => {
+    const mounted = await mountPicker({
+      provider: "codex",
+      model: "gpt-5-codex",
+      lockedProvider: "codex",
+      selectedProviderInstanceId: "codex",
+      providerInstances: [
+        {
+          instanceId: "codex",
+          provider: "codex",
+          label: "Personal",
+          enabled: true,
+          isDefault: true,
+        },
+        {
+          instanceId: "codex_work",
+          provider: "codex",
+          label: "Work",
+          enabled: true,
+          isDefault: false,
+        },
+      ],
+      providers: [
+        providerStatus("codex"),
+        providerStatus("codex", { instanceId: "codex_work", displayName: "Work" }),
+      ],
+    });
+
+    try {
+      await page.getByRole("button").click();
+      await vi.waitFor(() => expect(openMenuPopups()).toHaveLength(1));
+      await page.getByRole("menuitemradio", { name: "Personal" }).click();
+
+      await vi.waitFor(() => expect(openMenuPopups()).toHaveLength(0));
+    } finally {
+      await mounted.cleanup();
+    }
+  });
+
+  it("closes on Escape and returns focus to the trigger", async () => {
+    const mounted = await mountPicker({
+      provider: "claudeAgent",
+      model: "claude-opus-4-6",
+      lockedProvider: "claudeAgent",
+    });
+
+    try {
+      await page.getByRole("button").click();
+      await vi.waitFor(() => expect(openMenuPopups()).toHaveLength(1));
+
+      await userEvent.keyboard("{Escape}");
+
+      await vi.waitFor(() => expect(openMenuPopups()).toHaveLength(0));
+      await vi.waitFor(() => expect(document.activeElement).toBe(triggerButton()));
+      expect(triggerButton().getAttribute("aria-expanded")).toBe("false");
+    } finally {
+      await mounted.cleanup();
+    }
+  });
+
+  it("closes after an arrow-key selection", async () => {
+    const mounted = await mountPicker({
+      provider: "claudeAgent",
+      model: "claude-opus-4-6",
+      lockedProvider: "claudeAgent",
+    });
+
+    try {
+      await page.getByRole("button").click();
+      await vi.waitFor(() => expect(openMenuPopups()).toHaveLength(1));
+
+      await userEvent.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+
+      await vi.waitFor(() =>
+        expect(mounted.onProviderModelChange).toHaveBeenCalledWith(
+          "claudeAgent",
+          "claude-sonnet-4-6",
+          "claudeAgent",
+        ),
+      );
+      await vi.waitFor(() => expect(openMenuPopups()).toHaveLength(0));
+      await vi.waitFor(() => expect(document.activeElement).toBe(triggerButton()));
+    } finally {
+      await mounted.cleanup();
+    }
+  });
+
+  it("closes when the user clicks outside the panel", async () => {
+    const mounted = await mountPicker({
+      provider: "claudeAgent",
+      model: "claude-opus-4-6",
+      lockedProvider: "claudeAgent",
+    });
+
+    try {
+      await page.getByRole("button").click();
+      await vi.waitFor(() => expect(openMenuPopups()).toHaveLength(1));
+
+      document.body.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, cancelable: true }),
+      );
+
+      await vi.waitFor(() => expect(openMenuPopups()).toHaveLength(0));
+      expect(mounted.onProviderModelChange).not.toHaveBeenCalled();
+    } finally {
+      await mounted.cleanup();
+    }
+  });
+
+  it("closes when the app navigates while it is open", async () => {
+    const mounted = await mountPicker({
+      provider: "claudeAgent",
+      model: "claude-opus-4-6",
+      lockedProvider: "claudeAgent",
+    });
+    const pushSpy = vi.spyOn(appHistory, "push").mockImplementation(() => undefined);
+
+    try {
+      await page.getByRole("button").click();
+      await vi.waitFor(() => expect(openMenuPopups()).toHaveLength(1));
+      pushSpy.mockRestore();
+
+      appHistory.push("/settings");
+
+      await vi.waitFor(() => expect(openMenuPopups()).toHaveLength(0));
+    } finally {
+      pushSpy.mockRestore();
+      await mounted.cleanup();
+    }
+  });
+
+  it("closes before opening provider settings from its own row", async () => {
+    const mounted = await mountPicker({
+      provider: "codex",
+      model: "gpt-5-codex",
+      lockedProvider: null,
+      providers: [providerStatus("codex")],
+    });
+    const pushSpy = vi.spyOn(appHistory, "push").mockImplementation(() => undefined);
+
+    try {
+      await page.getByRole("button").click();
+      await vi.waitFor(() => expect(openMenuPopups()).toHaveLength(1));
+      await page.getByRole("menuitem", { name: "Add Providers" }).click();
+
+      await vi.waitFor(() => expect(openMenuPopups()).toHaveLength(0));
+      expect(pushSpy).toHaveBeenCalledWith("/settings?section=providers");
+    } finally {
+      pushSpy.mockRestore();
+      await mounted.cleanup();
+    }
+  });
+
+  it("closes when the picker becomes disabled while open", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const picker = (disabled: boolean) => (
+      <ProviderModelPicker
+        provider="claudeAgent"
+        model="claude-opus-4-6"
+        lockedProvider="claudeAgent"
+        modelOptionsByProvider={MODEL_OPTIONS_BY_PROVIDER}
+        onProviderModelChange={vi.fn()}
+        disabled={disabled}
+      />
+    );
+
+    const screen = await render(picker(false), { container: host });
+    try {
+      await page.getByRole("button").click();
+      await vi.waitFor(() => expect(openMenuPopups()).toHaveLength(1));
+
+      await screen.rerender(picker(true));
+
+      await vi.waitFor(() => expect(openMenuPopups()).toHaveLength(0));
+    } finally {
+      await screen.unmount();
+      host.remove();
     }
   });
 });
