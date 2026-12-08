@@ -606,10 +606,10 @@ interface ShellSnapshotMemoEntry {
   readonly snapshot: OrchestrationShellSnapshot;
 }
 
-// Length-prefixed so no value can be mistaken for a separator, ordered so the digest is
-// deterministic, and per row so a change to any field of any row changes the key.
+// Length-prefixed values keep delimiters unambiguous. A null marker keeps an
+// absent value distinct from an empty one.
 const shellDigestField = (column: string) =>
-  `LENGTH(COALESCE(${column}, '')) || ':' || COALESCE(${column}, '')`;
+  `CASE WHEN ${column} IS NULL THEN '-' ELSE LENGTH(${column}) || ':' || ${column} END`;
 
 /**
  * The session memo dimension digests the **whole** `projection_thread_sessions` row, not
@@ -626,15 +626,21 @@ const shellSessionDigest = (columns: ReadonlyArray<string>) => `COALESCE((
 
 const shellLinkDigest = `COALESCE((
   SELECT group_concat(
-    LENGTH(thread_id) || ':' || thread_id
-    || '|' || LENGTH(COALESCE(pull_requests_json, '')) || ':' || COALESCE(pull_requests_json, '')
-    || '|' || LENGTH(COALESCE(last_known_pr_json, '')) || ':' || COALESCE(last_known_pr_json, ''),
+    ${shellDigestField("thread_id")}
+    || '|' || ${shellDigestField("pull_requests_json")}
+    || '|' || ${shellDigestField("last_known_pr_json")},
     ';'
   )
   FROM (SELECT thread_id, pull_requests_json, last_known_pr_json
         FROM projection_threads
         WHERE pull_requests_json IS NOT NULL OR last_known_pr_json IS NOT NULL
         ORDER BY thread_id)
+), '')`;
+
+const shellImportDigest = `COALESCE((
+  SELECT group_concat(${shellDigestField("thread_id")}, ';')
+  FROM (SELECT DISTINCT thread_id FROM project_import_origins
+        WHERE status = 'completed' ORDER BY thread_id)
 ), '')`;
 
 /**
@@ -656,7 +662,7 @@ export function buildShellSnapshotRevisionSql(options: {
       || ';' || (SELECT COUNT(*) || ':' || COALESCE(MAX(updated_at), '') FROM projection_projects)
       || ';' || (SELECT COUNT(*) || ':' || COALESCE(MAX(updated_at), '') FROM projection_threads)
       || ';' || ${shellLinkDigest}
-      || ';' || (SELECT COUNT(*) FROM project_import_origins WHERE status = 'completed')
+      || ';' || ${shellImportDigest}
       || ';' || ${shellSessionDigest(options.sessionColumns)}
       || ';' || (SELECT COUNT(*) || ':' || COALESCE(MAX(requested_at), '')
                  || ':' || COALESCE(MAX(completed_at), '') FROM projection_turns)
@@ -3945,14 +3951,12 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
   //   today), and the privileged-link columns, which a backfill rewrites without
   //   touching updated_at. An aggregate cannot see a clamp behind the leader or
   //   an equal-length rewrite, so neither dimension is an aggregate. Project
-  //   import provenance (project_import_origins.status, which the payload's
-  //   `isProjectImport` decodes) only ever flips toward 'completed', so the
-  //   completed count is exact for it;
+  //   import provenance changes independently. Digest the completed thread IDs
+  //   because replacing an origin and completing another can keep the same count.
   // - the server settings revision, because stored model selections are decoded
   //   against current settings.
-  // A hit is impossible while any of those differ, and an assembled snapshot is
-  // retained only when the revision and the settings revision were unchanged
-  // across the read, so an entry always corresponds to the key it is kept under.
+  // Retain an assembled snapshot only when both revisions stay the same across
+  // the read, so the memo entry corresponds to the key it is kept under.
   const shellSnapshotMemoRef = yield* Ref.make<ShellSnapshotMemoEntry | null>(null);
 
   // Read once: the digest covers whatever columns this database's session table has, so a

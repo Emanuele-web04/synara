@@ -175,14 +175,19 @@ it.layer(
         VALUES ('memo-session-field', 'running', 'codex', 'full-access', ${now}, NULL, ${now})`;
       yield* setProjectionFence(4);
 
-      const before = yield* query.getShellSnapshot();
-      assert.isNull(before.threads[0]?.session?.lastError ?? null);
+      const first = yield* query.getShellSnapshot();
+      assert.isNull(first.threads[0]?.session?.lastError ?? null);
+
+      yield* sql`UPDATE projection_thread_sessions SET last_error = ''
+        WHERE thread_id = 'memo-session-field'`;
+      const invalid = yield* query.getShellSnapshot().pipe(Effect.flip);
+      assert.equal(invalid._tag, "PersistenceDecodeError");
 
       // No cursor, no timestamp, no activity column: the digest has to cover the row.
       yield* sql`UPDATE projection_thread_sessions SET last_error = 'provider crashed'
         WHERE thread_id = 'memo-session-field'`;
       const after = yield* query.getShellSnapshot();
-      assert.notStrictEqual(after, before);
+      assert.notStrictEqual(after, first);
       assert.equal(after.threads[0]?.session?.lastError, "provider crashed");
     }),
   );
@@ -229,6 +234,39 @@ it.layer(
       const after = yield* query.getShellSnapshot();
       assert.notStrictEqual(after, before);
       assert.isTrue(after.threads[0]?.isProjectImport ?? false);
+    }),
+  );
+
+  it.effect("rebuilds when import provenance changes threads without changing count", () =>
+    Effect.gen(function* () {
+      const query = yield* ProjectionSnapshotQuery;
+      const sql = yield* SqlClient.SqlClient;
+      yield* clearShell;
+      yield* seedThread("memo-import-old");
+      yield* seedThread("memo-import-new");
+      yield* sql`INSERT INTO project_import_origins
+        (source_key, provider, source_home, external_id, project_id, thread_id, status, created_at)
+        VALUES ('memo-import-old', 'codex', '/tmp/codex', 'memo-import-old', 'memo-project',
+          'memo-import-old', 'completed', ${now}),
+          ('memo-import-new', 'codex', '/tmp/codex', 'memo-import-new', 'memo-project',
+          'memo-import-new', 'pending', ${now})`;
+      yield* setProjectionFence(4);
+
+      const before = yield* query.getShellSnapshot();
+      assert.deepEqual(
+        before.threads.filter((thread) => thread.isProjectImport).map((thread) => thread.id),
+        ["memo-import-old"],
+      );
+
+      yield* sql`UPDATE project_import_origins
+        SET status = CASE WHEN thread_id = 'memo-import-new' THEN 'completed' ELSE 'pending' END`;
+
+      const after = yield* query.getShellSnapshot();
+      assert.notStrictEqual(after, before);
+      assert.deepEqual(
+        after.threads.filter((thread) => thread.isProjectImport).map((thread) => thread.id),
+        ["memo-import-new"],
+      );
     }),
   );
 
