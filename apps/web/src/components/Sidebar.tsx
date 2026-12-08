@@ -45,6 +45,7 @@ import {
   ArchiveIcon,
   BookIcon,
   BotIcon,
+  BugReportIcon,
   CircleQuestionIcon,
   ClockIcon,
   CodeReviewIcon,
@@ -1860,6 +1861,7 @@ export default function Sidebar() {
   // Match the dialog's previous panel-local lifetime when leaving Automations.
   if (!isOnAutomations && automationCreateOpen) setAutomationCreateOpen(false);
   const openFeedbackDialog = useFeedbackDialogStore((state) => state.openDialog);
+  const openBugReport = useFeedbackDialogStore((state) => state.openBugReport);
   const [searchPaletteMode, setSearchPaletteMode] = useState<SidebarSearchPaletteMode>("search");
   const projectAdditionLockRef = useRef(false);
   const [renameDialogThreadId, setRenameDialogThreadId] = useState<ThreadId | null>(null);
@@ -8462,6 +8464,15 @@ export default function Sidebar() {
           onOpenUsageSettings={() => {
             void navigate({ to: "/settings", search: { section: "usage", computer: "local" } });
           }}
+        />
+        <SidebarIconButton
+          icon={BugReportIcon}
+          iconClassName={APP_RAIL_GLYPH_CLASS_NAME}
+          className={appRailButtonClassName(false)}
+          label={t("workspace:reportABug")}
+          tooltip={t("workspace:reportABug")}
+          tooltipSide="right"
+          onClick={openBugReport}
         />
         <SidebarHelpMenu inRail {...sidebarHelpMenuProps} />
         {showDesktopUpdateButton && desktopUpdateState ? (
