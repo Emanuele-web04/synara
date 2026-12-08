@@ -2795,6 +2795,8 @@ export const ThreadTurnStartRequestedPayload = Schema.Struct({
     Schema.withDecodingDefault(() => DEFAULT_PROVIDER_INTERACTION_MODE),
   ),
   sourceProposedPlan: Schema.optional(SourceProposedPlanReference),
+  // Server clock for startup/reconciliation, independent of the command's intent time.
+  observedAt: Schema.optional(IsoDateTime),
   createdAt: IsoDateTime,
 });
 

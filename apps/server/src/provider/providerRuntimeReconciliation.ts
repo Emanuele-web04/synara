@@ -8,6 +8,7 @@
  * @module providerRuntimeReconciliation
  */
 import {
+  ProviderInstanceId,
   TurnId,
   type OrchestrationSession,
   type OrchestrationThreadShell,
@@ -41,6 +42,24 @@ export const RUNTIME_RECONCILIATION_MAX_TURN_AGE_MS = 45 * 60_000;
 export const RUNTIME_RECONCILIATION_MAX_STALLED_START_AGE_MS = 10 * 60_000;
 
 export type ProviderRuntimeReconciliationPlan =
+  | {
+      readonly action: "restore-missing-running-binding";
+      readonly threadId: ThreadId;
+      readonly provider: ProviderRuntimeBinding["provider"];
+      readonly providerInstanceId: ProviderInstanceId;
+      readonly projectedTurnId: TurnId;
+      readonly runtimeTurnId: TurnId;
+      readonly reason: string;
+    }
+  | {
+      readonly action: "restore-running-binding";
+      readonly threadId: ThreadId;
+      readonly provider: ProviderRuntimeBinding["provider"];
+      readonly projectedTurnId: TurnId;
+      readonly runtimeTurnId: TurnId;
+      readonly lifecycleGeneration: string;
+      readonly reason: string;
+    }
   | {
       readonly action: "align-running-turn";
       readonly threadId: ThreadId;
@@ -245,11 +264,6 @@ export function planProviderRuntimeReconciliation(input: {
     const abandonedDetail = ` Nothing has progressed on this thread for over ${Math.round(maxTurnAgeMs / 60_000)} minutes.${detail}`;
     const stalledStartDetail = ` The provider start has been stranded with no turn for over ${Math.round(maxStalledStartAgeMs / 60_000)} minutes.${detail}`;
 
-    // Native child threads share a parent session and intentionally have no
-    // directory binding of their own; their parent's terminal events settle
-    // them. Only step in once the turn is abandoned outright.
-    if (!binding && !abandoned) continue;
-
     const projectedTurnId = projectedInFlightTurnId(thread);
     const liveTurnId = turnIdOrNull(liveSession?.activeTurnId);
 
@@ -269,8 +283,48 @@ export function planProviderRuntimeReconciliation(input: {
         thread.latestTurn?.turnId === liveTurnId &&
         thread.latestTurn.state === "running" &&
         thread.latestTurn.completedAt === null
-      )
+      ) {
+        const liveInstanceId = liveSession.providerInstanceId ?? liveSession.provider;
+        const sameProviderRoute =
+          thread.session.providerName === liveSession.provider &&
+          (thread.session.providerInstanceId ?? thread.session.providerName) === liveInstanceId;
+        if (
+          binding === undefined &&
+          sameProviderRoute &&
+          thread.creationSource !== "provider_native" &&
+          !thread.id.startsWith("subagent:")
+        ) {
+          plans.push({
+            action: "restore-missing-running-binding",
+            threadId: thread.id,
+            provider: liveSession.provider,
+            providerInstanceId: ProviderInstanceId.makeUnsafe(liveInstanceId),
+            projectedTurnId,
+            runtimeTurnId: liveTurnId,
+            reason: "The live turn has lost its durable provider binding.",
+          });
+        }
+        if (
+          binding?.status === "running" &&
+          binding.lifecycleGeneration !== undefined &&
+          binding.provider === liveSession.provider &&
+          binding.providerInstanceId === liveInstanceId &&
+          sameProviderRoute &&
+          bindingActiveTurnId(binding) === null
+        ) {
+          plans.push({
+            action: "restore-running-binding",
+            threadId: thread.id,
+            provider,
+            projectedTurnId,
+            runtimeTurnId: liveTurnId,
+            lifecycleGeneration: binding.lifecycleGeneration,
+            reason: "The active turn is missing from its current provider binding.",
+          });
+        }
         continue;
+      }
+      if (!binding && !abandoned) continue;
       plans.push({
         action: "align-running-turn",
         threadId: thread.id,
@@ -283,6 +337,10 @@ export function planProviderRuntimeReconciliation(input: {
       });
       continue;
     }
+
+    // Native child threads share a parent session and intentionally have no
+    // directory binding of their own. Their parent normally settles them.
+    if (!binding && !abandoned) continue;
 
     // Every plan below settles the projection on the absence of runtime
     // evidence. A pump that is not healthy means this planner is blind: a

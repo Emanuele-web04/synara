@@ -127,6 +127,10 @@ export interface ProviderServiceShape {
   readonly cancelClaudeCompactionDiscovery?: (
     threadId: ThreadId,
   ) => Effect.Effect<void, ProviderServiceError>;
+  readonly requiresModelSelectionRestart?: (
+    threadId: ThreadId,
+    modelSelection: ModelSelection,
+  ) => Effect.Effect<boolean | undefined, ProviderServiceError>;
   readonly getClaudeCacheObservation?: (
     threadId: ThreadId,
   ) => Effect.Effect<ClaudeCacheObservation | undefined, ProviderServiceError>;
@@ -268,6 +272,21 @@ export interface ProviderServiceShape {
   readonly stopSession: (
     input: ProviderStopSessionInput,
   ) => Effect.Effect<void, ProviderServiceError>;
+
+  /** Restore a missing active turn on its existing live routing binding. */
+  readonly restoreRunningBinding?: (input: {
+    readonly threadId: ThreadId;
+    readonly expectedTurnId: TurnId;
+    readonly expectedLifecycleGeneration: string;
+  }) => Effect.Effect<void, ProviderServiceError>;
+
+  /** Recover a vanished row only from already committed metadata for the exact live owner. */
+  readonly restoreMissingRunningBinding?: (input: {
+    readonly threadId: ThreadId;
+    readonly provider: ProviderSession["provider"];
+    readonly providerInstanceId: ProviderInstanceId;
+    readonly expectedTurnId: TurnId;
+  }) => Effect.Effect<void, ProviderServiceError>;
 
   /**
    * Stop only the live adapter process/session while preserving the persisted

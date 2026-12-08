@@ -1822,6 +1822,18 @@ claude-sonnet-4-6\tClaude Sonnet 4.6 (Thinking)
     ]);
   });
 
+  it("keeps Antigravity effort fallbacks when a saved or discovered preference is blank", () => {
+    expect(
+      resolveAntigravityCliModelLabel("Gemini 3.5 Flash", { reasoningEffort: " " }, "High"),
+    ).toBe("Gemini 3.5 Flash (High)");
+    expect(resolveAntigravityCliModelLabel("Gemini 3.5 Flash", undefined, " ")).toBe(
+      "Gemini 3.5 Flash (Medium)",
+    );
+    expect(resolveAntigravityCliModelLabel("Orchestrator", { reasoningEffort: " " }, "High")).toBe(
+      "Orchestrator",
+    );
+  });
+
   it("rebuilds the exact CLI model label only at dispatch and accepts bullet-prefixed output", () => {
     expect(parseAntigravityCliModelLabel("Gemini 3.5 Flash (High)")).toEqual({
       model: "Gemini 3.5 Flash",

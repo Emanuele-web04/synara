@@ -920,11 +920,25 @@ export const makeAgentGateway = Effect.gen(function* () {
               ) {
                 return yield* Effect.fail(error);
               }
-              // An identical send may have committed after our snapshot read. Reuse
-              // its durable time; the engine still validates the full command identity.
+              // A receipt names the last event (the interrupt for a queued
+              // steer). Use the persisted request's time for fingerprint replay.
+              const [accepted] = yield* eventStore.readThreadEvents({
+                threadId: target.id,
+                throughSequenceInclusive: receipt.value.resultSequence,
+                limit: 1,
+                eventTypes: ["thread.turn-start-requested", "thread.turn-queued"],
+              });
+              if (
+                (accepted?.type !== "thread.turn-start-requested" &&
+                  accepted?.type !== "thread.turn-queued") ||
+                accepted.commandId !== followupCommandId ||
+                accepted.payload.messageId !== messageId
+              ) {
+                return yield* Effect.fail(error);
+              }
               return yield* orchestrationEngine.dispatch({
                 ...command,
-                createdAt: receipt.value.acceptedAt,
+                createdAt: accepted.payload.createdAt,
               });
             }),
           ),

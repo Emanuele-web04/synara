@@ -2646,7 +2646,7 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         }),
         causationEventId: userMessageEvent.eventId,
         type: shouldQueue ? "thread.turn-queued" : "thread.turn-start-requested",
-        payload: turnRequestPayload,
+        payload: shouldQueue ? turnRequestPayload : { ...turnRequestPayload, observedAt: nowIso() },
       };
       if (shouldQueue && dispatchMode === "steer" && targetThread.claudeCacheReview == null) {
         return [
@@ -2879,6 +2879,7 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
           ...(command.sourceProposedPlan !== undefined
             ? { sourceProposedPlan: command.sourceProposedPlan }
             : {}),
+          observedAt: nowIso(),
           createdAt: command.createdAt,
         },
       };

@@ -11,6 +11,7 @@ import type { CodexImportSource } from "../codexImportRollout";
 import type {
   ApprovalRequestId,
   ClaudeCacheObservation,
+  ModelSelection,
   ProviderComposerCapabilities,
   ProviderApprovalDecision,
   ProviderForkThreadInput,
@@ -381,6 +382,12 @@ export interface ProviderAdapterShape<TError> {
 
   /** Cancel active local compaction preparation before prompt dispatch. */
   readonly cancelClaudeCompactionDiscovery?: (threadId: ThreadId) => Effect.Effect<void>;
+
+  /** Determine whether the current provider runtime can apply a selection in session. */
+  readonly requiresModelSelectionRestart?: (
+    threadId: ThreadId,
+    modelSelection: ModelSelection,
+  ) => Effect.Effect<boolean, TError>;
 
   /** Read bounded native/local cache evidence without delivering a model prompt. */
   readonly getClaudeCacheObservation?: (

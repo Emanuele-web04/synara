@@ -50,6 +50,11 @@ export interface ProviderSessionRuntimeRepositoryShape {
     runtime: ProviderSessionRuntime,
   ) => Effect.Effect<void, ProviderSessionRuntimeRepositoryError>;
 
+  /** Reinsert exact runtime metadata only if the thread still has no row. */
+  readonly restoreIfAbsent?: (
+    runtime: ProviderSessionRuntime,
+  ) => Effect.Effect<boolean, ProviderSessionRuntimeRepositoryError>;
+
   /**
    * Read provider runtime state by canonical thread id.
    */

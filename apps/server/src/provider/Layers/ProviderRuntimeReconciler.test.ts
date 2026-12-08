@@ -130,6 +130,8 @@ function makePagingLayer(input: {
   readonly liveSessions: ReadonlyArray<ProviderSession>;
   readonly firstPageIds: ReadonlyArray<ThreadId>;
   readonly page: ProjectionSnapshotQueryShape["listStaleInFlightThreadPage"];
+  readonly bindings?: Parameters<typeof pointReadBindings>[0];
+  readonly restoreRunningBinding?: ProviderServiceShape["restoreRunningBinding"];
 }) {
   const engine = {
     dispatch: (command: OrchestrationCommand) =>
@@ -154,24 +156,27 @@ function makePagingLayer(input: {
       }),
   });
   const directory = {
-    ...pointReadBindings(() =>
-      input.snapshot.threads.map((thread) => {
-        const live = input.liveSessions.find((session) => session.threadId === thread.id);
-        return {
-          threadId: thread.id,
-          provider: "codex" as const,
-          providerInstanceId: "codex",
-          status: live?.activeTurnId === undefined ? "stopped" : "running",
-          lastSeenAt: thread.updatedAt,
-          runtimePayload: { activeTurnId: live?.activeTurnId ?? null },
-        };
-      }),
+    ...pointReadBindings(
+      input.bindings ??
+        (() =>
+          input.snapshot.threads.map((thread) => {
+            const live = input.liveSessions.find((session) => session.threadId === thread.id);
+            return {
+              threadId: thread.id,
+              provider: "codex" as const,
+              providerInstanceId: "codex",
+              status: live?.activeTurnId === undefined ? "stopped" : "running",
+              lastSeenAt: thread.updatedAt,
+              runtimePayload: { activeTurnId: live?.activeTurnId ?? null },
+            };
+          })),
     ),
     upsert: () => Effect.die("paging must not rewrite healthy runtime bindings"),
   } as unknown as ProviderSessionDirectoryShape;
   const provider = {
     listSessions: () => Effect.succeed(input.liveSessions),
     getRuntimeEventPumpHealth: () => Effect.succeed([]),
+    restoreRunningBinding: input.restoreRunningBinding,
   } as unknown as ProviderServiceShape;
   const runtimeEvents = {
     hasPendingEventsForThreads: () => Effect.succeed(false),
@@ -191,6 +196,47 @@ function makePagingLayer(input: {
 }
 
 describe("ProviderRuntimeReconcilerLive", () => {
+  it("routes repair through ProviderService without rewriting the running projection", async () => {
+    const snapshot = staleShellSnapshot();
+    const base = snapshot.threads[0]!;
+    const thread = {
+      ...base,
+      session: { ...base.session!, status: "running" as const, activeTurnId: TURN_ID },
+    };
+    const commands: OrchestrationCommand[] = [];
+    const restoreRunningBinding = vi.fn(() => Effect.void);
+    const layer = makePagingLayer({
+      snapshot: { ...snapshot, threads: [thread] },
+      commands,
+      firstPageIds: [THREAD_ID],
+      liveSessions: [{ ...readyProviderSession(), status: "running", activeTurnId: TURN_ID }],
+      page: () => Effect.succeed({ threadIds: [THREAD_ID], nextCursor: null }),
+      bindings: () => [
+        {
+          threadId: THREAD_ID,
+          provider: "codex",
+          providerInstanceId: "codex",
+          status: "running",
+          lifecycleGeneration: "current-generation",
+          runtimePayload: { activeTurnId: null },
+        },
+      ],
+      restoreRunningBinding,
+    });
+
+    await Effect.gen(function* () {
+      const reconciler = yield* ProviderRuntimeReconciler;
+      yield* reconciler.reconcileNow;
+    }).pipe(Effect.provide(layer), Effect.runPromise);
+
+    expect(restoreRunningBinding).toHaveBeenCalledExactlyOnceWith({
+      threadId: THREAD_ID,
+      expectedTurnId: TURN_ID,
+      expectedLifecycleGeneration: "current-generation",
+    });
+    expect(commands).toEqual([]);
+  });
+
   it("reaches abandoned work behind a full page of healthy live owners", async () => {
     const commands: OrchestrationCommand[] = [];
     const snapshot = staleShellSnapshot();
