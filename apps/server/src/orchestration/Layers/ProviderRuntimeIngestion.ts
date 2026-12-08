@@ -270,11 +270,11 @@ type RuntimeIngestionInput =
       source: "domain";
       event: RuntimeIngestionDomainEvent;
     }
-  // Closes pending live-text batches: "expired" only those that have waited the
-  // delivery window, "all" every one (drain, shutdown, domain boundaries).
+  // Timed flushes cover batches open when their delivery window started.
+  // Draining or shutting down closes every pending batch.
   | {
       source: "flush-live-text";
-      scope: "expired" | "all";
+      openedThroughMs?: number;
     };
 
 type AssistantSegmentState = {
@@ -2656,7 +2656,7 @@ const make = Effect.gen(function* () {
    */
   const flushPendingLiveAssistantBatches = (input?: {
     readonly keep?: (batch: LiveAssistantBatch) => boolean;
-    readonly onlyExpiredBeforeMs?: number;
+    readonly openedThroughMs?: number;
   }) =>
     Effect.gen(function* () {
       if (pendingLiveAssistantBatchKeys.size === 0) return;
@@ -2665,10 +2665,7 @@ const make = Effect.gen(function* () {
         const batch = liveAssistantBatchStateByKey.get(key)?.pending;
         if (!batch) continue;
         if (input?.keep?.(batch)) continue;
-        if (
-          input?.onlyExpiredBeforeMs !== undefined &&
-          batch.openedAtMs > input.onlyExpiredBeforeMs
-        ) {
+        if (input?.openedThroughMs !== undefined && batch.openedAtMs > input.openedThroughMs) {
           continue;
         }
         yield* flushLiveAssistantBatch(key);
@@ -2688,7 +2685,7 @@ const make = Effect.gen(function* () {
   /**
    * The worker leaves a failed batch intact and its journal rows unacknowledged.
    */
-  const commitPendingLiveAssistantText = (input?: { readonly onlyExpiredBeforeMs?: number }) =>
+  const commitPendingLiveAssistantText = (input: { readonly openedThroughMs?: number }) =>
     flushPendingLiveAssistantBatches(input).pipe(
       Effect.retry({ times: 1, schedule: Schedule.spaced(Duration.millis(50)) }),
       Effect.tapCause((cause) =>
@@ -2732,7 +2729,7 @@ const make = Effect.gen(function* () {
           messageId: input.messageId,
           ...(input.turnId ? { turnId: input.turnId } : {}),
           firstEvent: input.event,
-          openedAtMs: Date.now(),
+          openedAtMs: performance.now(),
           commitAttempted: false,
           lastSequence: input.sequence,
           text: input.text,
@@ -4591,11 +4588,7 @@ const make = Effect.gen(function* () {
           ),
         )
       : input.source === "flush-live-text"
-        ? commitPendingLiveAssistantText(
-            input.scope === "expired"
-              ? { onlyExpiredBeforeMs: Date.now() - LIVE_ASSISTANT_BATCH_WINDOW_MS }
-              : {},
-          )
+        ? commitPendingLiveAssistantText(input)
         : // Pending streamed text is committed before a conversation-level
           // change (a revert or rollback) settles, so the change applies to the
           // text the reader already saw.
@@ -5016,9 +5009,13 @@ const make = Effect.gen(function* () {
         Effect.forever(
           Effect.gen(function* () {
             yield* Queue.take(liveTextFlushWakeups);
+            if (!hasPendingLiveAssistantBatch()) return;
+            // This wake owns the batches already open. A newer batch leaves
+            // its own wake, and timer rounding or wall time cannot lose this one.
+            const openedThroughMs = performance.now();
             yield* Effect.sleep(Duration.millis(LIVE_ASSISTANT_BATCH_WINDOW_MS));
             if (!hasPendingLiveAssistantBatch()) return;
-            const admitted = yield* worker.enqueue({ source: "flush-live-text", scope: "expired" });
+            const admitted = yield* worker.enqueue({ source: "flush-live-text", openedThroughMs });
             if (admitted) {
               yield* worker.drain;
               yield* flushRuntimeCursor.pipe(
@@ -5038,7 +5035,7 @@ const make = Effect.gen(function* () {
       // A failed commit leaves its rows unacknowledged for the next start.
       yield* Effect.addFinalizer(() =>
         Effect.gen(function* () {
-          const admitted = yield* worker.enqueue({ source: "flush-live-text", scope: "all" });
+          const admitted = yield* worker.enqueue({ source: "flush-live-text" });
           if (admitted) yield* worker.drain;
           yield* flushRuntimeCursor;
           if (hasPendingLiveAssistantBatch()) {
@@ -5159,7 +5156,7 @@ const make = Effect.gen(function* () {
     yield* worker.drain;
     // A drain means "the ingested text is committed": drop the delivery
     // window and close every batch that is still open.
-    const flushed = yield* worker.enqueue({ source: "flush-live-text", scope: "all" });
+    const flushed = yield* worker.enqueue({ source: "flush-live-text" });
     if (flushed) yield* worker.drain;
     yield* flushRuntimeCursor;
     if (hasPendingLiveAssistantBatch()) {

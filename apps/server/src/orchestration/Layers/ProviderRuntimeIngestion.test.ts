@@ -1614,6 +1614,35 @@ describe("ProviderRuntimeIngestion", () => {
       expect((await projectedMessage(harness, `assistant:${itemId}`))?.text).toBe("silent tail");
     }, 30_000);
 
+    it("commits the only pending text while wall time stands still", async () => {
+      const harness = await createHarness();
+      const { now, turnId, itemId } = await startStreamingTurn(harness, "wall-clock-stall");
+      const wallTime = Date.now();
+      const wallClock = vi.spyOn(Date, "now").mockReturnValue(wallTime);
+      try {
+        emitDeltas(harness, {
+          now,
+          turnId,
+          itemId,
+          suffix: "wall-clock-stall",
+          deltas: ["still streaming"],
+        });
+
+        // Neither a follow-up event nor drain should be needed to publish this batch.
+        await vi.waitFor(
+          async () => {
+            expect(await projectedMessage(harness, `assistant:${itemId}`)).toMatchObject({
+              text: "still streaming",
+              streaming: true,
+            });
+          },
+          { timeout: 2_000 },
+        );
+      } finally {
+        wallClock.mockRestore();
+      }
+    });
+
     it("commits streamed text before an approval row instead of after it", async () => {
       const harness = await createHarness();
       const { now, turnId, itemId } = await startStreamingTurn(harness, "approval");
