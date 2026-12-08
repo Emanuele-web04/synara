@@ -216,7 +216,8 @@
   flex-shrink: 0;
 }
 
-/* "More unreads": floats over the sidebar's foot while an unread row is out of view below. */
+/* "More unreads": floats over the sidebar's foot while an unread row is out of view below; it
+   enters with the app's popover motion (POPOVER_ENTER_MOTION_CLASS). */
 .hb .sidebar__more-unreads {
   position: sticky;
   bottom: var(--hb-gap);
@@ -237,10 +238,4 @@
   font-weight: var(--hb-weight-medium);
   box-shadow: var(--hb-shadow-dialog);
   cursor: pointer;
-  animation: hb-pop 160ms var(--hb-ease-out, ease-out);
-}
-@media (prefers-reduced-motion: reduce) {
-  .hb .sidebar__more-unreads {
-    animation: none;
-  }
 }

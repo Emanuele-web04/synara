@@ -30,7 +30,8 @@ export type MenuEntry =
       readonly detail?: string;
       readonly checked?: boolean;
       readonly disabled?: boolean;
-      /** A checklist item: picking it leaves the menu open. */
+      /** A checklist item (one of several that can be picked together): picking it leaves the
+       * menu open, and it is announced as a checkbox, not a single choice. */
       readonly keepOpen?: boolean;
       readonly onSelect: () => void;
     };
@@ -58,7 +59,13 @@ function Items({ items }: { readonly items: readonly MenuEntry[] }) {
       <MenuItem
         key={item.id}
         className="hb-menu__item"
-        role={item.checked === undefined ? "menuitem" : "menuitemradio"}
+        role={
+          item.checked === undefined
+            ? "menuitem"
+            : item.keepOpen
+              ? "menuitemcheckbox"
+              : "menuitemradio"
+        }
         aria-checked={item.checked}
         disabled={item.disabled}
         closeOnClick={!item.keepOpen}

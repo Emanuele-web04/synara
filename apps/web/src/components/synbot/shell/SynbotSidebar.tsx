@@ -47,6 +47,7 @@ import {
   readAvailableWorkspaceNavigation,
   useWorkspaceSessions,
 } from "~/lib/hosts/workspaceSessions";
+import { POPOVER_ENTER_MOTION_CLASS } from "~/lib/disclosureMotion";
 import { cn } from "~/lib/utils";
 import { formatRelativeTime } from "~/lib/relativeTime";
 import { readNativeApi } from "~/nativeApi";
@@ -935,7 +936,11 @@ export function SynbotSidebar() {
           </nav>
         </div>
         {showMoreUnreads ? (
-          <button type="button" className="sidebar__more-unreads" onClick={showMoreUnreads}>
+          <button
+            type="button"
+            className={cn("sidebar__more-unreads", POPOVER_ENTER_MOTION_CLASS)}
+            onClick={showMoreUnreads}
+          >
             <Icon name="arrow-down" size="sm" />
             {t("synbot:moreUnreads")}
           </button>

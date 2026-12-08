@@ -8,7 +8,7 @@
 //          engine. Create on the last step sends `bots.create` (one request id per submit,
 //          reused when the same submit is retried).
 // Layer: SynBot editor UI
-// Exports: NewBotDialog
+// Exports: NewBotDialog, ComputerStep
 
 import {
   BOT_INSTRUCTIONS_MAX_LENGTH,
@@ -22,6 +22,7 @@ import { resolveSaveAttemptRequestId } from "~/components/chat/group/groupSettin
 import { useWorkspaceComputers } from "~/components/hosts/ComputerPicker";
 import { useOpenBot } from "~/components/synbot/synbotNav";
 import { Textarea } from "~/components/ui/textarea";
+import { useRadioGroupKeyboardNav } from "~/hooks/useRadioGroupKeyboardNav";
 import { useTranslation } from "~/i18n";
 import { readExecutionContext } from "~/lib/hosts/executionContext";
 import { CheckIcon, MonitorIcon, PlusIcon } from "~/lib/icons";
@@ -236,7 +237,7 @@ export function NewBotDialog({
   );
 }
 
-function ComputerStep({
+export function ComputerStep({
   computers,
   localId,
   value,
@@ -248,12 +249,22 @@ function ComputerStep({
   readonly onChange: (id: string) => void;
 }) {
   const { t } = useTranslation();
+  // Arrow keys move the pick among the computers that can take a bot (Synara's radio groups).
+  const choosable = computers
+    .filter((computer) => computer.available)
+    .map((computer) => computer.id);
+  const radio = useRadioGroupKeyboardNav<string>({
+    values: choosable,
+    value,
+    onValueChange: onChange,
+  });
   return (
     <div className="new-bot__computers" role="radiogroup" aria-label={t("synbotEditor:computer")}>
       {computers.map((computer) => {
         // This computer's detail is its name; a connected one's detail is its connection.
         const here = computer.id === localId;
         const chosen = computer.id === value;
+        const item = radio(computer.id);
         return (
           <button
             key={computer.id}
@@ -262,6 +273,12 @@ function ComputerStep({
             aria-checked={chosen}
             disabled={!computer.available}
             className="new-bot__computer"
+            ref={item.ref}
+            // The pick is the tab stop; with none among these, the first that can take a bot.
+            tabIndex={
+              choosable.includes(value) ? item.tabIndex : computer.id === choosable[0] ? 0 : -1
+            }
+            onKeyDown={item.onKeyDown}
             onClick={() => onChange(computer.id)}
           >
             <span className="new-bot__computer-icon">
