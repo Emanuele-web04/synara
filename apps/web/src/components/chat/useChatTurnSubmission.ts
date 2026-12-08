@@ -101,7 +101,7 @@ function notifyBlockedComposerSend(threadId: ThreadId, reason: BlockedComposerSe
 export function useChatTurnSubmission({
   threadId,
   hasLiveTurn,
-  steerFollowUps = false,
+  steerFollowUps: steerFollowUpsOption,
   canSendWithProviderHandoff,
   prepareProviderHandoffForSend,
   lateComposerSendHandlersRef,
@@ -224,6 +224,8 @@ export function useChatTurnSubmission({
   runProjectScript,
   persistThreadSettingsForNextTurn,
 }: ChatTurnSubmissionInput) {
+  // Defaulted here, not in the parameter list: the React Compiler bails out on that pattern.
+  const steerFollowUps = steerFollowUpsOption ?? false;
   const anchorSentMessagesToTopRef = useRef(settings.anchorSentMessagesToTop);
   useLayoutEffect(() => {
     anchorSentMessagesToTopRef.current = settings.anchorSentMessagesToTop;
