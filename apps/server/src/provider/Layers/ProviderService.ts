@@ -1158,10 +1158,12 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
     > =>
       Effect.gen(function* () {
         if (!isSupportedAccountProvider(resolveInput.provider)) return {};
+        const persisted =
+          resolveInput.persistedBinding?.provider === resolveInput.provider
+            ? resolveInput.persistedBinding
+            : undefined;
         if (providerAccounts === undefined) {
-          const binding = readAccountBindingFromRuntimePayload(
-            resolveInput.persistedBinding?.runtimePayload,
-          );
+          const binding = readAccountBindingFromRuntimePayload(persisted?.runtimePayload);
           if ((resolveInput.explicitOrdinal ?? binding?.ordinal ?? 0) > 0) {
             return yield* toValidationError(
               resolveInput.operation,
@@ -1170,10 +1172,6 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
           }
           return {};
         }
-        const persisted =
-          resolveInput.persistedBinding?.provider === resolveInput.provider
-            ? resolveInput.persistedBinding
-            : undefined;
         // Legacy migration: threads with provider history but no persisted
         // account binding stay on the native account 0.
         const threadBinding =
@@ -1615,8 +1613,9 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
         // A driver-wide default must never silently replace that identity.
         const customInstance = instance.instanceId !== instance.driver;
         if (customInstance && input.accountSelection) {
+          const persisted = input.accountSelection.persistedBinding;
           const bound = readAccountBindingFromRuntimePayload(
-            input.accountSelection.persistedBinding?.runtimePayload,
+            persisted?.provider === instance.driver ? persisted.runtimePayload : undefined,
           );
           if ((input.accountSelection.explicitOrdinal ?? bound?.ordinal ?? 0) > 0) {
             return yield* toValidationError(

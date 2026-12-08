@@ -12862,6 +12862,72 @@ managedAccountRouting.layer("ProviderService managed account lifecycle", (it) =>
     }),
   );
 
+  it.effect("keeps a managed pin scoped to the original provider during replacement", () =>
+    Effect.gen(function* () {
+      const settings = yield* ServerSettingsService;
+      const provider = yield* ProviderService;
+      const directory = yield* ProviderSessionDirectory;
+      const threadId = asThreadId("managed-cross-provider-named-instance");
+      yield* settings.updateSettings({
+        providerInstances: {
+          codex_custom: { driver: "codex", config: {} },
+          claude_custom: {
+            driver: "claudeAgent",
+            config: {},
+            environment: [
+              { name: "ANTHROPIC_API_KEY", value: "replacement-test-secret", sensitive: true },
+            ],
+          },
+        },
+      });
+      yield* directory.upsert({
+        threadId,
+        provider: "codex",
+        status: "stopped",
+        runtimeMode: "auto",
+        resumeCursor: { threadId: "old-codex-thread" },
+        runtimePayload: { accountBinding: { ordinal: 2, agentGeneration: 6 } },
+      });
+      const original = Option.getOrThrow(yield* directory.getBinding(threadId));
+      const rejected = yield* provider
+        .startSession(threadId, {
+          provider: "codex",
+          providerInstanceId: "codex_custom",
+          threadId,
+          runtimeMode: "full-access",
+        })
+        .pipe(Effect.flip);
+      assert.include(rejected.message, "default provider instance");
+      assert.deepEqual(Option.getOrThrow(yield* directory.getBinding(threadId)), original);
+
+      yield* provider.startSessionWithOutcome!(
+        threadId,
+        {
+          provider: "claudeAgent",
+          providerInstanceId: "claude_custom",
+          threadId,
+          runtimeMode: "full-access",
+        },
+        { abandonOtherProviderContinuation: true },
+      );
+      const startInput = managedAccountRouting.claude.startSession.mock.calls.at(-1)![0];
+      assert.equal(startInput.providerInstanceId, "claude_custom");
+      assert.equal(startInput.accountLaunch, undefined);
+      assert.equal(startInput.resumeCursor, undefined);
+      assert.equal(
+        startInput.providerOptions?.claudeAgent?.environment?.ANTHROPIC_API_KEY,
+        "replacement-test-secret",
+      );
+      const replacement = Option.getOrThrow(yield* directory.getBinding(threadId));
+      assert.equal(replacement.provider, "claudeAgent");
+      assert.equal(replacement.providerInstanceId, "claude_custom");
+      assert.deepEqual((replacement.runtimePayload as Record<string, unknown>).accountBinding, {
+        ordinal: 0,
+        agentGeneration: 1,
+      });
+    }),
+  );
+
   it.effect("persists and forks the selected account without persisting its credential", () =>
     Effect.gen(function* () {
       const provider = yield* ProviderService;
