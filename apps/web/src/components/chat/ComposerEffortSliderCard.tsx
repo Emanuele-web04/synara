@@ -24,6 +24,7 @@ import {
   resolveComposerEffortLadderIndex,
   resolveComposerTraitStatusLabel,
   supportsComposerFastModeControl,
+  type ComposerTraitSelection,
 } from "./composerTraits";
 import { FastModeToggle } from "./TraitsPicker";
 import { ComposerUltrafastMenu } from "./ComposerUltrafastMenu";
@@ -42,6 +43,10 @@ type ComposerEffortSliderCardProps = {
   prompt: string;
   onPromptChange: (prompt: string) => void;
   fastModeNotice?: FastModeNotice | null | undefined;
+  // The shared reasoning view may exclude modes/presets. When supplied, the
+  // slider shows only those levels and fills the mode's underlying effort.
+  selectionOverride?: ComposerTraitSelection;
+  statusLabelOverride?: string | null;
 };
 
 const CARD_ICON_BUTTON_CLASS_NAME =
@@ -55,7 +60,7 @@ export function ComposerEffortSliderCard(props: ComposerEffortSliderCardProps) {
   const { t } = useTranslation();
 
   const { provider, threadId, model, modelOptions, prompt, onPromptChange } = props;
-  const selection = getComposerTraitSelection(
+  const baseSelection = getComposerTraitSelection(
     provider,
     model,
     prompt,
@@ -63,6 +68,7 @@ export function ComposerEffortSliderCard(props: ComposerEffortSliderCardProps) {
     props.runtimeModel,
     t,
   );
+  const selection = props.selectionOverride ?? baseSelection;
   const { effortLevels, defaultEffort, effort, fastModeEnabled, ultrathinkPromptControlled } =
     selection;
   const supportsFastMode = supportsComposerFastModeControl(selection);
@@ -77,6 +83,7 @@ export function ComposerEffortSliderCard(props: ComposerEffortSliderCardProps) {
   const ladderIndex = resolveComposerEffortLadderIndex(selection);
   const activeLevel = effortLevels[ladderIndex];
   const statusLabel =
+    props.statusLabelOverride ??
     resolveComposerTraitStatusLabel(selection, t) ??
     activeLevel?.label ??
     t("chat:traitsPicker_effort");
@@ -87,9 +94,8 @@ export function ComposerEffortSliderCard(props: ComposerEffortSliderCardProps) {
   const lastIndex = Math.max(effortLevels.length - 1, 0);
 
   const handleSliderChange = (nextIndex: number) => {
-    if (nextIndex === ladderIndex) return;
     const nextLevel = effortLevels[nextIndex];
-    if (!nextLevel) return;
+    if (!nextLevel || nextLevel.value === baseSelection.effort) return;
     const plan = planComposerEffortChange({ provider, selection, prompt, value: nextLevel.value });
     if (!plan) return;
     if (plan.kind === "prompt") {

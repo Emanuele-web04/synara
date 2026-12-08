@@ -24,7 +24,6 @@ import { COMPOSER_MUTED_ACCENT_TEXT_CLASS_NAME } from "./composerPickerStyles";
 import {
   getComposerTraitSelection,
   planComposerEffortChange,
-  resolveComposerTraitStatusLabel,
   showsComposerFastModeBadge,
   supportsComposerFastModeControl,
 } from "./composerTraits";
@@ -115,7 +114,37 @@ export function ComposerModelPickerTraitRows(props: {
   const contextWindowTraitId = selection.contextWindowDescriptor?.id ?? "contextWindow";
   const contextWindowValue = selection.contextWindow ?? selection.defaultContextWindow ?? "";
 
-  const usesEffortSlider = props.effortControl === "slider" && selection.effortLevels.length > 0;
+  const reasoningControl = selection.reasoningControl;
+  const levelChoices = reasoningControl.levels;
+  const modeChoices = reasoningControl.modes;
+  const presetChoices = reasoningControl.presets;
+  const activeReasoningChoice =
+    [...modeChoices, ...presetChoices].find(
+      (option) => option.value === reasoningControl.activeValue,
+    ) ?? null;
+  const usesEffortSlider =
+    props.effortControl === "slider" &&
+    (reasoningControl.isSelector || selection.ultrathinkPromptControlled);
+  const sliderSelection = {
+    ...selection,
+    effort:
+      reasoningControl.activeLevelValue ??
+      (selection.ultrathinkPromptControlled ? selection.defaultEffort : selection.effort),
+    effortLevels: levelChoices.map(({ value, label }) => ({
+      value,
+      label,
+      ...(value === selection.defaultEffort ? { isDefault: true as const } : {}),
+    })),
+  };
+  const commitEffortValue = (value: string) => {
+    const plan = planComposerEffortChange({ provider, selection, prompt, value });
+    if (!plan) return;
+    if (plan.kind === "prompt") {
+      props.onPromptChange(plan.prompt);
+      return;
+    }
+    commitTrait(plan.patch);
+  };
   // Only a requested fast mode can be refused; otherwise there is nothing to explain.
   const fastModeNotice = showsComposerFastModeBadge(selection) ? props.fastModeNotice : null;
 
@@ -158,31 +187,62 @@ export function ComposerModelPickerTraitRows(props: {
       />,
     );
   }
-  if (selection.effortLevels.length > 0 && !usesEffortSlider) {
+  if (levelChoices.length > 1 && !usesEffortSlider && !selection.ultrathinkPromptControlled) {
+    const activeLevel = levelChoices.find(
+      (option) => option.value === reasoningControl.activeLevelValue,
+    );
     rows.push(
       <TraitRow
         key="effort"
-        label={
-          provider === "opencode" ? t("chat:traitsPicker_variant") : t("chat:traitsPicker_effort")
-        }
-        value={selection.effort ?? ""}
-        valueLabel={resolveComposerTraitStatusLabel(selection, t) ?? ""}
+        label={t("chat:traitsPicker_effort")}
+        value={reasoningControl.activeLevelValue ?? ""}
+        valueLabel={activeLevel?.label ?? t("chat:none")}
         // Ultrathink is pinned by the prompt; the ladder is read-only until it is removed.
         disabled={selection.ultrathinkPromptControlled}
-        options={selection.effortLevels.map((option) => ({
+        options={levelChoices.map((option) => ({
           value: option.value,
           label: option.label,
           isDefault: option.value === selection.defaultEffort,
         }))}
-        onValueChange={(value) => {
-          const plan = planComposerEffortChange({ provider, selection, prompt, value });
-          if (!plan) return;
-          if (plan.kind === "prompt") {
-            props.onPromptChange(plan.prompt);
-            return;
-          }
-          commitTrait(plan.patch);
-        }}
+        onValueChange={commitEffortValue}
+      />,
+    );
+  }
+  if (modeChoices.length > 0) {
+    const activeMode = modeChoices.find((option) => option.value === reasoningControl.activeValue);
+    rows.push(
+      <TraitRow
+        key="mode"
+        label={t("chat:mode_label")}
+        value={activeMode?.value ?? ""}
+        valueLabel={activeMode?.label ?? t("chat:none")}
+        disabled={selection.ultrathinkPromptControlled}
+        options={modeChoices.map((option) => ({
+          value: option.value,
+          label: option.label,
+          isDefault: option.value === selection.defaultEffort,
+        }))}
+        onValueChange={commitEffortValue}
+      />,
+    );
+  }
+  if (presetChoices.length > 0) {
+    const activePreset = presetChoices.find(
+      (option) => option.value === reasoningControl.activeValue,
+    );
+    rows.push(
+      <TraitRow
+        key="preset"
+        label={t("chat:traitsPicker_variant")}
+        value={activePreset?.value ?? ""}
+        valueLabel={activePreset?.label ?? t("chat:none")}
+        disabled={selection.ultrathinkPromptControlled}
+        options={presetChoices.map((option) => ({
+          value: option.value,
+          label: option.label,
+          isDefault: option.value === selection.defaultEffort,
+        }))}
+        onValueChange={commitEffortValue}
       />,
     );
   }
@@ -250,6 +310,8 @@ export function ComposerModelPickerTraitRows(props: {
           prompt={prompt}
           onPromptChange={props.onPromptChange}
           fastModeNotice={fastModeNotice}
+          selectionOverride={sliderSelection}
+          statusLabelOverride={activeReasoningChoice?.label ?? null}
         />
       ) : null}
       {rows}

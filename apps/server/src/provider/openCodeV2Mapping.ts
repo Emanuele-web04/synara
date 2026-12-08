@@ -16,7 +16,9 @@ import type {
   QuestionAnswer,
   Session,
 } from "@opencode-ai/sdk/v2";
+import { reasoningValueSemantics } from "@synara/shared/model";
 import type { OpenCodeModelInventory } from "./OpenCodeDiscovery.ts";
+import { readOpenCodeEffortSetting } from "./openCodeReasoningOptions.ts";
 
 const nativeActions: Readonly<Record<string, string>> = {
   bash: "shell",
@@ -52,6 +54,14 @@ export function openCodeV2Session(session: SessionInfo): Session {
   };
 }
 
+function inventoryReasoningOptions(settings: ModelInfo["settings"]): Record<string, unknown> {
+  const effort = settings && readOpenCodeEffortSetting(settings)?.toLowerCase();
+  // Raw settings may include credentials. Retain only recognized reasoning tokens.
+  return effort && reasoningValueSemantics(effort).kind !== "preset"
+    ? { reasoningEffort: effort }
+    : {};
+}
+
 export function openCodeV2Inventory(
   providers: ProviderInfo[],
   models: ModelInfo[],
@@ -74,9 +84,13 @@ export function openCodeV2Inventory(
               name: model.name,
               limit: model.limit,
               capabilities: { reasoning: model.variants.length > 0 },
-              // Provider settings/headers may contain credentials; the picker needs
-              // only variant IDs, never the provider's raw request configuration.
-              variants: Object.fromEntries(model.variants.map((variant) => [variant.id, {}])),
+              options: inventoryReasoningOptions(model.settings),
+              variants: Object.fromEntries(
+                model.variants.map((variant) => [
+                  variant.id,
+                  inventoryReasoningOptions(variant.settings),
+                ]),
+              ),
             },
           ]),
       ),

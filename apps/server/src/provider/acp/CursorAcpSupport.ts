@@ -7,7 +7,11 @@
  * @module CursorAcpSupport
  */
 import { type CursorModelOptions, type ProviderModelDescriptor } from "@synara/contracts";
-import { formatModelDisplayName, parseCursorCliReasoningEffort } from "@synara/shared/model";
+import {
+  formatModelDisplayName,
+  parseCursorCliReasoningEffort,
+  reasoningValueSemantics,
+} from "@synara/shared/model";
 import { Effect, Layer, Schema, Scope, ServiceMap } from "effect";
 import { ChildProcessSpawner } from "effect/unstable/process";
 import * as AcpErrors from "./AcpErrors.ts";
@@ -419,6 +423,7 @@ export function parseCursorCliModelList(stdout: string): ReadonlyArray<ProviderM
               {
                 value: options.reasoningEffort,
                 label: cursorReasoningLabel(options.reasoningEffort),
+                ...reasoningValueSemantics(options.reasoningEffort),
               },
             ],
             defaultReasoningEffort: options.reasoningEffort,
@@ -504,7 +509,15 @@ function buildCursorAcpAvailableModelDescriptor(
     effortOption?.type === "select"
       ? flattenSessionConfigSelectOptions(effortOption).flatMap((entry) => {
           const value = normalizeCursorReasoningValue(entry.value);
-          return value ? [{ value, label: cursorReasoningLabel(value) }] : [];
+          return value
+            ? [
+                {
+                  value,
+                  label: cursorReasoningLabel(value),
+                  ...reasoningValueSemantics(value),
+                },
+              ]
+            : [];
         })
       : [];
   const defaultReasoningEffort =

@@ -5,7 +5,12 @@
 
 import { Schema } from "effect";
 import { ProcessEnvRecord, TrimmedNonEmptyString } from "./baseSchemas";
-import { ProviderOptionDescriptor } from "./model";
+import {
+  ProviderOptionControlSource,
+  ProviderOptionDescriptor,
+  ReasoningChoiceKind,
+  ReasoningChoiceRank,
+} from "./model";
 import { ProviderInstanceId } from "./providerInstance";
 
 const ProviderDiscoveryKind = Schema.Literals([
@@ -299,6 +304,11 @@ export const ProviderReasoningEffortDescriptor = Schema.Struct({
   value: TrimmedNonEmptyString,
   label: Schema.optional(TrimmedNonEmptyString),
   description: Schema.optional(TrimmedNonEmptyString),
+  // Optional reasoning semantics for the shared composer resolver.
+  kind: Schema.optional(ReasoningChoiceKind),
+  rank: Schema.optional(ReasoningChoiceRank),
+  controlSource: Schema.optional(ProviderOptionControlSource),
+  apiEffortValue: Schema.optional(TrimmedNonEmptyString),
 });
 export type ProviderReasoningEffortDescriptor = typeof ProviderReasoningEffortDescriptor.Type;
 

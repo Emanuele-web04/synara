@@ -10,6 +10,7 @@ import * as nodePath from "node:path";
 
 import { resolveExecutable } from "@synara/shared/executable";
 import { supportsPosixPermissions } from "@synara/shared/filesystemPlatform";
+import { reasoningValueSemantics } from "@synara/shared/model";
 import {
   type ProviderInteractionMode,
   type ProviderModelDescriptor,
@@ -419,6 +420,7 @@ export function parseOmpCliModelList(stdout: string): ReadonlyArray<ProviderMode
             supportedReasoningEfforts: efforts.map((value) => ({
               value,
               label: ompThinkingLabel(value),
+              ...reasoningValueSemantics(value),
             })),
           }
         : {}),

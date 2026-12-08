@@ -33,6 +33,18 @@ const OPENCODE_RUNTIME_MODEL_WITHOUT_DEFAULT: ProviderModelDescriptor = {
   ],
 };
 
+const OPENCODE_RUNTIME_MODEL_WITH_VARIANT_ALIASES: ProviderModelDescriptor = {
+  slug: "openai/gpt-5.6",
+  name: "GPT-5.6",
+  upstreamProviderId: "openai",
+  upstreamProviderName: "OpenAI",
+  supportedReasoningEfforts: [
+    { value: "fast", label: "Fast", kind: "level", rank: 5, apiEffortValue: "high" },
+    { value: "deep", label: "Deep", kind: "level", rank: 6, apiEffortValue: "xhigh" },
+  ],
+  defaultReasoningEffort: "deep",
+};
+
 const CURSOR_RUNTIME_MODEL_300K: ProviderModelDescriptor = {
   slug: "claude-opus-4-7",
   name: "Claude Opus 4.7",
@@ -967,6 +979,38 @@ describe("getComposerProviderState", () => {
       provider: "opencode",
       promptEffort: "minimal",
       modelOptionsForDispatch: undefined,
+    });
+  });
+
+  it("resolves a persisted OpenCode inner effort to its variant key for dispatch", () => {
+    const state = getComposerProviderState({
+      provider: "opencode",
+      model: "openai/gpt-5.6",
+      runtimeModel: OPENCODE_RUNTIME_MODEL_WITH_VARIANT_ALIASES,
+      prompt: "",
+      modelOptions: { opencode: { variant: "high", agent: "build" } },
+    });
+
+    expect(state).toEqual({
+      provider: "opencode",
+      promptEffort: "fast",
+      modelOptionsForDispatch: { variant: "fast", agent: "build" },
+    });
+  });
+
+  it("keeps a persisted OpenCode variant key for dispatch", () => {
+    const state = getComposerProviderState({
+      provider: "opencode",
+      model: "openai/gpt-5.6",
+      runtimeModel: OPENCODE_RUNTIME_MODEL_WITH_VARIANT_ALIASES,
+      prompt: "",
+      modelOptions: { opencode: { variant: "deep" } },
+    });
+
+    expect(state).toEqual({
+      provider: "opencode",
+      promptEffort: "deep",
+      modelOptionsForDispatch: { variant: "deep" },
     });
   });
 });
