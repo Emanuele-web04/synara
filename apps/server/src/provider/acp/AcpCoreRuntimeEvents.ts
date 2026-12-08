@@ -115,6 +115,7 @@ export function makeAcpRequestOpenedEvent(input: {
       requestType: canonicalRequestTypeFromAcpKind(input.permissionRequest.kind),
       detail: input.detail,
       args: input.args,
+      ...acpPermissionToolCallId(input.permissionRequest),
     },
     raw: {
       source: input.source,
@@ -145,8 +146,18 @@ export function makeAcpRequestResolvedEvent(input: {
     payload: {
       requestType: canonicalRequestTypeFromAcpKind(input.permissionRequest.kind),
       decision: input.decision,
+      ...acpPermissionToolCallId(input.permissionRequest),
     },
   };
+}
+
+// The tool call a permission request gates, so a declined approval can be tied
+// to the tool row the agent reports for the same `toolCallId`.
+function acpPermissionToolCallId(permissionRequest: AcpPermissionRequest): {
+  readonly toolCallId?: string;
+} {
+  const toolCallId = permissionRequest.toolCall?.toolCallId.trim();
+  return toolCallId ? { toolCallId } : {};
 }
 
 export function makeAcpPlanUpdatedEvent(input: {

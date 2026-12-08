@@ -182,6 +182,8 @@ export interface WorkLogEntry {
   mcpServer?: string;
   toolCallId?: string;
   toolStatus?: SynaraMcpToolStatus;
+  /** A cancelled call the user declined (it never ran), as opposed to one stopped mid-run. */
+  toolDeclined?: true;
   liveActivity?: WorkLogLiveActivity;
   toolDetails?: WorkLogToolDetails;
   itemType?: ToolLifecycleItemType;
@@ -772,6 +774,7 @@ export function deriveWorkLogEntries(
   // `toolName` here previously made those icon checks dead code, leaving the
   // generic wrench.
   const grantedApprovals = grantedCommandApprovalActivityIds(ordered, options.activeTurnId);
+  const declinedToolCalls = declinedApprovalToolCallKeys(ordered);
   const derived = reconcileSettledLiveActivities(
     collapseDerivedWorkLogEntries(userInputExchangeEntries),
     ordered,
@@ -781,9 +784,12 @@ export function deriveWorkLogEntries(
     .filter((entry) => !isUninformativeCommandStartEntry(entry))
     .map((entry) => {
       const workEntry = toPublicWorkLogEntry(entry, translate);
-      return grantedApprovals?.has(entry.id)
+      const linkedEntry = grantedApprovals?.has(entry.id)
         ? { ...workEntry, grantedCommandApproval: true as const }
         : workEntry;
+      return declinedToolCalls
+        ? withDeclinedApprovalOutcome(linkedEntry, declinedToolCalls)
+        : linkedEntry;
     });
   const handoffFastModeNotices = deriveHandoffFastModeNotices(ordered, translate);
   if (handoffFastModeNotices.size > 0) {
@@ -1730,6 +1736,66 @@ function grantedCommandApprovalActivityIds(
   return granted;
 }
 
+function declinedToolCallKey(turnId: string | null | undefined, toolCallId: string): string {
+  return `${turnId ?? ""}\u001f${toolCallId}`;
+}
+
+// Tool calls whose approval the user declined, keyed by turn and `toolCallId`.
+// The approval names its call only when the provider says which one it gates
+// (ACP and Claude); older events carry no id and link nothing.
+function declinedApprovalToolCallKeys(
+  activities: ReadonlyArray<OrchestrationThreadActivity>,
+): ReadonlySet<string> | undefined {
+  const requestedToolCallIds = new Map<string, string>();
+  let declined: Set<string> | undefined;
+  for (const activity of activities) {
+    if (activity.kind !== "approval.requested" && activity.kind !== "approval.resolved") {
+      continue;
+    }
+    const payload = asRecord(activity.payload);
+    const requestId = asTrimmedString(payload?.requestId);
+    const key = requestId
+      ? pendingRequestInstanceKey(
+          requestId,
+          asTrimmedString(payload?.lifecycleGeneration) ?? undefined,
+        )
+      : null;
+    const ownToolCallId = asTrimmedString(payload?.toolCallId);
+    if (activity.kind === "approval.requested") {
+      if (key && ownToolCallId) requestedToolCallIds.set(key, ownToolCallId);
+      continue;
+    }
+    const toolCallId = ownToolCallId ?? (key ? requestedToolCallIds.get(key) : undefined);
+    if (!toolCallId || activity.tone === "error" || payload?.decision !== "decline") continue;
+    declined ??= new Set();
+    declined.add(declinedToolCallKey(activity.turnId, toolCallId));
+  }
+  return declined;
+}
+
+// ACP agents report a declined call as failed. It never ran, so its row reads
+// "Declined" like Codex's own declined status, not "Ran … · Failed".
+function withDeclinedApprovalOutcome(
+  entry: WorkLogEntry,
+  declinedToolCalls: ReadonlySet<string>,
+): WorkLogEntry {
+  if (
+    !entry.toolCallId ||
+    (entry.toolStatus !== "failed" && entry.toolStatus !== "cancelled") ||
+    !declinedToolCalls.has(declinedToolCallKey(entry.turnId, entry.toolCallId))
+  ) {
+    return entry;
+  }
+  return {
+    ...entry,
+    toolStatus: "cancelled",
+    toolDeclined: true,
+    ...(entry.liveActivity?.state === "failed"
+      ? { liveActivity: { ...entry.liveActivity, state: "cancelled" as const } }
+      : {}),
+  };
+}
+
 function isQuietApprovalResolutionActivity(activity: OrchestrationThreadActivity): boolean {
   if (activity.kind !== "approval.resolved" || activity.tone === "error") {
     return false;
@@ -2297,6 +2363,9 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
     ...(mcpServer ? { mcpServer } : {}),
     ...(toolCallId ? { toolCallId } : {}),
     ...(toolStatus ? { toolStatus } : {}),
+    ...(toolStatus === "cancelled" && isDeclinedToolLifecyclePayload(payload)
+      ? { toolDeclined: true as const }
+      : {}),
   };
   const itemType = extractWorkLogItemType(payload);
   const requestKind = extractWorkLogRequestKind(payload);
@@ -2755,6 +2824,16 @@ function isCancelledToolLifecyclePayload(payload: Record<string, unknown> | null
       ["cancelled", "canceled", "declined", "interrupted", "killed", "stopped", "aborted"].includes(
         status.trim().toLowerCase(),
       ),
+  );
+}
+
+/** The call ended because the user declined it (an approval answered "decline"). */
+function isDeclinedToolLifecyclePayload(payload: Record<string, unknown> | null): boolean {
+  const data = asRecord(payload?.data);
+  const state = asRecord(data?.state);
+  const rawOutput = asRecord(data?.rawOutput);
+  return [payload?.status, data?.status, state?.status, rawOutput?.status].some(
+    (status) => typeof status === "string" && status.trim().toLowerCase() === "declined",
   );
 }
 
