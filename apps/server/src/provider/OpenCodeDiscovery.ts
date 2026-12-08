@@ -585,9 +585,10 @@ export function buildOpenCodeModelReasoningVariantMap(
       );
       for (const descriptor of descriptors) {
         const legacyValue = descriptor.effort;
+        // A preset can advertise an explicit inner effort even though that
+        // effort has no known rank. Older selections still used its alias.
         if (
           legacyValue &&
-          descriptor.kind !== "preset" &&
           (!variants.has(legacyValue) ||
             (descriptor.value === defaultVariant && variants.get(legacyValue) !== legacyValue))
         ) {
