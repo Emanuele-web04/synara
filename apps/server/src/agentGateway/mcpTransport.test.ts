@@ -845,36 +845,43 @@ describe("makeAgentGatewayMcpTransport tools/list", () => {
     }),
   );
 
-  it.effect("waits for in-flight program tool cleanup when the turn is retired", () =>
+  it.effect("drains only the retired turn's Code Mode program", () =>
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>();
       const cleanupStarted = yield* Deferred.make<void>();
       const releaseCleanup = yield* Deferred.make<void>();
+      const otherStarted = yield* Deferred.make<void>();
+      const releaseOther = yield* Deferred.make<void>();
       const read: ToolEntry = {
         ...catalog[0]!,
-        handler: () =>
-          Deferred.succeed(started, undefined).pipe(
-            Effect.andThen(Effect.never),
-            Effect.ensuring(
-              Deferred.succeed(cleanupStarted, undefined).pipe(
-                Effect.andThen(Deferred.await(releaseCleanup)),
+        handler: (_, context) =>
+          context.callerThreadId === "thread-other-code"
+            ? Deferred.succeed(otherStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseOther)),
+                Effect.as({ content: [{ type: "text", text: "other turn finished" }] }),
+              )
+            : Deferred.succeed(started, undefined).pipe(
+                Effect.andThen(Effect.never),
+                Effect.ensuring(
+                  Deferred.succeed(cleanupStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseCleanup)),
+                  ),
+                ),
               ),
-            ),
-          ),
       };
       const transport = makeTransport({
-        threads: [makeThread("thread-code")],
+        threads: [makeThread("thread-code"), makeThread("thread-other-code")],
         tools: [read],
         agentCodeMode: true,
       });
-      const pending = yield* post(
-        transport,
-        "token-1",
-        toolCallBody(RUN_CODE_TOOL_NAME, {
-          code: 'return await tools.call("synara_read_thread", {});',
-        }),
-      ).pipe(Effect.forkChild);
+      const call = toolCallBody(RUN_CODE_TOOL_NAME, {
+        code: 'return await tools.call("synara_read_thread", {});',
+      });
+      const pending = yield* post(transport, "token-1", call).pipe(Effect.forkChild);
+      const other = yield* post(transport, "token-2", call).pipe(Effect.forkChild);
       yield* Deferred.await(started);
+      yield* Deferred.await(otherStarted);
+      const mismatched = transport.cancelTurn("session-1", "turn-thread-other-code");
       const cancellation = transport.cancelTurn("session-1", "turn-thread-code");
       let acknowledged = false;
       const settled = cancellation.settled.then(() => {
@@ -885,8 +892,14 @@ describe("makeAgentGatewayMcpTransport tools/list", () => {
       const acknowledgedBeforeCleanup = acknowledged;
       yield* Deferred.succeed(releaseCleanup, undefined);
       yield* Effect.promise(() => settled);
+      const otherWasRunning = other.pollUnsafe() === undefined;
+      yield* Deferred.succeed(releaseOther, undefined);
+      assert.equal(mismatched.count, 0);
+      assert.equal(cancellation.count, 1);
       assert.isFalse(acknowledgedBeforeCleanup);
       assert.deepEqual(yield* Fiber.join(pending), { status: 202 });
+      assert.isTrue(otherWasRunning);
+      assert.include(JSON.stringify((yield* Fiber.join(other)).body), "other turn finished");
     }),
   );
 
