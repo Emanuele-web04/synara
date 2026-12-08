@@ -867,6 +867,12 @@ describe("OTP sign-in", () => {
     vi.stubEnv("SYNARA_REMOTE_CONNECTIONS", "1");
     const baseDir = makeBaseDir();
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    // A slow early step can take longer than the independent enrollment step.
+    const instanceMs = 500;
+    const registrationMs = 25;
+    let elapsed = 0;
+    const now = vi.spyOn(performance, "now").mockImplementation(() => elapsed);
+    const client = otpClient();
     let failRegistration!: (error: Error) => void;
     const registerDevice = vi.fn(
       () =>
@@ -880,6 +886,10 @@ describe("OTP sign-in", () => {
       baseDir,
       accountUrl: ACCOUNT_URL,
       client: otpClient({
+        instance: () => {
+          elapsed += instanceMs;
+          return client.instance();
+        },
         registerDevice,
         startHostLink,
         listHosts,
@@ -898,6 +908,9 @@ describe("OTP sign-in", () => {
       await new Promise((resolve) => setTimeout(resolve, 30));
       expect(listHosts).not.toHaveBeenCalled();
 
+      expect(warn).not.toHaveBeenCalledWith("[account] session sign_in_timing", expect.anything());
+
+      elapsed += registrationMs;
       failRegistration(new Error("Account service unavailable"));
       expect(await enrollment).toMatchObject({ host: null });
       expect(await hosts).toEqual({ hosts: [] });
@@ -910,10 +923,13 @@ describe("OTP sign-in", () => {
 
       const lines = warn.mock.calls.filter(([line]) => line === "[account] session sign_in_timing");
       expect(lines).toHaveLength(1);
-      const detail = lines[0]![1] as Record<string, number>;
-      expect(detail).toHaveProperty("host_link_ms");
-      expect(detail.returned_ms).toBeLessThan(detail.device_registration_ms!);
+      expect(lines[0]![1]).toMatchObject({
+        returned_ms: instanceMs,
+        device_registration_ms: registrationMs,
+        host_link_ms: expect.any(Number),
+      });
     } finally {
+      now.mockRestore();
       warn.mockRestore();
     }
   });
