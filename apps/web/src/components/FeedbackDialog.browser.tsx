@@ -1,0 +1,83 @@
+import "../index.css";
+
+import { afterEach, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { render } from "vitest-browser-react";
+
+import { useFeedbackDialogStore } from "../feedbackDialogStore";
+import { FeedbackDialog } from "./FeedbackDialog";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  useFeedbackDialogStore.setState(useFeedbackDialogStore.getInitialState(), true);
+});
+
+function FeedbackEntrypoints() {
+  const { isOpen, initialCategory, openBugReport, openDialog, setOpen } = useFeedbackDialogStore();
+  return (
+    <>
+      <button type="button" onClick={openBugReport}>
+        Report a bug
+      </button>
+      <button type="button" onClick={openDialog}>
+        Send feedback
+      </button>
+      <FeedbackDialog open={isOpen} initialCategory={initialCategory} onOpenChange={setOpen} />
+    </>
+  );
+}
+
+it("opens the same form with Bug selected only for the bug shortcut", async () => {
+  const fetchFeedback = vi.fn<typeof fetch>();
+  vi.stubGlobal("fetch", fetchFeedback);
+  await render(<FeedbackEntrypoints />);
+
+  await page.getByRole("button", { name: "Report a bug" }).click();
+  const dialog = page.getByRole("dialog", { name: "Share feedback" });
+  const report = page.getByRole("textbox", { name: "Feedback details" });
+  const bug = page.getByRole("button", { name: "Bug", exact: true });
+  await expect.element(dialog).toBeVisible();
+  await expect.element(report).toHaveFocus();
+  await expect.element(bug).toHaveAttribute("aria-pressed", "true");
+  await expect.element(page.getByRole("button", { name: "Submit" })).toBeDisabled();
+  await report.fill("Synthetic bug report.");
+  expect(fetchFeedback).not.toHaveBeenCalled();
+
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "Send feedback" }).click();
+
+  await expect.element(dialog).toBeVisible();
+  await expect.element(report).toHaveFocus();
+  await expect.element(report).toHaveValue("");
+  await expect.element(bug).toHaveAttribute("aria-pressed", "false");
+  expect(fetchFeedback).not.toHaveBeenCalled();
+});
+
+it("submits the entered report and keeps it in the form after a failed delivery", async () => {
+  const fetchFeedback = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ error: "Delivery unavailable." }, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ ok: true }));
+  vi.stubGlobal("fetch", fetchFeedback);
+  const onOpenChange = vi.fn();
+  await render(<FeedbackDialog open onOpenChange={onOpenChange} />);
+
+  const report = page.getByRole("textbox", { name: "Feedback details" });
+  const submit = page.getByRole("button", { name: "Submit" });
+  await report.fill("Synthetic composer report.");
+  await page.getByRole("button", { name: "Bug", exact: true }).click();
+  await submit.click();
+
+  await expect.element(submit).toBeEnabled();
+  await expect.element(report).toHaveValue("Synthetic composer report.");
+  expect(onOpenChange).not.toHaveBeenCalled();
+  expect(JSON.parse(String(fetchFeedback.mock.calls[0]?.[1]?.body))).toEqual({
+    category: "bug",
+    details: "Synthetic composer report.",
+  });
+
+  await submit.click();
+  await expect.poll(() => onOpenChange.mock.calls).toEqual([[false]]);
+  expect(fetchFeedback.mock.calls[1]?.[1]?.body).toEqual(fetchFeedback.mock.calls[0]?.[1]?.body);
+});

@@ -1,16 +1,11 @@
 // FILE: FeedbackDialog.tsx
-// Purpose: Collects categorized Synara feedback with privacy-safe diagnostics.
+// Purpose: Collects explicitly entered Synara feedback.
 // Layer: Shared UI component
 // Depends on: Feedback delivery logic and the shared dialog primitives.
 
+import { FEEDBACK_DETAILS_MAX_LENGTH } from "@synara/contracts";
 import { useEffect, useRef, useState } from "react";
-import {
-  buildFeedbackSubmission,
-  FEEDBACK_CATEGORIES,
-  submitFeedback,
-  type FeedbackCategory,
-  type FeedbackThreadContext,
-} from "../feedback";
+import { FEEDBACK_CATEGORIES, submitFeedback, type FeedbackCategory } from "../feedback";
 import { Button } from "./ui/button";
 import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "./ui/dialog";
 import { Spinner } from "./ui/spinner";
@@ -20,11 +15,15 @@ import { useTranslation } from "~/i18n";
 
 export interface FeedbackDialogProps {
   open: boolean;
-  context: FeedbackThreadContext;
+  initialCategory?: FeedbackCategory | null;
   onOpenChange: (open: boolean) => void;
 }
 
-export function FeedbackDialog({ open, context, onOpenChange }: FeedbackDialogProps) {
+export function FeedbackDialog({
+  open,
+  initialCategory = null,
+  onOpenChange,
+}: FeedbackDialogProps) {
   const { t } = useTranslation();
 
   const [isSending, setIsSending] = useState(false);
@@ -32,7 +31,7 @@ export function FeedbackDialog({ open, context, onOpenChange }: FeedbackDialogPr
   const handleSubmit = async (category: FeedbackCategory | null, details: string) => {
     setIsSending(true);
     try {
-      await submitFeedback(buildFeedbackSubmission({ category, details, context }));
+      await submitFeedback({ category, details });
       setIsSending(false);
       onOpenChange(false);
       toastManager.add({
@@ -64,25 +63,30 @@ export function FeedbackDialog({ open, context, onOpenChange }: FeedbackDialogPr
             {t("common:shareFeedback")}
           </DialogTitle>
         </DialogHeader>
-        {/* The form state lives below DialogPopup, which unmounts its children
-            once the close transition ends — every open starts from a blank
-            form without a reset effect, and closing never flashes empty. */}
-        <FeedbackDialogForm isSending={isSending} onSubmit={handleSubmit} />
+        {/* Keep form state below the popup so it survives the close transition. */}
+        <FeedbackDialogForm
+          key={initialCategory ?? "general"}
+          initialCategory={initialCategory}
+          isSending={isSending}
+          onSubmit={handleSubmit}
+        />
       </DialogPopup>
     </Dialog>
   );
 }
 
 function FeedbackDialogForm({
+  initialCategory,
   isSending,
   onSubmit,
 }: {
+  initialCategory: FeedbackCategory | null;
   isSending: boolean;
   onSubmit: (category: FeedbackCategory | null, details: string) => Promise<void>;
 }) {
   const { t } = useTranslation();
 
-  const [category, setCategory] = useState<FeedbackCategory | null>(null);
+  const [category, setCategory] = useState(initialCategory);
   const [details, setDetails] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -135,7 +139,7 @@ function FeedbackDialogForm({
       <Textarea
         ref={textareaRef}
         value={details}
-        maxLength={5_000}
+        maxLength={FEEDBACK_DETAILS_MAX_LENGTH}
         placeholder={t("common:shareDetailsRequired")}
         aria-label={t("common:feedbackDetails")}
         disabled={isSending}
@@ -144,7 +148,7 @@ function FeedbackDialogForm({
       />
 
       <p className="text-ui leading-relaxed text-muted-foreground">
-        {t("common:diagnosticsIncludeAppVersionOSProviderModelModesAnd")}
+        {t("common:feedbackSendsCategoryAndDetails")}
       </p>
 
       <Button type="submit" className="w-full" disabled={!canSubmit}>
