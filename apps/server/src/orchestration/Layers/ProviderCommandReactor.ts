@@ -16,6 +16,7 @@ import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { makeKeyedDrainableWorker } from "@synara/shared/KeyedDrainableWorker";
 import { sanitizeUserFacingErrorMessage } from "@synara/shared/errorMessages";
+import { disabledSkillNamesForCwd } from "@synara/shared/skills";
 import { makeKeyedLock } from "../../provider/keyedLock.ts";
 import { reportReliabilityIssue } from "../../reliability";
 
@@ -142,6 +143,7 @@ import {
   filterDisabledSkills,
   skillNameKey,
 } from "../../provider/skillsCatalog.ts";
+import { canonicalSkillProjectCwd } from "../../provider/skillsProjectCwd.ts";
 import {
   PROVIDER_DEBUG_MODE_PROMPT_PREFIX,
   withProviderDebugModePrompt,
@@ -1436,7 +1438,12 @@ const make = Effect.gen(function* () {
         ),
       );
       const disabledSkills = yield* serverSettings.getSettings.pipe(
-        Effect.map((settings) => settings.skills.disabled),
+        Effect.flatMap((settings) =>
+          Effect.tryPromise(() => canonicalSkillProjectCwd(input.cwd ?? null)).pipe(
+            Effect.orElseSucceed(() => input.cwd ?? null),
+            Effect.map((projectCwd) => disabledSkillNamesForCwd(settings.skills, projectCwd)),
+          ),
+        ),
         Effect.orElseSucceed((): ReadonlyArray<string> => []),
       );
       available = filterDisabledSkills(catalog, disabledSkills);

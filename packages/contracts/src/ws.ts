@@ -295,6 +295,15 @@ import {
   ProviderListSkillsInput,
   ProviderSkillsCatalogInput,
 } from "./providerDiscovery";
+import {
+  SkillCopyInput,
+  SkillCreateInput,
+  SkillDeleteInput,
+  SkillImportInput,
+  SkillInventoryInput,
+  SkillReadInput,
+  SkillWriteInput,
+} from "./skills";
 import { ProviderCompactThreadInput, ProviderPrewarmThreadInput } from "./provider";
 import {
   PullRequestActionInput,
@@ -501,6 +510,15 @@ export const WS_METHODS = {
   providerReadPlugin: "provider.readPlugin",
   providerListModels: "provider.listModels",
   providerListAgents: "provider.listAgents",
+
+  // Skill manager (filesystem-backed, host scoped)
+  skillsGetInventory: "skills.getInventory",
+  skillsRead: "skills.read",
+  skillsWrite: "skills.write",
+  skillsCreate: "skills.create",
+  skillsDelete: "skills.delete",
+  skillsCopy: "skills.copy",
+  skillsImport: "skills.import",
 
   // Account (Synara account session brokered by the server)
   accountStatus: "account.status",
@@ -907,6 +925,15 @@ const WebSocketRequestBody = Schema.Union([
   tagRequestBody(WS_METHODS.providerReadPlugin, ProviderReadPluginInput),
   tagRequestBody(WS_METHODS.providerListModels, ProviderListModelsInput),
   tagRequestBody(WS_METHODS.providerListAgents, ProviderListAgentsInput),
+
+  // Skill manager
+  tagRequestBody(WS_METHODS.skillsGetInventory, SkillInventoryInput),
+  tagRequestBody(WS_METHODS.skillsRead, SkillReadInput),
+  tagRequestBody(WS_METHODS.skillsWrite, SkillWriteInput),
+  tagRequestBody(WS_METHODS.skillsCreate, SkillCreateInput),
+  tagRequestBody(WS_METHODS.skillsDelete, SkillDeleteInput),
+  tagRequestBody(WS_METHODS.skillsCopy, SkillCopyInput),
+  tagRequestBody(WS_METHODS.skillsImport, SkillImportInput),
 
   // Account
   tagRequestBody(WS_METHODS.accountStatus, Schema.Struct({})),

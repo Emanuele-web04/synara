@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { toWsRpcError } from "./wsRpc";
+import { SkillOperationError } from "./provider/skillsManager";
 import {
   OrchestrationCommandInvariantError,
   OrchestrationCommandPreviouslyRejectedError,
@@ -42,5 +43,18 @@ describe("orchestration RPC rejection evidence", () => {
     }),
   ])("does not turn ambiguous errors into rejection evidence: $name", (error) => {
     expect(toWsRpcError(error, "Dispatch failed").code).toBeUndefined();
+  });
+});
+
+describe("skill RPC errors", () => {
+  it.each([
+    ["CONFLICT", false],
+    ["IO", true],
+  ] as const)("maps %s with retryable=%s", (code, retryable) => {
+    const error = new SkillOperationError(code, "Skill operation failed");
+    expect(toWsRpcError(error, "Fallback")).toMatchObject({
+      code: `SKILL_${code}`,
+      retryable,
+    });
   });
 });

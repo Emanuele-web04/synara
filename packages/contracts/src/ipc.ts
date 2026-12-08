@@ -505,6 +505,22 @@ import type {
   ProviderReadPluginResult,
 } from "./providerDiscovery";
 import type {
+  SkillCopyInput,
+  SkillCopyResult,
+  SkillCreateInput,
+  SkillCreateResult,
+  SkillDeleteInput,
+  SkillDeleteResult,
+  SkillImportInput,
+  SkillImportResult,
+  SkillInventoryInput,
+  SkillInventoryResult,
+  SkillReadInput,
+  SkillReadResult,
+  SkillWriteInput,
+  SkillWriteResult,
+} from "./skills";
+import type {
   ProviderCompactThreadInput,
   ProviderPrewarmThreadInput,
   ProviderPrewarmThreadResult,
@@ -1585,6 +1601,15 @@ export interface NativeApi {
     readPlugin: (input: ProviderReadPluginInput) => Promise<ProviderReadPluginResult>;
     listModels: (input: ProviderListModelsInput) => Promise<ProviderListModelsResult>;
     listAgents: (input: ProviderListAgentsInput) => Promise<ProviderListAgentsResult>;
+  };
+  skills: {
+    getInventory: (input: SkillInventoryInput) => Promise<SkillInventoryResult>;
+    read: (input: SkillReadInput) => Promise<SkillReadResult>;
+    write: (input: SkillWriteInput) => Promise<SkillWriteResult>;
+    create: (input: SkillCreateInput) => Promise<SkillCreateResult>;
+    delete: (input: SkillDeleteInput) => Promise<SkillDeleteResult>;
+    copy: (input: SkillCopyInput) => Promise<SkillCopyResult>;
+    import: (input: SkillImportInput) => Promise<SkillImportResult>;
   };
   orchestration: {
     supportsSidechatSourceTranscript?: () => boolean;

@@ -26,6 +26,7 @@ export * from "./desktopUpdate";
 export * from "./terminal";
 export * from "./provider";
 export * from "./providerDiscovery";
+export * from "./skills";
 export * from "./providerInstance";
 export * from "./providerRuntime";
 export * from "./model";
