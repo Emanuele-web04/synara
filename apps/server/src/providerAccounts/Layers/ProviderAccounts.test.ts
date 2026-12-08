@@ -82,7 +82,7 @@ describe("ProviderAccounts live service", () => {
         kind: "agent-api-key",
         provider: "grok",
         apiKey: "xai-test-2",
-        reconnectOrdinal: 1,
+        ordinal: 1,
       }),
     );
     let commits = 0;
@@ -91,7 +91,9 @@ describe("ProviderAccounts live service", () => {
       Effect.runPromise(
         service.withCurrentAgentGeneration({ provider: "grok", ordinal: 1, generation: 1 }, commit),
       ),
-    ).rejects.toThrow("The account was reconnected again");
+    ).rejects.toMatchObject({
+      detail: "The account was reconnected again. Refresh before renewing it.",
+    });
     expect(commits).toBe(0);
     await expect(
       Effect.runPromise(

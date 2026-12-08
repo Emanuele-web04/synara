@@ -8,6 +8,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { isProcessRunning } from "../platform/processTreeController";
 import { codexOauthLoginRunner, OAUTH_LOGIN_TIMEOUT_MS } from "./oauthLogin";
 
 const FAKE_KEY = "sk-test-never-echo-1234";
@@ -304,9 +305,11 @@ describe("codexOauthLoginRunner", () => {
         expect(() => readFileSync(join(profileHome, "descendant.pid"), "utf8")).not.toThrow(),
       );
       const descendantPid = Number(readFileSync(join(profileHome, "descendant.pid"), "utf8"));
+      expect(await isProcessRunning(descendantPid)).toBe(true);
       await handle.cancel();
       expect(() => process.kill(pid, 0)).toThrow();
-      expect(() => process.kill(descendantPid, 0)).toThrow();
+      // Container init may not reap a terminated descendant immediately.
+      expect(await isProcessRunning(descendantPid)).toBe(false);
       expect(await handle.done).toEqual({ ok: false, error: "Codex login was cancelled." });
     } finally {
       await handle.cancel();
