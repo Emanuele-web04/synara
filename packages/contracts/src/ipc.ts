@@ -134,6 +134,16 @@ import type {
   AutomationUpdateInput,
 } from "./automation";
 import type {
+  CodeModeApproveInput,
+  CodeModeCatalogResult,
+  CodeModeListInput,
+  CodeModeListResult,
+  CodeModeRun,
+  CodeModeRunInput,
+  CodeModeStartInput,
+  CodeModeStreamEvent,
+} from "./codeMode";
+import type {
   Todo,
   TodoCreateInput,
   TodoDeleteInput,
@@ -1849,6 +1859,25 @@ export interface NativeApi {
     update: (input: TodoUpdateInput) => Promise<Todo>;
     delete: (input: TodoDeleteInput) => Promise<void>;
     onEvent: (callback: (event: TodoStreamEvent) => void) => () => void;
+  };
+  /**
+   * The confined code-mode REPL: programs run on the server inside
+   * `psychoscript` and reach Synara only through the typed host functions.
+   * `start` returns as soon as the run is accepted; progress arrives on
+   * `onEvent`, and `get`/`list` restore a view after a reconnect.
+   */
+  codeMode?: {
+    catalog: () => Promise<CodeModeCatalogResult>;
+    list: (input: CodeModeListInput) => Promise<CodeModeListResult>;
+    get: (input: CodeModeRunInput) => Promise<CodeModeRun>;
+    start: (input: CodeModeStartInput) => Promise<CodeModeRun>;
+    cancel: (input: CodeModeRunInput) => Promise<CodeModeRun>;
+    resume: (input: CodeModeRunInput) => Promise<CodeModeRun>;
+    approve: (input: CodeModeApproveInput) => Promise<CodeModeRun>;
+    /** Holds the event stream open while a REPL is mounted; ref-counted. */
+    watch?: () => Promise<void>;
+    unwatch?: () => Promise<void>;
+    onEvent: (callback: (event: CodeModeStreamEvent) => void) => () => void;
   };
   secretRequest: {
     /** Sends a secret (or a decline) for one pending agent request. */

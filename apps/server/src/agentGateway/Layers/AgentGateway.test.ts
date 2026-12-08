@@ -2161,14 +2161,12 @@ describe("AgentGateway", () => {
     const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads);
     return Effect.gen(function* () {
       const harness = yield* makeHarness;
-      const list = yield* harness.postRaw({
-        authorizationHeader: "Bearer token-parent",
-        body: { jsonrpc: "2.0", id: 1, method: "tools/list" },
+      const discovery = yield* harness.callTool({
+        token: "token-parent",
+        name: "synara_find_tools",
+        args: { query: INLINE_VISUAL_TOOL_NAME },
       });
-      const names = (list.body as { result: { tools: Array<{ name: string }> } }).result.tools.map(
-        (tool) => tool.name,
-      );
-      assert.include(names, INLINE_VISUAL_TOOL_NAME);
+      assert.include(JSON.stringify(toolResultJson(discovery.result)), INLINE_VISUAL_TOOL_NAME);
 
       const args = { title: "Latency", html: "<svg width='10' height='10'></svg>", height: 240 };
       const first = yield* harness.callTool({
@@ -2471,7 +2469,8 @@ describe("AgentGateway", () => {
         }
       ).result.tools;
       const names = tools.map((tool) => tool.name);
-      assert.includeMembers(names, [
+      assert.deepEqual(names, ["synara_run_code", "synara_find_tools", "synara_call_tool"]);
+      const expectedNames = [
         "synara_context",
         "synara_capabilities",
         "synara_list_projects",
@@ -2488,6 +2487,7 @@ describe("AgentGateway", () => {
         "synara_interrupt_thread",
         "synara_set_thread_title",
         "synara_set_thread_pull_request",
+        "synara_unlink_thread_pull_request",
         "synara_set_thread_archived",
         "synara_set_thread_goal",
         "synara_create_automation",
@@ -2522,8 +2522,22 @@ describe("AgentGateway", () => {
         "synara_project_library_list",
         "synara_project_library_add",
         "synara_project_list_threads",
-      ]);
-      const createThreadProperties = tools.find((tool) => tool.name === "synara_create_thread")
+      ];
+      const discovered: Array<(typeof tools)[number]> = [];
+      for (const name of expectedNames) {
+        const response = yield* harness.callTool({
+          token: "token-parent",
+          name: "synara_find_tools",
+          args: { query: name },
+        });
+        const result = toolResultJson(response.result) as {
+          tools?: ReadonlyArray<(typeof tools)[number]>;
+        };
+        assert.equal(result.tools?.[0]?.name, name);
+        discovered.push(...(result.tools ?? []));
+      }
+
+      const createThreadProperties = discovered.find((tool) => tool.name === "synara_create_thread")
         ?.inputSchema.properties;
       assert.property(createThreadProperties, "baseRef");
       assert.notProperty(createThreadProperties, "baseBranch");
@@ -2532,7 +2546,7 @@ describe("AgentGateway", () => {
         (createThreadProperties?.runtimeMode as { enum?: string[] } | undefined)?.enum,
         ["approval-required", "full-access"],
       );
-      const createThreadsTool = tools.find((tool) => tool.name === "synara_create_threads");
+      const createThreadsTool = discovered.find((tool) => tool.name === "synara_create_threads");
       const createThreadsItems = (
         createThreadsTool?.inputSchema.properties?.threads as
           | {
@@ -2547,7 +2561,7 @@ describe("AgentGateway", () => {
         ["approval-required", "full-access"],
       );
 
-      const readThread = tools.find((tool) => tool.name === "synara_read_thread");
+      const readThread = discovered.find((tool) => tool.name === "synara_read_thread");
       const readThreadProperties = readThread?.inputSchema.properties as
         | Record<string, { maximum?: number; minimum?: number; type?: string }>
         | undefined;
@@ -2569,7 +2583,7 @@ describe("AgentGateway", () => {
         type: "string",
       });
 
-      const setThreadGoal = tools.find((tool) => tool.name === "synara_set_thread_goal");
+      const setThreadGoal = discovered.find((tool) => tool.name === "synara_set_thread_goal");
       assert.deepEqual(
         (setThreadGoal?.inputSchema.properties?.goal as { type?: string[] } | undefined)?.type,
         ["string", "null"],
@@ -2577,16 +2591,16 @@ describe("AgentGateway", () => {
       assert.property(setThreadGoal?.inputSchema.properties, "achieved");
       assert.property(setThreadGoal?.inputSchema.properties, "blocked");
 
-      const setThreadPullRequest = tools.find(
+      const setThreadPullRequest = discovered.find(
         (tool) => tool.name === "synara_set_thread_pull_request",
       );
       assert.deepEqual(setThreadPullRequest?.inputSchema.required, ["reference"]);
-      const unlinkThreadPullRequest = tools.find(
+      const unlinkThreadPullRequest = discovered.find(
         (tool) => tool.name === "synara_unlink_thread_pull_request",
       );
       assert.deepEqual(unlinkThreadPullRequest?.inputSchema.required, ["url"]);
 
-      const createAutomation = tools.find((tool) => tool.name === "synara_create_automation");
+      const createAutomation = discovered.find((tool) => tool.name === "synara_create_automation");
       const createAutomationProperties = createAutomation?.inputSchema.properties as
         | Record<string, { description?: string }>
         | undefined;
@@ -2601,7 +2615,7 @@ describe("AgentGateway", () => {
       assert.property(createAutomationTarget?.properties, "provider");
       assert.property(createAutomationTarget?.properties, "model");
       assert.property(createAutomationTarget?.properties, "options");
-      const updateAutomationProperties = tools.find(
+      const updateAutomationProperties = discovered.find(
         (tool) => tool.name === "synara_update_automation",
       )?.inputSchema.properties as Record<string, { description?: string }> | undefined;
       assert.property(updateAutomationProperties, "stopAfterConsecutiveFailures");

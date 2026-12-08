@@ -6,7 +6,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   DESIGN_CANVAS_PRO_REQUIRED_MESSAGE,
   ProjectId,
-  type ProviderKind,
+  ProviderKind,
   ThreadId,
   TurnId,
   type OrchestrationThreadShell,
@@ -26,6 +26,7 @@ import { makeAgentGatewaySessionRegistry } from "./Layers/AgentGatewaySessionReg
 import type { AgentGatewayCredentialsShape } from "./Services/AgentGatewayCredentials.ts";
 import { makeAgentGatewayInFlightRequestRegistry } from "./inFlightRequestRegistry.ts";
 import { makeAgentGatewayMcpTransport } from "./mcpTransport.ts";
+import { RUN_CODE_TOOL_NAME } from "./codeModeTool.ts";
 import {
   CALL_TOOL_TOOL_NAME,
   FIND_TOOLS_TOOL_NAME,
@@ -145,6 +146,7 @@ function makeTransport(input: {
   readonly computerToolNames?: ReadonlyArray<string>;
   readonly onCapabilityDenied?: (denial: McpTransportTestDenial) => Effect.Effect<void>;
   readonly provider?: ProviderKind;
+  readonly agentCodeMode?: boolean;
 }) {
   const threads = new Map(input.threads.map((thread) => [String(thread.id), thread]));
   let nextSession = 0;
@@ -230,6 +232,7 @@ function makeTransport(input: {
     snapshotQuery,
     tools: input.tools,
     instructions: "test",
+    agentCodeMode: input.agentCodeMode,
     requireThreadShell: (threadId) => {
       const thread = threads.get(threadId);
       return thread ? Effect.succeed(thread) : Effect.fail(new Error("missing thread"));
@@ -658,6 +661,161 @@ describe("makeAgentGatewayMcpTransport tools/list", () => {
     },
   ];
   const listBody = { jsonrpc: "2.0", id: "list", method: "tools/list" };
+
+  it.effect("advertises a compact catalog for every provider kind", () =>
+    Effect.gen(function* () {
+      for (const provider of ProviderKind.literals) {
+        const transport = makeTransport({
+          provider,
+          threads: [makeThread("thread-code", provider)],
+          tools: catalog,
+          agentCodeMode: true,
+        });
+        const response = yield* post(transport, "token-1", listBody);
+        const definitions = listedTools(response.body);
+        assert.deepEqual(
+          definitions.map((tool) => tool.name),
+          [RUN_CODE_TOOL_NAME, FIND_TOOLS_TOOL_NAME, CALL_TOOL_TOOL_NAME],
+        );
+        assert.isBelow(Buffer.byteLength(JSON.stringify(definitions)), 2_048);
+      }
+    }),
+  );
+
+  it.effect("returns a compact value after multiple calls through the ordinary dispatcher", () =>
+    Effect.gen(function* () {
+      const calls: unknown[] = [];
+      const read: ToolEntry = {
+        ...catalog[0]!,
+        handler: (args, context) =>
+          Effect.sync(() => {
+            calls.push({ args, id: context.jsonRpcRequestId, thread: context.callerThreadId });
+            return {
+              content: [
+                {
+                  type: "text" as const,
+                  text: JSON.stringify({ id: args.id, ignored: "x".repeat(2_000) }),
+                },
+              ],
+            };
+          }),
+      };
+      const transport = makeTransport({
+        threads: [makeThread("thread-code")],
+        tools: [read],
+        agentCodeMode: true,
+      });
+      const response = yield* post(
+        transport,
+        "token-1",
+        toolCallBody(RUN_CODE_TOOL_NAME, {
+          code: [
+            'const a = await tools.call("synara_read_thread", { id: "a" });',
+            'const b = await tools.call("synara_read_thread", { id: "b" });',
+            "console.log(a.value.ignored);",
+            "return [a.value.id, b.value.id];",
+          ].join("\n"),
+        }),
+      );
+      const result = (response.body as { result: { content: Array<{ text: string }> } }).result;
+      assert.equal(result.content[0]?.text, '{"value":["a","b"]}');
+      assert.deepEqual(calls, [
+        { args: { id: "a" }, id: '["call-synara_run_code","code-mode",1]', thread: "thread-code" },
+        { args: { id: "b" }, id: '["call-synara_run_code","code-mode",2]', thread: "thread-code" },
+      ]);
+    }),
+  );
+
+  it.effect("denies nested calls without the target capability or an active turn", () =>
+    Effect.gen(function* () {
+      let called = false;
+      const transport = makeTransport({
+        threads: [makeThread("thread-code")],
+        tools: [
+          catalog[0]!,
+          {
+            ...catalog[1]!,
+            requiresActiveTurn: true,
+            handler: () =>
+              Effect.sync(() => {
+                called = true;
+                return { content: [] };
+              }),
+          },
+        ],
+        agentCodeMode: true,
+      });
+      const response = yield* post(
+        transport,
+        "token-1",
+        toolCallBody(RUN_CODE_TOOL_NAME, {
+          code: 'const result = await tools.call("computer_click", {}); return result.value.error.code;',
+        }),
+      );
+      assert.include(JSON.stringify(response.body), "capability_denied");
+      assert.isFalse(called);
+
+      transport.setThreadTurnState("thread-code", "completed");
+      const retired = yield* post(
+        transport,
+        "token-1",
+        toolCallBody(RUN_CODE_TOOL_NAME, {
+          code: 'return await tools.call("computer_click", {});',
+        }),
+      );
+      assert.include(JSON.stringify(retired.body), "caller_turn_inactive");
+      assert.isFalse(called);
+    }),
+  );
+
+  it.effect("cancels an in-flight program and its tool when the turn is retired", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const interrupted = yield* Deferred.make<void>();
+      const read: ToolEntry = {
+        ...catalog[0]!,
+        handler: () =>
+          Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Effect.never),
+            Effect.ensuring(Deferred.succeed(interrupted, undefined)),
+          ),
+      };
+      const transport = makeTransport({
+        threads: [makeThread("thread-code")],
+        tools: [read],
+        agentCodeMode: true,
+      });
+      const pending = yield* post(
+        transport,
+        "token-1",
+        toolCallBody(RUN_CODE_TOOL_NAME, {
+          code: 'return await tools.call("synara_read_thread", {});',
+        }),
+      ).pipe(Effect.forkChild);
+      yield* Deferred.await(started);
+      const cancellation = transport.cancelTurn("session-1", "turn-thread-code");
+      yield* Effect.promise(() => cancellation.settled);
+      yield* Deferred.await(interrupted);
+      assert.deepEqual(yield* Fiber.join(pending), { status: 202 });
+    }),
+  );
+
+  it.effect("limits the result delivered to the provider", () =>
+    Effect.gen(function* () {
+      const transport = makeTransport({
+        threads: [makeThread("thread-code")],
+        tools: catalog,
+        agentCodeMode: true,
+      });
+      const response = yield* post(
+        transport,
+        "token-1",
+        toolCallBody(RUN_CODE_TOOL_NAME, { code: 'return "x".repeat(30_000);' }),
+      );
+      assert.isBelow(Buffer.byteLength(JSON.stringify(response.body)), 9_216);
+      assert.notInclude(JSON.stringify(response.body), "x".repeat(8_192));
+    }),
+  );
 
   it.effect("omits tools the caller's session was never granted", () =>
     Effect.gen(function* () {

@@ -55,8 +55,7 @@ import {
   WsInboxRecapsRpcGroup,
   type AutomationStreamEvent,
   type TodoStreamEvent,
-  type MateStreamEvent,
-  type ChatRecapStreamEvent,
+  type CodeModeStreamEvent,
   type GitActionProgressEvent,
   type GitCreateDetachedWorktreeResult,
   type GitRunStackedActionResult,
@@ -1358,6 +1357,12 @@ export class WsTransport {
   private readonly threadSubscriptions = new Map<string, unknown>();
   private readonly projectFileSubscriptions = new Map<string, ProjectFileChangeSubscription>();
   private readonly projectAgentSubscriptions = new Map<string, unknown>();
+  /**
+   * The code-mode event stream, started only while a REPL is open: the server
+   * admits a bounded number of streams per client, and a shell that is not
+   * showing the REPL must not spend one.
+   */
+  private codeModeSubscription: unknown | null = null;
   private compatibility: WsBootstrapNegotiateResult | null = null;
   private compatibilityIssue: WsCompatibilityError | null = null;
   // Tracks the last server generation this transport observed so cross-restart
@@ -1585,6 +1590,16 @@ export class WsTransport {
           return undefined as T;
         }
         this.startProjectAgentEventStream(client, projectId, params);
+        return undefined as T;
+      }
+      if (method === WS_METHODS.subscribeCodeModeEvents) {
+        const streamKey = "codeMode.events";
+        this.resetStreamCapacityRetry(streamKey);
+        this.resetStreamCompletionRetry(streamKey);
+        this.codeModeSubscription = params;
+        const client = await awaitWithAbort(this.getClient(), abortScope.signal);
+        if (this.codeModeSubscription !== params) return undefined as T;
+        this.startCodeModeEventStream(client, params);
         return undefined as T;
       }
 
@@ -2009,6 +2024,7 @@ export class WsTransport {
     this.activeThreadStreamInputs.clear();
     this.projectFileSubscriptions.clear();
     this.projectAgentSubscriptions.clear();
+    this.codeModeSubscription = null;
     this.threadStreamFailureListeners.clear();
     this.shellStreamFailureListeners.clear();
     this.latestServerConfigSnapshot = null;
@@ -2722,6 +2738,9 @@ export class WsTransport {
         }
         for (const [projectId, params] of this.projectAgentSubscriptions) {
           this.startProjectAgentEventStream(client, projectId, params);
+        }
+        if (this.codeModeSubscription) {
+          this.startCodeModeEventStream(client, this.codeModeSubscription);
         }
         // A completed probe and stream restore reset connection backoff even
         // when a close lands at this final boundary. The separate defect budget
@@ -3575,6 +3594,29 @@ export class WsTransport {
     );
     this.streamCleanups.set(key, cancel);
     this.streamSettled.set(key, settled);
+  }
+
+  private startCodeModeEventStream(client: RpcClientInstance, params: unknown): void {
+    const streamKey = "codeMode.events";
+    this.startStream<CodeModeStreamEvent>(
+      client,
+      streamKey,
+      client[WS_METHODS.subscribeCodeModeEvents](params as never),
+      (event) => this.emit(WS_CHANNELS.codeModeEvent, event),
+      () => {
+        if (!this.codeModeSubscription) return;
+        void this.getClient().then((nextClient) => {
+          if (!this.codeModeSubscription) return;
+          this.startCodeModeEventStream(nextClient, params);
+        });
+      },
+    );
+  }
+
+  /** Detach the code-mode stream: the REPL closed, or the connection went away. */
+  async unsubscribeCodeModeEvents(): Promise<void> {
+    this.codeModeSubscription = null;
+    await this.stopStream("codeMode.events");
   }
 
   /**

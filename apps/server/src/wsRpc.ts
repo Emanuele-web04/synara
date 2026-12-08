@@ -8,6 +8,10 @@ import {
 import { MATES_UNAVAILABLE_MESSAGE } from "./mates/matesGate";
 import { designCanvasAccess, onDesignCanvasAccessChange } from "./designCanvasAccess";
 import { makeCanvasRpcHandlers, projectExistsFrom } from "./wsCanvasRpc";
+import { makeCodeModeRpcHandlers } from "./wsCodeModeRpc";
+import { CodeModeService } from "./codeMode/service";
+import { makeCodeModeHostDeps } from "./codeMode/hostDeps";
+import { setCodeModeApprovalResolver } from "./codeMode/registry";
 import { AgentGateway } from "./agentGateway/Services/AgentGateway";
 import {
   desktopUpdateAuthorityForSession,
@@ -1479,6 +1483,92 @@ const makeWsRpcHandlersLayer = () =>
               );
         }
       };
+
+      /**
+       * Code mode: one service per server process, owning the confined
+       * interpreters and their durable run records. It is constructed eagerly so
+       * `initialize` can reconcile runs the previous process left interrupted.
+       */
+      const codeModeService = new CodeModeService({
+        stateDir: config.stateDir,
+        hostDeps: makeCodeModeHostDeps({
+          files: workspaceFileSystem,
+          git,
+          readModel: () => Effect.runPromise(orchestrationEngine.getReadModel()),
+          threadMessageCount: (threadId) =>
+            Effect.runPromise(
+              projectionReadModelQuery.getThreadDetailById(ThreadId.makeUnsafe(threadId)).pipe(
+                Effect.map((detail) =>
+                  Option.isNone(detail) ? null : detail.value.messages.length,
+                ),
+                Effect.orElseSucceed(() => null),
+              ),
+            ),
+          dispatchThreadCreate: async ({ threadId, title, template }) => {
+            const now = new Date().toISOString();
+            await Effect.runPromise(
+              orchestrationEngine.dispatch({
+                type: "thread.create",
+                commandId: CommandId.makeUnsafe(`code-mode:${threadId}:create`),
+                threadId: ThreadId.makeUnsafe(threadId),
+                projectId: template.projectId,
+                title,
+                modelSelection: template.modelSelection,
+                runtimeMode: template.runtimeMode,
+                interactionMode: template.interactionMode,
+                envMode: "local",
+                branch: null,
+                worktreePath: null,
+                createdAt: now,
+              }),
+            );
+          },
+        }),
+        /**
+         * A program's paths are relative to one workspace this host actually
+         * knows: a project root, a thread's own worktree, or the server's
+         * checkout. A request naming anything else silently gets the checkout,
+         * so a client cannot point file and terminal host functions at an
+         * arbitrary directory on the machine.
+         */
+        resolveWorkspaceRoot: async (workingDirectory) => {
+          if (!workingDirectory) return config.cwd;
+          const model = await Effect.runPromise(orchestrationEngine.getReadModel());
+          const known = new Set<string>([config.cwd]);
+          for (const project of model.projects) known.add(project.workspaceRoot);
+          for (const thread of model.threads) {
+            if (thread.workingDirectory) known.add(thread.workingDirectory);
+            if (thread.worktreePath) known.add(thread.worktreePath);
+            if (thread.associatedWorktreePath) known.add(thread.associatedWorktreePath);
+          }
+          return known.has(workingDirectory) ? workingDirectory : config.cwd;
+        },
+      });
+      yield* Effect.promise(() =>
+        codeModeService.initialize().catch((cause: unknown) => {
+          console.error("[code-mode] failed to reconcile saved runs", cause);
+        }),
+      );
+      yield* Effect.addFinalizer(() =>
+        Effect.promise(() => codeModeService.shutdown().catch(() => undefined)),
+      );
+      setCodeModeApprovalResolver((requestId, decision, threadId) =>
+        codeModeService.decideByRequestId(requestId, decision, threadId).catch(() => false),
+      );
+      const codeModeRpcHandlers = makeCodeModeRpcHandlers({
+        service: codeModeService,
+        guardEventStream: (clientId, stream) =>
+          streamAdmission.guard(
+            clientId,
+            { key: "codeMode.events" },
+            bufferLiveUiStream(stream, {
+              label: "codeMode.events",
+              capacity: 512,
+              onDroppedEvents: failLiveUiStreamForSnapshotResync,
+            }),
+          ),
+        toRpcError: toWsRpcError,
+      });
 
       const rpcEffect = <A, E, R>(effect: Effect.Effect<A, E, R>, fallbackMessage: string) =>
         effect.pipe(Effect.mapError((cause) => toWsRpcError(cause, fallbackMessage)));
@@ -3973,6 +4063,7 @@ const makeWsRpcHandlersLayer = () =>
             ),
           ),
         ...canvasRpcHandlers,
+        ...codeModeRpcHandlers,
         // Keep refusal handling for hosts that do not offer Tasks.
         [WS_METHODS.todoList]: () =>
           whenTasksEnabled(rpcEffect(todoService.list(), "Failed to list tasks")),

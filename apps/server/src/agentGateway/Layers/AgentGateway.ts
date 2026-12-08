@@ -2042,6 +2042,7 @@ export const makeAgentGateway = Effect.gen(function* () {
         computerToolNames.has(toolName) || isSynaraComputerToolFamilyName(toolName),
       computerControlCapability: COMPUTER_CONTROL_CAPABILITY,
       instructions: AGENT_GATEWAY_INSTRUCTIONS,
+      agentCodeMode: true,
       requireThreadShell,
     });
 

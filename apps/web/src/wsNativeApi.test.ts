@@ -36,6 +36,7 @@ let reportShellFailure: ((failure: { code: string | null; error: Error }) => voi
 const requestMock = vi.fn<(...args: Array<unknown>) => Promise<unknown>>();
 const disposeMock = vi.fn();
 const unsubscribeProjectAgentEventsMock = vi.fn(async (_projectId: string) => undefined);
+const unsubscribeCodeModeEventsMock = vi.fn(async () => undefined);
 const showContextMenuFallbackMock =
   vi.fn<
     <T extends string>(
@@ -85,6 +86,7 @@ vi.mock("./wsTransport", () => {
         return subscribeMock(...args);
       };
       unsubscribeProjectAgentEvents = unsubscribeProjectAgentEventsMock;
+      unsubscribeCodeModeEvents = unsubscribeCodeModeEventsMock;
       onStateChange() {
         return () => undefined;
       }
@@ -267,6 +269,38 @@ describe("wsNativeApi", () => {
     expect(transportInstances).toHaveLength(1);
     expect(transportInstances[0]!.subscriptions).toContain(DEVICE_WS_CHANNELS.event);
     expect(transportInstances[0]!.subscriptions).toContain(COMPUTER_WS_CHANNELS.event);
+  });
+
+  it("delivers code-mode pushes without opening a stream until a REPL watches", async () => {
+    const { createWsNativeApi } = await import("./wsNativeApi");
+    const api = createWsNativeApi();
+
+    // A channel listener, not a subscription: connecting must not spend a stream
+    // slot the shell is not using.
+    expect(transportInstances[0]!.subscriptions).toContain(WS_CHANNELS.codeModeEvent);
+    expect(transportInstances[0]!.requests.map((call) => call[0])).not.toContain(
+      WS_METHODS.subscribeCodeModeEvents,
+    );
+
+    const seen: unknown[] = [];
+    const off = api.codeMode!.onEvent((event) => seen.push(event));
+    const entry = { seq: 0, level: "log" as const, text: "hello", at: "2026-01-01T00:00:00.000Z" };
+    emitPush(WS_CHANNELS.codeModeEvent, { type: "log", runId: "run_1", entry });
+    expect(seen).toEqual([{ type: "log", runId: "run_1", entry }]);
+    off();
+
+    // Two REPLs share one stream; the last one out closes it.
+    await api.codeMode!.watch!();
+    await api.codeMode!.watch!();
+    expect(
+      transportInstances[0]!.requests.filter(
+        (call) => call[0] === WS_METHODS.subscribeCodeModeEvents,
+      ),
+    ).toHaveLength(1);
+    await api.codeMode!.unwatch!();
+    expect(unsubscribeCodeModeEventsMock).not.toHaveBeenCalled();
+    await api.codeMode!.unwatch!();
+    expect(unsubscribeCodeModeEventsMock).toHaveBeenCalledTimes(1);
   });
 
   it("forwards exhausted shell failures and removes unsubscribed listeners", async () => {

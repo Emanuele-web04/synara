@@ -160,6 +160,10 @@
       "types": "./src/processRuntime.ts",
       "import": "./src/processRuntime.ts"
     },
+    "./durableShellProcess": {
+      "types": "./src/durableShellProcess.ts",
+      "import": "./src/durableShellProcess.ts"
+    },
     "./filesystemPlatform": {
       "types": "./src/filesystemPlatform.ts",
       "import": "./src/filesystemPlatform.ts"

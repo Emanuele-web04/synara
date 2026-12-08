@@ -1,0 +1,696 @@
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
+
+import { afterEach, describe, expect, it } from "vitest";
+
+import { Effect } from "effect";
+
+import type { CodeModeRun, CodeModeStreamEvent } from "@synara/contracts";
+
+import { CodeModeService } from "./service.ts";
+import {
+  CODE_MODE_HOST_FUNCTIONS,
+  fullCommandForApproval,
+  type CodeModeHostDeps,
+} from "./hostFunctions.ts";
+import { CodeModeHostCallError } from "./errors.ts";
+import { CodeModeTerminalJobs } from "./terminalJob.ts";
+import { makeCodeModeHostDeps } from "./hostDeps.ts";
+
+interface FakeFiles {
+  [relativePath: string]: string;
+}
+
+interface FakeDeps {
+  readonly deps: Omit<CodeModeHostDeps, "terminal">;
+  readonly files: FakeFiles;
+  readonly writes: Array<string>;
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function fakeDeps(input?: {
+  readDelayMs?: number;
+  initialFiles?: FakeFiles;
+  versions?: Record<string, string>;
+}): FakeDeps {
+  const files: FakeFiles = { ...(input?.initialFiles ?? { "notes.txt": "hello from disk" }) };
+  const versions: Record<string, string> = { ...input?.versions };
+  const writes: Array<string> = [];
+  const deps: Omit<CodeModeHostDeps, "terminal"> = {
+    files: {
+      read: async ({ relativePath }) => {
+        if (input?.readDelayMs) await sleep(input.readDelayMs);
+        const contents = files[relativePath];
+        if (contents === undefined) throw new Error(`No file ${relativePath}.`);
+        return {
+          contents,
+          bytes: contents.length,
+          truncated: false,
+          version: versions[relativePath] ?? `v:${contents}`,
+        };
+      },
+      write: async ({ relativePath, contents, expectedVersion }) => {
+        if (relativePath.startsWith("..")) throw new Error("outside the workspace");
+        if (expectedVersion !== undefined) {
+          const current = versions[relativePath] ?? `v:${files[relativePath] ?? ""}`;
+          if (files[relativePath] === undefined || current !== expectedVersion) {
+            throw new CodeModeHostCallError(
+              "Conflict",
+              `${relativePath} changed after it was read; read it again.`,
+            );
+          }
+        }
+        files[relativePath] = contents;
+        versions[relativePath] = `v:${contents}`;
+        writes.push(relativePath);
+        return { relativePath, bytes: contents.length };
+      },
+      list: async () =>
+        Object.keys(files).map((name) => ({ name, kind: "file" as const, bytes: null })),
+    },
+    git: {
+      run: async ({ args }) =>
+        args.includes("--abbrev-ref")
+          ? { code: 0, stdout: "main\n", stderr: "" }
+          : { code: 0, stdout: " M notes.txt\n", stderr: "" },
+    },
+    threads: {
+      list: async () => [
+        { id: "thread_1", title: "First", status: "idle", updatedAt: "2026-01-01T00:00:00.000Z" },
+      ],
+      get: async (threadId) =>
+        threadId === "thread_1"
+          ? {
+              id: "thread_1",
+              title: "First",
+              status: "idle",
+              updatedAt: "2026-01-01T00:00:00.000Z",
+              messageCount: 4,
+            }
+          : null,
+      create: async ({ title }) => ({ id: "thread_new", title }),
+    },
+  };
+  return { deps, files, writes };
+}
+
+async function waitFor<T>(
+  what: string,
+  probe: () => Promise<T | null | undefined | false>,
+  timeoutMs = 5_000,
+): Promise<T> {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    const value = await probe();
+    if (value) return value;
+    await sleep(10);
+  }
+  throw new Error(`Timed out waiting for ${what}`);
+}
+
+describe("code mode service", () => {
+  const stateDirs: Array<string> = [];
+  const services: Array<CodeModeService> = [];
+
+  const makeService = async (
+    deps: FakeDeps,
+    reuse?: { readonly stateDir?: string; readonly workspace?: string },
+  ) => {
+    const stateDir =
+      reuse?.stateDir ?? (await fs.mkdtemp(path.join(os.tmpdir(), "synara-codemode-")));
+    if (!reuse?.stateDir) stateDirs.push(stateDir);
+    const workspace =
+      reuse?.workspace ?? (await fs.mkdtemp(path.join(os.tmpdir(), "synara-codemode-ws-")));
+    if (!reuse?.workspace) stateDirs.push(workspace);
+    const service = new CodeModeService({
+      stateDir,
+      hostDeps: deps.deps,
+      resolveWorkspaceRoot: async () => workspace,
+    });
+    services.push(service);
+    await service.initialize();
+    return { service, stateDir, workspace };
+  };
+
+  afterEach(async () => {
+    for (const service of services.splice(0)) {
+      await service.shutdown().catch(() => undefined);
+    }
+    for (const dir of stateDirs.splice(0)) {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("runs a program to completion, streaming console logs and a structured value", async () => {
+    const deps = fakeDeps();
+    const { service } = await makeService(deps);
+    const events: Array<CodeModeStreamEvent> = [];
+    service.subscribe((event) => events.push(event));
+
+    const started = await service.start({
+      code: `
+        console.log("reading notes");
+        const notes = await files.read("notes.txt");
+        const status = await git.status();
+        console.log("status", status.branch);
+        return { text: notes.contents, bytes: notes.bytes, branch: status.branch };
+      `,
+    });
+
+    const finished = await waitFor("the run to finish", async () => {
+      const run = await service.get(started.id);
+      return run.status === "completed" || run.status === "failed" ? run : null;
+    });
+
+    expect(finished.error).toBeNull();
+    expect(finished.value).toEqual({
+      kind: "object",
+      json: { text: "hello from disk", bytes: 15, branch: "main" },
+      preview: "{3 keys}",
+    });
+    expect(finished.logs.map((entry) => entry.text)).toEqual(["reading notes", "status main"]);
+    const logEvents = events.filter((event) => event.type === "log");
+    expect(logEvents.length).toBe(2);
+    const hostCalls = events.filter(
+      (event) => event.type === "host-call" && event.call.status === "finished",
+    );
+    expect(hostCalls.map((event) => (event.type === "host-call" ? event.call.name : ""))).toEqual([
+      "files.read",
+      "git.status",
+    ]);
+  });
+
+  it("holds a mutating call for approval, then resumes the parked run in a new process", async () => {
+    const deps = fakeDeps();
+    const first = await makeService(deps);
+    const started = await first.service.start({
+      code: `await files.write("out.txt", "written by the program"); return "done";`,
+    });
+
+    const waiting = await waitFor("the approval prompt", async () => {
+      const run = await first.service.get(started.id);
+      return run.approvals.some((entry) => entry.status === "pending") ? run : null;
+    });
+    const pending = waiting.approvals.find((entry) => entry.status === "pending");
+    expect(pending?.name).toBe("files.write");
+    expect(pending?.summary).toContain("out.txt");
+    // Nothing ran before consent.
+    expect(deps.files["out.txt"]).toBeUndefined();
+
+    // The server goes away while the run waits on the host function.
+    await first.service.shutdown();
+    const interrupted = await first.service.get(started.id);
+    expect(interrupted.status).toBe("interrupted");
+    expect(interrupted.resumable).toBe(true);
+
+    // A fresh process over the same state directory picks the run back up.
+    const second = await makeService(deps, { stateDir: first.stateDir });
+    const resumed = await second.service.resume(started.id);
+    expect(resumed.status).toBe("running");
+
+    const answered = await waitFor("the approval to be re-asked", async () => {
+      const run = await second.service.get(started.id);
+      const request = run.approvals.find((entry) => entry.status === "pending");
+      return request ?? null;
+    });
+    await second.service.approve(started.id, answered.requestId, "accept");
+
+    const finished = await waitFor("the resumed run to finish", async () => {
+      const run = await second.service.get(started.id);
+      return run.status === "completed" || run.status === "failed" ? run : null;
+    });
+    expect(finished.error).toBeNull();
+    expect(finished.value?.json).toBe("done");
+    expect(deps.files["out.txt"]).toBe("written by the program");
+    // The call ran exactly once despite the restart.
+    expect(deps.writes).toEqual(["out.txt"]);
+  });
+
+  it("suspends mid host call, survives a restart, and resumes to the same result", async () => {
+    const deps = fakeDeps({ readDelayMs: 400, initialFiles: { "notes.txt": "durable text" } });
+    const first = await makeService(deps);
+    const started = await first.service.start({
+      code: `
+        const first = await git.status();
+        const notes = await files.read("notes.txt");
+        return { branch: first.branch, text: notes.contents, total: first.branch.length + notes.bytes };
+      `,
+    });
+
+    await waitFor("the slow host call to start", async () => {
+      const run = await first.service.get(started.id);
+      return run.pendingHostCall?.name === "files.read" ? run : null;
+    });
+
+    // Shutdown suspends the interpreter while the read is in flight.
+    await first.service.shutdown();
+    const parked = await first.service.get(started.id);
+    expect(parked.status).toBe("interrupted");
+    expect(parked.resumable).toBe(true);
+
+    const second = await makeService(deps, { stateDir: first.stateDir });
+    await second.service.resume(started.id);
+    const finished = await waitFor("the resumed run to finish", async () => {
+      const run = await second.service.get(started.id);
+      return run.status === "completed" || run.status === "failed" ? run : null;
+    });
+
+    expect(finished.error).toBeNull();
+    expect(finished.value).toEqual({
+      kind: "object",
+      json: { branch: "main", text: "durable text", total: 16 },
+      preview: "{3 keys}",
+    });
+  });
+
+  it("refuses a declined call to the program without running it", async () => {
+    const deps = fakeDeps();
+    const { service } = await makeService(deps);
+    const started = await service.start({
+      code: `await files.write("blocked.txt", "nope"); return "unreachable";`,
+    });
+    const waiting = await waitFor("the approval prompt", async () => {
+      const run = await service.get(started.id);
+      return run.approvals.find((entry) => entry.status === "pending") ?? null;
+    });
+    await service.approve(started.id, waiting.requestId, "decline");
+    const failed = await waitFor("the run to fail", async () => {
+      const run = await service.get(started.id);
+      return run.status === "failed" ? run : null;
+    });
+    expect(failed.error?.kind).toBe("Declined");
+    expect(deps.files["blocked.txt"]).toBeUndefined();
+  });
+
+  it("cancels a waiting run and does not leave it resumable", async () => {
+    const deps = fakeDeps({ readDelayMs: 5_000 });
+    const { service } = await makeService(deps);
+    const started = await service.start({ code: `await files.read("notes.txt"); return 1;` });
+    await waitFor("the read to start", async () => {
+      const run = await service.get(started.id);
+      return run.pendingHostCall ? run : null;
+    });
+    const cancelled = await service.cancel(started.id);
+    expect(cancelled.status).toBe("cancelled");
+    const settled = await waitFor("the cancel to settle", async () => {
+      const run = await service.get(started.id);
+      return run.status === "cancelled" ? run : null;
+    });
+    expect(settled.resumable).toBe(false);
+  });
+
+  it("reports a syntax error at once and never starts a run", async () => {
+    const deps = fakeDeps();
+    const { service } = await makeService(deps);
+    const run: CodeModeRun = await service.start({ code: "return (" });
+    expect(run.status).toBe("failed");
+    expect(run.error?.kind).toBeTruthy();
+    expect(run.logs).toEqual([]);
+  });
+
+  it("starts the same request once under concurrent calls and keeps its identity after restart", async () => {
+    const deps = fakeDeps();
+    const first = await makeService(deps);
+    const events: CodeModeStreamEvent[] = [];
+    const unsubscribe = first.service.subscribe((event) => events.push(event));
+    const request = { clientRunId: "durable:run", code: "return 4;" };
+    try {
+      const [a, b] = await Promise.all([
+        first.service.start(request),
+        first.service.start(request),
+      ]);
+      expect(a.id).toBe(b.id);
+      expect(
+        events.filter((event) => event.type === "run-changed" && event.run.status === "running"),
+      ).toHaveLength(1);
+      await expect(first.service.start({ ...request, code: "return 5;" })).rejects.toThrow(
+        /different request/,
+      );
+      await first.service.shutdown();
+      const second = await makeService(deps, {
+        stateDir: first.stateDir,
+        workspace: first.workspace,
+      });
+      const replay = await second.service.start(request);
+      expect(replay.id).toBe(request.clientRunId);
+      expect(replay.createdAt).toBe(a.createdAt);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it("keeps distinct ids that shared a legacy filename separate on disk", async () => {
+    const deps = fakeDeps();
+    const first = await makeService(deps);
+    await first.service.start({ clientRunId: "same:file", code: "return 1;" });
+    await first.service.start({ clientRunId: "same_file", code: "return 2;" });
+    await first.service.shutdown();
+
+    const second = await makeService(deps, {
+      stateDir: first.stateDir,
+      workspace: first.workspace,
+    });
+    expect((await second.service.get("same:file")).code).toBe("return 1;");
+    expect((await second.service.get("same_file")).code).toBe("return 2;");
+    expect((await second.service.list(20)).map((run) => run.id).toSorted()).toEqual([
+      "same:file",
+      "same_file",
+    ]);
+  });
+
+  it("runs a terminal command through the durable job runner after approval", async () => {
+    const deps = fakeDeps();
+    const { service } = await makeService(deps);
+    const started = await service.start({
+      code: `const result = await terminal.run("echo hello-from-the-repl"); return result;`,
+    });
+    const request = await waitFor("the terminal approval", async () => {
+      const run = await service.get(started.id);
+      return run.approvals.find((entry) => entry.status === "pending") ?? null;
+    });
+    await service.approve(started.id, request.requestId, "accept");
+    const finished = await waitFor(
+      "the command to finish",
+      async () => {
+        const run = await service.get(started.id);
+        return run.status === "completed" || run.status === "failed" ? run : null;
+      },
+      20_000,
+    );
+    expect(finished.error).toBeNull();
+    expect(finished.value?.json).toMatchObject({
+      command: "echo hello-from-the-repl",
+      exitCode: 0,
+      stdout: "hello-from-the-repl\n",
+      stderr: "",
+      timedOut: false,
+    });
+  }, 30_000);
+
+  it("keeps a terminal job running across a restart and reads its result back", async () => {
+    const deps = fakeDeps();
+    const first = await makeService(deps);
+    // The job cannot finish before the restart: it waits for a marker this test
+    // creates after the second process has resumed the run, so the assertions
+    // never race a fast command (CI's shell is faster than a laptop's).
+    const marker = path.join(first.workspace, "release.marker");
+    const started = await first.service.start({
+      code: `const result = await terminal.run("while [ ! -f release.marker ]; do sleep 1; done; echo finished-after-restart"); return result.stdout;`,
+    });
+    const request = await waitFor("the terminal approval", async () => {
+      const run = await first.service.get(started.id);
+      return run.approvals.find((entry) => entry.status === "pending") ?? null;
+    });
+    await first.service.approve(started.id, request.requestId, "accept");
+    await waitFor("the job to start", async () => {
+      const run = await first.service.get(started.id);
+      return run.pendingHostCall?.name === "terminal.run" ? run : null;
+    });
+
+    await first.service.shutdown();
+    const parked = await first.service.get(started.id);
+    expect(parked.status).toBe("interrupted");
+    expect(parked.resumable).toBe(true);
+
+    const second = await makeService(deps, {
+      stateDir: first.stateDir,
+      workspace: first.workspace,
+    });
+    await second.service.resume(started.id);
+    await fs.writeFile(marker, "go");
+    const finished = await waitFor(
+      "the resumed run to read the job result",
+      async () => {
+        const run = await second.service.get(started.id);
+        return run.status === "completed" || run.status === "failed" ? run : null;
+      },
+      30_000,
+    );
+    expect(finished.error).toBeNull();
+    expect(finished.value?.json).toBe("finished-after-restart\n");
+  }, 40_000);
+
+  it("refuses a decision from a client that is not watching code-mode events", async () => {
+    const deps = fakeDeps();
+    const { service } = await makeService(deps);
+    const started = await service.start({
+      code: `await files.write("guarded.txt", "x"); return 1;`,
+    });
+    const request = await waitFor("the approval prompt", async () => {
+      const run = await service.get(started.id);
+      return run.approvals.find((entry) => entry.status === "pending") ?? null;
+    });
+
+    // An RPC client that never subscribed to codeMode.events is not the audience
+    // the card reached, so its answer is refused.
+    await expect(
+      service.approve(started.id, request.requestId, "accept", { clientId: 7 }),
+    ).rejects.toThrow(/not watching code-mode events/);
+    expect(deps.files["guarded.txt"]).toBeUndefined();
+
+    service.beginWatching(7);
+    const accepted = await service.approve(started.id, request.requestId, "accept", {
+      clientId: 7,
+    });
+    expect(accepted.approvals.find((entry) => entry.requestId === request.requestId)?.status).toBe(
+      "accepted",
+    );
+  });
+
+  it("refuses a decision taken in another conversation", async () => {
+    const deps = fakeDeps();
+    const { service } = await makeService(deps);
+    const started = await service.start({
+      code: `await files.write("threaded.txt", "x"); return 1;`,
+      threadId: "thread_owner",
+    });
+    const request = await waitFor("the approval prompt", async () => {
+      const run = await service.get(started.id);
+      return run.approvals.find((entry) => entry.status === "pending") ?? null;
+    });
+    await expect(
+      service.approve(started.id, request.requestId, "accept", { threadId: "thread_other" }),
+    ).rejects.toThrow(/another conversation/);
+    expect(deps.files["threaded.txt"]).toBeUndefined();
+    const accepted = await service.approve(started.id, request.requestId, "accept", {
+      threadId: "thread_owner",
+    });
+    expect(accepted.threadId).toBe("thread_owner");
+  });
+
+  it("shows the whole command on the approval card", async () => {
+    const deps = fakeDeps();
+    const { service } = await makeService(deps);
+    const command = `echo ${"a".repeat(200)} && echo done`;
+    const started = await service.start({
+      code: `await terminal.run(${JSON.stringify(command)});`,
+    });
+    const request = await waitFor("the terminal approval", async () => {
+      const run = await service.get(started.id);
+      return run.approvals.find((entry) => entry.status === "pending") ?? null;
+    });
+    expect(request.summary).toContain(command);
+    expect(fullCommandForApproval(command)).toBe(command);
+    await service.cancel(started.id);
+  }, 20_000);
+
+  it("rejects a terminal command that cannot be shown in full", async () => {
+    const { service } = await makeService(fakeDeps());
+    const command = "echo " + "a".repeat(4_000);
+    const start = await service.start({
+      code: "await terminal.run(" + JSON.stringify(command) + ");",
+    });
+    const failed = await waitFor("the oversized terminal command failure", async () => {
+      const run = await service.get(start.id);
+      return run.status === "failed" ? run : null;
+    });
+    expect(failed.error?.message).toContain("4,000-character approval");
+    expect(failed.approvals).toEqual([]);
+  });
+
+  it("fails a guarded write when the file changed while the run was suspended", async () => {
+    const deps = fakeDeps({ initialFiles: { "notes.txt": "first" } });
+    const { service } = await makeService(deps);
+    const started = await service.start({
+      code: `
+        const before = await files.read("notes.txt");
+        await files.write("notes.txt", "second", { expectedVersion: before.version });
+        return "wrote";
+      `,
+    });
+    const request = await waitFor("the write approval", async () => {
+      const run = await service.get(started.id);
+      return run.approvals.find((entry) => entry.status === "pending") ?? null;
+    });
+    // Another writer wins the race while the program waits for consent.
+    deps.files["notes.txt"] = "someone else";
+    await service.approve(started.id, request.requestId, "accept");
+    const failed = await waitFor("the guarded write to fail", async () => {
+      const run = await service.get(started.id);
+      return run.status === "failed" ? run : null;
+    });
+    expect(failed.error?.kind).toBe("Conflict");
+    expect(deps.files["notes.txt"]).toBe("someone else");
+    expect(deps.writes).toEqual([]);
+  });
+
+  it("keeps the server's secrets out of a command's environment", async () => {
+    const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "synara-codemode-env-"));
+    const workspace = await fs.mkdtemp(path.join(os.tmpdir(), "synara-codemode-envw-"));
+    stateDirs.push(stateDir, workspace);
+    const jobs = new CodeModeTerminalJobs(stateDir);
+    process.env.SYNARA_TEST_SECRET = "leaked-value";
+    try {
+      const { jobId } = await jobs.start({
+        jobId: "env",
+        cwd: workspace,
+        command: `printf '%s|%s' "\${SYNARA_TEST_SECRET:-none}" "\${PATH:+has-path}"`,
+        timeoutMs: 30_000,
+      });
+      const result = await jobs.wait(jobId, new AbortController().signal);
+      expect(result.status).toBe("exited");
+      expect(result.stdout).toBe("none|has-path");
+      expect(result.stdout).not.toContain("leaked-value");
+    } finally {
+      delete process.env.SYNARA_TEST_SECRET;
+    }
+  }, 30_000);
+
+  it("launches a duplicate terminal job once and preserves its actual shell exit", async () => {
+    const { stateDir, workspace } = await makeService(fakeDeps());
+    const first = new CodeModeTerminalJobs(stateDir);
+    const second = new CodeModeTerminalJobs(stateDir);
+    const command = "echo once >> work-count";
+    const input = { jobId: "stable-job", command, cwd: workspace, timeoutMs: 20_000 };
+    await Promise.all([first.start(input), second.start(input)]);
+    const signal = AbortSignal.timeout(25_000);
+    const result = await second.wait(input.jobId, signal);
+    expect(result).toMatchObject({ status: "exited", exitCode: 0 });
+    expect((await fs.readFile(path.join(workspace, "work-count"), "utf8")).trim()).toBe("once");
+    await expect(second.start({ ...input, command: "echo other" })).rejects.toThrow(
+      /different command/,
+    );
+  }, 30_000);
+
+  it("records a terminal timeout after the original backend stops waiting", async () => {
+    const { stateDir, workspace } = await makeService(fakeDeps());
+    const first = new CodeModeTerminalJobs(stateDir);
+    const command = `"${process.execPath}" -e "setTimeout(() => {}, 20000)"`;
+    const job = await first.start({ jobId: "deadline", command, cwd: workspace, timeoutMs: 1_500 });
+    const second = new CodeModeTerminalJobs(stateDir);
+    expect(await second.wait(job.jobId, AbortSignal.timeout(10_000))).toMatchObject({
+      status: "timed-out",
+      exitCode: null,
+      timedOut: true,
+    });
+  }, 15_000);
+
+  it("cancels a live terminal job from a replacement backend", async () => {
+    const { stateDir, workspace } = await makeService(fakeDeps());
+    const first = new CodeModeTerminalJobs(stateDir);
+    const command = `"${process.execPath}" -e "setTimeout(() => {}, 20000)"`;
+    const job = await first.start({
+      jobId: "cancelled",
+      command,
+      cwd: workspace,
+      timeoutMs: 20_000,
+    });
+    const second = new CodeModeTerminalJobs(stateDir);
+    await second.cancel(job.jobId);
+    expect(await second.wait(job.jobId, AbortSignal.timeout(10_000))).toMatchObject({
+      status: "interrupted",
+      exitCode: null,
+    });
+  }, 15_000);
+
+  it("marks every mutating host function as approval-gated and every read as free", () => {
+    const policies = Object.fromEntries(
+      CODE_MODE_HOST_FUNCTIONS.map((entry) => [entry.name, entry.policy]),
+    );
+    expect(policies).toEqual({
+      "files.read": "read-only",
+      "files.write": "mutating",
+      "files.list": "read-only",
+      "git.status": "read-only",
+      "git.diff": "read-only",
+      "terminal.run": "mutating",
+      "threads.list": "read-only",
+      "threads.get": "read-only",
+      "threads.create": "mutating",
+    });
+  });
+});
+
+describe("code mode workspace confinement", () => {
+  it("forwards a guarded write's expectedVersion to the workspace file system", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "synara-codemode-guard-"));
+    try {
+      const seen: Array<Record<string, unknown>> = [];
+      const deps = makeCodeModeHostDeps({
+        files: {
+          readFile: () =>
+            Effect.succeed({
+              relativePath: "a.txt",
+              contents: "x",
+              truncated: false,
+              version: "sha256:abc",
+              encoding: "utf8",
+              lineEnding: "lf",
+            }),
+          writeFile: (input: Record<string, unknown>) => {
+            seen.push(input);
+            return Effect.succeed({ relativePath: "a.txt", version: "sha256:def" });
+          },
+        } as never,
+        git: { execute: () => Promise.reject(new Error("unused")) } as never,
+        readModel: async () => ({ threads: [] }),
+        dispatchThreadCreate: async () => {},
+      });
+      const read = await deps.files.read({ cwd: root, relativePath: "a.txt" });
+      expect(read.version).toBe("sha256:abc");
+      if (read.version === null) throw new Error("a read must report a version");
+      await deps.files.write({
+        cwd: root,
+        relativePath: "a.txt",
+        contents: "y",
+        expectedVersion: read.version,
+      });
+      expect(seen[0]?.expectedVersion).toBe("sha256:abc");
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses files.list outside the workspace root", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "synara-codemode-root-"));
+    try {
+      const deps = makeCodeModeHostDeps({
+        files: {
+          readFile: () => {
+            throw new Error("unused");
+          },
+          writeFile: () => {
+            throw new Error("unused");
+          },
+        } as never,
+        git: { execute: () => Promise.reject(new Error("unused")) } as never,
+        readModel: async () => ({ threads: [] }),
+        dispatchThreadCreate: async () => {},
+      });
+      await expect(deps.files.list({ cwd: root, relativePath: "../" })).rejects.toMatchObject({
+        kind: "OutsideWorkspace",
+      });
+      await fs.mkdir(path.join(root, "src"));
+      await fs.writeFile(path.join(root, "package.json"), "{}");
+      const listed = await deps.files.list({ cwd: root, relativePath: "." });
+      expect(listed).toEqual([
+        { name: "src", kind: "directory", bytes: null },
+        { name: "package.json", kind: "file", bytes: 2 },
+      ]);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+});
