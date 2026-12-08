@@ -33,6 +33,7 @@ export const ProviderSkillDescriptor = Schema.Struct({
   path: TrimmedNonEmptyString,
   enabled: Schema.Boolean,
   scope: Schema.optional(TrimmedNonEmptyString),
+  origin: Schema.optional(TrimmedNonEmptyString),
   interface: Schema.optional(ProviderSkillInterface),
   dependencies: Schema.optional(Schema.Unknown),
 });

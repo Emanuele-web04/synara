@@ -519,8 +519,8 @@ export const GENERATED_SETTINGS_SEARCH_ROWS: readonly GeneratedSettingsSearchRow
   {
     target: "setting-synara-skills-folder",
     section: "skills",
-    title: "settings:skills_synaraSkillsFolder",
-    description: "settings:skillsPlacedHereAreAvailableOnEveryProviderWhen",
+    title: "settings:skillsManager_folderTitle",
+    description: "settings:skillsManager_folderDescription",
   },
   {
     target: "setting-cursor-colors",

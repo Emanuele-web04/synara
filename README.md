@@ -95,6 +95,8 @@ Automations support recurring agent runs and keep their outcomes attached to pro
 
 See [External MCP integrations](./docs/external-mcp.md) for setup, pairing, project access, and permission boundaries.
 
+See [Skills](./docs/skills.md) for the cross-provider skill library, project and machine scopes, safe edits, imports, and trash recovery.
+
 ### 7. Appearance and workspace preferences
 
 Configure the shell to match the way you work with light and dark themes, typography controls, density preferences, and workspace settings.

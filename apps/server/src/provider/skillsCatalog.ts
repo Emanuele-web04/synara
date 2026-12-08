@@ -31,6 +31,10 @@ type FrontmatterValue = string | boolean;
 export interface SkillRoot {
   readonly path: string;
   readonly scope: string;
+  /** Native origin (synara, codex, claude, ...). Project roots keep their origin. */
+  readonly origin?: string;
+  readonly kind?: "home" | "project" | "plugin";
+  readonly writable?: boolean;
   readonly includeMarkdownFiles?: boolean;
   /** Prefix used by plugin-provided skills whose native invocation is namespaced. */
   readonly namespace?: string;
@@ -214,6 +218,17 @@ async function isReadableMarkdownFile(
   }
 }
 
+// App-managed trash and tooling directories must never become skill roots.
+// `.system` stays scanned because Codex keeps built-in skills there.
+const SKILL_WALK_SKIP_DIR_NAMES = new Set([
+  ".git",
+  ".hg",
+  ".svn",
+  ".trash",
+  "node_modules",
+  "__MACOSX",
+]);
+
 export async function collectSkillMarkdownPaths(
   rootPath: string,
   options?: {
@@ -266,6 +281,7 @@ export async function collectSkillMarkdownPaths(
     )
       .filter((entry) => entry.isDirectory)
       .map((entry) => entry.name)
+      .filter((name) => !SKILL_WALK_SKIP_DIR_NAMES.has(name))
       .sort();
     const nested = await Promise.all(
       subdirNames.map((name) => visit(nodePath.join(dir, name), depth + 1)),
@@ -279,6 +295,7 @@ export async function collectSkillMarkdownPaths(
 export async function readSkillDescriptor(input: {
   readonly skillPath: string;
   readonly scope: string;
+  readonly origin?: string;
   readonly namespace?: string;
 }): Promise<ProviderSkillDescriptor | null> {
   let raw: string;
@@ -315,6 +332,7 @@ export async function readSkillDescriptor(input: {
     path: input.skillPath,
     enabled: !disabled,
     scope: input.scope,
+    ...(input.origin ? { origin: input.origin } : {}),
     ...(displayName || shortDescription
       ? {
           interface: {
@@ -349,6 +367,7 @@ async function collectSkillDescriptorsFromRoots(
           readSkillDescriptor({
             skillPath,
             scope: root.scope,
+            ...(root.origin ? { origin: root.origin } : {}),
             ...(root.namespace ? { namespace: root.namespace } : {}),
           }),
         ),
@@ -391,8 +410,12 @@ export interface SkillsCatalogDiscoveryInput {
   readonly includeDuplicateOrigins?: boolean;
   /** Bypass the short-lived discovery cache. */
   readonly forceReload?: boolean;
-  /** Provider-configured agent dir (pi/omp) — overrides the default profile root. */
-  readonly agentDir?: string | null;
+  /** Codex home override; skills live in `{codexHomePath}/skills`. */
+  readonly codexHomePath?: string | null;
+  /** Provider-configured Pi agent dir; skills live in `{piAgentDir}/skills`. */
+  readonly piAgentDir?: string | null;
+  /** Provider-configured Oh My Pi agent dir; skills live in `{ompAgentDir}/skills`. */
+  readonly ompAgentDir?: string | null;
 }
 
 export interface SkillsCatalogRootInput extends SkillsCatalogDiscoveryInput {
@@ -428,11 +451,22 @@ interface SkillsCatalogCacheEntry {
 const skillsCatalogCache = new Map<string, SkillsCatalogCacheEntry>();
 const skillsCatalogInflight = new Map<string, Promise<ReadonlyArray<ProviderSkillDescriptor>>>();
 const ensuredSynaraSkillsDirs = new Set<string>();
+let skillsCatalogGeneration = 0;
 
 export function clearSkillsCatalogCacheForTests(): void {
+  skillsCatalogGeneration += 1;
   skillsCatalogCache.clear();
   skillsCatalogInflight.clear();
   ensuredSynaraSkillsDirs.clear();
+}
+
+/** Drop cached scans after a skill file changes. In-flight scans cannot repopulate stale data. */
+export function invalidateSkillsCatalogCache(): void {
+  skillsCatalogGeneration += 1;
+  skillsCatalogCache.clear();
+  // A scan that started before the write would otherwise keep serving its
+  // pre-write promise to the next caller for the same key.
+  skillsCatalogInflight.clear();
 }
 
 export function synaraSkillsDir(synaraBaseDir: string): string {
@@ -469,7 +503,12 @@ const SKILL_ORIGIN_ROOTS = {
   codex: {
     // Keep Synara's existing Codex-local root. Official Codex discovery uses
     // `.agents/skills`, which is represented separately by the shared origin.
-    homeRoots: (input) => [nodePath.join(input.homeDir, ".codex", "skills")],
+    homeRoots: (input) => [
+      nodePath.join(
+        input.codexHomePath?.trim() || nodePath.join(input.homeDir, ".codex"),
+        "skills",
+      ),
+    ],
     projectRootNames: [".codex"],
   },
   claude: {
@@ -499,7 +538,10 @@ const SKILL_ORIGIN_ROOTS = {
   },
   pi: {
     homeRoots: (input) => [
-      nodePath.join(input.agentDir ?? nodePath.join(input.homeDir, ".pi", "agent"), "skills"),
+      nodePath.join(
+        input.piAgentDir?.trim() || nodePath.join(input.homeDir, ".pi", "agent"),
+        "skills",
+      ),
     ],
     projectRootNames: [".pi"],
   },
@@ -523,7 +565,10 @@ const SKILL_ORIGIN_ROOTS = {
   },
   omp: {
     homeRoots: (input) => [
-      nodePath.join(input.agentDir ?? nodePath.join(input.homeDir, ".omp", "agent"), "skills"),
+      nodePath.join(
+        input.ompAgentDir?.trim() || nodePath.join(input.homeDir, ".omp", "agent"),
+        "skills",
+      ),
     ],
     projectRootNames: [".omp"],
   },
@@ -594,11 +639,14 @@ function rootsForOrderedOrigins(
   orderedOrigins: ReadonlyArray<SkillsHomeOrigin>,
 ): SkillRoot[] {
   const homeRoots = orderedOrigins.flatMap((origin) =>
-    homeRootsForOrigin(origin, input).map((path) =>
-      origin === "pi" || origin === "omp"
-        ? { path, scope: origin, includeMarkdownFiles: true }
-        : { path, scope: origin },
-    ),
+    homeRootsForOrigin(origin, input).map((path) => ({
+      path,
+      scope: origin,
+      origin,
+      kind: "home" as const,
+      writable: origin === "synara",
+      ...(origin === "pi" || origin === "omp" ? { includeMarkdownFiles: true } : {}),
+    })),
   );
   const homeRootPaths = new Set(homeRoots.map((root) => nodePath.resolve(root.path)));
   // A profile override replaces the default Claude home even if its path is
@@ -626,11 +674,14 @@ function rootsForOrderedOrigins(
           if (homeRootPaths.has(nodePath.resolve(rootPath))) {
             continue;
           }
-          projectRoots.push(
-            origin === "pi" || origin === "omp"
-              ? { path: rootPath, scope: "project", includeMarkdownFiles: true }
-              : { path: rootPath, scope: "project" },
-          );
+          projectRoots.push({
+            path: rootPath,
+            scope: "project",
+            origin,
+            kind: "project",
+            writable: origin === "synara",
+            ...(origin === "pi" || origin === "omp" ? { includeMarkdownFiles: true } : {}),
+          });
         }
       }
     }
@@ -659,7 +710,9 @@ export async function discoverSkillsCatalog(
     input.homeDir,
     input.claudeConfigDir ?? "",
     input.synaraBaseDir,
-    input.agentDir?.trim() ?? "",
+    input.codexHomePath?.trim() ?? "",
+    input.piAgentDir?.trim() ?? "",
+    input.ompAgentDir?.trim() ?? "",
     input.includeDuplicateOrigins ? "all-origins" : "deduped",
   ].join("\u0000");
 
@@ -675,20 +728,31 @@ export async function discoverSkillsCatalog(
     return [...(await inflight)];
   }
 
+  const scanGeneration = skillsCatalogGeneration;
   const scan = (async () => {
     await ensureSynaraSkillsDir(input.synaraBaseDir);
     const roots = [
       ...skillsCatalogRoots(input),
-      ...(await discoverClaudePluginSkillRoots({
-        homeDir: input.homeDir,
-        ...(input.claudeConfigDir ? { claudeConfigDir: input.claudeConfigDir } : {}),
-        ...(input.cwd ? { cwd: input.cwd } : {}),
+      ...(
+        await discoverClaudePluginSkillRoots({
+          homeDir: input.homeDir,
+          ...(input.claudeConfigDir ? { claudeConfigDir: input.claudeConfigDir } : {}),
+          ...(input.cwd ? { cwd: input.cwd } : {}),
+        })
+      ).map((root) => ({
+        ...root,
+        origin: "claudePlugin",
+        kind: "plugin" as const,
+        writable: false,
       })),
     ];
     const skills = input.includeDuplicateOrigins
       ? await collectSkillDescriptorsFromRoots(roots)
       : await collectSkillsFromRoots(roots);
 
+    if (scanGeneration !== skillsCatalogGeneration) {
+      return skills;
+    }
     skillsCatalogCache.delete(cacheKey);
     skillsCatalogCache.set(cacheKey, { at: Date.now(), skills });
     while (skillsCatalogCache.size > SKILLS_CATALOG_CACHE_MAX_ENTRIES) {

@@ -207,6 +207,20 @@ describe("discoverSkillsCatalog", () => {
     expect(byName.get("pi-only")?.scope).toBe("pi");
   });
 
+  it("honors a custom Codex home for its native skill root", async () => {
+    const codexHome = path.join(root, "custom-codex-home");
+    await writeSkill(path.join(codexHome, "skills", "codex-custom"), "codex-custom", "Custom");
+
+    const skills = await discoverSkillsCatalog({
+      homeDir,
+      synaraBaseDir,
+      provider: "codex",
+      codexHomePath: codexHome,
+    });
+
+    expect(skills.find((skill) => skill.name === "codex-custom")?.scope).toBe("codex");
+  });
+
   it("honors a custom agentDir for omp and pi skill roots", async () => {
     const ompAgentDir = path.join(root, "custom-omp-agent");
     const piAgentDir = path.join(root, "custom-pi-agent");
@@ -226,7 +240,7 @@ describe("discoverSkillsCatalog", () => {
       homeDir,
       synaraBaseDir,
       provider: "omp",
-      agentDir: ompAgentDir,
+      ompAgentDir,
     });
     expect(ompSkills.find((s) => s.name === "omp-custom")?.scope).toBe("omp");
     expect(ompSkills.find((s) => s.name === "omp-default")).toBeUndefined();
@@ -235,7 +249,7 @@ describe("discoverSkillsCatalog", () => {
       homeDir,
       synaraBaseDir,
       provider: "pi",
-      agentDir: piAgentDir,
+      piAgentDir,
     });
     expect(piSkills.find((s) => s.name === "pi-custom")?.scope).toBe("pi");
   });
