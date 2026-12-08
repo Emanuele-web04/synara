@@ -52,10 +52,9 @@ test("SynBot hands a request to a bot, which answers directly, and recaps once",
     { timeoutMs: 60_000 },
   );
 
-  // One report card and one recap in SynBot's chat.
-  const report = browser.locator("article.report").filter({ hasText: frontend.name });
+  // One reply from Frontend and one recap in SynBot's chat.
+  const report = browser.locator(".report-reply").filter({ hasText: frontend.name });
   await expect(report.first()).toBeVisible({ timeout: 90_000 });
-  await expect(report.first()).toContainText("Hand-offs ended");
   await expect(report.first()).toContainText("I could not verify DELEG-1.");
   await expect(report.first()).not.toContainText("All done");
   await expect(screen.getByText("Recap: Frontend could not verify DELEG-1.").last()).toBeVisible({

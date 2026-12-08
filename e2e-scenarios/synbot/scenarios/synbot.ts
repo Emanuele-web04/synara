@@ -12,7 +12,7 @@ import * as nodeFs from "node:fs";
 import * as nodePath from "node:path";
 
 import { test as base, type Browser } from "@e2e-dev/web";
-import { expect } from "e2e";
+import { expect, type Locator } from "e2e";
 
 import type { Script } from "../fake-agent/fakeAcpAgent.ts";
 import {
@@ -200,3 +200,32 @@ export const makeSynbotTest = (paths: ReturnType<typeof runPaths>) => {
 export const test = makeSynbotTest(runPaths(RUN_DIR));
 
 export { expect };
+
+/**
+ * Opens the card a hand-off line opens and returns it. The line ("→ Asked QA", "Message from
+ * SynBot") names only a bad ending ("· Failed", "· Stopped"): where the hand-off stands (its
+ * status chip), the brief in full, Stop and Open are on this card, in a popover.
+ */
+export async function openHandoffCard(browser: Browser, line: Locator): Promise<Locator> {
+  await line.getByRole("button", /^(Asked|Message from) /).tap();
+  const card = browser.locator(".handoff-popup .handoff-card");
+  await expect(card).toBeVisible();
+  return card;
+}
+
+/** Closes the open hand-off card (Escape dismisses the popover). */
+export async function closeHandoffCard(browser: Browser): Promise<void> {
+  await browser.keyboard.press("Escape");
+  await expect(browser.locator(".handoff-popup .handoff-card")).not.toBeVisible();
+}
+
+/**
+ * What a hand-off's card says now (opened, read and closed again), for `expect.poll` on a state
+ * the line itself does not show.
+ */
+export async function readHandoffCard(browser: Browser, line: Locator): Promise<string> {
+  const card = await openHandoffCard(browser, line);
+  const text = (await card.textContent()) ?? "";
+  await closeHandoffCard(browser);
+  return text;
+}

@@ -43,7 +43,7 @@ test("Beta runs SynBot signed out: no Alto gate, a bot answers and a hand-off re
   await expect(screen.getByRole("button", "New bot")).toBeVisible();
   await synbot.send("BETA-1 please");
   await expect(screen.getByText("Recap: BETA-1 done.").last()).toBeVisible({ timeout: 120_000 });
-  await expect(browser.locator("article.report").filter({ hasText: helper.name })).toHaveCount(1);
+  await expect(browser.locator(".report-reply").filter({ hasText: helper.name })).toHaveCount(1);
   await app.screenshot("beta-signed-out");
 
   // All of it ran with no account at all.

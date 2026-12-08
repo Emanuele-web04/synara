@@ -80,6 +80,6 @@ test("A delegated bot starts a task in a worktree and SynBot reports when it end
   await expect(screen.getByText("Recap: TASK-1 shipped.").last()).toBeVisible({
     timeout: 180_000,
   });
-  await expect(browser.locator("article.report").last()).toContainText("Hand-offs ended");
+  await expect(browser.locator(".report-reply").last()).toBeVisible();
   await app.screenshot("task-report");
 });

@@ -1,4 +1,4 @@
-import { REPORT, expect, sleep, test } from "./synbot.ts";
+import { REPORT, expect, readHandoffCard, sleep, test } from "./synbot.ts";
 
 // One request, three hand-offs: one finishes first (settled, its recap held for the others), two
 // are still working when the user presses Stop all. Both stop, and the held recap never wakes
@@ -63,7 +63,8 @@ test("Stop all with two hand-offs in flight stops both and wakes nobody afterwar
   });
   await app.screenshot("parallel-working");
 
-  await screen.getByRole("button", "Stop all").tap();
+  // Stop all sits at the foot of the bot list: "Stop all · N running".
+  await screen.getByRole("button", /^Stop all\b/).tap();
   // A "finished" notice is a dialog too: pick the confirmation by its title.
   const dialog = screen.getByRole("alertdialog", "Stop every bot?");
   await expect(dialog).toBeVisible();
@@ -76,10 +77,10 @@ test("Stop all with two hand-offs in flight stops both and wakes nobody afterwar
     "slow-b": "cancelled",
   });
   for (const bot of [slowA!, slowB!]) {
-    await expect(browser.locator(".handoff").filter({ hasText: bot.name }).last()).toContainText(
-      "Stopped",
-      { timeout: 30_000 },
-    );
+    const line = browser.locator(".handoff").filter({ hasText: bot.name }).last();
+    await expect
+      .poll(() => readHandoffCard(browser, line), { timeout: 30_000 })
+      .toContain("Stopped");
   }
 
   // Wait out more than one settle sweep.

@@ -7510,7 +7510,7 @@ describe("ChatView transcript geometry (full app)", () => {
     }
   });
 
-  it("shows Loading until ack, then keeps Thinking through the post-ack gap", async () => {
+  it("keeps Thinking and queues follow-ups in the post-ack gap", async () => {
     const restoreNativeApi = installDeterministicSendNativeApi();
     const initialSnapshot = createSnapshotForTargetUser({
       targetMessageId: "msg-user-thinking-bridge" as MessageId,
@@ -7606,6 +7606,11 @@ describe("ChatView transcript geometry (full app)", () => {
         { timeout: 4_000, interval: 16 },
       );
 
+      const followUp = "Queue this after the acknowledged turn";
+      await page.getByTestId("composer-editor").fill(followUp);
+      await userEvent.keyboard("{Enter}");
+      await expect.element(page.getByTestId("queued-follow-up-row")).toHaveTextContent(followUp);
+
       // Hold the gap briefly so a flicker/empty frame would be visible if the
       // bridge cleared too early.
       await new Promise<void>((resolve) => {
@@ -7614,6 +7619,12 @@ describe("ChatView transcript geometry (full app)", () => {
       expect(document.body.textContent).toContain("Thinking");
       expect(document.body.textContent).not.toContain("Loading");
       expect(document.querySelector("[data-turn-header='live']")).toBeNull();
+
+      expect(
+        wsRequests
+          .map(readDispatchedCommand)
+          .filter((command) => command?.type === "thread.turn.start"),
+      ).toHaveLength(1);
 
       syncActiveThread((thread) => ({
         ...thread,

@@ -1,4 +1,4 @@
-import { expect, test } from "./synbot.ts";
+import { expect, readHandoffCard, test } from "./synbot.ts";
 
 test("SynBot survives a reload on its own URL", async ({ synbot, browser, app }) => {
   const bot = await synbot.bot({ name: `Reload ${Date.now() % 100000}` });
@@ -29,7 +29,8 @@ test("SynBot at phone width keeps the composer usable and lets you switch bots",
   );
   expect(overflow).toBeLessThanOrEqual(0);
   await expect(screen.getByTestId("composer-editor")).toBeVisible();
-  await screen.getByRole("button", "Toggle thread sidebar").tap();
+  // Narrow, the bot list is hidden: the thread's "‹" opens it.
+  await screen.getByRole("button", "Back to your bots").tap();
   const botList = screen.getByRole("dialog", "Sidebar").getByRole("navigation", "My bots");
   await expect(botList).toBeVisible();
   await app.screenshot("phone-bot-list");
@@ -98,7 +99,9 @@ test("Removing a bot with a hand-off in flight fails that hand-off", async ({
   expect(latest.id).toBe(doomed.id);
   await synbot.rpc("bots.remove", { id: doomed.id });
   const baton = browser.locator(".handoff").last();
-  await expect(baton).toContainText(/Failed|Stopped/, { timeout: 60_000 });
+  await expect
+    .poll(() => readHandoffCard(browser, baton), { timeout: 60_000 })
+    .toMatch(/Failed|Stopped/);
   await app.screenshot("removed-bot-handoff");
   expect((await synbot.bots()).bots.some((b) => b.id === doomed.id)).toBe(false);
 });

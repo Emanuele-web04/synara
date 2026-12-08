@@ -2005,7 +2005,11 @@ export default function ChatView({
   // complete: nothing would ever drain the composer queue, so messages routed
   // into it would be swallowed. Server-side reconciliation settles these
   // sessions; this keeps the composer usable until it does.
-  const hasQueueableLiveTurn = hasLiveTurn && activeThread?.session?.activeTurnId != null;
+  // Once Synara has acknowledged a send, the queue can also hold follow-ups
+  // during the gap before the provider reports its active turn.
+  const canQueueFollowUp =
+    (hasLiveTurn && activeThread?.session?.activeTurnId != null) ||
+    (isAwaitingTurnStart && !isSendBusy);
   const {
     automationProjects,
     automationThreads,
@@ -4924,7 +4928,7 @@ export default function ChatView({
     setComposerDraftComputerControlMode,
     showPlanFollowUpPrompt,
     activeProposedPlan,
-    hasQueueableLiveTurn,
+    canQueueFollowUp,
     clearComposerInput,
     scheduleComposerFocus,
     activeProject,

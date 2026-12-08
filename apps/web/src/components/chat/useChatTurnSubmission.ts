@@ -112,7 +112,7 @@ export function useChatTurnSubmission({
   composerReplyQuoteRef,
   showPlanFollowUpPrompt,
   activeProposedPlan,
-  hasQueueableLiveTurn,
+  canQueueFollowUp,
   clearComposerInput,
   scheduleComposerFocus,
   activeProject,
@@ -538,7 +538,7 @@ export function useChatTurnSubmission({
           interactionModeForSend = followUp.interactionMode;
           trimmedPromptForSend = followUp.text.trim();
         } else {
-          if (hasQueueableLiveTurn && dispatchMode === "queue") {
+          if (canQueueFollowUp && dispatchMode === "queue") {
             clearComposerInput(activeThread.id);
             scheduleComposerFocus();
             enqueueQueuedComposerTurn(activeThread.id, {
@@ -720,7 +720,7 @@ export function useChatTurnSubmission({
       composerImagesForSend = captures.composerImagesForSend;
       if (hasPendingCacheReview()) return false;
 
-      if (hasQueueableLiveTurn && dispatchMode === "queue" && queuedChatTurn === null) {
+      if (canQueueFollowUp && dispatchMode === "queue" && queuedChatTurn === null) {
         if (sendPreflightInFlightRef.current) return false;
         const queuedTurnId = randomUUID();
         sendPreflightInFlightRef.current = true;
@@ -1095,7 +1095,7 @@ export function useChatTurnSubmission({
       computerControlChangeSequence,
       showPlanFollowUpPrompt,
       activeProposedPlan,
-      hasQueueableLiveTurn,
+      canQueueFollowUp,
       clearComposerInput,
       scheduleComposerFocus,
       activeProject,

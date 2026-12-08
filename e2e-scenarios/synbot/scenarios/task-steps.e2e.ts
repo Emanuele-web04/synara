@@ -85,20 +85,21 @@ test("A task's steps show live on its card while the worker reports them", async
   await synbot.open(builder);
   const card = browser.locator("article.task-card").filter({ hasText: "STEPS-1 task" }).last();
   await expect(card).toBeVisible({ timeout: 30_000 });
+  // While it runs, the card reads the worker's progress line and where it is in the plan.
+  await expect(card).toContainText("Writing the change", { timeout: 15_000 });
+  await expect(card).toContainText("Step 2 of 3");
+  await app.screenshot("task-steps-in-progress");
+
+  // The second report reaches the open card without a reload.
+  await expect(card).toContainText("All steps done", { timeout: 30_000 });
+  // Once the task ends, the card lists the plan as a checklist.
   const steps = browser.locator("article.task-card ol.steps").last();
-  await expect(steps).toHaveAttribute("aria-label", "1 of 3 steps", { timeout: 15_000 });
+  await expect(steps).toHaveAttribute("aria-label", "3 of 3 steps", { timeout: 60_000 });
   await expect(browser.locator("article.task-card ol.steps li")).toHaveText([
     "Read the code",
     "Write the change",
     "Run the tests",
   ]);
-  await expect(browser.locator("article.task-card ol.steps li.steps__item--done")).toHaveText([
-    "Read the code",
-  ]);
-  await app.screenshot("task-steps-in-progress");
-
-  // The second report reaches the open card without a reload.
-  await expect(steps).toHaveAttribute("aria-label", "3 of 3 steps", { timeout: 30_000 });
   await expect(browser.locator("article.task-card ol.steps li.steps__item--done")).toHaveCount(3);
   await app.screenshot("task-steps-done");
   const results = synbot
