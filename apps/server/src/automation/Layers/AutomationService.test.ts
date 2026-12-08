@@ -1,4 +1,5 @@
 import { assert, it, type Vitest } from "@effect/vitest";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   AutomationId,
   DEFAULT_SERVER_SETTINGS,
@@ -44,10 +45,12 @@ import * as SqlClient from "effect/unstable/sql/SqlClient";
 
 import { resolveAgentGatewayTarget } from "../../agentGateway/targetResolver.ts";
 import { readModelSelectionArg } from "../../agentGateway/toolInput.ts";
+import { ServerConfig } from "../../config.ts";
 import type { ProviderDiscoveryServiceShape } from "../../provider/Services/ProviderDiscoveryService.ts";
 import { GitCore, type GitCoreShape } from "../../git/Services/GitCore.ts";
 import { TextGeneration, type TextGenerationShape } from "../../git/Services/TextGeneration.ts";
 import { OrchestrationCommandInternalError } from "../../orchestration/Errors.ts";
+import { OrchestrationLayerLive } from "../../orchestration/runtimeLayer.ts";
 import { OrchestrationEngineService } from "../../orchestration/Services/OrchestrationEngine.ts";
 import type { OrchestrationEngineShape } from "../../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../../orchestration/Services/ProjectionSnapshotQuery.ts";
@@ -5415,6 +5418,14 @@ layer("AutomationService", (it) => {
         })).definitions.find((entry) => entry.id === created.id);
         assert.strictEqual(definition?.consecutiveFailureCount, failureNumber);
         assert.strictEqual(definition?.enabled, failureNumber < 3);
+        assert.lengthOf(
+          dispatchedCommands.filter(
+            (command) =>
+              command.type === "thread.activity.append" &&
+              command.activity.kind === "automation.disabled",
+          ),
+          failureNumber === 3 ? 1 : 0,
+        );
       }
 
       const stopped = (yield* service.list({ projectId })).definitions.find(
@@ -5422,7 +5433,125 @@ layer("AutomationService", (it) => {
       );
       assert.strictEqual(stopped?.disabledReason, "failures");
       assert.isNotNull(stopped?.disabledAt ?? null);
+      const another = yield* service.create(createInput("local"));
+      yield* service.update({ id: another.id, enabled: false });
+      assert.lengthOf(
+        dispatchedCommands.filter(
+          (command) =>
+            command.type === "thread.activity.append" &&
+            command.activity.kind === "automation.disabled",
+        ),
+        1,
+      );
     }),
+  );
+
+  it.effect(
+    "replays a durable failure notice after losing the acknowledgement without duplicating the activity",
+    () =>
+      Effect.gen(function* () {
+        resetHarness();
+        const service = yield* AutomationService;
+        const repository = yield* AutomationRepository;
+        const sql = yield* SqlClient.SqlClient;
+        const definition = yield* service.create({
+          ...createInput("local"),
+          stopAfterConsecutiveFailures: 1,
+        });
+        const { run } = yield* service.runNow({ automationId: definition.id });
+        const threadId = Option.getOrThrow(Option.fromNullOr(run.threadId));
+
+        // Commit the failure as though the old process stopped before publishing it.
+        yield* repository.markRunFailed({
+          id: run.id,
+          error: "Provider unavailable",
+          finishedAt: now,
+        });
+        const commandId = CommandId.makeUnsafe(`automation:${definition.id}:disabled:${run.id}`);
+        const readEvents = () => sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS count FROM orchestration_events WHERE command_id = ${commandId}
+      `;
+        const readNotices = () =>
+          repository.listPendingDisableActivities({ limit: 10, excludeProjectManaged: false });
+        assert.strictEqual((yield* readEvents())[0]?.count, 0);
+        assert.lengthOf(yield* readNotices(), 1);
+
+        const liveOrchestration = OrchestrationLayerLive.pipe(
+          Layer.provide(
+            ServerConfig.layerTest(process.cwd(), { prefix: "synara-automation-notice-" }),
+          ),
+          Layer.provide(NodeServices.layer),
+        );
+        const recoverWithRealReceipts = (createThread: boolean) =>
+          Effect.gen(function* () {
+            const engine = yield* OrchestrationEngineService;
+            if (createThread) {
+              yield* engine.dispatch({
+                type: "project.create",
+                commandId: CommandId.makeUnsafe("auto-disable-recovery-create-project"),
+                projectId,
+                title: "Automation notice recovery",
+                workspaceRoot: project.workspaceRoot,
+                createdAt: now,
+              });
+              yield* engine.dispatch({
+                type: "thread.create",
+                commandId: CommandId.makeUnsafe("auto-disable-recovery-create-thread"),
+                threadId,
+                projectId,
+                title: "Automation notice recovery",
+                modelSelection: definition.modelSelection,
+                interactionMode: "default",
+                runtimeMode: "approval-required",
+                branch: null,
+                worktreePath: null,
+                createdAt: now,
+              });
+            }
+            dispatchHook = (command) =>
+              engine.dispatch(command).pipe(
+                Effect.asVoid,
+                Effect.mapError(
+                  (cause) =>
+                    new OrchestrationCommandInternalError({
+                      commandType: command.type,
+                      commandId: command.commandId,
+                      detail: "Unexpected dispatch failure during notice recovery",
+                      cause,
+                    }),
+                ),
+              );
+            yield* service.recoverPendingRuns();
+          }).pipe(
+            Effect.provide(Layer.fresh(liveOrchestration)),
+            Effect.ensuring(
+              Effect.sync(() => {
+                dispatchHook = null;
+              }),
+            ),
+          );
+
+        yield* sql`
+        CREATE TEMP TRIGGER reject_disable_acknowledgement
+        BEFORE UPDATE OF result_json ON automation_runs
+        WHEN json_type(OLD.result_json, '$._pendingAutoDisableActivity') = 'object'
+          AND json_type(NEW.result_json, '$._pendingAutoDisableActivity') IS NULL
+        BEGIN
+          SELECT RAISE(ABORT, 'lost acknowledgement after activity commit');
+        END
+      `;
+        yield* recoverWithRealReceipts(true);
+        assert.strictEqual((yield* readEvents())[0]?.count, 1);
+        assert.lengthOf(yield* readNotices(), 1);
+        yield* sql`DROP TRIGGER reject_disable_acknowledgement`;
+
+        yield* recoverWithRealReceipts(false);
+        assert.strictEqual((yield* readEvents())[0]?.count, 1);
+        assert.deepEqual(yield* readNotices(), []);
+        const attempts = dispatchedCommands.filter((command) => command.commandId === commandId);
+        assert.lengthOf(attempts, 2);
+        assert.deepEqual(attempts[0], attempts[1]);
+      }),
   );
 
   it.effect("resets consecutive failures after a successful run", () =>
@@ -5611,7 +5740,10 @@ layer("AutomationService", (it) => {
       })).definitions.find((entry) => entry.id === created.id);
 
       assert.match(rerunError.message, /re-enable/i);
-      assert.strictEqual(dispatchedCommands.length, 2);
+      assert.deepEqual(
+        dispatchedCommands.map(({ type }) => type),
+        ["thread.create", "thread.turn.start", "thread.activity.append"],
+      );
       assert.isFalse(definition?.enabled ?? true);
       assert.strictEqual(definition?.iterationCount, 1);
       assert.strictEqual(definition?.consecutiveFailureCount, 1);

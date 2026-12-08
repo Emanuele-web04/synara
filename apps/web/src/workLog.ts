@@ -1661,9 +1661,12 @@ function shouldKeepActivityForWorkLog(
     return true;
   }
 
-  // Created-automation milestones are thread-scoped and carry no provider turn id;
-  // keep them so the transcript card survives once the thread has turn-stamped messages.
-  if (activity.kind === "automation.created" || activity.kind === "mcp.connector.proposed") {
+  // These milestones are thread-scoped and carry no provider turn id.
+  if (
+    activity.kind === "automation.created" ||
+    activity.kind === "automation.disabled" ||
+    activity.kind === "mcp.connector.proposed"
+  ) {
     return true;
   }
 

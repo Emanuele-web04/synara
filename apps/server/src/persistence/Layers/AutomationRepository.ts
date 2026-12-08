@@ -21,7 +21,9 @@ import { automationRequiresTargetThread } from "@synara/shared/automationMode";
 import { Effect, Layer, Option, Schema } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import * as SqlSchema from "effect/unstable/sql/SqlSchema";
+import type { Fragment } from "effect/unstable/sql/Statement";
 
+import { failedAutomationRunResult } from "../../automation/runResult.ts";
 import { resolveAutomationStopPolicy } from "../../automation/stopPolicy.ts";
 
 import {
@@ -61,6 +63,7 @@ import {
   MarkAutomationRunStartedInput,
   MarkAutomationRunSucceededInput,
   MarkAutomationRunWaitingForApprovalInput,
+  PendingAutomationDisableActivity,
   ReserveDeferredAutomationRunInput,
   RecordAutomationDefinitionRunFailureInput,
   RecordAutomationDefinitionRunFailureResult,
@@ -72,6 +75,10 @@ import {
   SetAutomationWatchGateStateInput,
   UpsertAutomationMemoryInput,
 } from "../Services/AutomationRepository.ts";
+
+// The public AutomationRunResult decoder ignores this private delivery state.
+const pendingDisableActivityKey = "_pendingAutoDisableActivity";
+const pendingDisableActivityPath = `$.${pendingDisableActivityKey}`;
 
 const AutomationDefinitionDbRow = Schema.Struct({
   id: AutomationDefinition.fields.id,
@@ -1055,7 +1062,10 @@ const makeAutomationRepository = Effect.gen(function* () {
 
   const markRunFailedRow = SqlSchema.findAll({
     Request: MarkAutomationRunFailedInput,
-    Result: Schema.Struct({ id: AutomationRun.fields.id }),
+    Result: Schema.Struct({
+      automationId: AutomationRun.fields.automationId,
+      threadId: AutomationRun.fields.threadId,
+    }),
     execute: ({ id, error, finishedAt }) =>
       sql`
         UPDATE automation_runs
@@ -1068,7 +1078,31 @@ const makeAutomationRepository = Effect.gen(function* () {
             claimed_by = NULL
         WHERE run_id = ${id}
           AND status NOT IN ('succeeded', 'failed', 'cancelled', 'interrupted', 'skipped')
-        RETURNING run_id AS "id"
+        RETURNING automation_id AS "automationId", thread_id AS "threadId"
+      `,
+  });
+
+  const listPendingDisableActivityRows = SqlSchema.findAll({
+    Request: Schema.Struct({ excludeProjectManaged: Schema.Boolean, limit: NonNegativeInt }),
+    Result: Schema.Struct({ activity: Schema.fromJsonString(PendingAutomationDisableActivity) }),
+    execute: ({ excludeProjectManaged, limit }) =>
+      sql`
+        SELECT json_extract(result_json, ${pendingDisableActivityPath}) AS activity
+        FROM automation_runs
+        WHERE status = 'failed' AND json_type(result_json, ${pendingDisableActivityPath}) = 'object'
+          ${excludeProjectManaged ? sql`AND automation_id NOT IN (${projectManagedAutomationIds})` : sql``}
+        ORDER BY finished_at, run_id
+        LIMIT ${limit}
+      `,
+  });
+
+  const acknowledgeDisableActivityRow = SqlSchema.void({
+    Request: GetAutomationRunInput,
+    execute: ({ id }) =>
+      sql`
+        UPDATE automation_runs
+        SET result_json = json_remove(result_json, ${pendingDisableActivityPath})
+        WHERE run_id = ${id} AND json_type(result_json, ${pendingDisableActivityPath}) = 'object'
       `,
   });
 
@@ -1109,12 +1143,23 @@ const makeAutomationRepository = Effect.gen(function* () {
       `,
   });
 
+  // Triage and background updates see the public result. Carry the private marker
+  // from the current row so neither a stale update nor a concurrent acknowledgement
+  // can remove a pending notice or restore an already delivered one.
+  const preservePendingDisableActivity = (result: Fragment) => sql`
+    CASE WHEN json_type(result_json, ${pendingDisableActivityPath}) = 'object' THEN
+      json_set(COALESCE(${result}, result_json), ${pendingDisableActivityPath},
+        json_extract(result_json, ${pendingDisableActivityPath}))
+    ELSE ${result}
+    END
+  `;
+
   const markRunResultRow = SqlSchema.void({
     Request: MarkAutomationRunResultInput,
     execute: ({ id, result, updatedAt }) =>
       sql`
         UPDATE automation_runs
-        SET result_json = ${result === null ? null : JSON.stringify(result)},
+        SET result_json = ${preservePendingDisableActivity(sql`${result === null ? null : JSON.stringify(result)}`)},
             updated_at = ${updatedAt}
         WHERE run_id = ${id}
       `,
@@ -1131,12 +1176,12 @@ const makeAutomationRepository = Effect.gen(function* () {
       result === null
         ? sql`
             UPDATE automation_runs
-            SET result_json = NULL, updated_at = ${updatedAt}
+            SET result_json = ${preservePendingDisableActivity(sql`NULL`)}, updated_at = ${updatedAt}
             WHERE run_id = ${id}
           `
         : sql`
             UPDATE automation_runs
-            SET result_json = CASE
+            SET result_json = ${preservePendingDisableActivity(sql`CASE
                   WHEN result_json IS NULL THEN ${JSON.stringify(result)}
                   ELSE json_set(
                     json_set(
@@ -1157,7 +1202,7 @@ const makeAutomationRepository = Effect.gen(function* () {
                       END
                     )
                   )
-                END,
+                END`)},
                 updated_at = ${updatedAt}
             WHERE run_id = ${id}
           `,
@@ -1471,6 +1516,8 @@ const makeAutomationRepository = Effect.gen(function* () {
     Result: Schema.Struct({
       consecutiveFailureCount: NonNegativeInt,
       autoDisabled: Schema.Number,
+      name: AutomationDefinition.fields.name,
+      sourceThreadId: AutomationDefinition.fields.sourceThreadId,
     }),
     execute: ({ id, now }) =>
       sql`
@@ -1506,7 +1553,8 @@ const makeAutomationRepository = Effect.gen(function* () {
           AND archived_at IS NULL
         RETURNING
           consecutive_failure_count AS "consecutiveFailureCount",
-          CASE WHEN enabled = 0 THEN 1 ELSE 0 END AS "autoDisabled"
+          CASE WHEN enabled = 0 THEN 1 ELSE 0 END AS "autoDisabled",
+          name, source_thread_id AS "sourceThreadId"
       `,
   });
 
@@ -1979,33 +2027,78 @@ const makeAutomationRepository = Effect.gen(function* () {
     sql
       .withTransaction(
         Effect.gen(function* () {
-          const rows = yield* markRunFailedRow(input);
-          const run = yield* requireRunById(input.id, "AutomationRepository.markRunFailed");
-          if (rows.length === 0) {
+          const [transition] = yield* markRunFailedRow(input);
+          if (!transition) {
             return {
-              run,
+              run: yield* requireRunById(input.id, "AutomationRepository.markRunFailed"),
               transitioned: false,
               failureAccounting: Option.none(),
+              pendingDisableActivity: Option.none(),
             };
           }
           const accountingRow = yield* recordDefinitionRunFailureRow({
-            id: run.automationId,
+            id: transition.automationId,
             now: input.finishedAt,
           });
+          const failureAccounting = Option.map(
+            accountingRow,
+            (row): RecordAutomationDefinitionRunFailureResult => ({
+              consecutiveFailureCount: row.consecutiveFailureCount,
+              autoDisabled: row.autoDisabled === 1,
+            }),
+          );
+          const accounting = Option.getOrUndefined(failureAccounting);
+          const pendingDisableActivity = Option.flatMap(accountingRow, (row) => {
+            const threadId = transition.threadId ?? row.sourceThreadId;
+            if (row.autoDisabled !== 1 || !threadId) return Option.none();
+            return Option.some({
+              runId: input.id,
+              automationId: transition.automationId,
+              automationName: row.name,
+              threadId,
+              consecutiveFailureCount: row.consecutiveFailureCount,
+              createdAt: input.finishedAt,
+            });
+          });
+          // The run, failure count and existing stop notice must survive the same commit.
+          const result = failedAutomationRunResult(
+            input.error,
+            accounting?.autoDisabled ? accounting.consecutiveFailureCount : undefined,
+          );
+          const resultJson = Option.match(pendingDisableActivity, {
+            onNone: () => JSON.stringify(result),
+            onSome: (activity) =>
+              JSON.stringify({ ...result, [pendingDisableActivityKey]: activity }),
+          });
+          yield* sql`UPDATE automation_runs SET result_json = ${resultJson} WHERE run_id = ${input.id}`;
           return {
-            run,
+            run: yield* requireRunById(input.id, "AutomationRepository.markRunFailed"),
             transitioned: true,
-            failureAccounting: Option.map(
-              accountingRow,
-              (row): RecordAutomationDefinitionRunFailureResult => ({
-                consecutiveFailureCount: row.consecutiveFailureCount,
-                autoDisabled: row.autoDisabled === 1,
-              }),
-            ),
+            failureAccounting,
+            pendingDisableActivity,
           };
         }),
       )
       .pipe(Effect.mapError(toPersistenceSqlError("AutomationRepository.markRunFailed:update")));
+
+  const listPendingDisableActivities: AutomationRepositoryShape["listPendingDisableActivities"] = (
+    input,
+  ) =>
+    listPendingDisableActivityRows(input).pipe(
+      Effect.mapError(
+        toPersistenceSqlError("AutomationRepository.listPendingDisableActivities:query"),
+      ),
+      Effect.map((rows) => rows.map(({ activity }) => activity)),
+    );
+
+  const acknowledgeDisableActivity: AutomationRepositoryShape["acknowledgeDisableActivity"] = (
+    input,
+  ) =>
+    acknowledgeDisableActivityRow(input).pipe(
+      Effect.mapError(
+        toPersistenceSqlError("AutomationRepository.acknowledgeDisableActivity:update"),
+      ),
+    );
 
   const markRunSkipped: AutomationRepositoryShape["markRunSkipped"] = (input) =>
     markRunSkippedRow(input).pipe(
@@ -2299,6 +2392,8 @@ const makeAutomationRepository = Effect.gen(function* () {
     markRunStarted,
     reserveDeferredRun,
     markRunFailed,
+    listPendingDisableActivities,
+    acknowledgeDisableActivity,
     markRunSkipped,
     markRunSucceeded,
     markRunResult,

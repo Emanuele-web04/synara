@@ -6717,6 +6717,66 @@ describe("ChatView transcript geometry (full app)", () => {
     }
   });
 
+  it("keeps the automation stop notice visible when finished work is collapsed", async () => {
+    localStorage.setItem("synara:app-settings:v1", JSON.stringify({ collapseFinishedTurns: true }));
+    const summary = "Automation stopped after 3 consecutive failed runs: Watch CI";
+    const turnId = TurnId.makeUnsafe("auto-disable-finished-turn");
+    const user = createUserMessage({
+      id: MessageId.makeUnsafe("auto-disable-user"),
+      text: "Watch CI",
+      offsetSeconds: 1,
+    });
+    const assistant = createAssistantMessage({
+      id: MessageId.makeUnsafe("auto-disable-assistant"),
+      text: "CI did not recover.",
+      offsetSeconds: 3,
+    });
+    const snapshot = createSnapshotWithLongAssistantResponse();
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: {
+        ...snapshot,
+        threads: snapshot.threads.map((thread) =>
+          thread.id === THREAD_ID
+            ? {
+                ...thread,
+                latestTurn: {
+                  turnId,
+                  state: "completed",
+                  requestedAt: user.createdAt,
+                  startedAt: user.createdAt,
+                  completedAt: assistant.createdAt,
+                  assistantMessageId: assistant.id,
+                },
+                messages: [
+                  { ...user, turnId },
+                  { ...assistant, turnId },
+                ],
+                activities: [
+                  {
+                    id: EventId.makeUnsafe("auto-disable-finished-notice"),
+                    tone: "error",
+                    kind: "automation.disabled",
+                    summary,
+                    payload: {},
+                    turnId: null,
+                    createdAt: new Date(BASE_TIME_MS + 2000).toISOString(),
+                  },
+                ],
+              }
+            : thread,
+        ),
+      },
+    });
+
+    try {
+      await expect.element(page.getByText("CI did not recover.", { exact: true })).toBeVisible();
+      await expect.element(page.getByText(summary, { exact: true })).toBeVisible();
+    } finally {
+      await mounted.cleanup();
+    }
+  });
+
   it("shows transport recovery without auto-following a detached transcript", async () => {
     const mounted = await mountChatView({
       viewport: DEFAULT_VIEWPORT,

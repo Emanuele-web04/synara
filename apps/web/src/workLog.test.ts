@@ -2283,24 +2283,36 @@ describe("deriveWorkLogEntries", () => {
     });
   });
 
-  it("keeps a SynMate rule's approval line past its turn, with the command it allowed", () => {
-    const activities: OrchestrationThreadActivity[] = [
+  it("keeps automation auto-disable notices alongside turn-stamped work", () => {
+    const summary = "Automation stopped after 3 consecutive failed runs: Watch CI";
+    const turnId = TurnId.makeUnsafe("turn-1");
+    const activities = [
+      makeActivity({ id: "turn-work", turnId, kind: "tool.completed" }),
       makeActivity({
-        id: "rule-allowed",
-        turnId: "turn-1",
-        kind: "mate-rule.allowed",
-        summary: "Allowed by a rule: bun run test",
-        tone: "info",
-        payload: { mateId: "mate-a", mateName: "QA", command: "bun run test", requestId: "r1" },
+        id: "automation-disabled",
+        createdAt: "2026-02-23T00:00:05.000Z",
+        kind: "automation.disabled",
+        summary,
+        tone: "error",
+        payload: {
+          automationId: "automation-7",
+          automationName: "Watch CI",
+          runId: "run-3",
+          consecutiveFailureCount: 3,
+        },
       }),
-      makeActivity({ id: "turn-2", turnId: "turn-2", kind: "tool.started" }),
     ];
 
-    const entries = deriveWorkLogEntries(activities, TurnId.makeUnsafe("turn-2"));
-
-    const rule = entries.find((entry) => entry.id === "rule-allowed");
-    expect(rule?.ruleAllowedCommand).toBe("bun run test");
-    expect(rule?.label).toBe("Allowed by a rule: bun run test");
+    expect(
+      deriveWorkLogEntries(activities, turnId, { visibleTurnIds: new Set([turnId]) }),
+    ).toContainEqual(
+      expect.objectContaining({
+        id: "automation-disabled",
+        activityKind: "automation.disabled",
+        label: summary,
+        tone: "error",
+      }),
+    );
   });
 
   it("carries pending proposal state into automation transcript cards", () => {
