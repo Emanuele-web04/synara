@@ -228,6 +228,28 @@ describe("crash recovery", () => {
 });
 
 describe("buildQuitResumeRecord", () => {
+  it("does not remember active-looking work after a Stop was already accepted", () => {
+    const record = buildQuitResumeRecord({
+      request: {
+        threadIds: [threadId("running"), threadId("starting")],
+        continuationPrompt: PROMPT,
+      },
+      threads: [
+        makeRunningThread("running", {
+          usageLimitRecoveryCancelledTurnId: turnId("running-turn"),
+          usageLimitRecoveryCancelledAt: BEFORE_RECORD,
+        }),
+        makeConnectingThread("starting", {
+          usageLimitRecoveryCancelledTurnId: null,
+          usageLimitRecoveryCancelledAt: BEFORE_RECORD,
+        }),
+      ],
+      recordId: RECORD_ID,
+      now: RECORDED_AT,
+    });
+    expect(record.threads).toEqual([]);
+  });
+
   it("snapshots only threads that are in flight right now, dropping unknown, deleted, idle, and duplicate ids", () => {
     const record = buildQuitResumeRecord({
       request: {
@@ -302,6 +324,45 @@ describe("buildQuitInterruptCommand", () => {
 });
 
 describe("planQuitResumeTurns", () => {
+  it("skips explicitly stopped work, including a quit recorded before a turn was assigned", () => {
+    const plan = planQuitResumeTurns({
+      record: makeRecord([
+        { threadId: "stopped", turnId: "stopped-turn" },
+        { threadId: "stopped-before-start", turnId: null },
+        { threadId: "stopped-during-reconnect", turnId: null },
+        { threadId: "still-eligible", turnId: "still-eligible-turn" },
+      ]),
+      threads: [
+        makeThread("stopped", {
+          usageLimitRecoveryCancelledTurnId: turnId("stopped-turn"),
+          usageLimitRecoveryCancelledAt: AFTER_RECORD,
+        }),
+        makeThread("stopped-before-start", {
+          latestTurn: null,
+          usageLimitRecoveryCancelledTurnId: null,
+          usageLimitRecoveryCancelledAt: AFTER_RECORD,
+        }),
+        makeThread("stopped-during-reconnect", {
+          usageLimitRecoveryCancelledTurnId: turnId("stopped-during-reconnect-turn"),
+          usageLimitRecoveryCancelledAt: AFTER_RECORD,
+        }),
+        makeThread("still-eligible", {
+          usageLimitRecoveryCancelledTurnId: turnId("older-turn"),
+          usageLimitRecoveryCancelledAt: BEFORE_RECORD,
+        }),
+      ],
+      projects: liveProjects,
+      now: NOW,
+    });
+
+    expect(plan.commands.map((command) => command.threadId)).toEqual([threadId("still-eligible")]);
+    expect(plan.skipped).toEqual([
+      { threadId: threadId("stopped"), reason: "turn-stopped" },
+      { threadId: threadId("stopped-before-start"), reason: "turn-stopped" },
+      { threadId: threadId("stopped-during-reconnect"), reason: "turn-stopped" },
+    ]);
+  });
+
   it("plans a hidden continuation for each unchanged thread", () => {
     const plan = planQuitResumeTurns({
       record: makeRecord([{ threadId: "a", turnId: "a-turn" }]),

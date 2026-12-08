@@ -95,7 +95,11 @@ import {
   PROVIDER_DELIVERY_BLOCK_SUMMARY,
 } from "@synara/shared/providerDeliveryBlock";
 import { buildStalePendingRequestFailureDetail } from "@synara/shared/threadSummary";
-import { resolveTurnResumeTarget, TURN_RESUME_MESSAGE_ID_PREFIX } from "@synara/shared/turnResume";
+import {
+  QUIT_RESUME_INTERRUPT_COMMAND_PREFIX,
+  resolveTurnResumeTarget,
+  TURN_RESUME_MESSAGE_ID_PREFIX,
+} from "@synara/shared/turnResume";
 import { resolveThreadWorkspaceState } from "@synara/shared/threadEnvironment";
 import {
   buildProjectFoldersPreamble,
@@ -8164,7 +8168,9 @@ const make = Effect.gen(function* () {
       ...(event.payload.requestedBy !== undefined
         ? { requestedBy: event.payload.requestedBy }
         : {}),
-      intentionalQuit: event.commandId?.startsWith("quit-resume-interrupt:") === true,
+      intentionalQuit:
+        event.payload.requestedBy !== "user" &&
+        event.commandId?.startsWith(QUIT_RESUME_INTERRUPT_COMMAND_PREFIX) === true,
     });
   });
 
@@ -11201,7 +11207,8 @@ const make = Effect.gen(function* () {
       const intent = yield* readProviderIntentEvent(blocker.eventSequence);
       if (
         intent.type !== "thread.turn-interrupt-requested" ||
-        !intent.commandId?.startsWith("quit-resume-interrupt:")
+        intent.payload.requestedBy === "user" ||
+        !intent.commandId?.startsWith(QUIT_RESUME_INTERRUPT_COMMAND_PREFIX)
       ) {
         return false;
       }

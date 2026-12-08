@@ -53,7 +53,10 @@ import {
   TrimmedNonEmptyString,
   TurnId,
 } from "@synara/contracts";
-import { TURN_RESUME_MESSAGE_ID_PREFIX } from "@synara/shared/turnResume";
+import {
+  QUIT_RESUME_INTERRUPT_COMMAND_PREFIX,
+  TURN_RESUME_MESSAGE_ID_PREFIX,
+} from "@synara/shared/turnResume";
 import { Duration, Effect, FileSystem, Option, Schema } from "effect";
 import { randomUUID } from "node:crypto";
 
@@ -63,6 +66,7 @@ import { ServerConfig } from "../config";
 import {
   threadHasInFlightTurn,
   threadResumePreconditionViolation,
+  threadTurnWasStopped,
   type ThreadResumePreconditionViolation,
 } from "./commandInvariants.ts";
 import { OrchestrationEngineService } from "./Services/OrchestrationEngine.ts";
@@ -119,7 +123,12 @@ type ThreadTurnInterruptCommand = Extract<
 /** Read-model thread fields needed to snapshot a thread into the record. */
 export type QuitResumeRecordableThread = Pick<
   OrchestrationThread,
-  "id" | "deletedAt" | "latestTurn" | "session"
+  | "id"
+  | "deletedAt"
+  | "latestTurn"
+  | "session"
+  | "usageLimitRecoveryCancelledAt"
+  | "usageLimitRecoveryCancelledTurnId"
 >;
 
 /** Read-model thread fields the boot-time planner inspects (a superset is fine). */
@@ -133,6 +142,8 @@ export type QuitResumeThread = Pick<
   | "session"
   | "runtimeMode"
   | "interactionMode"
+  | "usageLimitRecoveryCancelledAt"
+  | "usageLimitRecoveryCancelledTurnId"
 >;
 export type QuitResumeProject = Pick<OrchestrationProject, "id" | "deletedAt">;
 
@@ -182,7 +193,17 @@ export function buildQuitResumeRecord(input: {
     if (!thread || thread.deletedAt !== null || !threadHasInFlightTurn(thread)) {
       continue;
     }
-    threads.push({ threadId, turnId: inFlightTurnId(thread) });
+    const turnId = inFlightTurnId(thread);
+    if (
+      (turnId !== null && threadTurnWasStopped(thread, turnId)) ||
+      (turnId === null &&
+        thread.session?.status === "starting" &&
+        thread.usageLimitRecoveryCancelledAt != null &&
+        thread.usageLimitRecoveryCancelledAt >= thread.session.updatedAt)
+    ) {
+      continue;
+    }
+    threads.push({ threadId, turnId });
   }
   return {
     version: 1,
@@ -313,7 +334,9 @@ export function buildQuitInterruptCommand(input: {
 }): ThreadTurnInterruptCommand {
   return {
     type: "thread.turn.interrupt",
-    commandId: CommandId.makeUnsafe(`quit-resume-interrupt:${input.recordId}:${input.threadId}`),
+    commandId: CommandId.makeUnsafe(
+      `${QUIT_RESUME_INTERRUPT_COMMAND_PREFIX}${input.recordId}:${input.threadId}`,
+    ),
     threadId: input.threadId,
     ...(input.turnId !== null ? { turnId: input.turnId } : {}),
     createdAt: input.recordedAt,
