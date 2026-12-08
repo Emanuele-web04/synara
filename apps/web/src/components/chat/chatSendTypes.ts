@@ -97,7 +97,7 @@ export interface ChatTurnSubmissionInput {
   composerReplyQuoteRef?: RefObject<string | null>;
   showPlanFollowUpPrompt: boolean;
   activeProposedPlan: LatestProposedPlanState | null;
-  hasQueueableLiveTurn: boolean;
+  canQueueFollowUp: boolean;
   clearComposerInput: (threadId: ThreadId) => void;
   scheduleComposerFocus: () => void;
   activeProject: Project | undefined;
