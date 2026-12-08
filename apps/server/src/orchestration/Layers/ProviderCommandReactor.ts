@@ -423,7 +423,10 @@ const EXPIRED_INTERRUPT_CLAIM_NOTE =
   "Interrupt left in flight by an earlier server process; the runtime it targeted ended with that process. Settled without replay.";
 
 const EXPIRED_SEND_CLAIM_NOTE =
-  "Turn start left in flight by an earlier server process; the runtime it targeted ended with that process. Settled without replay; the message must be resent.";
+  "Turn start left in flight by an earlier server process. Settled without replay because no live owner was found; provider acceptance remains uncertain.";
+
+const EXPIRED_SEND_RECOVERY_DETAIL =
+  "Delivery of the previous message could not be confirmed. Check the conversation before resending.";
 
 type SendIntentEvent = Extract<
   ProviderIntentEvent,
@@ -10381,21 +10384,20 @@ const make = Effect.gen(function* () {
       yield* requireCursorAdvance(event);
     });
 
-    // A send claimed by an earlier process expired before it settled. The
-    // provider runtime it targeted ended with that process, so it cannot still
-    // be running here. It is never replayed (it may have reached the provider);
-    // once no runtime or projected turn owns the thread, abandoning it clears
-    // the quarantine and tells the user to resend the unsent message.
+    // An expired claim can still belong to a projected turn, including one on
+    // the provider owner shared by a child thread. Never replay the old send.
+    const hasProjectedProviderWork = (
+      thread: OrchestrationThread | OrchestrationThreadShell | undefined | null,
+    ) =>
+      thread?.session?.activeTurnId != null ||
+      thread?.session?.status === "running" ||
+      thread?.latestTurn?.state === "running";
+
     const hasUnsettledProviderWork = Effect.fnUntraced(function* (threadId: ThreadId) {
-      const thread = yield* resolveThread(threadId);
-      if (
-        thread?.session?.activeTurnId != null ||
-        thread?.session?.status === "running" ||
-        thread?.latestTurn?.state === "running"
-      ) {
-        return true;
-      }
-      const owner = (yield* resolveDeliverySessionThread(threadId))?.id ?? threadId;
+      if (hasProjectedProviderWork(yield* resolveThreadShell(threadId))) return true;
+      const providerOwner = yield* resolveDeliverySessionThread(threadId);
+      if (providerOwner?.id !== threadId && hasProjectedProviderWork(providerOwner)) return true;
+      const owner = providerOwner?.id ?? threadId;
       const sessions = yield* providerService.listSessions();
       return sessions.some(
         (session) =>
@@ -10439,8 +10441,7 @@ const make = Effect.gen(function* () {
         quarantinedThreads.delete(event.payload.threadId);
         yield* setThreadSessionError({
           threadId: event.payload.threadId,
-          detail:
-            "The previous message was not sent: its provider command was interrupted. Resend it to continue.",
+          detail: EXPIRED_SEND_RECOVERY_DETAIL,
           createdAt: settledAt,
         }).pipe(
           Effect.catchCause((cause) =>
@@ -11367,20 +11368,29 @@ const make = Effect.gen(function* () {
             }
           }
           if (!startupRecoveryNotifiedThreads.has(blocker.threadId)) {
-            const skippedPromptCount =
-              (expiredSend ? 1 : 0) +
-              (yield* countSkippedPrompts({
-                threadId: blocker.threadId,
-                afterSequence: blocker.eventSequence,
-              }));
-            if (skippedPromptCount > 0) {
-              const noun = skippedPromptCount === 1 ? "message was" : "messages were";
+            const skippedPromptCount = yield* countSkippedPrompts({
+              threadId: blocker.threadId,
+              afterSequence: blocker.eventSequence,
+            });
+            if (expiredSend || skippedPromptCount > 0) {
+              const single = skippedPromptCount === 1;
               const createdAt = new Date().toISOString();
+              const skippedDetail =
+                skippedPromptCount > 0
+                  ? `${skippedPromptCount} ${single ? "message was" : "messages were"} skipped while the thread was blocked. Resend ${single ? "it" : "them"} to continue.`
+                  : "";
               yield* appendProviderFailureActivity({
                 threadId: blocker.threadId,
                 kind: "provider.turn.start.failed",
-                summary: "Previous messages were not sent",
-                detail: `Synara recovered an earlier provider failure, but ${skippedPromptCount} ${noun} skipped while the thread was blocked. Resend ${skippedPromptCount === 1 ? "it" : "them"} to continue.`,
+                summary: expiredSend
+                  ? "Previous message delivery is uncertain"
+                  : "Previous messages were not sent",
+                detail: (expiredSend
+                  ? [EXPIRED_SEND_RECOVERY_DETAIL, skippedDetail]
+                  : [skippedDetail]
+                )
+                  .filter(Boolean)
+                  .join(" "),
                 turnId: null,
                 createdAt,
               });
