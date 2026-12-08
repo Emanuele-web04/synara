@@ -37,6 +37,11 @@ agy
 
 Antigravity first checks the operating system’s secure keyring. If no valid session exists, it opens Google Sign-In in a browser. In an SSH or remote session, it can print an authorization URL and accept the resulting code in the terminal.
 
+Synara's **Sign in** for this account uses the CLI's terminal login (`agy acp --login`): it prints
+the same Google link in a small window and accepts the authorization code, so the first thread on a
+fresh machine does not need a separate terminal run. Synara reports the account as signed out only
+when the CLI itself says so, and clears the prompt as soon as the CLI lists models again.
+
 To remove stored credentials from an interactive Antigravity session, use:
 
 ```text
@@ -47,6 +52,7 @@ Synara does not copy or replace the credential profile stored by Antigravity.
 
 Open **Settings → Usage** to see the account’s remaining quotas and reset times. Synara runs
 Antigravity’s official quota report in the background using the selected account’s existing sign-in.
+On Windows, quota reads wait for the account health check to confirm sign-in.
 
 ## Verify
 

@@ -529,6 +529,10 @@ The session may preserve provider-specific behavior such as:
 Capabilities vary. Do not assume a control available for one provider exists for all of them.
 
 Antigravity runs Google's official `agy acp` and uses the sign-in saved by the CLI.
+Synara's own **Sign in** runs the CLI's terminal login (`agy acp --login`), which prints a
+Google link and accepts the authorization code, so a fresh machine can be signed in from the app
+without opening a terminal. Health status reads `agy models`: a signed-out CLI reports there that
+it needs a sign-in, and that is the single state every Synara surface shows.
 Use **Approval required** to review native permission requests in the conversation.
 **Full access** can grant a request once. Native Plan mode keeps its tool restrictions.
 Google documents personal Google sign-in for interactive, single-user development
@@ -850,7 +854,7 @@ appropriate machine. Synara never submits browser credentials or accepts consent
 | Claude        | `claude auth login`             | Login method, browser/Apple/organization authorization      |
 | Cursor        | `cursor-agent login`            | Cursor browser authorization                                |
 | Devin         | `devin auth login`              | Devin/Windsurf/enterprise login selection and authorization |
-| Antigravity   | `agy`                           | Startup sign-in and any system credential-store consent     |
+| Antigravity   | `agy acp --login`               | Open the printed Google link, then paste the code           |
 | Grok          | `grok login`                    | Browser or displayed authorization steps                    |
 | Factory Droid | `droid`                         | Startup prompts and browser/device pairing                  |
 | OpenCode      | `opencode auth login`           | Model provider selection and OAuth or API-key onboarding    |
@@ -875,6 +879,7 @@ available to managed sessions and the selected login process, and are never writ
 
 Antigravity account limits appear in **Settings → Usage**. Synara runs the official CLI quota
 report in the background with the selected account, using the sign-in already managed by Antigravity.
+On Windows, background quota reads wait for the account health check to confirm sign-in.
 
 On macOS, managed Claude accounts keep the system home and username for Keychain access.
 Separate `CLAUDE_CONFIG_DIR` and `CLAUDE_SECURESTORAGE_CONFIG_DIR` values isolate each account;

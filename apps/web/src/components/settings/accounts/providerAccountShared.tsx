@@ -24,6 +24,12 @@ import {
 } from "~/appSettings";
 import { useTranslation } from "~/i18n";
 import type { ProviderAccountStatusTone } from "~/lib/providerSetupStatus";
+import {
+  getSignInAttemptStorage,
+  readSignInAttempt,
+  recordSignInAttempt,
+  signInStartDecision,
+} from "~/lib/providerSignInAttempts";
 
 import { toastManager } from "../../ui/toast";
 
@@ -94,8 +100,15 @@ export function useProviderAccountSignIn(
     readonly onClosed?: () => void;
   },
 ): {
-  /** Resolves true once the sign-in dialog is open, false when it could not start. */
-  startSignIn: (account: ProviderSignInAccount) => Promise<boolean>;
+  /**
+   * Resolves true once the sign-in dialog is open, false when it could not start.
+   * An `automatic` start (no user action behind it) waits out the cooldown left by
+   * a previous failed attempt instead of reopening the login.
+   */
+  startSignIn: (
+    account: ProviderSignInAccount,
+    options?: { readonly automatic?: boolean },
+  ) => Promise<boolean>;
   startingSignIn: boolean;
   signInDialog: ReactNode;
 } {
@@ -115,8 +128,26 @@ export function useProviderAccountSignIn(
       mountedRef.current = false;
     };
   }, []);
-  const startSignIn = async (account: ProviderSignInAccount) => {
+  const startSignIn = async (
+    account: ProviderSignInAccount,
+    options?: { readonly automatic?: boolean },
+  ) => {
     if (signInPendingRef.current) return false;
+    // A flow that mounts without a user action must not reopen a CLI and the
+    // provider's browser page while a previous attempt is still cooling down.
+    // Button clicks stay immediate; they are the explicit action that reopens.
+    const storage = getSignInAttemptStorage();
+    if (
+      storage &&
+      signInStartDecision({
+        record: readSignInAttempt(storage, account.instanceId),
+        nowMs: Date.now(),
+        automatic: options?.automatic === true,
+      }) === "cooldown"
+    ) {
+      return false;
+    }
+    if (storage) recordSignInAttempt(storage, account.instanceId, Date.now());
     signInPendingRef.current = true;
     setStartingSignIn(true);
     // `.finally` instead of try/finally: React Compiler skips hooks that use it.

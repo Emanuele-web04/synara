@@ -73,7 +73,7 @@ export const PROVIDER_DESCRIPTORS = defineProviderDescriptors([
     setupDocsHref: "https://trysynara.com/docs/providers/antigravity",
     supportsNativeTurnSteering: false,
     usage: {
-      signInCommand: "agy",
+      signInCommand: "agy acp --login",
       learnMoreHref: "https://antigravity.google",
     },
   },

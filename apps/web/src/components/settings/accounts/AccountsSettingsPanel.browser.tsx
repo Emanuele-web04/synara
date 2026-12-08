@@ -78,6 +78,7 @@ vi.mock("~/nativeApi", () => ({
 }));
 
 import { AppSettingsSchema, type AppSettings } from "~/appSettings";
+import { readSignInAttempt, recordSignInAttempt } from "~/lib/providerSignInAttempts";
 import TerminalViewport from "../../terminal/TerminalViewport";
 import { terminalRuntimeRegistry } from "../../terminal/terminalRuntimeRegistry";
 import { AccountsSettingsPanel } from "./AccountsSettingsPanel";
@@ -522,6 +523,72 @@ it("survives StrictMode, waits for account edits, and verifies selected-account 
     terminalId: retry.terminalId,
     deleteHistory: true,
   });
+});
+
+it("records and clears an explicit sign-in for the selected account only", async () => {
+  const storage = window.localStorage;
+  const defaultKey = "synara.provider-sign-in-attempt.codex";
+  const workKey = "synara.provider-sign-in-attempt.codex_work";
+  const previousDefault = storage.getItem(defaultKey);
+  const previousWork = storage.getItem(workKey);
+  storage.removeItem(workKey);
+  const defaultAttempt = recordSignInAttempt(storage, "codex", Date.now());
+  harness.statuses = [...harness.statuses, WORK_STATUS];
+  harness.refresh.mockResolvedValue([{ ...WORK_STATUS, authStatus: "authenticated" }]);
+  try {
+    await render(<AccountsHarness {...accountProps().props} initialAccountId="codex_work" />);
+    await page.getByRole("button", { name: "Sign in to Work", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await expect.poll(() => dialog.element().querySelector(".xterm-screen")).not.toBeNull();
+    expect(readSignInAttempt(storage, "codex")).toEqual(defaultAttempt);
+    expect(readSignInAttempt(storage, "codex_work")?.attempts).toBe(1);
+
+    const { threadId, terminalId = "sign-in" } = harness.api.terminal.open.mock
+      .calls[0]![0] as TerminalOpenInput;
+    harness.terminalListener?.({
+      type: "exited",
+      threadId,
+      terminalId,
+      exitCode: 0,
+      exitSignal: null,
+      createdAt: "2026-10-02T12:00:00Z",
+    });
+    await expect.element(dialog.getByText("Work is connected")).toBeVisible();
+    await expect.poll(() => readSignInAttempt(storage, "codex_work")).toBeNull();
+    expect(readSignInAttempt(storage, "codex")).toEqual(defaultAttempt);
+  } finally {
+    if (previousDefault === null) storage.removeItem(defaultKey);
+    else storage.setItem(defaultKey, previousDefault);
+    if (previousWork === null) storage.removeItem(workKey);
+    else storage.setItem(workKey, previousWork);
+  }
+});
+
+it("starts and completes an explicit sign-in when local storage is unavailable", async () => {
+  harness.statuses = [...harness.statuses, WORK_STATUS];
+  harness.refresh.mockResolvedValue([{ ...WORK_STATUS, authStatus: "authenticated" }]);
+  await render(<AccountsHarness {...accountProps().props} initialAccountId="codex_work" />);
+  const denied = vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
+    throw new DOMException("Storage access is denied", "SecurityError");
+  });
+  try {
+    await page.getByRole("button", { name: "Sign in to Work", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await expect.poll(() => dialog.element().querySelector(".xterm-screen")).not.toBeNull();
+    const { threadId, terminalId = "sign-in" } = harness.api.terminal.open.mock
+      .calls[0]![0] as TerminalOpenInput;
+    harness.terminalListener?.({
+      type: "exited",
+      threadId,
+      terminalId,
+      exitCode: 0,
+      exitSignal: null,
+      createdAt: "2026-10-02T12:00:00Z",
+    });
+    await expect.element(dialog.getByText("Work is connected")).toBeVisible();
+  } finally {
+    denied.mockRestore();
+  }
 });
 
 it("rechecks authentication after the CLI exits during an earlier status check", async () => {

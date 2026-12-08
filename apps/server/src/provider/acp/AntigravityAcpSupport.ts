@@ -102,6 +102,19 @@ export function buildAntigravityAcpSpawnInput(
   };
 }
 
+/** Why Antigravity cannot authenticate over ACP; the sign-in must happen out of band. */
+export const ANTIGRAVITY_AUTH_REQUIRED_REASON = "credentials_missing" as const;
+
+/**
+ * Picks the ACP auth method, or fails with the one actionable remedy.
+ *
+ * Only a configured key can be authenticated over ACP. Antigravity's OAuth
+ * methods must never be selected here: `authenticate` with `oauth-personal`
+ * neither answers nor prints a sign-in link (measured against `agy` 1.5.25),
+ * so it would hold a session start open until its budget ran out. The Google
+ * sign-in Synara can complete is the CLI's own terminal login
+ * (`agy acp --login`), which prints a URL and reads the code back.
+ */
 export const resolveAntigravityAcpAuthMethodId = (
   initializeResult: Acp.InitializeResponse,
   environment: NodeJS.ProcessEnv = process.env,
@@ -114,11 +127,14 @@ export const resolveAntigravityAcpAuthMethodId = (
     }
     return yield* new AcpErrors.AcpRequestError({
       code: -32602,
-      errorMessage: "Antigravity is not signed in.",
+      errorMessage:
+        "Antigravity is not signed in. Sign in from the Antigravity account in Synara (or run `agy acp --login`), or set GEMINI_API_KEY.",
       data: {
+        reason: ANTIGRAVITY_AUTH_REQUIRED_REASON,
+        provider: "antigravity",
         authMethods: [...authMethodIds],
         detail:
-          "Run `agy` in a terminal (or `agy acp --login` over SSH) and sign in with Google, or set GEMINI_API_KEY.",
+          "Synara signs Antigravity in through `agy acp --login`, which prints a Google link and accepts the authorization code.",
       },
     });
   });

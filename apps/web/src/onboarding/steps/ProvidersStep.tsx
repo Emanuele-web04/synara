@@ -206,6 +206,7 @@ export function ProvidersStep(props: {
       {signingIn ? (
         <ProviderGuidedSignIn
           key={signingIn.descriptor.kind}
+          explicit
           account={{
             provider: signingIn.descriptor.kind,
             instanceId: signingIn.descriptor.kind,

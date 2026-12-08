@@ -89,10 +89,14 @@ export const PROVIDER_AUTHENTICATION = {
       "Choose your Devin or Windsurf login and follow the browser or enterprise sign-in prompts.",
   },
   antigravity: {
-    flow: "interactive",
-    args: [],
+    // `agy acp --login` is Antigravity's terminal sign-in: it prints a Google
+    // URL and reads the authorization code from stdin, so it completes without
+    // the `agy` TUI (`/dev/tty` + menu) that cannot run unattended. It also
+    // writes the credentials into the same account home the ACP runtime reads.
+    flow: "browser",
+    args: ["acp", "--login"],
     instructions:
-      "Follow Antigravity's sign-in prompts. Your browser or system credential store may ask for approval.",
+      "Open the sign-in link, approve access, then paste the authorization code Synara asks for.",
   },
   grok: {
     flow: "browser",

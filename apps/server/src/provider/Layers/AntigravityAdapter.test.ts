@@ -1599,6 +1599,43 @@ describe("Antigravity ACP adapter", () => {
     );
     expect(String((failure as Error).message)).toContain("could not resume");
   });
+
+  it("fails a signed-out start with the sign-in remedy and lets the retry through", async () => {
+    // Cold start: the CLI answers `initialize`, then refuses `session/new` with
+    // auth_required. The thread must fail at once with the way forward, and the
+    // next start (after signing in) must not inherit any stuck state.
+    const fake = makeControllableRuntime();
+    let runtimes = 0;
+    const result = await runWithAdapter(
+      {
+        makeRuntime: (input) => {
+          runtimes += 1;
+          if (runtimes > 1) return fake.makeRuntime(input);
+          return Effect.succeed({
+            ...makeFakeAcpSessionRuntime({ sessionId: SESSION_ID }),
+            start: () =>
+              Effect.fail(
+                new AcpErrors.AcpRequestError({
+                  code: -32602,
+                  errorMessage:
+                    "Antigravity is not signed in. Sign in from the Antigravity account in Synara (or run `agy acp --login`), or set GEMINI_API_KEY.",
+                }),
+              ),
+          });
+        },
+      },
+      (adapter) =>
+        Effect.gen(function* () {
+          const threadId = ThreadId.makeUnsafe("thread-agy-signed-out");
+          const first = yield* adapter.startSession(startInput(threadId)).pipe(Effect.flip);
+          const second = yield* adapter.startSession(startInput(threadId));
+          return { first, second };
+        }),
+    );
+    expect(String((result.first as Error).message)).toContain("agy acp --login");
+    expect(result.second.threadId).toBe("thread-agy-signed-out");
+    expect(runtimes).toBe(2);
+  });
 });
 
 describe("Antigravity CLI helpers", () => {

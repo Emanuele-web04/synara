@@ -12,7 +12,7 @@ import type {
   ServerListProviderUsageResult,
   ServerProviderUsageSnapshot,
 } from "@synara/contracts";
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import nodePath from "node:path";
 
 import { resolveExecutable } from "@synara/shared/executable";
@@ -36,10 +36,15 @@ import { consumeCodexResetCredit } from "./codexResetCredits";
 import { buildProviderChildEnvironment, type ProviderChildKind } from "../providerChildEnvironment";
 import { ServerSettingsService } from "../serverSettings";
 import { loadLocalProviderUsageLines } from "../providerUsageSnapshot";
-import { errorSnapshot } from "./parse";
+import { errorSnapshot, needsAuthSnapshot } from "./parse";
 import { PROVIDER_USAGE_FETCHERS } from "./registry";
 import type { ProviderUsageContext } from "./types";
 import { credentialFingerprint } from "./credentials";
+import { ProviderHealth } from "../provider/Services/ProviderHealth";
+import {
+  prepareProviderBrowserLaunchShims,
+  suppressProviderBrowserLaunch,
+} from "../provider/browserLaunchSuppress";
 
 // Providers whose live snapshot is enriched with on-disk token-total lines (24h/7d/30d).
 const LOCAL_ARCHIVE_PROVIDERS: ReadonlySet<ProviderKind> = new Set(["codex", "claudeAgent"]);
@@ -311,12 +316,12 @@ const GENERIC_USAGE_DRIVERS: Partial<Record<ProviderKind, ProviderProcessEnvDriv
   pi: "pi",
 };
 
-function instanceUsageContext(
+async function instanceUsageContext(
   instance: ResolvedProviderInstance,
   ctx: ProviderUsageContext,
   stateDir: string,
   baseDir: string,
-): ProviderUsageContext {
+): Promise<ProviderUsageContext> {
   const start = providerStartOptionsFromInstance(instance);
   const options = start?.[instance.driver];
   const selectedEnvironment =
@@ -419,6 +424,15 @@ function instanceUsageContext(
     }
   }
 
+  // These shell shims can only intercept browser launch on POSIX systems.
+  if (ctx.platform !== "win32") {
+    env = suppressProviderBrowserLaunch(
+      env,
+      await prepareProviderBrowserLaunchShims(nodePath.join(stateDir, "provider-browser-shims")),
+      ctx.platform,
+    );
+  }
+
   return {
     ...ctx,
     instanceId: instance.instanceId,
@@ -455,6 +469,18 @@ export const listProviderUsage = Effect.fn(function* (input: ServerListProviderU
     ({ driver }) =>
       (!input.provider || driver === input.provider) && driver !== input.excludeProvider,
   );
+  // A signed-out account is a known state, not a failed fetch: reading usage
+  // there would spawn a CLI that starts a login flow of its own. Every provider
+  // shares this gate, and the auth signal is the CLI probe behind provider
+  // health, never the absence of a token or a failed spawn.
+  const providerHealth = Option.getOrUndefined(yield* Effect.serviceOption(ProviderHealth));
+  const statuses = providerHealth === undefined ? [] : yield* providerHealth.getStatuses;
+  const authByScope = new Map(
+    statuses.map((status) => [
+      `${status.driver ?? status.provider}:${status.instanceId ?? status.provider}`,
+      status.authStatus,
+    ]),
+  );
 
   return yield* Effect.tryPromise({
     try: async () => {
@@ -465,13 +491,28 @@ export const listProviderUsage = Effect.fn(function* (input: ServerListProviderU
         codexBinaryPath: settings.providers.codex.binaryPath,
       };
       const settled = await Promise.allSettled(
-        selected.map(async (instance) =>
-          getProviderUsageSnapshot(
+        selected.map(async (instance) => {
+          const authStatus = authByScope.get(`${instance.driver}:${instance.instanceId}`);
+          if (authStatus === "unauthenticated") {
+            return {
+              ...needsAuthSnapshot(instance.driver, ctx.nowMs, "provider-status"),
+              instanceId: instance.instanceId,
+            };
+          }
+          if (
+            instance.driver === "antigravity" &&
+            ctx.platform === "win32" &&
+            authStatus !== "authenticated"
+          ) {
+            // Windows cannot use these browser shims; wait for confirmed auth.
+            return null;
+          }
+          return getProviderUsageSnapshot(
             instance.driver,
-            instanceUsageContext(instance, ctx, serverConfig.stateDir, serverConfig.baseDir),
+            await instanceUsageContext(instance, ctx, serverConfig.stateDir, serverConfig.baseDir),
             input.forceRefresh === true,
-          ),
-        ),
+          );
+        }),
       );
       return settled.flatMap((result, index) => {
         if (result.status === "fulfilled") return result.value ? [result.value] : [];
@@ -593,7 +634,7 @@ export const providerUsageRecoveryBindingKey = Effect.fn(function* (input: {
   if (!fetcher?.recoveryIdentity) return yield* refuse("provider-has-no-identity-proof");
   const result = yield* Effect.tryPromise({
     try: async (): Promise<{ readonly key: string } | { readonly refused: string }> => {
-      const context = instanceUsageContext(
+      const context = await instanceUsageContext(
         instance,
         {
           ...buildContext(),

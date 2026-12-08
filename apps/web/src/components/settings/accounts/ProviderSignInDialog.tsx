@@ -30,6 +30,7 @@ import { useRefreshProviderStatusesNow } from "~/hooks/useProviderStatusRefresh"
 import { useTranslation } from "~/i18n";
 import { CheckIcon } from "~/lib/icons";
 import { parseProviderSignInOutput, type ProviderSignInOutput } from "~/lib/providerSignInOutput";
+import { getSignInAttemptStorage, recordSignInSuccess } from "~/lib/providerSignInAttempts";
 import { serverConfigQueryOptions, serverQueryKeys } from "~/lib/serverReactQuery";
 import { cn } from "~/lib/utils";
 import { ensureNativeApi, readNativeApi } from "~/nativeApi";
@@ -225,6 +226,12 @@ function ProviderSignInAttempt(
   }, [session, queryClient]);
 
   const authenticated = authCheck === "authenticated";
+  // A confirmed sign-in clears the attempt ledger, so the next one starts fresh.
+  useEffect(() => {
+    if (!authenticated) return;
+    const storage = getSignInAttemptStorage();
+    if (storage) recordSignInSuccess(storage, instanceId);
+  }, [authenticated, instanceId]);
   const running = runtimeStatus === "ready" && !exited && !authenticated;
   const stalled = !interactive && elapsed >= STALLED_AFTER_SECONDS;
   const phase: SignInPhase = authenticated
@@ -356,7 +363,12 @@ function ProviderSignInAttempt(
     failed: t("settings:signInFlow_titleFailed"),
   }[phase];
   const body = {
-    waiting: interactive ? method.instructions : t("settings:signInFlow_bodyBrowser"),
+    // A login that prints a link and waits for a pasted code follows this
+    // account's own instructions, not the generic browser paragraph.
+    waiting:
+      interactive || output.asksForCode
+        ? method.instructions
+        : t("settings:signInFlow_bodyBrowser"),
     connected: account
       ? t("settings:signInFlow_bodyConnectedAs", { account, provider: accountLabel })
       : t("settings:signInFlow_bodyConnected", { provider: accountLabel }),

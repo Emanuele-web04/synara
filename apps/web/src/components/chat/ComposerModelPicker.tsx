@@ -791,6 +791,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
       {signInAccount ? (
         <ProviderGuidedSignIn
           key={String(signInAccount.instanceId)}
+          explicit
           account={signInAccount}
           onClosed={() => setSignInAccount(null)}
         />

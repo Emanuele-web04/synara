@@ -104,6 +104,11 @@ import {
   type CommandResult,
 } from "../providerCliOutput";
 import { probeProviderCliVersion } from "../providerCliVersionProbe";
+import { readAntigravityModelsProbe } from "../antigravityCli";
+import {
+  prepareProviderBrowserLaunchShims,
+  suppressProviderBrowserLaunch,
+} from "../browserLaunchSuppress";
 import { ProviderHealth, type ProviderHealthShape } from "../Services/ProviderHealth";
 import {
   orderProviderStatuses,
@@ -138,6 +143,8 @@ export type { CommandResult } from "../providerCliOutput";
 
 const DEFAULT_TIMEOUT_MS = 4_000;
 const CLAUDE_HEALTH_TIMEOUT_MS = 20_000;
+// A cold Antigravity CLI can build its first state directory before answering.
+const ANTIGRAVITY_HEALTH_TIMEOUT_MS = 20_000;
 const OPENCODE_HEALTH_TIMEOUT_MS = 20_000;
 const PI_HEALTH_TIMEOUT_MS = 20_000;
 const DEVIN_HEALTH_TIMEOUT_MS = 20_000;
@@ -2171,8 +2178,19 @@ export const checkAntigravityProviderStatus = (
     const prepared = tryMakeProviderProbeEnv(ANTIGRAVITY_PROVIDER, environment, instanceId, paths);
     if (!prepared.ok)
       return providerHomePreparationFailure(ANTIGRAVITY_PROVIDER, checkedAt, prepared.cause);
+    // Reads only, but keep the same no-tab guarantee as every other background
+    // spawn: a launcher later on PATH must never be reached from a probe.
+    const shimDirectory = paths?.isolationRootDir
+      ? yield* Effect.promise(() =>
+          prepareProviderBrowserLaunchShims(
+            nodePath.join(paths.isolationRootDir, "provider-browser-shims"),
+          ),
+        )
+      : undefined;
     const probeEnv = {
-      ...prepared.env,
+      ...(shimDirectory
+        ? suppressProviderBrowserLaunch(prepared.env, shimDirectory)
+        : prepared.env),
       NO_BROWSER: "true",
       // Health probes are read-only. Prevent Antigravity from starting its
       // detached updater, which can flash a console on Windows when Synara
@@ -2242,16 +2260,48 @@ export const checkAntigravityProviderStatus = (
         message: `Antigravity CLI ${parsedVersion} is too old for Synara. Upgrade to ${MINIMUM_ANTIGRAVITY_CLI_VERSION} or newer.`,
       } satisfies ServerProviderStatus;
     }
-    const models = yield* runAntigravityCommand(["models"], executable, probeEnv).pipe(
-      Effect.timeoutOption(CLAUDE_HEALTH_TIMEOUT_MS),
+    // `agy models` is Antigravity's own account report: signed in lists models,
+    // signed out prints a sign-in prompt. Reading its words (instead of only its
+    // exit code) is what lets every Surface agree on one auth state.
+    const modelsProbe = yield* runAntigravityCommand(["models"], executable, probeEnv).pipe(
+      Effect.timeoutOption(ANTIGRAVITY_HEALTH_TIMEOUT_MS),
       Effect.result,
     );
-    if (
-      Result.isSuccess(models) &&
-      Option.isSome(models.success) &&
-      models.success.value.code === 0 &&
-      models.success.value.stdout.trim().length > 0
-    ) {
+    const modelsResult =
+      Result.isSuccess(modelsProbe) && Option.isSome(modelsProbe.success)
+        ? modelsProbe.success.value
+        : undefined;
+    if (modelsResult === undefined) {
+      return {
+        provider: ANTIGRAVITY_PROVIDER,
+        instanceId: ANTIGRAVITY_PROVIDER,
+        driver: ANTIGRAVITY_PROVIDER,
+        status: "warning",
+        available: true,
+        authStatus: "unknown",
+        version: parsedVersion,
+        checkedAt,
+        message: Result.isSuccess(modelsProbe)
+          ? `Antigravity CLI did not list models within ${Math.round(ANTIGRAVITY_HEALTH_TIMEOUT_MS / 1000)}s, so Synara could not verify the account.`
+          : `Antigravity CLI could not be queried for its account state: ${String(modelsProbe.failure)}`,
+      } satisfies ServerProviderStatus;
+    }
+    const account = readAntigravityModelsProbe(modelsResult);
+    if (account.authState === "unauthenticated") {
+      return {
+        provider: ANTIGRAVITY_PROVIDER,
+        instanceId: ANTIGRAVITY_PROVIDER,
+        driver: ANTIGRAVITY_PROVIDER,
+        status: "warning",
+        available: true,
+        authStatus: "unauthenticated",
+        version: parsedVersion,
+        checkedAt,
+        message:
+          "Antigravity CLI is installed but not signed in. Use Sign in here, or run `agy acp --login` on this machine.",
+      } satisfies ServerProviderStatus;
+    }
+    if (account.authState === "authenticated") {
       return {
         provider: ANTIGRAVITY_PROVIDER,
         instanceId: ANTIGRAVITY_PROVIDER,
@@ -2261,7 +2311,7 @@ export const checkAntigravityProviderStatus = (
         authStatus: "authenticated",
         version: parsedVersion,
         checkedAt,
-        message: "Antigravity CLI is installed, authenticated, and returned available models.",
+        message: `Antigravity CLI is installed, authenticated, and returned ${account.models.length} available model${account.models.length === 1 ? "" : "s"}.`,
       } satisfies ServerProviderStatus;
     }
     return {

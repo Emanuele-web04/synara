@@ -2853,6 +2853,56 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
         ),
       ),
     );
+
+    it.effect("reports a signed-out CLI as unauthenticated so one sign-in prompt appears", () =>
+      Effect.gen(function* () {
+        const status = yield* checkAntigravityProviderStatus();
+        assert.strictEqual(status.status, "warning");
+        assert.strictEqual(status.available, true);
+        assert.strictEqual(status.authStatus, "unauthenticated");
+        assert.match(status.message ?? "", /not signed in/u);
+        assert.match(status.message ?? "", /agy acp --login/u);
+      }).pipe(
+        Effect.provide(
+          mockSpawnerLayer((args) => {
+            const joined = args.join(" ");
+            if (joined === "--version") return { stdout: "1.5.25\n", stderr: "", code: 0 };
+            if (joined === "models")
+              return {
+                stdout: "",
+                stderr:
+                  "Fetching available models...\nError: Please sign in to view available models. Launch the CLI without arguments to sign in.\n",
+                code: 1,
+              };
+            throw new Error(`Unexpected args: ${joined}`);
+          }),
+        ),
+      ),
+    );
+
+    it.effect("reports a model list as authenticated", () =>
+      Effect.gen(function* () {
+        const status = yield* checkAntigravityProviderStatus();
+        assert.strictEqual(status.status, "ready");
+        assert.strictEqual(status.authStatus, "authenticated");
+        assert.match(status.message ?? "", /2 available models/u);
+      }).pipe(
+        Effect.provide(
+          mockSpawnerLayer((args) => {
+            const joined = args.join(" ");
+            if (joined === "--version") return { stdout: "1.5.25\n", stderr: "", code: 0 };
+            if (joined === "models")
+              return {
+                stdout:
+                  "gemini-4-neon-high\tGemini 4 Neon (High)\ngemini-3-8-flash-low\tGemini 3.8 Flash (Low)\n",
+                stderr: "Fetching available models...\n",
+                code: 0,
+              };
+            throw new Error(`Unexpected args: ${joined}`);
+          }),
+        ),
+      ),
+    );
   });
 
   describe("checkOpenCodeProviderStatus", () => {

@@ -97,6 +97,57 @@ export function createBoundedProcessOutput(maxBytes = ANTIGRAVITY_PROCESS_OUTPUT
   };
 }
 
+/**
+ * What Antigravity's own CLI reports about the signed-in account.
+ *
+ * `agy models` is the one command both the health probe and model discovery run,
+ * and it states the account state directly: a signed-in CLI lists models, and a
+ * signed-out one prints a sign-in prompt and exits non-zero (verified against
+ * `agy` 1.5.25: `Error: Please sign in to view available models. Launch the CLI
+ * without arguments to sign in.`). Every surface — status banner, account row,
+ * composer picker, onboarding — must read this instead of inferring its own.
+ */
+export type AntigravityAuthState = "authenticated" | "unauthenticated" | "unknown";
+
+const ANTIGRAVITY_SIGNED_OUT_PATTERNS = [
+  /please sign in/iu,
+  /sign in to view available models/iu,
+  /launch the cli without arguments to sign in/iu,
+  /not logged (?:in|into)/iu,
+  /you are not signed in/iu,
+  /authentication required/iu,
+] as const;
+
+export function readAntigravityAuthState(result: {
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly code?: number | null;
+}): AntigravityAuthState {
+  const output = `${result.stdout}\n${result.stderr}`;
+  if (ANTIGRAVITY_SIGNED_OUT_PATTERNS.some((pattern) => pattern.test(output))) {
+    // The CLI's own words outrank an exit code: a signed-out CLI must never be
+    // reported as authenticated just because it printed something to stdout.
+    return "unauthenticated";
+  }
+  if ((result.code ?? 0) !== 0) return "unknown";
+  return parseAntigravityModelLines(result.stdout).length > 0 ? "authenticated" : "unknown";
+}
+
+/** Account state plus the catalog from one `agy models` run. */
+export function readAntigravityModelsProbe(result: {
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly code?: number | null;
+}): {
+  readonly authState: AntigravityAuthState;
+  readonly models: ProviderListModelsResult["models"];
+} {
+  return {
+    authState: readAntigravityAuthState(result),
+    models: parseAntigravityModelLines(result.stdout),
+  };
+}
+
 export async function runAntigravityHelperProcess(
   command: string,
   args: string[],

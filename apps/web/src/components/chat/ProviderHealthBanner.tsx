@@ -34,6 +34,7 @@ export const ProviderHealthBanner = function ProviderHealthBanner({
   const signInDialog = signInAccount ? (
     <ProviderGuidedSignIn
       key={String(signInAccount.instanceId)}
+      explicit
       account={signInAccount}
       onClosed={() => setSignInAccount(null)}
     />

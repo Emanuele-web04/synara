@@ -2,6 +2,7 @@ import type * as Acp from "@agentclientprotocol/sdk";
 import { Effect, Exit } from "effect";
 import { describe, expect, it, vi } from "vitest";
 
+import * as AcpErrors from "./AcpErrors.ts";
 import {
   antigravityUpdateStepsPlan,
   buildAntigravityAcpSpawnInput,
@@ -301,5 +302,24 @@ describe("Antigravity ACP support", () => {
     ).toBe("gemini-api-key");
     const exit = Effect.runSyncExit(resolveAntigravityAcpAuthMethodId(initialize, {}));
     expect(Exit.isFailure(exit)).toBe(true);
+  });
+
+  it("fails a signed-out session at once with the sign-in remedy, never an OAuth handshake", () => {
+    // OAuth over ACP never answers and prints no link (`agy` 1.5.25), so a start
+    // that selects it would hang until its budget expired. Fail with the remedy.
+    const initialize = {
+      protocolVersion: 1,
+      authMethods: [
+        { id: "oauth-personal", name: "Log in with Google" },
+        { id: "oauth-business", name: "Log in with Gemini Enterprise" },
+        { id: "gemini-api-key", name: "Gemini API key" },
+      ],
+    } as Acp.InitializeResponse;
+    const error = Effect.runSync(Effect.flip(resolveAntigravityAcpAuthMethodId(initialize, {})));
+    expect(error).toBeInstanceOf(AcpErrors.AcpRequestError);
+    expect((error as AcpErrors.AcpRequestError).errorMessage).toMatch(/agy acp --login/u);
+    expect((error as AcpErrors.AcpRequestError).data).toMatchObject({
+      reason: "credentials_missing",
+    });
   });
 });

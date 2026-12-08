@@ -4,12 +4,13 @@
 // so UI surfaces polling in parallel can't stampede the provider fetchers.
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Stream } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ServerProviderUsageSnapshot } from "@synara/contracts";
 
 import { ServerConfig } from "../config";
+import { ProviderHealth } from "../provider/Services/ProviderHealth";
 import { ServerSettingsService } from "../serverSettings";
 import {
   __resetProviderUsageCacheForTests,
@@ -20,6 +21,8 @@ import {
 import type { ProviderUsageContext, ProviderUsageFetcher } from "./types";
 
 const fetchMock = vi.fn<(ctx: ProviderUsageContext) => Promise<ServerProviderUsageSnapshot>>();
+const antigravityFetchMock = vi.fn<ProviderUsageFetcher["fetch"]>();
+let includeAntigravity = false;
 const cacheKeyMock = vi.fn<(ctx: ProviderUsageContext) => Promise<string>>();
 const recoveryIdentityMock = vi.fn<(ctx: ProviderUsageContext) => Promise<string | null>>();
 const resolveExecutableMock = vi.fn<(command: string) => string | null>();
@@ -41,6 +44,11 @@ vi.mock("./registry", () => ({
       recoveryIdentity: (ctx: ProviderUsageContext) => recoveryIdentityMock(ctx),
       fetch: (ctx: ProviderUsageContext) => fetchMock(ctx),
     } satisfies ProviderUsageFetcher,
+    get antigravity() {
+      return includeAntigravity
+        ? { provider: "antigravity", fetch: antigravityFetchMock }
+        : undefined;
+    },
   },
 }));
 
@@ -68,6 +76,8 @@ function okSnapshot(nowMs: number, source = "live"): ServerProviderUsageSnapshot
 
 beforeEach(() => {
   __resetProviderUsageCacheForTests();
+  includeAntigravity = false;
+  antigravityFetchMock.mockReset();
   fetchMock.mockReset();
   cacheKeyMock.mockReset();
   cacheKeyMock.mockImplementation(async (ctx) => ctx.env.TEST_USAGE_ACCOUNT ?? "account-a");
@@ -590,4 +600,87 @@ describe("providerUsageRecoveryBindingKey", () => {
     expect(cacheKeyMock).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
   });
+});
+
+describe("listProviderUsage signed-out accounts", () => {
+  const healthLayer = (
+    authStatus: "unauthenticated" | "authenticated" | "unknown",
+    provider: "codex" | "antigravity" = "codex",
+  ) =>
+    Layer.succeed(ProviderHealth, {
+      getStatuses: Effect.succeed([
+        {
+          provider,
+          instanceId: provider,
+          driver: provider,
+          status: "warning" as const,
+          available: true,
+          authStatus,
+          checkedAt: new Date(NOW_MS).toISOString(),
+        },
+      ]),
+      refresh: Effect.succeed([]),
+      updateProvider: () => Effect.die(new Error("updateProvider is not part of this test")),
+      streamChanges: Stream.empty,
+    });
+
+  it("serves needs-auth from the probe instead of spawning a CLI that opens a login page", async () => {
+    fetchMock.mockImplementation(async (ctx) => okSnapshot(ctx.nowMs));
+    const result = await Effect.runPromise(
+      listProviderUsage({}).pipe(
+        Effect.provide(Layer.mergeAll(usageTestLayer(), healthLayer("unauthenticated"))),
+        Effect.scoped,
+      ),
+    );
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(result).toEqual([
+      expect.objectContaining({ provider: "codex", status: "needs-auth", instanceId: "codex" }),
+    ]);
+  });
+
+  it("still reads usage when the probe reports a signed-in account", async () => {
+    fetchMock.mockImplementation(async (ctx) => okSnapshot(ctx.nowMs));
+    const result = await Effect.runPromise(
+      listProviderUsage({}).pipe(
+        Effect.provide(Layer.mergeAll(usageTestLayer(), healthLayer("authenticated"))),
+        Effect.scoped,
+      ),
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(result[0]?.status).toBe("ok");
+  });
+
+  it.each([
+    ["win32", undefined, false],
+    ["win32", "unknown", false],
+    ["win32", "authenticated", true],
+    ["linux", "unknown", true],
+  ] as const)(
+    "on %s with Antigravity auth %s, usage fetch admission is %s",
+    async (platform, authStatus, shouldFetch) => {
+      includeAntigravity = true;
+      antigravityFetchMock.mockResolvedValue({ ...okSnapshot(NOW_MS), provider: "antigravity" });
+      const previous = Object.getOwnPropertyDescriptor(process, "platform")!;
+      Object.defineProperty(process, "platform", { ...previous, value: platform });
+      try {
+        const config = usageTestLayer();
+        const layer =
+          authStatus === undefined
+            ? config
+            : Layer.mergeAll(config, healthLayer(authStatus, "antigravity"));
+        const result = await Effect.runPromise(
+          listProviderUsage({ provider: "antigravity", forceRefresh: true }).pipe(
+            Effect.provide(layer),
+            Effect.scoped,
+          ),
+        );
+        expect(antigravityFetchMock).toHaveBeenCalledTimes(shouldFetch ? 1 : 0);
+        expect(result).toHaveLength(shouldFetch ? 1 : 0);
+      } finally {
+        Object.defineProperty(process, "platform", previous);
+      }
+    },
+  );
 });

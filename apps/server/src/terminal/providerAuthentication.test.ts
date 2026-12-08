@@ -100,7 +100,7 @@ it.skipIf(process.platform === "win32").each([
   ["claudeAgent", ["auth", "login"]],
   ["cursor", ["login"]],
   ["devin", ["auth", "login"]],
-  ["antigravity", []],
+  ["antigravity", ["acp", "--login"]],
   ["grok", ["login"]],
   ["droid", []],
   ["opencode", ["auth", "login", "--standalone"]],

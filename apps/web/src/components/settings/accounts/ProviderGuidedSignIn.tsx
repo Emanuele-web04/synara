@@ -16,6 +16,11 @@ export function ProviderGuidedSignIn(props: {
   readonly account: ProviderSignInAccount;
   /** Runs when the sign-in window closes or could not open. */
   readonly onClosed: () => void;
+  /**
+   * Set when a click opened this flow. A mount with no user action waits out any
+   * cooldown from a previous failed attempt instead of reopening the login.
+   */
+  readonly explicit?: boolean;
 }) {
   const { updateSettingsAndWait } = useAppSettings();
   const onClosedRef = useRef(props.onClosed);
@@ -31,7 +36,7 @@ export function ProviderGuidedSignIn(props: {
   useEffect(() => {
     if (startedRef.current) return;
     startedRef.current = true;
-    void startSignIn(props.account).then((opened) => {
+    void startSignIn(props.account, { automatic: props.explicit !== true }).then((opened) => {
       if (!opened) onClosedRef.current();
     });
     // Mounting is the request: the account is fixed for this instance's lifetime.
