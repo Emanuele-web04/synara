@@ -3741,12 +3741,19 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     });
   });
 
-  it.each(["startup", "refresh"])(
-    "sends the native variant from %s inventory on the first resumed turn",
-    async (inventorySource) => {
+  it.each([
+    ["startup", "high", "provider-balanced"],
+    ["refresh", "high", "provider-balanced"],
+    ["startup", "vendor-adaptive", "provider-preset"],
+  ] as const)(
+    "maps the saved %s inventory effort %s to %s on the first resumed turn",
+    async (inventorySource, savedVariant, nativeVariant) => {
       const runtime = createMockOpenCodeRuntime();
       const inventory = makeInventoryWithContextLimit({
-        variants: { "provider-balanced": { reasoningEffort: "high" } },
+        variants: {
+          "provider-balanced": { reasoningEffort: "high" },
+          "provider-preset": { reasoningEffort: "vendor-adaptive" },
+        },
       });
       let inventoryLoads = 0;
       const adapterRuntime = {
@@ -3760,7 +3767,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
       const modelSelection = {
         provider: "opencode" as const,
         model: "openai/gpt-5.4",
-        options: { variant: "high" },
+        options: { variant: savedVariant },
       };
 
       await Effect.runPromise(
@@ -3787,7 +3794,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
 
       expect(runtime.connectCalls).toHaveLength(1);
       expect(runtime.promptCalls).toMatchObject([
-        { sessionID: "existing-session-1", variant: "provider-balanced" },
+        { sessionID: "existing-session-1", variant: nativeVariant },
       ]);
     },
   );
