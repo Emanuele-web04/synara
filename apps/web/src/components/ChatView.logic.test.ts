@@ -40,6 +40,7 @@ import {
   turnNeedsProviderHandoff,
   threadHasProviderLockingMessages,
   hasFileUndoSettled,
+  hasPriorProviderConversation,
   type LocalDispatchSnapshot,
   promptStillMatchesActiveHistoryBrowse,
   resolvePromptHistoryNavigation,
@@ -2375,6 +2376,33 @@ describe("resolveWorkingLabel", () => {
     expect(
       resolveWorkingLabel({ isSendBusy: false, turnTakenOver: false, isConnecting: true }),
     ).toBe("Thinking");
+  });
+
+  it("distinguishes an existing conversation from the first send's user echo", () => {
+    const firstSend = [{ role: "user" }] as const;
+    const turn = {
+      turnId: TurnId.makeUnsafe("provider-reconnect-turn"),
+      state: "completed" as const,
+      requestedAt: "2026-06-01T00:00:00Z",
+      startedAt: "2026-06-01T00:00:01Z",
+      completedAt: "2026-06-01T00:00:02Z",
+      assistantMessageId: null,
+    };
+    expect(hasPriorProviderConversation({ messages: firstSend, latestTurn: null })).toBe(false);
+    expect(
+      hasPriorProviderConversation({ messages: [{ role: "assistant" }], latestTurn: null }),
+    ).toBe(true);
+    expect(hasPriorProviderConversation({ messages: firstSend, latestTurn: turn })).toBe(true);
+    expect(
+      resolveWorkingLabel({
+        isSendBusy: false,
+        turnTakenOver: true,
+        isConnecting: true,
+        isProviderReconnect: true,
+        providerName: "Pi",
+        awaitingApproval: true,
+      }),
+    ).toBe("Reconnecting to Pi…");
   });
 });
 

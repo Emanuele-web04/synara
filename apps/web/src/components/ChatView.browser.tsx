@@ -6678,6 +6678,45 @@ describe("ChatView transcript geometry (full app)", () => {
     }
   });
 
+  it.each([
+    { hasHistory: false, label: "Starting Codex…" },
+    { hasHistory: true, label: "Reconnecting to Codex…" },
+  ])("shows $label for the provider without a transport outage", async ({ hasHistory, label }) => {
+    const snapshot = createSnapshotWithLongAssistantResponse();
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: {
+        ...snapshot,
+        threads: snapshot.threads.map((thread) =>
+          thread.id === THREAD_ID && thread.session
+            ? {
+                ...thread,
+                latestTurn: hasHistory ? thread.latestTurn : null,
+                messages: hasHistory
+                  ? thread.messages
+                  : [
+                      createUserMessage({
+                        id: MessageId.makeUnsafe("pending-first-send"),
+                        text: "This is the first send.",
+                        offsetSeconds: 1,
+                      }),
+                    ],
+                session: { ...thread.session, status: "starting" },
+              }
+            : thread,
+        ),
+      },
+    });
+    try {
+      await expect.element(page.getByText(label, { exact: true })).toBeVisible();
+      await expect
+        .element(page.getByText("Reconnecting to Synara…", { exact: true }))
+        .not.toBeInTheDocument();
+    } finally {
+      await mounted.cleanup();
+    }
+  });
+
   it("shows transport recovery without auto-following a detached transcript", async () => {
     const mounted = await mountChatView({
       viewport: DEFAULT_VIEWPORT,

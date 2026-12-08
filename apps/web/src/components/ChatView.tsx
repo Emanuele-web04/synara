@@ -301,6 +301,7 @@ import {
   derivePromptHistoryFromMessages,
   deriveRevertTurnCountIndex,
   hasFileUndoSettled,
+  hasPriorProviderConversation,
   resolveActiveThreadTitle,
   type TurnDispatchSettings,
   resolveActiveTurnLiveDiffState,
@@ -7545,150 +7546,130 @@ export default function ChatView({
             {shouldRenderChatPaneContent && !isCenteredEmptyLanding ? (
               <div className="flex min-h-0 flex-1 flex-col">
                 <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-                  {renderTranscript ? (
-                    renderTranscript({
-                      contentInsetBottomPx: composerTranscriptInsetPx,
-                      threadDetailHydration,
-                      onRetryThreadDetailSync: handleRetryThreadDetailSync,
-                      threadError: activeThread?.error ?? null,
-                      onDismissThreadError: dismissActiveThreadError,
-                      onUnblockThread: unblockThread,
-                      unblockingThread: unblockingActiveThread,
-                      recoverableTurnId,
-                      turnRecoveryDisabled,
-                      onContinueFailedTurn: onResumeTurn,
-                      onChangeRecoveryModel: handleOpenRecoveryModelPicker,
-                      onExpandImage: onExpandTimelineImage,
-                      pendingApprovals,
-                      respondingRequestKeys,
-                      onRespondToApproval,
-                      pendingUserInput: {
-                        input: activePendingUserInput,
-                        progress: activePendingProgress,
-                        question: activePendingQuestion,
-                        isResponding: activePendingIsResponding,
-                        onToggleOption: onToggleActivePendingUserInputOption,
-                        onAdvance: onAdvanceActivePendingUserInput,
-                        onPrevious: onPreviousActivePendingUserInputQuestion,
-                        onCancel: onCancelActivePendingUserInput,
-                      },
-                    })
-                  ) : (
-                    <ChatTranscriptPane
-                      activeThreadId={activeThread.id}
-                      activeTurnId={activeTurnIdForTranscript}
-                      agentActivityDetail={openAgentActivityDetail}
-                      hasMessages={timelineEntries.length > 0}
-                      isWorking={isWorking}
-                      workingLabel={resolveWorkingLabel({
-                        isSettlingTurnDispatch,
-                        isSendBusy,
-                        turnTakenOver,
-                        isConnecting,
-                        providerName: providerDisplayName,
-                        awaitingApproval: activePendingApproval !== null,
-                        awaitingUserInput: pendingUserInputs.length > 0,
-                      })}
-                      worktreeSetup={activeWorktreeSetup}
-                      worktreeSetupPendingAction={worktreeSetupPendingAction}
-                      onResolveWorktreeSetup={onResolveWorktreeSetup}
-                      activeTurnInProgress={activeTurnInProgress}
-                      liveSubagentRunEntryIds={subagentCardScan.liveCardEntryIds}
-                      subagentRun={subagentRunContext}
-                      // The composer's "N agents running" capsule already counts and
-                      // scrolls to these agents; one indicator is enough.
-                      runningSubagentRun={runningAgents.count > 0 ? null : runningSubagentRun}
-                      subagentThread={subagentThread}
-                      collapseFinishedTurns={settings.collapseFinishedTurns}
-                      activeTurnStartedAt={activeWorkStartedAt}
-                      listRef={legendListRef}
-                      timelineControllerRef={timelineControllerRef}
-                      findHighlightStore={threadFindHighlightStore}
-                      pinnedMessageIds={pinnedMessageIds}
-                      canPinMessage={canPinMessage}
-                      onTogglePinMessage={handleTogglePinMessageGuarded}
-                      onForkFromMessage={handleForkFromMessage}
-                      goalAchievements={goalAchievements}
-                      enteringUserMessageIds={enteringUserMessageIds}
-                      tailAnchorMessageId={
-                        settings.anchorSentMessagesToTop &&
-                        tailAnchor !== null &&
-                        tailAnchor.threadId === activeThread.id
-                          ? tailAnchor.messageId
-                          : null
-                      }
-                      tailAnchorScrollInFlightRef={tailAnchorScrollInFlightRef}
-                      crossTaskOrigin={resolvedCrossTaskOrigin}
-                      forkSource={forkSource}
-                      isTemporaryThread={isThreadTemporary}
-                      isLocalDraft={isLocalDraftThread}
-                      isProjectImport={activeThread.isProjectImport === true}
-                      timelineEntries={timelineEntries}
-                      messageChangeSignal={timelineMessages}
-                      turnDiffSummaryByAssistantMessageId={turnDiffSummaryByAssistantMessageId}
-                      turnTimingByTurnId={turnTimingByTurnId}
-                      conversationOnly={isCoordinatorConversation}
-                      hubWorkItemsByMessageId={hubWorkItemsByMessageId}
-                      threadError={activeThread?.error ?? null}
-                      recoverableTurnId={recoverableTurnId}
-                      turnRecoveryDisabled={turnRecoveryDisabled}
-                      onContinueFailedTurn={onResumeTurn}
-                      onChangeRecoveryModel={handleOpenRecoveryModelPicker}
-                      unblockingThread={unblockingActiveThread}
-                      onDismissThreadError={dismissActiveThreadError}
-                      onUnblockThread={unblockThread}
-                      onOpenTurnDiff={onOpenTurnDiff}
-                      onOpenThread={onNavigateToThread}
-                      onOpenAutomation={onOpenAutomation}
-                      computerControlEnabled={enableComputerControl}
-                      onEnableComputerControl={handleEnableComputerControlFromDenial}
-                      revertTurnCountByUserMessageId={revertTurnCountByUserMessageId}
-                      onRevertUserMessage={onRevertUserMessage}
-                      onUndoTurnFiles={onUndoTurnFiles}
-                      onEditUserMessage={onEditUserMessage}
-                      onRespondToAsyncUserInput={onRespondToAsyncUserInput}
-                      editableUserMessageId={editableUserMessageId}
-                      isRevertingCheckpoint={isRevertingCheckpoint}
-                      onExpandTimelineImage={onExpandTimelineImage}
-                      // End-follow belongs to the reader, including the gaps
-                      // between assistant text and subsequent tool/layout updates.
-                      followLiveOutput={!isUserScrollDetached}
-                      animateTailAnchorSlide={!hasStreamingAssistantText}
-                      onIsAtEndChange={onIsAtEndChange}
-                      onNavigate={onTranscriptNavigate}
-                      markdownCwd={threadWorkspaceCwd ?? undefined}
-                      resolvedTheme={resolvedTheme}
-                      chatFontSizePx={settings.chatFontSizePx}
-                      timestampFormat={timestampFormat}
-                      messageTrailAudioSource={settings.messageTrailAudioSource}
-                      messageTrailMicrophoneId={settings.messageTrailMicrophoneId}
-                      workspaceRoot={threadArtifactWorkspaceRoot ?? undefined}
-                      keybindings={keybindings}
-                      availableEditors={availableEditors}
-                      emptyStateContent={transcriptEmptyStateContent}
-                      emptyStateProjectName={activeProjectDisplayName}
-                      terminalWorkspaceTerminalTabActive={terminalWorkspaceTerminalTabActive}
-                      onMessagesScroll={onMessagesScroll}
-                      onMessagesClickCapture={onMessagesClickCapture}
-                      onMessagesMouseUp={onMessagesMouseUp}
-                      onMessagesWheel={onMessagesWheel}
-                      onEmbeddedScrollIntent={onEmbeddedScrollIntent}
-                      onSendVisualChoice={onSendVisualChoice}
-                      onMessagesPointerDown={onMessagesPointerDown}
-                      onMessagesPointerUp={onMessagesPointerUp}
-                      onMessagesPointerCancel={onMessagesPointerCancel}
-                      onMessagesTouchStart={onMessagesTouchStart}
-                      onMessagesTouchMove={onMessagesTouchMove}
-                      onMessagesTouchEnd={onMessagesTouchEnd}
-                      onOpenAgentActivity={setOpenAgentActivityId}
-                      onCloseAgentActivityDetail={closeAgentActivityDetail}
-                      scrollButtonVisible={showScrollToBottom}
-                      onScrollToBottom={onScrollToBottom}
-                      contentInsetRightPx={contentInsetRightPx}
-                      contentInsetBottomPx={composerTranscriptInsetPx}
-                      contentInsetBottomClearancePx={composerOverlayBottomClearancePx}
-                    />
-                  )}
+                  <ChatTranscriptPane
+                    activeThreadId={activeThread.id}
+                    activeTurnId={activeTurnIdForTranscript}
+                    agentActivityDetail={openAgentActivityDetail}
+                    hasMessages={timelineEntries.length > 0}
+                    isWorking={isWorking}
+                    workingLabel={resolveWorkingLabel({
+                      isSettlingTurnDispatch,
+                      isSendBusy,
+                      turnTakenOver,
+                      isConnecting,
+                      isProviderReconnect:
+                        isConnecting && hasPriorProviderConversation(activeThread),
+                      providerName: providerDisplayName,
+                      awaitingApproval: activePendingApproval !== null,
+                      awaitingUserInput: pendingUserInputs.length > 0,
+                    })}
+                    worktreeSetup={activeWorktreeSetup}
+                    worktreeSetupPendingAction={worktreeSetupPendingAction}
+                    onResolveWorktreeSetup={onResolveWorktreeSetup}
+                    activeTurnInProgress={activeTurnInProgress}
+                    liveSubagentRunEntryIds={subagentCardScan.liveCardEntryIds}
+                    subagentRun={subagentRunContext}
+                    // The composer's "N agents running" capsule already counts and
+                    // scrolls to these agents; one indicator is enough.
+                    runningSubagentRun={runningAgents.count > 0 ? null : runningSubagentRun}
+                    subagentThread={subagentThread}
+                    collapseFinishedTurns={settings.collapseFinishedTurns}
+                    activeTurnStartedAt={activeWorkStartedAt}
+                    listRef={legendListRef}
+                    timelineControllerRef={timelineControllerRef}
+                    findHighlightStore={threadFindHighlightStore}
+                    pinnedMessageIds={pinnedMessageIds}
+                    canPinMessage={canPinMessage}
+                    onTogglePinMessage={handleTogglePinMessageGuarded}
+                    onForkFromMessage={handleForkFromMessage}
+                    goalAchievements={goalAchievements}
+                    enteringUserMessageIds={enteringUserMessageIds}
+                    tailAnchorMessageId={
+                      settings.anchorSentMessagesToTop &&
+                      tailAnchor !== null &&
+                      tailAnchor.threadId === activeThread.id
+                        ? tailAnchor.messageId
+                        : null
+                    }
+                    tailAnchorScrollInFlightRef={tailAnchorScrollInFlightRef}
+                    crossTaskOrigin={resolvedCrossTaskOrigin}
+                    forkSource={forkSource}
+                    isTemporaryThread={isThreadTemporary}
+                    isLocalDraft={isLocalDraftThread}
+                    isProjectImport={activeThread.isProjectImport === true}
+                    timelineEntries={timelineEntries}
+                    messageChangeSignal={timelineMessages}
+                    turnDiffSummaryByAssistantMessageId={turnDiffSummaryByAssistantMessageId}
+                    turnTimingByTurnId={turnTimingByTurnId}
+                    conversationOnly={isCoordinatorConversation}
+                    hubWorkItemsByMessageId={hubWorkItemsByMessageId}
+                    threadError={activeThread?.error ?? null}
+                    recoverableTurnId={
+                      activeLatestTurnState === "error" ? activeLatestTurnId : null
+                    }
+                    turnRecoveryDisabled={
+                      isSendBusy ||
+                      isConnecting ||
+                      isWorking ||
+                      pendingApprovals.length > 0 ||
+                      pendingUserInputs.length > 0
+                    }
+                    onContinueFailedTurn={onResumeTurn}
+                    onChangeRecoveryModel={handleOpenRecoveryModelPicker}
+                    unblockingThread={unblockingActiveThread}
+                    onDismissThreadError={dismissActiveThreadError}
+                    onUnblockThread={unblockThread}
+                    onOpenTurnDiff={onOpenTurnDiff}
+                    onOpenThread={onNavigateToThread}
+                    onOpenAutomation={onOpenAutomation}
+                    computerControlEnabled={enableComputerControl}
+                    onEnableComputerControl={handleEnableComputerControlFromDenial}
+                    revertTurnCountByUserMessageId={revertTurnCountByUserMessageId}
+                    onRevertUserMessage={onRevertUserMessage}
+                    onUndoTurnFiles={onUndoTurnFiles}
+                    onEditUserMessage={onEditUserMessage}
+                    onRespondToAsyncUserInput={onRespondToAsyncUserInput}
+                    editableUserMessageId={editableUserMessageId}
+                    isRevertingCheckpoint={isRevertingCheckpoint}
+                    onExpandTimelineImage={onExpandTimelineImage}
+                    // End-follow belongs to the reader, including the gaps
+                    // between assistant text and subsequent tool/layout updates.
+                    followLiveOutput={!isUserScrollDetached}
+                    animateTailAnchorSlide={!hasStreamingAssistantText}
+                    onIsAtEndChange={onIsAtEndChange}
+                    onNavigate={onTranscriptNavigate}
+                    markdownCwd={threadWorkspaceCwd ?? undefined}
+                    resolvedTheme={resolvedTheme}
+                    chatFontSizePx={settings.chatFontSizePx}
+                    timestampFormat={timestampFormat}
+                    messageTrailAudioSource={settings.messageTrailAudioSource}
+                    messageTrailMicrophoneId={settings.messageTrailMicrophoneId}
+                    workspaceRoot={threadArtifactWorkspaceRoot ?? undefined}
+                    keybindings={keybindings}
+                    availableEditors={availableEditors}
+                    emptyStateContent={transcriptEmptyStateContent}
+                    emptyStateProjectName={activeProjectDisplayName}
+                    terminalWorkspaceTerminalTabActive={terminalWorkspaceTerminalTabActive}
+                    onMessagesScroll={onMessagesScroll}
+                    onMessagesClickCapture={onMessagesClickCapture}
+                    onMessagesMouseUp={onMessagesMouseUp}
+                    onMessagesWheel={onMessagesWheel}
+                    onEmbeddedScrollIntent={onEmbeddedScrollIntent}
+                    onSendVisualChoice={onSendVisualChoice}
+                    onMessagesPointerDown={onMessagesPointerDown}
+                    onMessagesPointerUp={onMessagesPointerUp}
+                    onMessagesPointerCancel={onMessagesPointerCancel}
+                    onMessagesTouchStart={onMessagesTouchStart}
+                    onMessagesTouchMove={onMessagesTouchMove}
+                    onMessagesTouchEnd={onMessagesTouchEnd}
+                    onOpenAgentActivity={setOpenAgentActivityId}
+                    onCloseAgentActivityDetail={closeAgentActivityDetail}
+                    scrollButtonVisible={showScrollToBottom}
+                    onScrollToBottom={onScrollToBottom}
+                    contentInsetRightPx={contentInsetRightPx}
+                    contentInsetBottomPx={composerTranscriptInsetPx}
+                    contentInsetBottomClearancePx={composerOverlayBottomClearancePx}
+                  />
                   {/* Suggestions reserve clearance for both sets of controls.
                       Without them, the paused banner needs its own minimum gap
                       above the composer floating at `bottom-full`. */}
