@@ -8,6 +8,7 @@ import { useEffect, useRef } from "react";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { reconcileDeletedThreadFromClient } from "../lib/deletedThreadClientReconciliation";
 import { resolveTemporaryThreadIdToDelete } from "../lib/temporaryThread";
+import { readPendingThreadCreate } from "../lib/threadCreatePromotion";
 import { newCommandId } from "../lib/utils";
 import { readNativeApi } from "../nativeApi";
 import { useSplitViewStore } from "../splitViewStore";
@@ -61,6 +62,7 @@ export function useTemporaryThreadLifecycle(activeThreadId: ThreadId | null): vo
     disposingThreadIdsRef.current.add(temporaryThreadId);
     void disposeTemporaryThread({
       temporaryThreadId,
+      isThreadActive: () => previousThreadStateRef.current.threadId === temporaryThreadId,
       disposingThreadIds: disposingThreadIdsRef.current,
       clearDraftThread,
       clearTerminalState,
@@ -82,6 +84,7 @@ export function useTemporaryThreadLifecycle(activeThreadId: ThreadId | null): vo
 // optimizing the whole hook.
 async function disposeTemporaryThread(input: {
   temporaryThreadId: ThreadId;
+  isThreadActive: () => boolean;
   disposingThreadIds: Set<ThreadId>;
   clearDraftThread: (threadId: ThreadId) => void;
   clearTerminalState: (threadId: ThreadId) => void;
@@ -91,6 +94,31 @@ async function disposeTemporaryThread(input: {
   const { temporaryThreadId } = input;
   try {
     const api = readNativeApi();
+    const draft = useComposerDraftStore.getState().getDraftThread(temporaryThreadId);
+    const pendingCreate = readPendingThreadCreate(temporaryThreadId);
+    const alreadyPromoted = draft?.promotedTo === temporaryThreadId;
+    const promotionNeedsCleanup = pendingCreate !== undefined || alreadyPromoted;
+    // A restored draft can carry the only temporary flag. Keep that flag in
+    // the existing marker while promotion can finalize and remove the draft.
+    if (promotionNeedsCleanup && draft?.isTemporary === true) {
+      useTemporaryThreadStore.getState().markTemporaryThread(temporaryThreadId);
+    }
+    const canDispose = () =>
+      !promotionNeedsCleanup ||
+      (!input.isThreadActive() &&
+        (useTemporaryThreadStore.getState().temporaryThreadIds[temporaryThreadId] === true ||
+          useComposerDraftStore.getState().getDraftThread(temporaryThreadId)?.isTemporary ===
+            true));
+    // The create acknowledgment proves the thread exists before its shell
+    // snapshot arrives. Rejection alone does not give permission to delete it.
+    const creationConfirmed = pendingCreate
+      ? await pendingCreate.then(
+          (result) => result === "created" || result === "exists",
+          () => false,
+        )
+      : false;
+    if (!canDispose()) return;
+
     const storeState = useStore.getState();
     const serverThread = getThreadFromState(storeState, temporaryThreadId) ?? null;
 
@@ -106,11 +134,13 @@ async function disposeTemporaryThread(input: {
           .catch(() => undefined);
       }
 
+      if (!canDispose()) return;
       await api.terminal
         .close({ threadId: temporaryThreadId, deleteHistory: true })
         .catch(() => undefined);
 
-      if (serverThread) {
+      if (!canDispose()) return;
+      if (serverThread || alreadyPromoted || creationConfirmed) {
         const deletedOnServer = await api.orchestration
           .dispatchCommand({
             type: "thread.delete",
