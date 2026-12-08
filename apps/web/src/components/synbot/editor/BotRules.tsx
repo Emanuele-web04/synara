@@ -27,7 +27,7 @@ export function BotRules({ bot }: { readonly bot: Bot }) {
   return (
     <Field title={t("synbotEditor:rules")} hint={t("synbotEditor:rulesDescription")}>
       {rules.length === 0 ? (
-        <p className="bot-sheet__hint">{t("synbotEditor:rulesEmpty")}</p>
+        <p className="m-0 text-ui-sm text-muted-foreground">{t("synbotEditor:rulesEmpty")}</p>
       ) : (
         <ul className="bot-sheet__crew">
           {rules.map((rule) => (

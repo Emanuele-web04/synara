@@ -1236,13 +1236,13 @@
   font-variant-numeric: tabular-nums;
   line-height: 1;
   color: var(--muted-foreground);
-  --ring: var(--hb-tone-active-text);
+  --progress-ring: var(--hb-tone-active-text);
 }
 .hb .progress-count--good {
-  --ring: var(--hb-tone-good-text);
+  --progress-ring: var(--hb-tone-good-text);
 }
 .hb .progress-count--bad {
-  --ring: var(--hb-tone-bad-text);
+  --progress-ring: var(--hb-tone-bad-text);
 }
 .hb .progress-count__ring {
   flex-shrink: 0;
@@ -1257,7 +1257,7 @@
   stroke: var(--hb-border-strong);
 }
 .hb .progress-count__arc {
-  stroke: var(--ring);
+  stroke: var(--progress-ring);
   stroke-linecap: round;
   transition: stroke-dasharray 240ms ease;
 }

@@ -17,11 +17,6 @@
   padding-bottom: var(--hb-gap);
   border-bottom: var(--hb-hairline) solid var(--hb-border);
 }
-.hb .bot-sheet__label {
-  margin-right: var(--hb-gap-xs);
-  font-size: var(--app-font-size-ui-sm);
-  color: var(--muted-foreground);
-}
 .hb .bot-sheet__look {
   display: flex;
   align-items: center;
@@ -98,11 +93,6 @@
   .hb .bot-sheet__pair {
     grid-template-columns: 1fr;
   }
-}
-.hb .bot-sheet__hint {
-  margin: 0;
-  font-size: var(--app-font-size-ui-sm);
-  color: var(--muted-foreground);
 }
 .hb .bot-sheet__engine {
   align-self: flex-start;

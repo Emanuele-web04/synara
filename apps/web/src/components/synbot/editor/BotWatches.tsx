@@ -24,14 +24,14 @@ export function BotWatches({ threadId }: { readonly threadId: ThreadId }) {
   return (
     <Field title={t("synbotEditor:watches")} hint={t("synbotEditor:watchesDescription")}>
       {watches.length === 0 ? (
-        <p className="bot-sheet__hint">{t("synbotEditor:watchesEmpty")}</p>
+        <p className="m-0 text-ui-sm text-muted-foreground">{t("synbotEditor:watchesEmpty")}</p>
       ) : (
         <ul className="bot-sheet__crew">
           {watches.map((watch) => (
             <li key={watch.id} className="bot-sheet__crew-row">
               <span className="bot-sheet__crew-text bot-sheet__grow">
                 <span className="bot-sheet__crew-name">{watch.name}</span>
-                <span className="bot-sheet__hint">
+                <span className="m-0 text-ui-sm text-muted-foreground">
                   {watch.enabled
                     ? [formatCadenceLong(watch.schedule), formatNextRun(watch.nextRunAt)]
                         .filter(Boolean)

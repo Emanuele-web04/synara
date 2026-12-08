@@ -342,7 +342,9 @@ function BotSheet({
             role="group"
             aria-label={t("synbotEditor:startFrom")}
           >
-            <span className="bot-sheet__label">{t("synbotEditor:startFrom")}</span>
+            <span className="mr-0.5 text-ui-sm text-muted-foreground">
+              {t("synbotEditor:startFrom")}
+            </span>
             {templates.map((template) => (
               <BotTemplateChip
                 key={template.name}
@@ -372,7 +374,7 @@ function BotSheet({
         ) : null}
         {crewMode ? (
           <>
-            <p className="bot-sheet__hint">
+            <p className="m-0 text-ui-sm text-muted-foreground">
               {crew.length === 0
                 ? t("synbotEditor:crewComplete")
                 : t("synbotEditor:crewDescription", {
@@ -391,13 +393,13 @@ function BotSheet({
                   />
                   <span className="bot-sheet__crew-text">
                     <span className="bot-sheet__crew-name">{template.name}</span>
-                    <span className="bot-sheet__hint">{template.role}</span>
+                    <span className="m-0 text-ui-sm text-muted-foreground">{template.role}</span>
                   </span>
                 </li>
               ))}
             </ul>
             <BotFieldRows>{engineField}</BotFieldRows>
-            <p className="bot-sheet__hint">{t("synbotEditor:modelHint")}</p>
+            <p className="m-0 text-ui-sm text-muted-foreground">{t("synbotEditor:modelHint")}</p>
           </>
         ) : (
           <>
@@ -412,7 +414,9 @@ function BotSheet({
                 />
               )}
               {main ? (
-                <p className="bot-sheet__hint">{t("synbotEditor:mainDescription")}</p>
+                <p className="m-0 text-ui-sm text-muted-foreground">
+                  {t("synbotEditor:mainDescription")}
+                </p>
               ) : (
                 <MascotPicker mascot={effective.mascot} onChange={(mascot) => update({ mascot })} />
               )}
@@ -459,7 +463,7 @@ function BotSheet({
                 onChange={(autonomy) => update({ autonomy })}
               />
             </BotFieldRows>
-            <p className="bot-sheet__hint">
+            <p className="m-0 text-ui-sm text-muted-foreground">
               {main ? t("synbotEditor:mainScope") : t("synbotEditor:startHint")}
             </p>
             {!main ? (
