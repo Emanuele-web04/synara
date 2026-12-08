@@ -44,6 +44,7 @@ import { bubbleInk } from "./bubbleInk";
 import { messageExtras, type ReplyView } from "./messageExtras";
 import { newDividerRowKey } from "./newDivider";
 import { replyTo } from "./replyStore";
+import { BotBubble } from "./BotBubble";
 import { ChatText } from "./ChatText";
 import { ApprovalCard, QuestionCard } from "./PendingCards";
 import type { HandoffStart } from "./HandoffLine";
@@ -66,6 +67,7 @@ import { ThreadDetailHydrationState } from "../../chat/ThreadDetailHydrationStat
 import { ThreadErrorBanner } from "../../chat/ThreadErrorBanner";
 import { TranscriptDividerRule } from "../../chat/TranscriptDividerRule";
 import { UsageLimitPauseDivider } from "../../chat/UsageLimitPauseDivider";
+import { CHAT_BUBBLE_CHROME_CLASS_NAME } from "../../chat/chatTypography";
 import { UserMessageCollapsibleText } from "../../chat/UserMessageCollapsibleText";
 import { WorkerMonitorNoticePill } from "../../chat/WorkerMonitorNoticePill";
 import { Popover, PopoverPopup, PopoverTrigger } from "../../ui/popover";
@@ -113,7 +115,11 @@ function UserBubble({
   const bubble = words.trim() ? (
     <UserMessageCollapsibleText
       bubble={{
-        className: tint ? "bubble bubble--user bubble--tinted" : "bubble bubble--user",
+        className: cn(
+          "bubble bubble--user",
+          tint && "bubble--tinted",
+          CHAT_BUBBLE_CHROME_CLASS_NAME,
+        ),
         findDocumentId: message.id,
         style,
         header: reply ? <ReplyQuote reply={reply} who={quoteWho} /> : null,
@@ -495,13 +501,11 @@ const Row = memo(function Row({
         <div className={`${spacing} row--bot`} data-message={row.message.id}>
           <div className="bot-turn">
             <div className="bot bot--reply">
-              <div className="bubble bubble--bot">
-                <ChatText
-                  text={row.message.text}
-                  threadId={thread}
-                  streaming={row.message.streaming}
-                />
-              </div>
+              <BotBubble
+                text={row.message.text}
+                threadId={thread}
+                streaming={row.message.streaming}
+              />
               {settled ? (
                 <div className="bot__actions">
                   <ReplyButton

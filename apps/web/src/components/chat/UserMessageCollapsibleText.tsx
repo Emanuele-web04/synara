@@ -44,11 +44,15 @@ export const UserMessageCollapsibleText = memo(function UserMessageCollapsibleTe
    */
   bubble?: {
     className: string;
-    findDocumentId: string;
+    /** The chat's find anchor; unset for bubbles find does not search. */
+    findDocumentId?: string | undefined;
     style?: CSSProperties | undefined;
     /** Drawn inside the bubble above the text (a SynBot reply's quote). */
     header?: ReactNode;
   };
+  /** False for text that is never clamped (a SynBot bot's reply): no Show more, only the
+   * bubble's shape. */
+  collapsible?: boolean;
   /** The toggle's look; the chat's muted link when unset. */
   toggleClassName?: string;
   toggleStyle?: CSSProperties;
@@ -59,7 +63,7 @@ export const UserMessageCollapsibleText = memo(function UserMessageCollapsibleTe
   const contentId = useId();
   const [overflowing, setOverflowing] = useState(() => userMessageLikelyOverflows(props.text));
   const [multiLine, setMultiLine] = useState(() => !userMessageLikelySingleLine(props.text));
-  const collapsed = !props.expanded;
+  const collapsed = props.collapsible !== false && !props.expanded;
   const { lineHeightPx } = props;
   const tracksShape = props.bubble !== undefined;
 
@@ -103,7 +107,7 @@ export const UserMessageCollapsibleText = memo(function UserMessageCollapsibleTe
           {props.children}
         </div>
       </div>
-      {(clamped || props.expanded) && (
+      {props.collapsible !== false && (clamped || props.expanded) && (
         <button
           type="button"
           data-scroll-anchor-ignore
@@ -127,7 +131,7 @@ export const UserMessageCollapsibleText = memo(function UserMessageCollapsibleTe
     <div
       className={cn(
         props.bubble.className,
-        multiLine || clamped || props.expanded
+        multiLine || clamped || (props.collapsible !== false && props.expanded)
           ? USER_MESSAGE_BUBBLE_MULTILINE_RADIUS_CLASS_NAME
           : USER_MESSAGE_BUBBLE_RADIUS_CLASS_NAME,
       )}

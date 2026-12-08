@@ -38,7 +38,7 @@ import { BotFace, delegationMood } from "../BotFace";
 import { CapsuleButton, type Tone } from "../kit/controls";
 import { useOpenBot } from "../synbotNav";
 import { letterKeysFor } from "./cardKeys";
-import { ChatText } from "./ChatText";
+import { BotBubble } from "./BotBubble";
 import { delegationStateKey, delegationTone } from "./stateWords";
 import { Typing } from "./Typing";
 import { useBotThread } from "./useBotThread";
@@ -404,9 +404,7 @@ function ExchangeTurn({
       <span className="exchange__face" aria-hidden>
         {face ? <BotFace bot={bot} size="card" still /> : null}
       </span>
-      <div className="bubble bubble--bot">
-        <ChatText text={text} threadId={threadId} streaming={streaming} />
-      </div>
+      <BotBubble text={text} threadId={threadId} streaming={streaming} />
     </div>
   );
 }

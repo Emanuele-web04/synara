@@ -25,7 +25,7 @@ const images = import.meta.glob<string>("./mascots/*.webp", {
 /** Css pixels per named slot (holobot.css sizes the slot; this only picks the image). */
 const SLOT_PX: Record<Exclude<MascotSize, number>, number> = {
   tile: 62,
-  row: 36,
+  row: 44,
   pill: 22,
   card: 18,
 };
@@ -103,7 +103,6 @@ export function BotMascot({
       style={{ ...box.style, ["--hb-bot-phase" as string]: `${-phase}s` }}
       aria-hidden
     >
-      <span className="hb-bot__shadow" />
       <span className="hb-bot__body">
         <span className="hb-bot__bob">
           {synbot ? (

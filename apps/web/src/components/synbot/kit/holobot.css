@@ -48,9 +48,10 @@
   --hb-gap-sm: 6px;
   --hb-gap-xs: 2px;
   --hb-chip-pad: 8px;
-  /* Bubbles: a messaging app's compact leading and padding (a one-line bubble is ~34px tall). */
-  --hb-bubble-pad: 7px;
-  --hb-bubble-pad-x: 12px;
+  /* Bubbles: the chat bubble's padding plus its 1px border (chatTypography.ts), for the kit's
+     bubble-shaped pieces that are not chat bubbles (a worker note, typing dots). */
+  --hb-bubble-pad: calc(0.625rem + 1px);
+  --hb-bubble-pad-x: calc(0.875rem + 1px);
 
   /* Icons drawn by the kit's own CSS (ui icons size themselves). */
   --hb-icon-sm: 14px;
@@ -66,7 +67,7 @@
 
   /* Mascots */
   --hb-avatar-tile: 62px;
-  --hb-avatar-row: 36px;
+  --hb-avatar-row: 44px;
   --hb-avatar-pill: 22px;
   --hb-avatar-card: 18px;
 
@@ -161,8 +162,8 @@
   height: var(--hb-avatar-tile, 62px);
 }
 .hb-mascot--row {
-  width: var(--hb-avatar-row, 36px);
-  height: var(--hb-avatar-row, 36px);
+  width: var(--hb-avatar-row, 44px);
+  height: var(--hb-avatar-row, 44px);
 }
 .hb-mascot--pill {
   width: var(--hb-avatar-pill, 22px);
@@ -172,23 +173,13 @@
   width: var(--hb-avatar-card, 18px);
   height: var(--hb-avatar-card, 18px);
 }
-/* A bot: a baked soft 3D body (an image), its live face on top, and a contact shadow. Everything
+/* A bot: a baked soft 3D body (an image), and its live face on top. Everything
    moves with transforms only, so a moving bot costs the compositor and no script runs per frame.
    Every body carries pale eyes; SynBot is the page's inverse, ink with pale eyes on a light page
    and paper with dark eyes on a dark one. */
 .hb-bot {
   position: relative;
   --hb-bot-eye: #f6f3ee;
-}
-.hb-bot__shadow {
-  position: absolute;
-  inset: auto 20% 2% 20%;
-  height: 11%;
-  border-radius: 50%;
-  background: radial-gradient(closest-side, rgb(0 0 0 / 0.24), transparent);
-}
-.dark .hb-bot__shadow {
-  background: radial-gradient(closest-side, rgb(0 0 0 / 0.55), transparent);
 }
 .hb-bot__body,
 .hb-bot__bob {

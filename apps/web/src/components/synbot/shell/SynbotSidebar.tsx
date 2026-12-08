@@ -489,10 +489,10 @@ const ROW_ATTRIBUTE = "data-bot-row";
 
 /** A two-line row: the main sidebar's density, roomier for the 32 px face. */
 const ROW_LAYOUT_CLASS_NAME =
-  "flex w-full items-center gap-[calc(var(--app-density-row-gap,0.5rem)+4px)] px-2 py-[calc(var(--app-density-row-padding-y,0.125rem)+8px)]";
+  "flex w-full items-center gap-[calc(var(--app-density-row-gap,0.5rem)+4px)] px-2 py-[calc(var(--app-density-row-padding-y,0.125rem)+6px)]";
 
-/** The name over the status line. */
-const ROW_TEXT_CLASS_NAME = "flex min-w-0 flex-1 flex-col gap-px";
+/** The name over the status line, close together as in a messages list. */
+const ROW_TEXT_CLASS_NAME = "flex min-w-0 flex-1 flex-col gap-px leading-tight";
 
 /** The rows' clock: the times move on once a minute, so a memoized row re-renders at most once
  * a minute (as the Activity view's rows do). */
@@ -673,7 +673,7 @@ function SkeletonRows({ label }: { readonly label: string }) {
     <div className="conversations" role="status" aria-busy="true" aria-label={label}>
       {Array.from({ length: SKELETON_ROWS }, (_, index) => (
         <div key={index} className={ROW_LAYOUT_CLASS_NAME} aria-hidden>
-          <Skeleton className="size-8 shrink-0 rounded-[22%]" />
+          <Skeleton className="size-11 shrink-0 rounded-[22%]" />
           <span className={cn(ROW_TEXT_CLASS_NAME, "gap-2")}>
             <Skeleton className="h-3 w-24" />
             <Skeleton className="h-2.5 w-36 max-w-full" />
