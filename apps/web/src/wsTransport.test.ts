@@ -24,6 +24,7 @@ import {
   WS_PROTOCOL_MIN_REVISION,
   WS_PROJECT_FILE_WATCH_CAPABILITY,
   WS_TURN_DISPATCH_SETTLEMENT_CAPABILITY,
+  WS_QUIT_RESUME_CANCEL_CAPABILITY,
   WS_GIT_ACTION_RECOVERY_CAPABILITY,
   WS_SERVER_RUNTIME_STATUS_CAPABILITY,
   WS_MATES_CAPABILITY,
@@ -827,6 +828,100 @@ const turnStart = (commandId: string) => ({
 });
 
 describe("WsTransport", () => {
+  it.each(["older", "current"] as const)(
+    "preserves an in-flight legacy quit prepare when cancel runs against a host (%s)",
+    async (host) => {
+      const supportsCancel = host === "current";
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () =>
+          jsonResponse(200, {
+            ...NEGOTIATION_RESULT,
+            capabilities: supportsCancel
+              ? [...NEGOTIATION_RESULT.capabilities, WS_QUIT_RESUME_CANCEL_CAPABILITY]
+              : NEGOTIATION_RESULT.capabilities,
+          }),
+        ),
+      );
+      const transport = new WsTransport();
+      const confirmationId = "quit-conversation-fixture";
+      let prepareRequestId: string | undefined;
+      try {
+        await waitForSockets(1);
+        const socket = sockets[0]!;
+        const respond = (requestId: string, value: unknown) =>
+          socket.receive(
+            JSON.stringify({
+              _tag: "Exit",
+              requestId,
+              exit: { _tag: "Success", value },
+            }),
+          );
+        socket.onSend = (data) => {
+          const frame = JSON.parse(data) as { _tag: string; tag?: string; id?: string };
+          if (frame._tag === "Ping") socket.receive(JSON.stringify({ _tag: "Pong" }));
+          if (frame._tag !== "Request" || frame.id === undefined) return;
+          if (frame.tag === ORCHESTRATION_WS_METHODS.prepareQuitResume) {
+            prepareRequestId = frame.id;
+            return;
+          }
+          if (frame.tag === ORCHESTRATION_WS_METHODS.cancelQuitResume) {
+            if (supportsCancel) {
+              respond(frame.id, { canceled: true });
+            } else {
+              socket.receive(
+                JSON.stringify({ _tag: "Defect", defect: `Unknown request tag: ${frame.tag}` }),
+              );
+            }
+            return;
+          }
+          respond(frame.id, null);
+        };
+        socket.open();
+        const prepare = transport
+          .request(ORCHESTRATION_WS_METHODS.prepareQuitResume, {
+            threadIds: ["chat"],
+            continuationPrompt: "Continue the chat.",
+          })
+          .then(
+            (receipt) => ({ receipt }),
+            (error) => ({ error }),
+          );
+        await waitUntil(() => expect(prepareRequestId).toBeDefined());
+
+        const cancel = await transport
+          .request(ORCHESTRATION_WS_METHODS.cancelQuitResume, { confirmationId })
+          .then(
+            (receipt) => ({ receipt }),
+            (error) => ({ error }),
+          );
+        const prepareReceipt = {
+          recordedThreadIds: ["chat"],
+          recordedAt: "2026-12-09T10:00:00.000Z",
+        };
+        respond(prepareRequestId!, prepareReceipt);
+        expect(await prepare).toEqual({ receipt: prepareReceipt });
+
+        if (supportsCancel) {
+          expect(cancel).toEqual({ receipt: { canceled: true } });
+        } else {
+          expect(cancel).toMatchObject({ error: { _tag: "WsTransportRpcError" } });
+        }
+        const requests = socket.sent
+          .map((data) => JSON.parse(String(data)))
+          .filter(
+            (frame) =>
+              frame._tag === "Request" && frame.tag === ORCHESTRATION_WS_METHODS.cancelQuitResume,
+          );
+        expect(requests).toHaveLength(supportsCancel ? 1 : 0);
+        expect(sockets).toHaveLength(1);
+        expect(transport.getState()).toBe("open");
+      } finally {
+        await transport.dispose();
+      }
+    },
+  );
+
   it.each(["completed", "rejected", "older-server", "downgraded-server"])(
     "recovers an interrupted Git action safely: %s",
     async (outcome) => {
