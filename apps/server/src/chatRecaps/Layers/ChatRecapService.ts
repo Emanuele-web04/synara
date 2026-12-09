@@ -1,11 +1,11 @@
 // FILE: ChatRecapService.ts (layer)
-// Purpose: Inbox chat recaps (Beta). Listens for chats whose turn ended, waits until the chat has
+// Purpose: Inbox chat recaps (Stable and Beta, Beta label). Listens for chats whose turn ended, waits until the chat has
 //          been quiet a few seconds, then writes one short recap of that turn with the text model
 //          chosen in Settings (the same `generateThreadRecap` the chat's side panel uses): a new
 //          message in the Inbox chat. Serves the recaps, their read marks and a live stream.
 // Layer: Server domain service + reactor
-// Notes: Beta-only (CHAT_RECAPS_BETA_FEATURE): on Stable nothing listens, nothing is written and
-//        every RPC is refused. The `inboxChatRecapsEnabled` setting turns the writing off; reading
+// Notes: CHAT_RECAPS_BETA_FEATURE is not Beta-only; a host where it is off listens to nothing,
+//        writes nothing and refuses every RPC. The `inboxChatRecapsEnabled` setting turns the writing off; reading
 //        and marking stay available so the Inbox can still be read.
 
 import {
@@ -490,7 +490,7 @@ export const makeChatRecapService = (options?: {
     } satisfies ChatRecapServiceShape;
   });
 
-/** The service plus its listener on the orchestration events (Beta hosts only). */
+/** The service plus its listener on the orchestration events (hosts with the feature on). */
 export const ChatRecapServiceLive = Layer.effect(
   ChatRecapService,
   Effect.gen(function* () {

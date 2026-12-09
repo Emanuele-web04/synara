@@ -69,7 +69,7 @@ export const WS_GIT_ACTION_RECOVERY_CAPABILITY = "git.action-recovery";
 // The host knows the `mates.*` methods. A host built before SynMate answers an unknown method with a
 // connection-wide RPC defect, so clients only send `mates.*` to hosts that advertise this.
 export const WS_MATES_CAPABILITY = "mates.synmate";
-// The host knows the `inbox.recaps.*` methods (Inbox chat recaps, Beta). Clients only send them to
+// The host knows the `inbox.recaps.*` methods (Inbox chat recaps). Clients only send them to
 // hosts that advertise this, for the same reason as SynMate's.
 export const WS_INBOX_CHAT_RECAPS_CAPABILITY = "inbox.chat-recaps";
 /** Paired devices may read and resolve connector proposals and relay OAuth redirects. */

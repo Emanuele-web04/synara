@@ -41,6 +41,7 @@ import { CapsuleButton, Chip, IconButton, Strip, type Tone } from "../mates/kit/
 import { useBarHeights } from "../mates/thread/ThreadPane";
 import { Transcript, type TranscriptEdges } from "../mates/thread/Transcript";
 import { Typing } from "../mates/thread/Typing";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { SidebarTrigger } from "../ui/sidebar";
 import "../mates/kit/holobot.css";
@@ -442,6 +443,9 @@ export function InboxChatView({
                   <InboxFace />
                   <span className="thread-pill__name">{t("workspace:inboxChat_name")}</span>
                 </span>
+                <Badge variant="secondary" size="sm">
+                  {t("workspace:beta")}
+                </Badge>
               </>
             }
             trailing={

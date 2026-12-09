@@ -241,7 +241,7 @@ describe("ChatRecapService", () => {
     );
   });
 
-  it("refuses every read on a host without the feature (Stable)", async () => {
+  it("refuses every read on a host with the feature off", async () => {
     const harness = makeHarness();
     const error = await harness
       .run((service) => service.list({}), { enabled: false })

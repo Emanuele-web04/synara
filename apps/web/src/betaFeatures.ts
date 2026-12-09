@@ -38,8 +38,9 @@ export const isBetaFeatureOn = (feature: string): boolean =>
 export const GROUPS_ON = isBetaFeatureOn(GROUPS_BETA_FEATURE);
 
 /**
- * SynMate is Beta-only. Mates run on the Hubs engine and sit next to Hubs: a mate is a Hub that
- * only the Mates page lists (see mates/mateHubs.ts).
+ * Mates are available in Stable and Beta, with a Beta label; the server requires Synara Alto on
+ * Stable. Mates run on the Hubs engine and sit next to Hubs: a mate is a Hub that only the Mates
+ * page lists (see mates/mateHubs.ts).
  */
 export const MATES_ON = isBetaFeatureOn(MATES_BETA_FEATURE);
 
@@ -49,8 +50,9 @@ export const MATES_ON = isBetaFeatureOn(MATES_BETA_FEATURE);
 export const INBOX_ON = isBetaFeatureOn(INBOX_BETA_FEATURE);
 
 /**
- * Inbox chat recaps are Beta-only: the short recap the server writes when a chat's turn ends and
- * the Inbox chat (/inbox/chat) where they arrive as messages. The server refuses them on Stable.
+ * Inbox chat recaps are available in Stable and Beta, with a Beta label: the short recap the
+ * server writes when a chat's turn ends and the Inbox chat (/inbox/chat) where they arrive as
+ * messages.
  */
 export const CHAT_RECAPS_ON = isBetaFeatureOn(CHAT_RECAPS_BETA_FEATURE) && INBOX_ON;
 
