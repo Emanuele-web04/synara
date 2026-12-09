@@ -16,7 +16,7 @@ describe("running chats quit confirmation", () => {
     const dispatchInterrupt = vi.fn((id: string) =>
       id === "second" ? pendingStop : Promise.resolve(),
     );
-    const records = recordRunningChatQuitInterrupts({
+    const records = stopRunningChatsForQuit({
       chats: [{ id: "first" }, { id: "second" }],
       dispatchInterrupt,
     });
@@ -32,7 +32,7 @@ describe("running chats quit confirmation", () => {
   it("reports an unacknowledged stop at the bounded deadline", async () => {
     vi.useFakeTimers();
     try {
-      const records = recordRunningChatQuitInterrupts({
+      const records = stopRunningChatsForQuit({
         chats: [{ id: "pending" }],
         dispatchInterrupt: () => new Promise(() => {}),
       });
@@ -84,29 +84,7 @@ describe("running chats quit confirmation", () => {
     expect(runningChatsQuitCopy(chats.slice(0, 1)).resumeLabel).toBeNull();
   });
 
-  it("interrupts running chats without waiting for them to settle", async () => {
-    const interrupted: string[] = [];
-    let settleInterrupt: (() => void) | undefined;
-    const hanging = new Promise<void>((resolve) => {
-      settleInterrupt = resolve;
-    });
-
-    const stopping = stopRunningChatsForQuit({
-      chats: [{ id: "a" }, { id: "b" }],
-      dispatchInterrupt: async (threadId) => {
-        interrupted.push(threadId);
-        if (threadId === "b") {
-          await hanging;
-        }
-      },
-    });
-
-    expect(interrupted).toEqual(["a", "b"]);
-    settleInterrupt?.();
-    await stopping;
-  });
-
-  it("still returns if interrupt dispatch fails", async () => {
+  it("reports a rejected interrupt receipt", async () => {
     await expect(
       stopRunningChatsForQuit({
         chats: [{ id: "a" }],
@@ -159,11 +137,33 @@ describe("running chats quit confirmation", () => {
     expect(interrupted).toEqual(["a"]);
   });
 
-  it("falls back to plain interrupts when recording does not ack in time, without waiting on them", async () => {
-    const interrupted: string[] = [];
+  it("waits for the fallback receipt when resume preparation is rejected", async () => {
+    const stop = Promise.withResolvers<void>();
+    const fallbackStarted = Promise.withResolvers<void>();
+    const result = stopRunningChatsForQuit({
+      chats: [{ id: "a" }],
+      dispatchInterrupt: () => {
+        fallbackStarted.resolve();
+        return stop.promise;
+      },
+      resume: {
+        prepare: () => Promise.reject(new Error("Resume record was rejected")),
+      },
+    });
 
-    await expect(
-      stopRunningChatsForQuit({
+    await fallbackStarted.promise;
+    const pending = Symbol("pending");
+    expect(await Promise.race([result, Promise.resolve(pending)])).toBe(pending);
+    stop.resolve();
+    await expect(result).resolves.toBe(true);
+  });
+
+  it("bounds how long a timed-out resume preparation and unacknowledged fallback can wait", async () => {
+    vi.useFakeTimers();
+    try {
+      const dispatchInterrupt = vi.fn(() => new Promise(() => {}));
+      const prepare = vi.fn(() => new Promise(() => {}));
+      const result = stopRunningChatsForQuit({
         chats: [{ id: "a" }],
         dispatchInterrupt: (threadId) => {
           interrupted.push(threadId);

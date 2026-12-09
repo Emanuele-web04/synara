@@ -3,6 +3,7 @@ import "../index.css";
 import {
   ORCHESTRATION_WS_METHODS,
   ThreadId,
+  TurnId,
   type DesktopBridge,
   type DesktopQuitConfirmationReference,
 } from "@synara/contracts";
@@ -720,9 +721,14 @@ it("leaves the chats running and clears the question if the commit request rejec
   }
 });
 
-it.each([false, true])(
-  "retries the local stop acknowledgment for plain Quit (remote view: %s)",
-  async (remote) => {
+it.each([
+  { remote: false, resume: false },
+  { remote: true, resume: false },
+  { remote: false, resume: true },
+  { remote: true, resume: true },
+])(
+  "retries a missing stop acknowledgment (remote view: $remote, resume: $resume)",
+  async ({ remote, resume }) => {
     let request: ((payload: DesktopQuitConfirmationRequest) => void) | undefined;
     const reply = vi.fn();
     window.desktopBridge = {
@@ -745,32 +751,43 @@ it.each([false, true])(
       .fn<NativeApi["orchestration"]["dispatchCommand"]>()
       .mockRejectedValueOnce(new Error("The acknowledgment was lost"))
       .mockReturnValueOnce(pendingStop);
-    const prepareQuitResume = vi.fn();
+    const prepareQuitResume = vi
+      .fn<NativeApi["orchestration"]["prepareQuitResume"]>()
+      .mockRejectedValue(new Error("Could not confirm the resume record"));
     const remoteRequest = vi.fn();
     window.nativeApi = {
       orchestration: { dispatchCommand, prepareQuitResume },
     } as unknown as NativeApi;
     const threadId = ThreadId.makeUnsafe("thread-running");
+    const turnId = TurnId.makeUnsafe("turn-running");
     const renderedThreadId = remote ? ThreadId.makeUnsafe("remote-thread") : threadId;
     if (remote) {
       vi.mocked(readExecutionContext).mockReturnValue({ remote: {} } as NonNullable<
         ReturnType<typeof readExecutionContext>
       >);
-      const controllerRequest = vi.fn(
-        (method: string, input?: { command: Parameters<typeof dispatchCommand>[0] }) => {
-          if (method === ORCHESTRATION_WS_METHODS.getShellSnapshot) {
-            return Promise.resolve({
-              threads: [
-                { id: threadId, title: "Local chat still running", session: { status: "running" } },
-              ],
-            });
-          }
-          if (method === ORCHESTRATION_WS_METHODS.dispatchCommand && input) {
-            return dispatchCommand(input.command);
-          }
-          throw new Error("Unexpected controller request");
-        },
-      );
+      const controllerRequest = vi.fn((method: string, input?: unknown) => {
+        if (method === ORCHESTRATION_WS_METHODS.getShellSnapshot) {
+          return Promise.resolve({
+            threads: [
+              {
+                id: threadId,
+                title: "Local chat still running",
+                latestTurn: { state: "running", turnId },
+                session: { status: "running" },
+              },
+            ],
+          });
+        }
+        if (method === ORCHESTRATION_WS_METHODS.dispatchCommand) {
+          return dispatchCommand(
+            (input as { command: Parameters<typeof dispatchCommand>[0] }).command,
+          );
+        }
+        if (method === ORCHESTRATION_WS_METHODS.prepareQuitResume) {
+          return prepareQuitResume(input as Parameters<typeof prepareQuitResume>[0]);
+        }
+        throw new Error("Unexpected controller request");
+      });
       vi.mocked(getConnectionClients).mockReturnValue({
         controller: { request: controllerRequest },
         execution: { request: remoteRequest },
@@ -782,13 +799,17 @@ it.each([false, true])(
           id: renderedThreadId,
           title: remote ? "Remote chat still running" : "Local chat still running",
           hasLiveTailWork: true,
+          latestTurn: { state: "running", turnId },
           session: null,
         } as (typeof originalState.sidebarThreadSummaryById)[string],
       },
       threadSessionById: {},
       threadShellById: {},
     });
-    localStorage.setItem(APP_SETTINGS_STORAGE_KEY, JSON.stringify({ resumeChatsAfterQuit: false }));
+    localStorage.setItem(
+      APP_SETTINGS_STORAGE_KEY,
+      JSON.stringify({ resumeChatsAfterQuit: resume }),
+    );
     window.dispatchEvent(new StorageEvent("storage", { key: APP_SETTINGS_STORAGE_KEY }));
 
     const queryClient = new QueryClient({
@@ -800,7 +821,7 @@ it.each([false, true])(
       </QueryClientProvider>,
     );
     try {
-      request?.({ requestId: "plain-quit", presentation: "in-app" });
+      request?.({ requestId: "quit-with-running-chat", presentation: "in-app" });
       const dialog = page.getByRole("alertdialog");
       const quit = page.getByRole("button", { name: "Quit", exact: true });
       await expect.element(dialog).toBeVisible();
@@ -819,18 +840,25 @@ it.each([false, true])(
         expect.objectContaining({
           type: "thread.turn.interrupt",
           threadId,
+          turnId,
         }),
       );
       await expect.element(dialog).toBeVisible();
       expect(reply).not.toHaveBeenCalledWith(expect.objectContaining({ phase: "decision" }));
-      expect(prepareQuitResume).not.toHaveBeenCalled();
+      if (resume) {
+        expect(prepareQuitResume).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ threadIds: [threadId] }),
+        );
+      } else {
+        expect(prepareQuitResume).not.toHaveBeenCalled();
+      }
       expect(remoteRequest).not.toHaveBeenCalled();
 
       acknowledge({ sequence: 7 });
       await expect
         .poll(() => reply.mock.lastCall?.[0])
         .toEqual({
-          requestId: "plain-quit",
+          requestId: "quit-with-running-chat",
           phase: "decision",
           allow: true,
         });

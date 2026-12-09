@@ -125,9 +125,25 @@ export interface StopRunningChatsForQuitResult {
 }
 
 /** Wait for durable command admission and leave provider teardown with the server. */
-export function recordRunningChatQuitInterrupts(
-  input: Pick<StopRunningChatsForQuitInput, "chats" | "dispatchInterrupt">,
+export async function stopRunningChatsForQuit(
+  input: StopRunningChatsForQuitInput,
 ): Promise<boolean> {
+  if (input.chats.length === 0) {
+    return true;
+  }
+
+  const resume = input.resume;
+  if (resume) {
+    const threadIds = input.chats.map((chat) => chat.id);
+    const recorded = await withBoundedWait(
+      () => resume.prepare(threadIds),
+      resume.timeoutMs ?? QUIT_RESUME_PREPARE_TIMEOUT_MS,
+    );
+    if (recorded) {
+      return true;
+    }
+  }
+
   return withBoundedWait(
     () => Promise.all(input.chats.map(async (chat) => input.dispatchInterrupt(chat.id))),
     QUIT_RESUME_PREPARE_TIMEOUT_MS,

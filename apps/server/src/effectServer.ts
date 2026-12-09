@@ -7,7 +7,7 @@ import http from "node:http";
 import type { ServerSettingsError } from "@synara/contracts";
 import {
   Cause,
-  Clock,
+  Duration,
   Effect,
   Exit,
   FileSystem,
@@ -155,32 +155,36 @@ export function closeServerRuntimePipeline(input: {
       input.orchestrationEngine.quiesce.pipe(Effect.andThen(input.orchestrationEngine.drain)),
     );
 
-    // The desktop may force-stop the backend. Give both passes one budget and
-    // reserve time for adapter teardown and the existing scope finalizers.
+    // Bound the time spent draining provider commands across both passes. The
+    // provider can publish its last events during close, so reserve part of the
+    // drain budget for those events regardless of provider teardown time.
     const drainBudgetMs = 2_000;
-    const startedAt = yield* Clock.currentTimeNanos;
-    const drainProviderCommands = (phase: "before-close" | "after-close") =>
-      Effect.gen(function* () {
-        const elapsedMs = Number((yield* Clock.currentTimeNanos) - startedAt) / 1_000_000;
-        const remainingMs = drainBudgetMs - elapsedMs;
-        const timeLimitMs = phase === "before-close" ? Math.min(1_000, remainingMs) : remainingMs;
-        const timedOut = () =>
-          Effect.logWarning("provider shutdown drain reached its deadline", { phase });
-        if (timeLimitMs <= 0) return yield* timedOut();
-        yield* input.orchestrationReactor.drainProviderCommands.pipe(
-          // Scope finalizers run uninterruptibly. The barrier is a cancellable
-          // wait on durable workers, which remain owned by subscriptionsScope.
-          Effect.interruptible,
-          Effect.timeoutOrElse({ duration: timeLimitMs, onTimeout: timedOut }),
-          Effect.catchCause((cause) =>
-            Effect.logWarning("provider shutdown drain did not complete", { phase, cause }),
-          ),
-        );
-      });
+    const beforeCloseLimitMs = 1_000;
+    const drainProviderCommands = (phase: "before-close" | "after-close", timeLimitMs: number) =>
+      input.orchestrationReactor.drainProviderCommands.pipe(
+        // Scope finalizers run uninterruptibly. The barrier is a cancellable
+        // wait on durable workers, which remain owned by subscriptionsScope.
+        Effect.interruptible,
+        Effect.timeoutOrElse({
+          duration: timeLimitMs,
+          onTimeout: () =>
+            Effect.logWarning("provider shutdown drain reached its deadline", { phase }),
+        }),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("provider shutdown drain did not complete", { phase, cause }),
+        ),
+      );
 
-    yield* settle(drainProviderCommands("before-close"));
+    const [beforeCloseElapsed] = yield* settle(
+      drainProviderCommands("before-close", beforeCloseLimitMs),
+    ).pipe(Effect.timed);
     yield* settle(input.providerService.closeRuntimeEvents);
-    yield* settle(drainProviderCommands("after-close"));
+    yield* settle(
+      drainProviderCommands(
+        "after-close",
+        drainBudgetMs - Math.min(Duration.toMillis(beforeCloseElapsed), beforeCloseLimitMs),
+      ),
+    );
     yield* settle(
       Scope.close(input.subscriptionsScope, failure ? Exit.failCause(failure) : Exit.void),
     );

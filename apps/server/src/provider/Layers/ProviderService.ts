@@ -6275,10 +6275,32 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
       ),
     );
 
+    const closeRuntimeEventFanout = Effect.gen(function* () {
+      // A producer can be waiting to publish an already-journaled event into
+      // a full fanout. Keep its close owned while giving readers time to drain.
+      const producers = yield* Scope.close(runtimeEventProducerScope, Exit.void).pipe(
+        Effect.forkChild,
+      );
+      const drained = yield* Fiber.await(producers).pipe(
+        Effect.andThen(awaitRuntimeEventFanoutDrained),
+        Effect.interruptible,
+        Effect.timeoutOption(PROVIDER_SHUTDOWN_EXIT_DRAIN_TIMEOUT),
+        Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
+      );
+      if (Option.isNone(drained)) {
+        yield* Effect.logWarning("provider event fanout did not drain during shutdown");
+      }
+      // Closing live fanout wakes any backpressured publisher. The journal
+      // remains available for the downstream consumers' final catch-up.
+      yield* PubSub.shutdown(runtimeEventPubSub);
+      yield* Fiber.join(producers);
+    });
+
     const closeRuntimeEvents = yield* Effect.cached(
       Effect.uninterruptible(
         Effect.sync(() => {
           acceptingProviderWork = false;
+          shutdownStartedAt ??= new Date().toISOString();
           for (const timer of runtimeIdleTimers.values()) {
             clearTimeout(timer);
           }
@@ -6296,6 +6318,9 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
           runtimeIdleCleanupGenerations.clear();
           runtimeIdleStopsInFlight.clear();
           stopIdleRuntimeSession = null;
+          // Adapter stopAll may need a lock held by one of these children.
+          // Request cancellation before teardown, then join them below.
+          for (const fiber of activeProviderFibers) fiber.interruptUnsafe();
         }).pipe(
           Effect.andThen(
             Effect.suspend(() => (activeProviderWork > 0 ? runStopAll() : Effect.void)).pipe(
@@ -6310,7 +6335,6 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
           // crossed its last admission check can finish during the first pass.
           Effect.andThen(
             Effect.gen(function* () {
-              for (const fiber of activeProviderFibers) fiber.interruptUnsafe();
               if (activeProviderWork === 0) return;
               yield* Deferred.await(providerWorkDrained).pipe(
                 Effect.interruptible,
@@ -6334,11 +6358,8 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
           // Give active-session exits a bounded chance to reach the journal and
           // subscribers before interrupting the adapter pumps.
           Effect.andThen(awaitShutdownSessionExits),
-          Effect.andThen(Scope.close(runtimeEventProducerScope, Exit.void)),
-          // Downstream subscribers transfer every published event into their
-          // own drainable workers before the publication owner is shut down.
-          Effect.andThen(awaitRuntimeEventFanoutDrained),
-          Effect.andThen(PubSub.shutdown(runtimeEventPubSub)),
+          // Give subscribers a bounded window to queue live events.
+          Effect.andThen(closeRuntimeEventFanout),
         ),
       ),
     );

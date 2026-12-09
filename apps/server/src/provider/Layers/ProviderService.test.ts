@@ -93,6 +93,7 @@ import {
   ProviderSessionDirectory,
   type ProviderSessionDirectoryShape,
 } from "../Services/ProviderSessionDirectory.ts";
+import { makeKeyedLock } from "../keyedLock.ts";
 import {
   credentialsFingerprintForProvider,
   makeProviderServiceLive as makeProviderServiceLiveBase,
@@ -104,6 +105,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ServerSecretStore } from "../../auth/Services/ServerSecretStore.ts";
 import { ProviderSessionRuntimeRepositoryLive } from "../../persistence/Layers/ProviderSessionRuntime.ts";
 import { ProviderSessionRuntimeRepository } from "../../persistence/Services/ProviderSessionRuntime.ts";
+import { ProviderRuntimeEventRepositoryLive } from "../../persistence/Layers/ProviderRuntimeEvents.ts";
+import { ProviderRuntimeEventRepository } from "../../persistence/Services/ProviderRuntimeEvents.ts";
 import {
   makeSqlitePersistenceLive,
   SqlitePersistenceMemory,
@@ -11617,6 +11620,60 @@ for (const operation of ["compact", "rollback"] as const) {
   );
 }
 
+it.live("ProviderServiceLive cancels admitted work holding an adapter teardown lock", () =>
+  Effect.gen(function* () {
+    const shutdown = makeProviderServiceLayer();
+    const scope = yield* Scope.make("sequential");
+    const threadId = asThreadId("shutdown-dispatch-lock");
+    const dispatchLock = makeKeyedLock<ThreadId>();
+    const sending = yield* Deferred.make<void>();
+    const cancelled = yield* Deferred.make<void>();
+    const releaseSend = yield* Deferred.make<void>();
+    const stopQueued = yield* Deferred.make<void>();
+    yield* Effect.gen(function* () {
+      const services = yield* Layer.buildWithScope(shutdown.rawLayer, scope);
+      const provider = yield* Effect.service(ProviderService).pipe(Effect.provide(services));
+      yield* provider.startSession(threadId, {
+        provider: "codex",
+        threadId,
+        runtimeMode: "full-access",
+      });
+      shutdown.codex.sendTurn.mockImplementation(() =>
+        dispatchLock.withLock(
+          threadId,
+          Deferred.succeed(sending, undefined).pipe(
+            Effect.andThen(Deferred.await(releaseSend)),
+            Effect.as({ threadId, turnId: asTurnId("shutdown-dispatch-turn") }),
+            Effect.onInterrupt(() => Deferred.succeed(cancelled, undefined)),
+          ),
+        ),
+      );
+      shutdown.codex.stopAll.mockImplementation(() =>
+        dispatchLock.withLockQueued(threadId, shutdown.codex.stopSession(threadId), stopQueued),
+      );
+      const send = yield* provider.sendTurn({ threadId, input: "hello" }).pipe(Effect.forkChild);
+      yield* Deferred.await(sending);
+      const closing = yield* provider.closeRuntimeEvents.pipe(Effect.forkChild);
+      yield* Deferred.await(stopQueued);
+      const cancelledBeforeStop = yield* Deferred.await(cancelled).pipe(
+        Effect.timeoutOption("500 millis"),
+      );
+      yield* Deferred.succeed(releaseSend, undefined);
+      yield* Fiber.join(closing);
+      assert.isTrue(
+        Option.isSome(cancelledBeforeStop),
+        "Shutdown must cancel the send that holds the adapter's teardown lock",
+      );
+      const sendExit = yield* Fiber.await(send);
+      assert.isTrue(Exit.isFailure(sendExit) && Cause.hasInterruptsOnly(sendExit.cause));
+      assert.isFalse(yield* shutdown.codex.adapter.hasSession(threadId));
+    }).pipe(
+      Effect.ensuring(Deferred.succeed(releaseSend, undefined)),
+      Effect.ensuring(Scope.close(scope, Exit.void)),
+    );
+  }),
+);
+
 const boundedFanout = makeProviderServiceLayer({ runtimeEventBufferCapacity: 1 });
 it.effect.each(["matching exit", "missing parent exit"] as const)(
   "ProviderServiceLive drains queued active-session events at shutdown (%s)",
@@ -11949,6 +12006,102 @@ it.effect("ProviderServiceLive backpressures slow subscribers and completes fano
       Effect.ensuring(Scope.close(scope, Exit.void)),
     );
   }),
+);
+
+it.effect.each([2, 3])(
+  "ProviderServiceLive closes stalled fanout with %s journaled events",
+  (eventCount) =>
+    Effect.gen(function* () {
+      const scope = yield* Scope.make("sequential");
+      const releaseConsumer = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        const journalServices = yield* Layer.buildWithScope(
+          ProviderRuntimeEventRepositoryLive.pipe(Layer.provide(SqlitePersistenceMemory)),
+          scope,
+        );
+        const journal = yield* Effect.service(ProviderRuntimeEventRepository).pipe(
+          Effect.provide(journalServices),
+        );
+        const accepted: string[] = [];
+        const shutdown = makeProviderServiceLayer({
+          runtimeEventBufferCapacity: 1,
+          persistRuntimeEvent: (event) =>
+            journal
+              .append(event)
+              .pipe(Effect.tap(() => Effect.sync(() => accepted.push(event.eventId)))),
+        });
+        const services = yield* Layer.buildWithScope(shutdown.rawLayer, scope);
+        const provider = yield* Effect.service(ProviderService).pipe(Effect.provide(services));
+        const threadId = asThreadId("shutdown-stalled-fanout");
+        yield* provider.startSession(threadId, {
+          provider: "codex",
+          threadId,
+          runtimeMode: "full-access",
+        });
+        yield* shutdown.codex.waitForRuntimeSubscribers();
+        const consumerStarted = yield* Deferred.make<void>();
+        const stalled = yield* Stream.runForEach(provider.streamEvents, () =>
+          Deferred.succeed(consumerStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(releaseConsumer)),
+          ),
+        ).pipe(Effect.forkChild({ startImmediately: true }));
+        const ids = Array.from({ length: eventCount }, (_, index) =>
+          asEventId(`shutdown-stalled-fanout-${index}`),
+        );
+        const emit = (eventId: EventId) =>
+          shutdown.codex.emit({
+            type: "content.delta",
+            eventId,
+            provider: "codex",
+            createdAt: new Date().toISOString(),
+            threadId,
+            turnId: asTurnId("shutdown-stalled-turn"),
+            itemId: RuntimeItemId.makeUnsafe("shutdown-stalled-item"),
+            payload: { streamKind: "assistant_text", delta: "text" },
+          });
+
+        emit(ids[0]!);
+        yield* Deferred.await(consumerStarted);
+        const healthy = yield* Stream.runHead(provider.streamEvents).pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        emit(ids[1]!);
+        const second = Option.getOrThrow(yield* Fiber.join(healthy));
+        assert.equal(second.eventId, ids[1]);
+        if (ids[2]) {
+          emit(ids[2]);
+          yield* waitUntil(() => accepted.length === eventCount);
+        }
+        // There is no adapter exit to wait for. Only the reader holds fanout open.
+        yield* shutdown.codex.stopSession(threadId);
+
+        const closing = yield* provider.closeRuntimeEvents.pipe(Effect.forkChild);
+        const completed = yield* Effect.raceFirst(
+          Fiber.join(closing).pipe(Effect.as(true)),
+          sleep(1_500).pipe(Effect.as(false)),
+        );
+        if (!completed) {
+          yield* Deferred.succeed(releaseConsumer, undefined);
+          yield* Fiber.join(closing);
+        }
+        assert.isTrue(completed, "A parked subscriber must not prevent runtime shutdown");
+        assert.isFalse(yield* Deferred.isDone(releaseConsumer));
+        assert.deepEqual(accepted, ids);
+        const rows = yield* journal.readAfter({
+          sequenceExclusive: 0,
+          throughSequenceInclusive: eventCount,
+          limit: eventCount,
+        });
+        assert.deepEqual(
+          rows.map((row) => row.event.eventId),
+          ids,
+        );
+        yield* Fiber.interrupt(stalled);
+      }).pipe(
+        Effect.ensuring(Deferred.succeed(releaseConsumer, undefined)),
+        Effect.ensuring(Scope.close(scope, Exit.void)),
+      );
+    }),
 );
 
 const liveFallback = makeProviderServiceLayer();

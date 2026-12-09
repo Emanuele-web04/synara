@@ -20,7 +20,6 @@ import { getConnectionClients } from "~/lib/hosts/connectionClients";
 import {
   listRunningChatsForQuit,
   quitResumeContinuationPrompt,
-  recordRunningChatQuitInterrupts,
   stopRunningChatsForQuit,
   type RunningChatQuitSummary,
 } from "~/lib/runningChatsQuitConfirmation";

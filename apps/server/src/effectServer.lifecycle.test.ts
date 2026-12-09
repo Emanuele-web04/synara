@@ -1,4 +1,5 @@
-import { Cause, Effect, Scope } from "effect";
+import { Cause, Clock, Effect, Fiber, Logger, Scope } from "effect";
+import { TestClock } from "effect/testing";
 import { describe, expect, it } from "vitest";
 
 import { closeServerRuntimePipeline, startServerRuntimePipeline } from "./effectServer.ts";
@@ -108,6 +109,110 @@ describe("server runtime pipeline shutdown", () => {
     // Independent per-pass timers would exceed this even without scheduling jitter.
     expect(performance.now() - startedAt).toBeLessThan(3_000);
   }, 10_000);
+
+  it.each([
+    {
+      outcome: "persists terminal output",
+      beforeDrainMs: null,
+      finalDrainMs: 250,
+      shutdownMs: 3_750,
+      deadlinePhases: ["before-close"],
+    },
+    {
+      outcome: "reuses the remaining drain time",
+      beforeDrainMs: 250,
+      finalDrainMs: 1_500,
+      shutdownMs: 4_250,
+      deadlinePhases: [],
+    },
+    {
+      outcome: "warns when terminal output cannot drain",
+      beforeDrainMs: null,
+      finalDrainMs: null,
+      shutdownMs: 4_500,
+      deadlinePhases: ["before-close", "after-close"],
+    },
+  ])(
+    "$outcome after slow provider teardown",
+    async ({ beforeDrainMs, finalDrainMs, shutdownMs, deadlinePhases }) => {
+      const phases: string[] = [];
+      const warnings: unknown[] = [];
+      const logger = Logger.make(({ logLevel, message }) => {
+        if (logLevel === "Warn") warnings.push(message);
+      });
+      let elapsedMs = 0;
+      let terminalOutput: string | undefined;
+      let journaledOutput: string | undefined;
+
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const startedAt = yield* Clock.currentTimeMillis;
+          const subscriptionsScope = yield* Scope.make("sequential");
+          yield* Scope.addFinalizer(
+            subscriptionsScope,
+            Effect.sync(() => void phases.push("subscriptions closed")),
+          );
+          const shutdown = yield* closeServerRuntimePipeline({
+            orchestrationEngine: {
+              quiesce: Effect.void,
+              drain: Effect.void,
+              stop: Effect.gen(function* () {
+                elapsedMs = (yield* Clock.currentTimeMillis) - startedAt;
+                phases.push("engine stopped");
+              }),
+            },
+            orchestrationReactor: {
+              drainProviderCommands: Effect.suspend(() => {
+                if (terminalOutput === undefined) {
+                  return beforeDrainMs === null ? Effect.never : Effect.sleep(beforeDrainMs);
+                }
+                phases.push("terminal drain started");
+                if (finalDrainMs === null) return Effect.never;
+                return Effect.sleep(finalDrainMs).pipe(
+                  Effect.andThen(
+                    Effect.sync(() => {
+                      journaledOutput = terminalOutput;
+                    }),
+                  ),
+                );
+              }),
+            },
+            providerService: {
+              closeRuntimeEvents: Effect.sleep("2500 millis").pipe(
+                Effect.andThen(
+                  Effect.sync(() => {
+                    terminalOutput = "final assistant output";
+                    phases.push("provider closed");
+                  }),
+                ),
+              ),
+            },
+            managedAttachmentCleanup: { drain: Effect.void },
+            subscriptionsScope,
+          }).pipe(Effect.forkChild);
+          yield* TestClock.adjust("5 seconds");
+          yield* Fiber.join(shutdown);
+        }).pipe(
+          Effect.provide(TestClock.layer()),
+          Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
+          Effect.scoped,
+          Effect.timeout("5 seconds"),
+        ),
+      );
+
+      expect(phases).toEqual([
+        "provider closed",
+        "terminal drain started",
+        "subscriptions closed",
+        "engine stopped",
+      ]);
+      expect(journaledOutput).toBe(finalDrainMs === null ? undefined : "final assistant output");
+      expect(elapsedMs).toBe(shutdownMs);
+      expect(warnings).toEqual(
+        deadlinePhases.map((phase) => ["provider shutdown drain reached its deadline", { phase }]),
+      );
+    },
+  );
 
   it("still closes the provider, subscribers and engine when the journal cannot drain", async () => {
     const order: string[] = [];
