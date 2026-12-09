@@ -2209,15 +2209,20 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
     const runTurnDispatch = <A, E, R>(
       threadId: ThreadId,
       dispatch: (generation: number) => Effect.Effect<A, E, R>,
+      prepare: Effect.Effect<void, E, R> = Effect.void,
     ) =>
       runIdleSensitiveProviderWork(
         threadId,
-        Effect.suspend(() => {
-          const generation = beginTurnDispatch(threadId);
-          return dispatch(generation).pipe(
-            Effect.ensuring(finishTurnDispatch(threadId, generation).pipe(Effect.ignore)),
-          );
-        }),
+        prepare.pipe(
+          Effect.andThen(
+            Effect.suspend(() => {
+              const generation = beginTurnDispatch(threadId);
+              return dispatch(generation).pipe(
+                Effect.ensuring(finishTurnDispatch(threadId, generation).pipe(Effect.ignore)),
+              );
+            }),
+          ),
+        ),
       );
 
     const updateSessionBindingFromRuntimeEvent = (
@@ -3099,6 +3104,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
 
     const canRestoreRunningBinding = (threadId: ThreadId) =>
       shutdownStartedAt === undefined &&
+      !providerInterruptionFences.has(threadId) &&
       (dispatchStateByThread.get(threadId)?.inFlightGenerations.size ?? 0) === 0;
 
     const restoreRunningBinding: NonNullable<ProviderServiceShape["restoreRunningBinding"]> = (
@@ -4832,7 +4838,28 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             "Either input text or at least one attachment is required",
           );
         }
-        return yield* runTurnDispatch(input.threadId, (generation) =>
+        // An actively streaming turn may never enter the stale-thread scan.
+        // Check inheritance before dispatch claims local ownership of the thread.
+        const prepare = inheritedRuntimeGenerations.has(input.threadId)
+          ? Effect.void
+          : Effect.gen(function* () {
+              if (Option.isSome(yield* directory.getBinding(input.threadId))) return;
+              const live = yield* findLiveSession(input.threadId);
+              const expectedTurnId = options?.expectedTurnId ?? live?.session.activeTurnId;
+              if (
+                live?.session.status === "running" &&
+                expectedTurnId !== undefined &&
+                live.session.activeTurnId === expectedTurnId
+              ) {
+                yield* restoreMissingRunningBinding({
+                  threadId: input.threadId,
+                  provider: live.session.provider,
+                  providerInstanceId: live.session.providerInstanceId ?? live.session.provider,
+                  expectedTurnId,
+                });
+              }
+            });
+        const dispatch = (generation: number) =>
           Effect.gen(function* () {
             yield* requireClaudeCompactionPreparationActive(
               input.input,
@@ -4896,8 +4923,8 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             rememberSuccessfulTurnDispatch(persistenceInput);
             yield* persistStartedTurn(persistenceInput);
             return turn;
-          }),
-        );
+          });
+        return yield* runTurnDispatch(input.threadId, dispatch, prepare);
       });
 
     const startReview: ProviderServiceShape["startReview"] = (rawInput) =>

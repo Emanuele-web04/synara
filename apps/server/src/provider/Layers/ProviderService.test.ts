@@ -2737,9 +2737,20 @@ routing.layer("ProviderServiceLive routing", (it) => {
           yield* Fiber.join(repair);
           assert.isTrue(Option.isNone(yield* read));
 
-          // A profile can change after the final settings read. An ordinary
-          // send must revalidate any restored binding before it can use it.
+          const steer = provider.steerTurn(
+            { threadId, input: "retry" },
+            { expectedTurnId: turnId },
+          );
+          const steers = routing.codex.steerTurn.mock.calls.length;
+          assert.equal((yield* steer.pipe(Effect.result))._tag, "Failure");
+          assert.equal(routing.codex.steerTurn.mock.calls.length, steers);
+          assert.isTrue(Option.isNone(yield* read));
+
+          // A profile can change after the final settings read. Turn routing
+          // must revalidate any restored binding before it can use it.
           yield* repository.upsert(restored);
+          assert.equal((yield* steer.pipe(Effect.result))._tag, "Failure");
+          assert.equal(routing.codex.steerTurn.mock.calls.length, steers);
           const sends = routing.codex.sendTurn.mock.calls.length;
           const result = yield* provider.sendTurn({ threadId, input: "retry" }).pipe(Effect.result);
           assert.equal(result._tag, "Failure");
@@ -2750,6 +2761,62 @@ routing.layer("ProviderServiceLive routing", (it) => {
           yield* restore(target);
         }
         assert.isTrue(Option.isNone(yield* read));
+      }),
+  );
+
+  it.effect.each(["antigravity", "claudeAgent"] as const)(
+    "restores the exact committed %s route before steering a live turn",
+    (kind) =>
+      Effect.gen(function* () {
+        const provider = yield* ProviderService;
+        const repository = yield* ProviderSessionRuntimeRepository;
+        const adapter = kind === "antigravity" ? routing.antigravity : routing.claude;
+        const threadId = asThreadId(`thread-${kind}-steer-with-missing-committed-route`);
+        yield* provider.startSession(threadId, {
+          provider: kind,
+          threadId,
+          runtimeMode: "approval-required",
+          autoApproveSynaraTools: false,
+          additionalDirectories: ["/synthetic-only"],
+        });
+        yield* Effect.addFinalizer(() => provider.stopSession({ threadId }).pipe(Effect.ignore));
+        const { turnId } = yield* provider.sendTurn({ threadId, input: "hello" });
+        adapter.updateSession(threadId, (session) => ({
+          ...session,
+          status: "running",
+          activeTurnId: turnId,
+        }));
+        const read = repository.getByThreadId({ threadId });
+        const stored = Option.getOrThrow(yield* read);
+        yield* repository.deleteByThreadId({ threadId });
+
+        const input = { threadId, input: "keep going" };
+        const priorSteers = adapter.steerTurn.mock.calls.length;
+        const stale = yield* provider
+          .steerTurn(input, { expectedTurnId: asTurnId("prior-turn") })
+          .pipe(Effect.result);
+        assert.equal(stale._tag, "Failure");
+        assert.equal(adapter.steerTurn.mock.calls.length, priorSteers);
+        assert.isTrue(Option.isNone(yield* read));
+
+        adapter.steerTurn.mockImplementationOnce(() =>
+          Effect.gen(function* () {
+            assert.deepEqual(Option.getOrThrow(yield* read.pipe(Effect.orDie)), {
+              ...stored,
+              runtimePayload: {
+                ...asRuntimePayloadRecord(stored.runtimePayload),
+                [PROVIDER_BINDING_RESTORED_WHILE_ACTIVE]: true,
+              },
+            });
+            return { threadId, turnId };
+          }),
+        );
+        const started = yield* provider.steerTurn(
+          input,
+          kind === "antigravity" ? { expectedTurnId: turnId } : undefined,
+        );
+        assert.equal(started.turnId, turnId);
+        assert.equal(adapter.steerTurn.mock.calls.length, priorSteers + 1);
       }),
   );
 
@@ -7328,6 +7395,7 @@ routing.layer("ProviderServiceLive routing", (it) => {
   it.effect("fails closed when the interrupted runtime cannot be retired", () =>
     Effect.gen(function* () {
       const provider = yield* ProviderService;
+      const repository = yield* ProviderSessionRuntimeRepository;
       const threadId = asThreadId("thread-interrupt-retirement-failure");
       routing.codex.stopSession.mockImplementationOnce(() =>
         Effect.fail(
@@ -7344,7 +7412,12 @@ routing.layer("ProviderServiceLive routing", (it) => {
         cwd: "/tmp/project",
         runtimeMode: "full-access",
       });
-      yield* provider.sendTurn({ threadId, input: "turn A", attachments: [] });
+      const { turnId } = yield* provider.sendTurn({ threadId, input: "turn A", attachments: [] });
+      routing.codex.updateSession(threadId, (session) => ({
+        ...session,
+        status: "running",
+        activeTurnId: turnId,
+      }));
       assert.equal(Exit.isFailure(yield* Effect.exit(provider.interruptTurn({ threadId }))), true);
 
       const staleSecondInterrupt = yield* Effect.exit(
@@ -7367,6 +7440,22 @@ routing.layer("ProviderServiceLive routing", (it) => {
         assert.equal(failure.operation, "ProviderService.turnDispatch");
         assert.match(failure.issue, /could not be retired safely/);
       }
+
+      yield* repository.deleteByThreadId({ threadId });
+      const steers = routing.codex.steerTurn.mock.calls.length;
+      const blockedSteer = yield* provider
+        .steerTurn({ threadId, input: "keep going" }, { expectedTurnId: turnId })
+        .pipe(Effect.result);
+      assert.equal(blockedSteer._tag, "Failure");
+      assert.equal(routing.codex.steerTurn.mock.calls.length, steers);
+      assert.isTrue(Option.isNone(yield* repository.getByThreadId({ threadId })));
+      yield* provider.restoreMissingRunningBinding!({
+        threadId,
+        provider: "codex",
+        providerInstanceId: "codex",
+        expectedTurnId: turnId,
+      });
+      assert.isTrue(Option.isNone(yield* repository.getByThreadId({ threadId })));
 
       // An explicit session replacement is the recovery authority after a
       // failed teardown and clears the fail-closed fence.
