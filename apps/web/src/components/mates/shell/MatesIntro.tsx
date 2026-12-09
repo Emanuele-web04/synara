@@ -1,6 +1,6 @@
 // FILE: MatesIntro.tsx
-// Purpose: The one-time "Say hi to your mates" sheet on the Mates page: five mates hop in a wave,
-//          left to right, and greet with ^ ^ eyes; Create your first mate opens the editor.
+// Purpose: The one-time "Say hi to your mates" sheet on the Mates page: six mates ringed around
+//          SynMate hop in a wave and greet with ^ ^ eyes; Create your first mate opens the editor.
 // Layer: Mates UI
 // Exports: MatesIntro, MATES_INTRO_STORAGE_KEY
 //
@@ -29,17 +29,23 @@ export const MATES_INTRO_STORAGE_KEY = "synara:mates-intro:v1";
 const StorageSchema = Schema.Struct({ seen: Schema.Boolean });
 const INITIAL_STORAGE: typeof StorageSchema.Type = { seen: false };
 
-/** The line-up, left to right; SynMate in the middle, bigger, hopping highest. */
-const LINE_UP: ReadonlyArray<{
+type IntroMate = {
   readonly shape: MateMascotShape;
   readonly color: string;
+  readonly x: number;
+  readonly y: number;
   readonly lead?: true;
-}> = [
-  { shape: "circle", color: MATE_MASCOT_COLORS[0] },
-  { shape: "clover", color: MATE_MASCOT_COLORS[2] },
-  { shape: "synara", color: MATE_MASCOT_COLORS[0], lead: true },
-  { shape: "drop", color: MATE_MASCOT_COLORS[1] },
-  { shape: "star", color: MATE_MASCOT_COLORS[3] },
+};
+
+/** SynMate in the centre, six mates around it clockwise from the top left (offsets in px). */
+const RING: ReadonlyArray<IntroMate> = [
+  { shape: "synara", color: MATE_MASCOT_COLORS[0], x: 0, y: 0, lead: true },
+  { shape: "circle", color: MATE_MASCOT_COLORS[0], x: -78, y: -84 },
+  { shape: "star", color: MATE_MASCOT_COLORS[3], x: 78, y: -84 },
+  { shape: "drop", color: MATE_MASCOT_COLORS[1], x: 152, y: 0 },
+  { shape: "hexagon", color: MATE_MASCOT_COLORS[5], x: 78, y: 84 },
+  { shape: "pill", color: MATE_MASCOT_COLORS[6], x: -78, y: 84 },
+  { shape: "clover", color: MATE_MASCOT_COLORS[2], x: -152, y: 0 },
 ];
 
 export function MatesIntro() {
@@ -75,27 +81,32 @@ export function MatesIntro() {
   );
 }
 
-/** Five mates in a row on a soft band; each hops 60 ms after the one on its left. */
-export function MatesIntroHero() {
+/** The ring hops clockwise, each mate 60 ms after the one before; SynMate jumps last. */
+function MatesIntroHero() {
   return (
     <div className="mates-intro" data-testid="mates-intro-hero">
-      {LINE_UP.map((mate, index) => (
+      {RING.map((mate, index) => (
         <div
           key={mate.shape}
           className="mates-intro__mate"
           data-lead={mate.lead ? "" : undefined}
-          style={{ "--mates-intro-delay": `${120 + index * 60}ms` } as CSSProperties}
+          style={
+            {
+              "--mates-intro-delay": `${120 + (mate.lead ? RING.length : index) * 60}ms`,
+              left: `calc(50% + ${mate.x}px)`,
+              top: `calc(50% + ${mate.y}px)`,
+            } as CSSProperties
+          }
         >
           <div className="mates-intro__hop">
             <MateMascot
               shape={mate.shape}
               color={mate.color}
-              size={mate.lead ? 84 : 64}
+              size={mate.lead ? 92 : 60}
               mood="happy"
               seed={`intro/${mate.shape}`}
             />
           </div>
-          <div className="mates-intro__shadow" />
         </div>
       ))}
     </div>

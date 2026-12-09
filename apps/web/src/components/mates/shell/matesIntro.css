@@ -1,46 +1,32 @@
 /* FILE: matesIntro.css
-   Purpose: The "Say hi to your mates" hero: five mates on a soft band hop in a wave, left to
-            right. Each crouches, jumps (SynMate highest), turns its eyes to ^ ^ at the top,
-            lands with a squash and settles into the happy bounce from holobot.css. Transforms
-            and opacity only; nothing moves under reduced motion. */
+   Purpose: The "Say hi to your mates" hero: SynMate in the middle of a soft band, six mates
+            ringed around it. They hop in a wave, clockwise, SynMate last: each crouches, jumps,
+            turns its eyes to ^ ^ at the top, lands with a squash and settles into the happy
+            bounce from holobot.css. Transforms and opacity only; nothing moves under reduced
+            motion. */
 
 .mates-intro {
   position: absolute;
   inset: 0;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  gap: 12px;
-  padding-bottom: 40px;
   background: linear-gradient(
     180deg,
     color-mix(in srgb, var(--muted) 80%, var(--background)) 0%,
     var(--background) 100%
   );
 }
+/* Each mate is placed by its centre (left/top come from the component). */
 .mates-intro__mate {
-  --mates-intro-lift: 24px;
+  --mates-intro-lift: 16px;
+  position: absolute;
   display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
+  translate: -50% -50%;
 }
 .mates-intro__mate[data-lead] {
-  --mates-intro-lift: 38px;
+  --mates-intro-lift: 22px;
 }
 .mates-intro__hop {
   transform-origin: 50% 100%;
   animation: mates-intro-hop 900ms cubic-bezier(0.33, 0, 0.25, 1) var(--mates-intro-delay) both;
-}
-.mates-intro__shadow {
-  width: 38px;
-  height: 7px;
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--foreground) 12%, transparent);
-  animation: mates-intro-shadow 900ms cubic-bezier(0.33, 0, 0.25, 1) var(--mates-intro-delay) both;
-}
-.mates-intro__mate[data-lead] .mates-intro__shadow {
-  width: 48px;
 }
 /* The round eyes hold until the top of the jump, then give way to the ^ ^ arcs. */
 .mates-intro .hb-mate .hb-mate__eye {
@@ -70,19 +56,6 @@
     transform: translateY(0) scale(1, 1);
   }
 }
-@keyframes mates-intro-shadow {
-  0%,
-  16%,
-  74%,
-  100% {
-    transform: scale(1);
-    opacity: 1;
-  }
-  45% {
-    transform: scale(0.7);
-    opacity: 0.55;
-  }
-}
 @keyframes mates-intro-eyes-out {
   0%,
   42% {
@@ -106,7 +79,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .mates-intro__hop,
-  .mates-intro__shadow,
   .mates-intro .hb-mate .hb-mate__eye,
   .mates-intro .hb-mate .hb-mate__smile {
     animation: none;
