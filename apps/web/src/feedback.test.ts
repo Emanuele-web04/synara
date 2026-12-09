@@ -30,6 +30,18 @@ describe("submitFeedback", () => {
     });
   });
 
+  it.each([
+    ["an HTML response", () => new Response("<!doctype html><title>Welcome</title>")],
+    ["a negative acknowledgment", () => Response.json({ ok: false })],
+    ["a string acknowledgment", () => Response.json({ ok: "true" })],
+  ])("rejects an HTTP success with %s", async (_description, response) => {
+    const fetchFeedback = vi.fn<typeof fetch>(async () => response());
+
+    await expect(
+      submitFeedback({ category: null, details: "Synthetic report." }, fetchFeedback),
+    ).rejects.toThrow("Feedback could not be delivered.");
+  });
+
   it("keeps the existing delivery failure message", async () => {
     const fetchFeedback = vi.fn<typeof fetch>(async () =>
       Response.json({ error: "Feedback could not be delivered." }, { status: 502 }),

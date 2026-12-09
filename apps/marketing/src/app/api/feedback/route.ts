@@ -68,6 +68,30 @@ function jsonResponse(body: unknown, status: number, origin: string | null): Res
   });
 }
 
+// Web Request.text() buffers the entire body before the route can check its size.
+async function readFeedbackBody(body: ReadableStream<Uint8Array> | null): Promise<string | null> {
+  if (!body) return "";
+
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let bytesRead = 0;
+  let text = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) return text + decoder.decode();
+      bytesRead += value.byteLength;
+      if (bytesRead > MAX_REQUEST_BYTES) {
+        void reader.cancel().catch(() => {});
+        return null;
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 function requestIp(request: Request): string {
   const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
   return forwarded || request.headers.get("x-real-ip")?.trim() || "unknown";
@@ -116,7 +140,7 @@ async function sendEmail(feedback: FeedbackSubmission): Promise<string> {
     const payload = (await response.json().catch(() => null)) as {
       id?: unknown;
     } | null;
-    if (!response.ok || typeof payload?.id !== "string") {
+    if (!response.ok || typeof payload?.id !== "string" || !payload.id.trim()) {
       throw new Error("Feedback delivery was rejected.");
     }
     return payload.id;
@@ -149,6 +173,7 @@ export async function POST(request: Request): Promise<Response> {
 
   const contentLength = Number(request.headers.get("content-length") ?? "0");
   if (Number.isFinite(contentLength) && contentLength > MAX_REQUEST_BYTES) {
+    void request.body?.cancel().catch(() => {});
     return jsonResponse({ error: "Feedback is too large." }, 413, allowedOrigin);
   }
 
@@ -165,8 +190,8 @@ export async function POST(request: Request): Promise<Response> {
 
   let feedback: FeedbackSubmission;
   try {
-    const rawBody = await request.text();
-    if (Buffer.byteLength(rawBody, "utf8") > MAX_REQUEST_BYTES) {
+    const rawBody = await readFeedbackBody(request.body);
+    if (rawBody === null) {
       return jsonResponse({ error: "Feedback is too large." }, 413, allowedOrigin);
     }
     feedback = decodeFeedback(JSON.parse(rawBody));
