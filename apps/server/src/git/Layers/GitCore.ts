@@ -4190,10 +4190,17 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           }
           const patchDeadline = Date.now() + BRANCH_MERGE_PATCH_ID_BUDGET_MS;
           for (const { ref, baseRef } of patchCandidates) {
-            if (Date.now() > patchDeadline) break;
+            // The deadline also bounds the branch in flight: one diff of a huge file runs
+            // for ten seconds on its own, and the pane waits for it. Stop the proof at the
+            // budget instead of only checking before the next branch.
+            const remainingMs = patchDeadline - Date.now();
+            if (remainingMs <= 0) break;
             const patchIds = mapsByBase.get(baseRef);
             if (patchIds === null || patchIds === undefined) continue;
-            const patchId = yield* readBranchPatchId(ref, baseRef);
+            const patchId = yield* readBranchPatchId(ref, baseRef).pipe(
+              Effect.timeoutOption(remainingMs),
+              Effect.map(Option.getOrNull),
+            );
             if (patchId === null) continue;
             const target = patchIds.get(patchId);
             if (target === undefined) continue;
