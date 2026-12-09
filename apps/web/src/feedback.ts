@@ -44,9 +44,15 @@ export async function submitFeedback(
       body,
       signal: controller.signal,
     });
-    if (response.ok) return;
+    const payload = (await response.json().catch(() => null)) as {
+      ok?: unknown;
+      error?: unknown;
+    } | null;
+    if (response.ok) {
+      if (payload?.ok === true) return;
+      throw new Error("Feedback could not be delivered.");
+    }
 
-    const payload = (await response.json().catch(() => null)) as { error?: unknown } | null;
     const message = typeof payload?.error === "string" ? payload.error.trim() : "";
     throw new Error(message || `Feedback could not be sent (${response.status}).`);
   } catch (error) {

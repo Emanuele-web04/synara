@@ -8,12 +8,17 @@ vi.mock("../../../lib/feedbackRateLimit", () => ({
 
 const deliver = vi.fn<typeof fetch>();
 
+function feedbackRequest(body: BodyInit | null, headers?: HeadersInit) {
+  const requestHeaders = new Headers(headers);
+  requestHeaders.set("content-type", "application/json");
+  requestHeaders.set("x-synara-feedback", "1");
+  // Node requires duplex for a ReadableStream request body.
+  const init = { method: "POST", headers: requestHeaders, body, duplex: "half" as const };
+  return new Request("https://feedback.example.test/api/feedback", init);
+}
+
 function report(body: unknown) {
-  return new Request("https://feedback.example.test/api/feedback", {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-synara-feedback": "1" },
-    body: JSON.stringify(body),
-  });
+  return feedbackRequest(JSON.stringify(body));
 }
 
 beforeEach(() => {
@@ -70,16 +75,79 @@ describe("feedback delivery", () => {
     },
   );
 
-  it("keeps delivery error bodies out of logs and responses", async () => {
-    const logError = vi.spyOn(console, "error").mockImplementation(() => {});
-    deliver.mockImplementation(async () =>
-      Response.json({ message: "synthetic-private-rejection" }, { status: 422 }),
+  it.each([
+    ["undeclared body length", undefined],
+    ["declared oversized length", { "content-length": String(64 * 1024 + 2) }],
+  ] as const)("rejects and cancels an oversized stream with %s", async (_label, headers) => {
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    const request = feedbackRequest(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array(64 * 1024 - 2).fill(0x20));
+          controller.enqueue(new TextEncoder().encode("éé"));
+        },
+        cancel,
+      }),
+      headers,
     );
+
+    const response = await POST(request);
+
+    expect(response.status).toBe(413);
+    expect(await response.json()).toEqual({ error: "Feedback is too large." });
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(request.body?.locked).toBe(false);
+    expect(deliver).not.toHaveBeenCalled();
+  });
+
+  it("decodes split UTF-8 text and accepts a legacy report at the byte limit", async () => {
+    const encoder = new TextEncoder();
+    const details = "Synthetic café report.";
+    const legacy = { category: "bug", details, diagnostics: { padding: "" } };
+    const baseLength = encoder.encode(JSON.stringify(legacy)).byteLength;
+    legacy.diagnostics.padding = "x".repeat(64 * 1024 - baseLength);
+    const body = encoder.encode(JSON.stringify(legacy));
+    const splitAt = body.indexOf(0xc3) + 1;
+
+    const response = await POST(
+      feedbackRequest(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(body.subarray(0, splitAt));
+            controller.enqueue(body.subarray(splitAt));
+            controller.close();
+          },
+        }),
+      ),
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true });
+    const email = JSON.parse(String(deliver.mock.calls[0]![1]?.body));
+    expect(email.text).toBe(details);
+    expect(email).not.toHaveProperty("diagnostics");
+  });
+
+  it.each([null, "{"])("keeps invalid or empty request bodies at 400 (%s)", async (body) => {
+    const response = await POST(feedbackRequest(body));
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "Feedback payload is invalid." });
+    expect(deliver).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["an upstream error", { message: "synthetic-private-rejection" }, 422],
+    ["an empty delivery ID", { id: "" }, 200],
+    ["a blank delivery ID", { id: "  " }, 200],
+  ])("rejects %s without exposing upstream response details", async (_label, body, status) => {
+    const logError = vi.spyOn(console, "error").mockImplementation(() => {});
+    deliver.mockImplementation(async () => Response.json(body, { status }));
 
     const response = await POST(report({ category: null, details: "Synthetic report." }));
 
     expect(response.status).toBe(502);
-    expect(await response.text()).not.toContain("synthetic-private-rejection");
+    expect(await response.json()).toEqual({ error: "Feedback could not be delivered." });
     expect(logError).toHaveBeenCalledExactlyOnceWith("[feedback] delivery failed", "rejected");
   });
 });
