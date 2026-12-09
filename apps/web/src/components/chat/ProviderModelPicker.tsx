@@ -550,7 +550,12 @@ export const ProviderModelMenuItems = function ProviderModelMenuItems(
         <MenuRadioGroup
           value={selectedInstanceId}
           onValueChange={(value) => {
-            if (!props.disabled && value) {
+            if (props.disabled || !value) return;
+            // The radio group also reports the checked row. Re-picking the active
+            // account dismisses without selecting a fallback when its model is missing.
+            if (provider === activeProvider && value === selectedInstanceId) {
+              onAfterSelection?.();
+            } else {
               handleInstanceChange(provider, value);
             }
           }}
@@ -570,14 +575,6 @@ export const ProviderModelMenuItems = function ProviderModelMenuItems(
                 key={instance.instanceId}
                 value={instance.instanceId}
                 disabled={availability.disabled}
-                // Picking the account that is already selected changes no value, so the
-                // radio group never reports it. Dismiss the panel from the row itself;
-                // picking another account keeps it open for its model list.
-                onClick={() => {
-                  if (!props.disabled && instance.instanceId === selectedInstanceId) {
-                    onAfterSelection?.();
-                  }
-                }}
               >
                 <span className="truncate">{instance.label}</span>
                 {availability.identity ? (

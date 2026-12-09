@@ -1077,40 +1077,90 @@ describe("ProviderModelPicker dismissal", () => {
     }
   });
 
-  it("closes when the account already in use is picked again", async () => {
+  it.each(["gpt-5-codex", "retired-codex-model"] as const)(
+    "closes when the account already in use is picked again without replacing %s",
+    async (model) => {
+      const mounted = await mountPicker({
+        provider: "codex",
+        model,
+        lockedProvider: "codex",
+        selectedProviderInstanceId: "codex",
+        providerInstances: [
+          {
+            instanceId: "codex",
+            provider: "codex",
+            label: "Personal",
+            enabled: true,
+            isDefault: true,
+          },
+          {
+            instanceId: "codex_work",
+            provider: "codex",
+            label: "Work",
+            enabled: true,
+            isDefault: false,
+          },
+        ],
+        providers: [
+          providerStatus("codex"),
+          providerStatus("codex", { instanceId: "codex_work", displayName: "Work" }),
+        ],
+      });
+
+      try {
+        await page.getByRole("button").click();
+        await vi.waitFor(() => expect(openMenuPopups()).toHaveLength(1));
+        await page.getByRole("menuitemradio", { name: "Personal" }).click();
+
+        await vi.waitFor(() => expect(openMenuPopups()).toHaveLength(0));
+        expect(mounted.onProviderModelChange).not.toHaveBeenCalled();
+      } finally {
+        await mounted.cleanup();
+      }
+    },
+  );
+
+  it("keeps the picker open when choosing another provider's checked account", async () => {
     const mounted = await mountPicker({
       provider: "codex",
       model: "gpt-5-codex",
-      lockedProvider: "codex",
-      selectedProviderInstanceId: "codex",
+      lockedProvider: null,
       providerInstances: [
         {
-          instanceId: "codex",
-          provider: "codex",
-          label: "Personal",
+          instanceId: "claudeAgent",
+          provider: "claudeAgent",
+          label: "Personal Claude",
           enabled: true,
           isDefault: true,
         },
         {
-          instanceId: "codex_work",
-          provider: "codex",
-          label: "Work",
-          enabled: true,
+          instanceId: "claudeAgent_work",
+          provider: "claudeAgent",
+          label: "Work Claude",
+          enabled: false,
           isDefault: false,
         },
       ],
-      providers: [
-        providerStatus("codex"),
-        providerStatus("codex", { instanceId: "codex_work", displayName: "Work" }),
-      ],
+      providers: [providerStatus("codex"), providerStatus("claudeAgent")],
     });
 
     try {
-      await page.getByRole("button").click();
-      await vi.waitFor(() => expect(openMenuPopups()).toHaveLength(1));
-      await page.getByRole("menuitemradio", { name: "Personal" }).click();
+      const trigger = page.getByRole("button");
+      await trigger.click();
+      await page.getByRole("menuitem", { name: "Claude", exact: true }).click();
+      const account = page.getByRole("menuitemradio", { name: "Personal Claude" });
+      await expect.element(account).toHaveAttribute("aria-checked", "true");
+      await account.click();
 
-      await vi.waitFor(() => expect(openMenuPopups()).toHaveLength(0));
+      expect(mounted.onProviderModelChange).toHaveBeenCalledWith(
+        "claudeAgent",
+        "claude-opus-4-6",
+        "claudeAgent",
+      );
+      expect(trigger.element().getAttribute("aria-expanded")).toBe("true");
+      await expect
+        .element(page.getByRole("menuitemradio", { name: "Claude Sonnet 4.6" }))
+        .toBeVisible();
     } finally {
       await mounted.cleanup();
     }
