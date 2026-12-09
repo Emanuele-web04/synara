@@ -1731,7 +1731,9 @@ describe("OpenCodeRuntime local server pool", () => {
         ),
       ),
     );
-    expect(messages).toContainEqual(expect.stringContaining("ps failed: timed out"));
+    const warning = messages.find((message) => message.includes("without process-exit proof"));
+    expect(warning).toContain("ps failed: timed out");
+    expect(warning).not.toContain(unprovenUrl);
   });
 
   it("retains failed exit proofs after retiring the rest of the server pool", async () => {

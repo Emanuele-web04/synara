@@ -1362,7 +1362,6 @@ const makeOpenCodeRuntime = (options?: OpenCodeRuntimeLiveOptions) =>
             yield* Effect.logWarning(
               "OpenCode server pool entry closed without process-exit proof",
               {
-                serverUrl: pooledServer.server.url,
                 cause: OpenCodeRuntimeError.is(failure) ? failure.detail : Cause.pretty(cause),
               },
             );
