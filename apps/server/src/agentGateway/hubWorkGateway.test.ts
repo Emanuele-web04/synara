@@ -36,6 +36,11 @@ const toolText = (result: { readonly content: readonly { readonly type: string }
     .filter((entry) => entry.type === "text")
     .map((entry) => (entry as unknown as { readonly text: string }).text)
     .join("\n");
+const followup = (threadId: ThreadId) => ({
+  threadId,
+  commandId: `${threadId}:followup`,
+  messageId: `${threadId}:message`,
+});
 const source = {
   id: MessageId.makeUnsafe("human-message"),
   role: "user",
@@ -255,11 +260,6 @@ tests("Hub work gateway integration", (it) => {
       const mateWorker = (yield* mate.repository.list(mate.projectId))[0]!;
       const hubWorker = (yield* hub.repository.list(hub.projectId))[0]!;
       assert.equal(mateWorker.state, "working");
-      const followup = (threadId: ThreadId) => ({
-        threadId,
-        commandId: `${threadId}:followup`,
-        messageId: `${threadId}:message`,
-      });
       const mateTurn = followup(mateWorker.workerThreadId!);
       yield* mate.gateway.service.setState({ workItemId: mateWorker.id, state: "completed" });
       yield* hub.gateway.service.setState({ workItemId: hubWorker.id, state: "completed" });

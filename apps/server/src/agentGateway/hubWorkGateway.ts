@@ -240,8 +240,9 @@ export function makeHubWorkGateway(dependencies: {
       );
       if (!pendingStarts.length && !records.some((item) => item.state === "queued")) return;
       const mateHub = yield* isMateProject(projectId);
+      const canStart = () => !mateHub || canStartMateWork();
       // Reconciliation above remains enabled so running work can settle during a lapse.
-      if (mateHub && !canStartMateWork()) return;
+      if (!canStart()) return;
       if (pendingStarts.length > 0) {
         yield* Effect.forEach(pendingStarts, (record) => start(record, mateHub), {
           concurrency: Math.min(pendingStarts.length, 4),
@@ -250,9 +251,9 @@ export function makeHubWorkGateway(dependencies: {
       }
       // Claim every currently available worker slot into a concurrent wave;
       // repeat if a failed start immediately released capacity for queued work.
-      while (!mateHub || canStartMateWork()) {
+      while (canStart()) {
         const wave: HubWorkRecord[] = [];
-        while (!mateHub || canStartMateWork()) {
+        while (canStart()) {
           const claimed = yield* service.claimNext(projectId);
           if (!claimed) break;
           wave.push(claimed);
