@@ -21,13 +21,22 @@ import {
 import { SidebarIconButton } from "~/components/SidebarIconButton";
 import { appRailButtonClassName } from "~/components/AppRail";
 import { ProfileAvatar } from "@synara/profile-ui/avatar";
-import { ExternalLinkIcon, GlobeIcon, SettingsIcon, UsageGaugeIcon, UserIcon } from "~/lib/icons";
+import {
+  ArrowUpCircleIcon,
+  ExternalLinkIcon,
+  GlobeIcon,
+  SettingsIcon,
+  UsageGaugeIcon,
+  UserIcon,
+} from "~/lib/icons";
 import { openExternalLink } from "~/lib/linkChips";
 import { isMacPlatform } from "~/lib/utils";
 import { useAccount } from "~/hooks/useAccount";
 import { useTranslation } from "~/i18n";
 import { accountInitial, profileShareUrl } from "~/lib/accountLogic";
 import { PROFILE_AVATAR_COLORS } from "~/components/profile/useProfileAvatarColor";
+import { readWorkspaceFrame } from "~/lib/hosts/workspaceFrame";
+import { useSynaraPlan } from "../settings/BillingSettingsPanel";
 import { useAccountDialogStore } from "./accountDialogStore";
 import { signOutWithToast } from "./signOutWithToast";
 import { RemoteConnectionsCoachmark } from "../hosts/RemoteConnectionsAnnouncement";
@@ -48,8 +57,15 @@ function SignedInFooter() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const openSignIn = useAccountDialogStore((state) => state.openSignIn);
+  const plan = useSynaraPlan();
   const me = account.me;
   if (!me) return null;
+
+  // Only a known Free plan with Alto on offer swaps Usage for the upgrade; an unknown
+  // plan (loading, failed, no billing in this build) keeps Usage so nothing flickers.
+  // Settings shows the plan only outside workspace frames, so the row matches that.
+  const offerAlto =
+    plan !== null && !plan.granted && plan.canCheckout && readWorkspaceFrame() === undefined;
 
   const profile = me.profile ?? null;
   const publicUrl = profileShareUrl(profile, me.publicProfileAvailable);
@@ -94,13 +110,22 @@ function SignedInFooter() {
         </MenuGroup>
         <MenuSeparator />
         <MenuGroup>
-          <MenuItem
-            className={SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME}
-            onClick={() => void navigate({ to: "/settings", search: { section: "usage" } })}
-          >
-            <SidebarContextMenuIcon icon={UsageGaugeIcon} />
-            <span>Usage</span>
-          </MenuItem>
+          {offerAlto ? (
+            // Opens the Alto plans in Settings › Usage & limits; Usage itself stays
+            // one tab away there and in the Settings sidebar.
+            <MenuItem className={SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME} onClick={plan.open}>
+              <SidebarContextMenuIcon icon={ArrowUpCircleIcon} />
+              <span>{t("common:account_upgradeToAlto")}</span>
+            </MenuItem>
+          ) : (
+            <MenuItem
+              className={SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME}
+              onClick={() => void navigate({ to: "/settings", search: { section: "usage" } })}
+            >
+              <SidebarContextMenuIcon icon={UsageGaugeIcon} />
+              <span>Usage</span>
+            </MenuItem>
+          )}
           {/* Saved publication can outlive Alto access. Only offer the online
               link when the account service confirms the page is available. */}
           {profile ? (
