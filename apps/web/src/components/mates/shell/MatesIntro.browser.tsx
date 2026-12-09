@@ -68,6 +68,17 @@ describe("MatesIntro", () => {
     await expect.element(page.getByRole("dialog", { name: TITLE })).not.toBeInTheDocument();
   });
 
+  it("waits for a mate editor that is already open, then shows", async () => {
+    loadMates(["main"]);
+    useMateEditor.getState().openCreate();
+    await render(<MatesIntro />);
+    await expect.element(page.getByRole("dialog", { name: TITLE })).not.toBeInTheDocument();
+    expect(seen()).toBeNull();
+
+    useMateEditor.getState().close();
+    await expect.element(page.getByRole("dialog", { name: TITLE })).toBeVisible();
+  });
+
   it("never opens for a user who already made mates", async () => {
     loadMates(["main", "mate"]);
     await render(<MatesIntro />);

@@ -57,7 +57,8 @@ export function MatesIntro() {
     INITIAL_STORAGE,
     StorageSchema,
   );
-  const state = matesIntroState({ status, mates, seen: storage.seen });
+  const editorOpen = useMateEditor((store) => store.open);
+  const state = matesIntroState({ status, mates, seen: storage.seen, editorOpen });
 
   useEffect(() => {
     if (state === "acknowledge") setStorage({ seen: true });

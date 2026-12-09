@@ -378,11 +378,12 @@
     transform: scale(1, 0.99);
   }
 }
+/* As specific as the mood rules above (and after them), so it wins over every mood. */
 @media (prefers-reduced-motion: reduce) {
-  .hb-mate--alive .hb-mate__body,
-  .hb-mate--alive .hb-mate__bob,
-  .hb-mate--alive .hb-mate__eyes,
-  .hb-mate--alive .hb-mate__eye {
+  .hb-mate--alive[data-mood] .hb-mate__body,
+  .hb-mate--alive[data-mood] .hb-mate__bob,
+  .hb-mate--alive[data-mood] .hb-mate__eyes,
+  .hb-mate--alive[data-mood] .hb-mate__eye {
     animation: none;
   }
 }
