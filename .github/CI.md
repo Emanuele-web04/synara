@@ -1113,8 +1113,8 @@ key.
 ### macOS icon catalog
 
 The release compiled `assets/{prod,beta}/Synara.icon` on a `macos-26` runner for
-every tag. The default-branch producer now compiles both sources (Stable and
-Remote share production) on `macos-26` with Xcode 26.3, saves the exact key to
+every tag. The default-branch producer now compiles the production source (Stable
+and Remote share it; the retired Beta source was removed) on `macos-26` with Xcode 26.3, saves the exact key to
 the Actions cache and retains the catalog for 30 days as an artifact.
 `scripts/mac-icon-catalog.ts` owns the key, the compile and the verification for
 both the producer and the release, so a cached and a freshly compiled catalog

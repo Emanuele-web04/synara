@@ -61,7 +61,6 @@ describe("ProductAnalyticsAnnouncement", () => {
     useOnboardingDialogStore.setState({
       isOpen: false,
       startupGateSettled: true,
-      betaWelcomePending: false,
     });
     useAnnouncementSheetSlotStore.setState(useAnnouncementSheetSlotStore.getInitialState(), true);
   });

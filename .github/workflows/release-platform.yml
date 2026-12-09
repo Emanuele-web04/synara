@@ -371,7 +371,7 @@ jobs:
             --platform "${{ inputs.platform }}" \
             --arch "${{ inputs.arch }}" \
             --version "${{ inputs.version }}" \
-            --executable-name "${{ inputs.desktop_flavor == 'remote' && 'synara-remote' || inputs.desktop_flavor == 'beta' && 'synara-beta' || 'synara' }}"
+            --executable-name "${{ inputs.desktop_flavor == 'remote' && 'synara-remote' || 'synara' }}"
 
       - name: Upload qualified artifacts
         uses: actions/upload-artifact@v7
@@ -502,7 +502,7 @@ jobs:
             --platform "${{ inputs.platform }}" \
             --arch "${{ inputs.arch }}" \
             --version "${{ inputs.version }}" \
-            --executable-name "${{ inputs.desktop_flavor == 'remote' && 'synara-remote' || inputs.desktop_flavor == 'beta' && 'synara-beta' || 'synara' }}"
+            --executable-name "${{ inputs.desktop_flavor == 'remote' && 'synara-remote' || 'synara' }}"
 
       # A packaging-only rerun can replace the artifact without rerunning this
       # job. The publisher can use only the immutable ID smoked here.

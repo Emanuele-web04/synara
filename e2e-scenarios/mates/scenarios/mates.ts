@@ -78,7 +78,7 @@ export interface Mates {
 
 /**
  * The fixture for a run whose app keeps its state under `paths` (see paths.ts): the default run,
- * or another flavor's run (`BETA`, `OLD_HOST`).
+ * or another flavor's run (`CANARY`, `OLD_HOST`).
  */
 export const makeMatesTest = (paths: ReturnType<typeof runPaths>) => {
   const { DEMO_REPO, STATE_DIR, WORKTREES_DIR } = paths;

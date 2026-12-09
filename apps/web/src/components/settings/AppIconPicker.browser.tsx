@@ -69,28 +69,18 @@ it("clears the loading state without leaking a rejected apply", async () => {
   }
 });
 
-it("applies the separate Beta choice without exposing it on Stable", async () => {
-  vi.mocked(desktopFlavorFromProtocol).mockReturnValue("production");
+it("offers only the default, icon and dark choices on macOS", async () => {
   const onValueChange = vi.fn();
-  const stable = await render(
+  const mounted = await render(
     <AppIconPicker platform="MacIntel" value="default" onValueChange={onValueChange} />,
   );
-  await expect.element(stable.getByRole("button", { name: "Beta icon" })).not.toBeInTheDocument();
-  await stable.unmount();
-  vi.mocked(desktopFlavorFromProtocol).mockReturnValue("beta");
-  try {
-    const beta = await render(
-      <AppIconPicker platform="MacIntel" value="default" onValueChange={onValueChange} />,
-    );
-    const betaButton = beta.getByRole("button", { name: "Beta icon" });
-    await expect.element(betaButton).toBeVisible();
-    await expect.element(beta.getByRole("button", { name: "Light icon" })).toBeVisible();
-    await expect.element(beta.getByRole("button", { name: "Dark icon" })).toBeVisible();
-    await betaButton.click();
-    expect(onValueChange).toHaveBeenCalledExactlyOnceWith("beta");
-  } finally {
-    vi.mocked(desktopFlavorFromProtocol).mockReturnValue("production");
-  }
+  await expect.element(mounted.getByRole("button", { name: "Light icon" })).toBeVisible();
+  await expect.element(mounted.getByRole("button", { name: "Icon", exact: true })).toBeVisible();
+  const darkButton = mounted.getByRole("button", { name: "Dark icon" });
+  await expect.element(darkButton).toBeVisible();
+  await expect.element(mounted.getByRole("button", { name: "Beta icon" })).not.toBeInTheDocument();
+  await darkButton.click();
+  expect(onValueChange).toHaveBeenCalledExactlyOnceWith("dark");
 });
 
 it("restores the Stable macOS icon through the global settings reset", async () => {

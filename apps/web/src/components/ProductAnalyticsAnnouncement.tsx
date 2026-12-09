@@ -6,9 +6,9 @@
 //
 // Shown only while this installation is actually sharing. An installation first seen with
 // sharing off is acknowledged silently: that user already chose in Settings, and turning
-// sharing back on there must not pop this sheet over the page. Remote and Beta are skipped: Remote also sends technical diagnostics under the
-// same switch, and Beta welcomes users with its own diagnostics disclosure. The sheet
-// waits for first-run onboarding and for the team sharing consent, which opens outside
+// sharing back on there must not pop this sheet over the page. Remote also sends technical
+// diagnostics under the same switch and uses its own disclosure. The sheet waits for
+// first-run onboarding and for the team sharing consent, which opens outside
 // the announcement slot; then it takes the shared slot.
 
 import { useQuery } from "@tanstack/react-query";
@@ -16,7 +16,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { Schema } from "effect";
 import { useEffect, type ReactNode } from "react";
 
-import { IS_BETA_DESKTOP, IS_REMOTE_DESKTOP } from "~/branding";
+import { IS_REMOTE_DESKTOP } from "~/branding";
 import { useAccount } from "~/hooks/useAccount";
 import { shouldPromptForDiscoverability } from "~/lib/hosts/enrollment";
 import { remoteHostEnrollmentQueryOptions } from "~/lib/hosts/queries";
@@ -73,7 +73,7 @@ export function ProductAnalyticsAnnouncement() {
     StorageSchema,
   );
   const bridge = productAnalyticsBridge();
-  const unseen = !!bridge && !IS_REMOTE_DESKTOP && !IS_BETA_DESKTOP && !storage.acknowledged;
+  const unseen = !!bridge && !IS_REMOTE_DESKTOP && !storage.acknowledged;
   const consent = useQuery({
     ...productAnalyticsConsentQueryOptions(bridge),
     enabled: unseen,

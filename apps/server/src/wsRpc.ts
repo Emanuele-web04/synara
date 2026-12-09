@@ -1663,8 +1663,8 @@ const makeWsRpcHandlersLayer = () =>
         });
       const whenTasksEnabled = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         tasksEnabled ? effect : Effect.fail(tasksUnavailableError());
-      // Beta only, like the gateway tool that publishes them: a Stable server
-      // serves no visual documents even if one is somehow on disk.
+      // Gated like the gateway tool that publishes them: a server with the
+      // feature off serves no visual documents even if one is somehow on disk.
       const inlineVisualsEnabled = isServerBetaFeatureEnabled(INLINE_VISUALS_BETA_FEATURE);
 
       const toProjectProvisionRpcError = (cause: unknown) =>

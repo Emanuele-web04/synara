@@ -194,7 +194,7 @@ const SYNARA_GATEWAY_OWNED_TOOL_NAMES = [
   "synara_create_todo",
   "synara_list_todos",
   "synara_update_todo",
-  // Inline visuals (inlineVisualTools.ts; available in Stable and Beta)
+  // Inline visuals (inlineVisualTools.ts; available in all builds)
   "synara_show_visual",
   // Canvas (canvasLibraryTools.ts; Stable and Beta with Synara Pro)
   "synara_canvas_guide",

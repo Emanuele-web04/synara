@@ -46,10 +46,11 @@ import {
   APP_SNAP_SHORTCUT_MODIFIERS,
   DEFAULT_APP_SNAP_SHORTCUT,
 } from "@synara/shared/appSnapShortcut";
-import type { SynaraDesktopFlavor } from "@synara/shared/desktopIdentity";
 import { codexAccountInstanceId } from "@synara/shared/providerInstances";
 import { useLocalStorage } from "./hooks/useLocalStorage";
-import { isMacPlatform } from "./lib/utils";
+import { getNavigatorPlatform, isMacPlatform } from "./lib/utils";
+import { desktopFlavorFromProtocol } from "@synara/shared/betaFeatures";
+import type { SynaraDesktopFlavor } from "@synara/shared/desktopIdentity";
 import { APP_SETTINGS_STORAGE_KEY } from "./appSettingsStorage";
 import { EnvMode } from "./components/BranchToolbar.logic";
 import { normalizeCursorModelVariantBaseId } from "./cursorModelVariants";
@@ -378,6 +379,28 @@ const PersistedHiddenModels = Schema.Array(
   ),
 );
 
+/** App icons this renderer offers; every build starts on "default". */
+export type RendererDesktopAppIcon = Exclude<DesktopAppIcon, "beta">;
+
+/**
+ * The retired Synara Beta app had its own "beta" icon. Settings saved there, or a
+ * native shell still reporting it, resolve to the default icon so "beta" is never
+ * sent back to the desktop.
+ */
+export function toRendererDesktopAppIcon(icon: DesktopAppIcon): RendererDesktopAppIcon {
+  return icon === "beta" ? "default" : icon;
+}
+
+const PersistedDesktopAppIcon = DesktopAppIcon.pipe(
+  Schema.decodeTo(
+    Schema.Literals(["default", "icon", "dark"]),
+    SchemaTransformation.transform<RendererDesktopAppIcon, DesktopAppIcon>({
+      decode: toRendererDesktopAppIcon,
+      encode: (icon) => icon,
+    }),
+  ),
+);
+
 export const AppSettingsSchema = Schema.Struct({
   claudeBinaryPath: Schema.String.check(Schema.isMaxLength(4096)).pipe(withDefaults(() => "")),
   claudeEnableArtifacts: Schema.Boolean.pipe(withDefaults(() => false)),
@@ -573,7 +596,7 @@ export const AppSettingsSchema = Schema.Struct({
   turnIdleTimeout: TurnIdleTimeout.pipe(withDefaults(() => "default" as const)),
   lowerProviderProcessPriority: Schema.Boolean.pipe(withDefaults(() => true)),
   enableNativeFontSmoothing: Schema.Boolean.pipe(withDefaults(getDefaultNativeFontSmoothing)),
-  desktopAppIcon: DesktopAppIcon.pipe(withDefaults(() => "default" as const)),
+  desktopAppIcon: PersistedDesktopAppIcon.pipe(withDefaults(() => "default" as const)),
   // Local desktop preference: frameless custom title bar on Windows/Linux.
   // Electron `frame` is fixed at window creation, so the desktop main process also
   // persists this value and a relaunch is required for the live window to match.
@@ -669,18 +692,10 @@ export const AppSettingsSchema = Schema.Struct({
 });
 export type AppSettings = typeof AppSettingsSchema.Type;
 
-/**
- * First-launch icon default per desktop flavor and platform. The schema keeps
- * "default" so persisted renderer state stays stable; the native side owns
- * first-launch defaulting via getAppIcon, and the Appearance reset uses this
- * for its target. Stable macOS starts on the dark icon; other platforms have
- * no dark artwork and keep "default".
- */
 export function defaultDesktopAppIconForFlavor(
   flavor: SynaraDesktopFlavor | "unknown",
   platform: string,
-): DesktopAppIcon {
-  if (flavor === "beta") return "beta";
+): RendererDesktopAppIcon {
   return flavor === "production" && isMacPlatform(platform) ? "dark" : "default";
 }
 
@@ -2858,6 +2873,13 @@ function getResolvedDefaultAppSettings(): AppSettings {
   resolvedDefaultAppSettings ??= normalizeAppSettings({
     ...DEFAULT_APP_SETTINGS,
     ...serverSettingsToAppSettings(DEFAULT_SERVER_SETTINGS_VIEW),
+    desktopAppIcon: defaultDesktopAppIconForFlavor(
+      desktopFlavorFromProtocol(
+        typeof window === "undefined" ? undefined : window.location.protocol,
+        import.meta.env.DEV,
+      ),
+      getNavigatorPlatform(),
+    ),
   });
   return resolvedDefaultAppSettings;
 }
@@ -3092,13 +3114,13 @@ export function useAppSettings() {
     void updateSettingsAndWait(patch);
   };
 
-  const resetSettings = async (desktopAppIcon: DesktopAppIcon): Promise<void> => {
+  const resetSettings = async (): Promise<void> => {
     // "Restore defaults" resets preferences, not lifecycle markers: clearing the
     // onboarding completion timestamp would replay the first-run tour on the next launch.
     const { onboardingCompletedAt: _keepOnboardingCompletedAt, ...resettableDefaults } = defaults;
     setSettings((prev) => ({
       ...DEFAULT_APP_SETTINGS,
-      desktopAppIcon,
+      desktopAppIcon: resettableDefaults.desktopAppIcon,
       onboardingCompletedAt: prev.onboardingCompletedAt,
     }));
     await enqueueServerSettingsMutation(async () => {

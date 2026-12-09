@@ -11,7 +11,7 @@ npx e2e run scenarios/delegation-direct.e2e.ts --headed
 npx e2e run --config e2e.stable.config.ts   # the Stable gate, separate (about 1 minute)
 npx e2e run --config e2e.cli.config.ts --output .e2e/cli   # a server with no desktop flavor (about 10 s)
 npx e2e run --config e2e.stable-alto.config.ts --output .e2e/stable-alto   # about 1 minute
-npx e2e run --config e2e.beta.config.ts --output .e2e/beta
+npx e2e run --config e2e.canary.config.ts --output .e2e/canary
 npx e2e run --config e2e.old-host.config.ts --output .e2e/old-host
 ```
 
@@ -60,7 +60,7 @@ default run.
 | Config                      | Starts                            | Scenarios      | Covers                                                                                                                                                   |
 | --------------------------- | --------------------------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `e2e.stable-alto.config.ts` | `start-app.ts --stable --alto-ui` | `stable-alto/` | Paywall signed out and on Free, View Alto plans, checkout and Refresh unlocking Mates, cancellation, sign-out, a confirmed plan staying unlocked offline |
-| `e2e.beta.config.ts`        | `start-app.ts --beta`             | `beta/`        | Beta out of the box: no account, no billing                                                                                                              |
+| `e2e.canary.config.ts`      | `start-app.ts --canary`           | `canary/`      | Canary out of the box: no account, no billing                                                                                                            |
 | `e2e.old-host.config.ts`    | `start-app.ts --old-host`         | `old-host/`    | A host built before Mates (cross-version remote host)                                                                                                    |
 
 - `--alto-ui` turns on the sandbox billing UI and puts `fake-account-switch.ts` in front of the fake

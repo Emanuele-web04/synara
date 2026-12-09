@@ -25,7 +25,6 @@ beforeEach(() => {
   useOnboardingDialogStore.setState({
     startupGateSettled: true,
     isOpen: false,
-    betaWelcomePending: false,
   });
   vi.clearAllMocks();
   api.getInfo.mockImplementation(defaultInfo);

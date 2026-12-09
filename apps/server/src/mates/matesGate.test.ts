@@ -67,7 +67,7 @@ describe("matesGate on the shared Pro decision", () => {
     registerProEntitlement(undefined);
   });
 
-  it.each(["beta", "canary", "development"])(
+  it.each(["canary", "development"])(
     "leaves Mates and chat recaps free on the %s flavor",
     (flavor) => {
       state.flavor = flavor;
@@ -75,10 +75,13 @@ describe("matesGate on the shared Pro decision", () => {
     },
   );
 
-  it.each(["production", "unknown", "remote"])("requires Alto on the %s flavor", (flavor) => {
-    state.flavor = flavor;
-    expect(requiresServerAlto()).toBe(true);
-  });
+  it.each(["production", "unknown", "remote", "beta"])(
+    "requires Alto on the %s flavor",
+    (flavor) => {
+      state.flavor = flavor;
+      expect(requiresServerAlto()).toBe(true);
+    },
+  );
 
   it("answers no while no monitor is registered", async () => {
     expect(await checkServerAltoAccess()).toBe(false);

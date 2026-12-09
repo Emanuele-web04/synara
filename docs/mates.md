@@ -4,7 +4,7 @@ Mates are a layer above every chat. You talk to **SynMate**, the main mate; it h
 starts **tasks** in their own worktree, and when the work is done you get one short recap.
 
 > **Synara Alto.** Mates need a Synara Alto (Pro) subscription in Synara Stable and when Synara
-> runs from the command line; it is free in Synara Beta. It runs next to [Hubs](hubs.md); mates are
+> runs from the command line. Mates carry a Beta label in Synara. They run next to [Hubs](hubs.md) and are
 > listed here, not in the Hubs sidebar section. Without Alto you can still stop mates that are
 > running, and work that was already running still settles; its report reaches the mate that asked
 > once Alto is back. If Synara can't reach your account for a moment, Mates keep working for up
@@ -107,8 +107,8 @@ CI test steps removed) are always shown. A mate never merges: only your press do
 
 ## On the iPhone
 
-Synara for iPhone shows a **Mate** tab next to **Threads** when the connected Mac runs Synara Beta,
-with the same mates, chats, cards and Merge.
+On an iPhone build that supports Mates, the **Mate** tab uses the capability reported by the
+connected host and follows that host’s Alto requirement.
 
 ## Mascot artwork
 

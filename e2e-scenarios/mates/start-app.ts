@@ -1,6 +1,6 @@
 // Starts an isolated Synara (server + web dev server) for SynMate scenarios.
 //
-//   node start-app.ts <webPort> [--stable [--alto-ui] | --cli | --beta | --old-host]
+//   node start-app.ts <webPort> [--stable [--alto-ui] | --cli | --canary | --old-host]
 //
 // Everything lives under `.scenario/`, recreated on every start: a scratch HOME (mate folders go to
 // ~/Documents/Synara/Groups), SYNARA_HOME, a disposable git repo that becomes the first project, and
@@ -14,7 +14,7 @@
 // `<state>/account.json`. With `--stable --alto-ui`, the web app shows the (sandbox) billing UI and
 // the Account API sits behind fake-account-switch.ts, which adds checkout links and a network switch.
 //
-// `--beta` starts the Beta desktop flavor (`BETA`), with no account at all.
+// `--canary` starts the Canary desktop flavor (`CANARY`), with no account at all.
 //
 // `--old-host` (`OLD_HOST`, Dev flavor) puts old-host-proxy.ts between the web app and the server: the
 // server never learns a `mates.*` method name, so it answers them as a host built before SynMate does.
@@ -29,14 +29,14 @@ import { fileURLToPath } from "node:url";
 
 import { startFakeAccount } from "./fake-account.ts";
 import { startAccountSwitch } from "./fake-account-switch.ts";
-import { BETA, CLI, OLD_HOST, RUN_DIR, STABLE, runPaths } from "./paths.ts";
+import { CANARY, CLI, OLD_HOST, RUN_DIR, STABLE, runPaths } from "./paths.ts";
 
 const HERE = nodePath.dirname(fileURLToPath(import.meta.url));
 const REPO = nodePath.resolve(HERE, "../..");
 const FAKE_GROK = nodePath.join(HERE, "fake-agent/bin/grok");
 const FAKE_GH_BIN = nodePath.join(HERE, "fake-gh/bin");
 const OLD_HOST_PROXY = nodePath.join(HERE, "old-host-proxy.ts");
-const BETA_BUNDLE_ID = "com.emanueledipietro.synara.beta";
+const CANARY_BUNDLE_ID = "com.emanueledipietro.synara.canary";
 const LOOPBACK = "127.0.0.1";
 
 const GIT_ENV = {
@@ -64,15 +64,15 @@ const write = (file: string, contents: string) => {
 const STABLE_MODE = process.argv.includes("--stable");
 const CLI_MODE = !STABLE_MODE && process.argv.includes("--cli");
 const ALTO_UI = STABLE_MODE && process.argv.includes("--alto-ui");
-const BETA_MODE = !STABLE_MODE && !CLI_MODE && process.argv.includes("--beta");
+const CANARY_MODE = !STABLE_MODE && !CLI_MODE && process.argv.includes("--canary");
 const OLD_HOST_MODE =
-  !STABLE_MODE && !CLI_MODE && !BETA_MODE && process.argv.includes("--old-host");
+  !STABLE_MODE && !CLI_MODE && !CANARY_MODE && process.argv.includes("--old-host");
 const PATHS = STABLE_MODE
   ? STABLE
   : CLI_MODE
     ? CLI
-    : BETA_MODE
-      ? BETA
+    : CANARY_MODE
+      ? CANARY
       : OLD_HOST_MODE
         ? OLD_HOST
         : runPaths(RUN_DIR);
@@ -82,8 +82,8 @@ const BUNDLE_ID = STABLE_MODE
   ? "com.emanueledipietro.synara"
   : CLI_MODE
     ? null
-    : BETA_MODE
-      ? BETA_BUNDLE_ID
+    : CANARY_MODE
+      ? CANARY_BUNDLE_ID
       : "com.emanueledipietro.synara.dev";
 
 function prepare() {

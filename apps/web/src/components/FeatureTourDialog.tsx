@@ -50,7 +50,7 @@ export function FeatureTourDialog() {
     select: (config) => config.worktreesDir,
   }).data;
   const startupBlocking = useOnboardingDialogStore(
-    (state) => !state.startupGateSettled || state.isOpen || state.betaWelcomePending,
+    (state) => !state.startupGateSettled || state.isOpen,
   );
   const importing = useProjectImportDialogStore((state) => state.isOpen);
   const owner = useAnnouncementSheetSlotStore((state) => state.owner);

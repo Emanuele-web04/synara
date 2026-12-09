@@ -505,7 +505,7 @@ renewal fault does not fail unrelated requests on the connection.
 
 ### Private saved Inbox recaps
 
-Signed-in computers in Stable, Beta and Remote save snapshots automatically with
+Signed-in computers in Stable and Remote save snapshots automatically with
 `POST /api/v1/inbox/recaps/sync`. **Save privately** sends an immediate
 `PUT /api/v1/inbox/recaps`. Both accept `{ sourceHostId, day, timezone, recap }`, where
 `recap` is `StatsGetRecapResult` and the window runs from 04:00 on `day` to the

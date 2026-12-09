@@ -1,6 +1,6 @@
 // FILE: matesGate.ts
 // Purpose: The server's authoritative gate for Mates and Inbox chat recaps. Every host requires
-//          Synara Alto (Pro) except the Beta, Canary and Dev desktop flavors, which name
+//          Synara Alto (Pro) except the Canary and Dev desktop flavors, which name
 //          themselves explicitly. A host with no desktop flavor (the npx CLI, a headless server)
 //          or any other flavor requires Alto. Alto is the shared Synara Pro decision
 //          (proEntitlement.ts, the one the design canvas reads): a confirmed subscription stays
@@ -33,7 +33,7 @@ export const isServerMatesEnabled = (): boolean =>
  * Alto: a host opts out only by naming one of these (the dev runner and the scenario harness use
  * the Dev flavor), never by leaving the flavor unset.
  */
-const ALTO_FREE_FLAVORS: ReadonlySet<string> = new Set(["beta", "canary", "development"]);
+const ALTO_FREE_FLAVORS: ReadonlySet<string> = new Set(["canary", "development"]);
 
 /** Whether this host enforces Synara Alto (Pro) server-side; fails closed for unknown hosts. */
 export const requiresServerAlto = (): boolean => !ALTO_FREE_FLAVORS.has(SERVER_DESKTOP_FLAVOR);

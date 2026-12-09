@@ -1,11 +1,11 @@
-// Synara Beta out of the box: no account and no billing, and SynMate just works. The host runs as
-// the Beta desktop flavor (`start-app.ts --beta`), so this is the build the Beta channel ships.
-import { BETA } from "../paths.ts";
+// Synara Canary out of the box: no account and no billing, and SynMate just works. The host runs as
+// the Canary desktop flavor (`start-app.ts --canary`).
+import { CANARY } from "../paths.ts";
 import { expect, makeMatesTest } from "../scenarios/mates.ts";
 
-const test = makeMatesTest(BETA);
+const test = makeMatesTest(CANARY);
 
-test("Beta runs SynMate signed out: no Alto gate, a mate answers and a hand-off reports back", async ({
+test("Canary runs SynMate signed out: no Alto gate, a mate answers and a hand-off reports back", async ({
   mates,
   browser,
   screen,
@@ -44,7 +44,7 @@ test("Beta runs SynMate signed out: no Alto gate, a mate answers and a hand-off 
   await mates.send("BETA-1 please");
   await expect(screen.getByText("Recap: BETA-1 done.").last()).toBeVisible({ timeout: 120_000 });
   await expect(browser.locator(".report-reply").filter({ hasText: helper.name })).toHaveCount(1);
-  await app.screenshot("beta-signed-out");
+  await app.screenshot("canary-signed-out");
 
   // All of it ran with no account at all.
   expect((await mates.rpc<{ state: string }>("account.status")).state).toBe("signed-out");

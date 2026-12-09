@@ -6,7 +6,6 @@ import {
   isBetaFeatureEnabled,
 } from "./betaFeatures";
 import {
-  SYNARA_BETA_BUNDLE_ID,
   SYNARA_CANARY_BUNDLE_ID,
   SYNARA_CUA_BUNDLE_ID,
   SYNARA_DEVELOPMENT_BUNDLE_ID,
@@ -22,7 +21,7 @@ describe("isBetaFeatureEnabled", () => {
       "development",
       "canary",
       "cua",
-      "beta",
+      "remote",
       "unknown",
       "production",
     ] as const) {
@@ -37,12 +36,15 @@ describe("desktopFlavorFromBundleId", () => {
     expect(desktopFlavorFromBundleId(SYNARA_DEVELOPMENT_BUNDLE_ID)).toBe("development");
     expect(desktopFlavorFromBundleId(SYNARA_CANARY_BUNDLE_ID)).toBe("canary");
     expect(desktopFlavorFromBundleId(SYNARA_CUA_BUNDLE_ID)).toBe("cua");
-    expect(desktopFlavorFromBundleId(SYNARA_BETA_BUNDLE_ID)).toBe("beta");
     expect(desktopFlavorFromBundleId(SYNARA_REMOTE_BUNDLE_ID)).toBe("remote");
   });
 
   it("trims surrounding whitespace", () => {
-    expect(desktopFlavorFromBundleId(` ${SYNARA_BETA_BUNDLE_ID} `)).toBe("beta");
+    expect(desktopFlavorFromBundleId(` ${SYNARA_REMOTE_BUNDLE_ID} `)).toBe("remote");
+  });
+
+  it("no longer recognizes the retired Beta bundle id", () => {
+    expect(desktopFlavorFromBundleId("com.emanueledipietro.synara.beta")).toBe("unknown");
   });
 
   it("returns unknown for blank or unrecognized ids", () => {
@@ -55,7 +57,6 @@ describe("desktopFlavorFromBundleId", () => {
 
 describe("desktopFlavorFromProtocol", () => {
   it("maps each desktop scheme", () => {
-    expect(desktopFlavorFromProtocol("synara-beta:", false)).toBe("beta");
     expect(desktopFlavorFromProtocol("synara-remote:", false)).toBe("remote");
     expect(desktopFlavorFromProtocol("synara-canary:", false)).toBe("canary");
     expect(desktopFlavorFromProtocol("synara-cua:", false)).toBe("cua");

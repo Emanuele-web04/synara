@@ -21,7 +21,6 @@ import { getNavigatorPlatform, isMacPlatform } from "~/lib/utils";
 import { ensureNativeApi, readNativeApi } from "~/nativeApi";
 import { sameProviderOrder } from "~/providerOrdering";
 import { useCustomTitleBarPreference } from "./useCustomTitleBarPreference";
-import { useDefaultDesktopAppIcon } from "./useDefaultDesktopAppIcon";
 import { useLocalStorage } from "./useLocalStorage";
 import { useTheme } from "./useTheme";
 
@@ -34,12 +33,11 @@ export function useSettingsRestoreDefaults({
   settings: AppSettings;
   defaults: AppSettings;
   updateSettings: (patch: Partial<AppSettings>) => void;
-  resetSettings: (desktopAppIcon: AppSettings["desktopAppIcon"]) => Promise<void>;
+  resetSettings: () => Promise<void>;
 }) {
   const { t } = useTranslation();
   const { isDefaultThemePack, resetAllThemes, theme, setTheme, systemUiFont } = useTheme();
   const customTitleBar = useCustomTitleBarPreference({ settings, defaults, updateSettings });
-  const defaultDesktopAppIcon = useDefaultDesktopAppIcon();
   const shouldShowFontSmoothing = isMacPlatform(getNavigatorPlatform());
   const [defaultDiffRenderMode, setDefaultDiffRenderMode] = useLocalStorage(
     DIFF_RENDER_MODE_STORAGE_KEY,
@@ -108,7 +106,7 @@ export function useSettingsRestoreDefaults({
       : []),
     ...(settings.uiDensity !== defaults.uiDensity ? ["settings:changed_uiDensity"] : []),
     ...(settings.chatWidth !== defaults.chatWidth ? ["settings:chatWidth"] : []),
-    ...(settings.desktopAppIcon !== defaultDesktopAppIcon ? ["settings:appIcon"] : []),
+    ...(settings.desktopAppIcon !== defaults.desktopAppIcon ? ["settings:appIcon"] : []),
     ...(customTitleBar.preferenceDirty ? ["settings:customTitleBar"] : []),
     ...(customTitleBar.roundedCornersDirty ? ["settings:roundedWindowCorners"] : []),
     ...(settings.chatFontSizePx !== defaults.chatFontSizePx
@@ -283,7 +281,7 @@ export function useSettingsRestoreDefaults({
     setTheme("system");
     resetAllThemes();
     setDefaultDiffRenderMode(DEFAULT_DIFF_RENDER_MODE);
-    await resetSettings(defaultDesktopAppIcon);
+    await resetSettings();
     setResetEpoch((current) => current + 1);
   }
 

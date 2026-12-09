@@ -284,7 +284,7 @@ Synara uses that rotation instead of redeeming a stale one.
 
 ## Keep Synara responsive
 
-Settings → Agent providers → **Keep Synara responsive** is enabled by default in Stable and Beta.
+Settings → Agent providers → **Keep Synara responsive** is enabled by default.
 Synara gives newly launched local agent processes a moderate CPU scheduling priority:
 nice +5 on macOS/Linux and Below Normal on Windows. Their children normally inherit it,
 including tests, compilers, and browsers. Processes that explicitly change their own priority

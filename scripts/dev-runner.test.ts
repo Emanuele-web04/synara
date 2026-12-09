@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import {
-  SYNARA_BETA_BUNDLE_ID,
+  SYNARA_REMOTE_BUNDLE_ID,
   SYNARA_DEVELOPMENT_BUNDLE_ID,
 } from "@synara/shared/desktopIdentity";
 import { Effect } from "effect";
@@ -233,9 +233,9 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
         }
         const kept = yield* createDevRunnerEnv({
           ...defaults,
-          baseEnv: { SYNARA_DESKTOP_BUNDLE_ID: SYNARA_BETA_BUNDLE_ID },
+          baseEnv: { SYNARA_DESKTOP_BUNDLE_ID: SYNARA_REMOTE_BUNDLE_ID },
         });
-        assert.equal(kept.SYNARA_DESKTOP_BUNDLE_ID, SYNARA_BETA_BUNDLE_ID);
+        assert.equal(kept.SYNARA_DESKTOP_BUNDLE_ID, SYNARA_REMOTE_BUNDLE_ID);
         const desktop = yield* createDevRunnerEnv({ ...defaults, mode: "dev:desktop" });
         assert.equal(desktop.SYNARA_DESKTOP_BUNDLE_ID, undefined);
       }),

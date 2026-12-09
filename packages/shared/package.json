@@ -192,10 +192,6 @@
       "types": "./src/desktopIdentity.ts",
       "import": "./src/desktopIdentity.ts"
     },
-    "./betaChannel": {
-      "types": "./src/betaChannel.ts",
-      "import": "./src/betaChannel.ts"
-    },
     "./diagnosticsRedaction": {
       "types": "./src/diagnosticsRedaction.ts",
       "import": "./src/diagnosticsRedaction.ts"

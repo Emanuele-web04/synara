@@ -16,7 +16,7 @@ import { Button } from "./ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "./ui/dialog";
 
 let installation = "/first/worktrees";
-let flavor: "production" | "beta" = "production";
+let flavor: "production" | "canary" = "production";
 vi.mock("../lib/serverReactQuery", () => ({
   serverConfigQueryOptions: () => ({
     queryKey: ["server", "config", installation],
@@ -45,7 +45,6 @@ beforeEach(async () => {
   useOnboardingDialogStore.setState({
     isOpen: false,
     startupGateSettled: true,
-    betaWelcomePending: false,
   });
   useProjectImportDialogStore.setState({ isOpen: false });
   useAnnouncementSheetSlotStore.setState(useAnnouncementSheetSlotStore.getInitialState(), true);
@@ -151,8 +150,8 @@ function ExistingSetupFlow() {
   );
 }
 
-it("holds a replay until onboarding and other modal flows close on Beta", async () => {
-  flavor = "beta";
+it("holds a replay until onboarding and other modal flows close on Canary", async () => {
+  flavor = "canary";
   useOnboardingDialogStore.setState({ startupGateSettled: false });
   await show(<ExistingSetupFlow />);
   useFeatureTourStore.getState().open();
