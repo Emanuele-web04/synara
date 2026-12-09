@@ -3518,12 +3518,15 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
     // exactly the branch's cumulative diff, independent of what happened afterwards. One log
     // scan per base tip is shared by every branch and cached.
     const BRANCH_MERGE_PATCH_ID_COMMIT_LIMIT = 512;
+    // A window that exceeds the byte cap is retried once at this depth before the hint is
+    // left unproven for that base.
+    const BRANCH_MERGE_PATCH_ID_RETRY_COMMIT_LIMIT = 128;
     const BRANCH_MERGE_PATCH_ID_MAX_LOG_BYTES = 64 * 1024 * 1024;
     const BRANCH_MERGE_PATCH_ID_MAX_DIFF_BYTES = 16 * 1024 * 1024;
     const BRANCH_MERGE_PATCH_ID_BRANCH_LIMIT = 24;
     const BRANCH_MERGE_PATCH_ID_BUDGET_MS = 1_500;
-    /** Base tip sha -> patch id -> the commit that carries it. */
-    const branchMergePatchIdCache = new Map<string, ReadonlyMap<string, string>>();
+    /** Base tip sha -> patch id -> the commit that carries it, or null when the scan gave up. */
+    const branchMergePatchIdCache = new Map<string, ReadonlyMap<string, string> | null>();
 
     const readBranchMergeStates = (
       cwd: string,
@@ -3584,44 +3587,73 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             if (tip.length === 0) return null;
             const cached = branchMergePatchIdCache.get(tip);
             if (cached !== undefined) return cached;
-            const log = yield* executeGit(
-              "GitCore.listBranches.patchIdLog",
-              cwd,
-              [
-                "log",
-                "-p",
-                "--first-parent",
-                "--no-color",
-                "--format=commit %H",
-                `--max-count=${BRANCH_MERGE_PATCH_ID_COMMIT_LIMIT}`,
-                baseRef,
-              ],
-              {
-                timeoutMs: 10_000,
-                allowNonZeroExit: true,
-                maxOutputBytes: BRANCH_MERGE_PATCH_ID_MAX_LOG_BYTES,
-                outputMode: "truncate",
-              },
-            ).pipe(Effect.catch(() => Effect.succeed(null)));
-            if (log === null || log.code !== 0 || log.stdoutTruncated === true) return null;
-            const filtered = yield* executeGit(
-              "GitCore.listBranches.patchIdFilter",
-              cwd,
-              ["patch-id", "--stable"],
-              {
-                timeoutMs: 5_000,
-                allowNonZeroExit: true,
-                maxOutputBytes: 8 * 1024 * 1024,
-                stdin: log.stdout,
-              },
-            ).pipe(Effect.catch(() => Effect.succeed(null)));
-            if (filtered === null || filtered.code !== 0) return null;
-            const byPatchId = new Map<string, string>();
-            for (const line of filtered.stdout.split("\n")) {
-              const [patchId, sha] = line.trim().split(/\s+/);
-              if (!patchId || !sha || /^0+$/.test(sha) || byPatchId.has(patchId)) continue;
-              byPatchId.set(patchId, sha);
+
+            /** One log scan: the patch ids of the first `commitLimit` first-parent commits. */
+            const scanBase = (
+              commitLimit: number,
+            ): Effect.Effect<
+              | { readonly kind: "ok"; readonly byPatchId: Map<string, string> }
+              | { readonly kind: "truncated" | "failed" }
+            > =>
+              Effect.gen(function* () {
+                const log = yield* executeGit(
+                  "GitCore.listBranches.patchIdLog",
+                  cwd,
+                  [
+                    "log",
+                    "-p",
+                    "--first-parent",
+                    "--no-color",
+                    "--format=commit %H",
+                    `--max-count=${commitLimit}`,
+                    baseRef,
+                  ],
+                  {
+                    timeoutMs: 10_000,
+                    allowNonZeroExit: true,
+                    maxOutputBytes: BRANCH_MERGE_PATCH_ID_MAX_LOG_BYTES,
+                    outputMode: "truncate",
+                  },
+                ).pipe(Effect.catch(() => Effect.succeed(null)));
+                if (log === null || log.code !== 0) return { kind: "failed" };
+                if (log.stdoutTruncated === true) return { kind: "truncated" };
+                const filtered = yield* executeGit(
+                  "GitCore.listBranches.patchIdFilter",
+                  cwd,
+                  ["patch-id", "--stable"],
+                  {
+                    timeoutMs: 5_000,
+                    allowNonZeroExit: true,
+                    maxOutputBytes: 8 * 1024 * 1024,
+                    stdin: log.stdout,
+                  },
+                ).pipe(Effect.catch(() => Effect.succeed(null)));
+                if (filtered === null || filtered.code !== 0) return { kind: "failed" };
+                const byPatchId = new Map<string, string>();
+                for (const line of filtered.stdout.split("\n")) {
+                  const [patchId, sha] = line.trim().split(/\s+/);
+                  if (!patchId || !sha || /^0+$/.test(sha) || byPatchId.has(patchId)) continue;
+                  byPatchId.set(patchId, sha);
+                }
+                return { kind: "ok", byPatchId };
+              });
+
+            // A window that does not fit the byte cap is retried once with a shorter one
+            // before giving up: the newest commits are what a squash merge lands on, and a
+            // smaller window still proves those.
+            const first = yield* scanBase(BRANCH_MERGE_PATCH_ID_COMMIT_LIMIT);
+            const scanned =
+              first.kind === "truncated"
+                ? yield* scanBase(BRANCH_MERGE_PATCH_ID_RETRY_COMMIT_LIMIT)
+                : first;
+            if (scanned.kind !== "ok") {
+              // Truncation is deterministic for this tip, so cache the miss: re-scanning on
+              // every pane open costs seconds and never finds the commit anyway. A command
+              // failure can be transient and is left uncached.
+              if (scanned.kind === "truncated") branchMergePatchIdCache.set(tip, null);
+              return null;
             }
+            const byPatchId = scanned.byPatchId;
             if (branchMergePatchIdCache.size >= 4) {
               const oldest = branchMergePatchIdCache.keys().next().value;
               if (oldest !== undefined) branchMergePatchIdCache.delete(oldest);
