@@ -5,12 +5,20 @@ import { useStore } from "../store";
 import type { ThreadShell } from "../types";
 
 const dispatchCommand = vi.fn();
+const listRecaps = vi.fn();
 let connected = true;
 vi.mock("../nativeApi", () => ({
-  readNativeApi: () => (connected ? { orchestration: { dispatchCommand } } : undefined),
+  readNativeApi: () =>
+    connected
+      ? {
+          orchestration: { dispatchCommand },
+          inboxRecaps: { list: listRecaps, onEvent: () => () => undefined },
+        }
+      : undefined,
 }));
 
-const { replyToChat } = await import("./chatRecapsStore");
+const { inboxChatOpens, replyToChat, startChatRecapsLiveSync, useChatRecapsStore } =
+  await import("./chatRecapsStore");
 
 const THREAD = ThreadId.makeUnsafe("thread-1");
 
@@ -54,5 +62,28 @@ describe("replyToChat", () => {
     connected = false;
     await expect(replyToChat(THREAD, "Go on")).rejects.toThrow();
     expect(dispatchCommand).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("chat recaps on a host that asks for Synara Alto", () => {
+  beforeEach(() => {
+    connected = true;
+    listRecaps.mockReset();
+  });
+  afterEach(() => {
+    useChatRecapsStore.setState(useChatRecapsStore.getInitialState(), true);
+  });
+
+  it("locks the Inbox chat when the host refuses for a subscription", async () => {
+    listRecaps.mockRejectedValue(
+      Object.assign(new Error("Chat recaps require Alto."), { code: "SUBSCRIPTION_REQUIRED" }),
+    );
+    expect(inboxChatOpens()).toBe(true);
+    const stop = startChatRecapsLiveSync();
+    await vi.waitFor(() =>
+      expect(useChatRecapsStore.getState().status).toBe("subscription_required"),
+    );
+    expect(inboxChatOpens()).toBe(false);
+    stop();
   });
 });

@@ -15,6 +15,7 @@ import {
   type VoiceEnterBehavior,
 } from "~/appSettings";
 import { CHAT_RECAPS_ON } from "~/betaFeatures";
+import { useChatRecapsStore } from "~/chatRecaps/chatRecapsStore";
 import { BooleanSettingRow } from "~/components/settings/BooleanSettingRow";
 import {
   SettingResetButton,
@@ -78,6 +79,7 @@ function resolveEffortDisplay(settings: {
 export function ChatsSettingsView(binding: AppSettingsBinding) {
   const { settings, defaults, updateSettings } = binding;
   const { t } = useTranslation();
+  const recapsStatus = useChatRecapsStore((store) => store.status);
   const [defaultDiffRenderMode, setDefaultDiffRenderMode] = useLocalStorage(
     DIFF_RENDER_MODE_STORAGE_KEY,
     DEFAULT_DIFF_RENDER_MODE,
@@ -285,7 +287,7 @@ export function ChatsSettingsView(binding: AppSettingsBinding) {
           resetLabel="settings:showSuggestions2"
           ariaLabel="settings:showPredictedNextMessagesInTheComposer"
         />
-        {CHAT_RECAPS_ON ? (
+        {CHAT_RECAPS_ON && recapsStatus !== "subscription_required" ? (
           <BooleanSettingRow
             {...binding}
             id="setting-inbox-chat-recaps"

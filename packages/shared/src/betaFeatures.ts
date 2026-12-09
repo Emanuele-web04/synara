@@ -79,7 +79,8 @@ export const SSH_HOSTS_BETA_FEATURE = "ssh-hosts";
 /**
  * Inbox chat recaps (Stable and Beta, with a Beta label): the short AI recap the server writes
  * when a chat's turn ends, its `inbox_chat_recaps` table, the `inbox.recaps.*` RPCs and the Inbox
- * chat where they arrive as messages. Not Beta-only; the key stays so a host can still turn it off.
+ * chat where they arrive as messages. Not Beta-only: like Mates, the server requires Synara Alto
+ * on every host but Beta, Canary and Dev (apps/server/src/mates/matesGate.ts).
  */
 export const CHAT_RECAPS_BETA_FEATURE = "chat-recaps";
 

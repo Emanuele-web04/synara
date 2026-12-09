@@ -1,20 +1,23 @@
 // FILE: chatRecapsStore.ts
-// Purpose: The Inbox chat-recap store (Beta): this computer's recaps, kept current by the
+// Purpose: The Inbox chat-recap store (Beta label): this computer's recaps, kept current by the
 //          `inbox.recaps.event` stream (its first event is a snapshot), plus marking read and
 //          loading older pages. Not persisted: the server is the source of truth and resends a
 //          snapshot on every (re)connect.
 // Layer: UI state store
 // Exports: useChatRecapsStore, ChatRecapsStatus, startChatRecapsLiveSync, useChatRecapsLiveSync,
-//          markChatRecapsRead, markAllChatRecapsRead, loadOlderChatRecaps, replyToChat
+//          inboxChatOpens, markChatRecapsRead, markAllChatRecapsRead, loadOlderChatRecaps,
+//          replyToChat
 
 import type { ChatRecapStreamEvent, ThreadId } from "@synara/contracts";
 import { useEffect } from "react";
 import { create } from "zustand";
 
 import { CHAT_RECAPS_ON } from "../betaFeatures";
+import { useSynaraPlan } from "../components/settings/BillingSettingsPanel";
 import { newCommandId, newMessageId } from "../lib/utils";
 import { readNativeApi } from "../nativeApi";
 import { useStore } from "../store";
+import { altoGrantRetry } from "../mates/matesState.logic";
 import { errorCodeOf, messageOf } from "../mates/matesStore";
 import {
   EMPTY_CHAT_RECAPS,
@@ -24,8 +27,17 @@ import {
   type ChatRecapsData,
 } from "./chatRecaps.logic";
 
-/** `unavailable`: the connected host has no chat recaps (Stable, or built before them). */
-export type ChatRecapsStatus = "idle" | "loading" | "ready" | "unavailable" | "error";
+/**
+ * `unavailable`: the connected host has no chat recaps (built before them).
+ * `subscription_required`: a Stable host that requires Synara Alto, as Mates do.
+ */
+export type ChatRecapsStatus =
+  | "idle"
+  | "loading"
+  | "ready"
+  | "unavailable"
+  | "subscription_required"
+  | "error";
 
 interface ChatRecapsStoreState {
   readonly status: ChatRecapsStatus;
@@ -48,9 +60,15 @@ export const useChatRecapsStore = create<ChatRecapsStoreState>()((set) => ({
     })),
 }));
 
+function statusOfError(error: unknown): ChatRecapsStatus {
+  const code = errorCodeOf(error);
+  if (code === "SUBSCRIPTION_REQUIRED") return "subscription_required";
+  return code === "FEATURE_UNAVAILABLE" ? "unavailable" : "error";
+}
+
 function failWith(error: unknown): void {
   useChatRecapsStore.setState({
-    status: errorCodeOf(error) === "FEATURE_UNAVAILABLE" ? "unavailable" : "error",
+    status: statusOfError(error),
     error: messageOf(error),
   });
 }
@@ -90,11 +108,36 @@ export function startChatRecapsLiveSync(): () => void {
   return stopLiveSync;
 }
 
-/** Starts the live sync when the component mounts; recaps are followed across the app. */
+/** Whether the Inbox opens on its chat: recaps are on and the host has not asked for Alto. */
+export function inboxChatOpens(): boolean {
+  return CHAT_RECAPS_ON && useChatRecapsStore.getState().status !== "subscription_required";
+}
+
+let retriedForGrant = false;
+
+/**
+ * Starts the live sync when the component mounts; recaps are followed across the app. When the
+ * account's plan shows Alto while the host still asks for it, re-opens the sync once, as the
+ * Mates page does.
+ */
 export function useChatRecapsLiveSync(): void {
+  const plan = useSynaraPlan();
+  const status = useChatRecapsStore((store) => store.status);
   useEffect(() => {
     startChatRecapsLiveSync();
   }, []);
+  useEffect(() => {
+    const next = altoGrantRetry({
+      granted: plan?.granted === true,
+      subscriptionRequired: status === "subscription_required",
+      retried: retriedForGrant,
+    });
+    retriedForGrant = next.retried;
+    if (!next.retry) return;
+    stopLiveSync?.();
+    useChatRecapsStore.setState({ status: "idle", error: null });
+    startChatRecapsLiveSync();
+  }, [plan?.granted, status]);
 }
 
 /** Marks every recap of these chats read on this computer; only chats with unread ones are sent. */

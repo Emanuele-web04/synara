@@ -52,7 +52,8 @@ export const INBOX_ON = isBetaFeatureOn(INBOX_BETA_FEATURE);
 /**
  * Inbox chat recaps are available in Stable and Beta, with a Beta label: the short recap the
  * server writes when a chat's turn ends and the Inbox chat (/inbox/chat) where they arrive as
- * messages.
+ * messages. Like Mates, Stable requires Synara Alto; the server enforces it and the web opens
+ * the Inbox page instead (see chatRecapsStore.inboxChatOpens).
  */
 export const CHAT_RECAPS_ON = isBetaFeatureOn(CHAT_RECAPS_BETA_FEATURE) && INBOX_ON;
 

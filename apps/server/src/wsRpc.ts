@@ -476,8 +476,8 @@ export function toWsRpcError(cause: unknown, fallbackMessage: string) {
       cause,
     });
   }
-  // SynMate gate: hosts without it refuse with FEATURE_UNAVAILABLE; Stable without Alto refuses
-  // with SUBSCRIPTION_REQUIRED. Both are non-retryable terminal admission codes.
+  // Mates and chat recaps gates: hosts without them refuse with FEATURE_UNAVAILABLE; Stable
+  // without Alto refuses with SUBSCRIPTION_REQUIRED. Both are non-retryable terminal admission codes.
   if (cause instanceof MateServiceError && cause.code === "unavailable") {
     return new WsRpcError({
       message: cause.message,
@@ -494,7 +494,10 @@ export function toWsRpcError(cause: unknown, fallbackMessage: string) {
       cause,
     });
   }
-  if (cause instanceof MateServiceError && cause.code === "subscription-required") {
+  if (
+    (cause instanceof MateServiceError || cause instanceof ChatRecapServiceError) &&
+    cause.code === "subscription-required"
+  ) {
     return new WsRpcError({
       message: cause.message,
       code: "SUBSCRIPTION_REQUIRED",
@@ -619,7 +622,7 @@ const makeWsRpcHandlersLayer = () =>
           : Effect.fail(
               new MateServiceError({ message: MATES_UNAVAILABLE_MESSAGE, code: "unavailable" }),
             );
-      // Inbox chat recaps (Beta). Optional for the same reason; the service refuses on Stable.
+      // Inbox chat recaps. Optional for the same reason; the service refuses Stable without Alto.
       const chatRecapService = Option.getOrUndefined(yield* Effect.serviceOption(ChatRecapService));
       const chatRecapsUnavailable = () =>
         new ChatRecapServiceError({

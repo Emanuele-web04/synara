@@ -5,7 +5,9 @@
 //          message in the Inbox chat. Serves the recaps, their read marks and a live stream.
 // Layer: Server domain service + reactor
 // Notes: CHAT_RECAPS_BETA_FEATURE is not Beta-only; a host where it is off listens to nothing,
-//        writes nothing and refuses every RPC. The `inboxChatRecapsEnabled` setting turns the writing off; reading
+//        writes nothing and refuses every RPC. Like Mates, Stable requires Synara Alto (the same
+//        server-side check, apps/server/src/mates/matesGate.ts): without it no recap is written,
+//        every RPC is refused with `subscription-required` and open streams end. The `inboxChatRecapsEnabled` setting turns the writing off; reading
 //        and marking stay available so the Inbox can still be read.
 
 import {
@@ -32,6 +34,7 @@ import { providerStartOptionsFromServerSettings } from "@synara/shared/serverSet
 import {
   Cause,
   Clock,
+  Deferred,
   Duration,
   Effect,
   Fiber,
@@ -44,10 +47,17 @@ import {
 } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
+import { accountStateDirectory } from "../../accountAuth.ts";
 import { isServerBetaFeatureEnabled } from "../../betaFeatureGate.ts";
 import { resolveThreadWorkspaceCwd } from "../../checkpointing/Utils.ts";
 import { TextGeneration } from "../../git/Services/TextGeneration.ts";
 import { resolveTextGenerationInputForSelection } from "../../git/textGenerationSelection.ts";
+import { ServerConfig } from "../../config.ts";
+import {
+  checkServerMatesAltoAccess,
+  onServerAltoAccessRevoked,
+  requiresServerMatesAlto,
+} from "../../mates/matesGate.ts";
 import { OrchestrationEngineService } from "../../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../../orchestration/Services/ProjectionSnapshotQuery.ts";
 import { settleTurnStateFromSession } from "../../orchestration/turnLifecycle.ts";
@@ -61,6 +71,7 @@ import {
   planChatRecap,
 } from "../chatRecapPlan.ts";
 import {
+  CHAT_RECAPS_SUBSCRIPTION_REQUIRED_MESSAGE,
   CHAT_RECAPS_UNAVAILABLE_MESSAGE,
   ChatRecapService,
   ChatRecapServiceError,
@@ -145,6 +156,10 @@ export function chatRecapSignalOf(event: OrchestrationEvent):
 export const makeChatRecapService = (options?: {
   readonly enabled?: boolean;
   readonly debounceMs?: number;
+  /** Whether this host's plan allows recaps right now. Default: always. */
+  readonly hasAccess?: Effect.Effect<boolean>;
+  /** Calls `listener` when this host learns its access is gone. Returns the unsubscribe. */
+  readonly onAccessRevoked?: (listener: () => void) => () => void;
 }) =>
   Effect.gen(function* () {
     const enabled = options?.enabled ?? isServerBetaFeatureEnabled(CHAT_RECAPS_BETA_FEATURE);
@@ -164,14 +179,24 @@ export const makeChatRecapService = (options?: {
       { readonly turnId: TurnId; readonly paths: ReadonlyArray<string> }
     >();
 
-    const requireEnabled = enabled
-      ? Effect.void
-      : Effect.fail(
+    const hasAccess = options?.hasAccess ?? Effect.succeed(true);
+    const onAccessRevoked = options?.onAccessRevoked ?? (() => () => undefined);
+    const subscriptionRequired = () =>
+      new ChatRecapServiceError({
+        message: CHAT_RECAPS_SUBSCRIPTION_REQUIRED_MESSAGE,
+        code: "subscription-required",
+      });
+    const requireEnabled = Effect.gen(function* () {
+      if (!enabled) {
+        return yield* Effect.fail(
           new ChatRecapServiceError({
             message: CHAT_RECAPS_UNAVAILABLE_MESSAGE,
             code: "unavailable",
           }),
         );
+      }
+      if (!(yield* hasAccess)) return yield* Effect.fail(subscriptionRequired());
+    });
     const publish = (event: ChatRecapStreamEvent) =>
       PubSub.publish(events, event).pipe(Effect.asVoid);
 
@@ -267,6 +292,7 @@ export const makeChatRecapService = (options?: {
       Effect.gen(function* () {
         const settings = yield* serverSettings.getSettings;
         if (!settings.inboxChatRecapsEnabled) return;
+        if (!(yield* hasAccess)) return;
         const thread = yield* readThread(threadId);
         const existing = yield* readLatest(threadId);
         const context = yield* snapshotQuery.getThreadMentionContextById(threadId, {
@@ -444,6 +470,12 @@ export const makeChatRecapService = (options?: {
     const streamEvents: ChatRecapServiceShape["streamEvents"] = () =>
       Stream.unwrap(
         Effect.gen(function* () {
+          // Listen before the admission check, so losing access during it is not missed.
+          const revoked = yield* Deferred.make<void, ChatRecapServiceError>();
+          const unsubscribe = onAccessRevoked(() =>
+            Deferred.doneUnsafe(revoked, Effect.fail(subscriptionRequired())),
+          );
+          yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
           yield* requireEnabled;
           const liveQueue = yield* Queue.sliding<ChatRecapStreamEvent, Cause.Done>(
             STREAM_QUEUE_CAPACITY,
@@ -458,7 +490,7 @@ export const makeChatRecapService = (options?: {
           return Stream.concat(
             Stream.succeed({ type: "snapshot" as const, ...page }),
             Stream.fromQueue(liveQueue),
-          );
+          ).pipe(Stream.interruptWhen(Deferred.await(revoked)));
         }),
       );
 
@@ -494,7 +526,22 @@ export const makeChatRecapService = (options?: {
 export const ChatRecapServiceLive = Layer.effect(
   ChatRecapService,
   Effect.gen(function* () {
-    const service = yield* makeChatRecapService();
+    const serverConfig = yield* ServerConfig;
+    const credentialDir = accountStateDirectory(serverConfig.baseDir, serverConfig.devUrl);
+    // Alto on Stable, free on Beta, Canary and Dev: the same check and flavors as Mates.
+    const service = yield* makeChatRecapService({
+      hasAccess: Effect.suspend(() =>
+        requiresServerMatesAlto()
+          ? Effect.promise(() => checkServerMatesAltoAccess(credentialDir))
+          : Effect.succeed(true),
+      ),
+      onAccessRevoked: (listener) =>
+        requiresServerMatesAlto()
+          ? onServerAltoAccessRevoked((dir) => {
+              if (dir === credentialDir) listener();
+            })
+          : () => undefined,
+    });
     if (isServerBetaFeatureEnabled(CHAT_RECAPS_BETA_FEATURE)) {
       const orchestrationEngine = yield* OrchestrationEngineService;
       yield* Stream.runForEach(orchestrationEngine.streamDomainEvents, (event) => {

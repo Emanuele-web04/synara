@@ -7,7 +7,7 @@ import {
   ThreadId,
   TurnId,
 } from "@synara/contracts";
-import { Effect, Layer, Option, Queue, Scope, Stream } from "effect";
+import { Effect, Fiber, Layer, Option, Queue, Scope, Stream } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { describe, expect, it, vi } from "vitest";
 
@@ -102,10 +102,10 @@ function makeHarness(settings: { readonly inboxChatRecapsEnabled?: boolean } = {
     body: (
       service: Effect.Success<ReturnType<typeof makeChatRecapService>>,
     ) => Effect.Effect<A, E, Scope.Scope>,
-    options: { readonly enabled?: boolean } = {},
+    options: Omit<NonNullable<Parameters<typeof makeChatRecapService>[0]>, "debounceMs"> = {},
   ) =>
     Effect.runPromise(
-      makeChatRecapService({ enabled: options.enabled ?? true, debounceMs: 0 }).pipe(
+      makeChatRecapService({ ...options, enabled: options.enabled ?? true, debounceMs: 0 }).pipe(
         Effect.flatMap(body),
         Effect.provide(layer),
         Effect.scoped,
@@ -256,6 +256,47 @@ describe("ChatRecapService", () => {
         }),
       { enabled: false },
     );
+  });
+
+  it("without Alto writes nothing and refuses every read", async () => {
+    const harness = makeHarness();
+    const noAlto = { hasAccess: Effect.succeed(false) };
+    const error = await harness
+      .run((service) => service.list({}), noAlto)
+      .catch((cause: unknown) => cause);
+    expect(error).toMatchObject({ code: "subscription-required" });
+    await harness.run(
+      (service) =>
+        Effect.gen(function* () {
+          yield* service.noteTurnEnded({ threadId: THREAD });
+          yield* Effect.sleep("20 millis");
+          expect(harness.generateThreadRecap).not.toHaveBeenCalled();
+        }),
+      noAlto,
+    );
+  });
+
+  it("ends an open stream once Alto access is gone", async () => {
+    const harness = makeHarness();
+    let revoke: (() => void) | undefined;
+    const error = await harness.run(
+      (service) =>
+        Effect.gen(function* () {
+          const fiber = yield* service.streamEvents().pipe(Stream.runDrain, Effect.forkScoped);
+          yield* Effect.sleep("20 millis");
+          revoke?.();
+          return yield* Fiber.join(fiber).pipe(Effect.flip);
+        }),
+      {
+        onAccessRevoked: (listener) => {
+          revoke = listener;
+          return () => {
+            revoke = undefined;
+          };
+        },
+      },
+    );
+    expect(error).toMatchObject({ code: "subscription-required" });
   });
 });
 

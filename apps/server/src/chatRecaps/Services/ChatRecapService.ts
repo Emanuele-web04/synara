@@ -19,12 +19,14 @@ export class ChatRecapServiceError extends Schema.TaggedErrorClass<ChatRecapServ
   "ChatRecapServiceError",
   {
     message: Schema.String,
-    code: Schema.Literals(["unavailable", "storage"]),
+    code: Schema.Literals(["unavailable", "subscription-required", "storage"]),
     cause: Schema.optional(Schema.Defect),
   },
 ) {}
 
 export const CHAT_RECAPS_UNAVAILABLE_MESSAGE = "Chat recaps are not available on this host.";
+export const CHAT_RECAPS_SUBSCRIPTION_REQUIRED_MESSAGE =
+  "Chat recaps require an active Synara Alto (Pro) subscription.";
 
 export interface ChatRecapServiceShape {
   readonly list: (

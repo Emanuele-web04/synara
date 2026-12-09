@@ -404,6 +404,10 @@ Reply sends the user's answer into that chat (`thread.turn.start`, through the n
 for another computer's chat). This computer's chats that wait on the user are pinned at the top,
 and those still working show as typing rows. The Inbox chat's header and Settings → Chats →
 "Chat recaps in the Inbox (Beta)" carry the Beta label; that setting turns the writing off.
+Like Mates, Stable requires a verified Synara Alto (Pro) subscription, with the same server-side
+check (`apps/server/src/mates/matesGate.ts`); Beta, Canary and Dev are free. Without it the
+server writes no recaps, refuses `inbox.recaps.*` with `SUBSCRIPTION_REQUIRED` and ends open
+recap streams; the web opens the Inbox page instead of the chat and hides the setting.
 
 Mates (`mates`, see [docs/mates.md](docs/mates.md)) run on the Hubs engine next to Hubs: a
 mate is a Hub that only the Mates page lists; the Hubs UI skips it. It is not Beta-only, but it

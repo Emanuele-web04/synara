@@ -361,7 +361,8 @@ import { openSidebarMate, sidebarMateOrder } from "../mates/remoteMates.logic";
 import { MatesSidebar } from "./mates/shell/MatesSidebar";
 import { matesNeedsYouCount } from "../mates/matesState.logic";
 import { useChatRecapsUnreadCount, useReadOpenChatRecap } from "../chatRecaps/useChatRecapsSidebar";
-import { CHAT_RECAPS_ON, GROUPS_ON, INBOX_ON, MATES_ON, isBetaFeatureOn } from "../betaFeatures";
+import { GROUPS_ON, INBOX_ON, MATES_ON, isBetaFeatureOn } from "../betaFeatures";
+import { inboxChatOpens } from "../chatRecaps/chatRecapsStore";
 import { sortEntriesByVersionDesc, type WhatsNewEntry } from "../whatsNew/logic";
 
 const LazyReleaseHistoryDialog = lazy(() => import("./ReleaseHistoryDialog"));
@@ -4954,8 +4955,8 @@ export default function Sidebar() {
         active: isOnInbox,
         badge: inboxBadge,
         onClick: () => {
-          // With chat recaps (Beta) Inbox opens on its chat; the Inbox page is one click from it.
-          void navigate({ to: CHAT_RECAPS_ON ? "/inbox/chat" : "/inbox" });
+          // With chat recaps Inbox opens on its chat; the Inbox page is one click from it.
+          void navigate({ to: inboxChatOpens() ? "/inbox/chat" : "/inbox" });
         },
       },
       kanban: {
