@@ -50,6 +50,7 @@ import { AppSnapCoordinator } from "../components/AppSnapCoordinator";
 import { ComposerImageBlobCoordinator } from "../components/ComposerImageBlobCoordinator";
 import { BetaWelcomeDialog } from "../components/BetaWelcomeDialog";
 import { useOnboarding } from "../onboarding/useOnboarding";
+import { RemoteAnnouncementDialog } from "../remoteAnnouncements/RemoteAnnouncementDialog";
 import { ProductAnalyticsAnnouncement } from "../components/ProductAnalyticsAnnouncement";
 import { useProjectImportDialogStore } from "../projectImport/projectImportDialogStore";
 import { FeatureTourDialog } from "../components/FeatureTourDialog";
@@ -435,12 +436,14 @@ function RootRouteView() {
               {/* Mirrors the accent-tinted agent cursor to the desktop host. */}
               <AgentCursorDesktopSync />
               {/* First launch shows onboarding only. The tour and Safari setup open
-                  on request from Settings; nothing else announces itself. */}
+                  on request from Settings; feature launches do not pop sheets.
+                  Remote notices come only from the published announcement feed. */}
               <BetaWelcomeDialog />
               <SafariAccessOnboarding />
               <FeatureTourDialog />
               <GlobalOnboardingDialog />
               <ProductAnalyticsAnnouncement />
+              <RemoteAnnouncementDialog />
             </>
           )}
           <GlobalProjectImportDialog />

@@ -1,3 +1,4 @@
+import { importElectronUpdater } from "./electronUpdaterModule";
 import {
   attachDesktopUpdateControl,
   DESKTOP_UPDATE_IPC_ENV,
@@ -919,7 +920,7 @@ function loadElectronUpdater(): Promise<ElectronUpdaterModule> {
   if (loadedElectronUpdater) {
     return Promise.resolve(loadedElectronUpdater);
   }
-  electronUpdaterModulePromise ??= import("electron-updater").then((module) => {
+  electronUpdaterModulePromise ??= importElectronUpdater().then((module) => {
     loadedElectronUpdater = module;
     return module;
   });
@@ -4188,7 +4189,6 @@ async function configureAutoUpdater(): Promise<void> {
   if (isQuitting) {
     return;
   }
-  updaterConfigured = true;
   hardenElectronUpdater(
     { BaseUpdater },
     autoUpdater,
@@ -4197,6 +4197,7 @@ async function configureAutoUpdater(): Promise<void> {
   );
 
   autoUpdater.autoDownload = false;
+  updaterConfigured = true;
   autoUpdater.autoInstallOnAppQuit = false;
   // The dedicated channel keeps the permanent compatibility release on the
   // default feed while Synara versions advance independently.
@@ -4604,6 +4605,7 @@ async function startCuaHost(options?: { readonly deferLifecycle?: boolean }): Pr
 }
 
 declare const __SYNARA_STABLE_ACCOUNT_URL__: string;
+declare const __SYNARA_STABLE_ACCOUNT_ISSUER__: string;
 
 function backendEnv(): NodeJS.ProcessEnv {
   const servedStaticRoot = resolveServedStaticRoot();
@@ -4613,8 +4615,15 @@ function backendEnv(): NodeJS.ProcessEnv {
     app.isPackaged && !isSourceDesktopBuild && desktopFlavor === "production"
       ? __SYNARA_STABLE_ACCOUNT_URL__
       : "";
-  const accountUrl =
-    process.env.SYNARA_ACCOUNT_URL?.trim() || stableAccountUrl || desktopIdentity.defaultAccountUrl;
+  const userAccountUrl = process.env.SYNARA_ACCOUNT_URL?.trim();
+  const accountUrl = userAccountUrl || stableAccountUrl || desktopIdentity.defaultAccountUrl;
+  // The built-in issuer belongs to the built-in address only: an operator who
+  // points the app elsewhere supplies that service's issuer themselves.
+  const accountIssuer = userAccountUrl
+    ? process.env.SYNARA_ACCOUNT_ISSUER?.trim()
+    : stableAccountUrl
+      ? __SYNARA_STABLE_ACCOUNT_ISSUER__
+      : undefined;
   const env: NodeJS.ProcessEnv = {
     ...resolveBrowserHostPipeBackendEnv(
       process.env,
@@ -4643,6 +4652,8 @@ function backendEnv(): NodeJS.ProcessEnv {
     SYNARA_DESKTOP_SHUTDOWN_TOKEN: DESKTOP_BACKEND_SHUTDOWN_TOKEN,
     // Packaged launches supply their account authority without shell setup.
     ...(accountUrl ? { SYNARA_ACCOUNT_URL: accountUrl } : {}),
+    // Always set: an inherited issuer must never alias an address it was not given for.
+    SYNARA_ACCOUNT_ISSUER: (accountUrl && accountIssuer) || "",
     ...(stableAccountUrl && process.env.SYNARA_REMOTE_CONNECTIONS === undefined
       ? { SYNARA_REMOTE_CONNECTIONS: "1" }
       : {}),

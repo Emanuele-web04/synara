@@ -8,6 +8,7 @@ import {
   type WorkspaceSidebarKeyboardEvent,
 } from "../lib/hosts/workspaceFrame";
 import { WorkspaceProjectItem, WorkspaceThreadRow } from "./hosts/WorkspaceProjects";
+import { useRemoteThreadHandoffMenu } from "./hosts/RemoteThreadHandoffDialog";
 import { SidebarProjectRowContent } from "./SidebarProjectRowContent";
 import {
   readAvailableWorkspaceNavigation,
@@ -3790,6 +3791,7 @@ export default function Sidebar() {
     [postGroupPickupMessage, t],
   );
 
+  const readRemoteHandoffChoices = useRemoteThreadHandoffMenu();
   const handleThreadContextMenu = useCallback(
     async (
       threadId: ThreadId,
@@ -3819,6 +3821,25 @@ export default function Sidebar() {
           authoritativeHasPending: thread.hasPendingUserInput,
           latestTurnId: thread.latestTurn?.turnId,
         }).length > 0;
+      const remoteHandoffChoices = readRemoteHandoffChoices({
+        ...thread,
+        hasPendingApprovals,
+        hasPendingUserInput,
+      });
+      const remoteHandoffLabel = t("chat:remoteHandoff_title");
+      const remoteHandoffItems = contextMenuGroup(
+        {
+          id: "remote-handoff",
+          label: remoteHandoffLabel,
+          icon: THREAD_CONTEXT_MENU_ICONS.handoff,
+        },
+        remoteHandoffChoices.map((choice, index) => ({
+          id: `remote-handoff:${index}`,
+          label: choice.label,
+          standaloneLabel: remoteHandoffLabel,
+          icon: THREAD_CONTEXT_MENU_ICONS.handoff,
+        })),
+      );
       const handoffAvailability = resolveThreadHandoffAvailability({
         isGroupContainer: groupProjectIdSet.has(thread.projectId),
         isCoordinatorThread: coordinatorThreadIds.has(threadId),
@@ -4010,6 +4031,7 @@ export default function Sidebar() {
               ]
             : []),
           ...handoffItems,
+          ...remoteHandoffItems,
           ...forkItems,
           ...contextMenuGroup(
             {
@@ -4114,6 +4136,10 @@ export default function Sidebar() {
         if (target) {
           await handoffThread(thread, target);
         }
+        return;
+      }
+      if (typeof clicked === "string" && clicked.startsWith("remote-handoff:")) {
+        remoteHandoffChoices[Number(clicked.slice("remote-handoff:".length))]?.select();
         return;
       }
       if (clicked === "copy-path") {
@@ -4252,6 +4278,7 @@ export default function Sidebar() {
       projectCwdById,
       projects,
       providerStatuses,
+      readRemoteHandoffChoices,
       resolveThreadStatusForSidebar,
       sidebarThreadSummaryById,
       setThreadSnoozedUntil,

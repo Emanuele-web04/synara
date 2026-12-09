@@ -26,6 +26,12 @@ import {
   SavedInboxRecapIdInput,
 } from "./inboxRecaps";
 import { RemoteAgentCall } from "./remoteAgentGateway";
+import {
+  RemoteThreadHandoffInput,
+  RemoteThreadHandoffReceiveInput,
+  RemoteThreadHandoffSource,
+  RemoteThreadHandoffWorkspaceInput,
+} from "./remoteThreadHandoff";
 import { RemoteAccessInput } from "./remotePairing";
 import { Schema, Struct } from "effect";
 import { ServerDesktopUpdateInput } from "./desktopUpdate";
@@ -317,6 +323,10 @@ export type HostsEnrollmentResult = typeof HostsEnrollmentResult.Type;
 
 export const WS_METHODS = {
   agentGatewayCall: "agentGateway.call",
+  remoteThreadHandoff: "orchestration.remoteThreadHandoff",
+  remoteThreadHandoffExport: "orchestration.remoteThreadHandoffExport",
+  remoteThreadHandoffReceive: "orchestration.remoteThreadHandoffReceive",
+  remoteThreadHandoffWorkspace: "orchestration.remoteThreadHandoffWorkspace",
   // Project registry methods
   projectsDiscoverScripts: "projects.discoverScripts",
   projectsListDirectories: "projects.listDirectories",
@@ -862,6 +872,10 @@ const WebSocketRequestBody = Schema.Union([
   tagRequestBody(WS_METHODS.accountOpenVerificationUrl, AccountOpenVerificationUrlInput),
 
   tagRequestBody(WS_METHODS.agentGatewayCall, RemoteAgentCall),
+  tagRequestBody(WS_METHODS.remoteThreadHandoff, RemoteThreadHandoffInput),
+  tagRequestBody(WS_METHODS.remoteThreadHandoffExport, RemoteThreadHandoffSource),
+  tagRequestBody(WS_METHODS.remoteThreadHandoffReceive, RemoteThreadHandoffReceiveInput),
+  tagRequestBody(WS_METHODS.remoteThreadHandoffWorkspace, RemoteThreadHandoffWorkspaceInput),
 
   // Hosts
   tagRequestBody(WS_METHODS.hostsList, Schema.Struct({})),
