@@ -1,5 +1,6 @@
 import { Effect, Layer } from "effect";
 import { PtyAdapter, PtyAdapterShape, PtyExitEvent, PtyProcess } from "../Services/PTY";
+import { readOwnedProcessWorkingDirectory } from "../../platform/ownedProcessWorkingDirectory";
 
 /**
  * Hard cap on output buffered while paused. Bun's PTY has no read-pause primitive
@@ -36,6 +37,10 @@ class BunPtyProcess implements PtyProcess {
 
   get pid(): number {
     return this.process.pid;
+  }
+
+  getWorkingDirectory(): Promise<string | null> {
+    return readOwnedProcessWorkingDirectory(this.pid);
   }
 
   write(data: string): void {

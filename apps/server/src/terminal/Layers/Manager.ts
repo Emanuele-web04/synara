@@ -20,6 +20,7 @@ import {
   type TerminalSessionSnapshot,
 } from "@synara/contracts";
 import { describeErrorMessage } from "@synara/shared/errorMessages";
+import { isPathInside } from "@synara/shared/pathContainment";
 import {
   consumeTerminalIdentityInput,
   terminalCliKindFromValue,
@@ -770,10 +771,15 @@ interface TerminalManagerOptions {
 }
 
 interface KillEscalationHandle {
+  readonly cwd: string;
   timer: ReturnType<typeof setTimeout>;
   unsubscribeExit: (() => void) | null;
   retainAfterRootExit: boolean;
   rootExited: boolean;
+}
+
+function isLiveTerminal(session: TerminalSessionState): boolean {
+  return session.process !== null || session.status === "starting" || session.status === "running";
 }
 
 export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> {
@@ -928,6 +934,7 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
           threadId: input.threadId,
           terminalId: input.terminalId,
           cwd: input.cwd,
+          canonicalCwd: null,
           status: "starting",
           pid: null,
           history: TerminalHistoryBuffer.fromString(history, this.historyLimits()),
@@ -1163,6 +1170,7 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
           threadId: input.threadId,
           terminalId: input.terminalId,
           cwd: input.cwd,
+          canonicalCwd: null,
           status: "starting",
           pid: null,
           history: new TerminalHistoryBuffer(this.historyLimits()),
@@ -1286,10 +1294,37 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
   }
 
   hasLiveSessionsForThread(threadId: string): boolean {
-    return this.sessionsForThread(threadId).some(
-      (session) =>
-        session.process !== null || session.status === "starting" || session.status === "running",
-    );
+    return this.sessionsForThread(threadId).some(isLiveTerminal);
+  }
+
+  async hasLiveSessionInPath(worktreePath: string): Promise<boolean> {
+    const directories = new Set<string>();
+    const processes = new Set<PtyProcess>();
+    for (const session of this.sessions.values()) {
+      if (!isLiveTerminal(session)) continue;
+      directories.add(session.canonicalCwd ?? session.cwd);
+      if (session.process) processes.add(session.process);
+    }
+    for (const [process, handle] of this.killEscalationTimers) {
+      directories.add(handle.cwd);
+      processes.add(process);
+    }
+    if (directories.size === 0) return false;
+
+    try {
+      const root = await fs.promises.realpath(worktreePath);
+      for (const directory of directories) {
+        if (isPathInside(root, await fs.promises.realpath(directory))) return true;
+      }
+      for (const process of processes) {
+        const cwd = await process.getWorkingDirectory?.();
+        if (cwd && isPathInside(root, cwd)) return true;
+      }
+      return false;
+    } catch {
+      // An unresolved live cwd could belong to the worktree. Keep it in that case.
+      return true;
+    }
   }
 
   async closeSessionsOpenedAtOrBefore(input: TerminalCloseOpenedAtOrBeforeInput): Promise<void> {
@@ -1385,6 +1420,7 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
 
     session.status = "starting";
     session.cwd = input.cwd;
+    session.canonicalCwd = null;
     session.cols = input.cols;
     session.rows = input.rows;
     session.exitCode = null;
@@ -1429,6 +1465,8 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
           zshDir: this.managedWrapperZshDir,
         });
       }
+      // Keep the directory used for this launch even if an alias is later repointed.
+      session.canonicalCwd = await fs.promises.realpath(session.cwd).catch(() => null);
       let lastSpawnError: unknown = null;
 
       const spawnWithCandidate = (candidate: ShellCandidate) =>
@@ -1507,7 +1545,7 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
       }
     } catch (error) {
       if (ptyProcess) {
-        this.killProcessWithEscalation(ptyProcess, session.threadId, session.terminalId);
+        this.killProcessWithEscalation(ptyProcess, session);
       }
       session.status = "error";
       session.pid = null;
@@ -1851,7 +1889,7 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
     session.status = "exited";
     session.pendingHistoryControlSequence = "";
     session.updatedAt = new Date().toISOString();
-    this.killProcessWithEscalation(process, session.threadId, session.terminalId);
+    this.killProcessWithEscalation(process, session);
     this.evictInactiveSessionsIfNeeded();
     this.updateSubprocessPollingState();
   }
@@ -1876,11 +1914,8 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
     this.killEscalationTimers.delete(process);
   }
 
-  private killProcessWithEscalation(
-    ptyProcess: PtyProcess,
-    threadId: string,
-    terminalId: string,
-  ): void {
+  private killProcessWithEscalation(ptyProcess: PtyProcess, session: TerminalSessionState): void {
+    const { threadId, terminalId, cwd, canonicalCwd } = session;
     this.clearKillEscalationTimer(ptyProcess);
     const pid = ptyProcess.pid;
     const tree = this.processTreeKiller.capture(pid);
@@ -1955,6 +1990,7 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
     }, this.processKillGraceMs);
     timer.unref?.();
     this.killEscalationTimers.set(ptyProcess, {
+      cwd: canonicalCwd ?? cwd,
       timer,
       unsubscribeExit,
       retainAfterRootExit,
@@ -2658,6 +2694,8 @@ export const TerminalManagerLive = Layer.effect(
         }),
       hasLiveSessionsForThread: (threadId) =>
         Effect.sync(() => runtime.hasLiveSessionsForThread(threadId)),
+      hasLiveSessionInPath: (worktreePath) =>
+        Effect.promise(() => runtime.hasLiveSessionInPath(worktreePath)),
       closeSessionsOpenedAtOrBefore: (input) =>
         Effect.tryPromise({
           try: () => runtime.closeSessionsOpenedAtOrBefore(input),

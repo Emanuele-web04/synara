@@ -31,7 +31,7 @@ import {
 } from "./profileStats";
 import { PROVIDER_COMMAND_REACTOR_CONSUMER } from "./persistence/Services/OrchestrationEventDeliveries";
 import { isProviderIntentEventType } from "./orchestration/providerIntentClassification";
-import { THREAD_RETENTION_COMMAND_ID_PREFIX } from "./threadRetention";
+import { THREAD_RETENTION_COMMAND_ID_PREFIX } from "./threadRetentionCommandId";
 import { claudeTokenActivityCtes } from "./claudeTokenStats";
 import {
   antigravitySessionDigest,

@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { Effect, Layer, ManagedRuntime } from "effect";
+import { Effect, Layer, ManagedRuntime, Option } from "effect";
 import { describe, expect, it } from "vitest";
 import { ServerConfig } from "./config";
 import { GitCoreLive } from "./git/Layers/GitCore";
@@ -75,10 +75,11 @@ describe.runIf(process.env.SYNARA_LIVE_GITHUB === "1")("native merged cleanup", 
             readThreads: () => Effect.succeed(threads),
             git: core,
             mergeCleanup: {
-              withOwnership: (effect) => effect,
+              withOwnership: (effect) => effect.pipe(Effect.map(Option.some)),
               enabled: Effect.succeed(true),
               github,
               isProtected: () => Effect.succeed(false),
+              isPathProtected: () => Effect.succeed(false),
             },
           }),
         );

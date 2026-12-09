@@ -91,6 +91,7 @@ import {
   type ServerDiagnosticsResult,
   type ServerLifecycleStreamEvent,
   type ServerSettings,
+  type ServerUpdateSettingsInput,
 } from "@synara/contracts";
 import { clamp } from "effect/Number";
 import {
@@ -197,7 +198,7 @@ import { ComputerService } from "./computer/Services/ComputerService";
 import { makeWsComputerHandlers } from "./computer/wsComputerHandlers";
 import { makeComputerFrameRouteLayer } from "./computer/computerFrameRoute";
 import { ComputerEventInterests } from "./computer/computerEventInterests";
-import { GitCore } from "./git/Services/GitCore";
+import { GitCore, type GitCoreShape } from "./git/Services/GitCore";
 import { GitHubCli } from "./git/Services/GitHubCli";
 import { GitManager } from "./git/Services/GitManager";
 import { GitHubCliError } from "./git/Errors";
@@ -215,6 +216,8 @@ import { createLocalPreviewGrant, LocalPreviewPathIsDirectoryError } from "./loc
 import { listLocalServers, stopLocalServer } from "./localServerMonitor";
 import {
   archivedWorktreeHasNoOtherOwners,
+  hasIgnoredWorktreeFiles,
+  hasUncapturedWorktreeUsage,
   discardEmptyManagedWorktreeParent,
   discardManagedWorktreeResidue,
   isManagedWorktreePathCanonical,
@@ -245,11 +248,17 @@ import { prepareQuitResume } from "./orchestration/quitResume";
 import { makeImportThreadHandler } from "./orchestration/importThreadRoute";
 import { makeProjectImportHandlers } from "./orchestration/projectImportRoute";
 import { makeProjectImportRepository } from "./persistence/projectImportRepository";
-import { OrchestrationEngineService } from "./orchestration/Services/OrchestrationEngine";
+import {
+  OrchestrationEngineService,
+  type OrchestrationEngineShape,
+} from "./orchestration/Services/OrchestrationEngine";
 import { ProviderCommandReactor } from "./orchestration/Services/ProviderCommandReactor";
 import { SidechatExpiryReactor } from "./orchestration/Services/SidechatExpiryReactor";
 import { ProjectionStateIncompleteError } from "./persistence/Errors";
-import { ProjectionSnapshotQuery } from "./orchestration/Services/ProjectionSnapshotQuery";
+import {
+  ProjectionSnapshotQuery,
+  type ProjectionSnapshotQueryShape,
+} from "./orchestration/Services/ProjectionSnapshotQuery";
 import { shouldPublishThreadShellForEvent } from "./orchestration/threadShellEvents";
 import { draftSessionStartInput } from "./provider/draftSessionPrewarm";
 import { ProviderDiscoveryService } from "./provider/Services/ProviderDiscoveryService";
@@ -272,14 +281,16 @@ import { McpConnectors } from "./mcpConnectors/Services/McpConnectors";
 import { ServerLifecycleEvents } from "./serverLifecycleEvents";
 import { ServerRuntimeStartup } from "./serverRuntimeStartup";
 import { KeepAwakeService } from "./keepAwake";
-import { ServerSettingsService } from "./serverSettings";
+import { ServerSettingsService, type ServerSettingsShape } from "./serverSettings";
 import { isLoopbackHost } from "./startupAccess";
-import { TerminalManager } from "./terminal/Services/Manager";
+import { TerminalManager, type TerminalManagerShape } from "./terminal/Services/Manager";
 import { TerminalThreadTitleTracker } from "./terminal/terminalThreadTitleTracker";
+import { hasUnrecoverableWorktreeState } from "./unrecoverableWorktreeState";
 import { resolveOutOfRootFileReference } from "./workspace/outOfRootFileReference";
 import { listLocalPreviewWorktreeRoots } from "./workspace/localPreviewWorktrees";
 import { watchWorkspaceFile } from "./workspaceFileChanges";
 import { WorkspaceEntries } from "./workspace/Services/WorkspaceEntries";
+import { withWorktreeRemoval } from "./worktreeLifecycle";
 import {
   WorkspaceFileConflictError,
   WorkspaceFileDeletedError,
@@ -605,6 +616,144 @@ function isShellRelevantEvent(event: OrchestrationEvent): boolean {
     event.type === "project.deleted" ||
     event.type === "thread.deleted" ||
     (event.aggregateKind === "thread" && shouldPublishThreadShellForEvent(event))
+  );
+}
+
+export function updateServerSettingsForWsSession(
+  settings: Pick<ServerSettingsShape, "updateSettingsView">,
+  input: ServerUpdateSettingsInput,
+) {
+  const requiresOwner =
+    input.legacyProviders !== undefined ||
+    input.legacyProviderInstances !== undefined ||
+    input.worktrees?.pruneAfterMerge !== undefined;
+  return (requiresOwner ? requireWsOwnerSession : Effect.void).pipe(
+    Effect.andThen(() => settings.updateSettingsView(input)),
+  );
+}
+
+const unsafeArchiveWorktreeRemoval = () =>
+  new WsRpcError({ message: "Archive cleanup is no longer safe for this task." });
+
+export function removeWorktreeForWsRequest(
+  input: GitRemoveWorktreeInput,
+  deps: {
+    readonly homeDir: string;
+    readonly worktreesDir: string;
+    readonly git: GitCoreShape;
+    readonly terminalManager: Pick<
+      TerminalManagerShape,
+      "closeSessionsOpenedAtOrBefore" | "hasLiveSessionInPath"
+    >;
+    readonly orchestrationEngine: Pick<OrchestrationEngineShape, "readThreadEventsThrough">;
+    readonly projectionReadModelQuery: Pick<
+      ProjectionSnapshotQueryShape,
+      "getThreadShellById" | "listManagedWorktreeThreads" | "readManagedWorktreeUsage"
+    >;
+  },
+) {
+  const { worktreesDir, git, terminalManager, orchestrationEngine, projectionReadModelQuery } =
+    deps;
+  if (!input.archiveCleanup) return git.removeWorktree(input);
+  const { threadId, archiveSequence } = input.archiveCleanup;
+  const removeArchivedWorktree = Effect.gen(function* () {
+    const events = yield* Stream.runCollect(
+      orchestrationEngine.readThreadEventsThrough(
+        threadId,
+        Math.max(0, archiveSequence - 1),
+        archiveSequence,
+        ["thread.archived"],
+      ),
+    );
+    const archiveEvent = Array.from(events).find((event) => event.sequence === archiveSequence);
+    const shell = Option.getOrUndefined(
+      yield* projectionReadModelQuery.getThreadShellById(threadId),
+    );
+    if (
+      archiveEvent?.type !== "thread.archived" ||
+      !archiveEvent.payload.archivedAt ||
+      !shell ||
+      shell.archivedAt !== archiveEvent.payload.archivedAt ||
+      (shell.session !== null && shell.session.status !== "stopped")
+    ) {
+      return yield* Effect.fail(unsafeArchiveWorktreeRemoval());
+    }
+    if (
+      !(yield* isManagedWorktreePathCanonical({
+        worktreesDir,
+        worktreePath: input.path,
+      }))
+    ) {
+      return yield* Effect.fail(
+        new WsRpcError({ message: "Archive cleanup only removes managed worktrees." }),
+      );
+    }
+    // A detached HEAD may contain commits with no branch reference. Do
+    // not silently make those commits unreachable through auto-cleanup.
+    const branchContext = yield* git.readBranchContext(input.path);
+    if (!branchContext.isRepo || branchContext.branch === null) {
+      return yield* Effect.fail(
+        new WsRpcError({ message: "Archive cleanup kept a worktree without a branch." }),
+      );
+    }
+    const owners = yield* projectionReadModelQuery.listManagedWorktreeThreads();
+    if (
+      !(yield* archivedWorktreeHasNoOtherOwners({
+        worktreePath: input.path,
+        threadId,
+        threads: owners,
+      }))
+    ) {
+      return yield* Effect.fail(
+        new WsRpcError({ message: "Another task still refers to this worktree." }),
+      );
+    }
+    // Archive's terminal reactor is asynchronous. Close only sessions
+    // opened before this archive event, preserving a newer restored one.
+    yield* terminalManager.closeSessionsOpenedAtOrBefore({
+      threadId,
+      openedAtOrBefore: archiveEvent.payload.archivedAt,
+    });
+    const afterTerminalCleanup = Option.getOrUndefined(
+      yield* projectionReadModelQuery.getThreadShellById(threadId),
+    );
+    if (afterTerminalCleanup?.archivedAt !== archiveEvent.payload.archivedAt) {
+      return yield* Effect.fail(
+        new WsRpcError({ message: "The task was restored during archive cleanup." }),
+      );
+    }
+    const usage = yield* projectionReadModelQuery.readManagedWorktreeUsage();
+    if (
+      !(yield* archivedWorktreeHasNoOtherOwners({
+        worktreePath: input.path,
+        threadId,
+        threads: usage.threads,
+      }))
+    ) {
+      return yield* Effect.fail(
+        new WsRpcError({ message: "Another task still refers to this worktree." }),
+      );
+    }
+    const owner = usage.threads.find((thread) => thread.id === threadId);
+    if (
+      (afterTerminalCleanup.session !== null &&
+        afterTerminalCleanup.session.status !== "stopped") ||
+      owner?.busy !== false ||
+      (yield* hasUncapturedWorktreeUsage({ worktreePath: input.path, ...usage })) ||
+      (yield* terminalManager.hasLiveSessionInPath?.(input.path) ?? Effect.succeed(true)) ||
+      (yield* hasIgnoredWorktreeFiles({ git, cwd: input.path })) ||
+      (yield* hasUnrecoverableWorktreeState({ git, cwd: input.path }))
+    ) {
+      return yield* Effect.fail(unsafeArchiveWorktreeRemoval());
+    }
+    yield* git.removeWorktree({ ...input, force: false, reclaimTemporaryBranch: false });
+  });
+  // The caller holds Git's mutation lock. Exclude new lifecycle users only
+  // from validation and removal, then release before residue cleanup.
+  return withWorktreeRemoval(deps.homeDir, removeArchivedWorktree).pipe(
+    Effect.flatMap((removed) =>
+      Option.isSome(removed) ? Effect.void : Effect.fail(unsafeArchiveWorktreeRemoval()),
+    ),
   );
 }
 
@@ -1299,79 +1448,6 @@ const makeWsRpcHandlersLayer = () =>
         );
       };
 
-      const validateArchiveWorktreeRemoval = (input: GitRemoveWorktreeInput) =>
-        Effect.gen(function* () {
-          if (!input.archiveCleanup) return;
-          const { threadId, archiveSequence } = input.archiveCleanup;
-          const events = yield* Stream.runCollect(
-            orchestrationEngine.readThreadEventsThrough(
-              threadId,
-              Math.max(0, archiveSequence - 1),
-              archiveSequence,
-              ["thread.archived"],
-            ),
-          );
-          const archiveEvent = [...events].find((event) => event.sequence === archiveSequence);
-          const shell = Option.getOrUndefined(
-            yield* projectionReadModelQuery.getThreadShellById(threadId),
-          );
-          if (
-            archiveEvent?.type !== "thread.archived" ||
-            !archiveEvent.payload.archivedAt ||
-            !shell ||
-            shell.archivedAt !== archiveEvent.payload.archivedAt ||
-            (shell.session !== null && shell.session.status !== "stopped")
-          ) {
-            return yield* Effect.fail(
-              new WsRpcError({ message: "Archive cleanup is no longer safe for this task." }),
-            );
-          }
-          if (
-            !(yield* isManagedWorktreePathCanonical({
-              worktreesDir: config.worktreesDir,
-              worktreePath: input.path,
-            }))
-          ) {
-            return yield* Effect.fail(
-              new WsRpcError({ message: "Archive cleanup only removes managed worktrees." }),
-            );
-          }
-          // A detached HEAD may contain commits with no branch reference. Do
-          // not silently make those commits unreachable through auto-cleanup.
-          const branchContext = yield* git.readBranchContext(input.path);
-          if (!branchContext.isRepo || branchContext.branch === null) {
-            return yield* Effect.fail(
-              new WsRpcError({ message: "Archive cleanup kept a worktree without a branch." }),
-            );
-          }
-          const owners = yield* projectionReadModelQuery.listManagedWorktreeThreads();
-          if (
-            !(yield* archivedWorktreeHasNoOtherOwners({
-              worktreePath: input.path,
-              threadId,
-              threads: owners,
-            }))
-          ) {
-            return yield* Effect.fail(
-              new WsRpcError({ message: "Another task still refers to this worktree." }),
-            );
-          }
-          // Archive's terminal reactor is asynchronous. Close only sessions
-          // opened before this archive event, preserving a newer restored one.
-          yield* terminalManager.closeSessionsOpenedAtOrBefore({
-            threadId,
-            openedAtOrBefore: archiveEvent.payload.archivedAt,
-          });
-          const afterTerminalCleanup = Option.getOrUndefined(
-            yield* projectionReadModelQuery.getThreadShellById(threadId),
-          );
-          if (afterTerminalCleanup?.archivedAt !== archiveEvent.payload.archivedAt) {
-            return yield* Effect.fail(
-              new WsRpcError({ message: "The task was restored during archive cleanup." }),
-            );
-          }
-        });
-
       const mergeCleanup = yield* resolveManagedWorktreeMergeCleanup;
       const pruneManagedWorktrees = pruneProjectedArchivedManagedWorktrees({
         ...(mergeCleanup ? { mergeCleanup } : {}),
@@ -1899,7 +1975,7 @@ const makeWsRpcHandlersLayer = () =>
                 yield* prepareWorkspaceRoot;
               }
               if (normalizedCommand.type === "thread.archive") {
-                yield* Effect.forkDetach(pruneManagedWorktrees);
+                yield* startPruneManagedWorktrees;
               }
               return result;
             }),
@@ -2775,14 +2851,14 @@ const makeWsRpcHandlersLayer = () =>
               input.cwd,
               git.withMutation(
                 input.cwd,
-                validateArchiveWorktreeRemoval(input).pipe(
-                  Effect.andThen(
-                    git.removeWorktree(
-                      input.archiveCleanup
-                        ? { ...input, force: false, reclaimTemporaryBranch: false }
-                        : input,
-                    ),
-                  ),
+                removeWorktreeForWsRequest(input, {
+                  homeDir: config.homeDir,
+                  worktreesDir: config.worktreesDir,
+                  git,
+                  terminalManager,
+                  orchestrationEngine,
+                  projectionReadModelQuery,
+                }).pipe(
                   // Automatic archive cleanup preserves recovery data; an
                   // explicit removal discards snapshots and empty directories.
                   Effect.tap(() =>
@@ -2972,10 +3048,7 @@ const makeWsRpcHandlersLayer = () =>
           rpcEffect(serverSettings.getSettingsView, "Failed to load server settings"),
         [WS_METHODS.serverUpdateSettings]: (input) =>
           rpcEffect(
-            (input.legacyProviders === undefined && input.legacyProviderInstances === undefined
-              ? Effect.void
-              : requireWsOwnerSession
-            ).pipe(Effect.andThen(serverSettings.updateSettingsView(input))),
+            updateServerSettingsForWsSession(serverSettings, input),
             "Failed to update server settings",
           ),
         [WS_METHODS.serverRefreshProviders]: () =>

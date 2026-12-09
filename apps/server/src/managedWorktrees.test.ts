@@ -1,20 +1,25 @@
 import { withWorktreeLifecycle, withWorktreeRemoval } from "./worktreeLifecycle";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 
 import type { OrchestrationThread } from "@synara/contracts";
-import { Effect, Option } from "effect";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { Effect, Layer, ManagedRuntime, Option } from "effect";
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { GitCoreShape } from "./git/Services/GitCore.ts";
+import { ServerConfig } from "./config";
+import { GitCoreLive } from "./git/Layers/GitCore";
+import { GitCore, type GitCoreShape } from "./git/Services/GitCore.ts";
 import type { ManagedWorktreeMergeCleanup, ManagedWorktreeThreadRef } from "./managedWorktrees.ts";
 import type { ProjectionSnapshotQueryShape } from "./orchestration/Services/ProjectionSnapshotQuery.ts";
 import {
   archivedWorktreeHasNoOtherOwners,
   classifyManagedWorktreeRemovalCandidates,
   discardManagedWorktreeResidue,
+  hasUncapturedWorktreeUsage,
   isManagedWorktreePath,
   isManagedWorktreePathCanonical,
   listManagedWorktrees,
@@ -54,6 +59,53 @@ it("keeps an archived checkout when another task reaches it through a symlink", 
       }),
     ),
   ).toBe(false);
+});
+
+it("protects nested real and aliased working directories without promoting them to owners", async () => {
+  const root = await makeTemporaryRoot();
+  const worktreePath = path.join(root, "checkout");
+  const nestedPath = path.join(worktreePath, "nested");
+  const siblingPath = path.join(root, "checkout-older");
+  const alias = path.join(root, "alias");
+  await fs.mkdir(nestedPath, { recursive: true });
+  await fs.mkdir(siblingPath);
+  await fs.symlink(worktreePath, alias, "junction");
+
+  const archivedOwner = {
+    id: "owner",
+    archivedAt: "2026-08-01T00:00:00Z",
+    worktreePath,
+    effectiveCwd: nestedPath,
+    busy: false,
+  };
+  const deleted = {
+    id: "deleted",
+    deletedAt: "2026-08-01T00:00:00Z",
+    effectiveCwd: nestedPath,
+    busy: false,
+  };
+  const protects = (
+    threads: ReadonlyArray<ManagedWorktreeThreadRef>,
+    projectRoots: ReadonlyArray<string> = [],
+  ) => Effect.runPromise(hasUncapturedWorktreeUsage({ threads, projectRoots, worktreePath }));
+
+  expect(await protects([archivedOwner, deleted], [root, siblingPath])).toBe(false);
+  expect(await protects([archivedOwner], [path.join(alias, "nested")])).toBe(true);
+  expect(
+    await protects([archivedOwner, { id: "active", effectiveCwd: path.join(alias, "nested") }]),
+  ).toBe(true);
+  expect(await protects([archivedOwner, { ...deleted, runtimeCwd: nestedPath }])).toBe(true);
+  expect(
+    await protects([
+      archivedOwner,
+      {
+        id: "restorable",
+        archivedAt: "2026-08-01T00:00:00Z",
+        effectiveCwd: nestedPath,
+        busy: false,
+      },
+    ]),
+  ).toBe(true);
 });
 
 const temporaryRoots: string[] = [];
@@ -262,8 +314,8 @@ describe("managed worktrees", () => {
             ),
     };
     const policy: ManagedWorktreeMergeCleanup = {
-      withOwnership: (effect) =>
-        withWorktreeRemoval(root, effect).pipe(Effect.map(Option.getOrElse(() => false))),
+      withOwnership: (effect) => withWorktreeRemoval(root, effect),
+      isPathProtected: () => Effect.succeed(false),
       enabled: Effect.succeed(scenario !== "disabled"),
       isProtected: () => Effect.succeed(scenario === "protected"),
       github: {
@@ -405,9 +457,9 @@ describe("managed worktrees", () => {
     // would hide it and silently strand its worktree on disk forever, so the prune
     // path must read a projection query that keeps soft-deleted threads visible.
     const snapshotQuery = {
-      listManagedWorktreeThreads: () =>
-        Effect.succeed(
-          paths.map((worktreePath, index) => ({
+      readManagedWorktreeUsage: () =>
+        Effect.succeed({
+          threads: paths.map((worktreePath, index) => ({
             id: `thread-${index}`,
             archivedAt: new Date(Date.UTC(2026, 0, index + 1)).toISOString(),
             deletedAt: index === 0 ? new Date(Date.UTC(2026, 0, index + 2)).toISOString() : null,
@@ -415,7 +467,8 @@ describe("managed worktrees", () => {
             worktreePath,
             associatedWorktreePath: worktreePath,
           })),
-        ),
+          projectRoots: [],
+        }),
       getSnapshot: () => Effect.die(new Error("getSnapshot must not be used by worktree prune")),
     } as unknown as ProjectionSnapshotQueryShape;
 
@@ -533,12 +586,15 @@ describe("managed worktrees", () => {
     const git: GitCoreShape = {
       ...base,
       execute: (input) =>
-        input.args[0] === "ls-files"
+        input.args[0] === "ls-files" && input.args.includes("--ignored")
           ? Effect.succeed({ code: 0, stdout: `${filename}\0`, stderr: "" })
           : base.execute(input),
-      snapshotWorktree: () =>
+      snapshotWorktree: ({ outputPath }) =>
         Effect.promise(async () => {
           snapshotted = await fs.readFile(localFile, "utf8");
+          const files = path.join(outputPath, "files");
+          await fs.mkdir(files, { recursive: true });
+          await fs.copyFile(localFile, path.join(files, filename));
         }),
     };
     await Effect.runPromise(
@@ -552,11 +608,9 @@ describe("managed worktrees", () => {
             withWorktreeLifecycle(
               root,
               Effect.promise(() => fs.writeFile(localFile, "changed")),
-            ).pipe(
-              Effect.andThen(withWorktreeRemoval(root, effect)),
-              Effect.map(Option.getOrElse(() => false)),
-            ),
+            ).pipe(Effect.andThen(withWorktreeRemoval(root, effect))),
           enabled: Effect.succeed(false),
+          isPathProtected: () => Effect.succeed(false),
           isProtected: () => Effect.succeed(false),
           github: { getPullRequestWithChecks: () => Effect.die("Unexpected GitHub request") },
         },
@@ -566,6 +620,120 @@ describe("managed worktrees", () => {
     expect(snapshotted).toBe("changed");
     expect(removals).toEqual(paths);
   });
+
+  it.each([
+    "rewritten",
+    "created",
+    "leading-bom",
+    ...(process.platform === "linux" ? ["non-utf8" as const] : []),
+  ] as const)(
+    "keeps a native Git worktree until its %s ignored file is in the recovery snapshot",
+    async (change) => {
+      const root = await makeTemporaryRoot("synara-native-ignored-worktree-");
+      const repo = path.join(root, "repo");
+      const home = path.join(root, "home");
+      const worktreesDir = path.join(home, "worktrees");
+      const snapshotsDir = path.join(home, "snapshots");
+      await fs.mkdir(repo);
+      const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" });
+      git("init", "-b", "main");
+      await fs.writeFile(path.join(repo, ".gitignore"), "*.local\n");
+      await fs.writeFile(path.join(repo, ".worktreeinclude"), "*.local\n");
+      git("add", ".gitignore", ".worktreeinclude");
+      if (change === "non-utf8") {
+        await fs.writeFile(path.join(repo, "\uFFFD.local"), "tracked alias");
+        git("add", "-f", "\uFFFD.local");
+      }
+      const commit = (cwd: string, ...args: string[]) =>
+        git(
+          "-C",
+          cwd,
+          "-c",
+          "user.name=Synara Fixture",
+          "-c",
+          "user.email=fixture@example.invalid",
+          "-c",
+          "commit.gpgsign=false",
+          "-c",
+          `core.hooksPath=${path.join(root, "no-hooks")}`,
+          "commit",
+          ...args,
+        );
+      commit(repo, "-m", "Add local file patterns");
+      const runtime = ManagedRuntime.make(
+        GitCoreLive.pipe(
+          Layer.provide(ServerConfig.layerTest(repo, home)),
+          Layer.provide(NodeServices.layer),
+        ),
+      );
+      try {
+        const core = await runtime.runPromise(Effect.service(GitCore));
+        const branch = "synara/1a2b3c4d";
+        const { worktree } = await runtime.runPromise(
+          core.createWorktree({
+            cwd: repo,
+            branch: "HEAD",
+            newBranch: branch,
+            path: null,
+          }),
+        );
+        commit(worktree.path, "--allow-empty", "-m", "Preserve this local-only tip");
+        const head = git("rev-parse", `refs/heads/${branch}`).trim();
+        const filename = change === "leading-bom" ? "\uFEFFnotes.local" : "notes.local";
+        const localFile =
+          change === "non-utf8"
+            ? Buffer.concat([
+                Buffer.from(`${worktree.path}${path.sep}`),
+                Buffer.from([0xff]),
+                Buffer.from(".local"),
+              ])
+            : path.join(worktree.path, filename);
+        const edited = Buffer.from([0x41, 0x00, 0xff]);
+        if (change === "rewritten") await fs.writeFile(localFile, Buffer.from([0x21, 0x00, 0xff]));
+        if (change === "non-utf8") await fs.writeFile(localFile, edited);
+        let firstSnapshot = change !== "non-utf8";
+        let snapshotPath: string | undefined;
+        const sweep = () =>
+          runtime.runPromise(
+            pruneArchivedManagedWorktrees({
+              worktreesDir,
+              snapshotsDir,
+              threads: [
+                {
+                  id: "deleted",
+                  worktreePath: worktree.path,
+                  deletedAt: "2026-08-01T00:00:00Z",
+                  busy: false,
+                },
+              ],
+              git: {
+                ...core,
+                snapshotWorktree: (input) =>
+                  core.snapshotWorktree(input).pipe(
+                    Effect.tap(() =>
+                      Effect.promise(async () => {
+                        snapshotPath = input.outputPath;
+                        if (!firstSnapshot) return;
+                        firstSnapshot = false;
+                        await fs.writeFile(localFile, edited);
+                      }),
+                    ),
+                  ),
+              },
+            }),
+          );
+        expect(await sweep()).toHaveLength(1);
+        expect(await fs.readFile(localFile)).toEqual(edited);
+        if (change === "non-utf8") return;
+        expect(await sweep()).toEqual([]);
+        await expect(fs.stat(worktree.path)).rejects.toHaveProperty("code", "ENOENT");
+        expect(await fs.readFile(path.join(snapshotPath!, "files", filename))).toEqual(edited);
+        expect(git("rev-parse", `refs/heads/${branch}`).trim()).toBe(head);
+      } finally {
+        await runtime.dispose();
+      }
+    },
+  );
 
   it("keeps a deleted owner's worktree while its terminal or automation is protected", async () => {
     const { root, paths } = await makeManagedRoot(1);
@@ -580,8 +748,9 @@ describe("managed worktrees", () => {
         git: makeGit({ removals }),
         onlyDeletedThreadId: "deleted",
         mergeCleanup: {
-          withOwnership: (effect) => effect,
+          withOwnership: (effect) => effect.pipe(Effect.map(Option.some)),
           enabled: Effect.succeed(false),
+          isPathProtected: () => Effect.succeed(false),
           isProtected: (threadId) => Effect.succeed(threadId === "deleted"),
           github: { getPullRequestWithChecks: () => Effect.die("Unexpected GitHub request") },
         },

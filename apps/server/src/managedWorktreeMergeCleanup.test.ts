@@ -10,6 +10,7 @@ import {
   AutomationRepository,
   type AutomationRepositoryShape,
 } from "./persistence/Services/AutomationRepository";
+import { ProfileStatsArchive, type ProfileStatsArchiveShape } from "./profileStatsArchive";
 import { ServerSettingsService } from "./serverSettings";
 import { TerminalManager, type TerminalManagerShape } from "./terminal/Services/Manager";
 
@@ -17,9 +18,11 @@ it("disables merge pruning if a safety service is unavailable", async () => {
   expect(await Effect.runPromise(resolveManagedWorktreeMergeCleanup)).toBeUndefined();
 });
 
-it("protects enabled continuation automations and live dock terminals using fresh service state", async () => {
+it("checks current automation, terminal, and deleted-owner protection", async () => {
   let automationEnabled = true;
   let terminalRunning = false;
+  let pathInUse = false;
+  let purgeFenced = true;
   const threadId = ThreadId.makeUnsafe("thread");
   const layer = Layer.mergeAll(
     ServerConfig.layerTest(process.cwd(), { prefix: "worktree-fence-test-" }).pipe(
@@ -38,6 +41,8 @@ it("protects enabled continuation automations and live dock terminals using fres
     Layer.succeed(TerminalManager, {
       hasLiveSessionsForThread: (id: string) =>
         Effect.succeed(terminalRunning && id === dockTerminalScopeId(threadId)),
+      hasLiveSessionInPath: (worktreePath: string) =>
+        Effect.succeed(pathInUse && worktreePath === "/worktree"),
     } as unknown as TerminalManagerShape),
   );
   await Effect.runPromise(
@@ -49,8 +54,26 @@ it("protects enabled continuation automations and live dock terminals using fres
         expect(yield* policy!.isProtected(threadId)).toBe(true);
         automationEnabled = false;
         expect(yield* policy!.isProtected(threadId)).toBe(false);
+        expect(yield* policy!.isProtected(threadId, true)).toBe(true);
         terminalRunning = true;
         expect(yield* policy!.isProtected(threadId)).toBe(true);
+        expect(yield* policy!.isPathProtected("/worktree")).toBe(false);
+        pathInUse = true;
+        expect(yield* policy!.isPathProtected("/worktree")).toBe(true);
+        expect(yield* policy!.isPathProtected("/other-worktree")).toBe(false);
+
+        terminalRunning = false;
+        const archive: ProfileStatsArchiveShape = {
+          hasThreadPurgeFence: ({ threadId: id }) => Effect.succeed(purgeFenced && id === threadId),
+          purgeThreadWithStatsSnapshot: () => Effect.succeed(false),
+          purgeSoftDeletedManualThreads: () => Effect.succeed(0),
+        };
+        const withArchive = yield* resolveManagedWorktreeMergeCleanup.pipe(
+          Effect.provideService(ProfileStatsArchive, archive),
+        );
+        expect(yield* withArchive!.isProtected(threadId, true)).toBe(true);
+        purgeFenced = false;
+        expect(yield* withArchive!.isProtected(threadId, true)).toBe(false);
       }).pipe(Effect.provide(layer)),
     ),
   );

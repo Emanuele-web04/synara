@@ -25,9 +25,9 @@ import {
 } from "./persistence/Services/AutomationRepository";
 import { ServerLifecycleEvents } from "./serverLifecycleEvents";
 
-// Stable prefix for retention commands. Older versions used it for reversible
-// soft-deletes; current versions archive threads so users can restore them.
-export const THREAD_RETENTION_COMMAND_ID_PREFIX = "thread-retention:";
+import { THREAD_RETENTION_COMMAND_ID_PREFIX } from "./threadRetentionCommandId";
+
+export { THREAD_RETENTION_COMMAND_ID_PREFIX } from "./threadRetentionCommandId";
 
 export const THREAD_RETENTION_UNUSED_MS = 7 * 24 * 60 * 60 * 1000;
 export const THREAD_RETENTION_INITIAL_SWEEP_DELAY_MS = 5 * 60 * 1000;

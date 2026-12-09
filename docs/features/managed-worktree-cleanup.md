@@ -11,21 +11,25 @@ GitHub must confirm that each pull request was merged and that its head branch
 and commit match the worktree's current branch and HEAD. Local ancestry alone is
 not sufficient, so squash and rebase merges use the same exact-commit check.
 
-Dirty files, detached HEADs, missing pull request data, lookup failures, live
-terminals, enabled continuation automations, active provider work, and other
-active owners preserve the worktree. Automatic removal, including the older
-archived-thread retention path, rechecks ownership, work, settings and Git state
-under the same lifecycle fence as running turns.
+Dirty files, detached HEADs, missing pull request data, lookup failures, enabled
+continuation automations, and unresolved provider work preserve the worktree.
+Cleanup also checks for other chats, projects, and live Synara terminal launch
+directories inside the checkout. On Linux, it also checks the live PTY's current
+directory. Automatic removal, including archived-thread
+retention, rechecks usage, settings, and Git state under the same lifecycle
+fence as running turns.
 
 Ignored files are not part of the recovery snapshot unless `.worktreeinclude`
 lists them, and ordinary Git worktree removal still deletes them. A worktree
 with ignored files outside `.worktreeinclude` is therefore kept.
+Cleanup also keeps checkouts with nested Git history or files that Git's index
+flags hide from ordinary change detection.
 
-Cleanup saves a recovery snapshot and removes the worktree under the same
-lifecycle fence, so work cannot change included local files between those steps.
-It uses ordinary Git worktree removal without force, and a snapshot or removal
-failure preserves the worktree. Merge cleanup preserves the local branch ref;
-recovery snapshots expire after 30 days.
+Cleanup saves a recovery snapshot under the same lifecycle fence. Before
+ordinary Git removal, it verifies that included ignored files still match the
+snapshot. A changed file, snapshot failure, or locked worktree preserves the
+checkout for a later pass. Automatic cleanup preserves the local branch ref.
+Recovery snapshots expire after 30 days.
 
 This setting removes eligible worktree directories; it does not automatically
 merge branches. Explicit removal remains available through the existing

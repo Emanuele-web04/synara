@@ -14,6 +14,7 @@ import {
   PtySpawnInput,
   PtySpawnError,
 } from "../Services/PTY";
+import { readOwnedProcessWorkingDirectory } from "../../platform/ownedProcessWorkingDirectory";
 
 type NodePtyModule = typeof import("node-pty");
 type NodePtyLoader = () => Promise<NodePtyModule>;
@@ -65,6 +66,10 @@ class NodePtyProcess implements PtyProcess {
 
   get pid(): number {
     return this.process.pid;
+  }
+
+  getWorkingDirectory(): Promise<string | null> {
+    return readOwnedProcessWorkingDirectory(this.pid);
   }
 
   write(data: string): void {

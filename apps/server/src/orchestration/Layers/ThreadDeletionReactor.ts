@@ -2,12 +2,15 @@ import { resolveManagedWorktreeMergeCleanup } from "../../managedWorktreeMergeCl
 import { ThreadId, type OrchestrationEvent } from "@synara/contracts";
 import { makeDrainableWorker, startDrainableWorkerProducers } from "@synara/shared/DrainableWorker";
 import { terminalScopeIdsForThread } from "@synara/shared/terminalThreads";
-import { Cause, Effect, Layer, Option, Ref, Stream } from "effect";
+import { Cause, Deferred, Effect, Layer, Option, Ref, Stream } from "effect";
 
 import { ServerConfig } from "../../config";
 import { DeviceService } from "../../device/Services/DeviceService";
 import { GitCore } from "../../git/Services/GitCore";
-import { pruneProjectedArchivedManagedWorktrees } from "../../managedWorktrees";
+import {
+  pruneProjectedArchivedManagedWorktrees,
+  reclaimDeletedManagedWorktree,
+} from "../../managedWorktrees";
 import { ProfileStatsArchive } from "../../profileStatsArchive";
 import { ProviderService } from "../../provider/Services/ProviderService";
 import { TerminalManager, type TerminalManagerShape } from "../../terminal/Services/Manager";
@@ -22,10 +25,12 @@ import {
 type ThreadDeletedEvent = Extract<OrchestrationEvent, { type: "thread.deleted" }>;
 type ThreadArchivedEvent = Extract<OrchestrationEvent, { type: "thread.archived" }>;
 type ThreadLifecycleCleanupEvent = ThreadDeletedEvent | ThreadArchivedEvent;
+type ThreadLifecycleCleanupWork =
+  | ThreadLifecycleCleanupEvent
+  | { readonly type: "recover-soft-deleted-threads"; readonly completed: Deferred.Deferred<void> };
 
-// Crash recovery / backfill: threads soft-deleted before the purge could run
-// (or before purge existed) are archived and purged shortly after startup.
-const PURGE_STARTUP_SWEEP_DELAY_MS = 60 * 1000;
+// Deleted rows and their delete events remain the retry record until hard purge.
+const DELETED_THREAD_RECOVERY_INTERVAL_MS = 60 * 1000;
 const THREAD_LIFECYCLE_REACTOR_CAPACITY = 64;
 const PURGE_FENCE_RETRY_ATTEMPTS = 20;
 const PURGE_FENCE_RETRY_DELAY_MS = 100;
@@ -144,7 +149,7 @@ const make = Effect.gen(function* () {
     });
 
   const pruneDeletedThreadWorktreeBeforePurge = (threadId: string) =>
-    pruneProjectedArchivedManagedWorktrees({
+    reclaimDeletedManagedWorktree({
       ...(mergeCleanup ? { mergeCleanup } : {}),
       homeDir: serverConfig.homeDir,
       worktreesDir: serverConfig.worktreesDir,
@@ -152,12 +157,12 @@ const make = Effect.gen(function* () {
       git,
       onlyDeletedThreadId: threadId,
     }).pipe(
-      Effect.asVoid,
+      Effect.map((outcome) => outcome !== "retry"),
       Effect.catch((error) =>
         Effect.logWarning("thread deletion cleanup skipped managed worktree reclaim", {
           threadId,
           error: error instanceof Error ? error.message : String(error),
-        }),
+        }).pipe(Effect.as(false)),
       ),
     );
 
@@ -227,31 +232,24 @@ const make = Effect.gen(function* () {
   // Legacy retention deletes only hid the thread (their rows kept feeding
   // profile stats directly). Explicit deletes snapshot the stat aggregates and
   // then hard-delete the thread's rows so disk space is actually reclaimed.
-  const purgeThreadData = (event: ThreadDeletedEvent) => {
-    if (event.commandId?.startsWith(THREAD_RETENTION_COMMAND_ID_PREFIX)) {
-      return Effect.void;
-    }
-    return waitForThreadPurgeFence(event.payload.threadId).pipe(
+  const purgeThreadData = (threadId: ThreadId) =>
+    waitForThreadPurgeFence(threadId).pipe(
+      Effect.flatMap((canPurge) =>
+        canPurge ? pruneDeletedThreadWorktreeBeforePurge(threadId) : Effect.succeed(false),
+      ),
       Effect.flatMap((canPurge) =>
         canPurge
-          ? profileStatsArchive.purgeThreadWithStatsSnapshot({
-              threadId: event.payload.threadId,
-            })
+          ? profileStatsArchive.purgeThreadWithStatsSnapshot({ threadId })
           : Effect.succeed(false),
       ),
-      Effect.flatMap((purged) =>
-        purged ? refreshCommandReadModelAfterPurge(event.payload.threadId) : Effect.void,
-      ),
+      Effect.tap((purged) => (purged ? refreshCommandReadModelAfterPurge(threadId) : Effect.void)),
       Effect.catch((error) =>
-        // A failed purge leaves the thread soft-deleted; the startup sweep
-        // retries it on the next boot.
         Effect.logWarning("thread deletion cleanup skipped stats archive purge", {
-          threadId: event.payload.threadId,
+          threadId,
           error: error instanceof Error ? error.message : String(error),
-        }),
+        }).pipe(Effect.as(false)),
       ),
     );
-  };
 
   const cleanupThreadBeforePurge = Effect.fn(function* (
     threadId: ThreadDeletedEvent["payload"]["threadId"],
@@ -305,10 +303,9 @@ const make = Effect.gen(function* () {
       });
       return;
     }
-    // Keep the deleted owner's projection until the scoped worktree pass finishes.
-    // The separate merged/retention sweep can then run without blocking the purge.
-    yield* pruneDeletedThreadWorktreeBeforePurge(threadId);
-    yield* purgeThreadData(event);
+    const manualDelete =
+      event.commandId !== null && !event.commandId.startsWith(THREAD_RETENTION_COMMAND_ID_PREFIX);
+    if (manualDelete && !(yield* purgeThreadData(threadId))) return;
     yield* pruneManagedWorktreesAfterLifecycle({
       eventType: event.type,
       threadId,
@@ -332,9 +329,40 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  const worker = yield* makeDrainableWorker(processLifecycleEventSafely, {
-    capacity: THREAD_LIFECYCLE_REACTOR_CAPACITY,
-  });
+  const recoverSoftDeletedThreads = profileStatsArchive
+    .purgeSoftDeletedManualThreads({
+      beforePurge: (id) =>
+        Effect.gen(function* () {
+          const threadId = ThreadId.makeUnsafe(id);
+          if (!(yield* cleanupThreadBeforePurge(threadId))) return false;
+          // Let a later sweep retry fenced rows without holding the worker
+          // through the live deletion path's per-thread wait.
+          if (yield* profileStatsArchive.hasThreadPurgeFence({ threadId })) return false;
+          return yield* pruneDeletedThreadWorktreeBeforePurge(threadId);
+        }),
+    })
+    .pipe(
+      Effect.tap((purgedCount) =>
+        purgedCount > 0 ? refreshCommandReadModelAfterPurge("deleted-thread-sweep") : Effect.void,
+      ),
+      Effect.catch((error) =>
+        Effect.logWarning("purge sweep for deleted threads failed", {
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      ),
+    );
+
+  const worker = yield* makeDrainableWorker(
+    (work: ThreadLifecycleCleanupWork) =>
+      work.type === "recover-soft-deleted-threads"
+        ? recoverSoftDeletedThreads.pipe(
+            Effect.ensuring(Deferred.succeed(work.completed, undefined)),
+          )
+        : processLifecycleEventSafely(work),
+    {
+      capacity: THREAD_LIFECYCLE_REACTOR_CAPACITY,
+    },
+  );
 
   const start: ThreadDeletionReactorShape["start"] = Effect.fn(() =>
     startDrainableWorkerProducers(
@@ -349,43 +377,16 @@ const make = Effect.gen(function* () {
           }),
         );
         yield* Effect.forkScoped(
-          Effect.sleep(PURGE_STARTUP_SWEEP_DELAY_MS).pipe(
-            Effect.flatMap(() =>
-              profileStatsArchive.purgeSoftDeletedManualThreads({
-                beforePurge: (threadId) =>
-                  cleanupThreadBeforePurge(ThreadId.makeUnsafe(threadId)).pipe(
-                    Effect.flatMap((cleaned) =>
-                      cleaned
-                        ? waitForThreadPurgeFence(ThreadId.makeUnsafe(threadId)).pipe(
-                            Effect.flatMap((fenced) =>
-                              fenced
-                                ? pruneDeletedThreadWorktreeBeforePurge(threadId).pipe(
-                                    Effect.as(true),
-                                  )
-                                : Effect.succeed(false),
-                            ),
-                          )
-                        : Effect.succeed(false),
-                    ),
-                  ),
-              }),
-            ),
-            Effect.tap((purgedCount) =>
-              purgedCount > 0 ? refreshCommandReadModelAfterPurge("startup-sweep") : Effect.void,
-            ),
-            Effect.flatMap((purgedCount) =>
-              purgedCount > 0
-                ? Effect.logInfo("purged soft-deleted threads after stats archive snapshot", {
-                    purgedCount,
-                  })
-                : Effect.void,
-            ),
-            Effect.catch((error) =>
-              Effect.logWarning("startup purge sweep for deleted threads failed", {
-                error: error instanceof Error ? error.message : String(error),
-              }),
-            ),
-          ),
+          Effect.gen(function* () {
+            while (true) {
+              yield* Effect.sleep(DELETED_THREAD_RECOVERY_INTERVAL_MS);
+              const completed = yield* Deferred.make<void>();
+              if (!(yield* worker.enqueue({ type: "recover-soft-deleted-threads", completed }))) {
+                return;
+              }
+              yield* Deferred.await(completed);
+            }
+          }),
         );
       }),
     ),

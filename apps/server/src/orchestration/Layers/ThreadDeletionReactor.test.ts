@@ -1,13 +1,52 @@
-import { ThreadId } from "@synara/contracts";
-import { Cause, Effect, Exit } from "effect";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { CommandId, EventId, ThreadId, type OrchestrationEvent } from "@synara/contracts";
+import { it as effectIt } from "@effect/vitest";
+import { Cause, Deferred, Effect, Exit, Layer, Option, Queue, Stream } from "effect";
+import { TestClock } from "effect/testing";
+import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { describe, expect, it, vi } from "vitest";
 
+import {
+  CheckpointStore,
+  type CheckpointStoreShape,
+} from "../../checkpointing/Services/CheckpointStore";
+import { ServerConfig, type ServerConfigShape } from "../../config";
+import { DeviceService, type DeviceServiceShape } from "../../device/Services/DeviceService";
+import { GitCore, type GitCoreShape } from "../../git/Services/GitCore";
+import { SqlitePersistenceMemory } from "../../persistence/Layers/Sqlite";
+import { PROVIDER_COMMAND_REACTOR_CONSUMER } from "../../persistence/Services/OrchestrationEventDeliveries";
+import { ProfileStatsArchive, ProfileStatsArchiveLive } from "../../profileStatsArchive";
+import {
+  ProviderService,
+  type ProviderServiceShape,
+} from "../../provider/Services/ProviderService";
+import {
+  TerminalError,
+  TerminalManager,
+  type TerminalManagerShape,
+} from "../../terminal/Services/Manager";
+import { withWorktreeLifecycle, withWorktreeRemoval } from "../../worktreeLifecycle";
+import {
+  OrchestrationEngineService,
+  type OrchestrationEngineShape,
+} from "../Services/OrchestrationEngine";
+import {
+  ProjectionSnapshotQuery,
+  type ProjectionSnapshotQueryShape,
+} from "../Services/ProjectionSnapshotQuery";
+import { ThreadDeletionReactor } from "../Services/ThreadDeletionReactor";
 import {
   cleanupSucceededUnlessInterrupted,
   closeThreadTerminalScopes,
   isThreadCurrentlyArchived,
+  ThreadDeletionReactorLive,
 } from "./ThreadDeletionReactor";
-import { TerminalError } from "../../terminal/Services/Manager";
+
+const worktreeSweep = vi.hoisted(() => ({ reclaim: vi.fn(), prune: vi.fn() }));
+vi.mock("../../managedWorktrees", () => ({
+  reclaimDeletedManagedWorktree: worktreeSweep.reclaim,
+  pruneProjectedArchivedManagedWorktrees: worktreeSweep.prune,
+}));
 
 describe("terminal scope cleanup", () => {
   it("closes dock terminals even when the host terminal close fails", async () => {
@@ -74,3 +113,196 @@ describe("cleanupSucceededUnlessInterrupted", () => {
     }
   });
 });
+
+const makeDeletedWorktreeFixture = Effect.fn(function* (
+  worktreeOutcome: "removed" | "keep" = "removed",
+) {
+  const homeDir = "/synara-thread-deletion-worktree-test";
+  const deletedAt = "2026-08-01T12:00:00.000Z";
+  const threadId = ThreadId.makeUnsafe("deleted-managed-worktree");
+  const eventId = EventId.makeUnsafe("deleted-managed-worktree-event");
+  const commandId = CommandId.makeUnsafe("manual-delete:managed-worktree");
+  const events = yield* Queue.unbounded<OrchestrationEvent>();
+  const attempts = yield* Queue.unbounded<"removed" | "keep" | "retry">();
+  const cleanupStarted = yield* Deferred.make<void>();
+  const persistence = yield* Layer.build(
+    ProfileStatsArchiveLive.pipe(
+      Layer.provideMerge(SqlitePersistenceMemory),
+      Layer.provide(
+        Layer.succeed(CheckpointStore, {
+          isGitRepository: () => Effect.succeed(false),
+          deleteCheckpointRefs: () => Effect.void,
+        } as CheckpointStoreShape),
+      ),
+      Layer.provide(NodeServices.layer),
+    ),
+  );
+  const sql = yield* Effect.service(SqlClient.SqlClient).pipe(Effect.provide(persistence));
+  const archive = yield* Effect.service(ProfileStatsArchive).pipe(Effect.provide(persistence));
+  yield* sql`
+    INSERT INTO projection_projects (
+      project_id, title, workspace_root, scripts_json, created_at, updated_at
+    )
+    VALUES ('worktree-retry-project', 'Fixture project', ${homeDir}, '{}', ${deletedAt}, ${deletedAt})
+  `;
+  yield* sql`
+    INSERT INTO projection_threads (
+      thread_id, project_id, title, model_selection_json, runtime_mode, interaction_mode,
+      env_mode, worktree_path, created_at, updated_at, deleted_at
+    ) VALUES (
+      ${threadId}, 'worktree-retry-project', 'Deleted worktree',
+      '{"provider":"codex","model":"gpt-5.4"}', 'full-access', 'default', 'worktree',
+      ${homeDir + "/worktrees/deleted"}, ${deletedAt}, ${deletedAt}, ${deletedAt}
+    )
+  `;
+  const payload = { threadId, deletedAt };
+  const [event] = yield* sql<{ readonly sequence: number }>`
+    INSERT INTO orchestration_events (
+      event_id, aggregate_kind, stream_id, stream_version, event_type,
+      occurred_at, command_id, actor_kind, payload_json, metadata_json
+    ) VALUES (
+      ${eventId}, 'thread', ${threadId}, 1, 'thread.deleted', ${deletedAt},
+      ${commandId}, 'user', ${JSON.stringify(payload)}, '{}'
+    ) RETURNING sequence
+  `;
+  const domainEvent = {
+    type: "thread.deleted",
+    aggregateKind: "thread",
+    aggregateId: threadId,
+    sequence: event!.sequence,
+    eventId,
+    commandId,
+    occurredAt: deletedAt,
+    causationEventId: null,
+    correlationId: null,
+    metadata: {},
+    payload,
+  } satisfies OrchestrationEvent;
+  const acknowledgeProvider = sql`
+    UPDATE orchestration_consumer_state
+    SET last_acked_sequence = ${domainEvent.sequence}, updated_at = ${deletedAt}
+    WHERE consumer_name = ${PROVIDER_COMMAND_REACTOR_CONSUMER}
+  `;
+  const readIntent = sql<{ readonly owners: number; readonly deletions: number }>`
+    SELECT
+      (SELECT COUNT(*) FROM projection_threads WHERE thread_id = ${threadId}) AS owners,
+      (SELECT COUNT(*) FROM orchestration_events WHERE event_id = ${eventId}) AS deletions
+  `.pipe(Effect.map((rows) => rows[0]));
+
+  worktreeSweep.reclaim.mockImplementation(() =>
+    withWorktreeRemoval(homeDir, Effect.succeed(worktreeOutcome)).pipe(
+      Effect.map(Option.getOrElse(() => "retry" as const)),
+      Effect.tap((outcome) => Queue.offer(attempts, outcome)),
+    ),
+  );
+  worktreeSweep.prune.mockImplementation(
+    ({ onlyDeletedThreadId }: { readonly onlyDeletedThreadId?: string }) =>
+      onlyDeletedThreadId ? worktreeSweep.reclaim().pipe(Effect.as([])) : Effect.succeed([]),
+  );
+
+  const reactor = ThreadDeletionReactorLive.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.succeed(OrchestrationEngineService, {
+          streamDomainEvents: Stream.fromQueue(events),
+          refreshCommandReadModel: () => Effect.void,
+        } as unknown as OrchestrationEngineShape),
+        Layer.succeed(ProfileStatsArchive, archive),
+        Layer.succeed(ProviderService, {
+          stopSession: () => Deferred.succeed(cleanupStarted, undefined).pipe(Effect.asVoid),
+        } as unknown as ProviderServiceShape),
+        Layer.succeed(TerminalManager, {
+          close: () => Effect.void,
+        } as unknown as TerminalManagerShape),
+        Layer.succeed(ProjectionSnapshotQuery, {} as ProjectionSnapshotQueryShape),
+        Layer.succeed(ServerConfig, {
+          homeDir,
+          worktreesDir: homeDir + "/worktrees",
+        } as ServerConfigShape),
+        Layer.succeed(GitCore, {} as GitCoreShape),
+        Layer.succeed(DeviceService, {
+          supported: false,
+          manager: { handleThreadRemoved: async () => {} },
+        } as unknown as DeviceServiceShape),
+      ),
+    ),
+  );
+  return {
+    acknowledgeProvider,
+    attempts,
+    cleanupStarted,
+    domainEvent,
+    events,
+    homeDir,
+    reactor,
+    readIntent,
+  };
+});
+
+effectIt.effect("retains a contended worktree deletion across reactor restart until recovery", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fixture = yield* makeDeletedWorktreeFixture();
+      yield* fixture.acknowledgeProvider;
+      const release = yield* Deferred.make<void>();
+      const held = yield* Deferred.make<void>();
+      yield* withWorktreeLifecycle(
+        fixture.homeDir,
+        Deferred.succeed(held, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      ).pipe(Effect.forkScoped);
+      yield* Deferred.await(held);
+
+      yield* Effect.gen(function* () {
+        const reactor = yield* ThreadDeletionReactor;
+        yield* reactor.start();
+        yield* Queue.offer(fixture.events, fixture.domainEvent);
+        expect(yield* Queue.take(fixture.attempts)).toBe("retry");
+        yield* reactor.drain;
+        expect(yield* fixture.readIntent).toEqual({ owners: 1, deletions: 1 });
+      }).pipe(Effect.provide(fixture.reactor), Effect.scoped);
+
+      yield* Effect.gen(function* () {
+        const reactor = yield* ThreadDeletionReactor;
+        yield* reactor.start();
+        yield* TestClock.adjust("1 minute");
+        expect(yield* Queue.take(fixture.attempts)).toBe("retry");
+        yield* reactor.drain;
+        expect(yield* fixture.readIntent).toEqual({ owners: 1, deletions: 1 });
+        yield* Deferred.succeed(release, undefined);
+        yield* TestClock.adjust("1 minute");
+        expect(yield* Queue.take(fixture.attempts)).toBe("removed");
+        yield* reactor.drain;
+        expect(yield* fixture.readIntent).toEqual({ owners: 0, deletions: 0 });
+      }).pipe(Effect.provide(fixture.reactor), Effect.scoped);
+    }),
+  ),
+);
+
+effectIt.effect("waits for the provider to acknowledge deletion before reclaiming a worktree", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fixture = yield* makeDeletedWorktreeFixture("keep");
+      yield* Effect.gen(function* () {
+        const reactor = yield* ThreadDeletionReactor;
+        yield* reactor.start();
+        yield* Queue.offer(fixture.events, fixture.domainEvent);
+        yield* Deferred.await(fixture.cleanupStarted);
+        yield* TestClock.adjust("3 seconds");
+        yield* reactor.drain;
+        expect(yield* Queue.size(fixture.attempts)).toBe(0);
+        expect(yield* fixture.readIntent).toEqual({ owners: 1, deletions: 1 });
+
+        yield* TestClock.adjust("1 minute");
+        yield* reactor.drain;
+        expect(yield* Queue.size(fixture.attempts)).toBe(0);
+        expect(yield* fixture.readIntent).toEqual({ owners: 1, deletions: 1 });
+
+        yield* fixture.acknowledgeProvider;
+        yield* TestClock.adjust("1 minute");
+        expect(yield* Queue.take(fixture.attempts)).toBe("keep");
+        yield* reactor.drain;
+        expect(yield* fixture.readIntent).toEqual({ owners: 0, deletions: 0 });
+      }).pipe(Effect.provide(fixture.reactor));
+    }),
+  ),
+);

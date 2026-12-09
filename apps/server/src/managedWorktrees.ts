@@ -1,14 +1,16 @@
 import { createHash } from "node:crypto";
-import type { Dirent } from "node:fs";
+import { constants, type BigIntStats, type Dirent } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 
 import type { OrchestrationThreadPullRequest, ServerManagedWorktree } from "@synara/contracts";
-import { Effect } from "effect";
+import { isPathInside } from "@synara/shared/pathContainment";
+import { Effect, Option } from "effect";
 
 import type { GitCoreShape } from "./git/Services/GitCore.ts";
 import type { GitHubCliShape } from "./git/Services/GitHubCli.ts";
 import type { ProjectionSnapshotQueryShape } from "./orchestration/Services/ProjectionSnapshotQuery.ts";
+import { hasUnrecoverableWorktreeState } from "./unrecoverableWorktreeState.ts";
 
 const MANAGED_WORKTREE_SCAN_DEPTH = 6;
 export const MANAGED_WORKTREE_RETENTION_COUNT = 15;
@@ -99,15 +101,20 @@ export interface ManagedWorktreeThreadRef {
   readonly associatedWorktreePath?: string | null | undefined;
   readonly lastKnownPr?: OrchestrationThreadPullRequest | null | undefined;
   readonly busy?: boolean | undefined;
+  readonly effectiveCwd?: string | null | undefined;
+  readonly runtimeCwd?: string | null | undefined;
 }
 
 export type ManagedWorktreeRemovalReason = "deleted" | "archived-retention" | "merged";
 
 export interface ManagedWorktreeMergeCleanup {
-  readonly withOwnership: (effect: Effect.Effect<boolean, Error>) => Effect.Effect<boolean, Error>;
+  readonly withOwnership: <A>(
+    effect: Effect.Effect<A, Error>,
+  ) => Effect.Effect<Option.Option<A>, Error>;
   readonly enabled: Effect.Effect<boolean, Error>;
   readonly github: Pick<GitHubCliShape, "getPullRequestWithChecks">;
-  readonly isProtected: (threadId: string) => Effect.Effect<boolean, Error>;
+  readonly isProtected: (threadId: string, deletedOwner?: boolean) => Effect.Effect<boolean, Error>;
+  readonly isPathProtected: (worktreePath: string) => Effect.Effect<boolean, Error>;
 }
 
 export interface ManagedWorktreeRemovalCandidate {
@@ -264,6 +271,50 @@ function isDeletedManagedWorktreeThread(thread: ManagedWorktreeThreadRef): boole
   return (thread.deletedAt ?? null) !== null;
 }
 
+interface ManagedWorktreeUsage {
+  readonly threads: ReadonlyArray<ManagedWorktreeThreadRef>;
+  readonly projectRoots: ReadonlyArray<string>;
+}
+
+/** A working-directory reference can protect a checkout without qualifying it for removal. */
+export function hasUncapturedWorktreeUsage(
+  input: ManagedWorktreeUsage & { readonly worktreePath: string },
+): Effect.Effect<boolean, Error> {
+  return Effect.tryPromise({
+    try: async () => {
+      const target = await fs.realpath(input.worktreePath);
+      const canonicalPaths = new Map<string, Promise<string>>();
+      const canonical = (value: string) => {
+        const existing = canonicalPaths.get(value);
+        if (existing) return existing;
+        const resolved = canonicalizeRemovedPath(value);
+        canonicalPaths.set(value, resolved);
+        return resolved;
+      };
+      for (const root of input.projectRoots) {
+        if (isPathInside(target, await canonical(root))) return true;
+      }
+      for (const thread of input.threads) {
+        const liveCwd = thread.runtimeCwd;
+        const savedCwd =
+          isDeletedManagedWorktreeThread(thread) && thread.busy === false
+            ? null
+            : thread.effectiveCwd;
+        if (!liveCwd && !savedCwd) continue;
+        const worktreePath = thread.worktreePath ? await canonical(thread.worktreePath) : null;
+        const associatedPath = thread.associatedWorktreePath
+          ? await canonical(thread.associatedWorktreePath)
+          : null;
+        if (worktreePath === target || associatedPath === target) continue;
+        if (liveCwd && isPathInside(target, await canonical(liveCwd))) return true;
+        if (savedCwd && isPathInside(target, await canonical(savedCwd))) return true;
+      }
+      return false;
+    },
+    catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+  });
+}
+
 function isArchivedOnlyManagedWorktreeThread(thread: ManagedWorktreeThreadRef): boolean {
   return !isDeletedManagedWorktreeThread(thread) && (thread.archivedAt ?? null) !== null;
 }
@@ -416,6 +467,31 @@ function parseNullSeparatedPaths(stdout: string): string[] {
   return stdout.split("\0").filter((entry) => entry.length > 0);
 }
 
+const listIgnoredWorktreePaths = (input: { readonly git: GitCoreShape; readonly cwd: string }) =>
+  input.git
+    .execute({
+      operation: "ManagedWorktrees.ignoredPaths",
+      cwd: input.cwd,
+      args: ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"],
+      timeoutMs: 10_000,
+      maxOutputBytes: 4 * 1024 * 1024,
+      outputMode: "truncate",
+    })
+    .pipe(
+      Effect.map((result) =>
+        result.stdoutTruncated || result.stdout.includes("\uFFFD")
+          ? null
+          : parseNullSeparatedPaths(result.stdout),
+      ),
+    );
+
+/** Ordinary Git removal deletes ignored files even when it refuses a dirty checkout. */
+export const hasIgnoredWorktreeFiles = (input: {
+  readonly git: GitCoreShape;
+  readonly cwd: string;
+}) =>
+  listIgnoredWorktreePaths(input).pipe(Effect.map((paths) => paths === null || paths.length > 0));
+
 /**
  * Ignored files are not part of `snapshotWorktree` unless `.worktreeinclude`
  * opts them in, and `git worktree remove` still deletes them. Return null when
@@ -423,17 +499,8 @@ function parseNullSeparatedPaths(stdout: string): string[] {
  */
 const listUnpreservedIgnoredPaths = (input: { readonly git: GitCoreShape; readonly cwd: string }) =>
   Effect.gen(function* () {
-    const ignored = yield* input.git.execute({
-      operation: "ManagedWorktrees.ignoredPaths",
-      cwd: input.cwd,
-      args: ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"],
-      timeoutMs: 10_000,
-      maxOutputBytes: 4 * 1024 * 1024,
-      outputMode: "truncate",
-    });
-    if (ignored.stdoutTruncated) return null;
-    const all = parseNullSeparatedPaths(ignored.stdout);
-    if (all.length === 0) return [];
+    const all = yield* listIgnoredWorktreePaths(input);
+    if (all === null || all.length === 0) return all;
 
     const includePath = path.join(input.cwd, ".worktreeinclude");
     const hasInclude = yield* Effect.tryPromise({
@@ -457,10 +524,117 @@ const listUnpreservedIgnoredPaths = (input: { readonly git: GitCoreShape; readon
       maxOutputBytes: 4 * 1024 * 1024,
       outputMode: "truncate",
     });
-    if (included.stdoutTruncated) return null;
+    if (included.stdoutTruncated || included.stdout.includes("\uFFFD")) return null;
     const includedPaths = new Set(parseNullSeparatedPaths(included.stdout));
     return all.filter((entry) => !includedPaths.has(entry));
   });
+
+function sameFileVersion(before: BigIntStats, after: BigIntStats): boolean {
+  return (
+    before.dev === after.dev &&
+    before.ino === after.ino &&
+    before.mode === after.mode &&
+    before.size === after.size &&
+    before.mtimeNs === after.mtimeNs &&
+    before.ctimeNs === after.ctimeNs
+  );
+}
+
+async function snapshotFileIdentity(root: string, relativePath: string, signal: AbortSignal) {
+  const filename = path.resolve(root, relativePath);
+  if (!isManagedWorktreePath({ worktreesDir: root, worktreePath: filename })) return null;
+  // Inspect the link itself without reading through a link in its parent chain.
+  if (!isPathInside(await fs.realpath(root), await fs.realpath(path.dirname(filename))))
+    return null;
+  const before = await fs.lstat(filename, { bigint: true });
+  if (before.isSymbolicLink()) {
+    const target = await fs.readlink(filename);
+    const after = await fs.lstat(filename, { bigint: true });
+    return sameFileVersion(before, after)
+      ? { type: "symlink", value: target, version: before }
+      : null;
+  }
+  if (!before.isFile()) return null;
+  const file = await fs.open(
+    filename,
+    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+  );
+  try {
+    if (!sameFileVersion(before, await file.stat({ bigint: true }))) return null;
+    const hash = createHash("sha256");
+    for await (const chunk of file.createReadStream({ autoClose: false, signal })) {
+      hash.update(chunk);
+    }
+    if (!sameFileVersion(before, await fs.lstat(filename, { bigint: true }))) return null;
+    return { type: "file", mode: before.mode, value: hash.digest("hex"), version: before };
+  } finally {
+    await file.close();
+  }
+}
+
+const ignoredFilesMatchSnapshot = (input: {
+  readonly git: GitCoreShape;
+  readonly cwd: string;
+  readonly snapshotPath: string;
+}) =>
+  Effect.gen(function* () {
+    const paths = yield* listIgnoredWorktreePaths(input);
+    if (paths === null) return false;
+    if (paths.length === 0) return true;
+    return yield* Effect.tryPromise({
+      try: async (signal) => {
+        const versions = new Map<string, BigIntStats>();
+        for (const relativePath of paths) {
+          const saved = await snapshotFileIdentity(
+            path.join(input.snapshotPath, "files"),
+            relativePath,
+            signal,
+          );
+          const current = await snapshotFileIdentity(input.cwd, relativePath, signal);
+          if (
+            !saved ||
+            !current ||
+            saved.type !== current.type ||
+            saved.mode !== current.mode ||
+            saved.value !== current.value
+          )
+            return null;
+          versions.set(relativePath, current.version);
+        }
+        return versions;
+      },
+      catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+    }).pipe(
+      Effect.flatMap((versions) =>
+        Effect.gen(function* () {
+          if (!versions) return false;
+          const latestPaths = yield* listIgnoredWorktreePaths(input);
+          if (!latestPaths || latestPaths.length !== versions.size) return false;
+          return yield* Effect.tryPromise({
+            try: async () => {
+              for (const name of latestPaths) {
+                const saved = versions.get(name);
+                if (
+                  !saved ||
+                  !sameFileVersion(
+                    saved,
+                    await fs.lstat(path.join(input.cwd, name), { bigint: true }),
+                  )
+                )
+                  return false;
+              }
+              return true;
+            },
+            catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+          });
+        }),
+      ),
+      Effect.catchIf(isMissingPathError, () => Effect.succeed(false)),
+    );
+  });
+
+type ManagedWorktreeReclaimResult = "removed" | "keep" | "retry";
+type WorktreeRemovalDecision = "remove" | "keep" | "retry";
 
 function removeManagedWorktreeSafely(input: {
   readonly worktreesDir: string;
@@ -470,8 +644,8 @@ function removeManagedWorktreeSafely(input: {
   readonly withOwnership?: ManagedWorktreeMergeCleanup["withOwnership"];
   readonly revalidate?: (
     candidate: ManagedWorktreeRemovalCandidate,
-  ) => Effect.Effect<boolean, Error>;
-}): Effect.Effect<boolean, Error> {
+  ) => Effect.Effect<WorktreeRemovalDecision, Error>;
+}): Effect.Effect<ManagedWorktreeReclaimResult, Error> {
   const { entry, thread, reason } = input.candidate;
   const snapshotPath = snapshotOutputPath({
     snapshotsDir: input.snapshotsDir,
@@ -499,9 +673,13 @@ function removeManagedWorktreeSafely(input: {
           ).pipe(Effect.as(false)),
     ),
   );
+  const revalidate = input.revalidate?.(input.candidate) ?? Effect.succeed("remove" as const);
+  const unrecoverable = hasUnrecoverableWorktreeState({ git: input.git, cwd: entry.path });
   const removal = Effect.gen(function* () {
-    if (input.revalidate && !(yield* input.revalidate(input.candidate))) return false;
-    if (!(yield* canPreserveIgnoredFiles)) return false;
+    const before = yield* revalidate;
+    if (before !== "remove") return before;
+    if (yield* unrecoverable) return "keep" as const;
+    if (!(yield* canPreserveIgnoredFiles)) return "keep" as const;
     // Capture the current files under the same lifecycle fence as removal.
     // Changes to included ignored files are invisible to Git's clean-state check.
     yield* input.git.snapshotWorktree({ cwd: entry.path, outputPath: snapshotPath });
@@ -516,37 +694,44 @@ function removeManagedWorktreeSafely(input: {
         }).pipe(Effect.as(null)),
       ),
     );
-    if (status === null) return false;
-    if (status.hasWorkingTreeChanges) {
-      yield* Effect.logWarning(
-        "managed worktree cleanup skipped dirty worktree; refusing silent data loss",
-        {
-          threadId: thread.id,
-          worktreePath: entry.path,
-          reason,
-          branch: status.branch,
-        },
-      );
-      return false;
+    if (status === null) return "retry" as const;
+    if (!status.branch || status.hasWorkingTreeChanges) {
+      yield* Effect.logWarning("managed worktree cleanup kept a dirty or detached checkout", {
+        threadId: thread.id,
+        worktreePath: entry.path,
+        reason,
+        branch: status.branch,
+      });
+      return "keep" as const;
     }
 
-    if (input.revalidate && !(yield* input.revalidate(input.candidate))) return false;
-    if (!(yield* canPreserveIgnoredFiles)) return false;
+    const after = yield* revalidate;
+    if (after !== "remove") return after;
+    if (yield* unrecoverable) return "keep" as const;
+    if (!(yield* ignoredFilesMatchSnapshot({ git: input.git, cwd: entry.path, snapshotPath }))) {
+      yield* Effect.logDebug("managed worktree cleanup kept local files changed after snapshot", {
+        worktreePath: entry.path,
+      });
+      return "retry" as const;
+    }
     yield* input.git.removeWorktree({
       cwd: entry.workspaceRoot,
       path: entry.path,
       force: false,
-      reclaimTemporaryBranch: reason !== "merged",
+      // The snapshot records HEAD but cannot keep an otherwise unreachable commit.
+      reclaimTemporaryBranch: false,
     });
-    return true;
+    return "removed" as const;
   });
-  const managedRemoval = input.withOwnership ? input.withOwnership(removal) : removal;
+  const managedRemoval = input.withOwnership
+    ? input.withOwnership(removal).pipe(Effect.map(Option.getOrElse(() => "retry" as const)))
+    : removal;
   return input.git
     .withMutation(
       entry.workspaceRoot,
       managedRemoval.pipe(
         Effect.tap((removed) =>
-          removed
+          removed === "removed"
             ? discardEmptyManagedWorktreeParent({
                 worktreesDir: input.worktreesDir,
                 worktreePath: entry.path,
@@ -562,22 +747,30 @@ function removeManagedWorktreeSafely(input: {
           worktreePath: entry.path,
           reason,
           error: error instanceof Error ? error.message : String(error),
-        }).pipe(Effect.as(false)),
+        }).pipe(Effect.as("retry" as const)),
       ),
     );
 }
 
-/** Keep active worktrees and the 15 most recently archived managed worktrees. */
-export function pruneArchivedManagedWorktrees(input: {
+interface ManagedWorktreePruneInput {
   readonly worktreesDir: string;
   readonly snapshotsDir: string;
   readonly threads: ReadonlyArray<ManagedWorktreeThreadRef>;
   readonly git: GitCoreShape;
   readonly mergeCleanup?: ManagedWorktreeMergeCleanup;
   readonly readThreads?: () => Effect.Effect<ReadonlyArray<ManagedWorktreeThreadRef>, Error>;
+  readonly projectRoots?: ReadonlyArray<string>;
+  readonly readUsage?: () => Effect.Effect<ManagedWorktreeUsage, Error>;
   /** Deletion cleanup runs before the owner row is purged. */
   readonly onlyDeletedThreadId?: string;
-}): Effect.Effect<ReadonlyArray<ServerManagedWorktree>, Error> {
+}
+
+/** Keep active worktrees and the 15 most recently archived managed worktrees. */
+export function pruneArchivedManagedWorktrees(input: ManagedWorktreePruneInput) {
+  return runManagedWorktreeCleanup(input).pipe(Effect.map((result) => result.inventory));
+}
+
+function runManagedWorktreeCleanup(input: ManagedWorktreePruneInput) {
   return Effect.gen(function* () {
     const inventory = yield* listManagedWorktrees(input);
     // Merge proofs are immutable for this sweep. Recheck ownership, protection,
@@ -636,96 +829,80 @@ export function pruneArchivedManagedWorktrees(input: {
         if (candidate) removalCandidates.push(candidate);
       }
     }
-    const guardedCandidates: ManagedWorktreeRemovalCandidate[] = [];
-    for (const candidate of scopedCandidates) {
-      if (candidate.thread.busy !== false) continue;
-      if (mergeCleanup && candidate.reason !== "deleted") {
-        const protectedThread = yield* mergeCleanup.isProtected(candidate.thread.id).pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("managed worktree cleanup could not verify protection", {
-              threadId: candidate.thread.id,
-              error: error instanceof Error ? error.message : String(error),
-            }).pipe(Effect.as(true)),
-          ),
-        );
-        if (protectedThread) continue;
-      }
-      guardedCandidates.push(candidate);
-    }
     const revalidateRemoval = (candidate: ManagedWorktreeRemovalCandidate) =>
       Effect.gen(function* () {
-        const threads = input.readThreads ? yield* input.readThreads() : input.threads;
+        const usage = input.readUsage
+          ? yield* input.readUsage()
+          : {
+              threads: input.readThreads ? yield* input.readThreads() : input.threads,
+              projectRoots: input.projectRoots ?? [],
+            };
+        const { threads } = usage;
         const canonical = yield* canonicalizeThreadWorktreePaths(threads);
         const ownersByPath = indexWorktreeOwners(threads, canonical);
         const owners = ownersByPath.get(candidate.entry.path) ?? [];
+        if (owners.some(isActiveManagedWorktreeThread)) return "keep" as const;
         // Every owner, deleted included, must be explicitly idle before a shared
         // checkout is removed. A busy deleted owner can still be running work.
-        if (owners.some((thread) => thread.busy !== false)) return false;
-        if (owners.some(isActiveManagedWorktreeThread)) return false;
-        const owner = threads.find((thread) => thread.id === candidate.thread.id);
-        if (!owner) return false;
+        if (owners.some((thread) => thread.busy !== false)) return "retry" as const;
+        const owner = owners.find((thread) => thread.id === candidate.thread.id);
+        if (!owner) return "keep" as const;
         const ownerPath = threadManagedWorktreePath(owner);
         const canonicalOwnerPath = ownerPath ? (canonical.get(ownerPath) ?? null) : null;
-        if (canonicalOwnerPath !== candidate.entry.path) return false;
-        if (owner.busy !== false) return false;
+        if (canonicalOwnerPath !== candidate.entry.path) return "keep" as const;
         if (candidate.reason === "deleted") {
-          if (!isDeletedManagedWorktreeThread(owner)) return false;
           if (
-            owners.some((other) => other.id !== owner.id && !isDeletedManagedWorktreeThread(other))
+            !isDeletedManagedWorktreeThread(owner) ||
+            owners.some((other) => !isDeletedManagedWorktreeThread(other))
           )
-            return false;
-        } else {
-          if (!isArchivedOnlyManagedWorktreeThread(owner)) return false;
-          if (
-            owners.some((other) => !isDeletedManagedWorktreeThread(other) && other.busy !== false)
-          )
-            return false;
+            return "keep" as const;
+        } else if (!isArchivedOnlyManagedWorktreeThread(owner)) {
+          return "keep" as const;
+        }
+        if (yield* hasUncapturedWorktreeUsage({ ...usage, worktreePath: candidate.entry.path })) {
+          return "keep" as const;
         }
         if (mergeCleanup) {
+          if (yield* mergeCleanup.isPathProtected(candidate.entry.path)) return "retry" as const;
           for (const other of owners) {
-            const protectedOwner = yield* mergeCleanup.isProtected(other.id).pipe(
-              Effect.catch((error) =>
-                Effect.logWarning("managed worktree cleanup could not verify protection", {
-                  threadId: other.id,
-                  error: error instanceof Error ? error.message : String(error),
-                }).pipe(Effect.as(true)),
-              ),
-            );
-            if (protectedOwner) return false;
+            if (yield* mergeCleanup.isProtected(other.id, isDeletedManagedWorktreeThread(other))) {
+              return "retry" as const;
+            }
           }
         }
         if (candidate.reason === "merged" && mergeCleanup) {
-          if (!(yield* mergeCleanup.enabled)) return false;
+          if (!(yield* mergeCleanup.enabled)) return "keep" as const;
           const fresh = yield* mergedWorktreeCandidate({
             entry: candidate.entry,
             ownersByPath,
             git: input.git,
             policy: mergeCleanup,
           });
-          return fresh !== null && fresh.expectedHead === candidate.expectedHead;
+          if (fresh === null || fresh.expectedHead !== candidate.expectedHead)
+            return "keep" as const;
         }
-        return true;
+        return "remove" as const;
       });
     const removedPaths = new Set<string>();
-    if (guardedCandidates.length > 0) {
+    let reclaim: ManagedWorktreeReclaimResult = "keep";
+    if (scopedCandidates.length > 0) {
       yield* ensureSnapshotsDir(input.snapshotsDir);
       yield* Effect.forEach(
-        guardedCandidates,
+        scopedCandidates,
         (candidate) =>
           removeManagedWorktreeSafely({
             worktreesDir: input.worktreesDir,
             snapshotsDir: input.snapshotsDir,
             candidate,
             git: input.git,
-            ...(mergeCleanup
-              ? {
-                  withOwnership: mergeCleanup.withOwnership,
-                  revalidate: revalidateRemoval,
-                }
-              : {}),
+            revalidate: revalidateRemoval,
+            ...(mergeCleanup ? { withOwnership: mergeCleanup.withOwnership } : {}),
           }).pipe(
-            Effect.tap((removed) =>
-              removed ? Effect.sync(() => removedPaths.add(candidate.entry.path)) : Effect.void,
+            Effect.tap((outcome) =>
+              Effect.sync(() => {
+                if (outcome === "removed") removedPaths.add(candidate.entry.path);
+                if (input.onlyDeletedThreadId) reclaim = outcome;
+              }),
             ),
           ),
         { discard: true, concurrency: 1 },
@@ -734,32 +911,47 @@ export function pruneArchivedManagedWorktrees(input: {
     // The age sweep runs on every pass (startup, retention, listing) even when
     // nothing was removed now, so snapshots from earlier passes still expire.
     yield* pruneExpiredManagedWorktreeSnapshots({ snapshotsDir: input.snapshotsDir });
-    return inventory.filter((entry) => !removedPaths.has(entry.path));
+    return { inventory: inventory.filter((entry) => !removedPaths.has(entry.path)), reclaim };
   });
 }
 
-export function pruneProjectedArchivedManagedWorktrees(input: {
+interface ProjectedManagedWorktreeCleanupInput {
   readonly homeDir: string;
   readonly worktreesDir: string;
   readonly snapshotQuery: ProjectionSnapshotQueryShape;
   readonly git: GitCoreShape;
   readonly mergeCleanup?: ManagedWorktreeMergeCleanup;
   readonly onlyDeletedThreadId?: string;
-}): Effect.Effect<ReadonlyArray<ServerManagedWorktree>, Error> {
+}
+
+function runProjectedWorktreeCleanup(input: ProjectedManagedWorktreeCleanupInput) {
   return Effect.gen(function* () {
     // Deliberately not the shell snapshot: it hides soft-deleted threads, and a
     // retention-deleted thread still owns a worktree that must be reclaimed.
-    const threads = yield* input.snapshotQuery.listManagedWorktreeThreads();
-    return yield* pruneArchivedManagedWorktrees({
+    const readUsage = input.snapshotQuery.readManagedWorktreeUsage;
+    const usage = yield* readUsage();
+    return yield* runManagedWorktreeCleanup({
       worktreesDir: input.worktreesDir,
       snapshotsDir: managedWorktreeSnapshotsDir(input.homeDir),
-      threads,
+      ...usage,
       git: input.git,
-      readThreads: input.snapshotQuery.listManagedWorktreeThreads,
+      readUsage,
       ...(input.mergeCleanup ? { mergeCleanup: input.mergeCleanup } : {}),
       ...(input.onlyDeletedThreadId ? { onlyDeletedThreadId: input.onlyDeletedThreadId } : {}),
     });
   });
+}
+
+export function pruneProjectedArchivedManagedWorktrees(
+  input: ProjectedManagedWorktreeCleanupInput,
+) {
+  return runProjectedWorktreeCleanup(input).pipe(Effect.map((result) => result.inventory));
+}
+
+export function reclaimDeletedManagedWorktree(
+  input: ProjectedManagedWorktreeCleanupInput & { readonly onlyDeletedThreadId: string },
+) {
+  return runProjectedWorktreeCleanup(input).pipe(Effect.map((result) => result.reclaim));
 }
 
 const errorMessage = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));

@@ -3411,6 +3411,8 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (layerIt) => {
           deletedAt: null,
           worktreePath: "/tmp/wt/active",
           associatedWorktreePath: null,
+          effectiveCwd: "/tmp/wt/active",
+          runtimeCwd: null,
         },
         {
           lastKnownPr: null,
@@ -3420,8 +3422,147 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (layerIt) => {
           deletedAt: "2026-07-24T00:00:09.000Z",
           worktreePath: "/tmp/wt/deleted",
           associatedWorktreePath: "/tmp/wt/deleted-assoc",
+          effectiveCwd: "/tmp/wt/deleted",
+          runtimeCwd: null,
         },
       ]);
+    }),
+  );
+
+  it.effect("reads effective and bound provider workspaces without assigning worktree owners", () =>
+    Effect.gen(function* () {
+      const query = yield* ProjectionSnapshotQuery;
+      const sql = yield* SqlClient.SqlClient;
+      const now = "2026-10-11T20:00:00.000Z";
+      const base = "/tmp/managed-usage";
+      yield* sql`INSERT INTO projection_projects
+        (project_id, kind, title, workspace_root, scripts_json, created_at, updated_at, deleted_at)
+        VALUES
+          ('usage-repo', 'project', 'Repo', ${`${base}/repo`}, '[]', ${now}, ${now}, NULL),
+          ('usage-unused-project', 'project', 'Nested', ${`${base}/checkout/nested-project`}, '[]', ${now}, ${now}, NULL),
+          ('usage-home', 'chat', 'Home', ${`${base}/home`}, '[]', ${now}, ${now}, NULL),
+          ('usage-deleted', 'project', 'Deleted', ${`${base}/deleted`}, '[]', ${now}, ${now}, ${now})`;
+
+      const rows = [
+        {
+          id: "usage-local",
+          projectId: "usage-repo",
+          mode: "local",
+          worktree: null,
+          directory: `${base}/checkout/src`,
+          expected: `${base}/checkout/src`,
+        },
+        {
+          id: "usage-default",
+          projectId: "usage-repo",
+          mode: "local",
+          worktree: null,
+          directory: null,
+          expected: `${base}/repo`,
+        },
+        {
+          id: "usage-stopped",
+          projectId: "usage-repo",
+          mode: "local",
+          worktree: null,
+          directory: `${base}/repo/src`,
+          expected: `${base}/repo/src`,
+        },
+        {
+          id: "usage-pending",
+          projectId: "usage-repo",
+          mode: "worktree",
+          worktree: null,
+          directory: `${base}/checkout`,
+          expected: null,
+        },
+        {
+          id: "usage-ready",
+          projectId: "usage-repo",
+          mode: "worktree",
+          worktree: `${base}/checkout`,
+          directory: `${base}/checkout/src`,
+          expected: `${base}/checkout/src`,
+        },
+        {
+          id: "usage-outside",
+          projectId: "usage-repo",
+          mode: "worktree",
+          worktree: `${base}/checkout`,
+          directory: `${base}/checkout-too/src`,
+          expected: `${base}/checkout`,
+        },
+        {
+          id: "usage-home-no-folder",
+          projectId: "usage-home",
+          mode: "local",
+          worktree: null,
+          directory: null,
+          expected: null,
+        },
+        {
+          id: "usage-home-folder",
+          projectId: "usage-home",
+          mode: "local",
+          worktree: null,
+          directory: `${base}/checkout/src`,
+          expected: `${base}/checkout/src`,
+        },
+        {
+          id: "usage-deleted-project",
+          projectId: "usage-deleted",
+          mode: "local",
+          worktree: null,
+          directory: `${base}/checkout/old`,
+          expected: null,
+        },
+      ];
+      for (const row of rows) {
+        yield* sql`INSERT INTO projection_threads
+          (thread_id, project_id, title, model_selection_json, env_mode, worktree_path, working_directory, created_at, updated_at)
+          VALUES (${row.id}, ${row.projectId}, 'Worktree usage', '{"provider":"codex","model":"gpt-5"}',
+            ${row.mode}, ${row.worktree}, ${row.directory}, ${now}, ${now})`;
+      }
+      yield* sql`INSERT INTO projection_threads
+        (thread_id, project_id, title, model_selection_json, created_at, updated_at)
+        VALUES ('usage-project-only', 'usage-repo', 'Project fallback', '{"provider":"codex","model":"gpt-5"}', ${now}, ${now})`;
+      const previousRuntimeCwd = `${base}/checkout/previous `;
+      yield* sql`INSERT INTO provider_session_runtime
+        (thread_id, provider_name, adapter_key, status, last_seen_at, runtime_payload_json)
+        VALUES
+          ('usage-local', 'codex', 'codex', 'running', ${now}, ${JSON.stringify({ cwd: previousRuntimeCwd, activeTurnId: "unprojected-turn" })}),
+          ('usage-default', 'codex', 'codex', 'running', ${now}, ${JSON.stringify({ cwd: `${base}/repo` })}),
+          ('usage-stopped', 'codex', 'codex', 'stopped', ${now}, ${JSON.stringify({ cwd: previousRuntimeCwd, activeTurnId: "stale-turn" })}),
+          ('usage-home-no-folder', 'codex', 'codex', 'running', ${now}, ${JSON.stringify({ cwd: previousRuntimeCwd })}),
+          ('usage-deleted-project', 'codex', 'codex', 'starting', ${now}, ${JSON.stringify({ cwd: previousRuntimeCwd })})`;
+
+      const usage = yield* query.readManagedWorktreeUsage();
+      const byId = new Map(usage.threads.map((thread) => [String(thread.id), thread]));
+      for (const row of rows) {
+        const thread = byId.get(row.id);
+        assert.isDefined(thread, row.id);
+        assert.equal(thread?.effectiveCwd, row.expected, row.id);
+        assert.equal(thread?.worktreePath, row.worktree, row.id);
+        assert.equal(thread?.associatedWorktreePath, null, row.id);
+      }
+      assert.equal(byId.get("usage-local")?.runtimeCwd, previousRuntimeCwd);
+      assert.equal(byId.get("usage-local")?.busy, true);
+      assert.equal(byId.get("usage-default")?.runtimeCwd, `${base}/repo`);
+      assert.equal(byId.get("usage-default")?.busy, false);
+      assert.equal(byId.get("usage-stopped")?.runtimeCwd, null);
+      assert.equal(byId.get("usage-stopped")?.busy, false);
+      assert.isFalse(byId.has("usage-project-only"));
+      assert.equal(byId.get("usage-deleted-project")?.runtimeCwd, previousRuntimeCwd);
+      assert.equal(byId.get("usage-deleted-project")?.busy, true);
+      assert.deepEqual(
+        usage.projectRoots.filter((root) => root.startsWith(`${base}/`)),
+        [`${base}/checkout/nested-project`, `${base}/repo`],
+      );
+
+      yield* sql`DELETE FROM provider_session_runtime WHERE thread_id IN
+        ('usage-local', 'usage-default', 'usage-stopped', 'usage-home-no-folder', 'usage-deleted-project')`;
+      yield* sql`DELETE FROM projection_threads WHERE project_id IN ('usage-repo', 'usage-home', 'usage-deleted')`;
+      yield* sql`DELETE FROM projection_projects WHERE project_id IN ('usage-repo', 'usage-unused-project', 'usage-home', 'usage-deleted')`;
     }),
   );
 
@@ -3454,6 +3595,57 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (layerIt) => {
       yield* sql`DELETE FROM orchestration_consumer_state WHERE consumer_name = 'cleanup-test-consumer'`;
       yield* sql`DELETE FROM projection_threads WHERE project_id = 'cleanup-delivery-project'`;
       yield* sql`DELETE FROM projection_projects WHERE project_id = 'cleanup-delivery-project'`;
+    }),
+  );
+
+  it.effect("keeps a ready managed worktree busy until its background task settles", () =>
+    Effect.gen(function* () {
+      const query = yield* ProjectionSnapshotQuery;
+      const sql = yield* SqlClient.SqlClient;
+      const threadId = asThreadId("thread-cleanup-background");
+      yield* seedProjectThread(sql, "cleanup-background");
+      yield* sql`UPDATE projection_threads SET worktree_path = '/tmp/managed/cleanup-background',
+        archived_at = updated_at WHERE thread_id = ${threadId}`;
+      yield* sql`INSERT INTO projection_thread_sessions
+        (thread_id, status, provider_name, runtime_mode, updated_at)
+        VALUES (${threadId}, 'ready', 'claudeAgent', 'full-access', '2026-02-24T00:00:00.000Z')`;
+      yield* insertActivity(sql, {
+        id: "cleanup-background-started",
+        threadId,
+        kind: "task.updated",
+        sequence: 1,
+        payload: { taskId: "build", isBackgrounded: true },
+      });
+
+      const readBusy = () =>
+        query
+          .listManagedWorktreeThreads()
+          .pipe(Effect.map((rows) => rows.find((row) => row.id === threadId)?.busy));
+      assert.equal(yield* readBusy(), true);
+
+      yield* insertActivity(sql, {
+        id: "cleanup-background-completed",
+        threadId,
+        kind: "task.completed",
+        sequence: 2,
+        payload: { taskId: "build", status: "completed" },
+      });
+      assert.equal(yield* readBusy(), false);
+
+      yield* insertActivity(sql, {
+        id: "cleanup-background-second-task",
+        threadId,
+        kind: "task.updated",
+        sequence: 3,
+        payload: { taskId: "second-build", isBackgrounded: true },
+      });
+      yield* sql`UPDATE projection_thread_sessions SET status = 'stopped' WHERE thread_id = ${threadId}`;
+      assert.equal(yield* readBusy(), false);
+
+      yield* sql`DELETE FROM projection_thread_activities WHERE thread_id = ${threadId}`;
+      yield* sql`DELETE FROM projection_thread_sessions WHERE thread_id = ${threadId}`;
+      yield* sql`DELETE FROM projection_threads WHERE thread_id = ${threadId}`;
+      yield* sql`DELETE FROM projection_projects WHERE project_id = 'project-cleanup-background'`;
     }),
   );
 

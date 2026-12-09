@@ -773,7 +773,8 @@ export const collectGitOutput = Effect.fn(function* <E>(
   outputMode: "error" | "truncate",
   lineDelimiter: "\n" | "\0" = "\n",
 ): Effect.fn.Return<CollectedGitOutput, GitCommandError> {
-  const decoder = new TextDecoder();
+  // A NUL-delimited filename can itself start with a literal UTF-8 BOM.
+  const decoder = new TextDecoder("utf-8", { ignoreBOM: input.args.includes("-z") });
   let receivedBytes = 0;
   let retainedBytes = 0;
   let text = "";
@@ -3879,6 +3880,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
                   force: false,
                   errorOnExist: true,
                   preserveTimestamps: true,
+                  verbatimSymlinks: true,
                 });
               }
               await nodeFs.writeFile(

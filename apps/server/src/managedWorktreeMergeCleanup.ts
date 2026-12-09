@@ -7,6 +7,7 @@ import { Effect, Option } from "effect";
 import { GitHubCli } from "./git/Services/GitHubCli";
 import type { ManagedWorktreeMergeCleanup } from "./managedWorktrees";
 import { AutomationRepository } from "./persistence/Services/AutomationRepository";
+import { ProfileStatsArchive } from "./profileStatsArchive";
 import { ServerSettingsService } from "./serverSettings";
 import { TerminalManager } from "./terminal/Services/Manager";
 
@@ -19,26 +20,32 @@ export const resolveManagedWorktreeMergeCleanup: Effect.Effect<
   const github = yield* Effect.serviceOption(GitHubCli);
   const automations = yield* Effect.serviceOption(AutomationRepository);
   const terminals = yield* Effect.serviceOption(TerminalManager);
+  const profileStatsArchive = yield* Effect.serviceOption(ProfileStatsArchive);
   if (
     Option.isNone(config) ||
     Option.isNone(settings) ||
     Option.isNone(github) ||
     Option.isNone(automations) ||
     Option.isNone(terminals) ||
-    !terminals.value.hasLiveSessionsForThread
+    !terminals.value.hasLiveSessionsForThread ||
+    !terminals.value.hasLiveSessionInPath
   )
     return undefined;
+  const { hasLiveSessionsForThread, hasLiveSessionInPath } = terminals.value;
   return {
-    withOwnership: (effect) =>
-      withWorktreeRemoval(config.value.homeDir, effect).pipe(
-        Effect.map(Option.getOrElse(() => false)),
-      ),
+    withOwnership: (effect) => withWorktreeRemoval(config.value.homeDir, effect),
     enabled: settings.value.getSettings.pipe(
       Effect.map((value) => value.worktrees.pruneAfterMerge),
     ),
     github: github.value,
-    isProtected: (id) =>
+    isPathProtected: hasLiveSessionInPath,
+    isProtected: (id, deletedOwner) =>
       Effect.gen(function* () {
+        if (deletedOwner) {
+          if (Option.isNone(profileStatsArchive)) return true;
+          const fenced = yield* profileStatsArchive.value.hasThreadPurgeFence({ threadId: id });
+          if (fenced) return true;
+        }
         const definitions = yield* automations.value.list({ includeArchived: false });
         if (
           definitions.definitions.some(
@@ -47,7 +54,7 @@ export const resolveManagedWorktreeMergeCleanup: Effect.Effect<
         )
           return true;
         for (const scope of terminalScopeIdsForThread(ThreadId.makeUnsafe(id))) {
-          if (yield* terminals.value.hasLiveSessionsForThread!(scope)) return true;
+          if (yield* hasLiveSessionsForThread(scope)) return true;
         }
         return false;
       }).pipe(

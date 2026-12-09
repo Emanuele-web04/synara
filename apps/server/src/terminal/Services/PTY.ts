@@ -24,6 +24,8 @@ export interface PtyExitEvent {
 
 export interface PtyProcess {
   readonly pid: number;
+  /** Best-effort current directory for this adapter-owned process. */
+  readonly getWorkingDirectory?: () => Promise<string | null>;
   write(data: string): void;
   resize(cols: number, rows: number): void;
   kill(signal?: string): void;
