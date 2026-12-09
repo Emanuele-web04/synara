@@ -26,13 +26,13 @@ function temporaryIconPath(): string {
 }
 
 describe("desktop app icons", () => {
-  it("uses a PNG for the macOS default icon in light and dark mode", () => {
+  it("always uses the white PNG for the macOS Light (default) icon", () => {
     expect(
       desktopAppIconResourceName({ icon: "default", platform: "darwin", isDarkAppearance: false }),
     ).toBe("dock-icon.png");
     expect(
       desktopAppIconResourceName({ icon: "default", platform: "darwin", isDarkAppearance: true }),
-    ).toBe("dock-icon-dark.png");
+    ).toBe("dock-icon.png");
   });
 
   it("keeps Beta's explicit default choice distinct from its blue bundle artwork", () => {
@@ -96,10 +96,10 @@ describe("desktop app icons", () => {
     ).toBe("icon.ico");
   });
 
-  it("leaves the Liquid Glass bundle icon alone for the macOS default preference", () => {
+  it("leaves the Liquid Glass bundle icon alone for the Stable macOS dark preference", () => {
     expect(
       usesMacBundleAppIcon({
-        icon: "default",
+        icon: "dark",
         platform: "darwin",
         usesLegacyDockIcon: false,
         isBetaFlavor: false,
@@ -107,7 +107,7 @@ describe("desktop app icons", () => {
     ).toBe(true);
     expect(
       usesMacBundleAppIcon({
-        icon: "default",
+        icon: "dark",
         platform: "darwin",
         usesLegacyDockIcon: true,
         isBetaFlavor: false,
@@ -115,7 +115,15 @@ describe("desktop app icons", () => {
     ).toBe(false);
     expect(
       usesMacBundleAppIcon({
-        icon: "icon",
+        icon: "dark",
+        platform: "darwin",
+        usesLegacyDockIcon: false,
+        isBetaFlavor: true,
+      }),
+    ).toBe(false);
+    expect(
+      usesMacBundleAppIcon({
+        icon: "default",
         platform: "darwin",
         usesLegacyDockIcon: false,
         isBetaFlavor: false,
@@ -123,7 +131,7 @@ describe("desktop app icons", () => {
     ).toBe(false);
     expect(
       usesMacBundleAppIcon({
-        icon: "dark",
+        icon: "icon",
         platform: "darwin",
         usesLegacyDockIcon: false,
         isBetaFlavor: false,

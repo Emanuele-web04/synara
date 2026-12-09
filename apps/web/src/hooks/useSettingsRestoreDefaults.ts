@@ -34,7 +34,7 @@ export function useSettingsRestoreDefaults({
   settings: AppSettings;
   defaults: AppSettings;
   updateSettings: (patch: Partial<AppSettings>) => void;
-  resetSettings: () => Promise<void>;
+  resetSettings: (desktopAppIcon: AppSettings["desktopAppIcon"]) => Promise<void>;
 }) {
   const { t } = useTranslation();
   const { isDefaultThemePack, resetAllThemes, theme, setTheme, systemUiFont } = useTheme();
@@ -283,7 +283,7 @@ export function useSettingsRestoreDefaults({
     setTheme("system");
     resetAllThemes();
     setDefaultDiffRenderMode(DEFAULT_DIFF_RENDER_MODE);
-    await resetSettings();
+    await resetSettings(defaultDesktopAppIcon);
     setResetEpoch((current) => current + 1);
   }
 

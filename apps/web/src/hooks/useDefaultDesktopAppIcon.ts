@@ -7,6 +7,7 @@ import { desktopFlavorFromProtocol } from "@synara/shared/betaFeatures";
 import { useMemo } from "react";
 
 import { defaultDesktopAppIconForFlavor } from "~/appSettings";
+import { getNavigatorPlatform } from "~/lib/utils";
 
 export function useDefaultDesktopAppIcon() {
   return useMemo(
@@ -16,6 +17,7 @@ export function useDefaultDesktopAppIcon() {
           typeof window === "undefined" ? undefined : window.location?.protocol,
           import.meta.env.DEV,
         ),
+        getNavigatorPlatform(),
       ),
     [],
   );
