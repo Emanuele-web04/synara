@@ -535,7 +535,18 @@ function stageMacIcons(
         })`sips -z 1024 1024 ${darkIconSource} --out ${dockIconDarkPngPath}`,
       );
     }
-    yield* generateMacIconSet(legacyIconSource, iconIcnsPath, tmpRoot, path, verbose);
+    // The ICNS is the bundle icon Finder and Notification Center draw; it can
+    // differ from the runtime dock-icon.png that backs the "Light" choice.
+    const bundleIconSource =
+      iconPaths.macBundleLegacyIconPng === undefined
+        ? legacyIconSource
+        : yield* iconSourceFor(iconPaths.macBundleLegacyIconPng);
+    if (!(yield* fs.exists(bundleIconSource))) {
+      return yield* new BuildScriptError({
+        message: `${flavor} macOS bundle icon source is missing at ${bundleIconSource}`,
+      });
+    }
+    yield* generateMacIconSet(bundleIconSource, iconIcnsPath, tmpRoot, path, verbose);
 
     // macOS 26 renders the Liquid Glass material only from a layered Icon
     // Composer asset, so compile one into the asset catalog that ships beside

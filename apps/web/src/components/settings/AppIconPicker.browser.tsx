@@ -28,7 +28,7 @@ it("shows a loading state and ignores extra clicks while an apply is in flight",
   );
 
   const iconButton = mounted.getByRole("button", { name: "Icon", exact: true });
-  const defaultIconButton = mounted.getByRole("button", { name: "Default icon" });
+  const defaultIconButton = mounted.getByRole("button", { name: "Light icon" });
   await iconButton.click();
   await expect.element(mounted.getByRole("status", { name: "Updating app icon" })).toBeVisible();
   await expect.element(defaultIconButton).toBeDisabled();
@@ -84,7 +84,7 @@ it("applies the separate Beta choice without exposing it on Stable", async () =>
     );
     const betaButton = beta.getByRole("button", { name: "Beta icon" });
     await expect.element(betaButton).toBeVisible();
-    await expect.element(beta.getByRole("button", { name: "Default icon" })).toBeVisible();
+    await expect.element(beta.getByRole("button", { name: "Light icon" })).toBeVisible();
     await expect.element(beta.getByRole("button", { name: "Dark icon" })).toBeVisible();
     await betaButton.click();
     expect(onValueChange).toHaveBeenCalledExactlyOnceWith("beta");
