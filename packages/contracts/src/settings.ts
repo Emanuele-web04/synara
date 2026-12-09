@@ -75,6 +75,20 @@ export const ClaudeServerProviderSettings = Schema.Struct({
 });
 export type ClaudeServerProviderSettings = typeof ClaudeServerProviderSettings.Type;
 
+export const TURN_IDLE_TIMEOUT_CHOICES = [
+  "default",
+  "5",
+  "10",
+  "15",
+  "20",
+  "30",
+  "60",
+  "120",
+  "off",
+] as const;
+export const TurnIdleTimeout = Schema.Literals(TURN_IDLE_TIMEOUT_CHOICES);
+export type TurnIdleTimeout = typeof TurnIdleTimeout.Type;
+
 export const AntigravityServerProviderSettings = Schema.Struct({
   ...ProviderSettingsBase,
   binaryPath: StringSetting.pipe(Schema.withDecodingDefault(() => "agy")),
@@ -168,6 +182,7 @@ export const ServerSettings = Schema.Struct({
   enableAssistantStreaming: Schema.Boolean.pipe(Schema.withDecodingDefault(() => true)),
   enableProviderUpdateChecks: Schema.Boolean.pipe(Schema.withDecodingDefault(() => true)),
   keepAwakeMode: KeepAwakeMode.pipe(Schema.withDecodingDefault(() => DEFAULT_KEEP_AWAKE_MODE)),
+  turnIdleTimeout: TurnIdleTimeout.pipe(Schema.withDecodingDefault(() => "default" as const)),
   lowerProviderProcessPriority: Schema.Boolean.pipe(Schema.withDecodingDefault(() => true)),
   defaultThreadEnvMode: ThreadEnvironmentMode.pipe(Schema.withDecodingDefault(() => "local")),
   addProjectBaseDirectory: StringSetting.pipe(Schema.withDecodingDefault(() => "")),
@@ -242,6 +257,7 @@ export const ServerSettingsPatch = Schema.Struct({
   enableAssistantStreaming: Schema.optionalKey(Schema.Boolean),
   enableProviderUpdateChecks: Schema.optionalKey(Schema.Boolean),
   keepAwakeMode: Schema.optionalKey(KeepAwakeMode),
+  turnIdleTimeout: Schema.optionalKey(TurnIdleTimeout),
   lowerProviderProcessPriority: Schema.optionalKey(Schema.Boolean),
   defaultThreadEnvMode: Schema.optionalKey(ThreadEnvironmentMode),
   addProjectBaseDirectory: Schema.optionalKey(StringSetting),

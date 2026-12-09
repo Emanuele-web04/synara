@@ -4,6 +4,10 @@ Synara does not host models or sell a separate model subscription. It operates s
 coding-agent runtimes installed and authenticated on your machine, then presents them through one
 consistent workspace.
 
+## Turn inactivity
+
+Settings → Providers → Performance → Turn inactivity timeout applies to new turns. Provider default keeps each host override and provider default (10 minutes for Antigravity, Cursor, Droid, Grok and Omp, 15 for Codex, 30 for Devin). Off disables the ordinary silent-turn watchdog. Activity resets the timer and pending human decisions pause it. Separate transport, tool, background and process recovery policies continue to apply.
+
 ## Supported providers
 
 | Provider                                                                | What Synara connects to                                        |

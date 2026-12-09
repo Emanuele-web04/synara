@@ -433,6 +433,7 @@ describe("wsNativeApi", () => {
         enableProviderUpdateChecks: true,
         keepAwakeMode: "off",
         lowerProviderProcessPriority: true,
+        turnIdleTimeout: "default",
         defaultThreadEnvMode: "local",
         addProjectBaseDirectory: "",
         githubInboxIncludeUpstreams: false,

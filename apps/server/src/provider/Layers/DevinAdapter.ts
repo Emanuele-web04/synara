@@ -140,6 +140,8 @@ import {
 } from "../acp/AcpNativeLogging.ts";
 import {
   isAcpTurnProgressEventTag,
+  type TurnIdlePolicy,
+  turnIdleBudgetMs,
   resolveAcpTurnIdleTimeoutMs,
 } from "../acp/AcpTurnIdleWatchdog.ts";
 import {
@@ -374,7 +376,7 @@ export function resolveDevinAdapterTimeouts(
   };
 }
 
-interface DevinAdapterLiveOptions {
+interface DevinAdapterLiveOptions extends TurnIdlePolicy {
   readonly nativeEventLogPath?: string;
   readonly nativeEventLogger?: EventNdjsonLogger;
   readonly makeAcpRuntime?: typeof makeDevinAcpRuntime;
@@ -4316,14 +4318,25 @@ export function makeDevinAdapter(
         // Backstop the forked prompt: if the child goes silent, fail the turn
         // instead of leaving it "Working" forever. Self-terminates when the
         // turn settles; pauses while a human approval is pending.
-        yield* forkAcpAdapterTurnIdleWatchdog({
-          context: ctx,
-          turnId,
-          idleTimeoutMs: timeouts.turnIdleMs,
-          currentIdleTimeoutMs: () => resolveDevinCurrentIdleTimeoutMs(ctx, timeouts),
-          checkIntervalMs: watchdogIntervalMs,
-          onIdleTimeout: (idleMs) => failDevinTurnAsTimedOut(ctx, turnId, idleMs),
-        });
+        const idleTimeoutMs = turnIdleBudgetMs(options, timeouts.turnIdleMs);
+        if (Number.isFinite(idleTimeoutMs)) {
+          yield* forkAcpAdapterTurnIdleWatchdog({
+            context: ctx,
+            turnId,
+            idleTimeoutMs,
+            currentIdleTimeoutMs: () =>
+              resolveDevinCurrentIdleTimeoutMs(ctx, {
+                ...timeouts,
+                turnIdleMs: idleTimeoutMs,
+                toolIdleMs:
+                  idleTimeoutMs === timeouts.turnIdleMs
+                    ? timeouts.toolIdleMs
+                    : Math.max(idleTimeoutMs, timeouts.toolIdleMs),
+              }),
+            checkIntervalMs: watchdogIntervalMs,
+            onIdleTimeout: (idleMs) => failDevinTurnAsTimedOut(ctx, turnId, idleMs),
+          });
+        }
 
         return {
           threadId: input.threadId,

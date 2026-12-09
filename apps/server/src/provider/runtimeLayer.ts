@@ -1,4 +1,4 @@
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Stream } from "effect";
 
 import { AgentGatewayCredentialsWithSecretsLive } from "../agentGateway/Layers/AgentGatewayCredentials";
 import { ServerSecretStoreLive } from "../auth/Layers/ServerSecretStore";
@@ -36,6 +36,19 @@ export function makeServerProviderLayer(
   return Effect.gen(function* () {
     const credentials = yield* ProviderCredentials;
     const serverSettings = yield* ServerSettingsService;
+    yield* serverSettings.start.pipe(Effect.orDie);
+    const changes = yield* serverSettings.subscribeChanges;
+    let idleTimeout = (yield* serverSettings.getSettings.pipe(Effect.orDie)).turnIdleTimeout;
+    yield* changes.pipe(
+      Stream.runForEach((settings) =>
+        Effect.sync(() => {
+          idleTimeout = settings.turnIdleTimeout;
+        }),
+      ),
+      Effect.forkScoped,
+    );
+    const watchdogOptions = { readTurnIdleTimeout: () => idleTimeout };
+
     const resolveProviderServerPassword = makeProviderServerPasswordResolver(credentials);
     const { logProviderEvents, providerEventLogPath } = yield* ServerConfig;
     const nativeEventLogger = logProviderEvents
@@ -56,9 +69,10 @@ export function makeServerProviderLayer(
     // the same MCP catalog/dispatcher through its native custom-tool API.
     const agentGatewayCredentialsLayer =
       options.agentGatewayCredentialsLayer ?? AgentGatewayCredentialsWithSecretsLive;
-    const codexAdapterLayer = makeCodexAdapterLive(
-      nativeEventLogger ? { nativeEventLogger } : undefined,
-    ).pipe(Layer.provide(agentGatewayCredentialsLayer));
+    const codexAdapterLayer = makeCodexAdapterLive({
+      ...watchdogOptions,
+      ...(nativeEventLogger ? { nativeEventLogger } : {}),
+    }).pipe(Layer.provide(agentGatewayCredentialsLayer));
     const claudeAdapterLayer = makeClaudeAdapterLive(
       nativeEventLogger ? { nativeEventLogger } : undefined,
     ).pipe(Layer.provide(agentGatewayCredentialsLayer));
@@ -66,31 +80,31 @@ export function makeServerProviderLayer(
       ...(nativeEventLogger ? { nativeEventLogger } : {}),
       resolveServerPassword: resolveProviderServerPassword,
     }).pipe(Layer.provide(agentGatewayCredentialsLayer));
-    const antigravityAdapterLayer = makeAntigravityAdapterLive().pipe(
+    const antigravityAdapterLayer = makeAntigravityAdapterLive(watchdogOptions).pipe(
       Layer.provide(agentGatewayCredentialsLayer),
     );
     const grokAdapterLayer = makeGrokAdapterLive(
       {},
-      nativeEventLogger ? { nativeEventLogger } : undefined,
+      { ...watchdogOptions, ...(nativeEventLogger ? { nativeEventLogger } : {}) },
     ).pipe(Layer.provide(agentGatewayCredentialsLayer));
     const droidAdapterLayer = makeDroidAdapterLive(
       {},
-      nativeEventLogger ? { nativeEventLogger } : undefined,
+      { ...watchdogOptions, ...(nativeEventLogger ? { nativeEventLogger } : {}) },
     ).pipe(Layer.provide(agentGatewayCredentialsLayer));
     const cursorAdapterLayer = makeCursorAdapterLive(
       {},
-      nativeEventLogger ? { nativeEventLogger } : undefined,
+      { ...watchdogOptions, ...(nativeEventLogger ? { nativeEventLogger } : {}) },
     ).pipe(Layer.provide(agentGatewayCredentialsLayer));
     const devinAdapterLayer = makeDevinAdapterLive(
       {},
-      nativeEventLogger ? { nativeEventLogger } : undefined,
+      { ...watchdogOptions, ...(nativeEventLogger ? { nativeEventLogger } : {}) },
     ).pipe(Layer.provide(agentGatewayCredentialsLayer));
     const piAdapterLayer = makePiAdapterLive(
       nativeEventLogger ? { nativeEventLogger } : undefined,
     ).pipe(Layer.provide(agentGatewayCredentialsLayer));
     const ompAdapterLayer = makeOmpAdapterLive(
       {},
-      nativeEventLogger ? { nativeEventLogger } : undefined,
+      { ...watchdogOptions, ...(nativeEventLogger ? { nativeEventLogger } : {}) },
     ).pipe(Layer.provide(agentGatewayCredentialsLayer));
     const adapterRegistryLayer = ProviderAdapterRegistryLive.pipe(
       Layer.provide(codexAdapterLayer),
