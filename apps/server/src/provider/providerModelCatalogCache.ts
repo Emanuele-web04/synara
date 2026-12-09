@@ -23,7 +23,7 @@ export interface PersistedModelCatalogEntry {
 }
 
 const PersistedModelCatalogs = Schema.Struct({
-  version: Schema.Literals([1, 2]),
+  version: Schema.Literals([1, 2, 3]),
   entries: Schema.Array(
     Schema.Struct({
       key: Schema.String,
@@ -36,6 +36,15 @@ const PersistedModelCatalogs = Schema.Struct({
 const decodePersistedModelCatalogs = Schema.decodeUnknownEffect(
   Schema.fromJsonString(PersistedModelCatalogs),
 );
+
+function isPiCatalogKey(key: string): boolean {
+  try {
+    const decoded: unknown = JSON.parse(key);
+    return Array.isArray(decoded) && decoded[0] === "pi";
+  } catch {
+    return false;
+  }
+}
 
 export function resolveProviderModelCatalogCachePath(input: { readonly stateDir: string }): string {
   return path.join(input.stateDir, "provider-models", "catalogs.json");
@@ -58,9 +67,16 @@ export const readProviderModelCatalogCache = (filePath: string) =>
     }
 
     return yield* decodePersistedModelCatalogs(trimmed).pipe(
-      // V1 did not distinguish complete catalogs from fallbacks. Retire that
-      // disposable snapshot once; normal lookups rediscover lazily with backoff.
-      Effect.map((persisted) => (persisted.version === 2 ? persisted.entries : [])),
+      // V1 did not distinguish complete catalogs from fallbacks. V2 could
+      // retain Pi catalogs captured before extension auth settled. Retire those
+      // snapshots once; normal lookups rediscover lazily with backoff.
+      Effect.map((persisted) => {
+        if (persisted.version === 3) return persisted.entries;
+        if (persisted.version === 2) {
+          return persisted.entries.filter((entry) => !isPiCatalogKey(entry.key));
+        }
+        return [];
+      }),
       Effect.matchCauseEffect({
         onFailure: (cause) =>
           Effect.logWarning("failed to parse provider model catalog cache, ignoring", {
@@ -78,5 +94,5 @@ export const writeProviderModelCatalogCache = (input: {
 }) =>
   writeFileStringAtomically({
     filePath: input.filePath,
-    contents: `${JSON.stringify({ version: 2, entries: input.entries }, null, 2)}\n`,
+    contents: `${JSON.stringify({ version: 3, entries: input.entries }, null, 2)}\n`,
   });

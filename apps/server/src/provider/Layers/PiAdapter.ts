@@ -208,7 +208,7 @@ const PI_ANTHROPIC_ENSURED_MODEL_TEMPLATES: Record<
   },
 };
 
-type PiModelRegistry = Pick<ModelRegistry, "find" | "getAll" | "getAvailable">;
+type PiModelRegistry = Pick<ModelRegistry, "find" | "getAll">;
 type PiCodingAgentModule = typeof import("@earendil-works/pi-coding-agent");
 type PiAgentRuntime = Awaited<ReturnType<PiCodingAgentModule["createAgentSessionRuntime"]>>;
 type PiShellConfig = Omit<ReturnType<PiCodingAgentModule["getShellConfig"]>, "commandTransport"> & {
@@ -824,10 +824,11 @@ export function ensurePiAnthropicCatalogModels(
   return result;
 }
 
-export function getPiDiscoverableModels(
-  registry: Pick<ModelRegistry, "getAvailable" | "getAll">,
-): ReadonlyArray<Model<Api>> {
-  return ensurePiAnthropicCatalogModels(registry.getAvailable(), registry.getAll());
+export async function getPiDiscoverableModels(
+  modelRuntime: Pick<ModelRuntime, "getAvailable" | "getModels">,
+): Promise<ReadonlyArray<Model<Api>>> {
+  const available = await modelRuntime.getAvailable();
+  return ensurePiAnthropicCatalogModels(available, modelRuntime.getModels());
 }
 
 /**
@@ -4074,13 +4075,15 @@ const makePiAdapter = (options?: PiAdapterLiveOptions) =>
             });
             const registry = modelRegistryFacade(services.modelRuntime, piSdk);
             const extensionCount = services.resourceLoader.getExtensions().extensions.length;
-            const models = getPiDiscoverableModels(registry).flatMap((model) => {
-              const descriptor = toPiProviderModelDescriptor(
-                model,
-                registry.getProviderDisplayName.bind(registry),
-              );
-              return descriptor ? [descriptor] : [];
-            });
+            const models = (await getPiDiscoverableModels(services.modelRuntime)).flatMap(
+              (model) => {
+                const descriptor = toPiProviderModelDescriptor(
+                  model,
+                  registry.getProviderDisplayName.bind(registry),
+                );
+                return descriptor ? [descriptor] : [];
+              },
+            );
 
             return {
               models,
