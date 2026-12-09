@@ -2875,6 +2875,46 @@ it.layer(TestLayer)("git integration", (it) => {
       }),
     );
 
+    it.effect("keeps an interrupted merge when pull refuses to run", () =>
+      Effect.gen(function* () {
+        const { remote, tmp, defaultBranch } = yield* initRepoWithRemote();
+        const clone = yield* makeTmpDir();
+        yield* git(clone, ["clone", remote, "."]);
+        yield* git(clone, ["config", "user.email", "test@test.com"]);
+        yield* git(clone, ["config", "user.name", "Test"]);
+
+        yield* writeTextFile(path.join(tmp, "conflict.txt"), "base\n");
+        yield* git(tmp, ["add", "conflict.txt"]);
+        yield* git(tmp, ["commit", "-m", "add conflict file"]);
+        yield* git(tmp, ["push", "origin", defaultBranch]);
+        yield* git(clone, ["pull", "--ff-only", "origin", defaultBranch]);
+
+        // Both sides change the same file, so the pull below stops on a conflict.
+        yield* writeTextFile(path.join(clone, "conflict.txt"), "remote side\n");
+        yield* git(clone, ["add", "conflict.txt"]);
+        yield* git(clone, ["commit", "-m", "remote side"]);
+        yield* git(clone, ["push", "origin", defaultBranch]);
+
+        // Leave a real merge half done, as a reader would after resolving part of it.
+        yield* writeTextFile(path.join(tmp, "conflict.txt"), "local side\n");
+        yield* git(tmp, ["add", "conflict.txt"]);
+        yield* git(tmp, ["commit", "-m", "local side"]);
+        yield* git(tmp, ["pull", "--no-rebase", "origin", defaultBranch]).pipe(
+          Effect.catch(() => Effect.succeed("")),
+        );
+        expect(existsSync(path.join(tmp, ".git", "MERGE_HEAD"))).toBe(true);
+
+        // git refuses the second pull because the merge is open. Aborting it here would
+        // throw away the reader's partial resolution, so the state must survive.
+        const exit = yield* Effect.exit(
+          (yield* GitCore).pullBranch({ cwd: tmp, remote: "origin", branch: defaultBranch }),
+        );
+        expect(Exit.isFailure(exit)).toBe(true);
+        expect(existsSync(path.join(tmp, ".git", "MERGE_HEAD"))).toBe(true);
+        expect(yield* git(tmp, ["diff", "--name-only", "--diff-filter=U"])).toBe("conflict.txt");
+      }),
+    );
+
     it.effect("merge --no-ff creates a merge commit", () =>
       Effect.gen(function* () {
         const tmp = yield* makeTmpDir();

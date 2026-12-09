@@ -101,6 +101,8 @@ export interface GitHistoryOpsDeps {
     stderr: string,
     fallback: string,
   ) => GitCommandError;
+  /** True when a merge or rebase is already open, so a failed pull must not abort it. */
+  readInProgressOperation: (cwd: string) => Effect.Effect<boolean>;
   assertUsableRefName: (
     cwd: string,
     kind: "branch" | "tag",
@@ -150,6 +152,7 @@ export function makeGitHistoryOps(deps: GitHistoryOpsDeps): {
     executeGit,
     resolveCommitObjectId,
     commitActionFailure,
+    readInProgressOperation,
     assertUsableRefName,
     checkoutBranch,
     deleteBranch,
@@ -908,16 +911,22 @@ export function makeGitHistoryOps(deps: GitHistoryOpsDeps): {
       const rebase = input.rebase === true;
       const args = ["pull", ...(rebase ? ["--rebase"] : []), input.remote, input.branch];
       const beforeSha = yield* readHeadObjectId("GitCore.pullBranch.beforeSha", input.cwd);
+      // A merge or rebase the reader is in the middle of must survive a pull that git
+      // refuses because of it. Read the state first; the abort below is only safe on
+      // state this command created.
+      const operationInProgress = yield* readInProgressOperation(input.cwd);
       const result = yield* executeGit("GitCore.pullBranch", input.cwd, args, {
         ...mutationOptions,
         allowNonZeroExit: true,
       });
       if (result.code !== 0) {
-        yield* abortGitOperation(
-          "GitCore.pullBranch.abort",
-          input.cwd,
-          rebase ? ["rebase", "--abort"] : ["merge", "--abort"],
-        );
+        if (!operationInProgress) {
+          yield* abortGitOperation(
+            "GitCore.pullBranch.abort",
+            input.cwd,
+            rebase ? ["rebase", "--abort"] : ["merge", "--abort"],
+          );
+        }
         return yield* commitActionFailure(
           "GitCore.pullBranch",
           input.cwd,

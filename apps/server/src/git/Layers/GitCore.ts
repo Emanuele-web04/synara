@@ -6057,8 +6057,42 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         }
       });
 
+    /**
+     * True when a merge or a rebase is already open. `pullBranch` aborts whatever it finds
+     * after a failed pull, so it must know whether that state came from the pull itself or
+     * was already there: aborting a merge the user is resolving throws their work away.
+     */
+    const readInProgressOperation = (cwd: string): Effect.Effect<boolean> =>
+      Effect.gen(function* () {
+        const paths = yield* executeGit(
+          "GitCore.readInProgressOperation",
+          cwd,
+          [
+            "rev-parse",
+            "--git-path",
+            "MERGE_HEAD",
+            "--git-path",
+            "rebase-merge",
+            "--git-path",
+            "rebase-apply",
+          ],
+          { allowNonZeroExit: true, timeoutMs: 5_000 },
+        );
+        if (paths.code !== 0) return false;
+        for (const line of paths.stdout.split("\n")) {
+          const entry = line.trim();
+          if (entry.length === 0) continue;
+          const exists = yield* fileSystem
+            .exists(nodePath.resolve(cwd, entry))
+            .pipe(Effect.orElseSucceed(() => false));
+          if (exists) return true;
+        }
+        return false;
+      }).pipe(Effect.orElseSucceed(() => false));
+
     const historyOps = makeGitHistoryOps({
       executeGit,
+      readInProgressOperation,
       resolveCommitObjectId,
       commitActionFailure,
       assertUsableRefName,
