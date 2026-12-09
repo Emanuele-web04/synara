@@ -21,6 +21,15 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 
+export const accountActivity = pgTable(
+  "account_activity",
+  {
+    accountKey: text("account_key").primaryKey(),
+    lastOpenedHour: timestamp("last_opened_hour", { withTimezone: true }).notNull(),
+  },
+  (t) => [index("account_activity_opened_hour_idx").on(t.lastOpenedHour)],
+).enableRLS();
+
 export type HostEndpoint = { url: string; transport: "lan" | "tailscale" | "cloudflare" };
 
 // Durable erasure outbox and access tombstone. No email, credentials or chat content.

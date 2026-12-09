@@ -320,3 +320,30 @@ independent measured denominators and explicit zero/unknown semantics. The
 Product Providers page reuses the Usage breakdown table and exposes truncation,
 missing-time and partial-consent coverage without claiming complete/global totals.
 Schema and client rollout must follow [README deployment order](README.md#product-host-usage).
+
+## Weekly active accounts
+
+The account API counts an authenticated app opening or return to the foreground
+from desktop, iPhone, or iPad when that installation is sharing product
+analytics. Repeated openings on the same account, across devices and workspaces,
+contribute one account. Signed-out activity, background workers, reconnects and
+the installation event stream are outside this metric.
+
+The separate account database keeps one keyed account digest and the UTC hour
+of its most recent opening. Device and platform details, installation IDs,
+credentials, and content are absent from this receipt. The account API's
+maintenance job removes expired receipts, and account erasure removes the
+current receipt. Turning sharing off on a device stops future contributions
+from that device. Other devices follow their own settings.
+
+Provision the optional `ACCOUNT_ACTIVITY_HMAC_KEY` secret in the account API
+environment before collecting reports. Use a dedicated random 32-byte key
+encoded as hexadecimal. Treat the first seven days after enabling collection or
+rotating the key as a partial measurement window. Previous installation data
+cannot populate this metric.
+
+From `apps/api` run `bun run db:weekly-active` with the account API's
+`DATABASE_URL` and `ACCOUNT_ACTIVITY_HMAC_KEY`. It returns only the account
+count and window timestamps. The window includes the current UTC hour and the
+previous 167 hourly buckets. The report uses the configured key generation so
+key rotation cannot count one account twice.
