@@ -18,6 +18,13 @@ import { dialogFieldLabelClassName } from "./ui/dialog";
 import { IconButton } from "./ui/icon-button";
 import { useTranslation } from "~/i18n";
 
+/** Bordered summary list shared by project dialogs (folders, handoff destination). */
+export const PROJECT_FOLDER_LIST_CLASS_NAME =
+  "divide-y divide-foreground/10 overflow-hidden rounded-xl border border-border";
+export const PROJECT_FOLDER_ROW_CLASS_NAME = "flex min-h-12 items-center gap-2.5 px-3.5 py-1.5";
+export const PROJECT_FOLDER_ROW_ICON_CLASS_NAME =
+  "size-4 shrink-0 text-[var(--color-text-foreground-tertiary)]";
+
 export function ProjectFolderList(props: {
   /** Absolute paths; the first one is the primary folder. */
   readonly folders: ReadonlyArray<string>;
@@ -43,16 +50,16 @@ export function ProjectFolderList(props: {
       >
         {t("workspace:sourceFolders")}
       </span>
-      <ul
-        aria-labelledby={labelId}
-        className="divide-y divide-foreground/10 overflow-hidden rounded-xl border border-foreground/12"
-      >
+      <ul aria-labelledby={labelId} className={PROJECT_FOLDER_LIST_CLASS_NAME}>
         {props.folders.map((folder, index) => (
-          <li key={folder} className="flex min-h-12 items-center gap-2.5 px-3.5 py-1.5">
-            <FolderIcon className="size-4 shrink-0 text-muted-foreground/70" aria-hidden="true" />
+          <li key={folder} className={PROJECT_FOLDER_ROW_CLASS_NAME}>
+            <FolderIcon className={PROJECT_FOLDER_ROW_ICON_CLASS_NAME} aria-hidden="true" />
             <span className="flex min-w-0 flex-1 flex-col">
               <span className="truncate text-ui text-foreground">{labels[index]}</span>
-              <span className="truncate text-ui-xs text-muted-foreground/70" title={folder}>
+              <span
+                className="truncate text-ui-xs text-[var(--color-text-foreground-tertiary)]"
+                title={folder}
+              >
                 {folder}
               </span>
             </span>
@@ -86,7 +93,7 @@ export function ProjectFolderList(props: {
         <li>{props.addRow}</li>
       </ul>
       {props.folders.length > 1 ? (
-        <p className="text-ui-xs text-muted-foreground/70">
+        <p className="text-ui-xs text-[var(--color-text-foreground-tertiary)]">
           {t("workspace:multiFolderProjectHint")}
         </p>
       ) : null}
@@ -146,7 +153,7 @@ export function ProjectFolderAddRow(props: {
         aria-label={t("workspace:additionalFolderPath")}
         placeholder={t("workspace:pathToAnotherFolder")}
         disabled={props.disabled}
-        className="min-w-0 flex-1 bg-transparent text-ui text-foreground outline-none placeholder:text-muted-foreground/70"
+        className="min-w-0 flex-1 bg-transparent text-ui text-foreground outline-none placeholder:text-[var(--color-text-foreground-tertiary)]"
         onChange={(next) => {
           setValue(next);
           props.onInputChange?.();

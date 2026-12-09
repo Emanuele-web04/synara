@@ -26,7 +26,7 @@ export const SIDEBAR_ROW_HOVER_CLASS_NAME =
 export const SIDEBAR_ROW_ACTIVE_CLASS_NAME =
   "bg-[var(--sidebar-selected)] text-[var(--sidebar-accent-foreground)] hover:bg-[var(--sidebar-selected)] hover:text-[var(--sidebar-accent-foreground)]";
 
-export const SIDEBAR_ROW_IDLE_TEXT_CLASS_NAME = "text-foreground/89";
+export const SIDEBAR_ROW_IDLE_TEXT_CLASS_NAME = "text-foreground";
 
 /** A chat back from snooze and not yet opened: outlined so it stands out until read. */
 export const SIDEBAR_ROW_SNOOZE_REMINDER_CLASS_NAME = "bg-info/8 ring-1 ring-info/50 ring-inset";
@@ -37,7 +37,7 @@ export const SIDEBAR_ROW_SNOOZE_REMINDER_CLASS_NAME = "bg-info/8 ring-1 ring-inf
  * glyphs). Sits just below the full-foreground active row so resting items read
  * clearly without competing with the selected thread.
  */
-export const SIDEBAR_ROW_LABEL_TEXT_CLASS_NAME = "text-foreground/95";
+export const SIDEBAR_ROW_LABEL_TEXT_CLASS_NAME = "text-foreground";
 
 /** A project's display name in sidebar project rows and headers. */
 export const SIDEBAR_PROJECT_NAME_CLASS_NAME = [
@@ -58,7 +58,7 @@ export const SIDEBAR_HEADER_LEADING_ACTION_REVEAL_CLASS_NAME =
   "pointer-events-none opacity-0 md:group-hover/project-header:pointer-events-auto md:group-hover/project-header:opacity-100 md:project-header-focus:pointer-events-auto md:project-header-focus:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100";
 
 /** Soft grey of the rail's resting glyphs. Glyphs only: as text it reads near 3:1. */
-export const SIDEBAR_SECTION_LABEL_TONE_CLASS_NAME = "text-muted-foreground/58";
+export const SIDEBAR_SECTION_LABEL_TONE_CLASS_NAME = "text-[var(--color-text-foreground-tertiary)]";
 
 /** Section label ("Threads"/"Pinned" and settings "App"/"Synara"), on the full muted token. */
 export const SIDEBAR_SECTION_LABEL_CLASS_NAME = "text-ui font-normal text-muted-foreground";
@@ -95,7 +95,7 @@ export const SIDEBAR_THREAD_ROW_FIRST_LINE_CENTER_CLASS_NAME =
 
 /** A parent's stem: one hairline hung from the glyph centre, never covering row content. */
 export const SIDEBAR_CHILD_STEM_CLASS_NAME =
-  "pointer-events-none absolute z-10 border-foreground/14";
+  "pointer-events-none absolute z-10 border-[color:var(--color-border-heavy)]";
 
 /** Width of the child-count chip (`SidebarChildThreadsChip`) at one digit. */
 export const SIDEBAR_CHILD_CHIP_WIDTH_PX = 18;

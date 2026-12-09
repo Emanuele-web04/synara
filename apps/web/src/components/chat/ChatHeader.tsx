@@ -18,7 +18,6 @@ import React, { useEffect, useRef, useState } from "react";
 import type { ThreadPrimarySurface } from "../../types";
 import GitActionsControl from "../GitActionsControl";
 import {
-  CanvasIcon,
   CheckIcon,
   FoldersIcon,
   HandoffIcon,
@@ -88,7 +87,6 @@ interface ChatHeaderProps {
   activeThreadEntryPoint: ThreadPrimarySurface;
   activeProvider: ProviderKind;
   activeProjectName: string | undefined;
-  onOpenDesignCanvas?: (() => void) | undefined;
   // The project the chat belongs to, shown ahead of the title ("project / chat") when the
   // row has no tabs. Null for chats outside a project (home chats, groups).
   projectCrumb?: {
@@ -319,9 +317,9 @@ function EditorRailTabs(props: {
     // Same close flow as the chat header strip: the active chat's tab goes only once the
     // route has left it, so a guarded navigation keeps it in both places.
     void enqueueClose(() => {
-      const openThreadIds = useOpenThreadTabsStore.getState().threadIds;
+      const openThreadIds = new Set(useOpenThreadTabsStore.getState().threadIds);
       return closeOpenThreadTab({
-        tabs: chatTabs.filter((tab) => openThreadIds.includes(tab.threadId)),
+        tabs: chatTabs.filter((tab) => openThreadIds.has(tab.threadId)),
         closedThreadId: threadId,
         activeThreadId: props.activeSurface === "chat" ? readRouteThreadId() : null,
         closeTab: closeThreadTab,
@@ -436,6 +434,17 @@ function resolveChatHeaderThreadIconKind(
   return entryPoint === "terminal" ? "terminal" : "provider";
 }
 
+const renderProviderIcon = (provider: ProviderKind | null, className: string) => {
+  return (
+    <ProviderIcon
+      provider={provider}
+      tone="header"
+      className={className}
+      fallback={<GitBranchIcon className={className} />}
+    />
+  );
+};
+
 export function ChatHeader({
   activeThreadId,
   activeThreadTitle,
@@ -446,7 +455,6 @@ export function ChatHeader({
   threadBreadcrumbs,
   className,
   threadTabs,
-  onOpenDesignCanvas,
   hideSidebarControls: hideSidebarControlsProp,
   hideHandoffControls: hideHandoffControlsProp,
   minimalChrome: minimalChromeProp,
@@ -533,17 +541,6 @@ export function ChatHeader({
     return () => observer.disconnect();
   }, [isSplitPane]);
 
-  const renderProviderIcon = (provider: ProviderKind | null, className: string) => {
-    return (
-      <ProviderIcon
-        provider={provider}
-        tone="header"
-        className={className}
-        fallback={<GitBranchIcon className={className} />}
-      />
-    );
-  };
-
   // Single-chat surfaces use this as a true right-dock visibility toggle. Hosts
   // without a multi-pane dock (split/editor surfaces) keep the legacy diff-only
   // behavior until they gain their own launcher surface.
@@ -609,16 +606,19 @@ export function ChatHeader({
   // Beside the tabs, an ancestor that already has its own tab would show twice (once as
   // "Parent /" and once as the tab), so the inline lineage keeps only the closed ones.
   const openTabThreadIds = useOpenThreadTabsStore((state) => state.threadIds);
+  const openTabThreadIdSet = new Set(openTabThreadIds);
   const inlineThreadBreadcrumbs = threadBreadcrumbs.filter(
-    (breadcrumb) => !openTabThreadIds.includes(breadcrumb.threadId),
+    (breadcrumb) => !openTabThreadIdSet.has(breadcrumb.threadId),
   );
   const renderBreadcrumbLinks = (breadcrumbs: typeof threadBreadcrumbs) =>
     breadcrumbs.map((breadcrumb, index) => (
       <React.Fragment key={breadcrumb.threadId}>
-        {index > 0 ? <span className="shrink-0 text-muted-foreground/35">/</span> : null}
+        {index > 0 ? (
+          <span className="shrink-0 text-[var(--color-text-foreground-tertiary)]">/</span>
+        ) : null}
         <button
           type="button"
-          className="min-w-0 truncate transition-colors hover:text-foreground/80"
+          className="min-w-0 truncate transition-colors hover:text-muted-foreground"
           title={breadcrumb.title}
           onClick={() => onNavigateToThread(breadcrumb.threadId)}
         >
@@ -652,9 +652,9 @@ export function ChatHeader({
             {!minimalChrome && inlineThreadBreadcrumbs.length > 0 ? (
               // Inline lineage for a subagent thread: the tabs own the row, so its
               // parents sit ahead of them instead of stacked above the title.
-              <div className="flex min-w-0 max-w-[30%] shrink-0 items-center gap-1 overflow-hidden text-ui-sm text-muted-foreground/55">
+              <div className="flex min-w-0 max-w-[30%] shrink-0 items-center gap-1 overflow-hidden text-ui-sm text-[var(--color-text-foreground-tertiary)]">
                 {renderBreadcrumbLinks(inlineThreadBreadcrumbs)}
-                <span className="shrink-0 text-muted-foreground/35">/</span>
+                <span className="shrink-0 text-[var(--color-text-foreground-tertiary)]">/</span>
               </div>
             ) : null}
             {threadTabs}
@@ -675,7 +675,7 @@ export function ChatHeader({
               )}
             >
               {threadBreadcrumbs.length > 0 ? (
-                <div className="flex min-w-0 items-center gap-1 overflow-hidden text-ui-sm text-muted-foreground/55">
+                <div className="flex min-w-0 items-center gap-1 overflow-hidden text-ui-sm text-[var(--color-text-foreground-tertiary)]">
                   {renderBreadcrumbLinks(threadBreadcrumbs)}
                 </div>
               ) : null}
@@ -698,7 +698,10 @@ export function ChatHeader({
                       />
                       <span className="truncate font-system-ui text-ui">{projectCrumb.name}</span>
                     </span>
-                    <span aria-hidden className="shrink-0 text-ui text-muted-foreground/35">
+                    <span
+                      aria-hidden
+                      className="shrink-0 text-ui text-[var(--color-text-foreground-tertiary)]"
+                    >
                       /
                     </span>
                   </>
@@ -849,16 +852,6 @@ export function ChatHeader({
             hideQuickActionLabel
             visibleWhen="pull-available"
           />
-        ) : null}
-
-        {!minimalChrome && onOpenDesignCanvas ? (
-          <ChatHeaderIconButton
-            label={t("workspace:designCanvas")}
-            title={t("workspace:designCanvas")}
-            onClick={onOpenDesignCanvas}
-          >
-            <CanvasIcon className="size-4" />
-          </ChatHeaderIconButton>
         ) : null}
 
         {/* Environment: one button consolidating Open-in-editor and most git actions into

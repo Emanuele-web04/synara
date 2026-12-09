@@ -109,6 +109,25 @@ function HubThreadApprovals({
   );
 }
 
+/**
+ * Sends an answer: a failure is reported and rethrown, and `settle` runs however it ends.
+ * Kept outside the component because React Compiler cannot lower try/finally.
+ */
+async function respondReportingFailure(
+  respond: () => Promise<unknown>,
+  report: (error: unknown) => void,
+  settle: () => void,
+): Promise<void> {
+  try {
+    await respond();
+  } catch (error) {
+    report(error);
+    throw error;
+  } finally {
+    settle();
+  }
+}
+
 function HubApprovalCard({ thread, approval }: { thread: Thread; approval: PendingApproval }) {
   const { t } = useTranslation();
 
@@ -120,28 +139,27 @@ function HubApprovalCard({ thread, approval }: { thread: Thread; approval: Pendi
       isResponding={responding}
       onRespond={async (requestId, decision, lifecycleGeneration, requestKind) => {
         setResponding(true);
-        try {
-          await respondToThreadApproval({
-            threadId: thread.id,
-            requestId,
-            decision,
-            lifecycleGeneration,
-            requestKind,
-            runtimeMode:
-              useComposerDraftStore.getState().draftsByThreadId[thread.id]?.runtimeMode ??
-              thread.runtimeMode,
-          });
-        } catch (error) {
-          toastManager.add({
-            type: "error",
-            title: t("workspace:couldnTSendYourAnswer"),
-            description:
-              error instanceof Error ? error.message : t("workspace:tryAgainFromTheThread"),
-          });
-          throw error;
-        } finally {
-          setResponding(false);
-        }
+        await respondReportingFailure(
+          () =>
+            respondToThreadApproval({
+              threadId: thread.id,
+              requestId,
+              decision,
+              lifecycleGeneration,
+              requestKind,
+              runtimeMode:
+                useComposerDraftStore.getState().draftsByThreadId[thread.id]?.runtimeMode ??
+                thread.runtimeMode,
+            }),
+          (error) =>
+            toastManager.add({
+              type: "error",
+              title: t("workspace:couldnTSendYourAnswer"),
+              description:
+                error instanceof Error ? error.message : t("workspace:tryAgainFromTheThread"),
+            }),
+          () => setResponding(false),
+        );
       }}
     />
   );

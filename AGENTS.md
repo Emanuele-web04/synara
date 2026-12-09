@@ -68,6 +68,8 @@ Write replies and completion reports as a TL;DR: the result first, then only wha
 
 Migration changes require an independent review of data preservation, replay safety, and backup/recovery.
 
+Before publishing a desktop release, verify the updater in an isolated packaged build of the exact candidate: initialize it and exercise a check, download, install, and relaunch using a controlled feed where supported. Record platform, source and results; ordinary packaged startup or module mocks do not prove updates work. If the installed baseline has a broken updater, document the manual recovery path instead of claiming an automatic upgrade was tested.
+
 Keep unrelated formatter changes out of logic commits. If those formatting changes are necessary, place them in a separate format-only commit.
 
 Use the smallest relevant checks while iterating. For code changes, finish with `bun run fmt:check`, `bun run lint`, `bun run typecheck`, and affected Vitest tests. Use `bun run test`, never `bun test`, which selects a different runner. Cross-package or lifecycle changes warrant the broader repository test suite.

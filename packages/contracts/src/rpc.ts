@@ -43,6 +43,15 @@ import {
   SavedInboxRecapIdInput,
 } from "./inboxRecaps";
 import { RemoteAgentCall, RemoteAgentResult } from "./remoteAgentGateway";
+import {
+  RemoteThreadHandoffInput,
+  RemoteThreadHandoffReceiveInput,
+  RemoteThreadHandoffResult,
+  RemoteThreadHandoffSource,
+  RemoteThreadHandoffTranscript,
+  RemoteThreadHandoffWorkspaceInput,
+  RemoteThreadHandoffWorkspaceResult,
+} from "./remoteThreadHandoff";
 import { RemoteAccessInput, RemoteAccessResult } from "./remotePairing";
 import {
   EditorDebugStartInput,
@@ -107,6 +116,7 @@ import {
   TodoStreamEvent,
   TodoUpdateInput,
 } from "./todo";
+import { SecretRequestAnswerInput } from "./secretRequest";
 import {
   ProjectAgentConfigureInput,
   ProjectAgentLinkProjectInput,
@@ -179,6 +189,10 @@ import {
   McpConnectorProposal,
   McpConnectorResolveProposalInput,
   McpConnectorResolveProposalResult,
+  McpConnectorGetProposalInput,
+  McpConnectorPairedProposal,
+  McpConnectorCompleteAuthorizationInput,
+  McpConnectorCompleteAuthorizationResult,
 } from "./mcpConnectors";
 import {
   DEVICE_WS_METHODS,
@@ -340,9 +354,11 @@ import {
   OrchestrationImportThreadInput,
   OrchestrationImportThreadResult,
   OrchestrationRpcSchemas,
+  OrchestrationShellSnapshot,
   OrchestrationShellStreamItem,
   OrchestrationThreadStreamItem,
 } from "./orchestration";
+
 import {
   ProviderCompactThreadInput,
   ProviderPrewarmThreadInput,
@@ -385,6 +401,8 @@ import {
   ProjectResolveWorkspaceFileReferencesResult,
   ProjectResolveOutOfRootFileReferenceInput,
   ProjectResolveOutOfRootFileReferenceResult,
+  ProjectResolveEntryInput,
+  ProjectResolveEntryResult,
   ProjectRunDevServerInput,
   ProjectRunDevServerResult,
   ProjectSearchEntriesInput,
@@ -538,6 +556,24 @@ export const WsListProjectImportsRpc = Rpc.make(ORCHESTRATION_WS_METHODS.listPro
   error: WsRpcError,
 });
 
+export const WsListProjectImportThreadsRpc = Rpc.make(
+  ORCHESTRATION_WS_METHODS.listProjectImportThreads,
+  {
+    payload: OrchestrationRpcSchemas.listProjectImportThreads.input,
+    success: OrchestrationRpcSchemas.listProjectImportThreads.output,
+    error: WsRpcError,
+  },
+);
+
+export const WsFindProjectImportSessionsRpc = Rpc.make(
+  ORCHESTRATION_WS_METHODS.findProjectImportSessions,
+  {
+    payload: OrchestrationRpcSchemas.findProjectImportSessions.input,
+    success: OrchestrationRpcSchemas.findProjectImportSessions.output,
+    error: WsRpcError,
+  },
+);
+
 export const WsLoadProjectImportHistoryRpc = Rpc.make(
   ORCHESTRATION_WS_METHODS.loadProjectImportHistory,
   {
@@ -572,7 +608,7 @@ export const WsOrchestrationGetShellSnapshotRpc = Rpc.make(
   ORCHESTRATION_WS_METHODS.getShellSnapshot,
   {
     payload: OrchestrationRpcSchemas.getShellSnapshot.input,
-    success: OrchestrationRpcSchemas.getShellSnapshot.output,
+    success: OrchestrationShellSnapshot,
     error: WsRpcError,
   },
 );
@@ -788,6 +824,12 @@ export const WsProjectsResolveOutOfRootFileReferenceRpc = Rpc.make(
     error: WsRpcError,
   },
 );
+
+export const WsProjectsResolveEntryRpc = Rpc.make(WS_METHODS.projectsResolveEntry, {
+  payload: ProjectResolveEntryInput,
+  success: ProjectResolveEntryResult,
+  error: WsRpcError,
+});
 
 export const WsProjectsCreateLocalFilePreviewGrantRpc = Rpc.make(
   WS_METHODS.projectsCreateLocalFilePreviewGrant,
@@ -1589,6 +1631,22 @@ export const WsServerResolveMcpConnectorProposalRpc = Rpc.make(
     error: WsRpcError,
   },
 );
+export const WsServerGetMcpConnectorProposalRpc = Rpc.make(
+  WS_METHODS.serverGetMcpConnectorProposal,
+  {
+    payload: McpConnectorGetProposalInput,
+    success: Schema.NullOr(McpConnectorPairedProposal),
+    error: WsRpcError,
+  },
+);
+export const WsServerCompleteMcpConnectorAuthorizationRpc = Rpc.make(
+  WS_METHODS.serverCompleteMcpConnectorAuthorization,
+  {
+    payload: McpConnectorCompleteAuthorizationInput,
+    success: McpConnectorCompleteAuthorizationResult,
+    error: WsRpcError,
+  },
+);
 
 export const WsServerConnectMcpConnectorRpc = Rpc.make(WS_METHODS.serverConnectMcpConnector, {
   payload: McpConnectorConnectInput,
@@ -2284,6 +2342,12 @@ export const WsTodoDeleteRpc = Rpc.make(WS_METHODS.todoDelete, {
   error: WsRpcError,
 });
 
+export const WsSecretRequestAnswerRpc = Rpc.make(WS_METHODS.secretRequestAnswer, {
+  payload: SecretRequestAnswerInput,
+  success: Schema.Void,
+  error: WsRpcError,
+});
+
 export const WsSubscribeTodoEventsRpc = Rpc.make(WS_METHODS.subscribeTodoEvents, {
   payload: Schema.Struct({}),
   success: TodoStreamEvent,
@@ -2497,13 +2561,40 @@ export const WsAgentGatewayCallRpc = Rpc.make(WS_METHODS.agentGatewayCall, {
   error: WsRpcError,
 });
 
+const WsRemoteThreadHandoffRpc = Rpc.make(WS_METHODS.remoteThreadHandoff, {
+  payload: RemoteThreadHandoffInput,
+  success: RemoteThreadHandoffResult,
+  error: WsRpcError,
+});
+const WsRemoteThreadHandoffExportRpc = Rpc.make(WS_METHODS.remoteThreadHandoffExport, {
+  payload: RemoteThreadHandoffSource,
+  success: RemoteThreadHandoffTranscript,
+  error: WsRpcError,
+});
+const WsRemoteThreadHandoffReceiveRpc = Rpc.make(WS_METHODS.remoteThreadHandoffReceive, {
+  payload: RemoteThreadHandoffReceiveInput,
+  success: Schema.NullOr(RemoteThreadHandoffResult),
+  error: WsRpcError,
+});
+const WsRemoteThreadHandoffWorkspaceRpc = Rpc.make(WS_METHODS.remoteThreadHandoffWorkspace, {
+  payload: RemoteThreadHandoffWorkspaceInput,
+  success: RemoteThreadHandoffWorkspaceResult,
+  error: WsRpcError,
+});
+
 // Keep declaration emission bounded by referencing each RPC instead of expanding every schema.
 export type WsFeatureRpc =
   | typeof WsAgentGatewayCallRpc
+  | typeof WsRemoteThreadHandoffRpc
+  | typeof WsRemoteThreadHandoffExportRpc
+  | typeof WsRemoteThreadHandoffReceiveRpc
+  | typeof WsRemoteThreadHandoffWorkspaceRpc
   | typeof WsOrchestrationDispatchCommandRpc
   | typeof WsOrchestrationSettleTurnDispatchRpc
   | typeof WsOrchestrationImportThreadRpc
   | typeof WsListProjectImportsRpc
+  | typeof WsListProjectImportThreadsRpc
+  | typeof WsFindProjectImportSessionsRpc
   | typeof WsImportProjectRpc
   | typeof WsLoadProjectImportHistoryRpc
   | typeof WsOrchestrationRegenerateThreadTitleRpc
@@ -2538,6 +2629,7 @@ export type WsFeatureRpc =
   | typeof WsProjectsSubscribeFileChangeRpc
   | typeof WsProjectsResolveWorkspaceFileReferencesRpc
   | typeof WsProjectsResolveOutOfRootFileReferenceRpc
+  | typeof WsProjectsResolveEntryRpc
   | typeof WsProjectsCreateLocalFilePreviewGrantRpc
   | typeof WsProjectsWriteFileRpc
   | typeof WsProjectsRunDevServerRpc
@@ -2610,6 +2702,8 @@ export type WsFeatureRpc =
   | typeof WsServerListMcpConnectorsRpc
   | typeof WsServerListMcpConnectorProposalsRpc
   | typeof WsServerResolveMcpConnectorProposalRpc
+  | typeof WsServerGetMcpConnectorProposalRpc
+  | typeof WsServerCompleteMcpConnectorAuthorizationRpc
   | typeof WsServerConnectMcpConnectorRpc
   | typeof WsServerDisconnectMcpConnectorRpc
   | typeof WsServerGetMcpConnectorSetupRpc
@@ -2722,15 +2816,22 @@ export type WsFeatureRpc =
   | typeof WsTodoCreateRpc
   | typeof WsTodoUpdateRpc
   | typeof WsTodoDeleteRpc
+  | typeof WsSecretRequestAnswerRpc
   | typeof WsSubscribeTodoEventsRpc;
 
 // Partition construction while the explicit union bounds the exported declaration.
 const wsOrchestrationRpcGroup = RpcGroup.make(
   WsAgentGatewayCallRpc,
+  WsRemoteThreadHandoffRpc,
+  WsRemoteThreadHandoffExportRpc,
+  WsRemoteThreadHandoffReceiveRpc,
+  WsRemoteThreadHandoffWorkspaceRpc,
   WsOrchestrationDispatchCommandRpc,
   WsOrchestrationSettleTurnDispatchRpc,
   WsOrchestrationImportThreadRpc,
   WsListProjectImportsRpc,
+  WsListProjectImportThreadsRpc,
+  WsFindProjectImportSessionsRpc,
   WsImportProjectRpc,
   WsLoadProjectImportHistoryRpc,
   WsOrchestrationRegenerateThreadTitleRpc,
@@ -2768,6 +2869,7 @@ const wsApplicationRpcGroup = RpcGroup.make(
   WsProjectsSubscribeFileChangeRpc,
   WsProjectsResolveWorkspaceFileReferencesRpc,
   WsProjectsResolveOutOfRootFileReferenceRpc,
+  WsProjectsResolveEntryRpc,
   WsProjectsCreateLocalFilePreviewGrantRpc,
   WsProjectsWriteFileRpc,
   WsProjectsRunDevServerRpc,
@@ -2840,6 +2942,8 @@ const wsApplicationRpcGroup = RpcGroup.make(
   WsServerListMcpConnectorsRpc,
   WsServerListMcpConnectorProposalsRpc,
   WsServerResolveMcpConnectorProposalRpc,
+  WsServerGetMcpConnectorProposalRpc,
+  WsServerCompleteMcpConnectorAuthorizationRpc,
   WsServerConnectMcpConnectorRpc,
   WsServerDisconnectMcpConnectorRpc,
   WsServerGetMcpConnectorSetupRpc,
@@ -2952,6 +3056,7 @@ const wsApplicationRpcGroup = RpcGroup.make(
   WsTodoCreateRpc,
   WsTodoUpdateRpc,
   WsTodoDeleteRpc,
+  WsSecretRequestAnswerRpc,
   WsSubscribeTodoEventsRpc,
 );
 

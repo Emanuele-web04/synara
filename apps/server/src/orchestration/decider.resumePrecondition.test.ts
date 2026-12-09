@@ -127,6 +127,12 @@ it("admits a delegated continuation only from the original completed turn and mo
     },
   });
   expect(await decideWake(idle)).toMatchObject({ _tag: "Success" });
+  // Releasing an idle provider runtime stops the session without any Stop request.
+  const released = makeReadModel({
+    latestTurn,
+    session: { ...idle.threads[0]!.session!, status: "stopped" },
+  });
+  expect(await decideWake(released)).toMatchObject({ _tag: "Success" });
   const stop = await Effect.runPromise(
     decideOrchestrationCommand({
       readModel: idle,

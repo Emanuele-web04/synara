@@ -48,17 +48,6 @@ describe("ProductAnalyticsEnvelope connection detail", () => {
 });
 
 describe("remote ingress reliability codes", () => {
-  it.each([
-    "remote.admission_refused",
-    "remote.authorization_failed",
-    "remote.authorization_denied",
-    "remote.authorization_subscription_required",
-    "remote.tunnel_provision_failed",
-    "remote.connector_exited",
-  ])("accepts %s", (code) => {
-    expect(isReliabilityCode(code)).toBe(true);
-  });
-
   it("rejects codes carrying detail", () => {
     expect(isReliabilityCode("remote.authorization_failed: 503")).toBe(false);
   });

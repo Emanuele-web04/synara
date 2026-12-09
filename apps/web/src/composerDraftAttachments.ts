@@ -19,7 +19,7 @@ import {
   type ComposerThreadDraftState,
   type QueuedComposerTurn,
 } from "./composerDraftDomain";
-import { deleteComposerImageBlob } from "./lib/composerImageBlobStore";
+import { deleteComposerImageBlob, persistComposerImageBlob } from "./lib/composerImageBlobStore";
 import {
   normalizeComposerImageSource,
   toPersistedComposerImageSource,
@@ -169,8 +169,38 @@ export function isComposerImageBlobReferenced(
     ) {
       return true;
     }
+    for (const queuedTurn of draft.queuedTurns) {
+      if (queuedTurnComposerImageBlobKeys(queuedTurn).includes(blobKey)) return true;
+    }
   }
   return false;
+}
+
+/** IndexedDB keys holding a queued turn's image bytes, hydrated or still pending. */
+export function queuedTurnComposerImageBlobKeys(queuedTurn: QueuedComposerTurn): string[] {
+  if (queuedTurn.kind !== "chat") return [];
+  return [...queuedTurn.images, ...(queuedTurn.pendingBlobImages ?? [])].flatMap((image) =>
+    image.blobKey ? [image.blobKey] : [],
+  );
+}
+
+/** Releases a removed queued turn's image bytes once no draft or queued turn references them. */
+export function deleteQueuedTurnComposerImageBlobs(
+  queuedTurn: QueuedComposerTurn,
+  getDraftsByThreadId: () => ComposerDraftStoreState["draftsByThreadId"],
+): void {
+  const blobKeys = new Set(queuedTurnComposerImageBlobKeys(queuedTurn));
+  if (blobKeys.size === 0) return;
+  // Checked after the removal commits, like `deletePersistedComposerImageBlobs`.
+  Promise.resolve().then(() => {
+    const draftsByThreadId = getDraftsByThreadId();
+    for (const blobKey of blobKeys) {
+      if (isComposerImageBlobReferenced(draftsByThreadId, blobKey)) continue;
+      void deleteComposerImageBlob(blobKey).catch((error) => {
+        console.warn("[composer-images] Could not delete a queued turn image blob", error);
+      });
+    }
+  });
 }
 
 export function findSupersededComposerImageBlobAttachments(
@@ -220,6 +250,9 @@ export function deleteDraftComposerImageBlobs(
       draft.promptHistorySavedDraft.persistedAttachments,
       getDraftsByThreadId,
     );
+  }
+  for (const queuedTurn of draft.queuedTurns) {
+    deleteQueuedTurnComposerImageBlobs(queuedTurn, getDraftsByThreadId);
   }
 }
 
@@ -287,6 +320,18 @@ export function persistQueuedComposerImages(
   images: ReadonlyArray<ComposerImageAttachment>,
 ): PersistedComposerImageAttachment[] {
   return images.flatMap((image) => {
+    if (image.blobKey) {
+      return [
+        {
+          id: image.id,
+          name: image.name,
+          mimeType: image.mimeType,
+          sizeBytes: image.sizeBytes,
+          blobKey: image.blobKey,
+        },
+      ];
+    }
+    // Legacy queued turns inlined their bytes as data URLs.
     if (!image.previewUrl.startsWith("data:")) {
       return [];
     }
@@ -299,6 +344,39 @@ export function persistQueuedComposerImages(
     });
     return normalized ? [normalized] : [];
   });
+}
+
+/**
+ * Copies a queued turn's images into IndexedDB so the queued turn persists by
+ * reference instead of inlining every image into localStorage. Each copy gets
+ * its own preview URL because clearing the composer revokes the draft's URLs.
+ * A failed write rolls back this batch so a queued turn never relies on
+ * keeping an image only in memory.
+ */
+export async function stageQueuedComposerImageBlobs(input: {
+  threadId: ThreadId;
+  queuedTurnId: string;
+  images: ReadonlyArray<ComposerImageAttachment>;
+}): Promise<ComposerImageAttachment[]> {
+  const staged: ComposerImageAttachment[] = [];
+  const blobKeys: string[] = [];
+  try {
+    // Limit IndexedDB to one transaction at a time for maximum-size images.
+    for (const image of input.images) {
+      const blobKey = await persistComposerImageBlob({
+        threadId: input.threadId,
+        imageId: `queued-${input.queuedTurnId}-${image.id}`,
+        file: image.file,
+      });
+      blobKeys.push(blobKey);
+      staged.push({ ...image, previewUrl: URL.createObjectURL(image.file), blobKey });
+    }
+    return staged;
+  } catch (error) {
+    for (const image of staged) URL.revokeObjectURL(image.previewUrl);
+    await Promise.allSettled(blobKeys.map(deleteComposerImageBlob));
+    throw error;
+  }
 }
 
 type PersistedAttachmentIdsRead =
@@ -350,6 +428,22 @@ interface ComposerAttachmentSlotView {
   readonly images: ComposerImageAttachment[];
   readonly nonPersistedImageIds: string[];
   readonly persistedAttachments: PersistedComposerImageAttachment[];
+}
+
+function ownedComposerAttachmentReferences(
+  view: ComposerAttachmentSlotView,
+  attachments: ReadonlyArray<PersistedComposerImageAttachment>,
+): PersistedComposerImageAttachment[] {
+  const liveIds = new Set(view.images.map((image) => image.id));
+  const persistedBlobKeys = new Map(
+    view.persistedAttachments.map((attachment) => [attachment.id, attachment.blobKey]),
+  );
+  return attachments.filter(
+    (attachment) =>
+      liveIds.has(attachment.id) ||
+      (attachment.blobKey !== undefined &&
+        persistedBlobKeys.get(attachment.id) === attachment.blobKey),
+  );
 }
 
 interface ComposerAttachmentSlot {
@@ -439,8 +533,7 @@ function verifyPersistedAttachmentsForSlot(
     const view = slot.read(current);
     if (!view) return null;
     draftPresent = true;
-    const imageIdSet = new Set(view.images.map((image) => image.id));
-    const retainedAttachments = attachments.filter((attachment) => imageIdSet.has(attachment.id));
+    const retainedAttachments = ownedComposerAttachmentReferences(view, attachments);
     retainedAttachmentIds = new Set(retainedAttachments.map((attachment) => attachment.id));
     const persistedAttachments = persistedIdsRead.available
       ? retainedAttachments.filter((attachment) => persistedIdSet.has(attachment.id))
@@ -502,14 +595,17 @@ export function syncPersistedAttachmentsForSlot(
     // attempted attachments in the persisted snapshot, even while an earlier
     // sync for this thread is still verifying.
     const currentDraft = get().draftsByThreadId[threadId];
-    const previousAttachments = currentDraft
-      ? (slot.read(currentDraft)?.persistedAttachments ?? [])
+    const currentView = currentDraft ? slot.read(currentDraft) : null;
+    // Filter stale sync results before staging. An explicitly removed image
+    // must not be reintroduced when an earlier IndexedDB write finishes.
+    const stagedAttachments = currentView
+      ? ownedComposerAttachmentReferences(currentView, attachments)
       : [];
     const supersededBlobAttachments = findSupersededComposerImageBlobAttachments(
-      previousAttachments,
-      attachments,
+      currentView?.persistedAttachments ?? [],
+      stagedAttachments,
     );
-    const attachmentIdSet = new Set(attachments.map((attachment) => attachment.id));
+    const attachmentIdSet = new Set(stagedAttachments.map((attachment) => attachment.id));
     set((state) => {
       const current = state.draftsByThreadId[threadId];
       const view = current ? slot.read(current) : null;
@@ -517,7 +613,7 @@ export function syncPersistedAttachmentsForSlot(
         return state;
       }
       const nextDraft = slot.write(current, {
-        persistedAttachments: attachments,
+        persistedAttachments: stagedAttachments,
         nonPersistedImageIds: slot.stageNonPersistedImageIds(view, attachmentIdSet),
       });
       const nextDraftsByThreadId = { ...state.draftsByThreadId };

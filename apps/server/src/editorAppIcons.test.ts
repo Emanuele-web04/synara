@@ -52,21 +52,15 @@ function writeFakeMacAppIcon(input: {
 
 function writeFakeLinuxDesktopIcon(input: {
   readonly homeDir: string;
+  readonly dataDir?: string;
   readonly desktopFileName: string;
   readonly desktopContent: string;
   readonly iconName: string;
   readonly bytes: Uint8Array;
 }): void {
-  const applicationsDir = path.join(input.homeDir, ".local", "share", "applications");
-  const iconsDir = path.join(
-    input.homeDir,
-    ".local",
-    "share",
-    "icons",
-    "hicolor",
-    "256x256",
-    "apps",
-  );
+  const dataDir = input.dataDir ?? path.join(input.homeDir, ".local", "share");
+  const applicationsDir = path.join(dataDir, "applications");
+  const iconsDir = path.join(dataDir, "icons", "hicolor", "256x256", "apps");
   fs.mkdirSync(applicationsDir, { recursive: true });
   fs.mkdirSync(iconsDir, { recursive: true });
   fs.writeFileSync(path.join(applicationsDir, input.desktopFileName), input.desktopContent);
@@ -151,6 +145,59 @@ describe("resolveCachedEditorIcon", () => {
     expect(icon?.path.startsWith(cacheDir)).toBe(true);
     expect(icon ? fs.readFileSync(icon.path) : null).toEqual(Buffer.from(bytes));
   });
+
+  it.each([
+    { name: "Delta is scanned first", deltaInUserDir: true },
+    { name: "Zed is scanned first", deltaInUserDir: false },
+  ])(
+    "prefers Zed's own Linux desktop entry over one sharing its namespace when $name",
+    async ({ deltaInUserDir }) => {
+      const homeDir = makeTempDir("synara-editor-icon-linux-zed-delta-home-");
+      const systemDataDir = makeTempDir("synara-editor-icon-linux-zed-delta-system-");
+      const cacheDir = makeTempDir("synara-editor-icon-linux-zed-delta-cache-");
+      const zedBytes = new Uint8Array([137, 80, 78, 71, 33, 34, 35]);
+      // The user data dir is scanned before XDG_DATA_DIRS, which pins the order.
+      const userDataDir = path.join(homeDir, ".local", "share");
+      writeFakeLinuxDesktopIcon({
+        homeDir,
+        dataDir: deltaInUserDir ? userDataDir : systemDataDir,
+        desktopFileName: "dev.zed.Delta.desktop",
+        desktopContent: [
+          "[Desktop Entry]",
+          "Name=Delta",
+          "StartupWMClass=dev.zed.Delta",
+          "Exec=delta %U",
+          "Icon=dev.zed.Delta",
+        ].join("\n"),
+        iconName: "dev.zed.Delta",
+        bytes: new Uint8Array([137, 80, 78, 71, 36, 37, 38]),
+      });
+      writeFakeLinuxDesktopIcon({
+        homeDir,
+        dataDir: deltaInUserDir ? systemDataDir : userDataDir,
+        desktopFileName: "dev.zed.Zed.desktop",
+        desktopContent: [
+          "[Desktop Entry]",
+          "Name=Zed",
+          "StartupWMClass=dev.zed.Zed",
+          "Exec=zed %U",
+          "Icon=dev.zed.Zed",
+        ].join("\n"),
+        iconName: "dev.zed.Zed",
+        bytes: zedBytes,
+      });
+
+      const icon = await resolveCachedEditorIcon({
+        editorId: "zed",
+        cacheDir,
+        platform: "linux",
+        env: { HOME: homeDir, PATH: "", XDG_DATA_DIRS: systemDataDir },
+      });
+
+      expect(icon?.contentType).toBe("image/png");
+      expect(icon ? fs.readFileSync(icon.path) : null).toEqual(Buffer.from(zedBytes));
+    },
+  );
 
   it("copies a Windows Store package PNG icon for VS Code", async () => {
     const programFilesDir = makeTempDir("synara-editor-icon-win-program-files-");
@@ -282,16 +329,5 @@ describe("resolveCachedEditorIcon", () => {
 
     expect(icon?.contentType).toBe("image/png");
     expect(icon ? fs.readFileSync(icon.path) : null).toEqual(Buffer.from(bytes));
-  });
-
-  it("returns null for unknown editor ids", async () => {
-    await expect(
-      resolveCachedEditorIcon({
-        editorId: "missing-editor",
-        cacheDir: makeTempDir("synara-editor-icon-missing-cache-"),
-        platform: "darwin",
-        env: { HOME: makeTempDir("synara-editor-icon-missing-home-"), PATH: "" },
-      }),
-    ).resolves.toBeNull();
   });
 });

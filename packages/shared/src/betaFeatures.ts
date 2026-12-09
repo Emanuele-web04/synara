@@ -66,7 +66,9 @@ export const NATIVE_EDITOR_BETA_FEATURE = "native-editor";
  */
 export const DESIGN_CANVAS_BETA_FEATURE = "design-canvas";
 
-export const BETA_ONLY_FEATURES: readonly BetaOnlyFeature[] = [];
+export const SSH_HOSTS_BETA_FEATURE = "ssh-hosts";
+
+export const BETA_ONLY_FEATURES: readonly BetaOnlyFeature[] = [SSH_HOSTS_BETA_FEATURE];
 
 /**
  * Whether a Beta-only feature is on for this host. Only the Stable

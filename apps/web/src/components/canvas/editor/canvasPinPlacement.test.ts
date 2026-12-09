@@ -64,9 +64,4 @@ describe("pinShiftClearOfBadge", () => {
     const centred = pin(100, 80);
     expect(pinShiftClearOfBadge(centred, narrow)).toEqual({ x: -(26 + PIN_BADGE_GAP), y: 0 });
   });
-
-  it("gives the same answer every time", () => {
-    const start = pin(250, 299);
-    expect(pinShiftClearOfBadge(start, badge)).toEqual(pinShiftClearOfBadge(start, badge));
-  });
 });

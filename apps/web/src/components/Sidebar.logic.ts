@@ -521,12 +521,14 @@ export function agentCreatedAncestorIds(
 ): ThreadId[] {
   const byId = new Map(threads.map((thread) => [thread.id, thread]));
   const ancestors: ThreadId[] = [];
+  const visitedAncestorIds = new Set<ThreadId>();
   let current = byId.get(threadId);
   while (current && isAgentCreatedChild(current) && current.sourceThreadId) {
     const parentId = current.sourceThreadId;
-    if (parentId === threadId || ancestors.includes(parentId)) {
+    if (parentId === threadId || visitedAncestorIds.has(parentId)) {
       break;
     }
+    visitedAncestorIds.add(parentId);
     ancestors.push(parentId);
     current = byId.get(parentId);
   }

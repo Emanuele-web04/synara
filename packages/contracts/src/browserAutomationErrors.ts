@@ -13,6 +13,7 @@ export const BrowserErrorCode = Schema.Literals([
   "BrowserProviderProcessMismatch",
   "BrowserTransportIsolationUnavailable",
   "BrowserHostUnavailable",
+  "BrowserHiddenOpenWithoutTab",
   "BrowserRuntimeDisconnected",
   "BrowserRuntimeRestarted",
   "BrowserDesktopMismatch",
@@ -81,6 +82,7 @@ const BrowserAutomationErrorPhase = Schema.Literals([
 export type BrowserAutomationErrorPhase = typeof BrowserAutomationErrorPhase.Type;
 
 type BrowserFixedAutomationErrorCode =
+  | "BrowserHiddenOpenWithoutTab"
   | "BrowserReconciliationRequired"
   | "BrowserWebMcpDiscoveryStale"
   | "BrowserTargetAmbiguous"
@@ -120,6 +122,8 @@ export const BrowserAutomationErrorMessages = Object.freeze({
     "The provider process does not match the authorized browser session.",
   BrowserTransportIsolationUnavailable: "The required isolated browser transport is unavailable.",
   BrowserHostUnavailable: "No browser host is available for this workspace.",
+  BrowserHiddenOpenWithoutTab:
+    "browser_open with show:false only reuses a tab already open in this thread, and none is open. No browser action ran; the integrated browser is still available. Call browser_open without show:false to open the first tab.",
   BrowserRuntimeDisconnected: "The browser runtime disconnected before a result was delivered.",
   BrowserRuntimeRestarted: "The browser runtime restarted before a result was delivered.",
   BrowserDesktopMismatch: "The browser desktop does not match this operation.",
@@ -188,6 +192,7 @@ export const BrowserAutomationErrorMessages = Object.freeze({
 } as const satisfies Record<BrowserErrorCode, string>);
 
 export const BrowserFixedAutomationErrorInvariants = Object.freeze({
+  BrowserHiddenOpenWithoutTab: fixedBrowserErrorInvariant(false, "input", false),
   BrowserReconciliationRequired: fixedBrowserErrorInvariant(true, "routing", false),
   BrowserWebMcpDiscoveryStale: fixedBrowserErrorInvariant(true, "input", false),
   BrowserTargetAmbiguous: fixedBrowserErrorInvariant(false, "target", false),

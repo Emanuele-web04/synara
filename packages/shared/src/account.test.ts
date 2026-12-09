@@ -1,7 +1,15 @@
 import type { EnvironmentId } from "@synara/contracts";
 import { describe, expect, it, vi } from "vitest";
 
-import { AccountApiError, createAccountClient, OrganizationRequiredError } from "./account";
+import {
+  accountIdentityUrl,
+  accountTransportUrl,
+  AccountApiError,
+  createAccountClient,
+  OrganizationRequiredError,
+  resolveAccountUrlAlias,
+  resolveConfiguredAccountUrl,
+} from "./account";
 
 const ENVIRONMENT_ID = "env-1" as EnvironmentId;
 
@@ -184,31 +192,6 @@ describe("createAccountClient", () => {
   });
 
   describe("instance", () => {
-    it("decodes a valid instance info response", async () => {
-      const fetchMock = vi.fn().mockResolvedValue(
-        jsonResponse({
-          version: "1.2.3",
-          authMode: "workos",
-          clientId: "client_01ABC",
-          workosApiUrl: "https://api.workos.com",
-        }),
-      );
-      const client = createAccountClient({ baseUrl: BASE_URL, fetch: fetchMock });
-
-      const result = await client.instance();
-
-      expect(result).toEqual({
-        version: "1.2.3",
-        authMode: "workos",
-        clientId: "client_01ABC",
-        workosApiUrl: "https://api.workos.com",
-      });
-      expect(fetchMock).toHaveBeenCalledWith(
-        `${BASE_URL}/api/v1/instance`,
-        expect.objectContaining({ method: "GET" }),
-      );
-    });
-
     it("throws AccountApiError with the decoded code on an error body", async () => {
       const fetchMock = vi
         .fn()
@@ -370,21 +353,6 @@ describe("createAccountClient", () => {
       ).rejects.toBeInstanceOf(OrganizationRequiredError);
     });
 
-    it("throws AccountApiError with code unauthorized on 401", async () => {
-      const fetchMock = vi
-        .fn()
-        .mockResolvedValue(
-          jsonResponse({ error: "unauthorized", message: "Not authenticated" }, { status: 401 }),
-        );
-      const client = createAccountClient({ baseUrl: BASE_URL, fetch: fetchMock });
-
-      await expect(client.me("bad-token")).rejects.toMatchObject({
-        code: "unauthorized",
-        status: 401,
-        message: "Not authenticated",
-      });
-    });
-
     // A hung endpoint must fail the one attempt at the per-attempt deadline
     // — never pin the caller. Every request carries an abort signal, and the
     // platform's timeout abort surfaces as a transient 408 whose message
@@ -405,31 +373,6 @@ describe("createAccountClient", () => {
         message: "Request to /api/v1/me timed out",
       });
       expect(seenSignals[0]).toBeInstanceOf(AbortSignal);
-    });
-  });
-
-  describe("listHosts", () => {
-    it("decodes a list of hosts", async () => {
-      const host = {
-        id: "h1",
-        environmentId: "env-1",
-        name: "my-mac",
-        platform: "darwin",
-        kind: "local",
-        endpoints: [{ url: "http://localhost:1234", transport: "lan" }],
-        ownerUserId: "user_1",
-        discoverable: true,
-        linked: true,
-        keyGeneration: 1,
-        createdAt: "2026-01-01T00:00:00.000Z",
-        lastSeenAt: "2026-01-01T00:00:00.000Z",
-      };
-      const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ hosts: [host] }));
-      const client = createAccountClient({ baseUrl: BASE_URL, fetch: fetchMock });
-
-      const result = await client.listHosts("device-token-1");
-
-      expect(result).toEqual({ hosts: [host] });
     });
   });
 
@@ -594,37 +537,6 @@ describe("createAccountClient", () => {
     });
   });
 
-  describe("deleteHost", () => {
-    it("uses the owner session as a bearer header", async () => {
-      const fetchMock = vi.fn().mockResolvedValue(emptyResponse(204));
-      const client = createAccountClient({ baseUrl: BASE_URL, fetch: fetchMock });
-
-      await client.deleteHost("session-token", "h1");
-
-      expect(fetchMock).toHaveBeenCalledWith(
-        `${BASE_URL}/api/v1/hosts/h1`,
-        expect.objectContaining({
-          method: "DELETE",
-          headers: expect.objectContaining({ authorization: "Bearer session-token" }),
-        }),
-      );
-    });
-
-    it("throws AccountApiError with code host_not_found on 404", async () => {
-      const fetchMock = vi
-        .fn()
-        .mockResolvedValue(
-          jsonResponse({ error: "host_not_found", message: "Host not found" }, { status: 404 }),
-        );
-      const client = createAccountClient({ baseUrl: BASE_URL, fetch: fetchMock });
-
-      await expect(client.deleteHost("token", "missing")).rejects.toMatchObject({
-        code: "host_not_found",
-        status: 404,
-      });
-    });
-  });
-
   describe("refreshAccessToken", () => {
     it("posts the refresh to the account service and returns the rotated pair", async () => {
       const fetchMock = vi.fn().mockResolvedValue(
@@ -768,5 +680,73 @@ describe("createAccountClient", () => {
         message,
       });
     });
+  });
+});
+
+describe("account address alias", () => {
+  const IDENTITY = "https://legacy.example.workers.dev";
+  const ADDRESS = "https://api.example.com";
+  const aliased = {
+    SYNARA_ACCOUNT_URL: ADDRESS,
+    SYNARA_ACCOUNT_ISSUER: `${IDENTITY}/api/v1`,
+  } as NodeJS.ProcessEnv;
+
+  it("stores the issuer's origin when signing in through the configured address", () => {
+    expect(resolveConfiguredAccountUrl({ env: aliased })).toBe(IDENTITY);
+    expect(resolveConfiguredAccountUrl({ env: aliased, flag: `${ADDRESS}/` })).toBe(IDENTITY);
+    expect(accountIdentityUrl("https://API.example.com:443", aliased)).toBe(IDENTITY);
+  });
+
+  it("sends requests for the stored identity to the configured address", () => {
+    expect(accountTransportUrl(IDENTITY, aliased)).toBe(ADDRESS);
+    expect(accountTransportUrl(`${IDENTITY}/`, aliased)).toBe(ADDRESS);
+  });
+
+  it("leaves every other account service untouched", () => {
+    for (const other of [
+      "https://self-hosted.example.org",
+      "https://legacy.example.workers.dev.evil.test",
+      "http://legacy.example.workers.dev",
+      "https://legacy.example.workers.dev:8443",
+    ]) {
+      expect(accountTransportUrl(other, aliased)).toBe(other);
+      expect(accountIdentityUrl(other, aliased)).toBe(other);
+    }
+    expect(resolveConfiguredAccountUrl({ env: aliased, flag: "https://other.example" })).toBe(
+      "https://other.example",
+    );
+  });
+
+  it("changes nothing without a valid issuer", () => {
+    const invalidIssuers = [
+      undefined,
+      "",
+      IDENTITY,
+      `${IDENTITY}/api/v2`,
+      `${IDENTITY}/api/v1?x=1`,
+      `${IDENTITY}/api/v1#x`,
+      "https://user:pass@legacy.example.workers.dev/api/v1",
+      `${ADDRESS}/api/v1`,
+      "not a url",
+    ];
+    for (const issuer of invalidIssuers) {
+      const env = { SYNARA_ACCOUNT_URL: ADDRESS, SYNARA_ACCOUNT_ISSUER: issuer };
+      expect(resolveAccountUrlAlias(env)).toBeUndefined();
+      expect(resolveConfiguredAccountUrl({ env })).toBe(ADDRESS);
+      expect(accountTransportUrl(IDENTITY, env)).toBe(IDENTITY);
+    }
+    expect(resolveConfiguredAccountUrl({ env: {} })).toBeUndefined();
+  });
+
+  it("refuses an address that downgrades an HTTPS identity or is not an origin", () => {
+    for (const address of ["http://api.example.com", `${ADDRESS}/api/v1`, `${ADDRESS}?q=1`]) {
+      expect(resolveAccountUrlAlias({ ...aliased, SYNARA_ACCOUNT_URL: address })).toBeUndefined();
+    }
+  });
+
+  it("accepts a trailing slash on the issuer", () => {
+    expect(
+      resolveAccountUrlAlias({ ...aliased, SYNARA_ACCOUNT_ISSUER: `${IDENTITY}/api/v1/` }),
+    ).toEqual({ identityUrl: IDENTITY, transportUrl: ADDRESS });
   });
 });

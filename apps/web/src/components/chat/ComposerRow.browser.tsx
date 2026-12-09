@@ -139,7 +139,6 @@ function PredictionRow({
               {prediction ? (
                 <ComposerPredictionGhost
                   suggestion={prediction}
-                  layoutKey={row ? "row" : "block"}
                   className="col-start-1 row-start-1 self-start"
                 />
               ) : null}
@@ -274,7 +273,7 @@ function MarginalLineRow({
           </div>
           {row ? (
             <>
-              <button type="button" style={{ width: 40 }}>
+              <button type="button" aria-label="Add" style={{ width: 40 }}>
                 +
               </button>
               <button type="button" className="col-start-3 row-start-1" style={{ width: 40 }}>

@@ -58,17 +58,14 @@ function useDetectedProviderStatuses(): readonly ServerProviderStatus[] {
   const [lastEnabled, setLastEnabled] = useState<ReadonlyMap<ProviderKind, ServerProviderStatus>>(
     () => new Map(),
   );
-  useEffect(() => {
-    const enabled = defaultProviders.filter(({ status }) => status.enabled !== false);
-    setLastEnabled((previous) => {
-      if (enabled.every(({ provider, status }) => previous.get(provider) === status)) {
-        return previous;
-      }
-      const next = new Map(previous);
-      for (const { provider, status } of enabled) next.set(provider, status);
-      return next;
-    });
-  }, [defaultProviders]);
+  // Remembered during render (not in an effect) so a disabled provider never paints
+  // without its last enabled status. Converges: once merged, every entry matches.
+  const enabledProviders = defaultProviders.filter(({ status }) => status.enabled !== false);
+  if (!enabledProviders.every(({ provider, status }) => lastEnabled.get(provider) === status)) {
+    const next = new Map(lastEnabled);
+    for (const { provider, status } of enabledProviders) next.set(provider, status);
+    setLastEnabled(next);
+  }
   return useMemo(
     () =>
       defaultProviders.flatMap(({ provider, status: reported }) => {

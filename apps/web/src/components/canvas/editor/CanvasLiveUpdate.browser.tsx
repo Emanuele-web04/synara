@@ -7,6 +7,7 @@ import type {
   DesignFrame,
 } from "@synara/contracts";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { useLayoutEffect } from "react";
 import { userEvent } from "vitest/browser";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
@@ -120,7 +121,10 @@ const remoteRestyle: CanvasChangedEvent = {
 
 let editorApi: CanvasEditorApi | null = null;
 function Probe() {
-  editorApi = useCanvasEditor();
+  const editor = useCanvasEditor();
+  useLayoutEffect(() => {
+    editorApi = editor;
+  });
   return null;
 }
 

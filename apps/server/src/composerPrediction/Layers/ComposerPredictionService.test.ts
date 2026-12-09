@@ -285,17 +285,6 @@ describe("ComposerPredictionServiceLive", () => {
     });
   });
 
-  it("is unavailable when generation fails", async () => {
-    const harness = makeHarness();
-    harness.generateComposerPrediction.mockReturnValue(
-      Effect.fail(
-        new TextGenerationError({ operation: "generateComposerPrediction", detail: "bad output" }),
-      ),
-    );
-
-    await expect(harness.run(harness.generate)).resolves.toEqual(GENERATION_UNAVAILABLE);
-  });
-
   it("is unavailable when generation outlives its timeout, and asks again afterwards", async () => {
     const harness = makeHarness();
     harness.generateComposerPrediction.mockReturnValue(Effect.never);

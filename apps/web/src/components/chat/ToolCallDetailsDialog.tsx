@@ -80,6 +80,12 @@ export function ToolCallDetailsContent({
         <ToolDetailSection title={t("workspace:toolCallDetails_diffSection")}>
           <DiffCodeBlock>{details.diff}</DiffCodeBlock>
         </ToolDetailSection>
+      ) : details?.diffUnavailable ? (
+        <ToolDetailSection title={t("workspace:toolCallDetails_diffSection")}>
+          <p className="text-ui-sm text-muted-foreground" data-tool-diff-unavailable="true">
+            {t("workspace:toolCallDetails_diffUnavailable")}
+          </p>
+        </ToolDetailSection>
       ) : null}
 
       {details?.edits?.length ? (

@@ -21,8 +21,10 @@ const listProbe = vi.hoisted(() => ({
 }));
 
 vi.mock("@legendapp/list/react", async (importOriginal) => {
-  const React = await import("react");
-  const actual = await importOriginal<typeof import("@legendapp/list/react")>();
+  const [React, actual] = await Promise.all([
+    import("react"),
+    importOriginal<typeof import("@legendapp/list/react")>(),
+  ]);
   type ListProps = ComponentProps<typeof actual.LegendList<{ id: string }>>;
   const LegendList = React.forwardRef(function ProbedLegendList(
     props: ListProps,

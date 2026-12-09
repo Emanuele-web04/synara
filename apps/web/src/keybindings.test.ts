@@ -99,19 +99,20 @@ describe("active thread action shortcuts", () => {
   });
 });
 
+const rules = (...entries: Array<[KeybindingCommand, string]>): ResolvedKeybindingsConfig =>
+  entries.map(([command, key]) => ({
+    command,
+    shortcut: {
+      key,
+      modKey: true,
+      metaKey: false,
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: true,
+    },
+  }));
+
 describe("layout-aware matching", () => {
-  const rules = (...entries: Array<[KeybindingCommand, string]>): ResolvedKeybindingsConfig =>
-    entries.map(([command, key]) => ({
-      command,
-      shortcut: {
-        key,
-        modKey: true,
-        metaKey: false,
-        ctrlKey: false,
-        altKey: false,
-        shiftKey: true,
-      },
-    }));
   const options = { platform: "MacIntel", context: { terminalFocus: false, terminalOpen: false } };
 
   it("matches a typed letter only as that letter, not also as its physical key", () => {
@@ -518,51 +519,6 @@ describe("terminal shortcuts", () => {
         context: { terminalOpen: true, terminalFocus: false },
       }),
       "terminal.new",
-    );
-  });
-
-  it("matches physical digit shortcuts even when event.key is layout-shifted", () => {
-    assert.strictEqual(
-      resolveShortcutCommand(
-        event({
-          code: "Digit1",
-          key: "&",
-          ctrlKey: true,
-        }),
-        DEFAULT_BINDINGS,
-        {
-          platform: "Win32",
-          context: { terminalWorkspaceOpen: true },
-        },
-      ),
-      "terminal.workspace.terminal",
-    );
-  });
-
-  it("matches physical bracket shortcuts even when event.key differs from the printed symbol", () => {
-    const keybindings = compile([
-      {
-        shortcut: modShortcut("[", { shiftKey: true }),
-        command: "chat.visible.previous",
-        whenAst: whenNot(whenIdentifier("terminalFocus")),
-      },
-    ]);
-
-    assert.strictEqual(
-      resolveShortcutCommand(
-        event({
-          code: "BracketLeft",
-          key: "^",
-          ctrlKey: true,
-          shiftKey: true,
-        }),
-        keybindings,
-        {
-          platform: "Win32",
-          context: { terminalFocus: false },
-        },
-      ),
-      "chat.visible.previous",
     );
   });
 

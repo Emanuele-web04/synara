@@ -290,6 +290,8 @@ export function useChatTurnExecution({
       }
       let createdServerThreadForLocalDraft = false;
       let createdWorktreeForSendPath: string | null = null;
+      // Set once the server reports that it started cloning dependency trees.
+      let worktreeCopiesDependencies = false;
       let switchedToLocalCheckout = false;
       let turnStartSucceeded = false;
       let setupCancelled = false;
@@ -458,15 +460,19 @@ export function useChatTurnExecution({
                 ref: baseBranchForWorktree,
                 newBranch: buildTemporaryWorktreeBranchName(),
                 progressId: worktreeProgressId,
+                seedDependencies: true,
                 ...(worktreeCopiesLocalChanges ? { copyChangesFrom: targetProjectCwdForSend } : {}),
               }),
             resolution: worktreeSetupResolution,
-            onCreationStep: (stepId) =>
+            onCreationStep: (stepId) => {
+              if (stepId === "copy-dependencies") worktreeCopiesDependencies = true;
               beginLocalDispatch({
                 worktreeSetupStepId: stepId,
                 setupScriptName: worktreeSetupScriptName,
                 copyLocalChanges: worktreeCopiesLocalChanges,
-              }),
+                copyDependencies: worktreeCopiesDependencies,
+              });
+            },
             removeWorktree: (worktreePath) =>
               api.git.removeWorktree({
                 cwd: targetProjectCwdForSend,
@@ -483,6 +489,7 @@ export function useChatTurnExecution({
               worktreeSetupStepId: "prepare-thread",
               setupScriptName: worktreeSetupScriptName,
               copyLocalChanges: worktreeCopiesLocalChanges,
+              copyDependencies: worktreeCopiesDependencies,
             });
             nextThreadBranch = result.worktree.branch;
             nextThreadWorktreePath = result.worktree.path;
@@ -533,6 +540,7 @@ export function useChatTurnExecution({
               worktreeSetupStepId: "run-setup-action",
               setupScriptName: setupScript.name,
               copyLocalChanges: worktreeCopiesLocalChanges,
+              copyDependencies: worktreeCopiesDependencies,
             });
             const setupScriptOptions: Parameters<typeof runProjectScript>[1] = {
               worktreePath: nextThreadWorktreePath,
@@ -650,6 +658,7 @@ export function useChatTurnExecution({
                 worktreeSetupStepId: "start-session" as const,
                 setupScriptName: worktreeSetupScriptName,
                 copyLocalChanges: worktreeCopiesLocalChanges,
+                copyDependencies: worktreeCopiesDependencies,
               }
             : {}),
         });

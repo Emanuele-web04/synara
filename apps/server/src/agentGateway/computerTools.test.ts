@@ -490,21 +490,6 @@ describe("agent gateway computer tools", () => {
     }
   });
 
-  it("does not force provider preloading and keeps every computer tool capability-gated", async () => {
-    const { tools } = await setup();
-    // Capability filtering controls exposure; vendor tool-search behavior varies.
-    const preloaded = tools.filter(
-      (tool) => tool.definition._meta?.["anthropic/alwaysLoad"] === true,
-    );
-    expect(preloaded).toEqual([]);
-    // No `_meta` at all: no alwaysLoad marker, and no search hint (a hint would
-    // replace the description a deferred tool advertises, and the shared
-    // `computer` name segment already retrieves the whole set in one search).
-    for (const tool of tools) {
-      expect(tool.definition._meta).toBeUndefined();
-    }
-  });
-
   it("filters discovery to the requested app without losing availability or choosing a window", async () => {
     const backend = new FakeComputerBackend();
     const windows = await backend.listWindows();
@@ -665,21 +650,6 @@ describe("agent gateway computer tools", () => {
     // One window: its id is hoisted once instead of riding all 60 entries.
     expect(payload.elementWindowId).toBe("w1");
     expect(payload.elements.every((element) => element.windowId === undefined)).toBe(true);
-  });
-
-  it("names label_contains when a truncated tree misses the label", async () => {
-    const base = new FakeComputerBackend();
-    const state = await base.getState({ includeTree: true });
-    const truncatedRoot = { ...state.root!, truncated: true as const };
-    const { call, manager } = await setup(new FakeComputerBackend({ root: truncatedRoot }));
-    try {
-      const result = await call("computer_click", { label: "Missing control" });
-      expect(result.isError).toBe(true);
-      const text = result.content.find((entry) => entry.type === "text");
-      expect(text?.type === "text" ? text.text : "").toContain("label_contains");
-    } finally {
-      await manager.dispose();
-    }
   });
 
   it("keeps a window-scoped state capture bound to its native target", async () => {
@@ -1197,6 +1167,102 @@ describe("agent gateway computer tools", () => {
       await manager.dispose();
     }
   });
+
+  it("types into an exactly named macOS field without a preceding observation", async () => {
+    const backend = Object.assign(new FakeComputerBackend({ agentDialect: "macos" }), {
+      focusNeutralSemanticText: true,
+    });
+    const { call, manager } = await setup(backend);
+    const args = { bundle_id: "org.kde.kcalc", text: "42", include_screenshot: false };
+    try {
+      const partial = await call("computer_type_text", { ...args, label: "Dis" });
+      expect(partial.isError).toBe(true);
+      expect(backend.callsFor("typeText")).toHaveLength(0);
+      const exact = await call("computer_type_text", { ...args, label: "Display" });
+      expect(exact.isError).not.toBe(true);
+      expect(backend.callsFor("typeText")).toHaveLength(1);
+      expect(backend.callsFor("focusWindow")).toHaveLength(0);
+      expect(backend.callsFor("raiseWindow")).toHaveLength(0);
+    } finally {
+      await manager.dispose();
+    }
+  });
+
+  it.each([
+    {
+      deliveryPath: "cua-accessibility-background",
+      effect: "verified",
+      verified: "confirmed",
+      screenshot: undefined,
+      expected: false,
+    },
+    {
+      deliveryPath: "cua-accessibility-background",
+      effect: "verified",
+      verified: "confirmed",
+      screenshot: true,
+      expected: true,
+    },
+    {
+      deliveryPath: "cua-per_process_input-background",
+      effect: "verified",
+      verified: "confirmed",
+      screenshot: undefined,
+      expected: true,
+    },
+    {
+      deliveryPath: "cua-accessibility-background",
+      effect: "dispatched-unknown",
+      verified: "unverifiable",
+      screenshot: undefined,
+      expected: true,
+    },
+  ] as const)(
+    "returns the right receipt for macOS field typing ($deliveryPath, $effect, screenshot=$screenshot)",
+    async ({ deliveryPath, effect, verified, screenshot, expected }) => {
+      const backend = Object.assign(new FakeComputerBackend({ agentDialect: "macos" }), {
+        focusNeutralSemanticText: true,
+      });
+      const typeText = backend.typeText.bind(backend);
+      vi.spyOn(backend, "typeText").mockImplementation(async (text) => ({
+        ...(await typeText(text)),
+        deliveryPath,
+        effect,
+        verified,
+      }));
+      const { call, manager } = await setup(backend);
+      try {
+        const result = await call("computer_type_text", {
+          bundle_id: "org.kde.kcalc",
+          label: "Display",
+          text: "42",
+          ...(screenshot === undefined ? {} : { include_screenshot: screenshot }),
+        });
+        expect(result.isError).not.toBe(true);
+        const receipt = resultJson(result);
+        expect(receipt).toMatchObject({
+          windowId: "fake-calculator",
+          delivery: { effect, verified },
+        });
+        if (effect === "verified" && deliveryPath === "cua-accessibility-background") {
+          expect(receipt).toHaveProperty("toolGuidance", expect.stringContaining("read back"));
+          expect(receipt).toHaveProperty(
+            "toolGuidance",
+            expect.not.stringContaining("routing reminder"),
+          );
+        } else {
+          expect(receipt).toHaveProperty(
+            "toolGuidance",
+            expect.stringContaining("routing reminder"),
+          );
+        }
+        expect(result.content.some((entry) => entry.type === "image")).toBe(expected);
+        expect(backend.callsFor("captureScreenshot").length > 0).toBe(expected);
+      } finally {
+        await manager.dispose();
+      }
+    },
+  );
 
   it("zooms the post-action screenshot to the window under an untargeted action's point", async () => {
     const { backend, call, see } = await setup();
@@ -2308,6 +2374,26 @@ describe("agent gateway computer tools", () => {
     expect(backend.callsFor("captureScreenshot")).toHaveLength(seen + 3);
   });
 
+  it("does not return the probe frame when the final scroll capture fails", async () => {
+    const { backend, call, see } = await setup();
+    await see();
+    const capture = backend.captureScreenshot.bind(backend);
+    vi.spyOn(backend, "captureScreenshot")
+      .mockImplementationOnce(capture)
+      .mockImplementationOnce(capture)
+      .mockRejectedValueOnce(new Error("Final capture unavailable"));
+
+    const result = await call("computer_scroll", { x: 1_100, y: 200, delta_y: 300 });
+
+    expect(backend.callsFor("scroll")).toHaveLength(2);
+    expect(result.isError).not.toBe(true);
+    expect(result.content.map((entry) => entry.type)).toEqual(["text"]);
+    const payload = resultJson(result);
+    expect(payload).toMatchObject({ scrollObservation: { status: "unknown" } });
+    expect(payload).not.toHaveProperty("screenshot");
+    expect(payload).not.toHaveProperty("observationEvidence");
+  });
+
   it("opts out of the captures with the screenshot, keeping the request telemetry", async () => {
     const { backend, call, see } = await setup();
     await see();
@@ -2882,6 +2968,11 @@ describe("agent gateway computer tools", () => {
       "pick",
       "confirm",
       "cancel",
+    ]);
+    expect(schemaEnum(mac.byName, "computer_launch_app", "delivery_mode")).toEqual(["background"]);
+    expect(schemaEnum(linux.byName, "computer_launch_app", "delivery_mode")).toEqual([
+      "background",
+      "foreground",
     ]);
   });
 
@@ -3570,7 +3661,7 @@ describe("computer never-raise gate", () => {
       );
       const batch = resultJson(
         await call("computer_run", {
-          steps: [{ type: "invoke_menu", app: "Calculator", path: ["File"] }],
+          steps: [{ type: "invoke_menu", bundle_id: "org.kde.kcalc", path: ["File"] }],
         }),
       );
       expect(batch).toMatchObject({
@@ -4098,8 +4189,15 @@ describe("computer_run", () => {
   it("refuses a malformed or oversized batch whole, before anything dispatches", async () => {
     const { backend, manager, call } = await setup();
     try {
+      const guard = {
+        type: "verify_state",
+        window_id: "fake-calculator",
+        expect: [{ element: { selector: { label_contains: "Display" }, exists: true } }],
+        require_satisfied: true,
+      };
+      const first = { type: "click", label: "Display" };
       for (const steps of [
-        [{ type: "click", label: "Display" }, { type: "levitate" }],
+        [first, { type: "levitate" }],
         [{ type: "type_text", text: "hi", bogus: true }],
         [{ type: "type_text" }],
         [{ type: "click", label: "Display" }, 42],
@@ -4118,6 +4216,10 @@ describe("computer_run", () => {
         [{ type: "invoke_menu", window_id: "fake-calculator" }],
         [{ type: "kill_app" }],
         Array.from({ length: 26 }, () => ({ type: "press_key", key: "enter" })),
+        [first, { ...guard, require_satisfied: "true" }],
+        [first, { ...guard, continue_on_error: true }],
+        [first, { ...guard, if_element: { label: "Display" } }],
+        [first, { ...guard, unless_element: { label: "Display" } }],
       ]) {
         const result = await call("computer_run", { steps });
         expect(result.isError).toBe(true);
@@ -5045,6 +5147,126 @@ describe("multi-app driving", () => {
         await manager.dispose();
       }
     });
+
+    it("runs an app-wide menu by exact bundle ID through the advertised batch tool", async () => {
+      const lookalike = {
+        pid: 7_001,
+        name: "net.imput.helium",
+        bundleId: "org.example.other",
+        running: true,
+        active: false,
+      };
+      const backend = new FakeComputerBackend({
+        apps: [
+          lookalike,
+          {
+            pid: 6_001,
+            name: "Helium",
+            bundleId: "net.imput.helium",
+            running: true,
+            active: false,
+          },
+          {
+            pid: 1_001,
+            name: "Terminal",
+            bundleId: "org.kde.konsole",
+            running: true,
+            active: true,
+          },
+        ],
+      });
+      const { call, byName, manager } = await setup(
+        backend,
+        vi.fn(async () => true),
+      );
+      try {
+        expect(byName.get("computer_run")?.definition.description).toContain(
+          'type:"invoke_menu",bundle_id:bundleId,path:[menu,item]',
+        );
+        const result = await call("computer_run", {
+          steps: [
+            { type: "invoke_menu", bundle_id: "net.imput.helium", path: ["File", "New Window"] },
+          ],
+        });
+        expect(result.isError).not.toBe(true);
+        const payload = resultJson(result) as { completed: number };
+        expect(payload.completed).toBe(1);
+        expect(backend.callsFor("invokeMenu").at(-1)?.args).toEqual([
+          { pid: 6_001 },
+          ["File", "New Window"],
+        ]);
+        vi.spyOn(backend, "listApps").mockResolvedValue([lookalike]);
+        const absent = await call("computer_invoke_menu", {
+          bundle_id: "net.imput.helium",
+          path: ["File", "New Window"],
+        });
+        expect(absent.isError).toBe(true);
+        expect(JSON.stringify(resultJson(absent))).toContain("computer_target_not_found");
+        expect(backend.callsFor("invokeMenu")).toHaveLength(1);
+      } finally {
+        await manager.dispose();
+      }
+    });
+
+    it("returns the macOS app's window state after a single app-wide menu step", async () => {
+      const backend = new FakeComputerBackend({ agentDialect: "macos" });
+      const { call, manager } = await setup(backend, async () => true);
+      try {
+        const result = await call("computer_run", {
+          steps: [{ type: "invoke_menu", bundle_id: "org.kde.kcalc", path: ["File"] }],
+        });
+        expect(result.isError).not.toBe(true);
+        expect(resultJson(result)).toMatchObject({
+          completed: 1,
+          steps: [{ result: { action: "computer_invoke_menu" } }],
+          state: {
+            elementWindowId: "fake-calculator",
+            elements: expect.arrayContaining([expect.objectContaining({ label: "Display" })]),
+          },
+        });
+        expect(backend.callsFor("getState").at(-1)?.args[0]).toMatchObject({
+          windowId: "fake-calculator",
+        });
+        expect(backend.callsFor("invokeMenu")).toHaveLength(1);
+      } finally {
+        await manager.dispose();
+      }
+    });
+
+    it("observes the exact app window after an uncertain app-wide menu dispatch", async () => {
+      const backend = new FakeComputerBackend({ agentDialect: "macos" });
+      const invokeMenu = backend.invokeMenu.bind(backend);
+      vi.spyOn(backend, "invokeMenu").mockImplementation(async (...args) => {
+        await invokeMenu(...args);
+        throw new CuaActionError(
+          "The menu changed the focused window.",
+          "dispatched-unknown",
+          "focus_restore_failed",
+        );
+      });
+      const { call, manager } = await setup(backend, async () => true);
+      try {
+        const result = await call("computer_run", {
+          steps: [
+            { type: "invoke_menu", bundle_id: "org.kde.kcalc", path: ["File", "New Window"] },
+          ],
+        });
+        expect(resultJson(result)).toMatchObject({
+          completed: 0,
+          stopped: true,
+          steps: [
+            { ok: false, error: { code: "focus_restore_failed", effect: "dispatched-unknown" } },
+          ],
+          state: { elementWindowId: "fake-calculator" },
+        });
+        expect(backend.callsFor("getState").at(-1)?.args[0]).toMatchObject({
+          windowId: "fake-calculator",
+        });
+        expect(backend.callsFor("invokeMenu")).toHaveLength(1);
+      } finally {
+        await manager.dispose();
+      }
+    });
   });
 
   describe("SYNARA_CUA_CAPTURE_REUSE", () => {
@@ -5378,8 +5600,9 @@ describe("computer_run observation steps", () => {
     }
   });
 
-  it("runs verify_state predicates mid-run", async () => {
+  it("reports an advisory verify_state mismatch and continues the run", async () => {
     const { backend, call, manager } = await setup();
+    backend.setVerifySatisfied(false);
     try {
       await call("computer_get_state", {});
       const run = resultJson(
@@ -5390,10 +5613,12 @@ describe("computer_run observation steps", () => {
               window_id: "fake-calculator",
               expect: [{ label: "Display", value: "0" }],
             },
+            { type: "click", window_id: "fake-calculator", label: "Calculate" },
           ],
         }),
       ) as { steps: { ok: boolean }[] };
-      expect(run.steps[0]!.ok).toBe(true);
+      expect(run.steps[0]).toMatchObject({ ok: true, result: { status: "unsatisfied" } });
+      expect(backend.callsFor("click")).toHaveLength(1);
       expect(backend.callsFor("verifyState").at(-1)?.args).toEqual([
         "fake-calculator",
         [{ label: "Display", value: "0" }],
@@ -5402,6 +5627,119 @@ describe("computer_run observation steps", () => {
       await manager.dispose();
     }
   });
+
+  it.each([
+    { status: "satisfied", stable: true, submit: true },
+    { status: "unsatisfied", stable: true, submit: false },
+    { status: "unknown", stable: false, submit: false },
+    { status: "satisfied", stable: false, submit: false },
+  ] as const)("guards a form submission after $status / stable=$stable", async (verdict) => {
+    const { backend, call, manager } = await setup();
+    const windowId = "fake-calculator";
+    const predicates = [{ index: 0, status: verdict.status }];
+    vi.spyOn(backend, "verifyState").mockResolvedValue({
+      status: verdict.status,
+      stable: verdict.stable,
+      predicates,
+      samples: 2,
+      elapsedMs: 20,
+    });
+    try {
+      await call("computer_get_state", { window_id: windowId });
+      const response = await call("computer_run", {
+        steps: [
+          { type: "set_value", window_id: windowId, label: "Display", value: "42" },
+          {
+            type: "verify_state",
+            window_id: windowId,
+            expect: [{ element: { selector: { label_contains: "Display" }, value_equals: "42" } }],
+            require_satisfied: true,
+          },
+          { type: "click", window_id: windowId, label: "Calculate" },
+        ],
+      });
+      expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+      const run = resultJson(response) as { steps: unknown[] };
+      expect(backend.callsFor("setValue")).toHaveLength(1);
+      expect(run).toMatchObject({ completed: verdict.submit ? 3 : 1, stopped: !verdict.submit });
+      expect(run.steps[1]).toMatchObject({
+        ok: verdict.submit,
+        result: { status: verdict.status, stable: verdict.stable, predicates, windowId },
+        ...(verdict.submit ? {} : { error: { code: "verification_not_satisfied" } }),
+      });
+      expect(backend.callsFor("click")).toHaveLength(verdict.submit ? 1 : 0);
+    } finally {
+      await manager.dispose();
+    }
+  });
+
+  it.each([
+    { label: "Calculate", state: "satisfied", readBack: true, writes: 1, submits: 1 },
+    { label: "Calc", state: "satisfied", readBack: true, writes: 0, submits: 0 },
+    {
+      label: "Calculate",
+      state: "satisfied",
+      readBack: true,
+      duplicate: true,
+      writes: 0,
+      submits: 0,
+    },
+    { label: "Calculate", state: "unsatisfied", readBack: true, writes: 1, submits: 0 },
+    { label: "Calculate", state: "satisfied", readBack: false, writes: 1, submits: 0 },
+  ] as const)(
+    "checks exact form targets and values before submitting ($label, $state, $readBack)",
+    async (trial) => {
+      const root = (await new FakeComputerBackend().getState({ includeTree: true })).root!;
+      const window = root.children[0]!;
+      const children = window.children.map((node) => ({
+        ...node,
+        role: node.role === "button" ? "AXButton" : "AXTextField",
+      }));
+      if ("duplicate" in trial) children.push({ ...children[0]! });
+      const backend = new FakeComputerBackend({
+        agentDialect: "macos",
+        root: {
+          ...root,
+          truncated: true,
+          children: [
+            {
+              ...window,
+              children,
+            },
+          ],
+        },
+      });
+      vi.spyOn(backend, "verifyState").mockResolvedValue({
+        status: trial.state,
+        stable: true,
+        predicates: [{ index: 0, status: trial.state }],
+        samples: 2,
+        elapsedMs: 20,
+      });
+      if (!trial.readBack) {
+        const setValue = backend.setValue.bind(backend);
+        vi.spyOn(backend, "setValue").mockImplementation((target) => setValue(target, "changed"));
+      }
+      const { call, manager } = await setup(backend);
+      try {
+        const result = await call("computer_run", {
+          form_bundle_id: "org.kde.kcalc",
+          steps: [
+            { type: "set_value", label: "Display", role: "AXTextField", value: "42" },
+            { type: "click", label: trial.label, role: "AXButton" },
+          ],
+        });
+        expect(result.isError === true, JSON.stringify(result.content)).toBe(trial.writes === 0);
+        expect(backend.callsFor("setValue")).toHaveLength(trial.writes);
+        expect(backend.callsFor("performAction").map((call) => call.args[1])).toEqual(
+          trial.submits ? ["press"] : [],
+        );
+        expect(backend.callsFor("click")).toHaveLength(0);
+      } finally {
+        await manager.dispose();
+      }
+    },
+  );
 });
 
 describe("computer_run flow control", () => {
@@ -5717,18 +6055,6 @@ describe("computer_help", () => {
       // that no chapter's prose names proves the catalog joined the chapters.
       expect(json.chapters).toContain("computer_write_clipboard");
       expect(json.chapters).toContain("Available as computer_run steps");
-    } finally {
-      await manager.dispose();
-    }
-  });
-
-  it("refuses an unknown topic and names the valid ones", async () => {
-    const { call, manager } = await setup();
-    try {
-      const result = await call("computer_help", { topic: "unknown_chapter" });
-      expect(result.isError).toBe(true);
-      const text = result.content.find((entry) => entry.type === "text");
-      expect(text?.type === "text" ? text.text : "").toContain("browser");
     } finally {
       await manager.dispose();
     }

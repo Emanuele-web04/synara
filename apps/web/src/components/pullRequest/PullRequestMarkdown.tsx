@@ -50,7 +50,7 @@ function DetailsSection({
         <span>{summary}</span>
       </CollapsibleTrigger>
       <CollapsiblePanel>
-        <div className="mt-1 border-l border-border/60 pl-3">
+        <div className="mt-1 border-l border-border pl-3">
           {body ? (
             <ChatMarkdown
               text={body}

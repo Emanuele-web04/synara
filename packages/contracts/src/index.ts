@@ -70,7 +70,9 @@ export * from "./remotePairing";
 export * from "./remoteResources";
 
 export * from "./remoteAgentGateway";
+export * from "./remoteThreadHandoff";
 export * from "./todo";
+export * from "./secretRequest";
 export * from "./inboxRecaps";
 export * from "./productAnalytics";
 export * from "./reliability";

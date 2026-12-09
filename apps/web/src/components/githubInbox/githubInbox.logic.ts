@@ -20,6 +20,10 @@ import {
   coalescePullRequestListEntries,
   isValidGitHubRepositoryNameWithOwner,
 } from "@synara/shared/githubRepository";
+import {
+  gitlabRepositoryReference,
+  parseGitLabRepositoryReference,
+} from "@synara/shared/gitlabRepository";
 
 import type {
   AppSettings,
@@ -94,9 +98,12 @@ export function parseGitHubInboxSearch(raw: Record<string, unknown>): GitHubInbo
   const q = nonEmptyString(raw.q)?.slice(0, SEARCH_QUERY_MAX_LENGTH);
   const kind = raw.kind === "pullRequest" || raw.kind === "issue" ? raw.kind : undefined;
   const selectedProjectId = nonEmptyString(raw.selectedProjectId) as ProjectId | undefined;
-  const selectedRepo =
-    typeof raw.selectedRepo === "string" && isValidGitHubRepositoryNameWithOwner(raw.selectedRepo)
-      ? raw.selectedRepo.trim()
+  const repository = nonEmptyString(raw.selectedRepo);
+  const gitlabProject = kind === "issue" ? parseGitLabRepositoryReference(repository) : null;
+  const selectedRepo = gitlabProject
+    ? gitlabRepositoryReference(gitlabProject)
+    : repository && isValidGitHubRepositoryNameWithOwner(repository)
+      ? repository.trim()
       : undefined;
   const number =
     typeof raw.number === "number" && Number.isInteger(raw.number) && raw.number > 0
@@ -216,10 +223,8 @@ export function githubInboxSendTargets(
     projectId,
     projectTitle,
   }));
-  const filtered =
-    filters.projectIds.length > 0
-      ? all.filter((target) => filters.projectIds.includes(target.projectId))
-      : all;
+  const selected = new Set(filters.projectIds);
+  const filtered = selected.size > 0 ? all.filter((target) => selected.has(target.projectId)) : all;
   return filtered.length > 0 ? filtered : all;
 }
 
@@ -535,7 +540,9 @@ export function isGitHubInboxLabelSelected(labels: ReadonlyArray<string>, name: 
 // ── Notes ──────────────────────────────────────────────────────────────────
 
 function inProjectScope(projectIds: ReadonlyArray<ProjectId>, filter: ReadonlyArray<ProjectId>) {
-  return filter.length === 0 || projectIds.some((projectId) => filter.includes(projectId));
+  if (filter.length === 0) return true;
+  const selected = new Set(filter);
+  return projectIds.some((projectId) => selected.has(projectId));
 }
 
 /** Repositories in scope whose list for the shown kind was cut at the per-repository cap. */

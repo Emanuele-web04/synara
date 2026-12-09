@@ -3,7 +3,7 @@ import {
   type CanvasWork,
   type ThreadId,
 } from "@synara/contracts";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getProviderInstanceOptions, resolveNewChatDefault, useAppSettings } from "~/appSettings";
 import {
   resolveNewThreadRuntimeMode,
@@ -25,6 +25,23 @@ import { SidechatDockPane } from "../chat/SidechatDockPane";
 import { Button } from "../ui/button";
 import { IconButton } from "../ui/icon-button";
 import { Menu, MenuItem, MenuTrigger } from "../ui/menu";
+
+/**
+ * The project a new canvas chat lands in: the canvas's own project, else the home chat project.
+ * Throws `unavailableMessage` when neither exists. Module-level so the caller's try/catch holds
+ * no `throw` (React Compiler cannot lower one).
+ */
+async function resolveCanvasChatProject(
+  workProjectId: CanvasWork["projectId"],
+  unavailableMessage: string,
+) {
+  const state = useStore.getState();
+  const associated = state.projects.find((project) => project.id === workProjectId);
+  const projectId =
+    associated?.id ?? (await ensureHomeChatProject(useWorkspacePathsStore.getState()));
+  if (!projectId) throw new Error(unavailableMessage);
+  return { associated, projectId };
+}
 
 /**
  * The full-size canvas keeps a real chat beside it. The chat is a normal durable thread; the
@@ -83,11 +100,10 @@ export function CanvasChatPanel({
     setBusy(true);
     setError(null);
     try {
-      const state = useStore.getState();
-      const associated = state.projects.find((project) => project.id === work.projectId);
-      const projectId =
-        associated?.id ?? (await ensureHomeChatProject(useWorkspacePathsStore.getState()));
-      if (!projectId) throw new Error(t("workspace:canvasChatUnavailable"));
+      const { associated, projectId } = await resolveCanvasChatProject(
+        work.projectId,
+        t("workspace:canvasChatUnavailable"),
+      );
       const draft = useComposerDraftStore.getState();
       const modelSelection = resolvePreferredComposerModelSelection({
         draft: {
@@ -112,13 +128,16 @@ export function CanvasChatPanel({
       selectChat(threadId);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t("workspace:canvasChatUnavailable"));
-    } finally {
-      creating.current = false;
-      setBusy(false);
     }
+    // Reached on success and failure alike: the catch above cannot throw.
+    creating.current = false;
+    setBusy(false);
   };
   const createRef = useRef(create);
-  createRef.current = create;
+  // Refreshed at commit, before the effect below reads it.
+  useLayoutEffect(() => {
+    createRef.current = create;
+  });
   useEffect(() => {
     if (!hydrated || initialized.current || readOnly) return;
     initialized.current = true;

@@ -11,9 +11,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   LINUX_APP_ICON_SIZES,
   desktopEntryIconName,
+  desktopExecArgument,
   linuxDataHome,
   persistLinuxAppIcon,
   resolveLinuxDesktopIconName,
+  syncLinuxAppImageDesktopEntry,
 } from "./linuxAppIcon";
 
 const temporaryDirectories: string[] = [];
@@ -220,5 +222,193 @@ describe("persistLinuxAppIcon", () => {
       }),
     ).toThrow(/unsafe name/);
     expect(FS.existsSync(Path.join(dataHome, "icons"))).toBe(false);
+  });
+});
+
+describe("syncLinuxAppImageDesktopEntry", () => {
+  function launchedAppImage(fileName = "Synara-1.7.0-x86_64.AppImage") {
+    const downloads = temporaryDirectory();
+    const appImage = Path.join(downloads, fileName);
+    FS.writeFileSync(appImage, "");
+    const appDir = temporaryDirectory();
+    const dataHome = temporaryDirectory();
+    const dataDir = temporaryDirectory();
+    return {
+      appImage,
+      dataHome,
+      dataDir,
+      homeDir: temporaryDirectory(),
+      execPath: Path.join(appDir, "synara"),
+      env: { APPIMAGE: appImage, APPDIR: appDir, XDG_DATA_HOME: dataHome, XDG_DATA_DIRS: dataDir },
+    };
+  }
+
+  const entryPath = (dataHome: string, name: string) =>
+    Path.join(dataHome, "applications", `${name}.desktop`);
+
+  it("gives a directly launched AppImage a hidden entry the icon sync then owns", () => {
+    const launch = launchedAppImage();
+    const result = syncLinuxAppImageDesktopEntry({ ...launch, flavor: "production" });
+
+    expect(result).toEqual({ status: "written", path: entryPath(launch.dataHome, "synara") });
+    const contents = FS.readFileSync(entryPath(launch.dataHome, "synara"), "utf8");
+    expect(contents).toContain("[Desktop Entry]\nType=Application\nName=Synara\n");
+    expect(contents).toContain(`Exec="${launch.appImage}" %U\n`);
+    expect(contents).toContain("Icon=synara\nStartupWMClass=synara\n");
+    expect(contents).toContain("NoDisplay=true\n");
+    expect(
+      resolveLinuxDesktopIconName({
+        env: launch.env,
+        homeDir: launch.homeDir,
+        flavor: "production",
+      }),
+    ).toBe("synara");
+
+    expect(syncLinuxAppImageDesktopEntry({ ...launch, flavor: "production" }).status).toBe(
+      "unchanged",
+    );
+  });
+
+  it("follows the AppImage when it moves, as after an update", () => {
+    const launch = launchedAppImage();
+    syncLinuxAppImageDesktopEntry({ ...launch, flavor: "production" });
+    const moved = Path.join(Path.dirname(launch.appImage), "Synara-1.7.1-x86_64.AppImage");
+    FS.renameSync(launch.appImage, moved);
+
+    const result = syncLinuxAppImageDesktopEntry({
+      ...launch,
+      env: { ...launch.env, APPIMAGE: moved },
+      flavor: "production",
+    });
+
+    expect(result.status).toBe("written");
+    expect(FS.readFileSync(entryPath(launch.dataHome, "synara"), "utf8")).toContain(
+      `Exec="${moved}" %U\n`,
+    );
+  });
+
+  it("keeps each flavor in its own entry", () => {
+    const launch = launchedAppImage();
+    const flavors = [
+      ["production", "synara", "Synara"],
+      ["beta", "synara-beta", "Synara Beta"],
+      ["remote", "synara-remote", "Synara Remote"],
+    ] as const;
+    for (const [flavor] of flavors) {
+      expect(syncLinuxAppImageDesktopEntry({ ...launch, flavor }).status).toBe("written");
+    }
+    expect(FS.readdirSync(Path.join(launch.dataHome, "applications")).toSorted()).toEqual([
+      "synara-beta.desktop",
+      "synara-remote.desktop",
+      "synara.desktop",
+    ]);
+    for (const [, name, displayName] of flavors) {
+      const contents = FS.readFileSync(entryPath(launch.dataHome, name), "utf8");
+      expect(contents).toContain(`Name=${displayName}\n`);
+      expect(contents).toContain(`Icon=${name}\nStartupWMClass=${name}\n`);
+    }
+  });
+
+  it("does nothing outside a running AppImage", () => {
+    const launch = launchedAppImage();
+    const cases = [
+      { ...launch, env: { ...launch.env, APPIMAGE: undefined } },
+      { ...launch, env: { ...launch.env, APPDIR: undefined } },
+      { ...launch, env: { ...launch.env, APPIMAGE: "relative/Synara.AppImage" } },
+      // An APPIMAGE inherited from another AppImage while Synara runs from elsewhere.
+      { ...launch, execPath: "/opt/Synara/synara" },
+      { ...launch, env: { ...launch.env, APPIMAGE: `${launch.appImage}.missing` } },
+    ];
+    for (const input of cases) {
+      expect(syncLinuxAppImageDesktopEntry({ ...input, flavor: "production" })).toEqual({
+        status: "skipped",
+        reason: "not-appimage",
+      });
+    }
+    expect(FS.existsSync(Path.join(launch.dataHome, "applications"))).toBe(false);
+  });
+
+  it("never replaces an entry it did not write", () => {
+    const launch = launchedAppImage();
+    const userEntry = desktopEntry("Icon=synara");
+    writeDesktopEntry(launch.dataHome, "synara.desktop", userEntry);
+
+    expect(syncLinuxAppImageDesktopEntry({ ...launch, flavor: "production" })).toEqual({
+      status: "skipped",
+      reason: "foreign-entry",
+    });
+    expect(FS.readFileSync(entryPath(launch.dataHome, "synara"), "utf8")).toBe(userEntry);
+  });
+
+  it("steps aside, removing only its own entry, for an integrated or system entry", () => {
+    const integrated = launchedAppImage();
+    syncLinuxAppImageDesktopEntry({ ...integrated, flavor: "production" });
+    // AppImage integrators rename the entry but keep the packaged StartupWMClass.
+    const integratorEntry = `[Desktop Entry]\nType=Application\nName=Synara\nIcon=/home/u/.local/share/icons/synara.png\nStartupWMClass=synara\n`;
+    writeDesktopEntry(integrated.dataHome, "gearlever_synara_8f3a1c.desktop", integratorEntry);
+    writeDesktopEntry(
+      integrated.dataHome,
+      "beta.desktop",
+      desktopEntry("StartupWMClass=synara-beta"),
+    );
+
+    expect(syncLinuxAppImageDesktopEntry({ ...integrated, flavor: "production" })).toEqual({
+      status: "removed",
+      path: entryPath(integrated.dataHome, "synara"),
+    });
+    expect(FS.readdirSync(Path.join(integrated.dataHome, "applications")).toSorted()).toEqual([
+      "beta.desktop",
+      "gearlever_synara_8f3a1c.desktop",
+    ]);
+    expect(syncLinuxAppImageDesktopEntry({ ...integrated, flavor: "production" })).toEqual({
+      status: "skipped",
+      reason: "foreign-entry",
+    });
+
+    const system = launchedAppImage();
+    writeDesktopEntry(system.dataDir, "synara-beta.desktop", desktopEntry("Icon=synara-beta"));
+    expect(syncLinuxAppImageDesktopEntry({ ...system, flavor: "beta" })).toEqual({
+      status: "skipped",
+      reason: "foreign-entry",
+    });
+    expect(syncLinuxAppImageDesktopEntry({ ...system, flavor: "production" }).status).toBe(
+      "written",
+    );
+  });
+
+  it("honors the AppImageKit desktop-integration opt-out", () => {
+    const launch = launchedAppImage();
+    syncLinuxAppImageDesktopEntry({ ...launch, flavor: "beta" });
+    const optOut = Path.join(launch.dataHome, "appimagekit", "no_desktopintegration");
+    FS.mkdirSync(Path.dirname(optOut), { recursive: true });
+    FS.writeFileSync(optOut, "");
+
+    expect(syncLinuxAppImageDesktopEntry({ ...launch, flavor: "beta" })).toEqual({
+      status: "removed",
+      path: entryPath(launch.dataHome, "synara-beta"),
+    });
+    expect(syncLinuxAppImageDesktopEntry({ ...launch, flavor: "beta" })).toEqual({
+      status: "skipped",
+      reason: "opted-out",
+    });
+  });
+
+  it("refuses an AppImage path that would break the entry onto a new line", () => {
+    const launch = launchedAppImage("Synara\nExec=evil.AppImage");
+    expect(syncLinuxAppImageDesktopEntry({ ...launch, flavor: "production" })).toEqual({
+      status: "skipped",
+      reason: "unsafe-path",
+    });
+  });
+});
+
+describe("desktopExecArgument", () => {
+  it("quotes reserved characters and escapes percent signs", () => {
+    expect(desktopExecArgument("/home/u/My Apps/Synara.AppImage")).toBe(
+      '"/home/u/My Apps/Synara.AppImage"',
+    );
+    // Exec quoting escapes `"`, backquote, `$` and `\`; the value escape then doubles each `\`.
+    expect(desktopExecArgument('/a"b`c$d\\e')).toBe('"/a\\\\"b\\\\`c\\\\$d\\\\\\\\e"');
+    expect(desktopExecArgument("/apps/100%/Synara.AppImage")).toBe('"/apps/100%%/Synara.AppImage"');
   });
 });

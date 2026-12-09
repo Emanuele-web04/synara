@@ -41,6 +41,10 @@ import { decodeJsonResult } from "@synara/shared/schemaJson";
 import { GitCheckoutDirtyWorktreeError, GitCommandError } from "../Errors.ts";
 import { parseGitBlamePorcelain } from "../gitBlameParsing.ts";
 import {
+  cloneWorktreeDependencies,
+  DEPENDENCY_CLONE_PATHSPECS,
+} from "../worktreeDependencyClone.ts";
+import {
   countTextFileLines,
   normalizeConfiguredMergeBranch,
   parseGitStatusPorcelain,
@@ -857,6 +861,28 @@ export const collectGitOutput = Effect.fn(function* <E>(
   return { text, truncated };
 });
 
+// Keep binary Git output out of UTF-8 logs and stop the process at the disk budget.
+const spoolGitOutput = (
+  input: Pick<ExecuteGitInput, "operation" | "cwd" | "args">,
+  stream: Stream.Stream<Uint8Array, PlatformError.PlatformError>,
+  fileSystem: FileSystem.FileSystem,
+  file: NonNullable<ExecuteGitInput["stdoutFile"]>,
+) =>
+  Effect.suspend(() => {
+    let bytes = 0;
+    return stream.pipe(
+      Stream.tap((chunk) => {
+        bytes += chunk.byteLength;
+        return bytes <= file.maxBytes
+          ? Effect.void
+          : Effect.fail(new Error(`Git output exceeded ${file.maxBytes} bytes.`));
+      }),
+      Stream.run(fileSystem.sink(file.path, { flag: "wx", mode: 0o600 })),
+      Effect.mapError(toGitCommandError(input, "could not write bounded binary output.")),
+      Effect.as({ text: "", truncated: false }),
+    );
+  });
+
 export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"] }) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -917,6 +943,16 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
                   ...input.env,
                   ...trace2Monitor.env,
                 },
+                ...(input.stdin === undefined
+                  ? {}
+                  : {
+                      stdin: {
+                        stream:
+                          input.stdin instanceof Uint8Array
+                            ? Stream.make(input.stdin)
+                            : fileSystem.stream(input.stdin.file),
+                      },
+                    }),
               }),
             )
             .pipe(Effect.mapError(toGitCommandError(commandInput, "failed to spawn.")));
@@ -928,14 +964,16 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
 
           const [stdoutResult, stderrResult, exitCode] = yield* Effect.all(
             [
-              collectGitOutput(
-                commandInput,
-                child.stdout,
-                maxOutputBytes,
-                input.progress?.onStdoutLine,
-                outputMode,
-                input.progress?.stdoutLineDelimiter,
-              ),
+              input.stdoutFile
+                ? spoolGitOutput(commandInput, child.stdout, fileSystem, input.stdoutFile)
+                : collectGitOutput(
+                    commandInput,
+                    child.stdout,
+                    maxOutputBytes,
+                    input.progress?.onStdoutLine,
+                    outputMode,
+                    input.progress?.stdoutLineDelimiter,
+                  ),
               collectGitOutput(
                 commandInput,
                 child.stderr,
@@ -3322,14 +3360,12 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
 
         const branchMetadata = yield* Effect.all(
           [
-            executeGit(
-              "GitCore.listBranches.defaultRef",
-              input.cwd,
-              ["symbolic-ref", "refs/remotes/origin/HEAD"],
-              {
-                timeoutMs: 5_000,
-                allowNonZeroExit: true,
-              },
+            // Same lookup as git status: origin, else another configured remote.
+            resolvePrimaryRemoteName(input.cwd).pipe(
+              Effect.flatMap((primaryRemoteName) =>
+                resolveDefaultBranchName(input.cwd, primaryRemoteName),
+              ),
+              Effect.catch(() => Effect.succeed(null)),
             ),
             executeGit(
               "GitCore.listBranches.worktreeList",
@@ -3350,8 +3386,13 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           return { branches: [], isRepo: false, hasOriginRemote: false };
         }
 
-        const [defaultRef, worktreeList, remoteBranchResult, remoteNamesResult, branchLastCommit] =
-          branchMetadata;
+        const [
+          defaultBranch,
+          worktreeList,
+          remoteBranchResult,
+          remoteNamesResult,
+          branchLastCommit,
+        ] = branchMetadata;
 
         const remoteNames =
           remoteNamesResult.code === 0 ? parseRemoteNames(remoteNamesResult.stdout) : [];
@@ -3365,11 +3406,6 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             `GitCore.listBranches: remote name lookup returned code ${remoteNamesResult.code} for ${input.cwd}: ${remoteNamesResult.stderr.trim()}. Falling back to an empty remote name list.`,
           );
         }
-
-        const defaultBranch =
-          defaultRef.code === 0
-            ? defaultRef.stdout.trim().replace(/^refs\/remotes\/origin\//, "")
-            : null;
 
         const worktreeMap = new Map<string, string>();
         if (worktreeList.code === 0) {
@@ -3510,6 +3546,60 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             !entry.startsWith(`..${nodePath.sep}`) &&
             !entry.split(/[\\/]/u).includes(".."),
         );
+
+    // Best effort: a new worktree starts without ignored dependency trees, so
+    // seed them from the checkout it came from (see worktreeDependencyClone).
+    // Failures only cost the speedup and never fail the caller.
+    const seedWorktreeDependencies: GitCoreShape["seedWorktreeDependencies"] = (input) =>
+      process.platform !== "darwin"
+        ? Effect.succeed({ kind: "skipped" as const, reason: "unsupported-platform" })
+        : Effect.gen(function* () {
+            const trackedPaths = yield* executeGit(
+              "GitCore.seedWorktreeDependencies.list",
+              input.worktreePath,
+              ["ls-files", "-z", "--", ...DEPENDENCY_CLONE_PATHSPECS],
+              { maxOutputBytes: WORKTREE_TRANSFER_MAX_OUTPUT_BYTES },
+            ).pipe(Effect.map((result) => parseNullSeparatedPaths(result.stdout)));
+            const onCloneStart = input.onCloneStart;
+            const startedAt = Date.now();
+            let pending: ReturnType<typeof cloneWorktreeDependencies> | undefined;
+            const result = yield* Effect.tryPromise({
+              try: (signal) => {
+                pending = cloneWorktreeDependencies({
+                  sourceRoot: input.sourceCwd,
+                  worktreeRoot: input.worktreePath,
+                  trackedPaths,
+                  signal,
+                  ...(onCloneStart ? { onCloneStart: () => Effect.runFork(onCloneStart) } : {}),
+                });
+                return pending;
+              },
+              catch: (cause) => cause,
+            }).pipe(
+              // Abort the native job and join its staging cleanup before the
+              // subscription can remove the provisional checkout.
+              Effect.onInterrupt(() =>
+                Effect.promise(async () => {
+                  await pending?.catch(() => undefined);
+                }),
+              ),
+            );
+            yield* Effect.logDebug(
+              `GitCore.seedWorktreeDependencies: ${
+                result.kind === "cloned"
+                  ? `cloned ${result.cloned}, failed ${result.failed}`
+                  : `skipped (${result.reason})`
+              } in ${Date.now() - startedAt}ms for ${input.worktreePath}`,
+            );
+            return result;
+          }).pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning(
+                `GitCore.seedWorktreeDependencies: could not seed dependencies for ${input.worktreePath}`,
+                cause,
+              ).pipe(Effect.as({ kind: "skipped" as const, reason: "failed" })),
+            ),
+          );
 
     const updateHashFromFile = async (
       hash: ReturnType<typeof createHash>,
@@ -4712,6 +4802,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
       verifyWorktreeOwnership,
       snapshotWorktree,
       createDetachedWorktree,
+      seedWorktreeDependencies,
       fetchPullRequestBranch,
       fetchPullRequestCommit,
       ensureRemote,

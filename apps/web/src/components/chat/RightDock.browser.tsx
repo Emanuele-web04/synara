@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 import { render } from "vitest-browser-react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
+import { SidebarProvider } from "../ui/sidebar";
 import { RightDock } from "./RightDock";
 import type { RightDockThreadState } from "../../rightDockStore.logic";
 
@@ -40,8 +41,22 @@ const makeFilePane = (id: string) => ({
 
 function renderDock(content: ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } });
-  return render(<QueryClientProvider client={client}>{content}</QueryClientProvider>);
+  // RightDock reads the app's left sidebar (ChatShell's provider) for the traffic-light gutter.
+  return render(
+    <QueryClientProvider client={client}>
+      <SidebarProvider>{content}</SidebarProvider>
+    </QueryClientProvider>,
+  );
 }
+
+const resize = async (delta: number) => {
+  const rail = page.getByRole("button", { name: "Resize Sidebar" });
+  await rail.dropTo(rail, {
+    sourcePosition: { x: 4, y: 300 },
+    targetPosition: { x: 4 - delta, y: 300 },
+    force: true,
+  });
+};
 
 it.each(["browser", "terminal"] as const)(
   "remembers the resized %s dock across thread switches, collapse and remount",
@@ -99,14 +114,6 @@ it.each(["browser", "terminal"] as const)(
           .querySelector<HTMLElement>("[data-slot='sidebar-container']")!
           .getBoundingClientRect().width,
       );
-    const resize = async (delta: number) => {
-      const rail = page.getByRole("button", { name: "Resize Sidebar" });
-      await rail.dropTo(rail, {
-        sourcePosition: { x: 4, y: 300 },
-        targetPosition: { x: 4 - delta, y: 300 },
-        force: true,
-      });
-    };
     try {
       await expect.poll(measure).toBe(500);
       await resize(100);
@@ -400,21 +407,22 @@ it("keeps each file tab mounted so switching tabs preserves its scroll position"
   await screen.unmount();
 });
 
+const pane = (id: string) => ({
+  id,
+  kind: "file" as const,
+  filePath: id + ".md",
+  threadId: null,
+  diffTurnId: null,
+  diffFilePath: null,
+  pullRequestProjectId: null,
+  pullRequestRepository: null,
+  pullRequestNumber: null,
+  pullRequestInitialTab: null,
+});
+
 it("keeps the whole dock maximized across selecting, opening and closing documents", async () => {
   await page.viewport(1280, 800);
   const { useState } = await import("react");
-  const pane = (id: string) => ({
-    id,
-    kind: "file" as const,
-    filePath: id + ".md",
-    threadId: null,
-    diffTurnId: null,
-    diffFilePath: null,
-    pullRequestProjectId: null,
-    pullRequestRepository: null,
-    pullRequestNumber: null,
-    pullRequestInitialTab: null,
-  });
   function Harness() {
     const [state, setState] = useState<RightDockThreadState>({
       open: true,

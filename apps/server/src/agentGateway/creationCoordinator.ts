@@ -27,12 +27,13 @@ import {
   providerSupportsDelegatedRuntimeMode,
   runtimeModeEscalatesPrivilege,
 } from "@synara/shared/runtimeMode";
-import { Cause, Effect, Option, Semaphore } from "effect";
+import { Cause, Effect, Fiber, Option, Semaphore } from "effect";
 
 import type { ServerConfigShape } from "../config.ts";
 import type { GitCoreShape } from "../git/Services/GitCore.ts";
 import type { OrchestrationEngineShape } from "../orchestration/Services/OrchestrationEngine.ts";
 import type { ProjectionSnapshotQueryShape } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
+import type { ProjectionTurnRepositoryShape } from "../persistence/Services/ProjectionTurns.ts";
 import type { ProviderDiscoveryServiceShape } from "../provider/Services/ProviderDiscoveryService.ts";
 import { runWorktreeSetupScript } from "../worktreeSetup.ts";
 import {
@@ -51,6 +52,8 @@ import {
   makeAgentCreationIds,
   stableGatewayDigest,
 } from "./creationUtils.ts";
+import { activeThreadGoal } from "../provider/goalMode.ts";
+import { MAX_GATEWAY_RESUME_CHAIN, gatewayWakeOperationId } from "./gatewayWake.ts";
 import { mcpToolResultError, mcpToolResultJson, type McpToolCallResult } from "./protocol.ts";
 import {
   AgentGatewayTargetError,
@@ -61,6 +64,11 @@ import { ToolInputError, errorText } from "./toolInput.ts";
 import { GatewayToolError, gatewayToolErrorResult } from "./toolRuntime.ts";
 
 const CREATION_REPLAY_WAIT_MS = 60_000;
+/** Told to the creator with the result, because whether a wave resumes it varies per turn. */
+export const CREATOR_RESUME_NEXT =
+  "Synara resumes this thread with the results once every initial run has finished. Do not wait or poll: finish any other work, then end your turn. Call synara_wait_for_threads only if this same turn must use the results.";
+export const CREATOR_WAIT_NEXT =
+  "This thread will not be resumed for these runs. When their results are required, wait with synara_wait_for_threads until allTerminal.";
 
 function interactionModeForGatewayTarget(target: ModelSelection): ProviderInteractionMode {
   if (target.provider === "opencode" && target.options?.agent === "plan") {
@@ -162,6 +170,8 @@ interface CreationCoordinatorDependencies {
   readonly git: GitCoreShape;
   readonly providerDiscovery: ProviderDiscoveryServiceShape;
   readonly operationRepository: AgentGatewayOperationRepositoryShape;
+  /** Lets a turn started by a wake arm the next one; without it only human turns can. */
+  readonly projectionTurns?: Pick<ProjectionTurnRepositoryShape, "getByTurnId">;
   readonly externalMcpRepository?: ExternalMcpRepositoryShape;
   readonly serverConfig: ServerConfigShape;
   readonly loadProviderAvailabilities: Effect.Effect<
@@ -284,6 +294,7 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
     git,
     providerDiscovery,
     operationRepository,
+    projectionTurns,
     externalMcpRepository,
     serverConfig,
     loadProviderAvailabilities,
@@ -317,6 +328,35 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
             if (entry.users === 0 && locks.get(key) === entry) locks.delete(key);
           }),
         ),
+    );
+
+  // How many automatic resumes led to this turn without a human message in between.
+  // An unknown link counts as the limit, so a chain that cannot be verified stops.
+  const resumeChainLength = (callerThreadId: ThreadId, callerTurnId: string) =>
+    Effect.gen(function* () {
+      if (!projectionTurns) return 0;
+      let turnId = callerTurnId;
+      for (let length = 0; length < MAX_GATEWAY_RESUME_CHAIN; length += 1) {
+        const turn = Option.getOrUndefined(
+          yield* projectionTurns.getByTurnId({
+            threadId: callerThreadId,
+            turnId: TurnId.makeUnsafe(turnId),
+          }),
+        );
+        const operationId = gatewayWakeOperationId(turn?.pendingMessageId);
+        if (operationId === null) return length;
+        const operation = yield* operationRepository.getById(operationId);
+        if (operation === null || operation.callerTurnId === null) return MAX_GATEWAY_RESUME_CHAIN;
+        turnId = operation.callerTurnId;
+      }
+      return MAX_GATEWAY_RESUME_CHAIN;
+    }).pipe(
+      // Creation never fails on this lookup: an unreadable chain simply does not arm.
+      Effect.catch((error) =>
+        Effect.logWarning("gateway resume chain lookup failed", { callerThreadId, error }).pipe(
+          Effect.as(MAX_GATEWAY_RESUME_CHAIN),
+        ),
+      ),
     );
 
   const awaitCreationReplay = (
@@ -531,30 +571,49 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
         );
       }
       let resumeContextJson: string | undefined;
-      if (input.resumeCreatorOnComplete) {
-        // Only a fresh human request can arm a follow-up. An automatically
-        // resumed turn can delegate and wait, but cannot recursively rearm itself.
-        if (
-          !caller ||
-          !("modelSelection" in caller) ||
-          caller.latestHumanMessageAt == null ||
-          caller.latestHumanMessageAt !== caller.latestUserMessageAt ||
-          caller.latestTurn === null ||
-          caller.latestHumanMessageAt > caller.latestTurn.requestedAt
-        ) {
+      // A batch a local thread creates for itself resumes that thread by default.
+      // Hub work, external integrations and other computers keep their own delivery.
+      const creatorOwned = context.kind === "provider-session" && !context.remoteCaller;
+      // Asking only for passive delivery keeps its meaning: the result waits for the next turn.
+      const passiveOnly = input.threads.some((spec) => spec.notifyCreatorOnComplete === true);
+      // An active goal restarts the creator after every turn, so ending the turn early
+      // would only spin it until the batch finishes; it waits within its turn instead.
+      const goalDriven =
+        caller != null && "modelSelection" in caller && Boolean(activeThreadGoal(caller)?.trim());
+      if (input.resumeCreatorOnComplete ?? (creatorOwned && !passiveOnly && !goalDriven)) {
+        // A fresh human request arms a follow-up. A turn that a follow-up started may
+        // arm the next one until the chain reaches its limit; any other turn waits.
+        const local = caller && "modelSelection" in caller ? caller : null;
+        const humanStarted =
+          local !== null &&
+          local.latestHumanMessageAt != null &&
+          local.latestHumanMessageAt === local.latestUserMessageAt &&
+          local.latestTurn !== null &&
+          local.latestHumanMessageAt <= local.latestTurn.requestedAt;
+        const chainLength =
+          local === null || humanStarted || callerTurnId === null
+            ? 0
+            : yield* resumeChainLength(local.id, callerTurnId);
+        const armable =
+          humanStarted || (chainLength > 0 && chainLength < MAX_GATEWAY_RESUME_CHAIN)
+            ? local
+            : null;
+        if (armable) {
+          resumeContextJson = JSON.stringify({
+            provider: armable.modelSelection.provider,
+            instanceId: armable.modelSelection.instanceId,
+            runtimeMode: armable.runtimeMode,
+            latestUserMessageAt: armable.latestUserMessageAt,
+          });
+        } else if (input.resumeCreatorOnComplete) {
+          // The default falls back to waiting; only an explicit request is refused.
           return yield* Effect.fail(
             new GatewayToolError(
               "capability_denied",
-              "Asynchronous continuation can only be armed by the current human-started turn.",
+              "Asynchronous continuation can only be armed by a human-started turn or by a turn it resumed, within the resume limit.",
             ),
           );
         }
-        resumeContextJson = JSON.stringify({
-          provider: caller.modelSelection.provider,
-          instanceId: caller.modelSelection.instanceId,
-          runtimeMode: caller.runtimeMode,
-          latestUserMessageAt: caller.latestUserMessageAt,
-        });
       }
       if (
         authorizeManagedGoalCreation &&
@@ -577,6 +636,8 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
       }
       const callerIsolatedInWorktree = caller?.envMode === "worktree";
       const providerAvailabilities = yield* loadProviderAvailabilities;
+      const resolvedWorktreeRefCache = new Map<string, string>();
+      const resolvedSourceHeadCache = new Map<string, string>();
 
       const prepared = yield* Effect.forEach(input.threads, (spec, index) =>
         Effect.gen(function* () {
@@ -708,58 +769,83 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
                 ? (caller.worktreePath ?? project.workspaceRoot)
                 : project.workspaceRoot;
             const pullRequest = parsePullRequestSelector(requestedRef);
-            worktreeRef = yield* (
-              pullRequest === null
-                ? git.execute({
-                    operation: "AgentGateway.resolveWorktreeRef",
-                    cwd: sourceCwd,
-                    args: ["rev-parse", "--verify", "--end-of-options", `${requestedRef}^{commit}`],
-                    timeoutMs: 5_000,
-                  })
-                : git.withMutation(
-                    project.workspaceRoot,
-                    git
-                      .fetchPullRequestCommit({
-                        cwd: project.workspaceRoot,
-                        prNumber: pullRequest.number,
-                        ...(pullRequest.repositoryNameWithOwner
-                          ? {
-                              expectedRepositoryNameWithOwner: pullRequest.repositoryNameWithOwner,
-                            }
-                          : {}),
-                      })
-                      .pipe(
-                        Effect.map((ref) => ({
-                          code: 0,
-                          stdout: ref,
-                          stderr: "",
-                        })),
-                      ),
-                  )
-            ).pipe(
-              Effect.map((result) => result.stdout.trim()),
-              Effect.filterOrFail(
-                (ref) => ref.length > 0,
-                () => new Error("git returned an empty commit id"),
-              ),
-              Effect.mapError(
-                (error) =>
-                  new ToolInputError(
-                    `Git revision "${requestedRef}" is unavailable. Pass a local ref/commit, #PR, or GitHub pull-request URL. ${errorText(error)}`,
-                  ),
-              ),
-            );
-            const sourceHead = yield* git
-              .execute({
-                operation: "AgentGateway.resolveWorktreeCopySource",
-                cwd: sourceCwd,
-                args: ["rev-parse", "--verify", "HEAD^{commit}"],
-                timeoutMs: 5_000,
-              })
-              .pipe(
+            const refCacheKey = `${sourceCwd}\0${requestedRef}`;
+            const cachedRef = resolvedWorktreeRefCache.get(refCacheKey);
+            if (cachedRef !== undefined) {
+              worktreeRef = cachedRef;
+            } else {
+              worktreeRef = yield* (
+                pullRequest === null
+                  ? git.execute({
+                      operation: "AgentGateway.resolveWorktreeRef",
+                      cwd: sourceCwd,
+                      args: [
+                        "rev-parse",
+                        "--verify",
+                        "--end-of-options",
+                        `${requestedRef}^{commit}`,
+                      ],
+                      timeoutMs: 5_000,
+                    })
+                  : git.withMutation(
+                      project.workspaceRoot,
+                      git
+                        .fetchPullRequestCommit({
+                          cwd: project.workspaceRoot,
+                          prNumber: pullRequest.number,
+                          ...(pullRequest.repositoryNameWithOwner
+                            ? {
+                                expectedRepositoryNameWithOwner:
+                                  pullRequest.repositoryNameWithOwner,
+                              }
+                            : {}),
+                        })
+                        .pipe(
+                          Effect.map((ref) => ({
+                            code: 0,
+                            stdout: ref,
+                            stderr: "",
+                          })),
+                        ),
+                    )
+              ).pipe(
                 Effect.map((result) => result.stdout.trim()),
-                Effect.mapError((error) => new ToolInputError(errorText(error))),
+                Effect.filterOrFail(
+                  (ref) => ref.length > 0,
+                  () => new Error("git returned an empty commit id"),
+                ),
+                Effect.mapError(
+                  (error) =>
+                    new ToolInputError(
+                      `Git revision "${requestedRef}" is unavailable. Pass a local ref/commit, #PR, or GitHub pull-request URL. ${errorText(error)}`,
+                    ),
+                ),
               );
+              resolvedWorktreeRefCache.set(refCacheKey, worktreeRef);
+              if (requestedRef === "HEAD") {
+                resolvedSourceHeadCache.set(sourceCwd, worktreeRef);
+              }
+            }
+            const cachedSourceHead = resolvedSourceHeadCache.get(sourceCwd);
+            const sourceHead =
+              cachedSourceHead !== undefined
+                ? cachedSourceHead
+                : yield* git
+                    .execute({
+                      operation: "AgentGateway.resolveWorktreeCopySource",
+                      cwd: sourceCwd,
+                      args: ["rev-parse", "--verify", "HEAD^{commit}"],
+                      timeoutMs: 5_000,
+                    })
+                    .pipe(
+                      Effect.map((result) => result.stdout.trim()),
+                      Effect.tap((head) =>
+                        Effect.sync(() => {
+                          resolvedSourceHeadCache.set(sourceCwd, head);
+                        }),
+                      ),
+                      Effect.mapError((error) => new ToolInputError(errorText(error))),
+                    );
             copyChangesFrom = sourceHead === worktreeRef ? sourceCwd : null;
             plannedWorktreePath = join(
               serverConfig.worktreesDir,
@@ -1166,201 +1252,215 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
             { discard: true },
           );
 
-          const results = yield* restore(
-            Effect.forEach(
-              prepared,
-              (entry) =>
-                Effect.gen(function* () {
-                  yield* context.assertAuthority();
-                  let branch: string | null = null;
-                  let worktreePath: string | null = null;
-                  let associatedWorktreeRef: string | null = null;
-                  if (entry.environment === "worktree") {
-                    const { created, trackedWorktree } = yield* Effect.uninterruptible(
-                      Effect.gen(function* () {
-                        const created = yield* git.createDetachedWorktree({
-                          cwd: entry.workspaceRoot,
-                          ref: entry.worktreeRef!,
-                          path: entry.plannedWorktreePath,
-                          ...(entry.newBranch ? { newBranch: entry.newBranch } : {}),
-                          ...(entry.copyChangesFrom
-                            ? { copyChangesFrom: entry.copyChangesFrom }
-                            : {}),
-                        });
-                        const trackedWorktree = {
-                          cwd: entry.workspaceRoot,
-                          path: created.worktree.path,
-                          branch: created.worktree.branch,
-                          proof: null as (typeof createdWorktrees)[number]["proof"],
-                        };
-                        createdWorktrees.push(trackedWorktree);
-                        return { created, trackedWorktree };
+          const worktreePlanWriteLock = yield* Semaphore.make(1);
+          const dispatchWorker = (entry: (typeof prepared)[number]) =>
+            Effect.gen(function* () {
+              yield* context.assertAuthority();
+              let branch: string | null = null;
+              let worktreePath: string | null = null;
+              let associatedWorktreeRef: string | null = null;
+              if (entry.environment === "worktree") {
+                const { created, trackedWorktree } = yield* git.withMutation(
+                  entry.workspaceRoot,
+                  Effect.uninterruptible(
+                    Effect.gen(function* () {
+                      const created = yield* git.createDetachedWorktree({
+                        cwd: entry.workspaceRoot,
+                        ref: entry.worktreeRef!,
+                        path: entry.plannedWorktreePath,
+                        ...(entry.newBranch ? { newBranch: entry.newBranch } : {}),
+                        ...(entry.copyChangesFrom
+                          ? { copyChangesFrom: entry.copyChangesFrom }
+                          : {}),
+                      });
+                      const trackedWorktree = {
+                        cwd: entry.workspaceRoot,
+                        path: created.worktree.path,
+                        branch: created.worktree.branch,
+                        proof: null as (typeof createdWorktrees)[number]["proof"],
+                      };
+                      createdWorktrees.push(trackedWorktree);
+                      return { created, trackedWorktree };
+                    }),
+                  ),
+                );
+                // The setup script can run for minutes, so it must stay
+                // interruptible: the abort signal kills the child process and
+                // the tracked, still-ownerless worktree is compensated away.
+                yield* Effect.tryPromise({
+                  try: (signal) =>
+                    runWorktreeSetupScript(entry.projectScripts, trackedWorktree.path, signal),
+                  catch: (cause) => new Error(`Worktree setup script failed: ${errorText(cause)}`),
+                });
+                yield* Effect.uninterruptible(
+                  Effect.gen(function* () {
+                    const proof = yield* git.recordWorktreeOwnership({
+                      path: trackedWorktree.path,
+                      branch: trackedWorktree.branch,
+                      token: randomUUID(),
+                    });
+                    trackedWorktree.proof = proof;
+                    const ownershipRecorded = yield* worktreePlanWriteLock.withPermits(1)(
+                      operationStore.recordWorktreeCreated({
+                        operationId,
+                        index: entry.index,
+                        workspaceRoot: entry.workspaceRoot,
+                        path: trackedWorktree.path,
+                        branch: trackedWorktree.branch,
+                        token: proof.token,
+                        gitDir: proof.gitDir,
+                        head: proof.head,
+                        ...(proof.stateHash ? { stateHash: proof.stateHash } : {}),
+                        now: gatewayIsoNow(),
                       }),
                     );
-                    // The setup script can run for minutes, so it must stay
-                    // interruptible: the abort signal kills the child process and
-                    // the tracked, still-ownerless worktree is compensated away.
-                    yield* Effect.tryPromise({
-                      try: (signal) =>
-                        runWorktreeSetupScript(entry.projectScripts, trackedWorktree.path, signal),
-                      catch: (cause) =>
-                        new Error(`Worktree setup script failed: ${errorText(cause)}`),
-                    });
-                    yield* Effect.uninterruptible(
-                      Effect.gen(function* () {
-                        const proof = yield* git.recordWorktreeOwnership({
-                          path: trackedWorktree.path,
-                          branch: trackedWorktree.branch,
-                          token: randomUUID(),
-                        });
-                        trackedWorktree.proof = proof;
-                        const ownershipRecorded = yield* operationStore.recordWorktreeCreated({
-                          operationId,
-                          index: entry.index,
-                          workspaceRoot: entry.workspaceRoot,
-                          path: trackedWorktree.path,
-                          branch: trackedWorktree.branch,
-                          token: proof.token,
-                          gitDir: proof.gitDir,
-                          head: proof.head,
-                          ...(proof.stateHash ? { stateHash: proof.stateHash } : {}),
-                          now: gatewayIsoNow(),
-                        });
-                        if (!ownershipRecorded) {
-                          return yield* Effect.fail(
-                            new Error(
-                              `Could not persist ownership for created worktree ${trackedWorktree.path}; compensating it before dispatch.`,
-                            ),
-                          );
-                        }
-                      }),
-                    );
-                    branch = created.worktree.branch;
-                    worktreePath = created.worktree.path;
-                    associatedWorktreeRef = created.worktree.ref;
-                  }
+                    if (!ownershipRecorded) {
+                      return yield* Effect.fail(
+                        new Error(
+                          `Could not persist ownership for created worktree ${trackedWorktree.path}; compensating it before dispatch.`,
+                        ),
+                      );
+                    }
+                  }),
+                );
+                branch = created.worktree.branch;
+                worktreePath = created.worktree.path;
+                associatedWorktreeRef = created.worktree.ref;
+              }
 
-                  const interactionMode = interactionModeForGatewayTarget(entry.target);
-                  yield* context.assertAuthority();
-                  // Remote caller roles were checked by their owning server. Their replay
-                  // identity is not a local thread and must not resolve against this DB.
-                  if (
-                    context.kind !== "external-client" &&
-                    !(context.kind === "provider-session" && context.remoteCaller) &&
-                    assertCreateTargetProject
-                  ) {
-                    yield* assertCreateTargetProject({
-                      callerThreadId: context.callerThreadId,
-                      targetProjectId: entry.projectId,
-                    });
-                  }
-                  yield* orchestrationEngine
-                    .dispatch({
-                      type: "thread.create",
-                      commandId: entry.ids.threadCreateCommandId,
-                      threadId: entry.ids.threadId,
-                      projectId: entry.projectId,
-                      title: entry.title,
-                      modelSelection: entry.target,
-                      runtimeMode: entry.runtimeMode,
-                      interactionMode,
-                      envMode: entry.environment,
-                      branch,
-                      worktreePath,
-                      creationSource:
-                        context.kind === "external-client" ? "external_mcp" : "synara_mcp",
-                      ...(context.kind !== "external-client" &&
-                      !(context.kind === "provider-session" && context.remoteCaller)
-                        ? {
-                            sourceThreadId: ThreadId.makeUnsafe(context.callerThreadId),
-                            ...((
-                              context.kind === "provider-session"
-                                ? callerTurnId
-                                : context.sourceTurnId
-                            )
-                              ? {
-                                  sourceTurnId: TurnId.makeUnsafe(
-                                    (context.kind === "provider-session"
-                                      ? callerTurnId
-                                      : context.sourceTurnId)!,
-                                  ),
-                                }
-                              : {}),
-                          }
-                        : {}),
-                      gatewayOperationId: operationId,
-                      gatewayOperationIndex: entry.index,
-                      ...(worktreePath !== null
-                        ? {
-                            associatedWorktreePath: worktreePath,
-                            associatedWorktreeBranch: branch,
-                            associatedWorktreeRef,
-                          }
-                        : {}),
-                      createdAt: gatewayIsoNow(),
-                    })
-                    .pipe(
-                      Effect.tap(() => Effect.sync(() => createdThreads.push(entry))),
-                      Effect.uninterruptible,
-                    );
+              const interactionMode = interactionModeForGatewayTarget(entry.target);
+              yield* context.assertAuthority();
+              // Remote caller roles were checked by their owning server. Their replay
+              // identity is not a local thread and must not resolve against this DB.
+              if (
+                context.kind !== "external-client" &&
+                !(context.kind === "provider-session" && context.remoteCaller) &&
+                assertCreateTargetProject
+              ) {
+                yield* assertCreateTargetProject({
+                  callerThreadId: context.callerThreadId,
+                  targetProjectId: entry.projectId,
+                });
+              }
+              yield* orchestrationEngine
+                .dispatch({
+                  type: "thread.create",
+                  commandId: entry.ids.threadCreateCommandId,
+                  threadId: entry.ids.threadId,
+                  projectId: entry.projectId,
+                  title: entry.title,
+                  modelSelection: entry.target,
+                  runtimeMode: entry.runtimeMode,
+                  interactionMode,
+                  envMode: entry.environment,
+                  branch,
+                  worktreePath,
+                  creationSource:
+                    context.kind === "external-client" ? "external_mcp" : "synara_mcp",
+                  ...(context.kind !== "external-client" &&
+                  !(context.kind === "provider-session" && context.remoteCaller)
+                    ? {
+                        sourceThreadId: ThreadId.makeUnsafe(context.callerThreadId),
+                        ...((
+                          context.kind === "provider-session" ? callerTurnId : context.sourceTurnId
+                        )
+                          ? {
+                              sourceTurnId: TurnId.makeUnsafe(
+                                (context.kind === "provider-session"
+                                  ? callerTurnId
+                                  : context.sourceTurnId)!,
+                              ),
+                            }
+                          : {}),
+                      }
+                    : {}),
+                  gatewayOperationId: operationId,
+                  gatewayOperationIndex: entry.index,
+                  ...(worktreePath !== null
+                    ? {
+                        associatedWorktreePath: worktreePath,
+                        associatedWorktreeBranch: branch,
+                        associatedWorktreeRef,
+                      }
+                    : {}),
+                  createdAt: gatewayIsoNow(),
+                })
+                .pipe(
+                  Effect.tap(() => Effect.sync(() => createdThreads.push(entry))),
+                  Effect.uninterruptible,
+                );
 
-                  yield* context.assertAuthority();
-                  const attachments =
-                    context.kind === "hub-work"
-                      ? yield* context.prepareAttachments(entry.ids.threadId, entry.ids.messageId)
-                      : [];
-                  yield* context.assertAuthority();
-                  yield* orchestrationEngine.dispatch({
-                    type: "thread.turn.start",
-                    commandId: entry.ids.turnStartCommandId,
-                    threadId: entry.ids.threadId,
-                    message: {
-                      messageId: entry.ids.messageId,
-                      role: "user",
-                      text: entry.spec.prompt,
-                      attachments,
-                    },
-                    modelSelection: entry.target,
-                    dispatchMode: "queue",
-                    dispatchOrigin: "agent",
-                    runtimeMode: entry.runtimeMode,
-                    interactionMode,
-                    ...(entry.spec.enableComputerControl === true
-                      ? {
-                          enableComputerControl: true,
-                          computerControlMode: "request" as const,
-                        }
-                      : {}),
-                    createdAt: gatewayIsoNow(),
-                  });
-                  // The dispatch can outlive the caller turn. Recheck after it returns so
-                  // a child started in that final race window is compensated as part of
-                  // the same durable operation instead of being left detached.
-                  yield* context.assertAuthority();
+              yield* context.assertAuthority();
+              const attachments =
+                context.kind === "hub-work"
+                  ? yield* context.prepareAttachments(entry.ids.threadId, entry.ids.messageId)
+                  : [];
+              yield* context.assertAuthority();
+              yield* orchestrationEngine.dispatch({
+                type: "thread.turn.start",
+                commandId: entry.ids.turnStartCommandId,
+                threadId: entry.ids.threadId,
+                message: {
+                  messageId: entry.ids.messageId,
+                  role: "user",
+                  text: entry.spec.prompt,
+                  attachments,
+                },
+                modelSelection: entry.target,
+                dispatchMode: "queue",
+                dispatchOrigin: "agent",
+                runtimeMode: entry.runtimeMode,
+                interactionMode,
+                ...(entry.spec.enableComputerControl === true
+                  ? {
+                      enableComputerControl: true,
+                      computerControlMode: "request" as const,
+                    }
+                  : {}),
+                createdAt: gatewayIsoNow(),
+              });
+              // The dispatch can outlive the caller turn. Recheck after it returns so
+              // a child started in that final race window is compensated as part of
+              // the same durable operation instead of being left detached.
+              yield* context.assertAuthority();
 
-                  yield* operationStore.markTaskStatus(operationId, "created");
+              yield* operationStore.markTaskStatus(operationId, "created");
 
-                  return {
-                    index: entry.index,
-                    threadId: entry.ids.threadId,
-                    projectId: entry.projectId,
-                    title: entry.title,
-                    target: entry.target,
-                    provider: entry.target.provider,
-                    model: entry.target.model,
-                    runtimeMode: entry.runtimeMode,
-                    environment: entry.environment,
-                    branch,
-                    worktreePath,
-                    // Ready-to-use markdown target for `message_user` replies
-                    // and thread mentions; renders as a clickable thread link.
-                    link: `thread://${entry.ids.threadId}`,
-                    status: "task_dispatched" as const,
-                  };
-                }),
-              { concurrency: 1 },
-            ),
-          );
+              return {
+                index: entry.index,
+                threadId: entry.ids.threadId,
+                projectId: entry.projectId,
+                title: entry.title,
+                target: entry.target,
+                provider: entry.target.provider,
+                model: entry.target.model,
+                runtimeMode: entry.runtimeMode,
+                environment: entry.environment,
+                branch,
+                worktreePath,
+                // Ready-to-use markdown target for `message_user` replies
+                // and thread mentions; renders as a clickable thread link.
+                link: `thread://${entry.ids.threadId}`,
+                status: "task_dispatched" as const,
+              };
+            });
+          // A single worker already belongs to this request fiber. For a batch,
+          // join or interrupt every started worker before compensation snapshots ownership.
+          const results = yield* prepared.length <= 1
+            ? restore(Effect.forEach(prepared, dispatchWorker))
+            : Effect.gen(function* () {
+                const slots = yield* Semaphore.make(4);
+                const workers = yield* Effect.forEach(prepared, (entry) =>
+                  dispatchWorker(entry).pipe(
+                    slots.withPermit,
+                    Effect.interruptible,
+                    Effect.forkChild,
+                  ),
+                );
+                return yield* restore(Fiber.joinAll(workers)).pipe(
+                  Effect.onError(() => Fiber.interruptAll(workers)),
+                );
+              });
           const result = {
             operationId,
             requestId: input.requestId,
@@ -1368,6 +1468,13 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
             createdCount: results.length,
             threadIds: results.map((entry) => entry.threadId),
             threads: results,
+            ...(creatorOwned
+              ? {
+                  completion: resumeContextJson
+                    ? { resumesCreator: true, next: CREATOR_RESUME_NEXT }
+                    : { resumesCreator: false, next: CREATOR_WAIT_NEXT },
+                }
+              : {}),
           } satisfies SynaraCreateThreadsResult;
           const promptByThreadId = new Map(
             createdThreads.map((entry) => [entry.ids.threadId, entry.spec.prompt]),

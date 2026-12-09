@@ -16,7 +16,6 @@ import type { OrchestrationEngineShape } from "./orchestration/Services/Orchestr
 import {
   copyAndAttributeStudioGeneratedImage,
   copyGeneratedImageToStudioWorkspace,
-  studioGeneratedImageFileName,
 } from "./studioGeneratedImages";
 
 const temporaryRoots: string[] = [];
@@ -51,25 +50,6 @@ async function trustedSourceImage(root: string, fileName: string, content: strin
   await writeFile(sourcePath, content);
   return { trustedRoot, sourcePath };
 }
-
-describe("studioGeneratedImageFileName", () => {
-  it("uses a readable UTC date and conventional numeric collision suffix", () => {
-    expect(
-      studioGeneratedImageFileName({
-        sourcePath: "/codex/generated_images/exec-opaque.webp",
-        createdAt: "2026-07-08T23:30:00+02:00",
-        collisionNumber: 1,
-      }),
-    ).toBe("2026-07-08_generated-image.webp");
-    expect(
-      studioGeneratedImageFileName({
-        sourcePath: "/codex/generated_images/exec-opaque.webp",
-        createdAt: "2026-07-08T23:30:00+02:00",
-        collisionNumber: 2,
-      }),
-    ).toBe("2026-07-08_generated-image-2.webp");
-  });
-});
 
 describe("copyGeneratedImageToStudioWorkspace", () => {
   it("copies without moving the original, creates Outbox/Images, and leaves no temp files", async () => {

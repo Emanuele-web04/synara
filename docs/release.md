@@ -58,6 +58,7 @@ version, release notes and lockfile are final.
 - Keeps the historical 0.4.x compatibility release unchanged; current stable payloads stay on their own GitHub Latest release.
 - Publishes prerelease installers only on their versioned GitHub prerelease; prereleases never replace the stable `synara` update manifests.
 - Publishes the CLI package (`apps/server`, npm package `@synara/cli`) with OIDC trusted publishing.
+- Attaches `synara-ssh-runtime-<version>-<linux|darwin>-<x64|arm64>.tar.gz` and `.sha256` to every release that builds the server tarball, Beta included. `scripts/build-ssh-runtime.ts` ships the official Node binary for the runner's exact Node version (checked against nodejs.org's SHASUMS256) and installs the packed CLI's production dependencies on native macOS runners or inside `node:<major>-bullseye` on each architecture's runner. The image only compiles; its frozen Node is never shipped. Synara Remote releases build no server tarball, so they publish no SSH runtime, and Remote hides SSH hosts. Desktop-managed SSH hosts copy this archive; a release without it cannot set up SSH hosts.
 - Published macOS artifacts must be signed. Windows publication currently uses
   an explicit version-scoped unsigned exception; otherwise Azure signing is
   required. Build-only runs may produce unsigned artifacts when signing secrets
@@ -69,6 +70,10 @@ Released main builds such as v1.1.0 recorded migrations 1–135 and 141 while
 reserving slots 136–140. This exact history upgrades automatically after a
 recovery backup is saved. Unknown divergent histories require explicit consent.
 Backup validation and interrupted-migration recovery apply to both paths.
+
+## Updater release gate
+
+Before publication, exercise the updater in an isolated packaged build from the exact candidate. Verify initialization and an update check, then download, install, and relaunch through a controlled feed on the platform being qualified. Record the source commit, version, platform, feed and result. A normal packaged startup smoke or a mocked module test is not evidence that the updater can initialize or install. If an earlier installed version cannot start its updater, document the one-time manual in-place recovery; do not describe that upgrade as automatic.
 
 ## Desktop auto-update notes
 
@@ -327,7 +332,8 @@ backoff follows [Apple's guidance for CloudKit network failures](https://develop
 ### macOS release toolchains
 
 Mac application bundles declare `LSMinimumSystemVersion` 13.0 through electron-builder's
-`mac.minimumSystemVersion`. The bundled Claude and Cua executables require macOS 13;
+`mac.minimumSystemVersion`. The bundled Cua executable requires macOS 13 (desktop builds
+no longer ship the Claude SDK's native CLI; Synara runs the user's installed `claude`);
 the application manifest must not advertise Electron's lower deployment target as the
 requirement for the complete bundle. This applies to signed, unsigned and local ad-hoc
 packages, including DMG and update ZIP payloads.

@@ -1,5 +1,6 @@
 // FILE: useDesktopTopBarGutter.ts
-// Purpose: Decide when desktop top bars must clear the macOS traffic light buttons.
+// Purpose: Decide when desktop top bars must clear the window controls: macOS traffic
+//          lights at the top-left, and the frameless caption buttons on either side.
 // Layer: Shared web shell chrome
 // Depends on: sidebar context, electron env detection.
 
@@ -10,8 +11,11 @@ import {
 import { useLayoutEffect } from "react";
 
 import { isDesktopPresentation } from "~/lib/hosts/workspacePresentation";
-import { useSidebar } from "~/components/ui/sidebar";
-import { useDesktopCustomTitleBarActive } from "~/hooks/useDesktopCustomTitleBar";
+import { useOptionalSidebar } from "~/components/ui/sidebar";
+import {
+  resolveDesktopWindowButtonLayout,
+  useDesktopCustomTitleBarState,
+} from "~/hooks/useDesktopCustomTitleBar";
 import { readDesktopZoomFactor, subscribeDesktopZoomFactor } from "~/lib/desktopZoom";
 import { isMacNavigatorPlatform } from "~/lib/utils";
 
@@ -34,9 +38,32 @@ function withTopBarClass(gutterClassName: string | null): string {
     : RAIL_LAYOUT_TOP_BAR_CLASS;
 }
 
+/** Width of one renderer-drawn caption button (see `DesktopWindowControls`). */
+export const DESKTOP_CAPTION_BUTTON_WIDTH_PX = 46;
+
+/**
+ * Caption buttons the frameless window draws at its top-left. Only a desktop button
+ * layout (GNOME on Linux) puts them there; the default keeps all of them on the right.
+ */
+export function useDesktopLeadingCaptionButtonCount(): number {
+  const titleBar = useDesktopCustomTitleBarState();
+  if (!isDesktopPresentation || !titleBar.active) return 0;
+  return resolveDesktopWindowButtonLayout(titleBar).left.length;
+}
+
+/**
+ * Whether window controls sit at the window's top-left: the macOS traffic lights, or
+ * caption buttons a Linux desktop layout moved there. Both share the leading gutter.
+ */
+export function useHasDesktopLeadingWindowControls(): boolean {
+  const leadingCaptionButtons = useDesktopLeadingCaptionButtonCount();
+  return isMacNavigatorPlatform() || leadingCaptionButtons > 0;
+}
+
 /**
  * Pure helper: should a top bar at the left edge of the desktop window reserve
- * space for the macOS traffic light buttons?
+ * space for the window controls there (macOS traffic lights, or Linux caption
+ * buttons a desktop layout placed on the left)?
  *
  * The traffic lights live in the renderer area (titleBarStyle = "hiddenInset"),
  * so any chrome surface that sits flush against the window's left edge needs a
@@ -48,12 +75,12 @@ function withTopBarClass(gutterClassName: string | null): string {
  */
 export function shouldReserveDesktopTopBarTrafficLightGutter(input: {
   isElectron: boolean;
-  isMacDesktop: boolean;
+  hasLeadingWindowControls: boolean;
   sidebarOpen: boolean;
   isMobile: boolean;
 }): boolean {
   if (!input.isElectron) return false;
-  if (!input.isMacDesktop) return false;
+  if (!input.hasLeadingWindowControls) return false;
   // Mobile drawers float above content rather than reserving a column,
   // so the chat header always owns the left edge in that mode.
   if (input.isMobile) return true;
@@ -68,11 +95,27 @@ function applyTrafficLightGutterCssVar(zoomFactor: number): void {
 }
 
 /**
- * Keeps the macOS traffic-light gutter CSS variable aligned with Electron page zoom.
- * Mount once near the app root (see `__root.tsx`).
+ * Keeps the leading gutter CSS variable in step with the controls at the window's
+ * top-left: the macOS traffic lights (aligned with Electron page zoom), or the caption
+ * buttons a Linux desktop layout puts there. Mount once near the app root (see `__root.tsx`).
  */
 export function useSyncDesktopTopBarTrafficLightGutterZoom(): void {
   const isMacDesktop = isMacNavigatorPlatform();
+  const leadingCaptionButtons = useDesktopLeadingCaptionButtonCount();
+
+  // Caption buttons are renderer CSS pixels, so they already scale with zoom.
+  useLayoutEffect(() => {
+    if (isMacDesktop || leadingCaptionButtons === 0) {
+      return;
+    }
+    document.documentElement.style.setProperty(
+      DESKTOP_TOP_BAR_TRAFFIC_LIGHT_GUTTER_CSS_VAR,
+      `${leadingCaptionButtons * DESKTOP_CAPTION_BUTTON_WIDTH_PX}px`,
+    );
+    return () => {
+      document.documentElement.style.removeProperty(DESKTOP_TOP_BAR_TRAFFIC_LIGHT_GUTTER_CSS_VAR);
+    };
+  }, [isMacDesktop, leadingCaptionButtons]);
 
   useLayoutEffect(() => {
     if (!isDesktopPresentation || !isMacDesktop) {
@@ -104,11 +147,15 @@ export function useSyncDesktopTopBarTrafficLightGutterZoom(): void {
  * window's left edge: chat header, settings header, workspace header, etc.
  */
 export function useDesktopTopBarTrafficLightGutterClassName(): string {
-  const { isMobile, open } = useSidebar();
-  const isMacDesktop = isMacNavigatorPlatform();
+  // Surfaces such as the right dock can render outside a SidebarProvider; with no
+  // sidebar there is nothing covering the window's left edge, so it reads as closed.
+  const sidebar = useOptionalSidebar();
+  const isMobile = sidebar?.isMobile ?? false;
+  const open = sidebar?.open ?? false;
+  const hasLeadingWindowControls = useHasDesktopLeadingWindowControls();
   const gutterClassName = shouldReserveDesktopTopBarTrafficLightGutter({
     isElectron: isDesktopPresentation,
-    isMacDesktop,
+    hasLeadingWindowControls,
     sidebarOpen: open,
     isMobile,
   })
@@ -127,8 +174,10 @@ export function useDesktopTopBarTrafficLightGutterClassName(): string {
  * mirroring how macOS insets its traffic lights at the top-left.
  *
  * Each caption button is 46px wide (the native Windows caption-button width) and as
- * tall as the top bar ({@link CHAT_SURFACE_HEADER_HEIGHT_PX}), so the three-button
- * cluster spans 138px. Any top bar that can sit flush against
+ * tall as the top bar ({@link CHAT_SURFACE_HEADER_HEIGHT_PX}), so the default
+ * three-button cluster spans 138px. A Linux desktop button layout can show fewer on the
+ * right (see {@link resolveDesktopTopBarWindowControlsGutterClassName}). Any top bar
+ * that can sit flush against
  * the window's right edge reserves that width here so its trailing controls never
  * slide underneath the floating buttons.
  *
@@ -138,6 +187,24 @@ export function useDesktopTopBarTrafficLightGutterClassName(): string {
  * base and `sm:` variants are emitted so it also beats `sm:px-*`.
  */
 export const DESKTOP_TOP_BAR_WINDOW_CONTROLS_GUTTER_CLASS = "pr-[138px]! sm:pr-[138px]!";
+
+// Literal class names per trailing button count, so Tailwind can see each of them.
+const WINDOW_CONTROLS_GUTTER_CLASS_BY_BUTTON_COUNT: Record<1 | 2 | 3, string> = {
+  1: "pr-[46px]! sm:pr-[46px]!",
+  2: "pr-[92px]! sm:pr-[92px]!",
+  3: DESKTOP_TOP_BAR_WINDOW_CONTROLS_GUTTER_CLASS,
+};
+
+/** Trailing gutter for the caption buttons on the right, or `null` when there are none. */
+export function resolveDesktopTopBarWindowControlsGutterClassName(
+  buttonCount: number,
+): string | null {
+  if (buttonCount <= 0) return null;
+  if (buttonCount === 1 || buttonCount === 2) {
+    return WINDOW_CONTROLS_GUTTER_CLASS_BY_BUTTON_COUNT[buttonCount];
+  }
+  return WINDOW_CONTROLS_GUTTER_CLASS_BY_BUTTON_COUNT[3];
+}
 
 /**
  * Pure helper: should a top bar at the right edge of the desktop window reserve
@@ -161,12 +228,14 @@ export function shouldReserveDesktopTopBarWindowControlsGutter(input: {
  * right edge: chat header, workspace header, plugin nav, the right dock header, etc.
  */
 export function useDesktopTopBarWindowControlsGutterClassName(): string {
-  const customTitleBarActive = useDesktopCustomTitleBarActive();
+  const titleBar = useDesktopCustomTitleBarState();
   const gutterClassName = shouldReserveDesktopTopBarWindowControlsGutter({
     isElectron: isDesktopPresentation,
-    customTitleBarActive,
+    customTitleBarActive: titleBar.active,
   })
-    ? DESKTOP_TOP_BAR_WINDOW_CONTROLS_GUTTER_CLASS
+    ? resolveDesktopTopBarWindowControlsGutterClassName(
+        resolveDesktopWindowButtonLayout(titleBar).right.length,
+      )
     : null;
   return withTopBarClass(gutterClassName);
 }

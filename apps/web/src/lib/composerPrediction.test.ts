@@ -9,7 +9,6 @@ import {
   composerPredictionEntryForResult,
   composerPredictionKey,
   composerPredictionStore,
-  fitComposerPredictionText,
   nextComposerPredictionRequest,
   resolveComposerPredictionInstanceId,
   resolveComposerPredictionTarget,
@@ -330,6 +329,9 @@ describe("composerPredictionStore", () => {
   });
 });
 
+const after = (attempts: number) =>
+  nextComposerPredictionRequest({ entry: { status: "unavailable", attempts }, settled: false });
+
 describe("nextComposerPredictionRequest", () => {
   it("asks at once for a new key", () => {
     expect(nextComposerPredictionRequest({ entry: undefined, settled: false })).toEqual({
@@ -340,8 +342,6 @@ describe("nextComposerPredictionRequest", () => {
 
   it("retries an unanswered key after 2, 5, and 15 seconds, then stops", () => {
     expect(COMPOSER_PREDICTION_RETRY_DELAYS_MS).toEqual([2_000, 5_000, 15_000]);
-    const after = (attempts: number) =>
-      nextComposerPredictionRequest({ entry: { status: "unavailable", attempts }, settled: false });
     expect(after(1)).toEqual({ attempt: 2, delayMs: 2_000 });
     expect(after(2)).toEqual({ attempt: 3, delayMs: 5_000 });
     expect(after(3)).toEqual({ attempt: 4, delayMs: 15_000 });
@@ -365,36 +365,5 @@ describe("nextComposerPredictionRequest", () => {
         settled: true,
       }),
     ).toBeNull();
-  });
-});
-
-// A stand-in for the rendered rows: at most `limit` characters fit.
-const fitsWithin = (limit: number) => (candidate: string) => candidate.length <= limit;
-
-describe("fitComposerPredictionText", () => {
-  const suggestion = "Go ahead with the first two steps, but leave the third out for now.";
-
-  it("keeps a suggestion that fits whole", () => {
-    expect(fitComposerPredictionText(suggestion, fitsWithin(200))).toBe(suggestion);
-  });
-
-  it("cuts at the last whole word that fits and ends with an ellipsis", () => {
-    expect(fitComposerPredictionText(suggestion, fitsWithin(36))).toBe(
-      "Go ahead with the first two steps\u2026",
-    );
-  });
-
-  it("cuts a single overlong word by characters", () => {
-    expect(fitComposerPredictionText("abcdefghijklmnop rest", fitsWithin(6))).toBe("abcde\u2026");
-  });
-
-  it("asks only about candidates no longer than the suggestion", () => {
-    const asked: string[] = [];
-    fitComposerPredictionText(suggestion, (candidate) => {
-      asked.push(candidate);
-      return candidate.length <= 20;
-    });
-    expect(asked.every((candidate) => candidate.length <= suggestion.length)).toBe(true);
-    expect(asked.length).toBeLessThan(10);
   });
 });

@@ -19,7 +19,7 @@ import type {
 } from "@synara/contracts";
 import { applyDesignLayerEdits } from "@synara/shared/designCanvasLayers";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { Profiler, useState, type ReactNode } from "react";
+import { Profiler, useLayoutEffect, useState, type ReactNode } from "react";
 import { vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { SidebarProvider } from "../../ui/sidebar";
@@ -228,9 +228,10 @@ export function serveCanvas(native: CanvasNativeMock, initial: CanvasWork) {
       );
       const frames: DesignFrame[] = [];
       const order = input.order ?? [];
+      const orderedIds = new Set(order);
       const ordered = [
         ...order.flatMap((id) => page.frames.filter((frame) => frame.id === id)),
-        ...page.frames.filter((frame) => !order.includes(frame.id)),
+        ...page.frames.filter((frame) => !orderedIds.has(frame.id)),
       ];
       for (const frame of ordered) {
         if (removed.has(frame.id)) continue;
@@ -255,9 +256,10 @@ export function serveCanvas(native: CanvasNativeMock, initial: CanvasWork) {
       for (const patch of input.exportSettings ?? [])
         if (patch.entries?.length) exportSettings[patch.key] = patch.entries;
         else delete exportSettings[patch.key];
+      const frameById = new Map(frames.map((item) => [item.id, item]));
       for (const key of Object.keys(exportSettings)) {
         const [, frameId, layerId] = key.split(":");
-        const frame = frames.find((item) => item.id === frameId);
+        const frame = frameId === undefined ? undefined : frameById.get(frameId);
         if (!frame || (layerId && !frame.layers.nodes.some((node) => node.id === layerId)))
           delete exportSettings[key];
       }
@@ -294,8 +296,13 @@ export function serveCanvas(native: CanvasNativeMock, initial: CanvasWork) {
     get work() {
       return saved;
     },
-    frame: (frameId: string, pageId = "page1") =>
-      saved.pages.find((page) => page.id === pageId)!.frames.find((item) => item.id === frameId)!,
+    frame: (frameId: string, pageId = "page1") => {
+      const frame = saved.pages
+        .find((page) => page.id === pageId)
+        ?.frames.find((item) => item.id === frameId);
+      if (!frame) throw new Error(`No frame "${frameId}" on page "${pageId}"`);
+      return frame;
+    },
     /** Makes the n-th call (1-based, counted from now on) of a method fail. */
     failCall(method: keyof typeof calls, ...nth: number[]) {
       failures[method] = nth.map((value) => calls[method] + value);
@@ -310,7 +317,10 @@ export const mounted: { editor: CanvasEditorApi | null; commits: number } = {
 };
 
 function Probe() {
-  mounted.editor = useCanvasEditor();
+  const editor = useCanvasEditor();
+  useLayoutEffect(() => {
+    mounted.editor = editor;
+  });
   return null;
 }
 

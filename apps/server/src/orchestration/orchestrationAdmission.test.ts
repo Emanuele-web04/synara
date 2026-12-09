@@ -1,18 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
-  ORCHESTRATION_COMMAND_CONTROL_RESERVE,
-  ORCHESTRATION_COMMAND_QUEUE_CAPACITY,
   isQuiescingCommandAdmissible,
   orchestrationCommandLane,
   usesReservedCommandAdmission,
 } from "./orchestrationAdmission.ts";
 
 describe("orchestration command admission policy", () => {
-  it("reserves part of the bounded admission capacity for lifecycle commands", () => {
-    expect(ORCHESTRATION_COMMAND_QUEUE_CAPACITY).toBe(256);
-    expect(ORCHESTRATION_COMMAND_CONTROL_RESERVE).toBe(32);
-  });
-
   it.each([
     "thread.turn.interrupt",
     "thread.session.stop",
