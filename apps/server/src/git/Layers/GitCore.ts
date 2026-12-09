@@ -3542,6 +3542,23 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           return { states, targets };
         }
 
+        // A local branch can be checked against two defaults when they diverged, so one
+        // ref may be written twice. A proven state always wins, and a state `git cherry`
+        // could not settle stays `unmerged` rather than being replaced by `unknown` from
+        // the other base.
+        const mergeStateRank: Readonly<Record<GitBranchMergeState, number>> = {
+          merged: 3,
+          "rebase-merged": 3,
+          "squash-merged": 3,
+          unmerged: 2,
+          unknown: 1,
+        };
+        const setState = (ref: string, state: GitBranchMergeState) => {
+          const current = states.get(ref);
+          if (current !== undefined && mergeStateRank[state] < mergeStateRank[current]) return;
+          states.set(ref, state);
+        };
+
         const runMergeGit = (
           operation: string,
           args: ReadonlyArray<string>,
@@ -3704,6 +3721,19 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             ["merge-base", "--is-ancestor", localDefaultRef, primaryRemoteDefaultRef],
             5_000,
           ))?.code === 0;
+        // The two defaults hold different work only when each has a commit the other lacks.
+        // When the local tip is behind the remote, or the remote is an ancestor of the local
+        // tip, one of them already contains everything and a second pass would repeat work
+        // for every branch.
+        const defaultsDiverged =
+          localDefaultRef !== null &&
+          primaryRemoteDefaultRef !== null &&
+          !preferRemoteDefault &&
+          (yield* runMergeGit(
+            "GitCore.listBranches.mergeStateBaseDiverged",
+            ["merge-base", "--is-ancestor", primaryRemoteDefaultRef, localDefaultRef],
+            5_000,
+          ))?.code !== 0;
         const resolveBaseRef = (branch: { readonly remoteName?: string }): string | null => {
           // A remote branch is compared with its own remote's default, a local branch with
           // the local default (or the newer remote default); each falls back to the other
@@ -3721,6 +3751,21 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
               : [...localDefaultRefs, ...remoteDefaultRefs];
           return candidates.find((ref) => existingRefs.has(ref)) ?? null;
         };
+        // A local default with its own unpushed commit is diverged from the remote one: a
+        // branch merged into either of them is merged. Check the other default too, so the
+        // badge does not depend on which side of the divergence won.
+        const resolveAlternateBaseRef = (branch: {
+          readonly remoteName?: string;
+        }): string | null => {
+          if (!defaultsDiverged || branch.remoteName !== undefined) return null;
+          const preferred = resolveBaseRef(branch);
+          if (preferred === null) return null;
+          const alternate =
+            preferred === primaryRemoteDefaultRef ? localDefaultRef : primaryRemoteDefaultRef;
+          return alternate !== null && alternate !== preferred && existingRefs.has(alternate)
+            ? alternate
+            : null;
+        };
 
         const byBaseRef = new Map<
           string,
@@ -3729,12 +3774,16 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         for (const branch of branches) {
           const baseRef = resolveBaseRef(branch);
           if (baseRef === null) {
-            states.set(branch.ref, "unknown");
+            setState(branch.ref, "unknown");
             continue;
           }
-          const group = byBaseRef.get(baseRef) ?? [];
-          group.push(branch);
-          byBaseRef.set(baseRef, group);
+          for (const candidate of [baseRef, resolveAlternateBaseRef(branch)]) {
+            if (candidate === null) continue;
+            const group = byBaseRef.get(candidate) ?? [];
+            if (group.some((entry) => entry.ref === branch.ref)) continue;
+            group.push(branch);
+            byBaseRef.set(candidate, group);
+          }
         }
 
         const pendingByAhead: Array<{
@@ -3762,13 +3811,13 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             for (const branch of group) {
               const ahead = aheadByRef.get(branch.ref);
               if (ahead === undefined) {
-                states.set(branch.ref, "unknown");
+                setState(branch.ref, "unknown");
               } else if (ahead === 0) {
-                states.set(branch.ref, "merged");
+                setState(branch.ref, "merged");
               } else if (ahead > BRANCH_MERGE_AHEAD_LIMIT) {
                 // Proving a branch with a long unique history is patch-equivalent costs
                 // seconds per branch; no badge is more honest than a wrong one.
-                states.set(branch.ref, "unknown");
+                setState(branch.ref, "unknown");
               } else {
                 pendingByAhead.push({
                   ref: branch.ref,
@@ -3795,7 +3844,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             5_000,
           );
           if (mergedResult === null || mergedResult.code !== 0) {
-            for (const branch of group) states.set(branch.ref, "unknown");
+            for (const branch of group) setState(branch.ref, "unknown");
             continue;
           }
           const mergedRefs = new Set(
@@ -3805,7 +3854,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
               .filter((line) => line.length > 0),
           );
           for (const branch of group) {
-            if (mergedRefs.has(branch.ref)) states.set(branch.ref, "merged");
+            if (mergedRefs.has(branch.ref)) setState(branch.ref, "merged");
             else legacyPending.push({ ref: branch.ref, baseRef });
           }
         }
@@ -3843,7 +3892,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         const checked: Array<{ readonly ref: string; readonly baseRef: string }> =
           legacyPending.slice(0, BRANCH_MERGE_LEGACY_CHERRY_LIMIT);
         for (const skipped of legacyPending.slice(BRANCH_MERGE_LEGACY_CHERRY_LIMIT)) {
-          states.set(skipped.ref, "unknown");
+          setState(skipped.ref, "unknown");
         }
         // Local branches first: they are what the reader works on, and a fork mirrors every
         // upstream branch under its remote, so pure-ahead order would spend the whole bound
@@ -3855,7 +3904,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         let spent = 0;
         for (const branch of pendingByAhead) {
           if (checked.length >= BRANCH_MERGE_CHERRY_LIMIT) {
-            states.set(branch.ref, "unknown");
+            setState(branch.ref, "unknown");
             continue;
           }
           const baseCommits = yield* readBaseCommits(branch.baseRef);
@@ -3865,7 +3914,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           );
           const cost = baseCommits + branch.ahead;
           if (checked.length > 0 && spent + cost > budget) {
-            states.set(branch.ref, "unknown");
+            setState(branch.ref, "unknown");
             continue;
           }
           spent += cost;
@@ -3898,7 +3947,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           { concurrency: 8 },
         );
         for (const [ref, state] of cherryStates) {
-          states.set(ref, state);
+          setState(ref, state);
         }
 
         // A squash merge leaves the branch's commits off the default branch, so `git cherry`
@@ -3910,18 +3959,16 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         // scratch directory with the repository's objects as an alternate. A badge read must
         // not add objects to the user's repository, and a read-only checkout still answers.
         // Git before 2.38 has no `--write-tree` form; the branch keeps its `unmerged` hint.
-        const baseRefByCheckedRef = new Map<string, string>();
-        for (const branch of checked) {
-          baseRefByCheckedRef.set(branch.ref, branch.baseRef);
-        }
-        const unmergedRefs = cherryStates
-          .filter(([, state]) => state === "unmerged")
-          .map(([ref]) => ref);
+        // A branch checked against two defaults contributes two entries, so the proof runs
+        // for the pair that is still unproven rather than for the ref alone.
+        const unmergedPairs = checked.filter(
+          (_branch, index) => cherryStates[index]?.[1] === "unmerged",
+        );
         const squashStates = yield* Effect.scoped(
           Effect.gen(function* () {
             const result = new Map<string, GitBranchMergeState>();
             // Nothing to prove when every branch is already merged or rebased.
-            if (unmergedRefs.length === 0) return result;
+            if (unmergedPairs.length === 0) return result;
             const objectsResult = yield* runMergeGit(
               "GitCore.listBranches.mergeStateObjects",
               ["rev-parse", "--git-path", "objects"],
@@ -4047,13 +4094,12 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
               });
 
             const matched = yield* Effect.forEach(
-              unmergedRefs,
-              (ref) =>
+              unmergedPairs,
+              (pair) =>
                 Effect.gen(function* () {
                   if (unsupported) return null;
                   if (Date.now() > deadline) return null;
-                  const baseRef = baseRefByCheckedRef.get(ref);
-                  if (baseRef === undefined) return null;
+                  const { ref, baseRef } = pair;
                   const baseTree = yield* readBaseTree(baseRef);
                   if (baseTree === null) return null;
                   const mergeResult = yield* runMergeGit(
@@ -4093,36 +4139,33 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           Effect.catch(() => Effect.succeed(new Map<string, GitBranchMergeState>())),
         );
         for (const [ref, state] of squashStates) {
-          states.set(ref, state);
+          setState(ref, state);
         }
 
         // Refs the tree check could not prove: compare the branch's cumulative patch id with
         // the base's recent first-parent commits. A match is the squash commit even when the
         // default branch changed the same files afterwards.
-        const patchCandidates = unmergedRefs
-          .filter((ref) => !squashStates.has(ref))
+        const patchCandidates = unmergedPairs
+          .filter(({ ref }) => !squashStates.has(ref))
           .slice(0, BRANCH_MERGE_PATCH_ID_BRANCH_LIMIT);
         if (patchCandidates.length > 0) {
           // The shared log scan is the expensive part and is cached by base tip; keep it out
           // of the per-branch budget so a first scan cannot consume the whole allowance.
           const mapsByBase = new Map<string, ReadonlyMap<string, string> | null>();
-          for (const ref of patchCandidates) {
-            const baseRef = baseRefByCheckedRef.get(ref);
-            if (baseRef === undefined || mapsByBase.has(baseRef)) continue;
+          for (const { baseRef } of patchCandidates) {
+            if (mapsByBase.has(baseRef)) continue;
             mapsByBase.set(baseRef, yield* readPatchIdsForBase(baseRef));
           }
           const patchDeadline = Date.now() + BRANCH_MERGE_PATCH_ID_BUDGET_MS;
-          for (const ref of patchCandidates) {
+          for (const { ref, baseRef } of patchCandidates) {
             if (Date.now() > patchDeadline) break;
-            const baseRef = baseRefByCheckedRef.get(ref);
-            if (baseRef === undefined) continue;
             const patchIds = mapsByBase.get(baseRef);
             if (patchIds === null || patchIds === undefined) continue;
             const patchId = yield* readBranchPatchId(ref, baseRef);
             if (patchId === null) continue;
             const target = patchIds.get(patchId);
             if (target === undefined) continue;
-            states.set(ref, "squash-merged");
+            setState(ref, "squash-merged");
             targets.set(ref, target);
           }
         }

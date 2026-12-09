@@ -1747,6 +1747,67 @@ it.layer(TestLayer)("git integration", (it) => {
       }),
     );
 
+    it.effect("compares a local branch with both defaults when they diverged", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* initRepoWithCommit(tmp);
+        const defaultBranch = yield* currentBranchName(tmp);
+        const lastLocalCommit = yield* git(tmp, ["rev-parse", "HEAD"]);
+
+        yield* (yield* GitCore).createBranch({ cwd: tmp, branch: "feature/diverged" });
+        yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: "feature/diverged" });
+        yield* commitWithDate(
+          tmp,
+          "div.txt",
+          "div\n",
+          "Thu, 1 Jan 2037 00:00:00 +0000",
+          "diverged work",
+        );
+        yield* commitWithDate(
+          tmp,
+          "div-b.txt",
+          "div b\n",
+          "Fri, 1 Jan 2037 00:00:00 +0000",
+          "diverged work b",
+        );
+        yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: defaultBranch });
+        yield* git(tmp, ["merge", "--squash", "feature/diverged"]);
+        yield* git(tmp, ["commit", "-m", "squash feature/diverged"]);
+        const squashSha = yield* git(tmp, ["rev-parse", "HEAD"]);
+
+        // The remote carries the squash; the local default goes back to before it and adds
+        // a commit of its own, so neither default is an ancestor of the other.
+        yield* git(tmp, ["remote", "add", "origin", "https://example.invalid/synara.git"]);
+        yield* git(tmp, ["update-ref", `refs/remotes/origin/${defaultBranch}`, squashSha]);
+        yield* git(tmp, [
+          "symbolic-ref",
+          "refs/remotes/origin/HEAD",
+          `refs/remotes/origin/${defaultBranch}`,
+        ]);
+        yield* git(tmp, ["reset", "--hard", lastLocalCommit]);
+        yield* commitWithDate(
+          tmp,
+          "local-only.txt",
+          "local\n",
+          "Fri, 2 Jan 2037 00:00:00 +0000",
+          "unpushed local work",
+        );
+
+        const result = yield* (yield* GitCore).listBranches({
+          cwd: tmp,
+          includeMergeState: true,
+        });
+        const stateOf = (name: string) =>
+          result.branches.find((branch) => branch.name === name)?.mergeState;
+        const branch = result.branches.find((candidate) => candidate.name === "feature/diverged");
+
+        // The local default has no trace of the squash, so only the remote default proves it.
+        expect(branch?.mergeState).toBe("squash-merged");
+        expect(branch?.mergeTargetSha).toBe(squashSha);
+        expect(stateOf(defaultBranch)).toBe("merged");
+      }),
+    );
+
     it.effect("leaves a branch too far ahead to prove without a hint", () =>
       Effect.gen(function* () {
         const tmp = yield* makeTmpDir();
