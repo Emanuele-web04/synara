@@ -74,6 +74,7 @@ import type {
 } from "./types";
 
 type ReadModelThread = OrchestrationReadModel["threads"][number];
+type ThreadShellProjection = ReturnType<typeof normalizeThreadShellSnapshot>;
 export type ProjectMatchPolicy = "id-only" | "id-or-cwd";
 
 function toThreadShell(thread: Thread): ThreadShell {
@@ -562,14 +563,7 @@ function resolveTurnStateEntry(
   return previous !== undefined && threadTurnStatesEqual(previous, next) ? previous : next;
 }
 
-function writeThreadShellProjection(
-  state: AppState,
-  nextThread: {
-    shell: ThreadShell;
-    session: ThreadSession | null;
-    turnState: ThreadTurnState;
-  },
-): AppState {
+function writeThreadShellProjection(state: AppState, nextThread: ThreadShellProjection): AppState {
   const threadId = nextThread.shell.id;
   let nextState = ensureThreadRegistered(state, threadId);
 
@@ -605,6 +599,37 @@ function writeThreadShellProjection(
   }
 
   return nextState;
+}
+
+function hasNewerSyncedThreadDetail(
+  state: AppState,
+  threadId: ThreadId,
+  snapshotSequence: number,
+): boolean {
+  if (state.threadDetailSyncById?.[threadId] !== "synced") return false;
+  const cursor = getThreadDetailResumeCursor(threadId);
+  return cursor !== undefined && cursor > snapshotSequence;
+}
+
+/** Preserve the runtime fields already covered by the independent detail stream. */
+function preserveNewerThreadRuntime(
+  state: AppState,
+  incoming: ThreadShellProjection,
+  shellSequence: number,
+): ThreadShellProjection {
+  const threadId = incoming.shell.id;
+  const previousShell = state.threadShellById?.[threadId];
+  if (!previousShell || !hasNewerSyncedThreadDetail(state, threadId, shellSequence)) {
+    return incoming;
+  }
+  return {
+    shell:
+      previousShell.error === incoming.shell.error
+        ? incoming.shell
+        : { ...incoming.shell, error: previousShell.error },
+    session: state.threadSessionById?.[threadId] ?? null,
+    turnState: state.threadTurnStateById?.[threadId] ?? incoming.turnState,
+  };
 }
 
 /**
@@ -643,7 +668,7 @@ function rebuildThreadShellRecords(
 
   for (const thread of snapshotThreads) {
     const previousThread = getThreadFromState(state, thread.id);
-    const next = normalizeThreadShellSnapshot(
+    const normalized = normalizeThreadShellSnapshot(
       thread,
       previousThread,
       thread.claudeCacheReview != null ||
@@ -655,6 +680,7 @@ function rebuildThreadShellRecords(
         : undefined,
       { restoringSession: true },
     );
+    const next = preserveNewerThreadRuntime(state, normalized, snapshotSequence);
     const threadId = next.shell.id;
 
     threadShellById[threadId] = resolveShellEntry(previousShellById[threadId], next.shell);
@@ -1362,14 +1388,14 @@ export function syncServerShellSnapshot(
   // cursor proves it exists after that shell snapshot. Deletion stays
   // authoritative when its sequence is as new as the cached detail.
   for (const threadId of Object.keys(state.threadDetailSyncById ?? {}) as ThreadId[]) {
-    if (nextThreadIds.has(threadId) || state.threadDetailSyncById?.[threadId] !== "synced") {
+    if (
+      nextThreadIds.has(threadId) ||
+      !hasNewerSyncedThreadDetail(state, threadId, snapshot.snapshotSequence)
+    ) {
       continue;
     }
     const shell = state.threadShellById?.[threadId];
-    const cursor = getThreadDetailResumeCursor(threadId);
     if (
-      cursor === undefined ||
-      cursor <= snapshot.snapshotSequence ||
       !shell ||
       deletedThreadIdsById[threadId] !== undefined ||
       !snapshotProjectIds.has(shell.projectId)
@@ -1540,14 +1566,15 @@ export function applyShellEvent(state: AppState, event: OrchestrationShellStream
       ) {
         return removeThreadState(state, event.thread.id);
       }
+      const normalized = normalizeThreadShellSnapshot(
+        event.thread,
+        getThreadFromState(state, event.thread.id),
+        event.sequence,
+        { restoringSession: !state.threadsHydrated },
+      );
       const nextState = writeThreadShellProjection(
         state,
-        normalizeThreadShellSnapshot(
-          event.thread,
-          getThreadFromState(state, event.thread.id),
-          event.sequence,
-          { restoringSession: !state.threadsHydrated },
-        ),
+        preserveNewerThreadRuntime(state, normalized, event.sequence),
       );
       return commitThreadProjection(nextState, event.thread.id);
     }

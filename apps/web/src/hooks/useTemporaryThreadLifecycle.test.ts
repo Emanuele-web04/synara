@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { promoteThreadCreate } from "../lib/threadCreatePromotion";
 import { useStore } from "../store";
+import { makeReadModelThread, makeShellSnapshot } from "../storeTestFixtures";
 import { useTemporaryThreadStore } from "../temporaryThreadStore";
 import { reactHookHarness } from "../test/reactHookHarness";
 import { getThreadFromState } from "../threadDerivation";
@@ -20,9 +21,20 @@ vi.mock("react", async (importOriginal) => ({
   ...(await import("../test/reactHookHarness")).reactHookHarnessMock,
 }));
 vi.mock("../nativeApi", () => ({ readNativeApi: () => api }));
+vi.mock("../temporaryThreadStore", async (importOriginal) => {
+  const { useTemporaryThreadStore: store } =
+    await importOriginal<typeof import("../temporaryThreadStore")>();
+  // Zustand's server render selects its initial state. The hook runs in the browser.
+  return {
+    useTemporaryThreadStore: Object.assign(
+      <T>(select: (state: ReturnType<typeof store.getState>) => T) => select(store.getState()),
+      store,
+    ),
+  };
+});
 
 const threadId = ThreadId.makeUnsafe("temporary-thread");
-const projectId = ProjectId.makeUnsafe("project");
+const projectId = ProjectId.makeUnsafe("project-1");
 const nextThreadId = ThreadId.makeUnsafe("next-thread");
 
 function renderThread(id: ThreadId): void {
@@ -61,6 +73,28 @@ function startPromotion() {
   return { acknowledge, reject, promotion };
 }
 
+function gateTerminalClose() {
+  let finishClose!: () => void;
+  const terminalClosed = new Promise<void>((resolve) => {
+    finishClose = resolve;
+  });
+  api.terminal.close.mockReturnValue(terminalClosed);
+  return async () => {
+    finishClose();
+    await terminalClosed;
+    await Promise.resolve();
+  };
+}
+
+function restorePersistedTemporaryThread() {
+  useComposerDraftStore.getState().clearDraftThread(threadId);
+  useTemporaryThreadStore.getState().markTemporaryThread(threadId);
+  useStore
+    .getState()
+    .syncServerShellSnapshot(makeShellSnapshot(makeReadModelThread({ id: threadId, projectId })));
+  expect(getThreadFromState(useStore.getState(), threadId)).toBeDefined();
+}
+
 describe("useTemporaryThreadLifecycle", () => {
   beforeEach(() => {
     reactHookHarness.reset();
@@ -73,6 +107,7 @@ describe("useTemporaryThreadLifecycle", () => {
     useComposerDraftStore.getState().setProjectDraftThreadId(projectId, threadId, {
       isTemporary: true,
     });
+    api.orchestration.dispatchCommand.mockResolvedValue({ sequence: 2 });
     api.terminal.close.mockResolvedValue(undefined);
   });
 
@@ -141,11 +176,7 @@ describe("useTemporaryThreadLifecycle", () => {
   );
 
   it("does not delete the thread if focus returns while the terminal is closing", async () => {
-    let finishClose!: () => void;
-    const terminalClosed = new Promise<void>((resolve) => {
-      finishClose = resolve;
-    });
-    api.terminal.close.mockReturnValue(terminalClosed);
+    const finishClose = gateTerminalClose();
     renderThread(threadId);
     const create = startPromotion();
     renderThread(nextThreadId);
@@ -154,13 +185,116 @@ describe("useTemporaryThreadLifecycle", () => {
     await vi.waitFor(() => expect(api.terminal.close).toHaveBeenCalledTimes(1));
 
     renderThread(threadId);
-    finishClose();
-    await terminalClosed;
-    await Promise.resolve();
+    await finishClose();
 
     expect(api.orchestration.dispatchCommand).toHaveBeenCalledTimes(1);
     expect(useComposerDraftStore.getState().getDraftThread(threadId)?.promotedTo).toBe(threadId);
   });
+
+  it.each(["reopened", "made permanent"])(
+    "preserves a persisted temporary thread %s while the terminal closes",
+    async (action) => {
+      restorePersistedTemporaryThread();
+      const finishClose = gateTerminalClose();
+      renderThread(threadId);
+      renderThread(nextThreadId);
+      expect(api.terminal.close).toHaveBeenCalledTimes(1);
+
+      if (action === "reopened") {
+        renderThread(threadId);
+      } else {
+        useTemporaryThreadStore.getState().clearTemporaryThread(threadId);
+      }
+      await finishClose();
+
+      expect(api.orchestration.dispatchCommand).not.toHaveBeenCalled();
+      expect(getThreadFromState(useStore.getState(), threadId)).toBeDefined();
+    },
+  );
+
+  it("deletes a persisted temporary thread that remains inactive", async () => {
+    restorePersistedTemporaryThread();
+    renderThread(threadId);
+    renderThread(nextThreadId);
+
+    await vi.waitFor(() => {
+      expect(api.orchestration.dispatchCommand).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ type: "thread.delete", threadId }),
+      );
+      expect(useTemporaryThreadStore.getState().temporaryThreadIds[threadId]).toBeUndefined();
+    });
+  });
+
+  it("preserves an unpromoted draft reopened while the terminal closes", async () => {
+    const finishClose = gateTerminalClose();
+    renderThread(threadId);
+    renderThread(nextThreadId);
+    expect(api.terminal.close).toHaveBeenCalledTimes(1);
+
+    renderThread(threadId);
+    await finishClose();
+
+    expect(useComposerDraftStore.getState().getDraftThread(threadId)?.isTemporary).toBe(true);
+    expect(api.orchestration.dispatchCommand).not.toHaveBeenCalled();
+  });
+
+  it("preserves an active draft after its pending deletion is rejected", async () => {
+    renderThread(threadId);
+    const create = startPromotion();
+    create.acknowledge();
+    await expect(create.promotion).resolves.toBe("created");
+
+    let rejectDelete!: (reason: Error) => void;
+    const deleteAck = new Promise<never>((_, reject) => {
+      rejectDelete = reject;
+    });
+    api.orchestration.dispatchCommand.mockReturnValueOnce(deleteAck);
+    renderThread(nextThreadId);
+    await vi.waitFor(() =>
+      expect(api.orchestration.dispatchCommand).toHaveBeenLastCalledWith(
+        expect.objectContaining({ type: "thread.delete", threadId }),
+      ),
+    );
+
+    renderThread(threadId);
+    const failure = new Error("delete rejected");
+    rejectDelete(failure);
+    await expect(deleteAck).rejects.toBe(failure);
+
+    expect(useComposerDraftStore.getState().getDraftThread(threadId)?.promotedTo).toBe(threadId);
+    expect(useTemporaryThreadStore.getState().temporaryThreadIds[threadId]).toBe(true);
+  });
+
+  it.each(["before", "after"] as const)(
+    "deletes a thread whose promotion began during cleanup and completes %s terminal close",
+    async (acknowledgmentTiming) => {
+      const finishClose = gateTerminalClose();
+      renderThread(threadId);
+      renderThread(nextThreadId);
+      expect(api.terminal.close).toHaveBeenCalledTimes(1);
+
+      const create = startPromotion();
+      if (acknowledgmentTiming === "before") {
+        create.acknowledge();
+        await expect(create.promotion).resolves.toBe("created");
+      }
+      await finishClose();
+      if (acknowledgmentTiming === "after") {
+        const draftBeforeAcknowledgment = useComposerDraftStore.getState().getDraftThread(threadId);
+        create.acknowledge();
+        await expect(create.promotion).resolves.toBe("created");
+        expect(draftBeforeAcknowledgment?.isTemporary).toBe(true);
+      }
+
+      await vi.waitFor(() => {
+        expect(api.orchestration.dispatchCommand).toHaveBeenCalledTimes(2);
+        expect(api.orchestration.dispatchCommand).toHaveBeenLastCalledWith(
+          expect.objectContaining({ type: "thread.delete", threadId }),
+        );
+        expect(useComposerDraftStore.getState().getDraftThread(threadId)).toBeNull();
+      });
+    },
+  );
 
   it("cleans up the local draft without deleting an unconfirmed server thread", async () => {
     renderThread(threadId);
