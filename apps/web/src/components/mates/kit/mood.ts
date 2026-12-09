@@ -3,5 +3,8 @@
 // Layer: SynMate kit
 // Exports: MascotMood
 
-/** idle, working (running), waiting for the user, done (its work finished), paused (asleep). */
-export type MascotMood = "idle" | "working" | "waiting" | "done" | "paused";
+/**
+ * idle, working (running), waiting for the user, done (its work finished), paused (asleep),
+ * happy (saying hi: the eyes curve up into ^ ^).
+ */
+export type MascotMood = "idle" | "working" | "waiting" | "done" | "paused" | "happy";
