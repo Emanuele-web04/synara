@@ -71,6 +71,7 @@ Shortcuts follow the character your layout types: on AZERTY, the key labelled A 
   { "key": "ctrl+2", "command": "terminal.workspace.chat", "when": "terminalWorkspaceOpen" },
   { "key": "mod+shift+b", "command": "browser.toggle", "when": "!terminalFocus" },
   { "key": "mod+alt+s", "command": "sidechat.toggle", "when": "!terminalFocus || isMac" },
+  { "key": "mod+shift+space", "command": "quickChat.toggle", "when": "isMac" },
   { "key": "mod+d", "command": "diff.toggle", "when": "!terminalFocus" },
   { "key": "alt+arrowdown", "command": "diff.change.next", "when": "!terminalFocus" },
   { "key": "alt+arrowup", "command": "diff.change.previous", "when": "!terminalFocus" },
@@ -234,6 +235,7 @@ The command identifiers are defined by [`STATIC_KEYBINDING_COMMANDS`](packages/c
 | `chat.newClaude`, `chat.newCodex`, `chat.newCursor`      | Start a thread with the named provider selected.                                                     |
 | `chat.split`                                             | Open the current conversation in a second pane.                                                      |
 | `sidechat.toggle`                                        | Open or hide the active main thread's side chat.                                                     |
+| `quickChat.toggle`                                       | Open or hide the floating quick chat window from any app (macOS, Synara Beta).                       |
 | `view.recent.next`, `view.recent.previous`               | Cycle recent primary views in an installed Electron or standalone PWA window.                        |
 | `thread.jump.1` … `thread.jump.9`                        | Select a visible sidebar thread by its numbered position.                                            |
 | `thread.copyId`                                          | Copy the active thread's ID.                                                                         |
@@ -273,6 +275,19 @@ the thread menu's availability rules and opens its existing date and time picker
 All three can be changed or unassigned in Settings → Keyboard shortcuts.
 
 `sidechat.toggle` defaults to ⌘⌥S on macOS and Ctrl+Alt+S elsewhere. In the single-chat view, it reopens an existing side chat (or creates one using `/side`) and focuses its composer. Pressing it again hides the panel and focuses the main composer without interrupting either chat. Escape also hides a visible side chat when no menu or dialog needs dismissal; terminal input keeps Escape. The shortcut can be changed in Settings → Keyboard shortcuts.
+
+### Quick Chat
+
+`quickChat.toggle` defaults to ⇧⌘Space. Unlike every other command, the desktop app registers it with macOS, so it works while Synara is in the background, minimized, or has no window focused. It opens a small floating window over the current app with a prompt, a project chip, the runtime controls and the model picker. Enter sends: Synara starts a new chat in the chosen project, hides the quick window and brings the main window forward on the new chat. Escape, a click outside the prompt or in another app, or the shortcut again hides the window. An unsent prompt is still there when you reopen it; an empty window starts over with fresh defaults.
+
+The project starts as the one you last worked in, the same target as `chat.newLatestProject` (⇧⌘N), across Spaces; with no project yet, the chat goes to Chats.
+
+- It is available in Synara Beta on macOS only. Stable keeps the default in `keybindings.json` but registers nothing and hides the row in Settings. Windows and Linux register nothing either: Wayland compositors do not deliver Electron's global shortcuts, and the floating window is untested on Windows.
+- Change it or remove it in Settings → Keyboard shortcuts → Quick chat. Removing every shortcut, or `{ "key": "unassigned", "command": "quickChat.toggle" }` in the file, turns it off.
+- The `when` condition is ignored: a system-wide shortcut has no Synara context. The default's `isMac` only keeps the chord free in the editor on other platforms.
+- The shortcut needs ⌘ or ⌃, because ⌥ and ⇧ chords type characters. The recorder also refuses chords macOS or almost every app already uses, such as ⌘Space (Spotlight), ⌥⌘Space (Finder search), ⌃Space and ⌃⌥Space (input sources), ⌃⌘Space (Emoji & Symbols), ⇧⌘3/4/5 (screenshots) and ⌘Tab. The list lives in [`packages/shared/src/quickChat.ts`](packages/shared/src/quickChat.ts).
+- While it is registered, the chord no longer reaches any app, Synara included. ⇧⌘Space is parameter hints in the code editor; pick another chord if you use that.
+- If the desktop cannot register the chord, usually because another app holds it, Synara shows a warning naming the shortcut. Pick another one in Settings.
 
 Enter while a composer voice note is recording is not a configurable command: a plain Enter (no modifiers) finishes the recording instead of sending the typed draft. Settings → Behavior → Enter while dictating decides whether it only transcribes into the composer (the default) or also sends the message once the transcript is in.
 

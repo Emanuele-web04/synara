@@ -67,7 +67,7 @@ import { useStore } from "../../store";
 import { DEFAULT_INTERACTION_MODE } from "../../types";
 import { appendKanbanTaskTranscript, buildKanbanTaskPreview } from "./KanbanNewTaskDialog.logic";
 import { KanbanTaskExtrasMenu } from "./KanbanTaskExtrasMenu";
-import { KanbanTaskProjectPicker } from "./KanbanTaskProjectPicker";
+import { ProjectChipPicker } from "~/components/ProjectChipPicker";
 import {
   ScratchModelPickers,
   ScratchRuntimeControls,
@@ -380,10 +380,11 @@ export function KanbanNewTaskDialog({
         {/* Linear-style breadcrumb header: project chip › title, same type size. */}
         <DialogHeader className="px-4 pt-3.5 pb-0">
           <div className="flex min-w-0 items-center gap-2">
-            <KanbanTaskProjectPicker
+            <ProjectChipPicker
               projectOptions={projectOptions}
               selectedProjectId={selectedProjectId}
               onProjectIdChange={setSelectedProjectId}
+              ariaLabel={t("workspace:chooseTheProjectForThisTask")}
             />
             <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
             <DialogTitle className="font-system-ui truncate font-medium text-ui leading-none">

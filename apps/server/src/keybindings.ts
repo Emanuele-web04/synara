@@ -141,6 +141,9 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "ctrl+2", command: "terminal.workspace.chat", when: "terminalWorkspaceOpen" },
   { key: "mod+shift+b", command: "browser.toggle", when: "!terminalFocus" },
   { key: "mod+alt+s", command: "sidechat.toggle", when: "!terminalFocus || isMac" },
+  // Registered system-wide by the desktop app (macOS, Synara Beta), which ignores `when`.
+  // `isMac` keeps the chord free in the editor elsewhere. Not a macOS default; types nothing.
+  { key: "mod+shift+space", command: "quickChat.toggle", when: "isMac" },
   { key: "mod+d", command: "diff.toggle", when: "!terminalFocus" },
   { key: "alt+arrowdown", command: "diff.change.next", when: "!terminalFocus" },
   { key: "alt+arrowup", command: "diff.change.previous", when: "!terminalFocus" },

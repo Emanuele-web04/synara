@@ -1064,6 +1064,12 @@ body {
   font-family: var(--font-chat-code-family);
 }
 
+/* The quick chat window paints only its card; the rest of the window stays see-through. */
+:root[data-quick-chat="true"],
+:root[data-quick-chat="true"] body {
+  background: transparent;
+}
+
 html,
 body,
 #root {

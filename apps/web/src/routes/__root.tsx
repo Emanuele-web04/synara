@@ -191,6 +191,9 @@ import { useAppDensity } from "../hooks/useAppDensity";
 import { useChatWidth } from "../hooks/useChatWidth";
 import { useCommittedPathname } from "../hooks/useCommittedPathname";
 import { useDesktopAppIcon } from "../hooks/useDesktopAppIcon";
+import { useDesktopQuickChatShortcuts } from "../hooks/useDesktopQuickChatShortcuts";
+import { QuickChatRoot } from "../components/quickChat/QuickChatRoot";
+import { IS_QUICK_CHAT_SURFACE } from "../quickChatSurface";
 import { useDesktopMenuShortcuts } from "../hooks/useDesktopMenuShortcuts";
 import { useAppTypography } from "../hooks/useAppTypography";
 import { usePreloadRouteChunks } from "../hooks/usePreloadRouteChunks";
@@ -345,6 +348,22 @@ export const Route = createRootRouteWithContext<{
 });
 
 function RootRouteView() {
+  return IS_QUICK_CHAT_SURFACE ? <QuickChatRouteView /> : <AppRouteView />;
+}
+
+/**
+ * The desktop's quick chat window: the user's look (theme, type, density) and only the
+ * quick chat, with nothing on screen until the server answers.
+ */
+function QuickChatRouteView() {
+  useAppTypography();
+  useAppDensity();
+  useNativeFontSmoothing();
+  useTheme();
+  return readNativeApi() ? <QuickChatRoot /> : null;
+}
+
+function AppRouteView() {
   const { t } = useTranslation();
 
   useAppTypography();
@@ -931,6 +950,7 @@ function GlobalShortcutsDialog() {
   const { focusedThreadId, activeProject } = useFocusedChatContext();
   const serverConfigQuery = useQuery(serverConfigQueryOptions());
   useDesktopMenuShortcuts(serverConfigQuery.data?.keybindings);
+  useDesktopQuickChatShortcuts(serverConfigQuery.data?.keybindings);
   const keybindings = serverConfigQuery.data?.keybindings ?? [];
   const platform = getNavigatorPlatform();
   const activeThreadTerminalState = useTerminalStateStore((state) =>

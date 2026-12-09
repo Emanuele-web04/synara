@@ -964,6 +964,28 @@ export const DesktopMenuShortcuts = Schema.Struct({
 });
 export type DesktopMenuShortcuts = typeof DesktopMenuShortcuts.Type;
 
+/** Every shortcut of the `quickChat.toggle` command; the desktop registers them system-wide. */
+export const DesktopQuickChatShortcuts = Schema.Array(DesktopMenuShortcut).check(
+  Schema.isMaxLength(16),
+);
+export type DesktopQuickChatShortcuts = typeof DesktopQuickChatShortcuts.Type;
+
+/**
+ * How the desktop took one quick chat shortcut: `taken` means another app already holds
+ * it; `refused` means it would break typing or a universal action in other apps.
+ */
+export interface DesktopQuickChatShortcutStatus {
+  readonly shortcut: DesktopQuickChatShortcuts[number];
+  readonly status: "registered" | "taken" | "refused";
+  readonly reason?: string;
+}
+
+export interface DesktopQuickChatState {
+  /** False where the quick chat window cannot run (off macOS, or Stable). */
+  readonly available: boolean;
+  readonly shortcuts: readonly DesktopQuickChatShortcutStatus[];
+}
+
 export interface SynaraStorageSnapshot {
   readonly version: 1;
   readonly exportedAt: string;
@@ -1255,6 +1277,17 @@ export interface DesktopBridge {
    * builds that predate it.
    */
   setAttentionBadgeCount?: (count: number) => void;
+  /** The floating quick chat window (macOS, Synara Beta). Older desktops lack it. */
+  quickChat?: {
+    /** Main window: reports the `quickChat.toggle` shortcuts to register system-wide. */
+    setShortcuts: (shortcuts: DesktopQuickChatShortcuts) => Promise<DesktopQuickChatState>;
+    /** Quick chat window: hides it. */
+    hide: () => Promise<void>;
+    /** Quick chat window: hides it and opens the chat it just started in the main window. */
+    openThread: (threadId: string) => Promise<void>;
+    /** Quick chat window: called each time the shortcut shows it. */
+    onShown: (listener: () => void) => () => void;
+  };
   onQuitConfirmationRequest: (
     listener: (request: DesktopQuitConfirmationRequest) => void,
   ) => () => void;

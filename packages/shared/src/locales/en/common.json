@@ -1234,5 +1234,11 @@
   "video_downloadVideo": "Download video",
   "video_couldNotDownload": "Could not download video",
   "video_downloadTooLarge": "This connection supports video downloads up to {{maxMiB}} MiB.",
-  "video_retryPreview": "Retry video preview"
+  "video_retryPreview": "Retry video preview",
+  "quickChat_chooseProject": "Choose the project for the new chat",
+  "quickChat_noProject": "Couldn't find a project for the new chat",
+  "quickChat_couldNotStart": "Couldn't start the chat",
+  "quickChat_shortcutUnavailable": "Quick chat shortcut unavailable",
+  "quickChat_shortcutTaken": "{{shortcut}} is already used by another app.",
+  "quickChat_changeShortcutHint": "Change it in Settings → Keyboard shortcuts."
 }

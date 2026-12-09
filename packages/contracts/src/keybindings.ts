@@ -67,6 +67,7 @@ export const STATIC_KEYBINDING_COMMANDS = [
   "chat.newCursor",
   "chat.split",
   "sidechat.toggle",
+  "quickChat.toggle",
   "view.recent.next",
   "view.recent.previous",
   "thread.jump.1",
@@ -198,8 +199,11 @@ export const KeybindingsConfig = Schema.Array(KeybindingRule).check(
 );
 export type KeybindingsConfig = typeof KeybindingsConfig.Type;
 
+// A parsed key keeps `KeyboardEvent.key`'s form, so Space is " " and cannot be trimmed.
+const KeybindingShortcutKey = Schema.Union([Schema.Literal(" "), KeybindingValue]);
+
 export const KeybindingShortcut = Schema.Struct({
-  key: KeybindingValue,
+  key: KeybindingShortcutKey,
   metaKey: Schema.Boolean,
   ctrlKey: Schema.Boolean,
   shiftKey: Schema.Boolean,

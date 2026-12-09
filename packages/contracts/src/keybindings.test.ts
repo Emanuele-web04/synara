@@ -83,3 +83,20 @@ it.effect("drops unknown fields in resolved keybinding rules", () =>
     }),
   ),
 );
+
+it.effect("keeps the Space key in a resolved shortcut instead of trimming it away", () =>
+  Effect.gen(function* () {
+    const shortcut = {
+      metaKey: false,
+      ctrlKey: false,
+      shiftKey: true,
+      altKey: false,
+      modKey: true,
+    };
+    const parsed = yield* decodeResolvedRule({
+      command: "quickChat.toggle",
+      shortcut: { ...shortcut, key: " " },
+    });
+    assert.deepEqual(parsed, { command: "quickChat.toggle", shortcut: { ...shortcut, key: " " } });
+  }),
+);

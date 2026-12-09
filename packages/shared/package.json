@@ -228,6 +228,10 @@
       "types": "./src/appSnapShortcut.ts",
       "import": "./src/appSnapShortcut.ts"
     },
+    "./quickChat": {
+      "types": "./src/quickChat.ts",
+      "import": "./src/quickChat.ts"
+    },
     "./browserSession": {
       "types": "./src/browserSession.ts",
       "import": "./src/browserSession.ts"

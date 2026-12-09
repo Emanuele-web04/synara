@@ -37,6 +37,12 @@ export const DESKTOP_IPC_CHANNELS = {
   menuAction: "desktop:menu-action",
   setMenuShortcuts: "desktop:set-menu-shortcuts",
   setAttentionBadgeCount: "desktop:set-attention-badge-count",
+  quickChat: {
+    setShortcuts: "desktop:quick-chat-set-shortcuts",
+    hide: "desktop:quick-chat-hide",
+    openThread: "desktop:quick-chat-open-thread",
+    shown: "desktop:quick-chat-shown",
+  },
   quitConfirmationRequest: "desktop:quit-confirmation-request",
   quitConfirmationResponse: "desktop:quit-confirmation-response",
   betaDiagnostics: {

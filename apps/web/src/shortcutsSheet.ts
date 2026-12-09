@@ -89,6 +89,14 @@ const THREAD_TAB_JUMP_DEFINITIONS: readonly ShortcutDefinition[] = Array.from(
   }),
 );
 
+// Registered with the OS by the desktop app, so it works while Synara is in the
+// background. Listed only in Settings, where it can be changed or turned off.
+const QUICK_CHAT_DEFINITION: ShortcutDefinition = {
+  command: "quickChat.toggle",
+  label: "Quick chat",
+  description: "Open a floating prompt from any app to start a new chat.",
+};
+
 const AVAILABLE_NOW_DEFINITIONS: readonly ShortcutDefinition[] = [
   {
     command: "sidebar.addProject",
@@ -477,7 +485,9 @@ function singleCommandEditorDefinitions(
  * The three 1–9 families come back as one definition each so the editor can show and
  * rebind them as a single shortcut.
  */
-export function listShortcutEditorDefinitions(): ShortcutEditorDefinition[] {
+export function listShortcutEditorDefinitions(
+  options: { quickChat?: boolean } = {},
+): ShortcutEditorDefinition[] {
   const numberedFamilyCommands = new Set<KeybindingCommand>([
     ...SPACE_JUMP_KEYBINDING_COMMANDS,
     ...THREAD_TAB_JUMP_KEYBINDING_COMMANDS,
@@ -493,6 +503,7 @@ export function listShortcutEditorDefinitions(): ShortcutEditorDefinition[] {
     ),
     ...(NATIVE_EDITOR_ON ? singleCommandEditorDefinitions(CODE_EDITOR_DEFINITIONS) : []),
     ...singleCommandEditorDefinitions(WORKSPACE_DEFINITIONS),
+    ...(options.quickChat ? singleCommandEditorDefinitions([QUICK_CHAT_DEFINITION]) : []),
     {
       id: "thread.jump",
       label: "Jump to visible thread 1–9",
@@ -517,12 +528,14 @@ export function listShortcutEditorDefinitions(): ShortcutEditorDefinition[] {
   ];
 
   const covered = new Set(definitions.flatMap((definition) => definition.commands));
-  // Keep editor commands aligned with the editing engine available on this host.
-  const hidden = new Set(
-    NATIVE_EDITOR_ON
+  // Keep editor commands aligned with the editing engine available on this host, and
+  // leave out the quick chat shortcut where the desktop cannot register it.
+  const hidden = new Set<KeybindingCommand>([
+    ...(NATIVE_EDITOR_ON
       ? []
-      : singleCommandEditorDefinitions(CODE_EDITOR_DEFINITIONS).flatMap((d) => d.commands),
-  );
+      : singleCommandEditorDefinitions(CODE_EDITOR_DEFINITIONS).flatMap((d) => d.commands)),
+    ...(options.quickChat ? [] : [QUICK_CHAT_DEFINITION.command as KeybindingCommand]),
+  ]);
   for (const command of STATIC_KEYBINDING_COMMANDS) {
     if (covered.has(command) || hidden.has(command) || command.startsWith("terminal.split")) {
       continue;
@@ -549,6 +562,7 @@ export function shortcutSheetCommandLabel(command: KeybindingCommand): string | 
     CODE_EDITOR_DEFINITIONS,
     WORKSPACE_DEFINITIONS,
     THREAD_JUMP_DEFINITIONS,
+    [QUICK_CHAT_DEFINITION],
   ]) {
     for (const definition of definitions) {
       const commands = Array.isArray(definition.command)
