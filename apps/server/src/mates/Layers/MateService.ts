@@ -80,7 +80,6 @@ import {
   Stream,
 } from "effect";
 
-import { accountStateDirectory } from "../../accountAuth.ts";
 import { stableGatewayDigest } from "../../agentGateway/creationUtils.ts";
 import { isHumanMessage } from "../../agentGateway/hubWorkSource.ts";
 import { ServerConfig } from "../../config.ts";
@@ -126,10 +125,10 @@ import {
 import {
   MATES_SUBSCRIPTION_REQUIRED_MESSAGE,
   MATES_UNAVAILABLE_MESSAGE,
-  checkServerMatesAltoAccess,
+  checkServerAltoAccess,
   isServerMatesEnabled,
   onServerAltoAccessRevoked,
-  requiresServerMatesAlto,
+  requiresServerAlto,
 } from "../matesGate.ts";
 
 const USER = { kind: "user" } as const;
@@ -268,11 +267,10 @@ const make = Effect.gen(function* () {
   const lastPublishedStatus = new Map<ProjectId, string>();
   /** Ends each open SynMate stream on a host that requires Alto; one entry per stream. */
   const openStreamRevokers = new Set<() => void>();
-  const credentialDir = accountStateDirectory(serverConfig.baseDir, serverConfig.devUrl);
   const hasMatesAccess = Effect.suspend(() => {
     if (!isServerMatesEnabled()) return Effect.succeed(false);
-    if (!requiresServerMatesAlto()) return Effect.succeed(true);
-    return Effect.promise(() => checkServerMatesAltoAccess(credentialDir));
+    if (!requiresServerAlto()) return Effect.succeed(true);
+    return Effect.promise(() => checkServerAltoAccess());
   });
   /**
    * SynMate exists on this host. Enough for stopping, cancelling and dismissing: ending work never
@@ -286,8 +284,8 @@ const make = Effect.gen(function* () {
   /** SynMate exists and this host's entitlement allows starting or accepting work. */
   const requireEnabled = Effect.gen(function* () {
     yield* requireAvailable;
-    if (requiresServerMatesAlto()) {
-      const granted = yield* Effect.promise(() => checkServerMatesAltoAccess(credentialDir));
+    if (requiresServerAlto()) {
+      const granted = yield* Effect.promise(() => checkServerAltoAccess());
       if (!granted) {
         return yield* Effect.fail(
           fail(MATES_SUBSCRIPTION_REQUIRED_MESSAGE, "subscription-required"),
@@ -3053,12 +3051,10 @@ const make = Effect.gen(function* () {
             revoked,
             Effect.fail(fail(MATES_SUBSCRIPTION_REQUIRED_MESSAGE, "subscription-required")),
           );
-        if (requiresServerMatesAlto()) {
+        if (requiresServerAlto()) {
           // Listen before the admission check, so a sign-out during it is not missed. The
           // host's one re-check loop below reaches this stream through the same set.
-          const unsubscribe = onServerAltoAccessRevoked((dir) => {
-            if (dir === credentialDir) revoke();
-          });
+          const unsubscribe = onServerAltoAccessRevoked(revoke);
           openStreamRevokers.add(revoke);
           yield* Effect.addFinalizer(() =>
             Effect.sync(() => {
@@ -3089,7 +3085,7 @@ const make = Effect.gen(function* () {
     yield* Effect.gen(function* () {
       for (;;) {
         yield* Effect.sleep(STREAM_ALTO_RECHECK_MS);
-        if (openStreamRevokers.size === 0 || !requiresServerMatesAlto()) continue;
+        if (openStreamRevokers.size === 0 || !requiresServerAlto()) continue;
         if (yield* hasMatesAccess) continue;
         for (const revoke of [...openStreamRevokers]) revoke();
       }

@@ -1,235 +1,72 @@
 // FILE: matesGate.ts
-// Purpose: The server's authoritative SynMate gate. Every host requires Synara Alto (Pro) —
-//          verified server-side against the Account API with fail-closed behavior — except the
-//          Beta, Canary and Dev desktop flavors, which name themselves explicitly. A host with no
-//          desktop flavor (the npx CLI, a headless server) or any other flavor requires Alto.
+// Purpose: The server's authoritative gate for Mates and Inbox chat recaps. Every host requires
+//          Synara Alto (Pro) except the Beta, Canary and Dev desktop flavors, which name
+//          themselves explicitly. A host with no desktop flavor (the npx CLI, a headless server)
+//          or any other flavor requires Alto. Alto is the shared Synara Pro decision
+//          (proEntitlement.ts, the one the design canvas reads): a confirmed subscription stays
+//          through an Account API outage until its paid period ends plus the offline grace, and
+//          signing out locks at once.
 // Layer: Runtime gate
-// Exports: MATES_UNAVAILABLE_MESSAGE, MATES_SUBSCRIPTION_REQUIRED_MESSAGE,
-//          isServerMatesEnabled, requiresServerMatesAlto, checkServerMatesAltoAccess,
-//          noteServerAltoAccess, clearServerAltoAccess, onServerAltoAccessRevoked
+// Exports: MATES_UNAVAILABLE_MESSAGE, MATES_SUBSCRIPTION_REQUIRED_MESSAGE, isServerMatesEnabled,
+//          requiresServerAlto, checkServerAltoAccess, onServerAltoAccessRevoked
 
 import { MATES_BETA_FEATURE } from "@synara/shared/betaFeatures";
 
-import { readAccountCredentials, withFreshAccessToken } from "../accountAuth";
-import { createServerAccountClient } from "../accountHttp";
 import { SERVER_DESKTOP_FLAVOR, isServerBetaFeatureEnabled } from "../betaFeatureGate";
 import { isServerGroupsEnabled } from "../projectAgent/groupsBetaGate";
+import {
+  currentProEntitlement,
+  onProEntitlementChange,
+  settledProEntitlement,
+} from "../proEntitlementRegistry";
 
 export const MATES_UNAVAILABLE_MESSAGE = "Mates aren't available on this host.";
 export const MATES_SUBSCRIPTION_REQUIRED_MESSAGE =
   "Mates require an active Synara Alto (Pro) subscription.";
 
-/** SynMate runs on Hubs, so it needs both its own gate and the Hubs gate. */
+/** Mates run on Hubs, so they need both their own gate and the Hubs gate. */
 export const isServerMatesEnabled = (): boolean =>
   isServerBetaFeatureEnabled(MATES_BETA_FEATURE) && isServerGroupsEnabled();
 
 /**
- * The flavors where SynMate is free. Everything else, "unknown" included, requires Alto: a host
- * opts out only by naming one of these (the dev runner and the scenario harness use the Dev
- * flavor), never by leaving the flavor unset.
+ * The flavors where Mates and chat recaps are free. Everything else, "unknown" included, requires
+ * Alto: a host opts out only by naming one of these (the dev runner and the scenario harness use
+ * the Dev flavor), never by leaving the flavor unset.
  */
-const MATES_FREE_FLAVORS: ReadonlySet<string> = new Set(["beta", "canary", "development"]);
+const ALTO_FREE_FLAVORS: ReadonlySet<string> = new Set(["beta", "canary", "development"]);
 
 /** Whether this host enforces Synara Alto (Pro) server-side; fails closed for unknown hosts. */
-export const requiresServerMatesAlto = (): boolean =>
-  !MATES_FREE_FLAVORS.has(SERVER_DESKTOP_FLAVOR);
+export const requiresServerAlto = (): boolean => !ALTO_FREE_FLAVORS.has(SERVER_DESKTOP_FLAVOR);
 
-const GRANTED_CACHE_TTL_MS = 60_000;
-const DENIED_COALESCE_TTL_MS = 5_000;
-/**
- * How long a verified grant outlives an Account API that cannot answer (network down, timeout,
- * billing reported unavailable). A blip must not lock a paying user out, but an outage still
- * fails closed: once errors have lasted this long, the answer is no.
- */
-const UNVERIFIED_GRANT_GRACE_MS = 60_000;
-/** Bounds one whole check (token refresh plus the billing read) so callers never wait long. */
-const ALTO_CHECK_TIMEOUT_MS = 10_000;
-
-interface CachedAltoAccess {
-  readonly accountKey: string;
-  readonly granted: boolean;
-  readonly checkedAtMs: number;
-  /** How long this answer stands: a verified grant for longer than a denial or an unknown. */
-  readonly ttlMs: number;
-  /** When checks started failing while this account was granted; null after a real answer. */
-  readonly unknownSinceMs: number | null;
-}
-
-interface InflightAltoCheck {
-  readonly accountKey: string;
-  readonly epoch: number;
-  promise: Promise<boolean>;
-}
-
-const altoCacheByDir = new Map<string, CachedAltoAccess>();
-const inflightByDir = new Map<string, InflightAltoCheck>();
-/**
- * Bumped by every fresh grant and every sign-out. A check started under an older epoch was
- * overtaken by newer knowledge: it neither writes its result nor removes a newer check.
- */
-const epochByDir = new Map<string, number>();
-const epochOf = (credentialDir: string) => epochByDir.get(credentialDir) ?? 0;
-const nextEpoch = (credentialDir: string) => {
-  epochByDir.set(credentialDir, epochOf(credentialDir) + 1);
-};
-
-type AltoAccessRevokedListener = (credentialDir: string) => void;
-const revokedListeners = new Set<AltoAccessRevokedListener>();
+/** How long a check waits for a billing read already in flight before answering. */
+const ALTO_SETTLE_TIMEOUT_MS = 10_000;
 
 /**
- * Calls `listener` whenever this host learns that Alto access for a credential directory is
- * gone: sign-out, account deletion, or a billing read or check that finds no grant. Open Mates
- * streams use it to end. Returns the unsubscribe.
+ * Whether this host holds Alto right now, as the shared Pro monitor decides. Waits (bounded) for
+ * a billing read already in flight, so a status the app just read (a checkout, a cancellation)
+ * reaches the very next request; never starts a read itself, so a check costs the Account API
+ * nothing. With no monitor registered (a test layer, a CLI command) the answer is no.
  */
-export function onServerAltoAccessRevoked(listener: AltoAccessRevokedListener): () => void {
-  revokedListeners.add(listener);
-  return () => {
-    revokedListeners.delete(listener);
-  };
-}
-
-const notifyRevoked = (credentialDir: string) => {
-  for (const listener of revokedListeners) {
-    try {
-      listener(credentialDir);
-    } catch {
-      // A listener's failure must not stop the others or the caller.
-    }
-  }
-};
-
-/** Billing is per organization: a token is scoped to one, so the cache is too. */
-const accountKeyOf = (input: {
-  readonly accountUrl: string;
-  readonly organizationId?: string | undefined;
-  readonly userId?: string | undefined;
-}) => `${input.accountUrl}::${input.organizationId ?? "unknown"}::${input.userId ?? "unknown"}`;
-
-/** Records a fresh billing result from AccountSession so checkout unlocks SynMate immediately. */
-export function noteServerAltoAccess(
-  credentialDir: string,
-  input: {
-    readonly accountUrl: string;
-    readonly organizationId?: string;
-    readonly userId?: string;
-    readonly granted: boolean;
-  },
-): void {
-  nextEpoch(credentialDir);
-  altoCacheByDir.set(credentialDir, {
-    accountKey: accountKeyOf(input),
-    granted: input.granted,
-    checkedAtMs: Date.now(),
-    ttlMs: input.granted ? GRANTED_CACHE_TTL_MS : DENIED_COALESCE_TTL_MS,
-    unknownSinceMs: null,
-  });
-  if (!input.granted) notifyRevoked(credentialDir);
-}
-
-/** Clears cached Alto access immediately on sign-out or account deletion. */
-export function clearServerAltoAccess(credentialDir: string): void {
-  nextEpoch(credentialDir);
-  altoCacheByDir.delete(credentialDir);
-  inflightByDir.delete(credentialDir);
-  notifyRevoked(credentialDir);
-}
-
-const freshCached = (credentialDir: string, accountKey: string, nowMs: number) => {
-  const cached = altoCacheByDir.get(credentialDir);
-  if (!cached || cached.accountKey !== accountKey) return null;
-  return nowMs - cached.checkedAtMs < cached.ttlMs ? cached.granted : null;
-};
-
-/**
- * The Account API could not answer. A grant it verified stays for a short grace, re-asked on the
- * denial cadence; with no grant, or once the grace is spent, the answer is no and open streams
- * end. Returns the answer to give.
- */
-const answerWithoutVerdict = (credentialDir: string, accountKey: string): boolean => {
-  const nowMs = Date.now();
-  const previous = altoCacheByDir.get(credentialDir);
-  const wasGranted = previous?.accountKey === accountKey && previous.granted;
-  const unknownSinceMs = wasGranted ? (previous.unknownSinceMs ?? nowMs) : null;
-  const granted = unknownSinceMs !== null && nowMs - unknownSinceMs < UNVERIFIED_GRANT_GRACE_MS;
-  altoCacheByDir.set(credentialDir, {
-    accountKey,
-    granted,
-    checkedAtMs: nowMs,
-    ttlMs: DENIED_COALESCE_TTL_MS,
-    unknownSinceMs: granted ? unknownSinceMs : null,
-  });
-  if (!granted) notifyRevoked(credentialDir);
-  return granted;
-};
-
-const withCheckTimeout = <A>(promise: Promise<A>): Promise<A> => {
+export async function checkServerAltoAccess(): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  return Promise.race([
-    promise,
-    new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error("Alto check timed out")), ALTO_CHECK_TIMEOUT_MS);
+  await Promise.race([
+    settledProEntitlement(),
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, ALTO_SETTLE_TIMEOUT_MS);
+      timer.unref?.();
     }),
-  ]).finally(() => clearTimeout(timer));
-};
+  ]);
+  clearTimeout(timer);
+  return currentProEntitlement().pro;
+}
 
 /**
- * Verifies active Synara Alto (Pro) access for `credentialDir` against the Account API.
- * Strictly in-memory cache; always fails closed when signed out, billing is unavailable,
- * or the API refuses/errors.
+ * Calls `listener` whenever the shared Pro decision changes and is locked: sign-out, a billing
+ * read that finds no subscription, or a confirmation past its paid period and grace. Open Mates
+ * and chat recap streams use it to end. Returns the unsubscribe.
  */
-export async function checkServerMatesAltoAccess(credentialDir: string): Promise<boolean> {
-  if (!requiresServerMatesAlto()) return true;
-  let credentials: Awaited<ReturnType<typeof readAccountCredentials>>;
-  try {
-    credentials = await readAccountCredentials(credentialDir);
-  } catch {
-    // The credentials could not be read, which is not the same as signed out.
-    const previous = altoCacheByDir.get(credentialDir);
-    return previous ? answerWithoutVerdict(credentialDir, previous.accountKey) : false;
-  }
-  if (!credentials) {
-    altoCacheByDir.delete(credentialDir);
-    notifyRevoked(credentialDir);
-    return false;
-  }
-  const key = accountKeyOf(credentials);
-  const cached = freshCached(credentialDir, key, Date.now());
-  if (cached !== null) return cached;
-  const epoch = epochOf(credentialDir);
-  const existing = inflightByDir.get(credentialDir);
-  if (existing && existing.accountKey === key && existing.epoch === epoch) return existing.promise;
-  const check: InflightAltoCheck = { accountKey: key, epoch, promise: Promise.resolve(false) };
-  inflightByDir.set(credentialDir, check);
-  check.promise = (async () => {
-    // true or false is the Account API's verdict; null means it could not give one.
-    let verdict: boolean | null = null;
-    try {
-      const client = createServerAccountClient(credentials.accountUrl);
-      const status = await withCheckTimeout(
-        withFreshAccessToken({ baseDir: credentialDir, client, credentials }, (token) =>
-          client.billingStatus(token),
-        ),
-      );
-      if (status.available === true) verdict = status.access === "granted";
-    } catch {
-      verdict = null;
-    }
-    if (epochOf(credentialDir) !== epoch) {
-      // A grant or sign-out landed while this check ran: answer from what is known now.
-      return freshCached(credentialDir, key, Date.now()) ?? false;
-    }
-    if (verdict === null) return answerWithoutVerdict(credentialDir, key);
-    altoCacheByDir.set(credentialDir, {
-      accountKey: key,
-      granted: verdict,
-      checkedAtMs: Date.now(),
-      ttlMs: verdict ? GRANTED_CACHE_TTL_MS : DENIED_COALESCE_TTL_MS,
-      unknownSinceMs: null,
-    });
-    if (!verdict) notifyRevoked(credentialDir);
-    return verdict;
-  })().finally(() => {
-    if (inflightByDir.get(credentialDir) === check) inflightByDir.delete(credentialDir);
+export function onServerAltoAccessRevoked(listener: () => void): () => void {
+  return onProEntitlementChange(() => {
+    if (!currentProEntitlement().pro) listener();
   });
-  return check.promise;
 }

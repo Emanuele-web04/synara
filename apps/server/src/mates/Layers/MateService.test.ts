@@ -22,7 +22,6 @@ import { Deferred, Effect, Fiber, Layer, Option, Schema, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { beforeEach, vi } from "vitest";
 
-import { accountStateDirectory } from "../../accountAuth.ts";
 import { ServerConfig } from "../../config.ts";
 import { GitCore } from "../../git/Services/GitCore.ts";
 import { OrchestrationEngineService } from "../../orchestration/Services/OrchestrationEngine.ts";
@@ -39,7 +38,6 @@ import { ProjectAgentService } from "../../projectAgent/Services/ProjectAgentSer
 import { ProviderHealth } from "../../provider/Services/ProviderHealth.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { MateService, type MateServiceShape } from "../Services/MateService.ts";
-import { clearServerAltoAccess } from "../matesGate.ts";
 import { MateServiceLive } from "./MateService.ts";
 
 /**
@@ -53,13 +51,22 @@ const gate = vi.hoisted(() => ({
   checks: 0,
   /** While set, every entitlement check waits for it, as a slow Account API would. */
   hold: null as Promise<void> | null,
+  /** Listeners for a lost grant; `revoke()` tells them all, as a sign-out would. */
+  listeners: new Set<() => void>(),
+  revoke() {
+    for (const listener of [...this.listeners]) listener();
+  },
 }));
 vi.mock("../matesGate.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../matesGate.ts")>();
   return {
     ...actual,
-    requiresServerMatesAlto: () => gate.requiresAlto,
-    checkServerMatesAltoAccess: async () => {
+    requiresServerAlto: () => gate.requiresAlto,
+    onServerAltoAccessRevoked: (listener: () => void) => {
+      gate.listeners.add(listener);
+      return () => gate.listeners.delete(listener);
+    },
+    checkServerAltoAccess: async () => {
       if (!gate.requiresAlto) return true;
       gate.checks += 1;
       if (gate.hold) await gate.hold;
@@ -73,6 +80,7 @@ beforeEach(() => {
   gate.granted = true;
   gate.checks = 0;
   gate.hold = null;
+  gate.listeners.clear();
 });
 
 const now = "2026-11-05T10:00:00.000Z";
@@ -1495,8 +1503,6 @@ it.effect("an open SynMate stream ends with SUBSCRIPTION_REQUIRED once Alto acce
     gate.requiresAlto = true;
     gate.granted = true;
     const mates = yield* MateService;
-    const config = yield* ServerConfig;
-    const credentialDir = accountStateDirectory(config.baseDir, config.devUrl);
     const collect = () =>
       Effect.forkChild(
         mates.streamEvents().pipe(
@@ -1510,7 +1516,7 @@ it.effect("an open SynMate stream ends with SUBSCRIPTION_REQUIRED once Alto acce
     const signedOut = yield* collect();
     for (let spin = 0; spin < 1_000 && gate.checks === 0; spin += 1) yield* Effect.yieldNow;
     yield* Effect.yieldNow;
-    clearServerAltoAccess(credentialDir);
+    gate.revoke();
     assert.deepStrictEqual(yield* Fiber.join(signedOut), {
       ok: false,
       code: "subscription-required",
@@ -1530,7 +1536,7 @@ it.effect("an open SynMate stream ends with SUBSCRIPTION_REQUIRED once Alto acce
     gate.requiresAlto = false;
     const free = yield* collect();
     yield* Effect.yieldNow;
-    clearServerAltoAccess(credentialDir);
+    gate.revoke();
     yield* TestClock.adjust("10 minutes");
     yield* Effect.yieldNow;
     assert.isUndefined(free.pollUnsafe());

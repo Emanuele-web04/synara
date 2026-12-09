@@ -404,21 +404,24 @@ Reply sends the user's answer into that chat (`thread.turn.start`, through the n
 for another computer's chat). This computer's chats that wait on the user are pinned at the top,
 and those still working show as typing rows. The Inbox chat's header and Settings → Chats →
 "Chat recaps in the Inbox (Beta)" carry the Beta label; that setting turns the writing off.
-Like Mates, Stable requires a verified Synara Alto (Pro) subscription, with the same server-side
-check (`apps/server/src/mates/matesGate.ts`); Beta, Canary and Dev are free. Without it the
+Like Mates, Stable requires Synara Alto (Pro), through the same gate
+(`apps/server/src/mates/matesGate.ts`); Beta, Canary and Dev are free. Without it the
 server writes no recaps, refuses `inbox.recaps.*` with `SUBSCRIPTION_REQUIRED` and ends open
 recap streams; the web opens the Inbox page instead of the chat and hides the setting.
 
 Mates (`mates`, see [docs/mates.md](docs/mates.md)) run on the Hubs engine next to Hubs: a
 mate is a Hub that only the Mates page lists; the Hubs UI skips it. It is not Beta-only, but it
 has its own entitlement gate on the server (`apps/server/src/mates/matesGate.ts`): every host
-requires a verified Synara Alto (Pro) subscription, checked against the Account API and failing
-closed, except the Beta, Canary and Dev desktop flavors, where Mates are free. A host with no
+requires Synara Alto (Pro), except the Beta, Canary and Dev desktop flavors, where Mates are
+free. Alto is the shared Synara Pro decision the design canvas also reads
+(`apps/server/src/proEntitlement.ts`): a confirmed subscription stays through an Account API
+outage until its paid period ends plus a 72 h grace, a billing read that finds no subscription
+locks at the next request, and signing out locks at once. A host with no
 desktop flavor (the `npx` CLI, a headless server), Synara Remote and any other flavor require
 Alto. Without it the server refuses every `mates.*` RPC that starts or accepts work, the
 `mates.subscribe` stream and the mate gateway tools with `SUBSCRIPTION_REQUIRED`; stopping,
 cancelling and Not now keep working so running mates can always be stopped. The dev runner names
-the Dev flavor for its web-mode servers. Its tables (migration 145) are additive.
+the Dev flavor for its web-mode servers. Its tables (migrations 148–150) are additive.
 
 Diagnostics follow their separate [sender policy](#diagnostics).
 Inline visuals are available in Stable and Beta:

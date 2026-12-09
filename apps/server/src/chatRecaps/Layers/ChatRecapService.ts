@@ -6,8 +6,8 @@
 // Layer: Server domain service + reactor
 // Notes: CHAT_RECAPS_BETA_FEATURE is not Beta-only; a host where it is off listens to nothing,
 //        writes nothing and refuses every RPC. Like Mates, Stable requires Synara Alto (the same
-//        server-side check, apps/server/src/mates/matesGate.ts): without it no recap is written,
-//        every RPC is refused with `subscription-required` and open streams end. The `inboxChatRecapsEnabled` setting turns the writing off; reading
+//        gate, apps/server/src/mates/matesGate.ts, on the shared Pro decision): without it no
+//        recap is written, every RPC is refused with `subscription-required` and open streams end. The `inboxChatRecapsEnabled` setting turns the writing off; reading
 //        and marking stay available so the Inbox can still be read.
 
 import {
@@ -47,16 +47,14 @@ import {
 } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
-import { accountStateDirectory } from "../../accountAuth.ts";
 import { isServerBetaFeatureEnabled } from "../../betaFeatureGate.ts";
 import { resolveThreadWorkspaceCwd } from "../../checkpointing/Utils.ts";
 import { TextGeneration } from "../../git/Services/TextGeneration.ts";
 import { resolveTextGenerationInputForSelection } from "../../git/textGenerationSelection.ts";
-import { ServerConfig } from "../../config.ts";
 import {
-  checkServerMatesAltoAccess,
+  checkServerAltoAccess,
   onServerAltoAccessRevoked,
-  requiresServerMatesAlto,
+  requiresServerAlto,
 } from "../../mates/matesGate.ts";
 import { OrchestrationEngineService } from "../../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../../orchestration/Services/ProjectionSnapshotQuery.ts";
@@ -526,21 +524,13 @@ export const makeChatRecapService = (options?: {
 export const ChatRecapServiceLive = Layer.effect(
   ChatRecapService,
   Effect.gen(function* () {
-    const serverConfig = yield* ServerConfig;
-    const credentialDir = accountStateDirectory(serverConfig.baseDir, serverConfig.devUrl);
-    // Alto on Stable, free on Beta, Canary and Dev: the same check and flavors as Mates.
+    // Alto on Stable, free on Beta, Canary and Dev: the same gate and flavors as Mates.
     const service = yield* makeChatRecapService({
       hasAccess: Effect.suspend(() =>
-        requiresServerMatesAlto()
-          ? Effect.promise(() => checkServerMatesAltoAccess(credentialDir))
-          : Effect.succeed(true),
+        requiresServerAlto() ? Effect.promise(checkServerAltoAccess) : Effect.succeed(true),
       ),
       onAccessRevoked: (listener) =>
-        requiresServerMatesAlto()
-          ? onServerAltoAccessRevoked((dir) => {
-              if (dir === credentialDir) listener();
-            })
-          : () => undefined,
+        requiresServerAlto() ? onServerAltoAccessRevoked(listener) : () => undefined,
     });
     if (isServerBetaFeatureEnabled(CHAT_RECAPS_BETA_FEATURE)) {
       const orchestrationEngine = yield* OrchestrationEngineService;
