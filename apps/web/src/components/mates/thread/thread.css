@@ -1665,37 +1665,37 @@
   overflow-wrap: anywhere;
 }
 
-/* Emoji on a message: small chips tucked under the bubble's corner. */
+/* Emoji on a message: dark round badges with a hairline edge, pinned over the bubble's lower
+   corner. A fixed circle (sized in em, so it follows the UI font size): the emoji stays
+   centred and never turns a capsule. */
 .hb .reactions {
   display: flex;
-  gap: 3px;
-  margin-top: -6px;
+  gap: 2px;
+  margin-top: -8px;
   padding: 0 10px;
   position: relative;
   z-index: 1;
 }
 .hb .reaction {
   display: inline-flex;
+  flex: none;
   align-items: center;
   justify-content: center;
-  min-width: 24px;
-  height: 22px;
-  padding: 0 5px;
+  width: 1.85em;
+  height: 1.85em;
+  padding: 0;
   box-sizing: border-box;
-  border-radius: var(--hb-pill);
+  border-radius: 50%;
+  overflow: hidden;
   background: var(--background);
-  box-shadow:
-    0 0 0 1.5px var(--background),
-    inset 0 0 0 1px var(--hb-border);
+  box-shadow: inset 0 0 0 1px var(--hb-border);
   font-size: var(--app-font-size-ui);
   line-height: 1;
   animation: hb-pop 320ms var(--hb-ease-out) both;
 }
-/* The user's own emoji: a stronger edge, and a tap takes it back. */
+/* The user's own emoji: the same hairline, a shade stronger, and a tap takes it back. */
 .hb .reaction--yours {
-  box-shadow:
-    0 0 0 1.5px var(--background),
-    inset 0 0 0 1.5px var(--hb-chosen-border);
+  box-shadow: inset 0 0 0 1px var(--hb-border-strong);
   border: 0;
   color: inherit;
   font-family: inherit;
