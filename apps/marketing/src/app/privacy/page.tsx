@@ -178,11 +178,13 @@ export default function PrivacyPage() {
             Synara Beta is retired and no longer receives updates. It sent crash, error,
             release-health and daily usage diagnostics automatically, using fixed categories,
             numeric source positions and bounded counters, without prompts, replies, file contents,
-            credentials, error prose, function/file names, log excerpts or raw crash memory.
-            Diagnostics that installed Beta apps still upload are acknowledged and discarded without
-            being stored. Diagnostics previously collected from Beta are retained under the
-            diagnostic retention described above. Stable does not send release diagnostics; only
-            Synara Remote does, under its sharing switch. Older installed clients used broader
+            credentials, error prose, function/file names, log excerpts or raw crash memory. After
+            the updated diagnostics receiver is deployed, it acknowledges and discards further
+            release diagnostics from installed Beta apps. Previously collected diagnostics follow
+            the retention described above. Installed Beta apps also have a separate product
+            analytics setting. To turn that sharing off, open Settings → Privacy and turn off
+            <strong> Share product analytics</strong>. Stable does not send release diagnostics;
+            only Synara Remote does, under its sharing switch. Older installed clients used broader
             diagnostics; legacy text is stripped at ingestion and raw dump routes are retired.
             Historical storage cleanup requires a separate operator action; this policy does not
             claim previously received data has already been deleted. See the{" "}

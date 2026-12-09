@@ -1,10 +1,11 @@
 # Remote diagnostics
 
-Synara Remote is the only app that sends release diagnostics. Synara Beta is
-retired: installed Beta apps may keep uploading, and the Worker answers those
-Beta-flavor batches with `200` and discards them. Diagnostics already collected
-from Beta are retained under the existing policy and stay readable in the
-dashboard.
+Synara Remote is the only supported app that sends release diagnostics. Installed
+Synara Beta apps may keep uploading. Once the updated Worker is deployed, it
+answers those Beta-flavor batches with `200` and discards them. Diagnostics already
+collected from Beta follow the existing retention policy and stay readable in the
+dashboard. Product analytics and reliability reporting use their own consent
+and ingestion paths.
 
 Remote diagnostics and the retained Beta history use the same content-exclusion
 boundary. No automatic telemetry
@@ -69,8 +70,8 @@ and flush cleanup also remove only regular files matching this queue's interrupt
 are preserved.
 
 The Cloudflare Worker independently applies the same technical boundary to
-Remote, old clients and handcrafted requests, and discards every Beta-flavor event
-without storing it. D1 stores only reconstructed
+Remote, old clients and handcrafted requests. The updated Worker discards
+Beta-flavor release diagnostics without storing them. D1 stores only reconstructed
 fields. Dashboard reads sanitize historical error text and keys while storage
 cleanup is pending. Historical categorical metadata and release versions are
 normalized before facets, grouping and limits, with issue detail using the same
@@ -204,8 +205,9 @@ connection network and route. Ship updated iPhone/iPad clients after
 that Worker. An older receiver rejects the new mobile connection failure values
 and the host reliability codes the retired Desktop Beta sent. See
 [analytics deployment order](../apps/analytics/README.md#deployment). `/v1/crash` remains
-retired with HTTP 410 in every flavor. `/v1/events` stores Remote
-diagnostics, which follow the sharing switch; Beta-flavor batches get `200` and are discarded.
+retired with HTTP 410 in every flavor. After the receiver update, `/v1/events`
+stores Remote diagnostics, which follow the sharing switch, and acknowledges
+without storing Beta-flavor batches.
 
 ### Synara Remote
 
