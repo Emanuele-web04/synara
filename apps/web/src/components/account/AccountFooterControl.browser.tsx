@@ -126,8 +126,12 @@ describe("account public-profile entry", () => {
 });
 
 describe("account menu plan row", () => {
-  it("offers Upgrade to Alto in place of Usage on the Free plan", async () => {
-    fixture.billing = Promise.resolve(billingStatus({ access: "none", canCheckout: true }));
+  it.each([
+    { name: "with Alto on offer", canCheckout: true },
+    // A lapsed subscription or an empty catalog still lands on the plan section.
+    { name: "with no plan on offer", canCheckout: false },
+  ])("offers Upgrade to Alto in place of Usage on the Free plan $name", async ({ canCheckout }) => {
+    fixture.billing = Promise.resolve(billingStatus({ access: "none", canCheckout }));
     await openAccountMenu();
 
     await page.getByRole("menuitem", { name: "Upgrade to Alto", exact: true }).click();
@@ -144,10 +148,6 @@ describe("account menu plan row", () => {
     {
       name: "an Alto subscriber",
       billing: () => Promise.resolve(billingStatus({ access: "granted", canCheckout: false })),
-    },
-    {
-      name: "a Free plan with no plan on offer",
-      billing: () => Promise.resolve(billingStatus({ access: "none", canCheckout: false })),
     },
     { name: "a plan still loading", billing: () => null },
     { name: "a plan that failed to load", billing: () => Promise.reject(new Error("offline")) },

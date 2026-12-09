@@ -61,11 +61,10 @@ function SignedInFooter() {
   const me = account.me;
   if (!me) return null;
 
-  // Only a known Free plan with Alto on offer swaps Usage for the upgrade; an unknown
-  // plan (loading, failed, no billing in this build) keeps Usage so nothing flickers.
-  // Settings shows the plan only outside workspace frames, so the row matches that.
-  const offerAlto =
-    plan !== null && !plan.granted && plan.canCheckout && readWorkspaceFrame() === undefined;
+  // Only a known non-Alto plan swaps Usage for the upgrade; an unknown plan (loading,
+  // failed, no billing in this build) keeps Usage so nothing flickers. Settings shows
+  // the plan only outside workspace frames, so the row matches that.
+  const offerAlto = plan !== null && !plan.granted && readWorkspaceFrame() === undefined;
 
   const profile = me.profile ?? null;
   const publicUrl = profileShareUrl(profile, me.publicProfileAvailable);

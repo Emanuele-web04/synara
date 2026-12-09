@@ -82,15 +82,11 @@ export function useOpenSynaraPlan() {
 }
 
 /**
- * The signed-in account's Synara plan for Settings › Profile and the account menu. Null
- * until the plan is known — and in builds without billing, where it is never asked for —
- * so neither surface flashes a guess. `canCheckout` is whether a plan is on offer now.
+ * The signed-in account's Synara plan for Settings › Profile. Null until the plan is
+ * known — and in builds without billing, where it is never asked for — so the profile
+ * never flashes a guess.
  */
-export function useSynaraPlan(): {
-  readonly granted: boolean;
-  readonly canCheckout: boolean;
-  readonly open: () => void;
-} | null {
+export function useSynaraPlan(): { readonly granted: boolean; readonly open: () => void } | null {
   const { status } = useAccount();
   const signedIn = status?.state === "signed-in";
   const query = useQuery({
@@ -99,11 +95,7 @@ export function useSynaraPlan(): {
   });
   const open = useOpenSynaraPlan();
   if (!ACCOUNT_BILLING_ENABLED || !signedIn || query.data?.available !== true) return null;
-  return {
-    granted: query.data.access === "granted",
-    canCheckout: query.data.canCheckout,
-    open,
-  };
+  return { granted: query.data.access === "granted", open };
 }
 
 export function BillingSettingsPanel() {
