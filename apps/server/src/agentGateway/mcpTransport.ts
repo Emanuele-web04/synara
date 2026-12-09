@@ -108,6 +108,9 @@ export function makeAgentGatewayMcpTransport(input: {
   readonly requireThreadShell: (
     threadId: string,
   ) => Effect.Effect<OrchestrationThreadShell, unknown>;
+  readonly resolveCatalogCapabilities?: (
+    context: Omit<ToolContext, "jsonRpcRequestId">,
+  ) => Effect.Effect<ReadonlySet<AgentGatewayCapability>>;
   // Lets the gateway surface a capability denial to the user (e.g. as a thread
   // activity). Must not fail; the denial response is returned regardless.
   // Fires only for tool-call denials — never for authority 401s, which carry
@@ -150,15 +153,21 @@ export function makeAgentGatewayMcpTransport(input: {
     };
   // Both discovery methods honor caller visibility and current host entitlements.
   const listableDefinitions = (context: Omit<ToolContext, "jsonRpcRequestId">) =>
-    Effect.filter(
-      filterToolsByCapability(input.tools, context.callerCapabilities).filter(
-        (tool) => tool.discoveryOnly !== true && tool.unavailable?.() == null,
-      ),
-      (tool) =>
-        tool.advertisedTo
-          ? tool.advertisedTo(context).pipe(Effect.orElseSucceed(() => false))
-          : Effect.succeed(true),
-    ).pipe(Effect.map((tools) => tools.map(servedDefinition)));
+    Effect.gen(function* () {
+      const capabilities = yield* (
+        input.resolveCatalogCapabilities?.(context) ?? Effect.succeed(context.callerCapabilities)
+      );
+      const tools = yield* Effect.filter(
+        filterToolsByCapability(input.tools, capabilities).filter(
+          (tool) => tool.discoveryOnly !== true && tool.unavailable?.() == null,
+        ),
+        (tool) =>
+          tool.advertisedTo
+            ? tool.advertisedTo(context).pipe(Effect.orElseSucceed(() => false))
+            : Effect.succeed(true),
+      );
+      return tools.map(servedDefinition);
+    });
   const findTools = Effect.fnUntraced(function* (
     args: Record<string, unknown>,
     context: Omit<ToolContext, "jsonRpcRequestId">,

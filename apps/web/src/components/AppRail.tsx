@@ -115,6 +115,7 @@ const RAIL_SINGLE_GLYPHS: Record<SingleGlyphRailItemId, AppRailGlyphs> = {
 /** Central glyphs matching the Codex rail for the remaining fixed rail items. */
 const RAIL_ITEM_GLYPH_NAMES: Record<Exclude<RailItemId, SingleGlyphRailItemId>, string> = {
   kanban: "columns-3-wide",
+  mind: "brain",
   settings: "settings-gear-4",
 };
 
@@ -178,6 +179,7 @@ export const APP_RAIL_LABEL_KEYS = {
   tasks: "chat:tasks",
   pullRequests: "workspace:codeReview",
   automations: "automation:detail_breadcrumb",
+  mind: "common:mind",
   studio: "common:hubs",
   mates: "mates:railLabel",
   settings: "workspace:toast_settings",

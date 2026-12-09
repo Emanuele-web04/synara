@@ -158,3 +158,15 @@ it("adds Computer guidance only for an explicitly enabled scoped session across 
     );
   }
 });
+
+it("gives recall guidance for sessions that offer memory tools", () => {
+  const gatewayPolicy = renderSynaraHarnessPolicy({ gatewayControlAvailable: true });
+  assert.include(gatewayPolicy, "When synara_recall_memories is available");
+
+  const policy = renderSynaraHarnessPolicy({ gatewayControlAvailable: false });
+
+  // The synara memory tools do not exist there; advertising them would send
+  // the agent hunting for tools it can never call.
+  assert.notInclude(policy, "synara_recall_memories");
+  assert.notInclude(policy, "synara_remember");
+});

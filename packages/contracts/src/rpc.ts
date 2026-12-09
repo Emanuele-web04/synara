@@ -528,6 +528,25 @@ import {
   HostsUpdateInput,
   WS_METHODS,
 } from "./ws";
+import {
+  MindAffirmInput,
+  MindForgetInput,
+  MindHistoryInput,
+  MindHistoryResult,
+  MindListInput,
+  MindListResult,
+  MindMemory,
+  MindProfile,
+  MindProfileGetInput,
+  MindProfileGetResult,
+  MindProfileSetInput,
+  MindProjectSettings,
+  MindProjectSettingsGetInput,
+  MindSearchInput,
+  MindSearchResult,
+  MindSetPinnedInput,
+  MindUpdateInput,
+} from "./mind";
 import { LinkDeviceApproveRequest } from "./hostAuth";
 import { EndHostSessionInput, ListHostSessionsResponse } from "./hostSessions";
 import {
@@ -2390,6 +2409,24 @@ export const WsTodoDeleteRpc = Rpc.make(WS_METHODS.todoDelete, {
   error: WsRpcError,
 });
 
+export const WsMindListRpc = Rpc.make(WS_METHODS.mindList, {
+  payload: MindListInput,
+  success: MindListResult,
+  error: WsRpcError,
+});
+
+export const WsMindSearchRpc = Rpc.make(WS_METHODS.mindSearch, {
+  payload: MindSearchInput,
+  success: MindSearchResult,
+  error: WsRpcError,
+});
+
+export const WsMindForgetRpc = Rpc.make(WS_METHODS.mindForget, {
+  payload: MindForgetInput,
+  success: Schema.Void,
+  error: WsRpcError,
+});
+
 export const WsSecretRequestAnswerRpc = Rpc.make(WS_METHODS.secretRequestAnswer, {
   payload: SecretRequestAnswerInput,
   success: Schema.Void,
@@ -2599,6 +2636,54 @@ export const WsSubscribeProjectAgentEventsRpc = Rpc.make(WS_METHODS.subscribePro
   success: ProjectAgentStreamEvent,
   error: WsRpcError,
   stream: true,
+});
+
+export const WsMindSetPinnedRpc = Rpc.make(WS_METHODS.mindSetPinned, {
+  payload: MindSetPinnedInput,
+  success: MindMemory,
+  error: WsRpcError,
+});
+
+export const WsMindAffirmRpc = Rpc.make(WS_METHODS.mindAffirm, {
+  payload: MindAffirmInput,
+  success: MindMemory,
+  error: WsRpcError,
+});
+
+export const WsMindUpdateRpc = Rpc.make(WS_METHODS.mindUpdate, {
+  payload: MindUpdateInput,
+  success: MindMemory,
+  error: WsRpcError,
+});
+
+export const WsMindHistoryRpc = Rpc.make(WS_METHODS.mindHistory, {
+  payload: MindHistoryInput,
+  success: MindHistoryResult,
+  error: WsRpcError,
+});
+
+export const WsMindProfileGetRpc = Rpc.make(WS_METHODS.mindProfileGet, {
+  payload: MindProfileGetInput,
+  success: MindProfileGetResult,
+  error: WsRpcError,
+});
+
+export const WsMindProfileSetRpc = Rpc.make(WS_METHODS.mindProfileSet, {
+  payload: MindProfileSetInput,
+  success: MindProfile,
+  error: WsRpcError,
+});
+
+export const WsMindProjectSettingsGetRpc = Rpc.make(WS_METHODS.mindProjectSettingsGet, {
+  payload: MindProjectSettingsGetInput,
+  success: MindProjectSettings,
+  error: WsRpcError,
+});
+
+export const WsMindProjectSettingsSetRpc = Rpc.make(WS_METHODS.mindProjectSettingsSet, {
+  payload: MindProjectSettings,
+  success: MindProjectSettings,
+  error: WsRpcError,
 });
 
 export const WsBootstrapRpcGroup = RpcGroup.make(WsBootstrapNegotiateRpc);
@@ -3108,6 +3193,21 @@ const wsApplicationRpcGroup = RpcGroup.make(
   WsTodoDeleteRpc,
   WsSecretRequestAnswerRpc,
   WsSubscribeTodoEventsRpc,
+);
+
+// Keep Mind declarations bounded using the existing satellite-group pattern.
+export const WsMindRpcGroup = RpcGroup.make(
+  WsMindListRpc,
+  WsMindSearchRpc,
+  WsMindForgetRpc,
+  WsMindSetPinnedRpc,
+  WsMindAffirmRpc,
+  WsMindUpdateRpc,
+  WsMindHistoryRpc,
+  WsMindProfileGetRpc,
+  WsMindProfileSetRpc,
+  WsMindProjectSettingsGetRpc,
+  WsMindProjectSettingsSetRpc,
 );
 
 export const WsFeatureRpcGroup: RpcGroup.RpcGroup<WsFeatureRpc> =

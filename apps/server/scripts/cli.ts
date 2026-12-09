@@ -212,7 +212,12 @@ const stageDistributionPackage = Effect.fn("stageDistributionPackage")(function*
   const stagedPackageDir = yield* fs.makeTempDirectoryScoped({
     prefix: "synara-cli-publish-",
   });
-  yield* fs.copy(path.join(serverDir, "dist"), path.join(stagedPackageDir, "dist"));
+  const stagedDistDir = path.join(stagedPackageDir, "dist");
+  yield* fs.copy(path.join(serverDir, "dist"), stagedDistDir);
+  // Both package formats include dist. Stage the current notices even when the build was cached.
+  for (const notice of ["LICENSE", "ATTRIBUTION.md"]) {
+    yield* fs.copyFile(path.join(repoRoot, notice), path.join(stagedDistDir, notice));
+  }
   for (const binTarget of Object.values(pkg.bin)) {
     if (typeof binTarget !== "string" || !binTarget.startsWith("dist/")) {
       return yield* new CliError({

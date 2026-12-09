@@ -144,6 +144,9 @@ function makeTransport(input: {
   /** Computer family names threaded to the transport (absent from tools). */
   readonly computerToolNames?: ReadonlyArray<string>;
   readonly onCapabilityDenied?: (denial: McpTransportTestDenial) => Effect.Effect<void>;
+  readonly resolveCatalogCapabilities?: NonNullable<
+    Parameters<typeof makeAgentGatewayMcpTransport>[0]["resolveCatalogCapabilities"]
+  >;
   readonly provider?: ProviderKind;
 }) {
   const threads = new Map(input.threads.map((thread) => [String(thread.id), thread]));
@@ -235,6 +238,9 @@ function makeTransport(input: {
       return thread ? Effect.succeed(thread) : Effect.fail(new Error("missing thread"));
     },
     ...(input.onCapabilityDenied ? { onCapabilityDenied: input.onCapabilityDenied } : {}),
+    ...(input.resolveCatalogCapabilities
+      ? { resolveCatalogCapabilities: input.resolveCatalogCapabilities }
+      : {}),
     ...(input.computerToolNames
       ? {
           isComputerToolName: (toolName: string) => input.computerToolNames!.includes(toolName),
@@ -1131,6 +1137,49 @@ describe("makeAgentGatewayMcpTransport find-and-call fallback", () => {
         toolCallBody(FIND_TOOLS_TOOL_NAME, { query: "computer_click" }),
       );
       assert.isTrue(textOf(hidden).isError);
+    }),
+  );
+
+  it.effect("uses current project settings for both catalog discovery routes", () =>
+    Effect.gen(function* () {
+      let enabled = false;
+      const name = "synara_recall_memories";
+      const transport = makeTransport({
+        threads: [makeThread("thread-project-settings")],
+        tools: [
+          {
+            definition: { name, description: "Recall memory", inputSchema: { type: "object" } },
+            requiredCapability: "memory:use",
+            handler: () => Effect.succeed({ content: [] }),
+          },
+        ],
+        resolveCatalogCapabilities: ({ callerCapabilities }) =>
+          Effect.sync(() => {
+            const capabilities = new Set(callerCapabilities);
+            if (!enabled) capabilities.delete("memory:use");
+            return capabilities;
+          }),
+      });
+      const find = toolCallBody(FIND_TOOLS_TOOL_NAME);
+      assert.deepEqual(listedTools((yield* post(transport, "token-1", listBody)).body), []);
+      assert.deepEqual(
+        JSON.parse(textOf(yield* post(transport, "token-1", find)).content[0]!.text),
+        {
+          names: [],
+        },
+      );
+
+      enabled = true;
+      assert.deepEqual(
+        listedTools((yield* post(transport, "token-1", listBody)).body).map((tool) => tool.name),
+        [name],
+      );
+      assert.deepEqual(
+        JSON.parse(textOf(yield* post(transport, "token-1", find)).content[0]!.text),
+        {
+          names: [name],
+        },
+      );
     }),
   );
 

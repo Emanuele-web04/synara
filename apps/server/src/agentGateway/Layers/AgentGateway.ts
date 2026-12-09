@@ -57,6 +57,7 @@ import { Effect, Layer, Option, Queue, Stream } from "effect";
 import { GitCore } from "../../git/Services/GitCore.ts";
 import { GitManager } from "../../git/Services/GitManager.ts";
 import { ServerConfig } from "../../config.ts";
+import { MindService } from "../../mind/Services/MindService.ts";
 import { COMMAND_PRODUCED_NO_EVENTS } from "../../orchestration/Errors.ts";
 import { OrchestrationEngineService } from "../../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../../orchestration/Services/ProjectionSnapshotQuery.ts";
@@ -119,6 +120,7 @@ import { cloneDelegatedAttachments } from "../delegatedAttachments";
 import { LOCAL_LOOPBACK_ATTACHMENT_PRINCIPAL } from "../../managedAttachmentPrincipal";
 
 import { makeAgentGatewayAutomationTools } from "../automationTools.ts";
+import { makeAgentGatewayMemoryTools } from "../memoryTools.ts";
 import { makeConnectorTools } from "../connectorTools.ts";
 import { McpConnectors } from "../../mcpConnectors/Services/McpConnectors.ts";
 import { makeAgentGatewayBrowserTools } from "../browserTools.ts";
@@ -212,9 +214,10 @@ export const makeAgentGateway = Effect.gen(function* () {
   const automationService = yield* AutomationService;
   const mcpConnectors = Option.getOrUndefined(yield* Effect.serviceOption(McpConnectors));
   const projectAgentService = yield* ProjectAgentService;
-  // Mates (Beta): optional so gateway tests and Stable builds run without it.
+  // Mates is optional in isolated gateway service graphs.
   const mateService = Option.getOrUndefined(yield* Effect.serviceOption(MateService));
   const matesOn = () => mateService !== undefined && isServerMatesEnabled();
+  const mindService = yield* MindService;
   const todoService = yield* TodoService;
   const git = yield* GitCore;
   const gitManager = yield* GitManager;
@@ -1360,6 +1363,7 @@ export const makeAgentGateway = Effect.gen(function* () {
         }) ?? null
       );
     }).pipe(Effect.orElseSucceed(() => null));
+  const memoryTools = makeAgentGatewayMemoryTools({ mindService, requireThreadShell });
   const browserTools = makeAgentGatewayBrowserTools(browserAutomationHost, {
     resolveWorkspaceRoot,
   });
@@ -1961,6 +1965,7 @@ export const makeAgentGateway = Effect.gen(function* () {
       setThreadGoal,
       ...secretTools,
       ...automationTools,
+      ...memoryTools,
       ...connectorTools,
       ...browserTools,
       ...kanbanTools,
@@ -2033,6 +2038,24 @@ export const makeAgentGateway = Effect.gen(function* () {
             })
           : tools,
       onCapabilityDenied: surfaceCapabilityDenial,
+      resolveCatalogCapabilities: (context) => {
+        if (!context.callerCapabilities.has("memory:use")) {
+          return Effect.succeed(context.callerCapabilities);
+        }
+        return requireThreadShell(context.callerThreadId).pipe(
+          Effect.flatMap(({ projectId }) => mindService.projectSettingsGet({ projectId })),
+          Effect.match({
+            onSuccess: (settings) => settings.enabled,
+            onFailure: () => false,
+          }),
+          Effect.map((enabled) => {
+            if (enabled) return context.callerCapabilities;
+            const capabilities = new Set(context.callerCapabilities);
+            capabilities.delete("memory:use");
+            return capabilities;
+          }),
+        );
+      },
       // Namespace-insensitive: a session that never saw the catalog reaches
       // for prefixed spellings (synara_computer_click,
       // mcp__synara__computer_click). Those must deny with the card, never die

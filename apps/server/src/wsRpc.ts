@@ -59,6 +59,8 @@ import {
   WS_FEATURE_PATH,
   WS_NEGOTIATE_HTTP_PATH,
   WS_METHODS,
+  MIND_RPC_FAILURE_MESSAGES,
+  type MindWsMethod,
   WsBootstrapRpcGroup,
   WsCompatibilityError,
   WsComputerRpcGroup,
@@ -67,6 +69,7 @@ import {
   WsInboxRecapsRpcGroup,
   WsFeatureRpcGroup,
   WsProjectAgentRpcGroup,
+  WsMindRpcGroup,
   WsRpcError,
   PullRequestsUnavailableError,
   type DeviceEvent,
@@ -143,6 +146,7 @@ import {
 } from "./projectAgent/libraryGit";
 import { ProjectAgentRepository } from "./persistence/Services/ProjectAgentRepository";
 import { authErrorResponse, makeEffectAuthRequest } from "./auth/effectHttp";
+import { MindService } from "./mind/Services/MindService";
 import {
   decideWithBillingPolicy,
   isTrustedLocalServerToken,
@@ -362,15 +366,16 @@ const THREAD_DETAIL_SNAPSHOT_BOOTSTRAP_TIMEOUT_MS = 5_000;
 const THREAD_DETAIL_SNAPSHOT_BOOTSTRAP_INITIAL_POLL_MS = 100;
 const THREAD_DETAIL_SNAPSHOT_BOOTSTRAP_MAX_POLL_MS = 1_000;
 
-// Optional device, computer, and project-agent link groups are served on the
-// same socket: one connection, one admission middleware, one exhaustive
-// handler map.
-const AdmittedWsFeatureRpcGroup = WsFeatureRpcGroup.merge(WsDeviceRpcGroup)
+// All groups share one socket and admission middleware. Mind has its own
+// handler layer to bound type inference in the main group.
+const AdmittedWsCoreRpcGroup = WsFeatureRpcGroup.merge(WsDeviceRpcGroup)
   .merge(WsComputerRpcGroup)
   .merge(WsProjectAgentRpcGroup)
   .merge(WsMatesRpcGroup)
   .merge(WsInboxRecapsRpcGroup)
   .middleware(WsRequestAdmissionMiddleware);
+const AdmittedWsMindRpcGroup = WsMindRpcGroup.middleware(WsRequestAdmissionMiddleware);
+const AdmittedWsFeatureRpcGroup = AdmittedWsCoreRpcGroup.merge(AdmittedWsMindRpcGroup);
 
 // Relative subdirectories scaffolded under a freshly created chat container workspace root.
 // The Studio layout lives in studioWorkspaceScaffold.ts alongside its instruction files.
@@ -606,8 +611,105 @@ function isShellRelevantEvent(event: OrchestrationEvent): boolean {
   );
 }
 
+const rpcEffect = <A, E, R>(effect: Effect.Effect<A, E, R>, fallbackMessage: string) =>
+  effect.pipe(Effect.mapError((cause) => toWsRpcError(cause, fallbackMessage)));
+
+const makeWsMindRpcHandlersLayer = () =>
+  AdmittedWsMindRpcGroup.toLayer(
+    Effect.gen(function* () {
+      const mindService = yield* MindService;
+      // User-facing project memory and profiles are owner-only. Agent access
+      // is independently scoped to the caller project by the gateway.
+      const ownerMindRpc = <A, E, R>(effect: Effect.Effect<A, E, R>, method: MindWsMethod) =>
+        requireWsOwnerSession.pipe(
+          Effect.andThen(rpcEffect(effect, MIND_RPC_FAILURE_MESSAGES[method])),
+        );
+
+      return AdmittedWsMindRpcGroup.of({
+        [WS_METHODS.mindList]: (input) =>
+          ownerMindRpc(
+            // Omitted projectId returns one weight-desc global page (capped,
+            // `count` the true total so the UI can tell when it is truncated).
+            mindService.list(input),
+            WS_METHODS.mindList,
+          ),
+        [WS_METHODS.mindSearch]: (input) =>
+          ownerMindRpc(mindService.search(input), WS_METHODS.mindSearch),
+        [WS_METHODS.mindForget]: (input) =>
+          ownerMindRpc(
+            mindService
+              .forget({
+                projectId: input.projectId,
+                memoryId: input.memoryId,
+                // The UI has no thread context; journal actor is the plain user.
+                actor: { kind: "user" },
+                threadId: null,
+                turnId: null,
+              })
+              .pipe(Effect.asVoid),
+            WS_METHODS.mindForget,
+          ),
+        [WS_METHODS.mindSetPinned]: (input) =>
+          ownerMindRpc(
+            mindService.setPinned({
+              projectId: input.projectId,
+              memoryId: input.memoryId,
+              pinned: input.pinned,
+              actor: { kind: "user" },
+              threadId: null,
+              turnId: null,
+            }),
+            WS_METHODS.mindSetPinned,
+          ),
+        [WS_METHODS.mindAffirm]: (input) =>
+          ownerMindRpc(
+            mindService.affirm({ projectId: input.projectId, memoryId: input.memoryId }),
+            WS_METHODS.mindAffirm,
+          ),
+        [WS_METHODS.mindUpdate]: (input) =>
+          ownerMindRpc(
+            mindService.update({
+              projectId: input.projectId,
+              memoryId: input.memoryId,
+              text: input.text,
+              type: input.type,
+              // The UI has no thread context; journal actor is the plain user.
+              actor: { kind: "user" },
+              threadId: null,
+              turnId: null,
+            }),
+            WS_METHODS.mindUpdate,
+          ),
+        [WS_METHODS.mindHistory]: (input) =>
+          ownerMindRpc(
+            mindService.history({ projectId: input.projectId, memoryId: input.memoryId }),
+            WS_METHODS.mindHistory,
+          ),
+        [WS_METHODS.mindProfileGet]: (input) =>
+          ownerMindRpc(
+            mindService.profileGet({ projectId: input.projectId }),
+            WS_METHODS.mindProfileGet,
+          ),
+        [WS_METHODS.mindProjectSettingsGet]: (input) =>
+          ownerMindRpc(mindService.projectSettingsGet(input), WS_METHODS.mindProjectSettingsGet),
+        [WS_METHODS.mindProjectSettingsSet]: (input) =>
+          ownerMindRpc(mindService.projectSettingsSet(input), WS_METHODS.mindProjectSettingsSet),
+        [WS_METHODS.mindProfileSet]: (input) =>
+          ownerMindRpc(
+            // The UI has no thread context; profiles are user-only with no journal row.
+            mindService.profileSet({
+              projectId: input.projectId,
+              text: input.text,
+              optedIn: input.optedIn,
+            }),
+            WS_METHODS.mindProfileSet,
+          ),
+      });
+    }),
+  );
+
 const makeWsRpcHandlersLayer = () =>
-  AdmittedWsFeatureRpcGroup.toLayer(
+  AdmittedWsCoreRpcGroup.toLayer(
     Effect.gen(function* () {
       const checkpointDiffQuery = yield* CheckpointDiffQuery;
       const automationService = yield* AutomationService;
@@ -1480,8 +1582,6 @@ const makeWsRpcHandlersLayer = () =>
         }
       };
 
-      const rpcEffect = <A, E, R>(effect: Effect.Effect<A, E, R>, fallbackMessage: string) =>
-        effect.pipe(Effect.mapError((cause) => toWsRpcError(cause, fallbackMessage)));
       // Every canvas RPC and its event stream refuse without Synara Pro; see wsCanvasRpc.ts.
       const canvasRpcHandlers = makeCanvasRpcHandlers({
         stateDir: config.stateDir,
@@ -1784,7 +1884,7 @@ const makeWsRpcHandlersLayer = () =>
         toRpcError: toWsRpcError,
       });
 
-      return AdmittedWsFeatureRpcGroup.of({
+      return AdmittedWsCoreRpcGroup.of({
         [WS_METHODS.remoteThreadHandoff]: (request) =>
           rpcEffect(threadHandoff.handoff(request), "Conversation handoff failed."),
         [WS_METHODS.remoteThreadHandoffExport]: (request) =>
@@ -4086,7 +4186,11 @@ const makeWsRpcHandlersLayer = () =>
   );
 
 export const makeWsRpcLayer = () =>
-  Layer.merge(makeWsRpcHandlersLayer(), wsRequestAdmissionMiddlewareLayer);
+  Layer.mergeAll(
+    makeWsRpcHandlersLayer(),
+    makeWsMindRpcHandlersLayer(),
+    wsRequestAdmissionMiddlewareLayer,
+  );
 
 const makeRpcWebSocketHttpEffect = Effect.gen(function* () {
   // Keep handler-owned jobs alive for the HTTP server lifetime. Effect.provide

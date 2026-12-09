@@ -490,11 +490,36 @@ export const MIGRATION_LINEAGE_ALIASES: readonly MigrationLineageAlias[] = [
     currentId: 69,
     historicalSlotRequiresRerun: false,
   },
+  {
+    // The Parallel Runs draft used 135 before main released the turn activity index.
+    historicalId: 135,
+    historicalName: "ParallelRuns",
+    currentId: 152,
+    historicalSlotRequiresRerun: true,
+  },
+  {
+    // The next Parallel Runs draft used 148 before SynMate occupied that slot.
+    historicalId: 148,
+    historicalName: "ParallelRuns",
+    currentId: 152,
+    historicalSlotRequiresRerun: true,
+  },
 ];
 
 export type MigrationLineageAliasRepair =
   | { readonly kind: "rename"; readonly migrationId: number; readonly name: string }
   | { readonly kind: "remove"; readonly migrationId: number };
+
+const publishedMindDraftPrefix = migrationEntries.filter(([id]) => id <= 147);
+const publishedMindDraftTail = [
+  [148, "ParallelRuns"],
+  [149, "Mind"],
+  [150, "MindRuntimeIntegrity"],
+  [151, "MindTextRevisions"],
+  [152, "MindProfiles"],
+  [153, "MindProjectionDecoupling"],
+  [154, "MindProjectSettings"],
+] as const;
 
 /**
  * Metadata-only repairs that turn a recorded tracker carrying known historical
@@ -506,7 +531,21 @@ export type MigrationLineageAliasRepair =
  */
 export const planMigrationLineageAliasRepairs = (
   recordedNamesById: ReadonlyMap<number, string>,
+  originalNamesById: ReadonlyMap<number, string>,
 ): readonly MigrationLineageAliasRepair[] => {
+  // Only the complete published draft ran all seven idempotent migrations.
+  // Match the original tracker so legacy repairs cannot mask a mixed prefix.
+  if (
+    originalNamesById.size === publishedMindDraftPrefix.length + publishedMindDraftTail.length &&
+    publishedMindDraftPrefix.every(([id, name]) => originalNamesById.get(id) === name) &&
+    publishedMindDraftTail.every(
+      ([id, name]) =>
+        originalNamesById.get(id) === name && canonicalMigrationNamesById.get(id + 4) === name,
+    )
+  ) {
+    return publishedMindDraftTail.map(([migrationId]) => ({ kind: "remove", migrationId }));
+  }
+
   const applicable = MIGRATION_LINEAGE_ALIASES.filter(
     (alias) =>
       recordedNamesById.get(alias.historicalId) === alias.historicalName &&
@@ -581,6 +620,7 @@ export const reconcileMigrationLineage = Effect.gen(function* () {
   let recorded = yield* sql<{ readonly migration_id: number; readonly name: string }>`
     SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id ASC
   `;
+  const originalNamesById = new Map(recorded.map((row) => [row.migration_id, row.name]));
   // Classify and validate before even a legacy rename can mutate this database.
   // Startup holds the lifecycle lock and has persisted the recovery marker first.
   const accountRepair = yield* inspectAccountMigrationRepair(recorded);
@@ -626,8 +666,10 @@ export const reconcileMigrationLineage = Effect.gen(function* () {
   // the migrator still runs exactly the migrations this database has not seen.
   const aliasRepairs = planMigrationLineageAliasRepairs(
     new Map(recorded.map((row) => [row.migration_id, row.name])),
+    originalNamesById,
   );
-  if (aliasRepairs.length > 0) {
+  const firstAliasRepair = aliasRepairs[0];
+  if (firstAliasRepair !== undefined) {
     yield* Effect.logInfo(
       "Migration tracker records a renumbered Synara migration; repairing tracker metadata in place",
     ).pipe(
@@ -639,21 +681,36 @@ export const reconcileMigrationLineage = Effect.gen(function* () {
         ),
       }),
     );
-    yield* Effect.forEach(
-      aliasRepairs,
-      (repair) =>
-        repair.kind === "rename"
-          ? sql`
+    const trackerFingerprint = migrationTrackerFingerprint(recorded);
+    recorded = yield* sql.withTransaction(
+      Effect.gen(function* () {
+        const current =
+          yield* sql<MigrationIdentity>`SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id ASC`;
+        if (migrationTrackerFingerprint(current) !== trackerFingerprint) {
+          return yield* Effect.fail(
+            new MigrationLineageError({
+              firstDivergedId: firstAliasRepair.migrationId,
+              expectedName: "unchanged tracker",
+              recordedName: "tracker changed during repair",
+            }),
+          );
+        }
+        for (const repair of aliasRepairs) {
+          if (repair.kind === "rename") {
+            yield* sql`
               UPDATE effect_sql_migrations
               SET name = ${repair.name}
               WHERE migration_id = ${repair.migrationId}
-            `
-          : sql`DELETE FROM effect_sql_migrations WHERE migration_id = ${repair.migrationId}`,
-      { discard: true },
+            `;
+          } else {
+            yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id = ${repair.migrationId}`;
+          }
+        }
+        return yield* sql<MigrationIdentity>`
+          SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id ASC
+        `;
+      }),
     );
-    recorded = yield* sql<{ readonly migration_id: number; readonly name: string }>`
-      SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id ASC
-    `;
   }
 
   const highWaterMark = recorded[recorded.length - 1]?.migration_id;

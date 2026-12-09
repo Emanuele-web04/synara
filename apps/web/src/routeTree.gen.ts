@@ -23,6 +23,7 @@ import { Route as ChatThreadIdRouteImport } from './routes/_chat.$threadId'
 import { Route as ChatTasksIndexRouteImport } from './routes/_chat.tasks.index'
 import { Route as ChatStudioIndexRouteImport } from './routes/_chat.studio.index'
 import { Route as ChatPullRequestsIndexRouteImport } from './routes/_chat.pull-requests.index'
+import { Route as ChatMindIndexRouteImport } from './routes/_chat.mind.index'
 import { Route as ChatKanbanIndexRouteImport } from './routes/_chat.kanban.index'
 import { Route as ChatHubsIndexRouteImport } from './routes/_chat.hubs.index'
 import { Route as ChatGroupsIndexRouteImport } from './routes/_chat.groups.index'
@@ -102,6 +103,11 @@ const ChatPullRequestsIndexRoute = ChatPullRequestsIndexRouteImport.update({
   path: '/',
   getParentRoute: () => ChatPullRequestsRoute,
 } as any)
+const ChatMindIndexRoute = ChatMindIndexRouteImport.update({
+  id: '/mind/',
+  path: '/mind/',
+  getParentRoute: () => ChatRoute,
+} as any)
 const ChatKanbanIndexRoute = ChatKanbanIndexRouteImport.update({
   id: '/kanban/',
   path: '/kanban/',
@@ -169,6 +175,7 @@ export interface FileRoutesByFullPath {
   '/groups/': typeof ChatGroupsIndexRoute
   '/hubs/': typeof ChatHubsIndexRoute
   '/kanban/': typeof ChatKanbanIndexRoute
+  '/mind/': typeof ChatMindIndexRoute
   '/pull-requests/': typeof ChatPullRequestsIndexRoute
   '/studio/': typeof ChatStudioIndexRoute
   '/tasks/': typeof ChatTasksIndexRoute
@@ -191,6 +198,7 @@ export interface FileRoutesByTo {
   '/groups': typeof ChatGroupsIndexRoute
   '/hubs': typeof ChatHubsIndexRoute
   '/kanban': typeof ChatKanbanIndexRoute
+  '/mind': typeof ChatMindIndexRoute
   '/pull-requests': typeof ChatPullRequestsIndexRoute
   '/studio': typeof ChatStudioIndexRoute
   '/tasks': typeof ChatTasksIndexRoute
@@ -217,6 +225,7 @@ export interface FileRoutesById {
   '/_chat/groups/': typeof ChatGroupsIndexRoute
   '/_chat/hubs/': typeof ChatHubsIndexRoute
   '/_chat/kanban/': typeof ChatKanbanIndexRoute
+  '/_chat/mind/': typeof ChatMindIndexRoute
   '/_chat/pull-requests/': typeof ChatPullRequestsIndexRoute
   '/_chat/studio/': typeof ChatStudioIndexRoute
   '/_chat/tasks/': typeof ChatTasksIndexRoute
@@ -243,6 +252,7 @@ export interface FileRouteTypes {
     | '/groups/'
     | '/hubs/'
     | '/kanban/'
+    | '/mind/'
     | '/pull-requests/'
     | '/studio/'
     | '/tasks/'
@@ -265,6 +275,7 @@ export interface FileRouteTypes {
     | '/groups'
     | '/hubs'
     | '/kanban'
+    | '/mind'
     | '/pull-requests'
     | '/studio'
     | '/tasks'
@@ -290,6 +301,7 @@ export interface FileRouteTypes {
     | '/_chat/groups/'
     | '/_chat/hubs/'
     | '/_chat/kanban/'
+    | '/_chat/mind/'
     | '/_chat/pull-requests/'
     | '/_chat/studio/'
     | '/_chat/tasks/'
@@ -398,6 +410,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/pull-requests/'
       preLoaderRoute: typeof ChatPullRequestsIndexRouteImport
       parentRoute: typeof ChatPullRequestsRoute
+    }
+    '/_chat/mind/': {
+      id: '/_chat/mind/'
+      path: '/mind'
+      fullPath: '/mind/'
+      preLoaderRoute: typeof ChatMindIndexRouteImport
+      parentRoute: typeof ChatRoute
     }
     '/_chat/kanban/': {
       id: '/_chat/kanban/'
@@ -508,6 +527,7 @@ interface ChatRouteChildren {
   ChatGroupsIndexRoute: typeof ChatGroupsIndexRoute
   ChatHubsIndexRoute: typeof ChatHubsIndexRoute
   ChatKanbanIndexRoute: typeof ChatKanbanIndexRoute
+  ChatMindIndexRoute: typeof ChatMindIndexRoute
   ChatStudioIndexRoute: typeof ChatStudioIndexRoute
   ChatTasksIndexRoute: typeof ChatTasksIndexRoute
 }
@@ -530,6 +550,7 @@ const ChatRouteChildren: ChatRouteChildren = {
   ChatGroupsIndexRoute: ChatGroupsIndexRoute,
   ChatHubsIndexRoute: ChatHubsIndexRoute,
   ChatKanbanIndexRoute: ChatKanbanIndexRoute,
+  ChatMindIndexRoute: ChatMindIndexRoute,
   ChatStudioIndexRoute: ChatStudioIndexRoute,
   ChatTasksIndexRoute: ChatTasksIndexRoute,
 }

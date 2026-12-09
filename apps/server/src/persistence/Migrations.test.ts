@@ -2072,3 +2072,320 @@ layer("Auto-fix migration replay", (it) => {
       }),
   );
 });
+
+const mindMigrationLayer = it.layer(Layer.mergeAll(NodeSqliteClient.layerMemory()));
+
+mindMigrationLayer("Mind migration", (it) => {
+  it.effect(
+    "appends after the current main lineage and preserves text-free journal evidence after delete",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations({ toMigrationInclusive: 146 });
+        const executed = yield* runMigrations();
+        assert.deepStrictEqual(executed, [
+          [147, "ManagedAttachmentThumbnailQuota"],
+          [148, "SynMate"],
+          [149, "SynMateMessageState"],
+          [150, "SynMateApprovalRules"],
+          [151, "InboxChatRecaps"],
+          [152, "ParallelRuns"],
+          [153, "Mind"],
+          [154, "MindRuntimeIntegrity"],
+          [155, "MindTextRevisions"],
+          [156, "MindProfiles"],
+          [157, "MindProjectionDecoupling"],
+          [158, "MindProjectSettings"],
+        ]);
+
+        yield* sql`INSERT INTO mind_memories (id, project_id, text, type, text_hash, peak_weight, created_at, last_accessed_at) VALUES ('m1', 'p1', 'delete me', 'semantic', 'hash', 0.6, '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z')`;
+        yield* sql`INSERT INTO mind_journal (project_id, memory_id, op, actor, created_at) VALUES ('p1', 'm1', 'forget', 'user:ui', '2026-09-01T00:00:00.000Z')`;
+        yield* sql`DELETE FROM mind_memories WHERE id = 'm1'`;
+        const journal = yield* sql<{
+          readonly memory_id: string;
+          readonly op: string;
+        }>`SELECT memory_id, op FROM mind_journal`;
+        assert.deepStrictEqual(journal, [{ memory_id: "m1", op: "forget" }]);
+        const columns = yield* sql<{
+          readonly name: string;
+        }>`SELECT name FROM pragma_table_info('mind_journal')`;
+        assert.notInclude(
+          columns.map(({ name }) => name),
+          "text",
+        );
+      }),
+  );
+});
+
+const mindRuntimeIntegrityLayer = it.layer(Layer.mergeAll(NodeSqliteClient.layerMemory()));
+
+mindRuntimeIntegrityLayer("Mind runtime integrity migration", (it) => {
+  it.effect(
+    "upgrades the initial Mind schema without loss and backfills provenance from complete source metadata",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations({ toMigrationInclusive: 153 });
+        yield* sql`INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at) VALUES ('p1', 'One', '/one', '{}', '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z')`;
+        yield* sql`INSERT INTO mind_memories (id, project_id, text, type, text_hash, peak_weight, created_at, last_accessed_at, source_thread_id, source_provider) VALUES ('agent', 'p1', 'agent memory', 'semantic', 'agent-hash', 0.5, '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z', 'thread-1', 'codex')`;
+        yield* sql`INSERT INTO mind_memories (id, project_id, text, type, text_hash, peak_weight, created_at, last_accessed_at, source_thread_id) VALUES ('partial', 'p1', 'partial memory', 'semantic', 'partial-hash', 0.5, '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z', 'thread-2')`;
+        yield* sql`INSERT INTO mind_memories (id, project_id, text, type, text_hash, peak_weight, created_at, last_accessed_at) VALUES ('user', 'p1', 'user memory', 'semantic', 'user-hash', 0.5, '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z')`;
+
+        const executed = yield* runMigrations();
+        assert.deepStrictEqual(executed, [
+          [154, "MindRuntimeIntegrity"],
+          [155, "MindTextRevisions"],
+          [156, "MindProfiles"],
+          [157, "MindProjectionDecoupling"],
+          [158, "MindProjectSettings"],
+        ]);
+        const rows = yield* sql<{
+          readonly id: string;
+          readonly provenanceKind: string;
+        }>`SELECT id, provenance_kind AS "provenanceKind" FROM mind_memories ORDER BY id`;
+        assert.deepStrictEqual(rows, [
+          { id: "agent", provenanceKind: "agent" },
+          { id: "partial", provenanceKind: "user" },
+          { id: "user", provenanceKind: "user" },
+        ]);
+        const rerun = yield* runMigrations();
+        assert.lengthOf(rerun, 0);
+      }),
+  );
+
+  it.effect("creates constrained provenance and project-scoped durable receipts", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      for (const projectId of ["p1", "p2"]) {
+        yield* sql`INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at) VALUES (${`receipt-${projectId}`}, ${projectId}, ${`/${projectId}`}, '{}', '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z')`;
+      }
+      const invalidProvenance = yield* Effect.flip(
+        sql`INSERT INTO mind_memories (id, project_id, text, type, text_hash, peak_weight, created_at, last_accessed_at, provenance_kind) VALUES ('bad', 'p1', 'bad provenance', 'semantic', 'bad-hash', 0.5, '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z', 'system')`,
+      );
+      assert.isDefined(invalidProvenance);
+
+      yield* sql`INSERT INTO mind_operation_receipts (project_id, operation_id, op, result_json, created_at) VALUES ('receipt-p1', 'same-op', 'remember', '{"id":"one"}', '2026-09-01T00:00:00.000Z')`;
+      yield* sql`INSERT INTO mind_operation_receipts (project_id, operation_id, op, result_json, created_at) VALUES ('receipt-p2', 'same-op', 'remember', '{"id":"two"}', '2026-09-01T00:00:00.000Z')`;
+      const duplicate = yield* Effect.flip(
+        sql`INSERT INTO mind_operation_receipts (project_id, operation_id, op, result_json, created_at) VALUES ('receipt-p1', 'same-op', 'remember', '{}', '2026-09-01T00:00:00.000Z')`,
+      );
+      assert.isDefined(duplicate);
+      // Receipts are decoupled from the projection: deleting the project row
+      // (what repairState does before replay) must not take receipt state
+      // with it.
+      yield* sql`DELETE FROM projection_projects WHERE project_id = 'receipt-p1'`;
+      const receipts = yield* sql<{
+        readonly projectId: string;
+      }>`SELECT project_id AS "projectId" FROM mind_operation_receipts ORDER BY project_id`;
+      assert.deepStrictEqual(receipts, [{ projectId: "receipt-p1" }, { projectId: "receipt-p2" }]);
+    }),
+  );
+
+  it.effect("keeps FTS insert, update, and delete triggers working", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      yield* sql`INSERT INTO mind_memories (id, project_id, text, type, text_hash, peak_weight, created_at, last_accessed_at) VALUES ('fts', 'p1', 'alpha token', 'semantic', 'fts-hash', 0.5, '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z')`;
+      const inserted = yield* sql<{
+        readonly id: string;
+      }>`SELECT mind_memories.id FROM mind_memories_fts JOIN mind_memories ON mind_memories.rowid = mind_memories_fts.rowid WHERE mind_memories_fts MATCH 'alpha'`;
+      assert.deepStrictEqual(inserted, [{ id: "fts" }]);
+      yield* sql`UPDATE mind_memories SET text = 'beta token' WHERE id = 'fts'`;
+      const updated = yield* sql<{
+        readonly id: string;
+      }>`SELECT mind_memories.id FROM mind_memories_fts JOIN mind_memories ON mind_memories.rowid = mind_memories_fts.rowid WHERE mind_memories_fts MATCH 'beta'`;
+      assert.deepStrictEqual(updated, [{ id: "fts" }]);
+      yield* sql`DELETE FROM mind_memories WHERE id = 'fts'`;
+      const deleted = yield* sql<{
+        readonly count: number;
+      }>`SELECT COUNT(*) AS count FROM mind_memories_fts WHERE mind_memories_fts MATCH 'beta'`;
+      assert.strictEqual(deleted[0]?.count, 0);
+    }),
+  );
+});
+
+const mindTextRevisionsLayer = it.layer(Layer.mergeAll(NodeSqliteClient.layerMemory()));
+
+mindTextRevisionsLayer("Mind text revisions migration", (it) => {
+  it.effect("adds the text revision table and reruns idempotently", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 154 });
+      const executed = yield* runMigrations();
+      assert.deepStrictEqual(executed, [
+        [155, "MindTextRevisions"],
+        [156, "MindProfiles"],
+        [157, "MindProjectionDecoupling"],
+        [158, "MindProjectSettings"],
+      ]);
+
+      const columns = yield* sql<{ readonly name: string }>`
+        SELECT name FROM pragma_table_info('mind_text_revisions')
+      `;
+      assert.deepStrictEqual(
+        columns.map(({ name }) => name),
+        ["id", "memory_id", "old_hash", "new_hash", "actor", "created_at"],
+      );
+      const indexes = yield* sql<{ readonly name: string }>`
+        SELECT name FROM pragma_index_list('mind_text_revisions')
+      `;
+      assert.include(
+        indexes.map((row) => row.name),
+        "idx_mind_text_revisions_memory",
+      );
+      // Revision rows carry hashes only, and the journal op enum is untouched.
+      yield* sql`INSERT INTO mind_text_revisions (memory_id, old_hash, new_hash, actor, created_at) VALUES ('m1', 'old', 'new', 'user:ui', '2026-09-01T00:00:00.000Z')`;
+      const journalSql = yield* sql<{ readonly sql: string | null }>`
+        SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'mind_journal'
+      `;
+      assert.isTrue(
+        journalSql[0]?.sql?.includes("'remember','confirm','forget','pin','unpin','prune'"),
+      );
+
+      const rerun = yield* runMigrations();
+      assert.lengthOf(rerun, 0);
+    }),
+  );
+});
+
+const mindProfileLayer = it.layer(Layer.mergeAll(NodeSqliteClient.layerMemory()));
+
+mindProfileLayer("Mind profiles migration", (it) => {
+  it.effect("adds the profile tables and reruns idempotently", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 155 });
+      const executed = yield* runMigrations();
+      assert.deepStrictEqual(executed, [
+        [156, "MindProfiles"],
+        [157, "MindProjectionDecoupling"],
+        [158, "MindProjectSettings"],
+      ]);
+
+      // Profiles are decoupled from the projection: deleting the project row
+      // (what repairState does before replay) must not take the profile with
+      // it. Revisions carry hashes only.
+      yield* sql`INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at) VALUES ('profile-p1', 'One', '/one', '{}', '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z')`;
+      yield* sql`INSERT INTO mind_profiles (project_id, text, opted_in, updated_at) VALUES ('profile-p1', 'likes bun', 1, '2026-09-01T00:00:00.000Z')`;
+      const invalidOptIn = yield* Effect.flip(
+        sql`INSERT INTO mind_profiles (project_id, text, opted_in, updated_at) VALUES ('profile-p1', 'other', 2, '2026-09-01T00:00:00.000Z')`,
+      );
+      assert.isDefined(invalidOptIn);
+      yield* sql`INSERT INTO mind_profile_revisions (project_id, text_hash, actor, created_at) VALUES ('profile-p1', 'hash', 'user:ui', '2026-09-01T00:00:00.000Z')`;
+      yield* sql`DELETE FROM projection_projects WHERE project_id = 'profile-p1'`;
+      const remaining = yield* sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS count FROM mind_profiles
+      `;
+      assert.strictEqual(remaining[0]?.count, 1);
+
+      const rerun = yield* runMigrations();
+      assert.lengthOf(rerun, 0);
+    }),
+  );
+});
+
+const mindProjectSettingsLayer = it.layer(Layer.mergeAll(NodeSqliteClient.layerMemory()));
+
+mindProjectSettingsLayer("Mind project settings migration", (it) => {
+  it.effect("preserves existing data and leaves projects disabled by default", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 157 });
+      yield* sql`INSERT INTO mind_memories (id, project_id, text, type, text_hash, peak_weight, created_at, last_accessed_at) VALUES ('legacy-memory', 'legacy-project', 'saved memory', 'semantic', 'hash', 0.6, '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z')`;
+      yield* sql`INSERT INTO mind_profiles (project_id, text, opted_in, updated_at) VALUES ('legacy-project', 'saved profile', 1, '2026-09-01T00:00:00.000Z')`;
+
+      assert.deepStrictEqual(yield* runMigrations(), [[158, "MindProjectSettings"]]);
+      assert.deepStrictEqual(yield* sql`SELECT * FROM mind_project_settings`, []);
+      assert.deepStrictEqual(yield* sql`SELECT text FROM mind_memories`, [
+        { text: "saved memory" },
+      ]);
+      assert.deepStrictEqual(yield* sql`SELECT text FROM mind_profiles`, [
+        { text: "saved profile" },
+      ]);
+
+      // Earlier draft builds recorded Mind in the now-released attachment slot.
+      yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id >= 147`;
+      yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES
+        (147, 'Mind'),
+        (148, 'MindRuntimeIntegrity'),
+        (149, 'MindTextRevisions'),
+        (150, 'MindProfiles'),
+        (151, 'MindProjectionDecoupling')`;
+      assert.deepStrictEqual(
+        yield* runMigrations(),
+        migrationEntries.filter(([id]) => id >= 147).map(([id, name]) => [id, name]),
+      );
+      assert.deepStrictEqual(yield* sql`SELECT * FROM mind_project_settings`, []);
+      assert.deepStrictEqual(yield* sql`SELECT text FROM mind_memories`, [
+        { text: "saved memory" },
+      ]);
+      assert.deepStrictEqual(yield* sql`SELECT text FROM mind_profiles`, [
+        { text: "saved profile" },
+      ]);
+      assert.deepStrictEqual(yield* runMigrations(), []);
+    }),
+  );
+});
+
+const mindDecouplingLayer = it.layer(Layer.mergeAll(NodeSqliteClient.layerMemory()));
+
+mindDecouplingLayer("Mind projection decoupling migration", (it) => {
+  it.effect("rebuilds cascade-coupled tables from earlier heads, preserving rows", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 155 });
+
+      // Simulate a database migrated by an earlier head of this branch, where
+      // both tables still reference projection_projects ON DELETE CASCADE.
+      yield* sql`DROP TABLE mind_operation_receipts`;
+      yield* sql`CREATE TABLE mind_operation_receipts (
+        project_id TEXT NOT NULL REFERENCES projection_projects(project_id) ON DELETE CASCADE,
+        operation_id TEXT NOT NULL,
+        op TEXT NOT NULL,
+        result_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (project_id, operation_id)
+      )`;
+      yield* sql`CREATE TABLE mind_profiles (
+        project_id TEXT PRIMARY KEY REFERENCES projection_projects(project_id) ON DELETE CASCADE,
+        text TEXT NOT NULL CHECK (length(text) BETWEEN 1 AND 500),
+        opted_in INTEGER NOT NULL DEFAULT 0 CHECK (opted_in IN (0, 1)),
+        updated_at TEXT NOT NULL
+      )`;
+      yield* sql`INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at) VALUES ('legacy-p1', 'One', '/one', '{}', '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z')`;
+      yield* sql`INSERT INTO mind_profiles (project_id, text, opted_in, updated_at) VALUES ('legacy-p1', 'likes bun', 1, '2026-09-01T00:00:00.000Z')`;
+      yield* sql`INSERT INTO mind_operation_receipts (project_id, operation_id, op, result_json, created_at) VALUES ('legacy-p1', 'op-1', 'remember', '{}', '2026-09-01T00:00:00.000Z')`;
+
+      const executed = yield* runMigrations();
+      assert.deepStrictEqual(executed, [
+        [156, "MindProfiles"],
+        [157, "MindProjectionDecoupling"],
+        [158, "MindProjectSettings"],
+      ]);
+
+      const profileFks = yield* sql<{ readonly referenced: string }>`
+        SELECT "table" AS referenced FROM pragma_foreign_key_list('mind_profiles')
+      `;
+      assert.deepStrictEqual(profileFks, []);
+      const receiptFks = yield* sql<{ readonly referenced: string }>`
+        SELECT "table" AS referenced FROM pragma_foreign_key_list('mind_operation_receipts')
+      `;
+      assert.deepStrictEqual(receiptFks, []);
+
+      // Rows survived the rebuild and no longer cascade.
+      yield* sql`DELETE FROM projection_projects WHERE project_id = 'legacy-p1'`;
+      const profiles = yield* sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS count FROM mind_profiles WHERE project_id = 'legacy-p1'
+      `;
+      assert.strictEqual(profiles[0]?.count, 1);
+      const receipts = yield* sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS count FROM mind_operation_receipts WHERE project_id = 'legacy-p1'
+      `;
+      assert.strictEqual(receipts[0]?.count, 1);
+
+      const rerun = yield* runMigrations();
+      assert.lengthOf(rerun, 0);
+    }),
+  );
+});
