@@ -463,32 +463,32 @@ const SYNARA_MCP_TOOL_PRESENTATIONS = {
     completed: "Synara stopped an automation",
     failed: "Synara couldn't stop an automation",
   },
-  synara_bots_list: {
-    running: "Synara is checking your bots",
-    completed: "Synara checked your bots",
-    failed: "Synara couldn't check your bots",
+  synara_mates_list: {
+    running: "Synara is checking your mates",
+    completed: "Synara checked your mates",
+    failed: "Synara couldn't check your mates",
   },
-  synara_bot_delegate: {
-    running: "Synara is handing this off to a bot",
-    completed: "Synara handed this off to a bot",
-    failed: "Synara couldn't hand this off to a bot",
+  synara_mate_delegate: {
+    running: "Synara is handing this off to a mate",
+    completed: "Synara handed this off to a mate",
+    failed: "Synara couldn't hand this off to a mate",
   },
-  synara_bot_delegations: {
+  synara_mate_delegations: {
     running: "Synara is checking hand-offs",
     completed: "Synara checked hand-offs",
     failed: "Synara couldn't check hand-offs",
   },
-  synara_bot_propose: {
-    running: "Synara is proposing a bot",
-    completed: "Synara proposed a bot",
-    failed: "Synara couldn't propose a bot",
+  synara_mate_propose: {
+    running: "Synara is proposing a mate",
+    completed: "Synara proposed a mate",
+    failed: "Synara couldn't propose a mate",
   },
-  synara_bot_suggest: {
-    running: "Synara is suggesting bots",
-    completed: "Synara suggested bots",
-    failed: "Synara couldn't suggest bots",
+  synara_mate_suggest: {
+    running: "Synara is suggesting mates",
+    completed: "Synara suggested mates",
+    failed: "Synara couldn't suggest mates",
   },
-  synara_bot_add_project: {
+  synara_mate_add_project: {
     running: "Synara is adding a project",
     completed: "Synara added a project",
     failed: "Synara couldn't add a project",
@@ -973,37 +973,37 @@ const SYNARA_MCP_TOOL_PRESENTATION_KEYS = {
     failed: "chat:synaraCouldnTStopAnAutomation",
     cancelled: "common:synaraStoppedStoppingAnAutomation",
   },
-  synara_bots_list: {
-    running: "chat:synaraIsCheckingYourBots",
-    completed: "chat:synaraCheckedYourBots",
-    failed: "chat:synaraCouldnTCheckYourBots",
-    cancelled: "common:synaraStoppedCheckingYourBots",
+  synara_mates_list: {
+    running: "chat:synaraIsCheckingYourMates",
+    completed: "chat:synaraCheckedYourMates",
+    failed: "chat:synaraCouldnTCheckYourMates",
+    cancelled: "common:synaraStoppedCheckingYourMates",
   },
-  synara_bot_delegate: {
+  synara_mate_delegate: {
     running: "chat:synaraIsHandingThisOffToABot",
     completed: "chat:synaraHandedThisOffToABot",
     failed: "chat:synaraCouldnTHandThisOffToABot",
     cancelled: "common:synaraStoppedHandingThisOffToABot",
   },
-  synara_bot_delegations: {
+  synara_mate_delegations: {
     running: "chat:synaraIsCheckingHandOffs",
     completed: "chat:synaraCheckedHandOffs",
     failed: "chat:synaraCouldnTCheckHandOffs",
     cancelled: "common:synaraStoppedCheckingHandOffs",
   },
-  synara_bot_propose: {
+  synara_mate_propose: {
     running: "chat:synaraIsProposingABot",
     completed: "chat:synaraProposedABot",
     failed: "chat:synaraCouldnTProposeABot",
     cancelled: "common:synaraStoppedProposingABot",
   },
-  synara_bot_suggest: {
-    running: "chat:synaraIsSuggestingBots",
-    completed: "chat:synaraSuggestedBots",
-    failed: "chat:synaraCouldnTSuggestBots",
-    cancelled: "common:synaraStoppedSuggestingBots",
+  synara_mate_suggest: {
+    running: "chat:synaraIsSuggestingMates",
+    completed: "chat:synaraSuggestedMates",
+    failed: "chat:synaraCouldnTSuggestMates",
+    cancelled: "common:synaraStoppedSuggestingMates",
   },
-  synara_bot_add_project: {
+  synara_mate_add_project: {
     running: "chat:synaraIsAddingAProject",
     completed: "chat:synaraAddedAProject",
     failed: "chat:synaraCouldnTAddAProject",

@@ -33,7 +33,7 @@ import {
   WS_TURN_DISPATCH_SETTLEMENT_CAPABILITY,
   WS_PROJECT_IMPORT_LOOKUP_CAPABILITY,
   WS_GIT_ACTION_RECOVERY_CAPABILITY,
-  WS_SYNBOT_CAPABILITY,
+  WS_MATES_CAPABILITY,
   WS_INBOX_CHAT_RECAPS_CAPABILITY,
   WsRpcError,
   type ClientOrchestrationCommand,
@@ -51,11 +51,11 @@ import {
   WsCompatibilityError,
   WsFeatureRpcGroup,
   WsProjectAgentRpcGroup,
-  WsBotsRpcGroup,
+  WsMatesRpcGroup,
   WsInboxRecapsRpcGroup,
   type AutomationStreamEvent,
   type TodoStreamEvent,
-  type BotStreamEvent,
+  type MateStreamEvent,
   type ChatRecapStreamEvent,
   type GitActionProgressEvent,
   type GitCreateDetachedWorktreeResult,
@@ -314,7 +314,7 @@ const makeRpcClient = RpcClient.make(
   WsFeatureRpcGroup.merge(WsDeviceRpcGroup)
     .merge(WsComputerRpcGroup)
     .merge(WsProjectAgentRpcGroup)
-    .merge(WsBotsRpcGroup)
+    .merge(WsMatesRpcGroup)
     .merge(WsInboxRecapsRpcGroup),
 );
 const makeBootstrapRpcClient = RpcClient.make(WsBootstrapRpcGroup);
@@ -736,22 +736,22 @@ function makeProtocolLayer(url: string, hooks?: ProtocolLayerHooks) {
   ).pipe(Layer.provide(Layer.mergeAll(socketLayer, RpcSerialization.layerJson)));
 }
 
-const SYNBOT_METHOD_PREFIX = "bots.";
-const SYNBOT_HOST_UNAVAILABLE_MESSAGE = "SynBot is not available on this host.";
+const MATES_METHOD_PREFIX = "mates.";
+const MATES_HOST_UNAVAILABLE_MESSAGE = "Mates aren't available on this host.";
 
 /**
- * A host built before SynBot answers `bots.*` with a connection-wide RPC defect, which would tear
- * down every request on the socket. Such a host does not advertise the SynBot capability, so the
- * client refuses the call locally with the same FEATURE_UNAVAILABLE a SynBot-less host sends.
+ * A host built before SynMate answers `mates.*` with a connection-wide RPC defect, which would tear
+ * down every request on the socket. Such a host does not advertise the SynMate capability, so the
+ * client refuses the call locally with the same FEATURE_UNAVAILABLE a SynMate-less host sends.
  */
-export function synbotRefusalForHost(
+export function matesRefusalForHost(
   method: string,
   capabilities: ReadonlyArray<string> | undefined,
 ): WsRpcError | null {
-  if (!method.startsWith(SYNBOT_METHOD_PREFIX)) return null;
-  if (capabilities?.includes(WS_SYNBOT_CAPABILITY)) return null;
+  if (!method.startsWith(MATES_METHOD_PREFIX)) return null;
+  if (capabilities?.includes(WS_MATES_CAPABILITY)) return null;
   return new WsRpcError({
-    message: SYNBOT_HOST_UNAVAILABLE_MESSAGE,
+    message: MATES_HOST_UNAVAILABLE_MESSAGE,
     code: "FEATURE_UNAVAILABLE",
     retryable: false,
   });
@@ -801,7 +801,7 @@ const STREAM_ADMISSION_ERROR_CODES = new Set([
   // Retry only the overflowing subscription, preserving its applied cursor.
   ORCHESTRATION_STREAM_OVERFLOW_CODE,
   "ORCHESTRATION_PROJECTION_STATE_INCOMPLETE",
-  // A server that does not offer Tasks or SynBot (or requires Alto for SynBot) refuses its
+  // A server that does not offer Tasks or SynMate (or requires Alto for SynMate) refuses its
   // stream for good; reconnecting the socket would only be refused again.
   TASKS_UNAVAILABLE_ERROR_CODE,
   "FEATURE_UNAVAILABLE",
@@ -1589,8 +1589,8 @@ export class WsTransport {
       try {
         sendAdmitted = true;
         const client = await awaitWithAbort(this.getClient(), abortScope.signal);
-        const synbotRefusal = synbotRefusalForHost(method, this.compatibility?.capabilities);
-        if (synbotRefusal) throw synbotRefusal;
+        const matesRefusal = matesRefusalForHost(method, this.compatibility?.capabilities);
+        if (matesRefusal) throw matesRefusal;
         const inboxRecapsRefusal = inboxRecapsRefusalForHost(
           method,
           this.compatibility?.capabilities,
@@ -2868,19 +2868,19 @@ export class WsTransport {
             (event: AutomationStreamEvent) => this.emit(WS_CHANNELS.automationEvent, event),
             restartChannel,
           );
-        } else if (channel === WS_CHANNELS.botsEvent) {
-          // A host without SynBot cannot answer bots.subscribe; its unary bots.* calls are refused
-          // locally with FEATURE_UNAVAILABLE, which is how the SynBot page learns it.
-          if (!this.compatibility?.capabilities.includes(WS_SYNBOT_CAPABILITY)) return;
+        } else if (channel === WS_CHANNELS.matesEvent) {
+          // A host without SynMate cannot answer mates.subscribe; its unary mates.* calls are refused
+          // locally with FEATURE_UNAVAILABLE, which is how the Mates page learns it.
+          if (!this.compatibility?.capabilities.includes(WS_MATES_CAPABILITY)) return;
           this.startStream(
             client,
-            "bots.events",
-            client[WS_METHODS.subscribeBotsEvents]({}),
-            (event: BotStreamEvent) => this.emit(WS_CHANNELS.botsEvent, event),
+            "mates.events",
+            client[WS_METHODS.subscribeMatesEvents]({}),
+            (event: MateStreamEvent) => this.emit(WS_CHANNELS.matesEvent, event),
             restartChannel,
           );
         } else if (channel === WS_CHANNELS.inboxRecapsEvent) {
-          // Same as SynBot's: a host without chat recaps cannot answer the subscribe.
+          // Same as SynMate's: a host without chat recaps cannot answer the subscribe.
           if (!this.compatibility?.capabilities.includes(WS_INBOX_CHAT_RECAPS_CAPABILITY)) return;
           this.startStream(
             client,
@@ -2959,7 +2959,7 @@ export class WsTransport {
     else if (channel === WS_CHANNELS.automationEvent) this.stopStream("automation.events");
     else if (channel === WS_CHANNELS.canvasEvent) this.stopStream("canvas.events");
     else if (channel === WS_CHANNELS.todoEvent) this.stopStream("todo.events");
-    else if (channel === WS_CHANNELS.botsEvent) this.stopStream("bots.events");
+    else if (channel === WS_CHANNELS.matesEvent) this.stopStream("mates.events");
     else if (channel === WS_CHANNELS.inboxRecapsEvent) this.stopStream("inbox.recaps.events");
     else if (channel === DEVICE_WS_CHANNELS.event) this.stopStream("device.events");
     else if (channel === COMPUTER_WS_CHANNELS.event) this.stopStream("computer.events");

@@ -15,10 +15,10 @@ it.effect("adds the chat-recap table without touching existing data", () =>
     const sql = yield* SqlClient.SqlClient;
     yield* runMigrations({ toMigrationInclusive: 150 });
     yield* sql`
-      INSERT INTO bot_approval_rules (project_id, request_kind, command, created_at)
-      VALUES ('bot-1', 'command', 'bun run test', '2026-12-01T00:00:00.000Z')
+      INSERT INTO mate_approval_rules (project_id, request_kind, command, created_at)
+      VALUES ('mate-1', 'command', 'bun run test', '2026-12-01T00:00:00.000Z')
     `;
-    const readRules = sql`SELECT * FROM bot_approval_rules`;
+    const readRules = sql`SELECT * FROM mate_approval_rules`;
     const rulesBefore = yield* readRules;
 
     assert.deepEqual(yield* runMigrations({ toMigrationInclusive: 151 }), [

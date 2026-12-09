@@ -26,7 +26,7 @@ import {
   WS_TURN_DISPATCH_SETTLEMENT_CAPABILITY,
   WS_GIT_ACTION_RECOVERY_CAPABILITY,
   WS_SERVER_RUNTIME_STATUS_CAPABILITY,
-  WS_SYNBOT_CAPABILITY,
+  WS_MATES_CAPABILITY,
   WsCompatibilityError,
   WsOrchestrationDispatchCommandRpc,
   WsRpcError,
@@ -65,7 +65,7 @@ import {
   WsTransport,
   RemoteConnectionUnavailableError,
   WsTransportRequestInterruptedError,
-  synbotRefusalForHost,
+  matesRefusalForHost,
   type WsThreadStreamFailure,
 } from "./wsTransport";
 import {
@@ -4534,21 +4534,21 @@ it.each(["accepted", "rejected", "typed-error"] as const)(
   },
 );
 
-describe("synbotRefusalForHost", () => {
-  it("refuses bots.* locally on a host that does not advertise SynBot", () => {
-    const refusal = synbotRefusalForHost("bots.list", ["rpc.typed-errors"]);
+describe("matesRefusalForHost", () => {
+  it("refuses mates.* locally on a host that does not advertise SynMate", () => {
+    const refusal = matesRefusalForHost("mates.list", ["rpc.typed-errors"]);
     expect(refusal).toMatchObject({
       _tag: "WsRpcError",
       code: "FEATURE_UNAVAILABLE",
       retryable: false,
-      message: "SynBot is not available on this host.",
+      message: "Mates aren't available on this host.",
     });
-    expect(synbotRefusalForHost("bots.subscribe", undefined)?.code).toBe("FEATURE_UNAVAILABLE");
+    expect(matesRefusalForHost("mates.subscribe", undefined)?.code).toBe("FEATURE_UNAVAILABLE");
   });
 
-  it("lets bots.* through to a host with SynBot and never touches other methods", () => {
-    expect(synbotRefusalForHost("bots.list", [WS_SYNBOT_CAPABILITY])).toBeNull();
-    expect(synbotRefusalForHost(WS_METHODS.serverGetConfig, [])).toBeNull();
-    expect(synbotRefusalForHost("botsLike.list", undefined)).toBeNull();
+  it("lets mates.* through to a host with SynMate and never touches other methods", () => {
+    expect(matesRefusalForHost("mates.list", [WS_MATES_CAPABILITY])).toBeNull();
+    expect(matesRefusalForHost(WS_METHODS.serverGetConfig, [])).toBeNull();
+    expect(matesRefusalForHost("matesLike.list", undefined)).toBeNull();
   });
 });

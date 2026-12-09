@@ -196,36 +196,36 @@ import type {
   ProjectThreadIndexEntry,
 } from "./projectAgent";
 import type {
-  Bot,
-  BotDelegation,
-  BotMergeProof,
-  BotSettings,
-  BotStreamEvent,
-  BotsCancelDelegationInput,
-  BotsCardActionInput,
-  BotsCardActionResult,
-  BotsCreateInput,
-  BotsEnsureMainInput,
-  BotsMergeInput,
-  BotsMergeProofInput,
-  BotsMergeResult,
-  BotsRemoveInput,
-  BotsSnapshot,
-  BotsStopAllInput,
-  BotsStopAllResult,
-  BotsReactInput,
-  BotsMarkReadInput,
-  BotsAddRuleInput,
-  BotsRemoveRuleInput,
-  BotMessageReactions,
-  BotsSuggestInput,
-  BotsSuggestResult,
-  BotsApplyLocalInput,
-  BotsApplyLocalResult,
-  BotsUpdateBranchInput,
-  BotsUpdateInput,
-  BotsUpdateSettingsInput,
-} from "./bots";
+  Mate,
+  MateDelegation,
+  MateMergeProof,
+  MateSettings,
+  MateStreamEvent,
+  MatesCancelDelegationInput,
+  MatesCardActionInput,
+  MatesCardActionResult,
+  MatesCreateInput,
+  MatesEnsureMainInput,
+  MatesMergeInput,
+  MatesMergeProofInput,
+  MatesMergeResult,
+  MatesRemoveInput,
+  MatesSnapshot,
+  MatesStopAllInput,
+  MatesStopAllResult,
+  MatesReactInput,
+  MatesMarkReadInput,
+  MatesAddRuleInput,
+  MatesRemoveRuleInput,
+  MateMessageReactions,
+  MatesSuggestInput,
+  MatesSuggestResult,
+  MatesApplyLocalInput,
+  MatesApplyLocalResult,
+  MatesUpdateBranchInput,
+  MatesUpdateInput,
+  MatesUpdateSettingsInput,
+} from "./mates";
 import type {
   ChatRecapStreamEvent,
   ChatRecapsListInput,
@@ -1286,7 +1286,7 @@ export interface DesktopBridge {
    */
   setMenuShortcuts?: (shortcuts: DesktopMenuShortcuts) => Promise<void>;
   /**
-   * Items waiting on the user outside notifications (SynBot's bots that need the user, Beta
+   * Items waiting on the user outside notifications (SynMate's mates that need the user, Beta
    * only), added to the Dock badge's count of unread background notifications. Absent on
    * builds that predate it.
    */
@@ -1819,27 +1819,27 @@ export interface NativeApi {
     unsubscribe: (input: { projectId: string }) => Promise<void>;
     onEvent: (callback: (event: ProjectAgentStreamEvent) => void) => () => void;
   };
-  /** SynBot (Beta). Every call fails with "unavailable" on hosts without it. */
-  bots: {
-    list: () => Promise<BotsSnapshot>;
-    ensureMain: (input: BotsEnsureMainInput) => Promise<Bot>;
-    create: (input: BotsCreateInput) => Promise<Bot>;
-    update: (input: BotsUpdateInput) => Promise<Bot>;
-    remove: (input: BotsRemoveInput) => Promise<void>;
-    updateSettings: (input: BotsUpdateSettingsInput) => Promise<BotSettings>;
-    cardAction: (input: BotsCardActionInput) => Promise<BotsCardActionResult>;
-    suggest: (input: BotsSuggestInput) => Promise<BotsSuggestResult>;
-    cancelDelegation: (input: BotsCancelDelegationInput) => Promise<BotDelegation>;
-    mergeProof: (input: BotsMergeProofInput) => Promise<BotMergeProof>;
-    merge: (input: BotsMergeInput) => Promise<BotsMergeResult>;
-    updateBranch: (input: BotsUpdateBranchInput) => Promise<BotMergeProof>;
-    applyLocal: (input: BotsApplyLocalInput) => Promise<BotsApplyLocalResult>;
-    stopAll: (input?: BotsStopAllInput) => Promise<BotsStopAllResult>;
-    react: (input: BotsReactInput) => Promise<BotMessageReactions>;
-    markRead: (input: BotsMarkReadInput) => Promise<Bot>;
-    addRule: (input: BotsAddRuleInput) => Promise<Bot>;
-    removeRule: (input: BotsRemoveRuleInput) => Promise<Bot>;
-    onEvent: (callback: (event: BotStreamEvent) => void) => () => void;
+  /** Mates (Beta). Every call fails with "unavailable" on hosts without it. */
+  mates: {
+    list: () => Promise<MatesSnapshot>;
+    ensureMain: (input: MatesEnsureMainInput) => Promise<Mate>;
+    create: (input: MatesCreateInput) => Promise<Mate>;
+    update: (input: MatesUpdateInput) => Promise<Mate>;
+    remove: (input: MatesRemoveInput) => Promise<void>;
+    updateSettings: (input: MatesUpdateSettingsInput) => Promise<MateSettings>;
+    cardAction: (input: MatesCardActionInput) => Promise<MatesCardActionResult>;
+    suggest: (input: MatesSuggestInput) => Promise<MatesSuggestResult>;
+    cancelDelegation: (input: MatesCancelDelegationInput) => Promise<MateDelegation>;
+    mergeProof: (input: MatesMergeProofInput) => Promise<MateMergeProof>;
+    merge: (input: MatesMergeInput) => Promise<MatesMergeResult>;
+    updateBranch: (input: MatesUpdateBranchInput) => Promise<MateMergeProof>;
+    applyLocal: (input: MatesApplyLocalInput) => Promise<MatesApplyLocalResult>;
+    stopAll: (input?: MatesStopAllInput) => Promise<MatesStopAllResult>;
+    react: (input: MatesReactInput) => Promise<MateMessageReactions>;
+    markRead: (input: MatesMarkReadInput) => Promise<Mate>;
+    addRule: (input: MatesAddRuleInput) => Promise<Mate>;
+    removeRule: (input: MatesRemoveRuleInput) => Promise<Mate>;
+    onEvent: (callback: (event: MateStreamEvent) => void) => () => void;
   };
   /** Inbox chat recaps (Beta). Every call fails with FEATURE_UNAVAILABLE on hosts without them. */
   inboxRecaps: {

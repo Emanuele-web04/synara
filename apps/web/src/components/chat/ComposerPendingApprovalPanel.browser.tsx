@@ -155,7 +155,7 @@ describe("ComposerPendingApprovalPanel", () => {
     }
   });
 
-  it("offers a bot's Always allow right after Approve, and a refused rule can be answered again", async () => {
+  it("offers a mate's Always allow right after Approve, and a refused rule can be answered again", async () => {
     const onSelect = vi
       .fn<() => Promise<void>>()
       .mockRejectedValueOnce(new Error("refused"))

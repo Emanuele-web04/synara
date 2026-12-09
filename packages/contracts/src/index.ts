@@ -52,7 +52,7 @@ export * from "./environment";
 export * from "./project";
 export * from "./projectAgent";
 export * from "./hubWork";
-export * from "./bots";
+export * from "./mates";
 export * from "./chatRecaps";
 export * from "./projectImport";
 export * from "./studio";

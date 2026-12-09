@@ -108,7 +108,7 @@ import { Effect, Path as EffectPath } from "effect";
 import { deriveServerPaths } from "./config";
 import { HostSecretsCoordinator } from "./hostSecrets/coordinator";
 import { hostSecretsSyncKeyPath } from "./hostSecrets/syncKeyStore";
-import { clearServerAltoAccess, noteServerAltoAccess } from "./bots/synbotGate";
+import { clearServerAltoAccess, noteServerAltoAccess } from "./mates/matesGate";
 
 function requireInboxRecaps(): void {
   if (!isServerBetaFeatureEnabled(ACCOUNT_INBOX_BETA_FEATURE)) {

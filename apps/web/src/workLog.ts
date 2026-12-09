@@ -43,7 +43,7 @@ import {
 import { pluralize, stripTerminalControlSequences } from "@synara/shared/text";
 import { i18n, t } from "~/i18n";
 import { suppressCoordinatorCheckinMessages } from "@synara/shared/coordinatorCheckin";
-import { BOT_REPORT_MESSAGE_PREFIX, BOT_RULE_ALLOWED_ACTIVITY_KIND } from "@synara/contracts";
+import { MATE_REPORT_MESSAGE_PREFIX, MATE_RULE_ALLOWED_ACTIVITY_KIND } from "@synara/contracts";
 import { PROVIDER_DESCRIPTORS } from "@synara/shared/providerMetadata";
 import {
   deriveReadableToolTitle,
@@ -71,7 +71,7 @@ import { INLINE_VISUALS_ON } from "./betaFeatures";
 
 import type { ChatMessage, ProposedPlan } from "./types";
 
-const isSynbotReportMessageId = (id: string) => id.startsWith(BOT_REPORT_MESSAGE_PREFIX);
+const isMatesReportMessageId = (id: string) => id.startsWith(MATE_REPORT_MESSAGE_PREFIX);
 export type WorkLogRequestKind = ApprovalRequestKind;
 
 // Mirrors CHECKPOINT_REVERT_FAILED_ACTIVITY_KIND in
@@ -205,10 +205,10 @@ export interface WorkLogEntry {
   // batch roll-up) render as compact centered pills in the coordinator
   // conversation, each carrying a link into the reported thread.
   synaraWorkerNotice?: WorkLogSynaraWorkerNotice;
-  // SynBot (Beta) cards a bot's thread carries: delegations, choice cards, reports, and the
-  // "From <bot>" label a bot leaves in a chat it wrote to (see components/synbot/).
-  synbotNotice?: WorkLogSynbotNotice;
-  // The command a SynBot approval rule approved without asking (its `bot-rule.allowed` line).
+  // Mates (Beta) cards a mate's thread carries: delegations, choice cards, reports, and the
+  // "From <mate>" label a mate leaves in a chat it wrote to (see components/mates/).
+  matesNotice?: WorkLogMatesNotice;
+  // The command a SynMate approval rule approved without asking (its `mate-rule.allowed` line).
   ruleAllowedCommand?: string;
   // The provider's checklist snapshot, rendered as an inline card of its steps.
   taskList?: ReadonlyArray<TaskListTaskSnapshot>;
@@ -376,25 +376,25 @@ export interface WorkLogSubagentProgress {
   outcome?: "completed" | "failed" | "stopped";
 }
 
-/** A `synbot.*` activity; the payload is decoded where it renders. */
-export interface WorkLogSynbotNotice {
+/** A `mates.*` activity; the payload is decoded where it renders. */
+export interface WorkLogMatesNotice {
   readonly kind: string;
   readonly payload: unknown;
-  /** For `synbot.card`: the answer its `synbot.card.resolved` activity recorded. */
+  /** For `mates.card`: the answer its `mates.card.resolved` activity recorded. */
   readonly resolution?: { readonly optionId: string; readonly label: string };
 }
 
 /**
- * Folds each `synbot.card.resolved` activity into the card it answers, so a card renders
+ * Folds each `mates.card.resolved` activity into the card it answers, so a card renders
  * answered (also after a reload) and the resolution itself takes no row.
  */
-function foldSynbotCardResolutions<T extends { synbotNotice?: WorkLogSynbotNotice }>(
+function foldMatesCardResolutions<T extends { matesNotice?: WorkLogMatesNotice }>(
   entries: T[],
 ): T[] {
   const resolutions = new Map<string, { optionId: string; label: string }>();
   for (const entry of entries) {
-    const notice = entry.synbotNotice;
-    if (notice?.kind !== "synbot.card.resolved") continue;
+    const notice = entry.matesNotice;
+    if (notice?.kind !== "mates.card.resolved") continue;
     const payload = asRecord(notice.payload);
     const cardId = asTrimmedString(payload?.cardId);
     const optionId = asTrimmedString(payload?.optionId);
@@ -403,15 +403,15 @@ function foldSynbotCardResolutions<T extends { synbotNotice?: WorkLogSynbotNotic
     }
   }
   if (resolutions.size === 0) {
-    return entries.filter((entry) => entry.synbotNotice?.kind !== "synbot.card.resolved");
+    return entries.filter((entry) => entry.matesNotice?.kind !== "mates.card.resolved");
   }
   return entries.flatMap((entry) => {
-    const notice = entry.synbotNotice;
-    if (notice?.kind === "synbot.card.resolved") return [];
-    if (notice?.kind !== "synbot.card") return [entry];
+    const notice = entry.matesNotice;
+    if (notice?.kind === "mates.card.resolved") return [];
+    if (notice?.kind !== "mates.card") return [entry];
     const cardId = asTrimmedString(asRecord(notice.payload)?.id);
     const resolution = cardId ? resolutions.get(cardId) : undefined;
-    return [resolution ? { ...entry, synbotNotice: { ...notice, resolution } } : entry];
+    return [resolution ? { ...entry, matesNotice: { ...notice, resolution } } : entry];
   });
 }
 
@@ -758,7 +758,7 @@ export function deriveWorkLogEntries(
     .filter((activity) => activity.kind !== STUDIO_OUTPUTS_ACTIVITY_KIND)
     .filter((activity) => !isPlanBoundaryToolActivity(activity))
     .map(toDerivedWorkLogEntry);
-  const entries = foldSynbotCardResolutions(mappedEntries)
+  const entries = foldMatesCardResolutions(mappedEntries)
     // A visual activity is only its row: drop it when the row cannot render
     // (feature off on Stable, or a payload that does not decode).
     .filter(
@@ -1655,10 +1655,10 @@ function shouldKeepActivityForWorkLog(
     return true;
   }
 
-  // SynBot cards (delegations, choices, reports, control labels) are posted
+  // SynMate cards (delegations, choices, reports, control labels) are posted
   // server-side with no turn id, like the coordinator monitor rows below. A
   // rule's approval line stays with them: it is the only trace of that answer.
-  if (activity.kind.startsWith("synbot.") || activity.kind === BOT_RULE_ALLOWED_ACTIVITY_KIND) {
+  if (activity.kind.startsWith("mates.") || activity.kind === MATE_RULE_ALLOWED_ACTIVITY_KIND) {
     return true;
   }
 
@@ -2568,10 +2568,10 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
       entry.synaraWorkerNotice = notice;
     }
   }
-  if (activity.kind.startsWith("synbot.")) {
-    entry.synbotNotice = { kind: activity.kind, payload: activity.payload };
+  if (activity.kind.startsWith("mates.")) {
+    entry.matesNotice = { kind: activity.kind, payload: activity.payload };
   }
-  if (activity.kind === BOT_RULE_ALLOWED_ACTIVITY_KIND) {
+  if (activity.kind === MATE_RULE_ALLOWED_ACTIVITY_KIND) {
     const command = asTrimmedString(payload?.command);
     if (command) entry.ruleAllowedCommand = command;
   }
@@ -4725,9 +4725,9 @@ export function deriveTimelineEntries(
   const checkinSuppression = suppressCoordinatorCheckins
     ? suppressCoordinatorCheckinMessages(messages)
     : null;
-  // A SynBot report is the requester bot's wake-up message; its `synbot.report` card stands in.
+  // A Mates report is the requester mate's wake-up message; its `mates.report` card stands in.
   const visibleMessages = (checkinSuppression ? checkinSuppression.messages : messages).filter(
-    (message) => !isSynbotReportMessageId(message.id),
+    (message) => !isMatesReportMessageId(message.id),
   );
   const checkinTurnIds = checkinSuppression?.checkinTurnIds;
   const visibleProposedPlans = checkinTurnIds

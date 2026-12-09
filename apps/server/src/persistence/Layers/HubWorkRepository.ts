@@ -47,14 +47,14 @@ export const makeHubWorkRepository = Effect.gen(function* () {
                   SELECT 1 FROM project_agent_work_items tracked WHERE tracked.worker_thread_id = legacy.thread_id
                 ))
             ) < MIN(8, COALESCE(json_extract(config.limits_json, '$.maxConcurrentWorkers'), 8))
-            -- SynBot: bots also share one cap across every bot (Settings → SynBot → Parallel tasks).
+            -- SynMate: mates also share one cap across every mate (Settings → Mates → Parallel tasks).
             AND (
-              NOT EXISTS (SELECT 1 FROM bot_profiles bot WHERE bot.project_id = queued.project_id)
+              NOT EXISTS (SELECT 1 FROM mate_profiles mate WHERE mate.project_id = queued.project_id)
               OR (SELECT COUNT(*) FROM project_agent_work_items held
-                    JOIN bot_profiles held_bot ON held_bot.project_id = held.project_id
+                    JOIN mate_profiles held_mate ON held_mate.project_id = held.project_id
                     WHERE held.slot_held = 1)
                 < COALESCE(
-                    (SELECT json_extract(settings_json, '$.maxParallelTasks') FROM bot_settings WHERE id = 1),
+                    (SELECT json_extract(settings_json, '$.maxParallelTasks') FROM mate_settings WHERE id = 1),
                     3
                   )
             )`;

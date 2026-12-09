@@ -264,7 +264,7 @@ import {
   resolveDesktopPhysicalZoomAction,
   resolveDesktopZoomShortcutAction,
   resolveKeyboardShortcutsMenuAccelerator,
-  resolveSynbotMenuAccelerator,
+  resolveMatesMenuAccelerator,
   resolveReportedMenuAccelerators,
   sameDesktopMenuAccelerators,
   shouldUseNativeZoomMenuRoles,
@@ -377,7 +377,7 @@ import {
 import {
   AUDIO_TRAIL_BETA_FEATURE,
   isBetaFeatureEnabled,
-  SYNBOT_BETA_FEATURE,
+  MATES_BETA_FEATURE,
 } from "@synara/shared/betaFeatures";
 import { hardenBrowserAnnotationWebviewPreferences } from "./browserAnnotations/webviewSecurity";
 import { LOCAL_HTML_PREVIEW_SCHEME } from "./localHtmlPreviewProtocol";
@@ -665,7 +665,7 @@ let desktopLogSink: RotatingFileSink | null = null;
 let backendLogSink: RotatingFileSink | null = null;
 let restoreStdIoCapture: (() => void) | null = null;
 let unreadBackgroundNotificationCount = 0;
-// SynBot's bots waiting on the user, as the renderer reports them (Beta only).
+// SynMate's mates waiting on the user, as the renderer reports them (Beta only).
 let attentionBadgeCount = 0;
 const desktopNotificationRetainer = createDesktopNotificationRetainer<Notification>();
 let browserPerfInterval: ReturnType<typeof setInterval> | null = null;
@@ -2286,25 +2286,25 @@ function configureApplicationMenu(): void {
         { role: "togglefullscreen" },
       ],
     },
-    // Beta: SynBot's page, a new bot and Stop all, handled by the renderer's menu actions.
-    ...(isBetaFeatureEnabled(SYNBOT_BETA_FEATURE, desktopFlavor)
+    // Beta: SynMate's page, a new mate and Stop all, handled by the renderer's menu actions.
+    ...(isBetaFeatureEnabled(MATES_BETA_FEATURE, desktopFlavor)
       ? [
           {
-            label: t("desktop:synbotMenu"),
+            label: t("desktop:matesMenu"),
             submenu: [
               {
-                label: t("desktop:openSynbot"),
-                ...acceleratorProps(resolveSynbotMenuAccelerator(process.platform) ?? null),
-                click: () => dispatchMenuAction("synbot-open"),
+                label: t("desktop:openMates"),
+                ...acceleratorProps(resolveMatesMenuAccelerator(process.platform) ?? null),
+                click: () => dispatchMenuAction("mates-open"),
               },
               { type: "separator" as const },
               {
-                label: t("desktop:newBot"),
-                click: () => dispatchMenuAction("synbot-new-bot"),
+                label: t("desktop:newMate"),
+                click: () => dispatchMenuAction("mates-new-mate"),
               },
               {
-                label: t("desktop:stopAllBots"),
-                click: () => dispatchMenuAction("synbot-stop-all"),
+                label: t("desktop:stopAllMates"),
+                click: () => dispatchMenuAction("mates-stop-all"),
               },
             ],
           },
@@ -5828,13 +5828,13 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
     if (app.isReady()) configureApplicationMenu();
   });
 
-  // Beta: SynBot's bots that need the user join the Dock badge. Stable ignores the report.
+  // Beta: SynMate's mates that need the user join the Dock badge. Stable ignores the report.
   ipcMain.removeAllListeners(IPC.setAttentionBadgeCount);
   ipcMain.on(IPC.setAttentionBadgeCount, (event: IpcMainEvent, rawCount: unknown) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) {
       return;
     }
-    if (!isBetaFeatureEnabled(SYNBOT_BETA_FEATURE, desktopFlavor)) return;
+    if (!isBetaFeatureEnabled(MATES_BETA_FEATURE, desktopFlavor)) return;
     const count = parseAttentionBadgeCount(rawCount);
     if (count === attentionBadgeCount) return;
     attentionBadgeCount = count;

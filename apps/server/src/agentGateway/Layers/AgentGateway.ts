@@ -151,9 +151,9 @@ import { TodoService } from "../../todo/Services/TodoService.ts";
 import { isServerBetaFeatureEnabled } from "../../betaFeatureGate.ts";
 import { pruneProjectedArchivedManagedWorktrees } from "../../managedWorktrees.ts";
 import { resolveThreadWorkspaceCwd } from "../../checkpointing/Utils.ts";
-import { BotService } from "../../bots/Services/BotService.ts";
-import { isServerSynbotEnabled } from "../../bots/synbotGate.ts";
-import { makeBotTools } from "../botTools.ts";
+import { MateService } from "../../mates/Services/MateService.ts";
+import { isServerMatesEnabled } from "../../mates/matesGate.ts";
+import { makeMateTools } from "../mateTools.ts";
 
 const providerInstanceAvailability = (
   instance: ReturnType<typeof deriveProviderInstances>[number],
@@ -212,9 +212,9 @@ export const makeAgentGateway = Effect.gen(function* () {
   const automationService = yield* AutomationService;
   const mcpConnectors = Option.getOrUndefined(yield* Effect.serviceOption(McpConnectors));
   const projectAgentService = yield* ProjectAgentService;
-  // SynBot (Beta): optional so gateway tests and Stable builds run without it.
-  const botService = Option.getOrUndefined(yield* Effect.serviceOption(BotService));
-  const synbotOn = () => botService !== undefined && isServerSynbotEnabled();
+  // Mates (Beta): optional so gateway tests and Stable builds run without it.
+  const mateService = Option.getOrUndefined(yield* Effect.serviceOption(MateService));
+  const matesOn = () => mateService !== undefined && isServerMatesEnabled();
   const todoService = yield* TodoService;
   const git = yield* GitCore;
   const gitManager = yield* GitManager;
@@ -376,10 +376,10 @@ export const makeAgentGateway = Effect.gen(function* () {
     },
   ) =>
     Effect.gen(function* () {
-      // SynBot full control: a bot chat whose turn traces back to the user's own request may
-      // drive any chat (Settings → SynBot can turn this off). Everything else keeps the checks.
-      if (synbotOn() && caller.id && caller.id !== target.id) {
-        const control = yield* botService!
+      // SynMate full control: a mate chat whose turn traces back to the user's own request may
+      // drive any chat (Settings → Mates can turn this off). Everything else keeps the checks.
+      if (matesOn() && caller.id && caller.id !== target.id) {
+        const control = yield* mateService!
           .fullControlFor({
             callerThreadId: ThreadId.makeUnsafe(caller.id),
             targetThreadId: ThreadId.makeUnsafe(target.id),
@@ -493,10 +493,10 @@ export const makeAgentGateway = Effect.gen(function* () {
           attachments: attachmentRepository,
           serverConfig,
           createThreads: runCreateThreads,
-          ...(botService
+          ...(mateService
             ? {
-                delegatedSources: botService.delegatedSources,
-                isBotProject: botService.isBotProject,
+                delegatedSources: mateService.delegatedSources,
+                isMateProject: mateService.isMateProject,
               }
             : {}),
         })
@@ -807,7 +807,7 @@ export const makeAgentGateway = Effect.gen(function* () {
                 projectionTurns,
                 callerThreadId: caller.id,
                 callerTurnId: context.callerTurnId,
-                ...(botService ? { delegatedSources: botService.delegatedSources } : {}),
+                ...(mateService ? { delegatedSources: mateService.delegatedSources } : {}),
                 ...(args.contextMessageIds !== undefined
                   ? {
                       contextMessageIds: yield* Effect.try({
@@ -938,8 +938,8 @@ export const makeAgentGateway = Effect.gen(function* () {
           ),
           Effect.mapError((error) => new ToolInputError(errorText(error))),
         );
-        if (synbotOn() && "id" in caller) {
-          yield* botService!.noteControl({
+        if (matesOn() && "id" in caller) {
+          yield* mateService!.noteControl({
             callerThreadId: ThreadId.makeUnsafe(caller.id),
             targetThreadId: ThreadId.makeUnsafe(target.id),
             action: "message",
@@ -983,8 +983,8 @@ export const makeAgentGateway = Effect.gen(function* () {
             createdAt: isoNow(),
           })
           .pipe(Effect.mapError((error) => new ToolInputError(errorText(error))));
-        if (synbotOn() && "id" in caller) {
-          yield* botService!.noteControl({
+        if (matesOn() && "id" in caller) {
+          yield* mateService!.noteControl({
             callerThreadId: ThreadId.makeUnsafe(caller.id),
             targetThreadId: ThreadId.makeUnsafe(target.id),
             action: "interrupt",
@@ -1989,8 +1989,8 @@ export const makeAgentGateway = Effect.gen(function* () {
       ...computerBrowserTools,
       // Offer Hub tools only when the authoritative shared feature policy enables them.
       ...(isServerGroupsEnabled() ? [...projectAgentTools, ...(hubGateway?.tools ?? [])] : []),
-      // SynBot tools are advertised only to bot chats (see botTools.ts).
-      ...(botService && isServerSynbotEnabled() ? makeBotTools({ bots: botService }) : []),
+      // SynMate tools are advertised only to mate chats (see mateTools.ts).
+      ...(mateService && isServerMatesEnabled() ? makeMateTools({ mates: mateService }) : []),
     ];
 
     // The computer family by name, read off the unfiltered catalog above: a

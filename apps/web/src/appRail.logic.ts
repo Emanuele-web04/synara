@@ -30,7 +30,7 @@ export type RailPanelItemId = (typeof RAIL_PANEL_ITEM_IDS)[number];
 export type RailRouteItemId =
   | Exclude<SidebarNavItemId, "newThread">
   | "studio"
-  | "synbot"
+  | "mates"
   | "settings";
 export type RailItemId = RailPanelItemId | RailRouteItemId;
 
@@ -49,8 +49,8 @@ export const RAIL_ORDERABLE_ITEM_IDS = [
   "pullRequests",
   "automations",
   "studio",
-  // SynBot (Beta), next to Hubs.
-  "synbot",
+  // Mates (Beta), next to Hubs.
+  "mates",
 ] as const;
 export type RailOrderableItemId = (typeof RAIL_ORDERABLE_ITEM_IDS)[number];
 export const DEFAULT_HIDDEN_RAIL_ITEMS: readonly RailOrderableItemId[] = [];
@@ -70,8 +70,8 @@ export function normalizeRailItemOrder(order: readonly string[]): RailOrderableI
   const normalized = normalizeIdOrder(order, RAIL_ORDERABLE_ITEM_IDS, isRailOrderableItemId);
   // Inbox shipped after users saved an order: it joins next to Home, as by default.
   const withInbox = placeNewIdAfter(normalized, order, "inbox", "home");
-  // SynBot joins right after Home in orders saved before it existed.
-  return placeNewIdAfter(withInbox, order, "synbot", "home");
+  // SynMate joins right after Home in orders saved before it existed.
+  return placeNewIdAfter(withInbox, order, "mates", "home");
 }
 
 export function normalizeHiddenRailItems(hidden: readonly string[]): RailOrderableItemId[] {
@@ -83,14 +83,14 @@ export interface RailAvailability {
   readonly studioAvailable: boolean;
   /** Whether this host offers Inbox. */
   readonly inboxAvailable: boolean;
-  /** Whether this host offers SynBot (Beta). */
-  readonly synbotAvailable: boolean;
+  /** Whether this host offers Mates (Beta). */
+  readonly matesAvailable: boolean;
 }
 
 /** Whether an item exists on this host at all: the rail and its Customize list agree. */
 export function isRailItemAvailable(id: RailOrderableItemId, availability: RailAvailability) {
   if (id === "studio") return availability.studioAvailable;
-  if (id === "synbot") return availability.synbotAvailable;
+  if (id === "mates") return availability.matesAvailable;
   // Canvas ships in Stable and Beta; without Synara Pro it stays listed, marked "Pro".
   if (id === "inbox") return availability.inboxAvailable;
   return true;
@@ -215,7 +215,7 @@ export function railItemForPathname(pathname: string): RailRouteItemId | null {
   if (matchesRoute(pathname, "/tasks")) return "tasks";
   if (matchesRoute(pathname, "/pull-requests")) return "pullRequests";
   if (matchesRoute(pathname, "/automations")) return "automations";
-  if (matchesRoute(pathname, "/synbot")) return "synbot";
+  if (matchesRoute(pathname, "/mates")) return "mates";
   // The rail item keeps its stored id "studio"; Hubs live at /hubs with legacy redirects.
   if (
     matchesRoute(pathname, "/hubs") ||

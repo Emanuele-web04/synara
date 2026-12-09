@@ -95,7 +95,7 @@ function DialogPopup({
   bottomStickOnMobile?: boolean;
   /** Fill the whole window instead of floating a centered card. */
   fullScreen?: boolean;
-  /** Restyles the scrim, for a surface with its own (SynBot's lighter one). */
+  /** Restyles the scrim, for a surface with its own (SynMate's lighter one). */
   backdropClassName?: string;
 }) {
   const { t } = useTranslation();

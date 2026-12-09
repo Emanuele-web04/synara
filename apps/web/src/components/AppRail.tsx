@@ -37,7 +37,7 @@ import {
   SIDEBAR_SECTION_LABEL_TONE_CLASS_NAME,
 } from "~/sidebarRowStyles";
 import { ProjectSidebarIcon } from "./ProjectSidebarIcon";
-import { SynbotMarkIcon } from "./synbot/SynbotMarkIcon";
+import { MatesMarkIcon } from "./mates/MatesMarkIcon";
 import type { SidebarActionBadge } from "./Sidebar.logic";
 import { SidebarIconButton } from "./SidebarIconButton";
 import { useTranslation } from "~/i18n";
@@ -88,7 +88,7 @@ export function railProjectGlyphs(
 /** A rail item whose glyph has no solid twin: the same icon at rest and while active. */
 const sameGlyphs = (glyph: RailGlyph): AppRailGlyphs => ({ idle: glyph, active: glyph });
 
-/** Rail items with one glyph at rest and active: Hugeicons strokes, and SynBot's mark. */
+/** Rail items with one glyph at rest and active: Hugeicons strokes, and SynMate's mark. */
 type SingleGlyphRailItemId =
   | "home"
   | "canvas"
@@ -98,7 +98,7 @@ type SingleGlyphRailItemId =
   | "tasks"
   | "spaces"
   | "studio"
-  | "synbot";
+  | "mates";
 const RAIL_SINGLE_GLYPHS: Record<SingleGlyphRailItemId, AppRailGlyphs> = {
   home: sameGlyphs(HomeIcon),
   canvas: sameGlyphs(CanvasIcon),
@@ -109,8 +109,8 @@ const RAIL_SINGLE_GLYPHS: Record<SingleGlyphRailItemId, AppRailGlyphs> = {
   spaces: sameGlyphs(FoldersIcon),
   // Hubs (stored id "studio"): the Hugeicons `dashboard-circle` circles.
   studio: sameGlyphs(HubIcon),
-  // SynBot: the main mascot's outline.
-  synbot: sameGlyphs(SynbotMarkIcon),
+  // SynMate: the main mascot's outline.
+  mates: sameGlyphs(MatesMarkIcon),
 };
 
 /** Central glyphs matching the Codex rail for the remaining fixed rail items. */
@@ -180,7 +180,7 @@ export const APP_RAIL_LABEL_KEYS = {
   pullRequests: "workspace:codeReview",
   automations: "automation:detail_breadcrumb",
   studio: "common:hubs",
-  synbot: "synbot:railLabel",
+  mates: "mates:railLabel",
   settings: "workspace:toast_settings",
   "editor:file": "workspace:toolCallDetails_filesSection",
   "editor:diff": "workspace:toolCallDetails_diffSection",

@@ -61,10 +61,10 @@ export function makeHubWorkGateway(dependencies: {
   readonly attachments: ManagedAttachmentRepositoryShape;
   readonly serverConfig: ServerConfigShape;
   readonly createThreads: CreateThreads;
-  /** SynBot provenance for delegation and report messages (see hubWorkSource.ts). */
+  /** SynMate provenance for delegation and report messages (see hubWorkSource.ts). */
   readonly delegatedSources?: HubWorkDelegatedSources;
-  /** Whether a Hub is a SynBot bot, whose worktree tasks start with full access. */
-  readonly isBotProject?: (projectId: ProjectId) => Effect.Effect<boolean>;
+  /** Whether a Hub is a mate, whose worktree tasks start with full access. */
+  readonly isMateProject?: (projectId: ProjectId) => Effect.Effect<boolean>;
 }) {
   const { repository, projectAgentRepository, projectAgentService, snapshotQuery } = dependencies;
   const service = makeHubWorkService({
@@ -131,8 +131,8 @@ export function makeHubWorkGateway(dependencies: {
       // nonterminal saga here would also block the scanner waiting for that saga.
       if (yield* hasUnfinishedCreation(record)) return;
       const spec = record.creationSpec;
-      const botHub = dependencies.isBotProject
-        ? yield* dependencies.isBotProject(record.projectId)
+      const mateHub = dependencies.isMateProject
+        ? yield* dependencies.isMateProject(record.projectId)
         : false;
       const result = yield* dependencies.createThreads(
         {
@@ -153,7 +153,7 @@ export function makeHubWorkGateway(dependencies: {
         {
           kind: "hub-work",
           inheritedRuntimeMode: spec.inheritedRuntimeMode,
-          allowWorktreeEscalation: botHub,
+          allowWorktreeEscalation: mateHub,
           workItemId: record.id,
           batchId: `hub-work-batch:${stableGatewayDigest({ projectId: record.projectId, scopeKey: record.scopeKey }, 40)}`,
           callerThreadId: record.sourceThreadId,
@@ -265,8 +265,8 @@ export function makeHubWorkGateway(dependencies: {
             : {}),
         }),
       );
-      const botHub = dependencies.isBotProject
-        ? yield* dependencies.isBotProject(principal.projectId)
+      const mateHub = dependencies.isMateProject
+        ? yield* dependencies.isMateProject(principal.projectId)
         : false;
       const sourceMessages = [
         ...new Map(sourcesByTask.flat().map((message) => [message.messageId, message])).values(),
@@ -297,26 +297,26 @@ export function makeHubWorkGateway(dependencies: {
             ),
           );
         const environment = spec.environment ?? (repositoryContext?.isRepo ? "worktree" : "local");
-        // A bot's worktree tasks edit with full access; its chat stays approval-required.
-        const botTaskRuntimeMode =
-          botHub && environment === "worktree" && spec.runtimeMode === undefined
+        // A mate's worktree tasks edit with full access; its chat stays approval-required.
+        const mateTaskRuntimeMode =
+          mateHub && environment === "worktree" && spec.runtimeMode === undefined
             ? ("full-access" as const)
             : undefined;
         tasks.push({
           spec: {
             ...spec,
             environment,
-            ...(botTaskRuntimeMode ? { runtimeMode: botTaskRuntimeMode } : {}),
-            ...(spec.runtimeMode === undefined && !botTaskRuntimeMode
+            ...(mateTaskRuntimeMode ? { runtimeMode: mateTaskRuntimeMode } : {}),
+            ...(spec.runtimeMode === undefined && !mateTaskRuntimeMode
               ? { inheritedRuntimeMode }
               : {}),
             contextMessageIds: sourcesByTask[taskIndex]!.map((message) => message.messageId),
           },
         });
       }
-      // Sources the server resolved through a SynBot delegation live in the asking bot's chat.
+      // Sources the server resolved through a Mates delegation live in the asking mate's chat.
       const delegatedSourceMessageIds = new Set(
-        botHub
+        mateHub
           ? sourceMessages
               .filter((message) => message.threadId !== context.callerThreadId)
               .map((message) => message.messageId as string)

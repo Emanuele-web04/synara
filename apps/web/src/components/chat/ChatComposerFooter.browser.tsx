@@ -171,7 +171,7 @@ describe("ChatComposerFooter stop control", () => {
   });
 });
 
-describe("ChatComposerFooter in a bot's chat", () => {
+describe("ChatComposerFooter in a mate's chat", () => {
   it("sends words mid-turn with the same round button that stops an empty composer", async () => {
     const onInterrupt = vi.fn();
     const screen = await mountFooter({

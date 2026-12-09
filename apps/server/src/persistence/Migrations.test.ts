@@ -795,9 +795,9 @@ managedAttachmentsLegacyLayer("managed attachment migration after private migrat
         [145, "ProjectionThreadSessionSteering"],
         [146, "AgentGatewayOperationWaves"],
         [147, "ManagedAttachmentThumbnailQuota"],
-        [148, "SynBot"],
-        [149, "SynBotMessageState"],
-        [150, "SynBotApprovalRules"],
+        [148, "SynMate"],
+        [149, "SynMateMessageState"],
+        [150, "SynMateApprovalRules"],
         [151, "InboxChatRecaps"],
       ]);
 
@@ -898,9 +898,9 @@ managedAttachmentsLegacyLayer("managed attachment migration after private migrat
           { migration_id: 145, name: "ProjectionThreadSessionSteering" },
           { migration_id: 146, name: "AgentGatewayOperationWaves" },
           { migration_id: 147, name: "ManagedAttachmentThumbnailQuota" },
-          { migration_id: 148, name: "SynBot" },
-          { migration_id: 149, name: "SynBotMessageState" },
-          { migration_id: 150, name: "SynBotApprovalRules" },
+          { migration_id: 148, name: "SynMate" },
+          { migration_id: 149, name: "SynMateMessageState" },
+          { migration_id: 150, name: "SynMateApprovalRules" },
           { migration_id: 151, name: "InboxChatRecaps" },
         ],
       );
@@ -1081,9 +1081,9 @@ agentGatewayRetentionLegacyLayer(
           [145, "ProjectionThreadSessionSteering"],
           [146, "AgentGatewayOperationWaves"],
           [147, "ManagedAttachmentThumbnailQuota"],
-          [148, "SynBot"],
-          [149, "SynBotMessageState"],
-          [150, "SynBotApprovalRules"],
+          [148, "SynMate"],
+          [149, "SynMateMessageState"],
+          [150, "SynMateApprovalRules"],
           [151, "InboxChatRecaps"],
         ]);
 
@@ -1227,9 +1227,9 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
         [145, "ProjectionThreadSessionSteering"],
         [146, "AgentGatewayOperationWaves"],
         [147, "ManagedAttachmentThumbnailQuota"],
-        [148, "SynBot"],
-        [149, "SynBotMessageState"],
-        [150, "SynBotApprovalRules"],
+        [148, "SynMate"],
+        [149, "SynMateMessageState"],
+        [150, "SynMateApprovalRules"],
         [151, "InboxChatRecaps"],
       ]);
 
@@ -1314,9 +1314,9 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
           [145, "ProjectionThreadSessionSteering"],
           [146, "AgentGatewayOperationWaves"],
           [147, "ManagedAttachmentThumbnailQuota"],
-          [148, "SynBot"],
-          [149, "SynBotMessageState"],
-          [150, "SynBotApprovalRules"],
+          [148, "SynMate"],
+          [149, "SynMateMessageState"],
+          [150, "SynMateApprovalRules"],
           [151, "InboxChatRecaps"],
         ],
       );
@@ -1455,9 +1455,9 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
         [145, "ProjectionThreadSessionSteering"],
         [146, "AgentGatewayOperationWaves"],
         [147, "ManagedAttachmentThumbnailQuota"],
-        [148, "SynBot"],
-        [149, "SynBotMessageState"],
-        [150, "SynBotApprovalRules"],
+        [148, "SynMate"],
+        [149, "SynMateMessageState"],
+        [150, "SynMateApprovalRules"],
         [151, "InboxChatRecaps"],
       ]);
 
@@ -1538,9 +1538,9 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
           [145, "ProjectionThreadSessionSteering"],
           [146, "AgentGatewayOperationWaves"],
           [147, "ManagedAttachmentThumbnailQuota"],
-          [148, "SynBot"],
-          [149, "SynBotMessageState"],
-          [150, "SynBotApprovalRules"],
+          [148, "SynMate"],
+          [149, "SynMateMessageState"],
+          [150, "SynMateApprovalRules"],
           [151, "InboxChatRecaps"],
         ],
       );

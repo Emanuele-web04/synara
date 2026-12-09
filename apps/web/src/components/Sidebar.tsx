@@ -353,15 +353,15 @@ import { useProjectAgentSummaries } from "./chat/project/useProjectAgentSummarie
 import type { EditProjectValue } from "./EditProjectDialog";
 import { RenameThreadDialog } from "./RenameThreadDialog";
 import { SNOOZE_PRESETS } from "../lib/threadSnooze";
-import { useBotProjectIds, withoutBotHubs } from "../synbot/botHubs";
-import { useSynbotLiveSync, useSynbotStore } from "../synbot/synbotStore";
-import { useBotEditor } from "./synbot/editor/botEditorStore";
-import { useOpenBot } from "./synbot/synbotNav";
-import { openSidebarBot, sidebarBotOrder } from "../synbot/remoteBots.logic";
-import { SynbotSidebar } from "./synbot/shell/SynbotSidebar";
-import { synbotNeedsYouCount } from "../synbot/synbotState.logic";
+import { useMateProjectIds, withoutMateHubs } from "../mates/mateHubs";
+import { useMatesLiveSync, useMatesStore } from "../mates/matesStore";
+import { useMateEditor } from "./mates/editor/mateEditorStore";
+import { useOpenMate } from "./mates/matesNav";
+import { openSidebarMate, sidebarMateOrder } from "../mates/remoteMates.logic";
+import { MatesSidebar } from "./mates/shell/MatesSidebar";
+import { matesNeedsYouCount } from "../mates/matesState.logic";
 import { useChatRecapsUnreadCount, useReadOpenChatRecap } from "../chatRecaps/useChatRecapsSidebar";
-import { CHAT_RECAPS_ON, GROUPS_ON, INBOX_ON, SYNBOT_ON, isBetaFeatureOn } from "../betaFeatures";
+import { CHAT_RECAPS_ON, GROUPS_ON, INBOX_ON, MATES_ON, isBetaFeatureOn } from "../betaFeatures";
 import { sortEntriesByVersionDesc, type WhatsNewEntry } from "../whatsNew/logic";
 
 const LazyReleaseHistoryDialog = lazy(() => import("./ReleaseHistoryDialog"));
@@ -1619,15 +1619,15 @@ export default function Sidebar() {
   const isOnCanvas =
     workspaceSurfacePath === "/canvas" || workspaceSurfacePath.startsWith("/canvas/");
   const isOnInbox = workspaceSurfacePath.startsWith("/inbox");
-  const isOnSynbot = workspaceSurfacePath.startsWith("/synbot");
-  // SynBot's rail badge: bots waiting on the user.
-  const synbotNeedsYou = useSynbotStore((store) => synbotNeedsYouCount(store.data));
-  // Cmd-K finds bots by name and starts a new one.
-  const synbotBots = useSynbotStore((store) => store.data.bots);
-  const openBot = useOpenBot();
-  const openBotCreate = useBotEditor((store) => store.openCreate);
-  // The rail badge follows bots across the app, not only on the SynBot page.
-  useSynbotLiveSync();
+  const isOnMates = workspaceSurfacePath.startsWith("/mates");
+  // SynMate's rail badge: mates waiting on the user.
+  const matesNeedsYou = useMatesStore((store) => matesNeedsYouCount(store.data));
+  // Cmd-K finds mates by name and starts a new one.
+  const matesMates = useMatesStore((store) => store.data.mates);
+  const openMate = useOpenMate();
+  const openMateCreate = useMateEditor((store) => store.openCreate);
+  // The rail badge follows mates across the app, not only on the Mates page.
+  useMatesLiveSync();
   // Lightweight read of automations to drive the sidebar count badge. Shares the
   // ["automations"] query cache with the Automations route (and its live stream updates).
   const automationListQuery = useAutomationList();
@@ -1683,8 +1683,8 @@ export default function Sidebar() {
   // independently from Settings.
   const chatsSectionVisible = appSettings.showChatsSection;
   const groupsSectionVisible = GROUPS_ON && appSettings.showGroupsSection;
-  // Bots are Hubs too, but SynBot lists them: the Hubs UI skips them.
-  const botProjectIds = useBotProjectIds();
+  // Mates are Hubs too, but SynMate lists them: the Hubs UI skips them.
+  const mateProjectIds = useMateProjectIds();
   const { handleNewThread } = useHandleNewThread();
   const { handleNewChat } = useHandleNewChat();
   const { handleNewGroupChat } = useHandleNewGroupChat();
@@ -3974,7 +3974,7 @@ export default function Sidebar() {
       // Paused and archived groups can't run a coordinator turn, so they
       // aren't move targets — the server refuses the turn either way.
       const eligibleGroups = canUseHubActions
-        ? withoutBotHubs(projects, botProjectIds).filter((project) => {
+        ? withoutMateHubs(projects, mateProjectIds).filter((project) => {
             const summary = summaryFor(project.id);
             return (
               groupProjectIdSet.has(project.id) &&
@@ -4305,7 +4305,7 @@ export default function Sidebar() {
       copyThreadIdToClipboard,
       clearThreadNotification,
       continueHandoffInThread,
-      botProjectIds,
+      mateProjectIds,
       continueThreadAsGroup,
       forkThread,
       groupProjectIdSet,
@@ -5208,7 +5208,7 @@ export default function Sidebar() {
   );
   const groupProjects = useMemo(
     () =>
-      withoutBotHubs(
+      withoutMateHubs(
         sortedProjects.filter((project) =>
           isGroupContainerProject(project, {
             homeDir,
@@ -5217,10 +5217,10 @@ export default function Sidebar() {
             groupsWorkspaceRoot,
           }),
         ),
-        botProjectIds,
+        mateProjectIds,
       ),
     [
-      botProjectIds,
+      mateProjectIds,
       chatWorkspaceRoot,
       groupsWorkspaceRoot,
       homeDir,
@@ -5929,8 +5929,8 @@ export default function Sidebar() {
   );
 
   const showRailAutomationsPanel = isOnAutomations;
-  // SynBot owns the panel on its page: the bot list replaces the threads.
-  const showRailSynbotPanel = isOnSynbot;
+  // SynMate owns the panel on its page: the mate list replaces the threads.
+  const showRailMatesPanel = isOnMates;
   const showRailSpacesPanel =
     railPanelView === "spaces" && !isOnGroups && !isOnSettings && !activityViewEnabled;
   const workspaceProjectThreadData = useMemo(
@@ -5986,7 +5986,7 @@ export default function Sidebar() {
         { threadId, session },
       );
     };
-    if (isOnSettings || showRailAutomationsPanel || showRailSynbotPanel) return rows;
+    if (isOnSettings || showRailAutomationsPanel || showRailMatesPanel) return rows;
     if (activityViewEnabled && !isOnGroups) {
       const localActivityThreadIds = new Set(
         activityNonGroupSidebarThreads.map((thread) => thread.id),
@@ -6059,7 +6059,7 @@ export default function Sidebar() {
     classicSnoozedVisibleThreadIds,
     isOnSettings,
     showRailAutomationsPanel,
-    showRailSynbotPanel,
+    showRailMatesPanel,
     activityViewEnabled,
     isOnGroups,
     activityVisibleThreadIds,
@@ -7532,11 +7532,11 @@ export default function Sidebar() {
         if (isModelPickerShortcutScopeActive()) return;
         event.preventDefault();
         event.stopPropagation();
-        // On SynBot the digits pick bots in the sidebar's order: SynBot, pinned, then the rest.
-        if (isOnSynbot) {
-          const { tiles, rows } = sidebarBotOrder(synbotBots, readWorkspaceSessions());
+        // On SynMate the digits pick mates in the sidebar's order: SynMate, pinned, then the rest.
+        if (isOnMates) {
+          const { tiles, rows } = sidebarMateOrder(matesMates, readWorkspaceSessions());
           const target = [...tiles, ...rows][jumpIndex];
-          if (target) openSidebarBot(target, openBot);
+          if (target) openSidebarMate(target, openMate);
           return;
         }
         const threadJumpTargetId = threadJumpThreadIds[jumpIndex];
@@ -7627,9 +7627,9 @@ export default function Sidebar() {
     visibleWorkspaceThreadKeys,
     activeWorkspaceThreadKey,
     activateWorkspaceThread,
-    isOnSynbot,
-    synbotBots,
-    openBot,
+    isOnMates,
+    matesMates,
+    openMate,
   ]);
 
   useEffect(() => {
@@ -8138,7 +8138,7 @@ export default function Sidebar() {
     !isOnPullRequests &&
     !isOnAutomations &&
     !isOnInbox &&
-    !isOnSynbot &&
+    !isOnMates &&
     !isOnCanvas;
   const sidebarHelpMenuProps = {
     onOpenShortcuts: () => void navigate({ to: "/settings", search: { section: "shortcuts" } }),
@@ -8203,20 +8203,20 @@ export default function Sidebar() {
         onSelect: () => openRailStudio?.(),
       };
     }
-    if (id === "synbot") {
+    if (id === "mates") {
       return {
         ...base,
         badge:
-          synbotNeedsYou > 0
+          matesNeedsYou > 0
             ? {
-                text: String(synbotNeedsYou),
-                accessibleLabel: t("synbot:railBadge", { count: synbotNeedsYou }),
+                text: String(matesNeedsYou),
+                accessibleLabel: t("mates:railBadge", { count: matesNeedsYou }),
               }
             : null,
-        active: railActiveItem === "synbot",
+        active: railActiveItem === "mates",
         onSelect: () => {
-          selectRailRouteItem("synbot");
-          void navigate({ to: "/synbot" });
+          selectRailRouteItem("mates");
+          void navigate({ to: "/mates" });
         },
       };
     }
@@ -8236,7 +8236,7 @@ export default function Sidebar() {
   const railAvailability = {
     studioAvailable: openRailStudio !== null,
     inboxAvailable,
-    synbotAvailable: SYNBOT_ON,
+    matesAvailable: MATES_ON,
   };
   const railVisibleItemIds = buildRailItemOrder({
     order: railItemOrder,
@@ -8246,7 +8246,7 @@ export default function Sidebar() {
   });
   const railItems: AppRailItem[] = railVisibleItemIds.map(railItemFor);
   const searchPaletteNavigationActions: SidebarSearchAction[] = (
-    ["inbox", "synbot", "kanban", "studio", "automations"] as const
+    ["inbox", "mates", "kanban", "studio", "automations"] as const
   )
     .filter((id) => isRailItemAvailable(id, railAvailability))
     .map((id) => {
@@ -8260,32 +8260,34 @@ export default function Sidebar() {
         icon: item.glyphs.idle,
       };
     });
-  if (isRailItemAvailable("synbot", railAvailability)) {
-    const synbotItem = railItemFor("synbot");
-    const { tiles: botTiles, rows: botRows } = sidebarBotOrder(synbotBots, workspaceSessions);
-    for (const entry of [...botTiles, ...botRows]) {
-      const { bot } = entry;
+  if (isRailItemAvailable("mates", railAvailability)) {
+    const matesItem = railItemFor("mates");
+    const { tiles: mateTiles, rows: mateRows } = sidebarMateOrder(matesMates, workspaceSessions);
+    for (const entry of [...mateTiles, ...mateRows]) {
+      const { mate } = entry;
       const host = entry.where === "remote" ? entry.host : null;
       searchPaletteNavigationActions.push({
         id:
-          entry.where === "remote" ? `bot-${entry.session.host.hostId}-${bot.id}` : `bot-${bot.id}`,
-        label: bot.name,
-        description: [host, bot.role || t("synbot:botSearchHint")].filter(Boolean).join(" · "),
-        keywords: [bot.name, bot.role, ...(host ? [host] : []), "bot", "synbot"],
-        icon: synbotItem.glyphs.idle,
-        run: () => openSidebarBot(entry, openBot),
+          entry.where === "remote"
+            ? `mate-${entry.session.host.hostId}-${mate.id}`
+            : `mate-${mate.id}`,
+        label: mate.name,
+        description: [host, mate.role || t("mates:mateSearchHint")].filter(Boolean).join(" · "),
+        keywords: [mate.name, mate.role, ...(host ? [host] : []), "mate", "mates"],
+        icon: matesItem.glyphs.idle,
+        run: () => openSidebarMate(entry, openMate),
         requiresQuery: true,
       });
     }
     searchPaletteNavigationActions.push({
-      id: "new-bot",
-      label: t("synbot:newBot"),
-      description: t("synbot:newBotSearchHint"),
-      keywords: ["bot", "synbot", "create", "new"],
+      id: "new-mate",
+      label: t("mates:newMate"),
+      description: t("mates:newMateSearchHint"),
+      keywords: ["mate", "mates", "create", "new"],
       icon: AddPlusIcon,
       run: () => {
-        synbotItem.onSelect();
-        openBotCreate();
+        matesItem.onSelect();
+        openMateCreate();
       },
     });
   }
@@ -8539,9 +8541,9 @@ export default function Sidebar() {
         <div className={isMobile ? "flex min-h-0 min-w-0 flex-1 flex-col" : "contents"}>
           <SidebarContent
             ref={setSidebarContentElement}
-            // SynBot's panel scrolls its own bot list and keeps New bot / Stop all at its foot,
+            // SynMate's panel scrolls its own mate list and keeps New mate / Stop all at its foot,
             // so it needs the panel's full height rather than growing inside the outer scroll.
-            className={cn("gap-0 font-system-ui", showRailSynbotPanel && "h-full")}
+            className={cn("gap-0 font-system-ui", showRailMatesPanel && "h-full")}
           >
             {showArm64IntelBuildWarning && arm64IntelBuildWarningDescription ? (
               <SidebarGroup className="px-2 pt-2 pb-0">
@@ -8596,8 +8598,8 @@ export default function Sidebar() {
                   onCreateOpenChange={setAutomationCreateOpen}
                 />
               </Suspense>
-            ) : showRailSynbotPanel ? (
-              <SynbotSidebar />
+            ) : showRailMatesPanel ? (
+              <MatesSidebar />
             ) : (
               <>
                 <div
@@ -8885,7 +8887,7 @@ export default function Sidebar() {
             !activityViewEnabled &&
             !showRailSpacesPanel &&
             !showRailAutomationsPanel &&
-            !showRailSynbotPanel &&
+            !showRailMatesPanel &&
             snoozedSidebarThreads.length > 0 ? (
               <SidebarGroup className="px-1.5 pt-1 pb-2">
                 <SidebarSnoozedThreadsSection
@@ -8900,7 +8902,7 @@ export default function Sidebar() {
             !activityViewEnabled &&
             !showRailSpacesPanel &&
             !showRailAutomationsPanel &&
-            !showRailSynbotPanel &&
+            !showRailMatesPanel &&
             chatsSectionVisible ? (
               // sidebar-surface-enter: mounts on the Groups -> Projects switch, so it
               // animates in step with the keyed surface wrapper above.

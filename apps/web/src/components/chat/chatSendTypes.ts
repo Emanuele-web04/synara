@@ -74,7 +74,7 @@ export interface ChatTurnSubmissionInput {
   threadId: ThreadId;
   hasLiveTurn: boolean;
   /**
-   * A bot's chat (SynBot): a message sent while a turn runs always steers it, never queues,
+   * A mate's chat (SynMate): a message sent while a turn runs always steers it, never queues,
    * whatever the follow-up setting or the modifier key says.
    */
   steerFollowUps?: boolean | undefined;
@@ -97,7 +97,7 @@ export interface ChatTurnSubmissionInput {
   isConnecting: boolean;
   sendPreflightInFlightRef: RefObject<boolean>;
   sendInFlightRef: RefObject<boolean>;
-  /** A reply's quote (a bot chat's Reply): put before the composer's words as a markdown
+  /** A reply's quote (a mate chat's Reply): put before the composer's words as a markdown
    * quote when they are sent (replyQuote.ts). */
   composerReplyQuoteRef?: RefObject<string | null>;
   showPlanFollowUpPrompt: boolean;

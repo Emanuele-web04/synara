@@ -4,13 +4,13 @@ import { canvasDockHostId } from "~/rightDockStore.logic";
 // Layer: Notification runtime
 // Exports: TaskCompletionNotifications and browser permission helpers
 
-import { ThreadId, type Bot } from "@synara/contracts";
+import { ThreadId, type Mate } from "@synara/contracts";
 import { useNavigate, useParams, useRouter, useRouterState } from "@tanstack/react-router";
 import { useMemo, useEffect, useRef, useState } from "react";
 import { toastManager } from "../components/ui/toast";
 import { resolveVisibleToastThreadIds } from "../components/ui/toastRouteVisibility";
 import { useAppSettings } from "../appSettings";
-import { SYNBOT_ON } from "../betaFeatures";
+import { MATES_ON } from "../betaFeatures";
 import { isElectron } from "../env";
 import { useDiffRouteSearch } from "../hooks/useDiffRouteSearch";
 import { selectSplitView, useSplitViewStore } from "../splitViewStore";
@@ -40,15 +40,15 @@ import {
 } from "./taskCompletion.logic";
 import { claimSnoozeReminder } from "./snoozeReminderReceipts";
 import {
-  botHasOpenWork,
-  botsNewlyWaiting,
-  botWaitReason,
-  isBotOnScreen,
-  synbotPageForThread,
-  type BotWaitReason,
-} from "../synbot/synbotNotifications.logic";
-import { botById, botByThreadId } from "../synbot/synbotState.logic";
-import { useSynbotStore } from "../synbot/synbotStore";
+  mateHasOpenWork,
+  matesNewlyWaiting,
+  mateWaitReason,
+  isMateOnScreen,
+  matesPageForThread,
+  type MateWaitReason,
+} from "../mates/matesNotifications.logic";
+import { mateById, mateByThreadId } from "../mates/matesState.logic";
+import { useMatesStore } from "../mates/matesStore";
 import { t } from "~/i18n";
 
 export type BrowserNotificationPermissionState =
@@ -97,39 +97,37 @@ interface ThreadNotificationCopy {
   body: string;
 }
 
-/** SynBot (Beta): the bot whose chat `threadId` is; bot chats notify and open as the bot. */
-function synbotBotForThread(threadId: string) {
-  return SYNBOT_ON ? botByThreadId(useSynbotStore.getState().data, threadId) : null;
+/** Mates (Beta): the mate whose chat `threadId` is; mate chats notify and open as the mate. */
+function matesMateForThread(threadId: string) {
+  return MATES_ON ? mateByThreadId(useMatesStore.getState().data, threadId) : null;
 }
 
-/** SynBot (Beta): the line a bot that starts waiting on the user notifies with. */
-function botWaitText(reason: BotWaitReason): string {
+/** Mates (Beta): the line a mate that starts waiting on the user notifies with. */
+function mateWaitText(reason: MateWaitReason): string {
   switch (reason.kind) {
     case "start":
-      return t("synbot:notifyStart", { brief: reason.brief.split("\n")[0] });
+      return t("mates:notifyStart", { brief: reason.brief.split("\n")[0] });
     case "approval":
-      return t("synbot:notifyApproval");
+      return t("mates:notifyApproval");
     case "question":
-      return t("synbot:notifyQuestion");
+      return t("mates:notifyQuestion");
     case "task":
-      return t("synbot:notifyTask", { title: reason.title });
+      return t("mates:notifyTask", { title: reason.title });
     case "unknown":
-      return t("synbot:status_waiting");
+      return t("mates:status_waiting");
   }
 }
 
-/** Waits this long before naming why a bot waits, so the hand-off behind it has arrived. */
-const BOT_WAIT_SETTLE_MS = 1_200;
+/** Waits this long before naming why a mate waits, so the hand-off behind it has arrived. */
+const MATE_WAIT_SETTLE_MS = 1_200;
 
 // Notification opens are generic thread activations, so they clear splitViewId
-// instead of resurrecting a hidden split pairing. A bot's chat (or one of its tasks' threads)
-// opens on the SynBot page.
+// instead of resurrecting a hidden split pairing. A mate's chat (or one of its tasks' threads)
+// opens on the Mates page.
 function focusThread(threadId: Thread["id"], navigate: ReturnType<typeof useNavigate>): void {
-  const synbotPage = SYNBOT_ON
-    ? synbotPageForThread(useSynbotStore.getState().data, threadId)
-    : null;
-  if (synbotPage) {
-    void navigate({ to: "/synbot", search: synbotPage });
+  const matesPage = MATES_ON ? matesPageForThread(useMatesStore.getState().data, threadId) : null;
+  if (matesPage) {
+    void navigate({ to: "/mates", search: matesPage });
     return;
   }
   void navigate({
@@ -235,14 +233,14 @@ export function TaskCompletionNotifications() {
     rightDockRendered: routeSearch.view !== "editor",
     rightDockState,
   });
-  // SynBot (Beta): the bot chat on screen ("" is SynBot's), null off the SynBot page.
-  const synbotPageBot = useRouterState({
+  // Mates (Beta): the mate chat on screen ("" is SynMate's), null off the Mates page.
+  const matesPageMate = useRouterState({
     select: (state) =>
-      SYNBOT_ON && state.location.pathname === "/synbot"
-        ? ((state.location.search as { readonly bot?: string }).bot ?? "")
+      MATES_ON && state.location.pathname === "/mates"
+        ? ((state.location.search as { readonly mate?: string }).mate ?? "")
         : null,
   });
-  const synbotBots = useSynbotStore((store) => store.data.bots);
+  const matesMates = useMatesStore((store) => store.data.mates);
   const router = useRouter();
   const previousThreadsRef = useRef<readonly Thread[]>([]);
   const previousTerminalStateRef = useRef(terminalStateByThreadId);
@@ -252,7 +250,7 @@ export function TaskCompletionNotifications() {
   const readyRef = useRef(false);
   const notifiedCompletionKeysRef = useRef(new Set<string>());
   const notifiedSnoozeKeysRef = useRef(new Set<string>());
-  const previousBotStatusRef = useRef<ReadonlyMap<string, Bot["status"]> | null>(null);
+  const previousMateStatusRef = useRef<ReadonlyMap<string, Mate["status"]> | null>(null);
 
   useEffect(() => {
     const onMenuAction = window.desktopBridge?.onMenuAction;
@@ -322,52 +320,53 @@ export function TaskCompletionNotifications() {
     threadsHydrated,
   ]);
 
-  // SynBot (Beta): a bot that starts waiting on the user (a Start, an approval, a question, a
-  // task) notifies once, as the bot. Its status is the signal: a bot chat's requests are only
+  // Mates (Beta): a mate that starts waiting on the user (a Start, an approval, a question, a
+  // task) notifies once, as the mate. Its status is the signal: a mate chat's requests are only
   // loaded while that chat is open.
   useEffect(() => {
-    if (!SYNBOT_ON) return;
-    const previous = previousBotStatusRef.current;
-    previousBotStatusRef.current = new Map(synbotBots.map((bot) => [bot.id, bot.status]));
-    const entered = previous ? botsNewlyWaiting(previous, synbotBots) : [];
+    if (!MATES_ON) return;
+    const previous = previousMateStatusRef.current;
+    previousMateStatusRef.current = new Map(matesMates.map((mate) => [mate.id, mate.status]));
+    const entered = previous ? matesNewlyWaiting(previous, matesMates) : [];
     if (entered.length === 0) return;
-    // Not cleared on the next change: a later bot event must not drop this one.
+    // Not cleared on the next change: a later mate event must not drop this one.
     window.setTimeout(() => {
-      const data = useSynbotStore.getState().data;
+      const data = useMatesStore.getState().data;
       const systemEnabled = shouldAttemptSystemTaskNotification({
         enabled: settings.enableSystemTaskCompletionNotifications,
         isWindowForeground: isWindowForeground(),
       });
       const { location } = router.state;
-      const pageBot =
-        location.pathname === "/synbot"
-          ? ((location.search as { readonly bot?: string }).bot ?? "")
+      const pageMate =
+        location.pathname === "/mates"
+          ? ((location.search as { readonly mate?: string }).mate ?? "")
           : null;
       for (const { id } of entered) {
-        const bot = botById(data, id);
-        if (!bot || bot.status !== "waiting") continue;
-        const reason = botWaitReason(
+        const mate = mateById(data, id);
+        if (!mate || mate.status !== "waiting") continue;
+        const reason = mateWaitReason(
           data,
-          bot,
-          useStore.getState().threadShellById?.[bot.threadId],
+          mate,
+          useStore.getState().threadShellById?.[mate.threadId],
         );
-        const copy = { title: bot.name, body: botWaitText(reason) };
-        // A task's request opens next to the bot's chat, in the task pane.
-        const threadId = reason.kind === "task" && reason.threadId ? reason.threadId : bot.threadId;
-        if (settings.enableTaskCompletionToasts && !isBotOnScreen(bot, pageBot)) {
+        const copy = { title: mate.name, body: mateWaitText(reason) };
+        // A task's request opens next to the mate's chat, in the task pane.
+        const threadId =
+          reason.kind === "task" && reason.threadId ? reason.threadId : mate.threadId;
+        if (settings.enableTaskCompletionToasts && !isMateOnScreen(mate, pageMate)) {
           showThreadToast(copy, threadId, "warning", navigate);
         }
         if (systemEnabled) {
           void showSystemThreadNotification(copy, threadId, navigate);
         }
       }
-    }, BOT_WAIT_SETTLE_MS);
+    }, MATE_WAIT_SETTLE_MS);
   }, [
     navigate,
     router,
     settings.enableSystemTaskCompletionNotifications,
     settings.enableTaskCompletionToasts,
-    synbotBots,
+    matesMates,
   ]);
 
   useEffect(() => {
@@ -422,25 +421,25 @@ export function TaskCompletionNotifications() {
       enabled: settings.enableSystemTaskCompletionNotifications,
       isWindowForeground: isWindowForeground(),
     });
-    // SynBot (Beta): a bot's chat notifies under the bot's name and toasts unless it is on screen.
-    const asBot = (threadId: Thread["id"], copy: ThreadNotificationCopy) => {
-      const bot = synbotBotForThread(threadId);
-      return bot ? { ...copy, title: bot.name } : copy;
+    // Mates (Beta): a mate's chat notifies under the mate's name and toasts unless it is on screen.
+    const asMate = (threadId: Thread["id"], copy: ThreadNotificationCopy) => {
+      const mate = matesMateForThread(threadId);
+      return mate ? { ...copy, title: mate.name } : copy;
     };
     const shouldToast = (threadId: Thread["id"]) => {
-      const bot = synbotBotForThread(threadId);
-      return bot
-        ? !isBotOnScreen(bot, synbotPageBot)
+      const mate = matesMateForThread(threadId);
+      return mate
+        ? !isMateOnScreen(mate, matesPageMate)
         : shouldShowThreadNotificationToast({ threadId, visibleThreadIds });
     };
 
     for (const completion of completions) {
       notifiedCompletionKeysRef.current.add(completedThreadNotificationKey(completion));
-      // A bot's turn that handed work out or started a task stays quiet: the report or recap
+      // A mate's turn that handed work out or started a task stays quiet: the report or recap
       // that follows once the work settles is the one that notifies.
-      const bot = synbotBotForThread(completion.threadId);
-      if (bot && botHasOpenWork(useSynbotStore.getState().data, bot)) continue;
-      const copy = asBot(completion.threadId, buildTaskCompletionCopy(completion));
+      const mate = matesMateForThread(completion.threadId);
+      if (mate && mateHasOpenWork(useMatesStore.getState().data, mate)) continue;
+      const copy = asMate(completion.threadId, buildTaskCompletionCopy(completion));
       if (settings.enableTaskCompletionToasts && shouldToast(completion.threadId)) {
         showThreadToast(copy, completion.threadId, "success", navigate);
       }
@@ -451,8 +450,8 @@ export function TaskCompletionNotifications() {
     }
 
     for (const candidate of inputNeededCandidates) {
-      // A bot's request (its chat's or one of its tasks') notifies through its waiting status.
-      if (SYNBOT_ON && synbotPageForThread(useSynbotStore.getState().data, candidate.threadId)) {
+      // A mate's request (its chat's or one of its tasks') notifies through its waiting status.
+      if (MATES_ON && matesPageForThread(useMatesStore.getState().data, candidate.threadId)) {
         continue;
       }
       const copy = buildInputNeededCopy(candidate);
@@ -506,7 +505,7 @@ export function TaskCompletionNotifications() {
     runtimeStartedAtMs,
     terminalStateByThreadId,
     snoozedThreadIds,
-    synbotPageBot,
+    matesPageMate,
     threads,
     threadsHydrated,
     visibleThreadIds,

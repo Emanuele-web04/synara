@@ -114,7 +114,7 @@ function isRunningStatus(status: ThreadSessionStatus | null | undefined): boolea
 const NOTIFICATION_SUMMARY_MAX_LENGTH = 120;
 
 // Reduce rich assistant output to readable notification context. Toasts and OS
-// notifications (and SynBot's sidebar rows) should never expose Markdown syntax or turn into
+// notifications (and SynMate's sidebar rows) should never expose Markdown syntax or turn into
 // mini transcripts.
 export function summarizeAssistantText(text: string): string | null {
   const plainText = markdownToPlainText(text);

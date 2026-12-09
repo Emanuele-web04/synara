@@ -18,7 +18,7 @@ describe("parseAttentionBadgeCount", () => {
 });
 
 describe("resolveAppBadgeCount", () => {
-  it("adds bots waiting on the user to unread notifications, capped", () => {
+  it("adds mates waiting on the user to unread notifications, capped", () => {
     expect(resolveAppBadgeCount(0, 0)).toBe(0);
     expect(resolveAppBadgeCount(2, 1)).toBe(3);
     expect(resolveAppBadgeCount(98, 5)).toBe(MAX_APP_BADGE_COUNT);

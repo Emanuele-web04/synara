@@ -263,13 +263,13 @@ const SYNARA_GATEWAY_OWNED_TOOL_NAMES = [
   "synara_hub_list_work",
   "synara_hub_update_progress",
   "synara_hub_cancel_work",
-  // SynBot tools (botTools.ts; Beta, bot chats only)
-  "synara_bots_list",
-  "synara_bot_delegate",
-  "synara_bot_delegations",
-  "synara_bot_propose",
-  "synara_bot_suggest",
-  "synara_bot_add_project",
+  // SynMate tools (mateTools.ts; Beta, mate chats only)
+  "synara_mates_list",
+  "synara_mate_delegate",
+  "synara_mate_delegations",
+  "synara_mate_propose",
+  "synara_mate_suggest",
+  "synara_mate_add_project",
   // Browser review tool (browserTools.ts)
   "synara_e2e_review",
   // Capability-gated device tools (deviceTools.ts — not in contracts)

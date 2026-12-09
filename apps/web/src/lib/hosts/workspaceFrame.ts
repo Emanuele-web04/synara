@@ -1,6 +1,6 @@
 import type { WorkspaceAutomationDraft } from "./automationWorkspace";
 import type {
-  Bot,
+  Mate,
   ChatRecap,
   DesktopCustomTitleBarState,
   DesktopWindowTranslucency,
@@ -47,8 +47,8 @@ export interface WorkspaceSummary {
     readonly detail: string;
     readonly unread: boolean;
   }[];
-  /** SynBot's bots on this computer (Beta); absent where SynBot is off or not loaded yet. */
-  readonly bots?: readonly WorkspaceBotSummary[];
+  /** SynMate's mates on this computer (Beta); absent where SynMate is off or not loaded yet. */
+  readonly mates?: readonly WorkspaceMateSummary[];
   /** Inbox chat recaps on this computer (Beta); absent where they are off or not loaded yet. */
   readonly chatRecaps?: WorkspaceChatRecapsSummary;
   readonly path: string;
@@ -57,9 +57,9 @@ export interface WorkspaceSummary {
   readonly remoteThreadHandoff?: boolean;
 }
 
-/** A bot as another computer's SynBot sidebar lists it: who it is and where it stands. */
-export interface WorkspaceBotSummary extends Pick<
-  Bot,
+/** A mate as another computer's Mates sidebar lists it: who it is and where it stands. */
+export interface WorkspaceMateSummary extends Pick<
+  Mate,
   "id" | "kind" | "name" | "role" | "mascot" | "pinned" | "threadId" | "status"
 > {
   readonly unread: boolean;
@@ -86,8 +86,8 @@ export interface WorkspaceNavigation {
   readonly handoffDestination?: HandoffDestinationDiscovery;
   /** Inbox chat-recap actions on this computer (Beta); absent where they are off. */
   readonly chatRecaps?: WorkspaceChatRecapActions;
-  /** SynBot's bot actions on this computer (Beta); absent where SynBot is off. */
-  readonly bots?: WorkspaceBotActions;
+  /** SynMate's mate actions on this computer (Beta); absent where SynMate is off. */
+  readonly mates?: WorkspaceMateActions;
   prepareAutomation?(draft?: WorkspaceAutomationDraft): string;
   navigate(path: string): void;
   newChat(projectId?: string): Promise<string>;
@@ -141,23 +141,23 @@ export interface WorkspaceSidebarActions {
   removeEmptyProject?(projectId: ProjectId): Promise<void>;
 }
 
-/** A toast a bot action on another computer asks the controlling window to show. */
-export interface WorkspaceBotNotice {
+/** A toast a mate action on another computer asks the controlling window to show. */
+export interface WorkspaceMateNotice {
   readonly type: "success" | "error";
   readonly title: string;
   readonly description?: string;
 }
 
-/** A bot's menu actions, run by the computer the bot is on. Edit and Remove show their sheet
- * and confirmation on that computer's SynBot page: open it there first. */
-export interface WorkspaceBotActions {
+/** A mate's menu actions, run by the computer the mate is on. Edit and Remove show their sheet
+ * and confirmation on that computer's Mates page: open it there first. */
+export interface WorkspaceMateActions {
   /** Each resolves with what to tell the user (shown by the asking window, not this hidden
-   * frame); a computer that is gone or a bot that is no longer there rejects. */
-  setPinned(botId: string, pinned: boolean): Promise<readonly WorkspaceBotNotice[]>;
-  setUnread(botId: string, unread: boolean): Promise<readonly WorkspaceBotNotice[]>;
-  stop(botId: string): Promise<readonly WorkspaceBotNotice[]>;
-  edit(botId: string): void;
-  remove(botId: string): void;
+   * frame); a computer that is gone or a mate that is no longer there rejects. */
+  setPinned(mateId: string, pinned: boolean): Promise<readonly WorkspaceMateNotice[]>;
+  setUnread(mateId: string, unread: boolean): Promise<readonly WorkspaceMateNotice[]>;
+  stop(mateId: string): Promise<readonly WorkspaceMateNotice[]>;
+  edit(mateId: string): void;
+  remove(mateId: string): void;
 }
 
 /** The controlling sidebar resolves the chord with the focused frame's terminal scope. */

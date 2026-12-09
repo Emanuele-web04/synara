@@ -13,7 +13,7 @@ import {
   resolveDesktopPhysicalZoomAction,
   resolveDesktopZoomShortcutAction,
   resolveKeyboardShortcutsMenuAccelerator,
-  resolveSynbotMenuAccelerator,
+  resolveMatesMenuAccelerator,
   shouldUseNativeZoomMenuRoles,
 } from "./menuShortcuts";
 
@@ -256,14 +256,14 @@ describe("resolveKeyboardShortcutsMenuAccelerator", () => {
   });
 });
 
-describe("resolveSynbotMenuAccelerator", () => {
-  it("opens SynBot with Cmd+Option+B on macOS", () => {
-    expect(resolveSynbotMenuAccelerator("darwin")).toBe("Cmd+Alt+B");
+describe("resolveMatesMenuAccelerator", () => {
+  it("opens SynMate with Cmd+Option+B on macOS", () => {
+    expect(resolveMatesMenuAccelerator("darwin")).toBe("Cmd+Alt+B");
   });
 
   it("assigns none where Ctrl+Alt is AltGr (Windows) or menus carry no accelerators (Linux)", () => {
-    expect(resolveSynbotMenuAccelerator("win32")).toBeUndefined();
-    expect(resolveSynbotMenuAccelerator("linux")).toBeUndefined();
+    expect(resolveMatesMenuAccelerator("win32")).toBeUndefined();
+    expect(resolveMatesMenuAccelerator("linux")).toBeUndefined();
   });
 });
 

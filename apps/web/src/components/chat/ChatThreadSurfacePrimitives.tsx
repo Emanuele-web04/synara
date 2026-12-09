@@ -41,7 +41,7 @@ export const LazyDevicePanel = lazy(() => import("../DevicePanel"));
 
 export const noopChatSurfaceAction = () => {};
 
-/** The panel state of a ChatView embedded in another surface (a side chat in the dock, a bot's
+/** The panel state of a ChatView embedded in another surface (a side chat in the dock, a mate's
  * chat or task): it manages no panels of its own, so it always renders closed and inert. */
 export const EMBEDDED_CHAT_PANEL_STATE: SplitViewPanePanelState = {
   panel: null,

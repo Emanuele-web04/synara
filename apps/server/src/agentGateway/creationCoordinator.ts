@@ -211,8 +211,8 @@ export type GatewayCreationContext =
       readonly kind: "hub-work";
       readonly inheritedRuntimeMode?: RuntimeMode | undefined;
       /**
-       * SynBot: a bot's chat runs approval-required while its tasks edit in their own worktree
-       * with the access the user gave the bot. Only worktree tasks may exceed the chat's mode.
+       * SynMate: a mate's chat runs approval-required while its tasks edit in their own worktree
+       * with the access the user gave the mate. Only worktree tasks may exceed the chat's mode.
        */
       readonly allowWorktreeEscalation?: boolean | undefined;
       readonly callerThreadId: string;

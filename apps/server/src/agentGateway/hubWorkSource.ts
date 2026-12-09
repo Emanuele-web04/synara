@@ -10,7 +10,7 @@ import type { ProjectionSnapshotQueryShape } from "../orchestration/Services/Pro
 import type { ProjectionTurnRepositoryShape } from "../persistence/Services/ProjectionTurns.ts";
 import { ToolInputError } from "./toolInput.ts";
 
-/** A message the user wrote (not one an agent, automation or another bot dispatched). */
+/** A message the user wrote (not one an agent, automation or another mate dispatched). */
 export function isHumanMessage(message: OrchestrationMessage): boolean {
   return (
     message.role === "user" &&
@@ -19,7 +19,7 @@ export function isHumanMessage(message: OrchestrationMessage): boolean {
 }
 
 /**
- * SynBot provenance: the human messages a delegation or report message stands for; null for
+ * SynMate provenance: the human messages a delegation or report message stands for; null for
  * ordinary messages.
  */
 export type HubWorkDelegatedSources = (
@@ -34,7 +34,7 @@ export function resolveHubWorkSource(input: {
   readonly callerTurnId: string | null;
   readonly contextMessageIds?: readonly string[];
   /**
-   * SynBot provenance: a delegation or report message from another bot stands for the human
+   * SynMate provenance: a delegation or report message from another mate stands for the human
    * messages that authorized it. Returns null for ordinary messages.
    */
   readonly delegatedSources?: HubWorkDelegatedSources;
@@ -83,8 +83,8 @@ export function resolveHubWorkSource(input: {
                 input.callerTurnId !== null,
             ),
           ];
-    // SynBot: a delegation message in this thread stands for the human messages behind it, so
-    // those messages' own ids (from another bot's thread) select them too.
+    // SynMate: a delegation message in this thread stands for the human messages behind it, so
+    // those messages' own ids (from another mate's thread) select them too.
     const carriedSources = new Map<string, HubWorkSourceMessage>();
     if (ids && input.delegatedSources && selected.some((message) => !message)) {
       for (const message of messages) {

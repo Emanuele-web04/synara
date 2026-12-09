@@ -2,7 +2,7 @@
 // Purpose: The Inbox chat (Beta, /inbox/chat): feeds InboxChatView with this computer's and every
 //          connected computer's recaps (one message per finished turn), this computer's chats
 //          that wait on the user (pinned) and that are still working (typing rows), and opens a
-//          chat where it lives (a bot's on the SynBot page, another computer's on that computer).
+//          chat where it lives (a mate's on the Mates page, another computer's on that computer).
 //          While the page is in front of the user its messages count as read.
 // Layer: Inbox UI (route component for /inbox/chat)
 // Exports: default InboxChat
@@ -33,11 +33,11 @@ import {
 } from "~/lib/hosts/workspaceSessions";
 import { resolveThreadDisplayProvider } from "~/lib/threadDisplayProvider";
 import { useStore } from "~/store";
-import { remoteBotPath } from "~/synbot/remoteBots.logic";
-import { useSynbotStore } from "~/synbot/synbotStore";
+import { remoteMatePath } from "~/mates/remoteMates.logic";
+import { useMatesStore } from "~/mates/matesStore";
 
-import { PageState } from "../synbot/shell/SynbotPage";
-import { useOpenBot } from "../synbot/synbotNav";
+import { PageState } from "../mates/shell/MatesPage";
+import { useOpenMate } from "../mates/matesNav";
 import { toastManager } from "../ui/toast";
 import { groupInboxThreads } from "./inbox.logic";
 import {
@@ -93,7 +93,7 @@ interface ChatRef {
 export default function InboxChat() {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const openBot = useOpenBot();
+  const openMate = useOpenMate();
   const { settings } = useAppSettings();
   const nowMs = useNowMs(true, 15_000);
   useChatRecapsLiveSync();
@@ -103,7 +103,7 @@ export default function InboxChat() {
   const loadingOlder = useChatRecapsStore((store) => store.loadingOlder);
   const sessions = useWorkspaceSessions();
   const threadById = useStore((state) => state.sidebarThreadSummaryById);
-  const bots = useSynbotStore((store) => store.data.bots);
+  const mates = useMatesStore((store) => store.data.mates);
   const [replyKey, setReplyKey] = useState<string | null>(null);
 
   // This computer's live chats: the same lists and rules as the Inbox page's.
@@ -137,38 +137,41 @@ export default function InboxChat() {
     () => new Map(remote.map((source) => [source.hostKey, source.session])),
     [remote],
   );
-  const botByThreadId = useMemo(() => new Map(bots.map((bot) => [bot.threadId, bot])), [bots]);
+  const mateByThreadId = useMemo(
+    () => new Map(mates.map((mate) => [mate.threadId, mate])),
+    [mates],
+  );
 
   const chatOf = (hostKey: string | null, threadId: ThreadId): ChatRef => {
     if (hostKey === null) {
-      const bot = botByThreadId.get(threadId);
+      const mate = mateByThreadId.get(threadId);
       const thread = threadById[threadId];
       return {
         hostKey,
         threadId,
-        title: bot?.name ?? thread?.title ?? null,
+        title: mate?.name ?? thread?.title ?? null,
         host: null,
-        face: bot
-          ? { kind: "bot", bot }
+        face: mate
+          ? { kind: "mate", mate }
           : { kind: "provider", provider: thread ? resolveThreadDisplayProvider(thread) : null },
-        // A bot's chat opens where it lives, on the SynBot page.
+        // A mate's chat opens where it lives, on the Mates page.
         open: () =>
-          bot ? openBot(bot) : void navigate({ to: "/$threadId", params: { threadId } }),
+          mate ? openMate(mate) : void navigate({ to: "/$threadId", params: { threadId } }),
         reply: (text) => replyToChat(threadId, text),
       };
     }
     const session = sessionByHostKey.get(hostKey) as WorkspaceSession;
-    const bot = session.summary?.bots?.find((candidate) => candidate.threadId === threadId);
+    const mate = session.summary?.mates?.find((candidate) => candidate.threadId === threadId);
     const thread = session.summary?.threads.find((candidate) => candidate.id === threadId);
     return {
       hostKey,
       threadId,
-      title: bot?.name ?? thread?.title ?? null,
+      title: mate?.name ?? thread?.title ?? null,
       host: session.host.hostName,
-      face: bot
-        ? { kind: "bot", bot }
+      face: mate
+        ? { kind: "mate", mate }
         : { kind: "provider", provider: thread ? resolveThreadDisplayProvider(thread) : null },
-      open: () => openWorkspacePath(session, bot ? remoteBotPath(bot) : `/${threadId}`),
+      open: () => openWorkspacePath(session, mate ? remoteMatePath(mate) : `/${threadId}`),
       reply: async (text) => {
         const actions = readAvailableWorkspaceNavigation(session)?.chatRecaps;
         if (!actions) throw new Error(t("workspace:inboxChat_hostGone"));

@@ -15,7 +15,7 @@ import { CHAT_RECAPS_ON } from "../betaFeatures";
 import { newCommandId, newMessageId } from "../lib/utils";
 import { readNativeApi } from "../nativeApi";
 import { useStore } from "../store";
-import { errorCodeOf, messageOf } from "../synbot/synbotStore";
+import { errorCodeOf, messageOf } from "../mates/matesStore";
 import {
   EMPTY_CHAT_RECAPS,
   applyChatRecapEvent,

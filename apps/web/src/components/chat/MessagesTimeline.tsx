@@ -93,13 +93,13 @@ import { SynaraThreadCreationCard } from "./SynaraThreadCreationCard";
 import { CanvasTurnCard } from "../canvas/CanvasTurnCard";
 import { WorkerMonitorNoticePill } from "./WorkerMonitorNoticePill";
 import {
-  SynbotHubBriefRow,
-  SynbotMessageFromRow,
-  SynbotNoticeRow,
+  MatesHubBriefRow,
+  MatesMessageFromRow,
+  MatesNoticeRow,
   hubWorkBriefFromPrompt,
-  isSynbotDelegationMessageId,
-  useSynbotSourceBot,
-} from "../synbot/SynbotNoticeRow";
+  isMatesDelegationMessageId,
+  useMatesSourceMate,
+} from "../mates/MatesNoticeRow";
 import { buildExpandedImagePreview, ExpandedImagePreview } from "./ExpandedImagePreview";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { InlineVisual } from "./InlineVisual";
@@ -740,8 +740,8 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     setSettledTailAnchorMessageId((current) => (current === messageId ? current : messageId));
   }, []);
   const crossTaskOrigin = crossTaskOriginProp ?? null;
-  // A task thread a SynBot bot started shows its brief from that bot, not the Hub protocol.
-  const synbotSourceBot = useSynbotSourceBot(crossTaskOrigin?.sourceThreadId ?? null);
+  // A task thread a mate started shows its brief from that mate, not the Hub protocol.
+  const matesSourceMate = useMatesSourceMate(crossTaskOrigin?.sourceThreadId ?? null);
   const subagentThread = subagentThreadProp ?? null;
   const normalizedChatFontSizePx = normalizeChatFontSizePx(
     chatFontSizePxProp ?? DEFAULT_CHAT_FONT_SIZE_PX,
@@ -2002,18 +2002,18 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       {row.kind === "work" &&
         conversationOnly &&
         (() => {
-          // SynBot cards (delegations, choices, reports) read as part of the bot's chat.
-          const synbotNotices = row.groupedEntries.flatMap((workEntry) =>
-            workEntry.synbotNotice ? [{ entry: workEntry, notice: workEntry.synbotNotice }] : [],
+          // SynMate cards (delegations, choices, reports) read as part of the mate's chat.
+          const matesNotices = row.groupedEntries.flatMap((workEntry) =>
+            workEntry.matesNotice ? [{ entry: workEntry, notice: workEntry.matesNotice }] : [],
           );
-          if (synbotNotices.length === 0) {
+          if (matesNotices.length === 0) {
             return null;
           }
           return (
             <div className="chat-message-segment flex w-full flex-col items-start gap-1.5 pl-[2px] pr-[2px]">
-              {synbotNotices.map(({ entry, notice }) => (
-                <SynbotNoticeRow
-                  key={`synbot:${entry.id}`}
+              {matesNotices.map(({ entry, notice }) => (
+                <MatesNoticeRow
+                  key={`mates:${entry.id}`}
                   entryId={entry.id}
                   notice={notice}
                   threadId={threadId ? ThreadId.makeUnsafe(threadId) : null}
@@ -2087,9 +2087,9 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       {row.kind === "message" &&
         row.message.role === "user" &&
         (() => {
-          // A bot's delegation arrives as a long prompt; show who asked and the brief instead.
-          if (isSynbotDelegationMessageId(row.message.id)) {
-            return <SynbotMessageFromRow messageId={row.message.id} />;
+          // A mate's delegation arrives as a long prompt; show who asked and the brief instead.
+          if (isMatesDelegationMessageId(row.message.id)) {
+            return <MatesMessageFromRow messageId={row.message.id} />;
           }
           const userImages = (row.message.attachments ?? []).filter(
             (
@@ -2158,15 +2158,15 @@ export const MessagesTimeline = memo(function MessagesTimeline({
           const isTailContentRow = row.id === tailContentRowId;
           const showCrossTaskOrigin =
             crossTaskOrigin !== null && row.message.id === firstUserMessageId;
-          const synbotHubBrief =
-            showCrossTaskOrigin && synbotSourceBot
+          const matesHubBrief =
+            showCrossTaskOrigin && matesSourceMate
               ? hubWorkBriefFromPrompt(row.message.text)
               : null;
-          if (synbotSourceBot && synbotHubBrief !== null) {
+          if (matesSourceMate && matesHubBrief !== null) {
             return (
-              <SynbotHubBriefRow
-                bot={synbotSourceBot}
-                brief={synbotHubBrief}
+              <MatesHubBriefRow
+                mate={matesSourceMate}
+                brief={matesHubBrief}
                 sentAt={row.message.createdAt}
                 threadId={threadId ? ThreadId.makeUnsafe(threadId) : null}
               />

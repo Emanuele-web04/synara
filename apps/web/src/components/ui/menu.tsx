@@ -87,7 +87,7 @@ function MenuPopupBase({
    *  they drop below the anchor when neither side fits. */
   collisionAvoidance?: MenuPrimitive.Positioner.Props["collisionAvoidance"];
   /** `bare`: no surface chrome or body wrapper; `className` styles the popup itself (a surface
-   *  with its own look, such as SynBot's kit menu). */
+   *  with its own look, such as SynMate's kit menu). */
   surface?: "default" | "composer" | "bare";
   pickerSize?: "small" | "normal" | undefined;
 }) {

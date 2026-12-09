@@ -1,6 +1,6 @@
 // FILE: flashMessageRow.ts
 // Purpose: Brings a message into view and flashes it on a surface that draws its own rows and
-//          marks each with `data-message` (SynBot's bot chats): a find match, a reply's quote, a
+//          marks each with `data-message` (SynMate's mate chats): a find match, a reply's quote, a
 //          pinned or starred message.
 // Layer: Web DOM helper
 // Exports: flashMessageRow

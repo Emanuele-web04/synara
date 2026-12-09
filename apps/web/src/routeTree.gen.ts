@@ -11,11 +11,11 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as ChatRouteImport } from './routes/_chat'
 import { Route as ChatIndexRouteImport } from './routes/_chat.index'
-import { Route as ChatSynbotRouteImport } from './routes/_chat.synbot'
 import { Route as ChatSettingsRouteImport } from './routes/_chat.settings'
 import { Route as ChatRemoteRouteImport } from './routes/_chat.remote'
 import { Route as ChatPullRequestsRouteImport } from './routes/_chat.pull-requests'
 import { Route as ChatPluginsRouteImport } from './routes/_chat.plugins'
+import { Route as ChatMatesRouteImport } from './routes/_chat.mates'
 import { Route as ChatLinkRouteImport } from './routes/_chat.link'
 import { Route as ChatInboxRouteImport } from './routes/_chat.inbox'
 import { Route as ChatAutomationsRouteImport } from './routes/_chat.automations'
@@ -42,11 +42,6 @@ const ChatIndexRoute = ChatIndexRouteImport.update({
   path: '/',
   getParentRoute: () => ChatRoute,
 } as any)
-const ChatSynbotRoute = ChatSynbotRouteImport.update({
-  id: '/synbot',
-  path: '/synbot',
-  getParentRoute: () => ChatRoute,
-} as any)
 const ChatSettingsRoute = ChatSettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
@@ -65,6 +60,11 @@ const ChatPullRequestsRoute = ChatPullRequestsRouteImport.update({
 const ChatPluginsRoute = ChatPluginsRouteImport.update({
   id: '/plugins',
   path: '/plugins',
+  getParentRoute: () => ChatRoute,
+} as any)
+const ChatMatesRoute = ChatMatesRouteImport.update({
+  id: '/mates',
+  path: '/mates',
   getParentRoute: () => ChatRoute,
 } as any)
 const ChatLinkRoute = ChatLinkRouteImport.update({
@@ -155,11 +155,11 @@ export interface FileRoutesByFullPath {
   '/automations': typeof ChatAutomationsRouteWithChildren
   '/inbox': typeof ChatInboxRoute
   '/link': typeof ChatLinkRoute
+  '/mates': typeof ChatMatesRoute
   '/plugins': typeof ChatPluginsRoute
   '/pull-requests': typeof ChatPullRequestsRouteWithChildren
   '/remote': typeof ChatRemoteRoute
   '/settings': typeof ChatSettingsRoute
-  '/synbot': typeof ChatSynbotRoute
   '/automations/$automationId': typeof ChatAutomationsAutomationIdRoute
   '/canvas/$workId': typeof ChatCanvasWorkIdRoute
   '/inbox/chat': typeof ChatInboxChatRoute
@@ -177,10 +177,10 @@ export interface FileRoutesByTo {
   '/$threadId': typeof ChatThreadIdRoute
   '/inbox': typeof ChatInboxRoute
   '/link': typeof ChatLinkRoute
+  '/mates': typeof ChatMatesRoute
   '/plugins': typeof ChatPluginsRoute
   '/remote': typeof ChatRemoteRoute
   '/settings': typeof ChatSettingsRoute
-  '/synbot': typeof ChatSynbotRoute
   '/': typeof ChatIndexRoute
   '/automations/$automationId': typeof ChatAutomationsAutomationIdRoute
   '/canvas/$workId': typeof ChatCanvasWorkIdRoute
@@ -202,11 +202,11 @@ export interface FileRoutesById {
   '/_chat/automations': typeof ChatAutomationsRouteWithChildren
   '/_chat/inbox': typeof ChatInboxRoute
   '/_chat/link': typeof ChatLinkRoute
+  '/_chat/mates': typeof ChatMatesRoute
   '/_chat/plugins': typeof ChatPluginsRoute
   '/_chat/pull-requests': typeof ChatPullRequestsRouteWithChildren
   '/_chat/remote': typeof ChatRemoteRoute
   '/_chat/settings': typeof ChatSettingsRoute
-  '/_chat/synbot': typeof ChatSynbotRoute
   '/_chat/': typeof ChatIndexRoute
   '/_chat/automations/$automationId': typeof ChatAutomationsAutomationIdRoute
   '/_chat/canvas/$workId': typeof ChatCanvasWorkIdRoute
@@ -229,11 +229,11 @@ export interface FileRouteTypes {
     | '/automations'
     | '/inbox'
     | '/link'
+    | '/mates'
     | '/plugins'
     | '/pull-requests'
     | '/remote'
     | '/settings'
-    | '/synbot'
     | '/automations/$automationId'
     | '/canvas/$workId'
     | '/inbox/chat'
@@ -251,10 +251,10 @@ export interface FileRouteTypes {
     | '/$threadId'
     | '/inbox'
     | '/link'
+    | '/mates'
     | '/plugins'
     | '/remote'
     | '/settings'
-    | '/synbot'
     | '/'
     | '/automations/$automationId'
     | '/canvas/$workId'
@@ -275,11 +275,11 @@ export interface FileRouteTypes {
     | '/_chat/automations'
     | '/_chat/inbox'
     | '/_chat/link'
+    | '/_chat/mates'
     | '/_chat/plugins'
     | '/_chat/pull-requests'
     | '/_chat/remote'
     | '/_chat/settings'
-    | '/_chat/synbot'
     | '/_chat/'
     | '/_chat/automations/$automationId'
     | '/_chat/canvas/$workId'
@@ -315,13 +315,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatIndexRouteImport
       parentRoute: typeof ChatRoute
     }
-    '/_chat/synbot': {
-      id: '/_chat/synbot'
-      path: '/synbot'
-      fullPath: '/synbot'
-      preLoaderRoute: typeof ChatSynbotRouteImport
-      parentRoute: typeof ChatRoute
-    }
     '/_chat/settings': {
       id: '/_chat/settings'
       path: '/settings'
@@ -348,6 +341,13 @@ declare module '@tanstack/react-router' {
       path: '/plugins'
       fullPath: '/plugins'
       preLoaderRoute: typeof ChatPluginsRouteImport
+      parentRoute: typeof ChatRoute
+    }
+    '/_chat/mates': {
+      id: '/_chat/mates'
+      path: '/mates'
+      fullPath: '/mates'
+      preLoaderRoute: typeof ChatMatesRouteImport
       parentRoute: typeof ChatRoute
     }
     '/_chat/link': {
@@ -495,11 +495,11 @@ interface ChatRouteChildren {
   ChatAutomationsRoute: typeof ChatAutomationsRouteWithChildren
   ChatInboxRoute: typeof ChatInboxRoute
   ChatLinkRoute: typeof ChatLinkRoute
+  ChatMatesRoute: typeof ChatMatesRoute
   ChatPluginsRoute: typeof ChatPluginsRoute
   ChatPullRequestsRoute: typeof ChatPullRequestsRouteWithChildren
   ChatRemoteRoute: typeof ChatRemoteRoute
   ChatSettingsRoute: typeof ChatSettingsRoute
-  ChatSynbotRoute: typeof ChatSynbotRoute
   ChatIndexRoute: typeof ChatIndexRoute
   ChatCanvasWorkIdRoute: typeof ChatCanvasWorkIdRoute
   ChatInboxChatRoute: typeof ChatInboxChatRoute
@@ -517,11 +517,11 @@ const ChatRouteChildren: ChatRouteChildren = {
   ChatAutomationsRoute: ChatAutomationsRouteWithChildren,
   ChatInboxRoute: ChatInboxRoute,
   ChatLinkRoute: ChatLinkRoute,
+  ChatMatesRoute: ChatMatesRoute,
   ChatPluginsRoute: ChatPluginsRoute,
   ChatPullRequestsRoute: ChatPullRequestsRouteWithChildren,
   ChatRemoteRoute: ChatRemoteRoute,
   ChatSettingsRoute: ChatSettingsRoute,
-  ChatSynbotRoute: ChatSynbotRoute,
   ChatIndexRoute: ChatIndexRoute,
   ChatCanvasWorkIdRoute: ChatCanvasWorkIdRoute,
   ChatInboxChatRoute: ChatInboxChatRoute,

@@ -4,11 +4,11 @@
 // rendered as list-style choice rows. Mirrors ComposerPendingUserInputPanel (same
 // surface, spacing, chips, and scoped keyboard shortcuts) so approvals and AskUserQuestion
 // prompts read as one coherent decision surface instead of the old fused-banner look.
-// A bot's task thread adds "Always allow for <bot>" after Approve (`ruleAction`).
+// A mate's task thread adds "Always allow for <mate>" after Approve (`ruleAction`).
 // Layer: Chat composer UI
 // Exports: ComposerPendingApprovalPanel, ApprovalDetail, parseApprovalDetail,
 //          approvalActionsFor, approvalPromptKey, ApprovalAction, ParsedApproval
-//          (the pieces SynBot's approval card reuses)
+//          (the pieces SynMate's approval card reuses)
 
 import { type ApprovalRequestId, type ProviderApprovalDecision } from "@synara/contracts";
 import { pendingRequestInstanceKey } from "@synara/shared/threadSummary";
@@ -30,7 +30,7 @@ interface ComposerPendingApprovalPanelProps {
     requestKind?: PendingApproval["requestKind"],
   ) => Promise<void>;
   /**
-   * An extra answer after Approve: SynBot's "Always allow for <bot>". It resolves once handled;
+   * An extra answer after Approve: SynMate's "Always allow for <mate>". It resolves once handled;
    * a rejection makes the card answerable again.
    */
   ruleAction?: {

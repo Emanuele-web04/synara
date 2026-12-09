@@ -72,7 +72,7 @@ interface ChatComposerFooterProps {
     /** Set while the latest turn was interrupted: an empty composer's send button
      *  becomes Resume (filled play) and continues that task. */
     onResume?: (() => void) | undefined;
-    /** A bot's chat: while a turn runs, words in the composer turn Stop back into Send (they
+    /** A mate's chat: while a turn runs, words in the composer turn Stop back into Send (they
      *  steer the turn), so one round button sends or stops. */
     sendsWhileRunning?: boolean | undefined;
   };

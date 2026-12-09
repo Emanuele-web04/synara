@@ -3140,19 +3140,19 @@ describe("resolveComposerHighlightedItemId", () => {
 describe("shouldShowResolveApprovalPlaceholder", () => {
   it("asks to resolve a pending approval in a coding chat", () => {
     expect(
-      shouldShowResolveApprovalPlaceholder({ isComposerApprovalState: true, isBotChat: false }),
+      shouldShowResolveApprovalPlaceholder({ isComposerApprovalState: true, isMateChat: false }),
     ).toBe(true);
   });
 
-  it("keeps a bot chat's own placeholder while an approval waits", () => {
+  it("keeps a mate chat's own placeholder while an approval waits", () => {
     expect(
-      shouldShowResolveApprovalPlaceholder({ isComposerApprovalState: true, isBotChat: true }),
+      shouldShowResolveApprovalPlaceholder({ isComposerApprovalState: true, isMateChat: true }),
     ).toBe(false);
   });
 
   it("is off without a pending approval", () => {
     expect(
-      shouldShowResolveApprovalPlaceholder({ isComposerApprovalState: false, isBotChat: false }),
+      shouldShowResolveApprovalPlaceholder({ isComposerApprovalState: false, isMateChat: false }),
     ).toBe(false);
   });
 });

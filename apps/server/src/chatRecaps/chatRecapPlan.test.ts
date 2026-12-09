@@ -1,5 +1,5 @@
 import {
-  BOT_REPORT_MESSAGE_PREFIX,
+  MATE_REPORT_MESSAGE_PREFIX,
   type OrchestrationMessage,
   ProjectId,
   ThreadId,
@@ -246,7 +246,7 @@ describe("planChatRecap", () => {
     });
   });
 
-  it("skips a bot's silent check-in", () => {
+  it("skips a mate's silent check-in", () => {
     expect(
       plan({
         messages: [
@@ -257,7 +257,7 @@ describe("planChatRecap", () => {
     ).toEqual({ kind: "skip", reason: "silent-checkin" });
   });
 
-  it("rate-limits chats driven by automations, but never a SynBot report", () => {
+  it("rate-limits chats driven by automations, but never a Mates report", () => {
     const recent = {
       turnId: TurnId.makeUnsafe("turn-1"),
       recap: "Earlier",
@@ -286,7 +286,7 @@ describe("planChatRecap", () => {
     expect(
       plan({
         messages: [
-          message(`${BOT_REPORT_MESSAGE_PREFIX}abc`, "user", "Report", {
+          message(`${MATE_REPORT_MESSAGE_PREFIX}abc`, "user", "Report", {
             dispatchOrigin: "automation",
           }),
           message("assistant-1", "assistant", "Frontend finished the panel."),

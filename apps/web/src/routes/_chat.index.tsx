@@ -1,7 +1,7 @@
 // FILE: _chat.index.tsx
 // Purpose: Restores the last chat route on app launch, falling back to a fresh home-chat draft.
-//          Also the landing for a Space that has nothing to open. SynBot (Beta): a window closed
-//          on the SynBot page reopens there.
+//          Also the landing for a Space that has nothing to open. Mates (Beta): a window closed
+//          on the Mates page reopens there.
 // Layer: Routing
 // Depends on: the shared restore/create route surface plus the home-chat new-chat handler.
 
@@ -9,7 +9,7 @@ import { SpaceId, type ProjectId } from "@synara/contracts";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
-import { SYNBOT_ON } from "../betaFeatures";
+import { MATES_ON } from "../betaFeatures";
 import {
   RestoreOrCreateChatRoute,
   type RestoreRouteResolver,
@@ -23,7 +23,7 @@ import { VOID_SPACE_KEY } from "../lib/spaceGrouping";
 import { collectGroupProjectIds } from "../lib/groupProjects";
 import { resolveSplitViewThreadIds, useSplitViewStore } from "../splitViewStore";
 import { EMPTY_THREAD_IDS, useStore } from "../store";
-import { readSynbotPageMemory } from "../synbot/synbotRouteMemory";
+import { readMatesPageMemory } from "../mates/matesRouteMemory";
 import { useWorkspacePathsStore } from "../workspacePathsStore";
 import { resolveChatIndexRestoreRoute, type ChatIndexLandingSpace } from "./-chatIndexRoute.logic";
 
@@ -41,13 +41,13 @@ function ChatIndexRouteView() {
   const { handleNewChat } = useHandleNewChat();
   const landingSpaceKey = Route.useSearch({ select: (search) => search.space });
   const navigate = useNavigate();
-  // Read once: the SynBot page the window was on when it closed (a Space landing is not a launch).
-  const [synbotPage] = useState(() =>
-    SYNBOT_ON && landingSpaceKey === undefined ? readSynbotPageMemory() : null,
+  // Read once: the Mates page the window was on when it closed (a Space landing is not a launch).
+  const [matesPage] = useState(() =>
+    MATES_ON && landingSpaceKey === undefined ? readMatesPageMemory() : null,
   );
   useEffect(() => {
-    if (synbotPage) void navigate({ to: "/synbot", search: synbotPage, replace: true });
-  }, [navigate, synbotPage]);
+    if (matesPage) void navigate({ to: "/mates", search: matesPage, replace: true });
+  }, [navigate, matesPage]);
   const threadIds = useStore((state) => state.threadIds ?? EMPTY_THREAD_IDS);
   const projects = useStore((state) => state.projects);
   const summariesByProjectId = useProjectAgentSummariesStore((state) => state.summariesByProjectId);
@@ -107,7 +107,7 @@ function ChatIndexRouteView() {
     });
   };
 
-  if (synbotPage) return <SplashScreen />;
+  if (matesPage) return <SplashScreen />;
 
   return (
     <RestoreOrCreateChatRoute

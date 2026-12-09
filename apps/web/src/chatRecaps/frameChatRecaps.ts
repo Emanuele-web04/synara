@@ -2,7 +2,7 @@
 // Purpose: This computer's chat recaps as another computer's Inbox chat shows them. A connected
 //          computer runs in its own frame with its own recap store; the frame publishes its newest
 //          recaps in its workspace summary and answers mark-read through its navigation, so the
-//          controlling window's Inbox chat shows every computer's recaps together (as it does SynBot's bots).
+//          controlling window's Inbox chat shows every computer's recaps together (as it does SynMate's mates).
 // Layer: Inbox hooks
 // Exports: useFrameChatRecaps, FRAME_CHAT_RECAPS_LIMIT
 

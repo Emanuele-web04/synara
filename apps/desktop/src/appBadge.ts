@@ -1,6 +1,6 @@
 // FILE: appBadge.ts
 // Purpose: The Dock badge's number: unread background notifications plus the items the
-//          renderer reports as waiting on the user (SynBot's bots that need the user, Beta only).
+//          renderer reports as waiting on the user (SynMate's mates that need the user, Beta only).
 // Layer: Desktop main-process helper
 // Exports: MAX_APP_BADGE_COUNT, parseAttentionBadgeCount, resolveAppBadgeCount
 

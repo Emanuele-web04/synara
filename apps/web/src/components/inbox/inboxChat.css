@@ -1,7 +1,7 @@
 /* FILE: inboxChat.css
-   Purpose: The Inbox chat (InboxChatView.tsx) on the SynBot page's pieces (kit/holobot.css,
+   Purpose: The Inbox chat (InboxChatView.tsx) on the Mates page's pieces (kit/holobot.css,
             shell/shell.css, thread/thread.css): the Inbox's face, the chats waiting on the user
-            pinned under the strip, the messages as bot bubbles with the chat's face, status,
+            pinned under the strip, the messages as mate bubbles with the chat's face, status,
             recap and facts (a click opens the chat), Reply and Open under them, and the floating
             reply composer. Kit tokens only, so text follows the app's font size. */
 
@@ -15,7 +15,7 @@
   width: 22px;
   height: 22px;
   border-radius: var(--hb-pill);
-  background: var(--hb-bot-bubble, color-mix(in srgb, var(--foreground) 8%, transparent));
+  background: var(--hb-mate-bubble, color-mix(in srgb, var(--foreground) 8%, transparent));
   color: var(--foreground);
 }
 .hb .inbox-chat__face svg {
@@ -36,7 +36,7 @@
   background: transparent;
   cursor: default;
 }
-/* A chat's provider in the size a bot's mascot takes. */
+/* A chat's provider in the size a mate's mascot takes. */
 .hb .inbox-face {
   display: inline-flex;
   flex: none;
@@ -139,7 +139,7 @@
 .hb .inbox-message-row {
   gap: var(--hb-gap-xs);
 }
-/* A message is the bot's bubble, and a button: it opens the chat it is about. */
+/* A message is the mate's bubble, and a button: it opens the chat it is about. */
 .hb .inbox-message {
   gap: 6px;
   border: 0;

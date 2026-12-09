@@ -262,7 +262,7 @@ export function ComputerPicker({
 export function WorkspaceSurfaceComputerPicker({
   path,
 }: {
-  path: "/canvas" | "/tasks" | "/kanban" | "/inbox" | "/pull-requests" | "/synbot";
+  path: "/canvas" | "/tasks" | "/kanban" | "/inbox" | "/pull-requests" | "/mates";
 }) {
   const { computers, currentId, navigate, reconnect, openOn } = useWorkspaceComputers();
   if (readExecutionContext()?.controller.capabilities.remoteConnections !== true) return null;

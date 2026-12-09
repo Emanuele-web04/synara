@@ -2283,15 +2283,15 @@ describe("deriveWorkLogEntries", () => {
     });
   });
 
-  it("keeps a SynBot rule's approval line past its turn, with the command it allowed", () => {
+  it("keeps a SynMate rule's approval line past its turn, with the command it allowed", () => {
     const activities: OrchestrationThreadActivity[] = [
       makeActivity({
         id: "rule-allowed",
         turnId: "turn-1",
-        kind: "bot-rule.allowed",
+        kind: "mate-rule.allowed",
         summary: "Allowed by a rule: bun run test",
         tone: "info",
-        payload: { botId: "bot-a", botName: "QA", command: "bun run test", requestId: "r1" },
+        payload: { mateId: "mate-a", mateName: "QA", command: "bun run test", requestId: "r1" },
       }),
       makeActivity({ id: "turn-2", turnId: "turn-2", kind: "tool.started" }),
     ];

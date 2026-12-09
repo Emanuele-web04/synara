@@ -169,7 +169,7 @@ import { ProviderDiscoveryService } from "../../provider/Services/ProviderDiscov
 import { ProviderHealth } from "../../provider/Services/ProviderHealth.ts";
 import { isServerGroupsEnabled } from "../../projectAgent/groupsBetaGate.ts";
 import { ProjectAgentService } from "../../projectAgent/Services/ProjectAgentService.ts";
-import { BotService } from "../../bots/Services/BotService.ts";
+import { MateService } from "../../mates/Services/MateService.ts";
 import { ProjectAgentRepository } from "../../persistence/Services/ProjectAgentRepository.ts";
 import { resolveProviderDispatchAttachments } from "../../provider/providerAttachmentPaths.ts";
 import { OrchestrationEventDeliveryRepositoryLive } from "../../persistence/Layers/OrchestrationEventDeliveries.ts";
@@ -1143,8 +1143,8 @@ const make = Effect.gen(function* () {
   // layer environment, so per-turn serviceOption lookups would see an empty
   // context.
   const projectAgentService = yield* Effect.serviceOption(ProjectAgentService);
-  // SynBot (Beta): a bot chat's turn also gets its `<synbot_bot>` section.
-  const botService = yield* Effect.serviceOption(BotService);
+  // Mates (Beta): a mate chat's turn also gets its `<mates_mate>` section.
+  const mateService = yield* Effect.serviceOption(MateService);
   const providerHealth = yield* ProviderHealth;
   const pendingInteractions = yield* ProjectionPendingInteractionRepository;
   const projectionThreadActivityRepository = yield* ProjectionThreadActivityRepository;
@@ -3729,13 +3729,13 @@ const make = Effect.gen(function* () {
         ? projectAgentService.value.formatContextPacketForTurn(input.threadId)
         : Effect.succeed("")
     ).pipe(Effect.catch(() => Effect.succeed("")));
-    const botContextSection = Option.isSome(botService)
-      ? yield* botService.value.formatContextForTurn({
+    const mateContextSection = Option.isSome(mateService)
+      ? yield* mateService.value.formatContextForTurn({
           threadId: input.threadId,
           messageId: input.messageId,
         })
       : "";
-    const projectContextPacket = [hubContextPacket, botContextSection]
+    const projectContextPacket = [hubContextPacket, mateContextSection]
       .filter((block) => block.trim().length > 0)
       .join("\n\n");
     // A multi-folder project lists its folders as ambient context too, so every input

@@ -207,7 +207,7 @@ interface ChatMarkdownProps {
   shareParse?: boolean | undefined;
   onOpenThread?: ((threadId: ThreadId) => void) | undefined;
   /**
-   * Draws a thread link in place of the default underlined button (SynBot draws a bot's
+   * Draws a thread link in place of the default underlined button (SynMate draws a mate's
    * thread as its face and name). Returning null keeps the default.
    */
   renderThreadLink?: ((threadId: ThreadId, label: ReactNode) => ReactNode) | undefined;

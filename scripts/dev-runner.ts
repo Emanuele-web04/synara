@@ -267,7 +267,7 @@ export function createDevRunnerEnv({
     }
 
     // A web-mode server has no desktop shell to name its flavor. Name it Dev, so host gates see
-    // local development (SynBot is free there) rather than an unknown host, which fails closed.
+    // local development (SynMate is free there) rather than an unknown host, which fails closed.
     if (mode !== "dev:desktop") {
       output[SYNARA_DESKTOP_BUNDLE_ID_ENV] ??= SYNARA_DEVELOPMENT_BUNDLE_ID;
     }

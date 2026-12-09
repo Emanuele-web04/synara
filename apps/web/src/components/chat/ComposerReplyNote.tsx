@@ -1,5 +1,5 @@
 // FILE: ComposerReplyNote.tsx
-// Purpose: Above the composer while the next message replies to one (a bot chat's Reply):
+// Purpose: Above the composer while the next message replies to one (a mate chat's Reply):
 //          "Replying to <who>" over the quoted message's first line, with a bar in the
 //          replied-to side's color and × to drop the reply. ChatView sends the quote with the
 //          words (replyQuote.ts).
@@ -11,11 +11,11 @@ import { XIcon } from "~/lib/icons";
 
 /** The message the next send replies to. */
 export interface ComposerReply {
-  /** Who wrote it ("You", the bot's name). */
+  /** Who wrote it ("You", the mate's name). */
   readonly who: string;
   /** Its words, as the reply quotes them. */
   readonly quote: string;
-  /** The bar's color (the bot's accent); the muted ink when absent. */
+  /** The bar's color (the mate's accent); the muted ink when absent. */
   readonly tint?: string | null;
   /** Drops the reply (×, Escape, or once the message is sent). */
   readonly onClear: () => void;

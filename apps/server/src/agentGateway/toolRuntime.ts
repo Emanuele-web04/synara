@@ -78,8 +78,8 @@ export interface ToolEntry {
    */
   readonly discoveryOnly?: boolean;
   /**
-   * Advertise in `tools/list` only to callers this predicate accepts (for example SynBot tools
-   * to bot chats). Like `discoveryOnly`, it is not a permission: handlers still check.
+   * Advertise in `tools/list` only to callers this predicate accepts (for example SynMate tools
+   * to mate chats). Like `discoveryOnly`, it is not a permission: handlers still check.
    */
   readonly advertisedTo?: (
     context: Omit<ToolContext, "jsonRpcRequestId">,

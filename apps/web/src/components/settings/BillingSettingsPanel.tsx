@@ -67,8 +67,8 @@ const ALTO_FEATURES: ReadonlyArray<{
   { icon: DeviceMobileIcon, title: "Remote from iPhone and iPad", soon: true },
   {
     icon: BotIcon,
-    title: "SynBot (Beta)",
-    description: "Your crew of coding bots that delegate work, run tasks and report back.",
+    title: "Mates (Beta)",
+    description: "Your crew of coding mates that delegate work, run tasks and report back.",
   },
 ];
 

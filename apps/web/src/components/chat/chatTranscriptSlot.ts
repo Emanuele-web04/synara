@@ -1,6 +1,6 @@
 // FILE: chatTranscriptSlot.ts
 // Purpose: What ChatView hands a surface that draws a thread's rows itself in the transcript's
-//          place (SynBot's bot threads, `renderTranscript`): the composer's floating height to
+//          place (SynMate's mate threads, `renderTranscript`): the composer's floating height to
 //          keep the last row clear of, whether the thread's detail has loaded, its error and
 //          failed-turn recovery, the image viewer, and ChatView's own pending approvals and
 //          questions with their responders, so the rows can answer them while the composer, its
@@ -61,7 +61,7 @@ export interface ChatTranscriptSlotInput {
 }
 
 /** What ChatView hands a surface that draws its pending approval itself over the composer
- * (`renderPendingApproval`: a bot's task thread): the approval waiting first, how many wait,
+ * (`renderPendingApproval`: a mate's task thread): the approval waiting first, how many wait,
  * whether an answer is on its way, and ChatView's own responder. */
 export interface ChatPendingApprovalSlotInput {
   readonly approval: PendingApproval;

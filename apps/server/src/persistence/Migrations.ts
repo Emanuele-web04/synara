@@ -170,9 +170,9 @@ import Migration0144 from "./Migrations/144_ProjectionThreadsPullRequestLinks.ts
 import Migration0145 from "./Migrations/145_ProjectionThreadSessionSteering.ts";
 import Migration0146 from "./Migrations/146_AgentGatewayOperationWaves.ts";
 import Migration0147 from "./Migrations/147_ManagedAttachmentThumbnailQuota.ts";
-import Migration0148 from "./Migrations/148_SynBot.ts";
-import Migration0149 from "./Migrations/149_SynBotMessageState.ts";
-import Migration0150 from "./Migrations/150_SynBotApprovalRules.ts";
+import Migration0148 from "./Migrations/148_SynMate.ts";
+import Migration0149 from "./Migrations/149_SynMateMessageState.ts";
+import Migration0150 from "./Migrations/150_SynMateApprovalRules.ts";
 import Migration0151 from "./Migrations/151_InboxChatRecaps.ts";
 
 /**
@@ -337,9 +337,9 @@ export const migrationEntries = [
   [145, "ProjectionThreadSessionSteering", Migration0145],
   [146, "AgentGatewayOperationWaves", Migration0146],
   [147, "ManagedAttachmentThumbnailQuota", Migration0147],
-  [148, "SynBot", Migration0148],
-  [149, "SynBotMessageState", Migration0149],
-  [150, "SynBotApprovalRules", Migration0150],
+  [148, "SynMate", Migration0148],
+  [149, "SynMateMessageState", Migration0149],
+  [150, "SynMateApprovalRules", Migration0150],
   [151, "InboxChatRecaps", Migration0151],
 ] as const;
 

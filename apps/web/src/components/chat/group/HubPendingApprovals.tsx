@@ -1,7 +1,7 @@
 // Hub-only UI: reads the worker's existing detail stream and sends human choices
 // through the same command helper as the thread. No agent-facing approval API.
 // The hooks (which workers wait, a worker's pending approvals, answering them) are
-// shared with SynBot's approval tray and task cards.
+// shared with SynMate's approval tray and task cards.
 import type {
   ApprovalRequestId,
   ProjectId,

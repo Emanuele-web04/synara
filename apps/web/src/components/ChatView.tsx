@@ -249,8 +249,8 @@ import {
   type SplitViewPanePanelState,
 } from "../splitViewStore";
 import { useStore } from "../store";
-import { useIsBotProject } from "../synbot/botHubs";
-import { useBotRuleAction } from "./synbot/thread/useBotRuleOffer";
+import { useIsMateProject } from "../mates/mateHubs";
+import { useMateRuleAction } from "./mates/thread/useMateRuleOffer";
 import { useCreateProjectDialogStore } from "../createProjectDialogStore";
 import { useLatestProjectStore } from "../latestProjectStore";
 import { useSpacesUiStore } from "../spacesUiStore";
@@ -657,27 +657,27 @@ interface ChatViewProps {
   /** The worker pane already renders approvals for this thread. */
   openHubWorkerThreadId?: ThreadId | null;
   /**
-   * SynBot (Beta): the thread draws its own rows in the transcript's place (a bot's thread).
+   * Mates (Beta): the thread draws its own rows in the transcript's place (a mate's thread).
    * The composer, its send paths, queue and model controls stay ChatView's; pending approvals
    * and questions are answered in those rows, so the composer's own cards stand down.
    */
   renderTranscript?: (input: ChatTranscriptSlotInput) => ReactNode;
   /**
-   * SynBot (Beta): draws the pending approval over the composer in place of Synara's own
-   * approval panel (a bot's task thread shows SynBot's approval card). Same answer path.
+   * Mates (Beta): draws the pending approval over the composer in place of Synara's own
+   * approval panel (a mate's task thread shows SynMate's approval card). Same answer path.
    */
   renderPendingApproval?: (input: ChatPendingApprovalSlotInput) => ReactNode;
   /**
-   * SynBot (Beta): draws the Hub's waiting workers over the composer in place of Synara's
-   * own list of their approval panels (a bot's chat shows its approval tray).
+   * Mates (Beta): draws the Hub's waiting workers over the composer in place of Synara's
+   * own list of their approval panels (a mate's chat shows its approval tray).
    */
   renderHubApprovals?: (input: HubPendingApprovalsProps) => ReactNode;
-  /** The composer's resting placeholder in place of "Do anything in Synara" (a bot's chat). */
+  /** The composer's resting placeholder in place of "Do anything in Synara" (a mate's chat). */
   composerPlaceholder?: string;
   /** Where the row of permission, model and context controls goes instead of under the
-   * composer: a bot chat's top bar, beside the bot's name. Null until that element mounts. */
+   * composer: a mate chat's top bar, beside the mate's name. Null until that element mounts. */
   composerStatusTarget?: HTMLElement | null;
-  /** The message the next send replies to (a bot chat's Reply): shown above the composer and
+  /** The message the next send replies to (a mate chat's Reply): shown above the composer and
    * quoted before the words; cleared once they are sent. */
   composerReply?: ComposerReply | null;
   /**
@@ -740,12 +740,12 @@ export default function ChatView({
   const presentationMode = presentationModeProp ?? "default";
   const isFocusedPane = isFocusedPaneProp ?? true;
   const viewModeAction = viewModeActionProp ?? null;
-  // A surface that takes the status row (a bot chat's top bar) draws it there, not under the
+  // A surface that takes the status row (a mate chat's top bar) draws it there, not under the
   // composer.
   const composerStatusInBar = composerStatusTargetProp !== undefined;
-  // SynBot (Beta): a bot's chat draws its own rows; its composer chats (no queue, one send/stop
-  // button, the bot's placeholder while it works).
-  const isBotChat = renderTranscript !== undefined;
+  // Mates (Beta): a mate's chat draws its own rows; its composer chats (no queue, one send/stop
+  // button, the mate's placeholder while it works).
+  const isMateChat = renderTranscript !== undefined;
   const composerStatusTarget = composerStatusTargetProp ?? null;
   const markThreadVisited = useStore((store) => store.markThreadVisited);
   const syncServerShellSnapshot = useStore((store) => store.syncServerShellSnapshot);
@@ -1001,7 +1001,7 @@ export default function ChatView({
   const [threadFindFocusNonce, setThreadFindFocusNonce] = useState(0);
   const [threadFindHighlightStore] = useState(() => createThreadFindHighlightStore());
   const handleThreadFindJump = (match: ThreadFindMatch) => {
-    // A surface drawing its own rows (a bot chat) marks each with data-message: bring the
+    // A surface drawing its own rows (a mate chat) marks each with data-message: bring the
     // matching one into view and flash it.
     if (renderTranscript) {
       flashMessageRow(match.messageId);
@@ -1365,8 +1365,8 @@ export default function ChatView({
     studioWorkspaceRoot,
     groupsWorkspaceRoot,
   });
-  // A bot is a Hub, but its chat is SynBot's: no Hubs panel, Library or coordinator chips.
-  const isBotHub = useIsBotProject(activeProject?.id);
+  // A mate is a Hub, but its chat is SynMate's: no Hubs panel, Library or coordinator chips.
+  const isMateHub = useIsMateProject(activeProject?.id);
   const isContainerLandingProject = isHomeChatContainer || isGroupContainer;
   const activeProjectDisplayName = isHomeChatContainer
     ? activeProject?.folderName
@@ -1840,8 +1840,12 @@ export default function ChatView({
     setComposerTrigger,
     setComposerHighlightedItemId,
   });
-  // SynBot (Beta): a bot's task thread offers "Always allow for <bot>" on a command approval.
-  const approvalRuleAction = useBotRuleAction(threadId, activePendingApproval, onRespondToApproval);
+  // Mates (Beta): a mate's task thread offers "Always allow for <mate>" on a command approval.
+  const approvalRuleAction = useMateRuleAction(
+    threadId,
+    activePendingApproval,
+    onRespondToApproval,
+  );
   const pendingQuestionOpen =
     activePendingUserInputKey !== null &&
     activePendingUserInputKey !== collapsedPendingUserInputKey;
@@ -2253,7 +2257,7 @@ export default function ChatView({
   });
   const showCoordinatorSuggestions =
     isGroupContainer &&
-    !isBotHub &&
+    !isMateHub &&
     coordinatorSuggestionChips.length > 0 &&
     shouldShowCoordinatorSuggestions({
       isCoordinatorThread: isCoordinatorConversation,
@@ -3515,7 +3519,7 @@ export default function ChatView({
   });
   const projectPanelEnabled = resolveProjectPanelEnabled({
     environmentEnabled,
-    isGroupContainer: isGroupContainer && !isBotHub,
+    isGroupContainer: isGroupContainer && !isMateHub,
   });
   // Group chats default to the Groups panel — a newly created group's
   // coordinator chat opens with Focus/sections visible. An explicit toggle wins
@@ -4914,8 +4918,8 @@ export default function ChatView({
     threadId,
     composerReplyQuoteRef,
     hasLiveTurn,
-    // A bot's chat has no queue: what is sent while it works steers the running turn.
-    steerFollowUps: isBotChat,
+    // A mate's chat has no queue: what is sent while it works steers the running turn.
+    steerFollowUps: isMateChat,
     canSendWithProviderHandoff,
     prepareProviderHandoffForSend,
     lateComposerSendHandlersRef,
@@ -5331,7 +5335,7 @@ export default function ChatView({
       collapseAccountName={!composerFooterControlsPlan.showAccountName}
       hideContextWindowLabel={!composerFooterControlsPlan.showContextWindowLabel}
       contextWindowLabel={composerContextWindowLabel}
-      // A bot chat's header keeps the effort as a word only.
+      // A mate chat's header keeps the effort as a word only.
       showEffortBars={
         settings.composerEffortBars &&
         composerFooterControlsPlan.showEffortBars &&
@@ -6228,13 +6232,13 @@ export default function ChatView({
       : {}),
   };
   const showTrailingBranchToolbar = !activeThreadIsSidechat && isGitRepo && !environmentEnabled;
-  const botComposerStatusRow = composerStatusTarget ? (
+  const mateComposerStatusRow = composerStatusTarget ? (
     <div
       ref={composerStatusRowRef}
       data-chat-composer-status-row=""
       className="flex min-w-0 items-center gap-1 overflow-hidden"
     >
-      {/* A bot chat's header holds only the model and the access mode, as in a chat app; the
+      {/* A mate chat's header holds only the model and the access mode, as in a chat app; the
           context meter stays out of it. */}
       <div className="flex shrink-0 items-center gap-2">{composerPickerControls}</div>
       <RuntimeUsageControls {...runtimeUsageControlsProps} className="shrink-0" />
@@ -6608,7 +6612,7 @@ export default function ChatView({
         onSubmit={onSend}
         className="relative z-10 w-full overflow-visible"
         data-chat-composer-form="true"
-        // The input sits in a grey tray; the stacked rail above it takes the tray's tone. A bot
+        // The input sits in a grey tray; the stacked rail above it takes the tray's tone. A mate
         // chat, whose controls sit in its header, draws the bare composer without the tray.
         data-composer-tray-host={composerStatusInBar ? undefined : ""}
         data-chat-pane-scope={paneScopeId}
@@ -6881,7 +6885,7 @@ export default function ChatView({
             )}
             aria-disabled={isSidechatExpired}
             // Soft grey tray behind the composer (new chat and started threads alike); none in
-            // a bot chat, where the row it framed moved to the header.
+            // a mate chat, where the row it framed moved to the header.
             data-composer-tray={composerStatusInBar ? undefined : ""}
             data-composer-layout={composerSingleRow ? "row" : undefined}
             {...threadMentionDropzoneProps}
@@ -7066,7 +7070,7 @@ export default function ChatView({
                       ? t("chat:subagentReadOnly")
                       : shouldShowResolveApprovalPlaceholder({
                             isComposerApprovalState,
-                            isBotChat,
+                            isMateChat,
                           })
                         ? t("chat:placeholder_resolveApproval")
                         : activePendingProgress
@@ -7079,7 +7083,7 @@ export default function ChatView({
                             ? t("chat:placeholder_refinePlan")
                             : activeThread?.parentThreadId
                               ? t("chat:messageThisSubagent")
-                              : hasLiveTurn && !isBotChat
+                              : hasLiveTurn && !isMateChat
                                 ? t("chat:placeholder_followUp")
                                 : standaloneSidechatContext
                                   ? t("chat:askAboutItem", { item: standaloneSidechatItemNoun })
@@ -7158,10 +7162,12 @@ export default function ChatView({
                     hasPrompt: prompt.trim().length > 0,
                     onInterrupt: onInterruptFromStopControl,
                     onImplementInNewThread: onImplementPlanInNewThread,
-                    // A bot's chat: one round button, Send while there are words (they steer
+                    // A mate's chat: one round button, Send while there are words (they steer
                     // the running turn), else Stop while it works; never Resume.
-                    ...(isBotChat ? { sendsWhileRunning: true } : {}),
-                    ...(showComposerResume && !isBotChat ? { onResume: onResumeFromComposer } : {}),
+                    ...(isMateChat ? { sendsWhileRunning: true } : {}),
+                    ...(showComposerResume && !isMateChat
+                      ? { onResume: onResumeFromComposer }
+                      : {}),
                   }}
                 />
               )}
@@ -7694,7 +7700,7 @@ export default function ChatView({
                   </div>
                   <div className={composerStatusInBar ? "pt-3" : "pb-1.5"} />
                   {composerStatusTarget
-                    ? createPortal(botComposerStatusRow, composerStatusTarget)
+                    ? createPortal(mateComposerStatusRow, composerStatusTarget)
                     : null}
                 </div>
               </div>

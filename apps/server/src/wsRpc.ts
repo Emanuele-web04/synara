@@ -1,11 +1,11 @@
-import { BotService, BotServiceError, type BotServiceShape } from "./bots/Services/BotService";
+import { MateService, MateServiceError, type MateServiceShape } from "./mates/Services/MateService";
 import {
   CHAT_RECAPS_UNAVAILABLE_MESSAGE,
   ChatRecapService,
   ChatRecapServiceError,
   type ChatRecapServiceShape,
 } from "./chatRecaps/Services/ChatRecapService";
-import { SYNBOT_UNAVAILABLE_MESSAGE } from "./bots/synbotGate";
+import { MATES_UNAVAILABLE_MESSAGE } from "./mates/matesGate";
 import { designCanvasAccess, onDesignCanvasAccessChange } from "./designCanvasAccess";
 import { makeCanvasRpcHandlers, projectExistsFrom } from "./wsCanvasRpc";
 import { AgentGateway } from "./agentGateway/Services/AgentGateway";
@@ -63,7 +63,7 @@ import {
   WsCompatibilityError,
   WsComputerRpcGroup,
   WsDeviceRpcGroup,
-  WsBotsRpcGroup,
+  WsMatesRpcGroup,
   WsInboxRecapsRpcGroup,
   WsFeatureRpcGroup,
   WsProjectAgentRpcGroup,
@@ -368,7 +368,7 @@ const THREAD_DETAIL_SNAPSHOT_BOOTSTRAP_MAX_POLL_MS = 1_000;
 const AdmittedWsFeatureRpcGroup = WsFeatureRpcGroup.merge(WsDeviceRpcGroup)
   .merge(WsComputerRpcGroup)
   .merge(WsProjectAgentRpcGroup)
-  .merge(WsBotsRpcGroup)
+  .merge(WsMatesRpcGroup)
   .merge(WsInboxRecapsRpcGroup)
   .middleware(WsRequestAdmissionMiddleware);
 
@@ -476,9 +476,9 @@ export function toWsRpcError(cause: unknown, fallbackMessage: string) {
       cause,
     });
   }
-  // SynBot gate: hosts without it refuse with FEATURE_UNAVAILABLE; Stable without Alto refuses
+  // SynMate gate: hosts without it refuse with FEATURE_UNAVAILABLE; Stable without Alto refuses
   // with SUBSCRIPTION_REQUIRED. Both are non-retryable terminal admission codes.
-  if (cause instanceof BotServiceError && cause.code === "unavailable") {
+  if (cause instanceof MateServiceError && cause.code === "unavailable") {
     return new WsRpcError({
       message: cause.message,
       code: "FEATURE_UNAVAILABLE",
@@ -494,7 +494,7 @@ export function toWsRpcError(cause: unknown, fallbackMessage: string) {
       cause,
     });
   }
-  if (cause instanceof BotServiceError && cause.code === "subscription-required") {
+  if (cause instanceof MateServiceError && cause.code === "subscription-required") {
     return new WsRpcError({
       message: cause.message,
       code: "SUBSCRIPTION_REQUIRED",
@@ -611,13 +611,13 @@ const makeWsRpcHandlersLayer = () =>
       const todoService = yield* TodoService;
       const projectAgentService = yield* ProjectAgentService;
       const projectAgentRepository = yield* ProjectAgentRepository;
-      // SynBot (Beta). Optional so hosts and tests built without it answer "unavailable".
-      const botService = Option.getOrUndefined(yield* Effect.serviceOption(BotService));
-      const withBots = <A>(use: (bots: BotServiceShape) => Effect.Effect<A, unknown>) =>
-        botService
-          ? use(botService)
+      // Mates (Beta). Optional so hosts and tests built without it answer "unavailable".
+      const mateService = Option.getOrUndefined(yield* Effect.serviceOption(MateService));
+      const withMates = <A>(use: (mates: MateServiceShape) => Effect.Effect<A, unknown>) =>
+        mateService
+          ? use(mateService)
           : Effect.fail(
-              new BotServiceError({ message: SYNBOT_UNAVAILABLE_MESSAGE, code: "unavailable" }),
+              new MateServiceError({ message: MATES_UNAVAILABLE_MESSAGE, code: "unavailable" }),
             );
       // Inbox chat recaps (Beta). Optional for the same reason; the service refuses on Stable.
       const chatRecapService = Option.getOrUndefined(yield* Effect.serviceOption(ChatRecapService));
@@ -3798,128 +3798,128 @@ const makeWsRpcHandlersLayer = () =>
               .streamEvents(input)
               .pipe(Stream.mapError((cause) => toWsRpcError(cause, "Project event stream failed"))),
           ),
-        [WS_METHODS.botsList]: () =>
+        [WS_METHODS.matesList]: () =>
           rpcEffect(
-            withBots((bots) => bots.snapshot()),
-            "Failed to load bots",
+            withMates((mates) => mates.snapshot()),
+            "Failed to load mates",
           ),
-        [WS_METHODS.botsEnsureMain]: (input) =>
+        [WS_METHODS.matesEnsureMain]: (input) =>
           rpcEffect(
-            withBots((bots) => bots.ensureMain(input)),
-            "Failed to set up SynBot",
+            withMates((mates) => mates.ensureMain(input)),
+            "Failed to set up Mates",
           ),
-        [WS_METHODS.botsCreate]: (input) =>
+        [WS_METHODS.matesCreate]: (input) =>
           rpcEffect(
-            withBots((bots) => bots.create(input)),
-            "Failed to create the bot",
+            withMates((mates) => mates.create(input)),
+            "Failed to create the mate",
           ),
-        [WS_METHODS.botsUpdate]: (input) =>
+        [WS_METHODS.matesUpdate]: (input) =>
           rpcEffect(
-            withBots((bots) => bots.update(input)),
-            "Failed to update the bot",
+            withMates((mates) => mates.update(input)),
+            "Failed to update the mate",
           ),
-        // A bot is a Hub: removing it deletes that Hub, which only the owner session may do
+        // A mate is a Hub: removing it deletes that Hub, which only the owner session may do
         // (as `projectAgentDeleteGroup`).
-        [WS_METHODS.botsRemove]: (input) =>
+        [WS_METHODS.matesRemove]: (input) =>
           requireWsOwnerSession.pipe(
             Effect.andThen(
               rpcEffect(
-                withBots((bots) => bots.remove(input)),
-                "Failed to remove the bot",
+                withMates((mates) => mates.remove(input)),
+                "Failed to remove the mate",
               ),
             ),
           ),
-        [WS_METHODS.botsUpdateSettings]: (input) =>
+        [WS_METHODS.matesUpdateSettings]: (input) =>
           rpcEffect(
-            withBots((bots) => bots.updateSettings(input)),
-            "Failed to save SynBot settings",
+            withMates((mates) => mates.updateSettings(input)),
+            "Failed to save Mates settings",
           ),
-        [WS_METHODS.botsCardAction]: (input) =>
+        [WS_METHODS.matesCardAction]: (input) =>
           rpcEffect(
-            withBots((bots) => bots.cardAction(input)),
+            withMates((mates) => mates.cardAction(input)),
             "Failed to answer the card",
           ),
-        [WS_METHODS.botsSuggest]: (input) =>
+        [WS_METHODS.matesSuggest]: (input) =>
           rpcEffect(
-            withBots((bots) => bots.suggest(input)),
-            "Failed to suggest bots",
+            withMates((mates) => mates.suggest(input)),
+            "Failed to suggest mates",
           ),
-        [WS_METHODS.botsCancelDelegation]: (input) =>
+        [WS_METHODS.matesCancelDelegation]: (input) =>
           rpcEffect(
-            withBots((bots) => bots.cancelDelegation(input)),
+            withMates((mates) => mates.cancelDelegation(input)),
             "Failed to stop the delegation",
           ),
-        [WS_METHODS.botsMergeProof]: (input) =>
+        [WS_METHODS.matesMergeProof]: (input) =>
           rpcEffect(
-            withBots((bots) => bots.mergeProof(input)),
+            withMates((mates) => mates.mergeProof(input)),
             "Failed to check the merge proof",
           ),
         // Merging is the user's decision: only the owner session may press Merge.
-        [WS_METHODS.botsMerge]: (input) =>
+        [WS_METHODS.matesMerge]: (input) =>
           requireWsOwnerSession.pipe(
             Effect.andThen(
               rpcEffect(
-                withBots((bots) => bots.merge(input)),
+                withMates((mates) => mates.merge(input)),
                 "Failed to merge",
               ),
             ),
           ),
-        [WS_METHODS.botsUpdateBranch]: (input) =>
+        [WS_METHODS.matesUpdateBranch]: (input) =>
           rpcEffect(
-            withBots((bots) => bots.updateBranch(input)),
+            withMates((mates) => mates.updateBranch(input)),
             "Failed to update the branch",
           ),
-        [WS_METHODS.botsApplyLocal]: (input) =>
+        [WS_METHODS.matesApplyLocal]: (input) =>
           rpcEffect(
-            withBots((bots) => bots.applyLocal(input)),
+            withMates((mates) => mates.applyLocal(input)),
             "Failed to apply the task locally",
           ),
-        [WS_METHODS.botsStopAll]: (input) =>
+        [WS_METHODS.matesStopAll]: (input) =>
           rpcEffect(
-            withBots((bots) => bots.stopAll(input)),
-            "Failed to stop the bots",
+            withMates((mates) => mates.stopAll(input)),
+            "Failed to stop the mates",
           ),
-        [WS_METHODS.botsReact]: (input) =>
+        [WS_METHODS.matesReact]: (input) =>
           rpcEffect(
-            withBots((bots) => bots.react(input)),
+            withMates((mates) => mates.react(input)),
             "Failed to save the reaction",
           ),
-        [WS_METHODS.botsMarkRead]: (input) =>
+        [WS_METHODS.matesMarkRead]: (input) =>
           rpcEffect(
-            withBots((bots) => bots.markRead(input)),
+            withMates((mates) => mates.markRead(input)),
             "Failed to update the read mark",
           ),
         // A rule approves commands without asking: only the owner session may make one. Removing
-        // one only takes a permission back, so any session the bots answer may.
-        [WS_METHODS.botsAddRule]: (input) =>
+        // one only takes a permission back, so any session the mates answer may.
+        [WS_METHODS.matesAddRule]: (input) =>
           requireWsOwnerSession.pipe(
             Effect.andThen(
               rpcEffect(
-                withBots((bots) => bots.addRule(input)),
+                withMates((mates) => mates.addRule(input)),
                 "Failed to add the rule",
               ),
             ),
           ),
-        [WS_METHODS.botsRemoveRule]: (input) =>
+        [WS_METHODS.matesRemoveRule]: (input) =>
           rpcEffect(
-            withBots((bots) => bots.removeRule(input)),
+            withMates((mates) => mates.removeRule(input)),
             "Failed to remove the rule",
           ),
-        [WS_METHODS.subscribeBotsEvents]: (_, { clientId }) =>
-          botService
+        [WS_METHODS.subscribeMatesEvents]: (_, { clientId }) =>
+          mateService
             ? streamAdmission.guard(
                 clientId,
-                { key: "bots.events" },
-                botService
+                { key: "mates.events" },
+                mateService
                   .streamEvents()
                   .pipe(
-                    Stream.mapError((cause) => toWsRpcError(cause, "SynBot event stream failed")),
+                    Stream.mapError((cause) => toWsRpcError(cause, "Mates event stream failed")),
                   ),
               )
             : Stream.fail(
                 toWsRpcError(
-                  new BotServiceError({ message: SYNBOT_UNAVAILABLE_MESSAGE, code: "unavailable" }),
-                  SYNBOT_UNAVAILABLE_MESSAGE,
+                  new MateServiceError({ message: MATES_UNAVAILABLE_MESSAGE, code: "unavailable" }),
+                  MATES_UNAVAILABLE_MESSAGE,
                 ),
               ),
         [WS_METHODS.inboxRecapsList]: (input) =>

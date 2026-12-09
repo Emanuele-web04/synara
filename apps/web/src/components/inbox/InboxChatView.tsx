@@ -1,6 +1,6 @@
 // FILE: InboxChatView.tsx
 // Purpose: What the Inbox chat draws, from plain view data (InboxChat feeds it real data). The
-//          Inbox writes to the user like a bot in a messaging app, on the SynBot page's pieces:
+//          Inbox writes to the user like a mate in a messaging app, on the Mates page's pieces:
 //          - under the top strip, the chats that wait on the user, pinned as cards with Open;
 //          - the messages, one per finished turn: the chat's face, title and how it ended, the
 //            short recap, what it touched and how long it took; a click opens the chat, Reply
@@ -12,7 +12,7 @@
 // Exports: InboxChatView, InboxChatFace, InboxChatFaceView, InboxChatMessageView,
 //          InboxChatRowView, InboxRunningView, InboxWaitingView, InboxReplyTarget
 
-import type { Bot, ChatRecapOutcome } from "@synara/contracts";
+import type { Mate, ChatRecapOutcome } from "@synara/contracts";
 import {
   useLayoutEffect,
   useRef,
@@ -36,21 +36,21 @@ import {
   COMPOSER_SURFACE_SHADOW_CLASS_NAME,
   RAISED_SURFACE_BORDER_CLASS_NAME,
 } from "../chat/composerPickerStyles";
-import { BotFace } from "../synbot/BotFace";
-import { CapsuleButton, Chip, IconButton, Strip, type Tone } from "../synbot/kit/controls";
-import { useBarHeights } from "../synbot/thread/ThreadPane";
-import { Transcript, type TranscriptEdges } from "../synbot/thread/Transcript";
-import { Typing } from "../synbot/thread/Typing";
+import { MateFace } from "../mates/MateFace";
+import { CapsuleButton, Chip, IconButton, Strip, type Tone } from "../mates/kit/controls";
+import { useBarHeights } from "../mates/thread/ThreadPane";
+import { Transcript, type TranscriptEdges } from "../mates/thread/Transcript";
+import { Typing } from "../mates/thread/Typing";
 import { Button } from "../ui/button";
 import { SidebarTrigger } from "../ui/sidebar";
-import "../synbot/kit/holobot.css";
-import "../synbot/shell/shell.css";
-import "../synbot/thread/thread.css";
+import "../mates/kit/holobot.css";
+import "../mates/shell/shell.css";
+import "../mates/thread/thread.css";
 import "./inboxChat.css";
 
-/** Who a row is about: a bot's chat shows its mascot, any other chat its provider. */
+/** Who a row is about: a mate's chat shows its mascot, any other chat its provider. */
 export type InboxChatFaceView =
-  | { readonly kind: "bot"; readonly bot: Pick<Bot, "id" | "kind" | "mascot"> }
+  | { readonly kind: "mate"; readonly mate: Pick<Mate, "id" | "kind" | "mascot"> }
   | {
       readonly kind: "provider";
       readonly provider: Parameters<typeof ProviderIcon>[0]["provider"];
@@ -101,7 +101,7 @@ export interface InboxReplyTarget {
   readonly title: string | null;
 }
 
-/** The Inbox's own face where a bot shows its mascot. */
+/** The Inbox's own face where a mate shows its mascot. */
 export function InboxFace({ large }: { readonly large?: boolean }) {
   return (
     <span className={cn("inbox-chat__face", large && "inbox-chat__face--large")} aria-hidden>
@@ -117,7 +117,7 @@ export function InboxChatFace({
   readonly face: InboxChatFaceView;
   readonly size: 14 | 20;
 }) {
-  if (face.kind === "bot") return <BotFace bot={face.bot} size={size} still />;
+  if (face.kind === "mate") return <MateFace mate={face.mate} size={size} still />;
   return (
     <span className={cn("inbox-face", size === 14 && "inbox-face--small")} aria-hidden>
       <ProviderIcon provider={face.provider} />
@@ -169,11 +169,11 @@ function Message({
     message.host,
   ].filter((fact): fact is string => fact !== null);
   return (
-    <div className="row row--group row--bot">
-      <div className="bot inbox-message-row">
+    <div className="row row--group row--mate">
+      <div className="mate inbox-message-row">
         <button
           type="button"
-          className="bubble bubble--bot inbox-message"
+          className="bubble bubble--mate inbox-message"
           title={t("workspace:inboxChat_openChat", { title })}
           onClick={onOpen}
         >
@@ -194,7 +194,7 @@ function Message({
             <span className="inbox-message__unread" title={t("workspace:inboxChat_unread")} />
           ) : null}
           <span>{formatShortTimestamp(message.at, settings.timestampFormat)}</span>
-          <span className="bot__actions inbox-message__actions">
+          <span className="mate__actions inbox-message__actions">
             <MessageActionButton
               label={t("workspace:inboxChat_reply")}
               tooltip={t("workspace:inboxChat_reply")}
@@ -421,7 +421,7 @@ export function InboxChatView({
 
   const empty = rows.length === 0 && running.length === 0;
   return (
-    <div className={cn("hb synbot-shell inbox-chat", CHAT_CONTENT_CARD_CLASS_NAME)}>
+    <div className={cn("hb mates-shell inbox-chat", CHAT_CONTENT_CARD_CLASS_NAME)}>
       <section
         ref={pane}
         className="hb-pane hb-pane--fill thread-pane"

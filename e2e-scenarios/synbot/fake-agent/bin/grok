@@ -1,3 +1,0 @@
-#!/bin/sh
-# Synara's providers.grok.binaryPath points here during SynBot scenarios.
-exec "${SYNBOT_NODE:-node}" "$(dirname "$0")/../fake-grok.ts" "$@"

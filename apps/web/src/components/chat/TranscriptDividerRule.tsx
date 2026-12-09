@@ -1,7 +1,7 @@
 // FILE: TranscriptDividerRule.tsx
 // Purpose: The hairline on either side of a transcript boundary label (fork source,
 // provider handoff, usage-limit pause), so every boundary shares one rule. `className`
-// tints it for a boundary that calls for attention (a bot thread's "New" divider).
+// tints it for a boundary that calls for attention (a mate thread's "New" divider).
 // Layer: Chat transcript UI
 
 import { cn } from "~/lib/utils";

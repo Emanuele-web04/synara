@@ -5,7 +5,7 @@
 // Layer: Server logic (consumed by ChatRecapService)
 
 import {
-  BOT_REPORT_MESSAGE_PREFIX,
+  MATE_REPORT_MESSAGE_PREFIX,
   type ChatRecapOutcome,
   type OrchestrationMessage,
   type OrchestrationThreadShell,
@@ -144,9 +144,9 @@ function automationDriven(
 ): boolean {
   if (thread.creationSource === "automation_run") return true;
   if (!turnUserMessage || turnUserMessage.dispatchOrigin !== "automation") return false;
-  // A SynBot delegation report wakes its bot as an automation, but it is the one recap the user
+  // A Mates delegation report wakes its mate as an automation, but it is the one recap the user
   // asked for: never rate-limited.
-  return !turnUserMessage.id.startsWith(BOT_REPORT_MESSAGE_PREFIX);
+  return !turnUserMessage.id.startsWith(MATE_REPORT_MESSAGE_PREFIX);
 }
 
 function buildMaterial(thread: ChatRecapThread, messages: readonly OrchestrationMessage[]): string {

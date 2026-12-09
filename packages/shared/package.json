@@ -284,9 +284,9 @@
       "types": "./src/groupSlug.ts",
       "import": "./src/groupSlug.ts"
     },
-    "./bots": {
-      "types": "./src/bots.ts",
-      "import": "./src/bots.ts"
+    "./mates": {
+      "types": "./src/mates.ts",
+      "import": "./src/mates.ts"
     },
     "./projectContainers": {
       "types": "./src/projectContainers.ts",

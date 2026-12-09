@@ -59,12 +59,12 @@ export const MCP_CONNECTORS_BETA_FEATURE = "mcp-connectors";
 export const NATIVE_EDITOR_BETA_FEATURE = "native-editor";
 
 /**
- * SynBot (Stable and Beta): bots built on Hubs, the main SynBot that routes work between them,
- * delegations, bot cards and the merge proof. Not Beta-only: the server's own gate
- * (apps/server/src/bots/synbotGate.ts) requires Synara Alto on every host but the Beta, Canary
- * and Dev flavors. See docs/plans/synbot.md.
+ * SynMate (Stable and Beta): mates built on Hubs, the main SynMate that routes work between them,
+ * delegations, mate cards and the merge proof. Not Beta-only: the server's own gate
+ * (apps/server/src/mates/matesGate.ts) requires Synara Alto on every host but the Beta, Canary
+ * and Dev flavors. See docs/plans/mates.md.
  */
-export const SYNBOT_BETA_FEATURE = "synbot";
+export const MATES_BETA_FEATURE = "mates";
 
 /**
  * Canvas (Stable and Beta): the design canvas destination, its chat cards and side pane, the

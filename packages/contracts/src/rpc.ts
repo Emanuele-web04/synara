@@ -118,38 +118,38 @@ import {
 } from "./todo";
 import { SecretRequestAnswerInput } from "./secretRequest";
 import {
-  Bot,
-  BotMergeProof,
-  BotStreamEvent,
-  BotsCancelDelegationInput,
-  BotsCardActionInput,
-  BotsCardActionResult,
-  BotsCreateInput,
-  BotsEnsureMainInput,
-  BotsListInput,
-  BotsMergeInput,
-  BotsApplyLocalInput,
-  BotsApplyLocalResult,
-  BotsMergeProofInput,
-  BotsMergeResult,
-  BotsRemoveInput,
-  BotsSnapshot,
-  BotsStopAllInput,
-  BotsStopAllResult,
-  BotsReactInput,
-  BotsMarkReadInput,
-  BotsAddRuleInput,
-  BotsRemoveRuleInput,
-  BotMessageReactions,
-  BotsSubscribeInput,
-  BotsSuggestInput,
-  BotsSuggestResult,
-  BotsUpdateBranchInput,
-  BotsUpdateInput,
-  BotsUpdateSettingsInput,
-  BotSettings,
-  BotDelegation,
-} from "./bots";
+  Mate,
+  MateMergeProof,
+  MateStreamEvent,
+  MatesCancelDelegationInput,
+  MatesCardActionInput,
+  MatesCardActionResult,
+  MatesCreateInput,
+  MatesEnsureMainInput,
+  MatesListInput,
+  MatesMergeInput,
+  MatesApplyLocalInput,
+  MatesApplyLocalResult,
+  MatesMergeProofInput,
+  MatesMergeResult,
+  MatesRemoveInput,
+  MatesSnapshot,
+  MatesStopAllInput,
+  MatesStopAllResult,
+  MatesReactInput,
+  MatesMarkReadInput,
+  MatesAddRuleInput,
+  MatesRemoveRuleInput,
+  MateMessageReactions,
+  MatesSubscribeInput,
+  MatesSuggestInput,
+  MatesSuggestResult,
+  MatesUpdateBranchInput,
+  MatesUpdateInput,
+  MatesUpdateSettingsInput,
+  MateSettings,
+  MateDelegation,
+} from "./mates";
 import {
   ChatRecapStreamEvent,
   ChatRecapsListInput,
@@ -3148,125 +3148,125 @@ export const WsProjectAgentRpcGroup = RpcGroup.make(
   WsSubscribeProjectAgentEventsRpc,
 );
 
-// SynBot (Beta) RPCs. A satellite group like WsProjectAgentRpcGroup, for the same
+// Mates (Beta) RPCs. A satellite group like WsProjectAgentRpcGroup, for the same
 // declaration-emit reason. The server refuses them on Stable.
-export const WsBotsListRpc = Rpc.make(WS_METHODS.botsList, {
-  payload: BotsListInput,
-  success: BotsSnapshot,
+export const WsMatesListRpc = Rpc.make(WS_METHODS.matesList, {
+  payload: MatesListInput,
+  success: MatesSnapshot,
   error: WsRpcError,
 });
-export const WsBotsEnsureMainRpc = Rpc.make(WS_METHODS.botsEnsureMain, {
-  payload: BotsEnsureMainInput,
-  success: Bot,
+export const WsMatesEnsureMainRpc = Rpc.make(WS_METHODS.matesEnsureMain, {
+  payload: MatesEnsureMainInput,
+  success: Mate,
   error: WsRpcError,
 });
-export const WsBotsCreateRpc = Rpc.make(WS_METHODS.botsCreate, {
-  payload: BotsCreateInput,
-  success: Bot,
+export const WsMatesCreateRpc = Rpc.make(WS_METHODS.matesCreate, {
+  payload: MatesCreateInput,
+  success: Mate,
   error: WsRpcError,
 });
-export const WsBotsUpdateRpc = Rpc.make(WS_METHODS.botsUpdate, {
-  payload: BotsUpdateInput,
-  success: Bot,
+export const WsMatesUpdateRpc = Rpc.make(WS_METHODS.matesUpdate, {
+  payload: MatesUpdateInput,
+  success: Mate,
   error: WsRpcError,
 });
-export const WsBotsRemoveRpc = Rpc.make(WS_METHODS.botsRemove, {
-  payload: BotsRemoveInput,
+export const WsMatesRemoveRpc = Rpc.make(WS_METHODS.matesRemove, {
+  payload: MatesRemoveInput,
   success: Schema.Void,
   error: WsRpcError,
 });
-export const WsBotsUpdateSettingsRpc = Rpc.make(WS_METHODS.botsUpdateSettings, {
-  payload: BotsUpdateSettingsInput,
-  success: BotSettings,
+export const WsMatesUpdateSettingsRpc = Rpc.make(WS_METHODS.matesUpdateSettings, {
+  payload: MatesUpdateSettingsInput,
+  success: MateSettings,
   error: WsRpcError,
 });
-export const WsBotsCardActionRpc = Rpc.make(WS_METHODS.botsCardAction, {
-  payload: BotsCardActionInput,
-  success: BotsCardActionResult,
+export const WsMatesCardActionRpc = Rpc.make(WS_METHODS.matesCardAction, {
+  payload: MatesCardActionInput,
+  success: MatesCardActionResult,
   error: WsRpcError,
 });
-export const WsBotsSuggestRpc = Rpc.make(WS_METHODS.botsSuggest, {
-  payload: BotsSuggestInput,
-  success: BotsSuggestResult,
+export const WsMatesSuggestRpc = Rpc.make(WS_METHODS.matesSuggest, {
+  payload: MatesSuggestInput,
+  success: MatesSuggestResult,
   error: WsRpcError,
 });
-export const WsBotsCancelDelegationRpc = Rpc.make(WS_METHODS.botsCancelDelegation, {
-  payload: BotsCancelDelegationInput,
-  success: BotDelegation,
+export const WsMatesCancelDelegationRpc = Rpc.make(WS_METHODS.matesCancelDelegation, {
+  payload: MatesCancelDelegationInput,
+  success: MateDelegation,
   error: WsRpcError,
 });
-export const WsBotsMergeProofRpc = Rpc.make(WS_METHODS.botsMergeProof, {
-  payload: BotsMergeProofInput,
-  success: BotMergeProof,
+export const WsMatesMergeProofRpc = Rpc.make(WS_METHODS.matesMergeProof, {
+  payload: MatesMergeProofInput,
+  success: MateMergeProof,
   error: WsRpcError,
 });
-export const WsBotsMergeRpc = Rpc.make(WS_METHODS.botsMerge, {
-  payload: BotsMergeInput,
-  success: BotsMergeResult,
+export const WsMatesMergeRpc = Rpc.make(WS_METHODS.matesMerge, {
+  payload: MatesMergeInput,
+  success: MatesMergeResult,
   error: WsRpcError,
 });
-export const WsBotsUpdateBranchRpc = Rpc.make(WS_METHODS.botsUpdateBranch, {
-  payload: BotsUpdateBranchInput,
-  success: BotMergeProof,
+export const WsMatesUpdateBranchRpc = Rpc.make(WS_METHODS.matesUpdateBranch, {
+  payload: MatesUpdateBranchInput,
+  success: MateMergeProof,
   error: WsRpcError,
 });
-export const WsBotsApplyLocalRpc = Rpc.make(WS_METHODS.botsApplyLocal, {
-  payload: BotsApplyLocalInput,
-  success: BotsApplyLocalResult,
+export const WsMatesApplyLocalRpc = Rpc.make(WS_METHODS.matesApplyLocal, {
+  payload: MatesApplyLocalInput,
+  success: MatesApplyLocalResult,
   error: WsRpcError,
 });
-export const WsBotsStopAllRpc = Rpc.make(WS_METHODS.botsStopAll, {
-  payload: BotsStopAllInput,
-  success: BotsStopAllResult,
+export const WsMatesStopAllRpc = Rpc.make(WS_METHODS.matesStopAll, {
+  payload: MatesStopAllInput,
+  success: MatesStopAllResult,
   error: WsRpcError,
 });
-export const WsBotsReactRpc = Rpc.make(WS_METHODS.botsReact, {
-  payload: BotsReactInput,
-  success: BotMessageReactions,
+export const WsMatesReactRpc = Rpc.make(WS_METHODS.matesReact, {
+  payload: MatesReactInput,
+  success: MateMessageReactions,
   error: WsRpcError,
 });
-export const WsBotsMarkReadRpc = Rpc.make(WS_METHODS.botsMarkRead, {
-  payload: BotsMarkReadInput,
-  success: Bot,
+export const WsMatesMarkReadRpc = Rpc.make(WS_METHODS.matesMarkRead, {
+  payload: MatesMarkReadInput,
+  success: Mate,
   error: WsRpcError,
 });
-export const WsBotsAddRuleRpc = Rpc.make(WS_METHODS.botsAddRule, {
-  payload: BotsAddRuleInput,
-  success: Bot,
+export const WsMatesAddRuleRpc = Rpc.make(WS_METHODS.matesAddRule, {
+  payload: MatesAddRuleInput,
+  success: Mate,
   error: WsRpcError,
 });
-export const WsBotsRemoveRuleRpc = Rpc.make(WS_METHODS.botsRemoveRule, {
-  payload: BotsRemoveRuleInput,
-  success: Bot,
+export const WsMatesRemoveRuleRpc = Rpc.make(WS_METHODS.matesRemoveRule, {
+  payload: MatesRemoveRuleInput,
+  success: Mate,
   error: WsRpcError,
 });
-export const WsSubscribeBotsEventsRpc = Rpc.make(WS_METHODS.subscribeBotsEvents, {
-  payload: BotsSubscribeInput,
-  success: BotStreamEvent,
+export const WsSubscribeMatesEventsRpc = Rpc.make(WS_METHODS.subscribeMatesEvents, {
+  payload: MatesSubscribeInput,
+  success: MateStreamEvent,
   error: WsRpcError,
   stream: true,
 });
 
-export const WsBotsRpcGroup = RpcGroup.make(
-  WsBotsListRpc,
-  WsBotsEnsureMainRpc,
-  WsBotsCreateRpc,
-  WsBotsUpdateRpc,
-  WsBotsRemoveRpc,
-  WsBotsUpdateSettingsRpc,
-  WsBotsCardActionRpc,
-  WsBotsSuggestRpc,
-  WsBotsCancelDelegationRpc,
-  WsBotsMergeProofRpc,
-  WsBotsMergeRpc,
-  WsBotsUpdateBranchRpc,
-  WsBotsApplyLocalRpc,
-  WsBotsStopAllRpc,
-  WsBotsReactRpc,
-  WsBotsMarkReadRpc,
-  WsBotsAddRuleRpc,
-  WsBotsRemoveRuleRpc,
-  WsSubscribeBotsEventsRpc,
+export const WsMatesRpcGroup = RpcGroup.make(
+  WsMatesListRpc,
+  WsMatesEnsureMainRpc,
+  WsMatesCreateRpc,
+  WsMatesUpdateRpc,
+  WsMatesRemoveRpc,
+  WsMatesUpdateSettingsRpc,
+  WsMatesCardActionRpc,
+  WsMatesSuggestRpc,
+  WsMatesCancelDelegationRpc,
+  WsMatesMergeProofRpc,
+  WsMatesMergeRpc,
+  WsMatesUpdateBranchRpc,
+  WsMatesApplyLocalRpc,
+  WsMatesStopAllRpc,
+  WsMatesReactRpc,
+  WsMatesMarkReadRpc,
+  WsMatesAddRuleRpc,
+  WsMatesRemoveRuleRpc,
+  WsSubscribeMatesEventsRpc,
 );
 
 // ── Inbox chat recaps (Beta) ─────────────────────────────────────────

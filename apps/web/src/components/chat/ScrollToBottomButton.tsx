@@ -1,6 +1,6 @@
 // FILE: ScrollToBottomButton.tsx
 // Purpose: The round "scroll to bottom" arrow that floats over a transcript's end while the
-//          reader is away from it, shared by the main chat (ChatTranscriptPane) and SynBot's bot
+//          reader is away from it, shared by the main chat (ChatTranscriptPane) and SynMate's mate
 //          threads. It stays mounted and fades/drifts with the shared disclosure motion; hidden,
 //          it is inert (no pointer events, out of the tab order, hidden from assistive tech).
 // Layer: Chat transcript UI

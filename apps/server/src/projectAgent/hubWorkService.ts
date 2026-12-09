@@ -57,7 +57,7 @@ export interface HubWorkSubmitInput {
   readonly requestId: string;
   readonly sourceMessages: readonly HubWorkSourceMessage[];
   /**
-   * SynBot: message ids the server resolved through a delegation from another bot's chat.
+   * SynMate: message ids the server resolved through a delegation from another mate's chat.
    * Those sources may live in that chat instead of this coordinator's (never model-supplied).
    */
   readonly delegatedSourceMessageIds?: ReadonlySet<string>;
@@ -646,7 +646,7 @@ export function makeHubWorkService(dependencies: HubWorkDependencies): HubWorkSe
         if (principal.kind !== "user" && principal.kind !== "coordinator")
           return yield* Effect.fail(fail("Only the user or coordinator can cancel queued work."));
         if (record.state === "cancelled") return record;
-        // SynBot Stop preserves a worker that finished while the stop was being processed.
+        // SynMate Stop preserves a worker that finished while the stop was being processed.
         if (input.queuedOnly && record.state !== "queued")
           return yield* Effect.fail(fail("This task is no longer queued.", "conflict"));
         if (record.state !== "queued" && record.state !== "idle")

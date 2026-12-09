@@ -25,7 +25,7 @@ describe("rail item order", () => {
     expect(normalizeRailItemOrder(["automations", "gone", "home", "automations"])).toEqual([
       "automations",
       "home",
-      "synbot",
+      "mates",
       "inbox",
       "canvas",
       "spaces",
@@ -40,7 +40,7 @@ describe("rail item order", () => {
     expect(normalizeRailItemOrder(["kanban", "home", "spaces"])).toEqual([
       "kanban",
       "home",
-      "synbot",
+      "mates",
       "inbox",
       "spaces",
       "canvas",
@@ -51,7 +51,7 @@ describe("rail item order", () => {
     ]);
     expect(normalizeRailItemOrder(["home", "spaces", "inbox"]).slice(0, 4)).toEqual([
       "home",
-      "synbot",
+      "mates",
       "spaces",
       "inbox",
     ]);
@@ -70,7 +70,7 @@ describe("rail item order", () => {
         activeItem: "automations",
         studioAvailable: false,
         inboxAvailable: false,
-        synbotAvailable: false,
+        matesAvailable: false,
       }),
     ).toEqual(["home", "canvas", "kanban", "tasks", "pullRequests", "automations"]);
     expect(
@@ -80,13 +80,13 @@ describe("rail item order", () => {
         activeItem: "home",
         studioAvailable: true,
         inboxAvailable: true,
-        synbotAvailable: false,
+        matesAvailable: false,
       }),
-    ).toEqual(order.filter((id) => id !== "synbot"));
+    ).toEqual(order.filter((id) => id !== "mates"));
   });
 
   it("offers Inbox and Studio in Customize only where they exist", () => {
-    const stable = { studioAvailable: false, inboxAvailable: false, synbotAvailable: false };
+    const stable = { studioAvailable: false, inboxAvailable: false, matesAvailable: false };
     expect(RAIL_ORDERABLE_ITEM_IDS.filter((id) => isRailItemAvailable(id, stable))).toEqual([
       "home",
       "canvas",
@@ -100,7 +100,7 @@ describe("rail item order", () => {
       isRailItemAvailable("inbox", {
         studioAvailable: false,
         inboxAvailable: true,
-        synbotAvailable: false,
+        matesAvailable: false,
       }),
     ).toBe(true);
   });
@@ -112,7 +112,7 @@ describe("rail item order", () => {
           isRailItemAvailable("canvas", {
             studioAvailable,
             inboxAvailable,
-            synbotAvailable: false,
+            matesAvailable: false,
           }),
         ).toBe(true);
   });
@@ -252,14 +252,14 @@ describe("buildRailSpacesSections", () => {
   });
 });
 
-describe("SynBot rail item", () => {
-  it("sits next to Hubs where SynBot ships and owns /synbot", () => {
-    const availability = { studioAvailable: true, inboxAvailable: true, synbotAvailable: true };
-    expect(isRailItemAvailable("synbot", availability)).toBe(true);
+describe("Mates rail item", () => {
+  it("sits next to Hubs where SynMate ships and owns /mates", () => {
+    const availability = { studioAvailable: true, inboxAvailable: true, matesAvailable: true };
+    expect(isRailItemAvailable("mates", availability)).toBe(true);
     expect(isRailItemAvailable("studio", availability)).toBe(true);
-    expect(isRailItemAvailable("synbot", { ...availability, synbotAvailable: false })).toBe(false);
-    expect(railItemForPathname("/synbot")).toBe("synbot");
-    expect(railItemShowsPanel("synbot")).toBe(true);
-    expect(normalizeRailItemOrder(["home", "kanban"]).indexOf("synbot")).toBe(1);
+    expect(isRailItemAvailable("mates", { ...availability, matesAvailable: false })).toBe(false);
+    expect(railItemForPathname("/mates")).toBe("mates");
+    expect(railItemShowsPanel("mates")).toBe(true);
+    expect(normalizeRailItemOrder(["home", "kanban"]).indexOf("mates")).toBe(1);
   });
 });
