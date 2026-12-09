@@ -9,7 +9,7 @@ import { sameAppSnapShortcut } from "@synara/shared/appSnapShortcut";
 import { useState } from "react";
 
 import { type AppSettings, isGitTextGenerationSettingsDirty } from "~/appSettings";
-import { GROUPS_ON } from "~/betaFeatures";
+import { CHAT_RECAPS_ON, GROUPS_ON } from "~/betaFeatures";
 import { isProviderInstallSettingsDirty } from "~/components/settings/providers/providerInstallSettings";
 import {
   DEFAULT_DIFF_RENDER_MODE,
@@ -209,6 +209,9 @@ export function useSettingsRestoreDefaults({
       : []),
     ...(settings.githubInboxIncludeUpstreams !== defaults.githubInboxIncludeUpstreams
       ? ["settings:includeForkUpstreams"]
+      : []),
+    ...(CHAT_RECAPS_ON && settings.inboxChatRecapsEnabled !== defaults.inboxChatRecapsEnabled
+      ? ["settings:inboxChatRecaps"]
       : []),
     ...(settings.confirmThreadDelete !== defaults.confirmThreadDelete
       ? ["settings:changed_deleteConfirmation"]

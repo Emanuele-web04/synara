@@ -464,6 +464,8 @@ export const AppSettingsSchema = Schema.Struct({
   ).pipe(withDefaults(() => ["authored", "reviewRequested"] as const)),
   // Server-backed: the inbox also reads each project's other GitHub remotes (fork upstreams).
   githubInboxIncludeUpstreams: Schema.Boolean.pipe(withDefaults(() => false)),
+  // Inbox chat recaps (Beta): the server writes a short recap when a chat finishes.
+  inboxChatRecapsEnabled: Schema.Boolean.pipe(withDefaults(() => true)),
   // Server-backed: how long an idle side chat stays usable before it expires.
   sidechatExpiry: SidechatExpiry.pipe(withDefaults(() => "1h" as const satisfies SidechatExpiry)),
   // Server-backed: the word cap for auto-generated thread titles.
@@ -1721,6 +1723,7 @@ export function serverSettingsToAppSettings(settings: ServerSettingsView): Parti
     devinBinaryPath: settings.providers.devin.binaryPath,
     defaultThreadEnvMode: settings.defaultThreadEnvMode,
     githubInboxIncludeUpstreams: settings.githubInboxIncludeUpstreams,
+    inboxChatRecapsEnabled: settings.inboxChatRecapsEnabled,
     sidechatExpiry: settings.sidechatExpiry,
     threadTitleMaxWords: settings.threadTitleMaxWords,
     enableAssistantStreaming: settings.enableAssistantStreaming,
@@ -1881,6 +1884,9 @@ export function appSettingsPatchToServerSettingsPatch(
   }
   if (hasOwn(patch, "githubInboxIncludeUpstreams")) {
     serverPatch.githubInboxIncludeUpstreams = Boolean(patch.githubInboxIncludeUpstreams);
+  }
+  if (hasOwn(patch, "inboxChatRecapsEnabled")) {
+    serverPatch.inboxChatRecapsEnabled = Boolean(patch.inboxChatRecapsEnabled);
   }
   if (
     patch.sidechatExpiry === "1h" ||

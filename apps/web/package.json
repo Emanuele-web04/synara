@@ -19,7 +19,8 @@
     "test:electron:e2e": "playwright test --config playwright.electron.config.ts",
     "test:browser:install": "playwright install --with-deps chromium",
     "settings-search:generate": "bun scripts/generate-settings-search-rows.ts && cd ../.. && oxfmt apps/web/src/settingsSearchRows.generated.ts",
-    "measure:lcp": "node scripts/measure-lcp.mjs"
+    "measure:lcp": "node scripts/measure-lcp.mjs",
+    "mates-mascots:generate": "bun scripts/generate-mates-mascots.ts && cd ../.. && oxfmt apps/web/src/components/mates/kit/mascotFaces.generated.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.5.0",

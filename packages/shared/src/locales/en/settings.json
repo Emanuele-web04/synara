@@ -1411,5 +1411,9 @@
   "signInFlow_tryAgain": "Try again",
   "signInFlow_closesItself": "This window closes by itself in a moment.",
   "signInFlow_unableToClose": "Unable to stop sign-in. Retry closing this window.",
-  "signInFlow_unableToSend": "Unable to send that to the sign-in. Try again."
+  "signInFlow_unableToSend": "Unable to send that to the sign-in. Try again.",
+  "inboxChatRecaps": "Chat recaps in the Inbox (Beta)",
+  "inboxChatRecapsDescription": "When a chat finishes, send a short recap of what it did as a message in the Inbox, with the Git text generation model from Models.",
+  "inboxChatRecapsReset": "chat recaps in the Inbox",
+  "inboxChatRecapsAria": "Write chat recaps in the Inbox"
 }

@@ -284,6 +284,10 @@
       "types": "./src/groupSlug.ts",
       "import": "./src/groupSlug.ts"
     },
+    "./mates": {
+      "types": "./src/mates.ts",
+      "import": "./src/mates.ts"
+    },
     "./projectContainers": {
       "types": "./src/projectContainers.ts",
       "import": "./src/projectContainers.ts"

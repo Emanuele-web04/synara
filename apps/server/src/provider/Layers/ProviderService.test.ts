@@ -5905,6 +5905,53 @@ routing.layer("ProviderServiceLive routing", (it) => {
       }),
   );
 
+  it.effect("rejects an exact Stop if a different turn owns the same runtime", () =>
+    Effect.gen(function* () {
+      const provider = yield* ProviderService;
+      const directory = yield* ProviderSessionDirectory;
+      const threadId = asThreadId("thread-exact-stop-replacement");
+      yield* provider.startSession(threadId, {
+        provider: "codex",
+        threadId,
+        runtimeMode: "full-access",
+      });
+      const replacement = yield* provider.sendTurn({
+        threadId,
+        input: "replacement turn",
+        attachments: [],
+      });
+      routing.codex.updateSession(threadId, (session) => ({
+        ...session,
+        status: "running",
+        activeTurnId: replacement.turnId,
+      }));
+      yield* directory.upsert({
+        threadId,
+        provider: "codex",
+        runtimePayload: { activeTurnId: replacement.turnId },
+      });
+      const observed = yield* provider.getRuntimeSessionStopTarget!({ threadId });
+      assert.isDefined(observed.session?.activeTurnId);
+      const interrupts = routing.codex.interruptTurn.mock.calls.length;
+      const stops = routing.codex.stopSession.mock.calls.length;
+
+      const result = yield* provider
+        .interruptTurn({
+          threadId,
+          turnId: asTurnId("settled-handoff"),
+          exactTurnId: true,
+          expectedLifecycleGeneration: observed.lifecycleGeneration,
+          controlRequestId: "event:exact-stop-replacement",
+        })
+        .pipe(Effect.result);
+      assert.strictEqual(result._tag, "Failure");
+      assert.lengthOf(routing.codex.interruptTurn.mock.calls, interrupts);
+      assert.lengthOf(routing.codex.stopSession.mock.calls, stops);
+      assert.deepStrictEqual(yield* provider.getRuntimeSessionStopTarget!({ threadId }), observed);
+      yield* provider.stopSession({ threadId });
+    }),
+  );
+
   it.effect("does not transfer an accepted pending Stop to another turn in the same epoch", () =>
     Effect.gen(function* () {
       const provider = yield* ProviderService;

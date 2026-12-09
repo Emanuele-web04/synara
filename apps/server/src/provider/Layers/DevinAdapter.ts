@@ -1612,7 +1612,15 @@ function readDevinPermissionToolName(toolCall: AcpToolCallState | undefined): st
       }
     }
   }
-  return undefined;
+  const permissionRule = toolCall?.metadata?.["cognition.ai/permissionRule"];
+  // MCP permission rules are exact tool identities. Exec rules are only the
+  // executable (`Exec(python3)`), so they are not a narrow enough cache key or
+  // card label here; the provider's own session grant covers that case.
+  return typeof permissionRule === "string" &&
+    permissionRule.trim().startsWith("mcp__") &&
+    permissionRule.trim().length > 0
+    ? permissionRule.trim()
+    : undefined;
 }
 
 // Approval cards read their label from `detail` in the same "name: {args}"
@@ -1650,8 +1658,10 @@ export function summarizeDevinPermissionToolCall(toolCall: AcpToolCallState | un
   }
   const detail =
     toolCall?.command ??
-    (toolName !== undefined && paramsPreview !== undefined
-      ? `${toolName}: ${paramsPreview}`
+    (toolName !== undefined
+      ? paramsPreview !== undefined
+        ? `${toolName}: ${paramsPreview}`
+        : toolName
       : (meaningfulTitle ?? meaningfulDetail));
   return {
     ...(detail !== undefined ? { detail } : {}),

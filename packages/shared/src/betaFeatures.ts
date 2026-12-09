@@ -59,6 +59,14 @@ export const MCP_CONNECTORS_BETA_FEATURE = "mcp-connectors";
 export const NATIVE_EDITOR_BETA_FEATURE = "native-editor";
 
 /**
+ * SynMate (Stable and Beta): mates built on Hubs, the main SynMate that routes work between them,
+ * delegations, mate cards and the merge proof. Not Beta-only: the server's own gate
+ * (apps/server/src/mates/matesGate.ts) requires Synara Alto on every host but the Beta, Canary
+ * and Dev flavors. See docs/plans/mates.md.
+ */
+export const MATES_BETA_FEATURE = "mates";
+
+/**
  * Canvas (Stable and Beta): the design canvas destination, its chat cards and side pane, the
  * `canvas.*` RPCs, the `synara_*canvas*` agent tools and the per-turn canvas context. Not a
  * flavor gate: the server unlocks it per signed-in account with Synara Pro (see
@@ -67,6 +75,14 @@ export const NATIVE_EDITOR_BETA_FEATURE = "native-editor";
 export const DESIGN_CANVAS_BETA_FEATURE = "design-canvas";
 
 export const SSH_HOSTS_BETA_FEATURE = "ssh-hosts";
+
+/**
+ * Inbox chat recaps (Stable and Beta, with a Beta label): the short AI recap the server writes
+ * when a chat's turn ends, its `inbox_chat_recaps` table, the `inbox.recaps.*` RPCs and the Inbox
+ * chat where they arrive as messages. Not Beta-only: like Mates, the server requires Synara Alto
+ * on every host but Beta, Canary and Dev (apps/server/src/mates/matesGate.ts).
+ */
+export const CHAT_RECAPS_BETA_FEATURE = "chat-recaps";
 
 export const BETA_ONLY_FEATURES: readonly BetaOnlyFeature[] = [SSH_HOSTS_BETA_FEATURE];
 
