@@ -218,6 +218,7 @@ import {
   archivedWorktreeHasNoOtherOwners,
   hasIgnoredWorktreeFiles,
   hasUncapturedWorktreeUsage,
+  type ManagedWorktreeMergeCleanup,
   discardEmptyManagedWorktreeParent,
   discardManagedWorktreeResidue,
   isManagedWorktreePathCanonical,
@@ -641,6 +642,7 @@ export function removeWorktreeForWsRequest(
     readonly homeDir: string;
     readonly worktreesDir: string;
     readonly git: GitCoreShape;
+    readonly isProtected?: ManagedWorktreeMergeCleanup["isProtected"];
     readonly terminalManager: Pick<
       TerminalManagerShape,
       "closeSessionsOpenedAtOrBefore" | "hasLiveSessionInPath"
@@ -739,6 +741,7 @@ export function removeWorktreeForWsRequest(
       (afterTerminalCleanup.session !== null &&
         afterTerminalCleanup.session.status !== "stopped") ||
       owner?.busy !== false ||
+      (yield* deps.isProtected?.(threadId) ?? Effect.succeed(true)) ||
       (yield* hasUncapturedWorktreeUsage({ worktreePath: input.path, ...usage })) ||
       (yield* terminalManager.hasLiveSessionInPath?.(input.path) ?? Effect.succeed(true)) ||
       (yield* hasIgnoredWorktreeFiles({ git, cwd: input.path })) ||
@@ -756,6 +759,43 @@ export function removeWorktreeForWsRequest(
     ),
   );
 }
+
+export const makeManagedWorktreeInventory = <A, E, R, RPrune>(input: {
+  readonly readWorktrees: Effect.Effect<A, E, R>;
+  readonly pruneWorktrees: Effect.Effect<unknown, never, RPrune>;
+}) =>
+  Effect.gen(function* () {
+    const sweep = yield* Ref.make({ pending: false, completedRevision: 0 });
+    const startCleanup = Effect.gen(function* () {
+      const shouldStart = yield* Ref.modify(sweep, (current) =>
+        current.pending ? [false, current] : [true, { ...current, pending: true }],
+      );
+      if (!shouldStart) return false;
+      yield* input.pruneWorktrees.pipe(
+        Effect.interruptible,
+        Effect.ensuring(
+          Ref.update(sweep, ({ completedRevision }) => ({
+            pending: false,
+            completedRevision: completedRevision + 1,
+          })),
+        ),
+        Effect.forkDetach,
+      );
+      return true;
+    }).pipe(Effect.uninterruptible);
+    const list = (observeCleanup = false) =>
+      Effect.gen(function* () {
+        const before = yield* Ref.get(sweep);
+        const worktrees = yield* input.readWorktrees;
+        if (!observeCleanup) yield* startCleanup;
+        const after = yield* Ref.get(sweep);
+        // A read that crossed a completed sweep can still contain a removed checkout.
+        const cleanupPending =
+          after.pending || before.completedRevision !== after.completedRevision;
+        return { worktrees, ...(cleanupPending ? { cleanupPending: true } : {}) };
+      });
+    return { list, startCleanup };
+  });
 
 const makeWsRpcHandlersLayer = () =>
   AdmittedWsFeatureRpcGroup.toLayer(
@@ -1474,16 +1514,9 @@ const makeWsRpcHandlersLayer = () =>
           ),
         ),
       );
-      const pruneInFlight = yield* Ref.make(false);
-      const startPruneManagedWorktrees = Effect.gen(function* () {
-        const shouldStart = yield* Ref.modify(pruneInFlight, (inFlight) => [!inFlight, true]);
-        if (!shouldStart) return false;
-        yield* pruneManagedWorktrees.pipe(
-          Effect.ensuring(Ref.set(pruneInFlight, false)),
-          Effect.forkDetach,
-          Effect.asVoid,
-        );
-        return true;
+      const worktreeInventory = yield* makeManagedWorktreeInventory({
+        readWorktrees: listManagedWorktrees({ worktreesDir: config.worktreesDir, git }),
+        pruneWorktrees: pruneManagedWorktrees,
       });
       const getOrchestrationHighWaterSequence = orchestrationEngine.getEventHighWaterSequence.pipe(
         Effect.mapError((cause) =>
@@ -1975,7 +2008,7 @@ const makeWsRpcHandlersLayer = () =>
                 yield* prepareWorkspaceRoot;
               }
               if (normalizedCommand.type === "thread.archive") {
-                yield* startPruneManagedWorktrees;
+                yield* worktreeInventory.startCleanup;
               }
               return result;
             }),
@@ -2855,6 +2888,7 @@ const makeWsRpcHandlersLayer = () =>
                   homeDir: config.homeDir,
                   worktreesDir: config.worktreesDir,
                   git,
+                  ...(mergeCleanup ? { isProtected: mergeCleanup.isProtected } : {}),
                   terminalManager,
                   orchestrationEngine,
                   projectionReadModelQuery,
@@ -3090,27 +3124,7 @@ const makeWsRpcHandlersLayer = () =>
         ...mcpConnectorRpcHandlers,
         [WS_METHODS.serverListWorktrees]: (input) =>
           rpcEffect(
-            Effect.gen(function* () {
-              // Inventory reads stay fast: the merge sweep does GitHub lookups and
-              // runs detached so opening the panel never waits on the network.
-              const worktrees = yield* listManagedWorktrees({
-                worktreesDir: config.worktreesDir,
-                git,
-              });
-              if (input?.observeCleanup) {
-                const cleanupPending = yield* Ref.get(pruneInFlight);
-                return {
-                  worktrees,
-                  ...(cleanupPending ? { cleanupPending: true } : {}),
-                };
-              }
-              const started = yield* startPruneManagedWorktrees;
-              const cleanupPending = started || (yield* Ref.get(pruneInFlight));
-              return {
-                worktrees,
-                ...(cleanupPending ? { cleanupPending: true } : {}),
-              };
-            }),
+            worktreeInventory.list(input?.observeCleanup),
             "Failed to list managed worktrees",
           ),
         [WS_METHODS.serverListLocalServers]: () =>

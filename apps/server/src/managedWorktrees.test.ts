@@ -11,6 +11,7 @@ import { Effect, Layer, ManagedRuntime, Option } from "effect";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { ServerConfig } from "./config";
+import { GitCommandError } from "./git/Errors";
 import { GitCoreLive } from "./git/Layers/GitCore";
 import { GitCore, type GitCoreShape } from "./git/Services/GitCore.ts";
 import type { ManagedWorktreeMergeCleanup, ManagedWorktreeThreadRef } from "./managedWorktrees.ts";
@@ -28,6 +29,7 @@ import {
   pruneArchivedManagedWorktrees,
   pruneExpiredManagedWorktreeSnapshots,
   pruneProjectedArchivedManagedWorktrees,
+  reclaimDeletedManagedWorktree,
 } from "./managedWorktrees.ts";
 
 it("keeps an archived checkout when another task reaches it through a symlink", async () => {
@@ -372,6 +374,103 @@ describe("managed worktrees", () => {
     ).resolves.toEqual(
       paths.map((worktreePath) => ({ path: worktreePath, workspaceRoot: "/repo/project" })),
     );
+  });
+
+  it("retries a deleted owner's native checkout when Git inventory is temporarily unavailable", async () => {
+    const root = await makeTemporaryRoot("synara-native-inventory-retry-");
+    const repo = path.join(root, "repo");
+    const homeDir = path.join(root, "home");
+    const worktreesDir = path.join(homeDir, "worktrees");
+    await fs.mkdir(repo);
+    const runGit = (...args: string[]) =>
+      execFileSync("git", args, { cwd: repo, encoding: "utf8" });
+    runGit("init", "-b", "main");
+    runGit(
+      "-c",
+      "user.name=Synara Fixture",
+      "-c",
+      "user.email=fixture@example.invalid",
+      "-c",
+      "commit.gpgsign=false",
+      "-c",
+      `core.hooksPath=${path.join(root, "no-hooks")}`,
+      "commit",
+      "--allow-empty",
+      "-m",
+      "Initialize inventory fixture",
+    );
+    const runtime = ManagedRuntime.make(
+      GitCoreLive.pipe(
+        Layer.provide(ServerConfig.layerTest(repo, homeDir)),
+        Layer.provide(NodeServices.layer),
+      ),
+    );
+    try {
+      const core = await runtime.runPromise(Effect.service(GitCore));
+      const { worktree } = await runtime.runPromise(
+        core.createWorktree({
+          cwd: repo,
+          branch: "HEAD",
+          newBranch: "inventory-fixture",
+          path: null,
+        }),
+      );
+      const worktreePath = await fs.realpath(worktree.path);
+      const deleted = {
+        id: "deleted",
+        deletedAt: "2026-08-01T00:00:00Z",
+        worktreePath,
+        busy: false,
+      };
+      const restorable = {
+        id: "restorable",
+        archivedAt: "2026-08-01T00:00:00Z",
+        worktreePath,
+        busy: false,
+      };
+      let failList = true;
+      const git: GitCoreShape = {
+        ...core,
+        execute: (input) =>
+          failList && input.operation === "ManagedWorktrees.list" && input.cwd === worktreePath
+            ? Effect.fail(
+                new GitCommandError({
+                  cwd: input.cwd,
+                  operation: input.operation,
+                  command: "git worktree list --porcelain",
+                  detail: "Timed out reading worktree inventory",
+                }),
+              )
+            : core.execute(input),
+      };
+      const reclaim = (threads: ReadonlyArray<ManagedWorktreeThreadRef>) =>
+        runtime.runPromise(
+          reclaimDeletedManagedWorktree({
+            homeDir,
+            worktreesDir,
+            git,
+            onlyDeletedThreadId: deleted.id,
+            snapshotQuery: {
+              readManagedWorktreeUsage: () => Effect.succeed({ threads, projectRoots: [] }),
+            } as unknown as ProjectionSnapshotQueryShape,
+          }),
+        );
+
+      expect(await runtime.runPromise(listManagedWorktrees({ worktreesDir, git }))).toEqual([]);
+      expect(await reclaim([deleted])).toBe("retry");
+      expect((await fs.stat(path.join(worktreePath, ".git"))).isFile()).toBe(true);
+      expect(await reclaim([deleted, restorable])).toBe("keep");
+      expect(
+        await reclaim([{ ...deleted, worktreePath: path.join(worktreesDir, "missing") }]),
+      ).toBe("keep");
+      expect(await reclaim([{ ...deleted, worktreePath: repo }])).toBe("keep");
+
+      failList = false;
+      expect(await reclaim([deleted])).toBe("removed");
+      await expect(fs.stat(worktreePath)).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      await runtime.dispose();
+    }
   });
 
   it("snapshots and removes only archived worktrees beyond the retention limit", async () => {

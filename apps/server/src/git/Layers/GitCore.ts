@@ -4305,10 +4305,11 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
               Effect.catch(() => Effect.succeed(null)),
             )
           : null;
-        const args = ["worktree", "remove"];
-        if (input.force) {
-          args.push("--force");
-        }
+        // Git's own no-force check honors status.showUntrackedFiles. It must see
+        // new untracked files even when the repository hides them in status.
+        const args = input.force
+          ? ["worktree", "remove", "--force"]
+          : ["-c", "status.showUntrackedFiles=all", "worktree", "remove"];
         args.push(input.path);
         yield* executeGit("GitCore.removeWorktree", input.cwd, args, {
           timeoutMs: 15_000,

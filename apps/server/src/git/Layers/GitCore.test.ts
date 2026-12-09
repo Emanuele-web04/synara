@@ -2500,6 +2500,31 @@ it.layer(TestLayer)("git integration", (it) => {
         expect(existsSync(wtPath)).toBe(false);
       }),
     );
+
+    it.effect("ordinary worktree removal checks untracked data even when status hides it", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* initRepoWithCommit(tmp);
+        const core = yield* GitCore;
+        const wtPath = path.join(tmp, "wt-hidden-untracked");
+        yield* core.createWorktree({
+          cwd: tmp,
+          branch: yield* currentBranchName(tmp),
+          newBranch: "wt-hidden-untracked",
+          path: wtPath,
+        });
+        yield* git(tmp, ["config", "status.showUntrackedFiles", "no"]);
+        const localFile = path.join(wtPath, "local-notes.txt");
+        yield* writeTextFile(localFile, "local data\n");
+
+        const result = yield* Effect.result(core.removeWorktree({ cwd: tmp, path: wtPath }));
+        expect(result._tag).toBe("Failure");
+        expect(yield* Effect.promise(() => fs.readFile(localFile, "utf8"))).toBe("local data\n");
+
+        yield* core.removeWorktree({ cwd: tmp, path: wtPath, force: true });
+        expect(existsSync(wtPath)).toBe(false);
+      }),
+    );
   });
 
   describe.runIf(process.platform === "darwin")("seedWorktreeDependencies", () => {

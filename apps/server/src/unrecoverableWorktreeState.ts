@@ -14,7 +14,23 @@ async function lstatIfPresent(filename: string) {
   }
 }
 
-/** Check only paths known to the index. Ordinary Git status and patches can miss this data. */
+async function hasNestedGitMetadata(root: string): Promise<boolean> {
+  const pending = [root];
+  while (pending.length > 0) {
+    const directory = pending.pop()!;
+    for await (const entry of await fs.opendir(directory)) {
+      if (entry.name.includes("\ufffd")) return true;
+      if (entry.name.toLowerCase() === ".git") {
+        if (directory !== root) return true;
+      } else if (entry.isDirectory()) {
+        pending.push(path.join(directory, entry.name));
+      }
+    }
+  }
+  return false;
+}
+
+/** Inspect the index and untracked files independently of Git status preferences. */
 export function hasUnrecoverableWorktreeState(input: {
   readonly git: Pick<GitCoreShape, "execute">;
   readonly cwd: string;
@@ -23,7 +39,7 @@ export function hasUnrecoverableWorktreeState(input: {
     .execute({
       operation: "ManagedWorktrees.unrecoverableState",
       cwd: input.cwd,
-      args: ["ls-files", "-v", "-z"],
+      args: ["ls-files", "--cached", "--others", "--exclude-standard", "-v", "-z"],
       timeoutMs: 10_000,
       maxOutputBytes: 4 * 1024 * 1024,
       outputMode: "truncate",
@@ -39,7 +55,8 @@ export function hasUnrecoverableWorktreeState(input: {
             const directories = new Set<string>();
             const hiddenFiles: string[] = [];
             for (const entry of stdout.split("\0").slice(0, -1)) {
-              // Lowercase tags indicate assume-unchanged; S indicates skip-worktree.
+              // Untracked entries carry "?" and must veto cleanup. Lowercase tracked
+              // tags indicate assume-unchanged; S indicates skip-worktree.
               if (!/^[HhSs] /.test(entry)) return true;
               const filename = entry.slice(2);
               const absolute = path.resolve(root, filename);
@@ -51,7 +68,8 @@ export function hasUnrecoverableWorktreeState(input: {
               ) {
                 return true;
               }
-              if (entry[0] !== "H") hiddenFiles.push(absolute);
+              if (entry[0] === "H") continue;
+              hiddenFiles.push(absolute);
               for (
                 let parent = path.dirname(absolute);
                 parent !== root && !directories.has(parent);
@@ -62,17 +80,14 @@ export function hasUnrecoverableWorktreeState(input: {
             }
 
             const missingDirectories = new Set<string>();
-            // Parents are shorter, so Git metadata checks never traverse a symlinked ancestor.
+            // Check shorter paths first so hidden-file probes do not traverse a symlinked parent.
             for (const directory of [...directories].toSorted((a, b) => a.length - b.length)) {
               const metadata = missingDirectories.has(path.dirname(directory))
                 ? undefined
                 : await lstatIfPresent(directory);
               if (!metadata) {
                 missingDirectories.add(directory);
-              } else if (
-                !metadata.isDirectory() ||
-                (await lstatIfPresent(path.join(directory, ".git")))
-              ) {
+              } else if (!metadata.isDirectory()) {
                 return true;
               }
             }
@@ -86,7 +101,9 @@ export function hasUnrecoverableWorktreeState(input: {
                 return true;
               }
             }
-            return false;
+            // Even incomplete nested repositories can contain objects or refs
+            // that Git omits from every status and index probe above.
+            return hasNestedGitMetadata(root);
           },
           catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
         });

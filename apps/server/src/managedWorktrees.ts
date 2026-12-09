@@ -213,10 +213,12 @@ function parsePrimaryWorktreePath(stdout: string): string | null {
   return null;
 }
 
-export function listManagedWorktrees(input: {
+interface ManagedWorktreeInventoryInput {
   readonly worktreesDir: string;
   readonly git: GitCoreShape;
-}): Effect.Effect<ReadonlyArray<ServerManagedWorktree>, Error> {
+}
+
+function readManagedWorktreeInventory(input: ManagedWorktreeInventoryInput) {
   return Effect.tryPromise({
     try: () => findLinkedWorktreeRoots(input.worktreesDir),
     catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
@@ -245,18 +247,31 @@ export function listManagedWorktrees(input: {
                 Effect.logWarning("managed worktree inventory skipped an invalid entry", {
                   worktreePath,
                   error: error instanceof Error ? error.message : String(error),
-                }).pipe(Effect.as(null)),
+                }).pipe(Effect.as({ path: worktreePath, workspaceRoot: null })),
               ),
             ),
         { concurrency: 4 },
       ),
     ),
-    Effect.map((entries) =>
-      entries
-        .filter((entry): entry is ServerManagedWorktree => entry !== null)
-        .sort((left, right) => left.path.localeCompare(right.path)),
-    ),
+    Effect.map((scanned) => {
+      const entries: ServerManagedWorktree[] = [];
+      const unverifiedPaths = new Set<string>();
+      for (const entry of scanned) {
+        if (entry.workspaceRoot === null) unverifiedPaths.add(entry.path);
+        else entries.push(entry);
+      }
+      return {
+        entries: entries.toSorted((left, right) => left.path.localeCompare(right.path)),
+        unverifiedPaths,
+      };
+    }),
   );
+}
+
+export function listManagedWorktrees(
+  input: ManagedWorktreeInventoryInput,
+): Effect.Effect<ReadonlyArray<ServerManagedWorktree>, Error> {
+  return readManagedWorktreeInventory(input).pipe(Effect.map(({ entries }) => entries));
 }
 
 function threadManagedWorktreePath(thread: ManagedWorktreeThreadRef): string | null {
@@ -678,8 +693,8 @@ function removeManagedWorktreeSafely(input: {
   const removal = Effect.gen(function* () {
     const before = yield* revalidate;
     if (before !== "remove") return before;
-    if (yield* unrecoverable) return "keep" as const;
     if (!(yield* canPreserveIgnoredFiles)) return "keep" as const;
+    if (yield* unrecoverable) return "keep" as const;
     // Capture the current files under the same lifecycle fence as removal.
     // Changes to included ignored files are invisible to Git's clean-state check.
     yield* input.git.snapshotWorktree({ cwd: entry.path, outputPath: snapshotPath });
@@ -772,7 +787,7 @@ export function pruneArchivedManagedWorktrees(input: ManagedWorktreePruneInput) 
 
 function runManagedWorktreeCleanup(input: ManagedWorktreePruneInput) {
   return Effect.gen(function* () {
-    const inventory = yield* listManagedWorktrees(input);
+    const { entries: inventory, unverifiedPaths } = yield* readManagedWorktreeInventory(input);
     // Merge proofs are immutable for this sweep. Recheck ownership, protection,
     // dirty state and HEAD around snapshotting without repeating GitHub requests.
     const proofs = new Map<
@@ -885,6 +900,18 @@ function runManagedWorktreeCleanup(input: ManagedWorktreePruneInput) {
       });
     const removedPaths = new Set<string>();
     let reclaim: ManagedWorktreeReclaimResult = "keep";
+    const deletedOwner = input.threads.find(
+      (thread) => thread.id === input.onlyDeletedThreadId && isDeletedManagedWorktreeThread(thread),
+    );
+    const recordedPath = deletedOwner ? threadManagedWorktreePath(deletedOwner) : null;
+    const ownerPath = recordedPath === null ? undefined : canonicalByRecordedPath.get(recordedPath);
+    if (
+      ownerPath !== undefined &&
+      unverifiedPaths.has(ownerPath) &&
+      !ownersByPath.get(ownerPath)?.some((owner) => !isDeletedManagedWorktreeThread(owner))
+    ) {
+      reclaim = "retry";
+    }
     if (scopedCandidates.length > 0) {
       yield* ensureSnapshotsDir(input.snapshotsDir);
       yield* Effect.forEach(

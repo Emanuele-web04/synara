@@ -478,14 +478,11 @@ export interface ProfileStatsArchiveShape {
   // one transaction. Returns false when the thread row is already gone.
   readonly purgeThreadWithStatsSnapshot: (input: {
     readonly threadId: string;
+    readonly requireManualDelete?: true;
   }) => Effect.Effect<boolean, unknown>;
-  // Purges every soft-deleted thread that a recorded delete event proves was a
-  // manual delete; legacy retention deletes and unknown provenance are kept.
-  // Catches per-thread failures so one bad thread cannot stall the sweep;
-  // returns how many threads were purged.
-  readonly purgeSoftDeletedManualThreads: (input?: {
-    readonly beforePurge?: (threadId: string) => Effect.Effect<boolean, unknown>;
-  }) => Effect.Effect<number, unknown>;
+  // Finds recovery candidates without relying on retention deletes or unrecorded provenance.
+  readonly listSoftDeletedManualThreadIds: () => Effect.Effect<ReadonlyArray<string>, unknown>;
+  readonly isSoftDeletedManualThread: (threadId: string) => Effect.Effect<boolean, unknown>;
 }
 
 export class ProfileStatsArchive extends ServiceMap.Service<
@@ -496,6 +493,20 @@ export class ProfileStatsArchive extends ServiceMap.Service<
 const makeProfileStatsArchive = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const checkpointStore = yield* CheckpointStore;
+  // Recovery needs positive evidence from the latest delete event, both when
+  // admitting a candidate and inside the hard purge transaction.
+  const manualDeletePredicate = sql`
+    t.deleted_at IS NOT NULL
+    AND (
+      SELECT td.command_id
+      FROM orchestration_events td
+      WHERE td.aggregate_kind = 'thread'
+        AND td.event_type = 'thread.deleted'
+        AND td.stream_id = t.thread_id
+      ORDER BY td.sequence DESC
+      LIMIT 1
+    ) NOT LIKE ${`${THREAD_RETENTION_COMMAND_ID_PREFIX}%`}
+  `;
   const threadDeletedAutomationRunResultJson = JSON.stringify({
     outcome: "needs-attention",
     summary: "Automation run was interrupted because its thread was deleted.",
@@ -676,7 +687,10 @@ const makeProfileStatsArchive = Effect.gen(function* () {
       }),
     );
 
-  const snapshotAndPurgeThread = (threadId: string) =>
+  const snapshotAndPurgeThread = ({
+    threadId,
+    requireManualDelete,
+  }: Parameters<ProfileStatsArchiveShape["purgeThreadWithStatsSnapshot"]>[0]) =>
     Effect.gen(function* () {
       const threadRows = yield* sql<PurgeThreadRow>`
         SELECT
@@ -691,6 +705,7 @@ const makeProfileStatsArchive = Effect.gen(function* () {
         FROM projection_threads t
         LEFT JOIN projection_projects p ON p.project_id = t.project_id
         WHERE t.thread_id = ${threadId}
+          ${requireManualDelete ? sql`AND ${manualDeletePredicate}` : sql``}
       `;
       const thread = threadRows[0];
       if (!thread) {
@@ -1030,7 +1045,7 @@ const makeProfileStatsArchive = Effect.gen(function* () {
       if (checkpointCleanup === null) {
         return false;
       }
-      const purged = yield* sql.withTransaction(snapshotAndPurgeThread(input.threadId));
+      const purged = yield* sql.withTransaction(snapshotAndPurgeThread(input));
       if (purged) {
         yield* deleteCheckpointRefsAfterCommittedPurge({
           threadId: input.threadId,
@@ -1041,63 +1056,26 @@ const makeProfileStatsArchive = Effect.gen(function* () {
       return purged;
     });
 
-  const purgeSoftDeletedManualThreads: ProfileStatsArchiveShape["purgeSoftDeletedManualThreads"] = (
-    input,
-  ) =>
-    Effect.gen(function* () {
-      // Classify by the LATEST thread.deleted event's command id, which is the
-      // only delete provenance that survives this purge. Purging is irreversible,
-      // so it requires positive evidence of a manual delete: a soft-deleted thread
-      // with no recorded delete event (legacy import, truncated event log) is kept
-      // rather than guessed at.
-      const candidates = yield* sql<{ readonly threadId: string }>`
-          SELECT t.thread_id AS threadId
-          FROM projection_threads t
-          WHERE t.deleted_at IS NOT NULL
-            AND (
-              SELECT td.command_id
-              FROM orchestration_events td
-              WHERE td.event_type = 'thread.deleted'
-                AND td.stream_id = t.thread_id
-              ORDER BY td.sequence DESC
-              LIMIT 1
-            ) NOT LIKE ${`${THREAD_RETENTION_COMMAND_ID_PREFIX}%`}
-        `;
+  const listSoftDeletedManualThreadIds = () =>
+    sql<{ readonly threadId: string }>`
+      SELECT t.thread_id AS threadId
+      FROM projection_threads t
+      WHERE ${manualDeletePredicate}
+      ORDER BY t.deleted_at, t.thread_id
+    `.pipe(Effect.map((candidates) => candidates.map(({ threadId }) => threadId)));
 
-      let purgedCount = 0;
-      yield* Effect.forEach(
-        candidates,
-        (candidate) =>
-          Effect.gen(function* () {
-            const shouldPurge = input?.beforePurge
-              ? yield* input.beforePurge(candidate.threadId)
-              : true;
-            if (!shouldPurge) {
-              return;
-            }
-            const purged = yield* purgeThreadWithStatsSnapshot({
-              threadId: candidate.threadId,
-            });
-            if (purged) {
-              purgedCount += 1;
-            }
-          }).pipe(
-            Effect.catch((error) =>
-              Effect.logWarning("profile stats archive failed to purge soft-deleted thread", {
-                threadId: candidate.threadId,
-                error: error instanceof Error ? error.message : String(error),
-              }),
-            ),
-          ),
-        { concurrency: 1, discard: true },
-      );
-      return purgedCount;
-    });
+  const isSoftDeletedManualThread = (threadId: string) =>
+    sql<{ readonly threadId: string }>`
+      SELECT t.thread_id AS threadId
+      FROM projection_threads t
+      WHERE t.thread_id = ${threadId} AND ${manualDeletePredicate}
+    `.pipe(Effect.map((rows) => rows.length !== 0));
 
   return {
     hasThreadPurgeFence,
     purgeThreadWithStatsSnapshot,
-    purgeSoftDeletedManualThreads,
+    listSoftDeletedManualThreadIds,
+    isSoftDeletedManualThread,
   } satisfies ProfileStatsArchiveShape;
 });
 

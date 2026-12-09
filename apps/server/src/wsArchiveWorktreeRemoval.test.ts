@@ -17,7 +17,7 @@ import { GitCoreLive } from "./git/Layers/GitCore";
 import { GitCore } from "./git/Services/GitCore";
 import type { ProjectionManagedWorktreeUsage } from "./orchestration/Services/ProjectionSnapshotQuery";
 import { withWorktreeLifecycle } from "./worktreeLifecycle";
-import { removeWorktreeForWsRequest } from "./wsRpc";
+import { makeManagedWorktreeInventory, removeWorktreeForWsRequest } from "./wsRpc";
 import { hasUnrecoverableWorktreeState } from "./unrecoverableWorktreeState";
 
 const ARCHIVED_AT = "2026-12-09T10:00:00.000Z";
@@ -46,6 +46,7 @@ async function withFixture<T>(
     readonly close: ReturnType<typeof vi.fn<(input: unknown) => Effect.Effect<void>>>;
     readonly setUsage: (usage: ProjectionManagedWorktreeUsage) => void;
     readonly liveTerminal: () => void;
+    readonly protectAutomation: () => void;
   }) => Promise<T>,
 ): Promise<T> {
   const root = await fs.mkdtemp(path.join(tmpdir(), "synara-archive-removal-"));
@@ -99,6 +100,7 @@ async function withFixture<T>(
     } as OrchestrationThreadShell;
     let usage: ProjectionManagedWorktreeUsage = { threads: [owner], projectRoots: [] };
     let executingTerminal = false;
+    let enabledAutomation = false;
     const close = vi.fn<(input: unknown) => Effect.Effect<void>>(() => Effect.void);
     const deps = {
       homeDir,
@@ -109,6 +111,8 @@ async function withFixture<T>(
         hasLiveSessionInPath: () => Effect.sync(() => executingTerminal),
       },
       orchestrationEngine: { readThreadEventsThrough: () => Stream.make(ARCHIVE_EVENT) },
+      isProtected: (threadId: string) =>
+        Effect.sync(() => threadId === THREAD_ID && enabledAutomation),
       projectionReadModelQuery: {
         getThreadShellById: () => Effect.succeed(Option.some(shell)),
         listManagedWorktreeThreads: () => Effect.sync(() => usage.threads),
@@ -133,6 +137,9 @@ async function withFixture<T>(
       },
       liveTerminal: () => {
         executingTerminal = true;
+      },
+      protectAutomation: () => {
+        enabledAutomation = true;
       },
     });
   } finally {
@@ -170,37 +177,54 @@ it("preserves a checkout while another worktree lifecycle operation owns it", as
     expect(outcome._tag).toBe("Failure");
   }));
 
-it.each(["project cwd", "live terminal", "busy owner"] as const)(
+it.each(["project cwd", "live terminal", "busy owner", "enabled automation"] as const)(
   "rechecks %s after closing the intended archived terminal",
   async (evidence) =>
-    withFixture(async ({ remove, worktreePath, close, setUsage, liveTerminal }) => {
-      close.mockImplementation(() =>
-        Effect.sync(() => {
-          if (evidence === "live terminal") liveTerminal();
-          setUsage({
-            threads: [
-              {
-                id: THREAD_ID,
-                archivedAt: ARCHIVED_AT,
-                deletedAt: null,
-                worktreePath,
-                associatedWorktreePath: null,
-                busy: evidence === "busy owner",
-              },
-            ],
-            projectRoots: evidence === "project cwd" ? [worktreePath] : [],
-          });
-        }),
-      );
-      const outcome = await Effect.runPromise(remove.pipe(Effect.exit));
-      expect((await fs.stat(worktreePath)).isDirectory()).toBe(true);
-      expect(close).toHaveBeenCalledExactlyOnceWith({
-        threadId: THREAD_ID,
-        openedAtOrBefore: ARCHIVED_AT,
-      });
-      expect(outcome._tag).toBe("Failure");
-    }),
+    withFixture(
+      async ({ remove, worktreePath, close, setUsage, liveTerminal, protectAutomation }) => {
+        close.mockImplementation(() =>
+          Effect.sync(() => {
+            if (evidence === "live terminal") liveTerminal();
+            if (evidence === "enabled automation") protectAutomation();
+            setUsage({
+              threads: [
+                {
+                  id: THREAD_ID,
+                  archivedAt: ARCHIVED_AT,
+                  deletedAt: null,
+                  worktreePath,
+                  associatedWorktreePath: null,
+                  busy: evidence === "busy owner",
+                },
+              ],
+              projectRoots: evidence === "project cwd" ? [worktreePath] : [],
+            });
+          }),
+        );
+        const outcome = await Effect.runPromise(remove.pipe(Effect.exit));
+        expect((await fs.stat(worktreePath)).isDirectory()).toBe(true);
+        expect(close).toHaveBeenCalledExactlyOnceWith({
+          threadId: THREAD_ID,
+          openedAtOrBefore: ARCHIVED_AT,
+        });
+        expect(outcome._tag).toBe("Failure");
+      },
+    ),
 );
+
+it("keeps ordinary untracked files when Git status hides them", async () =>
+  withFixture(async ({ remove, runGit, worktreePath }) => {
+    runGit("config", "status.showUntrackedFiles", "no");
+    const localPath = path.join(worktreePath, "untracked.txt");
+    await fs.writeFile(localPath, "work outside the commit");
+    expect(runGit("status", "--porcelain=v1")).toBe("");
+    expect(runGit("ls-files", "--cached", "--others", "--exclude-standard", "-v", "-z")).toContain(
+      "? untracked.txt\0",
+    );
+    const outcome = await Effect.runPromise(remove.pipe(Effect.exit));
+    expect(await fs.readFile(localPath, "utf8")).toBe("work outside the commit");
+    expect(outcome._tag).toBe("Failure");
+  }));
 
 it("removes an inactive clean archived checkout", async () =>
   withFixture(async ({ remove, worktreePath }) => {
@@ -253,6 +277,19 @@ it("keeps Git history hidden inside a tracked directory", async () =>
     expect(outcome._tag).toBe("Failure");
   }));
 
+it("keeps nested Git metadata that has no registered or readable checkout", async () =>
+  withFixture(async ({ remove, runGit, worktreePath }) => {
+    const metadata = path.join(worktreePath, "recovery", "nested", ".git", "objects");
+    await fs.mkdir(metadata, { recursive: true });
+    const localObject = path.join(metadata, "local-object");
+    await fs.writeFile(localObject, "local recovery data");
+    expect(runGit("status", "--porcelain=v1", "--untracked-files=all")).toBe("");
+
+    const outcome = await Effect.runPromise(remove.pipe(Effect.exit));
+    expect(await fs.readFile(localObject, "utf8")).toBe("local recovery data");
+    expect(outcome._tag).toBe("Failure");
+  }));
+
 it("allows a clean sparse checkout whose skipped file was never materialized", async () =>
   withFixture(async ({ remove, runGit, worktreePath }) => {
     runGit("sparse-checkout", "set", "--no-cone", "/.gitignore");
@@ -277,4 +314,60 @@ it.each([
     }),
   );
   expect(unsafe).toBe(true);
+});
+
+it("reports a stale inventory as pending when a detached sweep completed during its read", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const readingOldInventory = yield* Deferred.make<void>();
+      const returnOldInventory = yield* Deferred.make<void>();
+      const sweepStarted = yield* Deferred.make<void>();
+      const finishSweep = yield* Deferred.make<void>();
+      let firstRead = true;
+      let worktrees = ["archived-checkout"];
+      const inventory = yield* makeManagedWorktreeInventory({
+        readWorktrees: Effect.suspend(() => {
+          if (!firstRead) return Effect.succeed(worktrees);
+          firstRead = false;
+          const snapshot = worktrees;
+          return Deferred.succeed(readingOldInventory, undefined).pipe(
+            Effect.andThen(Deferred.await(returnOldInventory)),
+            Effect.as(snapshot),
+          );
+        }),
+        pruneWorktrees: Deferred.succeed(sweepStarted, undefined).pipe(
+          Effect.andThen(Deferred.await(finishSweep)),
+          Effect.andThen(
+            Effect.sync(() => {
+              worktrees = [];
+            }),
+          ),
+        ),
+      });
+      const stale = yield* inventory.list(true).pipe(Effect.forkChild);
+      yield* Deferred.await(readingOldInventory);
+
+      const caller = yield* inventory.startCleanup.pipe(
+        Effect.andThen(Effect.never),
+        Effect.forkChild,
+      );
+      yield* Deferred.await(sweepStarted);
+      yield* Fiber.interrupt(caller);
+      expect(yield* inventory.startCleanup).toBe(false);
+      expect(yield* inventory.list(true)).toEqual({ worktrees, cleanupPending: true });
+
+      yield* Deferred.succeed(finishSweep, undefined);
+      yield* Effect.promise(() =>
+        vi.waitFor(async () => {
+          expect(await Effect.runPromise(inventory.list(true))).toEqual({ worktrees: [] });
+        }),
+      );
+      yield* Deferred.succeed(returnOldInventory, undefined);
+      expect(yield* Fiber.join(stale)).toEqual({
+        worktrees: ["archived-checkout"],
+        cleanupPending: true,
+      });
+      expect(yield* inventory.list(true)).toEqual({ worktrees: [] });
+    }).pipe(Effect.timeout("5 seconds")),
+  );
 });

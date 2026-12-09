@@ -27,7 +27,11 @@ type ThreadArchivedEvent = Extract<OrchestrationEvent, { type: "thread.archived"
 type ThreadLifecycleCleanupEvent = ThreadDeletedEvent | ThreadArchivedEvent;
 type ThreadLifecycleCleanupWork =
   | ThreadLifecycleCleanupEvent
-  | { readonly type: "recover-soft-deleted-threads"; readonly completed: Deferred.Deferred<void> };
+  | {
+      readonly type: "recover-soft-deleted-thread";
+      readonly threadId: ThreadId;
+      readonly completed: Deferred.Deferred<boolean>;
+    };
 
 // Deleted rows and their delete events remain the retry record until hard purge.
 const DELETED_THREAD_RECOVERY_INTERVAL_MS = 60 * 1000;
@@ -329,34 +333,33 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  const recoverSoftDeletedThreads = profileStatsArchive
-    .purgeSoftDeletedManualThreads({
-      beforePurge: (id) =>
-        Effect.gen(function* () {
-          const threadId = ThreadId.makeUnsafe(id);
-          if (!(yield* cleanupThreadBeforePurge(threadId))) return false;
-          // Let a later sweep retry fenced rows without holding the worker
-          // through the live deletion path's per-thread wait.
-          if (yield* profileStatsArchive.hasThreadPurgeFence({ threadId })) return false;
-          return yield* pruneDeletedThreadWorktreeBeforePurge(threadId);
-        }),
-    })
-    .pipe(
-      Effect.tap((purgedCount) =>
-        purgedCount > 0 ? refreshCommandReadModelAfterPurge("deleted-thread-sweep") : Effect.void,
-      ),
+  const recoverSoftDeletedThread = (threadId: ThreadId) =>
+    Effect.gen(function* () {
+      if (!(yield* profileStatsArchive.isSoftDeletedManualThread(threadId))) return false;
+      if (!(yield* cleanupThreadBeforePurge(threadId))) return false;
+      // Let a later pass retry fenced rows without the live path's per-thread wait.
+      if (yield* profileStatsArchive.hasThreadPurgeFence({ threadId })) return false;
+      if (!(yield* pruneDeletedThreadWorktreeBeforePurge(threadId))) return false;
+      return yield* profileStatsArchive.purgeThreadWithStatsSnapshot({
+        threadId,
+        requireManualDelete: true,
+      });
+    }).pipe(
       Effect.catch((error) =>
-        Effect.logWarning("purge sweep for deleted threads failed", {
+        Effect.logWarning("profile stats archive failed to purge soft-deleted thread", {
+          threadId,
           error: error instanceof Error ? error.message : String(error),
-        }),
+        }).pipe(Effect.as(false)),
       ),
     );
 
   const worker = yield* makeDrainableWorker(
     (work: ThreadLifecycleCleanupWork) =>
-      work.type === "recover-soft-deleted-threads"
-        ? recoverSoftDeletedThreads.pipe(
-            Effect.ensuring(Deferred.succeed(work.completed, undefined)),
+      work.type === "recover-soft-deleted-thread"
+        ? recoverSoftDeletedThread(work.threadId).pipe(
+            Effect.tap((purged) => Deferred.succeed(work.completed, purged)),
+            Effect.ensuring(Deferred.succeed(work.completed, false)),
+            Effect.asVoid,
           )
         : processLifecycleEventSafely(work),
     {
@@ -380,11 +383,25 @@ const make = Effect.gen(function* () {
           Effect.gen(function* () {
             while (true) {
               yield* Effect.sleep(DELETED_THREAD_RECOVERY_INTERVAL_MS);
-              const completed = yield* Deferred.make<void>();
-              if (!(yield* worker.enqueue({ type: "recover-soft-deleted-threads", completed }))) {
-                return;
+              const candidates = yield* profileStatsArchive.listSoftDeletedManualThreadIds().pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning("purge sweep for deleted threads failed", {
+                    error: error instanceof Error ? error.message : String(error),
+                  }).pipe(Effect.as([])),
+                ),
+              );
+              let purgedAny = false;
+              for (const id of candidates) {
+                const completed = yield* Deferred.make<boolean>();
+                const queued = yield* worker.enqueue({
+                  type: "recover-soft-deleted-thread",
+                  threadId: ThreadId.makeUnsafe(id),
+                  completed,
+                });
+                if (!queued) return;
+                if (yield* Deferred.await(completed)) purgedAny = true;
               }
-              yield* Deferred.await(completed);
+              if (purgedAny) yield* refreshCommandReadModelAfterPurge("deleted-thread-sweep");
             }
           }),
         );

@@ -1879,16 +1879,12 @@ describe("ProfileStatsArchive", () => {
         expect(statsBefore.activity.totalPromptsSent).toBe(2);
         expect(statsBefore.activity.totalThreads).toBe(3);
 
-        const deferredThreadIds: string[] = [];
-        const deferredCount = yield* archive.purgeSoftDeletedManualThreads({
-          beforePurge: (threadId) =>
-            Effect.sync(() => {
-              deferredThreadIds.push(threadId);
-              return false;
-            }),
-        });
-        expect(deferredCount).toBe(0);
-        expect(deferredThreadIds).toEqual(["thread-manual"]);
+        const candidates = yield* archive.listSoftDeletedManualThreadIds();
+        expect(candidates).toEqual(["thread-manual"]);
+        const manualCandidate = candidates[0]!;
+        expect(yield* archive.isSoftDeletedManualThread("thread-live")).toBe(false);
+        expect(yield* archive.isSoftDeletedManualThread("thread-retention")).toBe(false);
+        expect(yield* archive.isSoftDeletedManualThread(manualCandidate)).toBe(true);
 
         const threadsAfterDeferred = yield* sql<{ readonly threadId: string }>`
           SELECT thread_id AS threadId FROM projection_threads ORDER BY thread_id ASC
@@ -1899,8 +1895,29 @@ describe("ProfileStatsArchive", () => {
           "thread-retention",
         ]);
 
-        const purgedCount = yield* archive.purgeSoftDeletedManualThreads();
-        expect(purgedCount).toBe(1);
+        const appendDelete = (version: number, commandId: string) => sql`
+          INSERT INTO orchestration_events (
+            event_id, aggregate_kind, stream_id, stream_version, event_type,
+            occurred_at, command_id, actor_kind, payload_json, metadata_json
+          ) VALUES (
+            ${`event-sweep-delete-${version}`}, 'thread', 'thread-manual', ${version}, 'thread.deleted',
+            '2026-06-15T10:00:00.000Z', ${commandId}, 'system',
+            '{"threadId":"thread-manual","deletedAt":"2026-06-15T10:00:00.000Z"}', '{}'
+          )
+        `;
+        const purgeManualCandidate = archive.purgeThreadWithStatsSnapshot({
+          threadId: manualCandidate,
+          requireManualDelete: true,
+        });
+        yield* appendDelete(2, "thread-retention:sweep-later");
+        yield* acknowledgeProviderCommandJournal(sql);
+        expect(yield* archive.isSoftDeletedManualThread(manualCandidate)).toBe(false);
+        expect(yield* archive.hasThreadPurgeFence({ threadId: manualCandidate })).toBe(false);
+        expect(yield* purgeManualCandidate).toBe(false);
+
+        yield* appendDelete(3, "manual-delete:sweep-latest");
+        yield* acknowledgeProviderCommandJournal(sql);
+        expect(yield* purgeManualCandidate).toBe(true);
 
         const threadRows = yield* sql<{ readonly threadId: string }>`
           SELECT thread_id AS threadId FROM projection_threads ORDER BY thread_id ASC

@@ -66,7 +66,8 @@ it("checks current automation, terminal, and deleted-owner protection", async ()
         const archive: ProfileStatsArchiveShape = {
           hasThreadPurgeFence: ({ threadId: id }) => Effect.succeed(purgeFenced && id === threadId),
           purgeThreadWithStatsSnapshot: () => Effect.succeed(false),
-          purgeSoftDeletedManualThreads: () => Effect.succeed(0),
+          listSoftDeletedManualThreadIds: () => Effect.succeed([]),
+          isSoftDeletedManualThread: () => Effect.succeed(false),
         };
         const withArchive = yield* resolveManagedWorktreeMergeCleanup.pipe(
           Effect.provideService(ProfileStatsArchive, archive),
