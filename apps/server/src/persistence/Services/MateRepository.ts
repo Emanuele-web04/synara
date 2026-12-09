@@ -117,6 +117,16 @@ export interface MateRepositoryShape {
   readonly saveDelegation: (
     record: MateDelegationRecord,
   ) => Effect.Effect<void, MateRepositoryError>;
+  /** Persists the members of a report together so retries reuse the same message id. */
+  readonly stageDelegationReport: (input: {
+    readonly delegationIds: readonly string[];
+    readonly messageId: string;
+  }) => Effect.Effect<void, MateRepositoryError>;
+  /** Acknowledges every member of an accepted report in one write. */
+  readonly acknowledgeDelegationReport: (input: {
+    readonly messageId: string;
+    readonly reportedAt: string;
+  }) => Effect.Effect<void, MateRepositoryError>;
   readonly getDelegation: (
     id: string,
   ) => Effect.Effect<MateDelegationRecord | null, MateRepositoryError>;

@@ -79,6 +79,7 @@ import {
   Semaphore,
   Stream,
 } from "effect";
+import * as SqlClient from "effect/unstable/sql/SqlClient";
 
 import { stableGatewayDigest } from "../../agentGateway/creationUtils.ts";
 import { isHumanMessage } from "../../agentGateway/hubWorkSource.ts";
@@ -96,6 +97,7 @@ import {
 import { HubWorkRepository } from "../../persistence/Services/HubWorkRepository.ts";
 import { ProjectAgentRepository } from "../../persistence/Services/ProjectAgentRepository.ts";
 import { ProjectionTurnRepository } from "../../persistence/Services/ProjectionTurns.ts";
+import { QueuedTurnPromotionRepository } from "../../persistence/Services/QueuedTurnPromotions.ts";
 import { makeHubWorkService } from "../../projectAgent/hubWorkService.ts";
 import { ProjectAgentService } from "../../projectAgent/Services/ProjectAgentService.ts";
 import { ProviderHealth } from "../../provider/Services/ProviderHealth.ts";
@@ -241,7 +243,9 @@ const groupReactions = (records: readonly MateReactionRecord[]): MateMessageReac
 };
 
 const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
   const repository = yield* MateRepository;
+  const queuedTurnPromotions = yield* QueuedTurnPromotionRepository;
   const projectAgent = yield* ProjectAgentService;
   const projectAgentRepository = yield* ProjectAgentRepository;
   const hubWorkRepository = yield* HubWorkRepository;
@@ -568,14 +572,13 @@ const make = Effect.gen(function* () {
       yield* Effect.logWarning("mates.turn_start.pending_slot_timeout", { threadId });
     });
 
-  const startTurn = (input: {
+  const dispatchTurn = (input: {
     readonly threadId: ThreadId;
     readonly commandId: string;
     readonly messageId: string;
     readonly text: string;
   }) =>
     Effect.gen(function* () {
-      yield* awaitPendingTurnStartCleared(input.threadId);
       const shell = yield* snapshotQuery
         .getThreadShellById(input.threadId)
         .pipe(Effect.mapError(toServiceError("Could not load the mate thread.")));
@@ -604,12 +607,13 @@ const make = Effect.gen(function* () {
       );
     });
 
-  const interruptThread = (threadId: ThreadId, reason: string) =>
+  const interruptThread = (threadId: ThreadId, reason: string, turnId?: TurnId) =>
     orchestrationEngine
       .dispatch({
         type: "thread.turn.interrupt",
         commandId: CommandId.makeUnsafe(`mates:${reason}:${threadId}:${Date.now()}`),
         threadId,
+        ...(turnId === undefined ? {} : { turnId }),
         requestedBy: "user",
         createdAt: isoNow(),
       } as OrchestrationCommand)
@@ -1354,15 +1358,24 @@ const make = Effect.gen(function* () {
   const dispatchDelegation = (record: MateDelegationRecord) =>
     Effect.suspend(() => {
       delivering.add(record.id);
-      return dispatchDelegationNow(record).pipe(
-        Effect.ensuring(Effect.sync(() => delivering.delete(record.id))),
-      );
+      return Effect.gen(function* () {
+        yield* awaitPendingTurnStartCleared(record.toThreadId);
+        return yield* settleLock.withPermits(1)(
+          Effect.gen(function* () {
+            const latest = yield* repository
+              .getDelegation(record.id)
+              .pipe(Effect.mapError(toServiceError("Could not load the delegation.")));
+            if (!latest) return yield* Effect.fail(fail("Delegation was not found.", "not-found"));
+            return isUndelivered(latest) ? yield* dispatchDelegationNow(latest) : latest;
+          }),
+        );
+      }).pipe(Effect.ensuring(Effect.sync(() => delivering.delete(record.id))));
     });
 
   const dispatchDelegationNow = (record: MateDelegationRecord) =>
     Effect.gen(function* () {
       const from = yield* loadMate(record.fromMateId);
-      yield* startTurn({
+      yield* dispatchTurn({
         threadId: record.toThreadId,
         commandId: `${record.messageId}:start`,
         messageId: record.messageId,
@@ -1604,18 +1617,21 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       if (records.length === 0) return;
       const ids = records.map((record) => record.id).toSorted();
-      const messageId = `${MATE_REPORT_MESSAGE_PREFIX}${stableGatewayDigest({ ids }, 24)}`;
       const requester = records[0]!;
-      const now = isoNow();
-      for (const record of records) {
-        yield* repository.saveDelegation({
-          ...record,
-          reportedAt: now,
-          reportMessageId: messageId,
-          updatedAt: now,
-        });
+      const messageId =
+        requester.reportMessageId ??
+        `${MATE_REPORT_MESSAGE_PREFIX}${stableGatewayDigest({ ids }, 24)}`;
+      if (requester.reportMessageId === null) {
+        yield* repository.stageDelegationReport({ delegationIds: ids, messageId });
       }
-      const fromMate = yield* loadMate(requester.fromMateId).pipe(Effect.orElseSucceed(() => null));
+      const shell = yield* snapshotQuery.getThreadShellById(requester.fromThreadId);
+      if (Option.isNone(shell)) {
+        // A deleted thread can receive neither a card nor a turn.
+        yield* repository.acknowledgeDelegationReport({ messageId, reportedAt: isoNow() });
+        return;
+      }
+      const fromMate = yield* loadMate(requester.fromMateId);
+      const now = isoNow();
       const notice: MateReportNotice = {
         messageId,
         delegationIds: ids,
@@ -1636,23 +1652,25 @@ const make = Effect.gen(function* () {
             ? "Delegated work finished"
             : `${records.length} delegations finished`,
         payload: notice,
-      }).pipe(Effect.catch(() => Effect.void));
+      });
       // A paused or removed requester keeps the report card but is not woken.
-      if (!fromMate || fromMate.status === "paused") return;
-      const entries = yield* reportFor(records);
-      yield* startTurn({
-        threadId: requester.fromThreadId,
-        commandId: `${messageId}:start`,
-        messageId,
-        text: renderDelegationReport(entries),
-      }).pipe(
-        Effect.catch((error) =>
-          Effect.logWarning("Mates could not wake the requester with a report", {
-            error: error.message,
-          }),
-        ),
-      );
-    });
+      if (fromMate && fromMate.status !== "paused") {
+        const entries = yield* reportFor(records);
+        yield* awaitPendingTurnStartCleared(requester.fromThreadId);
+        yield* dispatchTurn({
+          threadId: requester.fromThreadId,
+          commandId: `${messageId}:start`,
+          messageId,
+          text: renderDelegationReport(entries),
+        });
+      }
+      yield* repository.acknowledgeDelegationReport({ messageId, reportedAt: isoNow() });
+    }).pipe(
+      // Accepted commands are idempotent. Until acknowledgement, the next sweep can retry.
+      Effect.catch((error) =>
+        Effect.logWarning("Mates could not deliver a delegation report", { error: error.message }),
+      ),
+    );
 
   /** Where a delegation stands in the target mate's thread; `null` when that thread is gone. */
   const assessDelegation = (record: MateDelegationRecord, nowMs: number) =>
@@ -1844,9 +1862,18 @@ const make = Effect.gen(function* () {
             (record) => record.settledAt !== null && record.reportedAt === null,
           );
           const groups = new Map<string, MateDelegationRecord[]>();
+          const staged = new Map<string, MateDelegationRecord[]>();
           for (const record of owed) {
-            const key = settings?.recapMode === "task" ? record.id : record.requestId;
-            groups.set(key, [...(groups.get(key) ?? []), record]);
+            if (record.reportMessageId !== null) {
+              const key = record.reportMessageId;
+              staged.set(key, [...(staged.get(key) ?? []), record]);
+            } else {
+              const key = settings?.recapMode === "task" ? record.id : record.requestId;
+              groups.set(key, [...(groups.get(key) ?? []), record]);
+            }
+          }
+          for (const records of staged.values()) {
+            yield* deliverReport(records);
           }
           for (const [key, records] of groups) {
             if (settings?.recapMode !== "task") {
@@ -1893,24 +1920,61 @@ const make = Effect.gen(function* () {
   ): Effect.Effect<MateDelegationRecord, MateServiceError> =>
     Effect.gen(function* () {
       if (visited.has(record.id)) return record;
+      const { next, assessedTurnIds, activeTurnId } = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const now = isoNow();
+            const assessed =
+              record.state === "awaiting-start"
+                ? null
+                : yield* assessDelegation(record, Date.now());
+            const assessedTurnIds = assessed?.result.turnIds ?? [];
+            const active = assessed?.shell.session?.activeTurnId ?? null;
+            // Keep the interrupt bound to this hand-off even if another turn starts next.
+            const activeTurnId =
+              active !== null && assessedTurnIds.includes(active) ? active : null;
+            if (record.state !== "awaiting-start") {
+              const target = { threadId: record.toThreadId, messageId: record.messageId };
+              yield* queuedTurnPromotions.cancelMessage({ ...target, updatedAt: now });
+              const promoting = yield* queuedTurnPromotions.hasPendingMessage(target);
+              const pending = yield* projectionTurns.getPendingTurnStartByThreadId(target);
+              if (
+                promoting ||
+                (activeTurnId === null &&
+                  Option.isSome(pending) &&
+                  pending.value.messageId === record.messageId)
+              ) {
+                return yield* Effect.fail(
+                  fail("This hand-off is starting. Stop it again once its turn opens.", "conflict"),
+                );
+              }
+            }
+            const next: MateDelegationRecord = {
+              ...record,
+              state: end.state,
+              // The sweep fills task ids late. Collect work started since its last pass.
+              taskIds: [...new Set([...record.taskIds, ...(assessed?.result.itemIds ?? [])])],
+              resultSummary: end.state === "failed" ? end.resultSummary : record.resultSummary,
+              settledAt: now,
+              // User Stop never reports back or wakes the asker.
+              reportedAt: end.state === "cancelled" ? now : null,
+              updatedAt: now,
+            };
+            // Serialize the terminal marker with queue cancellation. A late queue insert
+            // also checks this marker, so neither order can revive the hand-off.
+            yield* repository.saveDelegation(next);
+            return { next, assessedTurnIds, activeTurnId };
+          }),
+        )
+        .pipe(Effect.mapError(toServiceError("Could not end the delegation.")));
       visited.add(record.id);
-      let taskIds = record.taskIds;
-      let assessedTurnIds: readonly string[] = [];
+      if (activeTurnId !== null) {
+        yield* interruptThread(record.toThreadId, "cancel-delegation", activeTurnId).pipe(
+          Effect.catch(() => Effect.void),
+        );
+      }
       if (record.state !== "awaiting-start") {
-        const assessed = yield* assessDelegation(record, Date.now());
-        if (assessed !== null) {
-          assessedTurnIds = assessed.result.turnIds;
-          // Only a turn of this delegation: the target may be busy with something else.
-          const activeTurnId = assessed.shell.session?.activeTurnId ?? null;
-          if (activeTurnId !== null && assessed.result.turnIds.includes(activeTurnId)) {
-            yield* interruptThread(record.toThreadId, "cancel-delegation").pipe(
-              Effect.catch(() => Effect.void),
-            );
-          }
-          // The sweep fills task ids late: read them now, so a task started a moment ago stops.
-          taskIds = [...new Set([...record.taskIds, ...assessed.result.itemIds])];
-        }
-        for (const taskId of taskIds) {
+        for (const taskId of next.taskIds) {
           const item = yield* workItemOrNull(taskId);
           if (!item) continue;
           if (item.workerThreadId && INTERRUPTIBLE_ITEM_STATES.has(item.state)) {
@@ -1950,20 +2014,6 @@ const make = Effect.gen(function* () {
           );
         }
       }
-      const now = isoNow();
-      const next: MateDelegationRecord = {
-        ...record,
-        state: end.state,
-        taskIds,
-        resultSummary: end.state === "failed" ? end.resultSummary : record.resultSummary,
-        settledAt: now,
-        // The user stopped it: nothing is reported back and nobody is woken.
-        reportedAt: end.state === "cancelled" ? now : null,
-        updatedAt: now,
-      };
-      yield* repository
-        .saveDelegation(next)
-        .pipe(Effect.mapError(toServiceError("Could not save the delegation.")));
       if (record.state === "awaiting-start") {
         yield* resolveCardSilently(
           record.toThreadId,

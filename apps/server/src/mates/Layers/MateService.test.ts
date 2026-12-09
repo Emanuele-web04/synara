@@ -20,6 +20,7 @@ import {
 } from "@synara/contracts";
 import { Deferred, Effect, Fiber, Layer, Option, Schema, Stream } from "effect";
 import { TestClock } from "effect/testing";
+import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { beforeEach, vi } from "vitest";
 
 import { ServerConfig } from "../../config.ts";
@@ -29,11 +30,13 @@ import { ProjectionSnapshotQuery } from "../../orchestration/Services/Projection
 import { MateRepositoryLive } from "../../persistence/Layers/MateRepository.ts";
 import { HubWorkRepositoryLive } from "../../persistence/Layers/HubWorkRepository.ts";
 import { ProjectAgentRepositoryLive } from "../../persistence/Layers/ProjectAgentRepository.ts";
+import { QueuedTurnPromotionRepositoryLive } from "../../persistence/Layers/QueuedTurnPromotions.ts";
 import { SqlitePersistenceMemory } from "../../persistence/Layers/Sqlite.ts";
 import { MateRepository } from "../../persistence/Services/MateRepository.ts";
 import { HubWorkRepository } from "../../persistence/Services/HubWorkRepository.ts";
 import { ProjectAgentRepository } from "../../persistence/Services/ProjectAgentRepository.ts";
 import { ProjectionTurnRepository } from "../../persistence/Services/ProjectionTurns.ts";
+import { QueuedTurnPromotionRepository } from "../../persistence/Services/QueuedTurnPromotions.ts";
 import { ProjectAgentService } from "../../projectAgent/Services/ProjectAgentService.ts";
 import { ProviderHealth } from "../../provider/Services/ProviderHealth.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
@@ -253,6 +256,7 @@ function makeLayer(world: World) {
     Layer.provideMerge(MateRepositoryLive),
     Layer.provideMerge(ProjectAgentRepositoryLive),
     Layer.provideMerge(HubWorkRepositoryLive),
+    Layer.provideMerge(QueuedTurnPromotionRepositoryLive),
     Layer.provideMerge(SqlitePersistenceMemory),
     Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "mates-" })),
     Layer.provideMerge(NodeServices.layer),
@@ -449,6 +453,38 @@ it.effect("work that ends while Alto has lapsed settles, and reports once Alto i
     yield* mates.evaluateDelegations({});
     yield* mates.evaluateDelegations({});
     assert.strictEqual(turnStarts(world, MAIN.threadId).length, 1);
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("retries an unaccepted report using the original delivery id", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    userTurn(world);
+    const mates = yield* MateService;
+    const repository = yield* MateRepository;
+    const delegation = yield* mates.delegate({
+      caller: yield* mainCaller(mates),
+      targetMateId: FRONTEND.projectId,
+      brief: "Add multiply()",
+      requestId: "multiply",
+    });
+    putTurn(world, FRONTEND.threadId, "turn-frontend", delegationMessage(delegation.id), "Done.");
+
+    world.failTurnStarts.current = true;
+    yield* mates.evaluateDelegations({});
+    const staged = yield* repository.getDelegation(delegation.id);
+    assert.isNull(staged?.reportedAt);
+    assert.isString(staged?.reportMessageId);
+    assert.lengthOf(reportsTo(world, MAIN.threadId), 0);
+
+    world.failTurnStarts.current = false;
+    yield* mates.evaluateDelegations({});
+    yield* mates.evaluateDelegations({});
+    const reports = reportsTo(world, MAIN.threadId);
+    assert.lengthOf(reports, 1);
+    assert.strictEqual(reports[0]?.message.messageId, staged?.reportMessageId);
+    assert.isString((yield* repository.getDelegation(delegation.id))?.reportedAt);
   }).pipe(Effect.provide(makeLayer(world)));
 });
 
@@ -968,9 +1004,47 @@ it.effect("stopping a hand-off leaves the target's unrelated turn running", () =
       session: { activeTurnId: TurnId.makeUnsafe("turn-own") },
     });
 
+    const sql = yield* SqlClient.SqlClient;
+    const queue = yield* QueuedTurnPromotionRepository;
+    const messageId = delegationMessage(delegation.id);
+    const enqueue = (messageId: string, version: number) =>
+      Effect.gen(function* () {
+        const [event] = yield* sql<{ sequence: number }>`
+          INSERT INTO orchestration_events (
+            event_id, aggregate_kind, stream_id, stream_version, event_type,
+            occurred_at, command_id, actor_kind, payload_json, metadata_json
+          ) VALUES (
+            ${`queued-event-${version}`}, 'thread', ${FRONTEND.threadId}, ${version},
+            'thread.turn-queued', ${now}, ${`queued-command-${version}`}, 'server', '{}', '{}'
+          )
+          RETURNING sequence
+        `;
+        yield* queue.enqueue({
+          queuedEventSequence: event!.sequence,
+          threadId: FRONTEND.threadId,
+          messageId,
+          dispatchMode: "queue",
+          createdAt: now,
+        });
+      });
+    yield* enqueue(messageId, 1);
+    yield* enqueue("unrelated-queued-message", 2);
+
     const stopped = yield* mates.cancelDelegation({ delegationId: delegation.id });
     assert.strictEqual(stopped.state, "cancelled");
     assert.notInclude(interruptedThreads(world), FRONTEND.threadId);
+    assert.isFalse(yield* queue.hasPendingMessage({ threadId: FRONTEND.threadId, messageId }));
+
+    // A provider event replay must not bring the cancelled hand-off back.
+    yield* enqueue(messageId, 3);
+    const claimed = yield* queue.claimNext({
+      threadId: FRONTEND.threadId,
+      claimOwner: "test",
+      claimedAt: now,
+      claimExpiresAt: "2099-01-01T00:00:00.000Z",
+    });
+    assert.strictEqual(Option.getOrThrow(claimed).messageId, "unrelated-queued-message");
+    assert.isFalse(yield* queue.hasPendingMessage({ threadId: FRONTEND.threadId, messageId }));
   }).pipe(Effect.provide(makeLayer(world)));
 });
 

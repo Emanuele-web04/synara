@@ -247,6 +247,19 @@ export const makeMateRepository = Effect.gen(function* () {
         .pipe(Effect.mapError(storageError)),
     saveDelegation: (record) =>
       writeDelegation(record, "upsert").pipe(Effect.asVoid, Effect.mapError(storageError)),
+    stageDelegationReport: ({ delegationIds, messageId }) =>
+      sql`
+        UPDATE mate_delegations
+        SET report_message_id = ${messageId}
+        WHERE delegation_id IN ${sql.in(delegationIds)}
+          AND report_message_id IS NULL AND reported_at IS NULL
+      `.pipe(Effect.asVoid, Effect.mapError(storageError)),
+    acknowledgeDelegationReport: ({ messageId, reportedAt }) =>
+      sql`
+        UPDATE mate_delegations
+        SET reported_at = ${reportedAt}, updated_at = ${reportedAt}
+        WHERE report_message_id = ${messageId} AND reported_at IS NULL
+      `.pipe(Effect.asVoid, Effect.mapError(storageError)),
     getDelegation: (id) =>
       sql<DelegationRow>`
         SELECT ${delegationColumns} FROM mate_delegations WHERE delegation_id = ${id}
