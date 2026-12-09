@@ -19,6 +19,32 @@ afterEach(() => {
   }
 });
 
+function writeZod(modules: string) {
+  const directory = join(modules, "zod");
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(join(directory, "package.json"), '{"type":"module","exports":"./index.js"}');
+  writeFileSync(join(directory, "index.js"), 'export const version = "test";');
+}
+
+function createRuntimeFixture({ packagedPeer }: { packagedPeer: boolean }) {
+  const root = mkdtempSync(join(tmpdir(), "synara-runtime-deps-test-"));
+  temporaryRoots.push(root);
+  const app = join(root, "app.asar");
+  const dist = join(app, "apps/server/dist");
+  const modules = join(app, "node_modules");
+  const sdk = join(modules, "@agentclientprotocol/sdk");
+  mkdirSync(dist, { recursive: true });
+  mkdirSync(sdk, { recursive: true });
+  writeFileSync(
+    join(dist, "runtimeDependencySmoke.mjs"),
+    'await import("@agentclientprotocol/sdk");',
+  );
+  writeFileSync(join(sdk, "package.json"), '{"type":"module","exports":"./index.js"}');
+  writeFileSync(join(sdk, "index.js"), 'export { version } from "zod";');
+  if (packagedPeer) writeZod(modules);
+  return { executable: process.execPath, resourcesDirectory: root };
+}
+
 describe("packaged desktop startup verification", () => {
   it("retains bounded failure diagnostics even when a startup log is missing", () => {
     const root = mkdtempSync(join(tmpdir(), "synara-startup-diagnostics-test-"));
@@ -150,30 +176,11 @@ describe("packaged desktop startup verification", () => {
     },
   );
 
-  it("requires packaged peers and the pinned connector despite development dependencies", async () => {
-    const root = mkdtempSync(join(tmpdir(), "synara-runtime-deps-test-"));
-    temporaryRoots.push(root);
-    const app = join(root, "app.asar");
-    const dist = join(app, "apps/server/dist");
-    const sdk = join(app, "node_modules/@agentclientprotocol/sdk");
-    const developmentModules = join(root, "development/node_modules");
-    const writeZod = (modules: string) => {
-      const directory = join(modules, "zod");
-      mkdirSync(directory, { recursive: true });
-      writeFileSync(join(directory, "package.json"), '{"type":"module","exports":"./index.js"}');
-      writeFileSync(join(directory, "index.js"), 'export const version = "test";');
-    };
-    mkdirSync(dist, { recursive: true });
-    mkdirSync(sdk, { recursive: true });
-    writeFileSync(
-      join(dist, "runtimeDependencySmoke.mjs"),
-      'await import("@agentclientprotocol/sdk");',
-    );
-    writeFileSync(join(sdk, "package.json"), '{"type":"module","exports":"./index.js"}');
-    writeFileSync(join(sdk, "index.js"), 'export { version } from "zod";');
+  it("requires packaged peers despite development dependencies", async () => {
+    const runtime = createRuntimeFixture({ packagedPeer: false });
+    const developmentModules = join(runtime.resourcesDirectory, "development/node_modules");
     writeZod(developmentModules);
 
-    const runtime = { executable: process.execPath, resourcesDirectory: root };
     const env = {
       ...process.env,
       NODE_PATH: developmentModules,
@@ -182,22 +189,36 @@ describe("packaged desktop startup verification", () => {
     await expect(async () =>
       verifyPackagedRuntimeDependencies(runtime, env, 5_000),
     ).rejects.toThrow(/Cannot find package 'zod'/);
+  });
 
-    writeZod(join(app, "node_modules"));
+  it("requires a packaged connector when the runtime imports succeed", async () => {
+    const runtime = createRuntimeFixture({ packagedPeer: true });
     await expect(async () =>
-      verifyPackagedRuntimeDependencies(runtime, env, 5_000),
+      verifyPackagedRuntimeDependencies(runtime, process.env, 5_000),
     ).rejects.toThrow(/Packaged Cloudflare connector is missing/);
+  });
 
-    // A real executable with the wrong identity must fail before the local listener starts.
-    const connectorDirectory = join(root, "cloudflared");
+  it("rejects a packaged executable that does not report the pinned connector version", async () => {
+    const runtime = createRuntimeFixture({ packagedPeer: true });
+    const connectorDirectory = join(runtime.resourcesDirectory, "cloudflared");
     mkdirSync(connectorDirectory);
-    copyFileSync(
-      process.execPath,
-      join(connectorDirectory, process.platform === "win32" ? "cloudflared.exe" : "cloudflared"),
-    );
+    const windows = process.platform === "win32";
+    if (windows) {
+      copyFileSync(process.execPath, join(connectorDirectory, "cloudflared.exe"));
+    } else {
+      writeFileSync(
+        join(connectorDirectory, "cloudflared"),
+        "#!/bin/sh\nprintf 'cloudflared version 0.0.0\\n'\n",
+        { mode: 0o755 },
+      );
+    }
     await expect(async () =>
-      verifyPackagedRuntimeDependencies(runtime, env, 5_000),
-    ).rejects.toThrow(/Packaged Cloudflare connector version mismatch/);
+      verifyPackagedRuntimeDependencies(runtime, process.env, 5_000),
+    ).rejects.toThrow(
+      windows
+        ? /Packaged Cloudflare connector version mismatch:.*received unavailable/
+        : /Packaged Cloudflare connector version mismatch:.*received 0\.0\.0/,
+    );
   });
 
   it("bounds a runtime import that never finishes", async () => {
