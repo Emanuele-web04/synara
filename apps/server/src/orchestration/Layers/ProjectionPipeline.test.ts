@@ -4380,7 +4380,7 @@ const engineTestLayer = OrchestrationEngineLive.pipe(
   Layer.provideMerge(NodeServices.layer),
 );
 
-it.effect("reconciles direct and queued starts despite a future client clock", () =>
+it.effect("reconciles direct and queued starts after client skew or server clock rollback", () =>
   Effect.gen(function* () {
     const engine = yield* OrchestrationEngineService;
     const snapshotQuery = yield* ProjectionSnapshotQuery;
@@ -4400,10 +4400,17 @@ it.effect("reconciles direct and queued starts despite a future client clock", (
       createdAt,
     });
 
-    for (const path of ["direct", "queued"] as const) {
-      const threadId = ThreadId.makeUnsafe(`thread-skewed-start-${path}`);
-      const commandId = CommandId.makeUnsafe(`cmd-skewed-start-${path}`);
-      const messageId = MessageId.makeUnsafe(`message-skewed-start-${path}`);
+    for (const [path, priorStatus] of [
+      ["direct", null],
+      ["queued", null],
+      ["direct", "stopped"],
+      ["queued", "interrupted"],
+      ["direct", "error"],
+    ] as const) {
+      const fixture = `${path}-${priorStatus ?? "new"}`;
+      const threadId = ThreadId.makeUnsafe(`thread-skewed-start-${fixture}`);
+      const commandId = CommandId.makeUnsafe(`cmd-skewed-start-${fixture}`);
+      const messageId = MessageId.makeUnsafe(`message-skewed-start-${fixture}`);
       const options = {
         threadId,
         runtimeMode: "full-access",
@@ -4412,7 +4419,7 @@ it.effect("reconciles direct and queued starts despite a future client clock", (
       yield* engine.dispatch({
         ...options,
         type: "thread.create",
-        commandId: CommandId.makeUnsafe(`cmd-skewed-start-thread-${path}`),
+        commandId: CommandId.makeUnsafe(`cmd-skewed-start-thread-${fixture}`),
         projectId,
         title: "Pending start",
         modelSelection,
@@ -4420,6 +4427,26 @@ it.effect("reconciles direct and queued starts despite a future client clock", (
         worktreePath: null,
         createdAt,
       });
+      if (priorStatus !== null) {
+        // The clock used for this terminal event was corrected backwards before the next dispatch.
+        const terminalAt = new Date(now + 60 * 60_000).toISOString();
+        yield* engine.dispatch({
+          type: "thread.session.set",
+          commandId: CommandId.makeUnsafe(`cmd-skewed-start-terminal-${fixture}`),
+          threadId,
+          session: {
+            threadId,
+            status: priorStatus,
+            providerName: "codex",
+            providerInstanceId: "codex",
+            runtimeMode: options.runtimeMode,
+            activeTurnId: null,
+            lastError: priorStatus === "error" ? "Previous turn failed" : null,
+            updatedAt: terminalAt,
+          },
+          createdAt: terminalAt,
+        });
+      }
       const beforeStart = yield* engine.getReadModel();
       const command =
         path === "direct"
@@ -4450,13 +4477,23 @@ it.effect("reconciles direct and queued starts despite a future client clock", (
       assert.strictEqual(event.payload.createdAt, futureClientTime);
 
       const stored = Option.getOrThrow(yield* snapshotQuery.getThreadShellById(threadId));
+      const { observedAt, ...legacyPayload } = event.payload;
       const replayed = (yield* projectEvent(beforeStart, event)).threads.find(
         (thread) => thread.id === threadId,
       );
       assert.strictEqual(stored.session?.status, "starting");
       assert.strictEqual(stored.session?.updatedAt, stored.updatedAt);
+      assert.strictEqual(stored.updatedAt, observedAt);
+      assert.strictEqual(replayed?.session?.status, "starting");
       assert.strictEqual(replayed?.session?.updatedAt, stored.updatedAt);
       assert.strictEqual(replayed?.updatedAt, stored.updatedAt);
+      const legacy = (yield* projectEvent(beforeStart, {
+        ...event,
+        occurredAt: createdAt,
+        payload: { ...legacyPayload, createdAt },
+      })).threads.find((thread) => thread.id === threadId);
+      assert.strictEqual(legacy?.session?.status, "starting");
+      assert.strictEqual(legacy?.session?.updatedAt, createdAt);
       assert.isBelow(Date.parse(stored.updatedAt), Date.parse(futureClientTime));
       assert.include(
         yield* snapshotQuery.listStaleInFlightThreadIds({

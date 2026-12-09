@@ -302,12 +302,14 @@ describe("ProviderCommandReactor", () => {
     harness: Awaited<ReturnType<typeof createHarness>>,
     id: string,
     settled: "interrupted" | "ready" = "interrupted",
+    settledAt?: string,
   ) => {
     const threadId = ThreadId.makeUnsafe("thread-1");
     for (const [status, activeTurnId] of [
       ["running", asTurnId("turn-1")],
       [settled, null],
     ] as const) {
+      const observedAt = status === settled && settledAt ? settledAt : new Date().toISOString();
       await Effect.runPromise(
         harness.engine.dispatch({
           type: "thread.session.set",
@@ -320,9 +322,9 @@ describe("ProviderCommandReactor", () => {
             runtimeMode: "approval-required",
             activeTurnId,
             lastError: null,
-            updatedAt: new Date().toISOString(),
+            updatedAt: observedAt,
           },
-          createdAt: new Date().toISOString(),
+          createdAt: observedAt,
         }),
       );
     }
@@ -451,6 +453,37 @@ describe("ProviderCommandReactor", () => {
     expect((await userMessages(harness)).map((message) => message.id)).toEqual([
       "resume-delivered",
     ]);
+  });
+
+  it("records the pending Resume when the server clock moved backwards", async () => {
+    const harness = await createHarness();
+    await sendUserTurn(harness, "resume-clock-rollback", "Refactor the settings page");
+    await waitFor(() => harness.sendTurn.mock.calls.length === 1);
+    await harness.drain();
+    await runThenSettleTurn(
+      harness,
+      "cmd-resume-clock-interrupted",
+      "interrupted",
+      new Date(Date.now() + 60 * 60_000).toISOString(),
+    );
+
+    const resume = await resumeThread(harness, "cmd-resume-clock-rollback");
+    await waitFor(() => harness.sendTurn.mock.calls.length === 2);
+    await harness.drain();
+
+    const sessionEvents = await Effect.runPromise(
+      harness.engine
+        .readThreadEvents("thread-1", resume.sequence, ["thread.session-set"])
+        .pipe(Stream.runCollect),
+    );
+    expect(sessionEvents).toContainEqual(
+      expect.objectContaining({
+        payload: expect.objectContaining({
+          pendingResumeMessageId: expect.any(String),
+          session: expect.objectContaining({ status: "starting" }),
+        }),
+      }),
+    );
   });
 
   it("quarantines a resume whose provider acknowledgement was lost", async () => {

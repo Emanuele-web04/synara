@@ -5802,7 +5802,7 @@ const make = Effect.gen(function* () {
       // otherwise honor the turn's explicit requested selection.
       const sessionProviderEstablished =
         thread.session != null && (thread.session.status === "ready" || thread.latestTurn !== null);
-      const turnStartSession = deriveTurnStartSession({
+      let turnStartSession = deriveTurnStartSession({
         threadId: event.payload.threadId,
         currentSession: thread.session,
         providerName: event.payload.modelSelection?.provider ?? providerName,
@@ -5816,11 +5816,43 @@ const make = Effect.gen(function* () {
         sessionProviderEstablished,
       });
       if (turnStartSession !== null) {
-        yield* setThreadSession({
-          threadId: event.payload.threadId,
-          session: turnStartSession,
-          createdAt: event.payload.createdAt,
-        });
+        // Projection applies the start in journal order. A delayed worker may
+        // already be looking at a superseding Stop or terminal transition.
+        // Compare its position with the request, since either clock can move.
+        const currentSession = thread.session;
+        const superseded =
+          currentSession !== null &&
+          currentSession.status !== "ready" &&
+          Option.isSome(
+            yield* orchestrationEngine
+              .readThreadEventsThrough(
+                thread.id,
+                deliveryEventSequence ?? event.sequence,
+                Number.MAX_SAFE_INTEGER,
+                ["thread.session-set"],
+                1,
+              )
+              .pipe(Stream.runHead),
+          );
+        if (superseded) {
+          turnStartSession = null;
+        } else {
+          const projected = yield* setThreadSession({
+            threadId: thread.id,
+            session: turnStartSession,
+            ...(currentSession ? { expectedSession: currentSession } : {}),
+            createdAt: event.payload.createdAt,
+          }).pipe(
+            Effect.as(true),
+            Effect.catchTag("OrchestrationCommandInvariantError", (error) =>
+              error.detail ===
+              `Thread '${thread.id}' session changed before the conditional update.`
+                ? Effect.succeed(false)
+                : Effect.fail(error),
+            ),
+          );
+          if (!projected) turnStartSession = null;
+        }
       }
 
       const resolvedAttachments = yield* resolveProviderDispatchAttachments({

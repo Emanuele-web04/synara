@@ -68,16 +68,6 @@ export function deriveTurnStartSession(input: {
     return null;
   }
 
-  // Replayed work may predate a later Stop or terminal transition. Its
-  // observed start does not own the newer session state.
-  if (
-    input.currentSession !== null &&
-    input.currentSession.status !== "ready" &&
-    Date.parse(input.currentSession.updatedAt) > Date.parse(input.observedAt)
-  ) {
-    return null;
-  }
-
   const sessionProviderName =
     input.currentSession?.providerName != null && input.sessionProviderEstablished !== false
       ? input.currentSession.providerName
