@@ -1,7 +1,9 @@
-// Stable without Synara Alto: every way in is refused with SUBSCRIPTION_REQUIRED and no mate ever
-// runs. Signed out, signed in on Free, after losing Alto, and during an Account API outage.
-// Stopping is never refused. The second test checks what the gate costs (Account API billing reads)
-// and that a lapse or sign-out reaches running mates and open streams.
+// Stable without Synara Alto: every way in to SynMate and Inbox chat recaps is refused with
+// SUBSCRIPTION_REQUIRED and no mate ever runs. Signed out, signed in on Free, after losing Alto,
+// and during an Account API outage that follows a Free answer (an outage never grants). Stopping
+// is never refused. Alto is the shared Synara Pro decision: a billing read the page makes
+// (`account.billingStatus`) reaches the next request. The second test checks what the gate costs
+// (Account API billing reads) and that a lapse or sign-out reaches running mates and open streams.
 import * as nodeCrypto from "node:crypto";
 import * as nodeFs from "node:fs";
 import * as nodePath from "node:path";
@@ -68,7 +70,10 @@ const createPaidMate = (browser: Browser) =>
     ...mateDraft("Paid mate", "Made while Alto was active"),
   });
 
-/** Every SynMate entry point a client can reach, with inputs that would act if allowed. */
+/**
+ * Every SynMate and Inbox chat recap entry point a client can reach, with inputs that would act if
+ * allowed.
+ */
 const mateCalls = (mateId: string, threadId: string) =>
   [
     ["mates.list", {}],
@@ -88,6 +93,8 @@ const mateCalls = (mateId: string, threadId: string) =>
     ["mates.mergeProof", { threadId }],
     ["mates.merge", { threadId, headSha: "0000000" }],
     ["mates.updateBranch", { threadId }],
+    ["inboxRecaps.list", {}],
+    ["inboxRecaps.markAllRead", {}],
   ] as const;
 
 /** Ending work never needs Alto: these answer on their merits (here: nothing to end). */
@@ -235,9 +242,9 @@ test("Stable without Alto refuses every SynMate entry point and never runs a mat
 
   expect(await received(browser, "lapsedStream")).toEqual([]);
 
-  // 5. An Account API outage fails closed too.
+  // 5. An Account API outage never unlocks a plan the host last confirmed as Free.
   await setBilling("error");
-  await call(browser, "account.billingStatus");
+  expect((await call(browser, "account.billingStatus")).ok).toBe(false);
   await expectAllRefused(browser, paid.id, paid.threadId);
 
   // With Alto back, nothing was handed off while locked.
@@ -250,6 +257,7 @@ test("Stable without Alto refuses every SynMate entry point and never runs a mat
   ).value;
   expect(snapshot.delegations).toEqual([]);
   expect(snapshot.mates.map((b) => b.name).toSorted()).toEqual(["Paid mate", "SynMate"]);
+  expect((await call(browser, "inboxRecaps.list", {})).ok).toBe(true);
 });
 
 const billingReads = async () => {
@@ -322,10 +330,12 @@ test("the gate costs nothing outside mate chats, and a lapse or sign-out reaches
   };
   nodeFs.writeFileSync(SCRIPT_PATH, JSON.stringify(script));
 
-  // (a) Without Alto, turns in a plain chat never ask the Account API. They are spaced past the
-  // gate's 5 s denial cache, so each would have been a fresh billing read.
+  // (a) Without Alto, turns in a plain chat never ask the Account API, the chat recap each one
+  // writes included. The Settings read below makes the server's Pro monitor re-read billing on its
+  // own; the gate waits for that read, so once a mate call is refused the count is settled.
   await setBilling("free");
   expect((await call(browser, "account.billingStatus")).ok).toBe(true);
+  expect(codeOf(await call(browser, "mates.list", {}))).toBe("SUBSCRIPTION_REQUIRED");
   const beforeTurns = await billingReads();
   for (let index = 1; index <= 3; index += 1) {
     const sent = await startTurn(browser, plainThread, `PLAIN-TURN ${index}`);
@@ -337,12 +347,13 @@ test("the gate costs nothing outside mate chats, and a lapse or sign-out reaches
         { timeout: 60_000 },
       )
       .toBe(true);
-    await sleep(6_000);
   }
+  // Each turn's recap write lands after its answer.
+  await sleep(3_000);
   expect(await billingReads()).toBe(beforeTurns);
 
   // (b) An idle server with no open delegation makes no billing read either (the settle sweep
-  // runs every 10 s).
+  // runs every 10 s; the Pro monitor's own poll every 30 min).
   const beforeIdle = await billingReads();
   await sleep(26_000);
   expect(await billingReads()).toBe(beforeIdle);
