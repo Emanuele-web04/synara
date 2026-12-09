@@ -677,7 +677,7 @@ export function defaultDesktopAppIconForFlavor(
   platform: string,
 ): DesktopAppIcon {
   if (flavor === "beta") return "beta";
-  return isMacPlatform(platform) ? "dark" : "default";
+  return flavor === "production" && isMacPlatform(platform) ? "dark" : "default";
 }
 
 /** The settings values and mutation used by a mounted settings panel.
@@ -3081,12 +3081,13 @@ export function useAppSettings() {
     void updateSettingsAndWait(patch);
   };
 
-  const resetSettings = async (): Promise<void> => {
+  const resetSettings = async (desktopAppIcon: DesktopAppIcon): Promise<void> => {
     // "Restore defaults" resets preferences, not lifecycle markers: clearing the
     // onboarding completion timestamp would replay the first-run tour on the next launch.
     const { onboardingCompletedAt: _keepOnboardingCompletedAt, ...resettableDefaults } = defaults;
     setSettings((prev) => ({
       ...DEFAULT_APP_SETTINGS,
+      desktopAppIcon,
       onboardingCompletedAt: prev.onboardingCompletedAt,
     }));
     await enqueueServerSettingsMutation(async () => {

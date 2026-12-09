@@ -36,7 +36,9 @@ describe("desktop app icon flavor default", () => {
     expect(defaultDesktopAppIconForFlavor("beta", "MacIntel")).toBe("beta");
     expect(defaultDesktopAppIconForFlavor("beta", "Win32")).toBe("beta");
     expect(defaultDesktopAppIconForFlavor("production", "MacIntel")).toBe("dark");
-    expect(defaultDesktopAppIconForFlavor("unknown", "MacIntel")).toBe("dark");
+    for (const flavor of ["unknown", "canary", "development", "cua", "remote"] as const) {
+      expect(defaultDesktopAppIconForFlavor(flavor, "MacIntel")).toBe("default");
+    }
     expect(defaultDesktopAppIconForFlavor("production", "Win32")).toBe("default");
     expect(defaultDesktopAppIconForFlavor("production", "Linux x86_64")).toBe("default");
   });
