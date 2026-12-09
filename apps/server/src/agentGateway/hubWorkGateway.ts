@@ -32,6 +32,7 @@ import type { ProjectionSnapshotQueryShape } from "../orchestration/Services/Pro
 import type { HubWorkRepositoryShape } from "../persistence/Services/HubWorkRepository";
 import type { ManagedAttachmentRepositoryShape } from "../persistence/Services/ManagedAttachments";
 import type { ProjectAgentRepositoryShape } from "../persistence/Services/ProjectAgentRepository";
+import { ProjectAgentServiceError } from "../projectAgent/Errors";
 import { GROUPS_BETA_ONLY_MESSAGE, isServerGroupsEnabled } from "../projectAgent/groupsBetaGate";
 import { makeHubWorkService } from "../projectAgent/hubWorkService";
 import type { ProjectAgentServiceShape } from "../projectAgent/Services/ProjectAgentService";
@@ -75,11 +76,35 @@ export function makeHubWorkGateway(dependencies: {
   readonly isMateProject?: (projectId: ProjectId) => Effect.Effect<boolean>;
 }) {
   const { repository, projectAgentRepository, projectAgentService, snapshotQuery } = dependencies;
+  const isMateProject = (projectId: ProjectId) =>
+    dependencies.isMateProject?.(projectId) ?? Effect.succeed(false);
+
+  // Both new tasks and follow-ups share the same admission decision.
+  const requireMateWorkAccess = (mateHub: boolean) =>
+    Effect.gen(function* () {
+      if (!mateHub) return;
+      if (!isServerMatesEnabled()) {
+        return yield* Effect.fail(
+          new ProjectAgentServiceError({ message: MATES_UNAVAILABLE_MESSAGE, code: "forbidden" }),
+        );
+      }
+      if (requiresServerAlto() && !(yield* Effect.promise(checkServerAltoAccess))) {
+        return yield* Effect.fail(
+          new ProjectAgentServiceError({
+            message: MATES_SUBSCRIPTION_REQUIRED_MESSAGE,
+            code: "forbidden",
+          }),
+        );
+      }
+    });
+
   const service = makeHubWorkService({
     repository,
     projectAgentRepository,
     projectAgentService,
     snapshotQuery,
+    assertMayAdmitFollowup: (projectId) =>
+      isMateProject(projectId).pipe(Effect.flatMap(requireMateWorkAccess)),
     ...(dependencies.messages ? { messages: dependencies.messages } : {}),
     ...(dependencies.commandReceipts ? { commandReceipts: dependencies.commandReceipts } : {}),
     ...(dependencies.queuedTurnPromotions
@@ -88,9 +113,6 @@ export function makeHubWorkGateway(dependencies: {
   });
   const principalFor = (context: ToolContext) =>
     projectAgentService.resolvePrincipalForThread(ThreadId.makeUnsafe(context.callerThreadId));
-
-  const isMateProject = (projectId: ProjectId) =>
-    dependencies.isMateProject?.(projectId) ?? Effect.succeed(false);
 
   // The shared monitor refreshes independently. A locked Mate must not delay other Hubs' scans.
   const canStartMateWork = () =>
@@ -267,14 +289,7 @@ export function makeHubWorkGateway(dependencies: {
         );
       }
       const mateHub = yield* isMateProject(principal.projectId);
-      if (mateHub) {
-        if (!isServerMatesEnabled()) {
-          return yield* Effect.fail(new ToolInputError(MATES_UNAVAILABLE_MESSAGE));
-        }
-        if (requiresServerAlto() && !(yield* Effect.promise(checkServerAltoAccess))) {
-          return yield* Effect.fail(new ToolInputError(MATES_SUBSCRIPTION_REQUIRED_MESSAGE));
-        }
-      }
+      yield* requireMateWorkAccess(mateHub);
       yield* context.assertCallerTurnActive();
       const sourcesByTask = yield* Effect.forEach(input.threads, (spec) =>
         resolveHubWorkSource({

@@ -252,7 +252,35 @@ tests("Hub work gateway integration", (it) => {
 
       pro = true;
       yield* mate.gateway.tick;
-      assert.equal((yield* mate.repository.list(mate.projectId))[0]?.state, "working");
+      const mateWorker = (yield* mate.repository.list(mate.projectId))[0]!;
+      const hubWorker = (yield* hub.repository.list(hub.projectId))[0]!;
+      assert.equal(mateWorker.state, "working");
+      const followup = (threadId: ThreadId) => ({
+        threadId,
+        commandId: `${threadId}:followup`,
+        messageId: `${threadId}:message`,
+      });
+      const mateTurn = followup(mateWorker.workerThreadId!);
+      yield* mate.gateway.service.setState({ workItemId: mateWorker.id, state: "completed" });
+      yield* hub.gateway.service.setState({ workItemId: hubWorker.id, state: "completed" });
+
+      pro = false;
+      const deniedFollowup = yield* Effect.flip(mate.gateway.service.admitFollowup(mateTurn));
+      assert.match(deniedFollowup.message, /require an active Synara Alto/);
+      assert.equal((yield* mate.repository.get(mateWorker.id))?.state, "completed");
+      assert.equal(
+        (yield* hub.gateway.service.admitFollowup(followup(hubWorker.workerThreadId!)))?.state,
+        "starting",
+      );
+
+      pro = true;
+      assert.equal((yield* mate.gateway.service.admitFollowup(mateTurn))?.state, "starting");
+      pro = false;
+      // The same admission may finish dispatching after a lapse without taking a second slot.
+      assert.equal(
+        (yield* mate.gateway.service.admitFollowup(mateTurn))?.admissionCommandId,
+        mateTurn.commandId,
+      );
     }),
   );
 

@@ -45,6 +45,9 @@ type HubWorkDependencies = {
     "resolvePrincipalForThread" | "assertCallerMayCreateThreadInProject" | "notifyWorkItemChanged"
   >;
   readonly projectAgentRepository: ProjectAgentRepositoryShape;
+  readonly assertMayAdmitFollowup?: (
+    projectId: ProjectId,
+  ) => Effect.Effect<void, ProjectAgentServiceError>;
   readonly messages?: Pick<ProjectionThreadMessageRepositoryShape, "getByThreadAndMessageId">;
   readonly commandReceipts?: Pick<OrchestrationCommandReceiptRepositoryShape, "getByCommandId">;
   readonly snapshotQuery?: Pick<ProjectionSnapshotQueryShape, "getThreadShellsByIds">;
@@ -447,6 +450,9 @@ export function makeHubWorkService(dependencies: HubWorkDependencies): HubWorkSe
           targetProjectId: record.targetProjectId,
         });
         if (record.admissionCommandId === input.commandId) return record;
+        if (dependencies.assertMayAdmitFollowup) {
+          yield* dependencies.assertMayAdmitFollowup(record.projectId);
+        }
         const admitted = yield* repository.reserveWorker(input).pipe(Effect.mapError(serviceError));
         if (!admitted) {
           const current = yield* repository.get(record.id).pipe(Effect.mapError(serviceError));
