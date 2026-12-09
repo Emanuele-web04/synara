@@ -94,33 +94,30 @@ async function disposeTemporaryThread(input: {
   const { temporaryThreadId } = input;
   try {
     const api = readNativeApi();
-    const draft = useComposerDraftStore.getState().getDraftThread(temporaryThreadId);
-    const pendingCreate = readPendingThreadCreate(temporaryThreadId);
-    const alreadyPromoted = draft?.promotedTo === temporaryThreadId;
-    const promotionNeedsCleanup = pendingCreate !== undefined || alreadyPromoted;
+    const readDraft = () => useComposerDraftStore.getState().getDraftThread(temporaryThreadId);
+    const draft = readDraft();
     // A restored draft can carry the only temporary flag. Keep that flag in
-    // the existing marker while promotion can finalize and remove the draft.
-    if (promotionNeedsCleanup && draft?.isTemporary === true) {
+    // the existing marker if promotion starts while cleanup is waiting.
+    if (draft?.isTemporary === true) {
       useTemporaryThreadStore.getState().markTemporaryThread(temporaryThreadId);
     }
     const canDispose = () =>
-      !promotionNeedsCleanup ||
-      (!input.isThreadActive() &&
-        (useTemporaryThreadStore.getState().temporaryThreadIds[temporaryThreadId] === true ||
-          useComposerDraftStore.getState().getDraftThread(temporaryThreadId)?.isTemporary ===
-            true));
+      !input.isThreadActive() &&
+      (useTemporaryThreadStore.getState().temporaryThreadIds[temporaryThreadId] === true ||
+        readDraft()?.isTemporary === true);
     // The create acknowledgment proves the thread exists before its shell
     // snapshot arrives. Rejection alone does not give permission to delete it.
-    const creationConfirmed = pendingCreate
-      ? await pendingCreate.then(
-          (result) => result === "created" || result === "exists",
-          () => false,
-        )
-      : false;
+    const confirmPendingCreate = () =>
+      readPendingThreadCreate(temporaryThreadId)?.then(
+        (result) => result === "created" || result === "exists",
+        () => false,
+      );
+    const pendingCreate = confirmPendingCreate();
+    let creationConfirmed = pendingCreate ? await pendingCreate : false;
     if (!canDispose()) return;
 
-    const storeState = useStore.getState();
-    const serverThread = getThreadFromState(storeState, temporaryThreadId) ?? null;
+    const readServerThread = () => getThreadFromState(useStore.getState(), temporaryThreadId);
+    const serverThread = readServerThread();
 
     if (api) {
       if (serverThread?.session && serverThread.session.status !== "closed") {
@@ -140,7 +137,19 @@ async function disposeTemporaryThread(input: {
         .catch(() => undefined);
 
       if (!canDispose()) return;
-      if (serverThread || alreadyPromoted || creationConfirmed) {
+      // An asynchronous send can reach thread creation after the route has left.
+      const lateCreate = confirmPendingCreate();
+      if (lateCreate) {
+        creationConfirmed = (await lateCreate) || creationConfirmed;
+        if (!canDispose()) return;
+      }
+      if (
+        serverThread ||
+        creationConfirmed ||
+        draft?.promotedTo === temporaryThreadId ||
+        readDraft()?.promotedTo === temporaryThreadId ||
+        readServerThread()
+      ) {
         const deletedOnServer = await api.orchestration
           .dispatchCommand({
             type: "thread.delete",
@@ -155,6 +164,8 @@ async function disposeTemporaryThread(input: {
             removeDeletedThreadFromClientState:
               useStore.getState().removeDeletedThreadFromClientState,
           });
+        } else if (!canDispose()) {
+          return;
         }
       }
     }
