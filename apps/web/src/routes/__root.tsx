@@ -99,6 +99,7 @@ import {
   serverQueryKeys,
   serverSettingsQueryOptions,
 } from "../lib/serverReactQuery";
+import { productAnalyticsBridge } from "../lib/productAnalytics";
 import { ensureNativeApi, readNativeApi } from "../nativeApi";
 import { registerThreadDetailSyncRetry, retryThreadDetailSync } from "../threadDetailSyncRetry";
 import {
@@ -350,6 +351,26 @@ function RootRouteView() {
   useNativeFontSmoothing();
   useSyncDesktopTopBarTrafficLightGutterZoom();
   useTheme();
+  useEffect(() => {
+    if (readWorkspaceFrame()) return;
+    const bridge = productAnalyticsBridge();
+    if (!bridge) return;
+    let disposed = false;
+    const reportOpening = async () => {
+      if (document.visibilityState !== "visible" || !document.hasFocus()) return;
+      const sharing = await bridge.getState();
+      if (!disposed && sharing.enabled && document.hasFocus()) {
+        await readNativeApi()?.account.recordOpening();
+      }
+    };
+    const onFocus = () => void reportOpening().catch(() => undefined);
+    window.addEventListener("focus", onFocus);
+    onFocus();
+    return () => {
+      disposed = true;
+      window.removeEventListener("focus", onFocus);
+    };
+  }, []);
   const [compatibilityIssue, setCompatibilityIssue] = useState<WsCompatibilityError | null>(() =>
     readLatestWsCompatibilityIssue(),
   );

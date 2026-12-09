@@ -333,6 +333,7 @@ export interface AccountClient {
    */
   authenticateOtp(request: OtpAuthenticateRequest): Promise<AuthTokensResponse>;
   me(token: string): Promise<AccountMe>;
+  recordOpening(token: string): Promise<void>;
   billingStatus(token: string): Promise<AccountBillingStatus>;
   /**
    * Whether this account may use remote access now (Alto when enforced, otherwise the beta
@@ -715,6 +716,14 @@ export function createAccountClient(options: CreateAccountClientOptions): Accoun
       );
     },
 
+    async recordOpening(token) {
+      await requestJson(
+        "/api/v1/account-activity/open",
+        { method: "POST", headers: authHeaders(token), redirect: "error" },
+        Schema.Struct({ recorded: Schema.Literal(true) }),
+        8_000,
+      );
+    },
     billingStatus(token) {
       return requestJson(
         "/api/v1/billing/status",
