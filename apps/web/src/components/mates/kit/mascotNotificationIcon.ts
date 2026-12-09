@@ -1,8 +1,8 @@
 // FILE: mascotNotificationIcon.ts
-// Purpose: A mate's notification picture: its mascot (baked body and eyes, in its shape and
-//          colour) on a light tile cut like a macOS app icon, as a PNG data URL, so a system
-//          notification from the mate reads as coming from the mate. One image per shape and
-//          tone, drawn once per window and reused.
+// Purpose: A mate's notification picture: its mascot alone (baked body and eyes, in its shape and
+//          colour), cropped to fill the image, as a PNG data URL, so a system notification from
+//          the mate reads as coming from the mate. One image per shape and tone, drawn once per
+//          window and reused.
 // Layer: SynMate kit
 // Exports: mascotIconSpec, createMascotIconCache, mateNotificationIcon, MascotIconSpec
 
@@ -14,16 +14,14 @@ import { MASCOT_EYES, MATES_TONES, mascotToneKey } from "./mascotTones";
 
 /** Image side in pixels, sharp at the sizes notification centres use. */
 const ICON_PX = 256;
-/** The tile on Apple's app icon grid: 824 of 1024, the margin left for its shadow. */
-const TILE_PX = Math.round((ICON_PX * 824) / 1024);
-/** How much of the tile the mascot's box takes (its image carries its own padding). */
-const MASCOT_SHARE = 0.9;
-/** Superellipse exponent close to the continuous corners of macOS icons. */
-const SQUIRCLE_EXPONENT = 5;
+/** Room left around the figure once it is cropped to fill the image. */
+const ICON_PADDING = 0.02;
+/** Alpha above which a pixel belongs to the figure (its soft edge included). */
+const FIGURE_ALPHA = 8;
 
 export interface MascotIconSpec {
   readonly shape: MateMascotShape;
-  /** The baked body's tone: a palette key, or SynMate's "ink". */
+  /** The baked body's tone: a palette key, or SynMate's "ink"/"paper". */
   readonly tone: string;
   readonly eyes: string;
 }
@@ -31,13 +29,15 @@ export interface MascotIconSpec {
 type MateIconSource = Pick<Mate, "mascot">;
 
 /**
- * What a mate's notification icon draws. SynMate is its grey ink body with pale eyes, as in its
- * chat on the light tile; an unknown shape draws as a circle, like the live mascot.
+ * What a mate's notification icon draws. SynMate is the theme's inverse like on the page (ink on
+ * light, paper on dark), so it reads on the notification; an unknown shape draws as a circle,
+ * like the live mascot.
  */
-export function mascotIconSpec(mate: MateIconSource): MascotIconSpec {
+export function mascotIconSpec(mate: MateIconSource, dark: boolean): MascotIconSpec {
   const shape = mate.mascot.shape in MASCOT_FACES ? mate.mascot.shape : "circle";
   if (shape === "synara") {
-    return { shape, tone: "ink", eyes: MATES_TONES.ink.eyes };
+    const side = dark ? "paper" : "ink";
+    return { shape, tone: side, eyes: MATES_TONES[side].eyes };
   }
   return { shape, tone: mascotToneKey(mate.mascot.color), eyes: MASCOT_EYES };
 }
@@ -60,46 +60,6 @@ export function createMascotIconCache(
     cache.set(key, drawing);
     return drawing;
   };
-}
-
-/** The app icon outline: a superellipse filling the `size` box at `origin`. */
-function traceSquircle(context: CanvasRenderingContext2D, origin: number, size: number): void {
-  const radius = size / 2;
-  const centre = origin + radius;
-  const steps = 128;
-  context.beginPath();
-  for (let step = 0; step < steps; step += 1) {
-    const angle = (step / steps) * Math.PI * 2;
-    const cos = Math.cos(angle);
-    const sin = Math.sin(angle);
-    const x = centre + radius * Math.sign(cos) * Math.abs(cos) ** (2 / SQUIRCLE_EXPONENT);
-    const y = centre + radius * Math.sign(sin) * Math.abs(sin) ** (2 / SQUIRCLE_EXPONENT);
-    if (step === 0) context.moveTo(x, y);
-    else context.lineTo(x, y);
-  }
-  context.closePath();
-}
-
-/** The light tile, shaded and lifted like an app icon. */
-function drawTile(context: CanvasRenderingContext2D): void {
-  const origin = (ICON_PX - TILE_PX) / 2;
-  context.save();
-  traceSquircle(context, origin, TILE_PX);
-  context.shadowColor = "rgba(0, 0, 0, 0.28)";
-  context.shadowBlur = ICON_PX * 0.035;
-  context.shadowOffsetY = ICON_PX * 0.012;
-  const fill = context.createLinearGradient(0, origin, 0, origin + TILE_PX);
-  fill.addColorStop(0, "#ffffff");
-  fill.addColorStop(1, "#e9e8ec");
-  context.fillStyle = fill;
-  context.fill();
-  context.restore();
-  context.save();
-  traceSquircle(context, origin + 0.5, TILE_PX - 1);
-  context.strokeStyle = "rgba(0, 0, 0, 0.08)";
-  context.lineWidth = 1;
-  context.stroke();
-  context.restore();
 }
 
 /** The live mascot's figure (Mascot.tsx's body and face) in the `size` box at `origin`. */
@@ -132,26 +92,79 @@ function drawMascot(
   context.restore();
 }
 
+/** The opaque part of `canvas`: the figure's box, or null when nothing was drawn. */
+function figureBounds(
+  canvas: HTMLCanvasElement,
+): { x: number; y: number; width: number; height: number } | null {
+  const context = canvas.getContext("2d");
+  if (!context) return null;
+  const { data, width, height } = context.getImageData(0, 0, canvas.width, canvas.height);
+  let left = width;
+  let top = height;
+  let right = -1;
+  let bottom = -1;
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      if (data[(y * width + x) * 4 + 3]! <= FIGURE_ALPHA) continue;
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+      top = Math.min(top, y);
+      bottom = Math.max(bottom, y);
+    }
+  }
+  return right < 0 ? null : { x: left, y: top, width: right - left + 1, height: bottom - top + 1 };
+}
+
+function squareCanvas(): HTMLCanvasElement {
+  const canvas = document.createElement("canvas");
+  canvas.width = ICON_PX;
+  canvas.height = ICON_PX;
+  return canvas;
+}
+
 async function renderMascotIcon(spec: MascotIconSpec): Promise<string | null> {
   const url = mascotImageUrl(spec.shape, spec.tone, ICON_PX);
   if (!url || typeof document === "undefined") return null;
   const body = new Image();
   body.src = url;
   await body.decode();
-  const canvas = document.createElement("canvas");
-  canvas.width = ICON_PX;
-  canvas.height = ICON_PX;
-  const context = canvas.getContext("2d");
+  // The figure as the app draws it, then cropped so it fills the picture: a notification shows
+  // it small, and the baked image keeps room around the body for its motion.
+  const figure = squareCanvas();
+  const figureContext = figure.getContext("2d");
+  if (!figureContext) return null;
+  drawMascot(figureContext, body, spec, 0, ICON_PX);
+  const bounds = figureBounds(figure);
+  if (!bounds) return null;
+  const icon = squareCanvas();
+  const context = icon.getContext("2d");
   if (!context) return null;
-  drawTile(context);
-  const mascotPx = TILE_PX * MASCOT_SHARE;
-  drawMascot(context, body, spec, (ICON_PX - mascotPx) / 2, mascotPx);
-  return canvas.toDataURL("image/png");
+  const scale = (ICON_PX * (1 - ICON_PADDING * 2)) / Math.max(bounds.width, bounds.height);
+  const width = bounds.width * scale;
+  const height = bounds.height * scale;
+  context.drawImage(
+    figure,
+    bounds.x,
+    bounds.y,
+    bounds.width,
+    bounds.height,
+    (ICON_PX - width) / 2,
+    (ICON_PX - height) / 2,
+    width,
+    height,
+  );
+  return icon.toDataURL("image/png");
 }
 
 const cachedMascotIcon = createMascotIconCache(renderMascotIcon);
 
+function prefersDark(): boolean {
+  return (
+    typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches
+  );
+}
+
 /** `mate`'s notification picture as a PNG data URL, or null when it cannot be drawn. */
 export function mateNotificationIcon(mate: MateIconSource): Promise<string | null> {
-  return cachedMascotIcon(mascotIconSpec(mate));
+  return cachedMascotIcon(mascotIconSpec(mate, prefersDark()));
 }

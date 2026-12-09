@@ -9,7 +9,7 @@ import { MASCOT_EYES, MATES_TONES } from "./mascotTones";
 
 describe("mascotIconSpec", () => {
   it("draws a mate in its shape and its colour's tone, with pale eyes", () => {
-    expect(mascotIconSpec({ mascot: { shape: "clover", color: "#14a3a3" } })).toEqual({
+    expect(mascotIconSpec({ mascot: { shape: "clover", color: "#14a3a3" } }, false)).toEqual({
       shape: "clover",
       tone: "teal",
       eyes: MASCOT_EYES,
@@ -17,14 +17,22 @@ describe("mascotIconSpec", () => {
   });
 
   it("takes the nearest tone for a colour outside the palette", () => {
-    expect(mascotIconSpec({ mascot: { shape: "circle", color: "#1b7ff0" } }).tone).toBe("blue");
+    expect(mascotIconSpec({ mascot: { shape: "circle", color: "#1b7ff0" } }, true).tone).toBe(
+      "blue",
+    );
   });
 
-  it("draws SynMate in its grey ink body with pale eyes, as in its chat", () => {
-    expect(mascotIconSpec({ mascot: { shape: "synara", color: "#1a80fa" } })).toEqual({
+  it("draws SynMate as the theme's inverse: ink on light, paper on dark", () => {
+    const synmate = { mascot: { shape: "synara", color: "#1a80fa" } } as const;
+    expect(mascotIconSpec(synmate, false)).toEqual({
       shape: "synara",
       tone: "ink",
       eyes: MATES_TONES.ink.eyes,
+    });
+    expect(mascotIconSpec(synmate, true)).toEqual({
+      shape: "synara",
+      tone: "paper",
+      eyes: MATES_TONES.paper.eyes,
     });
   });
 
@@ -32,7 +40,7 @@ describe("mascotIconSpec", () => {
     const mate = { mascot: { shape: "not-a-shape", color: "#e5484d" } } as unknown as Parameters<
       typeof mascotIconSpec
     >[0];
-    expect(mascotIconSpec(mate).shape).toBe("circle");
+    expect(mascotIconSpec(mate, false).shape).toBe("circle");
   });
 });
 
