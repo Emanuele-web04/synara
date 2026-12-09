@@ -1665,16 +1665,23 @@
   overflow-wrap: anywhere;
 }
 
-/* Emoji on a message: dark round badges with a hairline edge, pinned over the bubble's lower
-   corner. A fixed circle (sized in em, so it follows the UI font size): the emoji stays
-   centred and never turns a capsule. */
+/* Emoji on a message: round badges pinned over the bubble's lower corner, filled like the
+   bubble they hang from (its tint over the page, so the badge is opaque where it overlaps)
+   and ringed by a hairline a shade lighter than that fill (darker on a light theme). A fixed
+   circle sized in em, so it follows the UI font size: the emoji stays centred and never turns
+   a capsule. */
 .hb .reactions {
+  --reaction-fill: var(--hb-mate-bubble);
   display: flex;
   gap: 2px;
   margin-top: -8px;
   padding: 0 10px;
   position: relative;
   z-index: 1;
+}
+/* Under the user's bubble: its grey, or the mate's colour (MessageList sets the fill). */
+.hb .reactions--user {
+  --reaction-fill: var(--hb-user-bubble);
 }
 .hb .reaction {
   display: inline-flex;
@@ -1687,22 +1694,26 @@
   box-sizing: border-box;
   border-radius: 50%;
   overflow: hidden;
-  background: var(--background);
-  box-shadow: inset 0 0 0 1px var(--hb-border);
+  background: linear-gradient(var(--reaction-fill), var(--reaction-fill)), var(--background);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 14%, transparent);
   font-size: var(--app-font-size-ui);
   line-height: 1;
   animation: hb-pop 320ms var(--hb-ease-out) both;
 }
-/* The user's own emoji: the same hairline, a shade stronger, and a tap takes it back. */
+/* The user's own emoji: a tap takes it back. */
 .hb .reaction--yours {
-  box-shadow: inset 0 0 0 1px var(--hb-border-strong);
   border: 0;
   color: inherit;
   font-family: inherit;
   cursor: pointer;
 }
 .hb button.reaction--yours:hover {
-  background: var(--hb-card-hover);
+  background:
+    linear-gradient(
+      color-mix(in srgb, var(--foreground) 6%, transparent),
+      color-mix(in srgb, var(--foreground) 6%, transparent)
+    ),
+    linear-gradient(var(--reaction-fill), var(--reaction-fill)), var(--background);
 }
 @keyframes hb-pop {
   from {

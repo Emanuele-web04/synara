@@ -308,24 +308,30 @@ function focusComposer() {
 }
 
 /** Emoji on a message, under its bubble on its own side: the mate's, then the user's own (a
- * stronger edge; a tap takes one back). */
+ * tap takes one back); each badge is filled like that bubble. */
 function Reactions({
   emoji,
   yours,
   mine,
+  fill,
   onTakeBack,
 }: {
   /** The mate's. */
   readonly emoji: readonly string[];
   readonly yours: readonly string[];
   readonly mine: boolean;
+  /** The user's bubble in the mate's colour: the badges take it too. */
+  readonly fill?: string | null;
   readonly onTakeBack: ((emoji: string) => void) | null;
 }) {
   const { t } = useTranslation();
   const theirs = emoji.filter((one) => !yours.includes(one));
   if (theirs.length === 0 && yours.length === 0) return null;
   return (
-    <div className={mine ? "reactions reactions--user" : "reactions"}>
+    <div
+      className={mine ? "reactions reactions--user" : "reactions"}
+      style={fill ? ({ ["--reaction-fill" as string]: fill } as CSSProperties) : undefined}
+    >
       {theirs.map((one, index) => (
         <span key={`${one}:${index}`} className="reaction">
           {one}
@@ -557,6 +563,7 @@ const Row = memo(function Row({
                 emoji={mateReactions ?? NO_EMOJI}
                 yours={yourReactions}
                 mine
+                fill={tint ? bubbleColors(tint).fill : null}
                 onTakeBack={takeBack}
               />
             </div>
