@@ -19,10 +19,17 @@ import urllib.error
 import urllib.request
 
 
+class RefuseRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def wait_for_owned_server(server, output_path, password, timeout=30):
     """Accept only the loopback URL announced by this owned CLI process."""
     deadline = time.monotonic() + timeout
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}), RefuseRedirects()
+    )
     authorization = "Basic " + base64.b64encode(
         f"opencode:{password}".encode()
     ).decode()
@@ -56,6 +63,9 @@ def wait_for_owned_server(server, output_path, password, timeout=30):
                     raise RuntimeError("Native CLI exited during its health check")
                 return match[1]
             except urllib.error.HTTPError as error:
+                error.close()
+                if 300 <= error.code < 400:
+                    raise RuntimeError("Owned native CLI health check redirected") from error
                 if error.code in (401, 403):
                     raise RuntimeError("Owned native CLI rejected its fresh server password") from error
             except OSError:

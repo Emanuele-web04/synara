@@ -20,6 +20,12 @@ const completed = Schema.decodeUnknownSync(ProviderRuntimeEvent)({
   turnId: "turn",
   payload: { state: "completed" },
 });
+const started = Schema.decodeUnknownSync(ProviderRuntimeEvent)({
+  ...base,
+  type: "turn.started",
+  turnId: "turn",
+  payload: {},
+});
 const exited = Schema.decodeUnknownSync(ProviderRuntimeEvent)({
   ...base,
   type: "session.exited",
@@ -74,6 +80,13 @@ it("rejects duplicate terminal outcomes for one generation and turn", () => {
     ]),
   ).not.toThrow();
 });
+it("rejects a terminal outcome before its observed turn start", () => {
+  expect(() => assertTerminalOutcomeConformance([completed, started])).toThrow(
+    "started after its terminal outcome",
+  );
+  expect(() => assertTerminalOutcomeConformance([started, completed])).not.toThrow();
+});
+
 it("rejects a terminal outcome without a turn identity", () => {
   const { turnId: _turnId, ...missingTurn } = completed;
   expect(() => assertTerminalOutcomeConformance([missingTurn])).toThrow("identify their turn");
@@ -85,6 +98,20 @@ it("rejects runtime output after teardown and an unfenced observation", () => {
   expect(() =>
     assertSessionTeardownConformance([completed], ThreadId.makeUnsafe("thread")),
   ).toThrow("exit fence");
+});
+
+it("requires generation identity on the exit fence", () => {
+  const { lifecycleGeneration: _generation, ...unownedExit } = exited;
+  expect(() =>
+    assertSessionTeardownConformance([unownedExit], ThreadId.makeUnsafe("thread")),
+  ).toThrow("identify their lifecycle generation");
+});
+
+it("rejects runtime output without generation identity after the exit fence", () => {
+  const { lifecycleGeneration: _generation, ...unownedCompletion } = completed;
+  expect(() =>
+    assertSessionTeardownConformance([exited, unownedCompletion], ThreadId.makeUnsafe("thread")),
+  ).toThrow("identify their lifecycle generation");
 });
 
 it("allows a replacement generation and still rejects late events from the stopped owner", () => {

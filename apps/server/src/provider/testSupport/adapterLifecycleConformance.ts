@@ -43,7 +43,13 @@ export function assertTerminalOutcomeConformance(
   for (const event of events) {
     if (event.type === "turn.started") {
       assert.ok(event.turnId, "started turns must identify their turn");
-      starts.add(JSON.stringify([event.threadId, event.lifecycleGeneration, event.turnId]));
+      const key = JSON.stringify([event.threadId, event.lifecycleGeneration, event.turnId]);
+      assert.equal(
+        outcomes.has(key),
+        false,
+        `turn ${event.turnId} started after its terminal outcome`,
+      );
+      starts.add(key);
     }
     if (event.type !== "turn.completed" && event.type !== "turn.aborted") continue;
     assert.ok(event.turnId, "terminal outcomes must identify their turn");
@@ -60,9 +66,13 @@ export function assertSessionTeardownConformance(
   events: ReadonlyArray<ProviderRuntimeEvent>,
   threadId: ThreadId,
 ): void {
-  const exitedGenerations = new Set<ProviderRuntimeEvent["lifecycleGeneration"]>();
+  const exitedGenerations = new Set<string>();
   for (const event of events) {
     if (event.threadId !== threadId) continue;
+    assert.ok(
+      event.lifecycleGeneration,
+      "teardown observations must identify their lifecycle generation",
+    );
     assert.equal(
       exitedGenerations.has(event.lifecycleGeneration),
       false,

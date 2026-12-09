@@ -45,7 +45,12 @@ class RunnerControls(unittest.TestCase):
         )
         return result, json.loads(marker.read_text()) if marker.exists() else None
 
-    def owned_cli(self, *, reject_password=False):
+    def owned_cli(self, *, reject_password=False, redirect_to=None, redirect_status=302):
+        success_status = 200 if redirect_to is None else redirect_status
+        redirect_header = (
+            "" if redirect_to is None
+            else f"  if accepted: self.send_header('Location', {redirect_to!r})\n"
+        )
         return (
             "import base64,http.server,os,sys\n"
             "assert sys.argv[-2:] == ['--port','0']\n"
@@ -55,7 +60,9 @@ class RunnerControls(unittest.TestCase):
             "class Handler(http.server.BaseHTTPRequestHandler):\n"
             " def do_GET(self):\n"
             f"  accepted = self.headers.get('Authorization') == expected and not {reject_password!r}\n"
-            "  self.send_response(200 if accepted else 401);self.end_headers()\n"
+            f"  self.send_response({success_status} if accepted else 401)\n"
+            f"{redirect_header}"
+            "  self.end_headers()\n"
             "  self.wfile.write(b'{\"healthy\":true}')\n"
             " def log_message(self,*args): pass\n"
             "server=http.server.HTTPServer(('127.0.0.1',0),Handler)\n"
@@ -102,6 +109,39 @@ class RunnerControls(unittest.TestCase):
         self.assertIsNotNone(marker)
         self.assertTrue(marker["freshPasswordPresent"])
         self.assertRegex(marker["url"], r"^http://127\.0\.0\.1:[0-9]+$")
+
+    @unittest.skipIf(os.name == "nt", "Fixture executables use POSIX shebangs; no Windows claim.")
+    def test_refuses_readiness_redirects_without_contacting_the_destination(self):
+        requests = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                requests.append(self.path)
+                self.send_response(200)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        destination = f"http://127.0.0.1:{server.server_port}/not-the-owned-health-endpoint"
+        try:
+            for status in (301, 302, 303, 307, 308):
+                with self.subTest(status=status), tempfile.TemporaryDirectory() as directory:
+                    result, marker = self.run_fixture(
+                        directory, self.owned_cli(redirect_to=destination, redirect_status=status)
+                    )
+                    self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertIsNone(marker)
+                    self.assertIn("Owned native CLI health check redirected", result.stderr)
+            self.assertEqual(requests, [])
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+            self.assertFalse(thread.is_alive())
 
     @unittest.skipIf(os.name == "nt", "Fixture executables use POSIX shebangs; no Windows claim.")
     def test_preserves_native_test_failure(self):
