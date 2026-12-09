@@ -46,15 +46,15 @@ function fakeMonitor(initial: ProEntitlement) {
     set,
     /** Starts a billing read that lands `next` when the returned function is called. */
     read(next: ProEntitlement): () => void {
-      let finish: () => void = () => undefined;
+      let land: (() => void) | undefined;
       inFlight = new Promise<void>((resolve) => {
-        finish = () => {
+        land = () => {
           inFlight = undefined;
           set(next);
           resolve();
         };
       });
-      return finish;
+      return () => land?.();
     },
   };
 }

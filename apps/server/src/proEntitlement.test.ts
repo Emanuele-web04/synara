@@ -188,7 +188,7 @@ describe("createProEntitlementMonitor", () => {
   it("lets a reader wait for a billing read in flight without starting one", async () => {
     let reads = 0;
     let holdNext = false;
-    let answer: (read: ProBillingRead) => void = () => undefined;
+    let answer: ((read: ProBillingRead) => void) | undefined;
     const { monitor } = await monitorFor({
       stateDir: await tempDir(),
       read: () => {
@@ -212,7 +212,7 @@ describe("createProEntitlementMonitor", () => {
     });
     await new Promise((resolve) => setTimeout(resolve, 5));
     expect(settled).toBe(false);
-    answer({ kind: "status", identity: ALICE, status: status({ access: "none" }) });
+    answer?.({ kind: "status", identity: ALICE, status: status({ access: "none" }) });
     await waiting;
     expect(monitor.current()).toMatchObject({ pro: false });
   });
