@@ -26,6 +26,12 @@ import {
   SavedInboxRecapIdInput,
 } from "./inboxRecaps";
 import { RemoteAgentCall } from "./remoteAgentGateway";
+import {
+  RemoteThreadHandoffInput,
+  RemoteThreadHandoffReceiveInput,
+  RemoteThreadHandoffSource,
+  RemoteThreadHandoffWorkspaceInput,
+} from "./remoteThreadHandoff";
 import { RemoteAccessInput } from "./remotePairing";
 import { Schema, Struct } from "effect";
 import { ServerDesktopUpdateInput } from "./desktopUpdate";
@@ -78,6 +84,7 @@ import {
   AutomationUpdateInput,
 } from "./automation";
 import { TodoCreateInput, TodoDeleteInput, TodoStreamEvent, TodoUpdateInput } from "./todo";
+import { SecretRequestAnswerStruct } from "./secretRequest";
 import {
   ProjectAgentConfigureInput,
   ProjectAgentLinkProjectInput,
@@ -316,6 +323,10 @@ export type HostsEnrollmentResult = typeof HostsEnrollmentResult.Type;
 
 export const WS_METHODS = {
   agentGatewayCall: "agentGateway.call",
+  remoteThreadHandoff: "orchestration.remoteThreadHandoff",
+  remoteThreadHandoffExport: "orchestration.remoteThreadHandoffExport",
+  remoteThreadHandoffReceive: "orchestration.remoteThreadHandoffReceive",
+  remoteThreadHandoffWorkspace: "orchestration.remoteThreadHandoffWorkspace",
   // Project registry methods
   projectsDiscoverScripts: "projects.discoverScripts",
   projectsListDirectories: "projects.listDirectories",
@@ -546,6 +557,9 @@ export const WS_METHODS = {
   todoUpdate: "todo.update",
   todoDelete: "todo.delete",
   subscribeTodoEvents: "todo.subscribe",
+
+  // Agent secret requests (the value never enters thread history)
+  secretRequestAnswer: "secretRequest.answer",
   projectAgentGetOverview: "projectAgent.getOverview",
   projectAgentListSummaries: "projectAgent.listSummaries",
   projectAgentConfigure: "projectAgent.configure",
@@ -858,6 +872,10 @@ const WebSocketRequestBody = Schema.Union([
   tagRequestBody(WS_METHODS.accountOpenVerificationUrl, AccountOpenVerificationUrlInput),
 
   tagRequestBody(WS_METHODS.agentGatewayCall, RemoteAgentCall),
+  tagRequestBody(WS_METHODS.remoteThreadHandoff, RemoteThreadHandoffInput),
+  tagRequestBody(WS_METHODS.remoteThreadHandoffExport, RemoteThreadHandoffSource),
+  tagRequestBody(WS_METHODS.remoteThreadHandoffReceive, RemoteThreadHandoffReceiveInput),
+  tagRequestBody(WS_METHODS.remoteThreadHandoffWorkspace, RemoteThreadHandoffWorkspaceInput),
 
   // Hosts
   tagRequestBody(WS_METHODS.hostsList, Schema.Struct({})),
@@ -921,6 +939,7 @@ const WebSocketRequestBody = Schema.Union([
   tagRequestBody(WS_METHODS.todoUpdate, TodoUpdateInput),
   tagRequestBody(WS_METHODS.todoDelete, TodoDeleteInput),
   tagRequestBody(WS_METHODS.subscribeTodoEvents, Schema.Struct({})),
+  tagRequestBody(WS_METHODS.secretRequestAnswer, SecretRequestAnswerStruct).pipe(Schema.redact),
   tagRequestBody(WS_METHODS.projectAgentGetOverview, ProjectAgentGetOverviewInput),
   tagRequestBody(WS_METHODS.projectAgentListSummaries, ProjectAgentListSummariesInput),
   tagRequestBody(WS_METHODS.projectAgentConfigure, ProjectAgentConfigureInput),

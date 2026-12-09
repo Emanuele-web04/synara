@@ -289,7 +289,13 @@ export default defineConfig({
     plugins: () => [pruneUnusedShikiThemesPlugin()],
   },
   optimizeDeps: {
-    include: ["@pierre/diffs", "@pierre/diffs/react", "@pierre/diffs/worker/worker.js"],
+    include: [
+      "@pierre/diffs",
+      "@pierre/diffs/react",
+      "@pierre/diffs/worker/worker.js",
+      "shiki/core",
+      "shiki/engine/javascript",
+    ],
   },
   define: {
     // In dev mode, tell the web app where the WebSocket server lives

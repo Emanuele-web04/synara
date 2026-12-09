@@ -185,6 +185,8 @@ import {
   getChatTranscriptTextStyle,
   getChatTranscriptUserMessageLineHeightPx,
   getChatTranscriptUserMessageTextStyle,
+  USER_MESSAGE_BUBBLE_BACKGROUND_CLASS_NAME,
+  USER_MESSAGE_BUBBLE_MULTILINE_RADIUS_CLASS_NAME,
   USER_MESSAGE_BUBBLE_RADIUS_CLASS_NAME,
   USER_MESSAGE_BUBBLE_SHELL_CHROME_CLASS_NAME,
   USER_INPUT_EXCHANGE_BUBBLE_CLASS_NAME,
@@ -204,7 +206,9 @@ import { getAppTypographyScale } from "../../lib/appTypography";
 import {
   USER_MESSAGE_COLLAPSED_FADE_LINES,
   USER_MESSAGE_COLLAPSED_MAX_LINES,
+  isMultiLineUserMessageHeight,
   userMessageLikelyOverflows,
+  userMessageLikelySingleLine,
 } from "./userMessageCollapse";
 import { observeUserMessageOverflow } from "./userMessageOverflowObserver";
 import {
@@ -898,6 +902,20 @@ export const MessagesTimeline = memo(function MessagesTimeline({
 
   const presentedWorktreeSetup = useWorktreeSetupPresentation(worktreeSetup);
   const conversationOnly = conversationOnlyProp === true;
+  // Both maps are rebuilt from every streamed flush; keeping them identity-stable
+  // while their contents match keeps `renderRowContent` (and so `extraData`) stable,
+  // and passing `inlineVisualOwners` into `deriveMessagesTimelineRows` avoids a
+  // second pass over `timelineEntries`.
+  const derivedInlineVisualsById = useMemo(
+    () => collectInlineVisuals(timelineEntries),
+    [timelineEntries],
+  );
+  const inlineVisualsById = useStableValue(derivedInlineVisualsById, mapsEqual);
+  const derivedInlineVisualOwners = useMemo(
+    () => collectInlineVisualEmbedOwners(timelineEntries),
+    [timelineEntries],
+  );
+  const inlineVisualOwners = useStableValue(derivedInlineVisualOwners, mapsEqual);
   const rawRows = useMemo(
     () =>
       deriveMessagesTimelineRows({
@@ -913,6 +931,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         revertTurnCountByUserMessageId,
         ...(turnTimingByTurnId ? { turnTimingByTurnId } : {}),
         conversationOnly,
+        embeddedVisualOwners: inlineVisualOwners,
       }),
     [
       timelineEntries,
@@ -926,6 +945,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       revertTurnCountByUserMessageId,
       turnTimingByTurnId,
       conversationOnly,
+      inlineVisualOwners,
     ],
   );
   const rows = useStableRows(rawRows);
@@ -1452,18 +1472,6 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     () => ({ cwd: markdownCwd, onSendChoice: onSendVisualChoice }),
     [markdownCwd, onSendVisualChoice],
   );
-  // Both maps are rebuilt from every streamed flush; keeping them identity-stable
-  // while their contents match keeps `renderRowContent` (and so `extraData`) stable.
-  const derivedInlineVisualsById = useMemo(
-    () => collectInlineVisuals(timelineEntries),
-    [timelineEntries],
-  );
-  const inlineVisualsById = useStableValue(derivedInlineVisualsById, mapsEqual);
-  const derivedInlineVisualOwners = useMemo(
-    () => collectInlineVisualEmbedOwners(timelineEntries),
-    [timelineEntries],
-  );
-  const inlineVisualOwners = useStableValue(derivedInlineVisualOwners, mapsEqual);
   // Replies place visuals in their text with an embed fence; the markdown asks
   // for the visual by id and draws it right there, as part of the answer.
   const renderInlineVisual = useCallback(
@@ -2252,37 +2260,34 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                       }
                     />
                   ) : showUserText ? (
-                    <div
-                      className={cn(
-                        "w-max max-w-full min-w-0 self-end bg-[var(--app-user-message-background)]",
-                        USER_MESSAGE_BUBBLE_RADIUS_CLASS_NAME,
+                    <UserMessageCollapsibleText
+                      bubbleClassName={cn(
+                        "w-max max-w-full min-w-0 self-end",
+                        USER_MESSAGE_BUBBLE_BACKGROUND_CLASS_NAME,
                         userMessageBubbleBorderClass,
                         USER_MESSAGE_BUBBLE_SHELL_CHROME_CLASS_NAME,
                       )}
-                      data-chat-find-document-id={row.message.id}
+                      findDocumentId={row.message.id}
+                      text={userMessageText}
+                      expanded={userMessageExpanded}
+                      chatFontSizePx={normalizedChatFontSizePx}
+                      onToggle={() => {
+                        setExpandedUserMessagesById((previous) => ({
+                          ...previous,
+                          [row.message.id]: !(previous[row.message.id] ?? false),
+                        }));
+                      }}
                     >
-                      <UserMessageCollapsibleText
+                      <UserMessageBody
                         text={userMessageText}
-                        expanded={userMessageExpanded}
-                        chatFontSizePx={normalizedChatFontSizePx}
-                        onToggle={() => {
-                          setExpandedUserMessagesById((previous) => ({
-                            ...previous,
-                            [row.message.id]: !(previous[row.message.id] ?? false),
-                          }));
-                        }}
-                      >
-                        <UserMessageBody
-                          text={userMessageText}
-                          mentionReferences={row.message.mentions ?? []}
-                          terminalContexts={terminalContexts}
-                          chatTypographyStyle={userMessageTypographyStyle}
-                          resolvedTheme={resolvedTheme}
-                          markdownCwd={markdownCwd}
-                          {...threadFindMarkdownProps(findHighlight, row.message.id)}
-                        />
-                      </UserMessageCollapsibleText>
-                    </div>
+                        mentionReferences={row.message.mentions ?? []}
+                        terminalContexts={terminalContexts}
+                        chatTypographyStyle={userMessageTypographyStyle}
+                        resolvedTheme={resolvedTheme}
+                        markdownCwd={markdownCwd}
+                        {...threadFindMarkdownProps(findHighlight, row.message.id)}
+                      />
+                    </UserMessageCollapsibleText>
                   ) : null}
                   {!isEditingThisMessage && (
                     <div
@@ -3168,6 +3173,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                 <LiveToolCallLine
                   entry={liveToolCallDisplay.entry}
                   failed={liveToolCallDisplay.tone === "failed"}
+                  threadId={threadId}
                 />
               ) : (
                 <>
@@ -3838,6 +3844,8 @@ const UserImageAttachmentThumbnail = memo(function UserImageAttachmentThumbnail(
   resolvedTheme: "light" | "dark";
 }) {
   const { t } = useTranslation();
+  // The tile shows the small copy; the expanded preview keeps the original.
+  const tileUrl = props.image.thumbnailUrl ?? props.image.previewUrl;
 
   const {
     ref: imageRef,
@@ -3845,7 +3853,7 @@ const UserImageAttachmentThumbnail = memo(function UserImageAttachmentThumbnail(
     error: imageError,
     onLoad: onImageLoad,
     onError: onImageError,
-  } = useExecutionImageSource(props.image.previewUrl);
+  } = useExecutionImageSource(tileUrl);
   return (
     <button
       type="button"
@@ -3858,7 +3866,7 @@ const UserImageAttachmentThumbnail = memo(function UserImageAttachmentThumbnail(
         props.onImageExpand(preview);
       }}
     >
-      {props.image.previewUrl && !imageError ? (
+      {tileUrl && !imageError ? (
         <img
           ref={imageRef}
           src={imageSrc}
@@ -4065,8 +4073,9 @@ const UserMessageEditForm = memo(function UserMessageEditForm(props: {
   return (
     <form
       className={cn(
-        "w-full bg-[var(--app-user-message-background)]",
-        USER_MESSAGE_BUBBLE_RADIUS_CLASS_NAME,
+        "w-full",
+        USER_MESSAGE_BUBBLE_BACKGROUND_CLASS_NAME,
+        USER_MESSAGE_BUBBLE_MULTILINE_RADIUS_CLASS_NAME,
         props.borderClassName,
         USER_MESSAGE_BUBBLE_SHELL_CHROME_CLASS_NAME,
       )}
@@ -4114,9 +4123,13 @@ const UserMessageEditForm = memo(function UserMessageEditForm(props: {
   );
 });
 
-// Show more/less for long user messages: a visual max-height clamp (with a fade
-// mask) around the fully rendered message instead of the old character slice.
+// The user message bubble, with show more/less for long messages: a visual max-height
+// clamp (with a fade mask) around the fully rendered message instead of the old
+// character slice. The same measurement picks the bubble shape: a capsule while the
+// message fits on one line, softer squircle corners once it wraps.
 const UserMessageCollapsibleText = memo(function UserMessageCollapsibleText(props: {
+  bubbleClassName: string;
+  findDocumentId: string;
   text: string;
   expanded: boolean;
   chatFontSizePx: number;
@@ -4128,6 +4141,7 @@ const UserMessageCollapsibleText = memo(function UserMessageCollapsibleText(prop
   const contentRef = useRef<HTMLDivElement>(null);
   const contentId = useId();
   const [overflowing, setOverflowing] = useState(() => userMessageLikelyOverflows(props.text));
+  const [multiLine, setMultiLine] = useState(() => !userMessageLikelySingleLine(props.text));
   const collapsed = !props.expanded;
 
   const lineHeightPx = getChatTranscriptUserMessageLineHeightPx(props.chatFontSizePx);
@@ -4138,16 +4152,28 @@ const UserMessageCollapsibleText = memo(function UserMessageCollapsibleText(prop
   // Observe the natural content inside the clamp. ResizeObserver reports its
   // height after layout, including wrapping/font changes, so mounting recycled
   // transcript rows never forces layout with scrollHeight/clientHeight reads.
+  // It keeps observing while expanded so the bubble shape follows wrapping changes.
   useEffect(() => {
     const element = contentRef.current;
-    if (!element || !collapsed) return;
+    if (!element) return;
     return observeUserMessageOverflow(element, (contentHeight) => {
-      setOverflowing(contentHeight - clampHeightPx > 1);
+      setMultiLine(isMultiLineUserMessageHeight(contentHeight, lineHeightPx));
+      if (collapsed) {
+        setOverflowing(contentHeight - clampHeightPx > 1);
+      }
     });
-  }, [collapsed, clampHeightPx, props.text]);
+  }, [collapsed, clampHeightPx, lineHeightPx, props.text]);
 
   return (
-    <>
+    <div
+      className={cn(
+        props.bubbleClassName,
+        multiLine || clamped || props.expanded
+          ? USER_MESSAGE_BUBBLE_MULTILINE_RADIUS_CLASS_NAME
+          : USER_MESSAGE_BUBBLE_RADIUS_CLASS_NAME,
+      )}
+      data-chat-find-document-id={props.findDocumentId}
+    >
       <div
         id={contentId}
         data-user-message-clamp={clamped ? "true" : "false"}
@@ -4182,7 +4208,7 @@ const UserMessageCollapsibleText = memo(function UserMessageCollapsibleText(prop
           {props.expanded ? t("workspace:timeline_showLess") : t("workspace:timeline_showMore")}
         </button>
       )}
-    </>
+    </div>
   );
 });
 

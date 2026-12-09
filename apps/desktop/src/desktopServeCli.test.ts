@@ -262,10 +262,12 @@ describe("buildDesktopServeEnv", () => {
       desktopBundleId: "com.emanueledipietro.synara",
       isPackaged: false,
       accountUrl: "https://account.example.test",
+      accountIssuer: "https://issuer.example.test/api/v1",
       shellEnvironmentHydrated: true,
     });
 
     expect(env.SYNARA_ACCOUNT_URL).toBe("https://account.example.test");
+    expect(env.SYNARA_ACCOUNT_ISSUER).toBe("https://issuer.example.test/api/v1");
     expect(env.SYNARA_REMOTE_CONNECTIONS).toBe("0");
     expect(env[SHELL_ENVIRONMENT_HYDRATED_ENV_NAME]).toBe("1");
   });
@@ -288,6 +290,33 @@ describe("buildDesktopServeEnv", () => {
     expect(env.SYNARA_ACCOUNT_URL).toBe("https://custom-account.example.test");
     expect(env.SYNARA_REMOTE_CONNECTIONS).toBe("0");
     expect(env[SHELL_ENVIRONMENT_HYDRATED_ENV_NAME]).toBeUndefined();
+  });
+
+  it("keeps each account issuer paired with the account URL that supplied it", () => {
+    const custom = buildDesktopServeEnv({
+      baseEnv: {
+        SYNARA_ACCOUNT_URL: "https://custom-account.example.test",
+        SYNARA_ACCOUNT_ISSUER: "https://custom-issuer.example.test/api/v1",
+      },
+      backendEntry: "/repo/apps/server/dist/index.mjs",
+      homeDir: "/home/alice/.synara",
+      desktopBundleId: "com.emanueledipietro.synara",
+      isPackaged: false,
+      accountUrl: "https://stable-account.example.test",
+      accountIssuer: "https://stable-issuer.example.test/api/v1",
+    });
+    expect(custom.SYNARA_ACCOUNT_URL).toBe("https://custom-account.example.test");
+    expect(custom.SYNARA_ACCOUNT_ISSUER).toBe("https://custom-issuer.example.test/api/v1");
+
+    const strayIssuer = buildDesktopServeEnv({
+      baseEnv: { SYNARA_ACCOUNT_ISSUER: "https://unrelated-issuer.example.test/api/v1" },
+      backendEntry: "/repo/apps/server/dist/index.mjs",
+      homeDir: "/home/alice/.synara",
+      desktopBundleId: "com.emanueledipietro.synara",
+      isPackaged: false,
+    });
+    expect(strayIssuer.SYNARA_ACCOUNT_URL).toBeUndefined();
+    expect(strayIssuer.SYNARA_ACCOUNT_ISSUER).toBe("");
   });
 
   it("preserves an explicit remote-connections environment choice", () => {

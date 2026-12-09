@@ -16,7 +16,11 @@ import {
   type QueuedSteerGate,
   resolveQueuedSteerGateTransition,
 } from "../components/ChatView.logic";
-import { useComposerDraftStore, type QueuedComposerTurn } from "../composerDraftStore";
+import {
+  queuedComposerTurnHasPendingImages,
+  useComposerDraftStore,
+  type QueuedComposerTurn,
+} from "../composerDraftStore";
 import { derivePendingApprovals, derivePendingUserInputs, derivePhase } from "../session-logic";
 import { useStore, type AppState } from "../store";
 import { getThreadFromState } from "../threadDerivation";
@@ -673,7 +677,8 @@ function runQueuedComposerDrainPass(): void {
     }
     const draft = useComposerDraftStore.getState().draftsByThreadId[threadId];
     const nextQueuedTurn = draft?.queuedTurns[0];
-    if (!nextQueuedTurn) {
+    // A restored turn waits for its images; their arrival changes the queue and requests a pass.
+    if (!nextQueuedTurn || queuedComposerTurnHasPendingImages(nextQueuedTurn)) {
       continue;
     }
     const retryDelay = getQueuedComposerAutoDispatchRetryDelay(threadId, nextQueuedTurn.id);

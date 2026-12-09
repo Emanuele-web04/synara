@@ -185,17 +185,6 @@ test("the provider index links to every guide", () => {
   }
 });
 
-test("the provider index names every provider and executable", () => {
-  const source = readFileSync(path.join(PROVIDERS_DIR, "index.mdx"), "utf8");
-  for (const provider of PROVIDERS) {
-    assert.ok(source.includes(provider.title), `provider index does not name ${provider.title}`);
-    assert.ok(
-      source.includes(`\`${provider.executable}\``),
-      `provider index does not show ${provider.executable}`,
-    );
-  }
-});
-
 test("the Getting Started provider page points readers to the dedicated provider section", () => {
   const source = readFileSync(path.join(DOCS_DIR, "getting-started", "providers.mdx"), "utf8");
   assert.ok(

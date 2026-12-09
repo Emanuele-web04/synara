@@ -158,6 +158,7 @@ import {
   type ThreadTitleGenerationInput,
 } from "../../git/Services/TextGeneration.ts";
 import { TextGenerationError } from "../../git/Errors.ts";
+import { isStandaloneGreeting } from "../../git/textGenerationShared.ts";
 import { resolveTextGenerationInputForSelection } from "../../git/textGenerationSelection.ts";
 import {
   ProviderService,
@@ -4181,6 +4182,18 @@ const make = Effect.gen(function* () {
         ? buildHandoffBootstrapText(thread, handoffBootstrapAvailableChars)
         : null;
     if (
+      shouldBootstrapHandoff &&
+      thread.handoff?.sourceEnvironmentId !== undefined &&
+      !handoffBootstrapText
+    ) {
+      return yield* new ProviderAdapterValidationError({
+        provider: selectedProvider as ProviderKind,
+        operation: "thread.turn.start",
+        issue:
+          "Shorten the message to leave room for the conversation handed off from the other computer.",
+      });
+    }
+    if (
       providerPromptOverheadChars > 0 &&
       withProviderThreadStatePrompts({
         interactionMode: input.interactionMode,
@@ -5362,7 +5375,8 @@ const make = Effect.gen(function* () {
     });
     const { threadTitleMaxWords } = yield* serverSettings.getSettings;
     const fallbackTitle = buildPromptThreadTitleFallback(titleSeed, threadTitleMaxWords);
-    if (!textGenerationInput) {
+    const hasAttachments = (input.attachments?.length ?? 0) > 0;
+    if (!textGenerationInput || (!hasAttachments && isStandaloneGreeting(titleSeed))) {
       if (fallbackTitle !== currentTitle) {
         yield* orchestrationEngine
           .dispatch({

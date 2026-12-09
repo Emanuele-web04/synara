@@ -3,8 +3,15 @@ import type { RefObject } from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { collapseExpandedComposerCursor, detectComposerTrigger } from "../../composer-logic";
 import { resolveComputerControlMode } from "../../computerControlMode";
-import { type QueuedComposerTurn, useComposerDraftStore } from "../../composerDraftStore";
-import { cloneComposerImageAttachment } from "../../lib/composerSend";
+import {
+  type QueuedComposerTurn,
+  queuedComposerTurnHasPendingImages,
+  useComposerDraftStore,
+} from "../../composerDraftStore";
+import {
+  cloneComposerImageAttachment,
+  SAVED_COMPOSER_IMAGE_RESTORE_ERROR,
+} from "../../lib/composerSend";
 import {
   armQueuedComposerSteerGate,
   canResumeClosedQueuedComposerSession,
@@ -31,6 +38,7 @@ import {
   retargetQueuedTurnToThreadProvider,
   type QueuedSteerGate,
 } from "../ChatView.logic";
+import { toastManager } from "../ui/toast";
 import { useChatComposerDraft } from "./useChatComposerDraft";
 import type { useChatLocalDispatch } from "./useChatLocalDispatch";
 import { useChatPendingInteractions } from "./useChatPendingInteractions";
@@ -366,7 +374,11 @@ export function useChatQueuedTurns({
       const queuedTurnForSend = useComposerDraftStore
         .getState()
         .draftsByThreadId[threadId]?.queuedTurns.find((entry) => entry.id === queuedTurn.id);
-      if (!queuedTurnForSend || !tryBeginQueuedComposerAutoDispatch(threadId)) {
+      if (
+        !queuedTurnForSend ||
+        queuedComposerTurnHasPendingImages(queuedTurnForSend) ||
+        !tryBeginQueuedComposerAutoDispatch(threadId)
+      ) {
         return;
       }
       await runLockedQueuedComposerAutoDispatch({
@@ -399,10 +411,26 @@ export function useChatQueuedTurns({
 
   const onEditQueuedComposerTurn = useCallback(
     (queuedTurn: QueuedComposerTurn) => {
-      removeQueuedComposerTurn(queuedTurn.id);
-      restoreQueuedTurnToComposer(queuedTurn);
+      const current = useComposerDraftStore
+        .getState()
+        .draftsByThreadId[threadId]?.queuedTurns.find((entry) => entry.id === queuedTurn.id);
+      if (!current || !activeThread) return;
+      if (current.kind === "chat" && current.pendingBlobImages?.length) {
+        // An explicit edit can recover the prompt and surviving images after loss is confirmed.
+        if (
+          current.pendingBlobImages.some(
+            (image) => !image.blobKey || !current.missingBlobImageKeys?.includes(image.blobKey),
+          )
+        ) {
+          toastManager.add({ type: "warning", title: SAVED_COMPOSER_IMAGE_RESTORE_ERROR });
+          return;
+        }
+        toastManager.add({ type: "warning", title: SAVED_COMPOSER_IMAGE_RESTORE_ERROR });
+      }
+      removeQueuedComposerTurn(current.id);
+      restoreQueuedTurnToComposer(current);
     },
-    [removeQueuedComposerTurn, restoreQueuedTurnToComposer],
+    [activeThread, removeQueuedComposerTurn, restoreQueuedTurnToComposer, threadId],
   );
 
   const onResumeQueuedComposerTurns = useCallback(() => {
@@ -524,7 +552,8 @@ export function useChatQueuedTurns({
       return () => window.clearTimeout(timer);
     }
     const nextQueuedTurn = queuedComposerTurns[0];
-    if (!nextQueuedTurn) {
+    // A restored turn waits for its images; their arrival changes the queue and re-runs this.
+    if (!nextQueuedTurn || queuedComposerTurnHasPendingImages(nextQueuedTurn)) {
       return;
     }
     const retryDelay = getQueuedComposerAutoDispatchRetryDelay(threadId, nextQueuedTurn.id);

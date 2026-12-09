@@ -381,6 +381,34 @@ const backgroundNotice = (id: string, tasks: Array<[string, string]>, at: string
   });
 
 describe("deriveWorkLogEntries", () => {
+  it("keeps mixed-case provider activity IDs in the established order when timestamps tie", () => {
+    const upperId = "provider-tool-summary:claudeAgent:thread-1:turn-1:toolu_B000";
+    const lowerId = "provider-tool-summary:claudeAgent:thread-1:turn-1:toolu_a000";
+    const createdAt = "2026-02-23T00:00:00.000Z";
+    const rows = [
+      makeActivity({
+        id: upperId,
+        createdAt,
+        kind: "tool.summary",
+        tone: "info",
+        summary: "Tool summary",
+        payload: { detail: "Read the configuration" },
+        sequence: 42,
+      }),
+      makeActivity({
+        id: lowerId,
+        createdAt,
+        kind: "tool.summary",
+        tone: "info",
+        summary: "Tool summary",
+        payload: { detail: "Checked the build" },
+        sequence: 42,
+      }),
+    ];
+
+    expect(deriveWorkLogEntries(rows, undefined).map(({ id }) => id)).toEqual([lowerId, upperId]);
+  });
+
   it("keeps a rejected child message visible after the child turn completes", () => {
     const activity = makeActivity({
       id: "child-message-not-delivered",
@@ -2299,6 +2327,38 @@ describe("deriveWorkLogEntries", () => {
     expect(entries.find((entry) => entry.id === "connector")?.connectorProposalId).toBe(
       "proposal-1",
     );
+  });
+
+  it("renders a secret request as a card and applies its resolution", () => {
+    const requested = makeActivity({
+      id: "secret-open",
+      turnId: "turn-1",
+      kind: "secret.requested",
+      tone: "info",
+      summary: "Asking for a secret: sudo password",
+      payload: { requestId: "secret:1", label: "sudo password", reason: "Install a package." },
+    });
+    const pending = deriveWorkLogEntries([requested], TurnId.makeUnsafe("turn-1"));
+    expect(pending.map((entry) => entry.secretRequest)).toEqual([
+      { requestId: "secret:1", label: "sudo password", reason: "Install a package." },
+    ]);
+
+    const resolved = deriveWorkLogEntries(
+      [
+        requested,
+        makeActivity({
+          id: "secret-closed",
+          turnId: "turn-1",
+          kind: "secret.resolved",
+          tone: "info",
+          summary: "Secret request saved",
+          payload: { requestId: "secret:1", status: "saved" },
+        }),
+      ],
+      TurnId.makeUnsafe("turn-1"),
+    );
+    expect(resolved).toHaveLength(1);
+    expect(resolved[0]?.secretRequest?.status).toBe("saved");
   });
 
   it("exposes a provider-independent Synara thread creation recap", () => {

@@ -493,6 +493,7 @@ import { useChatProviderStatus } from "./chat/useChatProviderStatus";
 import { useChatQueuedTurns } from "./chat/useChatQueuedTurns";
 import { useChatRuntimeModes } from "./chat/useChatRuntimeModes";
 import { useLiveThreadModelSelection } from "./chat/useLiveThreadModelSelection";
+import { useDraftProviderPrewarm } from "../hooks/useDraftProviderPrewarm";
 import { useChatTerminalController } from "./chat/useChatTerminalController";
 import { useChatTimelineMessages } from "./chat/useChatTimelineMessages";
 import { useChatTranscriptScroll } from "./chat/useChatTranscriptScroll";
@@ -1563,6 +1564,18 @@ export default function ChatView({
     threadId,
     serverModelSelection: serverThread?.modelSelection,
     composerModelSelection: selectedModelSelection,
+  });
+  useDraftProviderPrewarm({
+    threadId,
+    enabled:
+      isLocalDraftThread &&
+      (resolvedThreadEnvMode ?? "local") === "local" &&
+      resolvedThreadWorktreePath === null &&
+      resolvedThreadWorkingDirectory === null,
+    projectId: activeProject?.id,
+    modelSelection: selectedModelSelection,
+    runtimeMode,
+    prompt,
   });
   const selectedProviderInstances = useMemo(
     () => providerInstances.filter((instance) => instance.provider === selectedProvider),
@@ -3069,7 +3082,7 @@ export default function ChatView({
     onError: setComposerImagePreparationError,
   });
 
-  const focusComposer = useCallback(() => {
+  const resolveComposerFocusTarget = useCallback(() => {
     // A newly focused workspace can still have a deferred composer focus request.
     // Once the user opens a picker/dialog, that interaction owns focus instead.
     const focused = document.activeElement;
@@ -3077,8 +3090,7 @@ export default function ChatView({
       focused instanceof HTMLElement &&
       focused.closest('[role="menu"], [role="listbox"], [role="dialog"], [aria-expanded="true"]')
     ) {
-      pendingComposerFocusRef.current = false;
-      return;
+      return "owned-elsewhere" as const;
     }
     // A disabled editor (dispatch connecting, pending approval) cannot
     // take focus either. Never ask the renderer to focus while another app owns
@@ -3092,12 +3104,23 @@ export default function ChatView({
         editorDisabled: isComposerEditorDisabled,
       })
     ) {
+      return null;
+    }
+    return editor;
+  }, [composerEditorRef, isComposerEditorDisabled]);
+  const focusComposer = useCallback(() => {
+    const target = resolveComposerFocusTarget();
+    if (target === "owned-elsewhere") {
+      pendingComposerFocusRef.current = false;
+      return;
+    }
+    if (!target) {
       pendingComposerFocusRef.current = true;
       return;
     }
     pendingComposerFocusRef.current = false;
-    editor.focusAtEnd();
-  }, [composerEditorRef, pendingComposerFocusRef, isComposerEditorDisabled]);
+    target.focusAtEnd();
+  }, [pendingComposerFocusRef, resolveComposerFocusTarget]);
   const toggleComposerFocus = useCallback(() => {
     const editor = composerEditorRef.current;
     if (editor?.isFocused()) {
@@ -3864,15 +3887,26 @@ export default function ChatView({
     return () => window.clearTimeout(settle);
   }, [setIsRevertingCheckpoint, activeThread?.id]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!activeThread?.id || terminalState.terminalOpen || isInactiveSplitPane) return;
+    // Claim focus in the commit that activates the thread: text typed right behind the
+    // shortcut is queued behind this commit and would land on <body> until the next frame.
+    // The claim reports no change, so the draft store is not written while the route swaps.
+    const target = resolveComposerFocusTarget();
+    if (target && target !== "owned-elsewhere") target.claimFocusAtEnd();
     const frame = window.requestAnimationFrame(() => {
       focusComposer();
     });
     return () => {
       window.cancelAnimationFrame(frame);
     };
-  }, [activeThread?.id, focusComposer, isInactiveSplitPane, terminalState.terminalOpen]);
+  }, [
+    activeThread?.id,
+    focusComposer,
+    isInactiveSplitPane,
+    resolveComposerFocusTarget,
+    terminalState.terminalOpen,
+  ]);
 
   useLayoutEffect(() => {
     // ChatView stays mounted across thread switches, so clear thread-local overlays before paint.
@@ -6830,7 +6864,8 @@ export default function ChatView({
                     composerPastedTexts.length > 0 ||
                     composerPullRequestContexts.length > 0 ||
                     composerFiles.length > 0 ||
-                    composerImages.length > 0) && (
+                    composerImages.length > 0 ||
+                    durablyPersistedComposerImageIds.length > 0) && (
                     <ComposerReferenceAttachments
                       leadingAttachment={
                         canvasSelectionCard ? (
@@ -6844,6 +6879,7 @@ export default function ChatView({
                       pullRequestContexts={composerPullRequestContexts}
                       files={composerFiles}
                       images={composerImages}
+                      persistedImages={durablyPersistedComposerImageIds}
                       nonPersistedImageIdSet={nonPersistedComposerImageIdSet}
                       onExpandImage={setExpandedImage}
                       onRemoveAssistantSelections={clearComposerAssistantSelectionsFromDraft}

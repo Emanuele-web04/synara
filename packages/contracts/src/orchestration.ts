@@ -42,6 +42,7 @@ import {
   ApprovalRequestId,
   CheckpointRef,
   CommandId,
+  EnvironmentId,
   EventId,
   IsoDateTime,
   MessageId,
@@ -575,12 +576,16 @@ export const OrchestrationMessageSource = Schema.Literals([
 export type OrchestrationMessageSource = typeof OrchestrationMessageSource.Type;
 
 export const PROVIDER_SEND_TURN_MAX_INPUT_CHARS = 120_000;
-export const PROVIDER_SEND_TURN_MAX_ATTACHMENTS = 8;
+export const PROVIDER_SEND_TURN_MAX_ATTACHMENTS = 20;
 export const PROVIDER_SEND_TURN_MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 // Raw local images may exceed the provider-safe payload limit when they can be
 // normalized on-device before upload (for example Retina PNG screenshots).
 export const PROVIDER_SEND_TURN_MAX_IMAGE_IMPORT_BYTES = 32 * 1024 * 1024;
 export const PROVIDER_SEND_TURN_MAX_FILE_BYTES = 25 * 1024 * 1024;
+// A downscaled copy of a sent image that clients show in the transcript instead
+// of downloading the original. It is optional: hosts serve the original when no
+// thumbnail was stored.
+export const ATTACHMENT_THUMBNAIL_MAX_BYTES = 256 * 1024;
 export const MAX_PINNED_PROJECTS = 3;
 const CHAT_ATTACHMENT_ID_MAX_CHARS = 128;
 export const CHAT_ASSISTANT_SELECTION_TEXT_MAX_CHARS = 4_000;
@@ -825,6 +830,7 @@ export type OrchestrationMessage = typeof OrchestrationMessage.Type;
 
 export const ThreadHandoff = Schema.Struct({
   sourceThreadId: ThreadId,
+  sourceEnvironmentId: Schema.optional(EnvironmentId),
   // Handoff metadata is durable: a removed source provider must not make the
   // whole thread row (and with it the thread list) undecodable.
   sourceProvider: PersistedProviderKind,
@@ -1635,6 +1641,14 @@ const ThreadHandoffCreateCommand = Schema.Struct({
   createdAt: IsoDateTime,
 });
 
+// Only the checked handoff receiver may create a thread with foreign provenance.
+const ThreadRemoteHandoffCreateCommand = Schema.Struct({
+  ...ThreadHandoffCreateCommand.fields,
+  type: Schema.Literal("thread.remote-handoff.create"),
+  sourceEnvironmentId: EnvironmentId,
+  sourceProvider: PersistedProviderKind,
+});
+
 const ThreadForkCreateCommand = Schema.Struct({
   type: Schema.Literal("thread.fork.create"),
   commandId: CommandId,
@@ -2382,6 +2396,7 @@ const ThreadUsageLimitCancelCommand = Schema.Struct({
 });
 
 const InternalOrchestrationCommand = Schema.Union([
+  ThreadRemoteHandoffCreateCommand,
   ThreadUsageLimitAdmitCommand,
   ThreadUsageLimitSourceCommand,
   ThreadUsageLimitScheduleCommand,

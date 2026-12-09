@@ -21,6 +21,7 @@ import { ProjectionThreadMessageRepository } from "../../persistence/Services/Pr
  */
 import { computerSpaceDesignationForMessages } from "../../computer/computerSpaceDesignation.ts";
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 
 import {
   COMPUTER_SETUP_REQUIRED_ACTIVITY_KIND,
@@ -51,7 +52,7 @@ import { runtimeModeEscalatesPrivilege } from "@synara/shared/runtimeMode";
 import { INLINE_VISUALS_BETA_FEATURE } from "@synara/shared/betaFeatures";
 import { pullRequestLinkKey, visiblePullRequestLinks } from "@synara/shared/threadPullRequestLinks";
 import { deriveProviderInstances, isProviderKind } from "@synara/shared/providerInstances";
-import { Effect, Layer, Option } from "effect";
+import { Effect, Layer, Option, Queue, Stream } from "effect";
 
 import { GitCore } from "../../git/Services/GitCore.ts";
 import { GitManager } from "../../git/Services/GitManager.ts";
@@ -104,6 +105,7 @@ import {
   resolveFollowUpDispatchMode,
 } from "../followUpDispatchPolicy.ts";
 import { deliverGatewayCompletions } from "../completionDelivery.ts";
+import { runGatewayScanLoop } from "../gatewayScanLoop.ts";
 import { recoverInterruptedAgentGatewayOperations } from "../startupRecovery.ts";
 import { appendThreadCreationRecap, makeCreateThreadsHandler } from "../creationCoordinator.ts";
 import { makeHubWorkGateway } from "../hubWorkGateway";
@@ -142,6 +144,8 @@ import { makeThreadDiagnosticTools } from "../threadDiagnosticTools.ts";
 import { makeAgentGatewayKanbanTools } from "../kanbanTools.ts";
 import { makeAgentGatewayTodoTools } from "../todoTools.ts";
 import { makeAgentGatewayInlineVisualTools } from "../inlineVisualTools.ts";
+import { makeAgentGatewaySecretTools } from "../secretTools.ts";
+import { secretRequestGate } from "../../secrets/SecretRequestGate.ts";
 import { makeAgentGatewayTurnPlanTools } from "../turnPlanTools.ts";
 import { TodoService } from "../../todo/Services/TodoService.ts";
 import { isServerBetaFeatureEnabled } from "../../betaFeatureGate.ts";
@@ -278,18 +282,37 @@ export const makeAgentGateway = Effect.gen(function* () {
     git,
   });
 
+  const completionWake = yield* Queue.sliding<void>(1);
+  const hubWake = yield* Queue.sliding<void>(1);
+  const domainEventSubscription = orchestrationEngine.subscribeDomainEvents;
+  if (domainEventSubscription) {
+    const gatewayDomainEvents = yield* domainEventSubscription;
+    yield* Effect.forkScoped(
+      Stream.runForEach(gatewayDomainEvents, () =>
+        Effect.sync(() => {
+          Queue.offerUnsafe(completionWake, undefined);
+          Queue.offerUnsafe(hubWake, undefined);
+        }),
+      ).pipe(
+        Effect.catch((error) => Effect.logWarning("gateway domain wake stream failed", { error })),
+      ),
+    );
+  }
+
   yield* Effect.forkScoped(
-    Effect.forever(
-      deliverGatewayCompletions({
+    runGatewayScanLoop({
+      wake: completionWake,
+      pass: deliverGatewayCompletions({
         repository: operationRepository.completions,
         snapshotQuery,
         projectionTurns,
         orchestrationEngine,
       }).pipe(
-        Effect.catch((error) => Effect.logWarning("gateway completion scan failed", { error })),
-        Effect.andThen(Effect.sleep(1000)),
+        Effect.catch((error) =>
+          Effect.logWarning("gateway completion scan failed", { error }).pipe(Effect.as(true)),
+        ),
       ),
-    ),
+    }),
   );
 
   const requireThreadShell = (threadId: string) =>
@@ -455,15 +478,27 @@ export const makeAgentGateway = Effect.gen(function* () {
           createThreads: runCreateThreads,
         })
       : null;
-  if (hubGateway && isServerGroupsEnabled()) {
+  if (hubGateway && projectRepository && isServerGroupsEnabled()) {
     yield* hubGateway.recover;
     yield* Effect.forkScoped(
-      Effect.forever(
-        hubGateway.tick.pipe(
-          Effect.catch((error) => Effect.logWarning("hub work scan failed", { error })),
-          Effect.andThen(Effect.sleep(1000)),
-        ),
-      ),
+      runGatewayScanLoop({
+        wake: hubWake,
+        // A server with a hub keeps the one-second scan; one without has nothing to tick.
+        pass: Effect.gen(function* () {
+          const hasHubs = yield* projectRepository.listConfigs().pipe(
+            Effect.map((configs) => configs.length > 0),
+            Effect.catch((error) =>
+              Effect.logWarning("hub config scan failed", { error }).pipe(Effect.as(true)),
+            ),
+          );
+          if (hasHubs) {
+            yield* hubGateway.tick.pipe(
+              Effect.catch((error) => Effect.logWarning("hub work scan failed", { error })),
+            );
+          }
+          return hasHubs;
+        }),
+      }),
     );
   }
   const createWithHubQueue = (
@@ -473,14 +508,19 @@ export const makeAgentGateway = Effect.gen(function* () {
     Effect.gen(function* () {
       const hubResult =
         hubGateway && !context.remoteCaller ? yield* hubGateway.submit(input, context) : null;
-      if (hubResult) return hubResult;
-      return yield* runCreateThreads(input, {
+      if (hubResult) {
+        Queue.offerUnsafe(hubWake, undefined);
+        return hubResult;
+      }
+      const result = yield* runCreateThreads(input, {
         kind: "provider-session",
         callerThreadId: context.callerThreadId,
         callerTurnId: context.callerTurnId,
         assertAuthority: context.assertCallerTurnActive,
         ...(context.remoteCaller ? { remoteCaller: context.remoteCaller } : {}),
       });
+      Queue.offerUnsafe(completionWake, undefined);
+      return result;
     });
   const contextMessageIdsSchema = {
     type: "array",
@@ -1797,6 +1837,31 @@ export const makeAgentGateway = Effect.gen(function* () {
     },
   });
 
+  const secretTools = makeAgentGatewaySecretTools({
+    gate: secretRequestGate,
+    appendActivity: ({ threadId, turnId, requestId, kind, summary, payload }) => {
+      const createdAt = isoNow();
+      const eventKey = `${requestId}:${kind}`;
+      return orchestrationEngine
+        .dispatch({
+          type: "thread.activity.append",
+          commandId: CommandId.makeUnsafe(eventKey),
+          threadId: ThreadId.makeUnsafe(threadId),
+          activity: {
+            id: EventId.makeUnsafe(eventKey),
+            tone: "info",
+            kind,
+            summary,
+            payload,
+            turnId: TurnId.makeUnsafe(turnId),
+            createdAt,
+          },
+          createdAt,
+        })
+        .pipe(Effect.asVoid);
+    },
+  });
+
   // Lazily construct the MCP tool catalog (including canvas JSON schema generation
   // and schema sanitization for ~80 tools) on the first MCP or remote tool call so
   // server startup does not pay Schema.toJsonSchemaDocument cost before any agent runs.
@@ -1854,6 +1919,7 @@ export const makeAgentGateway = Effect.gen(function* () {
       unlinkThreadPullRequest,
       setThreadArchived,
       setThreadGoal,
+      ...secretTools,
       ...automationTools,
       ...connectorTools,
       ...browserTools,

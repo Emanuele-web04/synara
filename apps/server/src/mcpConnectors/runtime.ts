@@ -626,6 +626,13 @@ export class McpConnectorRuntime {
       const resource = await mcpAuth
         .selectResourceURL(target.url, provider, discovery.resourceMetadata)
         .catch(() => undefined);
+      // The SDK sends the metadata's resource indicator verbatim unless the
+      // provider validates it. Persist that same string so refresh does not
+      // normalize a pathless indicator with a trailing slash.
+      const resourceIndicator =
+        discovery.resourceMetadata && !provider.validateResourceURL
+          ? discovery.resourceMetadata.resource
+          : (resource?.href ?? null);
       try {
         await this.commit(() => {
           if (
@@ -640,7 +647,7 @@ export class McpConnectorRuntime {
             tokens,
             expiresAtMs: tokenExpiryMs(tokens, this.now()),
             discovery,
-            resource: resource?.href ?? null,
+            resource: resourceIndicator,
             userClient: pending.userClient,
           }).document;
         });
@@ -942,7 +949,7 @@ export class McpConnectorRuntime {
           : {}),
         clientInformation: oauth.clientInformation,
         refreshToken,
-        ...(oauth.resource ? { resource: new URL(oauth.resource) } : {}),
+        ...(oauth.resource ? { resource: oauth.resource } : {}),
         fetchFn: (url, init) =>
           connectorOAuthFetch(
             url,
@@ -960,6 +967,7 @@ export class McpConnectorRuntime {
     // Servers that do not rotate refresh tokens omit them from the response.
     const tokens: OAuthTokens = {
       ...refreshed,
+      issuer: refreshed.issuer ?? oauth.discovery.authorizationServerUrl,
       refresh_token: refreshed.refresh_token ?? refreshToken,
     };
     // A reconnect or disconnect during the refresh owns the record now.

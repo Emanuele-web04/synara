@@ -138,7 +138,20 @@ export class OpenCodeRuntimeError extends Data.TaggedError(OPENCODE_RUNTIME_ERRO
 
 export function openCodeRuntimeErrorDetail(cause: unknown): string {
   if (OpenCodeRuntimeError.is(cause)) return cause.detail;
-  if (cause instanceof Error && cause.message.trim().length > 0) return cause.message.trim();
+  if (cause instanceof Error) {
+    const message = typeof cause.message === "string" ? cause.message.trim() : "";
+    if (message) return message;
+    const tag = (cause as { _tag?: unknown })._tag;
+    const name = typeof tag === "string" && tag ? tag : cause.name;
+    if (name === "TimeoutError" || name === "TimeoutException") {
+      return "the provider did not respond before the request timed out";
+    }
+    if (!("response" in cause || "error" in cause || "data" in cause || "body" in cause)) {
+      return name && name !== "Error"
+        ? name
+        : "the provider request failed without an error message";
+    }
+  }
   if (cause && typeof cause === "object") {
     const anyCause = cause as Record<string, unknown>;
     const status = (anyCause.response as { status?: number } | undefined)?.status;

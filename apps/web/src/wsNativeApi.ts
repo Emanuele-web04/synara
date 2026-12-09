@@ -926,6 +926,7 @@ export function createWsNativeApi(): NativeApi {
       // to the 10-minute turn-idle ceiling), so the server owns this bound.
       compactThread: (input) =>
         executionRequest(WS_METHODS.providerCompactThread, input, { timeoutMs: null }),
+      prewarmThread: (input) => executionRequest(WS_METHODS.providerPrewarmThread, input),
       listCommands: (input) => executionRequest(WS_METHODS.providerListCommands, input),
       listSkills: (input) => executionRequest(WS_METHODS.providerListSkills, input),
       listSkillsCatalog: (input) => executionRequest(WS_METHODS.providerListSkillsCatalog, input),
@@ -1181,6 +1182,9 @@ export function createWsNativeApi(): NativeApi {
       update: (input) => executionRequest(WS_METHODS.todoUpdate, input),
       delete: (input) => executionRequest(WS_METHODS.todoDelete, input),
       onEvent: todoEventListeners.subscribe,
+    },
+    secretRequest: {
+      answer: (input) => executionRequest(WS_METHODS.secretRequestAnswer, input),
     },
     device: {
       list: (input) => executionRequest(DEVICE_WS_METHODS.list, input),

@@ -139,8 +139,10 @@ incident reconstruction is available from these anonymous aggregates. See the
 
 ### Product event collection
 
-Desktop Settings → General → Privacy offers **Share product analytics**, off by
-default in Stable and Beta. Event consent belongs to the controlling installation, not the account. Host
+Desktop Settings → General → Privacy offers **Share product analytics**. It is
+**on by default in Stable and Remote** and off by default in Beta. Stable shows a
+one-time notice about the data it sends while sharing is on; turning the switch
+off persists across updates. Event consent belongs to the controlling installation, not the account. Host
 execution aggregates follow the execution host’s own local product choice,
 including work requested by connected phones and other controllers. Browser/CLI clients do not expose this
 desktop sender. iPhone/iPad provide their own local consent control.

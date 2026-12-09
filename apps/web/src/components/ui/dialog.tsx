@@ -66,6 +66,12 @@ const dialogFooterButtonClassName = dialogActionButtonClassName
   .map((className) => `${dialogFooterButtonSlotSelector}:${className.replace(/!/g, "\\!")}`)
   .join(" ");
 
+/** Capsule footer actions (CreateProjectDialog, remote handoff): a quiet dismiss beside a
+ * `prominent` primary. Pass `shape="capsule"` with the secondary so the footer override skips it. */
+const dialogCapsuleSecondaryButtonClassName = "px-4 text-ui-lg sm:text-ui-lg";
+const dialogCapsulePrimaryButtonClassName =
+  "px-4 text-ui-lg transition-opacity hover:scale-100 sm:text-ui-lg";
+
 /** Shared label style for form fields inside dialogs (SpaceEditorDialog, CreateProjectDialog). */
 const dialogFieldLabelClassName = "text-ui-sm font-medium text-muted-foreground";
 
@@ -209,6 +215,8 @@ function DialogPanel({
 }
 
 export {
+  dialogCapsulePrimaryButtonClassName,
+  dialogCapsuleSecondaryButtonClassName,
   dialogFieldLabelClassName,
   dialogFooterButtonClassName,
   DialogCreateHandle,

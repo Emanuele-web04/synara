@@ -63,10 +63,12 @@ import {
 } from "./agentActivity.logic";
 import { AutomationCreatedCard } from "./AutomationCreatedCard";
 import { McpConnectorProposalCard } from "../settings/McpConnectorProposalCard";
+import { SecretRequestCard } from "./SecretRequestCard";
 import { MCP_CONNECTORS_ON } from "~/betaFeatures";
 import { BackgroundTaskRow } from "./BackgroundTaskRow";
 import { getChatTranscriptTextStyle } from "./chatTypography";
 import { SubagentRunCard } from "./SubagentRunCard";
+import { SkillSubagentProgress } from "./SkillSubagentProgress";
 import { ConnectedComputerSetupRequiredCard } from "./ComputerSetupRequiredCard";
 import { ComputerControlDeniedCard } from "./ComputerControlDeniedCard";
 import ChatMarkdown from "../ChatMarkdown";
@@ -803,7 +805,6 @@ export const TimelineWorkEntryRow = memo(function TimelineWorkEntryRow(props: {
           subagent: isSubagentTaskRow,
         })
       : null;
-
   // A computer-control denial renders as an actionable card (enable + retry)
   // instead of a buried tool-error line. Kept after the hooks above so the
   // early return never changes hook order.
@@ -854,6 +855,9 @@ export const TimelineWorkEntryRow = memo(function TimelineWorkEntryRow(props: {
   // A created-automation row renders as its own card instead of a tool-call line.
   // Kept after the hooks above so the early return never changes hook order.
   const automation = workEntry.automation;
+  if (workEntry.secretRequest) {
+    return <SecretRequestCard request={workEntry.secretRequest} threadId={threadId} />;
+  }
   if (workEntry.connectorProposalId) {
     return MCP_CONNECTORS_ON ? (
       <McpConnectorProposalCard proposalId={workEntry.connectorProposalId} />
@@ -1039,6 +1043,11 @@ export const TimelineWorkEntryRow = memo(function TimelineWorkEntryRow(props: {
                   {liveActivityMetaText ? (
                     <span data-live-activity-meta="true"> · {liveActivityMetaText}</span>
                   ) : null}
+                  <SkillSubagentProgress
+                    workEntry={workEntry}
+                    threadId={threadId}
+                    running={!failureMetaText && toolWorkEntryStatus(workEntry) === "running"}
+                  />
                   {failureMetaText ? (
                     <span className="text-destructive" data-tool-failure-meta="true">
                       {" "}

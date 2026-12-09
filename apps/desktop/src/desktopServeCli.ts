@@ -224,6 +224,7 @@ export interface BuildDesktopServeEnvInput {
   readonly migrationSourceDigest?: string | null;
   readonly compileCacheEnv?: NodeJS.ProcessEnv;
   readonly accountUrl?: string | undefined;
+  readonly accountIssuer?: string | undefined;
   readonly shellEnvironmentHydrated?: boolean;
 }
 
@@ -247,10 +248,24 @@ export function buildDesktopServeEnv(input: BuildDesktopServeEnvInput): NodeJS.P
   setEnvKeyCaselessly(env, SYNARA_DESKTOP_BUNDLE_ID_ENV, input.desktopBundleId, platform);
 
   const inheritedAccountUrl = envValueCaselessly(input.baseEnv, "SYNARA_ACCOUNT_URL", platform);
+  const inheritedAccountIssuer = envValueCaselessly(
+    input.baseEnv,
+    "SYNARA_ACCOUNT_ISSUER",
+    platform,
+  );
   if (inheritedAccountUrl?.trim()) {
     setEnvKeyCaselessly(env, "SYNARA_ACCOUNT_URL", inheritedAccountUrl, platform);
+    setEnvKeyCaselessly(
+      env,
+      "SYNARA_ACCOUNT_ISSUER",
+      inheritedAccountIssuer?.trim() || "",
+      platform,
+    );
   } else if (input.accountUrl) {
     setEnvKeyCaselessly(env, "SYNARA_ACCOUNT_URL", input.accountUrl, platform);
+    setEnvKeyCaselessly(env, "SYNARA_ACCOUNT_ISSUER", input.accountIssuer?.trim() || "", platform);
+  } else {
+    setEnvKeyCaselessly(env, "SYNARA_ACCOUNT_ISSUER", "", platform);
   }
   const inheritedRemoteConnections = envValueCaselessly(
     input.baseEnv,

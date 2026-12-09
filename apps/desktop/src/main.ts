@@ -1,3 +1,4 @@
+import { importElectronUpdater } from "./electronUpdaterModule";
 import {
   attachDesktopUpdateControl,
   DESKTOP_UPDATE_IPC_ENV,
@@ -931,7 +932,7 @@ function loadElectronUpdater(): Promise<ElectronUpdaterModule> {
   if (loadedElectronUpdater) {
     return Promise.resolve(loadedElectronUpdater);
   }
-  electronUpdaterModulePromise ??= import("electron-updater").then((module) => {
+  electronUpdaterModulePromise ??= importElectronUpdater().then((module) => {
     loadedElectronUpdater = module;
     return module;
   });
@@ -3134,7 +3135,8 @@ function refreshMacIconCacheOnVersionChange(): void {
 // How often the bundle-swap watcher stats app.asar. A stat is cheap; the cost of
 // missing a swap is every subsequent asar read returning bytes from the wrong
 // file (invisible icons, corrupted lazy-loaded route chunks), so poll briskly.
-const BUNDLE_SWAP_POLL_INTERVAL_MS = 15_000;
+const FOCUSED_BUNDLE_SWAP_POLL_INTERVAL_MS = 15_000;
+const BACKGROUND_BUNDLE_SWAP_POLL_INTERVAL_MS = 60_000;
 
 let bundleSwapPollTimer: NodeJS.Timeout | null = null;
 let bundleSwapPromptOpen = false;
@@ -3204,7 +3206,7 @@ function startBundleSwapWatcher(): void {
     return;
   }
 
-  bundleSwapPollTimer = setInterval(() => {
+  const checkBundleSwap = () => {
     // The updater owns the quit/relaunch during its own install handoff, and a
     // quitting app is about to re-read the new archive anyway.
     if (isQuitting || isUpdaterInstallPreparing || bundleSwapPromptOpen) {
@@ -3241,8 +3243,29 @@ function startBundleSwapWatcher(): void {
       .catch(() => {
         bundleSwapPromptOpen = false;
       });
-  }, BUNDLE_SWAP_POLL_INTERVAL_MS);
-  bundleSwapPollTimer.unref();
+  };
+
+  // Slow the stat only while unfocused. A window that stays focused will
+  // never receive another focus event to catch a replacement.
+  const scheduleBundleSwapCheck = (focused = BrowserWindow.getFocusedWindow() !== null) => {
+    if (bundleSwapPollTimer) clearTimeout(bundleSwapPollTimer);
+    bundleSwapPollTimer = setTimeout(
+      () => {
+        try {
+          checkBundleSwap();
+        } finally {
+          scheduleBundleSwapCheck();
+        }
+      },
+      focused ? FOCUSED_BUNDLE_SWAP_POLL_INTERVAL_MS : BACKGROUND_BUNDLE_SWAP_POLL_INTERVAL_MS,
+    );
+    bundleSwapPollTimer.unref();
+  };
+  scheduleBundleSwapCheck();
+  app.on("browser-window-focus", () => {
+    checkBundleSwap();
+    scheduleBundleSwapCheck(true);
+  });
 }
 
 function clearUpdatePollTimer(): void {
@@ -4156,7 +4179,6 @@ async function configureAutoUpdater(): Promise<void> {
   if (isQuitting) {
     return;
   }
-  updaterConfigured = true;
   hardenElectronUpdater(
     { BaseUpdater },
     autoUpdater,
@@ -4165,6 +4187,7 @@ async function configureAutoUpdater(): Promise<void> {
   );
 
   autoUpdater.autoDownload = false;
+  updaterConfigured = true;
   autoUpdater.autoInstallOnAppQuit = false;
   // The dedicated channel keeps the permanent compatibility release on the
   // default feed while Synara versions advance independently.
@@ -4572,6 +4595,7 @@ async function startCuaHost(options?: { readonly deferLifecycle?: boolean }): Pr
 }
 
 declare const __SYNARA_STABLE_ACCOUNT_URL__: string;
+declare const __SYNARA_STABLE_ACCOUNT_ISSUER__: string;
 
 function resolvePackagedStableAccountUrl(): string {
   return app.isPackaged && !isSourceDesktopBuild && desktopFlavor === "production"
@@ -4585,6 +4609,19 @@ function resolveDesktopBackendAccountUrl(stableAccountUrl: string): string | und
   );
 }
 
+function resolvePackagedStableAccountIssuer(stableAccountUrl: string): string | undefined {
+  return stableAccountUrl ? __SYNARA_STABLE_ACCOUNT_ISSUER__ : undefined;
+}
+
+function resolveDesktopBackendAccountIssuer(stableAccountUrl: string): string | undefined {
+  const userAccountUrl = process.env.SYNARA_ACCOUNT_URL?.trim();
+  // The built-in issuer belongs to the built-in address only: an operator who
+  // points the app elsewhere supplies that service's issuer themselves.
+  return userAccountUrl
+    ? process.env.SYNARA_ACCOUNT_ISSUER?.trim()
+    : resolvePackagedStableAccountIssuer(stableAccountUrl);
+}
+
 function shouldOptIntoStableRemoteConnections(stableAccountUrl: string): boolean {
   return stableAccountUrl.length > 0 && process.env.SYNARA_REMOTE_CONNECTIONS === undefined;
 }
@@ -4595,6 +4632,7 @@ function backendEnv(): NodeJS.ProcessEnv {
   const migrationDivergenceConsent = migrationConsentHandoff.take();
   const stableAccountUrl = resolvePackagedStableAccountUrl();
   const accountUrl = resolveDesktopBackendAccountUrl(stableAccountUrl);
+  const accountIssuer = resolveDesktopBackendAccountIssuer(stableAccountUrl);
   const env: NodeJS.ProcessEnv = {
     ...resolveBrowserHostPipeBackendEnv(
       process.env,
@@ -4623,6 +4661,8 @@ function backendEnv(): NodeJS.ProcessEnv {
     SYNARA_DESKTOP_SHUTDOWN_TOKEN: DESKTOP_BACKEND_SHUTDOWN_TOKEN,
     // Packaged launches supply their account authority without shell setup.
     ...(accountUrl ? { SYNARA_ACCOUNT_URL: accountUrl } : {}),
+    // Always set: an inherited issuer must never alias an address it was not given for.
+    SYNARA_ACCOUNT_ISSUER: (accountUrl && accountIssuer) || "",
     ...(shouldOptIntoStableRemoteConnections(stableAccountUrl)
       ? { SYNARA_REMOTE_CONNECTIONS: "1" }
       : {}),
@@ -6435,6 +6475,8 @@ function createWindow(): BrowserWindow {
   // synchronous `ipcRenderer.sendSync` main-thread stalls during initial boot.
   // Never put the backend URL here: it carries the auth token, and process
   // arguments are readable by other local processes (e.g. `ps`, /proc).
+  const rendererIdleMemoryReclamationEnabled =
+    process.env.SYNARA_RENDERER_IDLE_MEMORY_RECLAMATION !== "off";
   const preloadBootConfig = Buffer.from(
     JSON.stringify({
       windowTranslucency: desktopWindowTranslucency ?? null,
@@ -6442,9 +6484,18 @@ function createWindow(): BrowserWindow {
       hasStorageMigrationSnapshot: FS.existsSync(
         resolveSynaraStorageSnapshotPath(app.getPath("userData")),
       ),
+      rendererIdleMemoryReclamationEnabled,
     }),
     "utf8",
   ).toString("base64url");
+  // Scope V8 idle GC and precise heap metrics strictly to the trusted main app
+  // window via additionalArguments so guest <webview> processes never inherit them.
+  const mainWindowAdditionalArguments = [
+    `--synara-boot-config=${preloadBootConfig}`,
+    ...(rendererIdleMemoryReclamationEnabled
+      ? ["--js-flags=--expose-gc", "--enable-precise-memory-info"]
+      : []),
+  ];
   const window = new BrowserWindow({
     ...restoredBounds,
     minWidth: 840,
@@ -6457,7 +6508,7 @@ function createWindow(): BrowserWindow {
     ...getWindowMaterialOptions(),
     webPreferences: {
       preload: Path.join(__dirname, "preload.js"),
-      additionalArguments: [`--synara-boot-config=${preloadBootConfig}`],
+      additionalArguments: mainWindowAdditionalArguments,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -6883,6 +6934,7 @@ function launchDesktopServeCli(serveArgs: ReadonlyArray<string>): void {
     migrationSourceDigest: embeddedDesktopMigrationRuntimeSourceDigest(),
     compileCacheEnv: backendCompileCacheEnv(process.env, backendCompileCacheDir()),
     accountUrl: resolveDesktopBackendAccountUrl(stableAccountUrl),
+    accountIssuer: resolvePackagedStableAccountIssuer(stableAccountUrl),
     shellEnvironmentHydrated: shellEnvironmentSync.pathHydrated,
   });
 

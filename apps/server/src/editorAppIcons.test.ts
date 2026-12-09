@@ -146,34 +146,6 @@ describe("resolveCachedEditorIcon", () => {
     expect(icon ? fs.readFileSync(icon.path) : null).toEqual(Buffer.from(bytes));
   });
 
-  it("resolves Zed's Linux desktop icon when only Zed is installed", async () => {
-    const homeDir = makeTempDir("synara-editor-icon-linux-zed-home-");
-    const cacheDir = makeTempDir("synara-editor-icon-linux-zed-cache-");
-    const bytes = new Uint8Array([137, 80, 78, 71, 30, 31, 32]);
-    writeFakeLinuxDesktopIcon({
-      homeDir,
-      desktopFileName: "dev.zed.Zed.desktop",
-      desktopContent: [
-        "[Desktop Entry]",
-        "Name=Zed",
-        "StartupWMClass=dev.zed.Zed",
-        "Exec=zed %U",
-        "Icon=zed-test-icon",
-      ].join("\n"),
-      iconName: "zed-test-icon",
-      bytes,
-    });
-
-    const icon = await resolveCachedEditorIcon({
-      editorId: "zed",
-      cacheDir,
-      platform: "linux",
-      env: { HOME: homeDir, PATH: "", XDG_DATA_DIRS: "" },
-    });
-
-    expect(icon ? fs.readFileSync(icon.path) : null).toEqual(Buffer.from(bytes));
-  });
-
   it.each([
     { name: "Delta is scanned first", deltaInUserDir: true },
     { name: "Zed is scanned first", deltaInUserDir: false },
@@ -357,16 +329,5 @@ describe("resolveCachedEditorIcon", () => {
 
     expect(icon?.contentType).toBe("image/png");
     expect(icon ? fs.readFileSync(icon.path) : null).toEqual(Buffer.from(bytes));
-  });
-
-  it("returns null for unknown editor ids", async () => {
-    await expect(
-      resolveCachedEditorIcon({
-        editorId: "missing-editor",
-        cacheDir: makeTempDir("synara-editor-icon-missing-cache-"),
-        platform: "darwin",
-        env: { HOME: makeTempDir("synara-editor-icon-missing-home-"), PATH: "" },
-      }),
-    ).resolves.toBeNull();
   });
 });

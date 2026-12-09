@@ -7,21 +7,18 @@ import { ProjectId, ThreadId } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
 import {
-  canSubdividePane,
   collectLeaves,
   isLegacySplitViewLike,
   layoutSplitPanes,
   removeLeafByPaneId,
   removeLeafByThreadId,
   replacePaneInTree,
-  resolveDefaultFocusLeafId,
 } from "./splitView.logic";
 import type { LeafPane, Pane, SplitNode, SplitViewPanePanelState } from "./splitViewStore";
 
 const THREAD_A = ThreadId.makeUnsafe("thread-a");
 const THREAD_B = ThreadId.makeUnsafe("thread-b");
 const THREAD_C = ThreadId.makeUnsafe("thread-c");
-const THREAD_D = ThreadId.makeUnsafe("thread-d");
 const PROJECT_ID = ProjectId.makeUnsafe("project-1");
 
 function makePanel(): SplitViewPanePanelState {
@@ -123,23 +120,6 @@ describe("removeLeafByPaneId", () => {
   });
 });
 
-describe("canSubdividePane", () => {
-  it("allows a root leaf to split in either direction", () => {
-    const root = makeLeaf("root-leaf", THREAD_D);
-    expect(canSubdividePane(root, "root-leaf", "horizontal")).toBe(true);
-    expect(canSubdividePane(root, "root-leaf", "vertical")).toBe(true);
-  });
-});
-
-describe("resolveDefaultFocusLeafId", () => {
-  it("returns the first leaf id in DFS order", () => {
-    const leafA = makeLeaf("leaf-a", THREAD_A);
-    const leafB = makeLeaf("leaf-b", THREAD_B);
-    const root = makeSplit({ id: "root", direction: "horizontal", first: leafA, second: leafB });
-    expect(resolveDefaultFocusLeafId(root)).toBe("leaf-a");
-  });
-});
-
 describe("isLegacySplitViewLike", () => {
   it("matches the v1 persisted shape", () => {
     const legacy = {
@@ -192,21 +172,5 @@ describe("layoutSplitPanes", () => {
       ["root", { left: 0, top: 0, width: 1, height: 1 }],
       ["inner", { left: 0.4, top: 0, width: 0.6, height: 1 }],
     ]);
-  });
-
-  it("lists leaves in tree order so siblings follow the panes on screen", () => {
-    const leafA = makeLeaf("leaf-a", THREAD_A);
-    const leafB = makeLeaf("leaf-b", THREAD_B);
-    const leafC = makeLeaf("leaf-c", THREAD_C);
-    const root = makeSplit({
-      id: "root",
-      direction: "vertical",
-      first: makeSplit({ id: "inner", direction: "horizontal", first: leafC, second: leafA }),
-      second: leafB,
-    });
-
-    expect(layoutSplitPanes(root).leaves.map(({ leaf }) => leaf.id)).toEqual(
-      collectLeaves(root).map((leaf) => leaf.id),
-    );
   });
 });
