@@ -228,6 +228,169 @@ function now() {
 }
 
 describe("OrchestrationEngine", () => {
+  it("keeps one parallel attempt when opposing selections race across threads", async () => {
+    const system = await createOrchestrationSystem();
+    const projectId = asProjectId("parallel-keep");
+    const sourceThreadId = ThreadId.makeUnsafe("parallel-keep-source");
+    const childThreadId = ThreadId.makeUnsafe("parallel-keep-child");
+    const runId = "1de12e4d-fcaf-41b1-8cca-e6a3212a8a10";
+    const attempts = [0, 1, 2].map((index) => ThreadId.makeUnsafe(`parallel-${runId}-${index}`));
+    const createdAt = "2026-10-11T18:00:00.000Z";
+    const workspaceRoot = "/tmp/parallel-keep";
+    const modelSelection = { provider: "codex", model: "gpt-5-codex" } as const;
+    const dispatch = (command: OrchestrationCommand) => system.run(system.engine.dispatch(command));
+    const threadOptions = {
+      projectId,
+      modelSelection,
+      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+      runtimeMode: "approval-required",
+      createdAt,
+    } as const;
+    const keep = (threadId: ThreadId, commandId: string): OrchestrationCommand => ({
+      type: "thread.parallel-run.keep",
+      commandId: CommandId.makeUnsafe(commandId),
+      threadId,
+      runId,
+    });
+    const projectedThreads = () =>
+      system.run(system.sql<{
+        thread_id: string;
+        archived_at: string | null;
+        deleted_at: string | null;
+        updated_at: string;
+        branch: string | null;
+        worktree_path: string | null;
+      }>`
+        SELECT thread_id, archived_at, deleted_at, updated_at, branch, worktree_path
+        FROM projection_threads
+        WHERE project_id = ${projectId}
+        ORDER BY thread_id
+      `);
+    try {
+      await dispatch({
+        type: "project.create",
+        commandId: CommandId.makeUnsafe("parallel-keep-project"),
+        projectId,
+        title: "Parallel selection",
+        workspaceRoot,
+        defaultModelSelection: null,
+        createdAt,
+      });
+      await dispatch({
+        ...threadOptions,
+        type: "thread.create",
+        commandId: CommandId.makeUnsafe("parallel-keep-create-source"),
+        threadId: sourceThreadId,
+        title: "Source",
+        branch: null,
+        worktreePath: null,
+      });
+      for (const [index, threadId] of attempts.entries()) {
+        await dispatch({
+          ...threadOptions,
+          type: "thread.create",
+          commandId: CommandId.makeUnsafe(`parallel-keep-create-${index}`),
+          threadId,
+          title: `Attempt ${index + 1}`,
+          branch: `synara/parallel/${runId}/${index + 1}`,
+          worktreePath: `${workspaceRoot}/${index + 1}`,
+          sourceThreadId,
+          parallelRun: {
+            runId,
+            index,
+            count: attempts.length,
+            baseCommit: "a".repeat(40),
+            requestHash: "b".repeat(64),
+          },
+        });
+      }
+      await dispatch({
+        ...threadOptions,
+        type: "thread.create",
+        commandId: CommandId.makeUnsafe("parallel-keep-create-child"),
+        threadId: childThreadId,
+        title: "Subagent of the third attempt",
+        branch: null,
+        worktreePath: null,
+        parentThreadId: attempts[2]!,
+      });
+
+      const before = await projectedThreads();
+      await expect(dispatch(keep(attempts[0]!, "parallel-keep-unsettled"))).rejects.toThrow(
+        "Wait for all attempts to finish or stop them before selecting one.",
+      );
+      expect(await projectedThreads()).toEqual(before);
+      for (const [index, threadId] of attempts.entries()) {
+        // A failed provider launch can have a settled error and no turn ID.
+        await dispatch({
+          type: "thread.session.set",
+          commandId: CommandId.makeUnsafe(`parallel-keep-failure-${index}`),
+          threadId,
+          session: {
+            threadId,
+            status: "error",
+            providerName: "codex",
+            activeTurnId: null,
+            runtimeMode: threadOptions.runtimeMode,
+            lastError: "Synthetic provider startup failed",
+            updatedAt: createdAt,
+          },
+          createdAt,
+        });
+      }
+      const competingSelections = [
+        keep(attempts[0]!, "parallel-keep-first"),
+        keep(attempts[1]!, "parallel-keep-second"),
+      ];
+      const outcomes = await Promise.allSettled(competingSelections.map(dispatch));
+      expect(outcomes.map((outcome) => outcome.status).toSorted()).toEqual([
+        "fulfilled",
+        "rejected",
+      ]);
+      const winningIndex = outcomes[0]?.status === "fulfilled" ? 0 : 1;
+      const winningCommand = competingSelections[winningIndex]!;
+      const losingCommand = competingSelections[1 - winningIndex]!;
+      const winnerId = attempts[winningIndex]!;
+      const losingAttemptIds = attempts.filter((threadId) => threadId !== winnerId);
+      const after = await projectedThreads();
+      expect(after.filter((row) => row.archived_at !== null).map((row) => row.thread_id)).toEqual(
+        [...losingAttemptIds, childThreadId].toSorted(),
+      );
+      expect(after.every((row) => row.deleted_at === null)).toBe(true);
+      expect(
+        after.map(({ thread_id, branch, worktree_path }) => ({ thread_id, branch, worktree_path })),
+      ).toEqual(
+        before.map(({ thread_id, branch, worktree_path }) => ({
+          thread_id,
+          branch,
+          worktree_path,
+        })),
+      );
+
+      const events = Array.from(await system.run(Stream.runCollect(system.engine.readEvents(0))));
+      const archived = events.filter((event) => event.type === "thread.archived");
+      expect(archived.map((event) => event.payload.threadId).toSorted()).toEqual(
+        [...losingAttemptIds, childThreadId].toSorted(),
+      );
+      expect(archived.every((event) => event.commandId === winningCommand.commandId)).toBe(true);
+      expect(archived.map((event) => event.sequence)).toEqual([
+        archived[0]!.sequence,
+        archived[0]!.sequence + 1,
+        archived[0]!.sequence + 2,
+      ]);
+      const firstReceipt = await dispatch(winningCommand);
+      expect(firstReceipt.sequence).toBe(archived.at(-1)?.sequence);
+      await dispatch(keep(winnerId, "parallel-keep-repeat"));
+      await expect(dispatch(losingCommand)).rejects.toThrow();
+      await expect(
+        dispatch(keep(attempts[1 - winningIndex]!, "parallel-keep-later-opposite")),
+      ).rejects.toThrow("Wait for all attempts to finish or stop them before selecting one.");
+      expect(await projectedThreads()).toEqual(after);
+    } finally {
+      await system.dispose();
+    }
+  });
+
   it("commits the metadata snapshot cursor before publishing its accepted event", async () => {
     const system = await createOrchestrationSystem();
     const commandId = CommandId.makeUnsafe("metadata-phase-commit");

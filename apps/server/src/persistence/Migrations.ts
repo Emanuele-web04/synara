@@ -451,7 +451,7 @@ export const findFirstMigrationLineageDivergence = (
   migrationEntries.find(([id, name]) => id <= highWaterMark && recordedNamesById.get(id) !== name);
 
 /**
- * A tracker identity that a *released* Synara build wrote for a migration whose
+ * A tracker identity that an earlier Synara build wrote for a migration whose
  * canonical ID later changed.
  *
  * v0.5.5 shipped `[54, "ProjectPullRequestPins"]`; v0.6.0 reserved 54 for the
@@ -489,6 +489,20 @@ export const MIGRATION_LINEAGE_ALIASES: readonly MigrationLineageAlias[] = [
     historicalName: "ProjectPullRequestPins",
     currentId: 69,
     historicalSlotRequiresRerun: false,
+  },
+  {
+    // The Parallel Runs draft used 135 before main released the turn activity index.
+    historicalId: 135,
+    historicalName: "ParallelRuns",
+    currentId: 152,
+    historicalSlotRequiresRerun: true,
+  },
+  {
+    // The next Parallel Runs draft used 148 before SynMate occupied that slot.
+    historicalId: 148,
+    historicalName: "ParallelRuns",
+    currentId: 152,
+    historicalSlotRequiresRerun: true,
   },
 ];
 
@@ -559,7 +573,7 @@ export const planMigrationLineageAliasRepairs = (
  * {@link LAST_SHARED_LINEAGE_MIGRATION_ID} is idempotent, so re-running them
  * over a legacy-evolved schema is safe and loses no data.
  *
- * Divergences caused by Synara renumbering one of its *own* released
+ * Divergences caused by Synara renumbering one of its own
  * migrations are handled first and separately, through
  * {@link MIGRATION_LINEAGE_ALIASES}: those trackers are repaired in place
  * rather than truncated, because the rows below the divergence are genuinely

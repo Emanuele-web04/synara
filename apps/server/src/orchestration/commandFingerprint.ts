@@ -12,7 +12,8 @@ export interface OrchestrationCommandFingerprint {
 
 const decodeOrchestrationCommand = Schema.decodeUnknownSync(OrchestrationCommand);
 
-function canonicalizeJson(value: unknown): unknown {
+/** Stable JSON representation for idempotent command and run requests. */
+export function canonicalizeJson(value: unknown): unknown {
   if (Array.isArray(value)) {
     const length = value.length;
     const out = new Array<unknown>(length);

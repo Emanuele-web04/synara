@@ -208,6 +208,7 @@ export function threadShellsEqual(left: ThreadShell | undefined, right: ThreadSh
     (left.sidechatContext?.url ?? null) === (right.sidechatContext?.url ?? null) &&
     (left.sidechatLastActivityAt ?? null) === (right.sidechatLastActivityAt ?? null) &&
     (left.sidechatExpiredAt ?? null) === (right.sidechatExpiredAt ?? null) &&
+    deepEqualJson(left.parallelRun ?? null, right.parallelRun ?? null) &&
     deepEqualJson(left.lastKnownPr ?? null, right.lastKnownPr ?? null) &&
     deepEqualJson(left.pullRequests ?? [], right.pullRequests ?? []) &&
     (left.handoff ?? null) === (right.handoff ?? null) &&
@@ -2021,6 +2022,7 @@ export function normalizeThreadFromReadModel(
     (previous.sidechatContext?.url ?? null) === (incoming.sidechatContext?.url ?? null) &&
     (previous.sidechatLastActivityAt ?? null) === (incoming.sidechatLastActivityAt ?? null) &&
     (previous.sidechatExpiredAt ?? null) === (incoming.sidechatExpiredAt ?? null) &&
+    deepEqualJson(previous.parallelRun ?? null, incoming.parallelRun ?? null) &&
     deepEqualJson(previous.lastKnownPr ?? null, lastKnownPr) &&
     (previous.handoff ?? null) === handoff &&
     (previous.isProjectImport ?? false) === (incoming.isProjectImport ?? false) &&
@@ -2084,6 +2086,7 @@ export function normalizeThreadFromReadModel(
     sidechatContext: incoming.sidechatContext ?? null,
     sidechatLastActivityAt: incoming.sidechatLastActivityAt ?? null,
     sidechatExpiredAt: incoming.sidechatExpiredAt ?? null,
+    ...(incoming.parallelRun ? { parallelRun: incoming.parallelRun } : {}),
     lastKnownPr,
     pullRequests,
     handoff,
@@ -2138,6 +2141,18 @@ export function normalizeThreadShellSnapshot(
   session: ThreadSession | null;
   turnState: ThreadTurnState;
 } {
+  const incomingRun = incoming.parallelRun;
+  const previousRun = previous?.parallelRun;
+  // Normal shell updates omit the saved request carried by the thread detail.
+  const parallelRun =
+    incomingRun &&
+    !incomingRun.request &&
+    previousRun?.request &&
+    incomingRun.runId === previousRun.runId &&
+    incomingRun.index === previousRun.index &&
+    incomingRun.requestHash === previousRun.requestHash
+      ? { ...incomingRun, request: previousRun.request }
+      : incomingRun;
   const modelSelection = normalizeModelSelection(incoming.modelSelection, previous?.modelSelection);
   const session = normalizeThreadSession(incoming.session, previous?.session);
   const latestTurn = normalizeLatestTurn(incoming.latestTurn, previous?.latestTurn);
@@ -2251,6 +2266,7 @@ export function normalizeThreadShellSnapshot(
     sidechatContext: incoming.sidechatContext ?? null,
     sidechatLastActivityAt: incoming.sidechatLastActivityAt ?? null,
     sidechatExpiredAt: incoming.sidechatExpiredAt ?? null,
+    ...(parallelRun ? { parallelRun } : {}),
     lastKnownPr,
     pullRequests,
     handoff,

@@ -85,8 +85,8 @@ export function archivedWorktreeHasNoOtherOwners(input: {
 /**
  * The only thread state managed-worktree retention reads. Structural on purpose so
  * both the narrow projection row and a full `OrchestrationThread` satisfy it, and so
- * the prune path never pulls a whole read model into memory just to look at five
- * columns.
+ * the prune path never pulls a whole read model into memory for lifecycle and
+ * checkout metadata.
  */
 export interface ManagedWorktreeThreadRef {
   readonly id: string;
@@ -97,6 +97,7 @@ export interface ManagedWorktreeThreadRef {
   readonly deletedAt?: string | null | undefined;
   readonly worktreePath?: string | null | undefined;
   readonly associatedWorktreePath?: string | null | undefined;
+  readonly retainOnArchive?: boolean;
 }
 
 export type ManagedWorktreeRemovalReason = "deleted" | "archived-retention";
@@ -187,6 +188,11 @@ function threadManagedWorktreePath(thread: ManagedWorktreeThreadRef): string | n
   return thread.associatedWorktreePath ?? thread.worktreePath ?? null;
 }
 
+function threadManagedWorktreePaths(thread: ManagedWorktreeThreadRef) {
+  const primaryPath = threadManagedWorktreePath(thread);
+  return thread.retainOnArchive ? [primaryPath, thread.worktreePath] : [primaryPath];
+}
+
 function isActiveManagedWorktreeThread(thread: ManagedWorktreeThreadRef): boolean {
   return (thread.deletedAt ?? null) === null && (thread.archivedAt ?? null) === null;
 }
@@ -210,12 +216,13 @@ function canonicalizeThreadWorktreePaths(
     try: async () => {
       const canonicalByRecordedPath = new Map<string, string>();
       for (const thread of threads) {
-        const recordedPath = threadManagedWorktreePath(thread);
-        if (recordedPath === null || canonicalByRecordedPath.has(recordedPath)) continue;
-        canonicalByRecordedPath.set(
-          recordedPath,
-          await fs.realpath(recordedPath).catch(() => path.resolve(recordedPath)),
-        );
+        for (const recordedPath of threadManagedWorktreePaths(thread)) {
+          if (recordedPath == null || canonicalByRecordedPath.has(recordedPath)) continue;
+          canonicalByRecordedPath.set(
+            recordedPath,
+            await fs.realpath(recordedPath).catch(() => path.resolve(recordedPath)),
+          );
+        }
       }
       return canonicalByRecordedPath;
     },
@@ -242,27 +249,33 @@ function snapshotOutputPath(input: {
 
 /**
  * Classify inventory entries into immediate reclaim vs retained archived keepers.
- * Active owners are never reclaim candidates. Deleted paths bypass the archived
- * retention window; only non-deleted archived worktrees honor it. Unowned inventory
- * is deliberately preserved: a newly-created worktree exists briefly before its
- * thread association is projected, and standalone worktrees are valid user data.
+ * Active owners and archived parallel attempts keep their checkouts. Deleted
+ * paths bypass the archived retention window unless another owner keeps them.
+ * An unowned checkout can be newly created or standalone, so preserve it.
  */
 export function classifyManagedWorktreeRemovalCandidates(input: {
   readonly inventory: ReadonlyArray<ServerManagedWorktree>;
   readonly threads: ReadonlyArray<ManagedWorktreeThreadRef>;
   readonly canonicalByRecordedPath: ReadonlyMap<string, string>;
 }): ReadonlyArray<ManagedWorktreeRemovalCandidate> {
-  const canonicalThreadPath = (thread: ManagedWorktreeThreadRef): string | null => {
-    const recordedPath = threadManagedWorktreePath(thread);
-    return recordedPath === null ? null : (input.canonicalByRecordedPath.get(recordedPath) ?? null);
-  };
   const inventoryByPath = new Map(input.inventory.map((entry) => [entry.path, entry]));
+  const canonicalThreadPaths = (thread: ManagedWorktreeThreadRef) =>
+    threadManagedWorktreePaths(thread).flatMap((recordedPath) => {
+      const canonicalPath =
+        recordedPath == null ? undefined : input.canonicalByRecordedPath.get(recordedPath);
+      return canonicalPath === undefined ? [] : [canonicalPath];
+    });
+  const canonicalThreadPath = (thread: ManagedWorktreeThreadRef) =>
+    canonicalThreadPaths(thread).find((worktreePath) => inventoryByPath.has(worktreePath)) ?? null;
 
-  const activePaths = new Set<string>();
+  const retainedPaths = new Set<string>();
   for (const thread of input.threads) {
-    if (!isActiveManagedWorktreeThread(thread)) continue;
-    const worktreePath = canonicalThreadPath(thread);
-    if (worktreePath !== null) activePaths.add(worktreePath);
+    if (
+      !isActiveManagedWorktreeThread(thread) &&
+      !(thread.retainOnArchive && isArchivedOnlyManagedWorktreeThread(thread))
+    )
+      continue;
+    for (const worktreePath of canonicalThreadPaths(thread)) retainedPaths.add(worktreePath);
   }
 
   const deletedCandidates: ManagedWorktreeRemovalCandidate[] = [];
@@ -272,7 +285,7 @@ export function classifyManagedWorktreeRemovalCandidates(input: {
     const worktreePath = canonicalThreadPath(thread);
     if (
       worktreePath === null ||
-      activePaths.has(worktreePath) ||
+      retainedPaths.has(worktreePath) ||
       seenDeletedPaths.has(worktreePath)
     ) {
       continue;
@@ -295,7 +308,7 @@ export function classifyManagedWorktreeRemovalCandidates(input: {
     .filter(
       (value): value is { thread: ManagedWorktreeThreadRef; entry: ServerManagedWorktree } =>
         value.entry !== null &&
-        !activePaths.has(value.entry.path) &&
+        !retainedPaths.has(value.entry.path) &&
         !seenDeletedPaths.has(value.entry.path),
     )
     .sort((left, right) =>

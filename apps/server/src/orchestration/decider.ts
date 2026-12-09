@@ -65,6 +65,7 @@ import { withProjectRelocationEvents } from "./projectRelocation.ts";
 import { buildForkThreadTitle } from "./forkThreadTitle.ts";
 import { hasNativeHandoffMessages } from "./handoff.ts";
 import { resolveStableMessageTurnId } from "./messageTurnId.ts";
+import { parallelRunAttemptCommandId, parallelRunAttemptThreadId } from "./parallelRunIdentity.ts";
 import {
   isExpiredSidechat,
   latestSidechatActivityAt,
@@ -1513,6 +1514,9 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
             : command.createBranchFlowCompleted,
           isPinned: command.isPinned,
           parentThreadId: command.parentThreadId,
+          ...(command.parallelRun
+            ? { parallelRun: command.parallelRun, sourceThreadId: command.sourceThreadId ?? null }
+            : {}),
           ...(command.creationSource !== undefined
             ? {
                 creationSource: command.creationSource,
@@ -1977,6 +1981,97 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
       );
     }
 
+    case "thread.parallel-run.keep": {
+      const cannotKeep = new OrchestrationCommandInvariantError({
+        commandType: command.type,
+        detail: "Wait for all attempts to finish or stop them before selecting one.",
+      });
+      const winner = readModel.threads.find((thread) => thread.id === command.threadId);
+      const group = winner?.parallelRun;
+      if (
+        !winner ||
+        !group ||
+        group.runId !== command.runId ||
+        winner.deletedAt !== null ||
+        winner.archivedAt != null ||
+        winner.sourceThreadId == null
+      ) {
+        return yield* cannotKeep;
+      }
+
+      const attempts = readModel.threads.filter(
+        (thread) => thread.deletedAt === null && thread.parallelRun?.runId === group.runId,
+      );
+      if (
+        attempts.length !== group.count ||
+        new Set(attempts.map((attempt) => attempt.parallelRun?.index)).size !== group.count ||
+        attempts.some((attempt) => {
+          const metadata = attempt.parallelRun;
+          return (
+            !metadata ||
+            metadata.count !== group.count ||
+            metadata.index >= group.count ||
+            metadata.baseCommit !== group.baseCommit ||
+            metadata.requestHash !== group.requestHash ||
+            attempt.id !== parallelRunAttemptThreadId(group.runId, metadata.index) ||
+            attempt.parentThreadId != null ||
+            attempt.projectId !== winner.projectId ||
+            attempt.sourceThreadId !== winner.sourceThreadId
+          );
+        })
+      ) {
+        return yield* cannotKeep;
+      }
+
+      const losers = attempts.filter(
+        (thread) => thread.id !== winner.id && thread.archivedAt == null,
+      );
+      if (losers.length === 0) {
+        // A repeat selection still receives a durable receipt. Do not bump the
+        // kept thread's timestamp or dispatch any more archive events.
+        return {
+          ...withEventBase({
+            aggregateKind: "thread",
+            aggregateId: winner.id,
+            occurredAt: nowIso(),
+            commandId: command.commandId,
+          }),
+          type: "thread.meta-updated",
+          payload: { threadId: winner.id, updatedAt: winner.updatedAt },
+        };
+      }
+      if (
+        attempts.some(
+          (attempt) =>
+            threadHasInFlightTurn(attempt) ||
+            (attempt.latestTurn === null && attempt.session?.status !== "error"),
+        )
+      ) {
+        return yield* cannotKeep;
+      }
+
+      const events: Array<Omit<OrchestrationEvent, "sequence">> = [];
+      for (const loser of losers) {
+        const archive = yield* decideOrchestrationCommand({
+          readModel,
+          command: { type: "thread.archive", commandId: command.commandId, threadId: loser.id },
+        });
+        const archiveEvents = Array.isArray(archive) ? archive : [archive];
+        if (
+          archiveEvents.some(
+            (event) =>
+              event.type === "thread.archived" &&
+              (event.payload.threadId === winner.id ||
+                event.payload.threadId === winner.sourceThreadId),
+          )
+        ) {
+          return yield* cannotKeep;
+        }
+        events.push(...archiveEvents);
+      }
+      return events;
+    }
+
     case "thread.unarchive": {
       yield* requireThreadArchived({
         readModel,
@@ -2386,6 +2481,22 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         command,
         threadId: command.threadId,
       });
+      const parallelRun = targetThread.parallelRun;
+      if (
+        parallelRun &&
+        command.commandId ===
+          parallelRunAttemptCommandId(parallelRun.runId, "start", parallelRun.index) &&
+        (targetThread.archivedAt != null ||
+          !targetThread.worktreePath ||
+          targetThread.runtimeMode !== command.runtimeMode ||
+          targetThread.interactionMode !== command.interactionMode ||
+          !isDeepStrictEqual(targetThread.modelSelection, command.modelSelection))
+      ) {
+        return yield* new OrchestrationCommandInvariantError({
+          commandType: command.type,
+          detail: "The unfinished parallel attempt changed. Preserve it and start a new run.",
+        });
+      }
       yield* validateSidechatExecutionAvailable(command, targetThread);
       const gatewayCompletion = command.gatewayCompletionPrecondition;
       // Stop and session-stop requests record this turn's cancellation. A stopped

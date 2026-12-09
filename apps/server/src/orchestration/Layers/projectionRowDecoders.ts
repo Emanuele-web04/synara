@@ -7,6 +7,7 @@
 
 import {
   OrchestrationThreadPullRequest,
+  ParallelRunAttempt,
   PendingClaudeCacheReview,
   THREAD_GOAL_MAX_CHARS,
   THREAD_NOTES_MAX_CHARS,
@@ -51,6 +52,7 @@ const decodePendingClaudeCacheReviewJson = Schema.decodeUnknownSync(
 const decodeLastKnownPrJson = Schema.decodeUnknownSync(
   Schema.fromJsonString(OrchestrationThreadPullRequest),
 );
+const decodeParallelRunJson = Schema.decodeUnknownSync(Schema.fromJsonString(ParallelRunAttempt));
 const decodePullRequestsJson = Schema.decodeUnknownSync(PullRequestLinksJsonColumn);
 const decodeSidechatContextJson = Schema.decodeUnknownSync(
   Schema.fromJsonString(ThreadSidechatContext),
@@ -273,6 +275,7 @@ export function tryDecodeProjectionThreadShellRowFast(
 
   const sidechatContext = asNullableJson(row.sidechatContext, decodeSidechatContextJson);
   const lastKnownPr = asNullableJson(row.lastKnownPr, decodeLastKnownPrJson);
+  const parallelRun = asNullableJson(row.parallelRun, decodeParallelRunJson);
   const pullRequests = asPullRequestsJson(row.pullRequests);
   const handoff = asNullableJson(row.handoff, decodeThreadHandoffJson);
   const claudeCacheReview = asNullableJson(
@@ -287,6 +290,7 @@ export function tryDecodeProjectionThreadShellRowFast(
   if (
     sidechatContext === FAST_DECODE_FALLBACK ||
     lastKnownPr === FAST_DECODE_FALLBACK ||
+    parallelRun === FAST_DECODE_FALLBACK ||
     pullRequests === FAST_DECODE_FALLBACK ||
     handoff === FAST_DECODE_FALLBACK ||
     claudeCacheReview === FAST_DECODE_FALLBACK ||
@@ -317,6 +321,7 @@ export function tryDecodeProjectionThreadShellRowFast(
     creationSource,
     sourceThreadId: sourceThreadId as ThreadId | null,
     sourceTurnId: sourceTurnId as TurnId | null,
+    parallelRun,
     gatewayOperationId,
     gatewayOperationIndex,
     subagentAgentId,

@@ -435,6 +435,78 @@ describe("managed worktrees", () => {
       ["/wt/deleted", "deleted"],
     ]);
   });
+
+  it("protects archived parallel attempts without changing ordinary or deleted retention", () => {
+    const recentlyArchived = Array.from(
+      { length: MANAGED_WORKTREE_RETENTION_COUNT },
+      (_, index) => ({
+        id: `recent-${index}`,
+        worktreePath: `/wt/recent-${index}`,
+        archivedAt: "2026-10-12T00:00:00.000Z",
+      }),
+    );
+    const parallelAttempt = {
+      id: "parallel-attempt",
+      worktreePath: "/wt/parallel-attempt",
+      associatedWorktreePath: "/wt/parallel-attempt/nested/package",
+      archivedAt: "2026-10-10T00:00:00.000Z",
+      retainOnArchive: true,
+    };
+    const oldOrdinaryThread = {
+      id: "older-ordinary-thread",
+      worktreePath: "/wt/older-ordinary-thread",
+      archivedAt: "2026-10-11T00:00:00.000Z",
+    };
+    const anotherParallelAttempt = {
+      ...parallelAttempt,
+      id: "another-parallel-attempt",
+      worktreePath: "/wt/another-parallel-attempt",
+      associatedWorktreePath: "/wt/another-parallel-attempt/nested",
+    };
+    const deletedAttempt = {
+      ...parallelAttempt,
+      id: "deleted-attempt",
+      worktreePath: "/wt/deleted-attempt",
+      associatedWorktreePath: "/wt/deleted-attempt/nested/package",
+      deletedAt: "2026-10-11T00:00:00.000Z",
+    };
+    const deletedSharedOwner = {
+      ...deletedAttempt,
+      id: "deleted-shared-owner",
+      worktreePath: parallelAttempt.worktreePath,
+      associatedWorktreePath: parallelAttempt.worktreePath,
+    };
+    const threads = [
+      ...recentlyArchived,
+      parallelAttempt,
+      anotherParallelAttempt,
+      oldOrdinaryThread,
+      deletedAttempt,
+      deletedSharedOwner,
+    ];
+    const inventory = [...new Set(threads.map((thread) => thread.worktreePath))].map(
+      (pathname) => ({
+        path: pathname,
+        workspaceRoot: "/repo",
+      }),
+    );
+
+    const candidates = classifyManagedWorktreeRemovalCandidates({
+      inventory,
+      threads,
+      canonicalByRecordedPath: new Map([
+        ...inventory.map((entry) => [entry.path, entry.path] as const),
+        ...[parallelAttempt, anotherParallelAttempt, deletedAttempt].map(
+          (thread) => [thread.associatedWorktreePath, thread.associatedWorktreePath] as const,
+        ),
+      ]),
+    });
+
+    expect(candidates.map((candidate) => [candidate.entry.path, candidate.reason])).toEqual([
+      [deletedAttempt.worktreePath, "deleted"],
+      [oldOrdinaryThread.worktreePath, "archived-retention"],
+    ]);
+  });
 });
 
 describe("managed worktree residue", () => {

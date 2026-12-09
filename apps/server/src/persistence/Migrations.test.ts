@@ -22,6 +22,7 @@ import ForkSourceMessageMigration from "./Migrations/134_ProjectionThreadsForkSo
 import WorkspaceInitializationMigration from "./Migrations/133_ProjectionTurnsWorkspaceInitialization.ts";
 import UsageLimitRecoveryMigration from "./Migrations/141_ProjectionThreadsUsageLimitRecovery.ts";
 import SessionSteeringMigration from "./Migrations/145_ProjectionThreadSessionSteering.ts";
+import ParallelRunsMigration from "./Migrations/152_ParallelRuns.ts";
 import SpacesMigration from "./Migrations/079_Spaces.ts";
 import { SqlitePersistenceMemory } from "./Layers/Sqlite.ts";
 
@@ -78,6 +79,103 @@ const tableIndexNames = (sql: SqlClient.SqlClient, tableName: string) =>
   sql<{ readonly name: string }>`
     SELECT name FROM pragma_index_list(${tableName})
   `.pipe(Effect.map((rows) => rows.map((row) => row.name)));
+
+it.effect("adds Parallel Runs after all released migrations", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* runMigrations({ toMigrationInclusive: 151 });
+    const releasedTracker = yield* trackerRows(sql);
+    assert.notInclude(yield* projectionThreadsColumnNames(sql), "parallel_run_json");
+    const now = "2026-10-10T00:00:00.000Z";
+    yield* sql`INSERT INTO mate_settings (id, settings_json, updated_at)
+      VALUES (1, '{"enabled":true}', ${now})`;
+    yield* sql`INSERT INTO mate_read_marks (project_id, read_at, marked_unread)
+      VALUES ('mate-project', ${now}, 1)`;
+    yield* sql`INSERT INTO mate_approval_rules (project_id, request_kind, command, created_at)
+      VALUES ('mate-project', 'command', 'git status', ${now})`;
+    yield* sql`INSERT INTO inbox_chat_recaps (
+      recap_id, thread_id, project_id, turn_id, outcome, recap, created_at, read_at
+    ) VALUES ('recap-1', 'mate-thread', 'mate-project', 'turn-1', 'completed', 'Saved recap', ${now}, ${now})`;
+    const mainData = Effect.all({
+      settings: sql`SELECT * FROM mate_settings`,
+      readMarks: sql`SELECT * FROM mate_read_marks`,
+      approvalRules: sql`SELECT * FROM mate_approval_rules`,
+      recaps: sql`SELECT * FROM inbox_chat_recaps`,
+    });
+    const before = yield* mainData;
+
+    assert.deepStrictEqual(yield* runMigrations(), [[152, "ParallelRuns"]]);
+    assert.deepStrictEqual(yield* trackerRows(sql), [
+      ...releasedTracker,
+      { migration_id: 152, name: "ParallelRuns" },
+    ]);
+    assert.include(yield* projectionThreadsColumnNames(sql), "parallel_run_json");
+    assert.deepStrictEqual(yield* mainData, before);
+    assert.deepStrictEqual(yield* runMigrations(), []);
+    assert.deepStrictEqual(yield* mainData, before);
+  }).pipe(Effect.provide(NodeSqliteClient.layerMemory())),
+);
+
+for (const historicalId of [135, 148]) {
+  it.effect(`upgrades Parallel Runs draft ${historicalId} without losing saved attempts`, () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: historicalId - 1 });
+      // Both historical drafts shipped this exact additive DDL under a different slot.
+      yield* ParallelRunsMigration;
+      yield* sql`INSERT INTO effect_sql_migrations (migration_id, name)
+        VALUES (${historicalId}, 'ParallelRuns')`;
+      const attempts = [0, 1].map((index) => ({
+        thread_id: `draft-thread-${index}`,
+        parallel_run_json: JSON.stringify({
+          runId: "draft-run",
+          index,
+          count: 2,
+          baseCommit: "c".repeat(40),
+          requestHash: "d".repeat(64),
+        }),
+      }));
+      for (const { thread_id, parallel_run_json } of attempts) {
+        yield* sql`INSERT INTO projection_threads (thread_id, project_id, title, created_at, updated_at, parallel_run_json)
+          VALUES (${thread_id}, 'project', 'Saved batch', '2026-10-10', '2026-10-10', ${parallel_run_json})`;
+      }
+
+      assert.deepStrictEqual(yield* inspectMigrationBackupPlan, {
+        sourceVersion: `v${historicalId}`,
+        targetVersion: 152,
+      });
+      assert.deepStrictEqual(
+        yield* runMigrations(),
+        migrationEntries.filter(([id]) => id >= historicalId).map(([id, name]) => [id, name]),
+      );
+      const tracker = yield* trackerRows(sql);
+      assert.deepStrictEqual(
+        tracker.filter(({ migration_id }) => migration_id >= 148),
+        [
+          { migration_id: 148, name: "SynMate" },
+          { migration_id: 149, name: "SynMateMessageState" },
+          { migration_id: 150, name: "SynMateApprovalRules" },
+          { migration_id: 151, name: "InboxChatRecaps" },
+          { migration_id: 152, name: "ParallelRuns" },
+        ],
+      );
+      assert.include(
+        yield* tableIndexNames(sql, "projection_thread_messages"),
+        "idx_projection_thread_messages_turn_activity",
+      );
+      assert.include(
+        yield* tableIndexNames(sql, "mate_delegations"),
+        "idx_mate_delegations_message",
+      );
+      const savedAttempts = sql`SELECT thread_id, parallel_run_json FROM projection_threads
+        WHERE project_id = 'project' ORDER BY thread_id`;
+      assert.deepStrictEqual(yield* savedAttempts, attempts);
+      assert.deepStrictEqual(yield* runMigrations(), []);
+      assert.deepStrictEqual(yield* trackerRows(sql), tracker);
+      assert.deepStrictEqual(yield* savedAttempts, attempts);
+    }).pipe(Effect.provide(NodeSqliteClient.layerMemory())),
+  );
+}
 
 it.effect(
   "preserves existing provider sessions and negotiated values when the steering migration replays",

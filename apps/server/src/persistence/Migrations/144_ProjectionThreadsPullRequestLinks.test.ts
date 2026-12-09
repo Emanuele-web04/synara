@@ -73,7 +73,8 @@ it.effect("keeps links this build cannot decode through a whole-row upsert", () 
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const repository = yield* ProjectionThreadRepository;
-    yield* runMigrations({ toMigrationInclusive: 144 });
+    // The current repository reads and writes the full projection row.
+    yield* runMigrations();
     yield* insertThread(sql, "future", JSON.stringify(pullRequest));
     const future = JSON.stringify([
       { pullRequest, source: "agent", linkedAt: "2026-11-13T11:00:00.000Z" },

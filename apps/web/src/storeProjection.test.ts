@@ -164,6 +164,68 @@ const makeBackgroundedState = () =>
 const at = (minute: number) => `2026-09-17T10:0${minute}:00.000Z`;
 
 describe("store projection", () => {
+  it("retains parallel grouping through shell hydration, detail updates and eviction", () => {
+    const parallelRun = {
+      runId: "run",
+      index: 1,
+      count: 3,
+      baseCommit: "a".repeat(40),
+      requestHash: "b".repeat(64),
+    };
+    const thread = makeReadModelThread({ parallelRun });
+    let state = syncServerShellSnapshot(makeState(makeThread()), makeShellSnapshot(thread));
+    expect(getThreadFromState(state, thread.id)?.parallelRun).toEqual(parallelRun);
+    expect(state.sidebarThreadSummaryById[thread.id]?.parallelRun).toEqual(parallelRun);
+    state = syncServerReadModel(state, makeReadModel(thread));
+    state = evictThreadDetailFromClientState(state, thread.id);
+    expect(getThreadFromState(state, thread.id)?.parallelRun).toEqual(parallelRun);
+    expect(state.sidebarThreadSummaryById[thread.id]?.parallelRun).toEqual(parallelRun);
+  });
+
+  it("restores the parallel launch request from detail and retains it across matching shell updates", () => {
+    const runId = "11111111-1111-4111-8111-111111111111";
+    const model = { provider: "codex", model: "gpt-5" } as const;
+    const parallelRun = {
+      runId,
+      index: 1,
+      count: 2,
+      baseCommit: "a".repeat(40),
+      requestHash: "b".repeat(64),
+    };
+    const request = {
+      runId,
+      createdAt: "2026-02-27T00:00:00.000Z",
+      sourceThreadId: ThreadId.makeUnsafe("source"),
+      prompt: "Resume this original task",
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      attempts: [model, model],
+    } as const;
+    const thread = makeReadModelThread({ parallelRun: { ...parallelRun, request } });
+    const shell = { ...makeShellThread(thread.id, thread.projectId, thread.title), parallelRun };
+    let state = syncServerShellSnapshot(makeState(makeThread()), makeShellSnapshot(shell));
+    expect(getThreadFromState(state, thread.id)?.parallelRun).toEqual(parallelRun);
+
+    state = syncServerThreadDetailHotPath(state, thread, 3);
+    expect(getThreadFromState(state, thread.id)?.parallelRun?.request).toEqual(request);
+    state = applyShellEvent(state, {
+      kind: "thread-upserted",
+      sequence: 4,
+      thread: { ...shell, title: "Updated attempt" },
+    });
+    expect(getThreadFromState(state, thread.id)?.parallelRun?.request).toEqual(request);
+
+    state = syncServerShellSnapshot(state, { ...makeShellSnapshot(shell), snapshotSequence: 5 });
+    expect(getThreadFromState(state, thread.id)?.parallelRun?.request).toEqual(request);
+
+    state = applyShellEvent(state, {
+      kind: "thread-upserted",
+      sequence: 6,
+      thread: { ...shell, parallelRun: { ...parallelRun, requestHash: "c".repeat(64) } },
+    });
+    expect(getThreadFromState(state, thread.id)?.parallelRun?.request).toBeUndefined();
+  });
+
   it("drops missed rollback messages while preserving live text within the same revision", () => {
     const thread = makeReadModelThread({
       messages: [
