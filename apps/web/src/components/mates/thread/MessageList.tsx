@@ -44,7 +44,7 @@ import type { ChatAttachment, ChatMessage } from "~/types";
 
 import { MateFace } from "../MateFace";
 import { useOpenTask } from "../matesNav";
-import { mateAccent } from "../kit/mascotTones";
+import { userBubbleTint } from "../kit/mascotTones";
 import { bubbleColors } from "./bubbleInk";
 import { messageExtras, type ReplyView } from "./messageExtras";
 import { newDividerRowKey } from "./newDivider";
@@ -89,9 +89,9 @@ function imagesOf(message: ChatMessage): readonly ImageAttachment[] {
   );
 }
 
-/** The user's words: a bubble of the mate's accent (SynMate's too) with white text, the accent
- * darkened as far as white needs to read on it (bubbleInk.ts); images above it, each opening
- * the chat's image viewer. */
+/** The user's words: a bubble of the mate's colour with white text, darkened as far as white
+ * needs to read on it (bubbleInk.ts), or the app's grey user bubble without a tint (SynMate's
+ * chat); images above it, each opening the chat's image viewer. */
 function UserBubble({
   message,
   tint,
@@ -725,8 +725,8 @@ export function MessageList({
 }) {
   const { rows, entryAt, answering, step, runningTurnId, stoppedTurnIds, threadId } =
     useMateThread(mate);
-  // The user's bubbles take the mate's accent, in SynMate's own thread too.
-  const tint = mateAccent(mate);
+  // The user's bubbles take the mate's colour; SynMate's chat keeps the app's grey bubble.
+  const tint = userBubbleTint(mate);
   const approval = slot.pendingApprovals[0] ?? null;
   const asking = slot.pendingUserInput.input !== null;
   const { starts, mergedCardKeys } = useMemo(() => threadShape(rows, threadId), [rows, threadId]);

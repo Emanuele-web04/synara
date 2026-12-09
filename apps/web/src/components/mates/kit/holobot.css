@@ -14,9 +14,9 @@
   --hb-card-hover: color-mix(in srgb, var(--foreground) 7%, var(--background));
   /* A quiet fill on a card: a wash of ink, no ring. */
   --hb-btn-wash: color-mix(in srgb, var(--foreground) 6%, transparent);
-  /* Bubbles: Synara's chat (the user message's surface); the mate's is a tint over whatever is
-     behind (a glass window included), so it always reads. */
-  --hb-user-bubble: var(--app-user-message-background);
+  /* Bubbles: tints over whatever is behind (a glass window included), so they always read; the
+     user's (SynMate's chat, untinted) a lighter grey than the mate's. */
+  --hb-user-bubble: color-mix(in srgb, var(--foreground) 16%, transparent);
   --hb-on-user-bubble: var(--foreground);
   --hb-mate-bubble: color-mix(in srgb, var(--foreground) 8%, transparent);
   /* Borders: Synara's 1px border color; the stronger one for controls and panels. */
