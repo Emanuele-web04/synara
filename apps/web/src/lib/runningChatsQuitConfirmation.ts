@@ -190,10 +190,7 @@ async function withBoundedWait(run: () => Promise<unknown>, timeoutMs: number): 
     return await Promise.race([
       Promise.resolve()
         .then(run)
-        .then(
-          () => true,
-          () => false,
-        ),
+        .then(confirmed, () => false),
       timeout,
     ]);
   } finally {

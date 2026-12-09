@@ -239,7 +239,7 @@ import {
 import { makeRemoteThreadHandoffHandlers } from "./orchestration/remoteThreadHandoff";
 import { OrchestrationCommandReceiptRepository } from "./persistence/Services/OrchestrationCommandReceipts";
 import { sanitizeOrchestrationEventProviderOptions } from "./orchestration/providerOptionsSecurity";
-import { prepareQuitResume } from "./orchestration/quitResume";
+import { makeQuitResumeCoordinator } from "./orchestration/quitResume";
 import { makeImportThreadHandler } from "./orchestration/importThreadRoute";
 import { makeProjectImportHandlers } from "./orchestration/projectImportRoute";
 import { makeProjectImportRepository } from "./persistence/projectImportRepository";
@@ -633,6 +633,7 @@ const makeWsRpcHandlersLayer = () =>
         use: (recaps: ChatRecapServiceShape) => Effect.Effect<A, unknown>,
       ) => (chatRecapService ? use(chatRecapService) : Effect.fail(chatRecapsUnavailable()));
       const config = yield* ServerConfig;
+      const quitResume = makeQuitResumeCoordinator({ recordPath: config.quitResumeStatePath });
       // Lazily load the editor language service chunk on first editorIntelligence RPC (~16 ms saved on boot).
       let editorLanguagesDisposed = false;
       let editorLanguagesInstance: EditorLanguageService | null = null;
@@ -2011,14 +2012,18 @@ const makeWsRpcHandlersLayer = () =>
             // Gated as a whole (not just its dispatches) so the record can never be
             // written while startup is still claiming the previous quit's record.
             runtimeStartup.enqueueCommand(
-              prepareQuitResume({
+              quitResume.prepareQuitResume({
                 request: input,
-                recordPath: config.quitResumeStatePath,
                 getReadModel: orchestrationEngine.getReadModel,
                 dispatch: dispatchOrchestrationCommand,
               }),
             ),
             "Failed to prepare chats for resume after quit",
+          ),
+        [ORCHESTRATION_WS_METHODS.cancelQuitResume]: (input) =>
+          rpcEffect(
+            runtimeStartup.enqueueCommand(quitResume.cancelQuitResume(input)),
+            "Failed to cancel chat resume after quit",
           ),
         [ORCHESTRATION_WS_METHODS.reconcileProviderDelivery]: (input) =>
           rpcEffect(

@@ -1166,6 +1166,8 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
     const runtimeEventPubSub = yield* PubSub.bounded<PublishedRuntimeEvent>(
       runtimeEventBufferCapacity,
     );
+    let runtimeEventPublicationVersion = 0;
+    let runtimeEventFanoutJournalOnly = false;
     const runtimeEventProducerScope = yield* Scope.make("sequential");
     const runtimeIdleTimers = new Map<ThreadId, ReturnType<typeof setTimeout>>();
     const liveRuntimeTaskIds = new Map<ThreadId, Set<string>>();
@@ -1717,7 +1719,19 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
       PubSub.publish(runtimeEventPubSub, {
         event,
         ...(persisted === undefined ? {} : { persisted }),
-      }).pipe(Effect.asVoid);
+      }).pipe(
+        Effect.map((published) => {
+          if (published) runtimeEventPublicationVersion += 1;
+        }),
+        Effect.catchCauseIf(
+          (cause) =>
+            persisted !== undefined &&
+            runtimeEventFanoutJournalOnly &&
+            PubSub.isShutdownUnsafe(runtimeEventPubSub) &&
+            Cause.hasInterruptsOnly(cause),
+          () => Effect.void,
+        ),
+      );
 
     const upsertSessionBinding = (
       session: ProviderSession,
@@ -6157,6 +6171,28 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
         Effect.flatMap(Fiber.join),
       );
 
+    const releaseStalledRuntimeEventFanout = Effect.gen(function* () {
+      let lastFullPublicationVersion: number | undefined;
+      while (!PubSub.isShutdownUnsafe(runtimeEventPubSub)) {
+        const full = PubSub.sizeUnsafe(runtimeEventPubSub) === runtimeEventBufferCapacity;
+        const publicationVersion = runtimeEventPublicationVersion;
+        if (full && lastFullPublicationVersion === publicationVersion) {
+          // Adapter teardown may be waiting for its bounded exit queue. Leave
+          // the pumps running so every accepted event can reach the journal.
+          yield* Effect.sync(() => {
+            runtimeEventFanoutJournalOnly = true;
+          }).pipe(
+            Effect.andThen(PubSub.shutdown(runtimeEventPubSub)),
+            Effect.andThen(Effect.logWarning("provider live event fanout stalled during teardown")),
+            Effect.uninterruptible,
+          );
+          return;
+        }
+        lastFullPublicationVersion = full ? publicationVersion : undefined;
+        yield* Effect.sleep(PROVIDER_SHUTDOWN_EXIT_DRAIN_TIMEOUT);
+      }
+    }).pipe(Effect.interruptible, Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()));
+
     const runStopAll = () =>
       Effect.gen(function* () {
         const stoppedAt = shutdownStartedAt ?? new Date().toISOString();
@@ -6240,7 +6276,12 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
         const shutdownWork: ReadonlyArray<
           Effect.Effect<void, ProviderAdapterError | ProviderSessionDirectoryWriteError, never>
         > = [persistActiveSessions, persistInactiveSessions, stopAdapters, flushRuntimeText()];
-        yield* settleConcurrentTeardowns(shutdownWork, (teardown) => teardown);
+        const stopAndPersist = settleConcurrentTeardowns(shutdownWork, (teardown) => teardown);
+        if (options?.persistRuntimeEvent === undefined) return yield* stopAndPersist;
+        const watchdog = yield* releaseStalledRuntimeEventFanout.pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* stopAndPersist.pipe(Effect.ensuring(Fiber.interrupt(watchdog)));
       });
 
     const awaitShutdownSessionExits = Effect.suspend(() => {

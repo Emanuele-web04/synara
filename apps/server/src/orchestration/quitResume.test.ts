@@ -10,7 +10,9 @@ import {
   buildQuitResumeRecord,
   captureCrashResumeRecord,
   claimQuitResumeRecord,
+  claimQuitResumeRecordAtStartup,
   clearQuitResumeRecord,
+  makeQuitResumeCoordinator,
   persistQuitResumeRecord,
   persistCrashResumeRecord,
   planQuitResumeTurns,
@@ -795,12 +797,15 @@ describe("quit resume record file", () => {
       Effect.gen(function* () {
         const config = yield* ServerConfig;
         const path = config.quitResumeStatePath;
-        const prepared = yield* prepareQuitResume({
+        const quit = makeQuitResumeCoordinator({
+          recordPath: path,
+          abandonAfter: Duration.millis(50),
+        });
+        const prepared = yield* quit.prepareQuitResume({
           request: {
             threadIds: [threadId("a"), threadId("connecting"), threadId("finished")],
             continuationPrompt: PROMPT,
           },
-          recordPath: path,
           getReadModel: () =>
             Effect.succeed({
               threads: [
@@ -815,7 +820,6 @@ describe("quit resume record file", () => {
             Effect.sync(() => {
               dispatched.push(command);
             }),
-          abandonAfter: Duration.millis(50),
         });
         const persisted = yield* readQuitResumeRecord(path);
         // Still alive well after the abandon delay → the quit was cancelled.
@@ -829,6 +833,7 @@ describe("quit resume record file", () => {
     expect(result.prepared.recordedThreadIds).toEqual([threadId("a"), threadId("connecting")]);
     expect(result.persisted.kind).toBe("record");
     if (result.persisted.kind === "record") {
+      expect(result.persisted.record).not.toHaveProperty("confirmationId");
       expect(result.persisted.record.threads).toEqual([
         { threadId: threadId("a"), turnId: turnId("a-turn") },
         { threadId: threadId("connecting"), turnId: null },
@@ -847,6 +852,232 @@ describe("quit resume record file", () => {
     expect(result.abandoned).toEqual({ kind: "absent" });
   });
 
+  it("durably disables resume after losing an otherwise durable prepare reply", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const config = yield* ServerConfig;
+        const path = config.quitResumeStatePath;
+        const quit = makeQuitResumeCoordinator({
+          recordPath: path,
+          abandonAfter: Duration.hours(1),
+        });
+        const confirmationId = "lost-prepare-reply";
+        const lostReply = yield* quit
+          .prepareQuitResume({
+            request: { confirmationId, threadIds: [threadId("a")], continuationPrompt: PROMPT },
+            getReadModel: () => Effect.succeed({ threads: [makeRunningThread("a")] }),
+            dispatch: () => Effect.void,
+          })
+          .pipe(Effect.andThen(Effect.fail("prepare reply was lost")), Effect.exit);
+        expect(lostReply._tag).toBe("Failure");
+        const armed = yield* readQuitResumeRecord(path);
+        expect(armed).toMatchObject({
+          kind: "record",
+          record: { confirmationId, threads: [{ threadId: threadId("a") }] },
+        });
+
+        expect(yield* quit.cancelQuitResume({ confirmationId })).toEqual({ canceled: true });
+        // Startup suppresses crash resume whenever the read is present. An empty
+        // explicit record must survive restarts until it is claimed exactly once.
+        const marker = yield* readQuitResumeRecord(path);
+        const claimed = yield* claimQuitResumeRecordAtStartup;
+        expect(claimed).toEqual(marker);
+        const getReadModel = vi.fn(() => Effect.void);
+        const dispatch = vi.fn(() => Effect.void);
+        yield* resumeQuitInterruptedChats(claimed).pipe(
+          Effect.provideService(OrchestrationEngineService, { getReadModel, dispatch } as never),
+        );
+        expect(getReadModel).not.toHaveBeenCalled();
+        expect(dispatch).not.toHaveBeenCalled();
+        return yield* readQuitResumeRecord(path).pipe(
+          Effect.map((remaining) => ({ marker, remaining })),
+        );
+      }),
+    );
+    expect(result.marker).toMatchObject({
+      kind: "record",
+      record: { canceled: true, threads: [] },
+    });
+    expect(result.remaining).toEqual({ kind: "absent" });
+  });
+
+  it("fences a delayed prepare and all same-process retries after cancellation", async () => {
+    await run(
+      Effect.gen(function* () {
+        const config = yield* ServerConfig;
+        const path = config.quitResumeStatePath;
+        const quit = makeQuitResumeCoordinator({ recordPath: path });
+        const readStarted = yield* Deferred.make<void>();
+        const releaseRead = yield* Deferred.make<void>();
+        const confirmationId = "snapshot-preparing";
+        const readModel = { threads: [makeRunningThread("a")] };
+        const dispatch = vi.fn(() => Effect.void);
+        const prepare = {
+          request: { confirmationId, threadIds: [threadId("a")], continuationPrompt: PROMPT },
+          getReadModel: () =>
+            Deferred.succeed(readStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseRead)),
+              Effect.as(readModel),
+            ),
+          dispatch,
+        };
+        const pending = yield* quit.prepareQuitResume(prepare).pipe(Effect.exit, Effect.forkChild);
+        yield* Deferred.await(readStarted);
+        // Neither RPC can observe a committed prepare yet; both must prove
+        // that the still-pending snapshot can no longer write resume intent.
+        expect(
+          yield* Effect.all(
+            [quit.cancelQuitResume({ confirmationId }), quit.cancelQuitResume({ confirmationId })],
+            { concurrency: "unbounded" },
+          ),
+        ).toEqual([{ canceled: true }, { canceled: true }]);
+        yield* Deferred.succeed(releaseRead, undefined);
+        expect((yield* Fiber.join(pending))._tag).toBe("Failure");
+        expect(yield* readQuitResumeRecord(path)).toMatchObject({
+          kind: "record",
+          record: { confirmationId, canceled: true, threads: [] },
+        });
+        yield* claimQuitResumeRecord(path);
+        // The durable startup marker and the same-process late-RPC fence have
+        // distinct lifetimes. Claiming the former cannot permit the latter.
+        const retry = yield* quit.prepareQuitResume(prepare).pipe(Effect.exit);
+        expect(retry._tag).toBe("Failure");
+        expect(yield* readQuitResumeRecord(path)).toEqual({ kind: "absent" });
+        expect(dispatch).not.toHaveBeenCalled();
+      }),
+    );
+  });
+
+  it("returns the same receipt for one confirmation and preserves a newer independent intent", async () => {
+    await run(
+      Effect.gen(function* () {
+        const config = yield* ServerConfig;
+        const path = config.quitResumeStatePath;
+        const quit = makeQuitResumeCoordinator({ recordPath: path });
+        const firstInterrupt = yield* Deferred.make<void>();
+        const confirmationId = "first-confirmation";
+        const dispatch = vi.fn(() => Deferred.succeed(firstInterrupt, undefined));
+        const prepare = {
+          request: { confirmationId, threadIds: [threadId("a")], continuationPrompt: PROMPT },
+          getReadModel: () => Effect.succeed({ threads: [makeRunningThread("a")] }),
+          dispatch,
+        };
+        const first = yield* quit.prepareQuitResume(prepare);
+        expect(first.recordedThreadIds).toEqual([threadId("a")]);
+        const firstRecord = yield* readQuitResumeRecord(path);
+        yield* Deferred.await(firstInterrupt);
+        const retry = yield* quit.prepareQuitResume({
+          ...prepare,
+          getReadModel: () => Effect.succeed({ threads: [] }),
+        });
+        expect(retry).toEqual(first);
+        expect(yield* readQuitResumeRecord(path)).toEqual(firstRecord);
+        expect(dispatch).toHaveBeenCalledTimes(1);
+        yield* quit.cancelQuitResume({ confirmationId });
+
+        const laterConfirmationId = "newer-confirmation";
+        yield* quit.prepareQuitResume({
+          ...prepare,
+          request: { ...prepare.request, confirmationId: laterConfirmationId },
+        });
+        const newerRecord = yield* readQuitResumeRecord(path);
+        expect(newerRecord).toMatchObject({
+          kind: "record",
+          record: { confirmationId: laterConfirmationId },
+        });
+        expect((yield* quit.cancelQuitResume({ confirmationId }).pipe(Effect.exit))._tag).toBe(
+          "Failure",
+        );
+        expect((yield* quit.prepareQuitResume(prepare).pipe(Effect.exit))._tag).toBe("Failure");
+        expect(yield* readQuitResumeRecord(path)).toEqual(newerRecord);
+
+        yield* quit.cancelQuitResume({ confirmationId: laterConfirmationId });
+        const newerMarker = yield* readQuitResumeRecord(path);
+        expect((yield* quit.cancelQuitResume({ confirmationId }).pipe(Effect.exit))._tag).toBe(
+          "Failure",
+        );
+        expect(yield* readQuitResumeRecord(path)).toEqual(newerMarker);
+      }),
+    );
+  });
+
+  it("does not acknowledge plain Quit when an existing record cannot be verified", async () => {
+    await run(
+      Effect.gen(function* () {
+        const { quitResumeStatePath: path } = yield* ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        yield* fs.writeFileString(path, "{ unreadable JSON");
+        const quit = makeQuitResumeCoordinator({ recordPath: path });
+        const canceled = yield* quit
+          .cancelQuitResume({ confirmationId: "unverified" })
+          .pipe(Effect.exit);
+        expect(canceled._tag).toBe("Failure");
+        expect(yield* fs.readFileString(path)).toBe("{ unreadable JSON");
+      }),
+    );
+  });
+
+  it("keeps a cancellation marker until its own abandon sweep fires", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await run(
+        Effect.gen(function* () {
+          const { quitResumeStatePath: path } = yield* ServerConfig;
+          const fs = yield* FileSystem.FileSystem;
+          const earlierSweepRead = yield* Deferred.make<void>();
+          const markerRemoved = yield* Deferred.make<void>();
+          let observeSweep = false;
+          yield* Effect.gen(function* () {
+            const quit = makeQuitResumeCoordinator({ recordPath: path, abandonAfter: 100 });
+            const confirmationId = "abandon-sweep-owner";
+            yield* quit.prepareQuitResume({
+              request: { confirmationId, threadIds: [threadId("a")], continuationPrompt: PROMPT },
+              getReadModel: () => Effect.succeed({ threads: [makeRunningThread("a")] }),
+              dispatch: () => Effect.void,
+            });
+            yield* Effect.promise(() => vi.advanceTimersByTimeAsync(50));
+            yield* quit.cancelQuitResume({ confirmationId });
+            const marker = yield* readQuitResumeRecord(path);
+            observeSweep = true;
+            yield* Effect.promise(() => vi.advanceTimersByTimeAsync(50));
+            yield* Deferred.await(earlierSweepRead);
+            // This queued retry waits for the old sweep's read and ownership decision.
+            yield* quit.cancelQuitResume({ confirmationId });
+            expect(yield* readQuitResumeRecord(path)).toEqual(marker);
+
+            yield* Effect.promise(() => vi.advanceTimersByTimeAsync(50));
+            yield* Deferred.await(markerRemoved);
+            expect(yield* readQuitResumeRecord(path)).toEqual({ kind: "absent" });
+          }).pipe(
+            Effect.provideService(FileSystem.FileSystem, {
+              ...fs,
+              readFileString: (file, encoding) =>
+                fs
+                  .readFileString(file, encoding)
+                  .pipe(
+                    Effect.tap(() =>
+                      observeSweep && file === path
+                        ? Deferred.succeed(earlierSweepRead, undefined)
+                        : Effect.void,
+                    ),
+                  ),
+              remove: (file, options) =>
+                fs
+                  .remove(file, options)
+                  .pipe(
+                    Effect.tap(() =>
+                      file === path ? Deferred.succeed(markerRemoved, undefined) : Effect.void,
+                    ),
+                  ),
+            }),
+          );
+        }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("acknowledges the durable record without waiting for best-effort interrupts", async () => {
     const result = await run(
       Effect.gen(function* () {
@@ -855,19 +1086,21 @@ describe("quit resume record file", () => {
         const releaseInterrupt = yield* Deferred.make<void>();
         const interruptFinished = yield* Deferred.make<void>();
         return yield* Effect.gen(function* () {
-          const prepared = yield* prepareQuitResume({
+          const quit = makeQuitResumeCoordinator({
+            recordPath: config.quitResumeStatePath,
+            abandonAfter: Duration.hours(1),
+          });
+          const prepared = yield* quit.prepareQuitResume({
             request: {
               threadIds: [threadId("a")],
               continuationPrompt: PROMPT,
             },
-            recordPath: config.quitResumeStatePath,
             getReadModel: () => Effect.succeed({ threads: [makeRunningThread("a")] }),
             dispatch: () =>
               Deferred.succeed(interruptStarted, undefined).pipe(
                 Effect.andThen(Deferred.await(releaseInterrupt)),
                 Effect.andThen(Deferred.succeed(interruptFinished, undefined)),
               ),
-            abandonAfter: Duration.hours(1),
           });
           yield* Deferred.await(interruptStarted);
           const persisted = yield* readQuitResumeRecord(config.quitResumeStatePath);

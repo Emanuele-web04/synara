@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  confirmQuitResumeCancellation,
   isRunningChatForQuit,
   listRunningChatsForQuit,
   runningChatsQuitCopy,
@@ -8,6 +9,37 @@ import {
 } from "./runningChatsQuitConfirmation";
 
 describe("running chats quit confirmation", () => {
+  it("requires explicit proof that the outstanding resume was canceled", async () => {
+    await expect(confirmQuitResumeCancellation(async () => ({ canceled: true }))).resolves.toBe(
+      true,
+    );
+    await expect(confirmQuitResumeCancellation(async () => ({ canceled: false }))).resolves.toBe(
+      false,
+    );
+    await expect(confirmQuitResumeCancellation(async () => undefined)).resolves.toBe(false);
+    await expect(
+      confirmQuitResumeCancellation(async () => {
+        throw new Error("The server does not support quit resume cancellation");
+      }),
+    ).resolves.toBe(false);
+  });
+
+  it("does not accept a cancellation acknowledgment that arrives after the deadline", async () => {
+    vi.useFakeTimers();
+    try {
+      let acknowledge!: (acknowledgment: { canceled: boolean }) => void;
+      const cancellation = new Promise<{ canceled: boolean }>((resolve) => {
+        acknowledge = resolve;
+      });
+      const result = confirmQuitResumeCancellation(() => cancellation);
+      await vi.advanceTimersByTimeAsync(QUIT_RESUME_PREPARE_TIMEOUT_MS);
+      await expect(result).resolves.toBe(false);
+      acknowledge({ canceled: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("waits for every running chat to acknowledge its stop command", async () => {
     let acknowledgeSecond!: () => void;
     const pendingStop = new Promise<void>((resolve) => {
@@ -138,23 +170,29 @@ describe("running chats quit confirmation", () => {
   });
 
   it("waits for the fallback receipt when resume preparation is rejected", async () => {
-    const stop = Promise.withResolvers<void>();
-    const fallbackStarted = Promise.withResolvers<void>();
+    let acknowledgeStop!: () => void;
+    const stop = new Promise<void>((resolve) => {
+      acknowledgeStop = resolve;
+    });
+    let markFallbackStarted!: () => void;
+    const fallbackStarted = new Promise<void>((resolve) => {
+      markFallbackStarted = resolve;
+    });
     const result = stopRunningChatsForQuit({
       chats: [{ id: "a" }],
       dispatchInterrupt: () => {
-        fallbackStarted.resolve();
-        return stop.promise;
+        markFallbackStarted();
+        return stop;
       },
       resume: {
         prepare: () => Promise.reject(new Error("Resume record was rejected")),
       },
     });
 
-    await fallbackStarted.promise;
+    await fallbackStarted;
     const pending = Symbol("pending");
     expect(await Promise.race([result, Promise.resolve(pending)])).toBe(pending);
-    stop.resolve();
+    acknowledgeStop();
     await expect(result).resolves.toBe(true);
   });
 

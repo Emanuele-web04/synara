@@ -28,7 +28,10 @@ import { newCommandId } from "~/lib/utils";
 import { RunningChatsQuitDialog, type RunningChatsQuitDecision } from "./RunningChatsQuitDialog";
 import { toastManager } from "./ui/toast";
 
-type QuitOrchestration = Pick<NativeApi["orchestration"], "dispatchCommand" | "prepareQuitResume">;
+type QuitOrchestration = Pick<
+  NativeApi["orchestration"],
+  "dispatchCommand" | "prepareQuitResume" | "cancelQuitResume"
+>;
 
 function showQuitInterruptFailure() {
   toastManager.add({

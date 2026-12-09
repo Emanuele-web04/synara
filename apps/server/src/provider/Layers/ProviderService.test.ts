@@ -12104,6 +12104,156 @@ it.effect.each([2, 3])(
     }),
 );
 
+it.effect.each(["stalled", "draining"] as const)(
+  "ProviderServiceLive closes an active adapter with full event queues and a %s reader",
+  (readerState) =>
+    Effect.gen(function* () {
+      const scope = yield* Scope.make("sequential");
+      const releaseReader = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        const journalServices = yield* Layer.buildWithScope(
+          ProviderRuntimeEventRepositoryLive.pipe(Layer.provide(SqlitePersistenceMemory)),
+          scope,
+        );
+        const journal = yield* Effect.service(ProviderRuntimeEventRepository).pipe(
+          Effect.provide(journalServices),
+        );
+        const thirdJournaled = yield* Deferred.make<void>();
+        const firstId = asEventId("shutdown-double-queue-1");
+        const secondId = asEventId("shutdown-double-queue-2");
+        const thirdId = asEventId("shutdown-double-queue-3");
+        const fourthId = asEventId("shutdown-double-queue-4");
+        const exitId = asEventId("shutdown-double-queue-exit");
+        const shutdown = makeProviderServiceLayer(
+          {
+            runtimeEventBufferCapacity: 1,
+            persistRuntimeEvent: (event) =>
+              journal
+                .append(event)
+                .pipe(
+                  Effect.tap(() =>
+                    event.eventId === thirdId
+                      ? Deferred.succeed(thirdJournaled, undefined)
+                      : Effect.void,
+                  ),
+                ),
+          },
+          { antigravityEventCapacity: 1 },
+        );
+        const services = yield* Layer.buildWithScope(shutdown.rawLayer, scope);
+        const provider = yield* Effect.service(ProviderService).pipe(Effect.provide(services));
+        const directory = yield* Effect.service(ProviderSessionDirectory).pipe(
+          Effect.provide(services),
+        );
+        const adapter = shutdown.antigravity;
+        const threadId = asThreadId("shutdown-double-fanout");
+        yield* provider.startSession(threadId, {
+          provider: "antigravity",
+          threadId,
+          runtimeMode: "full-access",
+        });
+        const binding = Option.getOrThrow(yield* directory.getBinding(threadId));
+        yield* adapter.waitForRuntimeSubscribers();
+
+        const readerStarted = yield* Deferred.make<void>();
+        const reader = yield* Stream.runForEach(provider.streamEvents, () =>
+          Deferred.succeed(readerStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(releaseReader)),
+          ),
+        ).pipe(Effect.forkChild({ startImmediately: true }));
+        const event = {
+          provider: "antigravity" as const,
+          createdAt: new Date().toISOString(),
+          threadId,
+          lifecycleGeneration: binding.lifecycleGeneration,
+        };
+        const publishText = (eventId: EventId) =>
+          adapter.publish({
+            ...event,
+            type: "content.delta",
+            eventId,
+            turnId: asTurnId("double-queue-turn"),
+            itemId: RuntimeItemId.makeUnsafe("double-queue-item"),
+            payload: { streamKind: "assistant_text", delta: "fixture text" },
+          });
+        yield* publishText(firstId);
+        yield* Deferred.await(readerStarted);
+        const healthy = yield* Stream.runHead(provider.streamEvents).pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* publishText(secondId);
+        assert.equal(Option.getOrThrow(yield* Fiber.join(healthy)).eventId, secondId);
+        yield* publishText(thirdId);
+        yield* Deferred.await(thirdJournaled);
+        // Event 2 occupies live fanout, event 3 blocks the pump, and event 4
+        // takes the adapter queue's only slot before stop tries to emit exit.
+        yield* publishText(fourthId);
+        assert.isTrue(yield* adapter.adapter.hasSession(threadId));
+        const stopped = yield* Deferred.make<void>();
+        const exitQueued = yield* Deferred.make<void>();
+        adapter.stopAll.mockImplementationOnce(() =>
+          adapter.stopSession(threadId).pipe(
+            Effect.andThen(Deferred.succeed(stopped, undefined)),
+            Effect.andThen(
+              adapter.publish({
+                ...event,
+                type: "session.exited",
+                eventId: exitId,
+                payload: { reason: "Fixture teardown", exitKind: "graceful" },
+              }),
+            ),
+            Effect.andThen(Deferred.succeed(exitQueued, undefined)),
+            Effect.asVoid,
+          ),
+        );
+
+        const closing = yield* provider.closeRuntimeEvents.pipe(Effect.forkChild);
+        yield* Deferred.await(stopped);
+        const remainingLiveEvents =
+          readerState === "draining"
+            ? yield* Stream.take(provider.streamEvents, 3).pipe(
+                Stream.runCollect,
+                Effect.forkChild({ startImmediately: true }),
+              )
+            : undefined;
+        if (remainingLiveEvents) yield* Deferred.succeed(releaseReader, undefined);
+        const completed = yield* Effect.raceFirst(
+          Fiber.join(closing).pipe(Effect.as(true)),
+          sleep(2_500).pipe(Effect.as(false)),
+        );
+        if (!completed) {
+          yield* Deferred.succeed(releaseReader, undefined);
+          yield* Fiber.join(closing);
+        }
+        assert.isTrue(completed, "Full adapter queues must not prevent shutdown");
+        assert.equal(yield* Deferred.isDone(releaseReader), readerState === "draining");
+        assert.isTrue(yield* Deferred.isDone(exitQueued));
+        assert.isFalse(yield* adapter.adapter.hasSession(threadId));
+        if (remainingLiveEvents) {
+          const events = yield* Fiber.join(remainingLiveEvents);
+          assert.deepEqual(
+            events.map(({ eventId }) => eventId),
+            [thirdId, fourthId, exitId],
+          );
+        }
+        const rows = yield* journal.readAfter({
+          sequenceExclusive: 0,
+          throughSequenceInclusive: 5,
+          limit: 5,
+        });
+        assert.deepEqual(
+          rows.map(({ event }) => event.eventId),
+          [firstId, secondId, thirdId, fourthId, exitId],
+        );
+        assert.equal(rows.at(-1)?.event.type, "session.exited");
+        yield* Fiber.interrupt(reader);
+      }).pipe(
+        Effect.ensuring(Deferred.succeed(releaseReader, undefined)),
+        Effect.ensuring(Scope.close(scope, Exit.void)),
+      );
+    }),
+);
+
 const liveFallback = makeProviderServiceLayer();
 liveFallback.layer("ProviderServiceLive live-fallback settled turns", (it) => {
   it.effect("persists the first binding row as stopped when the turn settles pre-write", () =>
