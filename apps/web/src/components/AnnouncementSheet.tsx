@@ -182,8 +182,6 @@ export function AnnouncementSheet(
     allowAfterHandOff?: boolean;
     // Beta welcome runs before the first-run gate; ordinary announcements wait for it.
     waitForOnboarding?: boolean;
-    // "last" waits until startup settles and every other queued sheet or hint is done.
-    order?: "any" | "last";
   },
 ) {
   // Announcements probe independently at startup; only the slot holder is shown so two
@@ -195,14 +193,12 @@ export function AnnouncementSheet(
     handOffOnConfirm,
     allowAfterHandOff,
     waitForOnboarding,
-    order,
     ...content
   } = props;
   const { open, handOff } = useAnnouncementSheetSlot(
     wantsOpen,
     allowAfterHandOff,
     waitForOnboarding,
-    order,
   );
   const Popup = presentation === "feature" ? FeatureAnnouncementPopup : AnnouncementSheetPopup;
   return (

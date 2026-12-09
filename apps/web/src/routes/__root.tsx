@@ -48,12 +48,9 @@ import { DesktopWindowControls } from "../components/DesktopWindowControls";
 import { RunningChatsQuitCoordinator } from "../components/RunningChatsQuitCoordinator";
 import { AppSnapCoordinator } from "../components/AppSnapCoordinator";
 import { ComposerImageBlobCoordinator } from "../components/ComposerImageBlobCoordinator";
-import { AppSnapWelcomeDialog } from "../components/AppSnapWelcomeDialog";
 import { BetaWelcomeDialog } from "../components/BetaWelcomeDialog";
 import { useOnboarding } from "../onboarding/useOnboarding";
-import { ProjectImportAnnouncementDialog } from "../projectImport/ProjectImportAnnouncementDialog";
 import { RemoteAnnouncementDialog } from "../remoteAnnouncements/RemoteAnnouncementDialog";
-import { ConnectionLaunchAnnouncements } from "../components/hosts/IosBetaAnnouncement";
 import { ProductAnalyticsAnnouncement } from "../components/ProductAnalyticsAnnouncement";
 import { useProjectImportDialogStore } from "../projectImport/projectImportDialogStore";
 import { FeatureTourDialog } from "../components/FeatureTourDialog";
@@ -438,17 +435,14 @@ function RootRouteView() {
             <>
               {/* Mirrors the accent-tinted agent cursor to the desktop host. */}
               <AgentCursorDesktopSync />
-              {/* Beta welcome resolves the first-run gate while Safari is queued. */}
+              {/* First launch shows onboarding only. The tour and Safari setup open
+                  on request from Settings; feature launches do not pop sheets.
+                  Remote notices come only from the published announcement feed. */}
               <BetaWelcomeDialog />
-              <SafariAccessOnboarding startup>
-                <AppSnapWelcomeDialog>
-                  <FeatureTourDialog />
-                </AppSnapWelcomeDialog>
-              </SafariAccessOnboarding>
+              <SafariAccessOnboarding />
+              <FeatureTourDialog />
               <GlobalOnboardingDialog />
-              <ProjectImportAnnouncementDialog />
               <ProductAnalyticsAnnouncement />
-              <ConnectionLaunchAnnouncements />
               <RemoteAnnouncementDialog />
             </>
           )}
