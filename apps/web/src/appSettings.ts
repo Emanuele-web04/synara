@@ -48,6 +48,7 @@ import {
 import type { SynaraDesktopFlavor } from "@synara/shared/desktopIdentity";
 import { codexAccountInstanceId } from "@synara/shared/providerInstances";
 import { useLocalStorage } from "./hooks/useLocalStorage";
+import { isMacPlatform } from "./lib/utils";
 import { APP_SETTINGS_STORAGE_KEY } from "./appSettingsStorage";
 import { EnvMode } from "./components/BranchToolbar.logic";
 import { normalizeCursorModelVariantBaseId } from "./cursorModelVariants";
@@ -665,14 +666,18 @@ export const AppSettingsSchema = Schema.Struct({
 export type AppSettings = typeof AppSettingsSchema.Type;
 
 /**
- * First-launch icon default per desktop flavor. The schema keeps "default" so
- * persisted renderer state stays stable; the native side owns first-launch
- * defaulting via getAppIcon, and the Appearance reset uses this for its target.
+ * First-launch icon default per desktop flavor and platform. The schema keeps
+ * "default" so persisted renderer state stays stable; the native side owns
+ * first-launch defaulting via getAppIcon, and the Appearance reset uses this
+ * for its target. Stable macOS starts on the dark icon; other platforms have
+ * no dark artwork and keep "default".
  */
 export function defaultDesktopAppIconForFlavor(
   flavor: SynaraDesktopFlavor | "unknown",
+  platform: string,
 ): DesktopAppIcon {
-  return flavor === "beta" ? "beta" : "default";
+  if (flavor === "beta") return "beta";
+  return isMacPlatform(platform) ? "dark" : "default";
 }
 
 /** The settings values and mutation used by a mounted settings panel.

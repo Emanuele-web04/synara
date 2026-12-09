@@ -2648,8 +2648,11 @@ function usesLegacyMacDockIcon(): boolean {
 }
 
 function readDesktopAppIcon(): DesktopAppIcon {
-  const requestedFallback = desktopFlavor === "beta" ? "beta" : "default";
-  const fallbackIcon = isDesktopAppIcon(requestedFallback) ? requestedFallback : "default";
+  // Stable macOS starts on the dark icon; the white "default" artwork stays
+  // selectable. Windows and Linux have no dark artwork, so they keep "default".
+  const stableFallback = process.platform === "darwin" ? "dark" : "default";
+  const requestedFallback = desktopFlavor === "beta" ? "beta" : stableFallback;
+  const fallbackIcon = isDesktopAppIcon(requestedFallback) ? requestedFallback : stableFallback;
   return readDesktopAppIconPreference(DESKTOP_APP_ICON_PATH, {
     fallbackIcon,
     // Stable leaves a Beta choice inert. Builds without the Beta icon retain
