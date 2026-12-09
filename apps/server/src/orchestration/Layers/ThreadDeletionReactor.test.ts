@@ -6,10 +6,7 @@ import { TestClock } from "effect/testing";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { describe, expect, it, vi } from "vitest";
 
-import {
-  CheckpointStore,
-  type CheckpointStoreShape,
-} from "../../checkpointing/Services/CheckpointStore";
+import { CheckpointStore } from "../../checkpointing/Services/CheckpointStore";
 import { ServerConfig, type ServerConfigShape } from "../../config";
 import { DeviceService, type DeviceServiceShape } from "../../device/Services/DeviceService";
 import { GitCore, type GitCoreShape } from "../../git/Services/GitCore";
@@ -127,14 +124,22 @@ const makeDeletedWorktreeFixture = Effect.fn(function* (
   const eventPulled = yield* Deferred.make<void>();
   const attempts = yield* Queue.unbounded<"removed" | "keep" | "retry">();
   const cleanupStarted = yield* Deferred.make<void>();
+  const unusedCheckpointOperation = () =>
+    Effect.die("Unexpected checkpoint operation in deletion fixture");
   const persistence = yield* Layer.build(
     ProfileStatsArchiveLive.pipe(
       Layer.provideMerge(SqlitePersistenceMemory),
       Layer.provide(
         Layer.succeed(CheckpointStore, {
           isGitRepository: () => Effect.succeed(false),
+          captureCheckpoint: unusedCheckpointOperation,
+          copyCheckpointRef: unusedCheckpointOperation,
+          hasCheckpointRef: unusedCheckpointOperation,
+          restoreCheckpoint: unusedCheckpointOperation,
+          diffCheckpoints: unusedCheckpointOperation,
+          reverseCheckpointDiff: unusedCheckpointOperation,
           deleteCheckpointRefs: () => Effect.void,
-        } as CheckpointStoreShape),
+        }),
       ),
       Layer.provide(NodeServices.layer),
     ),

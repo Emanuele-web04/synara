@@ -628,9 +628,10 @@ export function updateServerSettingsForWsSession(
     input.legacyProviders !== undefined ||
     input.legacyProviderInstances !== undefined ||
     input.worktrees?.pruneAfterMerge !== undefined;
-  return (requiresOwner ? requireWsOwnerSession : Effect.void).pipe(
-    Effect.andThen(() => settings.updateSettingsView(input)),
-  );
+  return Effect.gen(function* () {
+    if (requiresOwner) yield* requireWsOwnerSession;
+    return yield* settings.updateSettingsView(input);
+  });
 }
 
 const unsafeArchiveWorktreeRemoval = () =>
