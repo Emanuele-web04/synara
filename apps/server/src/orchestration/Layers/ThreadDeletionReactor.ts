@@ -133,7 +133,7 @@ const make = Effect.gen(function* () {
       if (!shouldStart) return;
       yield* pruneProjectedArchivedManagedWorktrees({
         ...(mergeCleanup ? { mergeCleanup } : {}),
-        homeDir: serverConfig.homeDir,
+        baseDir: serverConfig.baseDir,
         worktreesDir: serverConfig.worktreesDir,
         snapshotQuery: projectionSnapshotQuery,
         git,
@@ -155,7 +155,7 @@ const make = Effect.gen(function* () {
   const pruneDeletedThreadWorktreeBeforePurge = (threadId: string) =>
     reclaimDeletedManagedWorktree({
       ...(mergeCleanup ? { mergeCleanup } : {}),
-      homeDir: serverConfig.homeDir,
+      baseDir: serverConfig.baseDir,
       worktreesDir: serverConfig.worktreesDir,
       snapshotQuery: projectionSnapshotQuery,
       git,

@@ -315,7 +315,7 @@ export const startThreadRetentionJob = Effect.fn("startThreadRetentionJob")(func
   const mergeCleanup = yield* resolveManagedWorktreeMergeCleanup;
   const pruneArchivedManagedWorktrees = pruneProjectedArchivedManagedWorktrees({
     ...(mergeCleanup ? { mergeCleanup } : {}),
-    homeDir: config.homeDir,
+    baseDir: config.baseDir,
     worktreesDir: config.worktreesDir,
     snapshotQuery: projectionSnapshotQuery,
     git,

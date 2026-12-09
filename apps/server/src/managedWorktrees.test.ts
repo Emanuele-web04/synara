@@ -446,7 +446,7 @@ describe("managed worktrees", () => {
       const reclaim = (threads: ReadonlyArray<ManagedWorktreeThreadRef>) =>
         runtime.runPromise(
           reclaimDeletedManagedWorktree({
-            homeDir,
+            baseDir: homeDir,
             worktreesDir,
             git,
             onlyDeletedThreadId: deleted.id,
@@ -573,7 +573,7 @@ describe("managed worktrees", () => {
 
     await Effect.runPromise(
       pruneProjectedArchivedManagedWorktrees({
-        homeDir: root,
+        baseDir: root,
         worktreesDir: root,
         snapshotQuery,
         git,

@@ -29,7 +29,9 @@ Cleanup saves a recovery snapshot under the same lifecycle fence. Before
 ordinary Git removal, it verifies that included ignored files still match the
 snapshot. A changed file, snapshot failure, or locked worktree preserves the
 checkout for a later pass. Automatic cleanup preserves the local branch ref.
-Recovery snapshots expire after 30 days.
+New recovery snapshots live in `worktree-snapshots` under the configured Synara
+data directory and expire after 30 days. For manual recovery of older snapshots,
+use `~/worktree-snapshots`.
 
 This setting removes eligible worktree directories; it does not automatically
 merge branches. Explicit removal remains available through the existing

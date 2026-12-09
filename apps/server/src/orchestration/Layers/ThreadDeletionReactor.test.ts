@@ -119,6 +119,8 @@ const makeDeletedWorktreeFixture = Effect.fn(function* (
   },
 ) {
   const homeDir = "/synara-thread-deletion-worktree-test";
+  const baseDir = `${homeDir}/.synara-beta`;
+  const worktreesDir = `${baseDir}/worktrees`;
   const deletedAt = "2026-08-01T12:00:00.000Z";
   const events = yield* Queue.unbounded<OrchestrationEvent>();
   const eventPulled = yield* Deferred.make<void>();
@@ -163,7 +165,7 @@ const makeDeletedWorktreeFixture = Effect.fn(function* (
       ) VALUES (
         ${threadId}, 'worktree-retry-project', 'Deleted worktree',
         '{"provider":"codex","model":"gpt-5.4"}', 'full-access', 'default', 'worktree',
-        ${`${homeDir}/worktrees/${id}`}, ${deletedAt}, ${deletedAt}, ${deletedAt}
+        ${`${worktreesDir}/${id}`}, ${deletedAt}, ${deletedAt}, ${deletedAt}
       )
     `;
     const payload = { threadId, deletedAt };
@@ -245,7 +247,8 @@ const makeDeletedWorktreeFixture = Effect.fn(function* (
         } as unknown as ProjectionSnapshotQueryShape),
         Layer.succeed(ServerConfig, {
           homeDir,
-          worktreesDir: homeDir + "/worktrees",
+          baseDir,
+          worktreesDir,
         } as ServerConfigShape),
         Layer.succeed(GitCore, {} as GitCoreShape),
         Layer.succeed(DeviceService, {
@@ -259,6 +262,7 @@ const makeDeletedWorktreeFixture = Effect.fn(function* (
     acknowledgeProvider,
     addDeletedThread,
     attempts,
+    baseDir,
     cleanupStarted,
     domainEvent,
     eventPulled,
@@ -268,8 +272,36 @@ const makeDeletedWorktreeFixture = Effect.fn(function* (
     readDeletedAt,
     readIntent,
     restoreThread,
+    worktreesDir,
   };
 });
+
+effectIt.effect("uses the configured Synara data directory for both deletion cleanup paths", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fixture = yield* makeDeletedWorktreeFixture();
+      worktreeSweep.reclaim.mockClear();
+      worktreeSweep.prune.mockClear();
+      yield* fixture.acknowledgeProvider;
+      yield* Effect.gen(function* () {
+        const reactor = yield* ThreadDeletionReactor;
+        yield* reactor.start();
+        yield* Queue.offer(fixture.events, fixture.domainEvent);
+        yield* Queue.take(fixture.attempts);
+        yield* reactor.drain;
+
+        const directories = { baseDir: fixture.baseDir, worktreesDir: fixture.worktreesDir };
+        expect(worktreeSweep.reclaim).toHaveBeenCalledWith(
+          expect.objectContaining({
+            ...directories,
+            onlyDeletedThreadId: fixture.domainEvent.payload.threadId,
+          }),
+        );
+        expect(worktreeSweep.prune).toHaveBeenCalledWith(expect.objectContaining(directories));
+      }).pipe(Effect.provide(fixture.reactor));
+    }),
+  ),
+);
 
 effectIt.effect("retains a contended worktree deletion across reactor restart until recovery", () =>
   Effect.scoped(

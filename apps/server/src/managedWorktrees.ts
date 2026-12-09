@@ -22,8 +22,8 @@ const SNAPSHOT_MANIFEST_FILENAME = "snapshot.json";
 const SNAPSHOT_STAGING_DIR_PATTERN = /\.tmp-[A-Za-z0-9]+$/u;
 
 /** The single owner of where managed-worktree recovery snapshots live. */
-export function managedWorktreeSnapshotsDir(homeDir: string): string {
-  return path.join(homeDir, "worktree-snapshots");
+export function managedWorktreeSnapshotsDir(baseDir: string): string {
+  return path.join(baseDir, "worktree-snapshots");
 }
 
 /**
@@ -943,7 +943,7 @@ function runManagedWorktreeCleanup(input: ManagedWorktreePruneInput) {
 }
 
 interface ProjectedManagedWorktreeCleanupInput {
-  readonly homeDir: string;
+  readonly baseDir: string;
   readonly worktreesDir: string;
   readonly snapshotQuery: ProjectionSnapshotQueryShape;
   readonly git: GitCoreShape;
@@ -959,7 +959,7 @@ function runProjectedWorktreeCleanup(input: ProjectedManagedWorktreeCleanupInput
     const usage = yield* readUsage();
     return yield* runManagedWorktreeCleanup({
       worktreesDir: input.worktreesDir,
-      snapshotsDir: managedWorktreeSnapshotsDir(input.homeDir),
+      snapshotsDir: managedWorktreeSnapshotsDir(input.baseDir),
       ...usage,
       git: input.git,
       readUsage,
