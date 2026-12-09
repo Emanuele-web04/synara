@@ -1,13 +1,13 @@
 // FILE: MatesIntro.tsx
 // Purpose: The one-time "Say hi to your mates" sheet on the Mates page: six mates ringed around
-//          SynMate hop in a wave and greet with ^ ^ eyes; Create your first mate opens the editor.
+//          SynMate hop in a wave, looking about, and SynMate greets with ^ ^ eyes; Create your first mate opens the editor.
 // Layer: Mates UI
 // Exports: MatesIntro, MATES_INTRO_STORAGE_KEY
 //
 // Shown once, to a user whose only mate is SynMate. A user who already made mates is
 // acknowledged silently. The sheet is the shared AnnouncementSheet ("feature": capsule actions);
 // only the hero is drawn here. The motion is CSS only (matesIntro.css) and holds still under
-// reduced motion, where the mates simply stand with happy eyes.
+// reduced motion, where the mates simply stand, SynMate with happy eyes.
 
 import { MATE_MASCOT_COLORS, type MateMascotShape } from "@synara/contracts";
 import { Schema } from "effect";
@@ -103,7 +103,7 @@ function MatesIntroHero() {
               shape={mate.shape}
               color={mate.color}
               size={mate.lead ? 92 : 60}
-              mood="happy"
+              mood={mate.lead ? "happy" : "idle"}
               seed={`intro/${mate.shape}`}
             />
           </div>

@@ -42,15 +42,16 @@ describe("MatesIntro", () => {
     useAnnouncementSheetSlotStore.setState(useAnnouncementSheetSlotStore.getInitialState(), true);
   });
 
-  it("greets a user who has only SynMate with seven happy mates, and opens the editor", async () => {
+  it("greets a user who has only SynMate with a happy SynMate among idle mates, and opens the editor", async () => {
     loadMates(["main"]);
     await render(<MatesIntro />);
     const sheet = page.getByRole("dialog", { name: TITLE });
     await expect.element(sheet).toBeVisible();
 
     const hero = document.querySelector('[data-testid="mates-intro-hero"]');
-    expect(hero?.querySelectorAll('.hb-mate[data-mood="happy"]')).toHaveLength(7);
-    expect(hero?.querySelectorAll(".hb-mate__smile")).toHaveLength(14);
+    expect(hero?.querySelectorAll('.hb-mate[data-mood="happy"]')).toHaveLength(1);
+    expect(hero?.querySelectorAll('.hb-mate[data-mood="idle"]')).toHaveLength(6);
+    expect(hero?.querySelectorAll(".hb-mate__smile")).toHaveLength(2);
 
     await sheet.getByRole("button", { name: "Create your first mate" }).click();
     expect(useMateEditor.getState().open).toBe(true);
