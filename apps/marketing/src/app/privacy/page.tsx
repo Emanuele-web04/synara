@@ -21,7 +21,7 @@ export const metadata = pageMetadata({
   path: "/privacy",
 });
 
-const LAST_UPDATED = "November 28, 2026";
+const LAST_UPDATED = "December 9, 2026";
 
 const RECEIVED_WHEN_SHARED = [
   "Fixed event names, built-in command categories, connection outcomes and failure categories",
@@ -45,7 +45,7 @@ const PRIVACY_JSONLD = [
     "@id": `${SITE_URL}/privacy#webpage`,
     name: "Synara privacy",
     url: `${SITE_URL}/privacy`,
-    dateModified: "2026-11-28",
+    dateModified: "2026-12-09",
     description:
       "Synara privacy details covering local workspaces, optional account features, product analytics choices and Remote diagnostics.",
   },
@@ -122,10 +122,17 @@ export default function PrivacyPage() {
             controls crash and error diagnostics. Each installation keeps its saved choice.
           </p>
           <p className="mt-6">
-            Product events use a random identifier for this installation. It is independent of your
-            login and billing account; no account identifier or account-derived hash is sent. Active
-            counts represent installations, so one person using multiple devices can count more than
-            once. We do not use advertising, cross-app tracking or data brokers.
+            Product events use a random installation identifier independent of your login and
+            billing account. These events contribute to installation statistics.
+          </p>
+          <p className="mt-6">
+            If you are signed in and sharing usage data, opening Synara or bringing it to the
+            foreground also contributes to our weekly active account count. We count each account
+            once across devices over the last seven days. The account service keeps a protected code
+            for the account and the UTC hour of the latest opening. The record expires after the
+            reporting window or is removed when you delete your account. Turn sharing off in
+            Settings to stop this device contributing. We do not use advertising, cross-app tracking
+            or data brokers.
           </p>
           <div className="mt-6 grid gap-4 sm:grid-cols-2">
             <DataCard
