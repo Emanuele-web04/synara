@@ -87,6 +87,7 @@ import { assessClaudeCache } from "@synara/shared/claudeCache";
 import { claudeCacheForModel } from "../../provider/claudeCacheObservation.ts";
 import { providerSupportsNativeTurnSteering } from "@synara/shared/providerMetadata";
 import { gatewayWakeOperationId } from "../../agentGateway/gatewayWake.ts";
+import { MATE_DELEGATION_STOP_COMMAND_PREFIX } from "../commandInvariants.ts";
 import { resolveExecutionWorkingDirectory, resolveWslWorkspace } from "@synara/shared/wslBridge";
 import {
   formatProviderDeliveryBlockDetail,
@@ -7574,6 +7575,9 @@ const make = Effect.gen(function* () {
       return;
     }
     const observedRuntime = yield* readRuntimeStopTarget(input);
+    const exactOwnerTurn = input.exactTurnId === true && providerThread?.id === input.threadId;
+    const observedTurnId = observedRuntime.session?.activeTurnId;
+    if (exactOwnerTurn && observedTurnId !== undefined && observedTurnId !== input.turnId) return;
     if (
       input.turnId !== undefined &&
       thread.usageLimitRecoverySource?.admissionSequence !== undefined
@@ -7595,7 +7599,7 @@ const make = Effect.gen(function* () {
     // the turn running with the button looking dead); it is logged and the
     // interrupt proceeds. The generation is irrelevant for "off": admission is
     // unconditionally disabled and the intent unconditionally cleared.
-    if (Option.isSome(computerService)) {
+    if (!exactOwnerTurn && Option.isSome(computerService)) {
       yield* Effect.promise(() =>
         computerService.value.manager.admitControl(input.threadId, "off", 0),
       ).pipe(
@@ -7718,6 +7722,8 @@ const make = Effect.gen(function* () {
     // The decider already paused the goal, and computer intent was cleared
     // above. Repeating Stop after settlement needs no adapter call or error row.
     if (!projectionHasWork && !hasLiveProviderWork(liveSession)) {
+      if (exactOwnerTurn) return;
+
       if (
         input.requestedBy === "user" &&
         providerThread?.id === thread.id &&
@@ -7747,6 +7753,7 @@ const make = Effect.gen(function* () {
     // changing the UI state: a half-started session may still emit events.
     const interruptSession = thread.session;
     if (
+      !exactOwnerTurn &&
       interruptSession !== null &&
       (interruptSession.status === "starting" || interruptSession.status === "running") &&
       interruptSession.activeTurnId === null &&
@@ -7769,12 +7776,15 @@ const make = Effect.gen(function* () {
         kind: "provider.turn.interrupt.failed",
         summary: "Provider turn interrupt failed",
         detail,
-        turnId: liveSession?.activeTurnId ?? input.turnId ?? thread.session?.activeTurnId ?? null,
+        turnId: exactOwnerTurn
+          ? (input.turnId ?? null)
+          : (liveSession?.activeTurnId ?? input.turnId ?? thread.session?.activeTurnId ?? null),
         createdAt: input.createdAt,
         ...(settlementStatus ? { settlementStatus } : {}),
       });
 
     if (!providerThread || !providerThread.session || providerThread.session.status === "stopped") {
+      if (input.exactTurnId === true) return;
       if (
         input.intentionalQuit &&
         providerThread?.session?.status === "stopped" &&
@@ -7808,12 +7818,19 @@ const make = Effect.gen(function* () {
         .interruptTurn({
           threadId: providerThread.id,
           ...(turnId ? { turnId } : {}),
+          ...(exactOwnerTurn ? { exactTurnId: true } : {}),
           ...(providerThreadId ? { providerThreadId } : {}),
           expectedLifecycleGeneration: observedRuntime.lifecycleGeneration,
           controlRequestId: input.controlRequestId,
         })
         .pipe(Effect.mapError(stopPersistenceError)),
     });
+    if (
+      exactOwnerTurn &&
+      result._tag === "failed" &&
+      isStaleProviderControl(result.cause, "ProviderService.interruptTurn")
+    )
+      return;
     if (result._tag === "failed" && isUnrecordedStopTarget(result.cause)) {
       return yield* rejectUnrecordedStop(result.cause, {
         threadId: input.threadId,
@@ -7890,6 +7907,15 @@ const make = Effect.gen(function* () {
     // thread, which suppresses every later side effect while still leaving the
     // turn running. The stop path always settles the projection.
     if (result._tag === "timeout" || result.outcome._tag === "uncertain") {
+      if (exactOwnerTurn) {
+        const detail = result._tag === "timeout" ? result.detail : result.outcome.detail;
+        yield* reportInterruptFailure(detail, "uncertain");
+        return yield* new ProviderAdapterRequestError({
+          provider: liveSession?.provider ?? "provider",
+          method: "interruptTurn",
+          detail,
+        });
+      }
       const reason = sanitizeUserFacingErrorMessage(
         result._tag === "timeout" ? result.detail : result.outcome.detail,
         "Provider turn interrupt failed",
@@ -7931,6 +7957,8 @@ const make = Effect.gen(function* () {
     // thread and settle locally, since the provider never accepted the request.
     if (result.outcome._tag === "rejected") {
       yield* reportInterruptFailure(result.outcome.detail);
+      if (exactOwnerTurn) return;
+
       if (
         isStaleProviderControl(result.cause, "ProviderService.interruptTurn") ||
         isStaleProviderControl(result.cause, "ProviderService.stopRuntimeSession")
@@ -7993,9 +8021,13 @@ const make = Effect.gen(function* () {
       cause?.eventId === event.causationEventId &&
       cause?.type === "thread.turn-queued" &&
       cause.payload.dispatchMode === "steer";
+    const exactMateTurn =
+      event.payload.turnId !== undefined &&
+      event.commandId?.startsWith(MATE_DELEGATION_STOP_COMMAND_PREFIX) === true;
     yield* interruptProviderTurn({
       controlRequestId: turnStartKeyForEvent(event),
-      preserveQueuedWork: preservesQueuedSteer,
+      preserveQueuedWork: preservesQueuedSteer || exactMateTurn,
+      exactTurnId: exactMateTurn,
       threadId: event.payload.threadId,
       turnId: event.payload.turnId,
       createdAt: event.payload.createdAt,

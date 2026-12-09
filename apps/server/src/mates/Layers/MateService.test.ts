@@ -146,6 +146,7 @@ function makeWorld() {
   } = { current: null };
   /** Turn starts fail while set, as when the engine cannot take the command. */
   const failTurnStarts = { current: false };
+  const failInterrupts = { current: false };
   /**
    * The projection's pending turn start per thread: one slot, as in ProjectionTurns. Dispatched
    * turn starts fill it only while `projectPendingStarts` is set; a test clears it the way a
@@ -160,6 +161,7 @@ function makeWorld() {
     shells,
     gate,
     failTurnStarts,
+    failInterrupts,
     pendingStarts,
     projectPendingStarts,
   };
@@ -220,7 +222,8 @@ function makeLayer(world: World) {
   } as unknown as ProjectionTurnRepository["Service"]);
   const engine = Layer.succeed(OrchestrationEngineService, {
     dispatch: (command: OrchestrationCommand) =>
-      command.type === "thread.turn.start" && world.failTurnStarts.current
+      (command.type === "thread.turn.start" && world.failTurnStarts.current) ||
+      (command.type === "thread.turn.interrupt" && world.failInterrupts.current)
         ? Effect.fail({ _tag: "EngineUnavailable", message: "The engine is busy." })
         : Effect.sync(() => {
             world.dispatched.push(command);
@@ -981,6 +984,45 @@ it.effect("removing a mate fails the work handed to it back to the asker", () =>
     const reports = reportsTo(world, MAIN.threadId);
     assert.lengthOf(reports, 1, "SynMate is told");
     assert.notOk(snapshot.mates.some((mate) => mate.id === QA.projectId));
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("keeps a running hand-off cancellable when the engine rejects its Stop", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    userTurn(world);
+    const mates = yield* MateService;
+    const repository = yield* MateRepository;
+    const delegation = yield* mates.delegate({
+      caller: yield* mainCaller(mates),
+      targetMateId: FRONTEND.projectId,
+      brief: "Add multiply()",
+      requestId: "frontend",
+    });
+    const turnId = TurnId.makeUnsafe("turn-frontend");
+    putTurn(world, FRONTEND.threadId, turnId, delegationMessage(delegation.id), null);
+    world.shells.set(FRONTEND.threadId, {
+      ...world.shells.get(FRONTEND.threadId),
+      session: { activeTurnId: turnId },
+    });
+
+    world.failInterrupts.current = true;
+    const denied = yield* mates
+      .cancelDelegation({ delegationId: delegation.id })
+      .pipe(Effect.result);
+    assert.strictEqual(denied._tag, "Failure");
+    assert.isNull((yield* repository.getDelegation(delegation.id))?.settledAt);
+
+    world.failInterrupts.current = false;
+    const retried = yield* mates.cancelDelegation({ delegationId: delegation.id });
+    assert.strictEqual(retried.state, "cancelled");
+    assert.deepStrictEqual(
+      world.dispatched
+        .filter((command) => command.type === "thread.turn.interrupt")
+        .map((command) => [command.threadId, command.turnId]),
+      [[FRONTEND.threadId, turnId]],
+    );
   }).pipe(Effect.provide(makeLayer(world)));
 });
 

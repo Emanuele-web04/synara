@@ -81,6 +81,7 @@ import {
 } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
+import { MATE_DELEGATION_STOP_COMMAND_PREFIX } from "../../orchestration/commandInvariants.ts";
 import { stableGatewayDigest } from "../../agentGateway/creationUtils.ts";
 import { isHumanMessage } from "../../agentGateway/hubWorkSource.ts";
 import { ServerConfig } from "../../config.ts";
@@ -611,7 +612,11 @@ const make = Effect.gen(function* () {
     orchestrationEngine
       .dispatch({
         type: "thread.turn.interrupt",
-        commandId: CommandId.makeUnsafe(`mates:${reason}:${threadId}:${Date.now()}`),
+        commandId: CommandId.makeUnsafe(
+          turnId === undefined
+            ? `mates:${reason}:${threadId}:${Date.now()}`
+            : `${MATE_DELEGATION_STOP_COMMAND_PREFIX}${threadId}:${turnId}:${Date.now()}`,
+        ),
         threadId,
         ...(turnId === undefined ? {} : { turnId }),
         requestedBy: "user",
@@ -1962,17 +1967,24 @@ const make = Effect.gen(function* () {
             };
             // Serialize the terminal marker with queue cancellation. A late queue insert
             // also checks this marker, so neither order can revive the hand-off.
-            yield* repository.saveDelegation(next);
+            if (activeTurnId === null) yield* repository.saveDelegation(next);
             return { next, assessedTurnIds, activeTurnId };
           }),
         )
         .pipe(Effect.mapError(toServiceError("Could not end the delegation.")));
-      visited.add(record.id);
       if (activeTurnId !== null) {
+        // Dispatch outside the SQLite transaction: the engine commits on its own fiber.
+        // Leave the delegation open when admission fails so Stop can be retried.
         yield* interruptThread(record.toThreadId, "cancel-delegation", activeTurnId).pipe(
-          Effect.catch(() => Effect.void),
+          Effect.andThen(
+            repository
+              .saveDelegation(next)
+              .pipe(Effect.mapError(toServiceError("Could not save the delegation."))),
+          ),
+          Effect.uninterruptible,
         );
       }
+      visited.add(record.id);
       if (record.state !== "awaiting-start") {
         for (const taskId of next.taskIds) {
           const item = yield* workItemOrNull(taskId);

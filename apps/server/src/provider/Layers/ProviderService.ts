@@ -4826,6 +4826,19 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 );
               }
 
+              const boundActiveTurnId = runtimeActiveTurnId(binding.runtimePayload);
+              if (
+                rawInput.exactTurnId === true &&
+                input.providerThreadId === undefined &&
+                (input.turnId === undefined || input.turnId !== boundActiveTurnId)
+              ) {
+                return yield* new ProviderValidationError({
+                  operation: "ProviderService.interruptTurn",
+                  issue: "The provider turn changed after the exact Stop was requested.",
+                  reason: "stale-interaction",
+                });
+              }
+
               controlReceipt = yield* stopControlForBinding({
                 binding,
                 generation: currentGeneration ?? null,
@@ -4839,7 +4852,6 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 operation: "ProviderService.interruptTurn",
               });
               inheritedRuntimeGenerations.delete(input.threadId);
-              const boundActiveTurnId = runtimeActiveTurnId(binding.runtimePayload);
               const providerTurnId =
                 input.providerThreadId !== undefined ? input.turnId : boundActiveTurnId;
               if (controlReceipt !== undefined) {
