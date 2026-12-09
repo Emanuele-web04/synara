@@ -1,7 +1,7 @@
 // FILE: voiceRecorderEncoding.ts
 // Purpose: Converts chunked browser microphone samples directly into normalized mono WAV bytes.
 // Layer: Client audio utility
-// Exports: encodeVoiceRecordingWav
+// Exports: encodeVoiceRecordingWav, splitVoiceRecordingWav
 
 export interface EncodedVoiceRecordingWav {
   readonly bytes: ArrayBuffer;
@@ -9,6 +9,7 @@ export interface EncodedVoiceRecordingWav {
   readonly sampleCount: number;
 }
 
+const WAV_HEADER_BYTES = 44;
 const IS_LITTLE_ENDIAN = new Uint8Array(Uint16Array.of(1).buffer)[0] === 1;
 
 export function encodeVoiceRecordingWav(
@@ -35,13 +36,13 @@ export function encodeVoiceRecordingWav(
 
   const inputSamplesPerOutputSample = inputSampleRateHz / outputSampleRateHz;
   const outputSampleCount = Math.max(1, Math.round(inputSampleCount / inputSamplesPerOutputSample));
-  const dataView = new DataView(new ArrayBuffer(44 + outputSampleCount * 2));
+  const dataView = new DataView(new ArrayBuffer(WAV_HEADER_BYTES + outputSampleCount * 2));
   writeWavHeader(dataView, outputSampleCount, outputSampleRateHz);
   const pcmSamples = IS_LITTLE_ENDIAN
-    ? new Int16Array(dataView.buffer, 44, outputSampleCount)
+    ? new Int16Array(dataView.buffer, WAV_HEADER_BYTES, outputSampleCount)
     : null;
 
-  let wavOffset = 44;
+  let wavOffset = WAV_HEADER_BYTES;
   let outputIndex = 0;
   if (inputSampleRateHz === outputSampleRateHz) {
     for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex += 1) {
@@ -101,6 +102,33 @@ export function encodeVoiceRecordingWav(
     durationMs: Math.max(1, Math.round((outputSampleCount / outputSampleRateHz) * 1_000)),
     sampleCount: outputSampleCount,
   };
+}
+
+// Slice the resampled PCM so every frame is encoded exactly once, including at a clip boundary.
+export function* splitVoiceRecordingWav(
+  wav: EncodedVoiceRecordingWav,
+  sampleRateHz: number,
+  maxDurationMs: number,
+): Iterable<EncodedVoiceRecordingWav> {
+  const maxSamples = Math.floor((sampleRateHz * maxDurationMs) / 1_000);
+  if (wav.sampleCount <= maxSamples) {
+    yield wav;
+    return;
+  }
+  const pcm = new Uint8Array(wav.bytes, WAV_HEADER_BYTES);
+  for (let offset = 0; offset < wav.sampleCount; offset += maxSamples) {
+    const sampleCount = Math.min(maxSamples, wav.sampleCount - offset);
+    const bytes = new ArrayBuffer(WAV_HEADER_BYTES + sampleCount * 2);
+    writeWavHeader(new DataView(bytes), sampleCount, sampleRateHz);
+    new Uint8Array(bytes, WAV_HEADER_BYTES).set(
+      pcm.subarray(offset * 2, (offset + sampleCount) * 2),
+    );
+    yield {
+      bytes,
+      sampleCount,
+      durationMs: Math.max(1, Math.round((sampleCount * 1_000) / sampleRateHz)),
+    };
+  }
 }
 
 function writeWavHeader(view: DataView, sampleCount: number, sampleRateHz: number): void {

@@ -69,6 +69,16 @@ describe("retired interface language preference", () => {
   });
 });
 
+describe("turn inactivity settings", () => {
+  it.each(["off", "15", "default"] as const)("round trips %s", (turnIdleTimeout) => {
+    expect(appSettingsPatchToServerSettingsPatch({ turnIdleTimeout })).toEqual({ turnIdleTimeout });
+    expect(
+      serverSettingsToAppSettings({ ...DEFAULT_SERVER_SETTINGS_VIEW, turnIdleTimeout })
+        .turnIdleTimeout,
+    ).toBe(turnIdleTimeout);
+  });
+});
+
 describe("provider process priority settings", () => {
   it("defaults on and forwards explicit opt-out and reset to the server", () => {
     expect(Schema.decodeSync(AppSettingsSchema)({}).lowerProviderProcessPriority).toBe(true);

@@ -9,6 +9,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Option, Schema, SchemaTransformation } from "effect";
 import {
   type AssistantDeliveryMode,
+  TurnIdleTimeout,
   CodexAccountConfig,
   DesktopAppIcon,
   DEFAULT_GIT_TEXT_GENERATION_MODEL,
@@ -568,6 +569,7 @@ export const AppSettingsSchema = Schema.Struct({
   autoOpenDevicePane: Schema.Boolean.pipe(withDefaults(() => true)),
   enableProviderUpdateChecks: Schema.Boolean.pipe(withDefaults(() => true)),
   keepAwakeMode: KeepAwakeMode.pipe(withDefaults(() => "off" as const satisfies KeepAwakeMode)),
+  turnIdleTimeout: TurnIdleTimeout.pipe(withDefaults(() => "default" as const)),
   lowerProviderProcessPriority: Schema.Boolean.pipe(withDefaults(() => true)),
   enableNativeFontSmoothing: Schema.Boolean.pipe(withDefaults(getDefaultNativeFontSmoothing)),
   desktopAppIcon: DesktopAppIcon.pipe(withDefaults(() => "default" as const)),
@@ -1727,6 +1729,7 @@ export function serverSettingsToAppSettings(settings: ServerSettingsView): Parti
     enableAssistantStreaming: settings.enableAssistantStreaming,
     enableProviderUpdateChecks: settings.enableProviderUpdateChecks,
     keepAwakeMode: settings.keepAwakeMode,
+    turnIdleTimeout: settings.turnIdleTimeout ?? "default",
     lowerProviderProcessPriority: settings.lowerProviderProcessPriority,
     antigravityBinaryPath: settings.providers.antigravity.binaryPath,
     grokBinaryPath: settings.providers.grok.binaryPath,
@@ -1871,6 +1874,8 @@ export function appSettingsPatchToServerSettingsPatch(
   ) {
     serverPatch.keepAwakeMode = patch.keepAwakeMode;
   }
+  if (hasOwn(patch, "turnIdleTimeout"))
+    serverPatch.turnIdleTimeout = patch.turnIdleTimeout ?? "default";
   if (hasOwn(patch, "lowerProviderProcessPriority")) {
     serverPatch.lowerProviderProcessPriority = Boolean(patch.lowerProviderProcessPriority);
   }

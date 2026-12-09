@@ -73,7 +73,6 @@ import {
   type EffectRpcWebSocketClient,
 } from "../test/effectRpcWebSocketMock";
 import {
-  acknowledgeStartupAnnouncementsForTest,
   createBrowserTestServerConfig,
   createBrowserTestServerSettings,
   createFullscreenTestHost,
@@ -666,7 +665,6 @@ describe("EventRouter scoped orchestration sync", () => {
     threadStreamClientByThreadId.clear();
     delayNextThreadSnapshot = false;
     localStorage.clear();
-    acknowledgeStartupAnnouncementsForTest(fixture.serverConfig);
     toastManager.close();
     useComposerDraftStore.setState({
       draftsByThreadId: {},

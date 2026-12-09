@@ -38,7 +38,6 @@ export function RemoteAnnouncementDialog() {
   return (
     <AnnouncementSheet
       open
-      order="last"
       hero={<TriangleAlertIcon className="size-12 text-foreground" aria-hidden="true" />}
       title={notice.title}
       description={notice.message}

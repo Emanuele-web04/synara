@@ -4,9 +4,14 @@
 // Exports: useVoiceRecorder, formatVoiceRecordingDuration, isVoiceRecordingCancelledError
 // Depends on: browser media devices, Web Audio API, the streaming WAV encoder, and FileReader.
 
+import { SERVER_VOICE_TRANSCRIPTION_MAX_CLIP_DURATION_MS } from "@synara/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { encodeVoiceRecordingWav } from "./voiceRecorderEncoding";
+import {
+  encodeVoiceRecordingWav,
+  splitVoiceRecordingWav,
+  type EncodedVoiceRecordingWav,
+} from "./voiceRecorderEncoding";
 
 const TARGET_SAMPLE_RATE = 24_000;
 const BUFFER_SIZE = 2_048;
@@ -92,13 +97,11 @@ export function useVoiceRecorder() {
     await runtime.audioContext.close().catch(() => undefined);
 
     const sampleRateHz = runtime.sampleRateHz;
-    const duration = Math.max(0, performance.now() - runtime.startedAt);
     setDurationMs(0);
 
     return {
       chunks: runtime.chunks,
       sampleRateHz,
-      durationMs: duration,
     };
   }, [clearTimer]);
 
@@ -254,7 +257,7 @@ export function useVoiceRecorder() {
     }
   }, []);
 
-  const stopRecording = useCallback(async (): Promise<VoiceRecordingPayload | null> => {
+  const stopRecording = useCallback(async () => {
     const recorded = await teardownRuntime();
     if (!recorded) {
       return null;
@@ -265,19 +268,7 @@ export function useVoiceRecorder() {
       recorded.sampleRateHz,
       TARGET_SAMPLE_RATE,
     );
-    if (!encoded) {
-      return null;
-    }
-
-    const audioBase64 = await blobToBase64(new Blob([encoded.bytes], { type: "audio/wav" }));
-
-    const payload: VoiceRecordingPayload = {
-      audioBase64,
-      mimeType: "audio/wav",
-      sampleRateHz: TARGET_SAMPLE_RATE,
-      durationMs: encoded.durationMs || recorded.durationMs,
-    };
-    return payload;
+    return encoded ? readTranscriptionClips(encoded) : null;
   }, [teardownRuntime]);
 
   const cancelRecording = useCallback(async () => {
@@ -318,6 +309,24 @@ function createVoiceAudioContext(): AudioContext {
 
 function resolveVoiceProcessorBufferSize(sampleRateHz: number): number {
   return sampleRateHz > TARGET_SAMPLE_RATE * 1.5 ? BUFFER_SIZE * 2 : BUFFER_SIZE;
+}
+
+// Encode one upload at a time so long recordings do not retain all their base64 copies.
+async function* readTranscriptionClips(
+  wav: EncodedVoiceRecordingWav,
+): AsyncIterable<VoiceRecordingPayload> {
+  for (const clip of splitVoiceRecordingWav(
+    wav,
+    TARGET_SAMPLE_RATE,
+    SERVER_VOICE_TRANSCRIPTION_MAX_CLIP_DURATION_MS,
+  )) {
+    yield {
+      audioBase64: await blobToBase64(new Blob([clip.bytes], { type: "audio/wav" })),
+      mimeType: "audio/wav",
+      sampleRateHz: TARGET_SAMPLE_RATE,
+      durationMs: clip.durationMs,
+    };
+  }
 }
 
 async function blobToBase64(blob: Blob): Promise<string> {
