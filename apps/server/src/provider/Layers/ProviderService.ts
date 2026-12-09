@@ -4947,14 +4947,15 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 });
               }
             }),
-          rawInput.expectedLifecycleGeneration !== undefined ||
+          rawInput.exactTurnId === true ||
+            rawInput.expectedLifecycleGeneration !== undefined ||
             rawInput.controlRequestId !== undefined
             ? Effect.fail(
                 new ProviderValidationError({
                   operation: "ProviderService.interruptTurn",
                   issue:
                     "The provider lifecycle is busy; Stop could not acquire its observed runtime.",
-                  reason: "stale-interaction",
+                  reason: rawInput.exactTurnId === true ? "lifecycle-busy" : "stale-interaction",
                 }),
               )
             : undefined,

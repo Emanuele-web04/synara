@@ -297,10 +297,15 @@ export function classifyProviderAttemptOutcome(
 
   const tag = (failure.value as { readonly _tag?: string })._tag;
   switch (tag) {
+    case "ProviderValidationError":
+      // A conditional delegation Stop that could not acquire its lifecycle lease
+      // made no adapter call. Retry the durable intent against its original turn.
+      return (failure.value as ProviderValidationError).reason === "lifecycle-busy"
+        ? { _tag: "safe_retry", detail }
+        : { _tag: "rejected", detail };
     case "ProviderAdapterValidationError":
     case "ProviderAdapterSessionNotFoundError":
     case "ProviderAdapterSessionClosedError":
-    case "ProviderValidationError":
     case "ProviderUnsupportedError":
     case "ProviderSessionNotFoundError":
       return { _tag: "rejected", detail };
@@ -7562,7 +7567,7 @@ const make = Effect.gen(function* () {
     readonly preserveQueuedWork?: boolean;
     readonly threadId: ThreadId;
     readonly turnId?: TurnId | undefined;
-    readonly exactTurnId?: boolean;
+    readonly turnTarget?: "explicit" | "delegation";
     readonly createdAt: string;
     readonly intentionalQuit?: boolean;
     readonly requestedBy?: "user" | "agent" | "system";
@@ -7575,7 +7580,8 @@ const make = Effect.gen(function* () {
       return;
     }
     const observedRuntime = yield* readRuntimeStopTarget(input);
-    const exactOwnerTurn = input.exactTurnId === true && providerThread?.id === input.threadId;
+    const exactOwnerTurn =
+      input.turnTarget === "delegation" && providerThread?.id === input.threadId;
     const observedTurnId = observedRuntime.session?.activeTurnId;
     if (exactOwnerTurn && observedTurnId !== undefined && observedTurnId !== input.turnId) return;
     if (
@@ -7784,7 +7790,7 @@ const make = Effect.gen(function* () {
       });
 
     if (!providerThread || !providerThread.session || providerThread.session.status === "stopped") {
-      if (input.exactTurnId === true) return;
+      if (input.turnTarget === "delegation") return;
       if (
         input.intentionalQuit &&
         providerThread?.session?.status === "stopped" &&
@@ -7807,7 +7813,7 @@ const make = Effect.gen(function* () {
     const liveTurnId = yield* resolveLiveProviderTurnId(input.threadId);
     const turnId =
       replayReceipt?.turnId ??
-      (input.exactTurnId === true ? input.turnId : liveTurnId) ??
+      (input.turnTarget !== undefined ? input.turnId : liveTurnId) ??
       input.turnId ??
       thread.session?.activeTurnId ??
       undefined;
@@ -7825,12 +7831,10 @@ const make = Effect.gen(function* () {
         })
         .pipe(Effect.mapError(stopPersistenceError)),
     });
-    if (
-      exactOwnerTurn &&
-      result._tag === "failed" &&
-      isStaleProviderControl(result.cause, "ProviderService.interruptTurn")
-    )
-      return;
+    if (exactOwnerTurn && result._tag === "failed") {
+      if (result.outcome._tag === "safe_retry") return yield* Effect.failCause(result.cause);
+      if (isStaleProviderControl(result.cause, "ProviderService.interruptTurn")) return;
+    }
     if (result._tag === "failed" && isUnrecordedStopTarget(result.cause)) {
       return yield* rejectUnrecordedStop(result.cause, {
         threadId: input.threadId,
@@ -8027,7 +8031,7 @@ const make = Effect.gen(function* () {
     yield* interruptProviderTurn({
       controlRequestId: turnStartKeyForEvent(event),
       preserveQueuedWork: preservesQueuedSteer || exactMateTurn,
-      exactTurnId: exactMateTurn,
+      ...(exactMateTurn ? { turnTarget: "delegation" as const } : {}),
       threadId: event.payload.threadId,
       turnId: event.payload.turnId,
       createdAt: event.payload.createdAt,
@@ -8290,7 +8294,7 @@ const make = Effect.gen(function* () {
       preserveQueuedWork: true,
       threadId: event.payload.threadId,
       turnId: cancelledTurnId,
-      exactTurnId: true,
+      turnTarget: "explicit",
       createdAt: event.payload.createdAt,
       requestedBy: "user",
     });
