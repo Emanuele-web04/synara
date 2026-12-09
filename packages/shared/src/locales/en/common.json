@@ -1222,6 +1222,7 @@
   "image_retryPreview": "Retry image preview",
   "account_viewPublicProfile": "View public profile",
   "account_makeYourProfilePublic": "Make your profile public",
+  "account_upgradeToAlto": "Upgrade to Alto",
   "video_couldNotPlay": "Couldn’t play this video",
   "video_couldNotPlayDescription": "The format may be unsupported, or the file may have moved.",
   "video_inlinePlaybackUnavailable": "Inline playback isn’t available for this host",
