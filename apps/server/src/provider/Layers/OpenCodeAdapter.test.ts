@@ -203,6 +203,7 @@ function createMockOpenCodeRuntime(options?: {
   readonly scopeCloseBarrier?: Effect.Effect<void>;
   readonly connectBarrier?: Effect.Effect<void>;
   readonly abortBarrier?: () => Promise<void>;
+  readonly abortAcknowledged?: boolean;
   readonly onScopeClose?: () => void;
 }) {
   const abortCalls: Array<{ sessionID: string }> = [];
@@ -271,7 +272,7 @@ function createMockOpenCodeRuntime(options?: {
         if (options?.abortBarrier) {
           await options.abortBarrier();
         }
-        return { data: null };
+        return { data: options?.abortAcknowledged ?? true };
       },
       messages: options?.messages ?? (async () => ({ data: [] })),
       status: options?.status ?? (async () => ({ data: {} })),
@@ -2995,17 +2996,28 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     expect(runtime.connectCalls[0]?.poolIsolationKey).toBeDefined();
   });
 
-  it.each(["external", "shared", "private"] as const)(
-    "requires native abort or process-exit proof for Stop on OpenCode %s servers",
-    async (serverKind) => {
+  it.each([
+    ["external", "request failure"],
+    ["shared", "request failure"],
+    ["private", "request failure"],
+    ["external", "negative acknowledgement"],
+    ["shared", "negative acknowledgement"],
+    ["private", "negative acknowledgement"],
+  ] as const)(
+    "requires native abort or process-exit proof for Stop on OpenCode %s servers after %s",
+    async (serverKind, failureKind) => {
       const threadId = asThreadId(`thread-rejected-native-abort-${serverKind}`);
       const gateway = makeGatewayCredentials();
       let scopeCloseCount = 0;
       let stopExit: Exit.Exit<void, unknown> | undefined;
       const runtime = createMockOpenCodeRuntime({
-        abortBarrier: async () => {
-          throw new Error("Native abort was rejected");
-        },
+        ...(failureKind === "request failure"
+          ? {
+              abortBarrier: async () => {
+                throw new Error("Native abort was rejected");
+              },
+            }
+          : { abortAcknowledged: false }),
         onScopeClose: () => {
           scopeCloseCount += 1;
         },
@@ -3040,13 +3052,21 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
       expect(scopeCloseCount).toBe(1);
       expect(stopExit).toBeDefined();
       expect(Exit.isFailure(stopExit ?? Exit.void)).toBe(serverKind !== "private");
+      const failure =
+        failureKind === "request failure"
+          ? { operation: "session.abort", detail: "Native abort was rejected" }
+          : {
+              operation: "session.abort",
+              detail: "status=? body=false",
+              cause: { data: false },
+            };
       if (stopExit && Exit.isFailure(stopExit)) {
-        expect(Cause.pretty(stopExit.cause)).toContain("Native abort was rejected");
+        expect(Cause.squash(stopExit.cause)).toMatchObject(failure);
       }
       expect(Exit.isFailure(layerExit)).toBe(serverKind !== "private");
       if (Exit.isFailure(layerExit)) {
         expect(layerExit.cause.reasons).toHaveLength(1);
-        expect(Cause.pretty(layerExit.cause)).toContain("Native abort was rejected");
+        expect(Cause.squash(layerExit.cause)).toMatchObject(failure);
       }
     },
   );

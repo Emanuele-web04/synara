@@ -1589,7 +1589,17 @@ const stopOpenCodeContext = Effect.fn("stopOpenCodeContext")(function* (
     runOpenCodeSdk("session.abort", (signal) =>
       target.client.session.abort({ sessionID: target.openCodeSessionId }, { signal }),
     ).pipe(
-      Effect.asVoid,
+      Effect.flatMap((result) => {
+        if (context.ownsServerProcess || result.data === true) return Effect.void;
+        const cause = { data: result.data === false ? false : null };
+        return Effect.fail(
+          new OpenCodeRuntimeError({
+            operation: "session.abort",
+            detail: openCodeRuntimeErrorDetail(cause),
+            cause,
+          }),
+        );
+      }),
       context.ownsServerProcess ? Effect.ignore({ log: true }) : Effect.orDie,
       Effect.exit,
     );
