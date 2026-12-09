@@ -43,6 +43,8 @@ The desktop hydrates the GUI process environment before starting the backend. Wi
 
 Provider launch code receives an already resolved environment. Provider-specific environment builders may filter credentials or set supported provider variables, but they must not rediscover the host PATH.
 
+When the installed Pi SDK selects environment transport for Bash, Synara's process supervisor sets `PI_BASH_COMMAND` from the tool invocation after applying the provider account environment. The shell receives the SDK's runner arguments and the command in its launch environment.
+
 ## Provider startup lifecycle
 
 `ProviderStartupLifecycle` records deterministic internal phases:

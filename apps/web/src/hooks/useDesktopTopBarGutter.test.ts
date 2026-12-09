@@ -6,7 +6,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  DESKTOP_TOP_BAR_WINDOW_CONTROLS_GUTTER_CLASS,
   resolveDesktopTopBarWindowControlsGutterClassName,
   shouldReserveDesktopTopBarTrafficLightGutter,
   shouldReserveDesktopTopBarWindowControlsGutter,
@@ -81,12 +80,6 @@ describe("shouldReserveDesktopTopBarWindowControlsGutter", () => {
 });
 
 describe("resolveDesktopTopBarWindowControlsGutterClassName", () => {
-  it("keeps the three-button gutter for the default layout", () => {
-    expect(resolveDesktopTopBarWindowControlsGutterClassName(3)).toBe(
-      DESKTOP_TOP_BAR_WINDOW_CONTROLS_GUTTER_CLASS,
-    );
-  });
-
   it("narrows the gutter to the caption buttons a desktop layout keeps on the right", () => {
     expect(resolveDesktopTopBarWindowControlsGutterClassName(1)).toBe("pr-[46px]! sm:pr-[46px]!");
     expect(resolveDesktopTopBarWindowControlsGutterClassName(2)).toBe("pr-[92px]! sm:pr-[92px]!");

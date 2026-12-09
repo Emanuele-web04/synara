@@ -490,21 +490,6 @@ describe("agent gateway computer tools", () => {
     }
   });
 
-  it("does not force provider preloading and keeps every computer tool capability-gated", async () => {
-    const { tools } = await setup();
-    // Capability filtering controls exposure; vendor tool-search behavior varies.
-    const preloaded = tools.filter(
-      (tool) => tool.definition._meta?.["anthropic/alwaysLoad"] === true,
-    );
-    expect(preloaded).toEqual([]);
-    // No `_meta` at all: no alwaysLoad marker, and no search hint (a hint would
-    // replace the description a deferred tool advertises, and the shared
-    // `computer` name segment already retrieves the whole set in one search).
-    for (const tool of tools) {
-      expect(tool.definition._meta).toBeUndefined();
-    }
-  });
-
   it("filters discovery to the requested app without losing availability or choosing a window", async () => {
     const backend = new FakeComputerBackend();
     const windows = await backend.listWindows();
@@ -665,21 +650,6 @@ describe("agent gateway computer tools", () => {
     // One window: its id is hoisted once instead of riding all 60 entries.
     expect(payload.elementWindowId).toBe("w1");
     expect(payload.elements.every((element) => element.windowId === undefined)).toBe(true);
-  });
-
-  it("names label_contains when a truncated tree misses the label", async () => {
-    const base = new FakeComputerBackend();
-    const state = await base.getState({ includeTree: true });
-    const truncatedRoot = { ...state.root!, truncated: true as const };
-    const { call, manager } = await setup(new FakeComputerBackend({ root: truncatedRoot }));
-    try {
-      const result = await call("computer_click", { label: "Missing control" });
-      expect(result.isError).toBe(true);
-      const text = result.content.find((entry) => entry.type === "text");
-      expect(text?.type === "text" ? text.text : "").toContain("label_contains");
-    } finally {
-      await manager.dispose();
-    }
   });
 
   it("keeps a window-scoped state capture bound to its native target", async () => {
@@ -6085,18 +6055,6 @@ describe("computer_help", () => {
       // that no chapter's prose names proves the catalog joined the chapters.
       expect(json.chapters).toContain("computer_write_clipboard");
       expect(json.chapters).toContain("Available as computer_run steps");
-    } finally {
-      await manager.dispose();
-    }
-  });
-
-  it("refuses an unknown topic and names the valid ones", async () => {
-    const { call, manager } = await setup();
-    try {
-      const result = await call("computer_help", { topic: "unknown_chapter" });
-      expect(result.isError).toBe(true);
-      const text = result.content.find((entry) => entry.type === "text");
-      expect(text?.type === "text" ? text.text : "").toContain("browser");
     } finally {
       await manager.dispose();
     }

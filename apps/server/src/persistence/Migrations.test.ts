@@ -214,7 +214,7 @@ layer("reconcileMigrationLineage", (it) => {
       const executed = yield* runMigrations();
       assert.deepStrictEqual(
         executed.map(([id]) => id),
-        [136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146],
+        [136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151],
       );
       assert.deepStrictEqual(yield* read(), before);
       assert.deepStrictEqual(
@@ -794,6 +794,11 @@ managedAttachmentsLegacyLayer("managed attachment migration after private migrat
         [144, "ProjectionThreadsPullRequestLinks"],
         [145, "ProjectionThreadSessionSteering"],
         [146, "AgentGatewayOperationWaves"],
+        [147, "ManagedAttachmentThumbnailQuota"],
+        [148, "SynMate"],
+        [149, "SynMateMessageState"],
+        [150, "SynMateApprovalRules"],
+        [151, "InboxChatRecaps"],
       ]);
 
       const tracker = yield* trackerRows(sql);
@@ -892,6 +897,11 @@ managedAttachmentsLegacyLayer("managed attachment migration after private migrat
           { migration_id: 144, name: "ProjectionThreadsPullRequestLinks" },
           { migration_id: 145, name: "ProjectionThreadSessionSteering" },
           { migration_id: 146, name: "AgentGatewayOperationWaves" },
+          { migration_id: 147, name: "ManagedAttachmentThumbnailQuota" },
+          { migration_id: 148, name: "SynMate" },
+          { migration_id: 149, name: "SynMateMessageState" },
+          { migration_id: 150, name: "SynMateApprovalRules" },
+          { migration_id: 151, name: "InboxChatRecaps" },
         ],
       );
       const groupConfigColumns = yield* sql<{ readonly name: string }>`
@@ -1070,6 +1080,11 @@ agentGatewayRetentionLegacyLayer(
           [144, "ProjectionThreadsPullRequestLinks"],
           [145, "ProjectionThreadSessionSteering"],
           [146, "AgentGatewayOperationWaves"],
+          [147, "ManagedAttachmentThumbnailQuota"],
+          [148, "SynMate"],
+          [149, "SynMateMessageState"],
+          [150, "SynMateApprovalRules"],
+          [151, "InboxChatRecaps"],
         ]);
 
         const columns = yield* sql<{ readonly name: string }>`
@@ -1211,6 +1226,11 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
         [144, "ProjectionThreadsPullRequestLinks"],
         [145, "ProjectionThreadSessionSteering"],
         [146, "AgentGatewayOperationWaves"],
+        [147, "ManagedAttachmentThumbnailQuota"],
+        [148, "SynMate"],
+        [149, "SynMateMessageState"],
+        [150, "SynMateApprovalRules"],
+        [151, "InboxChatRecaps"],
       ]);
 
       const tracker = yield* trackerRows(sql);
@@ -1293,6 +1313,11 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
           [144, "ProjectionThreadsPullRequestLinks"],
           [145, "ProjectionThreadSessionSteering"],
           [146, "AgentGatewayOperationWaves"],
+          [147, "ManagedAttachmentThumbnailQuota"],
+          [148, "SynMate"],
+          [149, "SynMateMessageState"],
+          [150, "SynMateApprovalRules"],
+          [151, "InboxChatRecaps"],
         ],
       );
 
@@ -1429,6 +1454,11 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
         [144, "ProjectionThreadsPullRequestLinks"],
         [145, "ProjectionThreadSessionSteering"],
         [146, "AgentGatewayOperationWaves"],
+        [147, "ManagedAttachmentThumbnailQuota"],
+        [148, "SynMate"],
+        [149, "SynMateMessageState"],
+        [150, "SynMateApprovalRules"],
+        [151, "InboxChatRecaps"],
       ]);
 
       const tracker = yield* trackerRows(sql);
@@ -1507,6 +1537,11 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
           [144, "ProjectionThreadsPullRequestLinks"],
           [145, "ProjectionThreadSessionSteering"],
           [146, "AgentGatewayOperationWaves"],
+          [147, "ManagedAttachmentThumbnailQuota"],
+          [148, "SynMate"],
+          [149, "SynMateMessageState"],
+          [150, "SynMateApprovalRules"],
+          [151, "InboxChatRecaps"],
         ],
       );
       const preservedSpaces = yield* sql<{ readonly spaceId: string }>`

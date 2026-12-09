@@ -40,7 +40,7 @@ it("copies the report without consuming retry/quit or changing the cancel choice
   );
 });
 
-it("leaves Stable dialogs untouched and survives clipboard failure in Beta", async () => {
+it("leaves Stable dialogs untouched and survives clipboard failure in Remote", async () => {
   const options = { message: "Database unavailable", buttons: ["Quit"] };
   const show = vi.mocked(dialog.showMessageBox);
   show.mockResolvedValue({ response: 0, checkboxChecked: false });

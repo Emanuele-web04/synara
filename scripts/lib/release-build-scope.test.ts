@@ -37,10 +37,9 @@ describe("release validation scope", () => {
     expect(() => resolveReleaseBuildScope("mac-arm64", "native", true, "", "remote")).toThrow(
       "Publication requires",
     );
-    for (const flavor of ["production", "beta"] as const)
-      expect(() => resolveReleaseBuildScope("mac-arm64", "artifact", true, "", flavor)).toThrow(
-        "Publication requires",
-      );
+    expect(() => resolveReleaseBuildScope("mac-arm64", "artifact", true, "", "production")).toThrow(
+      "Publication requires",
+    );
   });
   it("requires the complete five-platform artifact gate for publication", () => {
     expect(packageTargets(resolveReleaseBuildScope("all", "artifact", true))).toHaveLength(5);

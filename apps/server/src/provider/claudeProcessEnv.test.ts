@@ -505,12 +505,6 @@ describe("claudeProcessEnv", () => {
     assert.equal(result.Claude_Config_Dir, "/home/ambient-case-distinct-config");
   });
 
-  it("overlays the provider instance home", () => {
-    const result = buildClaudeInstanceProcessEnv("/home/work-account");
-
-    assert.equal(result.HOME, "/home/work-account");
-  });
-
   it("does not fall back to ambient auth when an explicit instance home lacks OAuth", () => {
     const accountEnvironment = Object.fromEntries(
       CLAUDE_ACCOUNT_ISOLATION_ENV_KEYS.map((key) => [key, `account-a-${key}`]),

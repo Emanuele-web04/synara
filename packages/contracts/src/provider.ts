@@ -4,6 +4,7 @@ import {
   ApprovalRequestId,
   EventId,
   IsoDateTime,
+  ProjectId,
   ProviderItemId,
   RuntimeTaskId,
   ThreadId,
@@ -211,9 +212,24 @@ export const ProviderCompactThreadInput = Schema.Struct({
 });
 export type ProviderCompactThreadInput = typeof ProviderCompactThreadInput.Type;
 
+/** What a local draft would send with its first turn; the server derives the rest itself. */
+export const ProviderPrewarmDraft = Schema.Struct({
+  projectId: ProjectId,
+  modelSelection: ModelSelection,
+  runtimeMode: RuntimeMode,
+});
+export type ProviderPrewarmDraft = typeof ProviderPrewarmDraft.Type;
+
 /** Start a chat's stopped provider runtime ahead of its next turn, e.g. when a client opens it. */
 export const ProviderPrewarmThreadInput = Schema.Struct({
   threadId: ThreadId,
+  /**
+   * Set for a draft the server has no thread for yet: launch the runtime its
+   * first turn would launch, to be adopted by that turn only when nothing
+   * differs. `null` releases a runtime launched this way. A provider that
+   * cannot hold one ignores the request.
+   */
+  draft: Schema.optional(Schema.NullOr(ProviderPrewarmDraft)),
 });
 export type ProviderPrewarmThreadInput = typeof ProviderPrewarmThreadInput.Type;
 

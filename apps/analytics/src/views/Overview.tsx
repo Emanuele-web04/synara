@@ -1,5 +1,5 @@
 // FILE: src/views/Overview.tsx
-// Purpose: "Is Beta healthy right now, and what should we fix first?" —
+// Purpose: "Is the release healthy right now, and what should we fix first?" —
 // a headline answer, a bare stat strip, the top issues table, the daily
 // problems chart, the latest release line, and the recent activity list.
 
@@ -35,7 +35,7 @@ import {
 
 function headline(data: OverviewData, filters: Filters): string {
   const range = rangeLabel(filters);
-  if (data.crashFreePct === null) return `No Beta installs reported in the ${range}.`;
+  if (data.crashFreePct === null) return `No installs reported in the ${range}.`;
   return `${data.crashFreePct}% of installs were crash-free over the ${range}.`;
 }
 

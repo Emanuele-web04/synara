@@ -18,6 +18,13 @@ import { dialogFieldLabelClassName } from "./ui/dialog";
 import { IconButton } from "./ui/icon-button";
 import { useTranslation } from "~/i18n";
 
+/** Bordered summary list shared by project dialogs (folders, handoff destination). */
+export const PROJECT_FOLDER_LIST_CLASS_NAME =
+  "divide-y divide-foreground/10 overflow-hidden rounded-xl border border-border";
+export const PROJECT_FOLDER_ROW_CLASS_NAME = "flex min-h-12 items-center gap-2.5 px-3.5 py-1.5";
+export const PROJECT_FOLDER_ROW_ICON_CLASS_NAME =
+  "size-4 shrink-0 text-[var(--color-text-foreground-tertiary)]";
+
 export function ProjectFolderList(props: {
   /** Absolute paths; the first one is the primary folder. */
   readonly folders: ReadonlyArray<string>;
@@ -43,16 +50,10 @@ export function ProjectFolderList(props: {
       >
         {t("workspace:sourceFolders")}
       </span>
-      <ul
-        aria-labelledby={labelId}
-        className="divide-y divide-foreground/10 overflow-hidden rounded-xl border border-border"
-      >
+      <ul aria-labelledby={labelId} className={PROJECT_FOLDER_LIST_CLASS_NAME}>
         {props.folders.map((folder, index) => (
-          <li key={folder} className="flex min-h-12 items-center gap-2.5 px-3.5 py-1.5">
-            <FolderIcon
-              className="size-4 shrink-0 text-[var(--color-text-foreground-tertiary)]"
-              aria-hidden="true"
-            />
+          <li key={folder} className={PROJECT_FOLDER_ROW_CLASS_NAME}>
+            <FolderIcon className={PROJECT_FOLDER_ROW_ICON_CLASS_NAME} aria-hidden="true" />
             <span className="flex min-w-0 flex-1 flex-col">
               <span className="truncate text-ui text-foreground">{labels[index]}</span>
               <span

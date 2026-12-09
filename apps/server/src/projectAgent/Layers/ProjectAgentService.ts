@@ -2771,6 +2771,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
   const importCoordinatorGreeting = (input: {
     readonly threadId: ThreadId;
     readonly userDisplayName?: string | undefined;
+    readonly greeting?: string | undefined;
   }) =>
     Effect.gen(function* () {
       const messageId = coordinatorWelcomeMessageId(input.threadId);
@@ -2794,7 +2795,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
             {
               messageId,
               role: "assistant",
-              text: coordinatorWelcomeText(welcomeName),
+              text: input.greeting ?? coordinatorWelcomeText(welcomeName),
               createdAt: greetingAt,
               updatedAt: greetingAt,
             },
@@ -3605,6 +3606,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
           yield* importCoordinatorGreeting({
             threadId: coordinatorThreadId,
             userDisplayName: input.userDisplayName,
+            greeting: input.greeting,
           });
           if (!saved.automationId) {
             const automation = yield* automationService
@@ -3666,7 +3668,16 @@ export const makeProjectAgentService = Effect.gen(function* () {
                 })
                 .pipe(Effect.catch(() => Effect.void));
             }
+            // A check-in now restarts the session on the new model at once. With no
+            // worker threads there is nothing to watch: the rebind waits for the next
+            // turn instead of spending one on an empty check-in (whose reply, when the
+            // model words it rather than answering "SILENT", would land in the chat).
+            const watchesWorkers =
+              (yield* assignedWorkerThreadIds(input.projectId).pipe(
+                Effect.catch(() => Effect.succeed(new Set<ThreadId>())),
+              )).size > 0;
             if (
+              watchesWorkers &&
               latestConfig.enabled &&
               latestConfig.pausedAt === null &&
               latestConfig.archivedAt === null &&
@@ -5678,7 +5689,22 @@ export const makeProjectAgentService = Effect.gen(function* () {
                 .getProjectShellsByIds(linkedIds)
                 .pipe(Effect.catch(() => Effect.succeed([])));
               if (shells.length === 0) return "None linked yet.";
-              return shells.map((shell) => `- ${shell.title} (${shell.workspaceRoot})`).join("\n");
+              const linked = shells
+                .map((shell) => `- ${shell.title} (${shell.workspaceRoot})`)
+                .join("\n");
+              // A worker in its own worktree must not edit the original checkouts listed above.
+              const ownWorktree =
+                principal.kind === "worker"
+                  ? yield* snapshotQuery.getThreadShellById(threadId).pipe(
+                      Effect.map((shell) =>
+                        Option.isSome(shell) ? shell.value.worktreePath : null,
+                      ),
+                      Effect.catch(() => Effect.succeed(null)),
+                    )
+                  : null;
+              return ownWorktree
+                ? `${linked}\nThese are the original checkouts. Your task runs in its own worktree at ${ownWorktree}: read, edit, and run commands there, never in the paths above.`
+                : linked;
             }),
           },
           // The group's default for new threads is the configured worker
@@ -7638,6 +7664,31 @@ export const makeProjectAgentService = Effect.gen(function* () {
           );
         }),
       ),
+
+    streamWorkItemEvents: () =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const liveQueue = yield* Queue.bounded<
+            Extract<ProjectAgentStreamEvent, { readonly type: "work-item-upserted" }>,
+            Cause.Done
+          >(256);
+          // Same explicit subscription as streamEvents: Stream.fromPubSub does not deliver here.
+          const subscription = yield* PubSub.subscribe(events);
+          yield* Stream.fromSubscription(subscription).pipe(
+            Stream.filter(
+              (
+                event,
+              ): event is Extract<
+                ProjectAgentStreamEvent,
+                { readonly type: "work-item-upserted" }
+              > => event.type === "work-item-upserted",
+            ),
+            Stream.runIntoQueue(liveQueue),
+            Effect.forkScoped,
+          );
+          return Stream.fromQueue(liveQueue);
+        }),
+      ),
   };
 
   const unblockDependents = (accepted: ProjectTask) =>
@@ -7766,7 +7817,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
   return impl satisfies ProjectAgentServiceShape;
 });
 
-// A disabled feature gets the inert face; Stable and Beta currently get the service.
+// A disabled feature gets the inert face; every build currently gets the service.
 export const ProjectAgentServiceLive = Layer.effect(
   ProjectAgentService,
   makeProjectAgentService.pipe(

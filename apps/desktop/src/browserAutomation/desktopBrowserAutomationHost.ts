@@ -1224,16 +1224,9 @@ export class DesktopBrowserAutomationHost {
     const show = input.show ?? true;
     const before = this.browserManager.getState({ threadId: affinity.threadId });
     const hiddenTabId = !show && (input.reuse ?? true) ? before.activeTabId : null;
-    if (!show) {
-      if (!hiddenTabId) {
-        browserHostError({
-          code: "BrowserHostUnavailable",
-          retryable: true,
-          phase: "runtime",
-          effectMayHaveCommitted: false,
-        });
-      }
-    }
+    // A hidden open never creates the first tab. Report that as a usage error,
+    // not as BrowserHostUnavailable, which agents read as "no in-app browser".
+    if (!show && !hiddenTabId) browserHostError({ code: "BrowserHiddenOpenWithoutTab" });
     throwIfAborted(signal);
     // A hidden open may only use the tab proven visible below, under both the
     // per-tab lock and the human-control guard. Preparing browser state here

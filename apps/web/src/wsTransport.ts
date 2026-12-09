@@ -33,6 +33,9 @@ import {
   WS_TURN_DISPATCH_SETTLEMENT_CAPABILITY,
   WS_PROJECT_IMPORT_LOOKUP_CAPABILITY,
   WS_GIT_ACTION_RECOVERY_CAPABILITY,
+  WS_MATES_CAPABILITY,
+  WS_INBOX_CHAT_RECAPS_CAPABILITY,
+  WsRpcError,
   type ClientOrchestrationCommand,
   type OrchestrationSettleTurnDispatchResult,
   DEVICE_WS_CHANNELS,
@@ -48,8 +51,12 @@ import {
   WsCompatibilityError,
   WsFeatureRpcGroup,
   WsProjectAgentRpcGroup,
+  WsMatesRpcGroup,
+  WsInboxRecapsRpcGroup,
   type AutomationStreamEvent,
   type TodoStreamEvent,
+  type MateStreamEvent,
+  type ChatRecapStreamEvent,
   type GitActionProgressEvent,
   type GitCreateDetachedWorktreeResult,
   type GitRunStackedActionResult,
@@ -304,7 +311,11 @@ function awaitWithAbort<A>(promise: Promise<A>, signal: AbortSignal | undefined)
 // real RPC error (or an `unsupported-platform` availability) to render its
 // blocked state. Merging here keeps one socket and one client.
 const makeRpcClient = RpcClient.make(
-  WsFeatureRpcGroup.merge(WsDeviceRpcGroup).merge(WsComputerRpcGroup).merge(WsProjectAgentRpcGroup),
+  WsFeatureRpcGroup.merge(WsDeviceRpcGroup)
+    .merge(WsComputerRpcGroup)
+    .merge(WsProjectAgentRpcGroup)
+    .merge(WsMatesRpcGroup)
+    .merge(WsInboxRecapsRpcGroup),
 );
 const makeBootstrapRpcClient = RpcClient.make(WsBootstrapRpcGroup);
 const REQUEST_TIMEOUT_MS = 60_000;
@@ -666,23 +677,41 @@ function makeProtocolLayer(url: string, hooks?: ProtocolLayerHooks) {
             }),
             Effect.forkScoped,
           );
-        yield* Effect.suspend(() => {
-          if (currentError) return Effect.void;
-          if (
-            lastServerFrameAt !== undefined &&
-            performance.now() - lastServerFrameAt >= SOCKET_SILENCE_TIMEOUT_MS
-          ) {
-            return reportFailure(
-              new RpcClientError.RpcClientError({
-                reason: new Socket.SocketReadError({
-                  cause: new Error("No server frames received for 180000ms"),
+        const SOCKET_PING_INTERVAL_MS = 20_000;
+        yield* Effect.gen(function* () {
+          while (!currentError) {
+            const elapsedMs =
+              lastServerFrameAt === undefined
+                ? 0
+                : Math.max(0, performance.now() - lastServerFrameAt);
+            const delayMs =
+              lastServerFrameAt === undefined
+                ? SOCKET_PING_INTERVAL_MS
+                : Math.min(
+                    SOCKET_PING_INTERVAL_MS,
+                    Math.max(1_000, SOCKET_SILENCE_TIMEOUT_MS - elapsedMs),
+                  );
+            yield* Effect.sleep(delayMs);
+            if (currentError) return;
+            if (
+              lastServerFrameAt !== undefined &&
+              performance.now() - lastServerFrameAt >= SOCKET_SILENCE_TIMEOUT_MS
+            ) {
+              yield* reportFailure(
+                new RpcClientError.RpcClientError({
+                  reason: new Socket.SocketReadError({
+                    cause: new Error("No server frames received for 180000ms"),
+                  }),
                 }),
-              }),
-            );
+              );
+              return;
+            }
+            const encoded = parser.encode({ _tag: "Ping" });
+            if (encoded !== undefined) {
+              yield* write(encoded);
+            }
           }
-          const encoded = parser.encode({ _tag: "Ping" });
-          return encoded === undefined ? Effect.void : write(encoded);
-        }).pipe(Effect.delay("5 seconds"), Effect.ignore, Effect.forever, Effect.forkScoped);
+        }).pipe(Effect.ignore, Effect.forkScoped);
         return {
           send(request) {
             if (currentError) {
@@ -705,6 +734,44 @@ function makeProtocolLayer(url: string, hooks?: ProtocolLayerHooks) {
       }),
     ),
   ).pipe(Layer.provide(Layer.mergeAll(socketLayer, RpcSerialization.layerJson)));
+}
+
+const MATES_METHOD_PREFIX = "mates.";
+const MATES_HOST_UNAVAILABLE_MESSAGE = "Mates aren't available on this host.";
+
+/**
+ * A host built before SynMate answers `mates.*` with a connection-wide RPC defect, which would tear
+ * down every request on the socket. Such a host does not advertise the SynMate capability, so the
+ * client refuses the call locally with the same FEATURE_UNAVAILABLE a SynMate-less host sends.
+ */
+export function matesRefusalForHost(
+  method: string,
+  capabilities: ReadonlyArray<string> | undefined,
+): WsRpcError | null {
+  if (!method.startsWith(MATES_METHOD_PREFIX)) return null;
+  if (capabilities?.includes(WS_MATES_CAPABILITY)) return null;
+  return new WsRpcError({
+    message: MATES_HOST_UNAVAILABLE_MESSAGE,
+    code: "FEATURE_UNAVAILABLE",
+    retryable: false,
+  });
+}
+
+const INBOX_RECAPS_METHOD_PREFIX = "inbox.recaps.";
+const INBOX_RECAPS_HOST_UNAVAILABLE_MESSAGE = "Chat recaps are not available on this host.";
+
+/** The same local refusal for `inbox.recaps.*` on a host built before chat recaps. */
+export function inboxRecapsRefusalForHost(
+  method: string,
+  capabilities: ReadonlyArray<string> | undefined,
+): WsRpcError | null {
+  if (!method.startsWith(INBOX_RECAPS_METHOD_PREFIX)) return null;
+  if (capabilities?.includes(WS_INBOX_CHAT_RECAPS_CAPABILITY)) return null;
+  return new WsRpcError({
+    message: INBOX_RECAPS_HOST_UNAVAILABLE_MESSAGE,
+    code: "FEATURE_UNAVAILABLE",
+    retryable: false,
+  });
 }
 
 function causeToError(cause: Cause.Cause<unknown>): Error {
@@ -734,9 +801,11 @@ const STREAM_ADMISSION_ERROR_CODES = new Set([
   // Retry only the overflowing subscription, preserving its applied cursor.
   ORCHESTRATION_STREAM_OVERFLOW_CODE,
   "ORCHESTRATION_PROJECTION_STATE_INCOMPLETE",
-  // A server that does not offer Tasks refuses its stream for good;
-  // reconnecting the socket would only be refused again.
+  // A server that does not offer Tasks or SynMate (or requires Alto for SynMate) refuses its
+  // stream for good; reconnecting the socket would only be refused again.
   TASKS_UNAVAILABLE_ERROR_CODE,
+  "FEATURE_UNAVAILABLE",
+  "SUBSCRIPTION_REQUIRED",
 ]);
 
 const RESNAPSHOT_REQUIRED_ERROR_CODE = "ORCHESTRATION_RESNAPSHOT_REQUIRED";
@@ -908,6 +977,7 @@ const DEFAULT_STREAM_DUPLICATE_RETRY_MS = 250;
 export const MAX_STREAM_DUPLICATE_RETRY_ATTEMPTS = 5;
 const THREAD_SNAPSHOT_BOOTSTRAP_ERROR_CODE = "THREAD_SNAPSHOT_NOT_FOUND";
 const DEFAULT_THREAD_SNAPSHOT_BOOTSTRAP_RETRY_MS = 100;
+const MAX_THREAD_SNAPSHOT_BOOTSTRAP_RETRY_MS = 2_000;
 export const MAX_THREAD_SNAPSHOT_BOOTSTRAP_RETRY_ATTEMPTS = 12;
 
 /**
@@ -957,7 +1027,10 @@ export function getThreadSnapshotBootstrapRetryDelayMs(
     const retryAfterMs = "retryAfterMs" in error ? error.retryAfterMs : undefined;
     return typeof retryAfterMs === "number" && retryAfterMs > 0
       ? retryAfterMs
-      : DEFAULT_THREAD_SNAPSHOT_BOOTSTRAP_RETRY_MS;
+      : Math.min(
+          MAX_THREAD_SNAPSHOT_BOOTSTRAP_RETRY_MS,
+          DEFAULT_THREAD_SNAPSHOT_BOOTSTRAP_RETRY_MS * 2 ** previousAttempts,
+        );
   }
   return null;
 }
@@ -1516,6 +1589,13 @@ export class WsTransport {
       try {
         sendAdmitted = true;
         const client = await awaitWithAbort(this.getClient(), abortScope.signal);
+        const matesRefusal = matesRefusalForHost(method, this.compatibility?.capabilities);
+        if (matesRefusal) throw matesRefusal;
+        const inboxRecapsRefusal = inboxRecapsRefusalForHost(
+          method,
+          this.compatibility?.capabilities,
+        );
+        if (inboxRecapsRefusal) throw inboxRecapsRefusal;
         if (
           method === ORCHESTRATION_WS_METHODS.settleTurnDispatch &&
           !this.compatibility?.capabilities.includes(WS_TURN_DISPATCH_SETTLEMENT_CAPABILITY)
@@ -2788,6 +2868,27 @@ export class WsTransport {
             (event: AutomationStreamEvent) => this.emit(WS_CHANNELS.automationEvent, event),
             restartChannel,
           );
+        } else if (channel === WS_CHANNELS.matesEvent) {
+          // A host without SynMate cannot answer mates.subscribe; its unary mates.* calls are refused
+          // locally with FEATURE_UNAVAILABLE, which is how the Mates page learns it.
+          if (!this.compatibility?.capabilities.includes(WS_MATES_CAPABILITY)) return;
+          this.startStream(
+            client,
+            "mates.events",
+            client[WS_METHODS.subscribeMatesEvents]({}),
+            (event: MateStreamEvent) => this.emit(WS_CHANNELS.matesEvent, event),
+            restartChannel,
+          );
+        } else if (channel === WS_CHANNELS.inboxRecapsEvent) {
+          // Same as SynMate's: a host without chat recaps cannot answer the subscribe.
+          if (!this.compatibility?.capabilities.includes(WS_INBOX_CHAT_RECAPS_CAPABILITY)) return;
+          this.startStream(
+            client,
+            "inbox.recaps.events",
+            client[WS_METHODS.subscribeInboxRecapsEvents]({}),
+            (event: ChatRecapStreamEvent) => this.emit(WS_CHANNELS.inboxRecapsEvent, event),
+            restartChannel,
+          );
         } else if (channel === WS_CHANNELS.canvasEvent) {
           if (!this.compatibility?.capabilities.includes(WS_CANVAS_LIBRARY_CAPABILITY)) return;
           this.startStream(
@@ -2858,6 +2959,8 @@ export class WsTransport {
     else if (channel === WS_CHANNELS.automationEvent) this.stopStream("automation.events");
     else if (channel === WS_CHANNELS.canvasEvent) this.stopStream("canvas.events");
     else if (channel === WS_CHANNELS.todoEvent) this.stopStream("todo.events");
+    else if (channel === WS_CHANNELS.matesEvent) this.stopStream("mates.events");
+    else if (channel === WS_CHANNELS.inboxRecapsEvent) this.stopStream("inbox.recaps.events");
     else if (channel === DEVICE_WS_CHANNELS.event) this.stopStream("device.events");
     else if (channel === COMPUTER_WS_CHANNELS.event) this.stopStream("computer.events");
     else if (channel === ORCHESTRATION_WS_CHANNELS.domainEvent)

@@ -52,6 +52,8 @@ export * from "./environment";
 export * from "./project";
 export * from "./projectAgent";
 export * from "./hubWork";
+export * from "./mates";
+export * from "./chatRecaps";
 export * from "./projectImport";
 export * from "./studio";
 export * from "./inlineVisual";
@@ -70,7 +72,9 @@ export * from "./remotePairing";
 export * from "./remoteResources";
 
 export * from "./remoteAgentGateway";
+export * from "./remoteThreadHandoff";
 export * from "./todo";
+export * from "./secretRequest";
 export * from "./inboxRecaps";
 export * from "./productAnalytics";
 export * from "./reliability";

@@ -381,6 +381,34 @@ const backgroundNotice = (id: string, tasks: Array<[string, string]>, at: string
   });
 
 describe("deriveWorkLogEntries", () => {
+  it("keeps mixed-case provider activity IDs in the established order when timestamps tie", () => {
+    const upperId = "provider-tool-summary:claudeAgent:thread-1:turn-1:toolu_B000";
+    const lowerId = "provider-tool-summary:claudeAgent:thread-1:turn-1:toolu_a000";
+    const createdAt = "2026-02-23T00:00:00.000Z";
+    const rows = [
+      makeActivity({
+        id: upperId,
+        createdAt,
+        kind: "tool.summary",
+        tone: "info",
+        summary: "Tool summary",
+        payload: { detail: "Read the configuration" },
+        sequence: 42,
+      }),
+      makeActivity({
+        id: lowerId,
+        createdAt,
+        kind: "tool.summary",
+        tone: "info",
+        summary: "Tool summary",
+        payload: { detail: "Checked the build" },
+        sequence: 42,
+      }),
+    ];
+
+    expect(deriveWorkLogEntries(rows, undefined).map(({ id }) => id)).toEqual([lowerId, upperId]);
+  });
+
   it("keeps a rejected child message visible after the child turn completes", () => {
     const activity = makeActivity({
       id: "child-message-not-delivered",
@@ -2255,6 +2283,26 @@ describe("deriveWorkLogEntries", () => {
     });
   });
 
+  it("keeps a SynMate rule's approval line past its turn, with the command it allowed", () => {
+    const activities: OrchestrationThreadActivity[] = [
+      makeActivity({
+        id: "rule-allowed",
+        turnId: "turn-1",
+        kind: "mate-rule.allowed",
+        summary: "Allowed by a rule: bun run test",
+        tone: "info",
+        payload: { mateId: "mate-a", mateName: "QA", command: "bun run test", requestId: "r1" },
+      }),
+      makeActivity({ id: "turn-2", turnId: "turn-2", kind: "tool.started" }),
+    ];
+
+    const entries = deriveWorkLogEntries(activities, TurnId.makeUnsafe("turn-2"));
+
+    const rule = entries.find((entry) => entry.id === "rule-allowed");
+    expect(rule?.ruleAllowedCommand).toBe("bun run test");
+    expect(rule?.label).toBe("Allowed by a rule: bun run test");
+  });
+
   it("carries pending proposal state into automation transcript cards", () => {
     const activities: OrchestrationThreadActivity[] = [
       makeActivity({
@@ -2299,6 +2347,38 @@ describe("deriveWorkLogEntries", () => {
     expect(entries.find((entry) => entry.id === "connector")?.connectorProposalId).toBe(
       "proposal-1",
     );
+  });
+
+  it("renders a secret request as a card and applies its resolution", () => {
+    const requested = makeActivity({
+      id: "secret-open",
+      turnId: "turn-1",
+      kind: "secret.requested",
+      tone: "info",
+      summary: "Asking for a secret: sudo password",
+      payload: { requestId: "secret:1", label: "sudo password", reason: "Install a package." },
+    });
+    const pending = deriveWorkLogEntries([requested], TurnId.makeUnsafe("turn-1"));
+    expect(pending.map((entry) => entry.secretRequest)).toEqual([
+      { requestId: "secret:1", label: "sudo password", reason: "Install a package." },
+    ]);
+
+    const resolved = deriveWorkLogEntries(
+      [
+        requested,
+        makeActivity({
+          id: "secret-closed",
+          turnId: "turn-1",
+          kind: "secret.resolved",
+          tone: "info",
+          summary: "Secret request saved",
+          payload: { requestId: "secret:1", status: "saved" },
+        }),
+      ],
+      TurnId.makeUnsafe("turn-1"),
+    );
+    expect(resolved).toHaveLength(1);
+    expect(resolved[0]?.secretRequest?.status).toBe("saved");
   });
 
   it("exposes a provider-independent Synara thread creation recap", () => {
@@ -4793,6 +4873,136 @@ describe("deriveWorkLogEntries", () => {
     expect(entries).toHaveLength(1);
     expect(entries[0]?.liveActivity?.state).toBe("cancelled");
     expect(entries[0]?.toolStatus).toBe("cancelled");
+    expect(entries[0]?.toolDeclined).toBeUndefined();
+  });
+
+  it("marks a command the user declined as declined, not only cancelled", () => {
+    const entries = deriveWorkLogEntries(
+      [
+        makeActivity({
+          id: "declined-command",
+          createdAt: "2026-02-23T00:00:01.000Z",
+          kind: "tool.completed",
+          summary: "Command",
+          payload: {
+            itemType: "command_execution",
+            title: "Command",
+            status: "declined",
+            data: { toolCallId: "declined-call", command: "git status --short" },
+          },
+        }),
+      ],
+      undefined,
+    );
+
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.toolStatus).toBe("cancelled");
+    expect(entries[0]?.toolDeclined).toBe(true);
+  });
+
+  // ACP agents (Grok, Cursor…) report a declined call as failed; the approval
+  // names the call through `toolCallId`.
+  it("marks a failed ACP call whose approval was declined as declined", () => {
+    const turnId = "turn-acp-decline";
+    const entries = deriveWorkLogEntries(
+      [
+        makeActivity({
+          id: "acp-tool-start",
+          createdAt: "2026-02-23T00:00:01.000Z",
+          kind: "tool.started",
+          summary: "Command",
+          payload: acpCommandToolPayload("inProgress"),
+          turnId,
+        }),
+        makeActivity({
+          id: "acp-approval-requested",
+          createdAt: "2026-02-23T00:00:02.000Z",
+          kind: "approval.requested",
+          summary: "Command approval requested",
+          tone: "approval",
+          payload: {
+            requestId: "acp-request",
+            requestKind: "command",
+            requestType: "exec_command_approval",
+            detail: "rm -rf build",
+            toolCallId: "acp-call",
+          },
+          turnId,
+        }),
+        makeActivity({
+          id: "acp-approval-resolved",
+          createdAt: "2026-02-23T00:00:03.000Z",
+          kind: "approval.resolved",
+          summary: "Approval resolved",
+          tone: "approval",
+          // Linked through the request: the resolution itself names no call.
+          payload: {
+            requestId: "acp-request",
+            requestKind: "command",
+            requestType: "exec_command_approval",
+            decision: "decline",
+          },
+          turnId,
+        }),
+        makeActivity({
+          id: "acp-tool-failed",
+          createdAt: "2026-02-23T00:00:04.000Z",
+          kind: "tool.completed",
+          summary: "Command",
+          payload: acpCommandToolPayload("failed"),
+          turnId,
+        }),
+      ],
+      undefined,
+    );
+
+    const toolEntry = entries.find((entry) => entry.toolCallId === "acp-call");
+    expect(toolEntry?.toolStatus).toBe("cancelled");
+    expect(toolEntry?.toolDeclined).toBe(true);
+    expect(toolEntry?.liveActivity?.state).not.toBe("failed");
+  });
+
+  it("keeps a failed ACP call failed when its approval was granted or names another call", () => {
+    const turnId = "turn-acp-accept";
+    const approval = (id: string, requestId: string, decision: string, toolCallId: string) =>
+      makeActivity({
+        id,
+        createdAt: "2026-02-23T00:00:02.000Z",
+        kind: "approval.resolved",
+        summary: "Approval resolved",
+        tone: "approval",
+        payload: { requestId, requestKind: "command", decision, toolCallId },
+        turnId,
+      });
+    const failedTool = (id: string, toolCallId: string) =>
+      makeActivity({
+        id,
+        createdAt: "2026-02-23T00:00:04.000Z",
+        kind: "tool.completed",
+        summary: "Command",
+        payload: {
+          itemType: "command_execution",
+          title: "Command",
+          status: "failed",
+          data: { toolCallId, command: "false" },
+        },
+        turnId,
+      });
+    const entries = deriveWorkLogEntries(
+      [
+        approval("accepted", "request-accepted", "accept", "call-accepted"),
+        approval("declined-other", "request-other", "decline", "call-other"),
+        failedTool("tool-accepted", "call-accepted"),
+        failedTool("tool-unrelated", "call-unrelated"),
+      ],
+      undefined,
+    );
+
+    for (const toolCallId of ["call-accepted", "call-unrelated"]) {
+      const toolEntry = entries.find((entry) => entry.toolCallId === toolCallId);
+      expect(toolEntry?.toolStatus).toBe("failed");
+      expect(toolEntry?.toolDeclined).toBeUndefined();
+    }
   });
 
   it("does not revive a terminal tool when late progress arrives", () => {
@@ -7148,3 +7358,12 @@ describe("deriveTimelineEntries coordinator check-in suppression", () => {
     );
   });
 });
+
+function acpCommandToolPayload(status: string) {
+  return {
+    itemType: "command_execution",
+    title: "Command",
+    status,
+    data: { toolCallId: "acp-call", command: "rm -rf build" },
+  };
+}

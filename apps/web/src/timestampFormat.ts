@@ -117,14 +117,21 @@ export function formatDayAwareTimestamp(
   timestampFormat: TimestampFormat,
   now: Date = new Date(),
   locale = getFormatLocale(),
+  /** Names today and yesterday ("Today 1:39 PM"); without it today is the bare time and
+   * yesterday its weekday. */
+  relativeDay?: {
+    readonly today: (time: string) => string;
+    readonly yesterday: (time: string) => string;
+  },
 ): string {
   const date = new Date(isoDate);
   const time = getTimestampFormatter(timestampFormat, false, false, locale).format(date);
   if (isSameCalendarDay(date, now)) {
-    return time;
+    return relativeDay ? relativeDay.today(time) : time;
   }
 
   const daysAgo = calendarDaysBetween(date, now);
+  if (daysAgo === 1 && relativeDay) return relativeDay.yesterday(time);
   const dayLabel =
     daysAgo > 0 && daysAgo < 7
       ? getDayLabelFormatter({ weekday: "long" }, locale).format(date)

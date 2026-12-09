@@ -80,8 +80,9 @@ export interface ExecuteGitInput {
   readonly timeoutMs?: number | null;
   readonly maxOutputBytes?: number;
   readonly outputMode?: "error" | "truncate";
-  /** Piped to the child's stdin, for filters such as `git patch-id`. */
-  readonly stdin?: string;
+  /** Text filters such as `git patch-id` send a string; binary plumbing sends bytes or a file. */
+  readonly stdin?: string | Uint8Array | { readonly file: string };
+  readonly stdoutFile?: { readonly path: string; readonly maxBytes: number };
   readonly progress?: ExecuteGitProgress;
 }
 
