@@ -407,6 +407,13 @@ When effort is unset, Claude Code keeps its own default; Synara offers only the 
 levels and validates explicit selections against the session’s catalog. Older CLIs retain fallback behavior for metadata
 fields they omit.
 
+A thread or draft can store a bare Claude alias (`fable`, `opus`, `sonnet`, `haiku`). The composer
+resolves it to the model Claude Code reports for that alias in discovery (`resolvedModel`), so the
+model picker names and sends the model that runs, including a release newer than Synara's catalog.
+Before discovery answers, and on other surfaces such as hover cards, the alias reads through
+Synara's alias table, which follows the CLI's aliases at release time: `fable` is Fable 5.2,
+`opus` is Opus 5.5, `sonnet` is Sonnet 5.5 and `haiku` is Haiku 5.5.
+
 Claude model discovery caches catalogs by the detected CLI version as well as the executable
 path. A detected CLI update refreshes the picker even when the path stays the same, including
 after a restart. Catalog revalidation uses a temporary Claude process because running sessions
