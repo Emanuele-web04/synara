@@ -1356,8 +1356,16 @@ const makeOpenCodeRuntime = (options?: OpenCodeRuntimeLiveOptions) =>
     const closePooledServerScope = (pooledServer: PooledOpenCodeServer) =>
       Scope.close(pooledServer.scope, Exit.void).pipe(
         Effect.tapCause((cause) =>
-          Effect.sync(() => {
+          Effect.gen(function* () {
             pooledServer.teardownFailure = cause;
+            const failure = Cause.squash(cause);
+            yield* Effect.logWarning(
+              "OpenCode server pool entry closed without process-exit proof",
+              {
+                serverUrl: pooledServer.server.url,
+                cause: OpenCodeRuntimeError.is(failure) ? failure.detail : Cause.pretty(cause),
+              },
+            );
           }),
         ),
         // A half-closed entry is never reusable. Retain its outcome on the
@@ -1368,8 +1376,8 @@ const makeOpenCodeRuntime = (options?: OpenCodeRuntimeLiveOptions) =>
     const closePooledServer = Effect.fn("closePooledServer")(function* (
       pooledServer: PooledOpenCodeServer,
     ) {
-      // Keep the pool entry authoritative while scope finalization proves the server tree exited.
-      // Acquirers serialize on pooledServerMutex and cannot observe a replacement before proof.
+      // Acquirers wait on the same mutex until this teardown attempt finishes.
+      // The entry detaches on either outcome, retaining a failed proof for its owners.
       yield* cancelPooledServerIdleClose(pooledServer);
 
       const exitWatchFiber = pooledServer.exitWatchFiber;
@@ -1440,69 +1448,75 @@ const makeOpenCodeRuntime = (options?: OpenCodeRuntimeLiveOptions) =>
       readonly homeDir?: string;
       readonly isolationRootDir?: string;
     }) =>
-      pooledServerMutex.withPermit(
+      Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
-          // Collapse ordinary aliases, but let the OS resolve parent traversal: resolving `..`
-          // lexically can cross a symlink differently or hide a missing directory. Keep the same
-          // spelling in both the pool key and spawn options, without adding filesystem work here.
-          const hasParentTraversal = input.cwd?.split(/[\\/]/).includes("..");
-          // node:path never expands `~` the way a shell would — a literal tilde
-          // ENOENTs at spawn and would pool under the wrong key.
-          const pooledInput = {
-            ...input,
-            binaryPath: expandHomePath(input.binaryPath),
-            ...(input.cwd
-              ? {
-                  cwd: hasParentTraversal
-                    ? expandHomePath(input.cwd)
-                    : resolvePath(expandHomePath(input.cwd)),
-                }
-              : {}),
-          };
-          const key = pooledOpenCodeServerKey(pooledInput);
-          const existing = pooledServers.get(key);
-          if (existing) {
-            yield* cancelPooledServerIdleClose(existing);
-            existing.refCount += 1;
-            return existing;
-          }
+          const callerScope = yield* Scope.Scope;
+          const permits = yield* restore(pooledServerMutex.take(1));
+          const acquired = yield* Effect.gen(function* () {
+            // Collapse ordinary aliases, but let the OS resolve parent traversal: resolving `..`
+            // lexically can cross a symlink differently or hide a missing directory. Keep the same
+            // spelling in both the pool key and spawn options, without adding filesystem work here.
+            const hasParentTraversal = input.cwd?.split(/[\\/]/).includes("..");
+            // node:path never expands `~` the way a shell would — a literal tilde
+            // ENOENTs at spawn and would pool under the wrong key.
+            const pooledInput = {
+              ...input,
+              binaryPath: expandHomePath(input.binaryPath),
+              ...(input.cwd
+                ? {
+                    cwd: hasParentTraversal
+                      ? expandHomePath(input.cwd)
+                      : resolvePath(expandHomePath(input.cwd)),
+                  }
+                : {}),
+            };
+            const key = pooledOpenCodeServerKey(pooledInput);
+            const existing = pooledServers.get(key);
+            if (existing) {
+              yield* cancelPooledServerIdleClose(existing);
+              existing.refCount += 1;
+              return existing;
+            }
 
-          // Start lazily on first real use, then keep warm only while recent sessions need it.
-          return yield* Effect.uninterruptibleMask((restore) =>
-            Effect.gen(function* () {
-              const serverScope = yield* Scope.make();
-              const startedExit = yield* Effect.exit(
-                restore(
-                  startOpenCodeServerProcess(pooledInput).pipe(
-                    Effect.provideService(Scope.Scope, serverScope),
-                  ),
+            // Start lazily on first real use, then keep warm only while recent sessions need it.
+            const serverScope = yield* Scope.make();
+            const startedExit = yield* Effect.exit(
+              restore(
+                startOpenCodeServerProcess(pooledInput).pipe(
+                  Effect.provideService(Scope.Scope, serverScope),
                 ),
+              ),
+            );
+
+            if (Exit.isFailure(startedExit)) {
+              const stopped = yield* Effect.exit(Scope.close(serverScope, Exit.void));
+              return yield* Effect.failCause(
+                Exit.isFailure(stopped)
+                  ? Cause.combine(startedExit.cause, stopped.cause)
+                  : startedExit.cause,
               );
+            }
 
-              if (Exit.isFailure(startedExit)) {
-                const stopped = yield* Effect.exit(Scope.close(serverScope, Exit.void));
-                return yield* Effect.failCause(
-                  Exit.isFailure(stopped)
-                    ? Cause.combine(startedExit.cause, stopped.cause)
-                    : startedExit.cause,
-                );
-              }
+            const pooledServer: PooledOpenCodeServer = {
+              key,
+              server: startedExit.value,
+              scope: serverScope,
+              closeOnRelease: pooledInput.poolIsolationKey !== undefined,
+              refCount: 1,
+              teardownFailure: null,
+              idleCloseFiber: null,
+              exitWatchFiber: null,
+            };
+            pooledServers.set(key, pooledServer);
+            yield* watchPooledServerExit(pooledServer);
+            return pooledServer;
+          }).pipe(Effect.ensuring(pooledServerMutex.release(permits)));
 
-              const pooledServer: PooledOpenCodeServer = {
-                key,
-                server: startedExit.value,
-                scope: serverScope,
-                closeOnRelease: pooledInput.poolIsolationKey !== undefined,
-                refCount: 1,
-                teardownFailure: null,
-                idleCloseFiber: null,
-                exitWatchFiber: null,
-              };
-              pooledServers.set(key, pooledServer);
-              yield* watchPooledServerExit(pooledServer);
-              return pooledServer;
-            }),
-          );
+          // The SDK load can fail or be interrupted after this branch acquires its ref.
+          // Register ownership before returning and outside the mutex: a closed scope
+          // runs the release immediately, which takes the same permit.
+          yield* Scope.addFinalizer(callerScope, releasePooledServer(acquired));
+          return acquired;
         }),
       );
 
@@ -1529,17 +1543,17 @@ const makeOpenCodeRuntime = (options?: OpenCodeRuntimeLiveOptions) =>
     yield* Effect.addFinalizer(() =>
       pooledServerMutex.withPermit(
         Effect.gen(function* () {
+          const teardownFailures: Cause.Reason<never>[] = [];
           for (const pooledServer of Array.from(pooledServers.values())) {
             // Shutdown must keep retiring the remaining entries even when one
             // cannot prove its tree stopped.
-            yield* closePooledServer(pooledServer).pipe(
-              Effect.catchCause((cause) =>
-                Effect.logWarning("OpenCode server pool entry closed without process-exit proof", {
-                  poolKey: pooledServer.key,
-                  cause: Cause.pretty(cause),
-                }),
-              ),
-            );
+            const stopped = yield* Effect.exit(closePooledServer(pooledServer));
+            if (Exit.isFailure(stopped)) {
+              teardownFailures.push(...stopped.cause.reasons);
+            }
+          }
+          if (teardownFailures.length > 0) {
+            return yield* Effect.failCause(Cause.fromReasons(teardownFailures));
           }
         }),
       ),
@@ -1582,7 +1596,6 @@ const makeOpenCodeRuntime = (options?: OpenCodeRuntimeLiveOptions) =>
       }
 
       return Effect.gen(function* () {
-        const callerScope = yield* Scope.Scope;
         const [, pooledServer] = yield* Effect.all(
           [
             ensureOpenCodeSdkLoaded,
@@ -1609,7 +1622,6 @@ const makeOpenCodeRuntime = (options?: OpenCodeRuntimeLiveOptions) =>
           ],
           { concurrency: "unbounded" },
         );
-        yield* Scope.addFinalizer(callerScope, releasePooledServer(pooledServer));
         return {
           url: pooledServer.server.url,
           exitCode: pooledServer.server.exitCode,

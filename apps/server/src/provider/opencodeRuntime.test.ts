@@ -8,7 +8,19 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { Cause, Deferred, Duration, Effect, Exit, Fiber, Layer, Scope, Sink, Stream } from "effect";
+import {
+  Cause,
+  Deferred,
+  Duration,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Logger,
+  Scope,
+  Sink,
+  Stream,
+} from "effect";
 import { systemError } from "effect/PlatformError";
 import type { OpencodeClient } from "@opencode-ai/sdk/v2";
 import { type ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
@@ -168,13 +180,16 @@ const advanceOpenCodePoolAlmostToIdle = Effect.gen(function* () {
   yield* Effect.yieldNow;
 });
 
-function openCodeRuntimePoolTestLayer(state: {
-  spawnUrls: Array<string>;
-  spawnCwds?: Array<string | undefined>;
-  spawnEnvironments?: Array<NodeJS.ProcessEnv | undefined>;
-  killUrls: Array<string>;
-  readyPrefix?: string;
-}) {
+function openCodeRuntimePoolTestLayer(
+  state: {
+    spawnUrls: Array<string>;
+    spawnCwds?: Array<string | undefined>;
+    spawnEnvironments?: Array<NodeJS.ProcessEnv | undefined>;
+    killUrls: Array<string>;
+    readyPrefix?: string;
+  },
+  observeTeardown?: (url: string) => void,
+) {
   const processUrls = new Map<number, string>();
   return Layer.merge(
     makeOpenCodeRuntimeLive({
@@ -187,7 +202,10 @@ function openCodeRuntimePoolTestLayer(state: {
       fetchImpl: legacyProbeResponse,
       teardownProcessTree: async ({ rootPid }) => {
         const url = processUrls.get(rootPid);
-        if (url) state.killUrls.push(url);
+        if (url) {
+          state.killUrls.push(url);
+          observeTeardown?.(url);
+        }
         return { escalated: false, signalErrors: [] };
       },
     }).pipe(Layer.provide(mockPooledOpenCodeServerSpawnerLayer({ ...state, processUrls }))),
@@ -1629,6 +1647,8 @@ describe("OpenCodeRuntime local server pool", () => {
 
   it("detaches a pooled server from the exit watcher when its exit proof fails", async () => {
     const state = { spawnUrls: [] as Array<string>, killUrls: [] as Array<string> };
+    const messages: string[] = [];
+    const logger = Logger.make(({ message }) => messages.push(JSON.stringify(message)));
     const processUrls = new Map<number, string>();
     const unprovenUrl = "http://127.0.0.1:59000";
     const serverExit = Deferred.makeUnsafe<ChildProcessSpawner.ExitCode>();
@@ -1705,8 +1725,49 @@ describe("OpenCodeRuntime local server pool", () => {
           }
           yield* Scope.close(secondScope, Exit.void);
         }),
+      ).pipe(
+        Effect.provide(
+          layer.pipe(Layer.provideMerge(Logger.layer([logger], { mergeWithExisting: false }))),
+        ),
+      ),
+    );
+    expect(messages).toContainEqual(expect.stringContaining("ps failed: timed out"));
+  });
+
+  it("retains failed exit proofs after retiring the rest of the server pool", async () => {
+    const state = { spawnUrls: [] as Array<string>, killUrls: [] as Array<string> };
+    const firstFailure = new Error("The checkout did not prove process exit.");
+    const secondFailure = new Error("The checkout did not prove process exit.");
+    const layer = openCodeRuntimePoolTestLayer(state, (url) => {
+      if (url === "http://127.0.0.1:59000") throw firstFailure;
+      if (url === "http://127.0.0.1:59001") throw secondFailure;
+    });
+    const exit = await Effect.runPromiseExit(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const runtime = yield* OpenCodeRuntime;
+          for (const directory of ["first", "second", "third"]) {
+            yield* runtime.connectToOpenCodeServer({
+              binaryPath: "opencode",
+              cwd: join(testHome, directory),
+            });
+          }
+        }),
       ).pipe(Effect.provide(layer)),
     );
+
+    expect(state.killUrls).toEqual(state.spawnUrls);
+    expect(state.spawnUrls).toHaveLength(3);
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      const defects = exit.cause.reasons.filter(Cause.isDieReason).map((reason) => reason.defect);
+      expect(defects).toEqual([
+        expect.objectContaining({ operation: "stopOpenCodeServerProcess", cause: firstFailure }),
+        expect.objectContaining({ operation: "stopOpenCodeServerProcess", cause: secondFailure }),
+      ]);
+      expect(OpenCodeRuntimeError.is(defects[0]) && defects[0].cause).toBe(firstFailure);
+      expect(OpenCodeRuntimeError.is(defects[1]) && defects[1].cause).toBe(secondFailure);
+    }
   });
 
   it("reports teardown proof failure alongside a failure during managed startup", async () => {
