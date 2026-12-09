@@ -3276,6 +3276,50 @@ it.layer(TestLayer)("git integration", (it) => {
       }),
     );
 
+    it.effect("keeps a concurrent stash when the staged-only push needs a rollback", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* initRepoWithCommit(tmp);
+        yield* writeTextFile(path.join(tmp, "mixed.txt"), "base\n");
+        yield* git(tmp, ["add", "mixed.txt"]);
+        yield* git(tmp, ["commit", "-m", "add mixed"]);
+        // A staged-only stash that git refuses after creating the entry: the rollback has to
+        // drop that entry, but not one that landed in the meantime.
+        yield* writeTextFile(path.join(tmp, "mixed.txt"), "staged\n");
+        yield* git(tmp, ["add", "mixed.txt"]);
+
+        const realCore = yield* GitCore;
+        const commands: string[][] = [];
+        const stashIds = ["stash-before", "stash-after", "stash-from-terminal"];
+        let stashReads = 0;
+        const core = yield* makeIsolatedGitCore((input) => {
+          commands.push([...input.args]);
+          if (gitSubcommand(input.args) === "stash" && input.args.includes("push")) {
+            return Effect.succeed({
+              code: 1,
+              stdout: "",
+              stderr: "Cannot remove worktree changes",
+            });
+          }
+          if (input.args.join(" ") === "rev-parse --verify --quiet refs/stash") {
+            const id = stashIds[Math.min(stashReads, stashIds.length - 1)]!;
+            stashReads += 1;
+            return Effect.succeed({ code: 0, stdout: `${id}\n`, stderr: "" });
+          }
+          return realCore.execute(input);
+        });
+
+        const exit = yield* Effect.exit(
+          core.stashCreate({ cwd: tmp, message: "wip", scope: "staged" }),
+        );
+
+        expect(Exit.isFailure(exit)).toBe(true);
+        expect(commands.some((args) => args[0] === "stash" && args[1] === "drop")).toBe(false);
+        // The reader's own changes stay exactly where they were.
+        expect(yield* readTextFile(path.join(tmp, "mixed.txt"))).toBe("staged\n");
+      }),
+    );
+
     it.effect("stashes staged changes too when the unstaged stash asks for them", () =>
       Effect.gen(function* () {
         const tmp = yield* makeTmpDir();

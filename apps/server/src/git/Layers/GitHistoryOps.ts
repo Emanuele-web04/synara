@@ -1121,10 +1121,21 @@ export function makeGitHistoryOps(deps: GitHistoryOpsDeps): {
         if (stagedOnly && result.stderr.includes("Cannot remove worktree changes")) {
           const stashAfter = yield* readStashObjectId("GitCore.stashCreate.stashAfter", input.cwd);
           if (stashAfter.length > 0 && stashAfter !== stashBefore) {
-            yield* executeGit("GitCore.stashCreate.rollback", input.cwd, ["stash", "drop"], {
-              ...mutationOptions,
-              allowNonZeroExit: true,
-            });
+            // A `git stash` from a terminal or a second window can land between the failed
+            // push and this cleanup. Drop only when the newest entry is still the one this
+            // call created, so a concurrent stash is left alone.
+            const stashNow = yield* readStashObjectId("GitCore.stashCreate.stashNow", input.cwd);
+            if (stashNow === stashAfter) {
+              yield* executeGit(
+                "GitCore.stashCreate.rollback",
+                input.cwd,
+                ["stash", "drop", "stash@{0}"],
+                {
+                  ...mutationOptions,
+                  allowNonZeroExit: true,
+                },
+              );
+            }
           }
           return yield* createGitCommandError(
             "GitCore.stashCreate",
