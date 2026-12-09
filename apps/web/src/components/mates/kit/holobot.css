@@ -229,7 +229,8 @@
    - working: sways side to side with a small bounce, eyes narrowed and following.
    - waiting for you: leans in toward you, eyes widening.
    - done: a slow happy bounce, eyes in a content squint.
-   - paused: tilted and drowsy, eyes nearly shut, colours dimmed. */
+   - paused: tilted and drowsy, eyes nearly shut, colours dimmed.
+   - happy: saying hi, eyes curved into ^ ^, the same slow bounce as done. */
 .hb-mate[data-mood="working"] .hb-mate__eyes {
   scale: 1 0.85;
 }
@@ -238,6 +239,15 @@
 }
 .hb-mate[data-mood="paused"] .hb-mate__eyes {
   scale: 1 0.22;
+}
+/* happy: the round eyes give way to ^ ^ arcs in the same colour. */
+.hb-mate__smile {
+  fill: none;
+  stroke: var(--hb-mate-eye);
+  stroke-linecap: round;
+}
+.hb-mate[data-mood="happy"] .hb-mate__eye {
+  opacity: 0;
 }
 .hb-mate[data-mood="paused"] .hb-mate__body {
   rotate: 7deg;
@@ -283,7 +293,8 @@
   animation-duration: 1.8s;
   animation-delay: 0s;
 }
-.hb-mate--alive[data-mood="done"] .hb-mate__bob {
+.hb-mate--alive[data-mood="done"] .hb-mate__bob,
+.hb-mate--alive[data-mood="happy"] .hb-mate__bob {
   animation-name: hb-mate-bounce;
   animation-duration: 2.4s;
 }
@@ -367,11 +378,12 @@
     transform: scale(1, 0.99);
   }
 }
+/* As specific as the mood rules above (and after them), so it wins over every mood. */
 @media (prefers-reduced-motion: reduce) {
-  .hb-mate--alive .hb-mate__body,
-  .hb-mate--alive .hb-mate__bob,
-  .hb-mate--alive .hb-mate__eyes,
-  .hb-mate--alive .hb-mate__eye {
+  .hb-mate--alive[data-mood] .hb-mate__body,
+  .hb-mate--alive[data-mood] .hb-mate__bob,
+  .hb-mate--alive[data-mood] .hb-mate__eyes,
+  .hb-mate--alive[data-mood] .hb-mate__eye {
     animation: none;
   }
 }

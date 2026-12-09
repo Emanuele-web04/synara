@@ -53,8 +53,9 @@ function matePhase(seed: string): number {
   return ((hash >>> 0) % 8000) / 1000;
 }
 
-/** The two eyes, placed where they sit on the baked body. */
-function Face({ shape }: { readonly shape: MateMascotShape }) {
+/** The two eyes, placed where they sit on the baked body. A happy mate also carries the ^ ^
+ * arcs; holobot.css shows them in place of the round eyes. */
+function Face({ shape, happy }: { readonly shape: MateMascotShape; readonly happy: boolean }) {
   const face = MASCOT_FACES[shape] ?? MASCOT_FACES.circle;
   return (
     <svg className="hb-mate__face" viewBox="0 0 100 100" aria-hidden>
@@ -68,12 +69,33 @@ function Face({ shape }: { readonly shape: MateMascotShape }) {
               transform={`translate(${eye.x} ${eye.y}) rotate(${eye.turn})`}
             >
               <ellipse className="hb-mate__eye" cx={eye.cx} cy={eye.cy} rx={eye.rx} ry={eye.ry} />
+              {happy ? (
+                <path
+                  className="hb-mate__smile"
+                  d={smileArc(eye)}
+                  strokeWidth={Math.max(eye.rx * 0.75, 2.6)}
+                />
+              ) : null}
             </g>
           ))}
         </g>
       </g>
     </svg>
   );
+}
+
+/** An upturned arc as wide as the eye, sitting where the eye's lower half was. */
+function smileArc(eye: {
+  readonly cx: number;
+  readonly cy: number;
+  readonly rx: number;
+  readonly ry: number;
+}): string {
+  const halfWidth = eye.rx * 1.25;
+  const rise = eye.ry * 0.55;
+  const x = eye.cx;
+  const y = eye.cy;
+  return `M ${x - halfWidth} ${y + rise * 0.5} Q ${x} ${y - rise * 1.3} ${x + halfWidth} ${y + rise * 0.5}`;
 }
 
 export function MateMascot({
@@ -128,7 +150,7 @@ export function MateMascot({
               draggable={false}
             />
           )}
-          <Face shape={known} />
+          <Face shape={known} happy={mood === "happy"} />
         </span>
       </span>
     </span>
