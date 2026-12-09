@@ -11,6 +11,7 @@ import { makeActivity, makeThread } from "../../storeTestFixtures";
 import { enrichSubagentWorkEntries } from "../ChatView.logic";
 import {
   deriveSubagentRunCard,
+  deriveSubagentToolProgress,
   describeSubagentRunHeader,
   describeSubagentRunRow,
   EMPTY_SUBAGENT_RUN_SCAN,
@@ -329,6 +330,24 @@ describe("foldSubagentRunWorkEntries", () => {
   });
 });
 
+const collab = (id: string, createdAt: string, rawStatus: string) =>
+  makeActivity({
+    id,
+    createdAt,
+    turnId: "turn-1",
+    kind: rawStatus === "stopped" ? "tool.completed" : "tool.updated",
+    payload: {
+      itemType: "collab_agent_tool_call",
+      status: rawStatus === "stopped" ? "failed" : "inProgress",
+      data: {
+        toolCallId: "same-id",
+        tool: "task",
+        receiverThreadIds: ["same-id"],
+        agentsStates: { "same-id": { status: rawStatus, agentId: "same-id" } },
+      },
+    },
+  });
+
 describe("deriveSubagentRunCard", () => {
   it.each([
     { outcome: "stopped", confirmed: true, phase: "running" },
@@ -374,23 +393,6 @@ describe("deriveSubagentRunCard", () => {
           },
         }),
       ];
-      const collab = (id: string, createdAt: string, rawStatus: string) =>
-        makeActivity({
-          id,
-          createdAt,
-          turnId: "turn-1",
-          kind: rawStatus === "stopped" ? "tool.completed" : "tool.updated",
-          payload: {
-            itemType: "collab_agent_tool_call",
-            status: rawStatus === "stopped" ? "failed" : "inProgress",
-            data: {
-              toolCallId: "same-id",
-              tool: "task",
-              receiverThreadIds: ["same-id"],
-              agentsStates: { "same-id": { status: rawStatus, agentId: "same-id" } },
-            },
-          },
-        });
       const completeHistory = [
         ...history.slice(0, 2),
         collab("launch", startedAt, "running"),
@@ -952,17 +954,15 @@ describe("scanSubagentRunCards", () => {
   });
 });
 
-describe("summarizeRunningAgents", () => {
-  const tasks = (
-    running: Array<
-      Omit<RunningSubagentTasks["running"][number], "resumed"> & { resumed?: boolean }
-    >,
-    trackedKeys: string[] = [],
-  ): RunningSubagentTasks => ({
-    running: running.map((task) => ({ resumed: false, ...task })),
-    trackedKeys: new Set([...trackedKeys, ...running.map((task) => task.toolUseId ?? task.taskId)]),
-  });
+const tasks = (
+  running: Array<Omit<RunningSubagentTasks["running"][number], "resumed"> & { resumed?: boolean }>,
+  trackedKeys: string[] = [],
+): RunningSubagentTasks => ({
+  running: running.map((task) => ({ resumed: false, ...task })),
+  trackedKeys: new Set([...trackedKeys, ...running.map((task) => task.toolUseId ?? task.taskId)]),
+});
 
+describe("summarizeRunningAgents", () => {
   it("adds tasks and child threads that no card shows, once each", () => {
     const folded = foldSubagentRunWorkEntries([
       spawn("launch", launchedAtIso, [{ threadId: "toolu_card", background: true }]),
@@ -1147,4 +1147,30 @@ it("retains each launch position so narration can separate distinct children", (
     ["subagent-run:first", launchedAtIso, ["a"]],
     ["subagent-run:second", second.createdAt, ["b"]],
   ]);
+});
+
+describe("deriveSubagentToolProgress", () => {
+  const command = (id: string, createdAt: string, text: string) =>
+    makeActivity({
+      id,
+      turnId: "child-turn",
+      createdAt,
+      kind: "item.completed",
+      payload: { itemType: "command_execution", data: { toolCallId: id, command: text } },
+    });
+
+  it("counts the child's tool calls and reports the newest command", () => {
+    const progress = deriveSubagentToolProgress([
+      command("first", "2026-10-10T00:00:01.000Z", "gh pr diff 2505"),
+      command("second", "2026-10-10T00:00:02.000Z", "grep -n foo src/a.ts"),
+    ]);
+    expect(progress).toEqual({
+      steps: 2,
+      action: { command: "grep -n foo src/a.ts", label: null },
+    });
+  });
+
+  it("reports no steps before the child has run a tool", () => {
+    expect(deriveSubagentToolProgress([])).toEqual({ steps: 0, action: null });
+  });
 });

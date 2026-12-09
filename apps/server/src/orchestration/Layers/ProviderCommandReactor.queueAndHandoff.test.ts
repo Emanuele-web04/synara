@@ -24,6 +24,7 @@ import {
   ProviderAdapterProcessError,
   ProviderAdapterRequestError,
   ProviderAdapterValidationError,
+  ProviderValidationError,
 } from "../../provider/Errors.ts";
 import { PersistenceSqlError } from "../../persistence/Errors.ts";
 import { PROVIDER_COMMAND_REACTOR_CONSUMER } from "../../persistence/Services/OrchestrationEventDeliveries.ts";
@@ -443,6 +444,83 @@ describe("ProviderCommandReactor", () => {
       threadId: ThreadId.makeUnsafe("thread-direct-failure-child"),
       input: "recover this queued child",
     });
+  });
+
+  it("keeps a replacement running when a delegation Stop reaches the reactor late", async () => {
+    const harness = await createHarness({ startReactor: false });
+    const threadId = ThreadId.makeUnsafe("thread-1");
+    const handoff = asTurnId("turn-handoff");
+    const replacement = asTurnId("turn-replacement");
+    const now = new Date().toISOString();
+    await setHarnessSession(harness, {
+      commandId: "cmd-session-handoff",
+      status: "running",
+      activeTurnId: handoff,
+      at: now,
+    });
+    await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.turn.interrupt",
+        commandId: CommandId.makeUnsafe("mates:exact-turn-stop:handoff"),
+        threadId,
+        turnId: handoff,
+        requestedBy: "user",
+        createdAt: now,
+      }),
+    );
+    harness.setRuntimeSessionTurnState({ threadId, status: "running", activeTurnId: replacement });
+    await harness.startReactor();
+    await harness.drain();
+
+    expect(harness.interruptTurn).not.toHaveBeenCalled();
+    expect(harness.stopRuntimeSession).not.toHaveBeenCalled();
+  });
+
+  it("retries a durable delegation Stop after provider lifecycle lock contention", async () => {
+    const harness = await createHarness({ startReactor: false });
+    const threadId = ThreadId.makeUnsafe("thread-1");
+    const turnId = asTurnId("turn-handoff-lock-contention");
+    const now = new Date().toISOString();
+    await setHarnessSession(harness, {
+      commandId: "cmd-session-handoff-lock-contention",
+      status: "running",
+      activeTurnId: turnId,
+      at: now,
+    });
+    harness.setRuntimeSessionTurnState({ threadId, status: "running", activeTurnId: turnId });
+    harness.interruptTurn.mockImplementationOnce(() =>
+      Effect.fail(
+        new ProviderValidationError({
+          operation: "ProviderService.interruptTurn",
+          issue: "The provider lifecycle is busy.",
+          reason: "lifecycle-busy",
+        }),
+      ),
+    );
+    const dispatched = await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.turn.interrupt",
+        commandId: CommandId.makeUnsafe("mates:exact-turn-stop:handoff-lock-contention"),
+        threadId,
+        turnId,
+        requestedBy: "user",
+        createdAt: now,
+      }),
+    );
+    await harness.startReactor();
+    await harness.drain();
+
+    expect(harness.interruptTurn).toHaveBeenCalledTimes(2);
+    expect(harness.interruptTurn).toHaveBeenLastCalledWith(
+      expect.objectContaining({ threadId, turnId, exactTurnId: true }),
+    );
+    const delivery = await Effect.runPromise(
+      harness.deliveryRepository.getDelivery({
+        consumerName: PROVIDER_COMMAND_REACTOR_CONSUMER,
+        eventSequence: dispatched.sequence,
+      }),
+    );
+    expect(Option.getOrThrow(delivery)).toMatchObject({ state: "succeeded", attemptCount: 2 });
   });
 
   it("promotes a queued turn immediately when the provider turn already settled", async () => {
@@ -2540,7 +2618,36 @@ describe("ProviderCommandReactor", () => {
     });
   }
 
-  it("defers switching Computer off while Claude still has background work", async () => {
+  it.each([
+    {
+      name: "delivers plain chat when turning Computer off with background work",
+      enable: false,
+      busy: true,
+      explicit: false,
+      delivered: true,
+    },
+    {
+      name: "delivers plain chat when turning Computer on with background work",
+      enable: true,
+      busy: true,
+      explicit: false,
+      delivered: true,
+    },
+    {
+      name: "reports Claude preflight failures when turning Computer on",
+      enable: true,
+      busy: false,
+      explicit: false,
+      delivered: false,
+    },
+    {
+      name: "refuses explicit Computer use with background work",
+      enable: true,
+      busy: true,
+      explicit: true,
+      delivered: false,
+    },
+  ])("$name", async ({ enable, busy, explicit, delivered }) => {
     const registry = makeAgentGatewaySessionRegistry();
     const harness = await createHarness({
       threadModelSelection: { provider: "claudeAgent", model: "claude-fable-5-1" },
@@ -2548,39 +2655,51 @@ describe("ProviderCommandReactor", () => {
     });
     const threadId = ThreadId.makeUnsafe("thread-1");
     const createdAt = new Date().toISOString();
-    const send = (id: string) =>
+    const issue = busy ? "Background work is active" : "Claude session preparation timed out";
+    const send = (id: string, computer: boolean, explicitInvocation = false) =>
       harness.engine.dispatch({
         type: "thread.turn.start",
         commandId: CommandId.makeUnsafe(id),
         threadId,
-        message: { messageId: asMessageId(id), role: "user", text: "continue", attachments: [] },
-        enableComputerControl: false,
+        message: {
+          messageId: asMessageId(id),
+          role: "user",
+          text: explicitInvocation ? "/computer-use inspect the page" : "continue",
+          attachments: [],
+        },
+        enableComputerControl: computer,
+        computerControlMode: explicitInvocation ? "request" : computer ? "chat" : "off",
+        dispatchOrigin: "user",
         interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
         runtimeMode: "approval-required",
         createdAt,
       });
-    await Effect.runPromise(send("bootstrap-computer"));
+    await Effect.runPromise(send("bootstrap-computer", false));
     await waitFor(() => harness.sendTurn.mock.calls.length === 1);
     await harness.drain();
-    // The previous turn ran with Computer on; this one turns it off.
-    registry.issue(threadId, "claudeAgent", { additionalCapabilities: ["computer:control"] });
+    // The current session has the opposite provisioning from the next turn.
+    registry.issue(threadId, "claudeAgent", {
+      additionalCapabilities: enable ? [] : ["computer:control"],
+    });
     harness.startSession.mockClear();
     harness.startSession.mockImplementationOnce(() =>
       Effect.fail(
         new ProviderAdapterValidationError({
           provider: "claudeAgent",
           operation: "session/reconfigure",
-          issue: "Background work is active",
+          ...(busy ? { reason: "session-busy" } : {}),
+          issue,
         }),
       ),
     );
-    await Effect.runPromise(send("computer-off-busy"));
-    await waitFor(() => harness.sendTurn.mock.calls.length === 2);
+    await Effect.runPromise(send("computer-toggle", enable, explicit));
     await harness.drain();
+    expect(harness.sendTurn).toHaveBeenCalledTimes(delivered ? 2 : 1);
     expect(harness.startSession).toHaveBeenCalledTimes(1);
     expect(harness.stopSession).not.toHaveBeenCalled();
+    expect(registry.computerControlProvisioned?.(threadId, "claudeAgent")).toBe(!enable);
     const session = (await Effect.runPromise(harness.engine.getReadModel())).threads[0]!.session!;
-    expect(session.lastError).toBeNull();
+    expect(session.lastError).toBe(delivered ? null : `Your message was not sent. ${issue}`);
   });
 
   it("seeds imported Droid selection and applies a stored effort at the next turn", async () => {

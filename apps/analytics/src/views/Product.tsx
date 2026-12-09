@@ -28,8 +28,11 @@ import {
 const DAY_MS = 86_400_000;
 const observationLabel = (value: string) => `${value.slice(0, 10)} ${value.slice(11, 16)} UTC`;
 const today = () => new Date().toISOString().slice(0, 10);
-const compact = (value: number) =>
-  new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(value);
+const compactFormat = new Intl.NumberFormat("en", {
+  notation: "compact",
+  maximumFractionDigits: 1,
+});
+const compact = (value: number) => compactFormat.format(value);
 const providers: Record<string, { name: string; color: string; icon?: string }> = {
   codex: { name: "Codex", color: "#679bff", icon: codexLogo },
   claude: { name: "Claude", color: "#d98d73", icon: claudeLogo },
@@ -909,12 +912,12 @@ export function Product({
                             <td className="num">{row.cancelled.toLocaleString()}</td>
                             {(
                               [
-                                [row.inputTokens, row.inputSamples],
-                                [row.outputTokens, row.outputSamples],
-                                [row.cachedInputTokens, row.cachedInputSamples],
+                                ["input", row.inputTokens, row.inputSamples],
+                                ["output", row.outputTokens, row.outputSamples],
+                                ["cachedInput", row.cachedInputTokens, row.cachedInputSamples],
                               ] as const
-                            ).map(([value, samples], index) => (
-                              <td className="num" key={index}>
+                            ).map(([kind, value, samples]) => (
+                              <td className="num" key={kind}>
                                 {value === null ? "Unknown" : value.toLocaleString()}
                                 <div className="chart-caption">
                                   {samples.toLocaleString()} {samples === 1 ? "sample" : "samples"}

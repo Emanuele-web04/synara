@@ -1,10 +1,15 @@
 import type { WorkspaceAutomationDraft } from "./automationWorkspace";
 import type {
+  Mate,
+  ChatRecap,
   DesktopCustomTitleBarState,
   DesktopWindowTranslucency,
   ExecutionEnvironmentDescriptor,
   FilesystemBrowseInput,
   FilesystemBrowseResult,
+  FilesystemCreateFolderInput,
+  GitHubProjectProvisionInput,
+  GitHubProjectProvisionProgressEvent,
   ProjectId,
   ResolvedKeybindingsConfig,
   ThreadId,
@@ -17,13 +22,18 @@ import type { ThreadStatusPill } from "../../components/Sidebar.logic";
 import type { Project, SidebarThreadSummary } from "../../types";
 import type { SidebarContextProps } from "../../components/ui/sidebar";
 import type { WsTransportState } from "../../wsTransportEvents";
+import type { HandoffDestinationDiscovery } from "./remoteThreadHandoff";
 
 /** Metadata and bounded owner actions cross this boundary; RPC clients and stores stay with their host. */
 export interface WorkspaceSummary {
   readonly projects: readonly (Pick<
     Project,
     "id" | "kind" | "name" | "cwd" | "appearance" | "createdAt" | "updatedAt" | "isPinned"
-  > & { readonly section: "projects" | "chats" | "studio"; readonly hasThreads?: boolean })[];
+  > & {
+    readonly section: "projects" | "chats" | "studio";
+    readonly hasThreads?: boolean;
+    readonly defaultModelSelection?: Project["defaultModelSelection"];
+  })[];
   readonly threads: readonly (SidebarThreadSummary & {
     readonly status: ThreadStatusPill | null;
     readonly terminalEntryPoint?: boolean;
@@ -37,18 +47,53 @@ export interface WorkspaceSummary {
     readonly detail: string;
     readonly unread: boolean;
   }[];
+  /** SynMate's mates on this computer (Beta); absent where SynMate is off or not loaded yet. */
+  readonly mates?: readonly WorkspaceMateSummary[];
+  /** Inbox chat recaps on this computer (Beta); absent where they are off or not loaded yet. */
+  readonly chatRecaps?: WorkspaceChatRecapsSummary;
   readonly path: string;
   readonly activeProjectId?: string;
   readonly state: WsTransportState;
+  readonly remoteThreadHandoff?: boolean;
+}
+
+/** A mate as another computer's Mates sidebar lists it: who it is and where it stands. */
+export interface WorkspaceMateSummary extends Pick<
+  Mate,
+  "id" | "kind" | "name" | "role" | "mascot" | "pinned" | "threadId" | "status"
+> {
+  readonly unread: boolean;
+  /** Its last words, one line; null when this computer has not loaded its chat. */
+  readonly preview: string | null;
+}
+
+/** This computer's newest chat recaps, as another computer's Inbox chat shows them. */
+export interface WorkspaceChatRecapsSummary {
+  readonly recaps: readonly ChatRecap[];
+  readonly unreadCount: number;
+}
+
+export interface WorkspaceChatRecapActions {
+  /** Each rejects when the computer is gone. */
+  markRead(threadIds: readonly ThreadId[]): Promise<void>;
+  markAllRead(): Promise<void>;
+  /** Sends the user's reply into a chat on this computer (replyToChat). */
+  reply(threadId: ThreadId, text: string): Promise<void>;
 }
 
 export interface WorkspaceNavigation {
   readonly sidebar?: WorkspaceSidebarActions;
+  readonly handoffDestination?: HandoffDestinationDiscovery;
+  /** Inbox chat-recap actions on this computer (Beta); absent where they are off. */
+  readonly chatRecaps?: WorkspaceChatRecapActions;
+  /** SynMate's mate actions on this computer (Beta); absent where SynMate is off. */
+  readonly mates?: WorkspaceMateActions;
   prepareAutomation?(draft?: WorkspaceAutomationDraft): string;
   navigate(path: string): void;
   newChat(projectId?: string): Promise<string>;
   createChat(command: WorkspaceChatCreationCommand): Promise<void>;
   openTerminal(): void;
+  createFolder?(input: FilesystemCreateFolderInput): Promise<string>;
   browseFolders(input: FilesystemBrowseInput): Promise<FilesystemBrowseResult>;
   createProject(input: {
     name: string;
@@ -56,7 +101,21 @@ export interface WorkspaceNavigation {
     additionalFolders?: ReadonlyArray<string>;
     createIfMissing: boolean;
   }): Promise<{ projectId: ProjectId; path: string }>;
-  openProject(projectId: string): Promise<string>;
+  /** Present only when this host advertises GitHub provisioning. Credentials stay on that host. */
+  cloneGitHubProject?(
+    input: Pick<
+      GitHubProjectProvisionInput,
+      "operationId" | "repository" | "destinationParent" | "directoryName"
+    >,
+    options: {
+      signal: AbortSignal;
+      onProgress: (event: GitHubProjectProvisionProgressEvent) => void;
+    },
+  ): Promise<{ projectId: ProjectId; path: string; created: boolean }>;
+  openProject(
+    projectId: string,
+    options?: { signal: AbortSignal; deferNavigation?: boolean },
+  ): Promise<string>;
   recover(): void | (() => void);
 }
 
@@ -80,6 +139,25 @@ export interface WorkspaceSidebarActions {
   renameProject(projectId: ProjectId, name: string): Promise<void> | void;
   setProjectPinned(projectId: ProjectId, isPinned: boolean): Promise<void>;
   removeEmptyProject?(projectId: ProjectId): Promise<void>;
+}
+
+/** A toast a mate action on another computer asks the controlling window to show. */
+export interface WorkspaceMateNotice {
+  readonly type: "success" | "error";
+  readonly title: string;
+  readonly description?: string;
+}
+
+/** A mate's menu actions, run by the computer the mate is on. Edit and Remove show their sheet
+ * and confirmation on that computer's Mates page: open it there first. */
+export interface WorkspaceMateActions {
+  /** Each resolves with what to tell the user (shown by the asking window, not this hidden
+   * frame); a computer that is gone or a mate that is no longer there rejects. */
+  setPinned(mateId: string, pinned: boolean): Promise<readonly WorkspaceMateNotice[]>;
+  setUnread(mateId: string, unread: boolean): Promise<readonly WorkspaceMateNotice[]>;
+  stop(mateId: string): Promise<readonly WorkspaceMateNotice[]>;
+  edit(mateId: string): void;
+  remove(mateId: string): void;
 }
 
 /** The controlling sidebar resolves the chord with the focused frame's terminal scope. */

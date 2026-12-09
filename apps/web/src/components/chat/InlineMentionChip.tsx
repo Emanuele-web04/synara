@@ -79,7 +79,10 @@ export function InlineMentionChip(props: InlineMentionChipProps) {
         ? (event: MouseEvent<HTMLAnchorElement>) => {
             event.preventDefault();
             event.stopPropagation();
-            openWorkspaceFileReference(opener, props.path);
+            void openWorkspaceFileReference(opener, props.path, {
+              x: event.clientX,
+              y: event.clientY,
+            });
           }
         : undefined);
     const handleHoverPrefetch =

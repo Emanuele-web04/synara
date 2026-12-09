@@ -34,7 +34,7 @@ import { makeAgentGatewaySessionRegistry } from "../../agentGateway/Layers/Agent
 import { ComputerManager } from "../../computer/ComputerManager.ts";
 import { FakeComputerBackend } from "../../computer/FakeComputerBackend.ts";
 import { ServerConfig } from "../../config.ts";
-import { GitCommandError } from "../../git/Errors.ts";
+import { GitCommandError, TextGenerationError } from "../../git/Errors.ts";
 import {
   ProviderAdapterRequestError,
   ProviderAdapterValidationError,
@@ -2154,6 +2154,84 @@ describe("ProviderCommandReactor", () => {
     expect((await readHarnessThread(harness))?.title).toBe("Manual title wins");
   });
 
+  it("titles Workspace chats from the task when isolated Codex generation is blocked", async () => {
+    const harness = await createHarness();
+    const threadId = ThreadId.makeUnsafe("thread-1");
+    const prompt =
+      "Can you help me figure out why the app keeps signing me out after I restart it?";
+    harness.generateThreadTitle.mockReturnValueOnce(
+      Effect.fail(
+        new TextGenerationError({
+          operation: "generateThreadTitle",
+          detail: "Workspace configuration could not be verified.",
+          reason: "codex-workspace-config-unverified",
+        }),
+      ),
+    );
+    await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.meta.update",
+        commandId: CommandId.makeUnsafe("cmd-workspace-title-placeholder"),
+        threadId,
+        title: "Can you help me figure out",
+      }),
+    );
+    await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.turn.start",
+        commandId: CommandId.makeUnsafe("cmd-workspace-title-first-turn"),
+        threadId,
+        message: {
+          messageId: asMessageId("workspace-title-prompt"),
+          role: "user",
+          text: prompt,
+          attachments: [],
+        },
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        runtimeMode: "approval-required",
+        createdAt: new Date().toISOString(),
+      }),
+    );
+    await waitFor(
+      async () => (await readHarnessThread(harness))?.title === "the app keeps signing me out",
+    );
+    await waitFor(() => harness.sendTurn.mock.calls.length > 0);
+    expect(harness.generateThreadTitle).toHaveBeenCalledTimes(1);
+    expect(harness.sendTurn).toHaveBeenCalledTimes(1);
+  });
+
+  it("applies the fallback title directly without invoking text generation for trivial single-word prompts", async () => {
+    const harness = await createHarness();
+    const threadId = ThreadId.makeUnsafe("thread-1");
+    await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.meta.update",
+        commandId: CommandId.makeUnsafe("cmd-trivial-title-placeholder"),
+        threadId,
+        title: "New thread",
+      }),
+    );
+    await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.turn.start",
+        commandId: CommandId.makeUnsafe("cmd-trivial-title-turn"),
+        threadId,
+        message: {
+          messageId: asMessageId("trivial-title-user"),
+          role: "user",
+          text: "hi",
+          attachments: [],
+        },
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        runtimeMode: "approval-required",
+        createdAt: new Date().toISOString(),
+      }),
+    );
+    await harness.drain();
+    await waitFor(async () => (await readHarnessThread(harness))?.title === "hi");
+    expect(harness.generateThreadTitle).not.toHaveBeenCalled();
+  });
+
   it("uses the configured text generation model for providers without native title generation", async () => {
     const harness = await createHarness({
       threadModelSelection: {
@@ -2218,6 +2296,7 @@ describe("ProviderCommandReactor", () => {
         model: "auto-gemini-3",
       },
       serverSettings: {
+        threadTitleMaxWords: 3,
         textGenerationModelSelection: {
           instanceId: "codex_removed_textgen",
           model: "gpt-5-codex",
@@ -2277,18 +2356,19 @@ describe("ProviderCommandReactor", () => {
       const readModel = await Effect.runPromise(harness.engine.getReadModel());
       return (
         readModel.threads.find((entry) => entry.id === ThreadId.makeUnsafe("thread-1"))?.title ===
-        "Summarize provider startup failures without Codex"
+        "Summarize provider startup"
       );
     });
     expect(harness.generateThreadTitle).not.toHaveBeenCalled();
   });
 
-  it("uses a local fallback title when configured text generation fails", async () => {
+  it("replaces the provisional title with a capped fallback when text generation fails", async () => {
     const harness = await createHarness({
       threadModelSelection: {
         provider: "antigravity",
         model: "Gemini 3.5 Flash",
       },
+      serverSettings: { threadTitleMaxWords: 3 },
     });
     const now = new Date().toISOString();
 
@@ -2297,7 +2377,7 @@ describe("ProviderCommandReactor", () => {
         type: "thread.meta.update",
         commandId: CommandId.makeUnsafe("cmd-thread-title-antigravity"),
         threadId: ThreadId.makeUnsafe("thread-1"),
-        title: "New thread",
+        title: "Summarize provider startup failures without Codex",
       }),
     );
 
@@ -2323,11 +2403,11 @@ describe("ProviderCommandReactor", () => {
     );
 
     await waitFor(
-      async () =>
-        (await readHarnessThread(harness))?.title ===
-        "Summarize provider startup failures without Codex",
+      async () => (await readHarnessThread(harness))?.title === "Summarize provider startup",
     );
-    expect(harness.generateThreadTitle).toHaveBeenCalledTimes(1);
+    expect(harness.generateThreadTitle).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ maxWords: 3 }),
+    );
   });
 
   it("merges live provider instance options before first-turn title generation", async () => {

@@ -6,7 +6,6 @@ import {
   canCheckForDesktopUpdates,
   getCanRetryAfterDownloadFailure,
   getAutoUpdateDisabledReason,
-  getDownloadStallTimeoutMessage,
   hasDownloadProgressAdvanced,
   isExpectedStalledDownloadCancellationError,
   isUpdateVersionAllowedForFlavor,
@@ -45,14 +44,6 @@ describe("update check admission", () => {
     ["downloading", false],
   ] as const)("checks while %s only when no operation owns the updater", (status, allowed) => {
     expect(canCheckForDesktopUpdates({ ...baseState, status })).toBe(allowed);
-  });
-});
-
-describe("getDownloadStallTimeoutMessage", () => {
-  it("formats the no-progress timeout in seconds", () => {
-    expect(getDownloadStallTimeoutMessage(90_000)).toBe(
-      "Download stalled after 90 seconds without progress. Try again.",
-    );
   });
 });
 

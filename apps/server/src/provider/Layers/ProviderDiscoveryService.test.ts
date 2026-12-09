@@ -472,6 +472,33 @@ describe("ProviderDiscoveryService.listModels", () => {
     );
   });
 
+  it("shares one Antigravity catalog across projects", async () => {
+    const discoveryCwds: Array<string | undefined> = [];
+    const results = await runDiscovery({
+      adapter: {
+        listModels: (input) =>
+          Effect.sync(() => {
+            discoveryCwds.push(input.cwd);
+            return {
+              models: [{ slug: "gemini-3-pro", name: "Gemini 3 Pro" }],
+              source: "antigravity.acp",
+              cached: false,
+            };
+          }),
+      },
+      effect: Effect.gen(function* () {
+        const discovery = yield* ProviderDiscoveryService;
+        const first = yield* discovery.listModels({ provider: "antigravity", cwd });
+        const otherProject = yield* discovery.listModels({ provider: "antigravity", cwd: homeDir });
+        return { first, otherProject };
+      }),
+    });
+
+    expect(results.first.cached).toBe(false);
+    expect(results.otherProject).toEqual({ ...results.first, cached: true });
+    expect(discoveryCwds).toEqual([undefined]);
+  });
+
   it("honors an explicit refresh through the decoded discovery request", async () => {
     let now = Date.now();
     const clock = vi.spyOn(Date, "now").mockImplementation(() => now);

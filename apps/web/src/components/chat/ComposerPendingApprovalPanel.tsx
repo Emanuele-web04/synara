@@ -4,8 +4,11 @@
 // rendered as list-style choice rows. Mirrors ComposerPendingUserInputPanel (same
 // surface, spacing, chips, and scoped keyboard shortcuts) so approvals and AskUserQuestion
 // prompts read as one coherent decision surface instead of the old fused-banner look.
+// A mate's task thread adds "Always allow for <mate>" after Approve (`ruleAction`).
 // Layer: Chat composer UI
-// Exports: ComposerPendingApprovalPanel
+// Exports: ComposerPendingApprovalPanel, ApprovalDetail, parseApprovalDetail,
+//          approvalActionsFor, approvalPromptKey, ApprovalAction, ParsedApproval
+//          (the pieces SynMate's approval card reuses)
 
 import { type ApprovalRequestId, type ProviderApprovalDecision } from "@synara/contracts";
 import { pendingRequestInstanceKey } from "@synara/shared/threadSummary";
@@ -26,9 +29,18 @@ interface ComposerPendingApprovalPanelProps {
     lifecycleGeneration?: string,
     requestKind?: PendingApproval["requestKind"],
   ) => Promise<void>;
+  /**
+   * An extra answer after Approve: SynMate's "Always allow for <mate>". It resolves once handled;
+   * a rejection makes the card answerable again.
+   */
+  ruleAction?: {
+    readonly label: string;
+    readonly description: string;
+    readonly onSelect: () => Promise<void>;
+  } | null;
 }
 
-type ParsedApproval = {
+export type ParsedApproval = {
   tool: string | null;
   fileName: string | null;
   fileDir: string | null;
@@ -36,7 +48,7 @@ type ParsedApproval = {
   fallback: string | null;
 };
 
-type ApprovalAction = {
+export type ApprovalAction = {
   decision: ProviderApprovalDecision;
   labelKey: string;
   descriptionKey: string;
@@ -153,11 +165,29 @@ const KIND_PROMPT: Record<PendingApproval["requestKind"], string> = {
   tool: "chat:approveThisToolCall",
 };
 
+/** What a Computer approval scope asks and offers; undefined for any other approval. */
+const computerScopeOf = (approval: PendingApproval) =>
+  approval.approvalScope ? COMPUTER_SCOPES[approval.approvalScope] : undefined;
+
+/** The answers a pending approval offers, in shortcut order (a Computer scope names its own). */
+export function approvalActionsFor(approval: PendingApproval): ReadonlyArray<ApprovalAction> {
+  return (
+    computerScopeOf(approval)?.actions ??
+    (approval.sessionApprovalAvailable === false ? WITHOUT_SESSION_APPROVAL : APPROVAL_ACTIONS)
+  );
+}
+
+/** The question a pending approval asks (a Computer scope asks its own). */
+export function approvalPromptKey(approval: PendingApproval): string {
+  return computerScopeOf(approval)?.promptKey ?? KIND_PROMPT[approval.requestKind];
+}
+
 export const ComposerPendingApprovalPanel = function ComposerPendingApprovalPanel({
   approval,
   pendingCount,
   isResponding,
   onRespond,
+  ruleAction,
 }: ComposerPendingApprovalPanelProps) {
   const { t } = useTranslation();
   const parsed = parseApprovalDetail(approval.detail);
@@ -165,22 +195,23 @@ export const ComposerPendingApprovalPanel = function ComposerPendingApprovalPane
   const requestKey = pendingRequestInstanceKey(requestId, approval.lifecycleGeneration);
   const submissionKey = JSON.stringify([requestKey, approval.responseAttemptKey ?? null]);
   const submittedRequestKeyRef = useRef<string | null>(null);
-  const computerScope = approval.approvalScope
-    ? COMPUTER_SCOPES[approval.approvalScope]
-    : undefined;
-  const actions =
-    computerScope?.actions ??
-    (approval.sessionApprovalAvailable === false ? WITHOUT_SESSION_APPROVAL : APPROVAL_ACTIONS);
+  const computerScope = computerScopeOf(approval);
+  const actions = approvalActionsFor(approval);
+  // The card's rows in shortcut order: the extra answer, when there is one, right after Approve.
+  const choices: ReadonlyArray<ApprovalAction | "rule"> = ruleAction
+    ? actions.flatMap((action) =>
+        action.decision === "accept" ? [action, "rule" as const] : [action],
+      )
+    : actions;
 
-  const respondOnce = (action: ApprovalAction) => {
+  const respondOnce = (choice: ApprovalAction | "rule") => {
     if (isResponding || submittedRequestKeyRef.current === submissionKey) return;
     submittedRequestKeyRef.current = submissionKey;
-    void onRespond(
-      requestId,
-      action.decision,
-      approval.lifecycleGeneration,
-      approval.requestKind,
-    ).catch(() => {
+    const answer =
+      choice === "rule"
+        ? (ruleAction?.onSelect() ?? Promise.resolve())
+        : onRespond(requestId, choice.decision, approval.lifecycleGeneration, approval.requestKind);
+    void answer.catch(() => {
       // Immediate command failures remain retryable. A successful dispatch keeps
       // the claim until the request disappears or a newer durable retry attempt
       // changes `submissionKey`.
@@ -203,11 +234,11 @@ export const ComposerPendingApprovalPanel = function ComposerPendingApprovalPane
       return;
     }
     const digit = Number.parseInt(event.key, 10);
-    if (Number.isNaN(digit) || digit < 1 || digit > actions.length) return;
-    const action = actions[digit - 1];
-    if (!action) return;
+    if (Number.isNaN(digit) || digit < 1 || digit > choices.length) return;
+    const choice = choices[digit - 1];
+    if (!choice) return;
     event.preventDefault();
-    respondOnce(action);
+    respondOnce(choice);
   };
 
   return (
@@ -216,16 +247,16 @@ export const ComposerPendingApprovalPanel = function ComposerPendingApprovalPane
       className={cn(COMPOSER_INPUT_SURFACE_CLASS_NAME, "overflow-hidden px-3.5 py-3")}
     >
       <div className="flex items-start justify-between gap-3">
-        <p className="min-w-0 text-ui-lg font-medium leading-snug text-foreground/90">
-          {t(computerScope?.promptKey ?? KIND_PROMPT[approval.requestKind])}
+        <p className="min-w-0 text-ui-lg font-medium leading-snug text-foreground">
+          {t(approvalPromptKey(approval))}
           {!computerScope && (approval.toolName ?? parsed.tool) ? (
-            <span className="ml-1.5 text-ui-sm font-normal text-muted-foreground/50">
+            <span className="ml-1.5 text-ui-sm font-normal text-[var(--color-text-foreground-tertiary)]">
               {approval.toolName ?? parsed.tool}
             </span>
           ) : null}
         </p>
         {pendingCount > 1 ? (
-          <span className="flex h-4 shrink-0 items-center rounded bg-[var(--color-background-elevated-secondary)] px-1 text-ui-2xs font-medium tabular-nums text-[var(--color-text-foreground-secondary)]">
+          <span className="flex h-4 shrink-0 items-center rounded bg-[var(--color-background-elevated-secondary)] px-1 text-ui-2xs font-medium tabular-nums text-muted-foreground">
             1/{pendingCount}
           </span>
         ) : null}
@@ -237,23 +268,35 @@ export const ComposerPendingApprovalPanel = function ComposerPendingApprovalPane
         {...(approval.toolParamsDisplay ? { toolParamsDisplay: approval.toolParamsDisplay } : {})}
       />
       <div className="mt-2.5 space-y-0.5">
-        {actions.map((action, index) => (
-          <ComposerChoiceRow
-            key={action.decision}
-            shortcut={index + 1}
-            label={t(action.labelKey)}
-            description={t(action.descriptionKey)}
-            tone={action.tone}
-            disabled={isResponding}
-            onSelect={() => respondOnce(action)}
-          />
-        ))}
+        {choices.map((choice, index) =>
+          choice === "rule" ? (
+            <ComposerChoiceRow
+              key="rule"
+              shortcut={index + 1}
+              label={ruleAction?.label ?? ""}
+              description={ruleAction?.description ?? ""}
+              tone="neutral"
+              disabled={isResponding}
+              onSelect={() => respondOnce(choice)}
+            />
+          ) : (
+            <ComposerChoiceRow
+              key={choice.decision}
+              shortcut={index + 1}
+              label={t(choice.labelKey)}
+              description={t(choice.descriptionKey)}
+              tone={choice.tone}
+              disabled={isResponding}
+              onSelect={() => respondOnce(choice)}
+            />
+          ),
+        )}
       </div>
     </div>
   );
 };
 
-function ApprovalDetail({
+export function ApprovalDetail({
   parsed,
   permissionProfile,
   toolName,
@@ -270,12 +313,12 @@ function ApprovalDetail({
     return (
       <div className="mt-2">
         {parsed.fallback ? (
-          <p className="mb-1.5 text-ui-sm leading-snug text-muted-foreground/70">
+          <p className="mb-1.5 text-ui-sm leading-snug text-[var(--color-text-foreground-tertiary)]">
             {parsed.fallback}
           </p>
         ) : null}
         <pre
-          className="max-h-36 overflow-auto whitespace-pre-wrap break-words rounded-md bg-[var(--color-background-elevated-secondary)] px-2.5 py-2 font-mono text-ui-sm leading-relaxed text-foreground/85"
+          className="max-h-36 overflow-auto whitespace-pre-wrap break-words rounded-md bg-[var(--color-background-elevated-secondary)] px-2.5 py-2 font-mono text-ui-sm leading-relaxed text-foreground"
           title={t("chat:requestedPermissionProfile")}
         >
           <code>{JSON.stringify(permissionProfile, null, 2)}</code>
@@ -288,16 +331,18 @@ function ApprovalDetail({
     return (
       <div className="mt-2">
         {parsed.fallback ? (
-          <p className="text-ui-sm leading-snug text-muted-foreground/70">{parsed.fallback}</p>
+          <p className="text-ui-sm leading-snug text-[var(--color-text-foreground-tertiary)]">
+            {parsed.fallback}
+          </p>
         ) : null}
         {toolParamsDisplay && toolParamsDisplay.length > 0 ? (
           <dl className="mt-2 space-y-1 rounded-md bg-[var(--color-background-elevated-secondary)] px-2.5 py-2 text-ui-xs leading-snug">
             {toolParamsDisplay.map((parameter) => (
               <div className="grid grid-cols-[auto_1fr] gap-x-2" key={parameter.name}>
-                <dt className="font-medium text-muted-foreground/65">
+                <dt className="font-medium text-[var(--color-text-foreground-tertiary)]">
                   {parameter.displayName ?? parameter.name}
                 </dt>
-                <dd className="min-w-0 break-words font-mono text-foreground/80">
+                <dd className="min-w-0 break-words font-mono text-muted-foreground">
                   {formatToolParameterValue(parameter.value)}
                 </dd>
               </div>
@@ -312,7 +357,7 @@ function ApprovalDetail({
     return (
       <div className="mt-2">
         <p
-          className="truncate text-ui-lg font-medium leading-tight text-foreground/85"
+          className="truncate text-ui-lg font-medium leading-tight text-foreground"
           title={
             parsed.fileDir
               ? t("chat:symbol8", { value0: parsed.fileDir, value1: parsed.fileName })
@@ -323,7 +368,7 @@ function ApprovalDetail({
         </p>
         {parsed.fileDir ? (
           <p
-            className="mt-0.5 truncate font-mono text-ui-xs leading-tight text-muted-foreground/55"
+            className="mt-0.5 truncate font-mono text-ui-xs leading-tight text-[var(--color-text-foreground-tertiary)]"
             title={parsed.fileDir}
           >
             {shortenPath(parsed.fileDir)}
@@ -337,7 +382,7 @@ function ApprovalDetail({
   if (code) {
     return (
       <pre
-        className="mt-2 overflow-hidden rounded-md bg-[var(--color-background-elevated-secondary)] px-2.5 py-1.5 font-mono text-ui-sm leading-snug text-foreground/85"
+        className="mt-2 overflow-hidden rounded-md bg-[var(--color-background-elevated-secondary)] px-2.5 py-1.5 font-mono text-ui-sm leading-snug text-foreground"
         title={code}
       >
         <code className="block truncate">{code}</code>
@@ -346,7 +391,7 @@ function ApprovalDetail({
   }
 
   return (
-    <p className="mt-2 text-ui text-muted-foreground/65">
+    <p className="mt-2 text-ui text-[var(--color-text-foreground-tertiary)]">
       {t("chat:approvalActions_reviewRequest")}
     </p>
   );
@@ -376,7 +421,7 @@ function formatToolParameterValue(value: unknown): string {
  * first and fall back to targeted regex extraction so we can still surface the
  * file path / command even from a chopped-off string.
  */
-function parseApprovalDetail(detail: string | undefined): ParsedApproval {
+export function parseApprovalDetail(detail: string | undefined): ParsedApproval {
   const empty: ParsedApproval = {
     tool: null,
     fileName: null,

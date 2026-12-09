@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   AutomationId,
   IsoDateTime,
@@ -35,10 +36,30 @@ import {
 import {
   ProjectAgentReceipt,
   ProjectAgentRepository,
+  WORKER_BATCH_ROLLUP_RETRY_OPERATION,
+  workerBatchRollupRetryPrefix,
   type ProjectAgentConfigSummaryRow,
   type ProjectAgentRepositoryShape,
   normalizeDigestError,
 } from "../Services/ProjectAgentRepository.ts";
+
+// Previous versions stored one outcome per worker in this key. Adapt oversized
+// roll-ups on read so their durable inbox IDs, dedupe keys and cursor order survive.
+function decodeInboxRow(row: Record<string, unknown>) {
+  const source = row.sourceEventId;
+  const legacyRollup =
+    row.eventType === "workers.settled" &&
+    typeof source === "string" &&
+    source.length > 256 &&
+    source.startsWith("worker-batch:");
+  return Schema.decodeUnknownEffect(ProjectInboxEvent)({
+    ...row,
+    sourceEventId: legacyRollup
+      ? `worker-batch:legacy:${createHash("sha256").update(source).digest("hex")}`
+      : source,
+    eligibleWake: row.eligibleWake === 1 || row.eligibleWake === true,
+  });
+}
 
 const ConfigRow = Schema.Struct({
   projectId: ProjectId,
@@ -1419,19 +1440,87 @@ const makeProjectAgentRepository = Effect.gen(function* () {
           ),
         ),
       ),
-    insertInboxEvent: (event) =>
-      sql<{ readonly inbox_id: string }>`
+    // Some providers continue in a fresh native turn after the initial Hub
+    // settlement. Match a publication to the completed turn that produced it,
+    // since a follow-up may finish before the health scan gets to the report.
+    enqueueLateLibraryHandbacks: (projectId, now) =>
+      sql`
+        WITH deliveries AS (
+          SELECT w.project_id, w.thread_id, w.task_id, MIN(a.sequence) AS first_publication,
+                 MAX(a.created_at) AS last_publication
+          FROM project_agent_activity a
+          JOIN project_agent_managed_workers w
+            ON w.project_id = a.project_id AND w.thread_id = a.actor_thread_id
+          JOIN projection_threads th ON th.thread_id = w.thread_id
+          JOIN projection_turns t ON t.thread_id = th.thread_id
+            AND a.created_at BETWEEN t.started_at AND t.completed_at
+          JOIN projection_thread_sessions s ON s.thread_id = w.thread_id
+          WHERE a.project_id = ${projectId} AND a.actor_kind = 'worker' AND a.kind = 'document-written'
+            AND (json_extract(a.source_json, '$.path') GLOB 'library/*'
+              OR (json_extract(a.source_json, '$') IS NULL AND a.summary GLOB 'Added * to the library from *'))
+            AND th.deleted_at IS NULL AND th.archived_at IS NULL
+            AND t.state = 'completed' AND t.started_without_git_workspace = 0
+            AND (t.checkpoint_status IS NULL OR t.checkpoint_status IN ('missing', 'error'))
+            AND s.active_turn_id IS NULL AND s.status IN ('ready','stopped')
+            AND NOT EXISTS (
+              SELECT 1 FROM projection_turns pending WHERE pending.thread_id = w.thread_id
+                AND pending.turn_id IS NULL AND pending.state = 'pending' AND pending.pending_message_id IS NOT NULL
+            )
+            AND EXISTS (
+              SELECT 1 FROM projection_thread_activities terminal WHERE terminal.thread_id = w.thread_id
+                AND terminal.turn_id = t.turn_id AND terminal.kind = 'turn.completed'
+                AND json_extract(terminal.payload_json, '$.state') = 'completed'
+            )
+          GROUP BY w.project_id, w.thread_id, t.turn_id
+          HAVING w.settled_at IS NULL OR w.settled_at < MAX(a.created_at)
+        )
+        INSERT INTO project_agent_event_inbox
+          (inbox_id, project_id, source_thread_id, source_event_id, event_type, task_id, eligible_wake, created_at)
+        SELECT lower(hex(randomblob(16))), d.project_id, d.thread_id, 'worker-library-handback:' || first.activity_id,
+               'worker.library-handback', d.task_id, 1,
+               CASE WHEN cursor.processed_through_created_at >= ${now}
+                    THEN strftime('%Y-%m-%dT%H:%M:%fZ', cursor.processed_through_created_at, '+0.001 seconds')
+                    ELSE ${now} END
+        FROM deliveries d
+        LEFT JOIN project_agent_cursors cursor ON cursor.project_id = d.project_id
+        JOIN project_agent_activity first ON first.project_id = d.project_id AND first.sequence = d.first_publication
+        WHERE NOT EXISTS (
+          SELECT 1 FROM project_agent_event_inbox notified WHERE notified.project_id = d.project_id
+            AND notified.source_thread_id = d.thread_id AND notified.eligible_wake = 1
+            AND notified.event_type IN ('thread.turn-diff-completed', 'worker.completed', 'worker.library-handback')
+            AND notified.created_at >= d.last_publication
+        )
+        ON CONFLICT (source_event_id) DO NOTHING
+      `.pipe(
+        Effect.mapError(
+          toPersistenceSqlError("ProjectAgentRepository.enqueueLateLibraryHandbacks"),
+        ),
+        Effect.asVoid,
+      ),
+    insertInboxEvent: (event, checkpointTurnId) =>
+      sql<{ readonly inbox_id: string; readonly eligible_wake: number }>`
         INSERT INTO project_agent_event_inbox (
           inbox_id, project_id, source_thread_id, source_event_id, event_type, task_id, eligible_wake, created_at
         ) VALUES (
           ${event.id}, ${event.projectId}, ${event.sourceThreadId}, ${event.sourceEventId},
-          ${event.eventType}, ${event.taskId}, ${event.eligibleWake ? 1 : 0}, ${event.createdAt}
+          ${event.eventType}, ${event.taskId},
+          CASE WHEN ${event.eligibleWake ? 1 : 0} = 0 THEN 0
+               WHEN ${checkpointTurnId ?? null} IS NOT NULL AND EXISTS (
+                 SELECT 1 FROM projection_turns t
+                 JOIN project_agent_activity a ON a.project_id = ${event.projectId} AND a.actor_thread_id = t.thread_id
+                   AND a.created_at BETWEEN t.started_at AND t.completed_at
+                 JOIN project_agent_event_inbox e ON e.source_event_id = 'worker-library-handback:' || a.activity_id
+                 WHERE t.thread_id = ${event.sourceThreadId} AND t.turn_id = ${checkpointTurnId ?? null}
+               ) THEN 0 ELSE 1 END, ${event.createdAt}
         )
         ON CONFLICT (source_event_id) DO NOTHING
-        RETURNING inbox_id
+        RETURNING inbox_id, eligible_wake
       `.pipe(
         Effect.mapError(toPersistenceSqlError("ProjectAgentRepository.insertInboxEvent")),
-        Effect.map((rows) => ({ inserted: rows.length > 0, event })),
+        Effect.map((rows) => ({
+          inserted: rows.length > 0,
+          event: rows[0] ? { ...event, eligibleWake: rows[0].eligible_wake === 1 } : event,
+        })),
       ),
     listInboxAfter: (input) =>
       sql<Record<string, unknown>>`
@@ -1455,10 +1544,7 @@ const makeProjectAgentRepository = Effect.gen(function* () {
         Effect.mapError(toPersistenceSqlError("ProjectAgentRepository.listInboxAfter")),
         Effect.flatMap((rows) =>
           Effect.forEach(rows, (row) =>
-            Schema.decodeUnknownEffect(ProjectInboxEvent)({
-              ...row,
-              eligibleWake: row.eligibleWake === 1 || row.eligibleWake === true,
-            }).pipe(
+            decodeInboxRow(row).pipe(
               Effect.mapError(toPersistenceDecodeError("ProjectAgentRepository.listInboxAfter")),
             ),
           ),
@@ -1477,15 +1563,23 @@ const makeProjectAgentRepository = Effect.gen(function* () {
         Effect.mapError(toPersistenceSqlError("ProjectAgentRepository.getInboxEvent")),
         Effect.flatMap((rows) =>
           rows[0]
-            ? Schema.decodeUnknownEffect(ProjectInboxEvent)({
-                ...rows[0],
-                eligibleWake: rows[0].eligibleWake === 1 || rows[0].eligibleWake === true,
-              }).pipe(
+            ? decodeInboxRow(rows[0]).pipe(
                 Effect.map(Option.some),
                 Effect.mapError(toPersistenceDecodeError("ProjectAgentRepository.getInboxEvent")),
               )
             : Effect.succeed(Option.none()),
         ),
+      ),
+    hasInboxEventAt: (input) =>
+      sql<{ readonly present: number }>`
+        SELECT 1 AS present FROM project_agent_event_inbox
+        WHERE source_event_id = ${input.sourceEventId}
+          AND project_id = ${input.projectId}
+          AND source_thread_id = ${input.sourceThreadId}
+          AND created_at = ${input.createdAt}
+      `.pipe(
+        Effect.mapError(toPersistenceSqlError("ProjectAgentRepository.hasInboxEventAt")),
+        Effect.map((rows) => rows.length > 0),
       ),
     getCursor: (projectId) =>
       sql<{
@@ -1566,6 +1660,45 @@ const makeProjectAgentRepository = Effect.gen(function* () {
         ON CONFLICT (request_id) DO NOTHING
       `.pipe(
         Effect.mapError(toPersistenceSqlError("ProjectAgentRepository.saveReceipt")),
+        Effect.asVoid,
+      ),
+    listWorkerBatchRollupRetries: (projectId) =>
+      SqlSchema.findAll({
+        Request: ProjectId,
+        Result: Schema.Struct({
+          requestId: Schema.String,
+          threadId: ThreadId,
+          batchId: Schema.String,
+        }),
+        // Use the request ID prefix index. The project index would visit every
+        // past operation for the project on each health tick.
+        execute: (id) => sql`
+          SELECT request_id AS "requestId",
+            json_extract(result_json, '$.threadId') AS "threadId",
+            json_extract(result_json, '$.batchId') AS "batchId"
+          FROM project_agent_receipts
+          WHERE request_id GLOB ${`${workerBatchRollupRetryPrefix(id)}*`}
+            AND operation = ${WORKER_BATCH_ROLLUP_RETRY_OPERATION}
+            AND +project_id = ${id}
+        `,
+      })(projectId).pipe(
+        Effect.mapError(
+          toPersistenceSqlOrDecodeError(
+            "ProjectAgentRepository.listWorkerBatchRollupRetries",
+            "receipt",
+          ),
+        ),
+      ),
+    deleteWorkerBatchRollupRetry: ({ projectId, requestId }) =>
+      sql`
+        DELETE FROM project_agent_receipts
+        WHERE project_id = ${projectId}
+          AND request_id = ${requestId}
+          AND operation = ${WORKER_BATCH_ROLLUP_RETRY_OPERATION}
+      `.pipe(
+        Effect.mapError(
+          toPersistenceSqlError("ProjectAgentRepository.deleteWorkerBatchRollupRetry"),
+        ),
         Effect.asVoid,
       ),
     countRunningWorkers: (projectId) =>
@@ -1740,6 +1873,19 @@ const makeProjectAgentRepository = Effect.gen(function* () {
         Effect.mapError(
           toPersistenceSqlOrDecodeError("ProjectAgentRepository.listManagedWorkers", "worker"),
         ),
+      ),
+    hasPublishedWorkerBatchRollup: ({ coordinatorThreadId, batchId }) =>
+      sql<{ found: number }>`
+        SELECT 1 AS found FROM projection_thread_activities
+        WHERE activity_id GLOB 'agent-monitor:rollup:*'
+          AND thread_id = ${coordinatorThreadId} AND kind = 'synara.workers.settled'
+          AND json_extract(payload_json, '$.batchId') = ${batchId}
+        LIMIT 1
+      `.pipe(
+        Effect.mapError(
+          toPersistenceSqlError("ProjectAgentRepository.hasPublishedWorkerBatchRollup"),
+        ),
+        Effect.map((rows) => rows.length > 0),
       ),
     listManagedWorkersByBatch: (input) =>
       SqlSchema.findAll({

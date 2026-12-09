@@ -49,6 +49,7 @@ version, release notes and lockfile are final.
   can restore that verified candidate and skip packaging; see
   [release recovery](#resume-a-failed-release) for the limits.
 - Publishes one versioned GitHub Release with all produced files.
+  - On stable production releases, a non-blocking post-publish step (`scripts/mirror-release-to-r2.ts`) mirrors the five platform installers (`.dmg`, `.exe`, `.AppImage`) to Cloudflare R2 (`synara-releases` → `https://downloads.trysynara.com/releases/<tag>/<file>`), publishes `releases/latest.json` atomically after upload verification, and prunes older mirrored releases beyond the latest two so storage stays within the 10 GB R2 Free Tier. Requires `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` repository secrets; if absent or if R2 fails, GitHub publication still succeeds and `/install` automatically falls back to GitHub Releases.
   - Versions with a suffix after `X.Y.Z` (for example `1.2.3-alpha.1`) are published as GitHub prereleases.
   - A `beta` prerelease identifier (`vX.Y.Z-beta.N`) is rejected. Synara Beta has been retired: release preflight (`resolveReleaseUpdatePolicy` in `scripts/lib/release-update-policy.ts`) fails such a tag before any build or publication instead of resolving it to another lane. Existing `v*-beta.N` tags stay in the repository history; the migration lineage check still reads them.
   - A `remote` prerelease identifier (`vX.Y.Z-remote.N`) selects **Synara Remote**, a separate early-access app and `remote` update lane. From Remote .14, publication requires macOS ARM64, Windows x64 and Linux x64 artifacts and the three `remote` manifests, with no `latest` aliases. Windows has a dedicated NSIS GUID and Linux a dedicated executable/window class. These releases never become Latest, publish the CLI or alter Stable data. See [Synara Remote](remote.md#identity).
@@ -57,6 +58,7 @@ version, release notes and lockfile are final.
 - Keeps the historical 0.4.x compatibility release unchanged; current stable payloads stay on their own GitHub Latest release.
 - Publishes prerelease installers only on their versioned GitHub prerelease; prereleases never replace the stable `synara` update manifests.
 - Publishes the CLI package (`apps/server`, npm package `@synara/cli`) with OIDC trusted publishing.
+- Attaches `synara-ssh-runtime-<version>-<linux|darwin>-<x64|arm64>.tar.gz` and `.sha256` to every release that builds the server tarball, Beta included. `scripts/build-ssh-runtime.ts` ships the official Node binary for the runner's exact Node version (checked against nodejs.org's SHASUMS256) and installs the packed CLI's production dependencies on native macOS runners or inside `node:<major>-bullseye` on each architecture's runner. The image only compiles; its frozen Node is never shipped. Synara Remote releases build no server tarball, so they publish no SSH runtime, and Remote hides SSH hosts. Desktop-managed SSH hosts copy this archive; a release without it cannot set up SSH hosts.
 - Published macOS artifacts must be signed. Windows publication currently uses
   an explicit version-scoped unsigned exception; otherwise Azure signing is
   required. Build-only runs may produce unsigned artifacts when signing secrets
@@ -87,7 +89,10 @@ identity at runtime; on packaged builds the embedded value wins over the env var
 list of features that ship in pre-release builds but not in Stable (the
 historical name is kept). `isBetaFeatureEnabled` turns a listed feature off only
 for the `production` desktop flavor; Remote, Cua, Canary, development, and
-non-desktop hosts keep it. The list is currently empty.
+non-desktop hosts keep it. The list is currently empty. Mates and Inbox chat
+recaps keep their Beta label and Alto requirement in Stable. SSH Hosts are also
+labeled Beta in Stable, with the same local-only setup and SSH authentication.
+Remote does not ship the SSH runtime.
 
 To put a feature behind the list:
 
@@ -109,6 +114,10 @@ Released main builds such as v1.1.0 recorded migrations 1–135 and 141 while
 reserving slots 136–140. This exact history upgrades automatically after a
 recovery backup is saved. Unknown divergent histories require explicit consent.
 Backup validation and interrupted-migration recovery apply to both paths.
+
+## Updater release gate
+
+Before publication, exercise the updater in an isolated packaged build from the exact candidate. Verify initialization and an update check, then download, install, and relaunch through a controlled feed on the platform being qualified. Record the source commit, version, platform, feed and result. A normal packaged startup smoke or a mocked module test is not evidence that the updater can initialize or install. If an earlier installed version cannot start its updater, document the one-time manual in-place recovery; do not describe that upgrade as automatic.
 
 ## Desktop auto-update notes
 
@@ -367,7 +376,8 @@ backoff follows [Apple's guidance for CloudKit network failures](https://develop
 ### macOS release toolchains
 
 Mac application bundles declare `LSMinimumSystemVersion` 13.0 through electron-builder's
-`mac.minimumSystemVersion`. The bundled Claude and Cua executables require macOS 13;
+`mac.minimumSystemVersion`. The bundled Cua executable requires macOS 13 (desktop builds
+no longer ship the Claude SDK's native CLI; Synara runs the user's installed `claude`);
 the application manifest must not advertise Electron's lower deployment target as the
 requirement for the complete bundle. This applies to signed, unsigned and local ad-hoc
 packages, including DMG and update ZIP payloads.

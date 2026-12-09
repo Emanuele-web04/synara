@@ -68,6 +68,8 @@ const EMPTY_SIDEBAR_THREADS: readonly SidebarThreadSummary[] = [];
 const EMPTY_GROUP_THREAD_ROWS: readonly GroupThreadRowData[] = [];
 const EMPTY_GROUP_PULL_REQUEST_ROWS: readonly GroupPullRequestRow[] = [];
 const EMPTY_AUTOMATION_DEFINITIONS: readonly AutomationDefinition[] = [];
+/** The empty save queue every context file starts from; it is only ever chained from. */
+const SETTLED_SAVE_QUEUE: Promise<void> = Promise.resolve();
 
 const GROUP_PANEL_STATUS_DOT: Record<
   "waiting" | "working" | "paused" | "stopped" | "idle",
@@ -424,7 +426,7 @@ export function ProjectPanel({
                   {coordinatorModelSummary?.fastMode ? (
                     <FastModeBadgeIcon
                       notice={coordinatorFastModeNotice}
-                      className="size-3 shrink-0 text-[var(--color-text-foreground-secondary)]"
+                      className="size-3 shrink-0 text-muted-foreground"
                     />
                   ) : null}
                   {coordinatorStatusDot ? (
@@ -523,7 +525,7 @@ export function ProjectPanel({
                           ) : null}
                           <DisclosureChevron
                             open={isOpen}
-                            className="size-3 shrink-0 text-[var(--color-text-foreground-secondary)] opacity-60"
+                            className="size-3 shrink-0 text-muted-foreground opacity-60"
                           />
                         </>
                       }
@@ -609,7 +611,7 @@ const GROUP_PANEL_TILE_CLASS_NAME = cn(
 );
 
 const CONTEXT_TEXTAREA_CLASS_NAME =
-  "relative inline-flex w-full rounded-lg border border-[color:var(--color-border-light)] bg-transparent text-ui text-foreground transition-colors has-focus-visible:border-foreground/25 [&_[data-slot=textarea]]:px-3 [&_[data-slot=textarea]]:py-2";
+  "relative inline-flex w-full rounded-lg border border-[color:var(--color-border-light)] bg-transparent text-ui text-foreground transition-colors has-focus-visible:border-[color:var(--color-border-heavy)] [&_[data-slot=textarea]]:px-3 [&_[data-slot=textarea]]:py-2";
 
 function ProjectFocusLink({
   row,
@@ -662,7 +664,7 @@ function ProjectContextFile({
   // Saves run one at a time per document: two overlapping writes with the same
   // expectedRevision would produce a false conflict. `lastRequested` is what the
   // latest input holds — a newer change supersedes an in-flight save.
-  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const saveQueueRef = useRef<Promise<void>>(SETTLED_SAVE_QUEUE);
   const lastRequestedRef = useRef<string | null>(null);
   const lastSavedRef = useRef<string | null>(null);
   const readDocument = agent.readDocument;

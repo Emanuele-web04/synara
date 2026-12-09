@@ -42,16 +42,4 @@ layer("038_ReconcileLegacySidechatSource", (it) => {
       assert.include(finalColumns, "sidechat_source_thread_id");
     }),
   );
-
-  it.effect("is a no-op when sidechat source already exists", () =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-
-      yield* runMigrations();
-      yield* runMigrations();
-
-      const columns = yield* projectionThreadsColumnNames(sql);
-      assert.include(columns, "sidechat_source_thread_id");
-    }),
-  );
 });

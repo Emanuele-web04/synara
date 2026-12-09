@@ -22,6 +22,11 @@ if (import.meta.hot) import.meta.hot.dispose(() => disposeRendererDiagnostics?.(
 revealHubsRailItemOnce();
 
 const router = getRouter(appHistory);
+// Start loading the active chat route chunk immediately before the first React
+// commit so RestoreOrCreateChatRoute navigates without waiting on a post-mount effect.
+void Promise.resolve(router.loadRouteChunk(router.routesById["/_chat/$threadId"])).catch(
+  () => undefined,
+);
 const disposeProductNavigation = router.subscribe("onResolved", ({ toLocation, pathChanged }) => {
   if (pathChanged) trackProductNavigation(toLocation.pathname);
 });

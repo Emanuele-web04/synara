@@ -6,7 +6,10 @@
 import { fileURLToPath } from "node:url";
 
 import { UI_LOCALES } from "@synara/contracts/uiLocale";
-import type { SynaraPackagedDesktopFlavor } from "@synara/shared/desktopIdentity";
+import {
+  synaraDesktopIdentity,
+  type SynaraPackagedDesktopFlavor,
+} from "@synara/shared/desktopIdentity";
 
 import {
   createDesktopBundleFilePatterns,
@@ -125,13 +128,8 @@ export function validateDesktopNativeBuildHost(input: DesktopNativeBuildHostInpu
 export function createDesktopPlatformBuildConfig(
   input: CreateDesktopPlatformBuildConfigInput,
 ): DesktopPlatformBuildConfig {
-  const report =
-    process.platform === "linux"
-      ? (process.report.getReport() as { header?: { glibcVersionRuntime?: string } })
-      : undefined;
   const files = createDesktopBundleFilePatterns(input.platform, {
     diagnostics: preserveDependencyDiagnostics(process.env),
-    linuxGlibc: typeof report?.header?.glibcVersionRuntime === "string",
   });
   const connectorResources = { from: "apps/desktop/resources/cloudflared", to: "cloudflared" };
   const nativePackaging = {
@@ -247,6 +245,9 @@ export function createDesktopPlatformBuildConfig(
   }
 
   if (input.platform === "linux") {
+    // One name per flavor for the executable, the `.desktop` file, its `Icon=` and
+    // `StartupWMClass`, and the packaged `desktopName` (see desktop-artifact-identity.ts).
+    const linuxName = synaraDesktopIdentity(input.flavor ?? "production").userDataDirectoryName;
     return {
       ...nativePackaging,
       // The driver is spawned by path; an executable inside app.asar cannot
@@ -263,12 +264,12 @@ export function createDesktopPlatformBuildConfig(
       ],
       linux: {
         target: [input.target],
-        executableName: input.flavor === "remote" ? "synara-remote" : "synara",
+        executableName: linuxName,
         icon: "icon.png",
         category: "Development",
         desktop: {
           entry: {
-            StartupWMClass: input.flavor === "remote" ? "synara-remote" : "synara",
+            StartupWMClass: linuxName,
           },
         },
       },

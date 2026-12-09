@@ -63,6 +63,7 @@ import {
   type DeviceScreenshotCapture,
   type DeviceSwipeGesture,
   type DeviceTapOptions,
+  type DeviceTouchPhase,
   type DeviceTypeTextOutcome,
 } from "./DeviceBackend.ts";
 import { readCrashReports, unifiedLogArguments, tailLines } from "./deviceLogs.ts";
@@ -292,9 +293,13 @@ interface SimulatorHelperSession {
   client: HelperClient | null;
   interruptCompile: ((error: DeviceBackendError) => void) | null;
   pending: Promise<void> | null;
+  /** Pane touches sent straight to an attached helper, outside `pending`. */
+  inputPending: Promise<void> | null;
   shutdown: Promise<void> | null;
   streamingUdid: string | null;
   idleTimer: ReturnType<typeof setTimeout> | null;
+  pendingTouchMove: { readonly x: number; readonly y: number } | null;
+  touchMoveInFlight: boolean;
 }
 
 export class IosSimulatorBackend implements DeviceBackend {
@@ -504,7 +509,9 @@ export class IosSimulatorBackend implements DeviceBackend {
    * one missing symbol cannot take the rest of the pane down.
    */
   async assertCapability(capability: DeviceCapabilityId): Promise<void> {
-    const probe = await this.probeHelperCapabilities();
+    // Reuse the cached capability probe result on the hot input/stream path so
+    // taps and drags never stall every 15s waiting on xcode-select/xcodebuild.
+    const probe = this.helperProbe?.result ?? (await this.probeHelperCapabilities());
     if (probe === null) return;
     const status = probe.capabilities.find((entry) => entry.id === capability);
     if (!status || status.ok) return;
@@ -828,9 +835,12 @@ export class IosSimulatorBackend implements DeviceBackend {
     method: string,
     buildParams: (helper: HelperClient) => Record<string, unknown>,
     signal?: AbortSignal,
+    inputLaneSession?: SimulatorHelperSession,
   ): Promise<unknown> {
     signal?.throwIfAborted();
     await this.assertCapability("hid");
+    // Recovery from an admitted touch must not carry it to a new session.
+    if (inputLaneSession) this.assertActiveHelperSession(inputLaneSession);
     return await this.withAttachedHelper(udid, async (helper, session) => {
       const inject = () => {
         signal?.throwIfAborted();
@@ -860,6 +870,50 @@ export class IosSimulatorBackend implements DeviceBackend {
     });
   }
 
+  /**
+   * Send a live-pane touch without queueing behind the device's request chain.
+   *
+   * The helper serves HID on its own queue, so once it is running and attached
+   * to this device a drag does not need to wait for an agent's accessibility
+   * reads or screenshots to finish. Touches still go one at a time, in order,
+   * on a separate lane. Anything else (no helper yet, a different attachment,
+   * an event that never reached the guest) takes `injectInput`, which attaches
+   * and rebinds on the serialized chain.
+   */
+  private async injectPaneTouch(
+    udid: string,
+    buildParams: (helper: HelperClient) => Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<unknown> {
+    const session = this.helperSession(udid);
+    signal?.throwIfAborted();
+    return await this.runOnInputLane(session, async () => {
+      signal?.throwIfAborted();
+      await this.assertCapability("hid");
+      this.assertActiveHelperSession(session);
+      signal?.throwIfAborted();
+      const helper = session.client;
+      // A stream recovery can clear the attachment while this touch waits
+      // behind an earlier one. Read its current geometry at dispatch time.
+      if (!helper?.running || helper.attachedDevice?.udid !== session.udid) {
+        return await this.injectInput(udid, HELPER_METHODS.touch, buildParams, signal, session);
+      }
+      try {
+        return await this.helperRequest(helper, HELPER_METHODS.touch, buildParams(helper));
+      } catch (error) {
+        // Retry through the serialized recovery path only when nothing was sent.
+        if (
+          !isInputNotDeliveredError(error) ||
+          /input deadline/iu.test(errorText(error)) ||
+          !/(?:^|: )nothing was sent:/iu.test(errorText(error))
+        ) {
+          throw error;
+        }
+        return await this.injectInput(udid, HELPER_METHODS.touch, buildParams, signal, session);
+      }
+    });
+  }
+
   async tap(udid: string, x: number, y: number, options: DeviceTapOptions = {}): Promise<void> {
     await this.injectInput(
       udid,
@@ -870,6 +924,49 @@ export class IosSimulatorBackend implements DeviceBackend {
       }),
       options.signal,
     );
+  }
+
+  async touch(
+    udid: string,
+    phase: DeviceTouchPhase,
+    x: number,
+    y: number,
+    options?: DeviceInputOptions,
+  ): Promise<void> {
+    const session = this.helperSession(udid);
+    if (phase !== "move") {
+      // Clear any coalesced move before down/up so a release is never followed
+      // by a stale intermediate position.
+      session.pendingTouchMove = null;
+      await this.injectPaneTouch(
+        udid,
+        (helper) => ({ phase, ...helper.normalize(x, y) }),
+        options?.signal,
+      );
+      return;
+    }
+
+    if (session.touchMoveInFlight) {
+      session.pendingTouchMove = { x, y };
+      return;
+    }
+
+    session.touchMoveInFlight = true;
+    try {
+      let next: { readonly x: number; readonly y: number } | null = { x, y };
+      while (next !== null) {
+        const current = next;
+        session.pendingTouchMove = null;
+        await this.injectPaneTouch(
+          udid,
+          (helper) => ({ phase: "move", ...helper.normalize(current.x, current.y) }),
+          options?.signal,
+        );
+        next = session.pendingTouchMove;
+      }
+    } finally {
+      session.touchMoveInFlight = false;
+    }
   }
 
   async swipe(
@@ -1142,6 +1239,14 @@ export class IosSimulatorBackend implements DeviceBackend {
       session.streamingUdid = null;
       await session.client?.stopStream().catch(() => undefined);
     });
+  }
+
+  async requestKeyframe(udid: string): Promise<void> {
+    const session = this.helperSessions.get(udid.toLowerCase());
+    if (!session?.client?.running || session.streamingUdid !== udid) {
+      throw new DeviceBackendError(`No active simulator stream for ${udid}`);
+    }
+    await this.helperRequest(session.client, HELPER_METHODS.streamKeyframe, {});
   }
 
   onStreamInterrupted(listener: (udid: string, reason: string) => void): () => void {
@@ -1625,9 +1730,12 @@ export class IosSimulatorBackend implements DeviceBackend {
         client: null,
         interruptCompile: null,
         pending: null,
+        inputPending: null,
         shutdown: null,
         streamingUdid: null,
         idleTimer: null,
+        pendingTouchMove: null,
+        touchMoveInFlight: false,
       };
       this.helperSessions.set(key, session);
     }
@@ -1668,11 +1776,32 @@ export class IosSimulatorBackend implements DeviceBackend {
     return result;
   }
 
+  /** Run pane input in order, independently of `pending`. */
+  private runOnInputLane<A>(session: SimulatorHelperSession, action: () => Promise<A>): Promise<A> {
+    if (session.idleTimer !== null) {
+      clearTimeout(session.idleTimer);
+      session.idleTimer = null;
+    }
+    const result = (session.inputPending ?? Promise.resolve()).then(() => {
+      this.assertActiveHelperSession(session);
+      return action();
+    });
+    const settled = () => {
+      if (session.inputPending !== tail) return;
+      session.inputPending = null;
+      this.scheduleHelperRetirement(session);
+    };
+    const tail = result.then(settled, settled);
+    session.inputPending = tail;
+    return result;
+  }
+
   private scheduleHelperRetirement(session: SimulatorHelperSession): void {
     if (
       this.disposed ||
       session.shutdown !== null ||
       session.pending !== null ||
+      session.inputPending !== null ||
       session.streamingUdid !== null ||
       session.idleTimer !== null
     ) {
@@ -1702,6 +1831,7 @@ export class IosSimulatorBackend implements DeviceBackend {
       session.idleTimer = null;
     }
     session.streamingUdid = null;
+    session.pendingTouchMove = null;
     session.interruptCompile?.(
       new DeviceBackendError(
         this.disposed
@@ -1819,6 +1949,7 @@ export class IosSimulatorBackend implements DeviceBackend {
       throw this.recordHelperFailure("Device helper build produced no binary");
     }
     this.helperBuildFailure = null;
+    this.helperProbe = null;
     return binaryPath;
   }
 

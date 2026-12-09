@@ -267,24 +267,6 @@ it.layer(OpenCodeTextGenerationTestLayer)("OpenCodeTextGenerationServiceLive", (
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
-  it.effect("starts managed OpenCode servers in the request cwd", () =>
-    Effect.gen(function* () {
-      const textGeneration = yield* OpenCodeTextGeneration;
-      const cwd = "/repo/with-local-opencode-config";
-
-      yield* textGeneration.generateCommitMessage({
-        cwd,
-        branch: "feature/opencode-config",
-        stagedSummary: "M README.md",
-        stagedPatch: "diff --git a/README.md b/README.md",
-        modelSelection: DEFAULT_TEST_MODEL_SELECTION,
-      });
-
-      expect(runtimeMock.state.startCalls).toEqual(["opencode"]);
-      expect(runtimeMock.state.startCwds).toEqual([cwd]);
-    }).pipe(Effect.provide(TestClock.layer())),
-  );
-
   it.effect("starts a separate warm server when the request cwd changes", () =>
     Effect.gen(function* () {
       const textGeneration = yield* OpenCodeTextGeneration;

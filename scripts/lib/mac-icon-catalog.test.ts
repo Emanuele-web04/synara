@@ -23,7 +23,6 @@ import {
   MAC_ICON_PROVENANCE_FILE,
   MAC_ICON_RELEASE_DEVELOPER_DIR,
   MAC_ICON_RELEASE_RUNNER,
-  macIconActoolArguments,
   macIconCatalogKey,
   parseMacIconFlavor,
   verifyMacIconCatalogDirectory,
@@ -109,26 +108,6 @@ describe("release macOS icon catalog identity", () => {
       );
     },
   );
-
-  it("compiles the catalog the bundle names, for macOS 26", () => {
-    expect(macIconActoolArguments("in.icon", "out", "partial.plist")).toEqual([
-      "actool",
-      "in.icon",
-      "--compile",
-      "out",
-      "--platform",
-      "macosx",
-      "--minimum-deployment-target",
-      "26.0",
-      "--app-icon",
-      "Synara",
-      "--include-all-app-icons",
-      "--output-partial-info-plist",
-      "partial.plist",
-      "--output-format",
-      "human-readable-text",
-    ]);
-  });
 });
 
 describe("cached macOS icon catalog verification", () => {

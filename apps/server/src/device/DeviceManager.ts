@@ -33,6 +33,7 @@ import {
   type DeviceAttachPhase,
   type DeviceAvailability,
   type DeviceBootResult,
+  type DeviceGeometry,
   type DeviceDescribeUiResult,
   type DeviceDescriptor,
   type DeviceEvent,
@@ -60,6 +61,7 @@ import {
   type DeviceScreenshotCapture,
   type DeviceSwipeGesture,
   type DeviceTapOptions,
+  type DeviceTouchPhase,
   type DeviceTypeTextOutcome,
 } from "./DeviceBackend.ts";
 import {
@@ -764,6 +766,17 @@ export class DeviceManager {
     await this.withDeviceAction(udid, () => this.backend.tap(udid, x, y, options));
   }
 
+  async touch(
+    udid: string,
+    input: { readonly phase: DeviceTouchPhase; readonly x: number; readonly y: number },
+    options?: DeviceInputOptions,
+  ): Promise<void> {
+    if (!this.backend.touch) throw new DeviceBackendError("Live simulator input is unavailable.");
+    await this.withDeviceAction(udid, () =>
+      this.backend.touch!(udid, input.phase, input.x, input.y, options),
+    );
+  }
+
   /**
    * Tap the element a label names, scrolling it into view first if needed.
    *
@@ -1039,14 +1052,24 @@ export class DeviceManager {
       readonly quietMs?: number;
       readonly timeoutMs?: number;
       readonly signal?: AbortSignal;
+      /**
+       * A read the caller just took (the change it was waiting for). The loop
+       * starts from it instead of sleeping `startDelayMs` and reading again:
+       * the gesture's effect has visibly begun already.
+       */
+      readonly seed?: { readonly root: DeviceUiNode; readonly fingerprint: string };
     } = {},
   ): Promise<DeviceSettleOutcome> {
     const quietMs = options.quietMs ?? DEVICE_SETTLE_DEFAULTS.quietMs;
     const timeoutMs = options.timeoutMs ?? DEVICE_SETTLE_DEFAULTS.timeoutMs;
     const started = this.now();
-    await this.delay(Math.min(DEVICE_SETTLE_DEFAULTS.startDelayMs, timeoutMs), options.signal);
-    let root: DeviceUiNode | null = null;
-    let fingerprint: string | null = null;
+    let root: DeviceUiNode | null = options.seed?.root ?? null;
+    let fingerprint: string | null = options.seed?.fingerprint ?? null;
+    if (options.seed === undefined) {
+      await this.delay(Math.min(DEVICE_SETTLE_DEFAULTS.startDelayMs, timeoutMs), options.signal);
+    } else {
+      await this.delay(DEVICE_SETTLE_DEFAULTS.pollMs, options.signal);
+    }
     let stableSince = this.now();
     while (true) {
       options.signal?.throwIfAborted();
@@ -1112,18 +1135,41 @@ export class DeviceManager {
         };
       }
     } else if (before !== null) {
-      const changed = await this.waitForChange(
+      const change = await this.waitForChange(
         udid,
         before,
         options.signal,
         options.awaitChange ? options.timeoutMs : undefined,
       );
-      if (options.awaitChange && !changed) {
+      if (change.changed === null) {
+        if (options.awaitChange) {
+          return {
+            settled: false,
+            waitedMs: this.now() - acted,
+            root: change.lastRoot ?? (await this.describeUi(udid).catch(() => null))?.root ?? null,
+            changed: false,
+          };
+        }
+        // The unchanged grace window can replace settling when it covers the quiet period.
+        if (
+          change.lastRoot !== null &&
+          (options.quietMs ?? DEVICE_SETTLE_DEFAULTS.quietMs) <=
+            DEVICE_SETTLE_DEFAULTS.changeGraceMs
+        ) {
+          return {
+            settled: true,
+            waitedMs: this.now() - acted,
+            root: change.lastRoot,
+            changed: false,
+          };
+        }
+      } else {
+        const settled = await this.waitForSettle(udid, { ...options, seed: change.changed });
+        const after = settled.root === null ? null : uiFingerprint(settled.root);
         return {
-          settled: false,
+          ...settled,
           waitedMs: this.now() - acted,
-          root: (await this.describeUi(udid).catch(() => null))?.root ?? null,
-          changed: false,
+          changed: after === null ? null : before !== after,
         };
       }
     }
@@ -1137,21 +1183,37 @@ export class DeviceManager {
     };
   }
 
-  /** Poll until the screen differs from `baseline`, for at most the change grace. */
+  /**
+   * Poll until the screen differs from `baseline`, for at most the change grace.
+   * Returns the first differing read, or `null` with the last read that still
+   * matched the baseline (only when every read succeeded and matched).
+   */
   private async waitForChange(
     udid: string,
     baseline: string,
     signal?: AbortSignal,
     timeoutMs: number = DEVICE_SETTLE_DEFAULTS.changeGraceMs,
-  ): Promise<boolean> {
+  ): Promise<{
+    readonly changed: { readonly root: DeviceUiNode; readonly fingerprint: string } | null;
+    readonly lastRoot: DeviceUiNode | null;
+  }> {
     const started = this.now();
+    let lastRoot: DeviceUiNode | null = null;
+    let allMatched = true;
     while (this.now() - started < timeoutMs) {
       signal?.throwIfAborted();
       const tree = await this.describeUi(udid).catch(() => null);
-      if (tree !== null && uiFingerprint(tree.root) !== baseline) return true;
+      if (tree === null) {
+        allMatched = false;
+      } else {
+        const fingerprint = uiFingerprint(tree.root);
+        if (fingerprint !== baseline)
+          return { changed: { root: tree.root, fingerprint }, lastRoot };
+        lastRoot = tree.root;
+      }
       await this.delay(DEVICE_SETTLE_DEFAULTS.pollMs, signal);
     }
-    return false;
+    return { changed: null, lastRoot: allMatched ? lastRoot : null };
   }
 
   /**
@@ -1305,6 +1367,11 @@ export class DeviceManager {
 
   async describeUi(udid: string): Promise<DeviceDescribeUiResult> {
     return await this.withDeviceAction(udid, () => this.backend.describeUi(udid));
+  }
+
+  /** Native screen size and scale for clients receiving resized video. */
+  frameGeometry(udid: string): DeviceGeometry | null {
+    return this.backend.geometry(udid);
   }
 
   /** The screen in points: helper geometry when attached, else the tree's root. */
@@ -1611,16 +1678,26 @@ export class DeviceManager {
   /**
    * Force a fresh codec-config frame followed by a keyframe.
    *
-   * There is no "emit an IDR now" call in the helper, and the encoder's natural
-   * keyframe interval is seconds away, so a decoder that has lost sync would
-   * otherwise sit frozen. Restarting the stream builds a new compression
-   * session, which always emits parameter sets and an IDR as its first frames.
+   * When the backend supports in-place keyframe requests (`stream.keyframe`),
+   * ask the live encoder for an immediate IDR without tearing down the socket
+   * or VideoToolbox session. Fall back to a stream restart when the backend
+   * lacks in-place keyframe support or the live request fails.
    *
    * Cached frames are dropped first so a late subscriber cannot be primed with
-   * a keyframe from the previous generation.
+   * a keyframe from before the resync.
    */
   async requestKeyframe(udid: string): Promise<void> {
     if (this.activeStreamUdid !== udid || this.disposed) return;
+    if (this.backend.requestKeyframe) {
+      this.transport.resetDevice(udid);
+      try {
+        await this.backend.requestKeyframe(udid);
+        return;
+      } catch {
+        // Fall through to a full stream rebuild when the helper cannot emit
+        // an in-place keyframe (e.g. stream died concurrently).
+      }
+    }
     this.desiredStreamUdid = null;
     await this.queueStreamReconciliation();
     if (

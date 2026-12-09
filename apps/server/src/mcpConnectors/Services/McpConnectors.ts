@@ -18,7 +18,11 @@ import { Data, ServiceMap } from "effect";
 import type { Effect } from "effect";
 
 import type { McpConnectorProxyResult } from "../proxy.ts";
-import type { McpConnectorCallbackOutcome, McpConnectorForwardRequest } from "../runtime.ts";
+import type {
+  McpConnectorApprovalOptions,
+  McpConnectorCallbackOutcome,
+  McpConnectorForwardRequest,
+} from "../runtime.ts";
 
 export class McpConnectorError extends Data.TaggedError("McpConnectorError")<{
   /** Written for the person connecting; safe to show in the UI. */
@@ -52,6 +56,7 @@ export interface McpConnectorsShape {
   ) => Effect.Effect<McpConnectorProposal, McpConnectorError>;
   readonly resolveProposal: (
     input: McpConnectorResolveProposalInput,
+    options?: McpConnectorApprovalOptions,
   ) => Effect.Effect<McpConnectorResolveProposalResult, McpConnectorError>;
   /** What a user's own OAuth app needs, such as its redirect URL. */
   readonly setup: () => Effect.Effect<McpConnectorSetup, McpConnectorError>;

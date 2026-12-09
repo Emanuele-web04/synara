@@ -1,3 +1,4 @@
+import { importedUserMessageText } from "@synara/shared/threadTranscript";
 import { isDeepStrictEqual } from "node:util";
 import type {
   OrchestrationCommand,
@@ -91,6 +92,7 @@ import {
   requireSpaceNameAvailable,
   type SpaceAssignmentWorkspacePaths,
   requireThread,
+  MATE_DELEGATION_STOP_COMMAND_PREFIX,
   requireThreadAbsent,
   requireThreadArchived,
   requireThreadNotArchived,
@@ -98,6 +100,7 @@ import {
   threadHasCheckpointRevertInProgress,
   threadResumePreconditionDetail,
   threadResumePreconditionViolation,
+  threadTurnWasStopped,
 } from "./commandInvariants.ts";
 
 /** A targeted Stop must not inherit ownership from a newer admitted send. */
@@ -496,7 +499,13 @@ function deriveCommandAssociatedWorktreeMetadataPatch(input: {
 type CreatedThreadWorkspaceCommand = Pick<
   Extract<
     OrchestrationCommand,
-    { type: "thread.create" | "thread.handoff.create" | "thread.fork.create" }
+    {
+      type:
+        | "thread.create"
+        | "thread.handoff.create"
+        | "thread.remote-handoff.create"
+        | "thread.fork.create";
+    }
   >,
   | "envMode"
   | "branch"
@@ -1540,16 +1549,13 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
       };
     }
 
-    case "thread.handoff.create": {
+    case "thread.handoff.create":
+    case "thread.remote-handoff.create": {
+      const remote = command.type === "thread.remote-handoff.create";
       const project = yield* requireProject({
         readModel,
         command,
         projectId: command.projectId,
-      });
-      yield* requireThread({
-        readModel,
-        command,
-        threadId: command.sourceThreadId,
       });
       yield* requireThreadAbsent({
         readModel,
@@ -1558,22 +1564,33 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
       });
       yield* validateAutoRuntimeMode(command, command.modelSelection, command.runtimeMode);
 
-      const sourceThread = yield* requireThread({
-        readModel,
-        command,
-        threadId: command.sourceThreadId,
-      });
-      if (sourceThread.projectId !== command.projectId) {
-        return yield* new OrchestrationCommandInvariantError({
-          commandType: command.type,
-          detail: `Source thread '${command.sourceThreadId}' belongs to a different project.`,
+      let sourceProvider = remote ? command.sourceProvider : command.modelSelection.provider;
+      if (remote) {
+        if (project.kind !== undefined && project.kind !== "project") {
+          return yield* new OrchestrationCommandInvariantError({
+            commandType: command.type,
+            detail: "The handoff destination must be a regular project.",
+          });
+        }
+      } else {
+        const sourceThread = yield* requireThread({
+          readModel,
+          command,
+          threadId: command.sourceThreadId,
         });
-      }
-      if (sourceThread.handoff !== null && !hasNativeHandoffMessages(sourceThread)) {
-        return yield* new OrchestrationCommandInvariantError({
-          commandType: command.type,
-          detail: `Source thread '${command.sourceThreadId}' must contain at least one native chat message after handoff before it can be handed off again.`,
-        });
+        sourceProvider = sourceThread.modelSelection.provider;
+        if (sourceThread.projectId !== command.projectId) {
+          return yield* new OrchestrationCommandInvariantError({
+            commandType: command.type,
+            detail: `Source thread '${command.sourceThreadId}' belongs to a different project.`,
+          });
+        }
+        if (sourceThread.handoff !== null && !hasNativeHandoffMessages(sourceThread)) {
+          return yield* new OrchestrationCommandInvariantError({
+            commandType: command.type,
+            detail: `Source thread '${command.sourceThreadId}' must contain at least one native chat message after handoff before it can be handed off again.`,
+          });
+        }
       }
 
       const createdEvent: Omit<OrchestrationEvent, "sequence"> = {
@@ -1603,7 +1620,8 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
           forkSourceThreadId: null,
           handoff: {
             sourceThreadId: command.sourceThreadId,
-            sourceProvider: sourceThread.modelSelection.provider,
+            sourceProvider,
+            ...(remote ? { sourceEnvironmentId: command.sourceEnvironmentId } : {}),
             importedAt: command.createdAt,
             bootstrapStatus: "pending",
           },
@@ -1632,6 +1650,9 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
             role: message.role,
             text: message.text,
             ...(message.attachments !== undefined ? { attachments: message.attachments } : {}),
+            ...(remote && message.dispatchOrigin !== undefined
+              ? { dispatchOrigin: message.dispatchOrigin }
+              : {}),
             turnId: null,
             streaming: false,
             source: "handoff-import",
@@ -1722,8 +1743,38 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
       // clock floors on the new thread's own createdAt/updatedAt (see
       // `threadRetention.getThreadLastActivityMs`) so a fork of an old conversation
       // is never born past the retention cutoff.
+      if (
+        command.importedMessages === "source-thread" &&
+        (command.sidechatSourceThreadId !== sourceThread.id ||
+          command.throughMessageId !== undefined)
+      ) {
+        return yield* new OrchestrationCommandInvariantError({
+          commandType: command.type,
+          detail: "Copying the complete source transcript requires a Side chat of that thread.",
+        });
+      }
+      const importedMessages =
+        command.importedMessages === "source-thread"
+          ? sourceThread.messages.flatMap((message) =>
+              (message.role === "user" || message.role === "assistant") && !message.streaming
+                ? [
+                    {
+                      messageId: MessageId.makeUnsafe(crypto.randomUUID()),
+                      role: message.role,
+                      text:
+                        message.role === "user"
+                          ? importedUserMessageText(message.text, message.id)
+                          : message.text,
+                      attachments: message.attachments,
+                      createdAt: message.createdAt,
+                      updatedAt: message.updatedAt,
+                    },
+                  ]
+                : [],
+            )
+          : command.importedMessages;
       const importedMessageEvents: ReadonlyArray<Omit<OrchestrationEvent, "sequence">> =
-        command.importedMessages.map((message) => ({
+        importedMessages.map((message) => ({
           ...withEventBase({
             aggregateKind: "thread",
             aggregateId: command.threadId,
@@ -2335,13 +2386,13 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
       });
       yield* validateSidechatExecutionAvailable(command, targetThread);
       const gatewayCompletion = command.gatewayCompletionPrecondition;
-      // Stop records this turn's cancellation before the provider updates its status.
+      // Stop and session-stop requests record this turn's cancellation. A stopped
+      // session status alone is not one: idle provider runtimes are released routinely.
       if (
         gatewayCompletion !== undefined &&
         (targetThread.archivedAt != null ||
           targetThread.snoozedUntil != null ||
-          targetThread.session?.status === "stopped" ||
-          targetThread.usageLimitRecoveryCancelledTurnId === gatewayCompletion.sourceTurnId ||
+          threadTurnWasStopped(targetThread, gatewayCompletion.sourceTurnId) ||
           targetThread.claudeCacheReview != null ||
           targetThread.hasPendingApprovals ||
           targetThread.hasPendingUserInput ||
@@ -2853,6 +2904,7 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         },
       };
       if (
+        command.commandId.startsWith(MATE_DELEGATION_STOP_COMMAND_PREFIX) ||
         (thread.goal ?? "").trim().length === 0 ||
         thread.goalPausedAt != null ||
         isDifferentUsageLimitStopTarget(thread, command.turnId)
@@ -3594,6 +3646,8 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
           files: command.files,
           assistantMessageId: command.assistantMessageId ?? null,
           completedAt: command.completedAt,
+          ...(command.providerTurnSucceeded ? { providerTurnSucceeded: true as const } : {}),
+          ...(command.providerTurnFailed ? { providerTurnFailed: true as const } : {}),
           ...(command.preserveLatestTurn ? { preserveLatestTurn: true } : {}),
         },
       };
@@ -3784,7 +3838,8 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommandW
     if (
       command.type === "thread.turn.interrupt" &&
       thread &&
-      isDifferentUsageLimitStopTarget(thread, command.turnId)
+      (command.commandId.startsWith(MATE_DELEGATION_STOP_COMMAND_PREFIX) ||
+        isDifferentUsageLimitStopTarget(thread, command.turnId))
     )
       return events;
     if (

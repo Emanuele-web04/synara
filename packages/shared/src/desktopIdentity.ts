@@ -62,6 +62,9 @@ export function resolveSynaraDesktopFlavor(input: {
   readonly allowDevelopmentOverride?: boolean | undefined;
 }): SynaraDesktopFlavor {
   const requestedFlavor = input.requestedFlavor?.trim().toLowerCase();
+  if (requestedFlavor === "beta") {
+    throw new Error("Synara Beta has been retired. Choose a supported desktop flavor.");
+  }
   if (requestedFlavor === "cua") {
     return "cua";
   }

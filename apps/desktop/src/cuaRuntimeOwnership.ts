@@ -8,6 +8,7 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
@@ -15,6 +16,19 @@ import { basename, join } from "node:path";
 const MARKER_NAME = ".synara-cua-runtime.json";
 const RUNTIME_DIRECTORY = /^synara-cua-[a-zA-Z0-9]{6}$/;
 const STALE_AFTER_MS = 30_000;
+
+function formatCuaRuntimeMarker(directory: string): string {
+  return (
+    JSON.stringify({
+      schema: "synara-cua-runtime",
+      version: 1,
+      directory: basename(directory),
+      hostPid: process.pid,
+      ownerUid: process.getuid?.() ?? null,
+      createdAt: Date.now(),
+    }) + "\n"
+  );
+}
 
 export function cuaHostProcessIsAlive(pid: number): boolean {
   try {
@@ -27,18 +41,17 @@ export function cuaHostProcessIsAlive(pid: number): boolean {
 }
 
 export async function markCuaRuntimeDirectory(directory: string): Promise<void> {
-  await writeFile(
-    join(directory, MARKER_NAME),
-    JSON.stringify({
-      schema: "synara-cua-runtime",
-      version: 1,
-      directory: basename(directory),
-      hostPid: process.pid,
-      ownerUid: process.getuid?.() ?? null,
-      createdAt: Date.now(),
-    }) + "\n",
-    { mode: 0o600, flag: "wx" },
-  );
+  await writeFile(join(directory, MARKER_NAME), formatCuaRuntimeMarker(directory), {
+    mode: 0o600,
+    flag: "wx",
+  });
+}
+
+export function markCuaRuntimeDirectorySync(directory: string): void {
+  writeFileSync(join(directory, MARKER_NAME), formatCuaRuntimeMarker(directory), {
+    mode: 0o600,
+    flag: "wx",
+  });
 }
 
 /** Only explicit private runtime ownership permits recursive cleanup. Similar

@@ -27,6 +27,7 @@ Every desktop flavor builds from the same `main`: **Synara** (Stable), **Synara 
 - There is no release branch. Merge into `main`; the release tag picks the app (`vX.Y.Z` is Stable, `vX.Y.Z-remote.N` is Remote). Release preflight rejects `vX.Y.Z-beta.N` tags.
 - Each flavor has its own identity, data home (`~/.synara`, `~/.synara-remote`, `~/.synara-canary`, …), and update path. Do not add code that reads, writes, or updates across them. Already-installed Beta apps keep `~/.synara-beta`; never read, import, or migrate it.
 - Everything you merge ships in every flavor, including Stable. To keep a feature out of Stable while Remote, Canary, Cua, and development builds keep it, add its key to `BETA_ONLY_FEATURES` in `packages/shared/src/betaFeatures.ts` (historical name), refuse it on the server (authoritative), hide its entry points on the web, and make persisted state for it inert on Stable. Hiding UI alone is not a gate.
+- Features available in Stable while in beta use a Beta label at their entry point. Keep any existing server-side entitlement or platform restrictions in place.
 - Migrations run in every flavor. A migration added for a pre-release feature must be additive so Stable ignores it safely.
 - Release diagnostics are sent only by Synara Remote, under its **Share usage and diagnostics** switch. Never send release diagnostics from Stable; Stable's product analytics and reliability reports keep their existing consent settings. Route every field through the shared allowlist and `diagnosticsRedaction.ts`. Never collect chat content, prompts, file contents, project names, credentials, or identity.
 
@@ -67,6 +68,8 @@ Write replies and completion reports as a TL;DR: the result first, then only wha
 ## Verification and completion
 
 Migration changes require an independent review of data preservation, replay safety, and backup/recovery.
+
+Before publishing a desktop release, verify the updater in an isolated packaged build of the exact candidate: initialize it and exercise a check, download, install, and relaunch using a controlled feed where supported. Record platform, source and results; ordinary packaged startup or module mocks do not prove updates work. If the installed baseline has a broken updater, document the manual recovery path instead of claiming an automatic upgrade was tested.
 
 Keep unrelated formatter changes out of logic commits. If those formatting changes are necessary, place them in a separate format-only commit.
 

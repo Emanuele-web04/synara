@@ -74,7 +74,7 @@ function MemoryDocumentDialog(props: {
     return () => {
       cancelled = true;
     };
-  }, [open, props.logicalPath, readDocument]);
+  }, [open, props.logicalPath, readDocument, t]);
 
   return (
     <Dialog

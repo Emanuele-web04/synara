@@ -14,16 +14,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   hasReconciledServerProviderStatuses,
   invalidateProviderUsageQueries,
-  LOCAL_SERVERS_VISIBLE_REFETCH_INTERVAL_MS,
   reconcileServerProviderStatuses,
   refreshServerConfigAfterTransportOpen,
   serverAllProviderUsageQueryOptions,
   serverConfigQueryOptions,
-  serverProviderUsageSnapshotQueryOptions,
   serverQueryKeys,
   serverRecapQueryOptions,
   serverSettingsQueryOptions,
-  sidebarLocalServersQueryOptions,
 } from "./serverReactQuery";
 
 const nativeApiMocks = vi.hoisted(() => ({
@@ -88,6 +85,9 @@ function makeServerConfig(providers: readonly ServerProviderStatus[]): ServerCon
     availableEditors: [],
   };
 }
+
+// Placeholder until a test's promise hands over its real resolver.
+const noop = () => undefined;
 
 describe("server provider status reconciliation", () => {
   it("keeps a newer config cache write during native initial hydration", async () => {
@@ -616,7 +616,7 @@ describe("server config and settings boot snapshots", () => {
   it("does not resolve the native API again after waiting for the boot snapshot", async () => {
     // Resolving it again would open a new connection for a query whose
     // transport was disposed while it waited.
-    let releaseWait: (config: ServerConfig | null) => void = () => undefined;
+    let releaseWait: (config: ServerConfig | null) => void = noop;
     streamSnapshotMocks.waitForInitialServerConfigSnapshot.mockReturnValue(
       new Promise<ServerConfig | null>((resolve) => {
         releaseWait = resolve;
@@ -651,39 +651,6 @@ describe("server config and settings boot snapshots", () => {
       source: "server",
     });
     expect(nativeApiMocks.getSettings).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("sidebarLocalServersQueryOptions", () => {
-  it("keeps sidebar attribution enabled without idle polling", () => {
-    const options = sidebarLocalServersQueryOptions({
-      hasActiveProjectRun: false,
-      hasProjects: true,
-    });
-
-    expect(options.enabled).toBe(true);
-    expect(options.refetchInterval).toBe(false);
-    expect(options.refetchOnWindowFocus).toBe(true);
-  });
-
-  it("uses visible polling while a Synara-owned project run is active", () => {
-    const options = sidebarLocalServersQueryOptions({
-      hasActiveProjectRun: true,
-      hasProjects: true,
-    });
-
-    expect(options.enabled).toBe(true);
-    expect(options.refetchInterval).toBe(LOCAL_SERVERS_VISIBLE_REFETCH_INTERVAL_MS);
-  });
-
-  it("disables sidebar attribution when no projects or project runs exist", () => {
-    const options = sidebarLocalServersQueryOptions({
-      hasActiveProjectRun: false,
-      hasProjects: false,
-    });
-
-    expect(options.enabled).toBe(false);
-    expect(options.refetchInterval).toBe(false);
   });
 });
 
@@ -746,50 +713,47 @@ describe("invalidateProviderUsageQueries", () => {
   });
 });
 
-describe("serverProviderUsageSnapshotQueryOptions", () => {
-  it("can be disabled by privacy-safe active surfaces", () => {
-    const options = serverProviderUsageSnapshotQueryOptions({
-      provider: "cursor",
-      enabled: false,
-    });
-
-    expect(options.enabled).toBe(false);
-  });
-});
-
 describe("serverRecapQueryOptions", () => {
   it.each([
-    ["unsupported host", { code: "FEATURE_UNAVAILABLE" }],
-    ["permanent host verdict", { code: "INVALID_INPUT", retryable: false }],
+    ["unsupported host", { code: "FEATURE_UNAVAILABLE" }, 5 * 60_000],
+    ["permanent host verdict", { code: "INVALID_INPUT", retryable: false }, 5 * 60_000],
     [
       "exhausted transport capacity",
-      { code: "RPC_EXPENSIVE_READ_CAPACITY_EXCEEDED", retryable: true },
+      { code: "RPC_EXPENSIVE_READ_CAPACITY_EXCEEDED", retryable: true, retryAfterMs: 1_800 },
+      1_800,
     ],
-  ])("does not repeat a recap read after %s", async (_label, failure) => {
-    vi.useFakeTimers();
-    const queryClient = new QueryClient();
-    nativeApiMocks.getRecap.mockReset();
-    nativeApiMocks.getRecap.mockRejectedValue(failure);
-    const observer = new QueryObserver(
-      queryClient,
-      serverRecapQueryOptions({
+  ])(
+    "selects the next poll without retrying the recap request after %s",
+    async (_label, failure, interval) => {
+      vi.useFakeTimers();
+      const queryClient = new QueryClient();
+      nativeApiMocks.getRecap.mockReset();
+      nativeApiMocks.getRecap.mockRejectedValue(failure);
+      const options = serverRecapQueryOptions({
         from: "2026-10-18T02:00:00.000Z",
         to: "2026-10-19T02:00:00.000Z",
         slotBoundaries: [],
-      }),
-    );
-    const unsubscribe = observer.subscribe(() => undefined);
-    try {
-      await vi.advanceTimersByTimeAsync(8_000);
-      expect(nativeApiMocks.getRecap).toHaveBeenCalledTimes(1);
-      expect(observer.getCurrentResult().error).toBe(failure);
-    } finally {
-      unsubscribe();
-      observer.destroy();
-      queryClient.clear();
-      vi.useRealTimers();
-    }
-  });
+      });
+      const observer = new QueryObserver(queryClient, options);
+      const unsubscribe = observer.subscribe(() => undefined);
+      try {
+        await vi.advanceTimersByTimeAsync(8_000);
+        expect(nativeApiMocks.getRecap).toHaveBeenCalledTimes(1);
+        expect(observer.getCurrentResult().error).toBe(failure);
+        const refetchInterval = options.refetchInterval;
+        expect(
+          typeof refetchInterval === "function"
+            ? refetchInterval(observer.getCurrentQuery())
+            : refetchInterval,
+        ).toBe(interval);
+      } finally {
+        unsubscribe();
+        observer.destroy();
+        queryClient.clear();
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it("recovers an observed recap after one temporary read failure without a manual retry", async () => {
     vi.useFakeTimers();

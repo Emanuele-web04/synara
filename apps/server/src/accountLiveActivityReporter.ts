@@ -1,6 +1,7 @@
 import { Effect, Schema } from "effect";
 import type * as SqlClient from "effect/unstable/sql/SqlClient";
 import { LiveActivityHostSnapshot } from "@synara/contracts";
+import { accountTransportUrl } from "@synara/shared/account";
 import {
   accountApiIssuer,
   accountStateDirectory,
@@ -188,6 +189,7 @@ function reportFingerprint(snapshot: LiveActivityHostSnapshot): string {
  * APNs credentials never reach this process. */
 export function createAccountLiveActivityReporter(options: {
   baseDir: string;
+  stateDir?: string;
   devUrl?: URL;
   hostIdentityPath: string;
   sql: SqlClient.SqlClient;
@@ -215,7 +217,7 @@ export function createAccountLiveActivityReporter(options: {
       ? CONNECTED_POLL_MS
       : DISCONNECTED_POLL_MS;
   async function sync() {
-    if (!accountLiveActivityEnabled()) return 60000;
+    if (!accountLiveActivityEnabled(options.stateDir)) return 60000;
     const account = await readAccountFile(accountStateDirectory(options.baseDir, options.devUrl));
     if (!account?.hostId || account.hostKeyGeneration === undefined) return 60000;
     const identity = await readHostIdentity(options.hostIdentityPath);
@@ -239,7 +241,8 @@ export function createAccountLiveActivityReporter(options: {
       keyGeneration: account.hostKeyGeneration,
       apiIssuer: accountApiIssuer(account.accountUrl),
     });
-    const url = `${accountApiIssuer(account.accountUrl)}/hosts/${encodeURIComponent(account.hostId)}/live-activities`;
+    // The issuer string doubles as the API base; requests use the configured address.
+    const url = `${accountApiIssuer(accountTransportUrl(account.accountUrl))}/hosts/${encodeURIComponent(account.hostId)}/live-activities`;
     const headers = { authorization: `HostProof ${proof}`, "content-type": "application/json" };
     const response = await accountFetch(url, {
       headers,

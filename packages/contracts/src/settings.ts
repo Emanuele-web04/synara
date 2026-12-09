@@ -13,6 +13,10 @@ export const DEFAULT_CODEX_ACCOUNT_ID = "default";
 // How long an idle side chat stays usable before the server expires it.
 export const SidechatExpiry = Schema.Literals(["1h", "24h", "never"]);
 export type SidechatExpiry = typeof SidechatExpiry.Type;
+export const THREAD_TITLE_MAX_WORDS_OPTIONS = [3, 4, 5, 6, 7, 8] as const;
+export const ThreadTitleMaxWords = Schema.Literals(THREAD_TITLE_MAX_WORDS_OPTIONS);
+export type ThreadTitleMaxWords = typeof ThreadTitleMaxWords.Type;
+export const DEFAULT_THREAD_TITLE_MAX_WORDS: ThreadTitleMaxWords = 6;
 
 export const SourceControlWritingStyle = Schema.Literals(["repository", "conventional", "custom"]);
 export type SourceControlWritingStyle = typeof SourceControlWritingStyle.Type;
@@ -70,6 +74,20 @@ export const ClaudeServerProviderSettings = Schema.Struct({
   confirmColdCacheResume: Schema.Boolean.pipe(Schema.withDecodingDefault(() => true)),
 });
 export type ClaudeServerProviderSettings = typeof ClaudeServerProviderSettings.Type;
+
+export const TURN_IDLE_TIMEOUT_CHOICES = [
+  "default",
+  "5",
+  "10",
+  "15",
+  "20",
+  "30",
+  "60",
+  "120",
+  "off",
+] as const;
+export const TurnIdleTimeout = Schema.Literals(TURN_IDLE_TIMEOUT_CHOICES);
+export type TurnIdleTimeout = typeof TurnIdleTimeout.Type;
 
 export const AntigravityServerProviderSettings = Schema.Struct({
   ...ProviderSettingsBase,
@@ -164,13 +182,20 @@ export const ServerSettings = Schema.Struct({
   enableAssistantStreaming: Schema.Boolean.pipe(Schema.withDecodingDefault(() => true)),
   enableProviderUpdateChecks: Schema.Boolean.pipe(Schema.withDecodingDefault(() => true)),
   keepAwakeMode: KeepAwakeMode.pipe(Schema.withDecodingDefault(() => DEFAULT_KEEP_AWAKE_MODE)),
+  turnIdleTimeout: TurnIdleTimeout.pipe(Schema.withDecodingDefault(() => "default" as const)),
   lowerProviderProcessPriority: Schema.Boolean.pipe(Schema.withDecodingDefault(() => true)),
   defaultThreadEnvMode: ThreadEnvironmentMode.pipe(Schema.withDecodingDefault(() => "local")),
   addProjectBaseDirectory: StringSetting.pipe(Schema.withDecodingDefault(() => "")),
   // The GitHub inbox reads one repository per project (the preferred remote). When true it also
   // reads the project's other GitHub remotes, such as the upstream of a fork.
   githubInboxIncludeUpstreams: Schema.Boolean.pipe(Schema.withDecodingDefault(() => false)),
+  // Inbox chat recaps (Beta): a short AI recap of each chat when its turn ends, written with the
+  // text-generation model above. Inert where the feature is off (Stable).
+  inboxChatRecapsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(() => true)),
   sidechatExpiry: SidechatExpiry.pipe(Schema.withDecodingDefault(() => "1h")),
+  threadTitleMaxWords: ThreadTitleMaxWords.pipe(
+    Schema.withDecodingDefault(() => DEFAULT_THREAD_TITLE_MAX_WORDS),
+  ),
   sourceControlWritingStyle: SourceControlWritingStyle.pipe(
     Schema.withDecodingDefault(() => "repository"),
   ),
@@ -235,11 +260,14 @@ export const ServerSettingsPatch = Schema.Struct({
   enableAssistantStreaming: Schema.optionalKey(Schema.Boolean),
   enableProviderUpdateChecks: Schema.optionalKey(Schema.Boolean),
   keepAwakeMode: Schema.optionalKey(KeepAwakeMode),
+  turnIdleTimeout: Schema.optionalKey(TurnIdleTimeout),
   lowerProviderProcessPriority: Schema.optionalKey(Schema.Boolean),
   defaultThreadEnvMode: Schema.optionalKey(ThreadEnvironmentMode),
   addProjectBaseDirectory: Schema.optionalKey(StringSetting),
   githubInboxIncludeUpstreams: Schema.optionalKey(Schema.Boolean),
+  inboxChatRecapsEnabled: Schema.optionalKey(Schema.Boolean),
   sidechatExpiry: Schema.optionalKey(SidechatExpiry),
+  threadTitleMaxWords: Schema.optionalKey(ThreadTitleMaxWords),
   sourceControlWritingStyle: Schema.optionalKey(SourceControlWritingStyle),
   sourceControlCustomInstructions: Schema.optionalKey(SourceControlCustomInstructions),
   gitAttributionEnabled: Schema.optionalKey(Schema.Boolean),

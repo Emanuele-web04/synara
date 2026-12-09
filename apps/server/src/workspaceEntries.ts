@@ -7,6 +7,8 @@ import { runProcess } from "./processRunner";
 import {
   FilesystemBrowseInput,
   FilesystemBrowseResult,
+  FilesystemCreateFolderInput,
+  FILESYSTEM_PATH_MAX_LENGTH,
   ProjectDiscoverScriptsInput,
   ProjectDiscoverScriptsResult,
   ProjectDirectoryEntry,
@@ -20,6 +22,8 @@ import {
   ProjectPrewarmSearchIndexResult,
   ProjectResolveWorkspaceFileReferencesInput,
   ProjectResolveWorkspaceFileReferencesResult,
+  ProjectResolveEntryInput,
+  ProjectResolveEntryResult,
   ProjectSearchContentInput,
   ProjectSearchContentResult,
   ProjectSearchEntriesInput,
@@ -35,6 +39,7 @@ import {
   isWindowsAbsolutePath,
   isWorkspaceRelativePathSafe,
 } from "@synara/shared/path";
+import { normalizeProjectDirectoryName } from "@synara/shared/projectDirectoryName";
 import { normalizeWorkspaceEntrySearchQuery } from "@synara/shared/searchQuery";
 import { resolveRealPathWithinRoot } from "./workspace/realPathContainment";
 
@@ -857,15 +862,30 @@ function resolveBrowseTarget(input: FilesystemBrowseInput): string {
     throw new Error("Windows-style paths are only supported on Windows.");
   }
 
-  if (!isExplicitRelativePath(input.partialPath)) {
-    return path.resolve(expandHomePath(input.partialPath));
-  }
-
-  if (!input.cwd) {
+  if (!input.cwd && isExplicitRelativePath(input.partialPath)) {
     throw new Error("Relative filesystem browse paths require a current project.");
   }
 
-  return path.resolve(expandHomePath(input.cwd), input.partialPath);
+  return path.resolve(
+    input.cwd ? expandHomePath(input.cwd) : "",
+    expandHomePath(input.partialPath),
+  );
+}
+
+/** Picker mutation: one new child of an existing absolute parent, never mkdir -p. */
+export async function createWorkspaceFolder({
+  parentPath,
+  name,
+}: FilesystemCreateFolderInput): Promise<string> {
+  if (!path.isAbsolute(parentPath) || normalizeProjectDirectoryName(name) !== name) {
+    throw new Error("Choose an absolute parent folder and a valid folder name.");
+  }
+  const fullPath = path.join(parentPath, name);
+  if (fullPath.length + 1 > FILESYSTEM_PATH_MAX_LENGTH) {
+    throw new Error("The folder path is too long to browse.");
+  }
+  await fs.mkdir(fullPath);
+  return fullPath;
 }
 
 export async function browseWorkspaceEntries(
@@ -1189,6 +1209,45 @@ export async function resolveWorkspaceFileBySuffix(input: {
     relativePaths: [input.relativePath],
   });
   return result.relativePaths[0] ?? null;
+}
+
+// Stat-only probe used before the dock opens a file tab. Absolute references
+// are probed directly (the preview grant already stats them); relative ones
+// stay contained by the workspace root returning "missing" when they escape.
+export async function resolveWorkspaceEntry(
+  input: ProjectResolveEntryInput,
+): Promise<ProjectResolveEntryResult> {
+  const requestedPath = input.path.trim();
+  if (requestedPath.length === 0) {
+    return { kind: "missing" };
+  }
+
+  let absolutePath: string;
+  if (path.isAbsolute(requestedPath) || isWindowsAbsolutePath(requestedPath)) {
+    absolutePath = requestedPath;
+  } else {
+    if (!input.cwd) {
+      throw new Error("A workspace is required to resolve a relative entry.");
+    }
+    const workspaceRoot = path.resolve(input.cwd);
+    try {
+      const target = resolveDirectoryWithinRoot(workspaceRoot, requestedPath);
+      const realTarget = await resolveRealPathWithinRoot(workspaceRoot, target);
+      if (realTarget === null) return { kind: "missing" };
+      absolutePath = realTarget;
+    } catch {
+      return { kind: "missing" };
+    }
+  }
+
+  const stat = await fs.stat(absolutePath).catch(() => null);
+  if (!stat) {
+    return { kind: "missing" };
+  }
+  if (stat.isDirectory()) {
+    return { kind: "directory" };
+  }
+  return stat.isFile() ? { kind: "file" } : { kind: "missing" };
 }
 
 export async function discoverProjectScripts(

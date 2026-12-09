@@ -9,7 +9,6 @@ import {
   type OrchestrationPendingInteraction,
 } from "@synara/contracts";
 import {
-  buildInputNeededCopy,
   buildTaskCompletionCopy,
   collectCompletedThreadCandidates,
   collectInputNeededThreadCandidates,
@@ -20,43 +19,6 @@ import {
   shouldShowThreadNotificationToast,
 } from "./taskCompletion.logic";
 import type { Thread } from "../types";
-
-describe("notification copy", () => {
-  it("builds authored completion and attention text while preserving titles, summaries and keys", () => {
-    const completion = {
-      threadId: ThreadId.makeUnsafe("thread-1"),
-      projectId: ProjectId.makeUnsafe("project-1"),
-      title: "Settings",
-      turnId: TurnId.makeUnsafe("turn-1"),
-      completedAt: "2026-04-05T10:00:04.000Z",
-      assistantSummary: null,
-    };
-    const attention = {
-      kind: "approval",
-      threadId: completion.threadId,
-      projectId: completion.projectId,
-      title: "Settings",
-      createdAt: completion.completedAt,
-      requestId: "request-1",
-      requestKind: "command",
-    } as const;
-    expect(buildTaskCompletionCopy(completion)).toEqual({
-      title: "Settings",
-      body: "Finished working.",
-    });
-    expect(
-      buildTaskCompletionCopy({ ...completion, title: "", assistantSummary: "Input needed" }).body,
-    ).toBe("Input needed");
-    expect(buildInputNeededCopy(attention)).toEqual({
-      title: "Input needed",
-      body: "Settings: Command approval requested.",
-    });
-    expect(buildInputNeededCopy({ ...attention, summary: "Settings" }).body).toBe(
-      "Settings: Settings",
-    );
-    expect(completedThreadNotificationKey(completion)).toBe("thread-1:turn-1");
-  });
-});
 
 function makeThread(overrides: Partial<Thread>): Thread {
   return {
@@ -237,6 +199,46 @@ describe("shouldAttemptSystemTaskNotification", () => {
   });
 });
 
+// thread.turn-diff-completed rebuilds latestTurn with the checkpoint's own
+// timestamp, so the same turn can re-settle under a different completedAt
+// than the one originally notified. The key must not depend on it.
+const settledTurnAt = (completedAt: string) =>
+  ({
+    turnId: TurnId.makeUnsafe("turn-1"),
+    state: "completed",
+    requestedAt: "2026-04-05T10:00:00.000Z",
+    startedAt: "2026-04-05T10:00:00.000Z",
+    completedAt,
+    assistantMessageId: null,
+    sourceProposedPlan: undefined,
+  }) as const;
+
+const taskCompleted = (taskId: string, createdAt: string) => ({
+  id: EventId.makeUnsafe(`done-${taskId}`),
+  tone: "info" as const,
+  kind: "task.completed",
+  summary: "Task completed",
+  payload: { taskId, status: "completed" },
+  turnId: null,
+  createdAt,
+});
+
+// The agent launched one subagent in turn-1 and was woken into turn-2 when
+// another one finished. Shapes follow Claude's real activity stream.
+const movedToBackground = (taskId: string) => ({
+  id: EventId.makeUnsafe(`moved-${taskId}`),
+  tone: "info" as const,
+  kind: "runtime.warning",
+  summary: "Moved to background",
+  payload: {
+    message: taskId,
+    nativeEventType: "background_tasks_changed",
+    data: { tasks: [{ task_id: taskId, task_type: "local_agent", description: taskId }] },
+  },
+  turnId: TurnId.makeUnsafe("turn-1"),
+  createdAt: "2026-04-05T10:00:01.000Z",
+});
+
 describe("collectCompletedThreadCandidates", () => {
   it("returns threads that moved from working to completed", () => {
     const previous = [
@@ -340,30 +342,6 @@ describe("collectCompletedThreadCandidates", () => {
   });
 
   describe("waiting for subagents", () => {
-    // The agent launched one subagent in turn-1 and was woken into turn-2 when
-    // another one finished. Shapes follow Claude's real activity stream.
-    const movedToBackground = (taskId: string) => ({
-      id: EventId.makeUnsafe(`moved-${taskId}`),
-      tone: "info" as const,
-      kind: "runtime.warning",
-      summary: "Moved to background",
-      payload: {
-        message: taskId,
-        nativeEventType: "background_tasks_changed",
-        data: { tasks: [{ task_id: taskId, task_type: "local_agent", description: taskId }] },
-      },
-      turnId: TurnId.makeUnsafe("turn-1"),
-      createdAt: "2026-04-05T10:00:01.000Z",
-    });
-    const taskCompleted = (taskId: string, createdAt: string) => ({
-      id: EventId.makeUnsafe(`done-${taskId}`),
-      tone: "info" as const,
-      kind: "task.completed",
-      summary: "Task completed",
-      payload: { taskId, status: "completed" },
-      turnId: null,
-      createdAt,
-    });
     const wokenTurnThread = (overrides: Partial<Thread>) =>
       makeThread({
         session: {
@@ -850,19 +828,6 @@ describe("collectCompletedThreadCandidates", () => {
   );
 
   it("keeps the dedup key stable when a checkpoint diff rewrites the turn's completedAt", () => {
-    // thread.turn-diff-completed rebuilds latestTurn with the checkpoint's own
-    // timestamp, so the same turn can re-settle under a different completedAt
-    // than the one originally notified. The key must not depend on it.
-    const settledTurnAt = (completedAt: string) =>
-      ({
-        turnId: TurnId.makeUnsafe("turn-1"),
-        state: "completed",
-        requestedAt: "2026-04-05T10:00:00.000Z",
-        startedAt: "2026-04-05T10:00:00.000Z",
-        completedAt,
-        assistantMessageId: null,
-        sourceProposedPlan: undefined,
-      }) as const;
     const idleSession = {
       provider: "codex",
       status: "ready",

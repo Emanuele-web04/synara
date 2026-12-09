@@ -81,7 +81,7 @@ export const makeServerEnvironment = Effect.fn(function* () {
 
   const environmentId = EnvironmentId.makeUnsafe(environmentIdRaw);
   const machineId = yield* Effect.promise(() => readMachineId());
-  const remoteUnavailableReason = remoteConnectionsUnavailableReason();
+  const remoteUnavailableReason = remoteConnectionsUnavailableReason(serverConfig.stateDir);
   const flavor = desktopFlavorFromBundleId(process.env.SYNARA_DESKTOP_BUNDLE_ID);
   const descriptor: ExecutionEnvironmentDescriptor = {
     channel: flavor === "production" ? "stable" : flavor === "canary" ? flavor : "dev",

@@ -20,4 +20,5 @@ export const BUILT_IN_COMPOSER_SLASH_COMMANDS = [
   "rename",
   "feedback",
   "automation",
+  "design",
 ] as const;

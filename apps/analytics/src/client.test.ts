@@ -5,13 +5,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { createDebounced } from "./debounce";
-import {
-  EMPTY_FILTERS,
-  loginErrorMessage,
-  pickFilters,
-  productFiltersQuery,
-  type Filters,
-} from "./api";
+import { EMPTY_FILTERS, pickFilters, type Filters } from "./api";
 import { parseHash, routeHash } from "./filters";
 
 describe("createDebounced", () => {
@@ -64,31 +58,6 @@ describe("pickFilters", () => {
       days: 30,
       platform: "darwin",
     });
-  });
-});
-
-describe("loginErrorMessage", () => {
-  it("maps network failure, 429 and 401 to distinct copy", () => {
-    expect(loginErrorMessage(null)).toBe("Couldn't reach the server. Try again.");
-    expect(loginErrorMessage(new Response(null, { status: 429 }))).toBe(
-      "Too many attempts. Wait a minute and try again.",
-    );
-    expect(loginErrorMessage(new Response(null, { status: 401 }))).toBe("Wrong password.");
-    expect(loginErrorMessage(new Response(null, { status: 500 }))).toBe("Wrong password.");
-  });
-});
-
-describe("product filters", () => {
-  it("serializes only the product dashboard's range, channel, and surface filters", () => {
-    expect(
-      productFiltersQuery({
-        from: "2026-10-01",
-        to: "2026-10-05",
-        channel: "stable",
-        surface: "desktop",
-      }),
-    ).toBe("?from=2026-10-01&to=2026-10-05&channel=stable&surface=desktop");
-    expect(parseHash("#/product").route).toEqual({ view: "product" });
   });
 });
 

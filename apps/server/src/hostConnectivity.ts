@@ -73,7 +73,7 @@ export interface HostConnectivityOptions {
 export async function startHostConnectivity(
   options: HostConnectivityOptions,
 ): Promise<() => Promise<void>> {
-  requireRemoteConnections();
+  requireRemoteConnections(options.config.stateDir);
   const credentials = await readAccountFile(
     accountStateDirectory(options.config.baseDir, options.config.devUrl),
   );

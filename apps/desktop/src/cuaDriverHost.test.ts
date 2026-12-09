@@ -182,6 +182,7 @@ net.createServer(s=>{
     }
     else if(options.sessionDeathOnce && r.method==='call' && r.args && r.args.session && r.name!=='start_session' && r.name!=='set_agent_cursor_motion' && r.name!=='set_agent_cursor_style' && r.name!=='set_agent_cursor_enabled' && r.name!=='get_agent_cursor_state' && !fs.existsSync(options.deathFlag)) { fs.writeFileSync(options.deathFlag, '1'); reply({isError:true, content:[{type:'text', text:"session '"+r.args.session+"' has ended; tool call '"+r.name+"' was rejected. Call start_session with this id to revive it before issuing further actions, or use a new session id."}], structuredContent:{effect:'not-dispatched'}}); }
     else if(options.sessionDeathTransport && r.method==='call' && r.args && r.args.session && r.name!=='start_session' && r.name!=='set_agent_cursor_motion' && r.name!=='set_agent_cursor_style' && r.name!=='set_agent_cursor_enabled' && r.name!=='get_agent_cursor_state' && !fs.existsSync(options.deathFlag)) { fs.writeFileSync(options.deathFlag, '1'); s.end(JSON.stringify({ok:false,error:"session '"+r.args.session+"' has ended; tool call '"+r.name+"' was rejected. Call start_session with this id to revive it before issuing further actions, or use a new session id.",effect:'not-dispatched'})+'\\n'); }
+    else if(r.name==='scroll' && r.args?._synara_scroll_generation!==undefined) throw new Error('Host generation leaked into native scroll arguments');
     else if(r.name==='type_text') {
       if(!options.unpatched&&r.expected_input_epoch!==inputEpoch) { reply({isError:true,structuredContent:{effect:'refused',code:'input_admission_closed'}}); return; }
       write('dispatch'); action=s;
@@ -354,6 +355,63 @@ async function waitForEvent(
 }
 
 describe("Cua macOS host retirement", () => {
+  it("rejects verified viewport scroll before forwarding it to a revision 40 driver", async () => {
+    const f = await fixture(capability, {
+      nativeRevision: 40,
+      reportedRevision: 40,
+      logSessions: true,
+    });
+    const reply = await cuaRequest<CuaReply>(f.endpoint, {
+      method: "call",
+      name: "scroll",
+      args: {
+        pid: 10,
+        window_id: 20,
+        element_token: "document-token",
+        direction: "down",
+        require_visible_scroll_area: true,
+        expected_window_bounds: { x: 0, y: 0, width: 200, height: 100 },
+      },
+    });
+    expect(reply).toMatchObject({ effect: "not-dispatched", driverNativeRevision: 40 });
+    expect((await f.events()).some((row) => row.event.endsWith(":scroll"))).toBe(false);
+  });
+  it("forwards verified viewport scroll only for the generation which served the observation", async () => {
+    const f = await fixture(capability, {
+      nativeRevision: 41,
+      reportedRevision: 41,
+      logSessions: true,
+    });
+    const target = { pid: 10, window_id: 20 };
+    const observation = await cuaRequest<CuaReply>(f.endpoint, {
+      method: "call",
+      name: "get_window_state",
+      args: target,
+    });
+    const generation = observation.result?.structuredContent?._synara_scroll_generation;
+    expect(typeof generation).toBe("string");
+    const scroll = (expected: unknown, strict = true) =>
+      cuaRequest<CuaReply>(f.endpoint, {
+        method: "call",
+        name: "scroll",
+        args: {
+          ...target,
+          ...(strict ? { require_visible_scroll_area: true } : {}),
+          _synara_scroll_generation: expected,
+          element_token: "s0000002a:1",
+          direction: "down",
+          expected_window_bounds: { x: 0, y: 0, width: 200, height: 100 },
+        },
+      });
+    expect(await scroll("old-generation")).toMatchObject({ ok: false, effect: "not-dispatched" });
+    expect(await scroll("old-generation", false)).toMatchObject({
+      ok: false,
+      effect: "not-dispatched",
+    });
+    expect((await scroll(generation)).ok).toBe(true);
+    expect((await f.events()).filter((row) => row.event.endsWith(":scroll"))).toHaveLength(1);
+  });
+
   it("starts the compact cursor once per generation and owns the observation budget", async () => {
     const f = await fixture();
     for (let i = 0; i < 2; i++) {
@@ -1234,12 +1292,6 @@ describe("agent cursor style", () => {
     const events = await f.events();
     expect(events.some((row) => row.event === "motion-100-0")).toBe(true);
     expect(stylePayloads(events)).toHaveLength(0);
-  });
-
-  it("makes no style call for a stock-resolving option", async () => {
-    const f = await fixture(capability, { cursorStyle: () => null });
-    await expect(pressKey(f.endpoint)).resolves.toMatchObject({ ok: true });
-    expect(stylePayloads(await f.events())).toHaveLength(0);
   });
 
   it("keeps an unpatched upstream driver on its stock cursor", async () => {

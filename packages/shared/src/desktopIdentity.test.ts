@@ -135,14 +135,14 @@ describe("desktopIdentity", () => {
     expect(resolveSynaraDesktopFlavor({ isDevelopment: true, requestedFlavor: "CUA" })).toBe("cua");
   });
 
-  it("treats the retired Beta flavor request like any unknown flavor", () => {
-    expect(resolveSynaraDesktopFlavor({ isDevelopment: false, requestedFlavor: "beta" })).toBe(
-      "production",
-    );
-    expect(resolveSynaraDesktopFlavor({ isDevelopment: true, requestedFlavor: " beta " })).toBe(
-      "development",
-    );
-  });
+  it.each([false, true])(
+    "rejects a retired Beta source launch (development: %s)",
+    (isDevelopment) => {
+      expect(() =>
+        resolveSynaraDesktopFlavor({ isDevelopment, requestedFlavor: " beta " }),
+      ).toThrow("Synara Beta has been retired");
+    },
+  );
 
   it("isolates development and Canary homes from packaged Stable", () => {
     expect(synaraDesktopIdentity("development").defaultHomeDirectoryName).toBe(".synara-dev");

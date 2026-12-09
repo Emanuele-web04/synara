@@ -4,13 +4,14 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 
-import { FilesystemBrowseResult } from "@synara/contracts";
+import { FilesystemBrowseInput, FilesystemBrowseResult } from "@synara/contracts";
 import { Schema } from "effect";
 import { afterEach, assert, describe, expect, it, vi } from "vitest";
 
 import * as ProcessRunner from "./processRunner";
 import {
   browseWorkspaceEntries,
+  createWorkspaceFolder,
   clearWorkspaceIndexCache,
   discoverProjectScripts,
   listWorkspaceDirectories,
@@ -18,6 +19,7 @@ import {
   searchWorkspaceContent,
   searchWorkspaceEntries,
   resolveWorkspaceFileReferences,
+  resolveWorkspaceEntry,
 } from "./workspaceEntries";
 
 const tempDirs: string[] = [];
@@ -482,6 +484,40 @@ describe("browseWorkspaceEntries", () => {
     }
   });
 
+  it("creates only one new child of an existing parent and never replaces an existing folder", async () => {
+    const root = makeTempDir("synara-picker-mkdir-");
+    const fullPath = await createWorkspaceFolder({ parentPath: root, name: "New project" });
+    const { entries } = await browseWorkspaceEntries({ partialPath: root + "/" });
+    expect(entries).toEqual([{ name: "New project", fullPath }]);
+    await expect(
+      createWorkspaceFolder({ parentPath: root, name: "New project" }),
+    ).rejects.toMatchObject({ code: "EEXIST" });
+    await expect(
+      createWorkspaceFolder({ parentPath: path.join(root, "absent"), name: "child" }),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+    for (const name of ["../escape", "child/escape", "child\\\\escape"]) {
+      await expect(createWorkspaceFolder({ parentPath: root, name })).rejects.toThrow(
+        "valid folder name",
+      );
+    }
+  });
+
+  it("resolves bare and explicit relative browse paths against cwd", async () => {
+    const root = makeTempDir("synara-relative-browse-");
+    const child = path.join(root, "child");
+    fs.mkdirSync(child);
+    for (const partialPath of ["chi", "./chi"]) {
+      await expect(browseWorkspaceEntries({ partialPath, cwd: root })).resolves.toEqual({
+        parentPath: root,
+        entries: [{ name: "child", fullPath: child }],
+      });
+    }
+    await expect(browseWorkspaceEntries({ partialPath: "child/", cwd: root })).resolves.toEqual({
+      parentPath: child,
+      entries: [],
+    });
+  });
+
   it("keeps folder names with surrounding whitespace encodable over RPC", async () => {
     const root = makeTempDir("synara-filesystem-browse-");
     fs.mkdirSync(path.join(root, "Photos ", "2026"), { recursive: true });
@@ -498,7 +534,12 @@ describe("browseWorkspaceEntries", () => {
       ],
     });
 
-    const nested = await browseWorkspaceEntries({ partialPath: `${path.join(root, "Photos ")}/` });
+    const nested = await browseWorkspaceEntries(
+      Schema.decodeUnknownSync(FilesystemBrowseInput)({
+        cwd: path.join(root, "Photos "),
+        partialPath: "./",
+      }),
+    );
     expect(encode(nested)).toEqual({
       parentPath: path.join(root, "Photos "),
       entries: [{ name: "2026", fullPath: path.join(root, "Photos ", "2026") }],
@@ -566,6 +607,63 @@ describe("listWorkspaceDirectories", () => {
       relativePath: "docs-alias",
     });
     expect(contained.entries.map((entry) => entry.name)).toEqual(["guide.md"]);
+  });
+});
+
+describe("resolveWorkspaceEntry", () => {
+  afterEach(() => {
+    for (const dir of tempDirs.splice(0, tempDirs.length)) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("classifies relative files, directories and missing paths", async () => {
+    const cwd = makeTempDir("synara-workspace-resolve-entry-");
+    writeFile(cwd, "src/app.ts", "export {};");
+    fs.mkdirSync(path.join(cwd, "docs"), { recursive: true });
+
+    expect(await resolveWorkspaceEntry({ cwd, path: "src/app.ts" })).toEqual({ kind: "file" });
+    expect(await resolveWorkspaceEntry({ cwd, path: "docs" })).toEqual({ kind: "directory" });
+    expect(await resolveWorkspaceEntry({ cwd, path: "missing" })).toEqual({ kind: "missing" });
+  });
+
+  it("classifies absolute paths and keeps relative escapes missing", async () => {
+    const cwd = makeTempDir("synara-workspace-resolve-entry-");
+    const outside = makeTempDir("synara-workspace-resolve-entry-outside-");
+    fs.mkdirSync(path.join(outside, "folder"), { recursive: true });
+    writeFile(outside, "note.txt", "outside");
+
+    expect(await resolveWorkspaceEntry({ path: path.join(outside, "note.txt") })).toEqual({
+      kind: "file",
+    });
+    expect(await resolveWorkspaceEntry({ path: path.join(outside, "folder") })).toEqual({
+      kind: "directory",
+    });
+    expect(await resolveWorkspaceEntry({ cwd, path: "../" })).toEqual({ kind: "missing" });
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "resolves only directory aliases inside the workspace",
+    async () => {
+      const cwd = makeTempDir("synara-workspace-resolve-entry-");
+      const outside = makeTempDir("synara-workspace-resolve-entry-outside-");
+      fs.mkdirSync(path.join(cwd, "docs"));
+      fs.symlinkSync(path.join(cwd, "docs"), path.join(cwd, "docs-alias"));
+      fs.symlinkSync(outside, path.join(cwd, "external-alias"));
+
+      expect(await resolveWorkspaceEntry({ cwd, path: "docs-alias" })).toEqual({
+        kind: "directory",
+      });
+      expect(await resolveWorkspaceEntry({ cwd, path: "external-alias" })).toEqual({
+        kind: "missing",
+      });
+    },
+  );
+
+  it("requires a workspace for relative paths", async () => {
+    await expect(resolveWorkspaceEntry({ path: "docs" })).rejects.toThrow(
+      "A workspace is required to resolve a relative entry.",
+    );
   });
 });
 

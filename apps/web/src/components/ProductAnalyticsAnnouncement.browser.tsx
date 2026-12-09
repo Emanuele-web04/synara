@@ -62,12 +62,7 @@ describe("ProductAnalyticsAnnouncement", () => {
       isOpen: false,
       startupGateSettled: true,
     });
-    useAnnouncementSheetSlotStore.setState({
-      owner: null,
-      handedOff: false,
-      startupSettled: true,
-      pending: [],
-    });
+    useAnnouncementSheetSlotStore.setState(useAnnouncementSheetSlotStore.getInitialState(), true);
   });
   afterEach(async () => {
     await cleanup();

@@ -1468,7 +1468,7 @@ describe("MessagesTimeline", () => {
     expect(failedArgsMarkup).toContain("Invalid params");
   });
 
-  it("keeps Synara tool calls and adds a thread creation recap at the end of the turn", async () => {
+  it("keeps Synara tool calls and shows the created threads while the turn runs, after it stops and at its end", async () => {
     const { MessagesTimeline } = await import("./MessagesTimeline");
     const assistantMessageId = MessageId.makeUnsafe("message-synara-recap");
     const workEntries = [
@@ -1537,9 +1537,16 @@ describe("MessagesTimeline", () => {
       />,
     );
     // Mid-turn the finished call waits in the working row's claim until text
-    // settles it; the recap card is reserved for the end of the turn.
+    // settles it; the created threads already show, live, under it.
     expect(liveMarkup).toContain('data-working-state="thinking"');
-    expect(liveMarkup).not.toContain('data-synara-thread-creation-card="true"');
+    expect(liveMarkup).toContain('data-synara-thread-creation-card="true"');
+
+    // A turn stopped right after the call, with no answer, still shows them.
+    const stoppedMarkup = renderToStaticMarkup(
+      <MessagesTimeline {...baseProps} timelineEntries={[...workEntries]} />,
+    );
+    expect(stoppedMarkup).toContain('data-synara-thread-creation-card="true"');
+    expect(stoppedMarkup).toContain("Explain the repository with Terra");
 
     const markup = renderToStaticMarkup(
       <MessagesTimeline
@@ -1567,8 +1574,8 @@ describe("MessagesTimeline", () => {
     // turn header disclosure; the recap is an additional final artifact.
     expect(markup).toContain(TURN_HEADER_MARKER);
     expect(markup).toContain('data-synara-thread-creation-card="true"');
-    expect(markup).toContain("2 threads created");
-    expect(markup).toContain("2/2 requested threads created");
+    expect(markup.split('data-synara-thread-creation-card="true"')).toHaveLength(2);
+    expect(markup).toContain("2 threads");
     expect(markup).toContain("Explain the repository with Terra");
     expect(markup).toContain("Explain the repository with Claude");
     expect(markup).toContain("GPT-5.6 Terra");

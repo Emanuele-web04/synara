@@ -35,7 +35,13 @@ const CONTROL_METHODS = new Set<string>([
 ]);
 
 const EXPENSIVE_READ_METHODS = new Set<string>([
+  WS_METHODS.remoteThreadHandoff,
+  WS_METHODS.remoteThreadHandoffExport,
+  WS_METHODS.remoteThreadHandoffReceive,
+  WS_METHODS.remoteThreadHandoffWorkspace,
   ORCHESTRATION_WS_METHODS.listProjectImports,
+  ORCHESTRATION_WS_METHODS.listProjectImportThreads,
+  ORCHESTRATION_WS_METHODS.findProjectImportSessions,
   ORCHESTRATION_WS_METHODS.loadProjectImportHistory,
   ORCHESTRATION_WS_METHODS.getSnapshot,
   ORCHESTRATION_WS_METHODS.getThreadDetailSnapshot,

@@ -20,7 +20,7 @@ import {
 } from "~/hooks/useOpenThreadTabs";
 import { useOptimisticTabSelection } from "~/hooks/useOptimisticTabSelection";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { resolveShortcutCommand } from "~/keybindings";
+import { resolveShortcutCommand, threadTabJumpIndexFromCommand } from "~/keybindings";
 import { PlusSignIcon, TerminalIcon } from "~/lib/icons";
 import { isTerminalFocused } from "~/lib/terminalFocus";
 import { showThreadContextMenu } from "~/lib/threadContextMenu";
@@ -44,6 +44,7 @@ import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { DOCK_HEADER_ICON_BUTTON_CLASS } from "./chatHeaderControls";
 import { SurfaceContentTabs } from "./SurfaceContentTabs";
+import { useThreadDetailPrewarm } from "~/threadDetailPrewarm";
 import { useTranslation } from "~/i18n";
 
 const CLOSE_TABS_MENU_ID_PREFIX = "close-tabs:";
@@ -73,6 +74,7 @@ export function OpenThreadTabStrip(props: {
   const pruneThreadTabs = useOpenThreadTabsStore((state) => state.pruneThreadTabs);
   const moveThreadTab = useOpenThreadTabsStore((state) => state.moveThreadTab);
   const activateThreadTab = useActivateThreadTab();
+  const { prewarmThreadDetailForActivation } = useThreadDetailPrewarm();
   const { handleNewThread, projects } = useHandleNewThread();
   const readRouteThreadId = useReadRouteThreadId();
   const [enqueueClose] = useState(createOpenThreadTabCloseQueue);
@@ -90,11 +92,22 @@ export function OpenThreadTabStrip(props: {
 
   // Previous/next tab, wrapping at either end like a browser. Steps from the tab painted
   // as active, so a quick run of presses walks the strip before each thread renders.
+  // threadTab.jump.N selects the Nth tab in strip order; a number past the last tab
+  // leaves the key alone.
   const onKeyDown = useStableCallback((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.repeat) return;
     const command = resolveShortcutCommand(event, keybindings, {
       context: { terminalFocus: isTerminalFocused() },
     });
+    const jumpIndex = command ? threadTabJumpIndexFromCommand(command) : null;
+    if (jumpIndex !== null) {
+      const target = tabs[jumpIndex];
+      if (!target) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (target.threadId !== shownThreadId) selectTab(target.threadId);
+      return;
+    }
     if (command !== "threadTab.next" && command !== "threadTab.previous") return;
     event.preventDefault();
     event.stopPropagation();
@@ -113,10 +126,10 @@ export function OpenThreadTabStrip(props: {
   const closeTab = (threadId: ThreadId, projectId: ProjectId) => {
     cancelTabSelection();
     void enqueueClose(() => {
-      const openThreadIds = useOpenThreadTabsStore.getState().threadIds;
+      const openThreadIds = new Set(useOpenThreadTabsStore.getState().threadIds);
       return closeOpenThreadTab({
         // The tabs as clicked, minus any an earlier queued close has since dropped.
-        tabs: tabs.filter((tab) => openThreadIds.includes(tab.threadId)),
+        tabs: tabs.filter((tab) => openThreadIds.has(tab.threadId)),
         closedThreadId: threadId,
         activeThreadId: readRouteThreadId(),
         closeTab: closeThreadTab,
@@ -174,11 +187,11 @@ export function OpenThreadTabStrip(props: {
   const closeTabsInScope = (anchorThreadId: ThreadId, scope: OpenThreadTabCloseScope) => {
     cancelTabSelection();
     void enqueueClose(() => {
-      const openThreadIds = useOpenThreadTabsStore.getState().threadIds;
+      const openThreadIds = new Set(useOpenThreadTabsStore.getState().threadIds);
       return closeOpenThreadTabs({
         closedThreadIds: resolveOpenThreadTabsInCloseScope(
           // The tabs as right-clicked, minus any an earlier queued close has since dropped.
-          tabs.filter((tab) => openThreadIds.includes(tab.threadId)),
+          tabs.filter((tab) => openThreadIds.has(tab.threadId)),
           anchorThreadId,
           scope,
         ),
@@ -246,8 +259,16 @@ export function OpenThreadTabStrip(props: {
             ) : (
               <ProviderIcon provider={tab.provider} className="size-3.5" />
             ),
+          onPointerDown: () => {
+            if (!active) prewarmThreadDetailForActivation(tab.threadId);
+          },
           onSelect: () => {
-            if (!active) selectTab(tab.threadId);
+            if (!active) {
+              // Start warming immediately rather than waiting for the post-paint
+              // optimistic-selection frame before navigation kicks off subscribeThread.
+              prewarmThreadDetailForActivation(tab.threadId);
+              selectTab(tab.threadId);
+            }
           },
           onClose: () => closeTab(tab.threadId, tab.projectId),
           onTitleDoubleClick:

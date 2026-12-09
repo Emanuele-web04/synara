@@ -9,7 +9,7 @@ import { sameAppSnapShortcut } from "@synara/shared/appSnapShortcut";
 import { useState } from "react";
 
 import { type AppSettings, isGitTextGenerationSettingsDirty } from "~/appSettings";
-import { GROUPS_ON } from "~/betaFeatures";
+import { CHAT_RECAPS_ON, GROUPS_ON } from "~/betaFeatures";
 import { isProviderInstallSettingsDirty } from "~/components/settings/providers/providerInstallSettings";
 import {
   DEFAULT_DIFF_RENDER_MODE,
@@ -101,10 +101,14 @@ export function useSettingsRestoreDefaults({
     settings.emptyChatBackdropStyle !== defaults.emptyChatBackdropStyle
       ? ["Empty chat background"]
       : []),
+    ...(settings.emptyChatBackdropIntensity !== defaults.emptyChatBackdropIntensity
+      ? ["settings:emptyChatBackdropIntensity"]
+      : []),
     ...(settings.uiDensity !== defaults.uiDensity ? ["settings:changed_uiDensity"] : []),
     ...(settings.chatWidth !== defaults.chatWidth ? ["settings:chatWidth"] : []),
     ...(settings.desktopAppIcon !== defaults.desktopAppIcon ? ["settings:appIcon"] : []),
     ...(customTitleBar.preferenceDirty ? ["settings:customTitleBar"] : []),
+    ...(customTitleBar.roundedCornersDirty ? ["settings:roundedWindowCorners"] : []),
     ...(settings.chatFontSizePx !== defaults.chatFontSizePx
       ? ["settings:changed_baseFontSize"]
       : []),
@@ -140,6 +144,10 @@ export function useSettingsRestoreDefaults({
     ...(settings.composerEffortSlider !== defaults.composerEffortSlider
       ? ["settings:effortSlider"]
       : []),
+    ...(settings.composerEffortBars !== defaults.composerEffortBars ||
+    settings.composerEffortLabel !== defaults.composerEffortLabel
+      ? ["settings:effortDisplay"]
+      : []),
     ...(settings.showComposerSuggestions !== defaults.showComposerSuggestions
       ? ["settings:showSuggestions"]
       : []),
@@ -156,6 +164,9 @@ export function useSettingsRestoreDefaults({
       ? ["settings:followUpBehavior"]
       : []),
     ...(settings.sidechatExpiry !== defaults.sidechatExpiry ? ["settings:sideChatExpiry"] : []),
+    ...(settings.threadTitleMaxWords !== defaults.threadTitleMaxWords
+      ? ["settings:maxTitleWords"]
+      : []),
     ...(settings.voiceEnterBehavior !== defaults.voiceEnterBehavior
       ? ["settings:enterWhileDictating"]
       : []),
@@ -196,6 +207,9 @@ export function useSettingsRestoreDefaults({
       : []),
     ...(settings.githubInboxIncludeUpstreams !== defaults.githubInboxIncludeUpstreams
       ? ["settings:includeForkUpstreams"]
+      : []),
+    ...(CHAT_RECAPS_ON && settings.inboxChatRecapsEnabled !== defaults.inboxChatRecapsEnabled
+      ? ["settings:inboxChatRecaps"]
       : []),
     ...(settings.confirmThreadDelete !== defaults.confirmThreadDelete
       ? ["settings:changed_deleteConfirmation"]
@@ -244,11 +258,25 @@ export function useSettingsRestoreDefaults({
     );
     if (!confirmed) return;
 
+    let titleBarRestartRequired = false;
     if (customTitleBar.preferenceDirty) {
       const state = await customTitleBar.persist(defaults.useCustomTitleBar);
       if (state === null) return;
-      if (state.restartRequired) customTitleBar.showRestartToast();
+      titleBarRestartRequired = state.restartRequired;
     }
+    if (customTitleBar.roundedCornersDirty) {
+      const state = await customTitleBar.persistRoundedCorners(defaults.useRoundedWindowCorners);
+      if (state === null) {
+        // The title bar default may already be on disk; keep the setting in step with it.
+        if (customTitleBar.preferenceDirty) {
+          updateSettings({ useCustomTitleBar: defaults.useCustomTitleBar });
+        }
+        if (titleBarRestartRequired) customTitleBar.showRestartToast();
+        return;
+      }
+      titleBarRestartRequired = state.restartRequired;
+    }
+    if (titleBarRestartRequired) customTitleBar.showRestartToast();
 
     setTheme("system");
     resetAllThemes();

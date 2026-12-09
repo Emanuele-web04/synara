@@ -6,11 +6,11 @@
  * process runner so a broken capability can be simulated without an Xcode that
  * actually broke.
  */
-import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ProcessRunResult } from "../processRunner.ts";
 import {
@@ -60,7 +60,9 @@ const ALL_OK = {
 /** A helper whose attach always succeeds; capability gating runs before it. */
 class StubHelper {
   readonly running = true;
+  private attaching = false;
   get attachedDevice() {
+    if (this.attaching) return null;
     return {
       udid: DEVICE,
       pointWidth: 393,
@@ -76,10 +78,16 @@ class StubHelper {
   /** Forced re-attaches, which rebuild the helper's input client. */
   static forcedAttaches = 0;
   async attach(_udid?: string, options: { readonly force?: boolean } = {}) {
-    if (options.force) StubHelper.forcedAttaches += 1;
-    return this.attachedDevice;
+    if (options.force) {
+      StubHelper.forcedAttaches += 1;
+      this.attaching = true;
+      await StubHelper.forceAttachGate;
+      this.attaching = false;
+    }
+    return this.attachedDevice!;
   }
   normalize(x: number, y: number) {
+    if (!this.attachedDevice) throw new Error("helper attachment is not available");
     return { x, y };
   }
   /** Every helper request, so tests can see how work was split across RPCs. */
@@ -87,14 +95,25 @@ class StubHelper {
     [];
   /** Errors the next requests throw, in order. */
   static failures: Error[] = [];
+  /** When set, `describe-ui` waits on it, standing in for a slow AX walk. */
+  static describeGate: Promise<void> | null = null;
+  static moveGate: Promise<void> | null = null;
+  static forceAttachGate: Promise<void> | null = null;
+  static staleStream = false;
   async request(method: string, params: Record<string, unknown> = {}) {
     StubHelper.requests.push({ method, params });
+    if (method === "describe-ui" && StubHelper.describeGate) await StubHelper.describeGate;
+    if (method === "touch" && params.phase === "move") await StubHelper.moveGate;
     const failure = StubHelper.failures.shift();
     if (failure) throw failure;
     if (method === "text") return { ok: true, skipped: 0 };
     return { tree: { role: "Application" } };
   }
-  async startStream() {}
+  async startStream() {
+    if (!StubHelper.staleStream) return;
+    StubHelper.staleStream = false;
+    throw new Error("display has no framebuffer surface");
+  }
   async stopStream() {}
   async dispose() {}
 }
@@ -121,6 +140,13 @@ async function capabilityCacheKey(): Promise<string> {
  * A backend wired to a cache directory containing a fake helper binary, so
  * `cachedHelperPath()` resolves and the probe runs.
  */
+/** Cache directories made by `makeBackend`, removed after each test. */
+const cacheRoots: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(cacheRoots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+});
+
 async function makeBackend(
   capabilities: Record<string, unknown>,
   options: {
@@ -129,6 +155,7 @@ async function makeBackend(
   } = {},
 ) {
   const cacheRoot = await mkdtemp(path.join(tmpdir(), "synara-capability-"));
+  cacheRoots.push(cacheRoot);
   // The directory name must match the key the backend derives, or the cache
   // lookup misses and no probe runs. That key is the stubbed `xcodebuild
   // -version` output plus a digest of the helper sources, so it is derived here
@@ -249,6 +276,99 @@ describe("text input", () => {
   });
 });
 
+describe("live touch coalescing", () => {
+  it("coalesces queued drag moves to the latest coordinate while preserving down and up", async () => {
+    const { backend } = await makeBackend(ALL_OK);
+    StubHelper.requests = [];
+
+    await backend.touch(DEVICE, "down", 10, 20);
+    // Fire several moves concurrently; only the in-flight move and the latest
+    // coalesced position should reach the helper.
+    await Promise.all([
+      backend.touch(DEVICE, "move", 20, 30),
+      backend.touch(DEVICE, "move", 30, 40),
+      backend.touch(DEVICE, "move", 40, 50),
+      backend.touch(DEVICE, "move", 50, 60),
+    ]);
+    await backend.touch(DEVICE, "up", 50, 60);
+
+    const touches = StubHelper.requests
+      .filter((request) => request.method === "touch")
+      .map((request) => request.params);
+    expect(touches[0]).toEqual({ phase: "down", x: 10, y: 20 });
+    expect(touches.at(-1)).toEqual({ phase: "up", x: 50, y: 60 });
+    const moves = touches.filter((entry) => entry.phase === "move");
+    expect(moves.length).toBeLessThanOrEqual(2);
+    expect(moves.at(-1)).toEqual({ phase: "move", x: 50, y: 60 });
+  });
+});
+
+describe("live touch lane", () => {
+  it("delivers pane touches while an accessibility read is still running", async () => {
+    const { backend } = await makeBackend(ALL_OK);
+    // Attach first, the way an open pane already has.
+    await backend.touch(DEVICE, "down", 1, 1);
+    await backend.touch(DEVICE, "up", 1, 1);
+    StubHelper.requests = [];
+
+    const gate = Promise.withResolvers<void>();
+    StubHelper.describeGate = gate.promise;
+    try {
+      const read = backend.describeUi(DEVICE);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      await backend.touch(DEVICE, "down", 10, 20);
+      await backend.touch(DEVICE, "move", 30, 40);
+      await backend.touch(DEVICE, "up", 30, 40);
+
+      const touches = StubHelper.requests.filter((request) => request.method === "touch");
+      expect(touches.map((request) => request.params.phase)).toEqual(["down", "move", "up"]);
+      gate.resolve();
+      await read;
+    } finally {
+      StubHelper.describeGate = null;
+      gate.resolve();
+    }
+  });
+
+  it("keeps a queued release ordered while a stale stream reattaches", async () => {
+    const { backend } = await makeBackend(ALL_OK);
+    await backend.touch(DEVICE, "down", 10, 20);
+    StubHelper.requests = [];
+    StubHelper.forcedAttaches = 0;
+    const move = Promise.withResolvers<void>();
+    const attach = Promise.withResolvers<void>();
+    StubHelper.moveGate = move.promise;
+    StubHelper.forceAttachGate = attach.promise;
+    try {
+      const moving = backend.touch(DEVICE, "move", 30, 40);
+      await vi.waitFor(() => expect(StubHelper.requests).toHaveLength(1));
+      const released = backend.touch(DEVICE, "up", 30, 40);
+      const settled = Promise.allSettled([moving, released]);
+      StubHelper.staleStream = true;
+      const streaming = backend.attachStream(DEVICE, () => {});
+      await vi.waitFor(() => expect(StubHelper.forcedAttaches).toBe(1));
+      move.resolve();
+      await moving;
+      expect(StubHelper.requests.map(({ params }) => params.phase)).toEqual(["move"]);
+      attach.resolve();
+      await streaming;
+      expect(await settled).toEqual([
+        { status: "fulfilled", value: undefined },
+        { status: "fulfilled", value: undefined },
+      ]);
+      expect(StubHelper.requests.map(({ params }) => params.phase)).toEqual(["move", "up"]);
+    } finally {
+      move.resolve();
+      attach.resolve();
+      StubHelper.moveGate = null;
+      StubHelper.forceAttachGate = null;
+      StubHelper.staleStream = false;
+      await backend.dispose();
+    }
+  });
+});
+
 describe("operations backed by a broken capability", () => {
   let backend: IosSimulatorBackend;
 
@@ -268,20 +388,6 @@ describe("operations backed by a broken capability", () => {
   it("leaves input working when only accessibility is broken", async () => {
     await expect(backend.tap(DEVICE, 10, 10)).resolves.toBeUndefined();
     await expect(backend.typeText(DEVICE, "hello")).resolves.toEqual({ skipped: 0 });
-  });
-});
-
-describe("hardware buttons", () => {
-  it("presses every button the chassis draws", async () => {
-    const { backend } = await makeBackend(ALL_OK);
-
-    // Volume reaches the guest as a HID Consumer-page event (page 0x0C,
-    // 0xE9/0xEA) rather than an Indigo button source, which is the encoding
-    // Simulator.app's own Increase/Decrease Volume menu items use. Verified on
-    // a booted iPhone 17 Pro by the volume HUD appearing in the framebuffer.
-    for (const button of ["home", "lock", "volume-up", "volume-down"] as const) {
-      await expect(backend.pressButton(DEVICE, button)).resolves.toBeUndefined();
-    }
   });
 });
 

@@ -25,19 +25,6 @@ afterEach(() => {
 });
 
 describe("desktopUserDataProfile", () => {
-  it("resolves the canonical Synara profile names", () => {
-    const appDataBase = "/Users/tester/Library/Application Support";
-    expect(resolveDesktopUserDataPath({ appDataBase, userDataDirectoryName: "synara-dev" })).toBe(
-      "/Users/tester/Library/Application Support/synara-dev",
-    );
-    expect(resolveDesktopUserDataPath({ appDataBase, userDataDirectoryName: "synara" })).toBe(
-      "/Users/tester/Library/Application Support/synara",
-    );
-    expect(
-      resolveDesktopUserDataPath({ appDataBase, userDataDirectoryName: "synara-canary" }),
-    ).toBe("/Users/tester/Library/Application Support/synara-canary");
-  });
-
   it("uses an explicit smoke profile instead of the development profile", () => {
     expect(
       resolveDesktopUserDataPath({

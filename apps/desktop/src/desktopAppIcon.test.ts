@@ -9,7 +9,6 @@ import {
   isDesktopAppIcon,
   isSelectableDesktopAppIcon,
   readDesktopAppIconPreference,
-  shouldUpdateDesktopAppIcon,
   usesMacBundleAppIcon,
   writeDesktopAppIconPreference,
 } from "./desktopAppIcon";
@@ -57,13 +56,13 @@ describe("desktop app icons", () => {
     ).toBe("app-icon-linux.png");
   });
 
-  it("uses a PNG for the macOS default icon in light and dark mode", () => {
+  it("always uses the white PNG for the macOS Light (default) icon", () => {
     expect(
       desktopAppIconResourceName({ icon: "default", platform: "darwin", isDarkAppearance: false }),
     ).toBe("dock-icon.png");
     expect(
       desktopAppIconResourceName({ icon: "default", platform: "darwin", isDarkAppearance: true }),
-    ).toBe("dock-icon-dark.png");
+    ).toBe("dock-icon.png");
   });
 
   it("always uses the dark artwork when the dark preference is selected", () => {
@@ -90,31 +89,31 @@ describe("desktop app icons", () => {
     ).toBe("icon.ico");
   });
 
-  it("leaves the Liquid Glass bundle icon alone for the macOS default preference", () => {
+  it("leaves the Liquid Glass bundle icon alone for the Stable macOS dark preference", () => {
     expect(
       usesMacBundleAppIcon({
-        icon: "default",
+        icon: "dark",
         platform: "darwin",
         usesLegacyDockIcon: false,
       }),
     ).toBe(true);
     expect(
       usesMacBundleAppIcon({
-        icon: "default",
+        icon: "dark",
         platform: "darwin",
         usesLegacyDockIcon: true,
       }),
     ).toBe(false);
     expect(
       usesMacBundleAppIcon({
-        icon: "icon",
+        icon: "default",
         platform: "darwin",
         usesLegacyDockIcon: false,
       }),
     ).toBe(false);
     expect(
       usesMacBundleAppIcon({
-        icon: "dark",
+        icon: "icon",
         platform: "darwin",
         usesLegacyDockIcon: false,
       }),
@@ -133,14 +132,6 @@ describe("desktop app icons", () => {
         usesLegacyDockIcon: false,
       }),
     ).toBe(false);
-  });
-
-  it("does not reapply the icon when renderer hydration matches native state", () => {
-    expect(shouldUpdateDesktopAppIcon("default", "default")).toBe(false);
-    expect(shouldUpdateDesktopAppIcon("icon", "icon")).toBe(false);
-    expect(shouldUpdateDesktopAppIcon("dark", "dark")).toBe(false);
-    expect(shouldUpdateDesktopAppIcon("default", "dark")).toBe(true);
-    expect(shouldUpdateDesktopAppIcon("dark", "icon")).toBe(true);
   });
 });
 

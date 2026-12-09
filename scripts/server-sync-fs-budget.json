@@ -274,5 +274,11 @@
       "existsSync": 3,
       "renameSync": 1
     }
+  },
+  "apps/server/src/remoteFeaturePolicy.ts": {
+    "reason": "Existing bounded marker lookup preserves the authoritative post-import remote suspension fence; frozen at one reference, no new synchronous operations.",
+    "references": {
+      "existsSync": 1
+    }
   }
 }

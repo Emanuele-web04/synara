@@ -3777,7 +3777,7 @@ describe("ProviderCommandReactor", () => {
   });
 
   it("regenerates a title from durable conversation context without steering an active turn", async () => {
-    const harness = await createHarness();
+    const harness = await createHarness({ serverSettings: { threadTitleMaxWords: 3 } });
     await seedRenameConversation(harness);
     harness.generateThreadTitle.mockImplementationOnce((input) =>
       harness.engine
@@ -3820,6 +3820,7 @@ describe("ProviderCommandReactor", () => {
       expect.objectContaining({
         cwd: "/tmp/provider-project",
         context: "conversation",
+        maxWords: 3,
         modelSelection: {
           provider: "codex",
           instanceId: "codex",

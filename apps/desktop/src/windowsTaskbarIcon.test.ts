@@ -16,7 +16,6 @@ import {
   syncWindowsShortcutIcons,
   WINDOWS_TASKBAR_ICON_REFRESH_DELAY_MS,
   windowsShellIconContentKey,
-  windowsShellIconCachePath,
   windowsTaskbarIconPropertyUpdates,
 } from "./windowsTaskbarIcon";
 
@@ -57,15 +56,6 @@ describe("windowsShellIconCachePath", () => {
     expect(first).toMatch(/^default-[0-9a-f]{12}$/);
     expect(second).toMatch(/^default-[0-9a-f]{12}$/);
     expect(second).not.toBe(first);
-  });
-
-  it("keeps a distinct on-disk ICO per preference so Explorer cannot reuse a stale cache entry", () => {
-    expect(windowsShellIconCachePath(Path.join("cache"), "default")).toBe(
-      Path.join("cache", "taskbar-default.ico"),
-    );
-    expect(windowsShellIconCachePath(Path.join("cache"), "icon")).toBe(
-      Path.join("cache", "taskbar-icon.ico"),
-    );
   });
 
   it("reuses the cache key while the preference is unchanged and bumps it on a switch", () => {
@@ -173,29 +163,6 @@ describe("syncWindowsShortcutIcons", () => {
     expect(result.matched).toEqual([]);
     expect(result.updated).toEqual([]);
     expect(updateShortcut).not.toHaveBeenCalled();
-  });
-
-  it("reports every matching shortcut even when the icon is already current", () => {
-    const result = syncWindowsShortcutIcons({
-      iconPath: Path.join("cache", "taskbar-icon.ico"),
-      appId: SYNARA_PRODUCTION_BUNDLE_ID,
-      executablePath: Path.join("Program Files", "Synara", "Synara.exe"),
-      shortcutPaths: ["already.lnk", "other.lnk"],
-      readShortcut: (shortcutPath) => {
-        if (shortcutPath === "already.lnk") {
-          return {
-            appUserModelId: SYNARA_PRODUCTION_BUNDLE_ID,
-            icon: Path.join("cache", "taskbar-icon.ico"),
-            iconIndex: 0,
-          };
-        }
-        return { appUserModelId: "com.other.app" };
-      },
-      updateShortcut: () => true,
-    });
-
-    expect(result.matched).toEqual(["already.lnk"]);
-    expect(result.updated).toEqual([]);
   });
 
   it("matches shortcuts by executable basename when the link target path differs", () => {

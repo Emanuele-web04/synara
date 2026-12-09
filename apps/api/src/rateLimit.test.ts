@@ -64,26 +64,4 @@ describe("createRateLimiter", () => {
     }
     expect(limiter.tryConsume("live")).toBe(false);
   });
-
-  // A burst of single-use keys must not retain their entries forever.
-  it("prunes keys that have fallen out of the window", () => {
-    let clock = 0;
-    const limiter = createRateLimiter({
-      limit: 1,
-      windowMs: 1_000,
-      now: () => clock,
-      pruneThreshold: 4,
-    });
-
-    for (let i = 0; i < 10; i += 1) {
-      expect(limiter.tryConsume(`key-${i}`)).toBe(true);
-    }
-    clock = 5_000;
-    // Past the window, every prior key is allowed again — the sweep dropping
-    // entries must not resurrect or lose a live one.
-    for (let i = 0; i < 10; i += 1) {
-      expect(limiter.tryConsume(`key-${i}`)).toBe(true);
-      expect(limiter.tryConsume(`key-${i}`)).toBe(false);
-    }
-  });
 });

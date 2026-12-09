@@ -12,7 +12,7 @@ import {
 } from "@synara/contracts";
 import { appSnapShortcutLabels } from "@synara/shared/appSnapShortcut";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import type { AppSettingsBinding } from "~/appSettings";
 import { createLatestAppSnapRequestGuard } from "~/appSnap.logic";
@@ -70,7 +70,7 @@ export function NotificationsSettingsPanel({
   const { t } = useTranslation();
 
   const [browserNotificationPermission, setBrowserNotificationPermission] = useState(
-    readBrowserNotificationPermissionState(),
+    readBrowserNotificationPermissionState,
   );
 
   useEffect(() => {
@@ -267,7 +267,7 @@ function LocalAppSnapSettingsPanel({
 
   const [appSnapState, setAppSnapState] = useState<DesktopAppSnapState | null>(null);
   const [openGuidePane, setOpenGuidePane] = useState<DesktopAppSnapSettingsPane | null>(null);
-  const appSnapRequestGuardRef = useRef(createLatestAppSnapRequestGuard());
+  const [appSnapRequestGuard] = useState(createLatestAppSnapRequestGuard);
   const serverConfigQuery = useQuery({ ...serverConfigQueryOptions(), enabled: active });
   const keybindings = serverConfigQuery.data?.keybindings ?? EMPTY_KEYBINDINGS;
 
@@ -303,7 +303,7 @@ function LocalAppSnapSettingsPanel({
   }, []);
 
   async function setAppSnapEnabled(nextEnabled: boolean) {
-    const requestGuard = appSnapRequestGuardRef.current;
+    const requestGuard = appSnapRequestGuard;
     const requestId = requestGuard.begin();
     const bridge = window.desktopBridge?.appSnap;
     if (!bridge) {

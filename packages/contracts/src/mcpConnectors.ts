@@ -128,7 +128,10 @@ export const McpConnectorDisconnectResult = Schema.Struct({
 });
 export type McpConnectorDisconnectResult = typeof McpConnectorDisconnectResult.Type;
 
-/** Pending proposals are inert. Only the owner UI RPC can resolve them. */
+/**
+ * Pending proposals are inert until someone resolves them: the owner UI, or a
+ * paired device for every proposal except accepting a stdio connector.
+ */
 export const McpConnectorProposal = Schema.Struct({
   proposalId: TrimmedNonEmptyString,
   threadId: TrimmedNonEmptyString,
@@ -150,3 +153,52 @@ export const McpConnectorResolveProposalResult = Schema.Struct({
   authorizationUrl: Schema.NullOr(TrimmedNonEmptyString),
 });
 export type McpConnectorResolveProposalResult = typeof McpConnectorResolveProposalResult.Type;
+
+/** A paired device tried to approve a connector that runs a command on this computer. */
+export const MCP_CONNECTOR_OWNER_APPROVAL_REQUIRED_ERROR_CODE =
+  "mcp-connector-owner-approval-required";
+
+/**
+ * A proposal as a paired device may see it: enough for an approval card, never
+ * a URL path, query, process command, arguments, environment keys or source.
+ */
+export const McpConnectorPairedProposal = Schema.Struct({
+  proposalId: TrimmedNonEmptyString,
+  threadId: TrimmedNonEmptyString,
+  action: Schema.Literals(["add", "remove"]),
+  state: Schema.Literals(["pending", "accepted", "dismissed"]),
+  name: TrimmedNonEmptyString,
+  presetId: Schema.NullOr(TrimmedNonEmptyString),
+  transport: Schema.Literals(["remote-http", "local-http", "stdio"]),
+  /** URL origin of an HTTP connector; null for stdio. */
+  origin: Schema.NullOr(TrimmedNonEmptyString),
+  authKind: McpConnectorAuthKind,
+  /** False only for adding a stdio connector, which the owner approves on this computer. */
+  pairedApprovable: Schema.Boolean,
+});
+export type McpConnectorPairedProposal = typeof McpConnectorPairedProposal.Type;
+
+export const McpConnectorGetProposalInput = Schema.Struct({
+  proposalId: TrimmedNonEmptyString,
+});
+export type McpConnectorGetProposalInput = typeof McpConnectorGetProposalInput.Type;
+
+/**
+ * The OAuth redirect a paired device caught on its own loopback, relayed to the
+ * same single-use `state` check the browser callback uses.
+ */
+export const McpConnectorCompleteAuthorizationInput = Schema.Struct({
+  state: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(512)),
+  code: Schema.optional(Schema.String.check(Schema.isMaxLength(4096))),
+  error: Schema.optional(Schema.String.check(Schema.isMaxLength(256))),
+  errorDescription: Schema.optional(Schema.String.check(Schema.isMaxLength(2048))),
+});
+export type McpConnectorCompleteAuthorizationInput =
+  typeof McpConnectorCompleteAuthorizationInput.Type;
+
+export const McpConnectorCompleteAuthorizationResult = Schema.Union([
+  Schema.Struct({ ok: Schema.Literal(true), name: Schema.String }),
+  Schema.Struct({ ok: Schema.Literal(false), title: Schema.String, message: Schema.String }),
+]);
+export type McpConnectorCompleteAuthorizationResult =
+  typeof McpConnectorCompleteAuthorizationResult.Type;

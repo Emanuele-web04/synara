@@ -91,11 +91,11 @@ interface MacBundleAppIconInput {
 
 // macOS 26 renders the bundled Icon Composer asset with the Liquid Glass
 // material, which reacts to appearance and pointer on its own. Any runtime dock
-// image replaces that live icon with a flat bitmap, so the Default choice keeps
+// image replaces that live icon with a flat bitmap, so the Dark choice keeps
 // the bundled artwork.
 export function usesMacBundleAppIcon(input: MacBundleAppIconInput): boolean {
   if (input.platform !== "darwin" || input.usesLegacyDockIcon) return false;
-  return input.icon === "default";
+  return input.icon === "dark";
 }
 
 export function shouldUpdateDesktopAppIcon(
@@ -106,8 +106,5 @@ export function shouldUpdateDesktopAppIcon(
 }
 
 export function desktopAppIconResourceName(input: DesktopAppIconResourceInput): string {
-  if (input.platform === "darwin" && input.icon === "default") {
-    return input.isDarkAppearance ? "dock-icon-dark.png" : "dock-icon.png";
-  }
   return APP_ICON_RESOURCE_NAMES[input.platform][input.icon];
 }

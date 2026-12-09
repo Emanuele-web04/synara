@@ -14,7 +14,7 @@ import {
   type ProjectThreadIndexEntry,
   type ThreadId,
 } from "@synara/contracts";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { mergeHubWorkItems } from "./hubWorkItems";
 import { readNativeApi } from "~/nativeApi";
@@ -23,6 +23,28 @@ import {
   projectAgentOverviewConfigured,
 } from "./projectAgentOverview.logic";
 import { useProjectAgentSummariesStore } from "./useProjectAgentSummaries";
+import { settleAttempt } from "~/lib/settle";
+
+/**
+ * Runs one thread-index listing, then one more for every burst queued meanwhile. `refresh`
+ * resolves false when there is no project to list, which ends the run.
+ */
+function drainThreadIndexRefreshes(
+  pending: { inFlight: boolean; queued: boolean },
+  refresh: () => Promise<boolean>,
+): void {
+  void refresh().then((ran) => {
+    pending.inFlight = false;
+    if (!ran) {
+      pending.queued = false;
+      return;
+    }
+    if (!pending.queued) return;
+    pending.queued = false;
+    pending.inFlight = true;
+    drainThreadIndexRefreshes(pending, refresh);
+  });
+}
 
 export function useProjectAgent(input: {
   readonly projectId: ProjectId | null;
@@ -68,8 +90,11 @@ export function useProjectAgent(input: {
   // Mirrors the rendered overview's configured flag so stream events can tell a
   // first-configure transition (load the lists) from a relink (index refresh only).
   const overviewConfiguredRef = useRef(false);
-  projectIdRef.current = input.projectId;
-  overviewConfiguredRef.current = projectAgentOverviewConfigured(overview);
+  // Published before any effect, stream event or handler of this commit reads them.
+  useLayoutEffect(() => {
+    projectIdRef.current = input.projectId;
+    overviewConfiguredRef.current = projectAgentOverviewConfigured(overview);
+  });
 
   const stillCurrent = (projectId: ProjectId, generation: number) =>
     projectIdRef.current === projectId && loadGeneration.current === generation;
@@ -122,17 +147,19 @@ export function useProjectAgent(input: {
   // follow-up listing.
   const threadIndexRefreshRef = useRef({ inFlight: false, queued: false });
   const refreshThreadIndex = useCallback(() => {
-    const api = readNativeApi();
-    const projectId = projectIdRef.current;
-    if (!api?.projectAgent || !projectId) return;
+    if (!readNativeApi()?.projectAgent || !projectIdRef.current) return;
     const pending = threadIndexRefreshRef.current;
     if (pending.inFlight) {
       pending.queued = true;
       return;
     }
     pending.inFlight = true;
-    const generation = loadGeneration.current;
-    void (async () => {
+    // Each pass re-reads the project; a queued burst runs as one more listing.
+    drainThreadIndexRefreshes(pending, async () => {
+      const api = readNativeApi();
+      const projectId = projectIdRef.current;
+      if (!api?.projectAgent || !projectId) return false;
+      const generation = loadGeneration.current;
       try {
         const index = await api.projectAgent.listThreadIndex({ projectId });
         if (projectIdRef.current === projectId && loadGeneration.current === generation) {
@@ -141,12 +168,8 @@ export function useProjectAgent(input: {
       } catch {
         // A dropped refresh keeps the last index — the next event retries it.
       }
-      pending.inFlight = false;
-      if (pending.queued) {
-        pending.queued = false;
-        refreshThreadIndex();
-      }
-    })();
+      return true;
+    });
   }, []);
 
   useEffect(() => {
@@ -296,19 +319,24 @@ export function useProjectAgent(input: {
       const api = readNativeApi();
       const projectId = projectIdRef.current;
       if (!api?.projectAgent || !projectId) return false;
+      const projectAgent = api.projectAgent;
       setBusy(true);
-      try {
-        await work(api.projectAgent, projectId);
-        if (projectIdRef.current === projectId) await load();
-        return true;
-      } catch (cause) {
-        if (projectIdRef.current === projectId) {
-          reportError(cause instanceof Error ? cause.message : "Project action failed.");
-        }
-        return false;
-      } finally {
-        if (projectIdRef.current === projectId) setBusy(false);
-      }
+      return settleAttempt(
+        async () => {
+          await work(projectAgent, projectId);
+          if (projectIdRef.current === projectId) await load();
+          return true;
+        },
+        (cause) => {
+          if (projectIdRef.current === projectId) {
+            reportError(cause instanceof Error ? cause.message : "Project action failed.");
+          }
+          return false;
+        },
+        () => {
+          if (projectIdRef.current === projectId) setBusy(false);
+        },
+      );
     },
     [load, reportError],
   );
@@ -409,20 +437,25 @@ export function useProjectAgent(input: {
     ) => {
       const api = readNativeApi();
       if (!api?.projectAgent) return null;
+      const projectAgent = api.projectAgent;
       setBusy(true);
-      try {
-        const overview = await call(api.projectAgent);
-        useProjectAgentSummariesStore.getState().applyOverview(overview);
-        if (projectIdRef.current === projectId) await load();
-        return overview;
-      } catch (cause) {
-        if (projectIdRef.current === projectId) {
-          setError(cause instanceof Error ? cause.message : "Hub action failed.");
-        }
-        return null;
-      } finally {
-        if (projectIdRef.current === projectId) setBusy(false);
-      }
+      return settleAttempt(
+        async () => {
+          const overview = await call(projectAgent);
+          useProjectAgentSummariesStore.getState().applyOverview(overview);
+          if (projectIdRef.current === projectId) await load();
+          return overview;
+        },
+        (cause) => {
+          if (projectIdRef.current === projectId) {
+            setError(cause instanceof Error ? cause.message : "Hub action failed.");
+          }
+          return null;
+        },
+        () => {
+          if (projectIdRef.current === projectId) setBusy(false);
+        },
+      );
     },
     [load],
   );
@@ -471,23 +504,28 @@ export function useProjectAgent(input: {
     async (projectId: ProjectId, confirmName: string, options?: { requireEmpty?: boolean }) => {
       const api = readNativeApi();
       if (!api?.projectAgent) return null;
+      const projectAgent = api.projectAgent;
       setBusy(true);
-      try {
-        const result: ProjectAgentDeleteGroupResult = await api.projectAgent.deleteGroup({
-          requestId: crypto.randomUUID(),
-          projectId,
-          confirmName,
-          ...(options?.requireEmpty === true ? { requireEmpty: true } : {}),
-        });
-        return result;
-      } catch (cause) {
-        if (projectIdRef.current === projectId) {
-          setError(cause instanceof Error ? cause.message : "Hub action failed.");
-        }
-        return null;
-      } finally {
-        if (projectIdRef.current === projectId) setBusy(false);
-      }
+      return settleAttempt(
+        async () => {
+          const result: ProjectAgentDeleteGroupResult = await projectAgent.deleteGroup({
+            requestId: crypto.randomUUID(),
+            projectId,
+            confirmName,
+            ...(options?.requireEmpty === true ? { requireEmpty: true } : {}),
+          });
+          return result;
+        },
+        (cause) => {
+          if (projectIdRef.current === projectId) {
+            setError(cause instanceof Error ? cause.message : "Hub action failed.");
+          }
+          return null;
+        },
+        () => {
+          if (projectIdRef.current === projectId) setBusy(false);
+        },
+      );
     },
     [],
   );

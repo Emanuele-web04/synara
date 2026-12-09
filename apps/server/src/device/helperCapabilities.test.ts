@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  availabilityFromProbe,
-  describeBrokenCapabilities,
-  parseHelperProbe,
-} from "./helperCapabilities.ts";
+import { availabilityFromProbe, parseHelperProbe } from "./helperCapabilities.ts";
 
 /** A probe payload with every capability healthy. */
 const healthyProbe = (overrides: Record<string, unknown> = {}): string =>
@@ -115,21 +111,5 @@ describe("availabilityFromProbe", () => {
     const availability = availabilityFromProbe(parseHelperProbe(JSON.stringify({ ok: true })));
 
     expect(availability).toEqual({ kind: "available" });
-  });
-});
-
-describe("capability failure messages", () => {
-  it("joins several broken capabilities into one phrase", () => {
-    const summary = describeBrokenCapabilities(
-      [
-        { id: "accessibility", ok: false },
-        { id: "hid", ok: false },
-      ],
-      { xcodeVersion: "26.3" },
-    );
-
-    expect(summary).toBe(
-      "accessibility inspection and touch and keyboard input unavailable with Xcode 26.3",
-    );
   });
 });

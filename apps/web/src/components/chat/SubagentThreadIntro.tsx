@@ -92,12 +92,10 @@ export function SubagentThreadIntro({
       >
         <BackToParentIcon className="size-3 shrink-0" />
         <span className="shrink-0">{t("chat:subagentOf")}</span>
-        <span className="min-w-0 truncate font-medium text-foreground/85">
-          {subagent.parentTitle}
-        </span>
+        <span className="min-w-0 truncate font-medium text-foreground">{subagent.parentTitle}</span>
         <ArrowUpRightIcon className="size-3 shrink-0" />
       </button>
-      <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground/75">
+      <div className="flex min-w-0 items-center gap-1.5 text-[var(--color-text-foreground-tertiary)]">
         {subagent.role ? <span>{subagent.role}</span> : null}
         {subagent.role && subagent.modelLabel ? <span aria-hidden="true">·</span> : null}
         {subagent.modelLabel ? (
@@ -146,7 +144,7 @@ export function SubagentBriefCard({
       <div className="mb-1 flex min-w-0 items-center gap-1.5 font-system-ui text-ui-sm text-muted-foreground">
         <BotIcon className="size-3.5 shrink-0" />
         <span className="shrink-0">{t("chat:briefFrom")}</span>
-        <span className="min-w-0 truncate font-medium text-foreground/80">{parentTitle}</span>
+        <span className="min-w-0 truncate font-medium text-muted-foreground">{parentTitle}</span>
         {timestamp ? <span className="ml-auto shrink-0 tabular-nums">{timestamp}</span> : null}
       </div>
       <ChatMarkdown text={text} cwd={markdownCwd} isStreaming={false} style={textStyle} />

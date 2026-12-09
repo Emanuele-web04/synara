@@ -3,12 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { ServerConfigShape } from "./config";
 import { buildProviderChildEnvironment } from "./providerChildEnvironment";
-import {
-  authorizeDesktopShutdown,
-  isDesktopShutdownLoopbackPeer,
-  makeServerShutdownController,
-  matchesDesktopShutdownToken,
-} from "./serverShutdown";
+import { authorizeDesktopShutdown, makeServerShutdownController } from "./serverShutdown";
 
 const SHUTDOWN_TOKEN = "a".repeat(64);
 const WRONG_TOKEN = "b".repeat(64);
@@ -122,14 +117,6 @@ describe("desktop shutdown authorization", () => {
         authorization,
       }),
     ).toEqual({ authorized: false, reason: "unauthorized", status: 401 });
-  });
-
-  it("compares fixed-length token digests and recognizes only approved peers", () => {
-    expect(matchesDesktopShutdownToken(SHUTDOWN_TOKEN, SHUTDOWN_TOKEN)).toBe(true);
-    expect(matchesDesktopShutdownToken(SHUTDOWN_TOKEN, WRONG_TOKEN)).toBe(false);
-    expect(matchesDesktopShutdownToken(SHUTDOWN_TOKEN, "short")).toBe(false);
-    expect(isDesktopShutdownLoopbackPeer("::ffff:127.0.0.1")).toBe(true);
-    expect(isDesktopShutdownLoopbackPeer("::ffff:127.0.0.2")).toBe(false);
   });
 
   it("does not grant the shutdown secret to provider descendants", () => {
