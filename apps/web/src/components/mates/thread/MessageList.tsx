@@ -273,7 +273,7 @@ function ReactButton({
                   on ? t("mates:takeBackReaction", { emoji }) : t("mates:reactWith", { emoji })
                 }
                 className={cn(
-                  "inline-flex size-8 items-center justify-center rounded-md text-ui-lg leading-none transition-colors hover:bg-accent",
+                  "inline-flex size-8 items-center justify-center rounded-md text-ui-lg leading-none outline-ring transition-colors hover:bg-accent focus-visible:outline-2",
                   on && "bg-accent",
                 )}
                 onClick={() => {

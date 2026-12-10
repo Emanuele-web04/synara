@@ -92,7 +92,8 @@
   --hb-edge-blur: 6px;
 
   /* States */
-  --hb-disabled-opacity: 0.35;
+  /* As ui/button's disabled, so a disabled row and a disabled button read the same. */
+  --hb-disabled-opacity: 0.64;
 
   /* Motion: one UI ease-out; a hover arrives in 150ms and leaves in 120ms, a press in 90ms. */
   --hb-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -552,10 +553,15 @@
 .hb .mate-sheet__color:focus-visible,
 .hb .mate-sheet__swatch:focus-visible,
 .hb .bubble__more:focus-visible,
+.hb .bubble__quote:focus-visible,
 .hb .choice__link:focus-visible,
+.hb .earlier__toggle:focus-visible,
 .hb .from-line:focus-visible,
 .hb .message-image:focus-visible,
+.hb button.mention:focus-visible,
+.hb .new-mate__add:focus-visible,
 .hb .new-mate__computer:focus-visible,
+.hb .sidebar__more-unreads:focus-visible,
 .hb .proof-card__meta a:focus-visible,
 .hb .task-bar__pr:focus-visible,
 .hb .task-card__head:focus-visible,
@@ -570,6 +576,7 @@
 .hb button.choice__row:focus-visible {
   outline-offset: -2px;
 }
+.hb button.mention:focus-visible,
 .hb button.report-reply__who:focus-visible,
 .hb button.reaction--yours:focus-visible {
   outline-offset: 1px;
@@ -580,6 +587,7 @@
 .hb .proof-card__meta a:focus-visible,
 .hb .task-bar__pr:focus-visible,
 .hb .task-card__head:focus-visible,
+.hb button.mention:focus-visible,
 .hb button.report-reply__who:focus-visible {
   border-radius: var(--radius-md);
 }
