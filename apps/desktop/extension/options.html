@@ -167,12 +167,20 @@
         <div class="row">
           <input
             id="code"
+            aria-label="Pairing code"
             placeholder="XXXX-XXXX"
             autocomplete="off"
             spellcheck="false"
             maxlength="9"
           />
-          <input id="relayPort" type="number" min="1024" max="65535" placeholder="19999" />
+          <input
+            id="relayPort"
+            aria-label="Relay port"
+            type="number"
+            min="1024"
+            max="65535"
+            placeholder="19999"
+          />
           <button id="pair">Pair</button>
         </div>
         <p class="error" id="error"></p>
