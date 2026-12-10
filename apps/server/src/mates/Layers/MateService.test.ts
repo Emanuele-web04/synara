@@ -3284,3 +3284,59 @@ it.effect("SynMate's roster marks owners, and its own task in an owned project g
     );
   }).pipe(Effect.provide(makeLayer(world)));
 });
+
+it.effect("a message the user wrote into a check-in makes the turn act for the user", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    const wakeAt = "2026-10-02T18:10:00.000Z";
+    world.messages.get(MAIN.threadId)!.push({
+      id: MessageId.makeUnsafe("automation:run-1:message"),
+      role: "user",
+      text: "Automation: Watch this hub",
+      attachments: [],
+      dispatchOrigin: "automation",
+      turnId: null,
+      streaming: false,
+      createdAt: wakeAt,
+      updatedAt: wakeAt,
+    });
+    world.turns.get(MAIN.threadId)!.push({
+      threadId: MAIN.threadId,
+      turnId: TurnId.makeUnsafe("turn-wake"),
+      pendingMessageId: MessageId.makeUnsafe("automation:run-1:message"),
+      state: "running",
+      requestedAt: wakeAt,
+      completedAt: null,
+      assistantMessageId: null,
+    });
+    const mates = yield* MateService;
+    const wake = (yield* mates.resolveCaller({ threadId: MAIN.threadId, turnId: "turn-wake" }))!;
+    assert.strictEqual(wake.humanRooted, false);
+    assert.lengthOf(wake.sourceMessages, 0);
+
+    // The user writes while the wake runs: the message joins the turn instead of starting one.
+    const steerAt = "2026-10-02T18:10:20.000Z";
+    world.messages.get(MAIN.threadId)!.push({
+      id: MessageId.makeUnsafe("msg-steer"),
+      role: "user",
+      text: "Great, now hand the tests to Frontend",
+      attachments: [],
+      dispatchOrigin: "user",
+      startsNewTurn: false,
+      turnId: null,
+      streaming: false,
+      createdAt: steerAt,
+      updatedAt: steerAt,
+    });
+    const steered = (yield* mates.resolveCaller({
+      threadId: MAIN.threadId,
+      turnId: "turn-wake",
+    }))!;
+    assert.strictEqual(steered.humanRooted, true);
+    assert.deepStrictEqual(
+      steered.sourceMessages.map((source) => source.messageId),
+      ["msg-steer"],
+    );
+  }).pipe(Effect.provide(makeLayer(world)));
+});

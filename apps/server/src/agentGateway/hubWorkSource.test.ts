@@ -14,7 +14,12 @@ import { ProjectionTurnRepositoryLive } from "../persistence/Layers/ProjectionTu
 import { SqlitePersistenceMemory } from "../persistence/Layers/Sqlite.ts";
 import { ProjectionTurnRepository } from "../persistence/Services/ProjectionTurns.ts";
 import { ownRecapMessageId, ownRecapSourceMessageId } from "../mates/ownTaskRecap.ts";
-import { isHumanMessage, renderHubWorkPrompt, resolveHubWorkSource } from "./hubWorkSource.ts";
+import {
+  humanMessageSteeredIntoTurn,
+  isHumanMessage,
+  renderHubWorkPrompt,
+  resolveHubWorkSource,
+} from "./hubWorkSource.ts";
 import { ToolInputError } from "./toolInput.ts";
 
 const threadId = ThreadId.makeUnsafe("hub-coordinator");
@@ -454,4 +459,104 @@ it("serializes original text and attachment references independently of the coor
   assert.equal(originals[0]!.messageId, "human-original");
   assert.deepEqual(originals[0]!.attachments, [quote]);
   assert.notInclude(originals[0]!.text, "Investigate only");
+});
+
+const checkinTurn = (completedAt: string | null = null) => ({
+  turnId,
+  pendingMessageId: "wake",
+  requestedAt: now,
+  completedAt,
+});
+const later = (seconds: number) => new Date(Date.parse(now) + seconds * 1000).toISOString();
+
+it("a message the user wrote into a running check-in stands for that turn", () => {
+  const wake = message("wake", { dispatchOrigin: "automation", turnId: null });
+  const steer = message("steer", {
+    turnId: null,
+    startsNewTurn: false,
+    createdAt: later(5),
+  });
+  assert.equal(humanMessageSteeredIntoTurn([wake, steer], checkinTurn())?.id, "steer");
+  // Also when bound to the turn by id; the latest of several wins.
+  const bound = message("bound", { startsNewTurn: false, createdAt: later(9) });
+  assert.equal(humanMessageSteeredIntoTurn([wake, steer, bound], checkinTurn())?.id, "bound");
+});
+
+it("a message that started its own turn, came before or after the turn, or is not human does not", () => {
+  const wake = message("wake", { dispatchOrigin: "automation", turnId: null });
+  const ownTurn = message("own", { turnId: null, startsNewTurn: true, createdAt: later(5) });
+  const before = message("before", {
+    turnId: null,
+    startsNewTurn: false,
+    createdAt: "2026-10-02T17:59:00.000Z",
+  });
+  const after = message("after", { turnId: null, startsNewTurn: false, createdAt: later(120) });
+  const otherTurn = message("other", {
+    turnId: TurnId.makeUnsafe("other-turn"),
+    startsNewTurn: false,
+    createdAt: later(5),
+  });
+  // Bound to the turn but not sent into it (it started a turn of its own, or says nothing).
+  const boundOnly = message("bound-only", { createdAt: later(5) });
+  const agent = message("agent", {
+    turnId: null,
+    startsNewTurn: false,
+    dispatchOrigin: "agent",
+    createdAt: later(5),
+  });
+  assert.isNull(
+    humanMessageSteeredIntoTurn(
+      [wake, ownTurn, before, after, otherTurn, boundOnly, agent],
+      checkinTurn(later(60)),
+    ),
+  );
+});
+
+turnLayer("Hub source of a check-in the user wrote into", (it) => {
+  it.effect("authorizes new work from the user's message, not the automation's", () =>
+    Effect.gen(function* () {
+      const projectionTurns = yield* ProjectionTurnRepository;
+      const wake = message("wake", { dispatchOrigin: "automation", turnId: null });
+      const steer = message("steer", {
+        turnId: null,
+        startsNewTurn: false,
+        text: "great, now add the tests too",
+        createdAt: later(5),
+      });
+      yield* projectionTurns.upsertByTurnId({
+        threadId,
+        turnId,
+        pendingMessageId: wake.id,
+        sourceProposedPlanThreadId: null,
+        sourceProposedPlanId: null,
+        assistantMessageId: null,
+        state: "running",
+        requestedAt: now,
+        startedAt: now,
+        completedAt: null,
+        checkpointTurnCount: null,
+        checkpointRef: null,
+        checkpointStatus: null,
+        checkpointFiles: [],
+      });
+      const selected = yield* resolveHubWorkSource({
+        snapshotQuery: snapshotQuery([wake, steer]),
+        projectionTurns,
+        callerThreadId: threadId,
+        callerTurnId: turnId,
+      });
+      assert.deepEqual(
+        selected.map((source) => [source.messageId, source.text]),
+        [["steer", "great, now add the tests too"]],
+      );
+      // Without the user's message the automation still authorizes nothing.
+      const refused = yield* resolveHubWorkSource({
+        snapshotQuery: snapshotQuery([wake]),
+        projectionTurns,
+        callerThreadId: threadId,
+        callerTurnId: turnId,
+      }).pipe(Effect.flip);
+      assert.instanceOf(refused, ToolInputError);
+    }),
+  );
 });

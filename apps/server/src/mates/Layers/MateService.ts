@@ -91,7 +91,7 @@ import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { MATE_DELEGATION_STOP_COMMAND_PREFIX } from "../../orchestration/commandInvariants.ts";
 import { stableGatewayDigest } from "../../agentGateway/creationUtils.ts";
 import { resolveHubTaskSpec } from "../../agentGateway/hubTaskSpec.ts";
-import { isHumanMessage } from "../../agentGateway/hubWorkSource.ts";
+import { humanMessageSteeredIntoTurn, isHumanMessage } from "../../agentGateway/hubWorkSource.ts";
 import { ServerConfig } from "../../config.ts";
 import { GitCore } from "../../git/Services/GitCore.ts";
 import { GitHubCli } from "../../git/Services/GitHubCli.ts";
@@ -1380,10 +1380,19 @@ const make = Effect.gen(function* () {
       const turn = yield* projectionTurns
         .getByTurnId({ threadId: input.threadId, turnId: TurnId.makeUnsafe(input.turnId) })
         .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isNone(turn)) return yield* callerFromMessage(mate, input.turnId, null);
+      // The user wrote into a turn Synara started (a check-in, a report, a recap): from then on
+      // the turn acts for what the user wrote, not for the message that started it.
+      const messages = yield* threadMessages(input.threadId);
+      const pending = messages.find((message) => message.id === turn.value.pendingMessageId);
+      const steered =
+        pending && !isHumanMessage(pending)
+          ? humanMessageSteeredIntoTurn(messages, turn.value)
+          : null;
       return yield* callerFromMessage(
         mate,
         input.turnId,
-        Option.isSome(turn) ? turn.value.pendingMessageId : null,
+        steered?.id ?? turn.value.pendingMessageId,
       );
     });
 
