@@ -152,26 +152,27 @@
   --hb-tone-text: var(--hb-tone-bad-text);
 }
 
-/* Mascots: sized by the slot they sit in. */
+/* Mascots: sized by the slot they sit in. A face also renders outside `.hb` (Settings → Mates
+   lists them with MateFace), where the kit's tokens are unset, so each size keeps its fallback. */
 .hb-mascot {
   flex-shrink: 0;
   display: block;
 }
 .hb-mascot--tile {
-  width: var(--hb-avatar-tile);
-  height: var(--hb-avatar-tile);
+  width: var(--hb-avatar-tile, 62px);
+  height: var(--hb-avatar-tile, 62px);
 }
 .hb-mascot--row {
-  width: var(--hb-avatar-row);
-  height: var(--hb-avatar-row);
+  width: var(--hb-avatar-row, 44px);
+  height: var(--hb-avatar-row, 44px);
 }
 .hb-mascot--pill {
-  width: var(--hb-avatar-pill);
-  height: var(--hb-avatar-pill);
+  width: var(--hb-avatar-pill, 22px);
+  height: var(--hb-avatar-pill, 22px);
 }
 .hb-mascot--card {
-  width: var(--hb-avatar-card);
-  height: var(--hb-avatar-card);
+  width: var(--hb-avatar-card, 18px);
+  height: var(--hb-avatar-card, 18px);
 }
 /* A mate: a baked soft 3D body (an image), and its live face on top. Everything
    moves with transforms only, so a moving mate costs the compositor and no script runs per frame.
