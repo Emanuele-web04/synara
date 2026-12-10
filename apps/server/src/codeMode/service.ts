@@ -535,7 +535,7 @@ export class CodeModeService {
   }
 
   private async shutdownRuns(): Promise<void> {
-    await Promise.allSettled([...this.runMutations.values()]);
+    await Promise.allSettled(this.runMutations.values());
     await this.terminal.drainStarts();
     const runs = [...this.active.values()];
     await Promise.all(
@@ -574,7 +574,7 @@ export class CodeModeService {
       }),
     );
     this.active.clear();
-    await Promise.allSettled([...this.pendingWrites]);
+    await Promise.allSettled(this.pendingWrites);
   }
 
   private suspendMaxBytes(): number {

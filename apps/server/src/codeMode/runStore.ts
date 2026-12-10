@@ -144,8 +144,7 @@ export class CodeModeRunStore {
         }
       }
     }
-    runs.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-    return runs.slice(0, limit);
+    return runs.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, limit);
   }
 
   /**

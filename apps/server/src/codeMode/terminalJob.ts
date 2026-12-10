@@ -173,7 +173,7 @@ export class CodeModeTerminalJobs {
   /** Let a durable call obtain its job id before its interpreter is parked. */
   async drainStarts(): Promise<void> {
     if (this.pendingStarts.size === 0) return;
-    await Promise.allSettled([...this.pendingStarts]);
+    await Promise.allSettled(this.pendingStarts);
     // The interpreter consumes the start result on the next event-loop turn.
     await new Promise<void>((resolve) => setImmediate(resolve));
   }
