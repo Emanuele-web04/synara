@@ -3712,15 +3712,10 @@ export function makeDevinAdapter(
           const resumeReplayReady =
             resumeSessionId !== undefined ? yield* Deferred.make<void>() : undefined;
           const nativeModel =
-            resume !== undefined && started.sessionId === resume.sessionId
-              ? resume.model
-              : effectiveDevinSettings.execution === "cloud"
-                ? // Cloud spawns drop `--model`, so the session starts on the
-                  // cloud default rather than the configured model. Leaving the
-                  // active model undefined lets the first turn apply it through
-                  // the live config-option channel (which then also repairs the
-                  // resume cursor) instead of falsely claiming it is running.
-                  undefined
+            effectiveDevinSettings.execution === "cloud" && setupModel !== undefined
+              ? (trimOrNull(setupModel.currentValue) ?? undefined)
+              : started.sessionId === resumeSessionId
+                ? resume?.model
                 : (confirmedAlias ?? effectiveModel);
           const sessionConfigReady = yield* Deferred.make<void>();
           const now = yield* nowIso;

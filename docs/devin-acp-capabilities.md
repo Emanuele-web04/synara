@@ -179,8 +179,8 @@ Consequences, all verified against production failures:
   reusing it requires confirmation from the loaded session's current model and its live enum.
   Cloud selections apply through the live config channel because cloud startup ignores `--model`.
   If Cloud offers no model values, Synara skips local discovery and only retains a
-  selection that exactly matches the current UID. The live current value takes
-  precedence over the last confirmed UID saved with the session.
+  selection that exactly matches the current UID. The live current value reported
+  on setup or during a turn takes precedence over the last UID saved with the session.
 
 ## Spawn surface (`devin acp` flags)
 

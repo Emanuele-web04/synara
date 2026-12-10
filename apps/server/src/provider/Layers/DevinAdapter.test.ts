@@ -3152,6 +3152,7 @@ describe("Devin resume model pinning", () => {
     selectedModel?: string;
     liveModel?: string;
     liveModelConfigId?: string;
+    liveModelValues?: ReadonlyArray<string>;
     agentType?: "review" | "codemap";
     execution?: "cloud";
     additionalDirectories?: ReadonlyArray<string>;
@@ -3178,7 +3179,10 @@ describe("Devin resume model pinning", () => {
                 type: "select" as const,
                 name: "Model",
                 currentValue: liveModel,
-                options: [{ value: liveModel, name: liveModel }],
+                options: (input.liveModelValues ?? [liveModel]).map((value) => ({
+                  value,
+                  name: value,
+                })),
               },
             ] satisfies ReadonlyArray<Acp.SessionConfigOption>;
             return {
@@ -3378,6 +3382,38 @@ describe("Devin resume model pinning", () => {
     expect(spawns[0]?.additionalDirectories).toBeUndefined();
     expect(spawns[0]?.newSessionMeta).toBeUndefined();
   });
+
+  it("records the Cloud model reported at creation without any model choices or prompt", async () => {
+    const { result } = await startWith({
+      execution: "cloud",
+      liveModel: "cloud-default",
+      liveModelConfigId: "provider-model",
+      liveModelValues: [],
+    });
+    expect(result._tag === "Success" && result.success.resumeCursor).toEqual({
+      schemaVersion: 1,
+      sessionId,
+      model: "cloud-default",
+    });
+  });
+
+  it.each(["cloud-current", ""])(
+    "uses the Cloud model reported at resume instead of the saved model (%j)",
+    async (liveModel) => {
+      const { result, spawns } = await startWith({
+        execution: "cloud",
+        liveModel,
+        liveModelValues: [],
+        resumeCursor: { schemaVersion: 1, sessionId, model: "cloud-previous" },
+      });
+      expect(result._tag === "Success" && result.success.resumeCursor).toEqual({
+        schemaVersion: 1,
+        sessionId,
+        ...(liveModel === "" ? {} : { model: liveModel }),
+      });
+      expect(spawns.map((spawn) => spawn.resumeSessionId)).toEqual([sessionId]);
+    },
+  );
 });
 
 describe("Devin sandbox and discovery settings forwarding", () => {
