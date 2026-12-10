@@ -66,6 +66,7 @@ import {
   Fiber,
   FileSystem,
   Layer,
+  MutableList,
   Option,
   PubSub,
   Random,
@@ -2231,6 +2232,17 @@ function settleDevinActiveTurn(ctx: DevinSessionContext, turnId: TurnId): boolea
   return true;
 }
 
+class DevinRuntimeEventBackPressure extends PubSub.BackPressureStrategy<ProviderRuntimeEvent> {
+  override removeUnsafe(deferred: Deferred.Deferred<boolean>): void {
+    // The pinned Effect version leaves a stale length and an empty head after filtering.
+    const remaining = MutableList.toArray(this.publishers).filter(
+      ([, waiter]) => waiter !== deferred,
+    );
+    MutableList.clear(this.publishers);
+    for (const publisher of remaining) MutableList.append(this.publishers, publisher);
+  }
+}
+
 function resolveDevinCurrentIdleTimeoutMs(
   ctx: Pick<DevinSessionContext, "devinToolCallLifecycleById">,
   timeouts: DevinAdapterTimeouts,
@@ -2336,9 +2348,23 @@ export function makeDevinAdapter(
     const commandProbeSlots = yield* Semaphore.make(3);
     const discoverDevinSkills = yield* makeCachedDevinSkillDiscovery();
     const withThreadLock = yield* makeAcpThreadLock();
-    const runtimeEventPubSub = yield* PubSub.bounded<ProviderRuntimeEvent>(
-      PROVIDER_ADAPTER_RUNTIME_EVENT_BUFFER_CAPACITY,
-    );
+    const runtimeEventCommits = new WeakMap<ProviderRuntimeEvent, () => void>();
+    const runtimeEventPubSub = yield* PubSub.make<ProviderRuntimeEvent>({
+      atomicPubSub: () => {
+        const buffer = PubSub.makeAtomicBounded<ProviderRuntimeEvent>(
+          PROVIDER_ADAPTER_RUNTIME_EVENT_BUFFER_CAPACITY,
+        );
+        const publish = buffer.publish.bind(buffer);
+        buffer.publish = (event) => {
+          if (!publish(event)) return false;
+          // Both direct and backpressured publications enter here before readers wake.
+          if (event.type === "turn.completed") runtimeEventCommits.get(event)?.();
+          return true;
+        };
+        return buffer;
+      },
+      strategy: () => new DevinRuntimeEventBackPressure(),
+    });
 
     const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
     const nextEventId = Effect.map(Random.nextUUIDv4, (id) => EventId.makeUnsafe(id));
@@ -2456,11 +2482,19 @@ export function makeDevinAdapter(
     const offerRuntimeEvent = (
       lifecycleGeneration: string | undefined,
       event: ProviderRuntimeEvent,
-    ) =>
-      PubSub.publish(
-        runtimeEventPubSub,
-        stampAcpRuntimeEventLifecycleGeneration(event, lifecycleGeneration),
-      ).pipe(Effect.asVoid);
+      onAccepted?: () => void,
+    ) => {
+      const stamped = stampAcpRuntimeEventLifecycleGeneration(event, lifecycleGeneration);
+      if (onAccepted === undefined)
+        return PubSub.publish(runtimeEventPubSub, stamped).pipe(Effect.asVoid);
+      return Effect.suspend(() => {
+        runtimeEventCommits.set(stamped, onAccepted);
+        return PubSub.publish(runtimeEventPubSub, stamped);
+      }).pipe(
+        Effect.asVoid,
+        Effect.ensuring(Effect.sync(() => runtimeEventCommits.delete(stamped))),
+      );
+    };
 
     const logNative = (threadId: ThreadId, method: string, payload: unknown) =>
       Effect.gen(function* () {
@@ -3413,12 +3447,14 @@ export function makeDevinAdapter(
                   ctx?.devinToolCallOwners.set(params.toolCall.toolCallId, ownerAgentId);
                 }
                 const owner = ownerAgentId ? ctx?.devinSubagents.get(ownerAgentId) : undefined;
-                const requestTurnId = ownerAgentId ? owner?.turnId : ctx?.activeTurnId;
+                // Event delivery can keep the turn active after its ACP prompt has ended.
+                const activeRoot = ctx?.activePromptResolved ? undefined : ctx;
+                const requestTurnId = ownerAgentId ? owner?.turnId : activeRoot?.activeTurnId;
                 const requestInteractionMode = ownerAgentId
                   ? owner?.status === "running"
                     ? owner.interactionMode
                     : undefined
-                  : ctx?.activeInteractionMode;
+                  : activeRoot?.activeInteractionMode;
                 const policyOutcome = resolveAcpPermissionPolicy({
                   runtimeMode: input.runtimeMode,
                   interactionMode:
@@ -3427,7 +3463,7 @@ export function makeDevinAdapter(
                   computerControlEnabled: ctx?.enableComputerControl === true,
                   activeTurn: ownerAgentId
                     ? owner?.status === "running" && requestInteractionMode !== undefined
-                    : ctx?.activeTurnId !== undefined,
+                    : requestTurnId !== undefined,
                   autoApproveSynaraTools: input.autoApproveSynaraTools === true,
                   gatewaySessionActive: gatewaySessionLease !== undefined,
                   toolCall: {
@@ -3567,7 +3603,8 @@ export function makeDevinAdapter(
                 const owner = ownerAgentId ? ctx?.devinSubagents.get(ownerAgentId) : undefined;
                 if (ownerAgentId && owner?.status !== "running")
                   return { action: "decline" } satisfies Acp.CreateElicitationResponse;
-                const requestTurnId = ownerAgentId ? owner?.turnId : ctx?.activeTurnId;
+                const activeRoot = ctx?.activePromptResolved ? undefined : ctx;
+                const requestTurnId = ownerAgentId ? owner?.turnId : activeRoot?.activeTurnId;
                 const questions = elicitationQuestionsFromRequest(params);
                 const requestId = ApprovalRequestId.makeUnsafe(crypto.randomUUID());
                 const runtimeRequestId = RuntimeRequestId.makeUnsafe(requestId);
@@ -5299,7 +5336,7 @@ export function makeDevinAdapter(
                   turnId,
                   turnSettleInteractionMode,
                 );
-                if (!settleDevinActiveTurn(ctx, turnId)) return;
+                if (ctx.activeTurnId !== turnId) return;
                 if (proposedPlan !== undefined && ctx.lastPlanFingerprint === undefined) {
                   const { planMarkdown, source } = proposedPlan;
                   ctx.lastPlanFingerprint = planMarkdown;
@@ -5318,14 +5355,6 @@ export function makeDevinAdapter(
                   });
                 }
                 const completedCost = finalizeAcpActiveTurnCost(ctx);
-                ctx.turns.push({ id: turnId, items: [{ prompt: promptParts, result }] });
-                const { lastError: _lastError, ...sessionWithoutLastError } = ctx.session;
-                ctx.session = {
-                  ...sessionWithoutLastError,
-                  status: "ready",
-                  updatedAt: yield* nowIso,
-                  ...(model ? { model } : {}),
-                };
                 if (!nativeCommand && !hadAssistantContent && result.stopReason !== "cancelled") {
                   yield* Effect.logWarning("devin.acp.turn_completed_without_content", {
                     threadId: input.threadId,
@@ -5341,29 +5370,44 @@ export function makeDevinAdapter(
                 if (result.usage !== undefined) {
                   yield* emitDevinUsageSnapshot(ctx, turnId, result.usage, turnUsage);
                 }
-                yield* offerRuntimeEvent(ctx.lifecycleGeneration, {
-                  type: "turn.completed",
-                  ...(yield* makeEventStamp()),
-                  provider: PROVIDER,
-                  threadId: input.threadId,
-                  turnId,
-                  payload: {
-                    state: completion.state,
-                    ...(completion.state === "completed" && nativeGoalCompleted !== undefined
-                      ? { nativeGoalCompleted }
-                      : {}),
-                    stopReason:
-                      completion.state === "cancelled" &&
-                      wedgeRecoveries.get(input.threadId)?.turnId === turnId
-                        ? "synara.devin.wedge-recovery"
-                        : (result.stopReason ?? null),
-                    ...(completion.errorMessage !== undefined
-                      ? { errorMessage: completion.errorMessage }
-                      : {}),
-                    ...(result.usage ? { usage: result.usage } : {}),
-                    ...completedCost,
+                const updatedAt = yield* nowIso;
+                yield* offerRuntimeEvent(
+                  ctx.lifecycleGeneration,
+                  {
+                    type: "turn.completed",
+                    ...(yield* makeEventStamp()),
+                    provider: PROVIDER,
+                    threadId: input.threadId,
+                    turnId,
+                    payload: {
+                      state: completion.state,
+                      ...(completion.state === "completed" && nativeGoalCompleted !== undefined
+                        ? { nativeGoalCompleted }
+                        : {}),
+                      stopReason:
+                        completion.state === "cancelled" &&
+                        wedgeRecoveries.get(input.threadId)?.turnId === turnId
+                          ? "synara.devin.wedge-recovery"
+                          : (result.stopReason ?? null),
+                      ...(completion.errorMessage !== undefined
+                        ? { errorMessage: completion.errorMessage }
+                        : {}),
+                      ...(result.usage ? { usage: result.usage } : {}),
+                      ...completedCost,
+                    },
                   },
-                });
+                  () => {
+                    if (!settleDevinActiveTurn(ctx, turnId)) return;
+                    ctx.turns.push({ id: turnId, items: [{ prompt: promptParts, result }] });
+                    const { lastError: _lastError, ...sessionWithoutLastError } = ctx.session;
+                    ctx.session = {
+                      ...sessionWithoutLastError,
+                      status: "ready",
+                      updatedAt,
+                      ...(model ? { model } : {}),
+                    };
+                  },
+                );
                 if (
                   completion.state === "completed" &&
                   (!nativeCommand || result.usage !== undefined || turnUsage !== undefined)

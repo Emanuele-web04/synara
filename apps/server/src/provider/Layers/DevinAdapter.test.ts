@@ -23,6 +23,7 @@ import {
   Exit,
   Fiber,
   Layer,
+  PubSub,
   Queue,
   Schema,
   Scope,
@@ -48,6 +49,7 @@ import {
   type AgentGatewayCredentialsShape,
 } from "../../agentGateway/Services/AgentGatewayCredentials.ts";
 import { DevinAdapter } from "../Services/DevinAdapter.ts";
+import { PROVIDER_ADAPTER_RUNTIME_EVENT_BUFFER_CAPACITY } from "../Services/ProviderAdapter.ts";
 import {
   applyDevinModelConfigOptions,
   applyDevinSessionConfiguration,
@@ -69,6 +71,11 @@ import {
   scopeDevinRuntimeItemIdForTurn,
   takeDevinSynaraHarnessPolicyTextPart,
 } from "./DevinAdapter.ts";
+
+vi.mock("effect", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("effect")>();
+  return { ...actual, PubSub: { ...actual.PubSub, publish: vi.fn(actual.PubSub.publish) } };
+});
 
 const asTurnId = (value: string): TurnId => TurnId.makeUnsafe(value);
 
@@ -5664,6 +5671,149 @@ const collectDevinEventsUntil = (
   );
 
 describe("Devin proposed plans", () => {
+  it.each([
+    { name: "publishing a proposed plan", blockedType: "turn.proposed.completed", stop: false },
+    { name: "publishing the terminal event", blockedType: "turn.completed", stop: false },
+    {
+      name: "stopping before the terminal event can publish",
+      blockedType: "turn.completed",
+      stop: true,
+    },
+  ] as const)(
+    "preserves turn ownership with a full event buffer when $name",
+    async ({ blockedType, stop }) => {
+      const threadId = ThreadId.makeUnsafe("thread-devin-plan-event-backpressure");
+      const publishing = Effect.runSync(Deferred.make<boolean>());
+      const teardownPublishing = Effect.runSync(Deferred.make<void>());
+      const release = Effect.runSync(Deferred.make<void>());
+      const originalPublish = vi.mocked(PubSub.publish).getMockImplementation()!;
+      const publish = vi.spyOn(PubSub, "publish").mockImplementation((pubsub, event) => {
+        const runtimeEvent = event as ProviderRuntimeEvent;
+        if (runtimeEvent.threadId !== threadId) return originalPublish(pubsub, event);
+        if (
+          stop &&
+          (runtimeEvent.type === "session.exited" ||
+            (runtimeEvent.type === "turn.completed" && runtimeEvent.payload.state === "cancelled"))
+        ) {
+          return Deferred.succeed(teardownPublishing, undefined).pipe(
+            Effect.andThen(originalPublish(pubsub, event)),
+          );
+        }
+        return runtimeEvent.type === blockedType
+          ? PubSub.isFull(pubsub).pipe(
+              Effect.tap((full) => Deferred.succeed(publishing, full)),
+              Effect.andThen(originalPublish(pubsub, event)),
+            )
+          : originalPublish(pubsub, event);
+      });
+      const prompt = Effect.runSync(Deferred.make<Acp.PromptResponse>());
+      const handles = makeDevinFeatureRuntime({ prompt: () => Deferred.await(prompt) });
+      const permission = makePermissionRuntime();
+      try {
+        await Effect.runPromise(
+          Effect.gen(function* () {
+            const adapter = yield* DevinAdapter;
+            yield* adapter.startSession({
+              provider: "devin",
+              threadId,
+              runtimeMode: "full-access",
+              cwd: process.cwd(),
+            });
+            const paused = yield* Deferred.make<void>();
+            const events: ProviderRuntimeEvent[] = [];
+            const readyAtCompletion = yield* Deferred.make<boolean>();
+            const consumer = yield* adapter.streamEvents.pipe(
+              Stream.takeUntil(
+                (event) => event.type === (stop ? "session.exited" : "turn.completed"),
+              ),
+              Stream.runForEach((event) => {
+                events.push(event);
+                if (event.type === "turn.completed") {
+                  return adapter
+                    .listSessions()
+                    .pipe(
+                      Effect.flatMap(([session]) =>
+                        Deferred.succeed(
+                          readyAtCompletion,
+                          session?.status === "ready" && session.activeTurnId === undefined,
+                        ),
+                      ),
+                    );
+                }
+                return event.type === "turn.started"
+                  ? Deferred.succeed(paused, undefined).pipe(
+                      Effect.andThen(Deferred.await(release)),
+                    )
+                  : Effect.void;
+              }),
+              Effect.forkScoped({ startImmediately: true }),
+            );
+            const turn = yield* adapter.sendTurn({
+              threadId,
+              input: "Plan the work",
+              ...(blockedType === "turn.proposed.completed" ? { interactionMode: "plan" } : {}),
+              attachments: [],
+            });
+            yield* Deferred.await(paused);
+            yield* handles.emitProgress("<proposed_plan>Plan A</proposed_plan>");
+            for (let index = 1; index < PROVIDER_ADAPTER_RUNTIME_EVENT_BUFFER_CAPACITY; index++) {
+              yield* handles.emitProgress(" ");
+            }
+            yield* Deferred.succeed(prompt, { stopReason: "end_turn" });
+            const full = yield* Deferred.await(publishing);
+            const [whilePublishing] = yield* adapter.listSessions();
+            const latePermission =
+              !stop && blockedType === "turn.completed"
+                ? yield* permission.requestPermission(makePermissionParams("late-root-tool"))
+                : undefined;
+            if (stop) {
+              const stopping = yield* adapter.stopSession(threadId).pipe(Effect.forkScoped);
+              yield* Deferred.await(teardownPublishing);
+              yield* Deferred.succeed(release, undefined);
+              yield* Fiber.join(stopping);
+            } else {
+              const overlapping = yield* adapter
+                .sendTurn({ threadId, input: "Follow up", attachments: [] })
+                .pipe(Effect.result, Effect.forkScoped({ startImmediately: true }));
+              yield* Deferred.succeed(release, undefined);
+              expect((yield* Fiber.join(overlapping))._tag).toBe("Failure");
+            }
+            yield* Fiber.join(consumer);
+            expect(full).toBe(true);
+            expect(whilePublishing).toMatchObject({ status: "running", activeTurnId: turn.turnId });
+            if (latePermission !== undefined) {
+              expect(latePermission).toEqual({ outcome: { outcome: "cancelled" } });
+            }
+            expect(events.filter((event) => event.type === "turn.completed")).toMatchObject([
+              { turnId: turn.turnId, payload: { state: stop ? "cancelled" : "completed" } },
+            ]);
+            if (stop) {
+              expect(events.at(-1)?.type).toBe("session.exited");
+              expect(yield* adapter.hasSession(threadId)).toBe(false);
+            } else {
+              expect(yield* Deferred.await(readyAtCompletion)).toBe(true);
+              yield* adapter.stopSession(threadId);
+            }
+          }).pipe(
+            Effect.scoped,
+            Effect.provide(
+              makeDevinAdapterTestLayer(
+                {
+                  ...handles.runtime,
+                  handleRequestPermission: permission.runtime.handleRequestPermission,
+                },
+                handles.completeProcessedEvent,
+                DEVIN_FEATURE_TEST_TIMEOUTS,
+              ),
+            ),
+          ),
+        );
+      } finally {
+        publish.mockRestore();
+      }
+    },
+  );
+
   it("does not open a turn after the session stops during the initial plan read", async () => {
     const planPath = join(tmpdir(), "plans", "plan-stop-during-read.md");
     const readStarted = Effect.runSync(Deferred.make<void>());

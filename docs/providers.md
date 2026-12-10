@@ -387,8 +387,9 @@ by default under `~/.devin/plans`. Synara reads that specific path from the sess
 `cognition.ai/planFilePath` metadata. At turn completion, Synara keeps the turn active
 while it reads up to 512 KiB from the file, with a one-second time limit.
 If the file is missing, unchanged, or too slow, Synara checks the assistant reply for
-`<proposed_plan>` tags. Model changes apply live inside the running session, including
-Fusion pairings.
+`<proposed_plan>` tags. After an ACP response completes, the next turn can start once
+the completion event is queued for delivery. Model changes apply live inside the running
+session, including Fusion pairings.
 Steering sends the message into the active turn when the installed CLI advertises mid-turn
 prompt support.
 When Synara restarts an unresponsive Devin session, it keeps the provider instance,
