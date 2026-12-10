@@ -801,6 +801,7 @@ managedAttachmentsLegacyLayer("managed attachment migration after private migrat
         [151, "InboxChatRecaps"],
         [152, "ImportedScopedAuth"],
         [153, "ArchivedAntigravityUsageIdentity"],
+        [154, "AutomationWatchGate"],
       ]);
 
       const tracker = yield* trackerRows(sql);
@@ -906,6 +907,7 @@ managedAttachmentsLegacyLayer("managed attachment migration after private migrat
           { migration_id: 151, name: "InboxChatRecaps" },
           { migration_id: 152, name: "ImportedScopedAuth" },
           { migration_id: 153, name: "ArchivedAntigravityUsageIdentity" },
+          { migration_id: 154, name: "AutomationWatchGate" },
         ],
       );
       const groupConfigColumns = yield* sql<{ readonly name: string }>`
@@ -1091,6 +1093,7 @@ agentGatewayRetentionLegacyLayer(
           [151, "InboxChatRecaps"],
           [152, "ImportedScopedAuth"],
           [153, "ArchivedAntigravityUsageIdentity"],
+          [154, "AutomationWatchGate"],
         ]);
 
         const columns = yield* sql<{ readonly name: string }>`
@@ -1239,6 +1242,7 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
         [151, "InboxChatRecaps"],
         [152, "ImportedScopedAuth"],
         [153, "ArchivedAntigravityUsageIdentity"],
+        [154, "AutomationWatchGate"],
       ]);
 
       const tracker = yield* trackerRows(sql);
@@ -1328,6 +1332,7 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
           [151, "InboxChatRecaps"],
           [152, "ImportedScopedAuth"],
           [153, "ArchivedAntigravityUsageIdentity"],
+          [154, "AutomationWatchGate"],
         ],
       );
 
@@ -1471,6 +1476,7 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
         [151, "InboxChatRecaps"],
         [152, "ImportedScopedAuth"],
         [153, "ArchivedAntigravityUsageIdentity"],
+        [154, "AutomationWatchGate"],
       ]);
 
       const tracker = yield* trackerRows(sql);
@@ -1556,6 +1562,7 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
           [151, "InboxChatRecaps"],
           [152, "ImportedScopedAuth"],
           [153, "ArchivedAntigravityUsageIdentity"],
+          [154, "AutomationWatchGate"],
         ],
       );
       const preservedSpaces = yield* sql<{ readonly spaceId: string }>`

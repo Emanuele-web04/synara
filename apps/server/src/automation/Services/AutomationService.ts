@@ -24,6 +24,7 @@ import { ServiceMap } from "effect";
 import type { Effect, Option, Stream } from "effect";
 
 import type { AutomationServiceError } from "../Errors.ts";
+import type { WatchGateEvaluator } from "../watchGateProbes.ts";
 
 export interface AutomationServiceShape {
   readonly list: (
@@ -88,6 +89,11 @@ export interface AutomationServiceShape {
     readonly now?: string;
     readonly limit?: number;
     readonly leaseOwnerId?: string;
+    /**
+     * Checks a gated heartbeat's watch gate before its scheduled tick wakes the model. The
+     * scheduler always passes it; without one a gated heartbeat runs on every tick.
+     */
+    readonly evaluateWatchGate?: WatchGateEvaluator;
   }) => Effect.Effect<ReadonlyArray<AutomationRunNowResult>, AutomationServiceError>;
   /**
    * Reconcile a single automation-owned thread's latest turn outcome into its run

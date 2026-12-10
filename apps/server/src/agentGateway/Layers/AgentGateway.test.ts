@@ -2590,6 +2590,8 @@ describe("AgentGateway", () => {
       )?.inputSchema.properties as Record<string, { description?: string }> | undefined;
       assert.property(updateAutomationProperties, "stopAfterConsecutiveFailures");
       assert.property(updateAutomationProperties, "target");
+      assert.property(createAutomationProperties, "watchGate");
+      assert.property(updateAutomationProperties, "watchGate");
     }).pipe(Effect.provide(gatewayLayer));
   });
 
@@ -6031,6 +6033,34 @@ describe("AgentGateway", () => {
       const payload = toolResultJson(response.result);
       assert.isTrue(payload.enabled as boolean);
       assert.deepEqual(payload.modelSelection, { provider: "codex", model: "gpt-5.5" });
+    }).pipe(Effect.provide(gatewayLayer));
+  });
+
+  it.effect("passes a heartbeat's watch gate through and rejects a malformed one", () => {
+    const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads);
+    return Effect.gen(function* () {
+      const harness = yield* makeHarness;
+      const watchGate = { type: "pr-checks" as const, repository: "acme/app", number: 12 };
+      const response = yield* harness.callTool({
+        token: "token-parent",
+        name: "synara_create_automation",
+        args: { name: "watch PR 12", prompt: "say what changed", everyMinutes: 10, watchGate },
+      });
+      const malformed = yield* harness.callTool({
+        token: "token-parent",
+        name: "synara_create_automation",
+        args: {
+          name: "watch a branch",
+          prompt: "say what changed",
+          watchGate: { type: "branch-head", branch: "--upload-pack=touch" },
+        },
+      });
+
+      assert.isFalse(isToolError(response.result), toolErrorText(response.result));
+      assert.deepEqual(harness.automationCreates[0]?.watchGate, watchGate);
+      assert.isTrue(isToolError(malformed.result));
+      assert.include(toolErrorText(malformed.result), "Invalid watch gate");
+      assert.equal(harness.automationCreates.length, 1);
     }).pipe(Effect.provide(gatewayLayer));
   });
 

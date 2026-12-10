@@ -20,6 +20,7 @@ import {
   type AutomationRunStatus,
   type AutomationStreamEvent,
   type AutomationUpdateInput,
+  type AutomationWatchGate,
   type OrchestrationProjectShell,
   type OrchestrationThreadShell,
   type ProviderInstanceId,
@@ -91,6 +92,8 @@ import {
   computeNextAutomationRunAt,
   computeNextAutomationRunAtAfter,
 } from "../schedule.ts";
+import { decideWatchGate, watchGateConfigError } from "../watchGate.ts";
+import type { WatchGateEvaluator } from "../watchGateProbes.ts";
 
 const AUTOMATION_ERROR_MAX_CHARS = 4_000;
 const FAST_INTERVAL_ACKNOWLEDGED_MINIMUM_SECONDS = 1;
@@ -643,6 +646,10 @@ function scheduledOccurrenceForDefinition(
   };
 }
 
+function isSameWatchGate(a: AutomationWatchGate | null, b: AutomationWatchGate | null): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
 function mergeDefinitionUpdate(
   current: AutomationDefinition,
   input: AutomationUpdateInput,
@@ -735,8 +742,22 @@ function mergeDefinitionUpdate(
     iterationCount: userRestartedExhaustedLoop ? 0 : current.iterationCount,
     updatedAt: now,
   };
+  // Omitted keeps the gate and what it saw; a different gate starts from a new baseline.
+  const { watchGate: _gate, watchGateState: _gateState, ...ungated } = nextDefinition;
+  const watchGate = hasOwn(input, "watchGate")
+    ? (input.watchGate ?? null)
+    : (current.watchGate ?? null);
+  const gated: AutomationDefinition = watchGate
+    ? {
+        ...ungated,
+        watchGate,
+        watchGateState: isSameWatchGate(current.watchGate ?? null, watchGate)
+          ? (current.watchGateState ?? null)
+          : null,
+      }
+    : ungated;
 
-  return withoutAutomationProviderOptions(nextDefinition);
+  return withoutAutomationProviderOptions(gated);
 }
 
 type ThreadEnvironment = {
@@ -967,6 +988,11 @@ export const AutomationServiceLive = Layer.effect(
               );
         }),
       );
+
+    const validateWatchGate = (input: Parameters<typeof watchGateConfigError>[0]) => {
+      const message = watchGateConfigError(input);
+      return message ? Effect.fail(new AutomationServiceError({ message })) : Effect.void;
+    };
 
     const validateHeartbeatTarget = (input: {
       readonly mode: AutomationDefinition["mode"];
@@ -2924,6 +2950,11 @@ export const AutomationServiceLive = Layer.effect(
           projectId: input.projectId,
           targetThreadId: input.targetThreadId ?? null,
         });
+        yield* validateWatchGate({
+          mode: input.mode ?? "standalone",
+          schedule: input.schedule,
+          watchGate: input.watchGate,
+        });
         const id = makeAutomationId();
         const initialNextRunAt = computeNextAutomationRunAt(
           input.schedule,
@@ -2998,6 +3029,7 @@ export const AutomationServiceLive = Layer.effect(
         });
         yield* validateAutoRuntimeMode(definition);
         yield* validateHeartbeatTarget(definition);
+        yield* validateWatchGate(definition);
       });
 
     const validateDedicatedProviderUpdate = (
@@ -3539,8 +3571,44 @@ export const AutomationServiceLive = Layer.effect(
     // Run one due definition: enforce the iteration cap, apply misfire policy, skip when a
     // prior heartbeat run is still in flight, then dispatch. The run row is durable before
     // schedule advancement, so dispatch failures still leave auditable history.
-    const runDueDefinition = (definition: AutomationDefinition, now: string) =>
+    // A gated heartbeat's tick: check the gate, record what it saw, and say whether the tick
+    // may wake the model. The state is written only while the stored gate is still this one.
+    const checkWatchGate = (
+      definition: AutomationDefinition,
+      gate: AutomationWatchGate,
+      evaluate: WatchGateEvaluator,
+      now: string,
+    ) =>
       Effect.gen(function* () {
+        const observation = yield* evaluate(definition, gate);
+        const decision = decideWatchGate({
+          state: definition.watchGateState ?? null,
+          observation,
+          now,
+        });
+        if (!observation.ok) {
+          yield* Effect.logWarning("automation watch gate check failed", {
+            automationId: definition.id,
+            gate: gate.type,
+            error: observation.error,
+          });
+        }
+        yield* automationRepository
+          .setWatchGateState({ id: definition.id, gate, state: decision.state })
+          .pipe(Effect.mapError(toServiceError("Failed to record the watch gate check.")));
+        return {
+          wake: decision.wake,
+          definition: { ...definition, watchGateState: decision.state },
+        };
+      });
+
+    const runDueDefinition = (
+      dueDefinition: AutomationDefinition,
+      now: string,
+      evaluateWatchGate: WatchGateEvaluator | undefined,
+    ) =>
+      Effect.gen(function* () {
+        let definition = dueDefinition;
         if (!isAutomationAvailable(definition)) return Option.none<AutomationRunNowResult>();
         if (definition.proposalState === "pending") {
           return Option.none<AutomationRunNowResult>();
@@ -3618,6 +3686,17 @@ export const AutomationServiceLive = Layer.effect(
               message: "Heartbeat automation has no target thread to continue.",
             }),
           );
+        }
+        // A gated watch wakes its model only when the gate saw a change; otherwise the tick
+        // only advances the schedule and leaves no run behind.
+        const watchGate = definition.mode === "heartbeat" ? definition.watchGate : null;
+        if (watchGate && evaluateWatchGate) {
+          const checked = yield* checkWatchGate(definition, watchGate, evaluateWatchGate, now);
+          if (!checked.wake) {
+            yield* advanceScheduledDefinition(definition, nextRunAt, now);
+            return Option.none<AutomationRunNowResult>();
+          }
+          definition = checked.definition;
         }
         const continuationThreadId = automationContinuationThreadId(definition);
         if (continuationThreadId) {
@@ -3929,7 +4008,7 @@ export const AutomationServiceLive = Layer.effect(
         const results = yield* Effect.forEach(
           definitions,
           (definition) =>
-            runDueDefinition(definition, now).pipe(
+            runDueDefinition(definition, now, input.evaluateWatchGate).pipe(
               Effect.catch((error) =>
                 Effect.logWarning("automation scheduled run failed", {
                   automationId: definition.id,

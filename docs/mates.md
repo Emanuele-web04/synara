@@ -102,7 +102,8 @@ A window closed on the Mates page reopens there, on the same mate.
    Runtime failures are reported at once; removing a mate fails the work handed to it.
 6. Tasks a mate starts from its own chat end with a message too. Every turn of the mate lists the
    tasks that ended since it last wrote to you, with what Synara saw on them (PR, mergeability,
-   checks, branch, last turn, error) next to the task's own result. If the Hub's wake-up stays
+   checks, branch, last turn, a usage-limit pause and until when, error) next to the task's own
+   result. If the Hub's wake-up stays
    silent, the mate gets a recap turn a minute later (at most two per set of finished tasks; tasks
    that ended over an hour ago are left alone). If both recap turns stay silent too, Synara writes
    the message in the mate's chat itself, from what it saw: each task, its PR and checks or its
@@ -121,6 +122,22 @@ A window closed on the Mates page reopens there, on the same mate.
    when a task's result unblocks it (starting from that task's branch). Without a new message from
    you, a mate starts at most 2 such steps per request; after that it tells you what is left and
    asks. When it says it will look again later, it schedules a one-time check-back on its chat.
+7. When you ask a mate to keep an eye on something, it adds a **watch**: a heartbeat on its chat.
+   A watch can carry a gate that Synara checks itself before each tick, so the mate's model wakes
+   only when something changed and is told what (old → new):
+
+   | Gate          | What Synara checks                                                                                                                  |
+   | ------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+   | `pr-checks`   | A GitHub PR's state, its checks (pending, passing, failing with names) and its merge state, for a repository of the mate's projects |
+   | `branch-head` | A branch's head commit in a project repository, locally or on a configured remote                                                   |
+   | `url`         | A public HTTPS page's status code and a hash of its body                                                                            |
+
+   The first check only records a baseline. A gated watch wakes the model at most 4 times a day;
+   a change past that waits for the next day's first wake, which reports it in full. A check that
+   fails never wakes the model. Gates are built in: a watch never runs a command its mate wrote.
+
+A mate chat shows a provider usage limit the way any Synara chat does: the pause line in the
+chat with **Continue task**, and the limit card over the composer with its reset time.
 
 Mates remember facts and preferences in their memory. SynMate's memory is global, and SynMate reads
 every mate's memory index to route work.

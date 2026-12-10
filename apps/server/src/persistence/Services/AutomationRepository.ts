@@ -14,6 +14,8 @@ import {
   AutomationRunResult,
   AutomationRunId,
   AutomationTrigger,
+  AutomationWatchGate,
+  AutomationWatchGateState,
   CommandId,
   MessageId,
   NonNegativeInt,
@@ -59,6 +61,14 @@ export const SetAutomationDefinitionNextRunAtInput = Schema.Struct({
 });
 export type SetAutomationDefinitionNextRunAtInput =
   typeof SetAutomationDefinitionNextRunAtInput.Type;
+
+export const SetAutomationWatchGateStateInput = Schema.Struct({
+  id: AutomationId,
+  /** The gate the state was observed for; a gate changed since then is left alone. */
+  gate: Schema.fromJsonString(AutomationWatchGate),
+  state: Schema.fromJsonString(AutomationWatchGateState),
+});
+export type SetAutomationWatchGateStateInput = typeof SetAutomationWatchGateStateInput.Type;
 
 export const AttachAutomationDefinitionThreadInput = Schema.Struct({
   id: AutomationId,
@@ -362,6 +372,13 @@ export interface AutomationRepositoryShape {
   ) => Effect.Effect<ReadonlyArray<AutomationDefinition>, AutomationRepositoryError>;
   readonly setDefinitionNextRunAt: (
     input: SetAutomationDefinitionNextRunAtInput,
+  ) => Effect.Effect<void, AutomationRepositoryError>;
+  /**
+   * Record what a watch gate saw. Leaves updated_at alone (it is the definition's edit version)
+   * and writes nothing when the stored gate is no longer the observed one.
+   */
+  readonly setWatchGateState: (
+    input: SetAutomationWatchGateStateInput,
   ) => Effect.Effect<void, AutomationRepositoryError>;
   /**
    * Claim the thread a dedicated automation owns from now on. Succeeds only while the

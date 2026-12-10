@@ -190,6 +190,29 @@ describe("buildMateThreadRows", () => {
     expect(rows.map((row) => row.key)).toEqual(["sep:msg:u1", "msg:u1", "fail:fail-1"]);
   });
 
+  it("keeps a usage-limit pause as a failure row, where the pause notice draws", () => {
+    const failure = {
+      cause: "usage limit",
+      message: "Usage limit reached",
+      provider: "claudeAgent",
+      usageLimit: true,
+    };
+    const rows = buildMateThreadRows({
+      entries: [
+        message("u1", "user", 0),
+        work("limit-1", 1, {
+          tone: "error",
+          turnId: TurnId.makeUnsafe("t1"),
+          turnFailure: failure,
+        }),
+      ],
+      tasks: [],
+    });
+    const row = rows.find((entry) => entry.key === "fail:limit-1");
+    expect(row?.kind).toBe("failure");
+    expect(row?.kind === "failure" ? row.entry.turnFailure : null).toEqual(failure);
+  });
+
   it("keeps SynMate cards, drops resolutions and the target's copy of a delegation", () => {
     const rows = buildMateThreadRows({
       entries: [

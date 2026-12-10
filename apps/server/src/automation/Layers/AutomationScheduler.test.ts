@@ -15,12 +15,15 @@ import { AutomationRepository } from "../../persistence/Services/AutomationRepos
 import type { AutomationRepositoryShape } from "../../persistence/Services/AutomationRepository.ts";
 import { AutomationScheduler } from "../Services/AutomationScheduler.ts";
 import { AutomationService } from "../Services/AutomationService.ts";
+import { AutomationWatchGates } from "../Services/AutomationWatchGates.ts";
 import type { AutomationServiceShape } from "../Services/AutomationService.ts";
 import { makeAutomationSchedulerLive } from "./AutomationScheduler.ts";
 
 function unusedEffect(): Effect.Effect<never> {
   return Effect.die("unused scheduler test method");
 }
+
+const unusedWatchGates = { evaluate: unusedEffect };
 
 it.effect("wakes a long sleep when an automation definition changes", () =>
   Effect.gen(function* () {
@@ -58,6 +61,7 @@ it.effect("wakes a long sleep when an automation definition changes", () =>
     const layer = makeAutomationSchedulerLive({ intervalMs: 60_000 }).pipe(
       Layer.provide(Layer.succeed(AutomationService, automationService)),
       Layer.provide(Layer.succeed(AutomationRepository, automationRepository)),
+      Layer.provide(Layer.succeed(AutomationWatchGates, unusedWatchGates)),
     );
 
     yield* Effect.gen(function* () {
@@ -117,6 +121,7 @@ it.effect("wakes a pending heartbeat sleep when a stop evaluation is recorded", 
     const layer = makeAutomationSchedulerLive({ intervalMs: 60_000 }).pipe(
       Layer.provide(Layer.succeed(AutomationService, automationService)),
       Layer.provide(Layer.succeed(AutomationRepository, automationRepository)),
+      Layer.provide(Layer.succeed(AutomationWatchGates, unusedWatchGates)),
     );
 
     yield* Effect.gen(function* () {

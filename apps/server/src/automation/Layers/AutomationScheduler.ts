@@ -4,6 +4,7 @@ import { Cause, Duration, Effect, Layer, Queue, Stream } from "effect";
 import { isServerGroupsEnabled } from "../../projectAgent/groupsBetaGate.ts";
 import { AutomationRepository } from "../../persistence/Services/AutomationRepository.ts";
 import { AutomationService } from "../Services/AutomationService.ts";
+import { AutomationWatchGates } from "../Services/AutomationWatchGates.ts";
 import {
   AutomationScheduler,
   type AutomationSchedulerShape,
@@ -31,6 +32,7 @@ export const makeAutomationSchedulerLive = (options?: AutomationSchedulerLiveOpt
     Effect.gen(function* () {
       const automationService = yield* AutomationService;
       const automationRepository = yield* AutomationRepository;
+      const watchGates = yield* AutomationWatchGates;
       const intervalMs = Math.max(
         1,
         options?.intervalMs ?? DEFAULT_AUTOMATION_SCHEDULER_INTERVAL_MS,
@@ -39,7 +41,9 @@ export const makeAutomationSchedulerLive = (options?: AutomationSchedulerLiveOpt
       // Each pass first reconciles in-flight runs against their thread state (a backstop for
       // any completion the event reactor missed), then starts newly-due runs.
       const runPassSafely = automationService.reconcileActiveRuns().pipe(
-        Effect.flatMap(() => automationService.runDueOnce()),
+        Effect.flatMap(() =>
+          automationService.runDueOnce({ evaluateWatchGate: watchGates.evaluate }),
+        ),
         Effect.catchCause((cause) =>
           Effect.logWarning("automation scheduler pass failed", {
             cause: Cause.pretty(cause),

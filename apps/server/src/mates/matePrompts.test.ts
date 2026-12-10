@@ -210,7 +210,33 @@ describe("renderOwnTaskReport", () => {
   });
 });
 
+describe("watch line", () => {
+  it("tells the mate to gate a watch on a built-in check when one fits", () => {
+    const text = section();
+    expect(text).toContain("When a watchGate fits");
+    expect(text).toContain("wakes you only when it changed");
+  });
+});
+
 describe("describeObservedTask", () => {
+  it("says when a task is paused by a usage limit, with the local resume time", () => {
+    // A local wall-clock instant, so the expected HH:MM holds in any time zone.
+    const resetAt = new Date(2026, 11, 10, 14, 5).toISOString();
+    const base = { pr: null, branch: null, lastTurnState: "interrupted", lastError: null };
+    expect(describeObservedTask({ ...base, usageLimit: { resetAt, state: "waiting" } })).toBe(
+      "no PR; last turn interrupted; paused by usage limit until 14:05",
+    );
+    expect(describeObservedTask({ ...base, usageLimit: { resetAt } })).toBe(
+      "no PR; last turn interrupted; paused by usage limit until 14:05",
+    );
+    expect(describeObservedTask({ ...base, usageLimit: { resetAt, state: "resuming" } })).toBe(
+      "no PR; last turn interrupted; resuming after a usage limit",
+    );
+    expect(describeObservedTask({ ...base, usageLimit: null })).toBe(
+      "no PR; last turn interrupted",
+    );
+  });
+
   it("says what Synara saw: PR, mergeability, size, branch, last turn and error", () => {
     expect(
       describeObservedTask({

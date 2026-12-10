@@ -2042,6 +2042,7 @@ const make = Effect.gen(function* () {
           lastTurnState: shell.latestTurn?.state ?? null,
           lastError: shell.session?.lastError ?? null,
           prNote: shipNotes.get(shell.id) ?? null,
+          usageLimit: shell.usageLimitRecovery ?? null,
         })
       : null;
 
