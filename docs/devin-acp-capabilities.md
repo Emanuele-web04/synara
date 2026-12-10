@@ -45,6 +45,12 @@ only the primary working directory when the list was omitted. Synara forwards ad
 from explicit local Devin session-start inputs on both creation and recovery after negotiation.
 The project-level provider allowlist still governs multi-folder project chats.
 
+An isolated Devin 3000.16.16 process listed two persisted sessions created by an earlier
+process using the same disposable profile. `session/list` with `{ cwd }` returned only the
+session for that directory. Each entry carried `sessionId`, `cwd`, `title`, `updatedAt`, and
+`_meta`. `session/load` reopened the selected ID in the new process. The probe used empty
+sessions, so transcript replay and import into Synara remain separate checks.
+
 Devin 3000.16.16 accepted `_cognition.ai/revert/listSteps` with `{ sessionId }` after
 the probe advertised `cognition.ai/revert`. An empty disposable session returned
 `{ "steps": [] }`. The method without the leading underscore returned `-32601`.

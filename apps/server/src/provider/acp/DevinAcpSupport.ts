@@ -297,6 +297,19 @@ export function getDevinApiServerUrlEnv(env: NodeJS.ProcessEnv = process.env): s
 }
 
 /** Keep the selected key and endpoint together when a profile supplies either. */
+export function mergeDevinConfiguredEnvironment(
+  defaults: DevinAcpRuntimeSettings["environment"],
+  profile: DevinAcpRuntimeSettings["environment"],
+): Readonly<Record<string, string>> {
+  const inherited = { ...defaults };
+  if (Object.keys(profile ?? {}).some((name) => DEVIN_AUTH_ENV_KEYS.has(name.toUpperCase()))) {
+    for (const name of Object.keys(inherited)) {
+      if (DEVIN_AUTH_ENV_KEYS.has(name.toUpperCase())) delete inherited[name];
+    }
+  }
+  return { ...inherited, ...profile };
+}
+
 export function resolveDevinAcpEnvironment(
   configured: DevinAcpRuntimeSettings["environment"],
 ): NodeJS.ProcessEnv {

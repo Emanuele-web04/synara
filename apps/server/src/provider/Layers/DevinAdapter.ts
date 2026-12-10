@@ -165,6 +165,7 @@ import {
   hasDevinApiKeyEnv,
   mapDevinAcpCommands,
   makeDevinAcpRuntime,
+  mergeDevinConfiguredEnvironment,
   resolveDevinAcpEnvironment,
   resolveDevinBinaryPath,
   runDevinAcpCompactionCommand,
@@ -1182,7 +1183,7 @@ export function makeCachedDevinModelDiscovery<E, R>(input: {
       readonly environment?: Readonly<Record<string, string>>;
     },
   ) => {
-    const childEnvironment = { ...process.env, ...(options?.environment ?? {}) };
+    const childEnvironment = resolveDevinAcpEnvironment(options?.environment);
     const resolvedBinaryPath = resolveDevinBinaryPath(binaryPath, { env: childEnvironment });
     const cacheKey = devinDiscoveryCacheKey({
       binaryPath: resolvedBinaryPath,
@@ -2351,10 +2352,10 @@ export function makeDevinAdapter(
       readonly environment?: Readonly<Record<string, string>>;
       readonly cwd: string;
     }) => {
-      const mergedEnvironment = {
-        ...(devinSettings.environment ?? {}),
-        ...(input.environment ?? {}),
-      };
+      const mergedEnvironment = mergeDevinConfiguredEnvironment(
+        devinSettings.environment,
+        input.environment,
+      );
       return createAcpRuntime({
         devinSettings: {
           ...(devinSettings.binaryPath ? { binaryPath: devinSettings.binaryPath } : {}),
@@ -3125,10 +3126,10 @@ export function makeDevinAdapter(
           const devinModelSelection =
             input.modelSelection?.provider === PROVIDER ? input.modelSelection : undefined;
           const providerDevinOptions = readDevinProviderStartOptions(input.providerOptions);
-          const configuredEnvironment = {
-            ...(devinSettings.environment ?? {}),
-            ...(providerDevinOptions?.environment ?? {}),
-          };
+          const configuredEnvironment = mergeDevinConfiguredEnvironment(
+            devinSettings.environment,
+            providerDevinOptions?.environment,
+          );
           const providerEnvironment = resolveDevinAcpEnvironment(
             Object.keys(configuredEnvironment).length > 0 ? configuredEnvironment : undefined,
           );
@@ -6146,18 +6147,27 @@ export function makeDevinAdapter(
         });
       });
 
-    const listModels: NonNullable<DevinAdapterShape["listModels"]> = (input) =>
-      discoverDevinModels(
+    const listModels: NonNullable<DevinAdapterShape["listModels"]> = (input) => {
+      const environment = mergeDevinConfiguredEnvironment(
+        devinSettings.environment,
+        input.environment,
+      );
+      return discoverDevinModels(
         resolveDevinBinaryPath(input.binaryPath?.trim() || devinSettings.binaryPath, {
-          env: { ...process.env, ...(input.environment ?? {}) },
+          env: resolveDevinAcpEnvironment(environment),
         }),
         {
           ...(input.instanceId ? { instanceId: input.instanceId } : {}),
-          ...(input.environment ? { environment: input.environment } : {}),
+          ...(Object.keys(environment).length > 0 ? { environment } : {}),
         },
       );
+    };
 
     const listSkills: NonNullable<DevinAdapterShape["listSkills"]> = (input) => {
+      const environment = mergeDevinConfiguredEnvironment(
+        devinSettings.environment,
+        input.environment,
+      );
       const cwd = resolveAcpSessionCwd({
         inputCwd: input.cwd,
         serverCwd: serverConfig.cwd,
@@ -6165,13 +6175,13 @@ export function makeDevinAdapter(
       });
       return discoverDevinSkills(
         resolveDevinBinaryPath(input.binaryPath?.trim() || devinSettings.binaryPath, {
-          env: { ...process.env, ...(input.environment ?? {}) },
+          env: resolveDevinAcpEnvironment(environment),
         }),
         {
           childProcessSpawner,
           ...(cwd !== undefined ? { cwd } : {}),
           ...(input.instanceId ? { instanceId: input.instanceId } : {}),
-          ...(input.environment ? { environment: input.environment } : {}),
+          ...(Object.keys(environment).length > 0 ? { environment } : {}),
           ...(input.forceReload === true ? { forceReload: true } : {}),
         },
       ).pipe(

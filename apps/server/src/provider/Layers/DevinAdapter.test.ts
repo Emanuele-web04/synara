@@ -3229,7 +3229,12 @@ describe("Devin sandbox and discovery settings forwarding", () => {
   it("spawns command discovery in-process and merges adapter and input environments", async () => {
     const spawns: Array<Pick<DevinAcpRuntimeInput, "devinSettings">> = [];
     const layer = captureSpawnsLayer(spawns, {
-      environment: { ADAPTER_ONLY: "adapter-value", SHARED_KEY: "adapter-shared" },
+      environment: {
+        ADAPTER_ONLY: "adapter-value",
+        SHARED_KEY: "adapter-shared",
+        WINDSURF_API_KEY: "adapter-fixture-key",
+        WINDSURF_API_SERVER_URL: "https://default.example.test",
+      },
     });
 
     const result = await Effect.runPromise(
@@ -3241,7 +3246,11 @@ describe("Devin sandbox and discovery settings forwarding", () => {
         const commands = yield* adapter.listCommands({
           provider: "devin",
           cwd: process.cwd(),
-          environment: { INPUT_ONLY: "input-value", SHARED_KEY: "input-shared" },
+          environment: {
+            INPUT_ONLY: "input-value",
+            SHARED_KEY: "input-shared",
+            DEVIN_API_KEY: "profile-fixture-key",
+          },
         });
         yield* adapter.stopAll();
         return commands;
@@ -3255,6 +3264,7 @@ describe("Devin sandbox and discovery settings forwarding", () => {
       ADAPTER_ONLY: "adapter-value",
       INPUT_ONLY: "input-value",
       SHARED_KEY: "input-shared",
+      DEVIN_API_KEY: "profile-fixture-key",
     });
     expect(result.source).toBe("devin-acp");
   });

@@ -357,6 +357,7 @@ Synara runs `devin doctor --json --process-model in-process` inside its Devin he
 with the selected profile's credentials and endpoint. A failing environment check marks the
 provider as needing attention with the doctor's detail. Warnings appear on the provider's
 account row in Settings. Run `devin doctor` in a terminal for the full report.
+Model, skill, and slash-command discovery use the same profile environment as the session.
 
 If a turn stalls, run `devin update`, then start a new Devin thread in Synara to launch the
 updated executable. Cognition's 3000.14.30821 stable release shortened stalled model stream
