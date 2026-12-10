@@ -3375,6 +3375,48 @@ describe("Devin sandbox and discovery settings forwarding", () => {
     );
   });
 
+  it("keeps command catalogs separate for environment values with the same legacy hash", async () => {
+    const firstScope = "fixture-1pklqcv";
+    const secondScope = "fixture-1hx5apc";
+    const cwd = process.cwd();
+    const layer = makeDevinAdapterLive(
+      {},
+      {
+        makeAcpRuntime: ({ devinSettings }) =>
+          Effect.succeed({
+            ...makeLifecycleAcpRuntime(),
+            getAvailableCommands: Effect.succeed([
+              {
+                name:
+                  devinSettings?.environment?.DEVIN_TEST_SCOPE === firstScope ? "recap" : "share",
+                description: "Native command",
+              },
+            ]),
+          }),
+      },
+    ).pipe(
+      Layer.provideMerge(ServerConfig.layerTest(cwd, { prefix: "devin-command-env-key-" })),
+      Layer.provideMerge(NodeServices.layer),
+    );
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* DevinAdapter;
+        for (const [scope, name] of [
+          [firstScope, "recap"],
+          [secondScope, "share"],
+        ] as const) {
+          const result = yield* adapter.listCommands!({
+            provider: "devin",
+            cwd,
+            environment: { DEVIN_TEST_SCOPE: scope },
+          });
+          expect(result.commands.map((command) => command.name)).toEqual([name]);
+          expect(result.cached).toBe(false);
+        }
+      }).pipe(Effect.provide(layer)),
+    );
+  });
+
   it("shares concurrent command probes for one workspace without blocking another", async () => {
     const pending = Effect.runSync(Deferred.make<void>());
     const release = Effect.runSync(Deferred.make<void>());

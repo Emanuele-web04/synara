@@ -7,6 +7,7 @@
  *
  * @module DevinAcpSupport
  */
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import nodePath from "node:path";
 
@@ -852,31 +853,30 @@ export function mapDevinSkills(
   return skills;
 }
 
-function devinSkillsDiscoveryCacheKey(input: {
+export function devinDiscoveryCacheKey(input: {
   readonly binaryPath: string;
   readonly cwd?: string;
   readonly instanceId?: string;
   readonly environment?: Readonly<Record<string, string>>;
 }): string {
-  // Keyed identically to the adapter's command/model discovery caches:
-  // environment values are FNV-1a hashed so secrets never sit in cache keys.
-  const environment = input.environment
-    ? Object.entries(input.environment)
-        .toSorted(([left], [right]) => left.localeCompare(right))
-        .map(([name, value]) => {
-          let hash = 0x811c9dc5;
-          for (let index = 0; index < value.length; index += 1) {
-            hash ^= value.charCodeAt(index);
-            hash = Math.imul(hash, 0x01000193);
-          }
-          return [name, (hash >>> 0).toString(36)] as const;
-        })
+  const { environment } = input;
+  // Keep credential values out of retained cache keys.
+  const environmentDigest = environment
+    ? createHash("sha256")
+        .update(
+          JSON.stringify(
+            Object.keys(environment)
+              .toSorted()
+              .map((name) => [name, environment[name]]),
+          ),
+        )
+        .digest("hex")
     : null;
   return JSON.stringify([
     input.instanceId ?? null,
     input.binaryPath,
     input.cwd ?? null,
-    environment,
+    environmentDigest,
   ]);
 }
 
@@ -984,7 +984,7 @@ export const makeCachedDevinSkillDiscovery = (discover = discoverDevinSkillsUnca
         const resolvedBinaryPath = resolveDevinBinaryPath(binaryPath, {
           env: resolveDevinAcpEnvironment(options.environment),
         });
-        const key = devinSkillsDiscoveryCacheKey({ ...options, binaryPath: resolvedBinaryPath });
+        const key = devinDiscoveryCacheKey({ ...options, binaryPath: resolvedBinaryPath });
         if (options.forceReload === true) yield* cache.invalidate(key);
 
         let startedProbe = false;
