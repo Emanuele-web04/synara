@@ -2,15 +2,14 @@
 // Purpose: The fill and text color of a user bubble in the mate's accent: white text, as in a
 //          messaging app, on the accent darkened just enough for white to read at 4.5:1 (a bright
 //          orange #ff6b0d becomes a deep orange near #c2410c; an accent that already reads keeps
-//          its color). SynMate's themed accent keeps its own fill and eye-colored ink. Teal and
-//          yellow keep their own color and its older ink (white from 3:1, else near-black): the
-//          user kept them (darkened, the yellow read as a muddy gold).
+//          its color). Teal and yellow keep their own color and its older ink (white from 3:1,
+//          else near-black): the user kept them (darkened, the yellow read as a muddy gold).
 // Layer: SynMate thread UI (pure)
 // Exports: BUBBLE_TEXT_CONTRAST, contrastWithWhite, bubbleColors
 
 import { relativeLuminance } from "~/lib/relativeLuminance";
 
-import { MASCOT_TONES, MATES_ACCENT } from "../kit/mascotTones";
+import { MASCOT_TONES } from "../kit/mascotTones";
 
 const WHITE = "#ffffff";
 const INK = "#111111";
@@ -43,7 +42,6 @@ function darkened(hex: string, factor: number): string {
 /** The bubble's fill and text color for the accent `hex`: white text on the accent, darkened
  * (the least that reaches BUBBLE_TEXT_CONTRAST) when white would not read on it as it is. */
 export function bubbleColors(hex: string): { readonly fill: string; readonly ink: string } {
-  if (hex === MATES_ACCENT) return { fill: hex, ink: "var(--mates-accent-ink)" };
   const contrast = contrastWithWhite(hex);
   if (KEPT_ACCENTS.has(hex))
     return { fill: hex, ink: contrast !== null && contrast < 3 ? INK : WHITE };

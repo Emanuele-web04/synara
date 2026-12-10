@@ -5,8 +5,9 @@
 //          chat's image viewer), the mate's gray bubbles on the left (no face or name: it is the
 //          mate you are talking to; Copy shows on hover), Reply and React on every message (React
 //          picks one of five quick emoji; the user's emoji sit under the bubble with the mate's,
-//          and a tap on one takes it back), SynMate cards, task cards, hand-offs as quiet
-//          "→ Asked" / "Message from" lines that open the message sent (the brief under a
+//          and a tap on one takes it back), the same on a right-click (MessageMenu: the emoji
+//          row, Reply, Copy of the selection or the whole message), SynMate cards, task cards,
+//          hand-offs as quiet "→ Asked" / "Message from" lines that open the message sent (the brief under a
 //          "Message from" line as a bubble, then its Start / Not now), a report as the asked
 //          mates' reply bubbles, worker notices as in Synara's own
 //          transcript, failed turns with Continue, answered approvals (their card settled on
@@ -25,7 +26,15 @@
 
 import type { Mate, TurnId } from "@synara/contracts";
 import { pendingRequestInstanceKey } from "@synara/shared/threadSummary";
-import { memo, useCallback, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import {
+  memo,
+  useCallback,
+  useMemo,
+  useState,
+  type CSSProperties,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { createPortal } from "react-dom";
 
 import { useAppSettings } from "~/appSettings";
@@ -44,12 +53,19 @@ import type { ChatAttachment, ChatMessage } from "~/types";
 
 import { MateFace } from "../MateFace";
 import { useOpenTask } from "../matesNav";
-import { mateAccent } from "../kit/mascotTones";
+import { userBubbleTint } from "../kit/mascotTones";
 import { bubbleColors } from "./bubbleInk";
 import { messageExtras, type ReplyView } from "./messageExtras";
 import { newDividerRowKey } from "./newDivider";
 import { replyTo } from "./replyStore";
 import { MateBubble } from "./MateBubble";
+import {
+  MessageMenu,
+  QUICK_REACTIONS,
+  useMessageMenu,
+  type MessageMenuHandlers,
+  type MessageMenuMessage,
+} from "./MessageMenu";
 import { ChatText } from "./ChatText";
 import { ApprovalCard } from "./ApprovalCard";
 import { QuestionCard } from "./PendingCards";
@@ -89,9 +105,9 @@ function imagesOf(message: ChatMessage): readonly ImageAttachment[] {
   );
 }
 
-/** The user's words: a bubble of the mate's accent (SynMate's too) with white text, the accent
- * darkened as far as white needs to read on it (bubbleInk.ts); images above it, each opening
- * the chat's image viewer. */
+/** The user's words: a bubble of the mate's colour with white text, darkened as far as white
+ * needs to read on it (bubbleInk.ts), or the app's grey user bubble without a tint (SynMate's
+ * chat); images above it, each opening the chat's image viewer. */
 function UserBubble({
   message,
   tint,
@@ -189,6 +205,16 @@ function ReplyQuote({ reply, who }: { readonly reply: ReplyView; readonly who: s
   );
 }
 
+/** The composer's next message answers this one (it quotes it); the caret goes there. */
+function replyToMessage(thread: MateThread["threadId"], message: MessageMenuMessage) {
+  replyTo(thread, {
+    messageId: message.messageId,
+    who: message.who,
+    quote: quoteOf(message.words),
+  });
+  focusComposer();
+}
+
 /** Reply: the composer's next message answers this one (it quotes it). */
 function ReplyButton({
   thread,
@@ -206,18 +232,13 @@ function ReplyButton({
     <MessageActionButton
       label={t("mates:reply")}
       tooltip={t("mates:reply")}
-      onClick={() => {
-        replyTo(thread, { messageId, who, quote: quoteOf(words) });
-        focusComposer();
-      }}
+      onClick={() => replyToMessage(thread, { messageId, who, words })}
     >
       <ReplyIcon className={MESSAGE_ACTION_ICON_CLASS_NAME} />
     </MessageActionButton>
   );
 }
 
-/** HoloBot's quick reactions (MessageRow's QUICK). */
-const QUICK_REACTIONS = ["👍", "👎", "❤️", "😂", "🎉"] as const;
 const NO_EMOJI: readonly string[] = [];
 
 /** React: a row of quick emoji over the message; one already yours is taken back. */
@@ -287,24 +308,30 @@ function focusComposer() {
 }
 
 /** Emoji on a message, under its bubble on its own side: the mate's, then the user's own (a
- * stronger edge; a tap takes one back). */
+ * tap takes one back); each badge is filled like that bubble. */
 function Reactions({
   emoji,
   yours,
   mine,
+  fill,
   onTakeBack,
 }: {
   /** The mate's. */
   readonly emoji: readonly string[];
   readonly yours: readonly string[];
   readonly mine: boolean;
+  /** The user's bubble in the mate's colour: the badges take it too. */
+  readonly fill?: string | null;
   readonly onTakeBack: ((emoji: string) => void) | null;
 }) {
   const { t } = useTranslation();
   const theirs = emoji.filter((one) => !yours.includes(one));
   if (theirs.length === 0 && yours.length === 0) return null;
   return (
-    <div className={mine ? "reactions reactions--user" : "reactions"}>
+    <div
+      className={mine ? "reactions reactions--user" : "reactions"}
+      style={fill ? ({ ["--reaction-fill" as string]: fill } as CSSProperties) : undefined}
+    >
       {theirs.map((one, index) => (
         <span key={`${one}:${index}`} className="reaction">
           {one}
@@ -354,6 +381,7 @@ const Row = memo(function Row({
   onExpandImage,
   stopped,
   close,
+  menu,
 }: {
   readonly row: MateThreadRow;
   readonly mate: Mate;
@@ -374,6 +402,8 @@ const Row = memo(function Row({
   readonly stopped: boolean;
   /** Right under an "earlier messages" capsule or a hand-off: sits close to it. */
   readonly close: boolean;
+  /** Opens the thread's right-click menu on a message. */
+  readonly menu: MessageMenuHandlers;
 }) {
   const { t } = useTranslation();
   const { settings } = useAppSettings();
@@ -494,10 +524,20 @@ const Row = memo(function Row({
         const words = reply?.body ?? row.message.text;
         const quoteWho =
           reply?.fromUser === true ? t("mates:you") : reply?.fromUser === false ? mate.name : null;
+        const who = t("mates:yourself");
         return (
           <div className={`${spacing} row--user`} data-message={row.message.id} {...joined}>
             <div className="user-turn">
-              <div className="mate mate--reply mate--mine">
+              <div
+                className="mate mate--reply mate--mine"
+                {...(words.trim() || react
+                  ? {
+                      onMouseDown: menu.onMouseDown,
+                      onContextMenu: (event: MouseEvent<HTMLElement>) =>
+                        menu.open(event, { messageId, who, words }),
+                    }
+                  : {})}
+              >
                 {words.trim() || react ? (
                   <div className="mate__actions">
                     {react ? <ReactButton onToggle={react} yours={yourReactions} /> : null}
@@ -505,7 +545,7 @@ const Row = memo(function Row({
                       <ReplyButton
                         thread={thread}
                         messageId={row.message.id}
-                        who={t("mates:yourself")}
+                        who={who}
                         words={words}
                       />
                     ) : null}
@@ -523,6 +563,7 @@ const Row = memo(function Row({
                 emoji={mateReactions ?? NO_EMOJI}
                 yours={yourReactions}
                 mine
+                fill={tint ? bubbleColors(tint).fill : null}
                 onTakeBack={takeBack}
               />
             </div>
@@ -533,7 +574,16 @@ const Row = memo(function Row({
       return (
         <div className={`${spacing} row--mate`} data-message={row.message.id} {...joined}>
           <div className="mate-turn">
-            <div className="mate mate--reply">
+            <div
+              className="mate mate--reply"
+              {...(settled
+                ? {
+                    onMouseDown: menu.onMouseDown,
+                    onContextMenu: (event: MouseEvent<HTMLElement>) =>
+                      menu.open(event, { messageId, who: mate.name, words: row.message.text }),
+                  }
+                : {})}
+            >
               <MateBubble
                 text={row.message.text}
                 threadId={thread}
@@ -725,8 +775,8 @@ export function MessageList({
 }) {
   const { rows, entryAt, answering, step, runningTurnId, stoppedTurnIds, threadId } =
     useMateThread(mate);
-  // The user's bubbles take the mate's accent, in SynMate's own thread too.
-  const tint = mateAccent(mate);
+  // The user's bubbles take the mate's colour; SynMate's chat keeps the app's grey bubble.
+  const tint = userBubbleTint(mate);
   const approval = slot.pendingApprovals[0] ?? null;
   const asking = slot.pendingUserInput.input !== null;
   const { starts, mergedCardKeys } = useMemo(() => threadShape(rows, threadId), [rows, threadId]);
@@ -757,6 +807,7 @@ export function MessageList({
     },
     [threadId],
   );
+  const messageMenu = useMessageMenu();
   const { recoverableTurnId, turnRecoveryDisabled, onContinueFailedTurn, onChangeRecoveryModel } =
     slot;
   const recovery = useMemo<Recovery>(
@@ -846,6 +897,7 @@ export function MessageList({
                 onExpandImage={slot.onExpandImage}
                 stopped={stoppedKeys.has(one.key)}
                 close={one === row && sitsClose(above, one)}
+                menu={messageMenu.handlers}
               />
             );
           };
@@ -895,6 +947,15 @@ export function MessageList({
         ) : null}
         {answering && approval === null && !asking ? <Typing mate={mate} step={step} /> : null}
       </Transcript>
+      {messageMenu.target ? (
+        <MessageMenu
+          target={messageMenu.target}
+          yours={reactions[reactionKey(threadId, messageMenu.target.messageId)] ?? NO_EMOJI}
+          onReact={canReact ? onReact : null}
+          onReply={(message) => replyToMessage(threadId, message)}
+          onClose={messageMenu.close}
+        />
+      ) : null}
     </>
   );
 }
