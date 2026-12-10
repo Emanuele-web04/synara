@@ -3258,6 +3258,38 @@ describe("Devin sandbox and discovery settings forwarding", () => {
     });
     expect(result.source).toBe("devin-acp");
   });
+
+  it("can resolve the model catalog while command discovery is still starting", async () => {
+    const starting = Effect.runSync(Deferred.make<void>());
+    const layer = makeDevinAdapterLive(
+      {},
+      {
+        makeAcpRuntime: () =>
+          Effect.succeed({
+            ...makeLifecycleAcpRuntime(),
+            start: () => Deferred.succeed(starting, undefined).pipe(Effect.andThen(Effect.never)),
+          }),
+      },
+    ).pipe(
+      Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "devin-discovery-" })),
+      Layer.provideMerge(NodeServices.layer),
+    );
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* DevinAdapter;
+        yield* adapter.listCommands!({ provider: "devin", cwd: process.cwd() }).pipe(
+          Effect.forkScoped,
+        );
+        yield* Deferred.await(starting);
+        const inventory = yield* adapter.listModels!({
+          provider: "devin",
+          binaryPath: join(process.cwd(), "missing-devin-binary"),
+        }).pipe(Effect.timeout(2_000));
+        expect(inventory.source).toBe("devin.static");
+        expect(inventory.models.length).toBeGreaterThan(0);
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+    );
+  });
 });
 
 function makePermissionRuntime(prompt: AcpSessionRuntimeShape["prompt"] = () => Effect.never) {

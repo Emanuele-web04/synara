@@ -1212,10 +1212,6 @@ export function makeCachedDevinModelDiscovery<E, R>(input: {
   };
 }
 
-function collectStreamAsString<E>(stream: Stream.Stream<Uint8Array, E>): Effect.Effect<string, E> {
-  return collectUint8StreamText({ stream }).pipe(Effect.map(({ text }) => text));
-}
-
 function isDevinAcpDebugEnabled(): boolean {
   return (
     process.env[DEVIN_ACP_DEBUG_ENV] === "1" || process.env[LEGACY_DEVIN_ACP_DEBUG_ENV] === "1"
@@ -2338,7 +2334,8 @@ export function makeDevinAdapter(
       string,
       { readonly expiresAt: number; readonly result: ProviderListCommandsResult }
     >();
-    const discoveryLock = yield* Semaphore.make(1);
+    const modelDiscoveryLock = yield* Semaphore.make(1);
+    const commandDiscoveryLock = yield* Semaphore.make(1);
     const discoverDevinSkills = yield* makeCachedDevinSkillDiscovery();
     const withThreadLock = yield* makeAcpThreadLock();
     const runtimeEventPubSub = yield* PubSub.bounded<ProviderRuntimeEvent>(
@@ -2395,25 +2392,30 @@ export function makeDevinAdapter(
               ["models", "list", "--format", "json", "--process-model", "in-process"],
               {
                 env: childEnv,
+                stdin: "ignore",
               },
             ),
           );
           const [stdout, stderr, exitCode] = yield* Effect.all(
             [
-              collectStreamAsString(child.stdout),
-              collectStreamAsString(child.stderr),
+              collectUint8StreamText({ stream: child.stdout, maxBytes: 4 * 1024 * 1024 }),
+              collectUint8StreamText({ stream: child.stderr, maxBytes: 8 * 1024 }),
               child.exitCode.pipe(Effect.map(Number)),
             ],
             { concurrency: "unbounded" },
           );
           if (exitCode !== 0) {
             discoveryError = redactDevinDiscoveryError(
-              stderr.trim() ||
+              (stderr.truncated ? "" : stderr.text.trim()) ||
                 `Devin model discovery failed because '${binaryPath} models list' exited with code ${exitCode}.`,
             );
             return [];
           }
-          return parseDevinCliModelList(stdout);
+          if (stdout.truncated) {
+            discoveryError = "Devin model discovery output exceeded 4 MiB.";
+            return [];
+          }
+          return parseDevinCliModelList(stdout.text);
         }).pipe(
           Effect.catch((error) =>
             Effect.sync(() => {
@@ -2452,7 +2454,7 @@ export function makeDevinAdapter(
       );
     };
     const discoverDevinModels = makeCachedDevinModelDiscovery({
-      discoveryLock,
+      discoveryLock: modelDiscoveryLock,
       discover: discoverDevinModelsUncached,
     });
 
@@ -5871,7 +5873,7 @@ export function makeDevinAdapter(
       ) {
         return Effect.succeed({ ...cached.result, cached: true });
       }
-      return discoveryLock.withPermits(1)(
+      return commandDiscoveryLock.withPermits(1)(
         Effect.gen(function* () {
           const cwd = resolveAcpSessionCwd({
             inputCwd: input.cwd,

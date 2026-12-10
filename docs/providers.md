@@ -366,6 +366,8 @@ Synara passes its thread-scoped orchestration tools and granted connectors throu
 creating or reopening a Devin session. Devin keeps using its own login, skills, and MCP settings.
 The skills picker shares a short-lived inventory per provider profile and workspace. Discovery
 runs in-process, so opening the picker does not start a Devin daemon.
+Model discovery runs independently of slash-command discovery, so a slow command handshake
+does not delay the model catalog.
 Call `synara_capabilities` from a Devin thread to inspect the available Orchestrator v2 targets
 and runtime modes. A coordinator can pre-approve recognized Synara MCP tools for one call.
 **Approval required** keeps command approval for tracked shell calls when Devin omits the
