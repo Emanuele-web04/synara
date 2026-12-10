@@ -106,19 +106,19 @@ interface PendingQuitConfirmation {
   readonly resolve: (allow: boolean) => void;
 }
 
+const clearDeadline = (current: PendingQuitConfirmation | null): void => {
+  if (current?.deadline) {
+    clearTimeout(current.deadline);
+    current.deadline = null;
+  }
+};
+
 export function makeRunningChatsQuitGuard(
   createRequestId: () => string = () => crypto.randomUUID(),
 ): RunningChatsQuitGuard {
   let allowed = false;
   let inFlight: Promise<boolean> | null = null;
   let pending: PendingQuitConfirmation | null = null;
-
-  const clearDeadline = (current: PendingQuitConfirmation | null): void => {
-    if (current?.deadline) {
-      clearTimeout(current.deadline);
-      current.deadline = null;
-    }
-  };
 
   const notifyOrQuit = (
     current: PendingQuitConfirmation,
