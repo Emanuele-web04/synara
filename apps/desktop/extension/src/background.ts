@@ -552,17 +552,39 @@ async function connect(): Promise<void> {
     confirming = false;
     handshake = undefined;
     void setBadge(false);
-    // 4001: another worker replaced this one; 4006: pairing refused, so wait for a
-    // new code rather than hammering the relay.
-    if (event.code === 4001) return;
+    // 4001: another worker replaced this one, unless the relay says the person
+    // revoked this browser. 4006: pairing refused; only a timeout may retry a
+    // token, because every other refusal means that token is no longer valid.
+    if (event.code === 4001) {
+      if (/revoked/i.test(event.reason)) {
+        void (async () => {
+          await chrome.storage.local.set({
+            [PAIRING_ERROR_KEY]: "Pairing revoked in Synara. Pair this browser again to reconnect.",
+          });
+          await chrome.storage.local.remove([TOKEN_KEY, PAIRING_CODE_KEY]);
+        })();
+      }
+      return;
+    }
     if (event.code === 4006) {
       void (async () => {
         const reason =
           event.reason.trim() || "Pairing failed: make a new code in Synara and try again.";
-        await chrome.storage.local.set({ [PAIRING_ERROR_KEY]: reason });
+        const token = await stored<string>(TOKEN_KEY);
+        const retryableToken = /timed out|did not pair/i.test(reason);
+        await chrome.storage.local.set({
+          [PAIRING_ERROR_KEY]:
+            token && !retryableToken
+              ? "Pairing is no longer valid. Pair this browser again from Synara settings."
+              : reason,
+        });
         await chrome.storage.local.remove(PAIRING_CODE_KEY);
-        // A refused token needs a new code; a refused code needs a person to retype it.
-        if (await stored<string>(TOKEN_KEY)) schedule();
+        if (!token) return;
+        if (retryableToken) {
+          schedule();
+          return;
+        }
+        await chrome.storage.local.remove(TOKEN_KEY);
       })();
       return;
     }
@@ -689,7 +711,7 @@ chrome.runtime.onMessage.addListener((message) => {
     void (async () => {
       const port = validRelayPort(message.port) ? message.port : DEFAULT_PORT;
       await chrome.storage.local.set({ [PAIRING_CODE_KEY]: code, [PORT_KEY]: port });
-      await chrome.storage.local.remove(PAIRING_ERROR_KEY);
+      await chrome.storage.local.remove([TOKEN_KEY, PAIRING_ERROR_KEY]);
       handshake = undefined;
       const current = socket;
       socket = undefined;
