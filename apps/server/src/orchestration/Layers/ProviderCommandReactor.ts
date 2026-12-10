@@ -335,6 +335,13 @@ const hasLiveProviderWork = (session: ProviderSession | undefined) =>
   session?.status === "running" ||
   session?.activeTurnId !== undefined;
 
+const hasProjectedProviderWork = (
+  thread: OrchestrationThread | OrchestrationThreadShell | undefined | null,
+) =>
+  thread?.session?.activeTurnId != null ||
+  thread?.session?.status === "running" ||
+  thread?.latestTurn?.state === "running";
+
 type BoundedProviderCallResult<E> =
   | { readonly _tag: "ok" }
   | { readonly _tag: "timeout"; readonly detail: string }
@@ -10391,13 +10398,6 @@ const make = Effect.gen(function* () {
 
     // An expired claim can still belong to a projected turn, including one on
     // the provider owner shared by a child thread. Never replay the old send.
-    const hasProjectedProviderWork = (
-      thread: OrchestrationThread | OrchestrationThreadShell | undefined | null,
-    ) =>
-      thread?.session?.activeTurnId != null ||
-      thread?.session?.status === "running" ||
-      thread?.latestTurn?.state === "running";
-
     const hasUnsettledProviderWork = Effect.fnUntraced(function* (threadId: ThreadId) {
       if (hasProjectedProviderWork(yield* resolveThreadShell(threadId))) return true;
       const providerOwner = yield* resolveDeliverySessionThread(threadId);
