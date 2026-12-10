@@ -5631,40 +5631,18 @@ function promptText(parts: ReadonlyArray<Acp.ContentBlock> | undefined): string 
     .join("");
 }
 
-// Advance fake timers in small steps until the predicate matches a collected
-// event. The plan-file read in the settle path is real fs I/O whose callbacks
-// only run on real event-loop turns — one big advancement never yields them,
-// while separate stepped advancements do.
-// Captured before any test installs fake timers: the settle path of a turn
-// performs real threadpool fs I/O (plan-file stat/realpath/readFile), and its
-// callbacks only land when the event loop gets real turns. Fake-time steps
-// complete back-to-back in zero real time, so the pump must yield real time or
-// the turn never settles on a loaded worker.
-const realSetTimeout = globalThis.setTimeout;
-
-function advanceUntilEvent(
-  events: ReadonlyArray<ProviderRuntimeEvent>,
-  predicate: (event: ProviderRuntimeEvent) => boolean,
-): Effect.Effect<void> {
-  return Effect.gen(function* () {
-    for (let step = 0; step < 40 && !events.some(predicate); step++) {
-      yield* Effect.promise(() => new Promise((resolve) => realSetTimeout(resolve, 1)));
-      yield* advanceTimers(50);
-    }
-    if (!events.some(predicate)) {
-      throw new Error("advanceUntilEvent: predicate never matched within 40 pumped steps");
-    }
-  });
-}
+const collectDevinEventsUntil = (
+  adapter: DevinAdapter["Service"],
+  eventType: ProviderRuntimeEvent["type"],
+) =>
+  adapter.streamEvents.pipe(
+    Stream.takeUntil((event) => event.type === eventType),
+    Stream.runCollect,
+    Effect.forkScoped({ startImmediately: true }),
+  );
 
 describe("Devin proposed plans", () => {
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
   it("emits the plan file content as turn.proposed.completed before turn.completed in plan mode", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(1_000);
     const tempDir = mkdtempSync(join(tmpdir(), "devin-plan-file-"));
     try {
       mkdirSync(join(tempDir, "plans"));
@@ -5678,11 +5656,7 @@ describe("Devin proposed plans", () => {
         Effect.gen(function* () {
           const adapter = yield* DevinAdapter;
           const threadId = ThreadId.makeUnsafe("thread-devin-plan-file");
-          const events: ProviderRuntimeEvent[] = [];
-          yield* adapter.streamEvents.pipe(
-            Stream.runForEach((event) => Effect.sync(() => events.push(event))),
-            Effect.forkScoped,
-          );
+          const collected = yield* collectDevinEventsUntil(adapter, "turn.completed");
           yield* adapter.startSession({
             provider: "devin",
             threadId,
@@ -5699,7 +5673,7 @@ describe("Devin proposed plans", () => {
           const planMarkdown = "# File Plan\n\n1. Inspect the adapter\n2. Add the feature";
           writeFileSync(planPath, `${planMarkdown}\n`);
           yield* Deferred.succeed(prompt, { stopReason: "end_turn" } as Acp.PromptResponse);
-          yield* advanceUntilEvent(events, (event) => event.type === "turn.completed");
+          const events = yield* Fiber.join(collected);
           const proposedIndex = events.findIndex(
             (event) => event.type === "turn.proposed.completed",
           );
@@ -5731,21 +5705,17 @@ describe("Devin proposed plans", () => {
   });
 
   it("falls back to <proposed_plan> tags in accumulated assistant text when no plan file path is reported", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(1_000);
     const prompt = Effect.runSync(Deferred.make<Acp.PromptResponse>());
+    const promptStarted = Effect.runSync(Deferred.make<void>());
     const handles = makeDevinFeatureRuntime({
-      prompt: () => Deferred.await(prompt),
+      prompt: () =>
+        Deferred.succeed(promptStarted, undefined).pipe(Effect.andThen(Deferred.await(prompt))),
     });
     await Effect.runPromise(
       Effect.gen(function* () {
         const adapter = yield* DevinAdapter;
         const threadId = ThreadId.makeUnsafe("thread-devin-plan-tags");
-        const events: ProviderRuntimeEvent[] = [];
-        yield* adapter.streamEvents.pipe(
-          Stream.runForEach((event) => Effect.sync(() => events.push(event))),
-          Effect.forkScoped,
-        );
+        const collected = yield* collectDevinEventsUntil(adapter, "turn.completed");
         yield* adapter.startSession({
           provider: "devin",
           threadId,
@@ -5758,7 +5728,7 @@ describe("Devin proposed plans", () => {
           interactionMode: "plan",
           attachments: [],
         });
-        yield* flushTimers();
+        yield* Deferred.await(promptStarted);
         // The plan-mode prompt prefix instructs Devin to wrap the final plan in tags.
         const sentText = promptText(
           handles.calls.find((call) => call.method === "prompt")?.payload?.prompt,
@@ -5771,7 +5741,7 @@ describe("Devin proposed plans", () => {
         );
         yield* handles.emitProgress("- step two\n</proposed_plan>\nWhat do you think?");
         yield* Deferred.succeed(prompt, { stopReason: "end_turn" } as Acp.PromptResponse);
-        yield* advanceUntilEvent(events, (event) => event.type === "turn.completed");
+        const events = yield* Fiber.join(collected);
         const proposed = events.find((event) => event.type === "turn.proposed.completed");
         expect(proposed).toMatchObject({
           turnId: turn.turnId,
@@ -5797,8 +5767,6 @@ describe("Devin proposed plans", () => {
   });
 
   it("prefers the plan file over <proposed_plan> tags when both are present", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(1_000);
     const tempDir = mkdtempSync(join(tmpdir(), "devin-plan-priority-"));
     try {
       mkdirSync(join(tempDir, "plans"));
@@ -5812,11 +5780,7 @@ describe("Devin proposed plans", () => {
         Effect.gen(function* () {
           const adapter = yield* DevinAdapter;
           const threadId = ThreadId.makeUnsafe("thread-devin-plan-priority");
-          const events: ProviderRuntimeEvent[] = [];
-          yield* adapter.streamEvents.pipe(
-            Stream.runForEach((event) => Effect.sync(() => events.push(event))),
-            Effect.forkScoped,
-          );
+          const collected = yield* collectDevinEventsUntil(adapter, "turn.completed");
           yield* adapter.startSession({
             provider: "devin",
             threadId,
@@ -5832,7 +5796,7 @@ describe("Devin proposed plans", () => {
           writeFileSync(planPath, "# File Plan Wins\n");
           yield* handles.emitProgress("<proposed_plan># Tagged Fallback</proposed_plan>");
           yield* Deferred.succeed(prompt, { stopReason: "end_turn" } as Acp.PromptResponse);
-          yield* advanceUntilEvent(events, (event) => event.type === "turn.completed");
+          const events = yield* Fiber.join(collected);
           const proposedEvents = events.filter((event) => event.type === "turn.proposed.completed");
           expect(proposedEvents).toHaveLength(1);
           expect(proposedEvents[0]?.payload).toEqual({ planMarkdown: "# File Plan Wins" });
@@ -5854,8 +5818,6 @@ describe("Devin proposed plans", () => {
   });
 
   it("emits at most one proposed plan when one turn has both file content and tags", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(1_000);
     const tempDir = mkdtempSync(join(tmpdir(), "devin-plan-once-"));
     try {
       mkdirSync(join(tempDir, "plans"));
@@ -5869,11 +5831,7 @@ describe("Devin proposed plans", () => {
         Effect.gen(function* () {
           const adapter = yield* DevinAdapter;
           const threadId = ThreadId.makeUnsafe("thread-devin-plan-once");
-          const events: ProviderRuntimeEvent[] = [];
-          yield* adapter.streamEvents.pipe(
-            Stream.runForEach((event) => Effect.sync(() => events.push(event))),
-            Effect.forkScoped,
-          );
+          const collected = yield* collectDevinEventsUntil(adapter, "turn.completed");
           yield* adapter.startSession({
             provider: "devin",
             threadId,
@@ -5889,7 +5847,7 @@ describe("Devin proposed plans", () => {
           writeFileSync(planPath, "# Only One Emission\n");
           yield* handles.emitProgress("<proposed_plan># Tagged Duplicate</proposed_plan>");
           yield* Deferred.succeed(prompt, { stopReason: "end_turn" } as Acp.PromptResponse);
-          yield* advanceUntilEvent(events, (event) => event.type === "turn.completed");
+          const events = yield* Fiber.join(collected);
           expect(events.filter((event) => event.type === "turn.proposed.completed")).toHaveLength(
             1,
           );
@@ -5911,8 +5869,6 @@ describe("Devin proposed plans", () => {
   });
 
   it("does not emit a proposed plan in default interaction mode even when the plan file has content", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(1_000);
     const tempDir = mkdtempSync(join(tmpdir(), "devin-plan-default-"));
     try {
       mkdirSync(join(tempDir, "plans"));
@@ -5927,11 +5883,7 @@ describe("Devin proposed plans", () => {
         Effect.gen(function* () {
           const adapter = yield* DevinAdapter;
           const threadId = ThreadId.makeUnsafe("thread-devin-plan-default-mode");
-          const events: ProviderRuntimeEvent[] = [];
-          yield* adapter.streamEvents.pipe(
-            Stream.runForEach((event) => Effect.sync(() => events.push(event))),
-            Effect.forkScoped,
-          );
+          const collected = yield* collectDevinEventsUntil(adapter, "turn.completed");
           yield* adapter.startSession({
             provider: "devin",
             threadId,
@@ -5944,7 +5896,7 @@ describe("Devin proposed plans", () => {
             attachments: [],
           });
           yield* Deferred.succeed(prompt, { stopReason: "end_turn" } as Acp.PromptResponse);
-          yield* advanceUntilEvent(events, (event) => event.type === "turn.completed");
+          const events = yield* Fiber.join(collected);
           expect(events.filter((event) => event.type === "turn.proposed.completed")).toHaveLength(
             0,
           );
@@ -5973,8 +5925,6 @@ describe("Devin proposed plans", () => {
   });
 
   it("skips the emission without failing the turn when the plan file is missing", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(1_000);
     const tempDir = mkdtempSync(join(tmpdir(), "devin-plan-missing-"));
     try {
       mkdirSync(join(tempDir, "plans"));
@@ -5989,11 +5939,7 @@ describe("Devin proposed plans", () => {
         Effect.gen(function* () {
           const adapter = yield* DevinAdapter;
           const threadId = ThreadId.makeUnsafe("thread-devin-plan-missing");
-          const events: ProviderRuntimeEvent[] = [];
-          yield* adapter.streamEvents.pipe(
-            Stream.runForEach((event) => Effect.sync(() => events.push(event))),
-            Effect.forkScoped,
-          );
+          const collected = yield* collectDevinEventsUntil(adapter, "turn.completed");
           yield* adapter.startSession({
             provider: "devin",
             threadId,
@@ -6007,7 +5953,7 @@ describe("Devin proposed plans", () => {
             attachments: [],
           });
           yield* Deferred.succeed(prompt, { stopReason: "end_turn" } as Acp.PromptResponse);
-          yield* advanceUntilEvent(events, (event) => event.type === "turn.completed");
+          const events = yield* Fiber.join(collected);
           expect(events.filter((event) => event.type === "turn.proposed.completed")).toHaveLength(
             0,
           );
@@ -6036,8 +5982,6 @@ describe("Devin proposed plans", () => {
   });
 
   it("does not emit a proposed plan when neither a plan file path nor tags are present", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(1_000);
     const prompt = Effect.runSync(Deferred.make<Acp.PromptResponse>());
     const handles = makeDevinFeatureRuntime({
       prompt: () => Deferred.await(prompt),
@@ -6046,11 +5990,7 @@ describe("Devin proposed plans", () => {
       Effect.gen(function* () {
         const adapter = yield* DevinAdapter;
         const threadId = ThreadId.makeUnsafe("thread-devin-plan-none");
-        const events: ProviderRuntimeEvent[] = [];
-        yield* adapter.streamEvents.pipe(
-          Stream.runForEach((event) => Effect.sync(() => events.push(event))),
-          Effect.forkScoped,
-        );
+        const collected = yield* collectDevinEventsUntil(adapter, "turn.completed");
         yield* adapter.startSession({
           provider: "devin",
           threadId,
@@ -6065,7 +6005,7 @@ describe("Devin proposed plans", () => {
         });
         yield* handles.emitProgress("I inspected the code but produced no structured plan.");
         yield* Deferred.succeed(prompt, { stopReason: "end_turn" } as Acp.PromptResponse);
-        yield* advanceUntilEvent(events, (event) => event.type === "turn.completed");
+        const events = yield* Fiber.join(collected);
         expect(events.filter((event) => event.type === "turn.proposed.completed")).toHaveLength(0);
         expect(events.some((event) => event.type === "turn.completed")).toBe(true);
         yield* adapter.stopSession(threadId);
@@ -6817,15 +6757,16 @@ describe("Devin turn steering", () => {
   });
 
   it("reports a steering transport failure through runtime.warning", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(1_000);
     const firstPrompt = Effect.runSync(Deferred.make<Acp.PromptResponse>());
+    const promptStarted = Effect.runSync(Deferred.make<void>());
     let promptCallCount = 0;
     const handles = makeDevinFeatureRuntime({
       initializeResult: devinInitializeWithMidTurnPrompts(),
       prompt: () =>
         ++promptCallCount === 1
-          ? Deferred.await(firstPrompt)
+          ? Deferred.succeed(promptStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(firstPrompt)),
+            )
           : Effect.fail(
               new AcpTransportError({
                 detail: "connection closed",
@@ -6837,11 +6778,7 @@ describe("Devin turn steering", () => {
       Effect.gen(function* () {
         const adapter = yield* DevinAdapter;
         const threadId = ThreadId.makeUnsafe("thread-devin-steer-transport");
-        const events: ProviderRuntimeEvent[] = [];
-        yield* adapter.streamEvents.pipe(
-          Stream.runForEach((event) => Effect.sync(() => events.push(event))),
-          Effect.forkScoped,
-        );
+        const collected = yield* collectDevinEventsUntil(adapter, "runtime.warning");
         yield* adapter.startSession({
           provider: "devin",
           threadId,
@@ -6849,9 +6786,9 @@ describe("Devin turn steering", () => {
           cwd: process.cwd(),
         });
         const turn = yield* adapter.sendTurn({ threadId, input: "work", attachments: [] });
-        yield* flushTimers();
+        yield* Deferred.await(promptStarted);
         yield* adapter.steerTurn!({ threadId, input: "steer input", attachments: [] });
-        yield* advanceUntilEvent(events, (event) => event.type === "runtime.warning");
+        const events = yield* Fiber.join(collected);
         const warning = events.find((event) => event.type === "runtime.warning");
         expect(warning).toMatchObject({
           turnId: turn.turnId,
