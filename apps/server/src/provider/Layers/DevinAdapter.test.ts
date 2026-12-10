@@ -3151,6 +3151,7 @@ describe("Devin resume model pinning", () => {
     modelVariant?: string;
     selectedModel?: string;
     liveModel?: string;
+    liveModelConfigId?: string;
     agentType?: "review" | "codemap";
     execution?: "cloud";
     additionalDirectories?: ReadonlyArray<string>;
@@ -3172,7 +3173,8 @@ describe("Devin resume model pinning", () => {
             if (liveModel === undefined) return runtime;
             const configOptions = [
               {
-                id: "model",
+                id: input.liveModelConfigId ?? "model",
+                ...(input.liveModelConfigId ? { category: "model" as const } : {}),
                 type: "select" as const,
                 name: "Model",
                 currentValue: liveModel,
@@ -3294,25 +3296,29 @@ describe("Devin resume model pinning", () => {
     expect(spawns[0]?.additionalDirectories).toEqual(additionalDirectories);
   });
 
-  it("records a confirmed live model alias on creation and keeps the session on resume", async () => {
-    const model = {
-      selectedModel: "swe-2.1",
-      modelVariant: "swe-2-1-high",
-      liveModel: "swe-2-1-medium",
-    };
-    const resumeCursor = { schemaVersion: 1, sessionId, model: "swe-2-1-medium" };
-    const fresh = await startWith(model);
-    expect(fresh.result._tag).toBe("Success");
-    if (fresh.result._tag !== "Success") throw new Error("Expected a fresh Devin session");
-    expect(fresh.result.success).toMatchObject({ model: "swe-2.1", resumeCursor });
-    expect(fresh.spawns[0]?.devinSettings?.model).toBe("swe-2-1-high");
-    const { result, spawns } = await startWith({
-      ...model,
-      resumeCursor: fresh.result.success.resumeCursor,
-    });
-    expect(result._tag === "Success" && result.success.resumeCursor).toEqual(resumeCursor);
-    expect(spawns.map((spawn) => spawn.resumeSessionId)).toEqual([sessionId]);
-  });
+  it.each([undefined, "provider-model"])(
+    "keeps a confirmed model alias on resume (config ID=%s)",
+    async (liveModelConfigId) => {
+      const model = {
+        selectedModel: "swe-2.1",
+        modelVariant: "swe-2-1-high",
+        liveModel: "swe-2-1-medium",
+        ...(liveModelConfigId ? { liveModelConfigId } : {}),
+      };
+      const resumeCursor = { schemaVersion: 1, sessionId, model: "swe-2-1-medium" };
+      const fresh = await startWith(model);
+      expect(fresh.result._tag).toBe("Success");
+      if (fresh.result._tag !== "Success") throw new Error("Expected a fresh Devin session");
+      expect(fresh.result.success).toMatchObject({ model: "swe-2.1", resumeCursor });
+      expect(fresh.spawns[0]?.devinSettings?.model).toBe("swe-2-1-high");
+      const { result, spawns } = await startWith({
+        ...model,
+        resumeCursor: fresh.result.success.resumeCursor,
+      });
+      expect(result._tag === "Success" && result.success.resumeCursor).toEqual(resumeCursor);
+      expect(spawns.map((spawn) => spawn.resumeSessionId)).toEqual([sessionId]);
+    },
+  );
 
   it("rejects a possible alias when native ACP reports a different model", async () => {
     const { result, live } = await startWith({
@@ -6134,9 +6140,14 @@ describe("Devin live model switch", () => {
     );
   });
 
-  it.each([true, false])(
-    "checks the live enum model switch before prompting (confirmed=%s)",
-    async (confirmed) => {
+  it.each([
+    { confirmed: true, configId: "model", category: undefined },
+    { confirmed: false, configId: "model", category: undefined },
+    { confirmed: true, configId: "provider-model", category: "model" },
+    { confirmed: false, configId: "provider-model", category: "model" },
+  ])(
+    "checks the live enum model switch before prompting ($configId, confirmed=$confirmed)",
+    async ({ confirmed, configId, category }) => {
       // Production regression: picking swe-2-flash in the picker without
       // touching effort sent bare 'swe-2-flash' (and effort-pinning sent
       // 'swe-2-1-low'), both rejected by the live session enum. The enum uses
@@ -6166,7 +6177,8 @@ describe("Devin live model switch", () => {
         getConfigOptions: Effect.sync(() => [
           {
             type: "select",
-            id: "model",
+            id: configId,
+            ...(category ? { category } : {}),
             name: "Model",
             currentValue: currentModel,
             options: liveEnum.map((value) => ({ value, name: value })),

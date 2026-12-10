@@ -143,6 +143,8 @@ import {
   type AcpSessionModeState,
   type AcpToolCallState,
   collectSessionConfigOptionValues,
+  findModelConfigOption,
+  findSessionConfigOption,
   isProviderGenericToolTitle,
   mergeToolCallState,
   parsePermissionRequest,
@@ -3671,7 +3673,7 @@ export function makeDevinAdapter(
             const configOptions = yield* acp.getConfigOptions.pipe(
               Effect.mapError(acpToAdapterError(input.threadId)),
             );
-            const liveModel = configOptions.find((option) => option.id === "model");
+            const liveModel = findModelConfigOption(configOptions);
             if (
               localModelMismatch.persistedUid === undefined ||
               confirmedModelForSelection(liveModel) !== localModelMismatch.persistedUid
@@ -3680,9 +3682,7 @@ export function makeDevinAdapter(
             }
           }
 
-          const setupModel = started.sessionSetupResult.configOptions?.find(
-            (option) => option.id === "model",
-          );
+          const setupModel = findModelConfigOption(started.sessionSetupResult.configOptions);
           const confirmedAlias =
             resumeSessionId === undefined &&
             effectiveDevinSettings.execution !== "cloud" &&
@@ -4968,7 +4968,7 @@ export function makeDevinAdapter(
             Effect.catch(() => Effect.succeed([] as ReadonlyArray<Acp.SessionConfigOption>)),
           );
           const liveConfigOptions = yield* readLiveConfig;
-          const liveModelOption = liveConfigOptions.find((candidate) => candidate.id === "model");
+          const liveModelOption = findModelConfigOption(liveConfigOptions);
           const liveEnumValues =
             liveModelOption !== undefined ? collectSessionConfigOptionValues(liveModelOption) : [];
           const effectiveTurnModelSelection =
@@ -5022,9 +5022,10 @@ export function makeDevinAdapter(
                   }),
               ),
             );
-            if (liveEnumValues.length > 0) {
-              const confirmedModel = (yield* readLiveConfig).find(
-                (option) => option.id === liveModelOption?.id,
+            if (liveModelOption !== undefined && liveEnumValues.length > 0) {
+              const confirmedModel = findSessionConfigOption(
+                yield* readLiveConfig,
+                liveModelOption.id,
               );
               if (
                 confirmedModel?.type !== "select" ||

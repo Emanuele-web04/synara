@@ -673,7 +673,11 @@ export const makeDevinAcpRuntime = (
             session.configOptions,
             extractModelConfigId(session) ?? "",
           );
-          return model?.type === "select" && collectSessionConfigOptionValues(model).length === 0;
+          return (
+            model?.type === "select" &&
+            model.category === "model" &&
+            collectSessionConfigOptionValues(model).length === 0
+          );
         },
         authenticateMeta,
         normalizeIncomingMessage: normalizeDevinAcpMessage,

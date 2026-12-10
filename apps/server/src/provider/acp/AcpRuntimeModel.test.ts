@@ -33,7 +33,7 @@ describe("AcpRuntimeModel", () => {
     });
   });
 
-  it("extracts the model config id from typed ACP config options", () => {
+  it("prefers the categorized ACP model option over the legacy model ID", () => {
     const session = {
       sessionId: "session-1",
       configOptions: [
@@ -47,6 +47,13 @@ describe("AcpRuntimeModel", () => {
         },
         {
           id: "model",
+          name: "Legacy model",
+          type: "select",
+          currentValue: "default",
+          options: [{ value: "default", name: "Auto" }],
+        },
+        {
+          id: "provider-model",
           name: "Model",
           category: "model",
           type: "select",
@@ -56,7 +63,7 @@ describe("AcpRuntimeModel", () => {
       ],
     } satisfies Acp.NewSessionResponse;
 
-    expect(extractModelConfigId(session)).toBe("model");
+    expect(extractModelConfigId(session)).toBe("provider-model");
   });
 
   it("projects typed ACP tool call updates into runtime events", () => {

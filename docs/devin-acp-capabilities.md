@@ -133,7 +133,10 @@ stubbed prompt delivery and did not invoke inference.
 
 An in-memory ACP test covers agents that omit the model from the setup response
 and advertise it in a later `config_option_update`. Synara gets the option ID
-from the current catalog before sending `session/set_config_option`.
+from the current catalog before sending `session/set_config_option`. The adapter
+also uses the option's `model` category when confirming startup aliases, resume,
+and in-session switches. Older catalogs that omit the category can use the
+literal `model` ID.
 
 ## Model uid namespaces (verified 2026-12-02)
 
