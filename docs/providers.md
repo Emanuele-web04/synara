@@ -386,6 +386,8 @@ by default under `~/.devin/plans`. Synara reads that specific path from the sess
 model of a Devin thread applies live inside the running session, including Fusion pairings.
 Steering sends the message into the active turn when the installed CLI advertises mid-turn
 prompt support.
+When Synara restarts an unresponsive Devin session, it keeps the provider instance and
+the last applied model selection for the resumed turn.
 
 Provider instances can also select the execution target (local or `--cloud`), the process
 model (`in-process` or `daemon`), and a specialized agent type (`review`, `codemap`, or

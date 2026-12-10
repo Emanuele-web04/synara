@@ -584,7 +584,7 @@ interface DevinSessionContext extends SynaraHarnessPolicyDeliveryState {
   // Original start inputs, replayed verbatim when a wedge recovery restarts the
   // session so the replacement child keeps the thread's model selection
   // (including variant/effort options) and per-thread provider options.
-  readonly devinStartModelSelection: ProviderSessionStartInput["modelSelection"];
+  devinModelSelection: ProviderSessionStartInput["modelSelection"];
   readonly devinStartProviderOptions: ProviderSessionStartInput["providerOptions"];
   readonly additionalDirectories: ProviderSessionStartInput["additionalDirectories"];
   // Compared against acp.sessionUpdatesEnqueuedCount to detect when queued
@@ -3789,7 +3789,7 @@ export function makeDevinAdapter(
             devinSpawnStalls: new Map(),
             devinWedgeRecoveryAttemptedFor: undefined,
             devinWedgeRecoveryInFlight: false,
-            devinStartModelSelection: input.modelSelection,
+            devinModelSelection,
             devinStartProviderOptions: input.providerOptions,
             additionalDirectories,
             sessionUpdatesProcessed: 0,
@@ -4619,6 +4619,8 @@ export function makeDevinAdapter(
           const cwd = ctx.session.cwd;
           const runtimeMode = ctx.session.runtimeMode;
           const interactionMode = ctx.activeInteractionMode;
+          const modelSelection = ctx.devinModelSelection;
+          const providerInstanceId = ctx.session.providerInstanceId;
           if (!stillOwnsTurn() || wedgeRecoveries.get(ctx.threadId) !== recovery) return;
           yield* interruptDevinTurn(ctx.threadId, turnId);
           // The interrupt settled the wedged turn. Bail if the user stopped the
@@ -4640,9 +4642,8 @@ export function makeDevinAdapter(
               lifecycleGeneration: ctx.lifecycleGeneration,
               cwd,
               runtimeMode,
-              ...(ctx.devinStartModelSelection
-                ? { modelSelection: ctx.devinStartModelSelection }
-                : {}),
+              ...(providerInstanceId ? { providerInstanceId } : {}),
+              ...(modelSelection ? { modelSelection } : {}),
               ...(ctx.devinStartProviderOptions
                 ? { providerOptions: ctx.devinStartProviderOptions }
                 : {}),
@@ -4673,6 +4674,7 @@ export function makeDevinAdapter(
             threadId: ctx.threadId,
             input: DEVIN_WEDGE_RECOVERY_CONTINUATION_PROMPT,
             attachments: [],
+            ...(modelSelection ? { modelSelection } : {}),
             ...(interactionMode ? { interactionMode } : {}),
           });
         }).pipe(
@@ -5036,6 +5038,7 @@ export function makeDevinAdapter(
             options: effectiveTurnModelSelection.options,
             operation: "sendTurn",
           });
+          ctx.devinModelSelection = turnModelSelection;
         }
 
         yield* applyDevinSessionConfiguration({

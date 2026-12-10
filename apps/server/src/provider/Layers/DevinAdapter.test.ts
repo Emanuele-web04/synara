@@ -9,7 +9,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type * as Acp from "@agentclientprotocol/sdk";
-import { ProviderRuntimeEvent, RuntimeTaskId, ThreadId, TurnId } from "@synara/contracts";
+import {
+  ProviderInstanceId,
+  ProviderRuntimeEvent,
+  RuntimeTaskId,
+  ThreadId,
+  TurnId,
+} from "@synara/contracts";
 import {
   Cause,
   Deferred,
@@ -403,6 +409,7 @@ describe("Devin wedge auto-recovery", () => {
         Effect.gen(function* () {
           const adapter = yield* DevinAdapter;
           const threadId = ThreadId.makeUnsafe("thread-devin-wedge-stall");
+          const providerInstanceId = ProviderInstanceId.makeUnsafe("devin-work");
           const runtimeEvents: Array<{
             type: string;
             turnId?: string | undefined;
@@ -423,13 +430,20 @@ describe("Devin wedge auto-recovery", () => {
           yield* adapter.startSession({
             provider: "devin",
             threadId,
+            providerInstanceId,
             runtimeMode: "full-access",
             cwd: process.cwd(),
+            providerOptions: { devin: { binaryPath: join(process.cwd(), "missing-devin-binary") } },
           });
           const wedgedTurn = yield* adapter.sendTurn({
             threadId,
             input: "do the task",
             attachments: [],
+            modelSelection: {
+              provider: "devin",
+              model: "swe-2.1",
+              options: { modelVariant: "swe-2-1-medium" },
+            },
           });
           yield* flushTimers();
           expect(factory.stderrTaps.length).toBe(1);
@@ -438,7 +452,7 @@ describe("Devin wedge auto-recovery", () => {
           expect(factory.promptInputs.map(stripHarnessPrefix)).toEqual(["do the task", "continue"]);
           expect(factory.stderrTaps.length).toBe(2);
           const session = (yield* adapter.listSessions()).find((s) => s.threadId === threadId);
-          expect(session?.status).toBe("ready");
+          expect(session).toMatchObject({ status: "ready", providerInstanceId, model: "swe-2.1" });
           const warning = runtimeEvents.find((event) => event.type === "runtime.warning");
           expect(String(warning?.payload?.message)).toContain(
             "restarting this session automatically",
