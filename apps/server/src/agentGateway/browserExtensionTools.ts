@@ -200,7 +200,7 @@ function failureReason(error: unknown): string {
     const code = typeof data.code === "string" ? data.code : undefined;
     const message = typeof data.message === "string" ? data.message : error.message;
     if (code === "ExtensionNotConnected" || code === "ExtensionNotPaired") {
-      return `${message} Ask the person to open Chrome and pair Synara Browser in Settings › Browser extension.`;
+      return `${message} Ask the person to open Chrome and pair Synara Browser in Settings › Computer use › Synara Browser.`;
     }
     return message;
   }
