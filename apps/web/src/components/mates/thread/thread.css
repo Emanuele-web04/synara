@@ -27,8 +27,6 @@
   --hb-choice: var(--hb-bubble-max);
   /* Bubbles: a messaging app's compact leading (a one-line bubble is ~34px tall). */
   --hb-bubble-line: calc(var(--app-font-size-chat) * 1.38);
-  /* One easing for everything that moves here: quick out, soft landing. */
-  --hb-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 }
 /* Calm cards, in a mate's thread and over a task thread's composer: a hairline that is nearly
    not there. */
@@ -89,11 +87,11 @@
   align-items: center;
   min-width: 0;
   max-width: 100%;
-  height: 24px;
+  height: var(--hb-control-xs);
   padding: 0 1px;
   box-sizing: border-box;
   border-radius: var(--hb-pill);
-  background: color-mix(in srgb, var(--foreground) 5%, transparent);
+  background: var(--hb-btn-wash);
 }
 .hb .thread-controls [data-chat-composer-status-row] {
   gap: 0;
@@ -149,7 +147,7 @@
   font-size: var(--app-font-size-ui);
   font-weight: var(--hb-weight-semibold);
   cursor: pointer;
-  transition: background-color 150ms var(--hb-ease-out);
+  transition: background-color var(--hb-in) var(--hb-ease-out);
 }
 .hb .thread-pill:hover {
   background: var(--hb-card-hover);
@@ -541,7 +539,7 @@
   flex: none;
   color: var(--muted-foreground);
   opacity: 0;
-  transition: opacity 0.12s ease-out;
+  transition: opacity var(--hb-out) ease-out;
 }
 .hb .row:hover .mate__actions,
 .hb .mate__actions:focus-within,
@@ -659,7 +657,7 @@
 }
 .hb .bubble .chat-markdown .chat-markdown-table__actions {
   position: absolute;
-  z-index: 1;
+  z-index: var(--hb-z-raised);
   top: 0;
   right: 0;
 }
@@ -847,13 +845,13 @@
   display: grid;
   flex-shrink: 0;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  width: var(--hb-mark);
+  height: var(--hb-mark);
   /* The capital sits on the box's middle, not on its line box's baseline. */
   line-height: 1;
   text-box: trim-both cap alphabetic;
   box-sizing: border-box;
-  border: 1px solid var(--hb-border-strong);
+  border: var(--hb-hairline) solid var(--hb-border-strong);
   border-radius: var(--radius-md);
   font-size: var(--app-font-size-ui-xs);
   font-weight: var(--hb-weight-medium);
@@ -873,7 +871,7 @@
 /* The answer's first line is as tall as its letter, so the two share a middle. */
 .hb .choice__label {
   min-width: 0;
-  line-height: 22px;
+  line-height: var(--hb-mark);
   overflow-wrap: anywhere;
 }
 /* An answer's description (a question's option, what an approval answer does). */
@@ -895,12 +893,12 @@
 }
 .hb .choice__dots {
   display: flex;
-  gap: 6px;
+  gap: var(--hb-gap-sm);
   margin-right: auto;
 }
 .hb .choice__dot {
-  width: 6px;
-  height: 6px;
+  width: var(--hb-dot-sm);
+  height: var(--hb-dot-sm);
   border-radius: var(--hb-pill);
   background: var(--hb-border-strong);
 }
@@ -936,7 +934,7 @@
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--hb-gap-xs);
   min-width: 0;
 }
 .hb .mate-created__title {
@@ -991,16 +989,16 @@
 /* A card's buttons sit on the card's own fill, so the quiet ones get a tint of their own to
    read as buttons: a grey one, and a red one for a refusal. */
 .hb .choice .hb-btn[data-kind="normal"] {
-  background: color-mix(in srgb, var(--foreground) 6%, transparent);
+  background: var(--hb-btn-wash);
 }
 .hb .choice .hb-btn[data-kind="normal"]:is(:hover, [data-pressed]):not(:disabled) {
-  background: color-mix(in srgb, var(--foreground) 10%, transparent);
+  background: var(--hb-btn-wash-hover);
 }
 .hb .choice .hb-btn[data-kind="danger"] {
-  background: color-mix(in srgb, var(--destructive) 10%, transparent);
+  background: var(--hb-danger-wash);
 }
 .hb .choice .hb-btn[data-kind="danger"]:is(:hover, [data-pressed]):not(:disabled) {
-  background: color-mix(in srgb, var(--destructive) 16%, transparent);
+  background: var(--hb-danger-wash-hover);
 }
 .hb .choice__chosen {
   display: flex;
@@ -1027,7 +1025,7 @@
   margin: 0;
   padding: 8px 12px;
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--foreground) 5%, transparent);
+  background: var(--hb-btn-wash);
   font-family: var(--font-mono-family);
   font-size: var(--app-font-size-ui-sm);
   line-height: 1.5;
@@ -1050,7 +1048,7 @@
   color: var(--hb-tone-bad-text);
 }
 .hb .approval__answers .hb-btn[data-kind="danger"]:is(:hover, [data-pressed]):not(:disabled) {
-  background: color-mix(in srgb, var(--foreground) 5%, transparent);
+  background: var(--hb-btn-wash);
 }
 /* Over a task thread's composer: as wide as the composer, opaque, lifted off the thread. */
 .hb .approval--panel {
@@ -1076,7 +1074,7 @@
 .hb .approval-tray {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--hb-gap-xs);
   max-height: 45vh;
   margin-bottom: var(--hb-gap-sm);
   padding: 4px;
@@ -1147,7 +1145,7 @@
   height: 10px;
   border-radius: var(--hb-pill);
   background: var(--hb-card-hover);
-  animation: proof-bone 1.4s ease-in-out infinite;
+  animation: proof-bone var(--hb-pulse) ease-in-out infinite;
 }
 .hb .proof-card__bone--title {
   width: 40%;
@@ -1287,7 +1285,7 @@
   height: var(--hb-dot-sm);
   border-radius: var(--hb-pill);
   background: var(--hb-tone-active-text);
-  animation: task-card-pulse 1.4s ease-in-out infinite;
+  animation: task-card-pulse var(--hb-pulse) ease-in-out infinite;
 }
 @keyframes task-card-pulse {
   50% {
@@ -1323,8 +1321,8 @@
   background: var(--hb-mate-bubble);
 }
 .hb .typing__dot {
-  width: 6px;
-  height: 6px;
+  width: var(--hb-dot-sm);
+  height: var(--hb-dot-sm);
   border-radius: var(--hb-pill);
   background: var(--muted-foreground);
   animation: typing-dot 1.3s ease-in-out infinite;
@@ -1545,7 +1543,7 @@
 /* A row that arrives while the chat is open (never its history): it rises from its own side,
    as in a messaging app. Transform and opacity only. */
 .hb .arrive {
-  animation: hb-arrive 260ms var(--hb-ease-out) both;
+  animation: hb-arrive var(--hb-arrive) var(--hb-ease-out) both;
 }
 .hb .arrive--user {
   transform-origin: 100% 100%;
@@ -1565,7 +1563,7 @@
 }
 /* The typing bubble fades in the same way, so the answer seems to grow out of it. */
 .hb .typing {
-  animation: hb-arrive 220ms var(--hb-ease-out) both;
+  animation: hb-arrive var(--hb-arrive-quick) var(--hb-ease-out) both;
   transform-origin: 0 100%;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1615,7 +1613,7 @@
   border-radius: var(--hb-pill);
   background: none;
   cursor: pointer;
-  transition: color 0.12s ease-out;
+  transition: color var(--hb-out) ease-out;
 }
 .hb .earlier__toggle:hover {
   color: var(--foreground);
@@ -1651,7 +1649,7 @@
   padding: 5px 9px 6px;
   border: 0;
   border-left: 2px solid currentColor;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, currentColor 12%, transparent);
   color: inherit;
   font: inherit;
@@ -1659,7 +1657,7 @@
   line-height: 1.35;
   text-align: left;
   cursor: pointer;
-  transition: background-color 150ms var(--hb-ease-out);
+  transition: background-color var(--hb-in) var(--hb-ease-out);
 }
 .hb .bubble__quote:hover:not(:disabled) {
   background: color-mix(in srgb, currentColor 18%, transparent);
@@ -1692,7 +1690,7 @@
   margin-top: -8px;
   padding: 0 10px;
   position: relative;
-  z-index: 1;
+  z-index: var(--hb-z-raised);
 }
 /* Under the user's bubble: its grey, or the mate's colour (MessageList sets the fill). */
 .hb .reactions--user {
@@ -1726,10 +1724,7 @@
 }
 .hb button.reaction--yours:hover {
   background:
-    linear-gradient(
-      color-mix(in srgb, var(--foreground) 6%, transparent),
-      color-mix(in srgb, var(--foreground) 6%, transparent)
-    ),
+    linear-gradient(var(--hb-btn-wash), var(--hb-btn-wash)),
     linear-gradient(var(--reaction-fill), var(--reaction-fill)), var(--background);
 }
 @keyframes hb-pop {

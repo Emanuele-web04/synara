@@ -350,7 +350,7 @@ function MateStatusDot({ tone }: { readonly tone: Exclude<StatusTone, "muted"> }
   return (
     <StatusDot
       aria-hidden
-      className={tone === "attention" ? "bg-[var(--warning)]" : "bg-[var(--hb-tone-active-text)]"}
+      className={tone === "attention" ? "bg-warning" : "bg-[var(--hb-tone-active-text)]"}
     />
   );
 }

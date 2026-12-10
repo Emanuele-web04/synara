@@ -14,6 +14,10 @@
   --hb-card-hover: color-mix(in srgb, var(--foreground) 7%, var(--background));
   /* A quiet fill on a card: a wash of ink, no ring. */
   --hb-btn-wash: color-mix(in srgb, var(--foreground) 6%, transparent);
+  --hb-btn-wash-hover: color-mix(in srgb, var(--foreground) 10%, transparent);
+  /* The same for a refusal: a wash of red. */
+  --hb-danger-wash: color-mix(in srgb, var(--destructive) 10%, transparent);
+  --hb-danger-wash-hover: color-mix(in srgb, var(--destructive) 16%, transparent);
   /* Bubbles: tints over whatever is behind (a glass window included), so they always read; the
      user's (SynMate's chat, untinted) a lighter grey than the mate's. */
   --hb-user-bubble: color-mix(in srgb, var(--foreground) 16%, transparent);
@@ -42,7 +46,6 @@
   /* Spacing */
   --hb-gutter: 16px;
   --hb-gutter-lg: 24px;
-  --hb-gutter-xl: 32px;
   --hb-gap: 12px;
   --hb-gap-sm: 6px;
   --hb-gap-xs: 2px;
@@ -52,9 +55,6 @@
   --hb-bubble-pad: calc(0.625rem + 1px);
   --hb-bubble-pad-x: calc(0.875rem + 1px);
 
-  /* Icons drawn by the kit's own CSS (ui icons size themselves). */
-  --hb-icon-sm: 14px;
-
   /* Controls and bars */
   --hb-control: 32px;
   --hb-control-sm: 28px;
@@ -63,10 +63,15 @@
   --hb-badge: 18px;
   --hb-dot: 8px;
   --hb-dot-sm: 6px;
+  /* A lettered answer's box, and the line beside it. */
+  --hb-mark: 22px;
+  /* A tall row of a form (an engine row, Add instructions). */
+  --hb-row: 52px;
 
   /* Mascots */
   --hb-avatar-tile: 62px;
   --hb-avatar-row: 44px;
+  --hb-avatar-md: 40px;
   --hb-avatar-pill: 22px;
   --hb-avatar-card: 18px;
 
@@ -95,6 +100,12 @@
 
   /* Motion: one UI ease-out; a hover arrives in 150ms and leaves in 120ms, a press in 90ms. */
   --hb-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  /* What arrives in the thread: quick out, soft landing. */
+  --hb-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --hb-arrive: 260ms;
+  --hb-arrive-quick: 220ms;
+  /* One beat for everything that pulses while work runs. */
+  --hb-pulse: 1.4s;
   --hb-in: 150ms;
   --hb-out: 120ms;
   --hb-press: 90ms;
@@ -108,6 +119,7 @@
     0 12px 32px color-mix(in srgb, var(--color-black) 12%, transparent),
     0 0 0 0.5px color-mix(in srgb, var(--color-black) 6%, transparent);
   --hb-shadow-float: 0 4px 16px color-mix(in srgb, var(--color-black) 6%, transparent);
+  --hb-z-raised: 1;
   --hb-z-strip: 2;
 
   font-family: var(--font-ui-family);
@@ -156,20 +168,20 @@
   display: block;
 }
 .hb-mascot--tile {
-  width: var(--hb-avatar-tile, 62px);
-  height: var(--hb-avatar-tile, 62px);
+  width: var(--hb-avatar-tile);
+  height: var(--hb-avatar-tile);
 }
 .hb-mascot--row {
-  width: var(--hb-avatar-row, 44px);
-  height: var(--hb-avatar-row, 44px);
+  width: var(--hb-avatar-row);
+  height: var(--hb-avatar-row);
 }
 .hb-mascot--pill {
-  width: var(--hb-avatar-pill, 22px);
-  height: var(--hb-avatar-pill, 22px);
+  width: var(--hb-avatar-pill);
+  height: var(--hb-avatar-pill);
 }
 .hb-mascot--card {
-  width: var(--hb-avatar-card, 18px);
-  height: var(--hb-avatar-card, 18px);
+  width: var(--hb-avatar-card);
+  height: var(--hb-avatar-card);
 }
 /* A mate: a baked soft 3D body (an image), and its live face on top. Everything
    moves with transforms only, so a moving mate costs the compositor and no script runs per frame.
@@ -177,7 +189,7 @@
    and paper with dark eyes on a dark one. */
 .hb-mate {
   position: relative;
-  --hb-mate-eye: #f6f3ee;
+  --hb-mate-eye: var(--hb-paper);
 }
 .hb-mate__body,
 .hb-mate__bob {
@@ -205,15 +217,16 @@
   display: none;
 }
 :root {
+  /* The mascots' two inks: warm paper and near-black. */
+  --hb-paper: #f6f3ee;
+  --hb-ink: #17151d;
   --mates-accent: #2b2a30;
-  --mates-accent-ink: #f6f3ee;
 }
 .dark {
-  --mates-accent: #f6f3ee;
-  --mates-accent-ink: #17151d;
+  --mates-accent: var(--hb-paper);
 }
 .dark .hb-mate--mates {
-  --hb-mate-eye: #17151d;
+  --hb-mate-eye: var(--hb-ink);
 }
 .dark .hb-mate--mates .hb-mate__img--ink {
   display: none;
@@ -392,7 +405,7 @@
   align-items: center;
   gap: var(--hb-gap-sm);
   max-width: 100%;
-  height: 24px;
+  height: var(--hb-control-xs);
   box-sizing: border-box;
   padding: 0 var(--hb-chip-pad);
   border-radius: var(--hb-pill);
@@ -445,7 +458,7 @@
 /* Panes: a column filling its height, a hairline on the side it borders. */
 .hb-pane {
   position: relative;
-  z-index: 1;
+  z-index: var(--hb-z-raised);
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -517,7 +530,7 @@
   outline: none;
 }
 .hb-menu__section {
-  padding: var(--hb-gap-sm) 10px var(--hb-gap-xs);
+  padding: var(--hb-gap-sm) var(--hb-chip-pad) var(--hb-gap-xs);
   font-size: var(--app-font-size-ui-xs);
   font-weight: var(--hb-weight-medium);
   color: var(--muted-foreground);
@@ -527,7 +540,7 @@
   align-items: center;
   gap: var(--hb-gap);
   min-height: var(--hb-control-sm);
-  padding: 0 10px;
+  padding: 0 var(--hb-chip-pad);
   border: 0;
   border-radius: var(--radius-md);
   background: none;
