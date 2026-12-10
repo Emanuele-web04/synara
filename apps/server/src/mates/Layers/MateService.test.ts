@@ -2519,3 +2519,28 @@ it.effect(
     }).pipe(Effect.provide(makeLayer(world)));
   },
 );
+
+it.effect("an own-task recap id authorizes only the user message its tasks answer", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    frontendRequest(world);
+    yield* (yield* HubWorkRepository).submit({
+      projectId: FRONTEND.projectId,
+      requestId: "frontend-work",
+      scopeKey: "frontend-source",
+      fingerprint: "frontend-plan",
+      records: [ownTask("work-a", 0, "turn-fe", "idle", 5)],
+    });
+    const mates = yield* MateService;
+    const sources = yield* mates.delegatedSources("mates:report:own:msg-fe:0123456789abcdef:1");
+    assert.deepStrictEqual(
+      sources?.map((source) => [source.threadId, source.messageId, source.text]),
+      [[FRONTEND.threadId, "msg-fe", "Fix the picker so it keeps the provider"]],
+    );
+    // A recap id that names no task's user message, or none at all, stands for nobody.
+    assert.isNull(yield* mates.delegatedSources("mates:report:own:msg-other:0123456789abcdef:0"));
+    assert.isNull(yield* mates.delegatedSources("mates:report:own:-:0123456789abcdef:0"));
+    assert.isNull(yield* mates.delegatedSources("mates:report:own:msg-fe"));
+  }).pipe(Effect.provide(makeLayer(world)));
+});

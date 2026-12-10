@@ -13,7 +13,8 @@ import type { ProjectionSnapshotQueryShape } from "../orchestration/Services/Pro
 import { ProjectionTurnRepositoryLive } from "../persistence/Layers/ProjectionTurns.ts";
 import { SqlitePersistenceMemory } from "../persistence/Layers/Sqlite.ts";
 import { ProjectionTurnRepository } from "../persistence/Services/ProjectionTurns.ts";
-import { renderHubWorkPrompt, resolveHubWorkSource } from "./hubWorkSource.ts";
+import { ownRecapMessageId, ownRecapSourceMessageId } from "../mates/ownTaskRecap.ts";
+import { isHumanMessage, renderHubWorkPrompt, resolveHubWorkSource } from "./hubWorkSource.ts";
 import { ToolInputError } from "./toolInput.ts";
 
 const threadId = ThreadId.makeUnsafe("hub-coordinator");
@@ -252,6 +253,105 @@ turnLayer("Hub source pending-message association", (it) => {
         }).pipe(Effect.result);
         assert.equal(result._tag, "Failure");
         if (result._tag === "Failure") assert.instanceOf(result.failure, ToolInputError);
+      }),
+  );
+
+  it.effect(
+    "lets a mate's own-task recap turn act for the user message its tasks answer, and nothing else",
+    () =>
+      Effect.gen(function* () {
+        const projectionTurns = yield* ProjectionTurnRepository;
+        const request = message("own-request", {
+          turnId: TurnId.makeUnsafe("own-request-turn"),
+          text: "Fix the picker, then test it",
+        });
+        const recapFor = (sourceMessageId: string | null) =>
+          message(ownRecapMessageId({ sourceMessageId, endedIds: ["task-a"], attempt: 0 }), {
+            turnId: null,
+            dispatchOrigin: "agent",
+          });
+        const recap = recapFor(request.id);
+        const forged = recapFor("not-a-request");
+        const messages = [request, recap, forged];
+        // As MateService resolves it: the recap id names the user message the tasks answer.
+        const delegatedSources = (messageId: string) => {
+          const sourceId = ownRecapSourceMessageId(messageId);
+          const source = messages.find((entry) => entry.id === sourceId && isHumanMessage(entry));
+          return Effect.succeed(
+            source
+              ? [
+                  {
+                    threadId,
+                    messageId: source.id,
+                    turnId: source.turnId,
+                    text: source.text,
+                    attachments: [],
+                    createdAt: source.createdAt,
+                    updatedAt: source.updatedAt,
+                  },
+                ]
+              : null,
+          );
+        };
+        const startRecapTurn = (pending: OrchestrationMessage) => {
+          const recapTurnId = TurnId.makeUnsafe(`turn:${pending.id}`);
+          return projectionTurns
+            .upsertByTurnId({
+              threadId,
+              turnId: recapTurnId,
+              pendingMessageId: pending.id,
+              sourceProposedPlanThreadId: null,
+              sourceProposedPlanId: null,
+              assistantMessageId: null,
+              state: "running",
+              requestedAt: now,
+              startedAt: now,
+              completedAt: null,
+              checkpointTurnCount: null,
+              checkpointRef: null,
+              checkpointStatus: null,
+              checkpointFiles: [],
+            })
+            .pipe(Effect.as(recapTurnId));
+        };
+
+        const recapTurnId = yield* startRecapTurn(recap);
+        const resolved = yield* resolveHubWorkSource({
+          snapshotQuery: snapshotQuery(messages),
+          projectionTurns,
+          callerThreadId: threadId,
+          callerTurnId: recapTurnId,
+          delegatedSources,
+        });
+        assert.deepEqual(
+          resolved.map((source) => [source.messageId, source.text]),
+          [[request.id, "Fix the picker, then test it"]],
+        );
+        // The next step may name the request itself, as the "Finished work" note tells it to.
+        const named = yield* resolveHubWorkSource({
+          snapshotQuery: snapshotQuery(messages),
+          projectionTurns,
+          callerThreadId: threadId,
+          callerTurnId: recapTurnId,
+          contextMessageIds: [request.id],
+          delegatedSources,
+        });
+        assert.deepEqual(
+          named.map((source) => source.messageId),
+          [request.id],
+        );
+
+        // A recap id that names no user message authorizes nothing, and never falls back to one.
+        const forgedTurnId = yield* startRecapTurn(forged);
+        const refused = yield* resolveHubWorkSource({
+          snapshotQuery: snapshotQuery(messages),
+          projectionTurns,
+          callerThreadId: threadId,
+          callerTurnId: forgedTurnId,
+          delegatedSources,
+        }).pipe(Effect.result);
+        assert.equal(refused._tag, "Failure");
+        if (refused._tag === "Failure") assert.instanceOf(refused.failure, ToolInputError);
       }),
   );
 });
