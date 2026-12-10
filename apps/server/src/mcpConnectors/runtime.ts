@@ -63,6 +63,11 @@ const TOKEN_REFRESH_LEEWAY_MS = 60_000;
 
 export interface McpConnectorApprovalOptions {
   readonly pairedDevice?: boolean;
+  /**
+   * The paired device typed this URL itself, so its sign-in link may carry the
+   * URL's path and query: they reveal nothing the device does not already know.
+   */
+  readonly urlFromPairedDevice?: boolean;
 }
 
 /** A failure whose message is written for the person connecting. */
@@ -508,11 +513,13 @@ export class McpConnectorRuntime {
     }
     if (options?.pairedDevice) {
       // OAuth metadata can preserve private custom URL details anywhere in the sign-in link.
-      // Curated preset paths are static; custom targets with path or query stay on the host.
+      // Curated preset paths are static, and a URL the device typed is its own; any other
+      // custom target with a path or query stays on the host.
       const targetUrl = new URL(target.url);
-      const resourceExposesDetails = authorizationUrl.searchParams
-        .getAll("resource")
-        .some((value) => {
+      const privateDetails = target.presetId === null && options.urlFromPairedDevice !== true;
+      const resourceExposesDetails =
+        options.urlFromPairedDevice !== true &&
+        authorizationUrl.searchParams.getAll("resource").some((value) => {
           const resource = URL.parse(value);
           return (
             !resource ||
@@ -525,7 +532,7 @@ export class McpConnectorRuntime {
         isMcpLoopbackHostname(authorizationUrl.hostname) ||
         authorizationUrl.username ||
         authorizationUrl.password ||
-        (target.presetId === null && targetUrl.href !== `${targetUrl.origin}/`) ||
+        (privateDetails && targetUrl.href !== `${targetUrl.origin}/`) ||
         resourceExposesDetails
       ) {
         throw new McpConnectorFailure(
@@ -546,6 +553,27 @@ export class McpConnectorRuntime {
       ...(existing ? { existingConnectorId: existing.connectorId } : {}),
     });
     return { authorizationUrl: authorizationUrl.href, connector: null };
+  }
+
+  /** Signs in again to a saved remote connector, as Settings does: by preset, else by its URL. */
+  async reconnect(
+    connectorId: string,
+    options?: McpConnectorApprovalOptions,
+  ): Promise<McpConnectorConnectResult> {
+    const connector = this.find(connectorId);
+    if (!connector) {
+      throw new McpConnectorFailure(
+        this.document.stdio.some((entry) => entry.connectorId === connectorId)
+          ? "Restart this connector in Settings → Connectors on the computer running Synara."
+          : "This connector is no longer connected.",
+      );
+    }
+    return this.connect(
+      connector.presetId
+        ? { presetId: connector.presetId }
+        : { url: connector.url, name: connector.name },
+      { ...options, urlFromPairedDevice: false },
+    );
   }
 
   async completeAuthorization(query: {
