@@ -43,13 +43,15 @@ Static Checks (typecheck)      88    99   106      135
 Unit Tests (core)             148   182   193      240       35
 Unit Tests (web)              147   184   191      240       35
 Unit Tests (server, each)     134   164   174      210       35
-Browser (chat-follow)         135   226   253      285       35
+Browser (chat-follow)         135   226   253      315       35
 Browser (chat-projects)       175   250   267      315       35
 Browser (chat-workflows)      174   258   356      405       35
 Browser (components, each)    178   261   288      330       35
-Desktop Build                 120   196   254      285       35
+Desktop Build                 120   196   254      330       35
 Windows Process Regression    104   150   171      195       35
 ```
+
+A 40-run `ci-audit.mjs` measurement on December 10, 2026 put chat-follow at p95 total 286 s (observed budget failure at 288 s) and Desktop Build at p95 total 292 s (observed budget failures at 290 s and 307 s), so those two ceilings moved to 315 s and 330 s.
 
 The nine-lane browser matrix keeps the ceilings for the matching lanes.
 The mixed lane inherits the workflow ceiling because it runs workflow and
