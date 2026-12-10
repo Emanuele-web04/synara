@@ -949,8 +949,9 @@ async function copySkillTree(input: {
     );
   }
 
-  const entries = await fs.readdir(input.sourceDirectory, { withFileTypes: true });
-  entries.sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
+  const entries = (await fs.readdir(input.sourceDirectory, { withFileTypes: true })).toSorted(
+    (left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0),
+  );
 
   for (const entry of entries) {
     const sourcePath = nodePath.join(input.sourceDirectory, entry.name);
