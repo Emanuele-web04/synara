@@ -157,7 +157,7 @@ describe("AcpSessionRuntime session epoch transition", () => {
     await Effect.runPromise(program);
   }, 15_000);
 
-  it("counts only retained pending events when the pre-consumer buffer overflows", async () => {
+  it("retains the newest pending events and delivers them before live events", async () => {
     const { spawnerLayer, getAgentConnection } = makeInMemoryAgentSpawner();
     const runtimeLayer = AcpSessionRuntime.layer({
       spawn: { command: "in-memory-acp-agent", args: [] },
@@ -203,14 +203,33 @@ describe("AcpSessionRuntime session epoch transition", () => {
       expect(yield* runtime.sessionUpdatesEnqueuedCount).toBe(PENDING_EVENT_CAPACITY);
 
       const events = Array.from(
-        yield* runtime.getEvents().pipe(Stream.take(PENDING_EVENT_CAPACITY), Stream.runCollect),
+        yield* runtime.getEvents().pipe(
+          Stream.tap((event) =>
+            event._tag === "ContentDelta" && event.text === "pending-2"
+              ? Effect.promise(() =>
+                  getAgentConnection().client.notify(OfficialAcp.methods.client.session.update, {
+                    sessionId: FINAL_SESSION_ID,
+                    update: {
+                      sessionUpdate: "agent_thought_chunk",
+                      messageId: "live",
+                      content: { type: "text", text: "live" },
+                    },
+                  }),
+                )
+              : Effect.void,
+          ),
+          Stream.take(PENDING_EVENT_CAPACITY + 1),
+          Stream.runCollect,
+        ),
       );
-      expect(events).toHaveLength(PENDING_EVENT_CAPACITY);
+      expect(events).toHaveLength(PENDING_EVENT_CAPACITY + 1);
       expect(events[0]).toMatchObject({ _tag: "ContentDelta", text: "pending-2" });
       expect(events[PENDING_EVENT_CAPACITY - 1]).toMatchObject({
         _tag: "ContentDelta",
         text: `pending-${String(PENDING_EVENT_CAPACITY + 1)}`,
       });
+      expect(events[PENDING_EVENT_CAPACITY]).toMatchObject({ _tag: "ContentDelta", text: "live" });
+      expect(yield* runtime.sessionUpdatesEnqueuedCount).toBe(PENDING_EVENT_CAPACITY + 1);
     }).pipe(Effect.provide(runtimeLayer), Effect.scoped);
 
     await Effect.runPromise(program);

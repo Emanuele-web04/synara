@@ -65,7 +65,7 @@ export const ACP_MAX_INCOMING_FRAME_BYTES = 16 * 1024 * 1024;
 
 const ACP_MAX_PENDING_NOTIFICATIONS_TOTAL = 2_048;
 const ACP_MAX_PENDING_NOTIFICATIONS_PER_SESSION = 512;
-const ACP_MAX_PENDING_EVENTS = 2_048;
+const ACP_SESSION_EVENT_CAPACITY = 2_048;
 
 export type AcpSessionStartupStep =
   | "initialize"
@@ -1190,7 +1190,7 @@ const makeAcpSessionRuntime = (
     const runtimeScope = yield* Scope.Scope;
     const testTransitionReached = options.__testTransitionReached;
     const testTransitionPause = options.__testTransitionPause;
-    const eventQueue = yield* Queue.bounded<AcpParsedSessionEvent>(2_048);
+    const eventQueue = yield* Queue.bounded<AcpParsedSessionEvent>(ACP_SESSION_EVENT_CAPACITY);
     const sessionEpochRef = yield* Ref.make<{
       generation: number;
       activeSessionId: Option.Option<string>;
@@ -1218,9 +1218,8 @@ const makeAcpSessionRuntime = (
       readonly notifications: ReadonlyArray<Acp.SessionNotification>;
     }
     const pendingSessionStateRef = yield* Ref.make<Map<string, PendingSessionState>>(new Map());
-    const pendingEventsRef = yield* Ref.make<ReadonlyArray<AcpParsedSessionEvent>>([]);
     const acceptingSessionUpdatesRef = yield* Ref.make(false);
-    const consumerAttachedRef = yield* Ref.make(false);
+    let consumerAttached = false;
 
     // Provisional startup registry for approval/elicitation interactions. They are
     // buffered until the runtime reports startup complete, then promoted to the
@@ -1315,16 +1314,14 @@ const makeAcpSessionRuntime = (
 
     const getSessionEpoch = (): Effect.Effect<SessionEpoch> => Ref.get(sessionEpochRef);
 
-    const clearSessionEpoch = (): Effect.Effect<number> =>
+    const clearSessionEpoch = (): Effect.Effect<void> =>
       Effect.gen(function* () {
         yield* Ref.update(sessionEpochRef, (epoch) => ({
           generation: epoch.generation + 1,
           activeSessionId: Option.none(),
         }));
         yield* Ref.set(pendingSessionStateRef, new Map());
-        const pendingEvents = yield* Ref.getAndSet(pendingEventsRef, []);
         yield* Ref.set(acceptingSessionUpdatesRef, false);
-        return pendingEvents.length;
       });
 
     yield* Effect.addFinalizer(() =>
@@ -1427,23 +1424,18 @@ const makeAcpSessionRuntime = (
           Effect.gen(function* () {
             sessionEventOffersInFlight += 1;
             if (!(yield* isCurrentSessionEpoch(getSessionEpoch, sessionId, epoch))) return;
-            const consumerAttached = yield* Ref.get(consumerAttachedRef);
             if (consumerAttached) {
               const offered = yield* restore(Queue.offer(eventQueue, event));
               if (offered) {
                 sessionUpdatesEnqueued += 1;
               }
             } else {
-              const retainedCountIncreased = yield* Ref.modify(pendingEventsRef, (events) => {
-                const next = events.concat(event);
-                return [
-                  events.length < ACP_MAX_PENDING_EVENTS,
-                  next.length > ACP_MAX_PENDING_EVENTS
-                    ? next.slice(next.length - ACP_MAX_PENDING_EVENTS)
-                    : next,
-                ] as const;
-              });
-              if (retainedCountIncreased) {
+              // Keep the newest events until a reader can drain the queue.
+              // Eviction and insertion are synchronous so attachment cannot
+              // let a live event overtake this buffered event.
+              const full = Queue.isFullUnsafe(eventQueue);
+              if (full) Queue.takeUnsafe(eventQueue);
+              if (Queue.offerUnsafe(eventQueue, event) && !full) {
                 sessionUpdatesEnqueued += 1;
               }
             }
@@ -1966,7 +1958,7 @@ const makeAcpSessionRuntime = (
             // any in-flight handlers that were admitted under the discarded epoch are
             // rejected before they can mutate state or enqueue events.
             yield* Ref.set(acceptingSessionUpdatesRef, false);
-            const pending = yield* clearSessionEpoch();
+            yield* clearSessionEpoch();
 
             // Drain any events that were already enqueued for the discarded session.
             let queued = 0;
@@ -1979,7 +1971,7 @@ const makeAcpSessionRuntime = (
               if (sessionEventOffersInFlight === 0) break;
               yield* Effect.yieldNow;
             }
-            sessionUpdatesEnqueued -= pending + queued;
+            sessionUpdatesEnqueued -= queued;
 
             // Reset bounded state derived from the discarded session so it cannot leak
             // into the final authenticated session.
@@ -2239,19 +2231,14 @@ const makeAcpSessionRuntime = (
       getEvents: () =>
         Stream.unwrap(
           Effect.gen(function* () {
-            // Attaching a consumer opens the gate and drains any events that were
-            // buffered while no consumer was attached. The stream begins with the
-            // drained events and then pulls from the live queue.
+            // The queue already holds the retained pre-consumer events.
+            // After attachment, later offers wait for capacity as usual.
             const gate = loadReplayGate;
             if (gate !== undefined) {
               yield* gate.attachConsumer;
             }
             yield* Ref.set(acceptingSessionUpdatesRef, true);
-            yield* Ref.set(consumerAttachedRef, true);
-            const pending = yield* Ref.getAndSet(pendingEventsRef, []);
-            for (const event of pending) {
-              yield* Queue.offer(eventQueue, event);
-            }
+            consumerAttached = true;
             return Stream.fromQueue(eventQueue);
           }),
         ),

@@ -38,6 +38,11 @@ opens with each implementation. The first session in each disposable profile ope
 8.02 s, respectively. Every session reported `swe-2-1-medium` as its live model UID.
 The probes sent no prompts.
 
+A local Bun benchmark of the pre-consumer ACP event buffer fed 2,560 synthetic events
+into the 2,048-event capacity. The median of seven batches (50 iterations each) dropped
+from 7.87 ms to 0.061 ms per burst when Synara reused the bounded live queue. This
+isolates in-memory buffering and excludes ACP transport and session startup.
+
 ## Session and lifecycle
 
 | Capability                                     | Version    | Support observed                                                                     | Evidence                                                   | Consequence for Synara                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
