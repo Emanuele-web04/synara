@@ -50,6 +50,7 @@ import {
 import {
   DEVIN_SPEED_VALUES,
   DEVIN_THOUGHT_LEVEL_VALUES,
+  currentDevinPairing,
   devinPairingLegacySpeed,
   getDevinPairingModel,
   isDevinThoughtLevel,
@@ -1783,8 +1784,8 @@ export function normalizeDevinLiveSessionSelection(input: {
     const runtimeModel = liveDevinPairingModel(enumValues, [modelVariant]);
     const pairing = getDevinPairingModel(runtimeModel);
     const raw = pairing?.variants.find((variant) => variant.uid === modelVariant);
-    const canonical = resolveCanonicalDevinPairingVariant(runtimeModel, modelVariant);
-    if (canonical !== undefined) modelVariant = canonical;
+    const resolved = pairing && currentDevinPairing(pairing, { modelVariant });
+    if (resolved?.explicit && resolved.model !== undefined) modelVariant = resolved.model;
     if (raw && raw.canonical !== true) {
       if (
         thoughtLevel === null &&

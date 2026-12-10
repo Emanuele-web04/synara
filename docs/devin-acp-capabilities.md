@@ -143,6 +143,11 @@ and in-session switches. The `thought_level` and `speed` selectors likewise writ
 to the ID advertised for their category. Older catalogs can identify these
 selectors by their literal IDs without setting a category.
 
+A local benchmark of normalization and resolution against 161 synthetic model
+entries measured a median of 1.132 ms per Fusion selection before reusing the
+decoded pairing catalog and 0.757 ms afterward, across nine alternating batches.
+The benchmark measures local selection processing and excludes ACP and inference.
+
 In two local Devin 3000.17.16 sessions with `gpt-6-astra-medium` and
 `swe-2-flash-medium`, the CLI confirmed effort changes in 412 ms and 366 ms.
 Those sessions did not advertise a speed selector. Tests with an ACP fixture

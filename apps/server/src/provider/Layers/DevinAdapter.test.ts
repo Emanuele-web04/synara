@@ -2652,17 +2652,13 @@ describe("resolveDevinLiveSessionModelUid", () => {
   });
 
   it("fails closed for a fusion pin whose pair is absent instead of choosing another pair", () => {
-    expect(
-      resolveDevinLiveSessionModelUid({
-        enumValues: LIVE_ENUM,
-        selection: {
-          model: "fusion",
-          options: {
-            modelVariant: "fusion-claude-fable-5-2-medium-fast-sidekick-gpt-6-luna-high",
-          },
-        },
-      }),
-    ).toBeUndefined();
+    const modelVariant = "fusion-claude-fable-5-2-medium-fast-sidekick-gpt-6-luna-high";
+    const selection = normalizeDevinLiveSessionSelection({
+      enumValues: LIVE_ENUM,
+      selection: { model: "fusion", options: { modelVariant } },
+    });
+    expect(selection.options?.modelVariant).toBe(modelVariant);
+    expect(resolveDevinLiveSessionModelUid({ enumValues: LIVE_ENUM, selection })).toBeUndefined();
   });
 
   it("resolves a concrete legacy model id to its live family uid", () => {
