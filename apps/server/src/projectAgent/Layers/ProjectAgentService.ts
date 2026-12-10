@@ -52,6 +52,9 @@ import {
   resolveGroupThreadState,
 } from "@synara/shared/groupThreadState";
 import { HubWorkRepository } from "../../persistence/Services/HubWorkRepository";
+import { MateRepository } from "../../persistence/Services/MateRepository.ts";
+import { MATE_WAKE_PROMPT, renderMateHubIntro } from "../../mates/matePrompts.ts";
+import { isServerMatesEnabled } from "../../mates/matesGate.ts";
 import { coordinatorCheckinTurnReport } from "@synara/shared/coordinatorCheckin";
 import { resolveThreadWorkspaceCwd } from "@synara/shared/threadEnvironment";
 import { isOrdinaryProjectRow } from "@synara/shared/projectContainers";
@@ -389,6 +392,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
   const repository = yield* ProjectAgentRepository;
   const sql = yield* SqlClient.SqlClient;
   const hubWorkRepository = yield* Effect.serviceOption(HubWorkRepository);
+  const mateRepository = yield* Effect.serviceOption(MateRepository);
   const snapshotQuery = yield* ProjectionSnapshotQuery;
   const projectionThreads = yield* ProjectionThreadRepository;
   const projectionTurns = yield* ProjectionTurnRepository;
@@ -1981,6 +1985,18 @@ export const makeProjectAgentService = Effect.gen(function* () {
       }).pipe(Effect.mapError(toServiceError("Failed to materialize project bot playbook.")));
     });
 
+  /**
+   * A mate's Hub (Mates gate on, with a mate profile). Mates bring their own rules
+   * (mates/matePrompts.ts), so such a Hub skips the coordinator playbook and watch rules.
+   */
+  const isMateHub = (projectId: ProjectId) =>
+    !isServerMatesEnabled() || Option.isNone(mateRepository)
+      ? Effect.succeed(false)
+      : mateRepository.value.getProfile(projectId).pipe(
+          Effect.map((profile) => profile !== null),
+          Effect.orElseSucceed(() => false),
+        );
+
   const ensureProjectBotHeartbeat = (config: ProjectAgentConfig) =>
     Effect.gen(function* () {
       if (!config.automationId) return;
@@ -1990,7 +2006,34 @@ export const makeProjectAgentService = Effect.gen(function* () {
       const current = listed.definitions.find(
         (definition) => definition.id === config.automationId,
       );
-      if (!current || current.prompt === PROJECT_BOT_HEARTBEAT_PROMPT) return;
+      if (!current) return;
+      if (yield* isMateHub(config.projectId)) {
+        // A mate's wake is how it hears that its tasks ended: provider failures never stop it,
+        // and one they already stopped runs again (a wake the user turned off stays off).
+        const hubActive = config.enabled && config.pausedAt === null && config.archivedAt === null;
+        const restart =
+          hubActive &&
+          !current.enabled &&
+          current.archivedAt === null &&
+          current.disabledReason === "failures";
+        if (
+          current.prompt === MATE_WAKE_PROMPT &&
+          current.stopAfterConsecutiveFailures === null &&
+          !restart
+        ) {
+          return;
+        }
+        yield* automationService
+          .update({
+            id: config.automationId,
+            prompt: MATE_WAKE_PROMPT,
+            stopAfterConsecutiveFailures: null,
+            ...(restart ? { enabled: true } : {}),
+          })
+          .pipe(Effect.mapError(toServiceError("Failed to refresh the mate's wake.")));
+        return;
+      }
+      if (current.prompt === PROJECT_BOT_HEARTBEAT_PROMPT) return;
       yield* automationService
         .update({
           id: config.automationId,
@@ -5522,6 +5565,8 @@ export const makeProjectAgentService = Effect.gen(function* () {
         }
         const role: HubContextPacketRole = principal.kind;
         const isCoordinator = role === "coordinator";
+        // A mate's chat follows the Mates rules, not the coordinator intro, playbook and watch.
+        const isMate = isCoordinator && (yield* isMateHub(principal.projectId));
         const config = yield* repository
           .getConfig(principal.projectId)
           .pipe(Effect.catch(() => Effect.succeed(Option.none())));
@@ -5656,8 +5701,10 @@ export const makeProjectAgentService = Effect.gen(function* () {
               ]
             : []),
           // Coordinator-only: the playbook (custom or system-authored) and the
-          // watch/roster sections below never reach a worker or member packet.
-          ...(isCoordinator
+          // watch/roster sections below never reach a worker or member packet. A mate
+          // keeps only a playbook the user wrote.
+          ...(isCoordinator &&
+          (!isMate || (Option.isSome(playbook) && playbook.value.authorKind === "user"))
             ? [
                 {
                   label: sectionLabel(
@@ -5731,7 +5778,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
                 : "Provider default.",
           },
           { label: sectionLabel("Library root", "server-state"), text: groupLibraryRoot },
-          ...(isCoordinator
+          ...(isCoordinator && !isMate
             ? [{ label: sectionLabel("Watch", "host-policy"), text: PROJECT_BOT_WATCH_RULES }]
             : []),
           ...(isCoordinator
@@ -5760,7 +5807,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
         ]);
         return [
           "Hub context packet (server state, user-owned instructions and contextual documents; additional documents via synara_project_read_document):",
-          hubContextPacketRoleIntro(role),
+          isMate ? renderMateHubIntro(principal.projectId) : hubContextPacketRoleIntro(role),
           HUB_CONTEXT_PACKET_PROVENANCE_LEGEND,
           budget.packet,
           packet.historicalCoverage === "partial"
@@ -6839,6 +6886,11 @@ export const makeProjectAgentService = Effect.gen(function* () {
           // stay recorded, so resume/unarchive re-drives the backlog.
           if (config.pausedAt !== null || config.archivedAt !== null) return;
           if (eligible.length > 0 && config.automationId) {
+            // A mate's wake gets the mate prompt before it runs, and runs again when failures
+            // stopped it, even if no chat turn came first (a hand-off starts its task directly).
+            if (yield* isMateHub(projectId)) {
+              yield* ensureProjectBotHeartbeat(config).pipe(Effect.catch(() => Effect.void));
+            }
             // Manual runs can start a disabled rule. Automatic handbacks must wait.
             const { definitions } = yield* automationService
               .list({ projectId })

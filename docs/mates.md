@@ -30,6 +30,14 @@ propose one ("Save … as a mate?"); a mate exists only after you press Create.
 Every mate is built on a [Hub](hubs.md): the mate's chat is the Hub's coordinator, its tasks are the
 Hub's threads, and it has the Hub's memory and Library.
 
+A mate follows the Mates rules, not the Hub coordinator's. Its chat gets the Hub's id, memory,
+decisions and task reports, but not the Hub playbook or watch rules (a playbook you wrote yourself
+still applies). The Hub's wake-up that runs in the mate's chat when a task ends has a mate prompt:
+act on the result, take the next step the mate may take on its own, and tell you in at most 3
+lines; stay silent only when nothing changed. Failed wake-ups never turn it off, and one that
+failures turned off in an earlier version runs again on the mate's next turn or ended task. A
+wake-up you turned off stays off. Ordinary Hubs keep the coordinator playbook and heartbeat.
+
 ## The Mates page
 
 The Mates page takes HoloBot's layout inside Synara's window:

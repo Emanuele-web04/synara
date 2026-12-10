@@ -5,7 +5,9 @@ import {
   describeObservedTask,
   type FinishedWorkGroup,
   MATE_CHAT_STYLE_LINES,
+  MATE_WAKE_PROMPT,
   renderDelegationMessage,
+  renderMateHubIntro,
   MATE_CONTEXT_MAX_CHARS,
   renderDelegationReport,
   renderFinishedWorkLines,
@@ -14,6 +16,7 @@ import {
   renderOwnTaskFallback,
   renderOwnTaskReport,
 } from "./matePrompts.ts";
+import { PROJECT_BOT_HEARTBEAT_PROMPT } from "../projectAgent/projectBotPlaybook.ts";
 
 const section = (finishedWork?: readonly FinishedWorkGroup[]) =>
   renderMateContextSection({
@@ -328,6 +331,34 @@ describe("renderOwnTaskReport", () => {
     expect(report).toMatch(/Give the user one short recap now \(at most 3 lines, with PR links\)/u);
     expect(report).toMatch(/2 of 2 steps you may start on your own are left/u);
     expect(report).not.toMatch(/SILENT/u);
+  });
+});
+
+describe("MATE_WAKE_PROMPT", () => {
+  it("acts on finished work and tells the user, instead of the Hub's reply-only-on-attention", () => {
+    expect(MATE_WAKE_PROMPT).toMatch(/act on them/u);
+    expect(MATE_WAKE_PROMPT).toMatch(/start that step now/u);
+    expect(MATE_WAKE_PROMPT).toMatch(/tell the user in at most 3 short lines/u);
+    expect(MATE_WAKE_PROMPT).toMatch(
+      /Answer exactly "SILENT" only when nothing changed since you last wrote to the user and no "Finished work" note tells you to speak\./u,
+    );
+    // The Hub heartbeat's rules that contradict the Mates rules are gone.
+    expect(MATE_WAKE_PROMPT).not.toMatch(/decisions\.md/u);
+    expect(MATE_WAKE_PROMPT).not.toMatch(/replacement threads/u);
+    expect(MATE_WAKE_PROMPT).not.toMatch(/on track/u);
+    expect(MATE_WAKE_PROMPT).not.toBe(PROJECT_BOT_HEARTBEAT_PROMPT);
+  });
+});
+
+describe("renderMateHubIntro", () => {
+  it("keeps the Hub id, memory, decisions and task reports in mate terms", () => {
+    const intro = renderMateHubIntro("mate-docs");
+    expect(intro).toContain('Hub id "mate-docs"');
+    expect(intro).toContain('synara_project_remember {projectId: "mate-docs"}');
+    expect(intro).toContain('synara_project_read_document {projectId: "mate-docs"}');
+    expect(intro).toMatch(/Hub coordinator rules do not apply to you/u);
+    expect(intro).toMatch(/Write to decisions\.md only when the user asks/u);
+    expect(intro).not.toMatch(/Suggested threads|propose/u);
   });
 });
 

@@ -7,7 +7,10 @@
 //          receives, the report a requester receives when delegated work settles, and the report
 //          that wakes a mate whose own tasks ended while it stayed silent.
 // Layer: Pure domain logic (no I/O)
-// Exports: MATE_CHAT_STYLE_LINES, renderMateContextSection, renderProjectNotesLines,
+//          It also holds what replaces the Hub coordinator rules for a mate: the intro of its Hub
+//          context and the prompt of its own wake.
+// Exports: MATE_CHAT_STYLE_LINES, renderMateHubIntro, MATE_WAKE_PROMPT,
+//          renderMateContextSection, renderProjectNotesLines,
 //          compactMemoryIndex, renderDelegationMessage, renderDelegationReport,
 //          renderOwnTaskReport, renderOwnTaskFallback, describeObservedTask,
 //          summarizeDelegationResult, renderMateGreeting
@@ -157,6 +160,33 @@ export const MATE_CHAT_STYLE_LINES: readonly string[] = [
   "- Your last message of a turn is the one that stays in view (the earlier ones fold away): make it complete on its own, result first, at most 3 short lines: the result, what you did not check, then anything that needs a decision. No headings, tables, raw command output, file dumps, JSON or tool names unless the user asks for them. Never shorten errors.",
   "- When something fails or is refused, say in one or two plain sentences what did not happen and what you need or will do next.",
 ];
+
+/**
+ * What a mate reads in place of the Hub coordinator intro, playbook and watch rules. Those tell a
+ * coordinator to propose threads and wait, to speak only when something needs attention and to
+ * log every outcome in decisions.md, which contradicts the Mates rules; the mate keeps the Hub's
+ * records (its id, memory, decisions, task reports) under the Mates rules instead.
+ */
+export function renderMateHubIntro(hubId: string): string {
+  return [
+    `You are a mate, and this Hub is yours (Hub id "${hubId}"): your chat is its coordinator chat and your tasks are its threads. The Mates rules in <mates_mate> below decide how you act and write; Hub coordinator rules do not apply to you.`,
+    `The memory, decisions and tasks below are your Hub's records: read them before you act. Save what the user wants kept with synara_project_remember {projectId: "${hubId}"} and read other Hub documents with synara_project_read_document {projectId: "${hubId}"}. Write to decisions.md only when the user asks you to record a decision.`,
+    "Workers lists the tasks you started and Worker reports holds Synara's report for each; Synara writes them itself, so a finished task needs no bookkeeping from you.",
+  ].join("\n");
+}
+
+/**
+ * The prompt of a mate's own wake: the Hub automation that runs in its chat when a task it
+ * started ends. It acts on the result and tells the user, instead of the Hub heartbeat's "reply
+ * only when something needs attention", so a finished task is not met with silence.
+ */
+export const MATE_WAKE_PROMPT = [
+  "A task you started has ended, failed, stopped or hit a usage limit.",
+  "Read the \"Finished work\" note and the Worker reports in your context and act on them: when a result unblocks the next step of the user's request and you may still start steps on your own, start that step now (from the finished task's branch).",
+  "Synara itself retries a task that a crash or a usage limit stopped: do not start a duplicate of a task that is still running or resuming.",
+  "Then tell the user in at most 3 short lines: what is done (with PR links), what you did not verify, then anything that needs their decision.",
+  `Answer exactly "${COORDINATOR_CHECKIN_SILENT_SENTINEL}" only when nothing changed since you last wrote to the user and no "Finished work" note tells you to speak.`,
+].join(" ");
 
 /** What Synara itself saw on a task's thread (not the task's own account of it). */
 export interface ObservedTask {
