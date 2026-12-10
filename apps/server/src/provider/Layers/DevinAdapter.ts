@@ -5848,7 +5848,7 @@ export function makeDevinAdapter(
         supportsThreadImport: false,
       } satisfies ProviderComposerCapabilities);
 
-    const listCommands: NonNullable<DevinAdapterShape["listCommands"]> = (
+    const listCommandsFromProbe: NonNullable<DevinAdapterShape["listCommands"]> = (
       input: ProviderListCommandsInput,
     ) => {
       const cwd = resolveAcpSessionCwd({
@@ -5922,10 +5922,12 @@ export function makeDevinAdapter(
             source: "devin-acp",
             cached: false,
           } satisfies ProviderListCommandsResult;
-          setDevinDiscoveryCacheEntry(commandDiscoveryCache, cacheKey, {
-            expiresAt: Date.now() + DEVIN_COMMAND_DISCOVERY_CACHE_MS,
-            result,
-          });
+          if (result.commands.length > 0) {
+            setDevinDiscoveryCacheEntry(commandDiscoveryCache, cacheKey, {
+              expiresAt: Date.now() + DEVIN_COMMAND_DISCOVERY_CACHE_MS,
+              result,
+            });
+          }
           return result;
         }).pipe(
           Effect.scoped,
@@ -5956,6 +5958,45 @@ export function makeDevinAdapter(
         ),
       );
     };
+
+    const listCommands: NonNullable<DevinAdapterShape["listCommands"]> = (input) =>
+      Effect.gen(function* () {
+        const ctx = input.threadId ? sessions.get(ThreadId.makeUnsafe(input.threadId)) : undefined;
+        if (
+          input.forceReload !== true &&
+          ctx &&
+          !ctx.stopped &&
+          ctx.sessionConfigReady === undefined &&
+          ctx.resumeReplayReady === undefined &&
+          (ctx.session.providerInstanceId ?? PROVIDER) === (input.instanceId ?? PROVIDER) &&
+          ctx.session.cwd === input.cwd
+        ) {
+          const environment = mergeDevinConfiguredEnvironment(
+            devinSettings.environment,
+            input.environment,
+          );
+          const binaryPath = resolveDevinBinaryPath(
+            input.binaryPath?.trim() || devinSettings.binaryPath,
+            {
+              env: resolveDevinAcpEnvironment(environment),
+            },
+          );
+          const entries = Object.entries(environment);
+          if (
+            binaryPath === ctx.discoveryBinaryPath &&
+            entries.length === Object.keys(ctx.discoveryEnvironment).length &&
+            entries.every(([key, value]) => ctx.discoveryEnvironment[key] === value)
+          ) {
+            const commands = mapDevinAcpCommands(
+              yield* ctx.acp.getAvailableCommands.pipe(Effect.orElseSucceed(() => [])),
+            );
+            if (commands.length > 0 && !ctx.stopped && sessions.get(ctx.threadId) === ctx) {
+              return { commands, source: "devin-acp", cached: false };
+            }
+          }
+        }
+        return yield* listCommandsFromProbe(input);
+      });
 
     const compactThread: NonNullable<DevinAdapterShape["compactThread"]> = (threadId) =>
       Effect.gen(function* () {

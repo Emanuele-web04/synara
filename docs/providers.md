@@ -369,6 +369,8 @@ The skills picker shares a short-lived inventory per provider profile and worksp
 runs in-process, so opening the picker does not start a Devin daemon.
 Model discovery runs independently of slash-command discovery, so a slow command handshake
 does not delay the model catalog.
+For an open thread, Synara can reuse the command list advertised by its running Devin session
+when the account, workspace, executable, and environment match.
 Call `synara_capabilities` from a Devin thread to inspect the available Orchestrator v2 targets
 and runtime modes. A coordinator can pre-approve recognized Synara MCP tools for one call.
 **Approval required** keeps command approval for tracked shell calls when Devin omits the
