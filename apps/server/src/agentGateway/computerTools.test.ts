@@ -4534,6 +4534,76 @@ describe("computer_paste", () => {
       await manager.dispose();
     }
   });
+
+  it("keeps every computer tool inputSchema compatible with strict provider validators", async () => {
+    const { manager, tools, call } = await setup();
+    try {
+      const checkNode = (node: unknown, pathLabel: string) => {
+        if (Array.isArray(node)) {
+          node.forEach((child, index) => checkNode(child, `${pathLabel}[${index}]`));
+          return;
+        }
+        if (node === null || typeof node !== "object") return;
+        const record = node as Record<string, unknown>;
+        if (Array.isArray(record.required)) {
+          const properties =
+            record.properties !== null &&
+            typeof record.properties === "object" &&
+            !Array.isArray(record.properties)
+              ? (record.properties as Record<string, unknown>)
+              : {};
+          for (const field of record.required) {
+            expect(
+              Object.prototype.hasOwnProperty.call(properties, String(field)),
+              `${pathLabel} requires "${String(field)}" without defining it in properties`,
+            ).toBe(true);
+          }
+        }
+        for (const [key, value] of Object.entries(record)) {
+          checkNode(value, `${pathLabel}.${key}`);
+        }
+      };
+
+      for (const tool of tools) {
+        const schema = tool.definition.inputSchema as Record<string, unknown>;
+        expect(schema.oneOf, `${tool.definition.name} top-level oneOf`).toBeUndefined();
+        expect(schema.anyOf, `${tool.definition.name} top-level anyOf`).toBeUndefined();
+        expect(schema.allOf, `${tool.definition.name} top-level allOf`).toBeUndefined();
+        checkNode(schema, tool.definition.name);
+      }
+
+      const empty = await call("computer_paste", { window_id: "fake-calculator" });
+      expect(empty.isError).toBe(true);
+      expect(empty.content).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: "text",
+            text: expect.stringContaining(
+              'Paste requires exactly one of "text", "image_path" or "file_path".',
+            ),
+          }),
+        ]),
+      );
+      const ambiguous = await call("computer_paste", {
+        text: "hello",
+        file_path: "/tmp/example.txt",
+        window_id: "fake-calculator",
+      });
+      expect(ambiguous.isError).toBe(true);
+      expect(ambiguous.content).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: "text",
+            text: expect.stringContaining(
+              'Paste requires exactly one of "text", "image_path" or "file_path".',
+            ),
+          }),
+        ]),
+      );
+    } finally {
+      await manager.dispose();
+    }
+  });
 });
 
 describe("computer_get_state diff", () => {

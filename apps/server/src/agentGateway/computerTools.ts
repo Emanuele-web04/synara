@@ -4974,7 +4974,7 @@ export function makeAgentGatewayComputerTools(
     observedActionEntry(
       "computer_paste",
       "Paste content",
-      `Paste text or a workspace image/file via the app's paste command. Requires clipboard preservation; clipboardRestored reports restoration without overwriting a newer human copy. ${KEYBOARD_TARGET_HINT} ${DELIVERY_HINT}`,
+      `Paste text or a workspace image/file via the app's paste command. Provide exactly one of text, image_path, or file_path. Requires clipboard preservation; clipboardRestored reports restoration without overwriting a newer human copy. ${KEYBOARD_TARGET_HINT} ${DELIVERY_HINT}`,
       {
         type: "object",
         properties: {
@@ -4992,7 +4992,6 @@ export function makeAgentGatewayComputerTools(
           },
           ...keyboardTargetProperties,
         },
-        oneOf: [{ required: ["text"] }, { required: ["image_path"] }, { required: ["file_path"] }],
         additionalProperties: false,
       },
       async (args, context) => {
