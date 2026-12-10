@@ -825,9 +825,14 @@ export function ensurePiAnthropicCatalogModels(
 }
 
 export async function getPiDiscoverableModels(
-  modelRuntime: Pick<ModelRuntime, "getAvailable" | "getModels">,
+  modelRuntime: Pick<ModelRuntime, "getAvailableOfType" | "getModels">,
+  signal?: AbortSignal,
 ): Promise<ReadonlyArray<Model<Api>>> {
-  const available = await modelRuntime.getAvailable();
+  const available = await modelRuntime.getAvailableOfType(
+    "chat",
+    undefined,
+    signal ? { signal } : undefined,
+  );
   return ensurePiAnthropicCatalogModels(available, modelRuntime.getModels());
 }
 
@@ -4075,7 +4080,7 @@ const makePiAdapter = (options?: PiAdapterLiveOptions) =>
             });
             const registry = modelRegistryFacade(services.modelRuntime, piSdk);
             const extensionCount = services.resourceLoader.getExtensions().extensions.length;
-            const models = (await getPiDiscoverableModels(services.modelRuntime)).flatMap(
+            const models = (await getPiDiscoverableModels(services.modelRuntime, signal)).flatMap(
               (model) => {
                 const descriptor = toPiProviderModelDescriptor(
                   model,

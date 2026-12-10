@@ -645,12 +645,31 @@ describe("getPiDiscoverableModels", () => {
     ).toBeNull();
   });
 
-  it("waits for a native provider's asynchronous auth check before discovery", async () => {
+  it("discovers a native provider's models even when a concurrent refresh supersedes the snapshot", async () => {
     const agentDir = mkdtempSync(path.join(tmpdir(), "synara-pi-native-auth-race-"));
-    let releaseAuth!: () => void;
-    const authGate = new Promise<void>((resolve) => {
-      releaseAuth = resolve;
+    let releaseDiscoveryAuth!: () => void;
+    const discoveryAuthGate = new Promise<void>((resolve) => {
+      releaseDiscoveryAuth = resolve;
     });
+    let releaseSupersedingAuth!: () => void;
+    const supersedingAuthGate = new Promise<void>((resolve) => {
+      releaseSupersedingAuth = resolve;
+    });
+    let markDiscoveryEntered!: () => void;
+    const discoveryEntered = new Promise<void>((resolve) => {
+      markDiscoveryEntered = resolve;
+    });
+    let markSupersedingEntered!: () => void;
+    const supersedingEntered = new Promise<void>((resolve) => {
+      markSupersedingEntered = resolve;
+    });
+    let markInitialRefreshEntered!: () => void;
+    const initialRefreshEntered = new Promise<void>((resolve) => {
+      markInitialRefreshEntered = resolve;
+    });
+    let providerConfigured = false;
+    let supersedingRefreshStarted = false;
+    let supersedingRefresh: Promise<unknown> | undefined;
     const lateModel = {
       provider: "late-native",
       id: "late-model",
@@ -676,7 +695,17 @@ describe("getPiDiscoverableModels", () => {
           apiKey: {
             name: "Late Native",
             resolve: async ({ signal }) => {
-              await authGate;
+              if (!providerConfigured) {
+                markInitialRefreshEntered();
+                return undefined;
+              }
+              if (supersedingRefreshStarted) {
+                markSupersedingEntered();
+                await supersedingAuthGate;
+              } else {
+                markDiscoveryEntered();
+                await discoveryAuthGate;
+              }
               signal.throwIfAborted();
               return { auth: { apiKey: "late-key" }, source: "late native test" };
             },
@@ -690,27 +719,48 @@ describe("getPiDiscoverableModels", () => {
           throw new Error("unused in discovery test");
         },
       });
+      // Drain the background refresh fired by registerNativeProvider while the
+      // provider is still unconfigured so the snapshot starts empty and quiet.
+      await initialRefreshEntered;
+      await runtime.refresh({ allowNetwork: false });
+      providerConfigured = true;
 
       const discovery = getPiDiscoverableModels(runtime);
-      const settled = discovery.then(
-        () => "settled",
-        () => "settled",
-      );
-      const outcome = await Promise.race([
-        settled,
-        new Promise<"pending">((resolve) => {
-          setTimeout(() => resolve("pending"), 25);
-        }),
-      ]);
-      expect(outcome).toBe("pending");
+      await discoveryEntered;
 
-      releaseAuth();
+      // Start a second availability refresh while discovery is in flight so
+      // ModelRuntime's snapshot sequence advances before discovery settles.
+      supersedingRefreshStarted = true;
+      supersedingRefresh = runtime.refresh({ allowNetwork: false });
+      await supersedingEntered;
+
+      releaseDiscoveryAuth();
       const models = await discovery;
       expect(
         models.some((model) => model.provider === "late-native" && model.id === "late-model"),
       ).toBe(true);
     } finally {
-      releaseAuth();
+      releaseDiscoveryAuth();
+      releaseSupersedingAuth();
+      await supersedingRefresh?.catch(() => {});
+      rmSync(agentDir, { recursive: true, force: true });
+    }
+  });
+
+  it("propagates abort signals to Pi model availability discovery", async () => {
+    const agentDir = mkdtempSync(path.join(tmpdir(), "synara-pi-abort-discovery-"));
+    try {
+      const runtime = await ModelRuntime.create({
+        authPath: path.join(agentDir, "auth.json"),
+        modelsPath: path.join(agentDir, "models.json"),
+        allowModelNetwork: false,
+      });
+      const controller = new AbortController();
+      controller.abort(new Error("discovery cancelled"));
+      await expect(getPiDiscoverableModels(runtime, controller.signal)).rejects.toThrow(
+        "discovery cancelled",
+      );
+    } finally {
       rmSync(agentDir, { recursive: true, force: true });
     }
   });
@@ -1383,7 +1433,6 @@ describe("getPiDiscoverableModels", () => {
         modelsPath,
         allowModelNetwork: false,
       });
-      const registry = new ModelRegistry(modelRuntime);
 
       const models = await getPiDiscoverableModels(modelRuntime);
 
