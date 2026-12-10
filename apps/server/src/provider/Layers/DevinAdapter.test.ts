@@ -3142,17 +3142,25 @@ describe("Devin resume model pinning", () => {
             const runtime = makeLifecycleAcpRuntime();
             const liveModel = input.liveModel;
             if (liveModel === undefined) return runtime;
+            const configOptions = [
+              {
+                id: "model",
+                type: "select" as const,
+                name: "Model",
+                currentValue: liveModel,
+                options: [{ value: liveModel, name: liveModel }],
+              },
+            ] satisfies ReadonlyArray<Acp.SessionConfigOption>;
             return {
               ...runtime,
-              getConfigOptions: Effect.succeed([
-                {
-                  id: "model",
-                  type: "select" as const,
-                  name: "Model",
-                  currentValue: liveModel,
-                  options: [{ value: liveModel, name: liveModel }],
-                },
-              ] satisfies ReadonlyArray<Acp.SessionConfigOption>),
+              start: () =>
+                runtime.start().pipe(
+                  Effect.map((started) => ({
+                    ...started,
+                    sessionSetupResult: { ...started.sessionSetupResult, configOptions },
+                  })),
+                ),
+              getConfigOptions: Effect.succeed(configOptions),
             };
           }),
         timeouts: { turnIdleMs: 30, toolIdleMs: 60 },
@@ -3251,13 +3259,21 @@ describe("Devin resume model pinning", () => {
     expect(spawns[0]?.additionalDirectories).toEqual(additionalDirectories);
   });
 
-  it("retains the session when native ACP confirms the discovery UID aliases its live model", async () => {
-    const resumeCursor = { schemaVersion: 1, sessionId, model: "swe-2-1-medium" };
-    const { result, spawns } = await startWith({
+  it("records a confirmed live model alias on creation and keeps the session on resume", async () => {
+    const model = {
       selectedModel: "swe-2.1",
       modelVariant: "swe-2-1-high",
       liveModel: "swe-2-1-medium",
-      resumeCursor,
+    };
+    const resumeCursor = { schemaVersion: 1, sessionId, model: "swe-2-1-medium" };
+    const fresh = await startWith(model);
+    expect(fresh.result._tag).toBe("Success");
+    if (fresh.result._tag !== "Success") throw new Error("Expected a fresh Devin session");
+    expect(fresh.result.success).toMatchObject({ model: "swe-2.1", resumeCursor });
+    expect(fresh.spawns[0]?.devinSettings?.model).toBe("swe-2-1-high");
+    const { result, spawns } = await startWith({
+      ...model,
+      resumeCursor: fresh.result.success.resumeCursor,
     });
     expect(result._tag === "Success" && result.success.resumeCursor).toEqual(resumeCursor);
     expect(spawns.map((spawn) => spawn.resumeSessionId)).toEqual([sessionId]);

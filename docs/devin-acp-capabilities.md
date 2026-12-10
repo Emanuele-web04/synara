@@ -134,6 +134,10 @@ Consequences, all verified against production failures:
 - Effort pins apply through the separate `thought_level` axis, never the uid.
 - `--model` at spawn accepts the discovery naming; the enum naming is for the
   live channel only.
+- In the 3000.17.16 local fixture, spawning `swe-2-1-high` left `thought_level`
+  at `high` and advertised `swe-2-1-medium` as the current live model. Synara
+  records the live UID in a fresh cursor when it matches the requested selection
+  through the announced enum, while retaining the logical family in the session.
 - When the local session cursor contains a possible alias for the requested spawn UID,
   reusing it requires confirmation from the loaded session's current model and its live enum.
   Cloud selections apply through the live config channel because cloud startup ignores `--model`.

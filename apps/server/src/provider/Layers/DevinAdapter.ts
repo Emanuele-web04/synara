@@ -3670,29 +3670,42 @@ export function makeDevinAdapter(
             );
           });
 
+          const confirmedModelForSelection = (liveModel: Acp.SessionConfigOption | undefined) => {
+            if (liveModel?.type !== "select" || devinModelSelection === undefined) return undefined;
+            const enumValues = collectSessionConfigOptionValues(liveModel);
+            const selection = normalizeDevinLiveSessionSelection({
+              enumValues,
+              selection: devinModelSelection,
+            });
+            const model = resolveDevinLiveSessionModelUid({ enumValues, selection });
+            return model === liveModel.currentValue ? model : undefined;
+          };
+
           if (localModelMismatch !== undefined && devinModelSelection !== undefined) {
             const configOptions = yield* acp.getConfigOptions.pipe(
               Effect.mapError(acpToAdapterError(input.threadId)),
             );
             const liveModel = configOptions.find((option) => option.id === "model");
             if (
-              liveModel?.type !== "select" ||
-              liveModel.currentValue !== localModelMismatch.persistedUid
-            ) {
-              return yield* rejectResumeModelMismatch(localModelMismatch);
-            }
-            const enumValues = collectSessionConfigOptionValues(liveModel);
-            const selection = normalizeDevinLiveSessionSelection({
-              enumValues,
-              selection: devinModelSelection,
-            });
-            if (
-              resolveDevinLiveSessionModelUid({ enumValues, selection }) !== liveModel.currentValue
+              localModelMismatch.persistedUid === undefined ||
+              confirmedModelForSelection(liveModel) !== localModelMismatch.persistedUid
             ) {
               return yield* rejectResumeModelMismatch(localModelMismatch);
             }
           }
 
+          const setupModel = started.sessionSetupResult.configOptions?.find(
+            (option) => option.id === "model",
+          );
+          const confirmedAlias =
+            resumeSessionId === undefined &&
+            effectiveDevinSettings.execution !== "cloud" &&
+            effectiveModel !== undefined &&
+            setupModel?.type === "select" &&
+            setupModel.currentValue !== effectiveModel &&
+            couldShareDevinLiveModelUid(effectiveModel, setupModel.currentValue)
+              ? confirmedModelForSelection(setupModel)
+              : undefined;
           const resumeReplayReady =
             resumeSessionId !== undefined ? yield* Deferred.make<void>() : undefined;
           const nativeModel =
@@ -3705,7 +3718,7 @@ export function makeDevinAdapter(
                   // the live config-option channel (which then also repairs the
                   // resume cursor) instead of falsely claiming it is running.
                   undefined
-                : effectiveModel;
+                : (confirmedAlias ?? effectiveModel);
           const sessionConfigReady = yield* Deferred.make<void>();
           const now = yield* nowIso;
           const session: ProviderSession = {
