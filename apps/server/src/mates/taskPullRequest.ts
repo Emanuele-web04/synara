@@ -58,6 +58,8 @@ export function shipCandidate(input: {
   readonly branch: string | null;
   readonly hasPullRequest: boolean;
   readonly turnRunning: boolean;
+  /** The task chat's last turn ended on its own; one the user stopped, or that failed, did not. */
+  readonly lastTurnCompleted: boolean;
 }): ShipCandidate {
   if (!SHIPPABLE_STATES.has(input.state)) {
     return { ship: false, reason: "not settled", retry: true };
@@ -71,6 +73,11 @@ export function shipCandidate(input: {
     return { ship: false, reason: "no worktree branch", retry: false };
   }
   if (input.turnRunning) return { ship: false, reason: "a turn is running", retry: true };
+  // A stopped task can leave committed, unfinished work in a clean worktree: never published.
+  // It may still finish if the user resumes it.
+  if (!input.lastTurnCompleted) {
+    return { ship: false, reason: "its last turn did not complete", retry: true };
+  }
   return { ship: true };
 }
 

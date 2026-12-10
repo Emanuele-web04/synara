@@ -2850,6 +2850,23 @@ it.effect("never pushes a task's default branch", () => {
   }).pipe(Effect.provide(makeLayer(world)));
 });
 
+it.effect(
+  "never publishes a task the user stopped, even with its commits in a clean worktree",
+  () => {
+    const world = makeWorld();
+    return Effect.gen(function* () {
+      yield* finishedTask(world);
+      world.shells.set(TASK_THREAD, {
+        ...world.shells.get(TASK_THREAD)!,
+        latestTurn: { state: "interrupted" },
+      });
+      yield* (yield* MateService).shipFinishedTasks();
+      assert.lengthOf(world.github.stackedActions, 0);
+      assert.lengthOf(mergeCards(world), 0);
+    }).pipe(Effect.provide(makeLayer(world)));
+  },
+);
+
 it.effect("Yes with the merge proof off merges the head the card asked about", () => {
   const world = makeWorld();
   return Effect.gen(function* () {

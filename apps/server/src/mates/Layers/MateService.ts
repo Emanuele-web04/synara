@@ -2323,6 +2323,7 @@ const make = Effect.gen(function* () {
             turnRunning:
               (shell.session?.activeTurnId ?? null) !== null ||
               shell.latestTurn?.state === "running",
+            lastTurnCompleted: shell.latestTurn?.state === "completed",
           });
           if (candidate.ship && !shipTried.has(shell.id)) {
             shipTried.add(shell.id);

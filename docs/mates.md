@@ -118,7 +118,7 @@ A window closed on the Mates page reopens there, on the same mate.
    the message in the mate's chat itself, from what it saw: each task, its PR and checks or its
    branch, or why it failed. While other tasks for the same request still run, the mate may stay
    quiet until they end, unless one failed.
-7. When a task finishes (its worker is done, not failed, in the last hour) and its worktree branch
+7. When a task finishes (its worker is done, not failed or stopped by you, in the last hour) and its worktree branch
    has commits, Synara pushes the branch and opens its pull request itself, once per task, linked
    to the task's chat. It never pushes the default branch, a branch that tracks another branch, or
    a worktree with uncommitted changes, and skips projects without a remote or a signed-in GitHub

@@ -26,6 +26,7 @@ describe("shipCandidate", () => {
     branch: "fix-picker",
     hasPullRequest: false,
     turnRunning: false,
+    lastTurnCompleted: true,
   };
 
   it("ships a recent idle or completed task with a worktree branch and no pull request", () => {
@@ -41,6 +42,12 @@ describe("shipCandidate", () => {
     expect(shipCandidate({ ...base, state: "failed" })).toMatchObject({ ship: false, retry: true });
     expect(shipCandidate({ ...base, turnRunning: true })).toMatchObject({
       ship: false,
+      retry: true,
+    });
+    // Stopped by the user (or failed) mid-task: its commits are unfinished work.
+    expect(shipCandidate({ ...base, lastTurnCompleted: false })).toEqual({
+      ship: false,
+      reason: "its last turn did not complete",
       retry: true,
     });
     expect(shipCandidate({ ...base, updatedAt: ago(SHIP_WINDOW_MS + 1_000) })).toMatchObject({
