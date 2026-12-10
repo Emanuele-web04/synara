@@ -6654,6 +6654,32 @@ describe("Devin turn steering", () => {
   });
 });
 
+const makeDevinConfigFixture = (
+  effort = "medium",
+  speed = "standard",
+): Acp.SessionConfigOption[] => [
+  {
+    id: "thought_level",
+    name: "Effort",
+    type: "select",
+    currentValue: effort,
+    options: [
+      { value: "medium", name: "Medium" },
+      { value: "high", name: "High" },
+    ],
+  },
+  {
+    id: "speed",
+    name: "Speed",
+    type: "select",
+    currentValue: speed,
+    options: [
+      { value: "standard", name: "Standard" },
+      { value: "ultrafast", name: "Ultrafast" },
+    ],
+  },
+];
+
 describe("Devin independent model config axes", () => {
   it("applies advertised thought_level and speed values through config options", async () => {
     const writes: Array<[string, string]> = [];
@@ -6788,6 +6814,32 @@ describe("Devin independent model config axes", () => {
     );
     expect(writes).toEqual([["speed", "standard"]]);
   });
+
+  it.each(["first write was ignored", "second write reset the first"] as const)(
+    "rejects a contradictory config response when the %s",
+    async (scenario) => {
+      const setConfigOption = vi.fn((id: string) =>
+        Effect.succeed({
+          configOptions:
+            id === "thought_level" && scenario === "second write reset the first"
+              ? makeDevinConfigFixture("high")
+              : makeDevinConfigFixture("medium", id === "speed" ? "ultrafast" : "standard"),
+        }),
+      );
+      const failure = await Effect.runPromise(
+        applyDevinModelConfigOptions({
+          runtime: {
+            getConfigOptions: Effect.succeed(makeDevinConfigFixture()),
+            setConfigOption,
+          },
+          options: { thought_level: "high", speed: "ultrafast" },
+          operation: "sendTurn",
+        }).pipe(Effect.flip),
+      );
+      expect(failure.issue).toContain("'thought_level'");
+      expect(setConfigOption).toHaveBeenCalledTimes(scenario === "first write was ignored" ? 1 : 2);
+    },
+  );
 
   it.each([false, true])(
     "validates all settings before writing when speed is advertised=%s",

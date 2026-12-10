@@ -2060,8 +2060,8 @@ export function applyDevinModelConfigOptions(input: {
         });
       }
     }
-    for (const [configId, value] of desired) {
-      yield* input.runtime.setConfigOption(configId, value).pipe(
+    for (const [index, [configId, value]] of desired.entries()) {
+      const response = yield* input.runtime.setConfigOption(configId, value).pipe(
         Effect.mapError(
           (error) =>
             new ProviderAdapterValidationError({
@@ -2071,6 +2071,20 @@ export function applyDevinModelConfigOptions(input: {
             }),
         ),
       );
+      // A later write can also change settings that were already applied.
+      for (const [appliedId, requested] of desired.slice(0, index + 1)) {
+        const reported = response.configOptions?.find((option) => option.id === appliedId);
+        if (
+          reported &&
+          (reported.type !== "select" || reported.currentValue.trim() !== requested)
+        ) {
+          return yield* new ProviderAdapterValidationError({
+            provider: PROVIDER,
+            operation: input.operation,
+            issue: `Devin did not confirm '${requested}' for the '${appliedId}' config option.`,
+          });
+        }
+      }
     }
   });
 }
