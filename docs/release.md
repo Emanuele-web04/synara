@@ -115,6 +115,11 @@ reserving slots 136–140. This exact history upgrades automatically after a
 recovery backup is saved. Unknown divergent histories require explicit consent.
 Backup validation and interrupted-migration recovery apply to both paths.
 
+On imported installations, migration 152 detects pairing and session
+tables that use `scopes` in place of Synara’s `role`. It keeps those records in
+archive tables and creates the tables Synara uses for new pairing codes and
+sessions. The Mac can then issue a new invitation through **Settings → Devices**.
+
 ## Updater release gate
 
 Before publication, exercise the updater in an isolated packaged build from the exact candidate. Verify initialization and an update check, then download, install, and relaunch through a controlled feed on the platform being qualified. Record the source commit, version, platform, feed and result. A normal packaged startup smoke or a mocked module test is not evidence that the updater can initialize or install. If an earlier installed version cannot start its updater, document the one-time manual in-place recovery; do not describe that upgrade as automatic.
