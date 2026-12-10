@@ -24,6 +24,14 @@ The timings measure raw RPCs against an empty local session. They exclude infere
 Synara adapter's resume replay window. Use `scripts/devinAcpProbe.ts` without `--turn` to
 repeat the protocol sample.
 
+On Linux with Devin 3000.17.16, six authenticated Synara adapter runs alternated the current
+on-demand authentication with an experimental explicit authentication before fresh session
+creation. Each run used the same account, an in-process CLI, and separate workspaces and XDG
+directories. The current path opened in 8.36–9.58 seconds (median 8.72); explicit auth opened
+in 8.15–8.96 seconds (median 8.51). Both returned 161 models, and every run reopened its own
+session ID in 1.41–1.51 seconds. The sample did not establish a consistent startup gain from
+changing authentication order.
+
 ## Session and lifecycle
 
 | Capability                                     | Version    | Support observed                                                                     | Evidence                                                   | Consequence for Synara                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -48,8 +56,12 @@ The project-level provider allowlist still governs multi-folder project chats.
 An isolated Devin 3000.16.16 process listed two persisted sessions created by an earlier
 process using the same disposable profile. `session/list` with `{ cwd }` returned only the
 session for that directory. Each entry carried `sessionId`, `cwd`, `title`, `updatedAt`, and
-`_meta`. `session/load` reopened the selected ID in the new process. The probe used empty
-sessions, so transcript replay and import into Synara remain separate checks.
+`_meta`. `session/load` reopened the selected ID in the new process.
+
+With Devin 3000.17.16, a separate ACP client authenticated, completed a turn, and closed its
+session. The Synara adapter reopened the same session ID in a new process in 2.08 seconds.
+The next turn returned the exact identifier from the earlier response in 4.22 seconds. This
+probe passed the native session ID directly to the adapter; it did not exercise the import picker.
 
 Devin 3000.16.16 accepted `_cognition.ai/revert/listSteps` with `{ sessionId }` after
 the probe advertised `cognition.ai/revert`. An empty disposable session returned
