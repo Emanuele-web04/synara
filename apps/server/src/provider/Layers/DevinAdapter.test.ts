@@ -3124,6 +3124,7 @@ describe("Devin resume model pinning", () => {
     modelVariant?: string;
     selectedModel?: string;
     liveModel?: string;
+    agentType?: "review" | "codemap";
     execution?: "cloud";
     additionalDirectories?: ReadonlyArray<string>;
   }) => {
@@ -3189,8 +3190,15 @@ describe("Devin resume model pinning", () => {
                 }
               : {}),
             ...(input.resumeCursor !== undefined ? { resumeCursor: input.resumeCursor } : {}),
-            ...(input.execution
-              ? { providerOptions: { devin: { execution: input.execution } } }
+            ...(input.execution || input.agentType
+              ? {
+                  providerOptions: {
+                    devin: {
+                      ...(input.execution ? { execution: input.execution } : {}),
+                      ...(input.agentType ? { agentType: input.agentType } : {}),
+                    },
+                  },
+                }
               : {}),
             ...(input.additionalDirectories
               ? { additionalDirectories: input.additionalDirectories }
@@ -3292,18 +3300,48 @@ describe("Devin resume model pinning", () => {
     expect(live).toBe(false);
   });
 
+  it("retains the explicitly requested review agent type across local resume", async () => {
+    const fresh = await startWith({ agentType: "review" });
+    if (fresh.result._tag !== "Success") throw new Error("Expected a fresh Devin session");
+    expect(fresh.result.success.resumeCursor).toEqual({
+      schemaVersion: 1,
+      sessionId,
+      agentType: "review",
+    });
+
+    const resumed = await startWith({
+      agentType: "codemap",
+      resumeCursor: fresh.result.success.resumeCursor,
+    });
+    expect(resumed.result._tag).toBe("Success");
+    expect(resumed.spawns[0]).toMatchObject({
+      resumeSessionId: sessionId,
+      devinSettings: { agentType: "review" },
+    });
+  });
+
+  it("ignores a cursor agent type that Devin does not support", async () => {
+    const { result, spawns } = await startWith({
+      agentType: "codemap",
+      resumeCursor: { schemaVersion: 1, sessionId, agentType: "unknown" },
+    });
+    expect(result._tag).toBe("Success");
+    expect(spawns[0]?.devinSettings?.agentType).toBe("codemap");
+  });
+
   it("preserves cloud resume even when a local spawn UID would differ", async () => {
     const resumeCursor = { schemaVersion: 1, sessionId, model: "swe-2-1-medium" };
     const { result, spawns } = await startWith({
       execution: "cloud",
       selectedModel: "swe-2-flash",
       modelVariant: "swe-2-flash-high",
-      resumeCursor,
+      resumeCursor: { ...resumeCursor, agentType: "review" },
       additionalDirectories: [tmpdir()],
     });
     expect(result._tag === "Success" && result.success.resumeCursor).toEqual(resumeCursor);
     expect(spawns.map((spawn) => spawn.resumeSessionId)).toEqual([sessionId]);
     expect(spawns[0]?.devinSettings?.model).toBeUndefined();
+    expect(spawns[0]?.devinSettings?.agentType).toBeUndefined();
     expect(spawns[0]?.additionalDirectories).toBeUndefined();
     expect(spawns[0]?.newSessionMeta).toBeUndefined();
   });
@@ -6017,6 +6055,7 @@ describe("Devin live model switch", () => {
           threadId,
           runtimeMode: "full-access",
           cwd: process.cwd(),
+          providerOptions: { devin: { agentType: "review" } },
           modelSelection: {
             provider: "devin",
             model: "gpt-6-astra",
@@ -6040,6 +6079,7 @@ describe("Devin live model switch", () => {
           schemaVersion: 1,
           sessionId: "devin-test-session",
           model: "gpt-6-astra-xhigh",
+          agentType: "review",
         });
         const session = (yield* adapter.listSessions()).find(
           (candidate) => candidate.threadId === threadId,
@@ -6049,6 +6089,7 @@ describe("Devin live model switch", () => {
           schemaVersion: 1,
           sessionId: "devin-test-session",
           model: "gpt-6-astra-xhigh",
+          agentType: "review",
         });
         yield* Deferred.succeed(prompt, { stopReason: "end_turn" } as Acp.PromptResponse);
         yield* advanceTimers(100);

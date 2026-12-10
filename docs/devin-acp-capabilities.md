@@ -208,6 +208,15 @@ the batch dropped from 2.28 seconds to 0.83 seconds across three runs of each ve
 Each query returned 57 model families. The duplicate reused the first query's result,
 and a later cache hit took about one millisecond.
 
+## Local review sessions
+
+In an authenticated Linux probe with Devin 3000.17.16, `--agent-type review` opened
+with `swe-2-high` by default. Adding `--model swe-2-1-medium` selected that live UID.
+Both sessions reopened with their original model. The explicit-model session also
+reopened in a process without `--agent-type`, but ACP did not report the resumed
+agent type. Synara carries an explicitly selected local agent type through the resume
+cursor, including live model switches. These probes opened sessions without inference.
+
 ## Unverified rows — do not build on these without a probe
 
 - Cloud session lifecycle semantics (detach vs cancel vs VM termination).
@@ -220,6 +229,5 @@ and a later cache hit took about one millisecond.
   advertised unconditionally in `agentCapabilities._meta` — no client opt-in
   needed. Note: whether the agent _incorporates_ a steer versus wrapping up is
   the model's behavioral choice, not a transport guarantee.
-- Review-agent model selection mechanism for `--agent-type review`.
 - Whether `thought_level`/`speed` config writes mid-turn affect the active turn
   or only subsequent ones.

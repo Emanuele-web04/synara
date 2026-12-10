@@ -13,6 +13,7 @@ import { isVerbatimDevinNativeCommandPrompt } from "../nativeSlashCommand.ts";
 import {
   ApprovalRequestId,
   type ChatAttachment,
+  DevinAgentType,
   type DevinModelOptions,
   EventId,
   MODEL_OPTIONS_BY_PROVIDER,
@@ -67,6 +68,7 @@ import {
   Option,
   PubSub,
   Random,
+  Schema,
   Semaphore,
   Scope,
   Stream,
@@ -849,13 +851,15 @@ function asDevinSubagentToolCallState(
   };
 }
 
+const isDevinAgentType = Schema.is(DevinAgentType);
+
 function readDevinProviderStartOptions(providerOptions: unknown):
   | {
       readonly binaryPath?: string;
       readonly environment?: Readonly<Record<string, string>>;
       readonly execution?: "local" | "cloud";
       readonly processModel?: "in-process" | "daemon";
-      readonly agentType?: "default" | "review" | "codemap" | "summarizer";
+      readonly agentType?: DevinAgentType;
       readonly permissionMode?: "auto" | "accept-edits" | "smart" | "dangerous";
       readonly sandbox?: boolean;
       readonly refusalFallback?: ReadonlyArray<string>;
@@ -890,12 +894,7 @@ function readDevinProviderStartOptions(providerOptions: unknown):
     ...(environment && Object.keys(environment).length > 0 ? { environment } : {}),
     ...(execution === "local" || execution === "cloud" ? { execution } : {}),
     ...(processModel === "in-process" || processModel === "daemon" ? { processModel } : {}),
-    ...(agentType === "default" ||
-    agentType === "review" ||
-    agentType === "codemap" ||
-    agentType === "summarizer"
-      ? { agentType }
-      : {}),
+    ...(isDevinAgentType(agentType) ? { agentType } : {}),
     ...(permissionMode === "auto" ||
     permissionMode === "accept-edits" ||
     permissionMode === "smart" ||
@@ -915,7 +914,9 @@ function readDevinProviderStartOptions(providerOptions: unknown):
 
 function parseDevinResume(
   resumeCursor: unknown,
-): { readonly sessionId: string; readonly model?: string } | undefined {
+):
+  | { readonly sessionId: string; readonly model?: string; readonly agentType?: DevinAgentType }
+  | undefined {
   if (!isRecord(resumeCursor)) {
     return undefined;
   }
@@ -929,7 +930,12 @@ function parseDevinResume(
     return undefined;
   }
   const model = typeof resumeCursor.model === "string" ? resumeCursor.model.trim() : "";
-  return { sessionId: sessionId.trim(), ...(model ? { model } : {}) };
+  const agentType = resumeCursor.agentType;
+  return {
+    sessionId: sessionId.trim(),
+    ...(model ? { model } : {}),
+    ...(isDevinAgentType(agentType) ? { agentType } : {}),
+  };
 }
 
 function normalizeModeToken(value: string): string {
@@ -3205,9 +3211,13 @@ export function makeDevinAdapter(
                         : {}),
                     }),
                 });
+          const resumeAgentType =
+            providerDevinOptions?.execution === "cloud" ? undefined : resume?.agentType;
           const agentType = recoverySession
             ? recoverySession.devinStartAgentType
-            : (devinModelSelection?.options?.agentType ?? providerDevinOptions?.agentType);
+            : (resumeAgentType ??
+              devinModelSelection?.options?.agentType ??
+              providerDevinOptions?.agentType);
           const effectiveDevinSettings: DevinAcpRuntimeSettings = {
             ...(devinSettings.binaryPath !== undefined
               ? { binaryPath: devinSettings.binaryPath }
@@ -3721,6 +3731,8 @@ export function makeDevinAdapter(
                 : (confirmedAlias ?? effectiveModel);
           const sessionConfigReady = yield* Deferred.make<void>();
           const now = yield* nowIso;
+          const localAgentType =
+            effectiveDevinSettings.execution === "cloud" ? undefined : agentType;
           const session: ProviderSession = {
             provider: PROVIDER,
             ...(input.providerInstanceId ? { providerInstanceId: input.providerInstanceId } : {}),
@@ -3739,6 +3751,7 @@ export function makeDevinAdapter(
               // The model this native session actually runs on, so a later
               // restart can tell whether reloading it would honor `--model`.
               ...(nativeModel !== undefined ? { model: nativeModel } : {}),
+              ...(localAgentType !== undefined ? { agentType: localAgentType } : {}),
             },
             ...(devinSupportsMidTurnPrompts(started.initializeResult)
               ? { supportsNativeTurnSteering: true }
@@ -3800,7 +3813,7 @@ export function makeDevinAdapter(
             devinWedgeRecoveryAttemptedFor: undefined,
             devinWedgeRecoveryInFlight: false,
             devinModelSelection,
-            devinStartAgentType: agentType,
+            devinStartAgentType: localAgentType,
             devinStartProviderOptions: input.providerOptions,
             additionalDirectories,
             sessionUpdatesProcessed: 0,
@@ -5057,6 +5070,9 @@ export function makeDevinAdapter(
                 schemaVersion: DEVIN_RESUME_VERSION,
                 sessionId: ctx.acpSessionId,
                 model: resolvedTurnModel,
+                ...(ctx.devinStartAgentType !== undefined
+                  ? { agentType: ctx.devinStartAgentType }
+                  : {}),
               },
             };
           }
