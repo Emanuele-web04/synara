@@ -2939,6 +2939,22 @@ describe("Devin startup timeout recovery", () => {
 describe("Devin stale resume classification", () => {
   it.each([
     {
+      name: "native session not found",
+      resume: true,
+      code: -32016,
+      message: "Session not found",
+      data: { "cognition.ai/errorKind": "session_not_found", "cognition.ai/retryable": false },
+      recoverable: true,
+    },
+    {
+      name: "unrelated native request rejection",
+      resume: true,
+      code: -32016,
+      message: "Session not found",
+      data: { "cognition.ai/errorKind": "permission_denied", "cognition.ai/retryable": false },
+      recoverable: false,
+    },
+    {
       name: "exact resume rejection",
       resume: true,
       message: "Failed to load session data",
@@ -2972,7 +2988,11 @@ describe("Devin stale resume classification", () => {
   ])("classifies $name without leaving a live session", async (testCase) => {
     const cause = testCase.transport
       ? new AcpTransportError({ detail: testCase.message, cause: new Error(testCase.message) })
-      : new AcpRequestError({ code: -32603, errorMessage: testCase.message });
+      : new AcpRequestError({
+          code: testCase.code ?? -32603,
+          errorMessage: testCase.message,
+          data: testCase.data,
+        });
     const runtime = { ...makeLifecycleAcpRuntime(), start: () => Effect.fail(cause) };
     await Effect.runPromise(
       Effect.gen(function* () {

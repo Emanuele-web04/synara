@@ -3635,7 +3635,9 @@ export function makeDevinAdapter(
                   }
                   return yield* resumeSessionId !== undefined &&
                   cause instanceof AcpRequestError &&
-                  cause.errorMessage.trim().toLowerCase() === "failed to load session data"
+                  (cause.errorMessage.trim().toLowerCase() === "failed to load session data" ||
+                    (isRecord(cause.data) &&
+                      cause.data["cognition.ai/errorKind"] === "session_not_found"))
                     ? new ProviderAdapterProcessError({
                         provider: PROVIDER,
                         threadId: input.threadId,
