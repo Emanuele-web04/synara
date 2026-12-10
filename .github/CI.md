@@ -1849,6 +1849,26 @@ start right after the lifecycle smoke, `Wait for the desktop build` should
 shrink by about the e2e's duration, and the build step itself should not grow
 by more than a few seconds.
 
+### Measured but not changed
+
+- Each browser process spends 11.2 s at the median before its first file runs,
+  and in the sampled log about 7 s of it is Vite's dependency scan and bundle,
+  done by both processes on a runner. Reusing an optimizer cache across runs
+  would remove that, but Vite's optimizer hash does not cover linked workspace
+  source ([Web Unit pre-bundles Effect and contracts](#web-unit-pre-bundles-effect-and-contracts)),
+  so a reused bundle could serve stale `@synara/contracts`. Not attempted.
+- In 14 of 18 sampled pull request Desktop Builds, Turbo replayed none of the
+  four build tasks, and in the other four only the contracts or desktop task,
+  which do not gate the web bundle. Main replayed all four in 3 of 6 pushes
+  (job 78–102 s). With main's archive pruned the restore is about 55 MB, so
+  Turbo stays for the pull requests that leave web sources untouched.
+- Setup takes 15 s in the browser lanes and 31–42 s in Core, Desktop and
+  Typecheck, mostly the `node_modules` restore (354–912 MB). Core needs the
+  Web, Desktop, analytics and scripts dependencies, and no narrower scope
+  covers them.
+
+Each December 11 change is its own commit and reverts on its own.
+
 ## Rejected experiments and external-service limits
 
 Intra-runner component `fileParallelism` with four workers failed in all three
