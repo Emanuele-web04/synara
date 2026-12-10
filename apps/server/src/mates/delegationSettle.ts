@@ -73,15 +73,23 @@ export function evaluateDelegationSettlement(input: {
   readonly sessionActiveTurnId: string | null;
   readonly nowMs: number;
   readonly graceMs?: number;
+  /**
+   * A direct hand-off: the tasks Synara started in the target's Hub for it, with no turn of the
+   * target asked for. Those tasks are the delegation's; later Hub wakes of the target (from
+   * `directStartedAt` on) roll them up like any wake.
+   */
+  readonly directItemIds?: readonly string[];
+  readonly directStartedAt?: string | null;
 }): SettleResult {
   const graceMs = input.graceMs ?? DELEGATION_SETTLE_GRACE_MS;
   const own = input.turns
     .filter((turn) => turn.pendingMessageId === input.messageId)
     .toSorted((left, right) => time(left.requestedAt) - time(right.requestedAt));
-  if (own.length === 0) {
+  const directItemIds = new Set(input.directItemIds ?? []);
+  if (own.length === 0 && directItemIds.size === 0) {
     return { state: "sent", outcome: null, turnIds: [], itemIds: [], lastAssistantMessageId: null };
   }
-  const startedAt = time(own[0]!.requestedAt);
+  const startedAt = own[0] ? time(own[0].requestedAt) : time(input.directStartedAt ?? null);
   const reportIds = new Set<string>();
   const belongs = (turn: SettleTurn) =>
     turn.pendingMessageId === input.messageId ||
@@ -128,7 +136,9 @@ export function evaluateDelegationSettlement(input: {
         (targetBusy || input.nowMs - time(child.reportedAt) < graceMs)),
   );
   const items = input.items.filter(
-    (item) => item.delegationTurnId !== null && turnIdSet.has(item.delegationTurnId),
+    (item) =>
+      directItemIds.has(item.id) ||
+      (item.delegationTurnId !== null && turnIdSet.has(item.delegationTurnId)),
   );
   const itemIds = items.map((item) => item.id);
   const running =

@@ -57,6 +57,7 @@ function harness(
     readonly maxConcurrentWorkers?: number;
     readonly mate?: boolean;
     readonly onCreateThreadStart?: () => Effect.Effect<void>;
+    readonly ownerNote?: Parameters<typeof makeHubWorkGateway>[0]["ownerNote"];
   },
 ) {
   return Effect.gen(function* () {
@@ -132,6 +133,7 @@ function harness(
       } as unknown as NonNullable<Dependencies["creationOperations"]>,
       projectAgentRepository,
       isMateProject: (id) => Effect.succeed(options?.mate === true && id === projectId),
+      ...(options?.ownerNote ? { ownerNote: options.ownerNote } : {}),
       projectAgentService: {
         resolvePrincipalForThread: () =>
           Effect.succeed({ kind: "coordinator", threadId: coordinator, projectId }),
@@ -281,6 +283,48 @@ tests("Hub work gateway integration", (it) => {
         (yield* mate.gateway.service.admitFollowup(mateTurn))?.admissionCommandId,
         mateTurn.commandId,
       );
+    }),
+  );
+
+  it.effect("tells SynMate who owns the projects of the tasks it started, once", () =>
+    Effect.gen(function* () {
+      yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          registerProEntitlement({
+            current: () => ({ pro: true, reason: "pro", validUntil: null }),
+            refresh: async () => undefined,
+            signedOut: () => undefined,
+            observe: () => undefined,
+          }),
+        ),
+        () => Effect.sync(() => registerProEntitlement(undefined)),
+      );
+      const asked: Array<readonly string[]> = [];
+      const mate = yield* harness("owner-note", {
+        mate: true,
+        ownerNote: ({ projectIds }) =>
+          Effect.sync(() => {
+            asked.push(projectIds);
+            return "Frontend owns app. Hand such work to that mate.";
+          }),
+      });
+      const first = yield* mate.gateway.submit(mate.input, mate.context);
+      assert.equal(first?.isError, undefined);
+      assert.match(toolText(first!), /"note": "Frontend owns app\. Hand such work to that mate\."/);
+      assert.deepEqual(asked, [[mate.projectId]]);
+      // A replay started nothing new: no hint again.
+      const replay = yield* mate.gateway.submit(mate.input, mate.context);
+      assert.notMatch(toolText(replay!), /"note"/);
+      assert.equal(asked.length, 1);
+      // An ordinary Hub never asks.
+      const hub = yield* harness("owner-note-hub", { ownerNote: () => Effect.succeed("never") });
+      assert.notMatch(toolText((yield* hub.gateway.submit(hub.input, hub.context))!), /"note"/);
+      // Leave no queued work behind for the next test's scan.
+      for (const h of [mate, hub]) {
+        for (const record of yield* h.repository.list(h.projectId)) {
+          yield* h.gateway.service.cancel({ workItemId: record.id }, { kind: "user" });
+        }
+      }
     }),
   );
 

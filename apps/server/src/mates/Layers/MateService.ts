@@ -90,6 +90,7 @@ import * as SqlClient from "effect/unstable/sql/SqlClient";
 
 import { MATE_DELEGATION_STOP_COMMAND_PREFIX } from "../../orchestration/commandInvariants.ts";
 import { stableGatewayDigest } from "../../agentGateway/creationUtils.ts";
+import { resolveHubTaskSpec } from "../../agentGateway/hubTaskSpec.ts";
 import { isHumanMessage } from "../../agentGateway/hubWorkSource.ts";
 import { ServerConfig } from "../../config.ts";
 import { GitCore } from "../../git/Services/GitCore.ts";
@@ -140,6 +141,15 @@ import { ruleCommandOf } from "../mateApprovalRules.ts";
 import { rankMateProviders } from "../mateEngines.ts";
 import { isReactionEmoji, toggleReaction } from "../mateReactions.ts";
 import { ACTIVE_ITEM_STATES, evaluateDelegationSettlement } from "../delegationSettle.ts";
+import {
+  briefWithPlacement,
+  directDelegationRequestId,
+  directDelegationTaskKey,
+  planDelegation,
+  renderDirectTaskBrief,
+  type DelegationProjectCandidate,
+} from "../delegationPlan.ts";
+import { projectsOwnedBy, resolveMateOwner } from "../mateRouting.ts";
 import { evaluateMergeProof, summarizeChecks } from "../mergeProof.ts";
 import {
   decideDirectMerge,
@@ -156,6 +166,7 @@ import {
   MateService,
   MateServiceError,
   type MateCaller,
+  type MateDelegationOutcome,
   type MateServiceShape,
 } from "../Services/MateService.ts";
 import {
@@ -1376,6 +1387,49 @@ const make = Effect.gen(function* () {
       );
     });
 
+  /**
+   * The projects each mate owns as a whole (mateRouting), by name, out of `projectIds` (default:
+   * every project some mate's scope names).
+   */
+  const ownedProjectNames = (mates: readonly Mate[], projectIds?: readonly ProjectId[]) =>
+    Effect.gen(function* () {
+      const ids = projectIds ?? [
+        ...new Set(
+          mates.flatMap((entry) => (entry.scope.projects === "all" ? [] : entry.scope.projects)),
+        ),
+      ];
+      const owned = projectsOwnedBy({ mates: mates, projectIds: ids });
+      const result = new Map<string, readonly string[]>();
+      if (owned.size === 0) return result;
+      const titles = new Map(
+        (yield* snapshotQuery
+          .getProjectShellsByIds([...new Set([...owned.values()].flat())] as ProjectId[])
+          .pipe(Effect.orElseSucceed(() => []))).map((shell) => [shell.id as string, shell.title]),
+      );
+      for (const [mateId, ownedIds] of owned) {
+        const named = ownedIds.flatMap((id) => {
+          const title = titles.get(id);
+          return title ? [title] : [];
+        });
+        if (named.length > 0) result.set(mateId, named);
+      }
+      return result;
+    });
+
+  const ownerNote: MateServiceShape["ownerNote"] = (input) =>
+    Effect.gen(function* () {
+      if (input.projectIds.length === 0) return null;
+      const mate = yield* mateForThread(input.callerThreadId);
+      if (!mate || mate.kind !== "main") return null;
+      const mates = yield* listMates();
+      const owned = yield* ownedProjectNames(mates, input.projectIds);
+      if (owned.size === 0) return null;
+      const owners = mates
+        .filter((entry) => owned.has(entry.id))
+        .map((entry) => `${entry.name} owns ${owned.get(entry.id)!.join(", ")}`);
+      return `${owners.join("; ")}. Hand such work to that mate with synara_mate_delegate instead of starting it yourself, unless the user asked you to do it.`;
+    }).pipe(Effect.orElseSucceed(() => null));
+
   const formatContextForTurn: MateServiceShape["formatContextForTurn"] = (input) =>
     Effect.gen(function* () {
       // A locked mate gets no SynMate context; its tools answer why.
@@ -1391,6 +1445,8 @@ const make = Effect.gen(function* () {
               .getProjectShellsByIds(mate.scope.projects)
               .pipe(Effect.orElseSucceed(() => []))).map((project) => project.title);
       const names = new Map(mates.map((entry) => [entry.id, entry.name]));
+      // SynMate's roster marks each mate's own projects, by the same rules its hand-offs use.
+      const owns = mate.kind === "main" ? yield* ownedProjectNames(mates) : new Map();
       const roster = yield* Effect.forEach(mates, (entry) =>
         Effect.gen(function* () {
           const scopeLabel =
@@ -1409,6 +1465,7 @@ const make = Effect.gen(function* () {
             role: entry.role,
             scopeLabel,
             busy: entry.status === "working",
+            ...(owns.has(entry.id) ? { owns: owns.get(entry.id) } : {}),
             // SynMate reads every mate's memory to route well; mates see each other's roles only.
             memoryIndex:
               mate.kind === "main" && entry.id !== mate.id ? yield* readMemoryIndex(entry.id) : "",
@@ -1510,11 +1567,237 @@ const make = Effect.gen(function* () {
       return next;
     });
 
+  /**
+   * The mate a hand-off goes to: the named one, else the owner of `projectId` (and `paths`) by
+   * the fixed rules; no owner or a tie goes to SynMate (`toMain`), which routes it on.
+   */
+  const resolveDelegationTarget = (input: Parameters<MateServiceShape["delegate"]>[0]) =>
+    Effect.gen(function* () {
+      if (input.targetMateId !== null) {
+        return { target: yield* requireMate(input.targetMateId), toMain: false };
+      }
+      if (!input.projectId) {
+        return yield* Effect.fail(
+          fail(
+            "Pass mateId, or projectId so Synara picks the mate that owns that project.",
+            "invalid",
+          ),
+        );
+      }
+      const mates = yield* listMates();
+      const owner = resolveMateOwner({
+        mates: mates,
+        projectId: input.projectId,
+        paths: input.paths ?? [],
+      });
+      const owning = owner.ownerId ? mates.find((mate) => mate.id === owner.ownerId) : undefined;
+      if (owning) return { target: owning, toMain: false };
+      const main = mates.find((mate) => mate.kind === "main");
+      if (main && main.id !== input.caller.mate.id) return { target: main, toMain: true };
+      const tied = mates.filter((mate) => owner.tied.includes(mate.id)).map((mate) => mate.name);
+      return yield* Effect.fail(
+        fail(
+          tied.length > 1
+            ? `${tied.join(" and ")} fit this work equally; pass mateId to choose one.`
+            : "No mate owns this work. Do it yourself, or pass mateId.",
+          "invalid",
+        ),
+      );
+    });
+
+  /**
+   * The projects a hand-off to `target` may run in: its Hub's linked projects (its scope), with
+   * whether each is a Git repository. A named project skips the Git reads; the plan only checks
+   * that the mate works in it.
+   */
+  const delegationCandidates = (target: Mate, requestedProjectId: ProjectId | null) =>
+    Effect.gen(function* () {
+      const ids = yield* projectAgentRepository
+        .listLinkedProjectIds(target.id)
+        .pipe(Effect.orElseSucceed(() => [] as readonly ProjectId[]));
+      if (ids.length === 0) return [];
+      const shells = yield* snapshotQuery
+        .getProjectShellsByIds(ids)
+        .pipe(Effect.orElseSucceed(() => []));
+      return yield* Effect.forEach(
+        shells,
+        (shell) =>
+          (requestedProjectId !== null
+            ? Effect.succeed(true)
+            : git.readBranchContext(shell.workspaceRoot).pipe(
+                Effect.map((context) => context.isRepo),
+                Effect.orElseSucceed(() => false),
+              )
+          ).pipe(
+            Effect.map(
+              (isRepo): DelegationProjectCandidate => ({
+                id: shell.id,
+                title: shell.title,
+                isRepo,
+              }),
+            ),
+          ),
+        { concurrency: 4 },
+      );
+    });
+
+  /**
+   * Starts the target's Hub task for a "do" hand-off (HoloBot's delegate), with the hand-off's
+   * human sources as its provenance, then records the hand-off in both chats: the target's
+   * chat gets the delegation message without a turn, so the user sees who handed it what.
+   * The task's request id is fixed per delegation, so a retry replays the same task.
+   */
+  const startDirectTask = (input: {
+    readonly record: MateDelegationRecord;
+    readonly from: Mate;
+    readonly target: Mate;
+    readonly project: DelegationProjectCandidate;
+    readonly baseRef: string | null;
+  }) =>
+    Effect.suspend(() => {
+      const { record, from, target, project } = input;
+      delivering.add(record.id);
+      return settleLock
+        .withPermits(1)(
+          Effect.gen(function* () {
+            const latest = yield* repository
+              .getDelegation(record.id)
+              .pipe(Effect.mapError(toServiceError("Could not load the delegation.")));
+            if (!latest) return yield* Effect.fail(fail("Delegation was not found.", "not-found"));
+            if (!isUndelivered(latest)) return latest;
+            const shell = yield* threadShellOrNull(target.threadId);
+            if (!shell)
+              return yield* Effect.fail(fail("The mate thread no longer exists.", "not-found"));
+            const firstLine = latest.brief.split("\n").find((line) => line.trim()) ?? "Task";
+            const spec = yield* resolveHubTaskSpec({
+              snapshotQuery,
+              git,
+              spec: {
+                prompt: renderDirectTaskBrief({
+                  brief: latest.brief,
+                  fromName: from.name,
+                  target: {
+                    name: target.name,
+                    role: target.role,
+                    scopePaths: target.scope.paths,
+                    pinnedSkills: target.pinnedSkills,
+                  },
+                }),
+                title: clip(firstLine, 120),
+                target: target.taskModelSelection ?? target.modelSelection,
+                projectId: ProjectId.makeUnsafe(project.id),
+                ...(input.baseRef ? { baseRef: input.baseRef } : {}),
+                taskKey: directDelegationTaskKey(latest.id),
+              },
+              hubProjectId: target.id,
+              mateHub: true,
+              inheritedRuntimeMode: shell.runtimeMode,
+            }).pipe(
+              Effect.mapError(toServiceError(`Could not start ${target.name}'s task.`, "invalid")),
+            );
+            const submitted = yield* hubWork
+              .submit({
+                callerThreadId: target.threadId,
+                requestId: directDelegationRequestId(latest.id),
+                sourceMessages: latest.sourceMessages,
+                // The hand-off's human sources live in the asker's chat (or further up).
+                delegatedSourceMessageIds: new Set(
+                  latest.sourceMessages.map((source) => source.messageId as string),
+                ),
+                tasks: [{ spec }],
+              })
+              .pipe(Effect.mapError(toServiceError(`Could not start ${target.name}'s task.`)));
+            // The task is the hand-off: saved as started before anything else, so a failed
+            // line in a chat never leaves a running task with a hand-off that looks unsent.
+            const at = isoNow();
+            const next: MateDelegationRecord = {
+              ...latest,
+              state: "working",
+              taskIds: submitted.items.map((item) => item.id),
+              startedAt: at,
+              updatedAt: at,
+            };
+            yield* repository
+              .saveDelegation(next)
+              .pipe(Effect.mapError(toServiceError("Could not save the delegation.")));
+            yield* publishDelegation(next);
+            yield* Effect.gen(function* () {
+              yield* noteHandoff(next, from, target);
+              yield* orchestrationEngine
+                .dispatch({
+                  type: "thread.messages.import",
+                  commandId: CommandId.makeUnsafe(`${latest.messageId}:import`),
+                  threadId: target.threadId,
+                  messages: [
+                    {
+                      messageId: MessageId.makeUnsafe(latest.messageId),
+                      role: "user",
+                      text: renderDelegationMessage({
+                        delegationId: latest.id,
+                        fromName: from.name,
+                        brief: latest.brief,
+                        sourceMessages: latest.sourceMessages,
+                        startedTask: {
+                          title: submitted.items[0]?.title ?? clip(firstLine, 120),
+                          projectName: project.title,
+                        },
+                      }),
+                      dispatchOrigin: "agent",
+                      createdAt: at,
+                      updatedAt: at,
+                    },
+                  ],
+                  createdAt: at,
+                })
+                .pipe(
+                  Effect.asVoid,
+                  Effect.catchTag("OrchestrationCommandIdentityCollisionError", () => Effect.void),
+                );
+            }).pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("Mates could not record a hand-off in the chats", {
+                  delegationId: next.id,
+                  error: String(error),
+                }),
+              ),
+            );
+            return next;
+          }),
+        )
+        .pipe(Effect.ensuring(Effect.sync(() => delivering.delete(record.id))));
+    });
+
+  /** The hand-off line in the asker's chat and its copy in the target's. */
+  const noteHandoff = (record: MateDelegationRecord, from: Mate, target: Mate) =>
+    Effect.gen(function* () {
+      const notice: MateDelegationNotice = {
+        delegationId: record.id,
+        fromMateId: from.id,
+        toMateId: target.id,
+        brief: record.brief,
+        createdAt: record.createdAt,
+      };
+      yield* appendActivity({
+        threadId: from.threadId,
+        id: `mates:delegation:${record.id}:from`,
+        kind: MATE_DELEGATION_ACTIVITY_KIND,
+        summary: `${target.name} is on it`,
+        payload: notice,
+      });
+      yield* appendActivity({
+        threadId: target.threadId,
+        id: `mates:delegation:${record.id}:to`,
+        kind: MATE_DELEGATION_ACTIVITY_KIND,
+        summary: `Message from ${from.name}`,
+        payload: notice,
+      });
+    });
+
   const delegate: MateServiceShape["delegate"] = (input) =>
     Effect.gen(function* () {
       yield* requireEnabled;
       const { caller } = input;
-      const target = yield* requireMate(input.targetMateId);
+      const { target, toMain } = yield* resolveDelegationTarget(input);
       if (target.id === caller.mate.id) {
         return yield* Effect.fail(
           fail("A mate cannot delegate to itself; start a task instead.", "invalid"),
@@ -1548,6 +1831,20 @@ const make = Effect.gen(function* () {
           ),
         );
       }
+      const requestedProjectId = input.projectId ?? null;
+      // Work no mate owns reaches SynMate as a message: it decides where the work goes.
+      const mode = toMain ? "ask" : (input.mode ?? "do");
+      const candidates =
+        mode === "do" ? yield* delegationCandidates(target, requestedProjectId) : [];
+      const plan = planDelegation({
+        mode,
+        targetName: target.name,
+        autonomy: target.autonomy,
+        requestedProjectId,
+        candidates,
+      });
+      if (plan.kind === "error") return yield* Effect.fail(fail(plan.message, "invalid"));
+      const baseRef = input.baseRef?.trim() || null;
       const id = `d${stableGatewayDigest(
         {
           from: caller.mate.threadId,
@@ -1557,34 +1854,40 @@ const make = Effect.gen(function* () {
         },
         24,
       )}`;
+      const project =
+        plan.kind === "task"
+          ? (candidates.find((candidate) => candidate.id === plan.projectId) ?? null)
+          : null;
+      const outcome = (record: MateDelegationRecord): MateDelegationOutcome => ({
+        ...toDelegation(record),
+        ...(project && record.taskIds.length > 0
+          ? {
+              startedIn: {
+                projectId: ProjectId.makeUnsafe(project.id),
+                projectName: project.title,
+              },
+            }
+          : {}),
+        ...(plan.kind === "ask" ? { sentToChat: plan.reason } : {}),
+      });
       /**
-       * Tells both mates and starts the target, or asks the user first. Every step has a fixed id,
-       * so a retry repeats only what did not happen: a delegation whose first delivery failed
-       * after it was saved is delivered when the mate asks again.
+       * Starts the target's task ("do"), or tells both mates and starts the target's turn, or
+       * asks the user first. Every step has a fixed id, so a retry repeats only what did not
+       * happen: a delegation whose first delivery failed after it was saved is delivered when
+       * the mate asks again.
        */
       const deliver = (record: MateDelegationRecord) =>
         Effect.gen(function* () {
-          const notice: MateDelegationNotice = {
-            delegationId: record.id,
-            fromMateId: caller.mate.id,
-            toMateId: target.id,
-            brief: record.brief,
-            createdAt: record.createdAt,
-          };
-          yield* appendActivity({
-            threadId: caller.mate.threadId,
-            id: `mates:delegation:${record.id}:from`,
-            kind: MATE_DELEGATION_ACTIVITY_KIND,
-            summary: `${target.name} is on it`,
-            payload: notice,
-          });
-          yield* appendActivity({
-            threadId: target.threadId,
-            id: `mates:delegation:${record.id}:to`,
-            kind: MATE_DELEGATION_ACTIVITY_KIND,
-            summary: `Message from ${caller.mate.name}`,
-            payload: notice,
-          });
+          if (project && record.state === "sent") {
+            return yield* startDirectTask({
+              record,
+              from: caller.mate,
+              target,
+              project,
+              baseRef,
+            });
+          }
+          yield* noteHandoff(record, caller.mate, target);
           if (record.state === "awaiting-start") {
             yield* postCard({
               threadId: target.threadId,
@@ -1611,7 +1914,7 @@ const make = Effect.gen(function* () {
         .getDelegation(id)
         .pipe(Effect.mapError(toServiceError("Could not load the delegation.")));
       if (existing) {
-        return toDelegation(isUndelivered(existing) ? yield* deliver(existing) : existing);
+        return outcome(isUndelivered(existing) ? yield* deliver(existing) : existing);
       }
       const siblings = yield* repository
         .listDelegationsByRequesterTurn({
@@ -1650,7 +1953,19 @@ const make = Effect.gen(function* () {
         toMateId: target.id,
         toThreadId: target.threadId,
         messageId: `${MATE_DELEGATION_MESSAGE_PREFIX}${id}`,
-        brief: input.brief.trim().slice(0, MATE_BRIEF_MAX_LENGTH),
+        // A brief that goes to the chat names where to work, as the task would have.
+        brief: (plan.kind === "ask"
+          ? briefWithPlacement(input.brief.trim(), {
+              projectName:
+                requestedProjectId === null
+                  ? null
+                  : ((yield* snapshotQuery
+                      .getProjectShellsByIds([requestedProjectId])
+                      .pipe(Effect.orElseSucceed(() => [])))[0]?.title ?? null),
+              baseRef,
+            })
+          : input.brief.trim()
+        ).slice(0, MATE_BRIEF_MAX_LENGTH),
         sourceMessages: caller.sourceMessages,
         humanRooted: caller.humanRooted,
         state: target.autonomy === "ask" ? "awaiting-start" : "sent",
@@ -1667,9 +1982,9 @@ const make = Effect.gen(function* () {
         .insertDelegation(record)
         .pipe(Effect.mapError(toServiceError("Could not save the delegation.")));
       if (!inserted.inserted && !isUndelivered(inserted.record)) {
-        return toDelegation(inserted.record);
+        return outcome(inserted.record);
       }
-      return toDelegation(yield* deliver(inserted.record));
+      return outcome(yield* deliver(inserted.record));
     });
 
   const listDelegationsFor: MateServiceShape["listDelegationsFor"] = (caller) =>
@@ -2455,6 +2770,11 @@ const make = Effect.gen(function* () {
           })),
         sessionActiveTurnId: shell.value.session?.activeTurnId ?? null,
         nowMs,
+        // A "do" hand-off's task, which Synara started with no turn of the target.
+        directItemIds: items
+          .filter((item) => item.requestId === directDelegationRequestId(record.id))
+          .map((item) => item.id),
+        directStartedAt: record.startedAt,
       });
       return { shell: shell.value, messages, items, result };
     });
@@ -3950,6 +4270,7 @@ const make = Effect.gen(function* () {
     fullControlFor,
     noteControl,
     delegatedSources,
+    ownerNote,
     isMateProject,
     evaluateDelegations,
     evaluateOwnTasks,

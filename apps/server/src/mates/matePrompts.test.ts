@@ -4,6 +4,7 @@ import {
   describeObservedTask,
   type FinishedWorkGroup,
   MATE_CHAT_STYLE_LINES,
+  renderDelegationMessage,
   renderDelegationReport,
   renderFinishedWorkLines,
   renderMateContextSection,
@@ -48,6 +49,58 @@ const finished = (overrides: Partial<FinishedWorkGroup> = {}): FinishedWorkGroup
 });
 
 describe("renderMateContextSection", () => {
+  it("marks the projects each mate owns in SynMate's roster and routes that work to it", () => {
+    const text = renderMateContextSection({
+      mate: {
+        id: "mate-main",
+        kind: "main",
+        name: "SynMate",
+        role: "",
+        scope: { projects: "all", paths: [] },
+        scopeProjectNames: [],
+        pinnedSkills: [],
+      },
+      roster: [
+        {
+          id: "mate-front",
+          kind: "mate",
+          name: "Frontend",
+          role: "Web UI",
+          scopeLabel: "synara, site",
+          busy: false,
+          memoryIndex: "",
+          owns: ["synara", "site"],
+        },
+        {
+          id: "mate-docs",
+          kind: "mate",
+          name: "Docs",
+          role: "Docs",
+          scopeLabel: "every project",
+          busy: true,
+          memoryIndex: "",
+        },
+      ],
+      delegation: { chainNames: [], depth: 0, humanRooted: true },
+      controlWithoutAsking: false,
+    });
+    expect(text).toContain("- mate-front · Frontend · Web UI · synara, site · owns synara, site");
+    expect(text).toContain("- mate-docs · Docs · Docs · every project · busy (new work queues)");
+    expect(text).toMatch(
+      /A mate marked "owns <project>" below gets that project's work: hand it to that mate \(or leave mateId out and pass projectId/u,
+    );
+    expect(text).toMatch(/Do such work yourself only when the user asks you to\./u);
+  });
+
+  it("says a hand-off starts the mate's task at once, and when to ask instead", () => {
+    const text = section();
+    expect(text).toMatch(
+      /synara_mate_delegate \{mateId, brief, requestId\}: Synara starts its task at once \(pass projectId when it works in several repositories, baseRef to build on a branch\)\. Use mode "ask" for a question or work that needs its judgement before any task\./u,
+    );
+    // Only SynMate routes by owner.
+    expect(text).not.toMatch(/owns <project>/u);
+  });
+
   it("tells the mate to chat: short messages, the user kept posted while it works, the answer last", () => {
     const text = section();
     for (const line of MATE_CHAT_STYLE_LINES) expect(text).toContain(line);
@@ -414,5 +467,40 @@ describe("renderMateGreeting", () => {
     expect(renderMateGreeting({ kind: "main", name: "SynMate", role: "Routes work" })).toMatch(
       /^I'm SynMate\. Ask me for anything: /,
     );
+  });
+});
+
+describe("renderDelegationMessage", () => {
+  const base = {
+    delegationId: "d1",
+    fromName: "SynMate",
+    brief: "Fix the picker.",
+    sourceMessages: [
+      {
+        messageId: "m1",
+        threadId: "t1",
+        text: "Fix it",
+        attachments: [],
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+    ],
+  } as unknown as Parameters<typeof renderDelegationMessage>[0];
+
+  it("asks the target to decide on a chat hand-off", () => {
+    const text = renderDelegationMessage(base);
+    expect(text).toMatch(/start tasks for it with synara_create_threads/u);
+    expect(text).toContain('"text":"Fix it"');
+  });
+
+  it("records a direct hand-off whose task Synara already started", () => {
+    const text = renderDelegationMessage({
+      ...base,
+      startedTask: { title: "Fix the picker", projectName: "synara" },
+    });
+    expect(text).toContain(
+      'Synara started your task "Fix the picker" in synara for it; do not start it again.',
+    );
+    expect(text).not.toMatch(/synara_create_threads/u);
+    expect(text).toMatch(/Synara reports it back to SynMate\./u);
   });
 });

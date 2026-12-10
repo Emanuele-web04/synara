@@ -311,4 +311,47 @@ describe("evaluateDelegationSettlement", () => {
       });
     });
   });
+  it("follows a direct hand-off's task with no turn of the target, then its wake", () => {
+    const direct = (turns: SettleTurn[], items: SettleItem[], active: string | null = null) =>
+      evaluateDelegationSettlement({
+        messageId: "mates:delegation:d1",
+        turns,
+        attributableMessageIds: new Set(["wake-1"]),
+        items,
+        sessionActiveTurnId: active,
+        nowMs: NOW,
+        directItemIds: ["w1"],
+        directStartedAt: at(700),
+      });
+    const task = (overrides: Partial<SettleItem>) => item({ delegationTurnId: null, ...overrides });
+    // Without its task there is nothing to follow yet.
+    expect(evaluate([], [task({ state: "working" })]).state).toBe("sent");
+    expect(direct([], [task({ state: "queued" })]).state).toBe("working");
+    expect(direct([], [task({ state: "waiting" })]).state).toBe("waiting");
+    // Finished: the Hub's wake gets its grace window to roll it up.
+    expect(direct([], [task({ updatedAt: at(5) })]).state).toBe("working");
+    const wake = turn({
+      turnId: "t-wake",
+      pendingMessageId: "wake-1",
+      requestedAt: at(390),
+      completedAt: at(380),
+      assistantMessageId: "a-wake",
+    });
+    expect(direct([wake], [task({})])).toMatchObject({
+      state: "settled",
+      outcome: "completed",
+      itemIds: ["w1"],
+      turnIds: ["t-wake"],
+      lastAssistantMessageId: "a-wake",
+    });
+    // A wake from before the hand-off is not its own.
+    const earlier = turn({ ...wake, requestedAt: at(800), completedAt: at(790) });
+    expect(direct([earlier], [task({})]).turnIds).toEqual([]);
+    // No wake at all: settled after the grace window, failed when the task failed.
+    expect(direct([], [task({})])).toMatchObject({ state: "settled", outcome: "completed" });
+    expect(direct([], [task({ state: "failed" })])).toMatchObject({
+      state: "settled",
+      outcome: "failed",
+    });
+  });
 });

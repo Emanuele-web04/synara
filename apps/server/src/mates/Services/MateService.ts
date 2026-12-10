@@ -78,6 +78,14 @@ export interface MateCaller {
   readonly sourceMessages: readonly HubWorkSourceMessage[];
 }
 
+/** A hand-off and how it went out (absent on a replay of one already sent). */
+export type MateDelegationOutcome = MateDelegation & {
+  /** Synara started the target's task in this project ("do" mode). */
+  readonly startedIn?: { readonly projectId: ProjectId; readonly projectName: string };
+  /** Why the brief went to the target's chat instead of a task. */
+  readonly sentToChat?: "asked" | "asks-before-starting" | "no-repository";
+};
+
 export interface MateServiceShape {
   // ── Client API (user principal) ──────────────────────────────────
   readonly snapshot: () => Effect.Effect<MatesSnapshot, MateServiceError>;
@@ -137,12 +145,23 @@ export interface MateServiceShape {
     readonly messageId: string;
   }) => Effect.Effect<string, never>;
   readonly roster: () => Effect.Effect<readonly Mate[], MateServiceError>;
+  /**
+   * Hands work to another mate. In "do" mode (the default) Synara starts the target's Hub task
+   * itself when the target's scope gives it one repository (or `projectId` names one); "ask",
+   * a target that asks before starting, or a target without a repository get the brief in their
+   * chat instead. Without `targetMateId` the owner of `projectId` (and `paths`) gets the work.
+   */
   readonly delegate: (input: {
     readonly caller: MateCaller;
-    readonly targetMateId: ProjectId;
+    readonly targetMateId: ProjectId | null;
     readonly brief: string;
     readonly requestId: string;
-  }) => Effect.Effect<MateDelegation, MateServiceError>;
+    readonly mode?: "do" | "ask";
+    readonly projectId?: ProjectId;
+    readonly baseRef?: string;
+    /** Repository paths the work touches, used only to pick the owner without a mateId. */
+    readonly paths?: readonly string[];
+  }) => Effect.Effect<MateDelegationOutcome, MateServiceError>;
   readonly listDelegationsFor: (
     caller: MateCaller,
   ) => Effect.Effect<readonly MateDelegation[], MateServiceError>;
@@ -191,6 +210,14 @@ export interface MateServiceShape {
   readonly delegatedSources: (
     messageId: string,
   ) => Effect.Effect<readonly HubWorkSourceMessage[] | null, MateServiceError>;
+  /**
+   * SynMate's hint after starting tasks of its own: the mates that own those projects, so it
+   * hands such work to them next time; null when none does or the caller is not SynMate.
+   */
+  readonly ownerNote: (input: {
+    readonly callerThreadId: ThreadId;
+    readonly projectIds: readonly ProjectId[];
+  }) => Effect.Effect<string | null, never>;
   /** Whether `projectId` is a mate's Hub (used to apply mate task defaults). */
   readonly isMateProject: (projectId: ProjectId) => Effect.Effect<boolean, never>;
   /**

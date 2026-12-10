@@ -39,6 +39,7 @@ import type { ProjectAgentServiceShape } from "../projectAgent/Services/ProjectA
 import type { makeCreateThreadsHandler } from "./creationCoordinator";
 import { stableGatewayDigest } from "./creationUtils";
 import { cloneDelegatedAttachments } from "./delegatedAttachments";
+import { resolveHubTaskSpec } from "./hubTaskSpec";
 import {
   renderHubWorkPrompt,
   resolveHubWorkSource,
@@ -74,6 +75,14 @@ export function makeHubWorkGateway(dependencies: {
   readonly delegatedSources?: HubWorkDelegatedSources;
   /** Whether a Hub is a mate, whose worktree tasks start with full access. */
   readonly isMateProject?: (projectId: ProjectId) => Effect.Effect<boolean>;
+  /**
+   * SynMate: a note for the caller when another mate owns the projects its new tasks run in
+   * (a hint to hand such work over, never a refusal); null when there is nothing to say.
+   */
+  readonly ownerNote?: (input: {
+    readonly callerThreadId: ThreadId;
+    readonly projectIds: readonly ProjectId[];
+  }) => Effect.Effect<string | null>;
   /** SynMate: why a mate's wake or report turn may not start another step (see MateService). */
   readonly selfStartRefusal?: (input: {
     readonly callerThreadId: ThreadId;
@@ -333,37 +342,17 @@ export function makeHubWorkGateway(dependencies: {
       const inheritedRuntimeMode = caller.value.runtimeMode;
       const tasks = [];
       for (const [taskIndex, spec] of input.threads.entries()) {
-        const project = yield* snapshotQuery.getProjectShellById(
-          spec.projectId ?? principal.projectId,
-        );
-        if (Option.isNone(project))
-          return yield* Effect.fail(new ToolInputError("Target project was not found."));
-        // Repository workers default to isolated worktrees; a Hub's general workspace stays local.
-        const repositoryContext =
-          spec.environment === "worktree" ||
-          (spec.environment === undefined && project.value.kind === "project")
-            ? yield* dependencies.git.readBranchContext(project.value.workspaceRoot)
-            : null;
-        if (spec.environment === "worktree" && !repositoryContext?.isRepo)
-          return yield* Effect.fail(
-            new ToolInputError(
-              "Worktree workers require a Git repository. Pass its projectId or use environment: local.",
-            ),
-          );
-        const environment = spec.environment ?? (repositoryContext?.isRepo ? "worktree" : "local");
-        // A mate's worktree tasks edit with full access; its chat stays approval-required.
-        const mateTaskRuntimeMode =
-          mateHub && environment === "worktree" && spec.runtimeMode === undefined
-            ? ("full-access" as const)
-            : undefined;
+        const resolved = yield* resolveHubTaskSpec({
+          snapshotQuery,
+          git: dependencies.git,
+          spec,
+          hubProjectId: principal.projectId,
+          mateHub,
+          inheritedRuntimeMode,
+        });
         tasks.push({
           spec: {
-            ...spec,
-            environment,
-            ...(mateTaskRuntimeMode ? { runtimeMode: mateTaskRuntimeMode } : {}),
-            ...(spec.runtimeMode === undefined && !mateTaskRuntimeMode
-              ? { inheritedRuntimeMode }
-              : {}),
+            ...resolved,
             contextMessageIds: sourcesByTask[taskIndex]!.map((message) => message.messageId),
           },
         });
@@ -384,12 +373,20 @@ export function makeHubWorkGateway(dependencies: {
         sourceMessages,
         tasks,
       });
+      const ownerNote =
+        mateHub && dependencies.ownerNote && !result.replayed
+          ? yield* dependencies.ownerNote({
+              callerThreadId: ThreadId.makeUnsafe(context.callerThreadId),
+              projectIds: [...new Set(result.items.map((item) => item.targetProjectId))],
+            })
+          : null;
       return mcpToolResultJson({
         requestId: input.requestId,
         replayed: result.replayed,
         acceptedCount: result.items.length,
         status: "accepted",
         workItems: result.items.map(hubWorkItem),
+        ...(ownerNote ? { note: ownerNote } : {}),
       });
     }).pipe(Effect.catch((error) => Effect.succeed(mcpToolResultError(errorText(error)))));
 

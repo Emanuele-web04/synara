@@ -82,13 +82,25 @@ A window closed on the Mates page reopens there, on the same mate.
    may hand work on to other mates: a chain is at most 3 mates deep, a mate in the chain cannot be
    asked again, a turn hands out at most 4 pieces of work, each mate runs one task at a time, and
    at most 3 tasks run at once across all mates (Settings → Mates → Parallel tasks, 1–8).
-3. Mate chats are read-only: edits happen in tasks, which run in their own worktree.
-4. When the work settles, the mate that asked gets a report and gives you one recap. Work a mate
+   A hand-off starts the other mate's task at once, in its repository (or the one the asking mate
+   names, from the branch it names), with the brief, the mate's scope and pinned skills; the
+   mate's chat shows **Message from \<mate\>** and the task card. A question, or work that needs
+   the mate's judgement first, goes to its chat instead, and so does work for a mate with no
+   repository or one that asks before starting. A mate that works in several repositories is
+   asked which one.
+3. Work goes to its owner by fixed rules: a mate whose folders (such as `apps/web/**`) cover the
+   files involved, the narrowest first, else the mate whose scope names the project. A scope of
+   all projects owns nothing on its own. When two mates fit equally, or none does, SynMate keeps
+   the work. SynMate's list of mates shows which projects each one owns, and when SynMate starts a
+   task in another mate's project it is reminded to hand that work over unless you asked it to
+   do it itself.
+4. Mate chats are read-only: edits happen in tasks, which run in their own worktree.
+5. When the work settles, the mate that asked gets a report and gives you one recap. Work a mate
    handed on is part of its own: it reports back to that mate first, so the asker hears the end
    of the chain. Settings → Mates → Recap chooses one recap per request (default) or one line
    per task. **Finished** means the hand-off ended. Read its reply for the result or any blocker.
    Runtime failures are reported at once; removing a mate fails the work handed to it.
-5. Tasks a mate starts from its own chat end with a message too. Every turn of the mate lists the
+6. Tasks a mate starts from its own chat end with a message too. Every turn of the mate lists the
    tasks that ended since it last wrote to you, with what Synara saw on them (PR, mergeability,
    checks, branch, last turn, error) next to the task's own result. If the Hub's wake-up stays
    silent, the mate gets a recap turn a minute later (at most two per set of finished tasks; tasks
@@ -96,7 +108,7 @@ A window closed on the Mates page reopens there, on the same mate.
    the message in the mate's chat itself, from what it saw: each task, its PR and checks or its
    branch, or why it failed. While other tasks for the same request still run, the mate may stay
    quiet until they end, unless one failed.
-6. When a task finishes (its worker is done, not failed, in the last hour) and its worktree branch
+7. When a task finishes (its worker is done, not failed, in the last hour) and its worktree branch
    has commits, Synara pushes the branch and opens its pull request itself, once per task, linked
    to the task's chat. It never pushes the default branch, a branch that tracks another branch, or
    a worktree with uncommitted changes, and skips projects without a remote or a signed-in GitHub
@@ -105,7 +117,7 @@ A window closed on the Mates page reopens there, on the same mate.
    question was about and only a pull request GitHub can merge (no conflicts, not behind, not
    blocked); with the merge proof on, its rule applies instead (see below). The answered card says
    whether it merged, joined the merge queue, or why it did not. Not now only dismisses it.
-7. Mates act on what you ask instead of asking first, and may take the next step of your request
+8. Mates act on what you ask instead of asking first, and may take the next step of your request
    when a task's result unblocks it (starting from that task's branch). Without a new message from
    you, a mate starts at most 2 such steps per request; after that it tells you what is left and
    asks. When it says it will look again later, it schedules a one-time check-back on its chat.
