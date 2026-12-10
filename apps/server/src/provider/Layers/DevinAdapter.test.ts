@@ -39,6 +39,7 @@ import { ServerConfig } from "../../config.ts";
 import * as AcpErrors from "../acp/AcpErrors.ts";
 import type { AcpSessionRuntimeShape } from "../acp/AcpSessionRuntime.ts";
 import { AcpSessionRuntime } from "../acp/AcpSessionRuntime.ts";
+import * as DevinPlanFiles from "../acp/DevinPlanFiles.ts";
 import { makeFakeAcpSessionRuntime } from "../acp/testing/fakeAcpSessionRuntime.ts";
 import type { DevinAcpRuntimeInput } from "../acp/DevinAcpSupport.ts";
 import type { AcpParsedSessionEvent, AcpToolCallState } from "../acp/AcpRuntimeModel.ts";
@@ -5667,6 +5668,81 @@ const collectDevinEventsUntil = (
   );
 
 describe("Devin proposed plans", () => {
+  it("does not open a turn after the session stops during the initial plan read", async () => {
+    const planPath = join(tmpdir(), "plans", "plan-stop-during-read.md");
+    const readStarted = Effect.runSync(Deferred.make<void>());
+    const finishRead = Effect.runSync(Deferred.make<void>());
+    const readPlan = vi
+      .spyOn(DevinPlanFiles, "readDevinPlanFile")
+      .mockImplementation(() =>
+        Deferred.succeed(readStarted, undefined).pipe(
+          Effect.andThen(Deferred.await(finishRead)),
+          Effect.as({ status: "missing" as const, filePath: planPath }),
+        ),
+      );
+    const handles = makeDevinFeatureRuntime({
+      sessionSetupMeta: { "cognition.ai/planFilePath": planPath },
+    });
+    try {
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const adapter = yield* DevinAdapter;
+          const threadId = ThreadId.makeUnsafe("thread-devin-plan-stop-during-read");
+          const replacementThreadId = ThreadId.makeUnsafe("thread-devin-plan-after-stop");
+          const collected = yield* adapter.streamEvents.pipe(
+            Stream.takeUntil(
+              (event) => event.type === "session.started" && event.threadId === replacementThreadId,
+            ),
+            Stream.runCollect,
+            Effect.forkScoped({ startImmediately: true }),
+          );
+          const sessionInput = {
+            provider: "devin",
+            runtimeMode: "full-access",
+            cwd: process.cwd(),
+          } as const;
+          yield* adapter.startSession({ ...sessionInput, threadId });
+          const turn = yield* adapter
+            .sendTurn({
+              threadId,
+              input: "plan the feature",
+              interactionMode: "plan",
+              attachments: [],
+            })
+            .pipe(Effect.result, Effect.forkScoped);
+          yield* Deferred.await(readStarted);
+          yield* adapter.stopSession(threadId);
+          yield* Deferred.succeed(finishRead, undefined);
+          const result = yield* Fiber.join(turn);
+
+          yield* adapter.startSession({ ...sessionInput, threadId: replacementThreadId });
+          const events = (yield* Fiber.join(collected)).filter(
+            (event) => event.threadId === threadId,
+          );
+          expect(events.at(-1)?.type).toBe("session.exited");
+          expect(events.some((event) => event.type === "turn.started")).toBe(false);
+          expect(result).toMatchObject({
+            _tag: "Failure",
+            failure: { _tag: "ProviderAdapterSessionNotFoundError" },
+          });
+          expect(handles.calls).toEqual([]);
+          yield* adapter.stopSession(replacementThreadId);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            makeDevinAdapterTestLayer(
+              handles.runtime,
+              handles.completeProcessedEvent,
+              DEVIN_FEATURE_TEST_TIMEOUTS,
+            ),
+          ),
+        ),
+      );
+    } finally {
+      readPlan.mockRestore();
+    }
+  });
+
   it("emits the plan file content as turn.proposed.completed before turn.completed in plan mode", async () => {
     const tempDir = mkdtempSync(join(tmpdir(), "devin-plan-file-"));
     try {

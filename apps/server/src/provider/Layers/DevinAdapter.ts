@@ -5094,6 +5094,11 @@ export function makeDevinAdapter(
           });
         }
 
+        const turnStartPlanFile =
+          interactionMode === "plan" && ctx.planFilePath !== undefined
+            ? yield* readDevinPlanFile(ctx.planFilePath)
+            : undefined;
+
         // An extra text part turns a native control command into model input.
         // Leave the one-time host policy for the next ordinary prompt.
         const nativeCommand = devinVerbatimCommand(input.input, input.attachments);
@@ -5105,7 +5110,7 @@ export function makeDevinAdapter(
           if (harnessPolicy) promptParts.unshift(harnessPolicy);
         }
 
-        // A stop can land while the pre-prompt work or attachment reads above were
+        // A stop can land while pre-prompt work or file reads above were
         // in flight; opening the turn now would publish turn.started (and a
         // phantom cancelled completion) for a session that already exited.
         if (ctx.stopped) {
@@ -5200,10 +5205,6 @@ export function makeDevinAdapter(
           if (!retainedPolicyTurns.has(id)) ctx.turnInteractionModes.delete(id);
         ctx.turnInteractionModes.set(turnId, interactionMode);
         ctx.activeInteractionMode = interactionMode;
-        const turnStartPlanFile =
-          interactionMode === "plan" && ctx.planFilePath !== undefined
-            ? yield* readDevinPlanFile(ctx.planFilePath)
-            : undefined;
         ctx.turnStartPlanMarkdown =
           turnStartPlanFile?.status === "ok" ? turnStartPlanFile.planMarkdown : null;
         ctx.lastPlanFingerprint = undefined;
