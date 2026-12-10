@@ -178,7 +178,7 @@ export async function readAccountFile(
       code: code ?? "unknown",
     });
     if (options?.throwOnReadError) {
-      throw new Error("Stored account credentials are temporarily unavailable.");
+      throw new Error("Stored account credentials are temporarily unavailable.", { cause: error });
     }
     return undefined;
   }
