@@ -35,7 +35,7 @@ vi.mock("~/lib/productAnalytics", async (importOriginal) => ({
   productAnalyticsBridge: () => fixture.bridge,
 }));
 
-const TITLE = "Synara shares anonymous usage data";
+const TITLE = "Synara shares limited usage data";
 const clients: QueryClient[] = [];
 const acknowledged = () =>
   JSON.parse(localStorage.getItem(PRODUCT_ANALYTICS_ANNOUNCEMENT_STORAGE_KEY) ?? "null");
@@ -61,14 +61,8 @@ describe("ProductAnalyticsAnnouncement", () => {
     useOnboardingDialogStore.setState({
       isOpen: false,
       startupGateSettled: true,
-      betaWelcomePending: false,
     });
-    useAnnouncementSheetSlotStore.setState({
-      owner: null,
-      handedOff: false,
-      startupSettled: true,
-      pending: [],
-    });
+    useAnnouncementSheetSlotStore.setState(useAnnouncementSheetSlotStore.getInitialState(), true);
   });
   afterEach(async () => {
     await cleanup();
@@ -81,6 +75,9 @@ describe("ProductAnalyticsAnnouncement", () => {
   it("explains what is shared and opens Settings › Privacy to turn it off, once", async () => {
     await renderAnnouncement();
     const sheet = page.getByRole("dialog", { name: TITLE });
+    await expect
+      .element(sheet.getByText(/once per signed-in account across devices/))
+      .toBeVisible();
     await expect.element(sheet.getByText("Never shared")).toBeVisible();
     await expect
       .element(sheet.getByText("Prompts, chats, files, paths or project names"))

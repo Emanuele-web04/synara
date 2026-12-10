@@ -188,7 +188,7 @@ describe("useComposerVoiceController", () => {
     reactHarness.reset();
     recorder.isRecording = true;
     recorder.startRecording.mockReset().mockResolvedValue(undefined);
-    recorder.stopRecording.mockReset().mockResolvedValue(AUDIO_PAYLOAD);
+    recorder.stopRecording.mockReset().mockResolvedValue([AUDIO_PAYLOAD]);
     recorder.cancelRecording.mockReset().mockResolvedValue(undefined);
     nativeApi.prewarmVoice.mockReset().mockResolvedValue({ ready: true });
     nativeApi.transcribeVoice.mockReset().mockResolvedValue({ text: "transcribed once" });
@@ -214,6 +214,21 @@ describe("useComposerVoiceController", () => {
     recorder.cancelRecording.mockClear();
   });
 
+  it("inserts one transcript with the text from every clip in recording order", async () => {
+    recorder.stopRecording.mockResolvedValueOnce([
+      AUDIO_PAYLOAD,
+      { ...AUDIO_PAYLOAD, audioBase64: "second clip" },
+    ]);
+    nativeApi.transcribeVoice
+      .mockResolvedValueOnce({ text: "First clip." })
+      .mockResolvedValueOnce({ text: "Second clip." });
+
+    await expect(result.submitComposerVoiceRecording()).resolves.toBe(true);
+    expect(nativeApi.transcribeVoice).toHaveBeenCalledTimes(2);
+    expect(options.onTranscriptReady).toHaveBeenCalledTimes(1);
+    expect(options.onTranscriptReady).toHaveBeenCalledWith("First clip. Second clip.");
+  });
+
   it("discards the active recording without stopping or transcribing it", () => {
     result.cancelComposerVoiceRecording();
 
@@ -227,6 +242,7 @@ describe("useComposerVoiceController", () => {
     "ignores a stale transcription after %s changes",
     async (staleCause) => {
       const transcription = deferred<{ text: string }>();
+      recorder.stopRecording.mockResolvedValueOnce([AUDIO_PAYLOAD, AUDIO_PAYLOAD]);
       nativeApi.transcribeVoice.mockReturnValueOnce(transcription.promise);
 
       const submission = result.submitComposerVoiceRecording();
@@ -247,6 +263,7 @@ describe("useComposerVoiceController", () => {
 
       transcription.resolve({ text: "stale" });
       await expect(submission).resolves.toBe(false);
+      expect(nativeApi.transcribeVoice).toHaveBeenCalledTimes(1);
       render();
 
       expect(options.onTranscriptReady).not.toHaveBeenCalled();

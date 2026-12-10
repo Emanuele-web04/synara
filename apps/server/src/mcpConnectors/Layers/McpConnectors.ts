@@ -62,7 +62,7 @@ export const makeMcpConnectors = (options: { readonly enabled?: boolean } = {}) 
       clientVersion: version,
       logWarning: (message, fields) => log.warn(message, fields),
     });
-    // Restore only this app's connector document; Stable and Beta have separate homes.
+    // Restore only this app's connector document; each flavor has its own home.
     if (enabled) {
       yield* Effect.promise(() => runtime.init());
       yield* Effect.addFinalizer(() => Effect.promise(() => runtime.dispose()));

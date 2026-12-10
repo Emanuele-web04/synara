@@ -1,3 +1,4 @@
+import { withQuote } from "~/lib/replyQuote";
 import type { ThreadId } from "@synara/contracts";
 import { flushWorkspaceEditors } from "~/lib/workspaceEditorSession";
 import { resolveComputerInvocationMode } from "@synara/shared/computerInvocation";
@@ -100,6 +101,7 @@ function notifyBlockedComposerSend(threadId: ThreadId, reason: BlockedComposerSe
 export function useChatTurnSubmission({
   threadId,
   hasLiveTurn,
+  steerFollowUps: steerFollowUpsOption,
   canSendWithProviderHandoff,
   prepareProviderHandoffForSend,
   lateComposerSendHandlersRef,
@@ -107,9 +109,10 @@ export function useChatTurnSubmission({
   isConnecting,
   sendPreflightInFlightRef,
   sendInFlightRef,
+  composerReplyQuoteRef,
   showPlanFollowUpPrompt,
   activeProposedPlan,
-  hasQueueableLiveTurn,
+  canQueueFollowUp,
   clearComposerInput,
   scheduleComposerFocus,
   activeProject,
@@ -221,6 +224,8 @@ export function useChatTurnSubmission({
   runProjectScript,
   persistThreadSettingsForNextTurn,
 }: ChatTurnSubmissionInput) {
+  // Defaulted here, not in the parameter list: the React Compiler bails out on that pattern.
+  const steerFollowUps = steerFollowUpsOption ?? false;
   const anchorSentMessagesToTopRef = useRef(settings.anchorSentMessagesToTop);
   useLayoutEffect(() => {
     anchorSentMessagesToTopRef.current = settings.anchorSentMessagesToTop;
@@ -278,11 +283,13 @@ export function useChatTurnSubmission({
       queuedTurn?: QueuedComposerChatTurn,
     ): Promise<boolean> => {
       const dispatchMode =
-        requestedDispatchMode ??
-        resolveFollowUpDispatchMode({
-          behavior: settings.followUpBehavior,
-          hasLiveTurn,
-        });
+        steerFollowUps && hasLiveTurn && !queuedTurn
+          ? "steer"
+          : (requestedDispatchMode ??
+            resolveFollowUpDispatchMode({
+              behavior: settings.followUpBehavior,
+              hasLiveTurn,
+            }));
       e?.preventDefault();
       const api = readNativeApi();
       const lateSendHandlers = lateComposerSendHandlersRef.current;
@@ -417,6 +424,9 @@ export function useChatTurnSubmission({
       const liveDraftForSend = useComposerDraftStore.getState().draftsByThreadId[activeThread.id];
       let promptForSend =
         queuedChatTurn?.prompt ?? liveComposerSnapshot?.value ?? promptRef.current;
+      // A reply quotes its message before the words (queued with them when a turn runs).
+      const replyQuote = queuedChatTurn === null ? (composerReplyQuoteRef?.current ?? null) : null;
+      if (replyQuote && promptForSend.trim()) promptForSend = withQuote(promptForSend, replyQuote);
       if (queuedChatTurn === null) {
         // Read the live editor snapshot, not an earlier React render. A queued
         // command already froze its mode and generation and must not be inferred again.
@@ -528,7 +538,7 @@ export function useChatTurnSubmission({
           interactionModeForSend = followUp.interactionMode;
           trimmedPromptForSend = followUp.text.trim();
         } else {
-          if (hasQueueableLiveTurn && dispatchMode === "queue") {
+          if (canQueueFollowUp && dispatchMode === "queue") {
             clearComposerInput(activeThread.id);
             scheduleComposerFocus();
             enqueueQueuedComposerTurn(activeThread.id, {
@@ -710,7 +720,7 @@ export function useChatTurnSubmission({
       composerImagesForSend = captures.composerImagesForSend;
       if (hasPendingCacheReview()) return false;
 
-      if (hasQueueableLiveTurn && dispatchMode === "queue" && queuedChatTurn === null) {
+      if (canQueueFollowUp && dispatchMode === "queue" && queuedChatTurn === null) {
         if (sendPreflightInFlightRef.current) return false;
         const queuedTurnId = randomUUID();
         sendPreflightInFlightRef.current = true;
@@ -1074,16 +1084,18 @@ export function useChatTurnSubmission({
     [
       threadId,
       hasLiveTurn,
+      steerFollowUps,
       lateComposerSendHandlersRef,
       activeThread,
       isConnecting,
       sendPreflightInFlightRef,
       sendInFlightRef,
+      composerReplyQuoteRef,
       turnDispatchSettings,
       computerControlChangeSequence,
       showPlanFollowUpPrompt,
       activeProposedPlan,
-      hasQueueableLiveTurn,
+      canQueueFollowUp,
       clearComposerInput,
       scheduleComposerFocus,
       activeProject,

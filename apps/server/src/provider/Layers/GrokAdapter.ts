@@ -114,6 +114,8 @@ import { type AcpToolCallState, parsePermissionRequest } from "../acp/AcpRuntime
 import { makeAcpDebugLoggers, makeAcpNativeLoggers } from "../acp/AcpNativeLogging.ts";
 import {
   isAcpTurnProgressEventTag,
+  type TurnIdlePolicy,
+  turnIdleBudgetMs,
   resolveAcpTurnIdleTimeoutMs,
 } from "../acp/AcpTurnIdleWatchdog.ts";
 import {
@@ -329,7 +331,7 @@ function mapGrokModelDiscoveryError(cause: unknown): ProviderAdapterRequestError
   });
 }
 
-export interface GrokAdapterLiveOptions {
+export interface GrokAdapterLiveOptions extends TurnIdlePolicy {
   readonly nativeEventLogPath?: string;
   readonly nativeEventLogger?: EventNdjsonLogger;
 }
@@ -2164,13 +2166,16 @@ export function makeGrokAdapter(
         // Backstop the forked prompt: if the child goes silent, fail the turn
         // instead of leaving it "Working" forever. Self-terminates when the
         // turn settles; pauses while a human approval is pending.
-        yield* forkAcpAdapterTurnIdleWatchdog({
-          context: ctx,
-          turnId,
-          idleTimeoutMs: GROK_TURN_IDLE_TIMEOUT_MS,
-          checkIntervalMs: GROK_TURN_WATCHDOG_INTERVAL_MS,
-          onIdleTimeout: (idleMs) => failGrokTurnAsTimedOut(ctx, turnId, idleMs),
-        });
+        const idleTimeoutMs = turnIdleBudgetMs(options, GROK_TURN_IDLE_TIMEOUT_MS);
+        if (Number.isFinite(idleTimeoutMs)) {
+          yield* forkAcpAdapterTurnIdleWatchdog({
+            context: ctx,
+            turnId,
+            idleTimeoutMs,
+            checkIntervalMs: GROK_TURN_WATCHDOG_INTERVAL_MS,
+            onIdleTimeout: (idleMs) => failGrokTurnAsTimedOut(ctx, turnId, idleMs),
+          });
+        }
 
         return {
           threadId: input.threadId,

@@ -24,6 +24,7 @@ import {
   getDefaultModel,
   normalizeGrokModelOptions,
   normalizeModelSlug,
+  normalizeStoredModelSlug,
   normalizeOmpModelOptions,
   resolveModelSlugForProvider,
   resolveSelectableModel,
@@ -559,7 +560,7 @@ export function normalizeModelSelection(
     : hasLegacyAntigravityEffort
       ? antigravityLegacyMatch[1]!.trim()
       : rawModel;
-  const model = normalizeModelSlug(normalizedRawModel, provider);
+  const model = normalizeStoredModelSlug(normalizedRawModel, provider);
   if (!model) {
     return null;
   }
