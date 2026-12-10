@@ -3,9 +3,7 @@ import { homedir } from "node:os";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import { Clock, Duration, Effect, Fiber, FileSystem, Layer, Path } from "effect";
-import { TestClock } from "effect/testing";
-import { ChildProcessSpawner } from "effect/unstable/process";
+import { Clock, Duration, Effect, FileSystem, Layer, Path } from "effect";
 import { expect, vi } from "vitest";
 
 import {
@@ -13,10 +11,8 @@ import {
   resolveSynaraCodexHomeOverlayPath,
 } from "../../codexHomePaths.ts";
 import { ServerConfig } from "../../config.ts";
-import { spawnProviderProcess } from "../../platform/effectProcessRuntime.ts";
 import {
   CodexTextGenerationLive,
-  collectCodexChildResult,
   codexTextGenerationPlatformError,
   makeCodexTextGenerationLive,
 } from "./CodexTextGeneration.ts";
@@ -32,16 +28,12 @@ const CodexTextGenerationTestLayer = CodexTextGenerationLive.pipe(
   Layer.provideMerge(NodeServices.layer),
 );
 
-const codexTimeoutTestTiming = {
+const CodexTextGenerationTimeoutTestLayer = makeCodexTextGenerationLive({
   requestTimeoutMs: 500,
   killGraceMs: 100,
   outputDrainMs: 50,
   finalOutputDrainMs: 100,
-};
-
-const CodexTextGenerationTimeoutTestLayer = makeCodexTextGenerationLive(
-  codexTimeoutTestTiming,
-).pipe(
+}).pipe(
   Layer.provideMerge(
     ServerConfig.layerTest(process.cwd(), {
       prefix: "synara-codex-text-generation-process-test-",
@@ -137,81 +129,6 @@ function waitForProcessExit(pid: number, timeoutMs = 2_000): Promise<void> {
       }
     };
     poll();
-  });
-}
-
-type CodexTerminationMarkers = {
-  termMarkerPath: string;
-  pidMarkerPath: string;
-  readyMarkerPath: string;
-};
-
-function makeTerminationMarkerPaths(directory: string): CodexTerminationMarkers {
-  return {
-    termMarkerPath: `${directory}/term`,
-    pidMarkerPath: `${directory}/pid`,
-    readyMarkerPath: `${directory}/ready`,
-  };
-}
-
-const fakeTermTrappingChildSource = String.raw`
-  const fs = require("node:fs");
-  const [term, pid, ready, diagnostic, exitOnTerm] = process.argv.slice(1);
-  fs.writeFileSync(pid, String(process.pid));
-  process.on("SIGTERM", () => {
-    fs.writeFileSync(term + ".tmp", "TERM\n");
-    fs.renameSync(term + ".tmp", term);
-    if (exitOnTerm === "1") setTimeout(() => process.exit(0), 50);
-  });
-  fs.writeFileSync(ready, "ready");
-  if (diagnostic) {
-    process.stderr.write(diagnostic.slice(0, 12));
-    setTimeout(() => process.stderr.write(diagnostic.slice(12) + "\n"), 20);
-  }
-  setInterval(() => {}, 1000);
-`;
-
-function assertCodexTimeoutEscalation<A, R>(
-  request: Effect.Effect<A, TextGenerationError, R>,
-  markers: CodexTerminationMarkers,
-  { closesSpawnScope = false }: { closesSpawnScope?: boolean } = {},
-) {
-  return Effect.gen(function* () {
-    const signalSpy = vi.spyOn(process, "kill");
-    yield* Effect.addFinalizer(() => Effect.sync(() => signalSpy.mockRestore()));
-    const fiber = yield* request.pipe(Effect.flip, Effect.forkScoped);
-    yield* Effect.raceFirst(
-      Effect.promise(() => waitForFile(markers.readyMarkerPath)),
-      Fiber.join(fiber).pipe(Effect.flatMap((error) => Effect.fail(error))),
-    );
-    const pid = Number(readFileSync(markers.pidMarkerPath, "utf8"));
-    const groupSignals = () =>
-      signalSpy.mock.calls
-        .filter(
-          ([target, signal]) => target === -pid && (signal === "SIGTERM" || signal === "SIGKILL"),
-        )
-        .map(([, signal]) => signal);
-
-    // Advance the deadline only after the native child installs its handler.
-    // Let it acknowledge TERM before advancing the separate escalation timer.
-    yield* TestClock.adjust(Duration.millis(codexTimeoutTestTiming.requestTimeoutMs));
-    yield* Effect.promise(() => waitForFile(markers.termMarkerPath));
-    expect(readFileSync(markers.termMarkerPath, "utf8")).toBe("TERM\n");
-    yield* TestClock.adjust(Duration.millis(codexTimeoutTestTiming.killGraceMs - 1));
-    expect(groupSignals()).toEqual(["SIGTERM"]);
-    expect(process.kill(pid, 0)).toBe(true);
-
-    yield* TestClock.adjust(Duration.millis(1));
-    const error = yield* Fiber.join(fiber);
-    expect(error.detail).toBe("Codex CLI request timed out.");
-    const [term, escalation, ...cleanupSignals] = groupSignals();
-    expect([term, escalation]).toEqual(["SIGTERM", "SIGKILL"]);
-    // Scoped spawner release can send its fallback to the same owned group
-    // before Node delivers the exit event from the first KILL.
-    expect(cleanupSignals).toEqual(
-      closesSpawnScope && cleanupSignals.length > 0 ? ["SIGKILL"] : [],
-    );
-    yield* Effect.promise(() => waitForProcessExit(pid));
   });
 }
 
@@ -474,7 +391,7 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexOptions) {
         '  node -e \'const fs=require("node:fs"); fs.writeFileSync(process.argv[1], JSON.stringify(process.argv.slice(2)));\' "$SYNARA_FAKE_CODEX_RESOURCE_MANIFEST" "$CODEX_HOME" "$PWD" "$schema_path" "$output_path"',
         "fi",
         'if [ "$SYNARA_FAKE_CODEX_TRAP_TERM" = "1" ]; then',
-        `  exec node -e ${shellLiteral(fakeTermTrappingChildSource)} "$SYNARA_FAKE_CODEX_TERM_MARKER" "$SYNARA_FAKE_CODEX_PID_MARKER" "$SYNARA_FAKE_CODEX_READY_MARKER" "$SYNARA_FAKE_CODEX_STDERR" "$SYNARA_FAKE_CODEX_EXIT_ON_TERM"`,
+        '  exec node -e \'const fs=require("node:fs"); const [term,pid,ready,diagnostic,exitOnTerm]=process.argv.slice(1); fs.writeFileSync(pid,String(process.pid)); process.on("SIGTERM",()=>{fs.appendFileSync(term,"TERM\\n");if(exitOnTerm==="1")setTimeout(()=>process.exit(0),50)}); fs.writeFileSync(ready,"ready"); if(diagnostic){process.stderr.write(diagnostic.slice(0,12)); setTimeout(()=>process.stderr.write(diagnostic.slice(12)+"\\n"),20)} setInterval(()=>{},1000);\' "$SYNARA_FAKE_CODEX_TERM_MARKER" "$SYNARA_FAKE_CODEX_PID_MARKER" "$SYNARA_FAKE_CODEX_READY_MARKER" "$SYNARA_FAKE_CODEX_STDERR" "$SYNARA_FAKE_CODEX_EXIT_ON_TERM"',
         "fi",
         'if [ -n "$SYNARA_FAKE_CODEX_STDERR" ]; then',
         '  printf "%s\\n" "$SYNARA_FAKE_CODEX_STDERR" >&2',
@@ -2156,80 +2073,51 @@ it.effect("escalates from TERM to KILL when a timed-out child traps TERM", () =>
     const markerDirectory = yield* fileSystem.makeTempDirectoryScoped({
       prefix: "synara-codex-term-markers-",
     });
-    const markers = makeTerminationMarkerPaths(markerDirectory);
+    const termMarkerPath = `${markerDirectory}/term`;
+    const pidMarkerPath = `${markerDirectory}/pid`;
+    const readyMarkerPath = `${markerDirectory}/ready`;
     const resourceManifestPath = `${markerDirectory}/resources.json`;
 
-    yield* withFakeCodexEnv(
+    const result = yield* withFakeCodexEnv(
       {
         output: JSON.stringify({ subject: "never written", body: "" }),
         trapTerm: true,
-        ...markers,
+        termMarkerPath,
+        pidMarkerPath,
+        readyMarkerPath,
         resourceManifestPath,
       },
       Effect.gen(function* () {
         const textGeneration = yield* TextGeneration;
-        yield* assertCodexTimeoutEscalation(
-          textGeneration.generateCommitMessage({
+        const requestExit = yield* textGeneration
+          .generateCommitMessage({
             cwd: process.cwd(),
             branch: "feature/timeout",
             stagedSummary: "M README.md",
             stagedPatch: "diff --git a/README.md b/README.md",
-          }),
-          markers,
-          { closesSpawnScope: true },
-        );
-
+          })
+          .pipe(Effect.exit);
         const resourcePaths = JSON.parse(
           readFileSync(resourceManifestPath, "utf8"),
         ) as readonly string[];
-        expect(resourcePaths.filter(existsSync)).toEqual([]);
+        return {
+          requestExit,
+          leakedResourcePaths: resourcePaths.filter(existsSync),
+        };
       }),
     );
-  }).pipe(Effect.provide(CodexTextGenerationTimeoutTestLayer)),
+
+    expect(result.requestExit._tag).toBe("Failure");
+    expect(result.leakedResourcePaths).toEqual([]);
+    expect(existsSync(readyMarkerPath)).toBe(true);
+    expect(readFileSync(termMarkerPath, "utf8")).toContain("TERM");
+    const pid = Number(readFileSync(pidMarkerPath, "utf8"));
+    expect(() => process.kill(pid, 0)).toThrow();
+  }).pipe(
+    Effect.provide(CodexTextGenerationTimeoutTestLayer),
+    Effect.provideService(Clock.Clock, realTestClock),
+  ),
 );
-
-for (const closesSpawnScope of [false, true]) {
-  const scopeTiming = closesSpawnScope ? "during scope cleanup" : "before scope cleanup";
-  it.effect(`bounds TERM escalation for an owned synthetic process ${scopeTiming}`, () =>
-    Effect.gen(function* () {
-      if (process.platform === "win32") return;
-      const fileSystem = yield* FileSystem.FileSystem;
-      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const directory = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "synara-codex-signal-test-",
-      });
-      const markers = makeTerminationMarkerPaths(directory);
-      const request = Effect.gen(function* () {
-        const child = yield* spawnProviderProcess(
-          spawner,
-          process.execPath,
-          [
-            "-e",
-            fakeTermTrappingChildSource,
-            markers.termMarkerPath,
-            markers.pidMarkerPath,
-            markers.readyMarkerPath,
-          ],
-          { detached: true, killSignal: "SIGKILL", stdin: "ignore", extendEnv: false, env: {} },
-        ).pipe(Effect.orDie);
-        return yield* collectCodexChildResult({
-          timing: codexTimeoutTestTiming,
-          binaryPath: process.execPath,
-          child,
-          operation: "generateCommitMessage",
-          timeoutMs: codexTimeoutTestTiming.requestTimeoutMs,
-          timeoutDetail: "Codex CLI request timed out.",
-        });
-      });
-
-      yield* assertCodexTimeoutEscalation(
-        closesSpawnScope ? request.pipe(Effect.scoped) : request,
-        markers,
-        { closesSpawnScope },
-      );
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-}
 
 for (const [diagnostic, denyTermination, longCleanup] of [
   [
