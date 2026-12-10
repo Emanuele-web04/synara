@@ -12,7 +12,12 @@
 // decision only from a client it has seen subscribe, so a client that never
 // received a card cannot answer it.
 
-import { type CodeModeStreamEvent, type WsRpcError, WS_METHODS } from "@synara/contracts";
+import {
+  type CodeModeStreamEvent,
+  type CodeModeSubscribeInput,
+  type WsRpcError,
+  WS_METHODS,
+} from "@synara/contracts";
 import { Effect, Queue, Stream } from "effect";
 
 import type { CodeModeService } from "./codeMode/service.ts";
@@ -33,14 +38,14 @@ export function makeCodeModeRpcHandlers(deps: CodeModeRpcHandlerDeps) {
       Effect.mapError((cause) => deps.toRpcError(cause, fallbackMessage)),
     );
 
-  const eventsFor = (clientId: number) =>
+  const eventsFor = (clientId: number, input?: CodeModeSubscribeInput) =>
     Stream.callback<CodeModeStreamEvent>((queue) =>
       Effect.gen(function* () {
         const publish = (event: CodeModeStreamEvent) => {
           Effect.runFork(Queue.offer(queue, event).pipe(Effect.asVoid));
         };
-        const unsubscribe = deps.service.subscribe(publish);
-        const stopWatching = deps.service.beginWatching(clientId);
+        const unsubscribe = deps.service.subscribe(publish, input);
+        const stopWatching = deps.service.beginWatching(clientId, input?.threadId);
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             stopWatching();
@@ -88,7 +93,9 @@ export function makeCodeModeRpcHandlers(deps: CodeModeRpcHandlerDeps) {
           }),
         "Failed to record the approval",
       ),
-    [WS_METHODS.subscribeCodeModeEvents]: (_: unknown, { clientId }: { clientId: number }) =>
-      deps.guardEventStream(clientId, eventsFor(clientId)),
+    [WS_METHODS.subscribeCodeModeEvents]: (
+      input: CodeModeSubscribeInput,
+      { clientId }: { clientId: number },
+    ) => deps.guardEventStream(clientId, eventsFor(clientId, input)),
   };
 }

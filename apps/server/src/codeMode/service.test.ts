@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Effect } from "effect";
 
-import type { CodeModeRun, CodeModeStreamEvent } from "@synara/contracts";
+import { ThreadId, type CodeModeRun, type CodeModeStreamEvent } from "@synara/contracts";
 
 import { CodeModeService } from "./service.ts";
 import {
@@ -589,6 +589,77 @@ describe("code mode service", () => {
       threadId: "thread_owner",
     });
     expect(accepted.threadId).toBe("thread_owner");
+  });
+
+  it("scopes code-mode events to their conversation", async () => {
+    const deps = fakeDeps();
+    const { service } = await makeService(deps);
+    const unthreadedEvents: Array<CodeModeStreamEvent> = [];
+    const ownerEvents: Array<CodeModeStreamEvent> = [];
+    const otherEvents: Array<CodeModeStreamEvent> = [];
+    service.subscribe((event) => unthreadedEvents.push(event));
+    const ownerThreadId = ThreadId.makeUnsafe("thread_owner");
+    const otherThreadId = ThreadId.makeUnsafe("thread_other");
+    service.subscribe((event) => ownerEvents.push(event), { threadId: ownerThreadId });
+    service.subscribe((event) => otherEvents.push(event), { threadId: otherThreadId });
+    const mentions = (events: ReadonlyArray<CodeModeStreamEvent>, runId: string) =>
+      events.some((event) =>
+        event.type === "run-changed" ? event.run.id === runId : event.runId === runId,
+      );
+
+    const threaded = await service.start({
+      code: `console.log("thread scoped"); return 1;`,
+      threadId: "thread_owner",
+    });
+    await waitFor("the threaded run to finish", async () => {
+      const run = await service.get(threaded.id);
+      return run.status === "completed" ? run : null;
+    });
+    expect(mentions(ownerEvents, threaded.id)).toBe(true);
+    expect(mentions(unthreadedEvents, threaded.id)).toBe(false);
+    expect(mentions(otherEvents, threaded.id)).toBe(false);
+
+    const unthreaded = await service.start({ code: `console.log("repl scoped"); return 1;` });
+    await waitFor("the unthreaded run to finish", async () => {
+      const run = await service.get(unthreaded.id);
+      return run.status === "completed" ? run : null;
+    });
+    expect(mentions(unthreadedEvents, unthreaded.id)).toBe(true);
+    expect(mentions(ownerEvents, unthreaded.id)).toBe(false);
+    expect(mentions(otherEvents, unthreaded.id)).toBe(false);
+  });
+
+  it("accepts a threaded decision only from a client watching that thread", async () => {
+    const deps = fakeDeps();
+    const { service } = await makeService(deps);
+    const started = await service.start({
+      code: `await files.write("thread-watch.txt", "x"); return 1;`,
+      threadId: "thread_owner",
+    });
+    const request = await waitFor("the approval prompt", async () => {
+      const run = await service.get(started.id);
+      return run.approvals.find((entry) => entry.status === "pending") ?? null;
+    });
+
+    const stopWrongScope = service.beginWatching(7, ThreadId.makeUnsafe("thread_other"));
+    await expect(
+      service.approve(started.id, request.requestId, "accept", {
+        clientId: 7,
+        threadId: "thread_owner",
+      }),
+    ).rejects.toThrow(/not watching code-mode events for this run/);
+    stopWrongScope();
+    expect(deps.files["thread-watch.txt"]).toBeUndefined();
+
+    const stopRightScope = service.beginWatching(7, ThreadId.makeUnsafe("thread_owner"));
+    const accepted = await service.approve(started.id, request.requestId, "accept", {
+      clientId: 7,
+      threadId: "thread_owner",
+    });
+    expect(accepted.approvals.find((entry) => entry.requestId === request.requestId)?.status).toBe(
+      "accepted",
+    );
+    stopRightScope();
   });
 
   it("shows the whole command on the approval card", async () => {

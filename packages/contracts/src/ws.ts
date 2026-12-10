@@ -329,6 +329,7 @@ import {
   CodeModeListInput,
   CodeModeRunInput,
   CodeModeStartInput,
+  CodeModeSubscribeInput,
   CodeModeStreamEvent,
 } from "./codeMode";
 
@@ -1034,7 +1035,29 @@ const WebSocketRequestBody = Schema.Union([
   tagRequestBody(WS_METHODS.codeModeCancel, CodeModeRunInput),
   tagRequestBody(WS_METHODS.codeModeResume, CodeModeRunInput),
   tagRequestBody(WS_METHODS.codeModeApprove, CodeModeApproveInput),
-  tagRequestBody(WS_METHODS.subscribeCodeModeEvents, Schema.Struct({})),
+  tagRequestBody(WS_METHODS.subscribeCodeModeEvents, CodeModeSubscribeInput),
+  tagRequestBody(WS_METHODS.matesList, MatesListInput),
+  tagRequestBody(WS_METHODS.matesEnsureMain, MatesEnsureMainInput),
+  tagRequestBody(WS_METHODS.matesCreate, MatesCreateInput),
+  tagRequestBody(WS_METHODS.matesUpdate, MatesUpdateInput),
+  tagRequestBody(WS_METHODS.matesRemove, MatesRemoveInput),
+  tagRequestBody(WS_METHODS.matesUpdateSettings, MatesUpdateSettingsInput),
+  tagRequestBody(WS_METHODS.matesCardAction, MatesCardActionInput),
+  tagRequestBody(WS_METHODS.matesSuggest, MatesSuggestInput),
+  tagRequestBody(WS_METHODS.matesCancelDelegation, MatesCancelDelegationInput),
+  tagRequestBody(WS_METHODS.matesMergeProof, MatesMergeProofInput),
+  tagRequestBody(WS_METHODS.matesMerge, MatesMergeInput),
+  tagRequestBody(WS_METHODS.matesUpdateBranch, MatesUpdateBranchInput),
+  tagRequestBody(WS_METHODS.matesStopAll, MatesStopAllInput),
+  tagRequestBody(WS_METHODS.matesReact, MatesReactInput),
+  tagRequestBody(WS_METHODS.matesMarkRead, MatesMarkReadInput),
+  tagRequestBody(WS_METHODS.matesAddRule, MatesAddRuleInput),
+  tagRequestBody(WS_METHODS.matesRemoveRule, MatesRemoveRuleInput),
+  tagRequestBody(WS_METHODS.subscribeMatesEvents, MatesSubscribeInput),
+  tagRequestBody(WS_METHODS.inboxRecapsList, ChatRecapsListInput),
+  tagRequestBody(WS_METHODS.inboxRecapsMarkRead, ChatRecapsMarkReadInput),
+  tagRequestBody(WS_METHODS.inboxRecapsMarkAllRead, ChatRecapsMarkAllReadInput),
+  tagRequestBody(WS_METHODS.subscribeInboxRecapsEvents, ChatRecapsSubscribeInput),
 ]);
 
 export const WebSocketRequest = Schema.Struct({

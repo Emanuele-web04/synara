@@ -110,7 +110,9 @@ export function CodeModeRepl() {
       .then(({ runs }) => {
         if (cancelled) return;
         const parked = runs.find(
-          (candidate) => candidate.status === "waiting" || candidate.status === "interrupted",
+          (candidate) =>
+            candidate.threadId === null &&
+            (candidate.status === "waiting" || candidate.status === "interrupted"),
         );
         if (parked && selectedRun.current === null && !editorRef.current?.value) {
           selectedRun.current = { id: parked.id, announced: true };

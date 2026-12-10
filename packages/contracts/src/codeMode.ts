@@ -182,6 +182,16 @@ export const CodeModeListResult = Schema.Struct({
 });
 export type CodeModeListResult = typeof CodeModeListResult.Type;
 
+/**
+ * The thread scope a code-mode event subscription may see. `null` is the
+ * unthreaded REPL scope; omitting `threadId` subscribes to that scope only,
+ * never to approval events belonging to a conversation.
+ */
+export const CodeModeSubscribeInput = Schema.Struct({
+  threadId: Schema.optional(Schema.NullOr(ThreadId)),
+});
+export type CodeModeSubscribeInput = typeof CodeModeSubscribeInput.Type;
+
 export const CodeModeStartInput = Schema.Struct({
   /** Client-minted id, so a retried start cannot create a second run. */
   clientRunId: Schema.optional(CodeModeRunId),

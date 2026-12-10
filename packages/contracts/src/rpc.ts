@@ -61,6 +61,7 @@ import {
   CodeModeRun,
   CodeModeRunInput,
   CodeModeStartInput,
+  CodeModeSubscribeInput,
   CodeModeStreamEvent,
 } from "./codeMode";
 import {
@@ -2456,7 +2457,7 @@ export const WsCodeModeApproveRpc = Rpc.make(WS_METHODS.codeModeApprove, {
 });
 
 export const WsSubscribeCodeModeEventsRpc = Rpc.make(WS_METHODS.subscribeCodeModeEvents, {
-  payload: Schema.Struct({}),
+  payload: CodeModeSubscribeInput,
   success: CodeModeStreamEvent,
   error: WsRpcError,
   stream: true,

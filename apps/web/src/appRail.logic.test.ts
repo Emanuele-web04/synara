@@ -24,6 +24,7 @@ describe("rail item order", () => {
   it("completes a saved order with new items and drops unknown or duplicate ids", () => {
     expect(normalizeRailItemOrder(["automations", "gone", "home", "automations"])).toEqual([
       "automations",
+      "code",
       "home",
       "mates",
       "inbox",
@@ -47,6 +48,7 @@ describe("rail item order", () => {
       "tasks",
       "pullRequests",
       "automations",
+      "code",
       "studio",
     ]);
     expect(normalizeRailItemOrder(["home", "spaces", "inbox"]).slice(0, 4)).toEqual([
@@ -72,7 +74,7 @@ describe("rail item order", () => {
         inboxAvailable: false,
         matesAvailable: false,
       }),
-    ).toEqual(["home", "canvas", "kanban", "tasks", "pullRequests", "automations"]);
+    ).toEqual(["home", "canvas", "kanban", "tasks", "pullRequests", "automations", "code"]);
     expect(
       buildRailItemOrder({
         order,
@@ -95,6 +97,7 @@ describe("rail item order", () => {
       "tasks",
       "pullRequests",
       "automations",
+      "code",
     ]);
     expect(
       isRailItemAvailable("inbox", {
@@ -170,6 +173,7 @@ describe("railItemShowsPanel", () => {
     expect(railItemShowsPanel("tasks")).toBe(false);
     expect(railItemShowsPanel("pullRequests")).toBe(false);
     expect(railItemShowsPanel("inbox")).toBe(false);
+    expect(railItemShowsPanel("code")).toBe(false);
     for (const id of ["home", "spaces", "automations", "studio", "settings"] as const) {
       expect(railItemShowsPanel(id)).toBe(true);
     }
@@ -183,6 +187,7 @@ describe("railItemForPathname", () => {
     expect(railItemForPathname("/tasks")).toBe("tasks");
     expect(railItemForPathname("/pull-requests/42")).toBe("pullRequests");
     expect(railItemForPathname("/automations")).toBe("automations");
+    expect(railItemForPathname("/code")).toBe("code");
     expect(railItemForPathname("/studio/abc")).toBe("studio");
     expect(railItemForPathname("/groups")).toBe("studio");
     expect(railItemForPathname("/hubs")).toBe("studio");

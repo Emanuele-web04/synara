@@ -11,6 +11,7 @@ import {
   type CodeModeLogLevel,
   type CodeModeRun,
   type CodeModeStreamEvent,
+  type CodeModeSubscribeInput,
   type CodeModeValue,
 } from "@synara/contracts";
 import { Runtime, fromBytes, toBytes } from "psychoscript";
@@ -60,6 +61,17 @@ interface RunState {
   logs: Array<CodeModeLogEntry>;
   approvals: Array<CodeModeApprovalRequest>;
   nextLogSeq: number;
+}
+
+type CodeModeSubscriptionThread = CodeModeRun["threadId"];
+
+interface CodeModeListener {
+  readonly callback: (event: CodeModeStreamEvent) => void;
+  readonly threadId: CodeModeSubscriptionThread;
+}
+
+function subscriptionThreadId(input?: CodeModeSubscribeInput): CodeModeSubscriptionThread {
+  return input?.threadId ?? null;
 }
 
 const DEFAULT_LOG_LIMIT = CODEMODE_LOG_MAX_ENTRIES;
@@ -120,17 +132,20 @@ export class CodeModeService {
   private readonly approvals = new CodeModeApprovals();
   private readonly active = new Map<string, ActiveRun>();
   private readonly states = new Map<string, RunState>();
-  private readonly listeners = new Set<(event: CodeModeStreamEvent) => void>();
+  private readonly listeners = new Set<CodeModeListener>();
   private readonly hostDeps: CodeModeHostDeps;
   private readonly runMutations = new Map<string, Promise<unknown>>();
   private shutdownTask: Promise<void> | null = null;
   /**
-   * The RPC clients currently watching code-mode events (their REPL is open).
-   * A decision is only taken from one of them: a client that never received the
-   * card cannot answer it, which is the code-mode form of a Computer approval
-   * belonging to the thread that showed it.
+   * The RPC clients currently watching code-mode events, keyed by the thread
+   * scopes their stream admitted. A decision is only taken from a client whose
+   * stream includes the run's thread: receiving the card is the authority to
+   * answer it, exactly as a Computer approval belongs to its conversation.
    */
-  private readonly approvalSubscriptions = new Map<number, Set<symbol>>();
+  private readonly approvalSubscriptions = new Map<
+    number,
+    Map<CodeModeSubscriptionThread, number>
+  >();
   /**
    * Background record writes. Host-call progress is written without blocking the
    * run, and a graceful stop waits for these so a shrunken shutdown never races
@@ -202,7 +217,14 @@ export class CodeModeService {
     return this.viewOf(run);
   }
 
-  subscribe(listener: (event: CodeModeStreamEvent) => void): () => void {
+  subscribe(
+    callback: (event: CodeModeStreamEvent) => void,
+    input?: CodeModeSubscribeInput,
+  ): () => void {
+    const listener: CodeModeListener = {
+      callback,
+      threadId: subscriptionThreadId(input),
+    };
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
@@ -395,17 +417,26 @@ export class CodeModeService {
     );
   }
 
-  /** Registers one event subscription and returns its cleanup. */
-  beginWatching(clientId: number): () => void {
-    const subscriptions = this.approvalSubscriptions.get(clientId) ?? new Set<symbol>();
-    const subscription = Symbol();
-    subscriptions.add(subscription);
+  /** Registers one event subscription's thread scopes and returns its cleanup. */
+  beginWatching(clientId: number, threadId?: CodeModeSubscriptionThread): () => void {
+    const scope = threadId ?? null;
+    const subscriptions =
+      this.approvalSubscriptions.get(clientId) ?? new Map<CodeModeSubscriptionThread, number>();
+    subscriptions.set(scope, (subscriptions.get(scope) ?? 0) + 1);
     this.approvalSubscriptions.set(clientId, subscriptions);
+    let closed = false;
     return () => {
-      if (subscriptions.delete(subscription) && subscriptions.size === 0) {
-        this.approvalSubscriptions.delete(clientId);
-      }
+      if (closed) return;
+      closed = true;
+      const count = subscriptions.get(scope) ?? 0;
+      if (count <= 1) subscriptions.delete(scope);
+      else subscriptions.set(scope, count - 1);
+      if (subscriptions.size === 0) this.approvalSubscriptions.delete(clientId);
     };
+  }
+
+  private isWatching(clientId: number, threadId: CodeModeSubscriptionThread): boolean {
+    return this.approvalSubscriptions.get(clientId)?.has(threadId) === true;
   }
 
   /**
@@ -436,9 +467,12 @@ export class CodeModeService {
           "That run was started in another conversation; only that conversation can answer it.",
         );
       }
-      if (caller?.clientId !== undefined && !this.approvalSubscriptions.has(caller.clientId)) {
+      if (
+        caller?.clientId !== undefined &&
+        !this.isWatching(caller.clientId, state.view.threadId as CodeModeSubscriptionThread)
+      ) {
         throw new CodeModeRunStateError(
-          "This client is not watching code-mode events, so it cannot answer the prompt.",
+          "This client is not watching code-mode events for this run, so it cannot answer the prompt.",
         );
       }
       const resolved: CodeModeApprovalRequest = {
@@ -814,10 +848,20 @@ export class CodeModeService {
     return view;
   }
 
+  private eventThreadId(event: CodeModeStreamEvent): CodeModeSubscriptionThread | undefined {
+    if (event.type === "run-changed") return event.run.threadId;
+    return this.states.get(event.runId)?.view.threadId as CodeModeSubscriptionThread | undefined;
+  }
+
   private emit(event: CodeModeStreamEvent): void {
+    const threadId = this.eventThreadId(event);
+    // A run whose owner is unknown is never broadcast: approval cards must not
+    // cross into the unthreaded REPL or another conversation by accident.
+    if (threadId === undefined) return;
     for (const listener of this.listeners) {
+      if (listener.threadId !== threadId) continue;
       try {
-        listener(event);
+        listener.callback(event);
       } catch {
         // A broken client socket must not stop the run.
       }

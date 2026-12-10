@@ -60,7 +60,8 @@ and a write can be made conditional on the version a read returned.
 
 `terminal.run` is not confined and is not presented as such. It runs the command with `/bin/sh -c`
 as the same user the server runs as, so it can read anything that user can; the approval card — which
-shows the whole command — is the boundary. Commands longer than 4,000 characters are rejected before approval. The job environment is an allow-list
+shows the whole command — is the boundary. Because it is a shell, it bypasses `files.write`'s
+workspace and `expectedVersion` guards entirely. Commands longer than 4,000 characters are rejected before approval. The job environment is an allow-list
 (`PATH`, `HOME`, `USER`, `SHELL`, locale, `TERM`, `TZ`, `TMPDIR`, and the Windows equivalents), so a
 program cannot read a credential the server happens to hold by echoing a variable.
 
@@ -74,8 +75,8 @@ program cannot read a credential the server happens to hold by echoing a variabl
   the app dispatches.
 - A mutating call's consent is the app's existing approval. A decision is accepted only from the
   conversation that raised the run (a run started with a `threadId` refuses a decision naming another
-  one) and, over `codeMode.approve`, only from a client currently subscribed to `codeMode.event` —
-  a client the card never reached cannot answer it. `ProviderService.respondToRequest` routes a
+  one) and, over `codeMode.approve`, only from a client currently subscribed to that run's thread
+  scope on `codeMode.event` — a client the card never reached cannot answer it. `ProviderService.respondToRequest` routes a
   `codemode:` id exactly like a `computer:` id and passes the responding thread through the same
   check. A decline sticks to the call rather than being re-asked.
 
@@ -116,7 +117,8 @@ written by another build is refused by the interpreter (`SnapshotError`) rather 
 `codeMode.get`, `codeMode.start`, `codeMode.cancel`, `codeMode.resume`, `codeMode.approve`,
 `codeMode.subscribe`.
 
-`codeMode.subscribe` is a stream; events arrive on the `codeMode.event` channel:
+`codeMode.subscribe` is a stream scoped by `threadId`; omitting it subscribes to the unthreaded
+REPL scope only. Events arrive on the `codeMode.event` channel:
 
 - `run-changed` — the whole run projection. Every other event is a hint; a dropped frame is repaired
   by the next `run-changed`, so the client never has to rebuild a log by replay.
@@ -133,7 +135,7 @@ projection never includes snapshot bytes.
   wall-clock budget per run (active time; it counts across resumes).
 - `files.write` is 1 MB per call; `terminal.run` caps at 15 minutes.
 - Windows terminal jobs go through `cmd.exe` and are **unverified** — the supported path is POSIX.
-- The REPL is reachable at `/code`; it has no app-rail entry yet.
+- The REPL is reachable from the Code item in the app rail, or directly at `/code`.
 
 ## Implementation map
 
