@@ -93,6 +93,7 @@ import { stableGatewayDigest } from "../../agentGateway/creationUtils.ts";
 import { resolveHubTaskSpec } from "../../agentGateway/hubTaskSpec.ts";
 import { humanMessageSteeredIntoTurn, isHumanMessage } from "../../agentGateway/hubWorkSource.ts";
 import { ServerConfig } from "../../config.ts";
+import { TextGeneration } from "../../git/Services/TextGeneration.ts";
 import { GitCore } from "../../git/Services/GitCore.ts";
 import { GitHubCli } from "../../git/Services/GitHubCli.ts";
 import { GitManager } from "../../git/Services/GitManager.ts";
@@ -177,6 +178,7 @@ import {
   onServerAltoAccessRevoked,
   requiresServerAlto,
 } from "../matesGate.ts";
+import { makeMateMemory } from "./mateMemory.ts";
 
 const USER = { kind: "user" } as const;
 const MAIN_ROLE = "Routes work to the right mate";
@@ -308,6 +310,7 @@ const make = Effect.gen(function* () {
   const pullRequests = yield* Effect.serviceOption(PullRequestService);
   const gitManager = yield* Effect.serviceOption(GitManager);
   const githubCli = yield* Effect.serviceOption(GitHubCli);
+  const textGeneration = yield* Effect.serviceOption(TextGeneration);
   const events = yield* PubSub.unbounded<MateStreamEvent>();
   const createLock = yield* Semaphore.make(1);
   const settleLock = yield* Semaphore.make(1);
@@ -433,6 +436,23 @@ const make = Effect.gen(function* () {
 
   const listItems = (projectId: ProjectId) =>
     hubWorkRepository.list(projectId).pipe(Effect.orElseSucceed(() => [] as HubWorkRecord[]));
+
+  // Shared project notes and the background memory capture (mateMemory.ts).
+  const mateMemory = makeMateMemory({
+    repository,
+    projectAgent,
+    textGeneration,
+    getServerSettings: serverSettings.getSettings,
+    listItems,
+    threadShellsByIds: (threadIds) =>
+      snapshotQuery.getThreadShellsByIds(threadIds).pipe(Effect.orElseSucceed(() => [])),
+    threadShell: (threadId) => threadShellOrNull(threadId),
+    projectShellsByIds: (projectIds) =>
+      snapshotQuery.getProjectShellsByIds(projectIds).pipe(Effect.orElseSucceed(() => [])),
+    threadMessages: (threadId) => threadMessages(threadId),
+    readMemoryIndex,
+    configOption,
+  });
 
   const statusFor = (input: {
     readonly config: ProjectAgentConfig;
@@ -1168,6 +1188,7 @@ const make = Effect.gen(function* () {
           .pipe(Effect.catch(() => Effect.void));
       }
       yield* repository.deleteReadMark(input.id).pipe(Effect.catch(() => Effect.void));
+      yield* repository.deleteMemoryCaptureCursor(input.id).pipe(Effect.catch(() => Effect.void));
       // Its rules go with it, so they can never approve anything again.
       yield* repository.deleteRulesForMate(input.id).pipe(Effect.catch(() => Effect.void));
       forgetRuleRequestsOf(input.id);
@@ -1481,6 +1502,7 @@ const make = Effect.gen(function* () {
           };
         }),
       );
+      const main = mates.find((entry) => entry.kind === "main");
       return renderMateContextSection({
         mate: {
           id: mate.id,
@@ -1504,6 +1526,9 @@ const make = Effect.gen(function* () {
           : (yield* ownTaskRecaps(mate, Date.now()).pipe(
               Effect.orElseSucceed(() => [] as const),
             )).map((entry) => entry.note),
+        projectNotes: yield* mateMemory.projectNotesFor(mate, mates, Date.now()),
+        // SynMate's memory is the user's global memory: every other mate reads it.
+        globalMemoryIndex: main && main.id !== mate.id ? yield* readMemoryIndex(main.id) : "",
       });
     }).pipe(Effect.orElseSucceed(() => ""));
 
@@ -2560,6 +2585,20 @@ const make = Effect.gen(function* () {
    * stay silent (or no wake ran), start one recap turn, at most twice per set of ended tasks.
    * Run by the reactor's sweep; one turn per mate per sweep, never over a running turn.
    */
+  /** Saves what the user stated in each mate's chat once it is due (see memoryCapture.ts). */
+  const captureMemory: MateServiceShape["captureMemory"] = () =>
+    Effect.gen(function* () {
+      if (!isServerMatesEnabled() || Option.isNone(textGeneration)) return;
+      const profiles = yield* repository
+        .listProfiles()
+        .pipe(Effect.orElseSucceed(() => [] as readonly MateProfileRecord[]));
+      if (profiles.length === 0 || !(yield* hasMatesAccess)) return;
+      for (const profile of profiles) {
+        const mate = yield* assembleMate(profile).pipe(Effect.orElseSucceed(() => null));
+        if (mate) yield* mateMemory.captureFor(mate, Date.now());
+      }
+    }).pipe(Effect.catch(() => Effect.void));
+
   const evaluateOwnTasks: MateServiceShape["evaluateOwnTasks"] = () =>
     Effect.gen(function* () {
       if (!isServerMatesEnabled()) return;
@@ -4284,6 +4323,7 @@ const make = Effect.gen(function* () {
     isMateProject,
     evaluateDelegations,
     evaluateOwnTasks,
+    captureMemory,
     selfStartRefusal,
     onProjectCreated,
     refreshThread: (threadId: ThreadId) =>

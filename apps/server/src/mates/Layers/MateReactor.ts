@@ -1,8 +1,9 @@
 // FILE: MateReactor.ts (layer)
 // Purpose: Drives SynMate from orchestration events: settles delegations and delivers reports when
 //          a mate's turns or tasks move, refreshes mate status, offers mates for new projects,
-//          sweeps every few seconds as a restart-safe backstop, and feeds command approval
-//          requests to the mates' approval rules (the provider's request and its activity).
+//          sweeps every few seconds as a restart-safe backstop, runs the background memory
+//          capture of mate chats, and feeds command approval requests to the mates' approval
+//          rules (the provider's request and its activity).
 // Layer: Server reactor
 // Notes: All work is idempotent (deterministic ids), so a missed or repeated event is harmless.
 
@@ -25,6 +26,8 @@ import { isServerMatesEnabled } from "../matesGate.ts";
 
 /** Backstop for missed events and the settle grace window. */
 const SWEEP_INTERVAL_MS = 10_000;
+/** How often mate chats are checked for a due memory review (the review waits 2 quiet minutes). */
+const MEMORY_SWEEP_INTERVAL_MS = 30_000;
 
 const THREAD_EVENT_TYPES: ReadonlySet<OrchestrationEvent["type"]> = new Set([
   "thread.turn-start-requested",
@@ -103,6 +106,15 @@ const make = Effect.gen(function* () {
       Effect.repeat(Schedule.spaced(Duration.millis(SWEEP_INTERVAL_MS))),
       Effect.forkScoped,
     );
+    // Memory capture calls a model, so it sweeps on its own fiber: a slow review never holds up
+    // a settlement or a recap. One fiber, one mate after another: never two reviews of one mate.
+    yield* mates
+      .captureMemory()
+      .pipe(
+        Effect.repeat(Schedule.spaced(Duration.millis(MEMORY_SWEEP_INTERVAL_MS))),
+        Effect.delay(Duration.millis(MEMORY_SWEEP_INTERVAL_MS)),
+        Effect.forkScoped,
+      );
   }
 
   const worker = yield* makeDrainableWorker((event: OrchestrationEvent) =>

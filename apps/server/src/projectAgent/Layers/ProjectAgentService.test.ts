@@ -4039,6 +4039,8 @@ it.effect("isolates coordinator instructions from member and worker packets", ()
     const workerPacket = yield* service.formatContextPacketForTurn(workerThreadId);
     assert.equal(workerPacket.includes("welcome message from you"), false);
     assert.include(workerPacket, sectionHeading("Hub tools", "host-policy"));
+    // A worker's thread lives in a repository project: the packet names the hub to remember in.
+    assert.include(workerPacket, `synara_project_remember {projectId: "${groupId}"}`);
     assert.include(workerPacket, sectionHeading("Hub memory index", "hub-records"));
     assert.include(workerPacket, sectionHeading("Assigned Hub task", "server-state"));
     assert.include(workerPacket, "Work item: hub-work-packet");

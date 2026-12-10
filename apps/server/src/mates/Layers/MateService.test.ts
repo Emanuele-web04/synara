@@ -30,6 +30,11 @@ import { ServerConfig } from "../../config.ts";
 import { GitCore } from "../../git/Services/GitCore.ts";
 import { GitHubCli } from "../../git/Services/GitHubCli.ts";
 import { GitManager } from "../../git/Services/GitManager.ts";
+import {
+  TextGeneration,
+  type MemoryNotesExtractionInput,
+  type MemoryNotesExtractionResult,
+} from "../../git/Services/TextGeneration.ts";
 import { OrchestrationEngineService } from "../../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../../orchestration/Services/ProjectionSnapshotQuery.ts";
 import { MateRepositoryLive } from "../../persistence/Layers/MateRepository.ts";
@@ -192,11 +197,19 @@ function makeWorld() {
     { id: ProjectId; title: string; workspaceRoot: string; kind: "project" }
   >();
   const repos = new Set<string>();
+  /** Every memory review the text model was asked for, and what it answers. */
+  const memoryReviews: MemoryNotesExtractionInput[] = [];
+  const memoryAnswer: { current: MemoryNotesExtractionResult["notes"] } = { current: [] };
+  /** What reached the Hub's remember path, with who asked. */
+  const remembered: Array<{ readonly input: unknown; readonly principal: unknown }> = [];
   return {
     projects,
     repos,
     configureCalls,
     github,
+    memoryReviews,
+    memoryAnswer,
+    remembered,
     dispatched,
     turns,
     messages,
@@ -241,6 +254,8 @@ function makeLayer(world: World) {
           return project ? [project] : [];
         }) as never,
       ),
+    getThreadShellsByIds: (threadIds: readonly string[]) =>
+      Effect.succeed(threadIds.flatMap((id) => world.shells.get(id) ?? []) as never),
     getShellSnapshot: () => Effect.succeed({ projects: [], threads: [], spaces: [] } as never),
   } as unknown as ProjectionSnapshotQuery["Service"]);
   const turnsLayer = Layer.succeed(ProjectionTurnRepository, {
@@ -335,6 +350,11 @@ function makeLayer(world: World) {
           ),
         assertCallerMayCreateThreadInProject: () => Effect.void,
         notifyWorkItemChanged: () => Effect.void,
+        remember: (input: unknown, principal: unknown) =>
+          Effect.sync(() => {
+            world.remembered.push({ input, principal });
+            return { path: "memory/note.md", updated: true, deduplicated: false };
+          }),
         streamWorkItemEvents: () => Stream.never,
         linkProject: () => Effect.void,
         unlinkProject: () => Effect.void,
@@ -409,6 +429,15 @@ function makeLayer(world: World) {
           }),
       } as unknown as PullRequestService["Service"]),
     ),
+    Layer.provide(
+      Layer.succeed(TextGeneration, {
+        extractMemoryNotes: (input: MemoryNotesExtractionInput) =>
+          Effect.sync(() => {
+            world.memoryReviews.push(input);
+            return { notes: world.memoryAnswer.current };
+          }),
+      } as unknown as TextGeneration["Service"]),
+    ),
     Layer.provideMerge(MateRepositoryLive),
     Layer.provideMerge(ProjectAgentRepositoryLive),
     Layer.provideMerge(HubWorkRepositoryLive),
@@ -430,6 +459,8 @@ const seed = Effect.gen(function* () {
       coordinatorModelSelection: model,
       limits: { ...DEFAULT_PROJECT_AGENT_LIMITS, maxConcurrentWorkers: 1 },
       captureEnabled: true,
+      // As every mate is created: its Hub's memory on.
+      autoMemoryEnabled: true,
       enabled: true,
       automationId: null,
       revision: 1,
@@ -3338,5 +3369,235 @@ it.effect("a message the user wrote into a check-in makes the turn act for the u
       steered.sourceMessages.map((source) => source.messageId),
       ["msg-steer"],
     );
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+// ── Memory: shared project notes, global memory, background capture ──
+
+/** Writes a Hub's MEMORY.md as the remember path would leave it. */
+const writeMemoryIndex = (projectId: ProjectId, content: string) =>
+  Effect.gen(function* () {
+    yield* (yield* ProjectAgentRepository).writeDocument({
+      revision: {
+        id: `rev-${projectId}-memory` as never,
+        projectId,
+        logicalPath: "memory/MEMORY.md" as never,
+        revision: 1,
+        content,
+        contentHash: `hash-${projectId}`,
+        authorKind: "system",
+        authorThreadId: null,
+        sources: [],
+        createdAt: now,
+      },
+      expectedRevision: null,
+    });
+  });
+
+/** A task of `fixture`'s Hub that runs in a repository project. */
+const repoTask = (
+  fixture: Fixture,
+  id: string,
+  state: HubWorkRecord["state"],
+  targetProjectId: string,
+  updatedAt: string,
+): HubWorkRecord => ({
+  ...frontendTask(id, 0, state, ThreadId.makeUnsafe(`worker-${id}`)),
+  projectId: fixture.projectId,
+  sourceThreadId: fixture.threadId,
+  targetProjectId: ProjectId.makeUnsafe(targetProjectId),
+  requestId: `${id}-work`,
+  scopeKey: `${id}-scope`,
+  fingerprint: `${id}-plan`,
+  resultSummary: state === "completed" ? `Did ${id}.` : null,
+  updatedAt,
+});
+
+it.effect("gives a mate the shared project notes of every mate and SynMate's memory", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    const recent = new Date(Date.now() - 60 * 60_000).toISOString();
+    world.projects.set("repo-web", {
+      id: ProjectId.makeUnsafe("repo-web"),
+      title: "web",
+      workspaceRoot: "/repos/web",
+      kind: "project",
+    });
+    yield* (yield* HubWorkRepository).submit({
+      projectId: QA.projectId,
+      requestId: "qa-run-work",
+      scopeKey: "qa-run-scope",
+      fingerprint: "qa-run-plan",
+      records: [repoTask(QA, "qa-run", "working", "repo-web", recent)],
+    });
+    yield* (yield* HubWorkRepository).submit({
+      projectId: FRONTEND.projectId,
+      requestId: "fe-done-work",
+      scopeKey: "fe-done-scope",
+      fingerprint: "fe-done-plan",
+      records: [repoTask(FRONTEND, "fe-done", "completed", "repo-web", recent)],
+    });
+    world.shells.set("worker-qa-run", { id: "worker-qa-run", branch: "qa/flaky", session: null });
+    world.shells.set("worker-fe-done", {
+      id: "worker-fe-done",
+      branch: "fe/login",
+      session: null,
+      lastKnownPr: { number: 41, state: "merged", url: "https://github.com/o/r/pull/41" },
+    });
+    yield* writeMemoryIndex(
+      MAIN.projectId,
+      "# Memory\n\n- [Release day](memory/2026-11-02-release-day.md) — Releases go out on Tuesdays.\n",
+    );
+    const mates = yield* MateService;
+
+    const context = yield* mates.formatContextForTurn({
+      threadId: FRONTEND.threadId,
+      messageId: "msg-next",
+    });
+    assert.include(
+      context,
+      "Project notes (Synara's record of work by every mate in your projects",
+    );
+    assert.include(context, '- web:\n  - Working: "Task qa-run" · QA · branch qa/flaky');
+    assert.include(
+      context,
+      'Merged "Task fe-done" · Frontend (you) · PR #41 merged · branch fe/login · Did fe-done.',
+    );
+    assert.include(context, "Global memory (SynMate's memory");
+    assert.include(context, "Release day: Releases go out on Tuesdays.");
+    assert.include(context, `synara_project_remember {projectId: "${FRONTEND.projectId}"`);
+
+    // SynMate reads its own memory in its Hub packet, not as global memory.
+    const mainContext = yield* mates.formatContextForTurn({
+      threadId: MAIN.threadId,
+      messageId: "msg-main",
+    });
+    assert.notInclude(mainContext, "Global memory");
+    assert.include(mainContext, "Task qa-run");
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+const userMessage = (id: string, text: string, msAgo: number) => {
+  const at = new Date(Date.now() - msAgo).toISOString();
+  return {
+    id: MessageId.makeUnsafe(id),
+    role: "user",
+    text,
+    attachments: [],
+    turnId: null,
+    streaming: false,
+    createdAt: at,
+    updatedAt: at,
+  };
+};
+
+it.effect("saves what the user stated once the chat is quiet, each message reviewed once", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    yield* writeMemoryIndex(MAIN.projectId, "# Memory\n");
+    const chat = world.messages.get(MAIN.threadId)!;
+    chat.push(
+      userMessage("u1", "Please look at the flaky test.", 5 * 60_000),
+      userMessage("u2", "From now on we always release on Tuesdays.", 4 * 60_000),
+      userMessage("u3", "Thanks!", 3 * 60_000),
+    );
+    world.memoryAnswer.current = [
+      {
+        title: "Release day",
+        note: "Releases go out on Tuesdays.",
+        quote: "we always release on Tuesdays",
+      },
+      { title: "Invented", note: "The user loves tabs.", quote: "I love tabs" },
+    ];
+    const mates = yield* MateService;
+
+    yield* mates.captureMemory();
+    assert.strictEqual(world.memoryReviews.length, 1);
+    assert.deepStrictEqual(world.memoryReviews[0]!.messages, [
+      "Please look at the flaky test.",
+      "From now on we always release on Tuesdays.",
+      "Thanks!",
+    ]);
+    assert.strictEqual(world.memoryReviews[0]!.memoryIndex, "# Memory\n");
+    // Only the note that quotes the user is saved, through the Hub's remember path, as the chat.
+    assert.strictEqual(world.remembered.length, 1);
+    const [saved] = world.remembered;
+    assert.deepInclude(saved!.input as object, {
+      projectId: MAIN.projectId,
+      title: "Release day",
+      note: 'Releases go out on Tuesdays.\n\nIn the user\'s words: "we always release on Tuesdays"',
+    });
+    assert.match((saved!.input as { requestId: string }).requestId, /^mates-capture:mate-main:/u);
+    assert.deepStrictEqual(saved!.principal, {
+      kind: "coordinator",
+      threadId: MAIN.threadId,
+      projectId: MAIN.projectId,
+    });
+    const cursor = yield* (yield* MateRepository).getMemoryCaptureCursor(MAIN.projectId);
+    assert.strictEqual(cursor?.messageId, "u3");
+
+    // Reviewed messages are never sent again; two new ones are not enough yet.
+    yield* mates.captureMemory();
+    chat.push(userMessage("u4", "ok", 3 * 60_000), userMessage("u5", "go", 3 * 60_000));
+    yield* mates.captureMemory();
+    assert.strictEqual(world.memoryReviews.length, 1);
+
+    // Six new messages are reviewed at once, even mid-conversation.
+    chat.push(
+      userMessage("u6", "one", 1_000),
+      userMessage("u7", "two", 1_000),
+      userMessage("u8", "three", 0),
+      userMessage("u9", "four", 0),
+    );
+    world.memoryAnswer.current = [];
+    yield* mates.captureMemory();
+    assert.strictEqual(world.memoryReviews.length, 2);
+    assert.deepStrictEqual(world.memoryReviews[1]!.messages, [
+      "ok",
+      "go",
+      "one",
+      "two",
+      "three",
+      "four",
+    ]);
+    assert.strictEqual(world.remembered.length, 1);
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("waits for a quiet chat and respects the Hub's capture and memory switches", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    const configs = yield* ProjectAgentRepository;
+    for (const [fixture, change] of [
+      [FRONTEND, { captureEnabled: false }],
+      [QA, { autoMemoryEnabled: false }],
+    ] as const) {
+      const config = yield* configs.getConfig(fixture.projectId);
+      yield* configs.saveConfig({ ...Option.getOrThrow(config), ...change, revision: 2 }, 1);
+      world.messages
+        .get(fixture.threadId)!
+        .push(
+          userMessage(`${fixture.name}-1`, "We use pnpm here.", 10 * 60_000),
+          userMessage(`${fixture.name}-2`, "Keep answers short.", 10 * 60_000),
+          userMessage(`${fixture.name}-3`, "Never touch main.", 10 * 60_000),
+        );
+    }
+    // SynMate's chat had a reply a moment ago: not quiet yet.
+    world.messages
+      .get(MAIN.threadId)!
+      .push(
+        userMessage("m1", "We use pnpm here.", 10 * 60_000),
+        userMessage("m2", "Keep answers short.", 10 * 60_000),
+        userMessage("m3", "Never touch main.", 10 * 60_000),
+        { ...userMessage("m4", "Noted.", 30_000), role: "assistant" },
+      );
+    const mates = yield* MateService;
+
+    yield* mates.captureMemory();
+    assert.strictEqual(world.memoryReviews.length, 0);
+    assert.isNull(yield* (yield* MateRepository).getMemoryCaptureCursor(FRONTEND.projectId));
   }).pipe(Effect.provide(makeLayer(world)));
 });

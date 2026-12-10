@@ -153,6 +153,7 @@ import {
 import { ProjectionThreadRepository } from "../../persistence/Services/ProjectionThreads.ts";
 import { LibraryError, ProjectAgentServiceError } from "../Errors.ts";
 import { isAllowedGroupCoordinatorCreateTarget } from "../groupCreateAllowlist.ts";
+import { memoryNoteBody, memoryNotesOverlap, normalizeMemoryNote } from "../memoryNotes.ts";
 import { gateProjectAgentServiceForStable, isServerGroupsEnabled } from "../groupsBetaGate.ts";
 import { cleanupGroupWorkspaceRoot } from "../../groupWorkspaceScaffold.ts";
 import { isManagedCheckpointRefForThread } from "../../checkpointing/Utils.ts";
@@ -250,14 +251,6 @@ const wakeClaimRequestId = (receiptId: string) => `${receiptId}:claim`;
 // index, thread-scoped memories, and user notes are off limits.
 const GROUP_MEMORY_NOTE_PATTERN = /^memory\/\d{4}-\d{2}-\d{2}-[a-z0-9][a-z0-9-]*\.md$/;
 const MEMORY_INDEX_MAX_ENTRIES = 256;
-
-const normalizeMemoryNote = (value: string) =>
-  value
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
-
-const memoryNoteBody = (content: string) => normalizeMemoryNote(content.replace(/^#[^\n]*\n/, ""));
 
 const slugifyMemoryTitle = (value: string) => {
   const slug = value
@@ -3805,13 +3798,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
         const existing = yield* readGroupMemoryNoteRevisions(input.projectId);
         const wanted = normalizeMemoryNote(note);
         const duplicate = existing.find((revision) => {
-          const have = memoryNoteBody(revision.content);
-          return (
-            have === wanted ||
-            (have.length >= 40 &&
-              wanted.length >= 40 &&
-              (have.includes(wanted) || wanted.includes(have)))
-          );
+          return memoryNotesOverlap(memoryNoteBody(revision.content), wanted);
         });
         if (duplicate) {
           const have = memoryNoteBody(duplicate.content);
@@ -5626,11 +5613,9 @@ export const makeProjectAgentService = Effect.gen(function* () {
           ? (yield* repository
               .listDocumentHeads(principal.projectId)
               .pipe(Effect.catch(() => Effect.succeed([]))))
-              .filter(
-                (head) =>
-                  head.logicalPath === MEMORY_AUTO_DOCUMENT_PATH ||
-                  isMemoryThreadDocumentPath(head.logicalPath),
-              )
+              // The index already leads the packet as "Hub memory index"; only the
+              // thread memories are added here.
+              .filter((head) => isMemoryThreadDocumentPath(head.logicalPath))
               .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt))
           : [];
         const memoryDocuments =
@@ -5704,7 +5689,9 @@ export const makeProjectAgentService = Effect.gen(function* () {
             : [
                 {
                   label: sectionLabel("Hub tools", "host-policy"),
-                  text: "Save shared hub memory with synara_project_remember; deliver files to the hub Library with synara_project_library_add — sources must be inside your own workspace.",
+                  // A worker's own thread lives in a repository project, so synara_context
+                  // reports that project, not the hub: name the hub's id here.
+                  text: `Save shared hub memory with synara_project_remember {projectId: "${principal.projectId}"}; deliver files to the hub Library with synara_project_library_add — sources must be inside your own workspace.`,
                 },
               ]),
           {
@@ -5762,7 +5749,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
                 },
               ]
             : []),
-          ...(memoryEnabled
+          ...(memoryEnabled && memorySections.length > 0
             ? [{ label: sectionLabel("Memory", "hub-records"), text: memorySections.join("\n\n") }]
             : []),
           { label: sectionLabel("Decisions", "hub-records"), text: packet.relevantDecisions },

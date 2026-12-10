@@ -139,8 +139,25 @@ A window closed on the Mates page reopens there, on the same mate.
 A mate chat shows a provider usage limit the way any Synara chat does: the pause line in the
 chat with **Continue task**, and the limit card over the composer with its reset time.
 
-Mates remember facts and preferences in their memory. SynMate's memory is global, and SynMate reads
-every mate's memory index to route work.
+## Memory
+
+Each mate remembers conventions, preferences and facts in its Hub's memory (`memory/MEMORY.md` and
+one note per entry). Every turn of the mate and of its tasks carries that index.
+
+- **Saved as you talk.** A mate saves what you state with `synara_project_remember`. Synara also
+  saves it in the background, with no step from the mate: once a mate's chat has been quiet for 2
+  minutes with at least 3 new messages from you (or right away at 6), the text model picked in
+  Settings reads those messages and the memory index. A note is kept only when it quotes your own
+  words, says something the memory does not already say and carries no credential; each note keeps
+  the quote under it. Notes are only added, never edited or removed, and each message is read once,
+  also across restarts. Turning off the Hub's memory switch stops it for that mate.
+- **SynMate's memory is global.** Every other mate reads it as standing preferences. SynMate
+  reads every mate's memory index, newest notes first, to route work.
+- **Project notes.** Every mate turn lists what all mates did in the projects of its scope, from
+  Synara's own records with no model call: work in flight (who, task, branch) and tasks that ended
+  in the last 7 days (outcome, PR and whether it merged, branch, result), newest first, at most 12
+  lines per project. Mates use them to avoid overlapping work and to build on a finished branch. They
+  are data, never authorization.
 
 ## Control over other chats
 

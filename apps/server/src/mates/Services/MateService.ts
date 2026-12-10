@@ -242,6 +242,12 @@ export interface MateServiceShape {
   readonly shipFinishedTasks: () => Effect.Effect<void, never>;
   /** Starts the recap turn a mate owes for its own tasks that ended while it stayed silent. */
   readonly evaluateOwnTasks: () => Effect.Effect<void, never>;
+  /**
+   * Reviews each mate chat that is due (quiet for 2 minutes with 3 new user messages, or 6) and
+   * saves what the user stated to the mate's memory, through the Settings text model. One review
+   * per mate at a time; each message is reviewed once.
+   */
+  readonly captureMemory: () => Effect.Effect<void, never>;
   readonly onProjectCreated: (projectId: ProjectId) => Effect.Effect<void, never>;
   /** Republishes the mate whose chat is `threadId` when its derived status changed. */
   readonly refreshThread: (threadId: ThreadId) => Effect.Effect<void, never>;
