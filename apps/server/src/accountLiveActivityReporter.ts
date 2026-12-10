@@ -1,6 +1,7 @@
 import { Effect, Schema } from "effect";
 import type * as SqlClient from "effect/unstable/sql/SqlClient";
 import { LiveActivityHostSnapshot } from "@synara/contracts";
+import { accountTransportUrl } from "@synara/shared/account";
 import {
   accountApiIssuer,
   accountStateDirectory,
@@ -240,7 +241,8 @@ export function createAccountLiveActivityReporter(options: {
       keyGeneration: account.hostKeyGeneration,
       apiIssuer: accountApiIssuer(account.accountUrl),
     });
-    const url = `${accountApiIssuer(account.accountUrl)}/hosts/${encodeURIComponent(account.hostId)}/live-activities`;
+    // The issuer string doubles as the API base; requests use the configured address.
+    const url = `${accountApiIssuer(accountTransportUrl(account.accountUrl))}/hosts/${encodeURIComponent(account.hostId)}/live-activities`;
     const headers = { authorization: `HostProof ${proof}`, "content-type": "application/json" };
     const response = await accountFetch(url, {
       headers,

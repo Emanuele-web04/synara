@@ -5,7 +5,7 @@ import { isTasksRefusal, isTasksSurfaceEnabled, noteTasksRefusal } from "./tasks
 
 describe("tasksSurface", () => {
   it("turns Tasks off for the session once the server refuses it", () => {
-    // Tests have no desktop protocol, so the build offers Tasks in Stable and Beta.
+    // Tests have no desktop protocol, so the build offers Tasks in every build.
     expect(isTasksSurfaceEnabled()).toBe(true);
 
     expect(noteTasksRefusal(new Error("Socket closed"))).toBe(false);

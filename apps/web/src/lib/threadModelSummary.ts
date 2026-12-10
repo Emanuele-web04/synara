@@ -7,6 +7,7 @@
 //      the same wherever it is displayed.
 
 import type { ModelSelection, ProviderKind, ProviderModelDescriptor } from "@synara/contracts";
+import { storedModelDisplaySlug } from "@synara/shared/model";
 import { t } from "~/i18n";
 
 import {
@@ -48,7 +49,10 @@ export function resolveThreadModelSummary(
   // the glyph and the model name must describe the same selection, and a live
   // session can briefly report a different provider than the stored selection.
   const provider = modelSelection.provider;
-  const modelLabel = formatProviderModelOptionName({ provider, slug: modelSelection.model });
+  const modelLabel = formatProviderModelOptionName({
+    provider,
+    slug: storedModelDisplaySlug(modelSelection.model, provider),
+  });
   if (modelLabel.length === 0) {
     return null;
   }

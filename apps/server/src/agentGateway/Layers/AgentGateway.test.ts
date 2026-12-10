@@ -1900,10 +1900,10 @@ describe("AgentGateway", () => {
               });
               const query = runtime.queries.at(-1)!;
               const window = options?.autoCompactWindow ?? options?.contextWindow;
-              const expectedModel =
-                options && model.resolvedModel
-                  ? `${model.resolvedModel}${model.value.endsWith("[1m]") ? "[1m]" : ""}`
-                  : model.value;
+              // A resolved alias is stored as its concrete id with or without options.
+              const expectedModel = model.resolvedModel
+                ? `${model.resolvedModel}${model.value.endsWith("[1m]") ? "[1m]" : ""}`
+                : model.value;
               assert.equal(
                 query.options.model,
                 window === "1m" && !expectedModel.endsWith("[1m]")

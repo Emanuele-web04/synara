@@ -387,7 +387,8 @@ describe("mergeDynamicModelOptions", () => {
       ),
     }).map((option) => ({ slug: option.slug, name: option.name }));
 
-    expect(options.slice(0, 5)).toEqual([
+    expect(options.slice(0, 6)).toEqual([
+      { slug: "claude-fable-5-2", name: "Claude Fable 5.2" },
       { slug: "claude-fable-5-1", name: "Claude Fable 5.1" },
       { slug: "claude-fable-5", name: "Claude Fable 5" },
       { slug: "claude-opus-6", name: "Claude Opus 6" },
@@ -395,6 +396,27 @@ describe("mergeDynamicModelOptions", () => {
       { slug: "claude-opus-5", name: "Claude Opus 5" },
     ]);
     expect(options).toHaveLength(MODEL_OPTIONS_BY_PROVIDER.claudeAgent.length + 1);
+  });
+
+  it("records the bare aliases Claude Code resolved to each model", () => {
+    const options = mergeDynamicModelOptions({
+      provider: "claudeAgent",
+      staticOptions: getAppModelOptions("claudeAgent", []),
+      dynamicModels: [
+        { slug: "claude-fable-5-3", resolvedModel: "claude-fable-5-3", name: "Fable 5.3" },
+        { slug: "fable", resolvedModel: "claude-fable-5-3", name: "Fable 5.3" },
+        { slug: "opus[1m]", resolvedModel: "claude-opus-5-5[1m]", name: "Opus (1M context)" },
+        // An older CLI whose alias still names a previous catalog release.
+        { slug: "sonnet", resolvedModel: "claude-sonnet-5", name: "Sonnet" },
+      ],
+    });
+    const bySlug = new Map(options.map((option) => [option.slug, option]));
+
+    expect(bySlug.get("claude-fable-5-3")?.aliases).toEqual(["fable"]);
+    expect(bySlug.get("claude-sonnet-5")?.aliases).toEqual(["sonnet"]);
+    // A context-qualified alias is not recorded: resolving it would drop the window.
+    expect(bySlug.get("claude-opus-5-5")?.aliases).toBeUndefined();
+    expect(bySlug.get("claude-sonnet-5-5")?.aliases).toBeUndefined();
   });
 
   it("normalizes Devin family labels to canonical brand casing", () => {

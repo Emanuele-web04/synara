@@ -158,7 +158,8 @@ const DISABLED_PROVIDER_STATUS_MESSAGE = "Provider is disabled in Synara setting
 const MINIMUM_ANTIGRAVITY_CLI_VERSION = "1.5.0";
 // `agy` exits non-zero and prints one of these when the account behind its home
 // has no sign-in. Any other failure only means Synara could not tell.
-const ANTIGRAVITY_SIGN_IN_REQUIRED = /please sign in|authentication required/iu;
+const ANTIGRAVITY_SIGN_IN_REQUIRED =
+  /please sign in|not signed in|unauthorized|authentication required/iu;
 
 const PROVIDERS = [
   CODEX_PROVIDER,
