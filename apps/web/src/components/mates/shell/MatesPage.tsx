@@ -84,7 +84,6 @@ export function PageState({
   readonly busy?: boolean;
   readonly onRetry?: () => void;
 }) {
-  const { t } = useTranslation();
   return (
     <Empty aria-busy={busy || undefined}>
       <EmptyHeader>
