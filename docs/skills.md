@@ -71,15 +71,3 @@ migration and export use the bundle direction in
 [#1042](https://github.com/Emanuele-web04/synara/issues/1042). There is no
 per-provider hard disable, because a provider-native loader can still read a file
 on disk.
-
-## Verification
-
-Focused checks for this feature:
-
-```sh
-bun run --cwd packages/contracts typecheck
-bun run --cwd packages/shared test src/skills.test.ts src/serverSettings.test.ts
-bun run --cwd apps/server test src/provider/skillsCatalog.test.ts src/provider/skillsInventory.test.ts src/provider/skillsManager.test.ts src/provider/skillsPaths.test.ts src/provider/Layers/ProviderDiscoveryService.test.ts src/wsRpc.errors.test.ts
-bun run --cwd apps/web test src/components/settings/skillsSettingsModel.test.ts src/lib/skillsReactQuery.test.ts src/components/settings/skills/skillEditor.test.ts src/settingsSearchRows.test.ts
-bun run --cwd apps/web test:browser src/components/settings/SkillsSettingsPanel.browser.tsx
-```
