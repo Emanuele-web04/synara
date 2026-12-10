@@ -39,6 +39,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 import { QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Throttler } from "@tanstack/react-pacer";
@@ -83,7 +84,12 @@ import { readSidebarUiState } from "../components/Sidebar.uiState";
 import { shouldRenderTerminalWorkspace } from "../components/ChatView.logic";
 import { terminalEventDispatcher } from "../components/terminal/terminalEventDispatcher";
 import { Button, dialogActionButtonClassName } from "../components/ui/button";
-import { AnchoredToastProvider, ToastProvider, toastManager } from "../components/ui/toast";
+import {
+  AnchoredToastProvider,
+  ToastPageThreadIdsProvider,
+  ToastProvider,
+  toastManager,
+} from "../components/ui/toast";
 import { useGitProgressToastPreview } from "../components/useGitProgressToastPreview";
 import { resolveAndPersistPreferredEditor } from "../editorPreferences";
 import { useFeatureFlags } from "../featureFlags";
@@ -142,6 +148,7 @@ import { dockTerminalThreadId } from "../lib/dockTerminalScope";
 import { TaskCompletionNotifications } from "../notifications/taskCompletion";
 import { MatesDesktopBridge } from "../components/mates/MatesDesktopBridge";
 import { isMatesPagePath, matesPageThreadIds } from "../mates/matesState.logic";
+import { useMatesPageThreadIds } from "../mates/useMatesPageThreadIds";
 import { useMatesStore } from "../mates/matesStore";
 import { CanvasEventBridge } from "../components/canvas/useCanvasLibrary";
 import { useWorkspacePathsStore } from "../workspacePathsStore";
@@ -435,7 +442,7 @@ function RootRouteView() {
   }
 
   return (
-    <>
+    <MatesPageToastThreads>
       <ToastProvider position="top-center">
         <AnchoredToastProvider>
           <GitProgressToastPreviewDev />
@@ -479,7 +486,7 @@ function RootRouteView() {
         </AnchoredToastProvider>
       </ToastProvider>
       {desktopChrome}
-    </>
+    </MatesPageToastThreads>
   );
 }
 
@@ -525,6 +532,12 @@ function TransportCompatibilityView({ issue }: { issue: WsCompatibilityError }) 
       </section>
     </div>
   );
+}
+
+/** Lets toasts for the Mates page's chat and open task show while that page is on screen. */
+function MatesPageToastThreads({ children }: { readonly children: ReactNode }) {
+  const pageThreadIds = useMatesPageThreadIds();
+  return <ToastPageThreadIdsProvider value={pageThreadIds}>{children}</ToastPageThreadIdsProvider>;
 }
 
 function GitProgressToastPreviewDev() {
