@@ -195,6 +195,27 @@ describe("acceptCapturedNotes", () => {
     ).toEqual([]);
   });
 
+  it("keeps a note written in a non-Latin script, and still drops its repeat", () => {
+    const native = [message("m1", "每次提交之前都必须运行测试。")];
+    const candidate = {
+      title: "测试",
+      note: "每次提交之前都必须运行测试。",
+      quote: "每次提交之前都必须运行测试",
+    };
+    expect(
+      acceptCapturedNotes({ candidates: [candidate], messages: native, memoryIndex: "" }).map(
+        (note) => note.note,
+      ),
+    ).toEqual(["每次提交之前都必须运行测试。"]);
+    expect(
+      acceptCapturedNotes({
+        candidates: [candidate],
+        messages: native,
+        memoryIndex: "- [测试](note.md) — 每次提交之前都必须运行测试",
+      }),
+    ).toEqual([]);
+  });
+
   it("drops what the memory index already says and repeats within one review", () => {
     expect(
       acceptCapturedNotes({

@@ -5,11 +5,12 @@
 // Layer: Pure domain logic (no I/O)
 // Exports: normalizeMemoryNote, memoryNoteBody, memoryNotesOverlap
 
-/** Lowercase letters and digits only, single spaces: punctuation and case never make a new note. */
+/** Lowercase letters and digits (any script) only, single spaces: punctuation and case never make a new note. */
 export const normalizeMemoryNote = (value: string) =>
   value
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
+    // Letters and digits of any script: a note in Chinese or Russian must not normalize to "".
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 
 /** A saved note's normalized body: its `# title` line left out. */
