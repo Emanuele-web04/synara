@@ -92,6 +92,7 @@ import {
   requireSpaceNameAvailable,
   type SpaceAssignmentWorkspacePaths,
   requireThread,
+  MATE_DELEGATION_STOP_COMMAND_PREFIX,
   requireThreadAbsent,
   requireThreadArchived,
   requireThreadNotArchived,
@@ -2903,6 +2904,7 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         },
       };
       if (
+        command.commandId.startsWith(MATE_DELEGATION_STOP_COMMAND_PREFIX) ||
         (thread.goal ?? "").trim().length === 0 ||
         thread.goalPausedAt != null ||
         isDifferentUsageLimitStopTarget(thread, command.turnId)
@@ -3836,7 +3838,8 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommandW
     if (
       command.type === "thread.turn.interrupt" &&
       thread &&
-      isDifferentUsageLimitStopTarget(thread, command.turnId)
+      (command.commandId.startsWith(MATE_DELEGATION_STOP_COMMAND_PREFIX) ||
+        isDifferentUsageLimitStopTarget(thread, command.turnId))
     )
       return events;
     if (

@@ -84,6 +84,7 @@ import {
   shouldHandlePromptHistoryNavigationKey,
   shouldShowComposerModelBootstrapSkeleton,
   shouldShowComposerProviderInstancePicker,
+  shouldShowResolveApprovalPlaceholder,
   shouldStartActiveTurnLayoutGrace,
   worktreeSetupHasError,
 } from "./ChatView.logic";
@@ -3315,5 +3316,25 @@ describe("deriveRevertTurnCountIndex", () => {
     });
 
     expect(index.byUserMessageId.get(MessageId.makeUnsafe("u-1"))).toBe(3);
+  });
+});
+
+describe("shouldShowResolveApprovalPlaceholder", () => {
+  it("asks to resolve a pending approval in a coding chat", () => {
+    expect(
+      shouldShowResolveApprovalPlaceholder({ isComposerApprovalState: true, isMateChat: false }),
+    ).toBe(true);
+  });
+
+  it("keeps a mate chat's own placeholder while an approval waits", () => {
+    expect(
+      shouldShowResolveApprovalPlaceholder({ isComposerApprovalState: true, isMateChat: true }),
+    ).toBe(false);
+  });
+
+  it("is off without a pending approval", () => {
+    expect(
+      shouldShowResolveApprovalPlaceholder({ isComposerApprovalState: false, isMateChat: false }),
+    ).toBe(false);
   });
 });

@@ -139,7 +139,7 @@ it("records fixed action categories without reading private RPC fields", () => {
   }
 });
 
-it("does not inspect RPC arguments or attach listeners without the Beta bridge", () => {
+it("does not inspect RPC arguments or attach listeners without the diagnostics bridge", () => {
   const target = new EventTarget();
   const listen = vi.spyOn(target, "addEventListener");
   vi.stubGlobal("window", target);

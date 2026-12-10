@@ -4,6 +4,10 @@ Synara does not host models or sell a separate model subscription. It operates s
 coding-agent runtimes installed and authenticated on your machine, then presents them through one
 consistent workspace.
 
+## Turn inactivity
+
+Settings → Providers → Performance → Turn inactivity timeout applies to new turns. Provider default keeps each host override and provider default (10 minutes for Antigravity, Cursor, Droid, Grok and Omp, 15 for Codex, 30 for Devin). Off disables the ordinary silent-turn watchdog. Activity resets the timer and pending human decisions pause it. Separate transport, tool, background and process recovery policies continue to apply.
+
 ## Supported providers
 
 | Provider                                                                | What Synara connects to                                        |
@@ -280,7 +284,7 @@ Synara uses that rotation instead of redeeming a stale one.
 
 ## Keep Synara responsive
 
-Settings → Agent providers → **Keep Synara responsive** is enabled by default in Stable and Beta.
+Settings → Agent providers → **Keep Synara responsive** is enabled by default.
 Synara gives newly launched local agent processes a moderate CPU scheduling priority:
 nice +5 on macOS/Linux and Below Normal on Windows. Their children normally inherit it,
 including tests, compilers, and browsers. Processes that explicitly change their own priority
@@ -399,13 +403,21 @@ role picker retain their model, account and thinking options, including custom s
 Claude Code may discover a model under an alias while reporting its concrete model ID separately.
 For a release newer than Synara's catalog, the picker shows the concrete ID. Agent Gateway accepts
 that ID when it resolves to one discovered non-default model; ambiguous IDs require an exact
-advertised alias.
+advertised alias. A target that names a non-default alias is stored under the concrete ID
+discovery reported for it, so later turns keep the model the first turn ran on.
 
 Claude effort levels, adaptive-thinking support and fast-mode availability come from the installed
 CLI when it supplies that metadata, including for models newer than Synara’s fallback catalog.
 When effort is unset, Claude Code keeps its own default; Synara offers only the native effort
 levels and validates explicit selections against the session’s catalog. Older CLIs retain fallback behavior for metadata
 fields they omit.
+
+A thread or draft can store a bare Claude alias (`fable`, `opus`, `sonnet`, `haiku`). The composer
+resolves it to the model Claude Code reports for that alias in discovery (`resolvedModel`), so the
+model picker names and sends the model that runs, including a release newer than Synara's catalog.
+Before discovery answers, and on other surfaces such as hover cards, the alias reads through
+Synara's alias table, which follows the CLI's aliases at release time: `fable` is Fable 5.2,
+`opus` is Opus 5.5, `sonnet` is Sonnet 5.5 and `haiku` is Haiku 5.5.
 
 Claude model discovery caches catalogs by the detected CLI version as well as the executable
 path. A detected CLI update refreshes the picker even when the path stays the same, including

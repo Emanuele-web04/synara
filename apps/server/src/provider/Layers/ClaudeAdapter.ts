@@ -8084,6 +8084,10 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
                       callbackOptions.suggestions.length > 0,
                     ...(callbackOptions.toolUseID ? { toolUseId: callbackOptions.toolUseID } : {}),
                   },
+                  // The gated tool_use id is the tool row's `toolCallId`.
+                  ...(callbackOptions.toolUseID?.trim()
+                    ? { toolCallId: callbackOptions.toolUseID.trim() }
+                    : {}),
                 },
                 providerRefs: nativeProviderRefs(context, {
                   providerItemId: callbackOptions.toolUseID,

@@ -327,6 +327,9 @@ export function createProEntitlementMonitor(
       // Settings read the subscription: refresh (with identity checks) when it disagrees.
       if (billingStatusGrantsPro(status) !== decide().pro) void refresh();
     },
+    settled() {
+      return inFlight ? inFlight.catch(() => undefined) : Promise.resolve();
+    },
     async start() {
       await adoptLocalIdentity();
       settle();

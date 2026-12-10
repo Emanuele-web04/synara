@@ -3,13 +3,13 @@ title: Conversation history and reload
 description: Restore conversation state from the server and understand rollback recovery and imported history.
 ---
 
-Since **1.0.3 Stable and the following Beta**, native chats restore their full projected conversation from the server. The recent-history pager, **Go to first message** loader and private IndexedDB detail cache introduced in 1.0.2 have been removed. This change does not truncate stored conversations or exports.
+Since **1.0.3 Stable**, native chats restore their full projected conversation from the server. The recent-history pager, **Go to first message** loader and private IndexedDB detail cache introduced in 1.0.2 have been removed. This change does not truncate stored conversations or exports.
 
 ## Reload and reconnect
 
 Recovery snapshots include the last projected rollback or revert. Messages removed while a client was disconnected do not reappear when it reconnects. Ordinary refreshes still preserve newer streamed text. A displayed transcript alone is not proof that a provider turn is live; inspect its current state before retrying a send.
 
-Stable and Beta retain separate identities, browser profiles and data homes. See [Synara Beta](/docs/features/synara-beta) for their channel boundaries.
+Each desktop app keeps its own identity, browser profile and data home; history is never copied between them.
 
 ## Imported provider history
 
