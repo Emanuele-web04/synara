@@ -860,6 +860,7 @@ export type ThreadDetailHydration = "ready" | "loading" | "failed";
 export interface RevertTurnCountIndex {
   readonly byUserMessageId: Map<ChatMessage["id"], number>;
   readonly turnDiffSummaryByAssistantMessageId: ReadonlyMap<ChatMessage["id"], TurnDiffSummary>;
+  readonly inferredCheckpointTurnCountByTurnId: Readonly<Record<string, number | undefined>>;
   readonly userMessageIds: ReadonlyArray<ChatMessage["id"]>;
 }
 
@@ -884,6 +885,16 @@ function rememberRevertTurnCountIndex(
   return index;
 }
 
+function sameCheckpointTurnCounts(
+  left: Readonly<Record<string, number | undefined>>,
+  right: Readonly<Record<string, number | undefined>>,
+): boolean {
+  if (left === right) return true;
+  const leftKeys = Object.keys(left);
+  if (leftKeys.length !== Object.keys(right).length) return false;
+  return leftKeys.every((key) => Object.hasOwn(right, key) && left[key] === right[key]);
+}
+
 export function deriveRevertTurnCountIndex(input: {
   threadId: ThreadIdType;
   entries: ReadonlyArray<TimelineEntry>;
@@ -897,7 +908,11 @@ export function deriveRevertTurnCountIndex(input: {
   const previous = revertTurnCountIndexByThreadId.get(input.threadId) ?? null;
   if (
     previous &&
-    previous.turnDiffSummaryByAssistantMessageId === input.turnDiffSummaryByAssistantMessageId
+    previous.turnDiffSummaryByAssistantMessageId === input.turnDiffSummaryByAssistantMessageId &&
+    sameCheckpointTurnCounts(
+      previous.inferredCheckpointTurnCountByTurnId,
+      input.inferredCheckpointTurnCountByTurnId,
+    )
   ) {
     let matched = 0;
     for (const entry of input.entries) {
@@ -954,6 +969,7 @@ export function deriveRevertTurnCountIndex(input: {
   return rememberRevertTurnCountIndex(input.threadId, {
     byUserMessageId,
     turnDiffSummaryByAssistantMessageId: input.turnDiffSummaryByAssistantMessageId,
+    inferredCheckpointTurnCountByTurnId: input.inferredCheckpointTurnCountByTurnId,
     userMessageIds,
   });
 }

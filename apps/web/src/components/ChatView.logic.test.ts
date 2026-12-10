@@ -3177,14 +3177,14 @@ describe("deriveRevertTurnCountIndex", () => {
     kind: "work" as const,
     createdAt: "2026-01-01T00:00:00.000Z",
   } as unknown as TimelineEntry;
-  const summaryFor = (turnId: string, checkpointTurnCount: number) =>
+  const summaryFor = (turnId: string, checkpointTurnCount: number | undefined) =>
     ({
       turnId: TurnId.makeUnsafe(turnId),
       completedAt: "2026-01-01T00:00:10.000Z",
       files: [],
       checkpointTurnCount,
     }) as unknown as TurnDiffSummary;
-  const diffMap = (entries: [string, string, number][]) =>
+  const diffMap = (entries: [string, string, number | undefined][]) =>
     new Map<MessageId, TurnDiffSummary>(
       entries.map(([assistantMessageId, turnId, count]) => [
         MessageId.makeUnsafe(assistantMessageId),
@@ -3235,6 +3235,25 @@ describe("deriveRevertTurnCountIndex", () => {
     });
 
     expect(second).toBe(first);
+  });
+
+  it("re-derives when an inferred checkpoint count changes", () => {
+    const turnDiffSummaryByAssistantMessageId = diffMap([["a-1", "turn-1", undefined]]);
+    const first = deriveRevertTurnCountIndex({
+      threadId: ThreadId.makeUnsafe("revert-index-inferred-count"),
+      entries: entries(),
+      turnDiffSummaryByAssistantMessageId,
+      inferredCheckpointTurnCountByTurnId: { "turn-1": 1 },
+    });
+    const second = deriveRevertTurnCountIndex({
+      threadId: ThreadId.makeUnsafe("revert-index-inferred-count"),
+      entries: entries(),
+      turnDiffSummaryByAssistantMessageId,
+      inferredCheckpointTurnCountByTurnId: { "turn-1": 3 },
+    });
+
+    expect(second).not.toBe(first);
+    expect(second.byUserMessageId.get(MessageId.makeUnsafe("u-1"))).toBe(2);
   });
 
   it("re-derives when a turn's diff lands so the revert affordance appears", () => {
