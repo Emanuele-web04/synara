@@ -244,7 +244,8 @@ describe("transcribeVoiceLocally", () => {
         overrides: overrides(engine),
       }),
     ).rejects.toMatchObject({
-      message: "On-device dictation failed. Record again, or switch Settings › Dictation to cloud.",
+      message:
+        "On-device dictation failed. Record again, or switch Settings › Chats › Dictation to cloud.",
     });
   });
 

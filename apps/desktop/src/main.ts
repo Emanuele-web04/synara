@@ -4671,6 +4671,11 @@ function backendEnv(): NodeJS.ProcessEnv {
     : stableAccountUrl
       ? __SYNARA_STABLE_ACCOUNT_ISSUER__
       : undefined;
+  const bundledHexEnginePath = Path.join(
+    process.resourcesPath,
+    "hex",
+    process.platform === "win32" ? "hex.exe" : "hex",
+  );
   const env: NodeJS.ProcessEnv = {
     ...resolveBrowserHostPipeBackendEnv(
       process.env,
@@ -4705,15 +4710,9 @@ function backendEnv(): NodeJS.ProcessEnv {
       ? { SYNARA_REMOTE_CONNECTIONS: "1" }
       : {}),
     // On-device dictation: point the backend at the helper this build ships.
-    // A build without it still works and falls back to cloud transcription.
-    ...(app.isPackaged
-      ? {
-          SYNARA_HEX_ENGINE: Path.join(
-            process.resourcesPath,
-            "hex",
-            process.platform === "win32" ? "hex.exe" : "hex",
-          ),
-        }
+    // A build without it still starts; resolution then falls through to PATH.
+    ...(app.isPackaged && FS.existsSync(bundledHexEnginePath)
+      ? { SYNARA_HEX_ENGINE: bundledHexEnginePath }
       : {}),
     ...(app.isPackaged
       ? {

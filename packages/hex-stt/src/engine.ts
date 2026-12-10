@@ -215,13 +215,14 @@ export interface HexEngineVerification {
  */
 export function verifyHexEngineBinary(
   executable: string,
-  artifact: { readonly sha256: string } | null,
+  artifact: { readonly sha256: string; readonly executableSha256?: string } | null,
   pinnedVersion: string | null,
 ): HexEngineVerification {
   const sha256 = createHash("sha256").update(readFileSync(executable)).digest("hex");
+  const pinnedSha256 = artifact?.executableSha256 ?? artifact?.sha256;
   return {
     sha256,
-    matchesPinnedArtifact: artifact !== null && artifact.sha256 === sha256,
+    matchesPinnedArtifact: pinnedSha256 === sha256,
     pinnedVersion,
   };
 }

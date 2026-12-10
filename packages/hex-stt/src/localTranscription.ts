@@ -585,7 +585,7 @@ function describeMissingEngine(resolution: HexEngineResolution): string {
   if (resolution.reason === "not-executable") {
     return `The Hex helper at ${resolution.searched.join(", ")} is not executable.`;
   }
-  return "The Hex on-device speech engine is not installed. Install Hex or set its path in Settings › Dictation.";
+  return "The Hex on-device speech engine is not installed. Install Hex, then set its path in Settings › Chats › Dictation.";
 }
 
 function progressState(model: string, progress: ModelProgress): LocalVoiceDownloadState {

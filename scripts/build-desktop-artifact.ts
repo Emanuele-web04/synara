@@ -912,9 +912,10 @@ function assertStagedHexEngine(
     throw new Error(`SYNARA_HEX_ENGINE_DIR=${directory} has no ${executable.split("/").pop()}.`);
   }
   const sha256 = createHash("sha256").update(readFileSync(executable)).digest("hex");
-  if (sha256 !== artifact.sha256) {
+  const expectedSha256 = artifact.executableSha256 ?? artifact.sha256;
+  if (sha256 !== expectedSha256) {
     throw new Error(
-      `Staged Hex helper ${executable} does not match the pinned ${targetPlatform}-${build.arch} artifact (expected ${artifact.sha256}, got ${sha256}). Run packages/hex-stt/scripts/fetch-engine.ts.`,
+      `Staged Hex helper ${executable} does not match the pinned ${targetPlatform}-${build.arch} artifact (expected ${expectedSha256}, got ${sha256}). Run packages/hex-stt/scripts/fetch-engine.ts.`,
     );
   }
 }

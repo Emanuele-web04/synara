@@ -116,6 +116,19 @@ describe("verifyHexEngineBinary", () => {
     });
   });
 
+  it("matches the unpacked executable hash when the pinned download is an archive", async () => {
+    const executable = fakeExecutable("hex", "#!/bin/sh\necho 'hex 3.6.1'\n");
+    const { createHash } = await import("node:crypto");
+    const { readFileSync } = await import("node:fs");
+    const sha256 = createHash("sha256").update(readFileSync(executable)).digest("hex");
+    const verification = verifyHexEngineBinary(
+      executable,
+      { sha256: "0".repeat(64), executableSha256: sha256 },
+      "3.6.1",
+    );
+    expect(verification.matchesPinnedArtifact).toBe(true);
+  });
+
   it("reports a different binary as unverified instead of trusting its path", () => {
     const executable = fakeExecutable("hex", "#!/bin/sh\necho 'hex 9.9.9'\n");
     const verification = verifyHexEngineBinary(executable, { sha256: "0".repeat(64) }, "3.6.1");

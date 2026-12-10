@@ -5,8 +5,9 @@
 
 /**
  * Pinned helper release. Hex publishes the app and the helper in the same
- * signed artifact; the sha256 below is the exact byte range Synara verifies
- * before it runs the binary. Bump both together, in a dedicated change.
+ * signed artifact; `sha256` verifies the published download. When that
+ * download is an archive, `executableSha256` verifies the unpacked binary
+ * before Synara runs or ships it. Bump all three together, in a dedicated change.
  */
 export const HEX_ENGINE_VERSION = "3.6.1";
 
@@ -18,6 +19,8 @@ export interface HexEngineArtifact {
   readonly url: string;
   readonly size: number;
   readonly sha256: string;
+  /** SHA-256 of the executable after unpacking; defaults to `sha256` for bare binaries. */
+  readonly executableSha256?: string;
   /** Name the executable gets on disk inside the bundle. */
   readonly fileName: string;
 }
@@ -34,6 +37,7 @@ export const HEX_ENGINE_ARTIFACTS: readonly HexEngineArtifact[] = [
     url: `${HEX_ENGINE_RELEASE_BASE_URL}/adc9d77c584cfe8bd7e5898b991640a1051160d0559d6d3cb776ef55b0dd4331/Hex.zip`,
     size: 41_610_646,
     sha256: "adc9d77c584cfe8bd7e5898b991640a1051160d0559d6d3cb776ef55b0dd4331",
+    executableSha256: "bbaf0804fbd7aea8906775a01e24d88e47e0594a0d15d81519b0c8a2f2c64635",
     fileName: "Hex.zip",
   },
   {

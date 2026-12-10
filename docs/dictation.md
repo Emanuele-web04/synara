@@ -119,12 +119,14 @@ The helper and the models are **not** in this repository:
   `apps/desktop/src/main.ts` passes `SYNARA_HEX_ENGINE` to the backend. A build
   without it still succeeds. Local dictation requires an installed helper.
 
-Bundle-size impact, per platform: +41.6 MB macOS arm64 (zipped app, the helper is
-extracted at install/first run), +123.6 MB Linux x64, +108.9 MB Linux arm64,
-+112.2 MB Windows x64, +88.8 MB Windows arm64. Model weights add 0 MB to the
-bundle: the smallest useful model is 252 MB (SenseVoice Small), the default
-Parakeet Unified English is 731 MB, and they are downloaded after first run into
-the user's data directory.
+Download-size impact, per platform: about +41.6 MB macOS arm64 (the published
+archive's compressed size; the unpacked helper is larger inside the installed
+app), +123.6 MB Linux x64, +108.9 MB Linux arm64, +112.2 MB Windows x64, and
++88.8 MB Windows arm64. macOS x64 has no pinned Hex helper, so that artifact
+ships without a bundled helper. Model weights add 0 MB to the bundle: the
+smallest useful model is 252 MB (SenseVoice Small), the default Parakeet
+Unified English is 731 MB, and they are downloaded after first run into the
+user's data directory.
 
 ## Measured latency and accuracy
 
@@ -159,12 +161,12 @@ transcripts, so punctuation-only differences do not count.
 
 ## Tests
 
-- `packages/hex-stt/src/*.test.ts` (30 tests): engine resolution order,
+- `packages/hex-stt/src/*.test.ts`: engine resolution order,
   non-executable and missing helpers, probe failure, model catalog and language
   hints, vocabulary parsing and Hex's settings shape, and every transcription
   fallback (engine missing, model missing, busy, cancelled, crashed helper,
   progress states).
-- `apps/server/src/localVoice.test.ts` (12 tests): mode resolution for
+- `apps/server/src/localVoice.test.ts`: mode resolution for
   Local Only by default, explicit cloud fallback when the model is missing,
   vocabulary pass-through, and download cancellation.
 - `apps/web/src/components/ChatView.logic.test.ts`: dictation is offered when an

@@ -136,7 +136,7 @@ function resolveVoiceModeFromStatus(
       ? {
           mode: "on-device",
           reason:
-            "The Hex on-device speech engine is not installed. Install Hex or choose a bundled engine in Settings › Dictation.",
+            "The Hex on-device speech engine is not installed. Install Hex, then set its path in Settings › Chats › Dictation.",
         }
       : { mode: "cloud", reason: "on-device-engine-missing" };
   }
@@ -147,7 +147,7 @@ function resolveVoiceModeFromStatus(
     return voice.engine !== "auto-with-cloud-fallback"
       ? {
           mode: "on-device",
-          reason: "Download a dictation model in Settings › Dictation before recording.",
+          reason: "Download a dictation model in Settings › Chats › Dictation before recording.",
         }
       : { mode: "cloud", reason: "on-device-model-missing" };
   }
@@ -212,7 +212,7 @@ export function withFallbackReason(
 function describeLocalFailure(code: string): string {
   switch (code) {
     case "model-missing":
-      return "Download a dictation model in Settings › Dictation before recording.";
+      return "Download a dictation model in Settings › Chats › Dictation before recording.";
     case "engine-unavailable":
       return "The Hex on-device speech engine is not available on this host.";
     case "empty-transcript":
@@ -222,7 +222,7 @@ function describeLocalFailure(code: string): string {
     case "cancelled":
       return "Dictation was cancelled.";
     default:
-      return "On-device dictation failed. Record again, or switch Settings › Dictation to cloud.";
+      return "On-device dictation failed. Record again, or switch Settings › Chats › Dictation to cloud.";
   }
 }
 

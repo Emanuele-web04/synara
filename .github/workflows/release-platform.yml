@@ -323,6 +323,25 @@ jobs:
             --platform darwin \
             --out "$RUNNER_TEMP/release-ssh-runtime"
 
+      - name: Download verified Hex helper
+        if: steps.restore_checkpoint.outcome != 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${{ inputs.platform }}" in
+            mac) hex_platform=darwin ;;
+            win) hex_platform=win32 ;;
+            linux) hex_platform=linux ;;
+            *) echo "Unsupported Hex platform: ${{ inputs.platform }}" >&2; exit 1 ;;
+          esac
+          out="$RUNNER_TEMP/hex-engine"
+          bun packages/hex-stt/scripts/fetch-engine.ts --if-supported --target "${hex_platform}-${{ inputs.arch }}" --out "$out"
+          if [[ -d "$out" ]]; then
+            echo "SYNARA_HEX_ENGINE_DIR=$out" >> "$GITHUB_ENV"
+          else
+            echo "No pinned Hex helper for ${hex_platform}-${{ inputs.arch }}; this artifact will fall back to cloud dictation."
+          fi
+
       - id: build_artifact
         name: Build desktop artifact
         if: steps.restore_checkpoint.outcome != 'success'

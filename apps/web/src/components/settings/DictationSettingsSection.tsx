@@ -18,6 +18,7 @@ import { formatVocabularyText, parseVocabularyText } from "@synara/hex-stt/vocab
 import { useEffect, useState } from "react";
 
 import { type AppSettingsBinding } from "~/appSettings";
+import { DebouncedSettingTextInput } from "~/components/settings/DebouncedSettingTextInput";
 import { SettingResetButton, SettingsSelectControl } from "~/components/settings/SettingControls";
 import { SettingsRow, SettingsSection } from "~/components/settings/SettingsPanelPrimitives";
 import { SelectItem } from "~/components/ui/select";
@@ -180,6 +181,34 @@ export function DictationSettingsSection({ settings, updateSettings }: AppSettin
               </SelectItem>
             ))}
           </SettingsSelectControl>
+        }
+      />
+
+      <SettingsRow
+        id="setting-dictation-engine-path"
+        title="settings:dictationEnginePath"
+        description="settings:dictationEnginePathDescription"
+        resetAction={
+          voice.enginePath !== DEFAULT_VOICE.enginePath ? (
+            <SettingResetButton
+              label={t("settings:dictationEnginePath")}
+              onClick={() => updateVoice({ enginePath: DEFAULT_VOICE.enginePath })}
+            />
+          ) : null
+        }
+        control={
+          <DebouncedSettingTextInput
+            size="sm"
+            variant="soft"
+            className="w-full sm:w-72"
+            value={voice.enginePath}
+            onCommit={(value) => updateVoice({ enginePath: value.trim() })}
+            aria-label={t("settings:dictationEnginePath")}
+            placeholder={t("settings:dictationEnginePathPlaceholder")}
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+          />
         }
       />
 
