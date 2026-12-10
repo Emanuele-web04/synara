@@ -2655,8 +2655,8 @@ const make = Effect.gen(function* () {
    * else is committed first so text never lands after a row that followed it.
    */
   const flushPendingLiveAssistantBatches = (input?: {
-    readonly keep?: (batch: LiveAssistantBatch) => boolean;
-    readonly openedThroughMs?: number;
+    readonly keep?: ((batch: LiveAssistantBatch) => boolean) | undefined;
+    readonly openedThroughMs?: number | undefined;
   }) =>
     Effect.gen(function* () {
       if (pendingLiveAssistantBatchKeys.size === 0) return;
@@ -2804,22 +2804,18 @@ const make = Effect.gen(function* () {
       // compares against it: commit pending live text first. Assistant-text
       // deltas keep their own batch (and close other messages' batches so two
       // interleaved messages keep their text order).
-      yield* flushPendingLiveAssistantBatches({
-        ...(event.type === "content.delta" && event.payload.streamKind === "assistant_text"
-          ? {
-              keep: (batch: LiveAssistantBatch) =>
-                !batch.commitAttempted &&
-                batch.firstEvent.threadId === event.threadId &&
-                batch.firstEvent.turnId === event.turnId &&
-                batch.firstEvent.providerRefs?.providerThreadId ===
-                  event.providerRefs?.providerThreadId &&
-                batch.messageId ===
-                  MessageId.makeUnsafe(
-                    `assistant:${event.itemId ?? event.turnId ?? event.eventId}`,
-                  ),
-            }
-          : {}),
-      });
+      const keepLiveAssistantBatch =
+        event.type === "content.delta" && event.payload.streamKind === "assistant_text"
+          ? (batch: LiveAssistantBatch) =>
+              !batch.commitAttempted &&
+              batch.firstEvent.threadId === event.threadId &&
+              batch.firstEvent.turnId === event.turnId &&
+              batch.firstEvent.providerRefs?.providerThreadId ===
+                event.providerRefs?.providerThreadId &&
+              batch.messageId ===
+                MessageId.makeUnsafe(`assistant:${event.itemId ?? event.turnId ?? event.eventId}`)
+          : undefined;
+      yield* flushPendingLiveAssistantBatches({ keep: keepLiveAssistantBatch });
       // Load the full (heavy) detail only when this event's handlers actually read
       // thread.messages / proposedPlans / checkpoints; otherwise use the cheap
       // shell so high-frequency streaming events don't re-decode the whole
