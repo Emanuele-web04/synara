@@ -223,7 +223,7 @@ import {
 } from "./externalMcp";
 import {
   McpConnector,
-  McpConnectorConnectInput,
+  McpConnectorConnectRequest,
   McpConnectorConnectResult,
   McpConnectorDisconnectInput,
   McpConnectorDisconnectResult,
@@ -1691,7 +1691,7 @@ export const WsServerCompleteMcpConnectorAuthorizationRpc = Rpc.make(
 );
 
 export const WsServerConnectMcpConnectorRpc = Rpc.make(WS_METHODS.serverConnectMcpConnector, {
-  payload: McpConnectorConnectInput,
+  payload: McpConnectorConnectRequest,
   success: McpConnectorConnectResult,
   error: WsRpcError,
 });
