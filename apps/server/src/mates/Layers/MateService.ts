@@ -576,6 +576,23 @@ const make = Effect.gen(function* () {
       Effect.catch(() => Effect.void),
     );
 
+  /**
+   * Republishes a mate after Synara wrote a message in its chat (an import, which MateReactor does
+   * not republish on), with that message as its latest word: clients outside the chat judge
+   * unread from `lastSpokeAt` and would otherwise never mark it.
+   */
+  const publishMateSpoke = (projectId: ProjectId, at: string) =>
+    loadMate(projectId).pipe(
+      Effect.flatMap((mate) => {
+        if (!mate) return Effect.void;
+        const spoke =
+          mate.lastSpokeAt && mate.lastSpokeAt >= at ? mate : { ...mate, lastSpokeAt: at };
+        lastPublishedStatus.set(spoke.id, statusSignature(spoke));
+        return publish({ type: "mate-upserted", mate: spoke });
+      }),
+      Effect.catch(() => Effect.void),
+    );
+
   const publishDelegation = (record: MateDelegationRecord) =>
     publish({ type: "delegation-upserted", delegation: toDelegation(record) }).pipe(
       Effect.andThen(refreshMateStatus(record.toMateId)),
@@ -2147,6 +2164,7 @@ const make = Effect.gen(function* () {
           Effect.asVoid,
           Effect.catchTag("OrchestrationCommandIdentityCollisionError", () => Effect.void),
         );
+      yield* publishMateSpoke(mate.id, at);
       yield* Effect.logInfo("mates.own_task_recap.fallback_written", { mateId: mate.id });
     }).pipe(
       Effect.catch((error) =>

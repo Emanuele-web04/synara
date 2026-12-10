@@ -2585,6 +2585,15 @@ it.effect("starts a recap turn when a mate's own task ended and its wake stayed 
     const second = turnStarts(world, FRONTEND.threadId)[1];
     assert.match(second!.message.messageId, /:1$/u);
     putTurn(world, FRONTEND.threadId, "turn-recap-2", second!.message.messageId, "");
+    const published = yield* mates.streamEvents().pipe(
+      Stream.filter(
+        (event) => event.type === "mate-upserted" && event.mate.id === FRONTEND.projectId,
+      ),
+      Stream.take(1),
+      Stream.runCollect,
+      Effect.forkChild,
+    );
+    yield* Effect.yieldNow;
     yield* mates.evaluateOwnTasks();
     assert.lengthOf(turnStarts(world, FRONTEND.threadId), 2);
     const imports = () =>
@@ -2599,6 +2608,12 @@ it.effect("starts a recap turn when a mate's own task ended and its wake stayed 
     assert.strictEqual(
       fallback!.text,
       "Task work-a ended: [PR #12](https://github.com/o/r/pull/12).",
+    );
+    // Clients outside the chat learn the mate spoke, so they can mark the report unread.
+    const [upserted] = Array.from(yield* Fiber.join(published));
+    assert.strictEqual(
+      upserted?.type === "mate-upserted" ? upserted.mate.lastSpokeAt : null,
+      fallback!.createdAt,
     );
     // Written once: the message counts as the mate's word about these tasks.
     yield* mates.evaluateOwnTasks();
