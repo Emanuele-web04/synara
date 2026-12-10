@@ -122,7 +122,7 @@ A window closed on the Mates page reopens there, on the same mate.
    when a task's result unblocks it (starting from that task's branch). Without a new message from
    you, a mate starts at most 2 such steps per request; after that it tells you what is left and
    asks. When it says it will look again later, it schedules a one-time check-back on its chat.
-7. When you ask a mate to keep an eye on something, it adds a **watch**: a heartbeat on its chat.
+9. When you ask a mate to keep an eye on something, it adds a **watch**: a heartbeat on its chat.
    A watch can carry a gate that Synara checks itself before each tick, so the mate's model wakes
    only when something changed and is told what (old → new):
 
