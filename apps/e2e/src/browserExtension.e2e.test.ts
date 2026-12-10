@@ -103,6 +103,7 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "synara-browser-e2e-"));
     const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "synara-chrome-profile-"));
     const host = new BrowserExtensionHost({ dataDir, port: 0 });
+    let restarted: BrowserExtensionHost | undefined;
     const call = (input: ToolCall): Promise<Record<string, unknown>> =>
       host.execute({ ...input, threadId: THREAD, timeoutMs: 60_000 }) as Promise<
         Record<string, unknown>
@@ -271,14 +272,26 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
       const [browser] = host.getPairingStatus().browsers;
       expect(browser?.connected).toBe(true);
       await host.stop();
-      const restarted = new BrowserExtensionHost({ dataDir, port: 0 });
+      restarted = new BrowserExtensionHost({ dataDir, port: minted.port });
       expect(restarted.getPairingStatus().browsers).toEqual([{ ...browser, connected: false }]);
       expect(restarted.port).toBeNull();
+      await restarted.start();
+      expect(restarted.port).toBe(minted.port);
+      await expect
+        .poll(() => restarted?.getPairingStatus().browsers[0]?.connected, { timeout: 10_000 })
+        .toBe(true);
       expect(restarted.revoke(browser!.profileId)).toBe(true);
       expect(restarted.getPairingStatus().browsers).toEqual([]);
-      expect(restarted.port).toBeNull();
+      await expect
+        .poll(async () => options.locator("#state").textContent(), { timeout: 10_000 })
+        .toBe("Not paired");
+      await expect
+        .poll(async () => options.locator("#error").textContent(), { timeout: 10_000 })
+        .toContain("Pairing revoked in Synara");
+      await restarted.stop();
     } finally {
       await host.stop();
+      await restarted?.stop();
       await context.close();
       await site.close();
       fs.rmSync(profileDir, { recursive: true, force: true });
