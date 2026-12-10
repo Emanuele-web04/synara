@@ -2485,7 +2485,12 @@ const make = Effect.gen(function* () {
             });
           }
           return yield* effect.pipe(
-            Effect.ensuring(Deferred.succeed(release, undefined).pipe(Effect.ignore)),
+            Effect.ensuring(
+              Deferred.succeed(release, undefined).pipe(
+                Effect.andThen(Fiber.join(leaseFiber)),
+                Effect.ignore,
+              ),
+            ),
           );
         }),
       ),
