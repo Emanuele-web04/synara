@@ -114,6 +114,8 @@ import {
 import { type AcpSessionRuntimeShape } from "../acp/AcpSessionRuntime.ts";
 import {
   isAcpTurnProgressEventTag,
+  type TurnIdlePolicy,
+  turnIdleBudgetMs,
   resolveAcpTurnIdleTimeoutMs,
 } from "../acp/AcpTurnIdleWatchdog.ts";
 import {
@@ -202,7 +204,7 @@ export const takeAntigravitySynaraHarnessPolicyTextPart = (
     scopedGatewayConnectionAvailable,
   });
 
-export interface AntigravityAdapterDependencies {
+export interface AntigravityAdapterDependencies extends TurnIdlePolicy {
   readonly makeRuntime?: typeof makeAntigravityAcpRuntime;
   readonly runHelper?: typeof runAntigravityHelperProcess;
   readonly nativeEventLogger?: EventNdjsonLogger;
@@ -1788,18 +1790,21 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
           Effect.forkIn(ctx.scope),
         );
 
-        yield* forkAcpAdapterTurnIdleWatchdog({
-          context: ctx,
-          turnId,
-          idleTimeoutMs: ANTIGRAVITY_TURN_IDLE_TIMEOUT_MS,
-          // Background commands are quiet by nature; their own cap bounds the wait.
-          currentIdleTimeoutMs: () =>
-            ctx.backgroundWaitTurnId === turnId
-              ? ANTIGRAVITY_BACKGROUND_MAX_WAIT_MS + ANTIGRAVITY_TURN_IDLE_TIMEOUT_MS
-              : ANTIGRAVITY_TURN_IDLE_TIMEOUT_MS,
-          checkIntervalMs: ANTIGRAVITY_TURN_WATCHDOG_INTERVAL_MS,
-          onIdleTimeout: (idleMs) => failTurnAsTimedOut(ctx, turnId, idleMs),
-        });
+        const idleTimeoutMs = turnIdleBudgetMs(dependencies, ANTIGRAVITY_TURN_IDLE_TIMEOUT_MS);
+        if (Number.isFinite(idleTimeoutMs)) {
+          yield* forkAcpAdapterTurnIdleWatchdog({
+            context: ctx,
+            turnId,
+            idleTimeoutMs,
+            // Background commands are quiet by nature; their own cap bounds the wait.
+            currentIdleTimeoutMs: () =>
+              ctx.backgroundWaitTurnId === turnId
+                ? ANTIGRAVITY_BACKGROUND_MAX_WAIT_MS + idleTimeoutMs
+                : idleTimeoutMs,
+            checkIntervalMs: ANTIGRAVITY_TURN_WATCHDOG_INTERVAL_MS,
+            onIdleTimeout: (idleMs) => failTurnAsTimedOut(ctx, turnId, idleMs),
+          });
+        }
 
         return {
           threadId: input.threadId,

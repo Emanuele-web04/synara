@@ -14,7 +14,6 @@ on:
       - .github/actions/provision-cua/action.yml
       - .github/workflows/cua-release-cache.yml
       - assets/prod/Synara.icon/**
-      - assets/beta/Synara.icon/**
       - scripts/lib/brand-assets.ts
       - scripts/lib/mac-icon-catalog.ts
       - scripts/mac-icon-catalog.ts
@@ -71,7 +70,7 @@ jobs:
       fail-fast: false
       matrix:
         # Every release icon source: Stable and Remote share production.
-        flavor: [production, beta]
+        flavor: [production]
     runs-on: macos-26
     timeout-minutes: 10
     steps:

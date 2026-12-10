@@ -43,6 +43,18 @@ const nextConfig: NextConfig = {
         destination: "/docs/reference/slash-commands",
         permanent: true,
       },
+      {
+        // Synara Beta was retired; its guide was removed. Send old links to the
+        // desktop install and update guide.
+        source: "/docs/features/synara-beta",
+        destination: "/docs/troubleshooting/desktop-and-updates",
+        permanent: true,
+      },
+      {
+        source: "/docs/features/synara-beta.md",
+        destination: "/docs/troubleshooting/desktop-and-updates.md",
+        permanent: true,
+      },
     ];
   },
   async rewrites() {

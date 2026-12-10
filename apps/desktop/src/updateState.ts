@@ -115,7 +115,7 @@ export function isUpdateVersionNewer(currentVersion: string, candidateVersion: s
   if (candidate.patch !== current.patch) return candidate.patch > current.patch;
 
   // Both prereleases of the same core: compare semver identifiers so a
-  // prerelease train can advance within one base version (beta.2 > beta.1).
+  // prerelease train can advance within one base version (remote.2 > remote.1).
   if (current.prerelease !== null && candidate.prerelease !== null) {
     const candidateParts = candidate.prerelease.split(".");
     const currentParts = current.prerelease.split(".");
@@ -146,11 +146,11 @@ export function isUpdateVersionNewer(currentVersion: string, candidateVersion: s
 /**
  * Whether a release is on this flavor's lane. Electron-updater's GitHub
  * provider falls back to `latest-mac.yml` when the channel manifest is absent,
- * so without this gate a beta install offers the newest *stable* build — and
+ * so without this gate a Remote install offers the newest *stable* build — and
  * installing it would silently swap the app to a different flavor and home
- * directory. Flavors are install identities, not in-place channels: a beta
- * only updates to `*-beta.*` releases and a production build only takes stable
- * ones; Remote takes only `*-remote.*` releases. Upgrading lanes always happens by installing the other app.
+ * directory. Flavors are install identities, not in-place channels: Remote
+ * only updates to `*-remote.*` releases and a production build only takes stable
+ * ones. Upgrading lanes always happens by installing the other app.
  */
 export function isUpdateVersionAllowedForFlavor(
   candidateVersion: string,
@@ -158,12 +158,12 @@ export function isUpdateVersionAllowedForFlavor(
 ): boolean {
   const candidate = parseUpdateVersion(candidateVersion);
   if (!candidate) {
-    // Beta, Remote and production fail closed: an unparseable version can never be
+    // Remote and production fail closed: an unparseable version can never be
     // proven to be on the right lane, so it is not offered. Canary/cua keep
     // the pre-existing "differs means newer" behavior.
-    return flavor !== "beta" && flavor !== "remote" && flavor !== "production";
+    return flavor !== "remote" && flavor !== "production";
   }
-  if (flavor === "beta" || flavor === "remote") {
+  if (flavor === "remote") {
     return (
       candidate.prerelease === flavor || (candidate.prerelease?.startsWith(`${flavor}.`) ?? false)
     );

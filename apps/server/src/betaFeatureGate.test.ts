@@ -7,9 +7,9 @@ import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { ThreadId } from "@synara/contracts";
 import {
-  SYNARA_BETA_BUNDLE_ID,
   SYNARA_DESKTOP_BUNDLE_ID_ENV,
   SYNARA_PRODUCTION_BUNDLE_ID,
+  SYNARA_REMOTE_BUNDLE_ID,
 } from "@synara/shared/desktopIdentity";
 import {
   ACCOUNT_INBOX_BETA_FEATURE,
@@ -30,7 +30,7 @@ afterEach(async () => {
 
 it.each([
   [SYNARA_PRODUCTION_BUNDLE_ID, true],
-  [SYNARA_BETA_BUNDLE_ID, true],
+  [SYNARA_REMOTE_BUNDLE_ID, true],
 ] as const)("allows saved Inbox recaps on the host bundle (%s)", async (bundleId, enabled) => {
   vi.stubEnv(SYNARA_DESKTOP_BUNDLE_ID_ENV, bundleId);
   vi.resetModules();
@@ -51,8 +51,8 @@ const proSource = (pro: boolean): ProEntitlementSource => ({
 it.each([
   [SYNARA_PRODUCTION_BUNDLE_ID, false],
   [SYNARA_PRODUCTION_BUNDLE_ID, true],
-  [SYNARA_BETA_BUNDLE_ID, false],
-  [SYNARA_BETA_BUNDLE_ID, true],
+  [SYNARA_REMOTE_BUNDLE_ID, false],
+  [SYNARA_REMOTE_BUNDLE_ID, true],
 ] as const)(
   "ships Canvas on every flavor and adds canvas context to a linked chat only with Synara Pro (%s, pro %s)",
   async (bundleId, pro) => {

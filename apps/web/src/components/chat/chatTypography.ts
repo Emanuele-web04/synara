@@ -58,6 +58,12 @@ export const USER_INPUT_EXCHANGE_BUBBLE_CLASS_NAME = [
   "w-max max-w-[85%] min-w-0",
 ].join(" ");
 
+/** The chat bubble's padding and (transparent) border: SynMate's bubbles wear the same. */
+export const CHAT_BUBBLE_CHROME_CLASS_NAME = [
+  USER_MESSAGE_BUBBLE_SHELL_CHROME_CLASS_NAME,
+  USER_MESSAGE_BUBBLE_PLAIN_BORDER_CLASS_NAME,
+].join(" ");
+
 export function userMessageBubbleBorderClassName(isTemporaryThread: boolean): string {
   return isTemporaryThread
     ? USER_MESSAGE_BUBBLE_TEMPORARY_BORDER_CLASS_NAME

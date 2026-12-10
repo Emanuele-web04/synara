@@ -9,7 +9,7 @@ import { sameAppSnapShortcut } from "@synara/shared/appSnapShortcut";
 import { useState } from "react";
 
 import { type AppSettings, isGitTextGenerationSettingsDirty } from "~/appSettings";
-import { GROUPS_ON } from "~/betaFeatures";
+import { CHAT_RECAPS_ON, GROUPS_ON } from "~/betaFeatures";
 import { isProviderInstallSettingsDirty } from "~/components/settings/providers/providerInstallSettings";
 import {
   DEFAULT_DIFF_RENDER_MODE,
@@ -21,7 +21,6 @@ import { getNavigatorPlatform, isMacPlatform } from "~/lib/utils";
 import { ensureNativeApi, readNativeApi } from "~/nativeApi";
 import { sameProviderOrder } from "~/providerOrdering";
 import { useCustomTitleBarPreference } from "./useCustomTitleBarPreference";
-import { useDefaultDesktopAppIcon } from "./useDefaultDesktopAppIcon";
 import { useLocalStorage } from "./useLocalStorage";
 import { useTheme } from "./useTheme";
 
@@ -39,7 +38,6 @@ export function useSettingsRestoreDefaults({
   const { t } = useTranslation();
   const { isDefaultThemePack, resetAllThemes, theme, setTheme, systemUiFont } = useTheme();
   const customTitleBar = useCustomTitleBarPreference({ settings, defaults, updateSettings });
-  const defaultDesktopAppIcon = useDefaultDesktopAppIcon();
   const shouldShowFontSmoothing = isMacPlatform(getNavigatorPlatform());
   const [defaultDiffRenderMode, setDefaultDiffRenderMode] = useLocalStorage(
     DIFF_RENDER_MODE_STORAGE_KEY,
@@ -108,7 +106,7 @@ export function useSettingsRestoreDefaults({
       : []),
     ...(settings.uiDensity !== defaults.uiDensity ? ["settings:changed_uiDensity"] : []),
     ...(settings.chatWidth !== defaults.chatWidth ? ["settings:chatWidth"] : []),
-    ...(settings.desktopAppIcon !== defaultDesktopAppIcon ? ["settings:appIcon"] : []),
+    ...(settings.desktopAppIcon !== defaults.desktopAppIcon ? ["settings:appIcon"] : []),
     ...(customTitleBar.preferenceDirty ? ["settings:customTitleBar"] : []),
     ...(customTitleBar.roundedCornersDirty ? ["settings:roundedWindowCorners"] : []),
     ...(settings.chatFontSizePx !== defaults.chatFontSizePx
@@ -209,6 +207,9 @@ export function useSettingsRestoreDefaults({
       : []),
     ...(settings.githubInboxIncludeUpstreams !== defaults.githubInboxIncludeUpstreams
       ? ["settings:includeForkUpstreams"]
+      : []),
+    ...(CHAT_RECAPS_ON && settings.inboxChatRecapsEnabled !== defaults.inboxChatRecapsEnabled
+      ? ["settings:inboxChatRecaps"]
       : []),
     ...(settings.confirmThreadDelete !== defaults.confirmThreadDelete
       ? ["settings:changed_deleteConfirmation"]

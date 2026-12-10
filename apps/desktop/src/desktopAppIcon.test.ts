@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import {
   desktopAppIconResourceName,
+  isDesktopAppIcon,
+  isSelectableDesktopAppIcon,
   readDesktopAppIconPreference,
   usesMacBundleAppIcon,
   writeDesktopAppIconPreference,
@@ -26,50 +28,41 @@ function temporaryIconPath(): string {
 }
 
 describe("desktop app icons", () => {
-  it("uses a PNG for the macOS default icon in light and dark mode", () => {
+  it("accepts only supported preferences", () => {
+    expect(isDesktopAppIcon("default")).toBe(true);
+    expect(isDesktopAppIcon("icon")).toBe(true);
+    expect(isDesktopAppIcon("dark")).toBe(true);
+    expect(isDesktopAppIcon("unknown")).toBe(false);
+  });
+
+  it("still decodes the retired Beta icon but never offers it", () => {
+    expect(isDesktopAppIcon("beta")).toBe(true);
+    expect(isSelectableDesktopAppIcon("beta")).toBe(false);
+    for (const icon of ["default", "icon", "dark"]) {
+      expect(isSelectableDesktopAppIcon(icon)).toBe(true);
+    }
+    expect(isSelectableDesktopAppIcon("unknown")).toBe(false);
+  });
+
+  it("selects the alternate native asset on every desktop platform", () => {
+    expect(
+      desktopAppIconResourceName({ icon: "icon", platform: "darwin", isDarkAppearance: false }),
+    ).toBe("app-icon-macos.png");
+    expect(
+      desktopAppIconResourceName({ icon: "icon", platform: "win32", isDarkAppearance: false }),
+    ).toBe("app-icon-windows.ico");
+    expect(
+      desktopAppIconResourceName({ icon: "icon", platform: "linux", isDarkAppearance: false }),
+    ).toBe("app-icon-linux.png");
+  });
+
+  it("always uses the white PNG for the macOS Light (default) icon", () => {
     expect(
       desktopAppIconResourceName({ icon: "default", platform: "darwin", isDarkAppearance: false }),
     ).toBe("dock-icon.png");
     expect(
       desktopAppIconResourceName({ icon: "default", platform: "darwin", isDarkAppearance: true }),
-    ).toBe("dock-icon-dark.png");
-  });
-
-  it("keeps Beta's explicit default choice distinct from its blue bundle artwork", () => {
-    for (const isDarkAppearance of [false, true]) {
-      expect(
-        desktopAppIconResourceName({
-          icon: "default",
-          platform: "darwin",
-          isDarkAppearance,
-          isBetaFlavor: true,
-        }),
-      ).toBe("dock-icon.png");
-    }
-    expect(
-      desktopAppIconResourceName({
-        icon: "default",
-        platform: "linux",
-        isDarkAppearance: false,
-        isBetaFlavor: true,
-      }),
-    ).toBe("app-icon-default-linux.png");
-    expect(
-      desktopAppIconResourceName({
-        icon: "default",
-        platform: "win32",
-        isDarkAppearance: false,
-        isBetaFlavor: true,
-      }),
-    ).toBe("app-icon-default-windows.ico");
-    expect(
-      usesMacBundleAppIcon({
-        icon: "default",
-        platform: "darwin",
-        usesLegacyDockIcon: false,
-        isBetaFlavor: true,
-      }),
-    ).toBe(false);
+    ).toBe("dock-icon.png");
   });
 
   it("always uses the dark artwork when the dark preference is selected", () => {
@@ -96,21 +89,26 @@ describe("desktop app icons", () => {
     ).toBe("icon.ico");
   });
 
-  it("leaves the Liquid Glass bundle icon alone for the macOS default preference", () => {
+  it("leaves the Liquid Glass bundle icon alone for the Stable macOS dark preference", () => {
+    expect(
+      usesMacBundleAppIcon({
+        icon: "dark",
+        platform: "darwin",
+        usesLegacyDockIcon: false,
+      }),
+    ).toBe(true);
+    expect(
+      usesMacBundleAppIcon({
+        icon: "dark",
+        platform: "darwin",
+        usesLegacyDockIcon: true,
+      }),
+    ).toBe(false);
     expect(
       usesMacBundleAppIcon({
         icon: "default",
         platform: "darwin",
         usesLegacyDockIcon: false,
-        isBetaFlavor: false,
-      }),
-    ).toBe(true);
-    expect(
-      usesMacBundleAppIcon({
-        icon: "default",
-        platform: "darwin",
-        usesLegacyDockIcon: true,
-        isBetaFlavor: false,
       }),
     ).toBe(false);
     expect(
@@ -118,15 +116,6 @@ describe("desktop app icons", () => {
         icon: "icon",
         platform: "darwin",
         usesLegacyDockIcon: false,
-        isBetaFlavor: false,
-      }),
-    ).toBe(false);
-    expect(
-      usesMacBundleAppIcon({
-        icon: "dark",
-        platform: "darwin",
-        usesLegacyDockIcon: false,
-        isBetaFlavor: false,
       }),
     ).toBe(false);
     expect(
@@ -134,7 +123,6 @@ describe("desktop app icons", () => {
         icon: "default",
         platform: "linux",
         usesLegacyDockIcon: false,
-        isBetaFlavor: false,
       }),
     ).toBe(false);
     expect(
@@ -142,50 +130,6 @@ describe("desktop app icons", () => {
         icon: "default",
         platform: "win32",
         usesLegacyDockIcon: false,
-        isBetaFlavor: false,
-      }),
-    ).toBe(false);
-  });
-
-  it("leaves the beta bundle icon alone only on the beta flavor", () => {
-    expect(
-      usesMacBundleAppIcon({
-        icon: "beta",
-        platform: "darwin",
-        usesLegacyDockIcon: false,
-        isBetaFlavor: true,
-      }),
-    ).toBe(true);
-    expect(
-      usesMacBundleAppIcon({
-        icon: "beta",
-        platform: "darwin",
-        usesLegacyDockIcon: false,
-        isBetaFlavor: false,
-      }),
-    ).toBe(false);
-    expect(
-      usesMacBundleAppIcon({
-        icon: "beta",
-        platform: "darwin",
-        usesLegacyDockIcon: true,
-        isBetaFlavor: true,
-      }),
-    ).toBe(false);
-    expect(
-      usesMacBundleAppIcon({
-        icon: "beta",
-        platform: "linux",
-        usesLegacyDockIcon: false,
-        isBetaFlavor: true,
-      }),
-    ).toBe(false);
-    expect(
-      usesMacBundleAppIcon({
-        icon: "beta",
-        platform: "win32",
-        usesLegacyDockIcon: false,
-        isBetaFlavor: true,
       }),
     ).toBe(false);
   });
@@ -218,6 +162,13 @@ describe("desktop app icon preference persistence", () => {
     },
   );
 
+  it("round-trips a written selection", () => {
+    const filePath = temporaryIconPath();
+    writeDesktopAppIconPreference(filePath, "dark");
+
+    expect(readDesktopAppIconPreference(filePath)).toBe("dark");
+  });
+
   it("keeps a supported selection and its stored bytes despite a different fallback", () => {
     const filePath = temporaryIconPath();
     FS.writeFileSync(filePath, " icon\n", "utf8");
@@ -226,12 +177,16 @@ describe("desktop app icon preference persistence", () => {
     expect(FS.readFileSync(filePath, "utf8")).toBe(" icon\n");
   });
 
-  it("keeps an inactive preference on disk for a flavor that can use it later", () => {
-    const filePath = temporaryIconPath();
-    writeDesktopAppIconPreference(filePath, "dark");
+  it.each([undefined, "dark"] as const)(
+    "reads a retired Beta choice as the %s fallback and leaves the file untouched",
+    (fallbackIcon) => {
+      const filePath = temporaryIconPath();
+      FS.writeFileSync(filePath, "beta\n", "utf8");
 
-    expect(readDesktopAppIconPreference(filePath, { inactiveIcons: ["dark"] })).toBe("default");
-    expect(FS.readFileSync(filePath, "utf8")).toBe("dark");
-    expect(readDesktopAppIconPreference(filePath)).toBe("dark");
-  });
+      expect(
+        readDesktopAppIconPreference(filePath, fallbackIcon ? { fallbackIcon } : undefined),
+      ).toBe(fallbackIcon ?? "default");
+      expect(FS.readFileSync(filePath, "utf8")).toBe("beta\n");
+    },
+  );
 });

@@ -2264,16 +2264,29 @@ export const checkAntigravityProviderStatus = (
         message: "Antigravity CLI is installed, authenticated, and returned available models.",
       } satisfies ServerProviderStatus;
     }
+    // `agy models` prints a plain "Please sign in" error when logged out: read it as a
+    // definitive unauthenticated answer instead of unknown, so the composer fallback and
+    // the send path do not treat a signed-out provider as usable.
+    const probeOutput =
+      Result.isSuccess(models) && Option.isSome(models.success)
+        ? `${models.success.value.stdout}
+${models.success.value.stderr}`
+        : "";
+    const signedOut = /please sign in|not signed in|unauthorized|authentication required/i.test(
+      probeOutput,
+    );
     return {
       provider: ANTIGRAVITY_PROVIDER,
       instanceId: ANTIGRAVITY_PROVIDER,
       driver: ANTIGRAVITY_PROVIDER,
       status: "warning",
-      available: true,
-      authStatus: "unknown",
+      available: !signedOut,
+      authStatus: signedOut ? "unauthenticated" : "unknown",
       version: parsedVersion,
       checkedAt,
-      message: "Antigravity CLI is installed, but Synara could not verify login by listing models.",
+      message: signedOut
+        ? "Antigravity CLI is installed but not signed in. Sign in to use it."
+        : "Antigravity CLI is installed, but Synara could not verify login by listing models.",
     } satisfies ServerProviderStatus;
   });
 

@@ -33,9 +33,9 @@ function temporaryDirectory(): string {
 }
 
 function desktopEntry(iconLine: string): string {
-  // Mirrors the installed Beta entry: the icon belongs to the desktop entry group, while the
+  // Mirrors the installed Remote entry: the icon belongs to the desktop entry group, while the
   // trailing Uninstall action carries the trash icon.
-  return `[Desktop Entry]\nType=Application\nName=Synara Beta\n${iconLine}\n[Desktop Action Uninstall]\nName=Move to Trash\nIcon=user-trash\n`;
+  return `[Desktop Entry]\nType=Application\nName=Synara Remote\n${iconLine}\n[Desktop Action Uninstall]\nName=Move to Trash\nIcon=user-trash\n`;
 }
 
 function writeDesktopEntry(directory: string, fileName: string, contents: string): void {
@@ -46,10 +46,10 @@ function writeDesktopEntry(directory: string, fileName: string, contents: string
 
 describe("desktopEntryIconName", () => {
   it("reads the icon name of the desktop entry group only", () => {
-    expect(desktopEntryIconName(desktopEntry("Icon=synara-beta"))).toBe("synara-beta");
-    expect(desktopEntryIconName(desktopEntry("Icon= synara-beta "))).toBe("synara-beta");
-    expect(desktopEntryIconName(desktopEntry("Icon=synara-beta").replace(/\n/g, "\r\n"))).toBe(
-      "synara-beta",
+    expect(desktopEntryIconName(desktopEntry("Icon=synara-remote"))).toBe("synara-remote");
+    expect(desktopEntryIconName(desktopEntry("Icon= synara-remote "))).toBe("synara-remote");
+    expect(desktopEntryIconName(desktopEntry("Icon=synara-remote").replace(/\n/g, "\r\n"))).toBe(
+      "synara-remote",
     );
   });
 
@@ -58,7 +58,7 @@ describe("desktopEntryIconName", () => {
     expect(desktopEntryIconName(desktopEntry("Icon=/home/gabriel/.icons/synara.png"))).toBeNull();
     expect(desktopEntryIconName(desktopEntry("Icon=./synara.png"))).toBeNull();
     expect(desktopEntryIconName(desktopEntry("Icon=icons/synara"))).toBeNull();
-    expect(desktopEntryIconName(desktopEntry("Name=Synara Beta"))).toBeNull();
+    expect(desktopEntryIconName(desktopEntry("Name=Synara Remote"))).toBeNull();
   });
 });
 
@@ -66,8 +66,8 @@ describe("resolveLinuxDesktopIconName", () => {
   it("prefers the data home over the data dirs", () => {
     const dataHome = temporaryDirectory();
     const dataDir = temporaryDirectory();
-    const betaFile = "synara-beta.desktop";
-    writeDesktopEntry(dataDir, betaFile, desktopEntry("Icon=synara-beta"));
+    const remoteFile = "synara-remote.desktop";
+    writeDesktopEntry(dataDir, remoteFile, desktopEntry("Icon=synara-remote"));
     const env = { XDG_DATA_HOME: dataHome, XDG_DATA_DIRS: `/nonexistent:${dataDir}` };
     const homeDir = temporaryDirectory();
 
@@ -75,16 +75,16 @@ describe("resolveLinuxDesktopIconName", () => {
       resolveLinuxDesktopIconName({
         env,
         homeDir,
-        flavor: "beta",
+        flavor: "remote",
       }),
-    ).toBe("synara-beta");
+    ).toBe("synara-remote");
 
-    writeDesktopEntry(dataHome, betaFile, desktopEntry("Icon=synara-beta-custom"));
+    writeDesktopEntry(dataHome, remoteFile, desktopEntry("Icon=synara-remote-custom"));
     expect(
       resolveLinuxDesktopIconName({
         env,
         homeDir,
-        flavor: "beta",
+        flavor: "remote",
       }),
     ).toBeNull();
   });
@@ -112,7 +112,7 @@ describe("resolveLinuxDesktopIconName", () => {
     const homeDir = temporaryDirectory();
     const flavors = [
       ["production", "synara"],
-      ["beta", "synara-beta"],
+      ["remote", "synara-remote"],
       ["canary", "synara-canary"],
       ["cua", "synara-cua"],
     ] as const;
@@ -138,7 +138,7 @@ describe("resolveLinuxDesktopIconName", () => {
         ),
       ).toBe(flavor);
     }
-    for (const sharedIcon of ["synara", "synara-beta", "firefox"]) {
+    for (const sharedIcon of ["synara", "synara-remote", "firefox"]) {
       writeDesktopEntry(dataHome, "synara-canary.desktop", desktopEntry(`Icon=${sharedIcon}`));
       expect(resolveLinuxDesktopIconName({ env, homeDir, flavor: "canary" })).toBeNull();
     }
@@ -177,14 +177,14 @@ describe("linuxDataHome", () => {
 });
 
 describe("persistLinuxAppIcon", () => {
-  const iconPathFor = (dataHome: string, size: number, iconName = "synara-beta") =>
+  const iconPathFor = (dataHome: string, size: number, iconName = "synara-remote") =>
     Path.join(dataHome, "icons", "hicolor", `${size}x${size}`, "apps", `${iconName}.png`);
 
   it("writes every declared size under the entry's own icon name", () => {
     const dataHome = temporaryDirectory();
     const changed = persistLinuxAppIcon({
       dataHome,
-      iconName: "synara-beta",
+      iconName: "synara-remote",
       renderPng: (size) => Buffer.from(`png-${size}`),
     });
 
@@ -192,20 +192,20 @@ describe("persistLinuxAppIcon", () => {
     for (const size of LINUX_APP_ICON_SIZES) {
       expect(FS.readFileSync(iconPathFor(dataHome, size), "utf8")).toBe(`png-${size}`);
     }
-    expect(FS.readdirSync(Path.dirname(iconPathFor(dataHome, 256)))).toEqual(["synara-beta.png"]);
+    expect(FS.readdirSync(Path.dirname(iconPathFor(dataHome, 256)))).toEqual(["synara-remote.png"]);
   });
 
   it("leaves unchanged artwork alone so icon caches are not invalidated", () => {
     const dataHome = temporaryDirectory();
     const renderPng = (size: number) => Buffer.from(`png-${size}`);
 
-    expect(persistLinuxAppIcon({ dataHome, iconName: "synara-beta", renderPng })).toBe(true);
-    expect(persistLinuxAppIcon({ dataHome, iconName: "synara-beta", renderPng })).toBe(false);
+    expect(persistLinuxAppIcon({ dataHome, iconName: "synara-remote", renderPng })).toBe(true);
+    expect(persistLinuxAppIcon({ dataHome, iconName: "synara-remote", renderPng })).toBe(false);
 
     expect(
       persistLinuxAppIcon({
         dataHome,
-        iconName: "synara-beta",
+        iconName: "synara-remote",
         renderPng: (size) => Buffer.from(`next-${size}`),
       }),
     ).toBe(true);
@@ -291,14 +291,12 @@ describe("syncLinuxAppImageDesktopEntry", () => {
     const launch = launchedAppImage();
     const flavors = [
       ["production", "synara", "Synara"],
-      ["beta", "synara-beta", "Synara Beta"],
       ["remote", "synara-remote", "Synara Remote"],
     ] as const;
     for (const [flavor] of flavors) {
       expect(syncLinuxAppImageDesktopEntry({ ...launch, flavor }).status).toBe("written");
     }
     expect(FS.readdirSync(Path.join(launch.dataHome, "applications")).toSorted()).toEqual([
-      "synara-beta.desktop",
       "synara-remote.desktop",
       "synara.desktop",
     ]);
@@ -348,7 +346,7 @@ describe("syncLinuxAppImageDesktopEntry", () => {
     writeDesktopEntry(integrated.dataHome, "gearlever_synara_8f3a1c.desktop", integratorEntry);
     writeDesktopEntry(
       integrated.dataHome,
-      "beta.desktop",
+      "synara-beta.desktop",
       desktopEntry("StartupWMClass=synara-beta"),
     );
 
@@ -357,8 +355,8 @@ describe("syncLinuxAppImageDesktopEntry", () => {
       path: entryPath(integrated.dataHome, "synara"),
     });
     expect(FS.readdirSync(Path.join(integrated.dataHome, "applications")).toSorted()).toEqual([
-      "beta.desktop",
       "gearlever_synara_8f3a1c.desktop",
+      "synara-beta.desktop",
     ]);
     expect(syncLinuxAppImageDesktopEntry({ ...integrated, flavor: "production" })).toEqual({
       status: "skipped",
@@ -366,8 +364,8 @@ describe("syncLinuxAppImageDesktopEntry", () => {
     });
 
     const system = launchedAppImage();
-    writeDesktopEntry(system.dataDir, "synara-beta.desktop", desktopEntry("Icon=synara-beta"));
-    expect(syncLinuxAppImageDesktopEntry({ ...system, flavor: "beta" })).toEqual({
+    writeDesktopEntry(system.dataDir, "synara-remote.desktop", desktopEntry("Icon=synara-remote"));
+    expect(syncLinuxAppImageDesktopEntry({ ...system, flavor: "remote" })).toEqual({
       status: "skipped",
       reason: "foreign-entry",
     });
@@ -378,16 +376,16 @@ describe("syncLinuxAppImageDesktopEntry", () => {
 
   it("honors the AppImageKit desktop-integration opt-out", () => {
     const launch = launchedAppImage();
-    syncLinuxAppImageDesktopEntry({ ...launch, flavor: "beta" });
+    syncLinuxAppImageDesktopEntry({ ...launch, flavor: "remote" });
     const optOut = Path.join(launch.dataHome, "appimagekit", "no_desktopintegration");
     FS.mkdirSync(Path.dirname(optOut), { recursive: true });
     FS.writeFileSync(optOut, "");
 
-    expect(syncLinuxAppImageDesktopEntry({ ...launch, flavor: "beta" })).toEqual({
+    expect(syncLinuxAppImageDesktopEntry({ ...launch, flavor: "remote" })).toEqual({
       status: "removed",
-      path: entryPath(launch.dataHome, "synara-beta"),
+      path: entryPath(launch.dataHome, "synara-remote"),
     });
-    expect(syncLinuxAppImageDesktopEntry({ ...launch, flavor: "beta" })).toEqual({
+    expect(syncLinuxAppImageDesktopEntry({ ...launch, flavor: "remote" })).toEqual({
       status: "skipped",
       reason: "opted-out",
     });

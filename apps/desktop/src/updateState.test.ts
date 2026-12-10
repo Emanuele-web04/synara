@@ -192,25 +192,18 @@ describe("isUpdateVersionNewer", () => {
 });
 
 describe("isUpdateVersionAllowedForFlavor", () => {
-  it.each(["beta", "remote"] as const)(
-    "lets %s installs accept only their own releases",
-    (flavor) => {
-      expect(isUpdateVersionAllowedForFlavor(`0.8.4-${flavor}.2`, flavor)).toBe(true);
-      expect(isUpdateVersionAllowedForFlavor(`0.8.4-${flavor}`, flavor)).toBe(true);
-      expect(
-        isUpdateVersionAllowedForFlavor(
-          `0.8.4-${flavor === "remote" ? "beta" : "remote"}.1`,
-          flavor,
-        ),
-      ).toBe(false);
-      // The GitHub feed falls back to latest-mac.yml when beta-mac.yml is
-      // absent; a stable build must never be offered to a beta install.
-      expect(isUpdateVersionAllowedForFlavor("0.8.4", flavor)).toBe(false);
-      expect(isUpdateVersionAllowedForFlavor("0.9.0", flavor)).toBe(false);
-      expect(isUpdateVersionAllowedForFlavor("0.8.4-alpha.1", flavor)).toBe(false);
-      expect(isUpdateVersionAllowedForFlavor("0.8.4-betamax.1", flavor)).toBe(false);
-    },
-  );
+  it("lets Remote installs accept only their own releases", () => {
+    expect(isUpdateVersionAllowedForFlavor("0.8.4-remote.2", "remote")).toBe(true);
+    expect(isUpdateVersionAllowedForFlavor("0.8.4-remote", "remote")).toBe(true);
+    // Retired Beta tags are never offered to Remote.
+    expect(isUpdateVersionAllowedForFlavor("0.8.4-beta.1", "remote")).toBe(false);
+    // The GitHub feed falls back to latest-mac.yml when remote-mac.yml is
+    // absent; a stable build must never be offered to a Remote install.
+    expect(isUpdateVersionAllowedForFlavor("0.8.4", "remote")).toBe(false);
+    expect(isUpdateVersionAllowedForFlavor("0.9.0", "remote")).toBe(false);
+    expect(isUpdateVersionAllowedForFlavor("0.8.4-alpha.1", "remote")).toBe(false);
+    expect(isUpdateVersionAllowedForFlavor("0.8.4-remotex.1", "remote")).toBe(false);
+  });
 
   it("lets production installs accept only stable releases", () => {
     expect(isUpdateVersionAllowedForFlavor("0.8.4", "production")).toBe(true);
@@ -227,7 +220,6 @@ describe("isUpdateVersionAllowedForFlavor", () => {
   it.each(["nightly-build", "0.8.4-remote..1", "0.8.4-remote."])(
     "fails closed on malformed version %s for packaged release lanes",
     (version) => {
-      expect(isUpdateVersionAllowedForFlavor(version, "beta")).toBe(false);
       expect(isUpdateVersionAllowedForFlavor(version, "remote")).toBe(false);
       expect(isUpdateVersionAllowedForFlavor(version, "production")).toBe(false);
       // Canary keeps the pre-existing "differs means newer" passthrough.
@@ -496,8 +488,8 @@ describe("available update admission", () => {
     expect(
       shouldAcceptAvailableUpdate({
         ...candidate({ files: [{ url: arm64AppImage }] }),
-        version: "1.5.2-beta.1",
-        flavor: "beta",
+        version: "1.5.2-remote.1",
+        flavor: "remote",
       }),
     ).toBe(true);
   });

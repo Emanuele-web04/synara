@@ -340,6 +340,7 @@ export type ApiConfigBase = {
    * viewer header is ignored entirely.
    */
   profileProxySecret?: string;
+  accountActivityHmacKey?: string;
 };
 
 /**
@@ -550,6 +551,9 @@ export function loadApiConfig(env: Env): ApiConfig {
   const port = env.PORT ? Number.parseInt(env.PORT, 10) : 8788;
   const trustedProxyHops = resolveTrustedProxyHops(env.TRUSTED_PROXY_HOPS);
   const profileProxySecret = env.PROFILE_PROXY_SECRET?.trim() || undefined;
+  const accountActivityHmacKey = env.ACCOUNT_ACTIVITY_HMAC_KEY?.trim() || undefined;
+  if (accountActivityHmacKey && !/^[0-9a-f]{64}$/i.test(accountActivityHmacKey))
+    throw new ApiConfigError("ACCOUNT_ACTIVITY_HMAC_KEY must be a 32-byte hexadecimal key");
   const avatarStorage = loadAvatarStorageConfig(env);
   const polarBilling = loadPolarBillingConfig(env);
   const remoteBilling = env.POLAR_REMOTE_ACCESS_ENFORCED;
@@ -600,6 +604,7 @@ export function loadApiConfig(env: Env): ApiConfig {
       port,
       trustedProxyHops,
       ...(profileProxySecret ? { profileProxySecret } : {}),
+      ...(accountActivityHmacKey ? { accountActivityHmacKey } : {}),
       ...(avatarStorage ? { avatarStorage } : {}),
       ...(polarBilling ? { polarBilling } : {}),
       ...(apns ? { apns } : {}),
@@ -632,6 +637,7 @@ export function loadApiConfig(env: Env): ApiConfig {
     port,
     trustedProxyHops,
     ...(profileProxySecret ? { profileProxySecret } : {}),
+    ...(accountActivityHmacKey ? { accountActivityHmacKey } : {}),
     ...(avatarStorage ? { avatarStorage } : {}),
     ...(polarBilling ? { polarBilling } : {}),
     ...(apns ? { apns } : {}),

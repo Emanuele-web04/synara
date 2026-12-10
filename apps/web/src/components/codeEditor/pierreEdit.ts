@@ -1,6 +1,6 @@
 // FILE: pierreEdit.ts
-// Purpose: The Pierre editing engine's lazy loader and history adapter. Stable
-//          edits with Pierre; Beta uses the native engine (betaFeatures.ts).
+// Purpose: The Pierre editing engine's lazy loader and history adapter. Pierre
+//          is the gated alternative; the native engine is the default (betaFeatures.ts).
 // Layer: Web editor runtime (Pierre engine)
 // Exports: PierreEditor, loadPierreEdit, resetPierreEditLoad,
 //          createCodeEditHistoryControls, readCodeEditHistoryState

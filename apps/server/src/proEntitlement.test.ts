@@ -185,6 +185,38 @@ describe("createProEntitlementMonitor", () => {
     expect(saved).toMatchObject({ ...ALICE, access: "granted", checkedAt: NOW });
   });
 
+  it("lets a reader wait for a billing read in flight without starting one", async () => {
+    let reads = 0;
+    let holdNext = false;
+    let answer: ((read: ProBillingRead) => void) | undefined;
+    const { monitor } = await monitorFor({
+      stateDir: await tempDir(),
+      read: () => {
+        reads += 1;
+        if (!holdNext) {
+          return Promise.resolve({ kind: "status", identity: ALICE, status: status() });
+        }
+        return new Promise<ProBillingRead>((resolve) => {
+          answer = resolve;
+        });
+      },
+    });
+    const before = reads;
+    await monitor.settled?.();
+    expect(reads).toBe(before);
+    holdNext = true;
+    void monitor.refresh();
+    let settled = false;
+    const waiting = monitor.settled?.().then(() => {
+      settled = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(settled).toBe(false);
+    answer?.({ kind: "status", identity: ALICE, status: status({ access: "none" }) });
+    await waiting;
+    expect(monitor.current()).toMatchObject({ pro: false });
+  });
+
   it("locks without a subscription, when signed out, and on a refusal from the service", async () => {
     const none = await monitorFor({
       stateDir: await tempDir(),
