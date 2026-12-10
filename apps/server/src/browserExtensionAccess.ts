@@ -2,7 +2,7 @@
  * browserExtensionAccess - the one server-side answer to "may this host drive the
  * person's own browser?".
  *
- * Synara Browser ships in Stable and Beta and is part of Synara Pro. The gate lives
+ * Synara Browser ships in the supported desktop flavors and is part of Synara Pro. The gate lives
  * here, on the host, and every extension tool reads it on each `tools/list` and
  * `tools/call` — never in the extension, which cannot be trusted to police a
  * commercial boundary and must keep working for a paid account after an update.

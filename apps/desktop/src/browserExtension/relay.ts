@@ -11,6 +11,8 @@ import * as Path from "node:path";
 
 import { WebSocketServer, type WebSocket } from "ws";
 
+import type { SynaraDesktopFlavor } from "@synara/shared/desktopIdentity";
+
 import { ExtensionConnection, type HandshakeHost, type RelayLog } from "./connection.ts";
 import { ExtensionLink, type LinkEventListener } from "./link.ts";
 import { PairingAuthority } from "./pairing.ts";
@@ -375,9 +377,17 @@ export class BrowserExtensionRelay {
   }
 }
 
-export function defaultRelayPort(flavor: "stable" | "beta" = "stable"): number {
+const FLAVOR_RELAY_PORTS: Readonly<Record<SynaraDesktopFlavor, number>> = {
+  production: DEFAULT_RELAY_PORT,
+  remote: 19_998,
+  canary: 19_997,
+  cua: 19_996,
+  development: 19_995,
+};
+
+export function defaultRelayPort(flavor: SynaraDesktopFlavor = "production"): number {
   const raw = process.env.SYNARA_BROWSER_EXTENSION_PORT?.trim();
   const parsed = raw === undefined ? Number.NaN : Number.parseInt(raw, 10);
   if (Number.isInteger(parsed) && parsed > 0 && parsed < 65_536) return parsed;
-  return flavor === "beta" ? 19_998 : DEFAULT_RELAY_PORT;
+  return FLAVOR_RELAY_PORTS[flavor];
 }
