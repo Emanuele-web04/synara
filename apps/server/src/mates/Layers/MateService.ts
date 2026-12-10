@@ -2192,6 +2192,22 @@ const make = Effect.gen(function* () {
       if (Option.isNone(gitManager) || !shell.worktreePath || !shell.branch) return null;
       const cwd = shell.worktreePath;
       const details = yield* git.statusDetails(cwd);
+      // Any configured remote will do (`upstream`, a fork): the push resolves a non-origin one
+      // itself. `hasOriginRemote` only says whether the primary remote is named origin.
+      const hasRemote =
+        details.hasOriginRemote ||
+        (yield* git
+          .execute({
+            operation: "mates.ship.remotes",
+            cwd,
+            args: ["remote"],
+            allowNonZeroExit: true,
+            timeoutMs: 10_000,
+          })
+          .pipe(
+            Effect.map((result) => result.code === 0 && result.stdout.trim().length > 0),
+            Effect.orElseSucceed(() => false),
+          ));
       const githubReady =
         Option.isSome(githubCli) &&
         (yield* githubCli.value.getViewerLogin({ cwd }).pipe(
@@ -2204,7 +2220,7 @@ const make = Effect.gen(function* () {
         threadBranch: shell.branch,
         isDefaultBranch: details.isDefaultBranch,
         upstreamRef: details.upstreamRef,
-        hasRemote: details.hasOriginRemote,
+        hasRemote,
         hasWorkingTreeChanges: details.hasWorkingTreeChanges,
         aheadCount: details.aheadCount,
         githubReady,

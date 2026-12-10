@@ -187,6 +187,8 @@ function makeWorld() {
       hasWorkingTreeChanges: false,
       aheadCount: 2,
     },
+    /** `git remote` in the task's worktree. */
+    remotes: ["origin"] as string[],
     signedIn: true,
     stackedActions: [] as Array<Record<string, unknown>>,
     detail: null as Record<string, unknown> | null,
@@ -385,6 +387,12 @@ function makeLayer(world: World) {
         readBranchContext: (cwd: string) =>
           Effect.succeed({ isRepo: world.repos.has(cwd), branch: null, upstreamRef: null }),
         statusDetails: () => Effect.sync(() => world.github.status),
+        execute: (input: { readonly args: ReadonlyArray<string> }) =>
+          Effect.sync(() => ({
+            code: 0,
+            stdout: input.args[0] === "remote" ? world.github.remotes.join("\n") : "",
+            stderr: "",
+          })),
       } as unknown as GitCore["Service"]),
     ),
     Layer.provide(
@@ -2851,6 +2859,28 @@ it.effect("never pushes the default branch or a dirty worktree, and tells the ma
     // Tried once per task: a later sweep does not try again.
     world.github.status = { ...world.github.status, hasWorkingTreeChanges: false };
     yield* mates.shipFinishedTasks();
+    assert.lengthOf(world.github.stackedActions, 0);
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("ships through a remote not named origin", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* finishedTask(world);
+    world.github.status = { ...world.github.status, hasOriginRemote: false };
+    world.github.remotes = ["upstream"];
+    yield* (yield* MateService).shipFinishedTasks();
+    assert.lengthOf(world.github.stackedActions, 1);
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("skips a worktree with no remote at all", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* finishedTask(world);
+    world.github.status = { ...world.github.status, hasOriginRemote: false };
+    world.github.remotes = [];
+    yield* (yield* MateService).shipFinishedTasks();
     assert.lengthOf(world.github.stackedActions, 0);
   }).pipe(Effect.provide(makeLayer(world)));
 });
