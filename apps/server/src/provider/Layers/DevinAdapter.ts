@@ -1,4 +1,5 @@
 import { snapshotProviderTurns } from "../snapshotProviderTurns.ts";
+import { makeKeyedLock } from "../keyedLock.ts";
 import { computeUsagePercent, nonNegativeInteger, positiveInteger } from "../tokenUsage.ts";
 import { isVerbatimDevinNativeCommandPrompt } from "../nativeSlashCommand.ts";
 /**
@@ -1122,69 +1123,64 @@ export function scopeDevinToolCallStateForTurn(
   return scopeAcpToolCallStateForTurn(PROVIDER, turnId, toolCall);
 }
 
-function setDevinDiscoveryCacheEntry<Result>(
-  cache: Map<string, { readonly expiresAt: number; readonly result: Result }>,
-  key: string,
-  value: { readonly expiresAt: number; readonly result: Result },
-): void {
-  cache.delete(key);
-  cache.set(key, value);
-  while (cache.size > DEVIN_DISCOVERY_CACHE_MAX_ENTRIES) {
-    const oldestKey = cache.keys().next().value;
-    if (oldestKey === undefined) {
-      break;
-    }
-    cache.delete(oldestKey);
-  }
-}
-
-export function makeCachedDevinModelDiscovery<E, R>(input: {
-  readonly discoveryLock: Semaphore.Semaphore;
-  readonly discover: (
+export function makeCachedDevinModelDiscovery<E, R>(
+  discover: (
     binaryPath: string,
     environment?: Readonly<Record<string, string>>,
-  ) => Effect.Effect<ProviderListModelsResult, E, R>;
-}) {
-  const cache = new Map<
-    string,
-    { readonly expiresAt: number; readonly result: ProviderListModelsResult }
-  >();
-  return (
-    binaryPath: string,
-    options?: {
-      readonly forceReload?: boolean;
-      readonly instanceId?: string;
-      readonly environment?: Readonly<Record<string, string>>;
-    },
-  ) => {
-    const childEnvironment = resolveDevinAcpEnvironment(options?.environment);
-    const resolvedBinaryPath = resolveDevinBinaryPath(binaryPath, { env: childEnvironment });
-    const cacheKey = devinDiscoveryCacheKey({
-      binaryPath: resolvedBinaryPath,
-      ...(options?.instanceId ? { instanceId: options.instanceId } : {}),
-      ...(options?.environment ? { environment: options.environment } : {}),
-    });
-    const cached = cache.get(cacheKey);
-    if (options?.forceReload !== true && cached && cached.expiresAt > Date.now()) {
-      return Effect.succeed({ ...cached.result, cached: true });
-    }
-    return input.discoveryLock.withPermits(1)(
+  ) => Effect.Effect<ProviderListModelsResult, E, R>,
+) {
+  return Effect.gen(function* () {
+    const cache = new Map<
+      string,
+      { readonly expiresAt: number; readonly result: ProviderListModelsResult }
+    >();
+    const discoveryLock = makeKeyedLock<string>();
+    const probeSlots = yield* Semaphore.make(3);
+    return (
+      binaryPath: string | undefined,
+      options?: {
+        readonly instanceId?: string;
+        readonly environment?: Readonly<Record<string, string>>;
+      },
+    ) =>
       Effect.gen(function* () {
-        const cached = cache.get(cacheKey);
-        if (options?.forceReload !== true && cached && cached.expiresAt > Date.now()) {
-          return { ...cached.result, cached: true };
-        }
-        const result = yield* input.discover(resolvedBinaryPath, options?.environment);
-        if (result.error === undefined) {
-          setDevinDiscoveryCacheEntry(cache, cacheKey, {
-            expiresAt: Date.now() + DEVIN_MODEL_DISCOVERY_CACHE_MS,
-            result,
-          });
-        }
-        return result;
-      }),
-    );
-  };
+        const resolvedBinaryPath = resolveDevinBinaryPath(binaryPath, {
+          env: resolveDevinAcpEnvironment(options?.environment),
+        });
+        const key = devinDiscoveryCacheKey({
+          binaryPath: resolvedBinaryPath,
+          ...(options?.instanceId ? { instanceId: options.instanceId } : {}),
+          ...(options?.environment ? { environment: options.environment } : {}),
+        });
+
+        const cached = cache.get(key);
+        if (cached && cached.expiresAt > Date.now()) return { ...cached.result, cached: true };
+
+        return yield* discoveryLock.withLock(
+          key,
+          Effect.gen(function* () {
+            const cached = cache.get(key);
+            if (cached && cached.expiresAt > Date.now()) return { ...cached.result, cached: true };
+
+            const result = yield* probeSlots.withPermits(1)(
+              Effect.suspend(() => discover(resolvedBinaryPath, options?.environment)),
+            );
+            if (result.error === undefined) {
+              cache.delete(key);
+              cache.set(key, {
+                expiresAt: Date.now() + DEVIN_MODEL_DISCOVERY_CACHE_MS,
+                result,
+              });
+              if (cache.size > DEVIN_DISCOVERY_CACHE_MAX_ENTRIES) {
+                const oldestKey = cache.keys().next().value;
+                if (oldestKey !== undefined) cache.delete(oldestKey);
+              }
+            }
+            return result;
+          }),
+        );
+      });
+  });
 }
 
 function isDevinAcpDebugEnabled(): boolean {
@@ -2312,7 +2308,6 @@ export function makeDevinAdapter(
       maxEntries: DEVIN_DISCOVERY_CACHE_MAX_ENTRIES,
       ttlMs: DEVIN_COMMAND_DISCOVERY_CACHE_MS,
     });
-    const modelDiscoveryLock = yield* Semaphore.make(1);
     const commandProbeSlots = yield* Semaphore.make(3);
     const discoverDevinSkills = yield* makeCachedDevinSkillDiscovery();
     const withThreadLock = yield* makeAcpThreadLock();
@@ -2431,10 +2426,7 @@ export function makeDevinAdapter(
         ),
       );
     };
-    const discoverDevinModels = makeCachedDevinModelDiscovery({
-      discoveryLock: modelDiscoveryLock,
-      discover: discoverDevinModelsUncached,
-    });
+    const discoverDevinModels = yield* makeCachedDevinModelDiscovery(discoverDevinModelsUncached);
 
     const offerRuntimeEvent = (
       lifecycleGeneration: string | undefined,
@@ -6150,15 +6142,10 @@ export function makeDevinAdapter(
         devinSettings.environment,
         input.environment,
       );
-      return discoverDevinModels(
-        resolveDevinBinaryPath(input.binaryPath?.trim() || devinSettings.binaryPath, {
-          env: resolveDevinAcpEnvironment(environment),
-        }),
-        {
-          ...(input.instanceId ? { instanceId: input.instanceId } : {}),
-          ...(Object.keys(environment).length > 0 ? { environment } : {}),
-        },
-      );
+      return discoverDevinModels(input.binaryPath?.trim() || devinSettings.binaryPath, {
+        ...(input.instanceId ? { instanceId: input.instanceId } : {}),
+        ...(Object.keys(environment).length > 0 ? { environment } : {}),
+      });
     };
 
     const listSkills: NonNullable<DevinAdapterShape["listSkills"]> = (input) => {

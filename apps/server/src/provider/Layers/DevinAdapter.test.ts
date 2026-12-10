@@ -26,7 +26,6 @@ import {
   Queue,
   Schema,
   Scope,
-  Semaphore,
   ServiceMap,
   Stream,
 } from "effect";
@@ -2232,15 +2231,12 @@ describe("resolveDevinStartModel", () => {
 
     const effectiveModels = await Effect.runPromise(
       Effect.gen(function* () {
-        const discoveryLock = yield* Semaphore.make(1);
-        const discoverModels = makeCachedDevinModelDiscovery({
-          discoveryLock,
-          discover: () =>
-            Effect.sync(() => {
-              discoveryCalls += 1;
-              return { models, source: "devin-cli", cached: false };
-            }),
-        });
+        const discoverModels = yield* makeCachedDevinModelDiscovery(() =>
+          Effect.sync(() => {
+            discoveryCalls += 1;
+            return { models, source: "devin-cli", cached: false };
+          }),
+        );
         const resolve = () =>
           resolveDevinStartModel({
             explicitModel: undefined,
@@ -2258,7 +2254,7 @@ describe("resolveDevinStartModel", () => {
               ),
           });
         return [yield* resolve(), yield* resolve()];
-      }),
+      }).pipe(Effect.scoped),
     );
 
     expect(discoveryCalls).toBe(1);
@@ -2270,19 +2266,16 @@ describe("resolveDevinStartModel", () => {
     let discoveryCalls = 0;
     const results = await Effect.runPromise(
       Effect.gen(function* () {
-        const discoveryLock = yield* Semaphore.make(1);
-        const discoverModels = makeCachedDevinModelDiscovery({
-          discoveryLock,
-          discover: () =>
-            Effect.sync(() => {
-              discoveryCalls += 1;
-              return discoveryCalls === 1
-                ? { models: [], source: "devin.static", cached: false, error: "not ready" }
-                : { models: [], source: "devin-cli", cached: false };
-            }),
-        });
+        const discoverModels = yield* makeCachedDevinModelDiscovery(() =>
+          Effect.sync(() => {
+            discoveryCalls += 1;
+            return discoveryCalls === 1
+              ? { models: [], source: "devin.static", cached: false, error: "not ready" }
+              : { models: [], source: "devin-cli", cached: false };
+          }),
+        );
         return [yield* discoverModels("devin"), yield* discoverModels("devin")];
-      }),
+      }).pipe(Effect.scoped),
     );
 
     expect(discoveryCalls).toBe(2);
@@ -2290,28 +2283,48 @@ describe("resolveDevinStartModel", () => {
     expect(results[1]?.error).toBeUndefined();
   });
 
-  it("coalesces concurrent model discovery through the shared lock", async () => {
+  it("coalesces concurrent model discovery for the same profile", async () => {
     let discoveryCalls = 0;
     const results = await Effect.runPromise(
       Effect.gen(function* () {
-        const discoveryLock = yield* Semaphore.make(1);
-        const discoverModels = makeCachedDevinModelDiscovery({
-          discoveryLock,
-          discover: () =>
-            Effect.gen(function* () {
-              discoveryCalls += 1;
-              yield* Effect.sleep(10);
-              return { models: [], source: "devin-cli", cached: false };
-            }),
-        });
+        const discoverModels = yield* makeCachedDevinModelDiscovery(() =>
+          Effect.gen(function* () {
+            discoveryCalls += 1;
+            yield* Effect.sleep(10);
+            return { models: [], source: "devin-cli", cached: false };
+          }),
+        );
         return yield* Effect.all([discoverModels("devin"), discoverModels("devin")], {
           concurrency: "unbounded",
         });
-      }),
+      }).pipe(Effect.scoped),
     );
 
     expect(discoveryCalls).toBe(1);
     expect(results.map((result) => result.cached)).toEqual([false, true]);
+  });
+
+  it("lists models for a second profile while the first profile is stalled", async () => {
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const firstStarted = yield* Deferred.make<void>();
+        const discoverModels = yield* makeCachedDevinModelDiscovery((_binary, environment) =>
+          environment?.DEVIN_TEST_PROFILE === "first"
+            ? Deferred.succeed(firstStarted, undefined).pipe(Effect.andThen(Effect.never))
+            : Effect.succeed({ models: [], source: "devin-cli", cached: false }),
+        );
+        yield* discoverModels("devin", {
+          instanceId: "first",
+          environment: { DEVIN_TEST_PROFILE: "first" },
+        }).pipe(Effect.forkScoped);
+        yield* Deferred.await(firstStarted);
+        return yield* discoverModels("devin", {
+          instanceId: "second",
+          environment: { DEVIN_TEST_PROFILE: "second" },
+        }).pipe(Effect.timeout("2 seconds"));
+      }).pipe(Effect.scoped),
+    );
+    expect(result).toMatchObject({ source: "devin-cli", cached: false });
   });
 
   it("falls back to the bare selection when discovery finds no matching family", async () => {

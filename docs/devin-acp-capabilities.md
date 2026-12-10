@@ -185,6 +185,12 @@ the session is idle after publishing turn completion.
 | `devin doctor --json`                  | 3000.15.14 | yes              | probe    | Wired into provider health: failing checks degrade the instance to warning; warnings surface as a settings-row message. Probed with `--process-model in-process` so no daemon starts. |
 | `devin update` / `migrate` / `sandbox` | 3000.15.14 | present          | static   | Update/migrate operations exist but are interactive-ish; probe carefully.                                                                                                             |
 
+With Devin 3000.17.16 on Linux, a Synara adapter benchmark made four simultaneous cold
+model queries across three profile keys sharing one test account. The median time for
+the batch dropped from 2.28 seconds to 0.83 seconds across three runs of each version.
+Each query returned 57 model families. The duplicate reused the first query's result,
+and a later cache hit took about one millisecond.
+
 ## Unverified rows — do not build on these without a probe
 
 - Cloud session lifecycle semantics (detach vs cancel vs VM termination).
