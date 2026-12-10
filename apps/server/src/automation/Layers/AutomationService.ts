@@ -60,6 +60,7 @@ import { providerDisabledSettingsMessage } from "../../provider/enabledProviderA
 import { threadHasInFlightTurn } from "../../orchestration/commandInvariants.ts";
 import {
   AutomationRepository,
+  type AutomationWatchGateStateWrite,
   type MarkAutomationRunFailedResult,
 } from "../../persistence/Services/AutomationRepository.ts";
 import { ProjectionTurnRepository } from "../../persistence/Services/ProjectionTurns.ts";
@@ -1725,6 +1726,7 @@ export const AutomationServiceLive = Layer.effect(
         readonly nextRunAt: string | null;
         readonly disable: boolean;
         readonly consumeIteration?: boolean;
+        readonly watchGateState?: AutomationWatchGateStateWrite;
       },
       deferredUntil?: string | null,
       threadIdOverride?: ThreadId | null,
@@ -3585,8 +3587,11 @@ export const AutomationServiceLive = Layer.effect(
     // Run one due definition: enforce the iteration cap, apply misfire policy, skip when a
     // prior heartbeat run is still in flight, then dispatch. The run row is durable before
     // schedule advancement, so dispatch failures still leave auditable history.
-    // A gated heartbeat's tick: check the gate, record what it saw, and say whether the tick
-    // may wake the model. The state is written only while the stored gate is still this one.
+    // A gated heartbeat's tick: check the gate and say whether the tick may wake the model. A
+    // verdict that does not wake is recorded at once (only while the stored gate is still this
+    // one). A wake's state is returned unwritten: the caller commits it in the same transaction
+    // as the run that delivers it, so a crash or failure before that run exists leaves the old
+    // value and the next tick sees the change again.
     const checkWatchGate = (
       definition: AutomationDefinition,
       gate: AutomationWatchGate,
@@ -3607,13 +3612,12 @@ export const AutomationServiceLive = Layer.effect(
             error: observation.error,
           });
         }
-        yield* automationRepository
-          .setWatchGateState({ id: definition.id, gate, state: decision.state })
-          .pipe(Effect.mapError(toServiceError("Failed to record the watch gate check.")));
-        return {
-          wake: decision.wake,
-          definition: { ...definition, watchGateState: decision.state },
-        };
+        if (!decision.wake) {
+          yield* automationRepository
+            .setWatchGateState({ id: definition.id, gate, state: decision.state })
+            .pipe(Effect.mapError(toServiceError("Failed to record the watch gate check.")));
+        }
+        return decision;
       });
 
     const runDueDefinition = (
@@ -3705,6 +3709,7 @@ export const AutomationServiceLive = Layer.effect(
         // only advances the schedule and leaves no run behind. A host without Mates never
         // wakes through a stored gate.
         const watchGate = definition.mode === "heartbeat" ? definition.watchGate : null;
+        let gateWake: AutomationWatchGateStateWrite | null = null;
         if (watchGate && !(yield* hasWatchGateAccess)) {
           yield* advanceScheduledDefinition(definition, nextRunAt, now);
           return Option.none<AutomationRunNowResult>();
@@ -3715,8 +3720,13 @@ export const AutomationServiceLive = Layer.effect(
             yield* advanceScheduledDefinition(definition, nextRunAt, now);
             return Option.none<AutomationRunNowResult>();
           }
-          definition = checked.definition;
+          definition = { ...definition, watchGateState: checked.state };
+          gateWake = { gate: watchGate, state: checked.state };
         }
+        // The changed gate value is committed with the run that delivers it, never with a run
+        // skipped on the spot.
+        const commitGateWake = (skipped = false) =>
+          gateWake && !skipped ? { watchGateState: gateWake } : {};
         const continuationThreadId = automationContinuationThreadId(definition);
         if (continuationThreadId) {
           const runState = yield* heartbeatThreadRunState(continuationThreadId);
@@ -3733,6 +3743,7 @@ export const AutomationServiceLive = Layer.effect(
                 // can see it. It is disabled when that durable run is dispatched
                 // or terminally skipped.
                 disable: false,
+                ...commitGateWake(deferState.expired),
               },
               deferState.expired ? null : deferState.deferredUntil,
               null,
@@ -3762,6 +3773,7 @@ export const AutomationServiceLive = Layer.effect(
               {
                 nextRunAt,
                 disable: false,
+                ...commitGateWake(deferState.expired),
               },
               deferState.expired ? null : deferState.deferredUntil,
               null,
@@ -3792,6 +3804,7 @@ export const AutomationServiceLive = Layer.effect(
               {
                 nextRunAt,
                 disable: false,
+                ...commitGateWake(deferState.expired),
               },
               deferState.expired ? null : deferState.deferredUntil,
             );
@@ -3816,6 +3829,7 @@ export const AutomationServiceLive = Layer.effect(
           {
             nextRunAt,
             disable: definition.schedule.type === "once" && nextRunAt === null,
+            ...commitGateWake(),
           },
         );
         yield* publishDefinition(definition.id);

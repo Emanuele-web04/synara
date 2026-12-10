@@ -1870,6 +1870,12 @@ const makeAutomationRepository = Effect.gen(function* () {
                     updatedAt: input.now,
                   });
             }
+            if (inserted && scheduleAdvance?.watchGateState) {
+              yield* setWatchGateStateRow({
+                id: input.automationId,
+                ...scheduleAdvance.watchGateState,
+              });
+            }
             return inserted ? Option.some(run) : Option.none<AutomationRun>();
           }),
         )

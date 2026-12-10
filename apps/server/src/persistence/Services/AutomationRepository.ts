@@ -69,6 +69,8 @@ export const SetAutomationWatchGateStateInput = Schema.Struct({
   state: Schema.fromJsonString(AutomationWatchGateState),
 });
 export type SetAutomationWatchGateStateInput = typeof SetAutomationWatchGateStateInput.Type;
+/** A watch gate value to commit together with a claimed run (createRunAndIncrementDefinition). */
+export type AutomationWatchGateStateWrite = Omit<SetAutomationWatchGateStateInput, "id">;
 
 export const AttachAutomationDefinitionThreadInput = Schema.Struct({
   id: AutomationId,
@@ -405,6 +407,11 @@ export interface AutomationRepositoryShape {
       readonly disable: boolean;
       readonly expectedDefinitionUpdatedAt: string;
       readonly consumeIteration?: boolean;
+      /**
+       * A changed watch gate value this run delivers. Written in the claim's transaction and
+       * only when the run is newly inserted, so the value is never recorded without its run.
+       */
+      readonly watchGateState?: AutomationWatchGateStateWrite;
     },
   ) => Effect.Effect<Option.Option<AutomationRun>, AutomationRepositoryError>;
   readonly getRunById: (
