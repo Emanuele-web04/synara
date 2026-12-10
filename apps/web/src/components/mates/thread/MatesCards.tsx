@@ -204,7 +204,7 @@ function MateCreatedCard({ draft }: { readonly draft: MateDraft }) {
         </span>
         {mate ? (
           <CapsuleButton kind="normal" small onClick={() => openMate(mate)}>
-            {t("mates:openCreatedMate")}
+            {t("mates:open")}
             <Icon name="arrow-right" size="xs" />
           </CapsuleButton>
         ) : null}

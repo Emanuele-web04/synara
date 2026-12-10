@@ -34,7 +34,7 @@ describe("task card words", () => {
       ["starting", "live", "Starting"],
       ["waiting", "waiting", "Waiting for you"],
       ["queued", "queued", "Queued"],
-      ["idle", "ended", "Finished"],
+      ["idle", "ended", "Done"],
       ["completed", "ended", "Done"],
       ["failed", "ended", "Failed"],
     ];

@@ -1,6 +1,6 @@
 // FILE: ProofCard.tsx
 // Purpose: The merge proof, HoloBot's signature card (thread/ProofCard.tsx + ProofBadge.tsx):
-//          "Merge it?" with the pull request and what changed (PR #12 · +12 −3 · 4 files), the
+//          "Merge PR #12 into main?" with the pull request and what changed (PR #12 · +12 −3 · 4 files), the
 //          proof as a checklist (checks green on the current head, the branch up to date with
 //          its base, no conflicts, the diff's red flags, never trusted away), then its answers:
 //          Merge (primary, only when the server says the proof is ready; the merge is the
@@ -251,10 +251,10 @@ export function ProofCard({
       <ChoiceHead
         title={
           proof.state === "merged"
-            ? t("mates:proof_titleMerged")
+            ? t("mates:proof_merged")
             : proof.state === "closed"
-              ? t("mates:proof_titleClosed")
-              : t("mates:proof_title")
+              ? t("mates:proof_closed")
+              : t("mates:proof_title", { number: proof.prNumber, base: proof.baseBranch })
         }
       >
         <StatusChip
@@ -320,10 +320,10 @@ export function ProofCard({
       ) : proof.state === "merged" ? (
         <p className="choice__chosen">
           <Icon name="check" size="sm" />
-          {t("mates:proof_titleMerged")}
+          {t("mates:proof_merged")}
         </p>
       ) : (
-        <p className="choice__chosen">{t("mates:proof_titleClosed")}</p>
+        <p className="choice__chosen">{t("mates:proof_closed")}</p>
       )}
       <AlertDialog
         open={confirming}

@@ -184,7 +184,7 @@ messages authorize merges, new mates or scope changes.
 ## Merge proof
 
 Off by default (Settings → Mates → **Merge proof**). When on, a task with a pull request shows
-**Merge it?** in its side panel. Merge is enabled only when the required checks are green on the
+**Merge PR #N into base?** in its side panel. Merge is enabled only when the required checks are green on the
 current head, the branch is up to date with its base and the whole diff could be read; **Update branch** brings it up to date
 first. Red flags from the diff (tests removed or skipped, assertions removed, failures ignored,
 CI test steps removed) are always shown. A mate never merges: only your press does, here or on

@@ -97,7 +97,7 @@ describe("the merge question", () => {
         />
       </div>,
     );
-    await expect.element(page.getByText("Merged into main.")).toBeVisible();
+    await expect.element(page.getByText("Merged into main")).toBeVisible();
     await expect.element(page.getByRole("button", { name: "Yes, merge" })).toBeDisabled();
   });
 });
