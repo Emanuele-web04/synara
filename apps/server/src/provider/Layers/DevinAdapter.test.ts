@@ -6789,28 +6789,44 @@ describe("Devin independent model config axes", () => {
     expect(writes).toEqual([["speed", "standard"]]);
   });
 
-  it("rejects values the live session does not advertise", async () => {
-    const runtime = {
-      getConfigOptions: Effect.succeed([
+  it.each([false, true])(
+    "validates all settings before writing when speed is advertised=%s",
+    async (speedAdvertised) => {
+      const configOptions: Acp.SessionConfigOption[] = [
         {
+          id: "thought_level",
+          name: "Effort",
+          type: "select",
+          currentValue: "medium",
+          options: [
+            { value: "medium", name: "Medium" },
+            { value: "high", name: "High" },
+          ],
+        },
+      ];
+      if (speedAdvertised) {
+        configOptions.push({
           id: "speed",
+          name: "Speed",
           type: "select",
           currentValue: "standard",
-          options: [{ value: "standard" }, { value: "ultrafast" }],
-        },
-      ] as never),
-      setConfigOption: () => Effect.succeed({ configOptions: [] }),
-    } as never;
-
-    const exit = await Effect.runPromiseExit(
-      applyDevinModelConfigOptions({
-        runtime,
-        options: { speed: "fast" },
-        operation: "test",
-      }),
-    );
-    expect(Exit.isFailure(exit)).toBe(true);
-  });
+          options: [{ value: "standard", name: "Standard" }],
+        });
+      }
+      const setConfigOption = vi.fn(() => Effect.succeed({ configOptions: [] }));
+      const error = await Effect.runPromise(
+        applyDevinModelConfigOptions({
+          runtime: { getConfigOptions: Effect.succeed(configOptions), setConfigOption },
+          options: { thought_level: "high", speed: "ultrafast" },
+          operation: "test",
+        }).pipe(Effect.flip),
+      );
+      expect(error.issue).toContain(
+        speedAdvertised ? "'ultrafast' for the 'speed'" : "'speed' config option",
+      );
+      expect(setConfigOption).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("Devin fast-context harness policy", () => {

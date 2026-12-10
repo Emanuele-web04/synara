@@ -2059,6 +2059,8 @@ export function applyDevinModelConfigOptions(input: {
           issue: `Devin does not advertise '${value}' for the '${configId}' config option.`,
         });
       }
+    }
+    for (const [configId, value] of desired) {
       yield* input.runtime.setConfigOption(configId, value).pipe(
         Effect.mapError(
           (error) =>

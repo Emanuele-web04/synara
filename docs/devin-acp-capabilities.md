@@ -101,6 +101,14 @@ reconciliation still need verification.
 | `DEVIN_PERMISSION_MODE` env   | 3000.15.14 | **no observed effect** on ACP session mode                                                        | probe    | Do not rely on env for mode control; use the session mode channel.        |
 | `DEVIN_MODEL` env             | 3000.15.14 | honored for new sessions when `--model` is absent                                                 | probe    | Inherited env can seed new sessions; explicit `--model` wins over it.     |
 
+With Devin 3000.17.16, an authenticated fixture session advertised only `medium`, `high`,
+and `max` for `thought_level`, alongside `standard` and `ultrafast` for `speed`. The CLI
+rejected `low` with `-32602`. In a second session, it acknowledged `medium` and `ultrafast`
+while the prompt was still streaming and announced both values through
+`config_option_update`. The active prompt and a following prompt completed. Their ACP
+responses did not identify which settings the inference requests consumed. Synara applies
+these settings before sending a new prompt.
+
 ## Model uid namespaces (verified 2026-12-02)
 
 The live session enum and the CLI discovery catalog (`devin models list`) use
