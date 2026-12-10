@@ -344,6 +344,14 @@ export function useComposerVoiceController(
           if (!isCurrentVoiceRequest()) {
             return false;
           }
+          if (result.fallbackReason) {
+            toastManager.add({
+              type: "warning",
+              title: "Transcribed with ChatGPT",
+              description:
+                "On-device dictation was unavailable, so this recording was uploaded for transcription.",
+            });
+          }
           transcript.push(result.text);
         }
         if (!isCurrentVoiceRequest()) {

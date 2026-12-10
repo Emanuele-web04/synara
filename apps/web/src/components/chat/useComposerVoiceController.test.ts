@@ -238,6 +238,23 @@ describe("useComposerVoiceController", () => {
     expect(options.onTranscriptReady).toHaveBeenCalledWith("First clip. Second clip.");
   });
 
+  it("announces when a recording fell back to cloud transcription", async () => {
+    nativeApi.transcribeVoice.mockResolvedValueOnce({
+      text: "cloud transcript",
+      engine: "cloud",
+      fallbackReason: "on-device-model-missing",
+    });
+
+    await expect(result.submitComposerVoiceRecording()).resolves.toBe(true);
+
+    expect(toast.add).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "warning",
+        title: "Transcribed with ChatGPT",
+      }),
+    );
+  });
+
   it("discards the active recording without stopping or transcribing it", () => {
     result.cancelComposerVoiceRecording();
 
