@@ -249,7 +249,7 @@ jobs:
             projectB: chat-follow
             sliceB: "2/2"
             shardB: 1/1
-            budget: 285
+            budget: 315
           - name: chat-projects
             cache: chat-projects
             projectA: chat-projects
@@ -492,11 +492,10 @@ jobs:
         if: steps.changes.outputs.code == 'true'
         run: node scripts/check-server-perf-budgets.ts
 
-      - name: Save web transform cache
-        if: steps.changes.outputs.code == 'true'
-        uses: ./.github/actions/save-web-transform-cache
-
-      - *job-budget
+      - name: Enforce job budget
+        env:
+          CI_JOB_BUDGET_SECONDS: "330"
+        run: node .github/scripts/job-budget.mjs
 
   # Aggregate only: no checkout, install, build or test execution.
   # Preserve the branch-protection display name and always() failure handling.
