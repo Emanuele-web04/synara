@@ -2403,7 +2403,11 @@ const make = Effect.gen(function* () {
       const detail = yield* pullRequests.value
         .detail({ ...prInput, forceRefresh: true })
         .pipe(Effect.mapError(toServiceError("Could not read the pull request.", "unavailable")));
-      const decision = decideDirectMerge({ cardHeadSha: pr.headSha ?? null, detail });
+      const decision = decideDirectMerge({
+        cardHeadSha: pr.headSha ?? null,
+        cardBaseBranch: pr.baseBranch,
+        detail,
+      });
       if (!decision.merge) return refused(decision.reason);
       const result = yield* pullRequests.value
         .action({ ...prInput, action: "merge", mergeMethod: decision.method })

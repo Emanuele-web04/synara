@@ -189,13 +189,14 @@ describe("decideDirectMerge", () => {
   };
 
   it("merges the head the card asked about, squash first", () => {
-    expect(decideDirectMerge({ cardHeadSha: "abc123", detail })).toEqual({
+    expect(decideDirectMerge({ cardHeadSha: "abc123", cardBaseBranch: "main", detail })).toEqual({
       merge: true,
       method: "squash",
     });
     expect(
       decideDirectMerge({
         cardHeadSha: "abc123",
+        cardBaseBranch: "main",
         detail: {
           ...detail,
           mergeability: "unknown",
@@ -207,12 +208,28 @@ describe("decideDirectMerge", () => {
   });
 
   it("refuses a moved head, a missing head, and pull requests GitHub cannot merge", () => {
-    const reason = (input: Parameters<typeof decideDirectMerge>[0]) => {
-      const decision = decideDirectMerge(input);
+    const reason = (
+      input: Omit<Parameters<typeof decideDirectMerge>[0], "cardBaseBranch"> & {
+        readonly cardBaseBranch?: string;
+      },
+    ) => {
+      const decision = decideDirectMerge({ cardBaseBranch: "main", ...input });
       return decision.merge ? null : decision.reason;
     };
-    expect(reason({ cardHeadSha: "old", detail })).toMatch(/changed since this question/u);
-    expect(reason({ cardHeadSha: null, detail })).toMatch(/changed since this question/u);
+    expect(reason({ cardHeadSha: "old", cardBaseBranch: "main", detail })).toMatch(
+      /changed since this question/u,
+    );
+    expect(reason({ cardHeadSha: null, cardBaseBranch: "main", detail })).toMatch(
+      /changed since this question/u,
+    );
+    // Retargeted after the question, same head: the card asked about merging into main.
+    expect(
+      reason({
+        cardHeadSha: "abc123",
+        cardBaseBranch: "main",
+        detail: { ...detail, baseBranch: "release" },
+      }),
+    ).toBe("The pull request now targets release, not main. Look at it first.");
     expect(reason({ cardHeadSha: "abc123", detail: { ...detail, state: "merged" } })).toBe(
       "It is already merged.",
     );

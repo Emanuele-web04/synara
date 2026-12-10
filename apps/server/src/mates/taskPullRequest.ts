@@ -232,6 +232,8 @@ export type DirectMergeDecision =
  */
 export function decideDirectMerge(input: {
   readonly cardHeadSha: string | null;
+  /** The base the card asked about merging into; a retargeted pull request is asked again. */
+  readonly cardBaseBranch: string;
   readonly detail: Pick<
     PullRequestDetail,
     | "state"
@@ -252,6 +254,12 @@ export function decideDirectMerge(input: {
     return {
       merge: false,
       reason: "The pull request changed since this question. Look at the new commits first.",
+    };
+  }
+  if (detail.baseBranch !== input.cardBaseBranch) {
+    return {
+      merge: false,
+      reason: `The pull request now targets ${detail.baseBranch}, not ${input.cardBaseBranch}. Look at it first.`,
     };
   }
   const mergeState = (detail.mergeStateStatus ?? "").toUpperCase();
