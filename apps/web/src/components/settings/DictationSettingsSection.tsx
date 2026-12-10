@@ -143,7 +143,9 @@ export function DictationSettingsSection({ settings, updateSettings }: AppSettin
     if (downloading && percent !== null) {
       return t("settings:dictationDownloading", { percent });
     }
-    return t("settings:dictationEngineReady", { version: status.version ?? "" });
+    return status.version
+      ? t("settings:dictationEngineReadyVersioned", { version: status.version })
+      : t("settings:dictationEngineReady");
   })();
 
   return (
