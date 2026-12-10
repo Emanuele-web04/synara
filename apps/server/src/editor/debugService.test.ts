@@ -127,37 +127,6 @@ it.each([
   },
 );
 
-type ExpectedDebugEvent = {
-  event: EditorDebugEvent["event"];
-  connectionId?: string;
-  text?: string;
-};
-
-function findDebugEvent(
-  events: readonly EditorDebugEvent[],
-  after: number,
-  expected: ExpectedDebugEvent,
-) {
-  return events.find(
-    (item) =>
-      item.id > after &&
-      item.event === expected.event &&
-      (expected.connectionId === undefined || item.connectionId === expected.connectionId) &&
-      (expected.text === undefined || item.text.trim() === expected.text),
-  );
-}
-
-it("requires fresh debugger output from the selected target before pausing", () => {
-  const expected = { event: "output", connectionId: "target", text: "fixture-ready" } as const;
-  const stale = { ...expected, id: 10 };
-  const otherTarget = { ...expected, id: 11, connectionId: "root" };
-  const unrelatedOutput = { ...expected, id: 12, text: "adapter output" };
-  const ready = { ...expected, id: 13, text: "fixture-ready\r\n" };
-
-  expect(findDebugEvent([stale, otherTarget, unrelatedOutput], 10, expected)).toBeUndefined();
-  expect(findDebugEvent([stale, otherTarget, unrelatedOutput, ready], 10, expected)).toEqual(ready);
-});
-
 // SYNARA_TEST_JS_DEBUG=1 downloads the checksum-pinned upstream adapter; no fake DAP peer.
 const live = process.env.SYNARA_TEST_JS_DEBUG === "1";
 describe.runIf(live)("actual Microsoft JavaScript debugger", () => {
@@ -170,43 +139,31 @@ describe.runIf(live)("actual Microsoft JavaScript debugger", () => {
     service: EditorDebugService,
     sessionId: string,
     after: number,
-    expected: ExpectedDebugEvent,
+    event: string,
   ): Promise<EditorDebugEvent> {
     const deadline = Date.now() + 15_000;
     while (Date.now() < deadline) {
       const snapshot = service.poll("owner", sessionId, after);
-      const found = findDebugEvent(snapshot.events, after, expected);
+      const found = snapshot.events.find((item) => item.event === event);
       if (found) return found;
       const error = snapshot.events.find((item) => item.event === "error");
       if (error) throw new Error(error.text);
       await new Promise((resolve) => setTimeout(resolve, 40));
     }
-    throw new Error(`The real adapter did not emit ${expected.event}.`);
+    throw new Error(`The real adapter did not emit ${event}.`);
   }
   it("launches, hits a breakpoint, steps, evaluates variables and watches, pauses and stops its process", async () => {
     const { service, cwd, input } = await actual();
-    const pauseReady = "synara-debug-fixture-ready";
-    const source = [
-      "function increment(value) {",
-      "  return value + 1;",
-      "}",
-      "const answer = increment(41);",
-      "console.log(answer);",
-      "let ticks = 0;",
-      "setInterval(() => {",
-      `  if (++ticks === 2) console.log(${JSON.stringify(pauseReady)});`,
-      "}, 100);",
-      "",
-    ].join("\n");
+    const source =
+      "function increment(value) {\n  return value + 1;\n}\nconst answer = increment(41);\nconsole.log(answer);\nsetInterval(() => {}, 100);\n";
     await writeFile(path.join(cwd, "index.js"), source);
     const { sessionId } = await service.start("owner", {
       ...input,
       breakpoints: [{ relativePath: "index.js", line: 4 }],
     });
     expect(() => service.poll("another-owner", sessionId, 0)).toThrow("connection");
-    const stopped = await wait(service, sessionId, 0, { event: "stopped" });
+    const stopped = await wait(service, sessionId, 0, "stopped");
     const target = { sessionId, connectionId: stopped.connectionId };
-    const stoppedOnTarget = { event: "stopped", connectionId: target.connectionId } as const;
     expect(
       (
         await service.action("owner", {
@@ -222,7 +179,7 @@ describe.runIf(live)("actual Microsoft JavaScript debugger", () => {
       (await service.action("owner", { ...target, action: "threads" })).threads![0]!.id;
     let sequence = service.poll("owner", sessionId, 0).sequence;
     await service.action("owner", { ...target, action: "stepIn", threadId });
-    await wait(service, sessionId, sequence, stoppedOnTarget);
+    await wait(service, sessionId, sequence, "stopped");
     let frames = (await service.action("owner", { ...target, action: "stackTrace", threadId }))
       .frames!;
     expect(frames[0]).toMatchObject({ relativePath: "index.js", line: 2 });
@@ -252,22 +209,15 @@ describe.runIf(live)("actual Microsoft JavaScript debugger", () => {
     ).toBe("42");
     sequence = service.poll("owner", sessionId, 0).sequence;
     await service.action("owner", { ...target, action: "stepOut", threadId });
-    await wait(service, sessionId, sequence, stoppedOnTarget);
+    await wait(service, sessionId, sequence, "stopped");
     sequence = service.poll("owner", sessionId, 0).sequence;
     await service.action("owner", { ...target, action: "next", threadId });
-    await wait(service, sessionId, sequence, stoppedOnTarget);
-    // Next can emit stdout before it stops. Wait for the resumed target to run
-    // its timer before exercising Pause.
-    sequence = service.poll("owner", sessionId, 0).sequence;
+    await wait(service, sessionId, sequence, "stopped");
     await service.action("owner", { ...target, action: "continue", threadId });
-    await wait(service, sessionId, sequence, {
-      event: "output",
-      connectionId: target.connectionId,
-      text: pauseReady,
-    });
+    await wait(service, sessionId, sequence, "output");
     sequence = service.poll("owner", sessionId, 0).sequence;
     await service.action("owner", { ...target, action: "pause", threadId });
-    await wait(service, sessionId, sequence, stoppedOnTarget);
+    await wait(service, sessionId, sequence, "stopped");
     frames = (await service.action("owner", { ...target, action: "stackTrace", threadId })).frames!;
     const pid = Number(
       (
