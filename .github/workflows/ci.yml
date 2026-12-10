@@ -220,6 +220,10 @@ jobs:
               --config=vitest.unit.ci.config.ts --project=web-compiler
               --no-passWithNoTests --maxWorkers=2
 
+      - name: Save web transform cache
+        if: steps.changes.outputs.code == 'true' && matrix.web-transform-cache != ''
+        uses: ./.github/actions/save-web-transform-cache
+
       - name: Enforce job budget
         env:
           CI_JOB_BUDGET_SECONDS: ${{ matrix.budget }}
@@ -356,7 +360,6 @@ jobs:
         with:
           scope: "web"
           web-transform-cache: browser-${{ matrix.cache }}-${{ strategy.job-index }}
-          web-transform-fallback: ${{ github.event_name == 'pull_request' && strategy.job-index != 5 && 'browser-components-5' || '' }}
 
       - name: Wait for Chromium cache
         wait: chromium-cache
@@ -410,6 +413,11 @@ jobs:
               VITEST_BROWSER_CACHE_DIR: node_modules/.vite-ci-b
               VITEST_BROWSER_CHAT_SLICE: ${{ matrix.sliceB }}
             run: bun run --cwd apps/web test:browser:ci -- --project=${{ matrix.projectB }} --shard=${{ matrix.shardB }}
+
+      # Keeps this lane's compiled modules for main or this pull request's next run.
+      - name: Save web transform cache
+        if: steps.changes.outputs.code == 'true'
+        uses: ./.github/actions/save-web-transform-cache
 
       - name: Enforce job budget
         env:
@@ -500,6 +508,10 @@ jobs:
       - name: Verify server performance budgets
         if: steps.changes.outputs.code == 'true'
         run: node scripts/check-server-perf-budgets.ts
+
+      - name: Save web transform cache
+        if: steps.changes.outputs.code == 'true'
+        uses: ./.github/actions/save-web-transform-cache
 
       - name: Enforce job budget
         env:

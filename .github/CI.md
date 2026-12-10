@@ -492,9 +492,7 @@ contract test checks that the matrix runs each slice and each shard once.
 A run now needs 18 runners at once (nine browser jobs and nine other lanes) of
 the account's 20, up from 15. Two overlapping runs already queued before; they
 queue for longer now. The first three ChatView jobs and the first two component
-jobs keep the compiler archive names main already saves. The other four jobs
-borrow the component donor archive on a pull request and seed their own on
-main.
+jobs keep the compiler archive names main already saves.
 
 ### Desktop lifecycle smoke during the build
 
@@ -655,9 +653,8 @@ recompiled and rewritten. Without `SYNARA_WEB_TRANSFORM_CACHE_DIR` (local runs,
 Web Unit) every call compiles. `compilerEventCache.test.ts` covers edits,
 plugin version and code changes, malformed entries, and real compiler events.
 
-The Core lane owns the `unit-core-compiler` archive under the existing
-ownership rules: pull requests restore the newest matching archive and seed it
-only on a miss, and pushes to `main` save one entry per commit.
+The Core lane owns the `unit-core-compiler` archive under the same rules as
+the browser lanes ([pull request transform deltas](#pull-request-transform-deltas)).
 
 Mac mini, both guard files, `--maxWorkers=2`:
 
@@ -919,12 +916,10 @@ entries, and malformed entries are recomputed. Vitest enables the test
 cache through `SYNARA_WEB_TRANSFORM_CACHE_DIR`. React Compiler runs in
 the client environment, so the node unit lanes have nothing to reuse.
 
-Each stable browser lane owns one archive. Pull requests restore the newest
-matching archive and save on a miss after a successful job. A lane missing
-its own archive can seed from Components 3/3 on the same platform and compiler
-fingerprint. That shard mounts the full chat app in EventRouter's tests and
-has a broad set of compiled modules. Pushes to `main` save one entry per commit.
-The archive and per-module salt use the same fingerprint. For Bun lockfile v3,
+Each stable browser lane owns one archive. Every run restores main's newest
+archive for its lane, and a pull request also restores its own delta; see
+[pull request transform deltas](#pull-request-transform-deltas) for when each
+is saved. The archive and per-module salt use the same fingerprint. For Bun lockfile v3,
 the fingerprint omits only each workspace's declared release version. It
 retains all dependency resolutions, catalogs, overrides and integrity strings.
 Unrecognized lockfile syntax is hashed byte for byte.
@@ -1678,8 +1673,8 @@ Only a push to `main` now writes the large archives:
   `pull_request_target` with only `actions: write`, has no checkout, and passes
   the event's pull request number to `gh` through the environment.
 
-The pull-request transform archives (about 9 MB per lane) are the one
-pull-request writer left.
+The pull-request transform archives are the one pull-request writer left, and
+[their deltas](#pull-request-transform-deltas) replace the 9 MB full copies.
 
 The CI contract test fails when any cache writer in `ci.yml` or the setup
 action lacks the `main` condition, when another workflow sets `save-modules`,
@@ -1695,6 +1690,78 @@ hosted runner. The first push to `main` after this change shows
 `Turbo cache: kept … removed …` in `Prune Turbo cache to this build (main)`;
 the following pull request's `Restore Turbo outputs` should report about
 55 MB.
+
+### Pull request transform deltas
+
+A pull request run that restored main's transform archive never saved: the
+save step ran only when nothing matched. Every later run of that pull request
+recompiled the same modules. In the Core lane the compiler guard took 8–16 s
+when its archive covered the code and 82–186 s when it recompiled
+`ChatView.tsx`. Across the 25 pull requests with more than one run in the
+window, 70 of 106 runs recompiled, and 41 of those followed a run of the same
+pull request that had recompiled too. In 39 of the 41 neither `ChatView.tsx` nor
+`Sidebar.tsx` changed between the two heads (GitHub compare API), and main did
+not change either file all day. The recompiled `ChatView.tsx` was therefore the
+pull request's own earlier change, which no archive kept.
+
+The same archive mechanism serves the nine browser lanes, the Core compiler
+guard and the Desktop production build:
+
+- Setup restores main's newest archive for the lane on every run (main
+  included), then, on a pull request, that pull request's newest delta
+  (`<lane>-pr-<fingerprint>-<run>-<attempt>`, its own path). It lists the
+  entries main supplied, merges the delta and lists again. Entries are named by
+  a hash of everything that produced them, so a merge never replaces an entry
+  with different contents.
+- The lane ends with `./.github/actions/save-web-transform-cache`, after its
+  last check and before the budget step, so only a lane that passed saves. An
+  entry that was not in either listing is new. Without new entries nothing is
+  saved. A push to `main` saves the whole cache under main's key; it used to
+  save one archive per commit even when it compiled nothing. A pull request
+  saves the entries main's archive lacked: its previous delta plus what it
+  compiled.
+- The `browser-components-5` fallback is gone. Entries are salted by the full
+  fingerprint, so another lane's archive could only help when the lane's own
+  archive alone was missing. It never hit in the sample.
+
+Measured on the Mac mini with the real Core guard and the setup and save
+shells: an empty cache compiled 49 entries in 47.9 s and staged a 49-entry
+delta (196 KB, 6.6 KB with zstd). The next run, with only that delta restored,
+took 2.34 s and saved nothing. A delta grows by the entries each push compiles.
+Older versions of a changed module stay in it until the pull request closes
+and its caches are deleted. Main's archives grew by 0.1 MB over seven commits,
+so one compiled module adds little.
+
+Expected effect for the 39 runs (37% of runs in pull requests with more than
+one run), using the lane medians in the warm and recompiling states:
+
+```text
+Lane             Recompiling (s)   Warm (s)   Saved (s)
+chat-follow            221           151          70
+chat-workflows         205           146          59
+chat-projects          244           124         120
+chat-mixed             245           118         127
+components 5/5         228           143          85
+components 3/5         211           132          79
+Core (guard)           113            70          43   (parallel group; Test (core) 70 s p50)
+```
+
+That is about 580 runner-seconds per converted run before the Desktop build,
+and the slowest lane falls from about 245 s to 151 s. Each lane adds one
+restore step on a pull request (about 1 s with a delta, less without) and a
+small upload on runs that compiled something.
+
+The CI contract test runs the setup and save shells against fixtures for
+main, pull requests and other events. It checks that the restore and save keys
+and paths match, that every lane with a compiler cache ends with the save, and
+that no lane borrows another lane's archive.
+
+Unmeasured: the hosted restore and save times of a delta, and how many
+browser-lane reruns change no compiled module (the 39-run estimate comes from
+the Core guard). In a pull request run, look for `Restored compiler cache
+entries: N from main, M in total` in setup and `Compiler cache entries compiled
+by this lane` in `Save web transform cache`. The run after a push that compiled
+should show M > N, a zero count and no save.
 
 ## Rejected experiments and external-service limits
 
