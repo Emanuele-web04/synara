@@ -12,13 +12,14 @@
 //          between tool calls) is a bubble per part; once its turn is over, all but the last fold
 //          into one "earlier messages" row (HoloBot's message logic). Also where a hand-off stands
 //          once its delegation left the client's snapshot, the brief inside a Hub delegation's
-//          prompt (a mate's task thread), whether the running turn is a check-in, and which
-//          replies a stop cut off.
+//          prompt (a mate's task thread), whether the running turn is a check-in, what the typing
+//          row shows (a check-in stays quiet until it does something), and which replies a stop
+//          cut off.
 // Layer: Web domain logic (pure)
 // Exports: MateThreadRow, MateMessageRow, buildMateThreadRows, answeredApprovalsOf, latestStep,
 //          replyStreaming, delegationBriefFromPrompt, hubWorkBriefFromPrompt, checkinTurnRunning,
-//          handoffState, HandoffState, withinHandoffGrace, workingAfterReply, foldEarlierReplies,
-//          stoppedReplyKeys
+//          mateTyping, handoffState, HandoffState, withinHandoffGrace, workingAfterReply,
+//          foldEarlierReplies, stoppedReplyKeys
 
 import {
   MATE_DELEGATION_MESSAGE_PREFIX,
@@ -30,6 +31,7 @@ import {
 } from "@synara/contracts";
 import {
   isCoordinatorCheckinUserMessage,
+  isPendingSilentCoordinatorCheckinReply,
   isSilentCoordinatorCheckinReply,
 } from "@synara/shared/coordinatorCheckin";
 
@@ -129,10 +131,11 @@ function joinByTime(
   return joined;
 }
 
-/** An assistant message with nothing to show: empty and settled, or the SILENT sentinel. */
+/** An assistant message with nothing to show: empty and settled, the SILENT sentinel, or a
+ * reply still streaming in that may become it ("S", "SILEN"). */
 export function isQuietReply(message: ChatMessage): boolean {
   if (message.role !== "assistant") return false;
-  if (message.streaming) return false;
+  if (message.streaming) return isPendingSilentCoordinatorCheckinReply(message.text);
   return isSilentCoordinatorCheckinReply(message.text);
 }
 
@@ -478,13 +481,15 @@ export function replyStreaming(rows: readonly MateThreadRow[]): boolean {
   return false;
 }
 
+type CheckinProbe = Pick<ChatMessage, "id" | "role" | "text" | "dispatchOrigin" | "turnId">;
+
 /**
- * The running turn is an automation check-in (its SILENT reply never shows, so no typing row
- * either): the newest user message is a check-in's and belongs to that turn (or is not bound
- * to one yet).
+ * The running turn is an automation check-in (an automation run's, not a usage-limit resume or a
+ * goal continuation): the newest user message is a check-in's and belongs to that turn (or is
+ * not bound to one yet).
  */
 export function checkinTurnRunning(
-  messages: readonly Pick<ChatMessage, "role" | "dispatchOrigin" | "turnId">[],
+  messages: readonly CheckinProbe[],
   activeTurnId: TurnId | null | undefined,
 ): boolean {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
@@ -494,6 +499,69 @@ export function checkinTurnRunning(
     return message.turnId == null || activeTurnId == null || message.turnId === activeTurnId;
   }
   return false;
+}
+
+/** `entries` with the work of `turnId` the thread left out (a check-in's) back in, by time; a
+ * tie goes after what is already there. */
+function withTurnWork(
+  entries: readonly TimelineEntry[],
+  work: readonly WorkLogEntry[],
+  turnId: TurnId,
+): readonly TimelineEntry[] {
+  const present = new Set<string>();
+  for (const entry of entries) if (entry.kind === "work") present.add(entry.entry.id);
+  const joining = work.filter((entry) => entry.turnId === turnId && !present.has(entry.id));
+  if (joining.length === 0) return entries;
+  const merged: TimelineEntry[] = [];
+  let next = 0;
+  let last = 0;
+  for (const entry of entries) {
+    last = parse(entry.createdAt, last);
+    while (next < joining.length && parse(joining[next]!.createdAt, last) < last) {
+      const item = joining[next]!;
+      merged.push({ id: item.id, kind: "work", createdAt: item.createdAt, entry: item });
+      next += 1;
+    }
+    merged.push(entry);
+  }
+  for (const item of joining.slice(next)) {
+    merged.push({ id: item.id, kind: "work", createdAt: item.createdAt, entry: item });
+  }
+  return merged;
+}
+
+/**
+ * The typing row of a mate's thread: whether it shows (`answering`: the dots) and the step it
+ * names. Dots while a turn runs, also under words it already said when it went on working after
+ * them; none while its reply streams in. A check-in stays quiet until it does something (a tool
+ * call of its own, or a reply streaming in that is no SILENT); from then on it shows like any
+ * turn, its step from its own work (`work`: the thread's work log, which keeps what `entries`
+ * leaves out of a check-in).
+ */
+export function mateTyping(input: {
+  readonly running: boolean;
+  readonly activeTurnId: TurnId | null | undefined;
+  readonly messages: readonly CheckinProbe[];
+  readonly entries: readonly TimelineEntry[];
+  readonly work: readonly WorkLogEntry[];
+  readonly rows: readonly MateThreadRow[];
+  readonly names?: StepNames;
+}): { readonly answering: boolean; readonly step: string | null } {
+  if (!input.running) return { answering: false, step: null };
+  const { activeTurnId } = input;
+  const streaming = replyStreaming(input.rows);
+  let entries = input.entries;
+  if (checkinTurnRunning(input.messages, activeTurnId)) {
+    const toolCall =
+      activeTurnId != null &&
+      input.work.some((entry) => entry.turnId === activeTurnId && entry.tone === "tool");
+    if (!toolCall && !streaming) return { answering: false, step: null };
+    if (activeTurnId != null) entries = withTurnWork(entries, input.work, activeTurnId);
+  }
+  return {
+    answering: !streaming || workingAfterReply(entries, activeTurnId),
+    step: latestStep(entries, activeTurnId, input.names),
+  };
 }
 
 /** Where a hand-off stands: a delegation state, or "settled" once it is over but unknown. */

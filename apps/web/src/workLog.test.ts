@@ -7270,7 +7270,7 @@ describe("deriveTimelineEntries coordinator check-in suppression", () => {
     {
       id: MessageId.makeUnsafe("checkin-prompt"),
       role: "user",
-      text: "[automation] Hourly heartbeat",
+      text: "Automation: Hourly heartbeat",
       dispatchOrigin: "automation",
       turnId: checkinTurnId,
       createdAt: "2026-09-20T01:00:00Z",
@@ -7342,6 +7342,54 @@ describe("deriveTimelineEntries coordinator check-in suppression", () => {
       "checkin-reply",
       "ordinary-reply",
     ]);
+  });
+
+  it("keeps a failed check-in's failure row while hiding its other work", () => {
+    const checkinFailure = {
+      id: `turn-failure:${checkinTurnId}`,
+      turnId: checkinTurnId,
+      createdAt: "2026-09-20T01:00:40Z",
+      tone: "error" as const,
+      label: "Turn failed",
+      turnFailure: { cause: "Provider crashed", message: "The task was interrupted." },
+    };
+    const entries = deriveTimelineEntries(messages, [], [checkinTool, checkinFailure], {
+      suppressCoordinatorCheckins: true,
+    });
+    expect(entries.map((entry) => entry.id)).toEqual([
+      "human-1",
+      `turn-failure:${checkinTurnId}`,
+      "ordinary-reply",
+    ]);
+  });
+
+  it("treats a usage-limit resume as ordinary work: only its prompt stays hidden", () => {
+    const resumeTurnId = TurnId.makeUnsafe("turn-resume-1");
+    const resumed: ChatMessage[] = [
+      messages[0]!,
+      {
+        id: MessageId.makeUnsafe("usage-limit:recovery-1"),
+        role: "user",
+        text: "I hit my usage limit while you were working, but it has reset now.",
+        dispatchOrigin: "automation",
+        turnId: resumeTurnId,
+        createdAt: "2026-09-20T01:00:00Z",
+        streaming: false,
+      },
+      {
+        id: MessageId.makeUnsafe("resume-reply"),
+        role: "assistant",
+        text: "Picked the migration back up.",
+        turnId: resumeTurnId,
+        createdAt: "2026-09-20T01:00:30Z",
+        streaming: false,
+      },
+    ];
+    const resumeTool = { ...checkinTool, id: "resume-tool", turnId: resumeTurnId };
+    const entries = deriveTimelineEntries(resumed, [], [resumeTool], {
+      suppressCoordinatorCheckins: true,
+    });
+    expect(entries.map((entry) => entry.id)).toEqual(["human-1", "resume-tool", "resume-reply"]);
   });
 
   it("leaves every row alone without the suppression option", () => {

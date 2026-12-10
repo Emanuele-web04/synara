@@ -18,7 +18,9 @@ import {
   foldEarlierReplies,
   hubWorkBriefFromPrompt,
   handoffState,
+  isQuietReply,
   latestStep,
+  mateTyping,
   stoppedReplyKeys,
   workingAfterReply,
   replyStreaming,
@@ -330,12 +332,28 @@ describe("latestStep and replyStreaming", () => {
 });
 
 const checkinTurn = TurnId.makeUnsafe("t9");
-/** A user message of `turnId`, the automation's when `dispatchOrigin` says so. */
+/** A user message of `turnId`, an automation run's (a Hub check-in) when `dispatchOrigin`
+ * says so. */
 const userOf = (dispatchOrigin?: "automation", turnId: TurnId | null = checkinTurn) => ({
+  id: MessageId.makeUnsafe(dispatchOrigin ? "automation:run-1:message" : "u-human"),
   role: "user" as const,
+  text: dispatchOrigin ? "Automation: Hub check-in\nAutomation ID: a1" : "Hi",
   turnId,
   ...(dispatchOrigin ? { dispatchOrigin } : {}),
 });
+/** The server's usage-limit resume and goal continuation: automation-dispatched, no check-in. */
+const usageLimitResume = {
+  id: MessageId.makeUnsafe("usage-limit:r1"),
+  role: "user" as const,
+  text: "I hit my usage limit while you were working, but it has reset now.",
+  turnId: checkinTurn,
+  dispatchOrigin: "automation" as const,
+};
+const goalContinuation = {
+  ...usageLimitResume,
+  id: MessageId.makeUnsafe("goal-continuation:e1"),
+  text: "Continue working toward the goal.",
+};
 
 describe("checkinTurnRunning", () => {
   const turn = checkinTurn;
@@ -352,6 +370,135 @@ describe("checkinTurnRunning", () => {
       checkinTurnRunning([user("automation", TurnId.makeUnsafe("old"))], TurnId.makeUnsafe("new")),
     ).toBe(false);
     expect(checkinTurnRunning([], turn)).toBe(false);
+  });
+
+  it("is not one for a usage-limit resume or a goal continuation", () => {
+    expect(checkinTurnRunning([user("automation"), usageLimitResume], turn)).toBe(false);
+    expect(checkinTurnRunning([goalContinuation], turn)).toBe(false);
+  });
+});
+
+describe("mateTyping", () => {
+  const turn = checkinTurn;
+  const prompt = message("u1", "user", 0, "Automation: Hub check-in", {
+    id: MessageId.makeUnsafe("automation:run-1:message"),
+    dispatchOrigin: "automation",
+    turnId: turn,
+  });
+  const toolCall: WorkLogEntry = {
+    id: "w1",
+    createdAt: at(1),
+    label: "w1",
+    tone: "tool",
+    turnId: turn,
+    toolName: "Bash",
+    command: "git status",
+  };
+  /** The thread as the hook builds it: a check-in's work stays out of `entries`. */
+  const typing = (input: {
+    messages: readonly TimelineEntry[];
+    work?: readonly WorkLogEntry[];
+    running?: boolean;
+  }) => {
+    const chat = input.messages.flatMap((entry) => (entry.kind === "message" ? [entry] : []));
+    const visible = chat.filter(
+      (entry) => entry.message.role !== "user" || entry.message.dispatchOrigin !== "automation",
+    );
+    return mateTyping({
+      running: input.running ?? true,
+      activeTurnId: turn,
+      messages: chat.map((entry) => entry.message),
+      entries: visible,
+      work: input.work ?? [],
+      rows: buildMateThreadRows({ entries: visible, tasks: [] }),
+    });
+  };
+
+  it("keeps a check-in quiet until it does something", () => {
+    expect(typing({ messages: [prompt] })).toEqual({ answering: false, step: null });
+    const thinking: WorkLogEntry = {
+      id: "w0",
+      createdAt: at(1),
+      label: "Thinking",
+      tone: "thinking",
+      turnId: turn,
+    };
+    expect(typing({ messages: [prompt], work: [thinking] })).toEqual({
+      answering: false,
+      step: null,
+    });
+  });
+
+  it("shows the dots and the step once a check-in calls a tool", () => {
+    expect(typing({ messages: [prompt], work: [toolCall] })).toEqual({
+      answering: true,
+      step: "Checking the changes",
+    });
+  });
+
+  it("shows a check-in's reply streaming in, then the dots when it works after it", () => {
+    const said = message("a1", "assistant", 2, "Sure, on it", { streaming: true, turnId: turn });
+    expect(typing({ messages: [prompt, said] })).toEqual({ answering: false, step: null });
+    expect(
+      typing({ messages: [prompt, said], work: [{ ...toolCall, createdAt: at(3) }] }).answering,
+    ).toBe(true);
+  });
+
+  it("stays quiet while a check-in's reply may still be SILENT", () => {
+    const silent = message("a1", "assistant", 2, "SIL", { streaming: true, turnId: turn });
+    expect(typing({ messages: [prompt, silent] })).toEqual({ answering: false, step: null });
+  });
+
+  it("shows dots and step for a usage-limit resume or a goal continuation", () => {
+    for (const continuation of [usageLimitResume, goalContinuation]) {
+      // Not a check-in: the thread keeps its work.
+      const entries = [work("w1", 1, toolCall)];
+      expect(
+        mateTyping({
+          running: true,
+          activeTurnId: turn,
+          messages: [continuation],
+          entries,
+          work: [toolCall],
+          rows: buildMateThreadRows({ entries, tasks: [] }),
+        }),
+      ).toEqual({ answering: true, step: "Checking the changes" });
+    }
+  });
+
+  it("shows nothing when no turn runs", () => {
+    expect(typing({ messages: [prompt], work: [toolCall], running: false })).toEqual({
+      answering: false,
+      step: null,
+    });
+  });
+});
+
+describe("isQuietReply", () => {
+  const reply = (text: string, streaming: boolean): ChatMessage => ({
+    id: MessageId.makeUnsafe("a1"),
+    role: "assistant",
+    text,
+    createdAt: at(0),
+    streaming,
+  });
+
+  it("holds back a streaming reply while it may become SILENT", () => {
+    for (const text of ["S", "sil", " SILEN", "SILENT", "Silent."]) {
+      expect(isQuietReply(reply(text, true))).toBe(true);
+    }
+  });
+
+  it("shows a streaming reply that is no SILENT, and one with nothing yet", () => {
+    expect(isQuietReply(reply("Sure", true))).toBe(false);
+    expect(isQuietReply(reply("Silently fixed it", true))).toBe(false);
+    expect(isQuietReply(reply("", true))).toBe(false);
+  });
+
+  it("hides a settled SILENT or empty reply, never a settled prefix", () => {
+    expect(isQuietReply(reply("SILENT", false))).toBe(true);
+    expect(isQuietReply(reply("", false))).toBe(true);
+    expect(isQuietReply(reply("Sil", false))).toBe(false);
   });
 });
 

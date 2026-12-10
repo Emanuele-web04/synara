@@ -4738,7 +4738,8 @@ export function deriveTimelineEntries(
   }
   // Coordinator check-ins (automation-dispatched heartbeat/wake turns) never
   // render: the automation prompt row, its work/plan rows bound to the check-in
-  // turn, and the reply when it is a silent "nothing to report". A non-silent
+  // turn (all but a failure), and the reply when it is a silent "nothing to
+  // report". The prompt of any other automation turn stays hidden too. A non-silent
   // reply stays as an ordinary coordinator message.
   const checkinSuppression = suppressCoordinatorCheckins
     ? suppressCoordinatorCheckinMessages(messages)
@@ -4751,8 +4752,14 @@ export function deriveTimelineEntries(
   const visibleProposedPlans = checkinTurnIds
     ? proposedPlans.filter((plan) => plan.turnId == null || !checkinTurnIds.has(plan.turnId))
     : proposedPlans;
+  // A check-in that failed still says so: its failure row (and its recovery) stays.
   const visibleWorkEntries = checkinTurnIds
-    ? workEntries.filter((entry) => entry.turnId == null || !checkinTurnIds.has(entry.turnId))
+    ? workEntries.filter(
+        (entry) =>
+          entry.turnId == null ||
+          !checkinTurnIds.has(entry.turnId) ||
+          entry.turnFailure !== undefined,
+      )
     : workEntries;
   const proposedPlanTurnIds = new Set(
     visibleProposedPlans.flatMap((proposedPlan) =>

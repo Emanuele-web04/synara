@@ -70,6 +70,26 @@ describe("latestMatePreview", () => {
     expect(latestMatePreview(unreadable, thread)?.text).toBe("Earlier");
   });
 
+  it("skips a reply streaming in while it may still become SILENT", () => {
+    const streaming = (text: string) => stateWith([{ text: "Earlier" }, { text, streaming: true }]);
+    expect(latestMatePreview(streaming("SIL"), thread)?.text).toBe("Earlier");
+    expect(latestMatePreview(streaming("silent"), thread)?.text).toBe("Earlier");
+    expect(latestMatePreview(streaming("Sure"), thread)?.text).toBe("Sure");
+  });
+
+  it("skips a usage-limit resume's prompt like a check-in's", () => {
+    const state = stateWith([
+      { text: "Earlier" },
+      {
+        id: MessageId.makeUnsafe("usage-limit:r1"),
+        role: "user",
+        text: "I hit my usage limit while you were working",
+        dispatchOrigin: "automation",
+      },
+    ]);
+    expect(latestMatePreview(state, thread)?.text).toBe("Earlier");
+  });
+
   it("is null when the thread is not loaded", () => {
     expect(latestMatePreview({} as AppState, thread)).toBeNull();
   });
