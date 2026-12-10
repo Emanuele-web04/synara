@@ -190,18 +190,14 @@ export function groupThreadInboxEntries<T extends ThreadInboxEntry>(
   for (const entry of entries) {
     groups[threadInboxBucket(entry.state, entry.lastVisitedAt)].push(entry);
   }
-  groups["needs-you"].sort(
-    (left, right) =>
-      REASON_ORDER[left.state.reason] - REASON_ORDER[right.state.reason] ||
-      bySinceDesc(left, right),
-  );
-  groups.running.sort(bySinceDesc);
-  groups.done.sort(bySinceDesc);
-  groups.idle.sort(bySinceDesc);
   return {
-    needsYou: groups["needs-you"],
-    running: groups.running,
-    done: groups.done,
-    idle: groups.idle,
+    needsYou: groups["needs-you"].toSorted(
+      (left, right) =>
+        REASON_ORDER[left.state.reason] - REASON_ORDER[right.state.reason] ||
+        bySinceDesc(left, right),
+    ),
+    running: groups.running.toSorted(bySinceDesc),
+    done: groups.done.toSorted(bySinceDesc),
+    idle: groups.idle.toSorted(bySinceDesc),
   };
 }
