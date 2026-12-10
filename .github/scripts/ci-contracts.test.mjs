@@ -1232,20 +1232,34 @@ test("measured critical-path distribution stays three-way and skips redundant ap
   assert.ok(cache.with.key.includes("-playwright-chromium-shell-"));
 });
 
-test("only the Electron lifecycle smoke overlaps the desktop build", () => {
+test("only checks independent of the desktop build overlap it; its readers wait", () => {
   const steps = jobs.build.steps;
-  const sandbox = steps.findIndex((step) => step.run?.includes("chrome-sandbox"));
-  const build = steps.findIndex((step) => step.run === "bun run build:desktop");
-  const lifecycle = steps.findIndex((step) => step.run?.includes("smoke:browser-lifecycle"));
-  const focus = steps.findIndex((step) =>
-    step.run?.includes("preserves composer keyboard ownership"),
-  );
-  const preload = steps.findIndex((step) => step.run?.includes("dist-electron/preload.js"));
+  const index = (match) => steps.findIndex((step) => match(String(step.run ?? "")));
+  const sandbox = index((run) => run.includes("chrome-sandbox"));
+  const build = index((run) => run === "bun run build:desktop");
+  const lifecycle = index((run) => run.includes("smoke:browser-lifecycle"));
+  const focus = index((run) => run.includes("preserves composer keyboard ownership"));
+  const analytics = index((run) => run.includes("wrangler deploy --dry-run"));
+  const bundleSize = index((run) => run === "bun run bundle-size:check");
+  const preload = index((run) => run.includes("dist-electron/preload.js"));
+  const perf = index((run) => run === "node scripts/check-server-perf-budgets.ts");
 
   const buildStep = steps[build];
   assert.ok(buildStep?.id && buildStep.background === true);
   const wait = steps.findIndex((step) => step.wait === buildStep.id);
-  assert.ok(sandbox >= 0 && sandbox < build && build < lifecycle && lifecycle < wait);
-  assert.ok(wait < focus && wait < preload);
-  assert.ok(!steps[lifecycle].background && !steps[focus].background);
+  for (const check of [lifecycle, focus, analytics, bundleSize, preload, perf])
+    assert.ok(check >= 0, String(check));
+  // Fixtures built from source: the Electron checks, in sequence, then analytics.
+  assert.ok(sandbox >= 0 && sandbox < build && build < lifecycle);
+  assert.ok(lifecycle < focus && focus < analytics && analytics < wait);
+  // Everything that reads the build's output runs after the wait, and the
+  // timing-sensitive server budgets last, with nothing else running.
+  assert.ok(wait < bundleSize && wait < preload && Math.max(bundleSize, preload) < perf);
+  assert.deepEqual(
+    steps.filter((step) => step.background).map((step) => step.id),
+    [buildStep.id],
+  );
+  assert.ok(!steps.some((step) => step.parallel), "the Electron checks never share the runner");
+  assert.ok(perf < steps.length - 1);
+  assert.equal(steps[perf + 1].uses, "./.github/actions/save-web-transform-cache");
 });

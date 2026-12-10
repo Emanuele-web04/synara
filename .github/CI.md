@@ -498,9 +498,10 @@ jobs keep the compiler archive names main already saves.
 ### Desktop lifecycle smoke during the build
 
 The lifecycle smoke bundles its own fixture. The Desktop Build job verifies it
-while the desktop pipeline builds, then waits for a successful build before
-running the analytics build, Electron navigation focus smoke, and preload
-check. Both Electron smokes run in sequence.
+while the desktop pipeline builds. Both Electron smokes run in sequence. The
+navigation focus smoke and the analytics build now also run before the wait
+([Desktop Build overlap](#desktop-build-overlap)); the bundle-size, preload and
+server budget checks wait for a successful build.
 
 On the Mac mini with cold build outputs and Turbo cache, the build and
 lifecycle smoke took 39.09 s and 21.56 s serially. The same build and lifecycle
@@ -1809,6 +1810,44 @@ Unmeasured on hosted runners. In a warm run each `Browser test (components
 k/10)` step should take 90–100 s, and components 4/5 about 13 s less than
 before. `scripts/browser-ci-partitions.test.ts` fails if a pin moves, is
 dropped or another file leaves its native shard.
+
+### Desktop Build overlap
+
+Desktop Build took 228 s at the median and 292 s at p95 over 133 successful
+runs. The build ran 150 s (p95 222 s) in the background while only the
+lifecycle smoke (49 s) ran in the foreground; the job then sat in `Wait for the
+desktop build` for 95 s at the median. After the build came about 28 s of
+serial checks: analytics build and Worker dry run 2 s, composer focus e2e 23 s,
+server performance budgets 3 s, bundle size and preload under 1 s.
+
+Two of them never read the build's output:
+
+- The composer focus e2e bundles its Electron main process and guest preload
+  from source in `apps/web/e2e/globalSetup.ts` and launches the Electron
+  binary from `apps/desktop/node_modules`.
+- The analytics dashboard and Worker import `@synara/contracts` and
+  `@synara/shared` only through subpaths whose exports point at source. The
+  build's contracts step rewrites `packages/contracts/dist`, which neither
+  reads.
+
+Both now run after the lifecycle smoke and before the wait, in sequence, so the
+two Electron processes never share the runner. Bundle size, preload and server
+performance budgets still wait for a successful build. The performance budgets
+time server startup, so they run last, with nothing else running. Every check
+still runs and fails the lane.
+
+Replaying the 133 runs' step times without CPU contention: 228 → 203 s at the
+median and 292 → 263 s at p95, 20 s less per run on average. In 37 runs the
+build finished before the three foreground checks (74 s at the median), so
+those save less. The e2e and analytics build compete with the React Compiler
+workers for the four cores; the cost of that is unmeasured. The budget stays
+at 285 s: runs whose compiler archive missed took 282–285 s, and even 25 s
+faster, 1.1 × 260 s rounds up to 300 s, above the current budget.
+
+In a hosted run, `Verify browser navigation preserves composer focus` should
+start right after the lifecycle smoke, `Wait for the desktop build` should
+shrink by about the e2e's duration, and the build step itself should not grow
+by more than a few seconds.
 
 ## Rejected experiments and external-service limits
 

@@ -471,9 +471,25 @@ jobs:
         background: true
 
       # The lifecycle smoke bundles its own fixture and can run during the build.
+      # These checks build their own fixtures from source and never read the
+      # desktop build's output, so they run while it builds. The two Electron
+      # checks still run one after the other, each on its own Xvfb display.
       - name: Verify live Electron browser lifecycle
         if: steps.changes.outputs.code == 'true'
         run: xvfb-run -a bun run --cwd apps/desktop smoke:browser-lifecycle
+
+      - name: Verify browser navigation preserves composer focus
+        if: steps.changes.outputs.code == 'true'
+        run: xvfb-run -a bun run --cwd apps/web test:electron:e2e visibleBrowserMcp.e2e.ts --grep 'preserves composer keyboard ownership'
+
+      # Analytics imports workspace packages through their source exports, not
+      # the contracts dist the build rewrites.
+      - name: Build analytics dashboard and bundle Worker
+        if: steps.changes.outputs.code == 'true'
+        run: |
+          bun run --cwd apps/analytics build
+          cd apps/analytics
+          bunx wrangler deploy --dry-run
 
       - name: Wait for the desktop build
         wait: desktop-build
@@ -488,23 +504,13 @@ jobs:
         if: steps.changes.outputs.code == 'true'
         run: bun run bundle-size:check
 
-      - name: Build analytics dashboard and bundle Worker
-        if: steps.changes.outputs.code == 'true'
-        run: |
-          bun run --cwd apps/analytics build
-          cd apps/analytics
-          bunx wrangler deploy --dry-run
-
-      - name: Verify browser navigation preserves composer focus
-        if: steps.changes.outputs.code == 'true'
-        run: xvfb-run -a bun run --cwd apps/web test:electron:e2e visibleBrowserMcp.e2e.ts --grep 'preserves composer keyboard ownership'
-
       - name: Verify preload bundle output
         if: steps.changes.outputs.code == 'true'
         run: |
           test -f apps/desktop/dist-electron/preload.js
           grep -nE "desktopBridge|getWsUrl|PICK_FOLDER_CHANNEL|wsUrl" apps/desktop/dist-electron/preload.js
 
+      # Its startup timings run with nothing else on the runner.
       - name: Verify server performance budgets
         if: steps.changes.outputs.code == 'true'
         run: node scripts/check-server-perf-budgets.ts
