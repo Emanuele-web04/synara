@@ -100,6 +100,12 @@ return zero file actions and one conflict with `path`, `expectedHash`, `actualHa
 before execute on conflict. The contents of the returned fork and Synara's transcript
 reconciliation still need verification.
 
+With Devin 3000.17.16 on Linux, both local ACP and `devin acp --cloud` answered
+`initialize` with protocol version 1 and returned a list from `session/list` scoped
+to a disposable directory. Both advertised `session/load`. The Cloud probe made
+only those two requests. Creation, prompt delivery, resume, and teardown of a
+running Cloud session remain unverified.
+
 ## Configuration and modes
 
 | Capability                    | Version    | Support observed                                                                                  | Evidence | Consequence for Synara                                                    |
@@ -124,6 +130,10 @@ In two authenticated 3000.17.16 adapter runs, switching to an advertised model t
 227–257 ms and the Synara resume cursor recorded the confirmed UID. In the second run,
 a new Devin process reopened the same session and reported the switched UID. The probe
 stubbed prompt delivery and did not invoke inference.
+
+An in-memory ACP test covers agents that omit the model from the setup response
+and advertise it in a later `config_option_update`. Synara gets the option ID
+from the current catalog before sending `session/set_config_option`.
 
 ## Model uid namespaces (verified 2026-12-02)
 

@@ -116,7 +116,9 @@ type AcpToolCallUpdate = Extract<
   { readonly sessionUpdate: "tool_call" | "tool_call_update" }
 >;
 
-export function extractModelConfigId(sessionResponse: AcpSessionSetupResponse): string | undefined {
+export function extractModelConfigId(sessionResponse: {
+  readonly configOptions?: ReadonlyArray<Acp.SessionConfigOption> | null | undefined;
+}): string | undefined {
   const configOptions = sessionResponse.configOptions;
   if (!configOptions) return undefined;
   for (const opt of configOptions) {

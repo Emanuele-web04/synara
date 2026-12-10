@@ -2352,24 +2352,22 @@ const makeAcpSessionRuntime = (
       ),
       setModel: (model) =>
         getStartedState.pipe(
-          Effect.flatMap((started) => {
-            if (!started.modelConfigId) {
-              return Ref.get(configOptionsRef).pipe(
-                Effect.flatMap((configOptions) =>
-                  Effect.fail(
-                    new AcpErrors.AcpRequestError({
-                      code: -32602,
-                      errorMessage: "ACP session did not advertise a model config option.",
-                      data: {
-                        requestedModel: model,
-                        configOptionIds: configOptions.map((option) => option.id),
-                      },
-                    }),
-                  ),
-                ),
+          Effect.andThen(getConfigOptions),
+          Effect.flatMap((configOptions) => {
+            const modelConfigId = extractModelConfigId({ configOptions });
+            if (!modelConfigId) {
+              return Effect.fail(
+                new AcpErrors.AcpRequestError({
+                  code: -32602,
+                  errorMessage: "ACP session did not advertise a model config option.",
+                  data: {
+                    requestedModel: model,
+                    configOptionIds: configOptions.map((option) => option.id),
+                  },
+                }),
               );
             }
-            return setConfigOption(started.modelConfigId, model);
+            return setConfigOption(modelConfigId, model);
           }),
           Effect.asVoid,
         ),

@@ -34,7 +34,7 @@ describe("AcpRuntimeModel", () => {
   });
 
   it("extracts the model config id from typed ACP config options", () => {
-    const modelConfigId = extractModelConfigId({
+    const session = {
       sessionId: "session-1",
       configOptions: [
         {
@@ -54,9 +54,9 @@ describe("AcpRuntimeModel", () => {
           options: [{ value: "default", name: "Auto" }],
         },
       ],
-    } satisfies Acp.NewSessionResponse);
+    } satisfies Acp.NewSessionResponse;
 
-    expect(modelConfigId).toBe("model");
+    expect(extractModelConfigId(session)).toBe("model");
   });
 
   it("projects typed ACP tool call updates into runtime events", () => {
