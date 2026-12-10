@@ -495,8 +495,8 @@ export class BrowserExtensionController {
     const link = this.link(tab.profileId);
     await this.ensureAttached(link, tab);
     const page = await readPage(this.guardedCdp(link), tab.tabId, {
-      ...(input.textLimit === undefined ? {} : { textLimit: input.textLimit }),
-      ...(input.elementLimit === undefined ? {} : { elementLimit: input.elementLimit }),
+      textLimit: input.textLimit,
+      elementLimit: input.elementLimit,
     });
     this.touch(tab, context);
     tab.url = page.url;
@@ -561,9 +561,9 @@ export class BrowserExtensionController {
     }
     await this.ensureAttached(link, tab);
     const page = await clickElement(this.guardedCdp(link), tab.tabId, {
-      ...(input.ref === undefined ? {} : { ref: input.ref }),
-      ...(input.selector === undefined ? {} : { selector: input.selector }),
-      ...(input.text === undefined ? {} : { text: input.text }),
+      ref: input.ref,
+      selector: input.selector,
+      text: input.text,
     }).catch((error: unknown) => {
       throw toBrowserActionError(error, tab.tabId);
     });
@@ -604,15 +604,9 @@ export class BrowserExtensionController {
     const page = await typeInto(
       this.guardedCdp(link),
       tab.tabId,
-      {
-        ...(input.ref === undefined ? {} : { ref: input.ref }),
-        ...(input.selector === undefined ? {} : { selector: input.selector }),
-      },
+      { ref: input.ref, selector: input.selector },
       input.text,
-      {
-        ...(input.clear === undefined ? {} : { clear: input.clear }),
-        ...(input.submit === undefined ? {} : { submit: input.submit }),
-      },
+      { clear: input.clear, submit: input.submit },
     ).catch((error: unknown) => {
       throw toBrowserActionError(error, tab.tabId);
     });
@@ -637,13 +631,14 @@ export class BrowserExtensionController {
     const tab = this.ownedTab(input.tabId, context);
     const link = this.link(tab.profileId);
     await this.ensureAttached(link, tab);
-    const shot = await captureScreenshot(this.guardedCdp(link), tab.tabId, {
-      ...(input.fullPage === undefined ? {} : { fullPage: input.fullPage }),
-    }).catch((error: unknown) => {
-      throw toBrowserActionError(error, tab.tabId);
-    });
+    const cdp = this.guardedCdp(link);
+    const shot = await captureScreenshot(cdp, tab.tabId, { fullPage: input.fullPage }).catch(
+      (error: unknown) => {
+        throw toBrowserActionError(error, tab.tabId);
+      },
+    );
     this.touch(tab, context);
-    const page = await currentPage(this.guardedCdp(link), tab.tabId).catch(optionalPageResult);
+    const page = await currentPage(cdp, tab.tabId).catch(optionalPageResult);
     if (page) {
       tab.url = page.url;
       tab.title = page.title;

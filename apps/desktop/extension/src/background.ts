@@ -32,7 +32,6 @@ const PROFILE_KEY = "synara.profile";
 const TOKEN_KEY = "synara.token";
 const PAIRING_CODE_KEY = "synara.pairingCode";
 const PORT_KEY = "synara.port";
-const KEEP_OPEN_KEY = "synara.keepOpen";
 const CONNECT_TIMEOUT_MS = 8_000;
 const RETRY_MIN_MS = 1_000;
 const RETRY_MAX_MS = 20_000;

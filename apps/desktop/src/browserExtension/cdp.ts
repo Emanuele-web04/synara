@@ -128,7 +128,10 @@ const READ_SCRIPT = (textLimit: number, elementLimit: number) => `(() => {
 export async function readPage(
   link: CdpLink,
   tabId: number,
-  options: { readonly textLimit?: number; readonly elementLimit?: number } = {},
+  options: {
+    readonly textLimit?: number | undefined;
+    readonly elementLimit?: number | undefined;
+  } = {},
 ): Promise<PageRead> {
   const value = await evaluate<{
     url: string;
@@ -170,7 +173,11 @@ export async function currentPage(
 export async function clickElement(
   link: CdpLink,
   tabId: number,
-  target: { readonly ref?: string; readonly selector?: string; readonly text?: string },
+  target: {
+    readonly ref?: string | undefined;
+    readonly selector?: string | undefined;
+    readonly text?: string | undefined;
+  },
 ): Promise<{ url: string; title: string }> {
   const select = JSON.stringify(target);
   const box = await evaluate<{ x: number; y: number } | { error: string }>(
@@ -220,9 +227,9 @@ export async function clickElement(
 export async function typeInto(
   link: CdpLink,
   tabId: number,
-  target: { readonly ref?: string; readonly selector?: string },
+  target: { readonly ref?: string | undefined; readonly selector?: string | undefined },
   text: string,
-  options: { readonly clear?: boolean; readonly submit?: boolean } = {},
+  options: { readonly clear?: boolean | undefined; readonly submit?: boolean | undefined } = {},
 ): Promise<{ url: string; title: string; value: string }> {
   const focus = await evaluate<{ ok: true; value: string } | { error: string }>(
     link,
@@ -273,7 +280,7 @@ export async function typeInto(
 export async function captureScreenshot(
   link: CdpLink,
   tabId: number,
-  options: { readonly fullPage?: boolean } = {},
+  options: { readonly fullPage?: boolean | undefined } = {},
 ): Promise<{ data: string; width?: number; height?: number }> {
   const shot = await link
     .sendCdp<{ data?: string }>(tabId, "Page.captureScreenshot", {
