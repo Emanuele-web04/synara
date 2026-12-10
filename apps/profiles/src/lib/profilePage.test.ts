@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { activeDayCount, buildDailySeries, tokensInYear } from "./dailySeries";
 import { buildCalendarYearCells, buildHeatmapCells, weeklyTotals } from "./heatmapCells";
 import { groupModelUsage } from "./modelUsage";
-import { formatStreakShort, joinedAgo } from "./profileFormat";
+import { joinedAgo } from "./profileFormat";
 import { isShareFormat, linePath, posterSentence, shareCardData } from "./shareCards";
 import { isDrawableAvatarType } from "./imageAvatar";
 import { parseFontFaces } from "./imageFonts";
@@ -21,15 +21,6 @@ describe("resolveProfileAccent", () => {
       resolveProfileAccent({
         avatarColor: "#123456",
         accentColor: null,
-        themeAccent: { light: "#ff6600", dark: "#ff8833" },
-      }),
-    ).toEqual({ light: "#ff6600", dark: "#ff8833" });
-  });
-
-  it("prefers the owner's theme accent per appearance", () => {
-    expect(
-      resolveProfileAccent({
-        avatarColor: "#123456",
         themeAccent: { light: "#ff6600", dark: "#ff8833" },
       }),
     ).toEqual({ light: "#ff6600", dark: "#ff8833" });
@@ -186,11 +177,6 @@ describe("joinedAgo", () => {
     expect(joinedAgo("2026-10-06T08:00:00Z", "2026-10-07")).toBe("Joined yesterday");
     expect(joinedAgo("2026-10-07T08:00:00Z", "2026-10-07")).toBe("Joined today");
     expect(joinedAgo("not a date", "2026-10-07")).toBeNull();
-  });
-
-  it("writes streaks compactly", () => {
-    expect(formatStreakShort(0)).toBe("—");
-    expect(formatStreakShort(199)).toBe("199d");
   });
 });
 

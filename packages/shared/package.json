@@ -196,10 +196,6 @@
       "types": "./src/desktopIdentity.ts",
       "import": "./src/desktopIdentity.ts"
     },
-    "./betaChannel": {
-      "types": "./src/betaChannel.ts",
-      "import": "./src/betaChannel.ts"
-    },
     "./diagnosticsRedaction": {
       "types": "./src/diagnosticsRedaction.ts",
       "import": "./src/diagnosticsRedaction.ts"
@@ -287,6 +283,10 @@
     "./groupSlug": {
       "types": "./src/groupSlug.ts",
       "import": "./src/groupSlug.ts"
+    },
+    "./mates": {
+      "types": "./src/mates.ts",
+      "import": "./src/mates.ts"
     },
     "./projectContainers": {
       "types": "./src/projectContainers.ts",

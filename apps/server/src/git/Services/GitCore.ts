@@ -54,6 +54,9 @@ export interface ExecuteGitInput {
   readonly timeoutMs?: number | null;
   readonly maxOutputBytes?: number;
   readonly outputMode?: "error" | "truncate";
+  /** Binary plumbing uses the same process scope and admission as text commands. */
+  readonly stdin?: Uint8Array | { readonly file: string };
+  readonly stdoutFile?: { readonly path: string; readonly maxBytes: number };
   readonly progress?: ExecuteGitProgress;
 }
 

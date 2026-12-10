@@ -178,6 +178,20 @@ export interface ProviderAdapterShape<TError> {
   ) => Effect.Effect<ProviderSession, TError>;
 
   /**
+   * Launch the runtime a draft's first turn would launch, ahead of that turn,
+   * and hold it un-installed: no session, no events. `startSession` adopts it
+   * only for the same thread and an identical input; otherwise the adapter
+   * tears it down. The adapter bounds how many it holds and reaps one nobody
+   * adopts. Resolves true when it launched one. Omitted by adapters without it.
+   */
+  readonly prewarmSession?: (
+    input: ProviderAdapterSessionStartInput,
+  ) => Effect.Effect<boolean, TError>;
+
+  /** Tear down the runtime `prewarmSession` holds for this thread, if any. */
+  readonly releasePrewarmedSession?: (threadId: ThreadId) => Effect.Effect<void>;
+
+  /**
    * Confirm that a successful start reused the provider-native session named
    * by the supplied cursor. Adapters that can reject malformed cursors without
    * failing startup should implement this instead of relying on cursor presence.

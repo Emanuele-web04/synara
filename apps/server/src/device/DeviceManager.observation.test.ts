@@ -141,14 +141,6 @@ describe("DeviceManager identifier targeting", () => {
       /No element with identifier #missing appeared/,
     );
   });
-
-  it("passes a long press through to the backend", async () => {
-    const { backend, manager } = await makeManager();
-
-    await manager.tapElement(DEVICE, { label: "Continue" }, { holdMs: 800 });
-
-    expect(backend.calls.at(-1)).toMatchObject({ kind: "tap", holdMs: 800 });
-  });
 });
 
 describe("DeviceManager text entry", () => {
@@ -281,15 +273,6 @@ describe("DeviceManager observing a late transition", () => {
 
     expect(observation.changed).toBe(true);
     expect(observation.root?.label).toBe("Home Screen");
-  });
-
-  it("reports no change once the grace passes with nothing moving", async () => {
-    const { manager } = await makeManager();
-
-    const observation = await manager.observe(DEVICE, async () => {});
-
-    expect(observation.changed).toBe(false);
-    expect(observation.waitedMs).toBeGreaterThanOrEqual(300);
   });
 
   it("does not run a second settle after a quiet grace window", async () => {

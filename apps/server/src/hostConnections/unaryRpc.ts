@@ -1,11 +1,21 @@
 import WebSocket, { type RawData } from "ws";
 
+export class RemoteUnaryRpcError extends Error {
+  constructor(
+    message: string,
+    readonly code?: string,
+  ) {
+    super(message);
+  }
+}
+
 /** One request, no replay. Closing/aborting a stream leaves mutation outcomes uncertain. */
 export function remoteUnaryRpc(
   socket: WebSocket,
   tag: string,
   payload: unknown,
   signal: AbortSignal,
+  requestId = "1",
 ): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const cleanup = () => {
@@ -28,7 +38,7 @@ export function remoteUnaryRpc(
     const message = (data: RawData) => {
       try {
         const frame = JSON.parse(data.toString());
-        if (frame._tag !== "Exit" || String(frame.requestId) !== "1") return;
+        if (frame._tag !== "Exit" || String(frame.requestId) !== requestId) return;
         cleanup();
         if (frame.exit?._tag === "Success") resolve(frame.exit.value);
         else {
@@ -36,10 +46,11 @@ export function remoteUnaryRpc(
             ? frame.exit.cause.find((entry: { _tag?: string }) => entry._tag === "Fail")?.error
             : undefined;
           reject(
-            new Error(
+            new RemoteUnaryRpcError(
               typeof failure?.message === "string"
                 ? failure.message
                 : "Remote tool request was refused or interrupted.",
+              typeof failure?.code === "string" ? failure.code : undefined,
             ),
           );
         }
@@ -58,7 +69,7 @@ export function remoteUnaryRpc(
     if (signal.aborted) return aborted();
     if (socket.readyState !== WebSocket.OPEN) return closed();
     socket.send(
-      JSON.stringify({ _tag: "Request", id: "1", tag, payload, headers: [] }),
+      JSON.stringify({ _tag: "Request", id: requestId, tag, payload, headers: [] }),
       (error) => {
         if (error) closed();
       },

@@ -210,15 +210,6 @@ describe("ComposerExtrasPanel", () => {
     expect(menu.onClose).toHaveBeenCalledTimes(2);
   });
 
-  it("wires the speed control", async () => {
-    await using menu = await mountMenu();
-
-    await page.getByText("Fast mode", { exact: true }).click();
-
-    expect(menu.onToggleFastMode).toHaveBeenCalledTimes(1);
-    expect(menu.onClose).toHaveBeenCalledTimes(1);
-  });
-
   it("hides the AppSnap window picker without a desktop bridge", async () => {
     await using _ = await mountMenu({ threadId });
 

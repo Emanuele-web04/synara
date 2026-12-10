@@ -1,6 +1,6 @@
 {
   "name": "@synara/cli",
-  "version": "1.7.5",
+  "version": "1.8.1",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -31,7 +31,7 @@
     "node-pty": "^1.1.0",
     "open": "^10.1.0",
     "typescript": "catalog:",
-    "undici": "8.10.2",
+    "undici": "8.12.2",
     "ws": "^8.21.0",
     "yaml": "^2.8.3"
   },
@@ -44,7 +44,7 @@
     "@effect/platform-node": "catalog:",
     "@effect/sql-sqlite-bun": "catalog:",
     "@effect/vitest": "catalog:",
-    "@modelcontextprotocol/sdk": "1.29.0",
+    "@modelcontextprotocol/sdk": "1.32.0",
     "@opencode-ai/sdk": "1.18.31",
     "@opencode/client": "2.0.25",
     "@peculiar/x509": "2.1.0",
@@ -57,6 +57,7 @@
     "@types/ws": "^8.5.13",
     "css-select": "7.0.0",
     "css-what": "8.0.0",
+    "diff": "8.0.4",
     "effect": "catalog:",
     "import-meta-resolve": "4.2.0",
     "jose": "^6.1.0",

@@ -20,7 +20,6 @@ import {
   memo,
   useCallback,
   useEffect,
-  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -93,6 +92,14 @@ import { ThreadErrorBanner } from "./ThreadErrorBanner";
 import { SynaraThreadCreationCard } from "./SynaraThreadCreationCard";
 import { CanvasTurnCard } from "../canvas/CanvasTurnCard";
 import { WorkerMonitorNoticePill } from "./WorkerMonitorNoticePill";
+import {
+  MatesHubBriefRow,
+  MatesMessageFromRow,
+  MatesNoticeRow,
+  hubWorkBriefFromPrompt,
+  isMatesDelegationMessageId,
+  useMatesSourceMate,
+} from "../mates/MatesNoticeRow";
 import { buildExpandedImagePreview, ExpandedImagePreview } from "./ExpandedImagePreview";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { InlineVisual } from "./InlineVisual";
@@ -185,6 +192,8 @@ import {
   getChatTranscriptTextStyle,
   getChatTranscriptUserMessageLineHeightPx,
   getChatTranscriptUserMessageTextStyle,
+  USER_MESSAGE_BUBBLE_BACKGROUND_CLASS_NAME,
+  USER_MESSAGE_BUBBLE_MULTILINE_RADIUS_CLASS_NAME,
   USER_MESSAGE_BUBBLE_RADIUS_CLASS_NAME,
   USER_MESSAGE_BUBBLE_SHELL_CHROME_CLASS_NAME,
   USER_INPUT_EXCHANGE_BUBBLE_CLASS_NAME,
@@ -201,12 +210,7 @@ import {
   disclosureContentClassName,
 } from "~/lib/disclosureMotion";
 import { getAppTypographyScale } from "../../lib/appTypography";
-import {
-  USER_MESSAGE_COLLAPSED_FADE_LINES,
-  USER_MESSAGE_COLLAPSED_MAX_LINES,
-  userMessageLikelyOverflows,
-} from "./userMessageCollapse";
-import { observeUserMessageOverflow } from "./userMessageOverflowObserver";
+import { UserMessageCollapsibleText } from "./UserMessageCollapsibleText";
 import {
   resolveActiveTrailSnapshot,
   type ActiveTrailSnapshot,
@@ -736,6 +740,8 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     setSettledTailAnchorMessageId((current) => (current === messageId ? current : messageId));
   }, []);
   const crossTaskOrigin = crossTaskOriginProp ?? null;
+  // A task thread a mate started shows its brief from that mate, not the Hub protocol.
+  const matesSourceMate = useMatesSourceMate(crossTaskOrigin?.sourceThreadId ?? null);
   const subagentThread = subagentThreadProp ?? null;
   const normalizedChatFontSizePx = normalizeChatFontSizePx(
     chatFontSizePxProp ?? DEFAULT_CHAT_FONT_SIZE_PX,
@@ -898,6 +904,20 @@ export const MessagesTimeline = memo(function MessagesTimeline({
 
   const presentedWorktreeSetup = useWorktreeSetupPresentation(worktreeSetup);
   const conversationOnly = conversationOnlyProp === true;
+  // Both maps are rebuilt from every streamed flush; keeping them identity-stable
+  // while their contents match keeps `renderRowContent` (and so `extraData`) stable,
+  // and passing `inlineVisualOwners` into `deriveMessagesTimelineRows` avoids a
+  // second pass over `timelineEntries`.
+  const derivedInlineVisualsById = useMemo(
+    () => collectInlineVisuals(timelineEntries),
+    [timelineEntries],
+  );
+  const inlineVisualsById = useStableValue(derivedInlineVisualsById, mapsEqual);
+  const derivedInlineVisualOwners = useMemo(
+    () => collectInlineVisualEmbedOwners(timelineEntries),
+    [timelineEntries],
+  );
+  const inlineVisualOwners = useStableValue(derivedInlineVisualOwners, mapsEqual);
   const rawRows = useMemo(
     () =>
       deriveMessagesTimelineRows({
@@ -913,6 +933,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         revertTurnCountByUserMessageId,
         ...(turnTimingByTurnId ? { turnTimingByTurnId } : {}),
         conversationOnly,
+        embeddedVisualOwners: inlineVisualOwners,
       }),
     [
       timelineEntries,
@@ -926,6 +947,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       revertTurnCountByUserMessageId,
       turnTimingByTurnId,
       conversationOnly,
+      inlineVisualOwners,
     ],
   );
   const rows = useStableRows(rawRows);
@@ -1452,18 +1474,6 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     () => ({ cwd: markdownCwd, onSendChoice: onSendVisualChoice }),
     [markdownCwd, onSendVisualChoice],
   );
-  // Both maps are rebuilt from every streamed flush; keeping them identity-stable
-  // while their contents match keeps `renderRowContent` (and so `extraData`) stable.
-  const derivedInlineVisualsById = useMemo(
-    () => collectInlineVisuals(timelineEntries),
-    [timelineEntries],
-  );
-  const inlineVisualsById = useStableValue(derivedInlineVisualsById, mapsEqual);
-  const derivedInlineVisualOwners = useMemo(
-    () => collectInlineVisualEmbedOwners(timelineEntries),
-    [timelineEntries],
-  );
-  const inlineVisualOwners = useStableValue(derivedInlineVisualOwners, mapsEqual);
   // Replies place visuals in their text with an embed fence; the markdown asks
   // for the visual by id and draws it right there, as part of the answer.
   const renderInlineVisual = useCallback(
@@ -1992,6 +2002,30 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       {row.kind === "work" &&
         conversationOnly &&
         (() => {
+          // SynMate cards (delegations, choices, reports) read as part of the mate's chat.
+          const matesNotices = row.groupedEntries.flatMap((workEntry) =>
+            workEntry.matesNotice ? [{ entry: workEntry, notice: workEntry.matesNotice }] : [],
+          );
+          if (matesNotices.length === 0) {
+            return null;
+          }
+          return (
+            <div className="chat-message-segment flex w-full flex-col items-start gap-1.5 pl-[2px] pr-[2px]">
+              {matesNotices.map(({ entry, notice }) => (
+                <MatesNoticeRow
+                  key={`mates:${entry.id}`}
+                  entryId={entry.id}
+                  notice={notice}
+                  threadId={threadId ? ThreadId.makeUnsafe(threadId) : null}
+                />
+              ))}
+            </div>
+          );
+        })()}
+
+      {row.kind === "work" &&
+        conversationOnly &&
+        (() => {
           // Server-posted coordinator monitor rows (worker settled / stuck /
           // batch roll-up) read as part of the coordinator's chat reply —
           // left-aligned body text in the message column, not centered pills
@@ -2053,6 +2087,10 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       {row.kind === "message" &&
         row.message.role === "user" &&
         (() => {
+          // A mate's delegation arrives as a long prompt; show who asked and the brief instead.
+          if (isMatesDelegationMessageId(row.message.id)) {
+            return <MatesMessageFromRow messageId={row.message.id} />;
+          }
           const userImages = (row.message.attachments ?? []).filter(
             (
               attachment,
@@ -2120,6 +2158,20 @@ export const MessagesTimeline = memo(function MessagesTimeline({
           const isTailContentRow = row.id === tailContentRowId;
           const showCrossTaskOrigin =
             crossTaskOrigin !== null && row.message.id === firstUserMessageId;
+          const matesHubBrief =
+            showCrossTaskOrigin && matesSourceMate
+              ? hubWorkBriefFromPrompt(row.message.text)
+              : null;
+          if (matesSourceMate && matesHubBrief !== null) {
+            return (
+              <MatesHubBriefRow
+                mate={matesSourceMate}
+                brief={matesHubBrief}
+                sentAt={row.message.createdAt}
+                threadId={threadId ? ThreadId.makeUnsafe(threadId) : null}
+              />
+            );
+          }
           // A subagent's brief (and later messages from its parent) came from the
           // launching agent, not the user: a card, not a sent bubble.
           if (subagentThread && row.message.dispatchOrigin === "agent") {
@@ -2252,37 +2304,39 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                       }
                     />
                   ) : showUserText ? (
-                    <div
-                      className={cn(
-                        "w-max max-w-full min-w-0 self-end bg-[var(--app-user-message-background)]",
-                        USER_MESSAGE_BUBBLE_RADIUS_CLASS_NAME,
-                        userMessageBubbleBorderClass,
-                        USER_MESSAGE_BUBBLE_SHELL_CHROME_CLASS_NAME,
+                    <UserMessageCollapsibleText
+                      bubble={{
+                        className: cn(
+                          "w-max max-w-full min-w-0 self-end",
+                          USER_MESSAGE_BUBBLE_BACKGROUND_CLASS_NAME,
+                          userMessageBubbleBorderClass,
+                          USER_MESSAGE_BUBBLE_SHELL_CHROME_CLASS_NAME,
+                        ),
+                        findDocumentId: row.message.id,
+                      }}
+                      text={userMessageText}
+                      expanded={userMessageExpanded}
+                      lineHeightPx={getChatTranscriptUserMessageLineHeightPx(
+                        normalizedChatFontSizePx,
                       )}
-                      data-chat-find-document-id={row.message.id}
+                      toggleStyle={{ fontSize: `${normalizedChatFontSizePx}px` }}
+                      onToggle={() => {
+                        setExpandedUserMessagesById((previous) => ({
+                          ...previous,
+                          [row.message.id]: !(previous[row.message.id] ?? false),
+                        }));
+                      }}
                     >
-                      <UserMessageCollapsibleText
+                      <UserMessageBody
                         text={userMessageText}
-                        expanded={userMessageExpanded}
-                        chatFontSizePx={normalizedChatFontSizePx}
-                        onToggle={() => {
-                          setExpandedUserMessagesById((previous) => ({
-                            ...previous,
-                            [row.message.id]: !(previous[row.message.id] ?? false),
-                          }));
-                        }}
-                      >
-                        <UserMessageBody
-                          text={userMessageText}
-                          mentionReferences={row.message.mentions ?? []}
-                          terminalContexts={terminalContexts}
-                          chatTypographyStyle={userMessageTypographyStyle}
-                          resolvedTheme={resolvedTheme}
-                          markdownCwd={markdownCwd}
-                          {...threadFindMarkdownProps(findHighlight, row.message.id)}
-                        />
-                      </UserMessageCollapsibleText>
-                    </div>
+                        mentionReferences={row.message.mentions ?? []}
+                        terminalContexts={terminalContexts}
+                        chatTypographyStyle={userMessageTypographyStyle}
+                        resolvedTheme={resolvedTheme}
+                        markdownCwd={markdownCwd}
+                        {...threadFindMarkdownProps(findHighlight, row.message.id)}
+                      />
+                    </UserMessageCollapsibleText>
                   ) : null}
                   {!isEditingThisMessage && (
                     <div
@@ -3168,6 +3222,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                 <LiveToolCallLine
                   entry={liveToolCallDisplay.entry}
                   failed={liveToolCallDisplay.tone === "failed"}
+                  threadId={threadId}
                 />
               ) : (
                 <>
@@ -3838,6 +3893,8 @@ const UserImageAttachmentThumbnail = memo(function UserImageAttachmentThumbnail(
   resolvedTheme: "light" | "dark";
 }) {
   const { t } = useTranslation();
+  // The tile shows the small copy; the expanded preview keeps the original.
+  const tileUrl = props.image.thumbnailUrl ?? props.image.previewUrl;
 
   const {
     ref: imageRef,
@@ -3845,7 +3902,7 @@ const UserImageAttachmentThumbnail = memo(function UserImageAttachmentThumbnail(
     error: imageError,
     onLoad: onImageLoad,
     onError: onImageError,
-  } = useExecutionImageSource(props.image.previewUrl);
+  } = useExecutionImageSource(tileUrl);
   return (
     <button
       type="button"
@@ -3858,7 +3915,7 @@ const UserImageAttachmentThumbnail = memo(function UserImageAttachmentThumbnail(
         props.onImageExpand(preview);
       }}
     >
-      {props.image.previewUrl && !imageError ? (
+      {tileUrl && !imageError ? (
         <img
           ref={imageRef}
           src={imageSrc}
@@ -4065,8 +4122,9 @@ const UserMessageEditForm = memo(function UserMessageEditForm(props: {
   return (
     <form
       className={cn(
-        "w-full bg-[var(--app-user-message-background)]",
-        USER_MESSAGE_BUBBLE_RADIUS_CLASS_NAME,
+        "w-full",
+        USER_MESSAGE_BUBBLE_BACKGROUND_CLASS_NAME,
+        USER_MESSAGE_BUBBLE_MULTILINE_RADIUS_CLASS_NAME,
         props.borderClassName,
         USER_MESSAGE_BUBBLE_SHELL_CHROME_CLASS_NAME,
       )}
@@ -4111,78 +4169,6 @@ const UserMessageEditForm = memo(function UserMessageEditForm(props: {
         </Button>
       </div>
     </form>
-  );
-});
-
-// Show more/less for long user messages: a visual max-height clamp (with a fade
-// mask) around the fully rendered message instead of the old character slice.
-const UserMessageCollapsibleText = memo(function UserMessageCollapsibleText(props: {
-  text: string;
-  expanded: boolean;
-  chatFontSizePx: number;
-  onToggle: () => void;
-  children: ReactNode;
-}) {
-  const { t } = useTranslation();
-
-  const contentRef = useRef<HTMLDivElement>(null);
-  const contentId = useId();
-  const [overflowing, setOverflowing] = useState(() => userMessageLikelyOverflows(props.text));
-  const collapsed = !props.expanded;
-
-  const lineHeightPx = getChatTranscriptUserMessageLineHeightPx(props.chatFontSizePx);
-  const clampHeightPx = USER_MESSAGE_COLLAPSED_MAX_LINES * lineHeightPx;
-  const fadeStartPx = clampHeightPx - USER_MESSAGE_COLLAPSED_FADE_LINES * lineHeightPx;
-  const clamped = collapsed && overflowing;
-
-  // Observe the natural content inside the clamp. ResizeObserver reports its
-  // height after layout, including wrapping/font changes, so mounting recycled
-  // transcript rows never forces layout with scrollHeight/clientHeight reads.
-  useEffect(() => {
-    const element = contentRef.current;
-    if (!element || !collapsed) return;
-    return observeUserMessageOverflow(element, (contentHeight) => {
-      setOverflowing(contentHeight - clampHeightPx > 1);
-    });
-  }, [collapsed, clampHeightPx, props.text]);
-
-  return (
-    <>
-      <div
-        id={contentId}
-        data-user-message-clamp={clamped ? "true" : "false"}
-        className={cn("min-w-0", collapsed && "overflow-hidden")}
-        style={
-          collapsed
-            ? {
-                maxHeight: `${clampHeightPx}px`,
-                ...(clamped
-                  ? {
-                      maskImage: `linear-gradient(to bottom, black ${fadeStartPx}px, transparent 100%)`,
-                    }
-                  : {}),
-              }
-            : undefined
-        }
-      >
-        <div ref={contentRef} className="flow-root min-w-0">
-          {props.children}
-        </div>
-      </div>
-      {(clamped || props.expanded) && (
-        <button
-          type="button"
-          data-scroll-anchor-ignore
-          className="mt-1 block text-[var(--color-text-foreground-tertiary)] transition-colors duration-150 hover:text-muted-foreground"
-          style={{ fontSize: `${props.chatFontSizePx}px` }}
-          aria-expanded={props.expanded}
-          aria-controls={contentId}
-          onClick={props.onToggle}
-        >
-          {props.expanded ? t("workspace:timeline_showLess") : t("workspace:timeline_showMore")}
-        </button>
-      )}
-    </>
   );
 });
 

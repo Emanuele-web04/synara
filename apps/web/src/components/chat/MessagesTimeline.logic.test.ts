@@ -1,3 +1,4 @@
+import { deriveAgentActivityTimelineState } from "./agentActivity.logic";
 import {
   CheckpointRef,
   EventId,
@@ -15,6 +16,7 @@ import {
   collapsibleHiddenRowCount,
   computeMessageDurationStart,
   computeStableMessagesTimelineRows,
+  collectInlineVisualEmbedOwners,
   collectInlineVisuals,
   deriveMessagesTimelineRows,
   deriveContinuedAssistantMessageIds,
@@ -26,7 +28,6 @@ import {
   withoutLiveToolCallRun,
   formatTurnResumedBy,
   isPinnedSubagentRunEntry,
-  normalizeCompactToolLabel,
   pickLiveToolCallDisplay,
   summarizeTurnFailureReason,
   planWorkEntryRenderChunks,
@@ -236,12 +237,6 @@ describe("computeMessageDurationStart", () => {
         ["a1", "2026-01-01T00:00:00Z"],
       ]),
     );
-  });
-});
-
-describe("normalizeCompactToolLabel", () => {
-  it("removes trailing completion wording from command labels", () => {
-    expect(normalizeCompactToolLabel("Ran command complete")).toBe("Ran command");
   });
 });
 
@@ -3587,5 +3582,115 @@ describe("live tail claim", () => {
     });
     expect(computeStableMessagesTimelineRows([sameContent], stable).result[0]).toBe(prev);
     expect(computeStableMessagesTimelineRows([finished], stable).result[0]).toBe(finished);
+  });
+
+  it("reuses derived rows and empty inline-visual maps across thread switches", () => {
+    const makeTestMessage = (
+      id: string,
+      role: "user" | "assistant",
+      createdAt: string,
+      text: string,
+    ): ChatMessage => ({
+      id: MessageId.makeUnsafe(id),
+      role,
+      text,
+      createdAt,
+      streaming: false,
+    });
+    const messages = [
+      makeTestMessage("u1", "user", "2026-01-01T00:00:00.000Z", "Hello"),
+      makeTestMessage("a1", "assistant", "2026-01-01T00:00:01.000Z", "World"),
+    ];
+    const proposedPlans: [] = [];
+    const makeWork = (id: string): WorkLogEntry[] => [
+      {
+        id,
+        label: "Read file",
+        tone: "tool",
+        createdAt: "2026-01-01T00:00:00.500Z",
+      },
+    ];
+    const workA = makeWork("file-a");
+    const prepare = (entries: WorkLogEntry[]) =>
+      deriveAgentActivityTimelineState(entries, "codex").timelineWorkEntries;
+    const timelineA = deriveTimelineEntries(messages, proposedPlans, prepare(workA));
+    const timelineB = deriveTimelineEntries(
+      [makeTestMessage("u2", "user", "2026-01-01T00:01:00.000Z", "Other")],
+      [],
+      prepare(makeWork("file-b")),
+    );
+    expect(deriveTimelineEntries(messages, proposedPlans, prepare(workA))).toBe(timelineA);
+    expect(collectInlineVisuals(timelineA)).toBe(collectInlineVisuals(timelineB));
+    expect(collectInlineVisualEmbedOwners(timelineA)).toBe(
+      collectInlineVisualEmbedOwners(timelineB),
+    );
+
+    const rowsA1 = deriveMessagesTimelineRows({
+      timelineEntries: timelineA,
+      isWorking: false,
+      worktreeSetup: null,
+      worktreeSetupOpen: false,
+      activeTurnStartedAt: null,
+      turnDiffSummaryByAssistantMessageId: new Map(),
+      revertTurnCountByUserMessageId: new Map(),
+    });
+    deriveMessagesTimelineRows({
+      timelineEntries: timelineB,
+      isWorking: false,
+      worktreeSetup: null,
+      worktreeSetupOpen: false,
+      activeTurnStartedAt: null,
+      turnDiffSummaryByAssistantMessageId: new Map(),
+      revertTurnCountByUserMessageId: new Map(),
+    });
+    const rowsA2 = deriveMessagesTimelineRows({
+      timelineEntries: timelineA,
+      isWorking: false,
+      worktreeSetup: null,
+      worktreeSetupOpen: false,
+      activeTurnStartedAt: null,
+      turnDiffSummaryByAssistantMessageId: new Map(),
+      revertTurnCountByUserMessageId: new Map(),
+    });
+    expect(rowsA2).toBe(rowsA1);
+  });
+
+  it("keeps a derivation for every thread whose detail is still held", () => {
+    // The caches follow the input arrays, so nothing is dropped by a fixed
+    // capacity and nothing outlives the thread detail that owns those arrays.
+    const threads = Array.from({ length: 12 }, (_, index) => {
+      const messages: ChatMessage[] = [
+        {
+          id: MessageId.makeUnsafe(`held-${index}`),
+          role: "user",
+          text: `Thread ${index}`,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          streaming: false,
+        },
+      ];
+      const activities: OrchestrationThreadActivity[] = [];
+      const proposedPlans: [] = [];
+      const work = deriveWorkLogEntries(activities, undefined);
+      const timeline = deriveTimelineEntries(messages, proposedPlans, work);
+      const rowsInput = {
+        timelineEntries: timeline,
+        isWorking: false,
+        worktreeSetup: null,
+        worktreeSetupOpen: false,
+        activeTurnStartedAt: null,
+        turnDiffSummaryByAssistantMessageId: new Map<MessageId, TurnDiffSummary>(),
+        revertTurnCountByUserMessageId: new Map<MessageId, number>(),
+      };
+      const rows = deriveMessagesTimelineRows(rowsInput);
+      return { messages, activities, proposedPlans, work, timeline, rowsInput, rows };
+    });
+
+    for (const thread of threads) {
+      expect(deriveWorkLogEntries(thread.activities, undefined)).toBe(thread.work);
+      expect(deriveTimelineEntries(thread.messages, thread.proposedPlans, thread.work)).toBe(
+        thread.timeline,
+      );
+      expect(deriveMessagesTimelineRows({ ...thread.rowsInput })).toBe(thread.rows);
+    }
   });
 });

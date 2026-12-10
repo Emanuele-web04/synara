@@ -1,23 +1,15 @@
 // FILE: FeatureTourDialog.tsx
-// Purpose: Decides when the app tour runs: once per installation after the startup
-//          surfaces (first-run onboarding, announcements) have settled, or on a replay from
-//          Settings. The tour itself is AppTour.
+// Purpose: Runs the app tour when the user replays it from Settings. It never starts on
+//          its own: first launch shows only onboarding. The tour itself is AppTour.
 // Layer: Root web overlay
 
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
 import { AppTour } from "~/featureTour/AppTour";
-import {
-  EMPTY_FEATURE_TOUR_SEEN,
-  FEATURE_TOUR_STORAGE_KEY,
-  FeatureTourSeenSchema,
-  useFeatureTourStore,
-} from "~/featureTour/store";
-import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { useFeatureTourStore } from "~/featureTour/store";
 import { serverConfigQueryOptions } from "~/lib/serverReactQuery";
 import { useOnboardingDialogStore } from "~/onboarding/onboardingDialogStore";
-import { useProjectImportAnnouncement } from "~/projectImport/useProjectImportAnnouncement";
 import { useProjectImportDialogStore } from "~/projectImport/projectImportDialogStore";
 import { useAnnouncementSheetSlotStore } from "./announcementSheetSlot";
 
@@ -57,51 +49,26 @@ export function FeatureTourDialog() {
     ...serverConfigQueryOptions(),
     select: (config) => config.worktreesDir,
   }).data;
-  const [seen, setSeen] = useLocalStorage(
-    FEATURE_TOUR_STORAGE_KEY,
-    EMPTY_FEATURE_TOUR_SEEN,
-    FeatureTourSeenSchema,
-  );
   const startupBlocking = useOnboardingDialogStore(
-    (state) => !state.startupGateSettled || state.isOpen || state.betaWelcomePending,
+    (state) => !state.startupGateSettled || state.isOpen,
   );
   const importing = useProjectImportDialogStore((state) => state.isOpen);
-  const importAnnouncement = useProjectImportAnnouncement();
   const owner = useAnnouncementSheetSlotStore((state) => state.owner);
-  const handedOff = useAnnouncementSheetSlotStore((state) => state.handedOff);
-  const settleStartup = useAnnouncementSheetSlotStore((state) => state.settleStartup);
   const replay = useFeatureTourStore((state) => state.replay);
-  const needsTour = Boolean(
-    installation && (replay || (!handedOff && !seen.includes(installation))),
-  );
-  const otherDialog = useOtherDialogOpen(needsTour);
+  const otherDialog = useOtherDialogOpen(replay);
   const [ready, setReady] = useState(false);
-  const blocked =
-    startupBlocking || importing || (importAnnouncement.visible && !handedOff) || otherDialog;
-  // This is the last startup surface, mounted after Safari/AppSnap probes settle.
-  // Passive coachmarks wait for the tour to be seen or dismissed before claiming.
+  const blocked = startupBlocking || importing || otherDialog;
+  // The quiet interval lets a closing dialog's exit animation settle first.
   useEffect(() => {
-    if (installation && !needsTour && !blocked && !handedOff) settleStartup();
-  }, [blocked, handedOff, installation, needsTour, settleStartup]);
-  // AppSnap and Safari probes are resolved by the parent before this mounts. The
-  // quiet interval lets the announcement queue and dialog exit animation settle.
-  useEffect(() => {
-    if (blocked || owner !== null || ready || (handedOff && !replay)) return;
+    if (!replay || blocked || owner !== null || ready) return;
     const timer = window.setTimeout(() => setReady(true), 350);
     return () => window.clearTimeout(timer);
-  }, [blocked, handedOff, owner, ready, replay]);
+  }, [blocked, owner, ready, replay]);
 
   const dismiss = () => {
-    if (installation)
-      setSeen((current) => (current.includes(installation) ? current : [...current, installation]));
+    setReady(false);
     useFeatureTourStore.getState().close();
   };
-  const open = Boolean(
-    installation && ready && !blocked && (replay || (!handedOff && !seen.includes(installation))),
-  );
-  // Replays are deliberate user actions and can run after a startup handoff.
-  // They still wait for every currently open dialog.
-  return (
-    <AppTour key={replay ? "replay" : "startup"} open={open} replay={replay} onDismiss={dismiss} />
-  );
+  const open = Boolean(installation && replay && ready && !blocked);
+  return <AppTour key="replay" open={open} replay onDismiss={dismiss} />;
 }

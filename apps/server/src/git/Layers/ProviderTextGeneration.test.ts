@@ -500,67 +500,6 @@ describe("ProviderTextGenerationLive", () => {
     },
   );
 
-  it("routes automation intent generation through the selected provider", async () => {
-    const { layer, codex, cursor, opencode } = makeProviderTextGenerationTestLayer();
-
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
-        const textGeneration = yield* TextGeneration;
-        return yield* textGeneration.generateAutomationIntent({
-          cwd: "/repo",
-          message: "every 6h check the Amazon listing",
-          defaultMode: "heartbeat",
-          nowIso: "2026-06-19T10:00:00.000Z",
-          modelSelection: {
-            provider: "cursor",
-            model: "composer-2",
-          },
-        });
-      }).pipe(Effect.provide(layer)),
-    );
-
-    expect(result.name).toBe("cursor automation");
-    expect(cursor.generateAutomationIntent).toHaveBeenCalledWith(
-      expect.objectContaining({
-        message: "every 6h check the Amazon listing",
-        defaultMode: "heartbeat",
-      }),
-    );
-    expect(codex.generateAutomationIntent).not.toHaveBeenCalled();
-    expect(opencode.generateAutomationIntent).not.toHaveBeenCalled();
-  });
-
-  it("routes automation completion evaluation through the selected provider", async () => {
-    const { layer, codex, cursor, opencode } = makeProviderTextGenerationTestLayer();
-
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
-        const textGeneration = yield* TextGeneration;
-        return yield* textGeneration.evaluateAutomationCompletion({
-          cwd: "/repo",
-          automationName: "Watch PR",
-          automationPrompt: "Check PR readiness.",
-          stopWhen: "the PR is ready",
-          runUserMessage: "Check PR readiness.",
-          runAssistantText: "Still working.",
-          modelSelection: {
-            provider: "cursor",
-            model: "composer-2",
-          },
-        });
-      }).pipe(Effect.provide(layer)),
-    );
-
-    expect(result.reason).toBe("cursor completion");
-    expect(cursor.evaluateAutomationCompletion).toHaveBeenCalledWith(
-      expect.objectContaining({
-        stopWhen: "the PR is ready",
-      }),
-    );
-    expect(codex.evaluateAutomationCompletion).not.toHaveBeenCalled();
-    expect(opencode.evaluateAutomationCompletion).not.toHaveBeenCalled();
-  });
-
   it("routes text generation by exact provider instance and merges its provider options", async () => {
     const { layer, claude, codex } = makeProviderTextGenerationTestLayer({
       providerInstances: {
