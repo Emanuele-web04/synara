@@ -151,6 +151,9 @@ import { TodoService } from "../../todo/Services/TodoService.ts";
 import { isServerBetaFeatureEnabled } from "../../betaFeatureGate.ts";
 import { pruneProjectedArchivedManagedWorktrees } from "../../managedWorktrees.ts";
 import { resolveThreadWorkspaceCwd } from "../../checkpointing/Utils.ts";
+import { MateService } from "../../mates/Services/MateService.ts";
+import { isServerMatesEnabled } from "../../mates/matesGate.ts";
+import { makeMateTools } from "../mateTools.ts";
 
 const providerInstanceAvailability = (
   instance: ReturnType<typeof deriveProviderInstances>[number],
@@ -209,6 +212,9 @@ export const makeAgentGateway = Effect.gen(function* () {
   const automationService = yield* AutomationService;
   const mcpConnectors = Option.getOrUndefined(yield* Effect.serviceOption(McpConnectors));
   const projectAgentService = yield* ProjectAgentService;
+  // Mates (Beta): optional so gateway tests and Stable builds run without it.
+  const mateService = Option.getOrUndefined(yield* Effect.serviceOption(MateService));
+  const matesOn = () => mateService !== undefined && isServerMatesEnabled();
   const todoService = yield* TodoService;
   const git = yield* GitCore;
   const gitManager = yield* GitManager;
@@ -370,6 +376,17 @@ export const makeAgentGateway = Effect.gen(function* () {
     },
   ) =>
     Effect.gen(function* () {
+      // SynMate full control: a mate chat whose turn traces back to the user's own request may
+      // drive any chat (Settings → Mates can turn this off). Everything else keeps the checks.
+      if (matesOn() && caller.id && caller.id !== target.id) {
+        const control = yield* mateService!
+          .fullControlFor({
+            callerThreadId: ThreadId.makeUnsafe(caller.id),
+            targetThreadId: ThreadId.makeUnsafe(target.id),
+          })
+          .pipe(Effect.orElseSucceed(() => null));
+        if (control) return;
+      }
       if (runtimeModeEscalatesPrivilege(caller.runtimeMode, target.runtimeMode)) {
         return yield* Effect.fail(
           new ToolInputError(
@@ -476,6 +493,12 @@ export const makeAgentGateway = Effect.gen(function* () {
           attachments: attachmentRepository,
           serverConfig,
           createThreads: runCreateThreads,
+          ...(mateService
+            ? {
+                delegatedSources: mateService.delegatedSources,
+                isMateProject: mateService.isMateProject,
+              }
+            : {}),
         })
       : null;
   if (hubGateway && projectRepository && isServerGroupsEnabled()) {
@@ -784,6 +807,7 @@ export const makeAgentGateway = Effect.gen(function* () {
                 projectionTurns,
                 callerThreadId: caller.id,
                 callerTurnId: context.callerTurnId,
+                ...(mateService ? { delegatedSources: mateService.delegatedSources } : {}),
                 ...(args.contextMessageIds !== undefined
                   ? {
                       contextMessageIds: yield* Effect.try({
@@ -914,6 +938,13 @@ export const makeAgentGateway = Effect.gen(function* () {
           ),
           Effect.mapError((error) => new ToolInputError(errorText(error))),
         );
+        if (matesOn() && "id" in caller) {
+          yield* mateService!.noteControl({
+            callerThreadId: ThreadId.makeUnsafe(caller.id),
+            targetThreadId: ThreadId.makeUnsafe(target.id),
+            action: "message",
+          });
+        }
         return mcpToolResultJson({ threadId: target.id, dispatched: dispatchMode });
       }).pipe(Effect.catch((error) => Effect.succeed(mcpToolResultError(errorText(error))))),
   };
@@ -952,6 +983,13 @@ export const makeAgentGateway = Effect.gen(function* () {
             createdAt: isoNow(),
           })
           .pipe(Effect.mapError((error) => new ToolInputError(errorText(error))));
+        if (matesOn() && "id" in caller) {
+          yield* mateService!.noteControl({
+            callerThreadId: ThreadId.makeUnsafe(caller.id),
+            targetThreadId: ThreadId.makeUnsafe(target.id),
+            action: "interrupt",
+          });
+        }
         // The interrupt is only *requested* here: the provider settles the turn
         // asynchronously. Reporting a constant `interrupted: true` told callers
         // the turn had stopped even when there was no turn to stop.
@@ -1951,6 +1989,8 @@ export const makeAgentGateway = Effect.gen(function* () {
       ...computerBrowserTools,
       // Offer Hub tools only when the authoritative shared feature policy enables them.
       ...(isServerGroupsEnabled() ? [...projectAgentTools, ...(hubGateway?.tools ?? [])] : []),
+      // SynMate tools are advertised only to mate chats (see mateTools.ts).
+      ...(mateService && isServerMatesEnabled() ? makeMateTools({ mates: mateService }) : []),
     ];
 
     // The computer family by name, read off the unfiltered catalog above: a

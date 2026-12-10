@@ -23,6 +23,7 @@ import { registerAccountUsageReporterNudge } from "./accountUsageReporterRegistr
 import { registerRemoteAccessGrantedWake } from "./hostConnectivitySignals.ts";
 import type { AccountBillingStatus } from "@synara/contracts";
 import { SYNARA_PRODUCTION_BUNDLE_ID } from "@synara/shared/desktopIdentity";
+import { HOST_USAGE_POLICY_FILE } from "@synara/shared/hostUsage";
 import { generateAndPersistHostIdentity, readHostIdentity } from "./hostIdentity";
 import { importSPKI, jwtVerify } from "jose";
 
@@ -54,6 +55,26 @@ const ACCOUNT_URL = "https://accounts.example.com";
 const CLIENT_ID = "client_01ABC";
 const WORKOS_API_URL = "https://api.workos.example";
 const ORGANIZATION = { id: "org_1", name: "Personal — ada@example.com" };
+
+it("honors desktop telemetry opt-out even when the enabled policy file remains", async () => {
+  const baseDir = makeBaseDir();
+  await writeAccountCredentials(baseDir, credentials({ userId: "user_1" }));
+  const directory = path.join(baseDir, "product-analytics");
+  await fs.promises.mkdir(directory);
+  await fs.promises.writeFile(
+    path.join(directory, HOST_USAGE_POLICY_FILE),
+    JSON.stringify({ enabled: true, policyId: "policy" }),
+  );
+  const preference = path.join(directory, "consent.json");
+  const recordOpening = vi.fn(async (_token: string) => {});
+  const session = sessionFor(baseDir, makeClient({ recordOpening }));
+  await fs.promises.writeFile(preference, JSON.stringify({ enabled: false }));
+  await session.recordOpening();
+  expect(recordOpening).not.toHaveBeenCalled();
+  await fs.promises.writeFile(preference, JSON.stringify({ enabled: true }));
+  await session.recordOpening();
+  expect(recordOpening).toHaveBeenCalledExactlyOnceWith("access-1");
+});
 
 describe("billing account scope", () => {
   const billing: AccountBillingStatus = {

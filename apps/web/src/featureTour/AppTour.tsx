@@ -21,7 +21,6 @@ import {
 
 import { useAnnouncementSheetSlot } from "~/components/announcementSheetSlot";
 import { DialogHeroBand } from "~/components/DialogHeroBand";
-import { markCoachmarksSeen } from "~/components/OneTimeCoachmark";
 import { Button } from "~/components/ui/button";
 import { Dialog, DialogDescription, DialogPortal, DialogTitle } from "~/components/ui/dialog";
 import { useTranslation } from "~/i18n";
@@ -146,8 +145,6 @@ export function AppTour(props: { open: boolean; replay: boolean; onDismiss: () =
         setEntries(resolveTourSteps(APP_TOUR_STEPS, (anchor) => found.has(anchor)));
         setIndex(0);
         setResolved(true);
-        // The tour covers Activity and Tasks; their one-time hints would only repeat it.
-        markCoachmarksSeen();
       });
     });
     return () => {
