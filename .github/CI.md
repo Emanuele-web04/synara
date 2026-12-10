@@ -140,9 +140,9 @@ Build install the entire workspace. Other jobs select the dependencies they use.
 - Native release artifact builders exclude marketing with `--ignore-scripts`
   exactly as before. macOS device jobs select `@synara/scripts`, retaining their
   existing `--ignore-scripts`, Xcode pairs, probe, simulator smoke and diagnostics.
-- Intel startup qualification (`qualify_intel`) selects `@synara/scripts` and
-  `@synara/cli` with `--ignore-scripts`. The smoke also imports the server's
-  supervised process teardown, so `@synara/scripts` alone cannot resolve `effect`.
+- The packaged startup smoke runs in each packaging job, on that job's install.
+  It imports `@synara/scripts` code and the server's supervised process
+  teardown, so a filtered install must keep `@synara/cli` beside `@synara/scripts`.
 
 The `full`, `web`, and `server` scopes use separate exact `node_modules` keys.
 The install fingerprint includes the Node ABI, Bun configuration, manifests,
@@ -192,8 +192,9 @@ one duplicate identity scan. The platform-independent Windows boundary scanner
 runs there once; native Windows validation is not removed. Release quality lanes
 still install the full workspace and run the audited test suite while unsigned
 preparation and packaging proceed in parallel. Packaging waits only for
-preflight, the macOS icon catalog, portable JavaScript and Cua preparation;
-`quality` and every `server_tests` shard gate GitHub and npm publication directly
+preflight, the macOS icon catalog, portable JavaScript (in-job, after its own
+setup) and Cua preparation;
+`quality`, `web_tests` and every `server_tests` shard gate GitHub and npm publication directly
 (see [the release guide](../docs/release.md)). Signing, notarization, source
 provenance, publication and production dependency staging are unchanged.
 
@@ -1238,18 +1239,69 @@ reliably faster on the hosted Intel runner. The install step took 36, 43 and
 68.40 s), and the whole job took 110, 154 and 204 s against 151 s. The
 package-count reduction from 1404 to 1129 is the only established effect.
 
-### Intel qualification after packaging
+### Intel qualification in the packaging job
 
-The Intel startup smoke runs after the macOS x64 packaging job succeeds, using
-GitHub's `needs: build` dependency. The previous in-job API wait failed when
-GitHub listed two queued jobs with the same name in the v2.0.0 release run.
-The direct dependency removes that ambiguity while preserving the packaging and
-Intel startup gates. It costs the overlapping checkout and installation time.
+The macOS x64 app is packaged on `macos-15-intel` since v2.0.0, so the separate
+`qualify_intel` job launched the app on the same runner type that had just built
+it. The packaging job now runs the startup smoke itself, as every other leg
+does, and uploads `desktop-mac-x64` only after it passes. The publisher
+downloads every `desktop-*` artifact; the qualification receipt and the
+artifact-ID lookup are gone because no artifact exists before its smoke.
 
-Intel records the exact artifact ID it downloaded after its startup smoke. The
-publisher uses that ID for the Intel archive; if a packaging-only rerun replaces
-the archive, rerun Intel qualification to publish the replacement.
-`release-smoke.ts` checks that the direct dependency and receipt remain in place.
+In the v2.0.0 run the separate job took 107 s after packaging (checkout 14 s,
+install 43 s, artifact download 15 s, smoke 18 s) plus its own runner
+allocation, all on the release's longest leg. Its 21 successful runs took 13 s,
+47 s and 29 s for checkout, install and download at the median, and 31 s for the
+smoke. The smoke is the only part that remains. This is unmeasured on a hosted
+runner until the next build-only or tag run. `release-smoke.ts` fails if a
+second job returns, if the smoke becomes conditional or if it moves after the
+upload, and `release-build-scope.test.ts` fails if a leg's runner architecture
+stops matching its target. A cross-built leg needs the separate job back.
+
+### Portable build wait in the packaging job
+
+Every packaging leg had `needs: build_portable`, so its checkout, install and Cua
+restore started only after the 185 s portable build. That setup measured about
+120 s on macOS x64 (checkout 13 s, install 76 s, Cua restore 20 s), 165 s on
+Windows (install 145 s) and 50 s on macOS arm64. The legs now need only
+preflight (and, on macOS, the icon catalog jobs), run that setup while
+`build_portable` builds, and wait in a step placed right before
+`Restore portable outputs`. `release` and `publish_cli` still need
+`build_portable` directly and require it to succeed.
+
+The removed Intel wait (`wait-for-release-job.ts`) polled the job list for one
+job name and failed the v2.0.0 release when GitHub listed two queued jobs with
+that name. This wait (`scripts/wait-for-portable-build.ts`) keys on this run's
+`portable-build` artifact instead. On a first attempt that artifact alone
+decides: one is imported, two fail closed. The job list is only read while no
+artifact exists, to fail fast when `build_portable` has failed; duplicate names
+there make the leg keep waiting, never fail. The wait writes the artifact ID it
+resolved, and the restore action downloads that ID, so every leg of an attempt
+imports the same upload. `import-portable-build.ts` still verifies it. Jobs that
+need `build_portable` still download by name.
+
+Reruns compare artifact creation with the attempt's `run_started_at`:
+
+- An artifact created after the attempt started can only come from this
+  attempt's `build_portable`, so it is imported whenever it exists. A full rerun
+  therefore never imports the previous attempt's output.
+- Otherwise the attempt's job list decides. A `build_portable` entry that is not
+  yet complete, or completed after the attempt started, is running again: wait
+  for its upload. Entries that all completed successfully before the attempt
+  started were carried over by a partial rerun: import the newest earlier
+  artifact. Entries that disagree, a carried-over failure, or an expired
+  artifact fail with a message asking for a full rerun.
+
+The wait gives up after 25 minutes, above `build_portable`'s 10-minute timeout
+plus queueing, and the step's 30-minute timeout backs that up. API errors are
+retried with backoff up to 60 s; three permanent errors in a row (401, 404) from
+a required endpoint fail. A leg that restores its checkpoint skips the wait. A
+job-only rerun of `build_portable` no longer reruns the packaging legs, because
+they no longer depend on it. `release-smoke.ts` fails if packaging needs
+`build_portable` again, if the wait is missing, conditional beyond the
+checkpoint guard, optional or unbounded, if the restore does not import its ID,
+or if a publisher stops awaiting `build_portable`. The saving is unmeasured on
+hosted runners until a build-only dispatch.
 
 ### Release checkout depth
 
@@ -1368,6 +1420,41 @@ tested level 1 together with other release changes. Archive creation took
 Uploads took 23.1 s and 25.5 s, compared with 23.8 s and 22.4 s. Both macOS
 legs passed and the unrelated Windows startup smoke stalled, so the run
 did not measure a complete release.
+
+## December 10 release audit: reruns and the Intel leg
+
+The ten tag runs that published `v1.6.3` to `v2.0.0` took 23 minutes of workflow
+time at the median, summed over their attempts. Two published on their first
+attempt (16.3 and 23.2 minutes); the other eight needed a rerun. Tag runs from
+`v1.6.2` on had eighteen failed or cancelled attempts:
+
+```text
+Cause                                                            Attempts
+macOS job cancelled after ~900 s without a runner                       7
+Quality gates: a test passed Vitest's 5 s timeout                       3
+In-job wait for the Intel package (removed in v2.0.0)                   1
+Server shard: remoteBillingPolicy assertion                             1
+Windows Defender scan                                                   1
+Linux Cua import                                                        1
+Cancelled by hand                                                       4
+```
+
+The jobs that never got a macOS runner were the icon compile, an SSH runtime
+build (`macos-15`), Cua preparation and both packaging legs.
+
+The quality gate ran eleven packages' tests at once on one four-core runner.
+The web suite took 237 s there (431 s of summed import time) against 110 s on
+its own CI runner, and `src/i18n/presentation.test.tsx` (v2.0.0, v1.6.5) and
+`apps/api/src/db/index.test.ts` (v1.7.0) passed the 5 s test timeout. `web_tests`
+now runs the web package on its own runner and `quality` runs the other ten;
+`turbo --dry` lists the same eleven test tasks before and after. The timeout is
+unchanged.
+
+v2.0.0 itself took 35.9 minutes on its successful attempt. Its three changes
+(native Intel packaging, the icon compile on `xcode-27`, a new Cua key) each
+missed their cache: the icon compile waited 339 s for a runner, and the Intel
+leg compiled Cua from source for 987 s of its 1,584 s. With warm caches that
+leg's steps sum to about 600 s (install 76 s, `Build desktop artifact` 444 s).
 
 ## November 21 audit: where a run's time goes
 
@@ -1563,8 +1650,9 @@ repeatable percentage to cache placement alone.
 In v1.6.6 the shared Cua preparation matrix delayed every installer. The
 Apple Silicon job was cancelled after 15 minutes without a runner, and even
 the completed Linux preparation jobs could not proceed to packaging. The
-release now provisions Cua inside each macOS or Linux packaging job after
-portable outputs and any required icon catalog are ready. This removes a
+release now provisions Cua inside each macOS or Linux packaging job once any
+required icon catalog is ready, while portable outputs are still building (see
+[the portable build wait](#portable-build-wait-in-the-packaging-job)). This removes a
 runner allocation and the same-run artifact transfer per platform. The
 separate native-only workflow stage still supports targeted qualification
 and benchmarks. Publication still requires all applicable native jobs and

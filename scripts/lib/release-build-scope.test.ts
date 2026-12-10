@@ -48,6 +48,17 @@ describe("release validation scope", () => {
       runner: "macos-15-intel",
       arch: "x64",
     });
+    // release-platform.yml launches each app in the job that packaged it, which
+    // proves startup only when the runner has the target's architecture.
+    const runnerArch: Record<string, string> = {
+      "macos-15": "arm64",
+      "macos-15-intel": "x64",
+      "ubuntu-24.04": "x64",
+      "ubuntu-24.04-arm": "arm64",
+      "windows-2022": "x64",
+    };
+    for (const entry of [...release.mac_matrix.include, ...release.non_mac_matrix.include])
+      expect(runnerArch[entry.runner], entry.id).toBe(entry.arch);
     for (const stage of ["native", "icon", "js"])
       expect(() => resolveReleaseBuildScope("all", stage, true)).toThrow("Publication requires");
     for (const platform of ["mac-arm64", "mac-x64", "linux-x64", "linux-arm64", "win-x64"])

@@ -11,26 +11,26 @@ version, release notes and lockfile are final.
   - A pushed tag matching `v*.*.*` publishes after successful builds.
   - Manual publication requires the explicit `publish_release=true` input.
 - Runs lint, typecheck and every test in parallel with native preparation and
-  packaging. Packaging starts after exact-source preflight and its portable
-  JavaScript is ready. Each native packaging job prepares its Cua input, and
-  only macOS packaging waits for the icon catalog. Native packaging runs
-  independently of `quality` and `server_tests`. Both GitHub and npm publication
-  depend directly on successful `quality`, all `server_tests` shards and native
-  artifact jobs. Narrow `native`, `icon`, and `js` validation stages cannot publish
+  packaging. Packaging starts after exact-source preflight, installs and
+  prepares its Cua input while portable JavaScript builds, and then waits in-job
+  for this attempt's `portable-build` artifact (see
+  [CI setup](../.github/CI.md#portable-build-wait-in-the-packaging-job)). Only
+  macOS packaging waits for the icon catalog. Native packaging runs
+  independently of `quality`, `web_tests` and `server_tests`. Both GitHub and npm
+  publication depend directly on successful `quality`, `web_tests`, all
+  `server_tests` shards, `build_portable` and native artifact jobs. Narrow `native`, `icon`, and `js` validation stages cannot publish
   and omit these full-suite gates.
 - Builds portable JavaScript once, verifies its source/lockfile/settings and
   output checksums on each consumer, and stages native dependencies per platform.
 - Builds five artifacts in parallel:
   - macOS `arm64` DMG
-  - macOS `x64` DMG, built on a native Intel runner. Every
-    Mach-O in the app must carry the `x86_64` slice. A `qualify_intel` job
-    downloads it and runs the startup smoke on `macos-15-intel`: under
-    Rosetta 2 the app took 135 seconds to over 180 seconds to start. That job
-    installs only `@synara/scripts` and `@synara/cli`, the workspaces the smoke
-    imports. After packaging succeeds, it downloads the artifact (see
-    [CI setup](../.github/CI.md#intel-qualification-after-packaging)).
-    Publication downloads only the artifact ID recorded after Intel startup
-    passes. Rerun Intel qualification after replacing a packaged x64 artifact.
+  - macOS `x64` DMG, built on a native Intel runner (`macos-15-intel`). Every
+    Mach-O in the app must carry the `x86_64` slice. Like every other leg, the
+    packaging job runs the startup smoke on the app it built and uploads the
+    artifact only after it passes (see
+    [CI setup](../.github/CI.md#intel-qualification-in-the-packaging-job)).
+    A cross-built x64 app would need a separate job on Intel hardware again:
+    under Rosetta 2 the app took 135 seconds to over 180 seconds to start.
   - Linux `x64` AppImage
   - Linux `arm64` AppImage on `ubuntu-24.04-arm`. It runs on a native arm64 host
     because `node-pty` and the patched Cua driver compile for the host, and the
@@ -319,9 +319,13 @@ the whole cache. Never edit provenance to make a hit pass. Packaging re-signs a
 separate staged copy, preserving cached bytes.
 
 Portable JavaScript, the icon catalog and quality checks start after exact-source
-preflight. When the portable output and any required icon catalog are ready,
-each macOS and Linux packaging runner restores or builds its exact Cua helper
-and verifies it on that runner. A helper cache miss affects only its platform.
+preflight. Once any required icon catalog is ready, each macOS and Linux
+packaging runner restores or builds its exact Cua helper and verifies it on that
+runner while portable JavaScript is still building. Every packaging runner then
+waits for the `portable-build` artifact and imports the artifact ID that wait
+resolved, so all legs of one attempt package the same portable output. A rerun
+imports the artifact its own `build_portable` uploads, or the earlier one when a
+partial rerun did not repeat that job. A helper cache miss affects only its platform.
 macOS-only symbol stripping code is included in the macOS Cua key. Packaging
 fetches only the release commit, and signing credentials are passed only to the
 packaging step. The build-only native and paired benchmark stages retain their
@@ -622,7 +626,7 @@ full subject distinguished name.
    the retired Beta tags; Remote checks its own releases because its data home and
    updater are isolated. Legacy shared tags remain protected. An unknown or mismatched package version fails the check.
    The single tag workflow supplies the final full workspace test suite through
-   `quality` plus all three `server_tests` shards, and the desktop build through
+   `quality`, `web_tests` and all three `server_tests` shards, and the desktop build through
    `build_portable` and the native platform jobs. Do not require an additional
    local full `bun run test` or `bun run build` solely as a release prerequisite.
    Keep these CI results pending until the exact candidate SHA passes; a previous

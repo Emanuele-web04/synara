@@ -176,11 +176,26 @@ jobs:
         with:
           arch: ${{ inputs.arch }}
 
+      # The caller does not `need` build_portable, so the setup above runs while
+      # it builds. The wait keys on this run's portable-build artifact, never on
+      # a job name, and the restore below imports exactly the ID it resolved
+      # (rerun rules: scripts/lib/portable-build-wait.ts). The deadline covers
+      # build_portable's 10-minute timeout; the step timeout backs it up.
+      - name: Wait for this attempt's portable build
+        id: portable_build
+        if: steps.restore_checkpoint.outcome != 'success'
+        timeout-minutes: 30
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/wait-for-portable-build.ts --producer-job "Build portable JavaScript" --timeout-minutes 25
+
       - name: Restore portable outputs
         if: steps.restore_checkpoint.outcome != 'success'
         uses: ./.github/actions/restore-portable-build
         with:
           source-commit: ${{ inputs.source_commit }}
+          artifact-id: ${{ steps.portable_build.outputs.artifact_id }}
 
       - id: build_artifact
         name: Build desktop artifact
@@ -359,11 +374,12 @@ jobs:
           overwrite: true
           if-no-files-found: error
 
-      # The Intel app is cross-built here and launched by qualify_intel below.
+      # Every leg packages on its own architecture (the Intel Mac app on
+      # macos-15-intel), so each one launches the app it just built before the
+      # upload below. A cross-built leg would need a native qualification job.
       # The smoke passes in under a minute and its own proof deadline is 60 s; a
       # step that runs longer is hung and must fail here, not at the job timeout.
       - name: Smoke packaged desktop startup
-        if: inputs.platform != 'mac' || inputs.arch != 'x64'
         timeout-minutes: 10
         shell: bash
         run: |
@@ -425,87 +441,5 @@ jobs:
           path: release-publish/*
           compression-level: 0
           retention-days: 30
-          overwrite: true
-          if-no-files-found: error
-
-  # Qualify the Intel app on real Intel hardware. The caller's publishers await
-  # this job through the reusable workflow's result.
-  #
-  # GitHub's job API can return duplicate names for a queued packaging job.
-  # Use the workflow dependency to wait for the actual producer instead.
-  qualify_intel:
-    name: Qualify on Intel
-    needs: build
-    if: inputs.platform == 'mac' && inputs.arch == 'x64'
-    runs-on: macos-15-intel
-    timeout-minutes: 100
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-        with:
-          ref: ${{ inputs.source_commit }}
-
-      - name: Setup Node
-        uses: actions/setup-node@v6
-        with:
-          node-version-file: package.json
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: package.json
-
-      # The smoke imports @synara/scripts code and the server's supervised
-      # process teardown (apps/server, @synara/cli); scripts alone cannot
-      # resolve the server's `effect` import.
-      - name: Install verification dependencies
-        run: bun install --frozen-lockfile --ignore-scripts --filter '@synara/scripts' --filter '@synara/cli'
-
-      - name: Find the packaged Intel artifact ID
-        id: intel_package
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          artifact_id="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?name=desktop-mac-x64" --jq '
-            select(.total_count == 1) | .artifacts[]
-            | select(.name == "desktop-mac-x64" and .expired == false) | .id
-          ')"
-          if [[ ! "$artifact_id" =~ ^[1-9][0-9]*$ ]]; then
-            echo "Expected one available desktop-mac-x64 artifact for this workflow run." >&2
-            exit 1
-          fi
-          echo "id=$artifact_id" >> "$GITHUB_OUTPUT"
-
-      - name: Download the packaged Intel app
-        uses: actions/download-artifact@v8
-        with:
-          artifact-ids: ${{ steps.intel_package.outputs.id }}
-          path: release-publish
-
-      - name: Smoke packaged desktop startup on Intel
-        timeout-minutes: 10
-        shell: bash
-        run: |
-          node scripts/verify-packaged-desktop-startup.ts \
-            --assets-dir release-publish \
-            --platform "${{ inputs.platform }}" \
-            --arch "${{ inputs.arch }}" \
-            --version "${{ inputs.version }}" \
-            --executable-name "${{ inputs.desktop_flavor == 'remote' && 'synara-remote' || 'synara' }}"
-
-      # A packaging-only rerun can replace the artifact without rerunning this
-      # job. The publisher can use only the immutable ID smoked here.
-      - name: Record the qualified Intel artifact ID
-        shell: bash
-        env:
-          INTEL_ARTIFACT_ID: ${{ steps.intel_package.outputs.id }}
-        run: printf '%s\n' "$INTEL_ARTIFACT_ID" > desktop-mac-x64.id
-
-      - name: Upload Intel qualification receipt
-        uses: actions/upload-artifact@v7
-        with:
-          name: intel-qualification-receipt
-          path: desktop-mac-x64.id
           overwrite: true
           if-no-files-found: error

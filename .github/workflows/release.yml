@@ -178,7 +178,7 @@ jobs:
           done
 
   # Preflight resolves policy only, so the quality gates fan out immediately.
-  # The serial server suite is the longest gate; it runs in its own shards below.
+  # The web and server suites are the longest gates; each runs on its own runners below.
   quality:
     name: Quality gates
     needs: preflight
@@ -219,9 +219,42 @@ jobs:
         if: needs.preflight.outputs.quality_gates == 'true'
         run: bun run typecheck
 
-      - name: Test every package except the server
+      - name: Test every package except the server and web
         if: needs.preflight.outputs.quality_gates == 'true'
-        run: bunx turbo run test --filter='!@synara/cli'
+        run: bunx turbo run test --filter='!@synara/cli' --filter='!@synara/web'
+
+  # The web suite alone uses every core of its runner. Beside the nine other
+  # packages on one runner it took twice as long and its cold imports passed
+  # Vitest's 5 s test timeout (.github/CI.md), so it runs on its own runner.
+  web_tests:
+    name: Web tests
+    needs: preflight
+    if: needs.preflight.outputs.quality_gates == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.preflight.outputs.ref }}
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: package.json
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile --concurrent-scripts=1
+
+      - name: Test the web package
+        run: bunx turbo run test --filter=@synara/web
 
   # The server package runs its files serially (see apps/server/package.json).
   # Vitest's native shards keep every file and assertion; only the distribution
@@ -474,8 +507,11 @@ jobs:
     name: Build ${{ matrix.label }}
     # The icon catalog comes from exactly one source: a verified exact restore
     # (compile skipped) or the macOS 26 compile after a successful miss.
-    needs: [preflight, restore_mac_icon, build_mac_icon, build_portable]
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.package_artifacts == 'true' && needs.preflight.outputs.build_icon == 'true' && needs.restore_mac_icon.result == 'success' && ((needs.restore_mac_icon.outputs.hit == 'true' && needs.build_mac_icon.result == 'skipped') || (needs.restore_mac_icon.outputs.hit != 'true' && needs.build_mac_icon.result == 'success')) && needs.build_portable.result == 'success' }}
+    # Packaging legs do not `need` build_portable: they install and provision
+    # while it builds, then wait in-job for its artifact (release-platform.yml).
+    # Publication still awaits build_portable directly.
+    needs: [preflight, restore_mac_icon, build_mac_icon]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.package_artifacts == 'true' && needs.preflight.outputs.build_icon == 'true' && needs.restore_mac_icon.result == 'success' && ((needs.restore_mac_icon.outputs.hit == 'true' && needs.build_mac_icon.result == 'skipped') || (needs.restore_mac_icon.outputs.hit != 'true' && needs.build_mac_icon.result == 'success')) }}
     permissions:
       contents: read
       actions: read
@@ -500,9 +536,10 @@ jobs:
 
   build:
     name: Build ${{ matrix.label }}
-    # Non-macOS installers do not consume the Mac icon catalog.
-    needs: [preflight, build_portable]
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.package_non_mac == 'true' && needs.build_portable.result == 'success' }}
+    # Non-macOS installers do not consume the Mac icon catalog, and wait for
+    # the portable build in-job like the macOS legs.
+    needs: [preflight]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.package_non_mac == 'true' }}
     permissions:
       contents: read
       actions: read
@@ -516,8 +553,8 @@ jobs:
   publish_cli:
     name: Publish CLI to npm
     # Prereleases never touch the npm `latest` dist-tag.
-    if: ${{ needs.preflight.outputs.publish_release == 'true' && vars.SYNARA_PUBLISH_CLI == '1' && needs.preflight.outputs.is_prerelease == 'false' && needs.quality.result == 'success' && needs.server_tests.result == 'success' }}
-    needs: [preflight, quality, server_tests, build_mac, build, build_portable]
+    if: ${{ needs.preflight.outputs.publish_release == 'true' && vars.SYNARA_PUBLISH_CLI == '1' && needs.preflight.outputs.is_prerelease == 'false' && needs.quality.result == 'success' && needs.web_tests.result == 'success' && needs.server_tests.result == 'success' }}
+    needs: [preflight, quality, web_tests, server_tests, build_mac, build, build_portable]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -668,9 +705,17 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.publish_release == 'true' && needs.quality.result == 'success' && needs.server_tests.result == 'success' && needs.build_mac.result == 'success' && needs.build.result == 'success' && ((needs.build_server_tarball.result == 'success' && needs.build_ssh_runtime.result == 'success') || (needs.preflight.outputs.build_server == 'false' && needs.build_server_tarball.result == 'skipped' && needs.build_ssh_runtime.result == 'skipped')) }}
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.publish_release == 'true' && needs.quality.result == 'success' && needs.web_tests.result == 'success' && needs.server_tests.result == 'success' && needs.build_portable.result == 'success' && needs.build_mac.result == 'success' && needs.build.result == 'success' && ((needs.build_server_tarball.result == 'success' && needs.build_ssh_runtime.result == 'success') || (needs.preflight.outputs.build_server == 'false' && needs.build_server_tarball.result == 'skipped' && needs.build_ssh_runtime.result == 'skipped')) }}
     needs:
-      [preflight, quality, server_tests, build_mac, build, build_server_tarball, build_ssh_runtime]
+      - preflight
+      - quality
+      - web_tests
+      - server_tests
+      - build_portable
+      - build_mac
+      - build
+      - build_server_tarball
+      - build_ssh_runtime
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -694,37 +739,12 @@ jobs:
       - name: Install release script dependencies
         run: bun install --frozen-lockfile --ignore-scripts --filter @synara/scripts --production
 
-      - name: Download non-Intel desktop artifacts
+      # Each packaging leg uploads only after its own startup smoke passed.
+      - name: Download qualified desktop artifacts
         uses: actions/download-artifact@v8
         with:
-          pattern: desktop-!(mac-x64)
+          pattern: desktop-*
           merge-multiple: true
-          path: release-assets
-
-      - name: Download Intel qualification receipt
-        if: needs.preflight.outputs.desktop_flavor != 'remote'
-        uses: actions/download-artifact@v8
-        with:
-          name: intel-qualification-receipt
-          path: intel-qualification
-
-      - name: Read the qualified Intel artifact ID
-        if: needs.preflight.outputs.desktop_flavor != 'remote'
-        id: intel_qualification
-        shell: bash
-        run: |
-          artifact_id="$(<intel-qualification/desktop-mac-x64.id)"
-          if [[ ! "$artifact_id" =~ ^[1-9][0-9]*$ ]]; then
-            echo "Missing or invalid Intel qualification receipt." >&2
-            exit 1
-          fi
-          echo "id=$artifact_id" >> "$GITHUB_OUTPUT"
-
-      - name: Download the qualified Intel desktop artifact
-        if: needs.preflight.outputs.desktop_flavor != 'remote'
-        uses: actions/download-artifact@v8
-        with:
-          artifact-ids: ${{ steps.intel_qualification.outputs.id }}
           path: release-assets
 
       - name: Download server tarball

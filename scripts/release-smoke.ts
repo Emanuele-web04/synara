@@ -244,119 +244,54 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
     run?: string;
     env?: Record<string, string>;
     with?: Record<string, string>;
+    shell?: string;
+    "timeout-minutes"?: number;
     "continue-on-error"?: boolean | string;
   };
   const platformDefinition = parseYaml(platformWorkflow) as {
-    jobs: Record<string, { if?: string; steps: Step[] }>;
+    jobs: Record<string, { if?: string; "timeout-minutes"?: number; steps: Step[] }>;
   };
-  // Only the Intel Mac app, cross-built on Apple Silicon, adds a runner: Rosetta 2
-  // cannot launch it reliably. Every other platform qualifies where it packages.
-  const extraJobs = Object.entries(platformDefinition.jobs).slice(1);
-  if (
-    extraJobs.length > 1 ||
-    extraJobs.some(
-      ([name, job]) =>
-        name !== "qualify_intel" || job.if !== "inputs.platform == 'mac' && inputs.arch == 'x64'",
-    )
-  ) {
+  // Every leg packages on a runner of its own architecture (release-build-scope.ts),
+  // so the packaging job launches the app it built. A second job would add a runner
+  // allocation and an artifact transfer to the release's longest leg.
+  if (Object.keys(platformDefinition.jobs).length !== 1) {
     throw new Error("Successful packaging and qualification must share one runner.");
   }
-  // Intel qualification depends on the actual packaging job, not an ambiguous
-  // name returned by the Actions job listing.
-  const qualifyIntel = (
-    parseYaml(platformWorkflow) as {
-      jobs: Record<string, { name?: string; needs?: unknown; "timeout-minutes"?: number }>;
-    }
-  ).jobs;
-  const qualifySteps = platformDefinition.jobs.qualify_intel?.steps ?? [];
-  const downloadIndex = qualifySteps.findIndex((step) =>
-    step.uses?.startsWith("actions/download-artifact@"),
-  );
-  if (
-    qualifyIntel.qualify_intel?.needs !== "build" ||
-    qualifyIntel.build?.name !== "Package and qualify" ||
-    !macBuildJob.includes("    name: Build ${{ matrix.label }}\n") ||
-    !macBuildJob.includes("      label: ${{ matrix.label }}\n") ||
-    downloadIndex < 0
-  ) {
-    throw new Error(
-      "Intel qualification must wait for this attempt's packaging job before downloading its app.",
-    );
-  }
-  // The publisher never selects Intel by name. An old receipt cannot qualify a
-  // replacement archive with a different ID after a packaging-only rerun.
-  const releaseSteps = (parseYaml(workflow) as { jobs: Record<string, { steps: Step[] }> }).jobs
-    .release!.steps;
-  const lookupIndex = qualifySteps.findIndex((step) => step.id === "intel_package");
-  const intelStartupIndex = qualifySteps.findIndex((step) =>
+  const packagingSteps = Object.values(platformDefinition.jobs)[0]!.steps;
+  const startupStepIndex = packagingSteps.findIndex((step) =>
     step.run?.includes("node scripts/verify-packaged-desktop-startup.ts"),
   );
-  const recordIndex = qualifySteps.findIndex((step) => step.run?.includes("> desktop-mac-x64.id"));
-  const receiptUploadIndex = qualifySteps.findIndex(
-    (step) => step.with?.name === "intel-qualification-receipt",
+  const artifactUploadIndex = packagingSteps.findIndex(
+    (step) => step.with?.name === "desktop-${{ inputs.platform }}-${{ inputs.arch }}",
   );
-  const releaseStepIndex = (name: string) => releaseSteps.findIndex((step) => step.name === name);
-  const otherDownload = releaseStepIndex("Download non-Intel desktop artifacts");
-  const receiptDownload = releaseStepIndex("Download Intel qualification receipt");
-  const receiptRead = releaseStepIndex("Read the qualified Intel artifact ID");
-  const intelDownload = releaseStepIndex("Download the qualified Intel desktop artifact");
-  const mergeManifest = releaseStepIndex("Merge macOS updater manifests");
-  const intelLookup = qualifySteps[lookupIndex];
-  const record = qualifySteps[recordIndex];
-  const upload = qualifySteps[receiptUploadIndex];
-  const intelReleaseSteps = [receiptDownload, receiptRead, intelDownload].map(
-    (index) => releaseSteps[index],
-  );
+  const startupStep = packagingSteps[startupStepIndex];
   if (
-    !(
-      lookupIndex >= 0 &&
-      lookupIndex < downloadIndex &&
-      downloadIndex < intelStartupIndex &&
-      intelStartupIndex < recordIndex &&
-      recordIndex < receiptUploadIndex
-    ) ||
-    !intelLookup?.run?.includes("artifacts?name=desktop-mac-x64") ||
-    qualifySteps[downloadIndex]?.with?.["artifact-ids"] !==
-      "${{ steps.intel_package.outputs.id }}" ||
-    qualifySteps[downloadIndex]?.with?.name !== undefined ||
-    record?.env?.INTEL_ARTIFACT_ID !== "${{ steps.intel_package.outputs.id }}" ||
-    !upload?.uses?.startsWith("actions/upload-artifact@") ||
-    upload.with?.path !== "desktop-mac-x64.id" ||
-    upload.with?.["if-no-files-found"] !== "error" ||
-    [
-      intelLookup,
-      qualifySteps[downloadIndex],
-      qualifySteps[intelStartupIndex],
-      record,
-      upload,
-    ].some((step) => step?.if !== undefined || step?.["continue-on-error"] !== undefined) ||
-    !(
-      otherDownload >= 0 &&
-      otherDownload < receiptDownload &&
-      receiptDownload < receiptRead &&
-      receiptRead < intelDownload &&
-      intelDownload < mergeManifest
-    ) ||
-    [otherDownload, receiptDownload, intelDownload].some(
-      (index) => !releaseSteps[index]?.uses?.startsWith("actions/download-artifact@"),
-    ) ||
-    releaseSteps[otherDownload]?.with?.pattern !== "desktop-!(mac-x64)" ||
-    releaseSteps[receiptDownload]?.with?.name !== "intel-qualification-receipt" ||
-    releaseSteps[receiptDownload]?.with?.path !== "intel-qualification" ||
-    releaseSteps[receiptRead]?.id !== "intel_qualification" ||
-    !releaseSteps[receiptRead]?.run?.includes("<intel-qualification/desktop-mac-x64.id") ||
-    releaseSteps[intelDownload]?.with?.["artifact-ids"] !==
-      "${{ steps.intel_qualification.outputs.id }}" ||
-    releaseSteps[intelDownload]?.with?.name !== undefined ||
-    releaseSteps[intelDownload]?.with?.path !== "release-assets" ||
-    intelReleaseSteps.some(
-      (step) =>
-        step?.if !== "needs.preflight.outputs.desktop_flavor != 'remote'" ||
-        step["continue-on-error"] !== undefined,
-    )
+    !startupStep ||
+    artifactUploadIndex <= startupStepIndex ||
+    startupStep.if !== undefined ||
+    startupStep["continue-on-error"] !== undefined
+  ) {
+    throw new Error("Every platform must pass its startup smoke before its artifact is uploaded.");
+  }
+  // The publisher takes each leg's artifact, which exists only after that smoke.
+  const releaseSteps = (parseYaml(workflow) as { jobs: Record<string, { steps: Step[] }> }).jobs
+    .release!.steps;
+  const desktopDownloadIndex = releaseSteps.findIndex(
+    (step) => step.name === "Download qualified desktop artifacts",
+  );
+  const desktopDownload = releaseSteps[desktopDownloadIndex];
+  if (
+    !desktopDownload?.uses?.startsWith("actions/download-artifact@") ||
+    desktopDownloadIndex >=
+      releaseSteps.findIndex((step) => step.name === "Merge macOS updater manifests") ||
+    desktopDownload.with?.pattern !== "desktop-*" ||
+    desktopDownload.with?.path !== "release-assets" ||
+    desktopDownload.if !== undefined ||
+    desktopDownload["continue-on-error"] !== undefined ||
+    releaseSteps.some((step) => step.with?.["artifact-ids"] !== undefined)
   ) {
     throw new Error(
-      "Intel publication must consume only the artifact ID recorded after startup smoke.",
+      "Publication must consume the artifact each packaging leg smoked and uploaded.",
     );
   }
   const nativeSteps = Object.values(platformDefinition.jobs)[0]!.steps;
@@ -365,7 +300,7 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
     if (!step) throw new Error(`Missing native release step ${id}.`);
     return step;
   };
-  // Both resumed packaging and Intel-only qualification import shared runtime code.
+  // Resumed packaging and the startup smoke import shared runtime code.
   // Frozen, script-free dependencies must be present before either source verifier.
   for (const [jobName, job] of Object.entries(platformDefinition.jobs)) {
     const verificationIndex = job.steps.findIndex((step) =>
@@ -601,13 +536,23 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
     needs: Record<string, unknown>,
     cancelled: () => boolean,
   ) => boolean;
-  const prerequisites = ["preflight", "restore_mac_icon", "build_mac_icon", "build_portable"];
+  const prerequisites = ["preflight", "restore_mac_icon", "build_mac_icon"];
   const dependencies = macBuildJob.match(/    needs: \[(.+)\]/)?.[1]?.split(/,\s*/) ?? [];
   for (const name of prerequisites)
     if (!dependencies.includes(name)) throw new Error(`Packaging does not await ${name}.`);
-  for (const independentJob of ["quality", "server_tests", "prepare_cua"])
+  // Packaging installs and provisions while build_portable runs, then waits
+  // in-job for its artifact (checked below); `needs` would idle that setup.
+  for (const independentJob of [
+    "quality",
+    "web_tests",
+    "server_tests",
+    "prepare_cua",
+    "build_portable",
+  ])
     if (dependencies.includes(independentJob))
       throw new Error(`Packaging unnecessarily waits for ${independentJob}.`);
+  if (predicate.includes("build_portable"))
+    throw new Error("macOS packaging admission must not read build_portable.");
   // Baseline: an exact icon catalog miss compiled on macOS 26.
   const successful: Record<string, { result: string; outputs?: Record<string, string> }> =
     Object.fromEntries(prerequisites.map((name) => [name, { result: "success" }]));
@@ -655,17 +600,15 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
   )
     throw new Error("macOS packaging can start for a scope without macOS.");
   const nonMacDependencies = buildJob.match(/    needs: \[(.+)\]/)?.[1]?.split(/,\s*/) ?? [];
-  if (
-    nonMacDependencies.length !== 2 ||
-    !["preflight", "build_portable"].every((job) => nonMacDependencies.includes(job))
-  )
-    throw new Error("Non-macOS packaging must depend only on preflight and the portable build.");
+  if (nonMacDependencies.length !== 1 || nonMacDependencies[0] !== "preflight")
+    throw new Error("Non-macOS packaging must depend only on preflight.");
   const nonMacPredicate = buildJob.match(/    if: \$\{\{ (.+) \}\}/)?.[1];
   if (!nonMacPredicate) throw new Error("Missing non-macOS packaging admission predicate.");
+  if (nonMacPredicate.includes("build_portable"))
+    throw new Error("Non-macOS packaging admission must not read build_portable.");
   const admitsNonMac = new Function("needs", "cancelled", `return ${nonMacPredicate};`);
   const nonMacNeeds = {
     preflight: { result: "success", outputs: { package_non_mac: "true" } },
-    build_portable: { result: "success" },
   };
   if (!admitsNonMac(nonMacNeeds, () => false))
     throw new Error("Non-macOS packaging waits for an unrelated job.");
@@ -681,6 +624,98 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
     for (const result of ["failure", "cancelled", "skipped", ""])
       if (admitsNonMac({ ...nonMacNeeds, [job]: { ...successful[job], result } }, () => false))
         throw new Error(`Non-macOS packaging admitted ${job}=${result}.`);
+  }
+  // Without `needs: build_portable`, packaging must wait for this attempt's
+  // portable-build artifact itself, keyed on the artifact rather than a job
+  // name, and import exactly the ID the wait resolved. The publishers below
+  // still await build_portable directly.
+  const portableProducer = (
+    parseYaml(workflow) as { jobs: Record<string, { name?: string; "timeout-minutes"?: number }> }
+  ).jobs.build_portable;
+  const waitSteps = nativeSteps.filter((step) =>
+    step.run?.includes("scripts/wait-for-portable-build.ts"),
+  );
+  const portableWait = waitSteps[0];
+  const waitMinutes = Number(portableWait?.run?.match(/--timeout-minutes (\d+)$/)?.[1]);
+  const portableRestores = nativeSteps.filter(
+    (step) => step.uses === "./.github/actions/restore-portable-build",
+  );
+  const portableRestore = portableRestores[0];
+  const checkpointGuard = "steps.restore_checkpoint.outcome != 'success'";
+  const waitIndex = portableWait ? nativeSteps.indexOf(portableWait) : -1;
+  const portableRestoreIndex = portableRestore ? nativeSteps.indexOf(portableRestore) : -1;
+  if (
+    waitSteps.length !== 1 ||
+    portableRestores.length !== 1 ||
+    !portableProducer?.name ||
+    portableWait?.run !==
+      `node scripts/wait-for-portable-build.ts --producer-job "${portableProducer.name}" --timeout-minutes ${waitMinutes}` ||
+    portableWait.id !== "portable_build" ||
+    portableWait.shell !== "bash" ||
+    portableWait.env?.GH_TOKEN !== "${{ github.token }}" ||
+    portableWait.if !== checkpointGuard ||
+    portableWait["continue-on-error"] !== undefined ||
+    portableRestore?.if !== checkpointGuard ||
+    portableRestore["continue-on-error"] !== undefined ||
+    portableRestore.with?.["artifact-id"] !== "${{ steps.portable_build.outputs.artifact_id }}" ||
+    !(verifyIndex < waitIndex && waitIndex + 1 === portableRestoreIndex) ||
+    !(portableRestoreIndex < buildIndex) ||
+    nativeSteps.some((step) => step.with?.name === "portable-build")
+  ) {
+    throw new Error(
+      "Packaging must wait for this attempt's portable-build artifact and import the ID it resolved.",
+    );
+  }
+  // The wait outlasts the producer's own timeout; the step and job outlast it.
+  const waitStepMinutes = portableWait["timeout-minutes"];
+  const packagingMinutes = Object.values(platformDefinition.jobs)[0]!["timeout-minutes"];
+  if (
+    typeof portableProducer["timeout-minutes"] !== "number" ||
+    typeof waitStepMinutes !== "number" ||
+    typeof packagingMinutes !== "number" ||
+    !(waitMinutes > portableProducer["timeout-minutes"]) ||
+    !(waitStepMinutes > waitMinutes) ||
+    !(packagingMinutes > waitStepMinutes)
+  ) {
+    throw new Error("The portable-build wait must be bounded above build_portable's timeout.");
+  }
+  // The restore action downloads by that ID when given one and by name only
+  // for jobs that `need` build_portable; both feed the same verified import.
+  const restoreAction = (
+    parseYaml(
+      readFileSync(resolve(repoRoot, ".github/actions/restore-portable-build/action.yml"), "utf8"),
+    ) as { runs: { steps: Step[] } }
+  ).runs.steps;
+  const restoreDownloads = restoreAction.filter((step) =>
+    step.uses?.startsWith("actions/download-artifact@"),
+  );
+  const importStep = restoreAction.at(-1);
+  const downloadsFor = (artifactId: string) =>
+    restoreDownloads.filter((step) =>
+      evaluates(
+        // GitHub reads the hyphenated input name; JavaScript would subtract.
+        { ...step, if: String(step.if).replaceAll("inputs.artifact-id", 'inputs["artifact-id"]') },
+        { inputs: { "artifact-id": artifactId } },
+      ),
+    );
+  const byId = downloadsFor("42");
+  const byName = downloadsFor("");
+  if (
+    restoreDownloads.length !== 2 ||
+    byId.length !== 1 ||
+    byName.length !== 1 ||
+    byId[0]!.with?.["artifact-ids"] !== "${{ inputs.artifact-id }}" ||
+    byId[0]!.with?.name !== undefined ||
+    byId[0]!.with?.["run-id"] !== "${{ github.run_id }}" ||
+    byId[0]!.with?.repository !== "${{ github.repository }}" ||
+    byName[0]!.with?.name !== "portable-build" ||
+    restoreDownloads.some((step) => step.with?.path !== "${{ runner.temp }}/portable-build") ||
+    !importStep?.run?.includes(
+      'node scripts/import-portable-build.ts "$RUNNER_TEMP/portable-build" "$SOURCE_COMMIT"',
+    ) ||
+    importStep.if !== undefined
+  ) {
+    throw new Error("Portable restore must import the resolved artifact ID through verification.");
   }
 
   const cua = nativeSteps.find((step) => step.uses === "./.github/actions/provision-cua");
@@ -702,7 +737,9 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
   for (const gate of [
     "  quality:\n    name: Quality gates\n    needs: preflight\n    runs-on: ubuntu-24.04\n    timeout-minutes: 15\n    permissions:\n      contents: read",
     "  server_tests:\n    name: Server tests (${{ matrix.shard }})\n    needs: preflight\n    if: needs.preflight.outputs.quality_gates == 'true'\n    runs-on: ubuntu-24.04\n    timeout-minutes: 15\n    permissions:\n      contents: read",
-    "bunx turbo run test --filter='!@synara/cli'",
+    "  web_tests:\n    name: Web tests\n    needs: preflight\n    if: needs.preflight.outputs.quality_gates == 'true'\n    runs-on: ubuntu-24.04\n    timeout-minutes: 15\n    permissions:\n      contents: read",
+    "bunx turbo run test --filter='!@synara/cli' --filter='!@synara/web'\n",
+    "bunx turbo run test --filter=@synara/web\n",
     "bunx turbo run test --filter=@synara/cli -- --shard=${{ matrix.shard }}",
   ]) {
     assertContains(workflow, gate, "Expected read-only, sharded quality gates before publication.");
@@ -780,7 +817,15 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
     throw new Error("Publication must serialize independently of build-only diagnostics.");
   for (const name of ["release", "publish_cli"]) {
     const publisher = workflowDefinition.jobs[name]!;
-    for (const gate of ["preflight", "quality", "server_tests", "build_mac", "build"])
+    for (const gate of [
+      "preflight",
+      "quality",
+      "web_tests",
+      "server_tests",
+      "build_portable",
+      "build_mac",
+      "build",
+    ])
       if (!publisher.needs.includes(gate))
         throw new Error(`${name} does not directly await ${gate}.`);
     const expression = publisher.if.replace(/^\$\{\{\s*|\s*\}\}$/g, "");
@@ -867,7 +912,7 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
   const serverNeeds = serverJob.match(/    needs: \[(.+)\]/)?.[1]?.split(/,\s*/) ?? [];
   for (const gate of ["preflight", "build_portable"])
     if (!serverNeeds.includes(gate)) throw new Error(`Server artifact does not await ${gate}.`);
-  for (const testGate of ["quality", "server_tests"])
+  for (const testGate of ["quality", "web_tests", "server_tests"])
     if (serverNeeds.includes(testGate))
       throw new Error(`Server artifact unnecessarily waits for ${testGate}.`);
   assertContains(
