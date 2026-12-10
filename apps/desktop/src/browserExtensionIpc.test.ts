@@ -35,7 +35,7 @@ it("allows only the Synara app's trusted main frame to manage extension pairings
     await expect(
       handle({ ...trusted, sender: { id: 2, mainFrame } } as IpcMainInvokeEvent),
     ).rejects.toThrow("denied");
-    for (const url of ["https://example.test/settings", "synara-beta://app/index.html"]) {
+    for (const url of ["https://example.test/settings", "synara-remote://app/index.html"]) {
       const otherFrame = { url };
       await expect(
         handle({
