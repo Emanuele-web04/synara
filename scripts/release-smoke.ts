@@ -720,8 +720,8 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
   );
   for (const toolchain of [
     "native_developer_dir=/Applications/Xcode_16.4.app/Contents/Developer",
-    "DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer",
-    "runs-on: macos-26",
+    "DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer",
+    "runs-on: xcode-27",
     "name: mac-icon-catalog",
     'echo "SYNARA_MAC_ICON_CATALOG=$RUNNER_TEMP/mac-icon/Assets.car" >> "$GITHUB_ENV"',
   ]) {

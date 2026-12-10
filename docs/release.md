@@ -400,8 +400,8 @@ Remote .35 pins cloudflared 2026.10.3 with hashes of the downloaded assets (macO
 
 Both native macOS release runners use macOS 15. Native helpers and the pinned
 Cua apple-metal bridge build with Xcode 16.4's macOS 15 SDK. The
-architecture-independent Icon Composer catalog compiles on macOS 26 with Xcode
-26.3, which avoids Apple's AssetRuntime framework crash on macOS 15 without
+architecture-independent Icon Composer catalog compiles on macOS 27 with Xcode
+27.2, which avoids Apple's AssetRuntime framework crash on macOS 15 without
 changing the native SDK. `scripts/mac-icon-catalog.ts` owns the source selection,
 `actool` arguments and Xcode pin for every compile.
 
@@ -409,7 +409,7 @@ The default-branch producer in `cua-release-cache.yml` compiles the catalog for
 the production source (Stable and Remote) on every run. It
 keeps it under an exact key over the source files, `actool` arguments, runner
 label, Xcode version and the key/compile code, in the Actions cache and as a
-30-day artifact. The key cannot see the macOS 26 image patch level, because the
+30-day artifact. The key cannot see the macOS 27 image patch level, because the
 release computes it on Linux; the producer recompiles each day instead of
 trusting an old hit. In a release, `restore_mac_icon` restores that exact key on
 Ubuntu from the cache or the trusted producer's artifact, checks the key, source,
@@ -417,7 +417,7 @@ recorded Xcode, catalog format and digest, and publishes it as this run's
 `mac-icon-catalog`. A corrupt hit fails the release instead of being replaced:
 delete that cache entry and the retained artifact with the same key, rerun the
 producer, then rerun the failed jobs. Only on a miss does `build_mac_icon`
-compile from the release checkout on `macos-26`. Packaging accepts exactly one
+compile from the release checkout on `xcode-27`. Packaging accepts exactly one
 of the two. To warm a changed icon before a tag, dispatch the producer on
 `main`.
 

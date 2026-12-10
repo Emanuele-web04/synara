@@ -1112,9 +1112,9 @@ key.
 
 ### macOS icon catalog
 
-The release compiled `assets/{prod,beta}/Synara.icon` on a `macos-26` runner for
+The release previously compiled `assets/{prod,beta}/Synara.icon` on a `macos-26` runner for
 every tag. The default-branch producer now compiles the production source (Stable
-and Remote share it; the retired Beta source was removed) on `macos-26` with Xcode 26.3, saves the exact key to
+and Remote share it; the retired Beta source was removed) on `xcode-27` with Xcode 27.2, saves the exact key to
 the Actions cache and retains the catalog for 30 days as an artifact.
 `scripts/mac-icon-catalog.ts` owns the key, the compile and the verification for
 both the producer and the release, so a cached and a freshly compiled catalog
@@ -1122,10 +1122,10 @@ come from the same source selection (`brand-assets.ts`) and `actool` arguments.
 
 The key hashes every file of the Icon Composer source, the `actool` arguments,
 the runner label, the pinned Xcode version and developer directory, and the key
-and compile code. It cannot include the `macos-26` image's patch level: the
+and compile code. It cannot include the `xcode-27` image's patch level: the
 release computes it on Linux before any install. The producer therefore
 recompiles on every run (and daily), and it fails when the runner's
-`xcodebuild -version` is not Xcode 26.3. Two local compiles of the same source
+`xcodebuild -version` is not Xcode 27.2. Two local compiles of the same source
 produced different `Assets.car` bytes, so verification checks the recorded
 digest, not reproducibility.
 
@@ -1134,7 +1134,7 @@ exact key from the cache or from the trusted producer's artifact
 (`find-cua-artifact.mjs`, which now accepts `mac-icon-v1-` keys with unchanged
 trust checks). It verifies the key, source, pinned Xcode, catalog magic and
 digest, then publishes this run's `mac-icon-catalog`. A corrupt hit fails the
-job. `build_mac_icon` compiles on `macos-26` only on a miss; the icon-only
+job. `build_mac_icon` compiles on `xcode-27` only on a miss; the icon-only
 validation stage (`stage=icon`) never restores, so it still exercises the
 compile. `build` accepts exactly one source: a successful restore with a hit and
 a skipped compile, or a successful restore with a miss and a successful compile.
