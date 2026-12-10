@@ -59,6 +59,7 @@ describe("portable release outputs", () => {
       { AZURE_TRUSTED_SIGNING_SUBJECT_DN: "publisher" },
       { VITE_FEEDBACK_ENDPOINT: "https://example.test" },
       { SYNARA_STABLE_ACCOUNT_URL: "https://account.example.test" },
+      { SYNARA_STABLE_ACCOUNT_ISSUER: "https://legacy.example.test/api/v1" },
       { VITE_SYNARA_BILLING_ENABLED: "1" },
       { SYNARA_WEB_SOURCEMAP: "1" },
     ])

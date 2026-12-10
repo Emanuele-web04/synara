@@ -8,12 +8,12 @@
 // Exports: ToolCallGroupSummaryRow, LiveToolCallLine
 // Depends on: DisclosureRegion/DisclosureChevron (shared disclosure motion)
 
-import { useEffect, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useTranslation } from "../../i18n";
 
 import { DisclosureChevron } from "../ui/DisclosureChevron";
 import { DisclosureRegion } from "../ui/DisclosureRegion";
-import { DISCLOSURE_CLEANUP_BUFFER_MS, DISCLOSURE_TRANSITION_MS } from "~/lib/disclosureMotion";
+import { useDisclosurePresence } from "~/hooks/useDisclosurePresence";
 import {
   BackgroundTrayIcon,
   BotIcon,
@@ -138,21 +138,8 @@ export function ToolCallGroupSummaryRow(props: {
   renderChildren: () => ReactNode;
 }) {
   const { summary, open, onToggle, fontSizePx, renderChildren } = props;
-  const [keepChildrenMounted, setKeepChildrenMounted] = useState(open);
-
-  // Opening keeps the children mounted at once; only the delayed unmount needs a timer.
-  if (open && !keepChildrenMounted) setKeepChildrenMounted(true);
-
-  useEffect(() => {
-    if (open || !keepChildrenMounted) return;
-    const cleanup = window.setTimeout(
-      () => setKeepChildrenMounted(false),
-      DISCLOSURE_TRANSITION_MS + DISCLOSURE_CLEANUP_BUFFER_MS,
-    );
-    return () => window.clearTimeout(cleanup);
-  }, [keepChildrenMounted, open]);
-
-  const shouldRenderChildren = open || keepChildrenMounted;
+  // The children stay mounted through the close transition.
+  const shouldRenderChildren = useDisclosurePresence(open);
 
   return (
     <div>

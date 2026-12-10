@@ -23,8 +23,8 @@ const baseEvent = {
   id: "11111111-2222-3333-4444-555555555555",
   ts: new Date().toISOString(),
   installId: "00000000-0000-4000-8000-000000000000",
-  appVersion: "9.9.9-beta.1",
-  flavor: "beta",
+  appVersion: "9.9.9-remote.1",
+  flavor: "remote",
   platform: "darwin",
   arch: "arm64",
   event: "app.start",
@@ -39,7 +39,7 @@ describe("normalizeEvent", () => {
       event: "app.start",
       kind: "lifecycle",
       installId: baseEvent.installId,
-      appVersion: "9.9.9-beta.1",
+      appVersion: "9.9.9-remote.1",
       message: null,
       stack: null,
       logTail: null,
@@ -78,7 +78,6 @@ describe("normalizeEvent", () => {
   ])("bounds update reasons for %s/%s/%s", (event, outcome, reason, expected) => {
     const row = normalizeEvent({
       ...baseEvent,
-      flavor: "remote",
       event,
       payload: {
         kind: "update",
@@ -97,7 +96,6 @@ describe("normalizeEvent", () => {
   it.each(["crash", "error"])("rejects a mismatched update.error/%s reason", (kind) => {
     const row = normalizeEvent({
       ...baseEvent,
-      flavor: "remote",
       event: "update.error",
       payload: { kind, outcome: "error", reason: "customer-secret" },
     });
@@ -121,7 +119,8 @@ describe("normalizeEvent", () => {
 
   it.each([
     ["unknown event", { ...baseEvent, event: "chat.message" }],
-    ["non-beta flavor", { ...baseEvent, flavor: "production" }],
+    ["production flavor", { ...baseEvent, flavor: "production" }],
+    ["retired beta flavor", { ...baseEvent, flavor: "beta", appVersion: "9.9.9-beta.1" }],
     ["bad version", { ...baseEvent, appVersion: "not-semver" }],
     ["overlong version", { ...baseEvent, appVersion: "1.2.3-" + "a".repeat(64) }],
     ["bad install id", { ...baseEvent, installId: "not-a-uuid" }],
@@ -397,7 +396,72 @@ describe("trusted forwarder rate-limit keys", () => {
   });
 });
 
-describe("usage + beta events", () => {
+describe("retired Beta diagnostics ingest", () => {
+  // Installed Beta apps keep uploading; any 2xx clears their queue, so the worker
+  // acknowledges these batches and discards the Beta-flavor lines.
+  const betaLine = (event: Record<string, unknown>) =>
+    JSON.stringify({
+      ...baseEvent,
+      id: crypto.randomUUID(),
+      flavor: "beta",
+      appVersion: "9.9.9-beta.1",
+      ...event,
+    });
+
+  async function post(body: string) {
+    const batches: unknown[][] = [];
+    const prepared: string[] = [];
+    const env = {
+      DB: {
+        prepare: (sql: string) => {
+          prepared.push(sql);
+          return { bind: (...binds: unknown[]) => ({ sql, binds }) };
+        },
+        batch: async (statements: unknown[]) => {
+          batches.push(statements);
+          return statements.map(() => ({ meta: { changes: 1 } }));
+        },
+      },
+    } as unknown as Env;
+    const response = await worker.fetch(
+      new Request("https://worker.invalid/v1/events", {
+        method: "POST",
+        headers: { "content-type": "application/x-ndjson" },
+        body,
+      }),
+      env,
+    );
+    return { response, batches, prepared };
+  }
+
+  it("acknowledges an all-Beta batch with 200 and stores nothing", async () => {
+    const body = `${[
+      betaLine({}),
+      betaLine({ event: "beta.installed", payload: { kind: "beta", outcome: "imported" } }),
+      betaLine({ event: "beta.left", payload: { kind: "beta", outcome: "keep" } }),
+      betaLine({ event: "app.error", payload: { kind: "error", source: "main" } }),
+    ].join("\n")}\n`;
+    const { response, batches, prepared } = await post(body);
+    expect(response.status).toBe(200);
+    expect(response.ok).toBe(true);
+    expect(await response.json()).toEqual({ accepted: 0, received: 4 });
+    expect(batches).toEqual([]);
+    expect(prepared).toEqual([]);
+  });
+
+  it("stores only the Remote events of a mixed batch", async () => {
+    const remote = JSON.stringify({ ...baseEvent, id: crypto.randomUUID() });
+    const { response, batches } = await post(`${betaLine({})}\n${remote}\n${betaLine({})}\n`);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ accepted: 1, received: 3 });
+    expect(batches).toHaveLength(1);
+    expect(batches[0]).toHaveLength(1);
+    expect(JSON.stringify(batches[0])).toContain('"remote"');
+    expect(JSON.stringify(batches[0])).not.toContain('"beta"');
+  });
+});
+
+describe("usage + install events", () => {
   it("stores valid osVersion/locale on app.start, drops invalid ones", () => {
     const ok = normalizeEvent({
       ...baseEvent,
@@ -417,41 +481,38 @@ describe("usage + beta events", () => {
     expect(win!.osVersion).toBe("");
   });
 
-  it("validates beta outcomes per event and drops invalid events", () => {
+  it("accepts Remote installs only as fresh and drops the retired Beta leave event", () => {
     expect(
       normalizeEvent({
         ...baseEvent,
         event: "beta.installed",
-        payload: { kind: "beta", outcome: "imported" },
+        payload: { kind: "beta", outcome: "fresh" },
       }),
-    ).toMatchObject({ outcome: "imported" });
+    ).toMatchObject({ event: "beta.installed", flavor: "remote", outcome: "fresh" });
+    // Remote never imports, so the former Beta import outcomes are rejected.
+    for (const outcome of ["imported", "import-failed", undefined]) {
+      expect(
+        normalizeEvent({
+          ...baseEvent,
+          event: "beta.installed",
+          payload: { kind: "beta", outcome },
+        }),
+      ).toBeNull();
+    }
     expect(
       normalizeEvent({
         ...baseEvent,
         event: "beta.left",
         payload: { kind: "beta", outcome: "keep" },
       }),
-    ).toMatchObject({ outcome: "keep" });
-    // Outcomes are not interchangeable across the two events.
-    expect(
-      normalizeEvent({
-        ...baseEvent,
-        event: "beta.installed",
-        payload: { kind: "beta", outcome: "trash" },
-      }),
     ).toBeNull();
     expect(
       normalizeEvent({
         ...baseEvent,
-        event: "beta.left",
-        payload: { kind: "beta", outcome: "imported" },
-      }),
-    ).toBeNull();
-    expect(
-      normalizeEvent({
-        ...baseEvent,
+        flavor: "beta",
+        appVersion: "9.9.9-beta.1",
         event: "beta.installed",
-        payload: { kind: "beta" },
+        payload: { kind: "beta", outcome: "fresh" },
       }),
     ).toBeNull();
   });

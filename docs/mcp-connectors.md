@@ -3,9 +3,9 @@
 Connectors let agents in Synara use remote MCP servers such as Supabase, Linear, or Notion,
 loopback HTTP servers, and local stdio commands. Add them in **Settings → Connectors** or ask
 in a chat; new chats receive their tools after approval and any required sign-in.
-Connectors are available in Stable and Beta builds from current source, including RPCs, OAuth
-callbacks and proxy routes. Each app reads only its own saved connectors; credentials are not
-copied from Beta into Stable. Published builds gain these additions only after updating.
+Connectors are available in every build from current source, including Stable, with RPCs, OAuth
+callbacks and proxy routes. Each app reads only its own saved connectors; credentials are never
+copied between apps. Published builds gain these additions only after updating.
 
 One sign-in covers every provider account configured in Synara on this machine, such as all
 Claude accounts, Codex, and OpenCode, because the tokens live in Synara's own store rather than

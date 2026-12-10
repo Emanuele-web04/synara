@@ -814,6 +814,8 @@ export function projectProviderRuntimeActivities(
             ...(event.type === "request.resolved" && event.payload.decision
               ? { decision: event.payload.decision }
               : {}),
+            // The gated tool call, so the transcript can mark a declined call's row.
+            ...(event.payload.toolCallId ? { toolCallId: event.payload.toolCallId } : {}),
           }),
           turnId: toTurnId(event.turnId) ?? null,
           ...maybeSequence,

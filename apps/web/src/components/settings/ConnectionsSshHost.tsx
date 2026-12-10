@@ -18,6 +18,7 @@ import { callRemoteAccess, remoteAccessErrorMessage } from "~/lib/hosts/remoteAc
 import { CheckIcon, XIcon } from "~/lib/icons";
 import { cn, isMacNavigatorPlatform } from "~/lib/utils";
 import { ensureNativeApi, readNativeApi } from "~/nativeApi";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { CopyTextButton } from "../ui/copyTextButton";
 import {
@@ -153,7 +154,14 @@ export function ConnectionsSshHosts() {
   return (
     <>
       <SettingsListRow
-        title={t("settings:sshHostsTitle")}
+        title={
+          <span className="inline-flex items-center gap-2">
+            {t("settings:sshHostsTitle")}
+            <Badge variant="secondary" size="sm">
+              {t("workspace:beta")}
+            </Badge>
+          </span>
+        }
         description={t("settings:sshHostsDescription")}
         actions={
           <Button size="xs" shape="capsule" onClick={() => setOpen(true)}>

@@ -8,6 +8,7 @@ import {
   LiveActivityHostSnapshot,
 } from "@synara/contracts";
 import type { LiveActivityService } from "../liveActivities/service";
+import type { AccountActivity } from "../accountActivity";
 import { createAccountDeletionService, type AccountDeletionService } from "../accountDeletion";
 import { DeleteAccountRequest } from "@synara/contracts";
 import {
@@ -372,6 +373,7 @@ function authTokensBody(auth_: AuthTokens): AuthTokensResponse {
 
 export function createV1Routes(deps: {
   accountDeletion?: AccountDeletionService;
+  accountActivity?: AccountActivity;
   billing?: BillingService;
   webCheckoutOrigin?: string;
   liveActivities?: LiveActivityService;
@@ -445,6 +447,7 @@ export function createV1Routes(deps: {
       db,
       verifier,
       ...(deps.billing ? { billing: deps.billing } : {}),
+      ...(deps.accountActivity ? { accountActivity: deps.accountActivity } : {}),
       ...(avatarStorage ? { avatarStorage } : {}),
     });
   const scheduleDeferred =
@@ -1005,6 +1008,18 @@ export function createV1Routes(deps: {
     if (user instanceof Response) return user;
 
     return c.json(await accountMe(user, session.organization));
+  });
+
+  v1.post("/account-activity/open", async (c) => {
+    if (!deps.accountActivity) return c.notFound();
+    const session = await requireUserSession(c);
+    if (session instanceof Response) return session;
+    try {
+      await deps.accountActivity.recordOpening(session.userId);
+      return c.json({ recorded: true as const });
+    } catch {
+      return errorResponse(c, 503, "internal_error", "Account activity is temporarily unavailable");
+    }
   });
 
   // The target is derived solely from the verified session. Erasure is
