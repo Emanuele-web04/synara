@@ -127,6 +127,12 @@ describe("renderMateContextSection", () => {
     expect(text).toMatch(/Never a line per file or command; at most 4 such lines in a turn/u);
   });
 
+  it("keeps progress texts for the user, never notes to itself about tools or providers", () => {
+    expect(section()).toMatch(
+      /Every line speaks to the user about their work in their words: never a note to yourself/u,
+    );
+  });
+
   it("reports started work as started, and says what it did not check", () => {
     const text = section();
     expect(text).toMatch(
