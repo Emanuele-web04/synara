@@ -14,7 +14,7 @@ it.effect(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 137 });
-      // The July T3 Code layout survived Synara's CREATE TABLE IF NOT EXISTS.
+      // Recreate the imported schema before applying the remote pairing migrations.
       yield* sql`ALTER TABLE auth_pairing_links RENAME COLUMN role TO scopes`;
       yield* sql`ALTER TABLE auth_pairing_links ADD COLUMN proof_key_thumbprint TEXT`;
       yield* sql`ALTER TABLE auth_sessions RENAME COLUMN role TO scopes`;
@@ -22,7 +22,7 @@ it.effect(
       yield* sql`INSERT INTO auth_pairing_links (id, credential, method, scopes, subject, created_at, expires_at, proof_key_thumbprint)
       VALUES ('old-link', 'old-credential', 'one-time-token', '[]', 'old-user', '2026-07-05', '2027-01-01', 'old-thumbprint')`;
       yield* sql`INSERT INTO auth_sessions (session_id, method, scopes, subject, client_label, issued_at, expires_at)
-      VALUES ('old-session', 'bearer-session-token', '[]', 'old-user', 'T3 Code Desktop', '2026-07-05', '2026-08-04')`;
+      VALUES ('old-session', 'bearer-session-token', '[]', 'old-user', 'Legacy Desktop', '2026-07-05', '2026-08-04')`;
 
       const previousLinks = yield* sql`SELECT * FROM auth_pairing_links`;
       const previousSessions = yield* sql`SELECT * FROM auth_sessions`;

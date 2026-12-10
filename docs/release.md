@@ -115,7 +115,7 @@ reserving slots 136–140. This exact history upgrades automatically after a
 recovery backup is saved. Unknown divergent histories require explicit consent.
 Backup validation and interrupted-migration recovery apply to both paths.
 
-On installations imported from T3 Code, migration 152 detects pairing and session
+On imported installations, migration 152 detects pairing and session
 tables that use `scopes` in place of Synara’s `role`. It keeps those records in
 archive tables and creates the tables Synara uses for new pairing codes and
 sessions. The Mac can then issue a new invitation through **Settings → Devices**.

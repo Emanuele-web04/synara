@@ -6,8 +6,8 @@ import remoteDeviceTrust from "./138_RemoteDeviceTrust.ts";
 import authAccessOrigin from "./142_AuthAccessOrigin.ts";
 import { columnExists } from "./schemaHelpers.ts";
 
-// T3 Code replaced role with scopes in both tables. CREATE TABLE IF NOT EXISTS
-// left those tables in place during import. Its credentials have no Synara role.
+// CREATE TABLE IF NOT EXISTS preserved the imported scope-based auth tables.
+// Their credentials have no Synara role.
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   let archived = false;
