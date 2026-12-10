@@ -43,6 +43,7 @@ import {
 import { pluralize, stripTerminalControlSequences } from "@synara/shared/text";
 import { i18n, t } from "~/i18n";
 import { suppressCoordinatorCheckinMessages } from "@synara/shared/coordinatorCheckin";
+import { MATE_REPORT_MESSAGE_PREFIX, MATE_RULE_ALLOWED_ACTIVITY_KIND } from "@synara/contracts";
 import { PROVIDER_DESCRIPTORS } from "@synara/shared/providerMetadata";
 import {
   deriveReadableToolTitle,
@@ -70,6 +71,7 @@ import { INLINE_VISUALS_ON } from "./betaFeatures";
 
 import type { ChatMessage, ProposedPlan } from "./types";
 
+const isMatesReportMessageId = (id: string) => id.startsWith(MATE_REPORT_MESSAGE_PREFIX);
 export type WorkLogRequestKind = ApprovalRequestKind;
 
 // Mirrors CHECKPOINT_REVERT_FAILED_ACTIVITY_KIND in
@@ -180,6 +182,8 @@ export interface WorkLogEntry {
   mcpServer?: string;
   toolCallId?: string;
   toolStatus?: SynaraMcpToolStatus;
+  /** A cancelled call the user declined (it never ran), as opposed to one stopped mid-run. */
+  toolDeclined?: true;
   liveActivity?: WorkLogLiveActivity;
   toolDetails?: WorkLogToolDetails;
   itemType?: ToolLifecycleItemType;
@@ -201,6 +205,11 @@ export interface WorkLogEntry {
   // batch roll-up) render as compact centered pills in the coordinator
   // conversation, each carrying a link into the reported thread.
   synaraWorkerNotice?: WorkLogSynaraWorkerNotice;
+  // Mates (Beta) cards a mate's thread carries: delegations, choice cards, reports, and the
+  // "From <mate>" label a mate leaves in a chat it wrote to (see components/mates/).
+  matesNotice?: WorkLogMatesNotice;
+  // The command a SynMate approval rule approved without asking (its `mate-rule.allowed` line).
+  ruleAllowedCommand?: string;
   // The provider's checklist snapshot, rendered as an inline card of its steps.
   taskList?: ReadonlyArray<TaskListTaskSnapshot>;
   // Completion notices and Monitor updates both anchor the response they woke.
@@ -365,6 +374,45 @@ export interface WorkLogSubagentProgress {
   title: string | null;
   /** The subagent's final state, once it ended. */
   outcome?: "completed" | "failed" | "stopped";
+}
+
+/** A `mates.*` activity; the payload is decoded where it renders. */
+export interface WorkLogMatesNotice {
+  readonly kind: string;
+  readonly payload: unknown;
+  /** For `mates.card`: the answer its `mates.card.resolved` activity recorded. */
+  readonly resolution?: { readonly optionId: string; readonly label: string };
+}
+
+/**
+ * Folds each `mates.card.resolved` activity into the card it answers, so a card renders
+ * answered (also after a reload) and the resolution itself takes no row.
+ */
+function foldMatesCardResolutions<T extends { matesNotice?: WorkLogMatesNotice }>(
+  entries: T[],
+): T[] {
+  const resolutions = new Map<string, { optionId: string; label: string }>();
+  for (const entry of entries) {
+    const notice = entry.matesNotice;
+    if (notice?.kind !== "mates.card.resolved") continue;
+    const payload = asRecord(notice.payload);
+    const cardId = asTrimmedString(payload?.cardId);
+    const optionId = asTrimmedString(payload?.optionId);
+    if (cardId && optionId) {
+      resolutions.set(cardId, { optionId, label: asTrimmedString(payload?.label) ?? optionId });
+    }
+  }
+  if (resolutions.size === 0) {
+    return entries.filter((entry) => entry.matesNotice?.kind !== "mates.card.resolved");
+  }
+  return entries.flatMap((entry) => {
+    const notice = entry.matesNotice;
+    if (notice?.kind === "mates.card.resolved") return [];
+    if (notice?.kind !== "mates.card") return [entry];
+    const cardId = asTrimmedString(asRecord(notice.payload)?.id);
+    const resolution = cardId ? resolutions.get(cardId) : undefined;
+    return [resolution ? { ...entry, matesNotice: { ...notice, resolution } } : entry];
+  });
 }
 
 export interface WorkLogSynaraWorkerNotice {
@@ -648,7 +696,7 @@ export function deriveWorkLogEntries(
     return cached.result;
   }
   const ordered = orderedActivities(activities);
-  const entries = ordered
+  const mappedEntries = ordered
     .filter((activity) => !isLogOnlyPiWarning(activity))
     // App-server startup and stderr belong to diagnostics, including saved turns.
     .filter((activity) => {
@@ -709,7 +757,8 @@ export function deriveWorkLogEntries(
     // Server-side Studio output attribution is environment-panel data, not transcript work.
     .filter((activity) => activity.kind !== STUDIO_OUTPUTS_ACTIVITY_KIND)
     .filter((activity) => !isPlanBoundaryToolActivity(activity))
-    .map(toDerivedWorkLogEntry)
+    .map(toDerivedWorkLogEntry);
+  const entries = foldMatesCardResolutions(mappedEntries)
     // A visual activity is only its row: drop it when the row cannot render
     // (feature off on Stable, or a payload that does not decode).
     .filter(
@@ -725,6 +774,7 @@ export function deriveWorkLogEntries(
   // `toolName` here previously made those icon checks dead code, leaving the
   // generic wrench.
   const grantedApprovals = grantedCommandApprovalActivityIds(ordered, options.activeTurnId);
+  const declinedToolCalls = declinedApprovalToolCallKeys(ordered);
   const derived = reconcileSettledLiveActivities(
     collapseDerivedWorkLogEntries(userInputExchangeEntries),
     ordered,
@@ -734,9 +784,12 @@ export function deriveWorkLogEntries(
     .filter((entry) => !isUninformativeCommandStartEntry(entry))
     .map((entry) => {
       const workEntry = toPublicWorkLogEntry(entry, translate);
-      return grantedApprovals?.has(entry.id)
+      const linkedEntry = grantedApprovals?.has(entry.id)
         ? { ...workEntry, grantedCommandApproval: true as const }
         : workEntry;
+      return declinedToolCalls
+        ? withDeclinedApprovalOutcome(linkedEntry, declinedToolCalls)
+        : linkedEntry;
     });
   const handoffFastModeNotices = deriveHandoffFastModeNotices(ordered, translate);
   if (handoffFastModeNotices.size > 0) {
@@ -1602,6 +1655,13 @@ function shouldKeepActivityForWorkLog(
     return true;
   }
 
+  // SynMate cards (delegations, choices, reports, control labels) are posted
+  // server-side with no turn id, like the coordinator monitor rows below. A
+  // rule's approval line stays with them: it is the only trace of that answer.
+  if (activity.kind.startsWith("mates.") || activity.kind === MATE_RULE_ALLOWED_ACTIVITY_KIND) {
+    return true;
+  }
+
   // Coordinator monitor rows are posted server-side with no turn id; a
   // coordinator conversation is all turns, so the turn filter would hide every
   // settle/stuck/roll-up pill.
@@ -1674,6 +1734,66 @@ function grantedCommandApprovalActivityIds(
     }
   }
   return granted;
+}
+
+function declinedToolCallKey(turnId: string | null | undefined, toolCallId: string): string {
+  return `${turnId ?? ""}\u001f${toolCallId}`;
+}
+
+// Tool calls whose approval the user declined, keyed by turn and `toolCallId`.
+// The approval names its call only when the provider says which one it gates
+// (ACP and Claude); older events carry no id and link nothing.
+function declinedApprovalToolCallKeys(
+  activities: ReadonlyArray<OrchestrationThreadActivity>,
+): ReadonlySet<string> | undefined {
+  const requestedToolCallIds = new Map<string, string>();
+  let declined: Set<string> | undefined;
+  for (const activity of activities) {
+    if (activity.kind !== "approval.requested" && activity.kind !== "approval.resolved") {
+      continue;
+    }
+    const payload = asRecord(activity.payload);
+    const requestId = asTrimmedString(payload?.requestId);
+    const key = requestId
+      ? pendingRequestInstanceKey(
+          requestId,
+          asTrimmedString(payload?.lifecycleGeneration) ?? undefined,
+        )
+      : null;
+    const ownToolCallId = asTrimmedString(payload?.toolCallId);
+    if (activity.kind === "approval.requested") {
+      if (key && ownToolCallId) requestedToolCallIds.set(key, ownToolCallId);
+      continue;
+    }
+    const toolCallId = ownToolCallId ?? (key ? requestedToolCallIds.get(key) : undefined);
+    if (!toolCallId || activity.tone === "error" || payload?.decision !== "decline") continue;
+    declined ??= new Set();
+    declined.add(declinedToolCallKey(activity.turnId, toolCallId));
+  }
+  return declined;
+}
+
+// ACP agents report a declined call as failed. It never ran, so its row reads
+// "Declined" like Codex's own declined status, not "Ran … · Failed".
+function withDeclinedApprovalOutcome(
+  entry: WorkLogEntry,
+  declinedToolCalls: ReadonlySet<string>,
+): WorkLogEntry {
+  if (
+    !entry.toolCallId ||
+    (entry.toolStatus !== "failed" && entry.toolStatus !== "cancelled") ||
+    !declinedToolCalls.has(declinedToolCallKey(entry.turnId, entry.toolCallId))
+  ) {
+    return entry;
+  }
+  return {
+    ...entry,
+    toolStatus: "cancelled",
+    toolDeclined: true,
+    ...(entry.liveActivity?.state === "failed"
+      ? { liveActivity: { ...entry.liveActivity, state: "cancelled" as const } }
+      : {}),
+  };
 }
 
 function isQuietApprovalResolutionActivity(activity: OrchestrationThreadActivity): boolean {
@@ -2243,6 +2363,9 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
     ...(mcpServer ? { mcpServer } : {}),
     ...(toolCallId ? { toolCallId } : {}),
     ...(toolStatus ? { toolStatus } : {}),
+    ...(toolStatus === "cancelled" && isDeclinedToolLifecyclePayload(payload)
+      ? { toolDeclined: true as const }
+      : {}),
   };
   const itemType = extractWorkLogItemType(payload);
   const requestKind = extractWorkLogRequestKind(payload);
@@ -2444,6 +2567,13 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
     if (notice) {
       entry.synaraWorkerNotice = notice;
     }
+  }
+  if (activity.kind.startsWith("mates.")) {
+    entry.matesNotice = { kind: activity.kind, payload: activity.payload };
+  }
+  if (activity.kind === MATE_RULE_ALLOWED_ACTIVITY_KIND) {
+    const command = asTrimmedString(payload?.command);
+    if (command) entry.ruleAllowedCommand = command;
   }
   if (activity.kind === COMPUTER_SETUP_REQUIRED_ACTIVITY_KIND) {
     const buildSignature = asComputerBuildSignature(payload?.buildSignature);
@@ -2694,6 +2824,16 @@ function isCancelledToolLifecyclePayload(payload: Record<string, unknown> | null
       ["cancelled", "canceled", "declined", "interrupted", "killed", "stopped", "aborted"].includes(
         status.trim().toLowerCase(),
       ),
+  );
+}
+
+/** The call ended because the user declined it (an approval answered "decline"). */
+function isDeclinedToolLifecyclePayload(payload: Record<string, unknown> | null): boolean {
+  const data = asRecord(payload?.data);
+  const state = asRecord(data?.state);
+  const rawOutput = asRecord(data?.rawOutput);
+  return [payload?.status, data?.status, state?.status, rawOutput?.status].some(
+    (status) => typeof status === "string" && status.trim().toLowerCase() === "declined",
   );
 }
 
@@ -4585,7 +4725,10 @@ export function deriveTimelineEntries(
   const checkinSuppression = suppressCoordinatorCheckins
     ? suppressCoordinatorCheckinMessages(messages)
     : null;
-  const visibleMessages = checkinSuppression ? checkinSuppression.messages : messages;
+  // A Mates report is the requester mate's wake-up message; its `mates.report` card stands in.
+  const visibleMessages = (checkinSuppression ? checkinSuppression.messages : messages).filter(
+    (message) => !isMatesReportMessageId(message.id),
+  );
   const checkinTurnIds = checkinSuppression?.checkinTurnIds;
   const visibleProposedPlans = checkinTurnIds
     ? proposedPlans.filter((plan) => plan.turnId == null || !checkinTurnIds.has(plan.turnId))

@@ -307,6 +307,12 @@ export const GENERATED_SETTINGS_SEARCH_ROWS: readonly GeneratedSettingsSearchRow
     description: "settings:afterAReplyFinishesShowAPredictedNextMessage",
   },
   {
+    target: "setting-inbox-chat-recaps",
+    section: "behavior",
+    title: "settings:inboxChatRecaps",
+    description: "settings:inboxChatRecapsDescription",
+  },
+  {
     target: "setting-diff-layout",
     section: "behavior",
     title: "settings:diffLayout",

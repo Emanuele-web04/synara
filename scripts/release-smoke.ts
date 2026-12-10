@@ -17,6 +17,7 @@ import {
 import {
   readReleaseUpdatePolicyConfig,
   resolveReleaseUpdatePolicy,
+  RETIRED_BETA_RELEASE_ERROR,
 } from "./lib/release-update-policy.ts";
 import {
   RELEASE_LOCKFILE_PATH,
@@ -119,6 +120,18 @@ function verifyCanonicalIdentity(): void {
     resolvedPolicy.mirrorToStableChannel
   ) {
     throw new Error("Expected stable clean Synara releases to publish on GitHub Latest.");
+  }
+  let retiredBetaError: unknown;
+  try {
+    resolveReleaseUpdatePolicy("9.9.10-beta.1", releasePolicy);
+  } catch (error) {
+    retiredBetaError = error;
+  }
+  if (
+    !(retiredBetaError instanceof Error) ||
+    retiredBetaError.message !== RETIRED_BETA_RELEASE_ERROR
+  ) {
+    throw new Error("Expected release preflight to refuse retired Beta release tags.");
   }
 }
 
@@ -1181,27 +1194,16 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
     "Runtime signature verification must not trust publisher names from mutable updater config.",
   );
 
-  const nextBetaJob = workflow.slice(workflow.indexOf("  cut_next_beta:\n"));
-  assertContains(
-    workflow,
-    "if: ${{ needs.preflight.outputs.publish_release == 'true' && vars.SYNARA_AUTO_BETA == '1' && needs.preflight.outputs.is_prerelease == 'false' }}",
-    "Expected the next-beta cut to require an opted-in stable publication.",
-  );
-  assertContains(
-    nextBetaJob,
-    "sort -V | tail -1",
-    "Expected the next-beta job to skip releases that are not the highest stable tag.",
-  );
-  assertContains(
-    nextBetaJob,
-    'git push origin "refs/tags/$TAG"',
-    "Expected the next-beta job to push only the beta tag.",
-  );
-  assertNotContains(nextBetaJob, "HEAD:main", "The next-beta job must never push to main.");
+  // Synara Beta is retired: no job may cut or tag a new beta release.
   assertNotContains(
-    nextBetaJob,
-    "git push origin HEAD",
-    "The next-beta job must never push a branch.",
+    workflow,
+    "cut_next_beta",
+    "Synara Beta is retired; the release workflow must not cut beta tags.",
+  );
+  assertNotContains(
+    workflow,
+    "SYNARA_AUTO_BETA",
+    "Synara Beta is retired; the release workflow must not read SYNARA_AUTO_BETA.",
   );
 }
 

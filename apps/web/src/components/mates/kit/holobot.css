@@ -1,0 +1,667 @@
+/* FILE: holobot.css
+   Purpose: The HoloBot UI kit's tokens and component styles (ported from HoloBot's
+            packages/ui), adapted to Synara: colors, borders, radii, focus and type come from
+            Synara's theme (`--foreground`, `--border`, `--ring`, `--radius-*`, the font size
+            chosen in Settings), used directly; a `--hb-*` token exists only where the kit has
+            its own value (spacing, sizes, washes, bubbles, tones, motion). Buttons, icon
+            buttons, text fields and dialogs are Synara's primitives (controls.tsx, Dialog.tsx);
+            this file keeps their SynMate motion. Everything is scoped to `.hb`: the Mates page,
+            its sidebar panel, dialogs and menus carry it. */
+
+.hb {
+  /* Palette (light): Synara's surfaces in HoloBot's roles. */
+  --hb-card: var(--card);
+  --hb-card-hover: color-mix(in srgb, var(--foreground) 7%, var(--background));
+  /* A quiet fill on a card: a wash of ink, no ring. */
+  --hb-btn-wash: color-mix(in srgb, var(--foreground) 6%, transparent);
+  /* Bubbles: Synara's chat (the user message's surface); the mate's is a tint over whatever is
+     behind (a glass window included), so it always reads. */
+  --hb-user-bubble: var(--app-user-message-background);
+  --hb-on-user-bubble: var(--foreground);
+  --hb-mate-bubble: color-mix(in srgb, var(--foreground) 8%, transparent);
+  /* Borders: Synara's 1px border color; the stronger one for controls and panels. */
+  --hb-hairline: 1px;
+  --hb-border: var(--border);
+  --hb-border-strong: color-mix(in srgb, var(--foreground) 16%, transparent);
+  --hb-soft-text: color-mix(in srgb, var(--foreground) 82%, var(--background));
+  --hb-chosen-border: color-mix(in srgb, var(--foreground) 45%, transparent);
+
+  /* Tones: chips, dots and the proof checklist (fill, text). Synara's `*-foreground` colors
+     are the text ON a filled badge, so the tinted text mixes the tone with the foreground,
+     enough of it that amber text stays readable on a light surface (about 5:1).
+     Work in progress keeps HoloBot's blue (Synara's project blue), apart from amber waiting. */
+  --hb-tone-muted-fill: color-mix(in srgb, var(--muted-foreground) 14%, transparent);
+  --hb-tone-active-fill: color-mix(in srgb, var(--project-blue) 16%, transparent);
+  --hb-tone-active-text: color-mix(in srgb, var(--project-blue) 80%, var(--foreground));
+  --hb-tone-attention-fill: color-mix(in srgb, var(--warning) 16%, transparent);
+  --hb-tone-attention-text: color-mix(in srgb, var(--warning) 62%, var(--foreground));
+  --hb-tone-good-fill: color-mix(in srgb, var(--success) 14%, transparent);
+  --hb-tone-good-text: color-mix(in srgb, var(--success) 78%, var(--foreground));
+  --hb-tone-bad-fill: color-mix(in srgb, var(--destructive) 13%, transparent);
+  --hb-tone-bad-text: color-mix(in srgb, var(--destructive) 85%, var(--foreground));
+
+  /* Spacing */
+  --hb-gutter: 16px;
+  --hb-gutter-lg: 24px;
+  --hb-gutter-xl: 32px;
+  --hb-gap: 12px;
+  --hb-gap-sm: 6px;
+  --hb-gap-xs: 2px;
+  --hb-chip-pad: 10px;
+  /* Bubbles: the chat bubble's padding plus its 1px border (chatTypography.ts), for the kit's
+     bubble-shaped pieces that are not chat bubbles (a worker note, typing dots). */
+  --hb-bubble-pad: calc(0.625rem + 1px);
+  --hb-bubble-pad-x: calc(0.875rem + 1px);
+
+  /* Icons drawn by the kit's own CSS (ui icons size themselves). */
+  --hb-icon-sm: 14px;
+
+  /* Controls and bars */
+  --hb-control: 32px;
+  --hb-control-sm: 28px;
+  --hb-control-xs: 24px;
+  --hb-bar: 48px;
+  --hb-badge: 18px;
+  --hb-dot: 8px;
+  --hb-dot-sm: 6px;
+
+  /* Mascots */
+  --hb-avatar-tile: 62px;
+  --hb-avatar-row: 44px;
+  --hb-avatar-pill: 22px;
+  --hb-avatar-card: 18px;
+
+  /* Radii: Synara's scale (`--radius-md` rows and marks, `--radius-xl` cards, `--radius-2xl`
+     panels, `--radius-3xl` sheets), used directly; between md and xl, the menus' corner. */
+  --hb-radius-md: calc(var(--radius) * 1.2);
+  --hb-pill: 999px;
+
+  /* Type: Synara's UI family and the sizes chosen in Settings (`--app-font-size-ui*`); the
+     thread's words are exactly the chat size, with the chat's relaxed leading (ChatMarkdown). */
+  --hb-line: calc(var(--app-font-size-chat) * 1.5);
+  --hb-weight-medium: 500;
+  --hb-weight-semibold: 600;
+
+  /* Layout */
+  --hb-sessions: 380px;
+  --hb-thread-min: 440px;
+  --hb-choice: 460px;
+
+  /* Scroll edges: how far content fades under a bar, and the blur under the top strip. */
+  --hb-fade: 28px;
+  --hb-edge-blur: 6px;
+
+  /* States */
+  --hb-disabled-opacity: 0.35;
+
+  /* Motion: one UI ease-out; a hover arrives in 150ms and leaves in 120ms, a press in 90ms. */
+  --hb-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --hb-in: 150ms;
+  --hb-out: 120ms;
+  --hb-press: 90ms;
+
+  /* Overlays: the theme's black at the kit's strengths. */
+  --hb-scrim: color-mix(in srgb, var(--color-black) 20%, transparent);
+  --hb-shadow-dialog:
+    0 24px 64px color-mix(in srgb, var(--color-black) 16%, transparent),
+    0 0 0 0.5px color-mix(in srgb, var(--color-black) 8%, transparent);
+  --hb-shadow-menu:
+    0 12px 32px color-mix(in srgb, var(--color-black) 12%, transparent),
+    0 0 0 0.5px color-mix(in srgb, var(--color-black) 6%, transparent);
+  --hb-shadow-float: 0 4px 16px color-mix(in srgb, var(--color-black) 6%, transparent);
+  --hb-z-strip: 2;
+
+  font-family: var(--font-ui-family);
+}
+
+/* Dark: the same roles, re-valued (HoloBot's dark is its default). */
+.dark .hb,
+.dark.hb {
+  --hb-card: color-mix(in srgb, var(--foreground) 6%, var(--background));
+  --hb-card-hover: color-mix(in srgb, var(--foreground) 10%, var(--background));
+  --hb-border-strong: color-mix(in srgb, var(--foreground) 20%, transparent);
+  --hb-soft-text: color-mix(in srgb, var(--foreground) 80%, var(--background));
+  --hb-chosen-border: color-mix(in srgb, var(--foreground) 40%, transparent);
+  --hb-scrim: color-mix(in srgb, var(--color-black) 45%, transparent);
+  --hb-shadow-dialog: 0 24px 64px color-mix(in srgb, var(--color-black) 55%, transparent);
+  --hb-shadow-menu: 0 12px 32px color-mix(in srgb, var(--color-black) 50%, transparent);
+  --hb-shadow-float: 0 4px 16px color-mix(in srgb, var(--color-black) 35%, transparent);
+}
+
+/* Tones: one mapping for every `data-tone` (chips, dots, a hand-off's state): its fill, its
+   text, and a dot's color (amber waiting stays the warning color itself). */
+.hb [data-tone="muted"] {
+  --hb-tone-fill: var(--hb-tone-muted-fill);
+  --hb-tone-text: var(--muted-foreground);
+}
+.hb [data-tone="active"] {
+  --hb-tone-fill: var(--hb-tone-active-fill);
+  --hb-tone-text: var(--hb-tone-active-text);
+}
+.hb [data-tone="attention"] {
+  --hb-tone-fill: var(--hb-tone-attention-fill);
+  --hb-tone-text: var(--hb-tone-attention-text);
+  --hb-tone-dot: var(--warning);
+}
+.hb [data-tone="good"] {
+  --hb-tone-fill: var(--hb-tone-good-fill);
+  --hb-tone-text: var(--hb-tone-good-text);
+}
+.hb [data-tone="bad"] {
+  --hb-tone-fill: var(--hb-tone-bad-fill);
+  --hb-tone-text: var(--hb-tone-bad-text);
+}
+
+/* Mascots: sized by the slot they sit in. */
+.hb-mascot {
+  flex-shrink: 0;
+  display: block;
+}
+.hb-mascot--tile {
+  width: var(--hb-avatar-tile, 62px);
+  height: var(--hb-avatar-tile, 62px);
+}
+.hb-mascot--row {
+  width: var(--hb-avatar-row, 44px);
+  height: var(--hb-avatar-row, 44px);
+}
+.hb-mascot--pill {
+  width: var(--hb-avatar-pill, 22px);
+  height: var(--hb-avatar-pill, 22px);
+}
+.hb-mascot--card {
+  width: var(--hb-avatar-card, 18px);
+  height: var(--hb-avatar-card, 18px);
+}
+/* A mate: a baked soft 3D body (an image), and its live face on top. Everything
+   moves with transforms only, so a moving mate costs the compositor and no script runs per frame.
+   Every body carries pale eyes; SynMate is the page's inverse, ink with pale eyes on a light page
+   and paper with dark eyes on a dark one. */
+.hb-mate {
+  position: relative;
+  --hb-mate-eye: #f6f3ee;
+}
+.hb-mate__body,
+.hb-mate__bob {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 88%;
+}
+.hb-mate__img,
+.hb-mate__face {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  user-select: none;
+}
+.hb-mate__eye {
+  fill: var(--hb-mate-eye);
+}
+.hb-mate__eyes,
+.hb-mate__eye {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.hb-mate--mates .hb-mate__img--paper {
+  display: none;
+}
+:root {
+  --mates-accent: #2b2a30;
+  --mates-accent-ink: #f6f3ee;
+}
+.dark {
+  --mates-accent: #f6f3ee;
+  --mates-accent-ink: #17151d;
+}
+.dark .hb-mate--mates {
+  --hb-mate-eye: #17151d;
+}
+.dark .hb-mate--mates .hb-mate__img--ink {
+  display: none;
+}
+.dark .hb-mate--mates .hb-mate__img--paper {
+  display: block;
+}
+
+/* Moods. Eyes hold the mood even when still; motion is only for mates at row size and up.
+   - idle: blinks, glances aside now and then.
+   - working: sways side to side with a small bounce, eyes narrowed and following.
+   - waiting for you: leans in toward you, eyes widening.
+   - done: a slow happy bounce, eyes in a content squint.
+   - paused: tilted and drowsy, eyes nearly shut, colours dimmed.
+   - happy: saying hi, eyes curved into ^ ^, the same slow bounce as done. */
+.hb-mate[data-mood="working"] .hb-mate__eyes {
+  scale: 1 0.85;
+}
+.hb-mate[data-mood="done"] .hb-mate__eyes {
+  scale: 1.03 0.55;
+}
+.hb-mate[data-mood="paused"] .hb-mate__eyes {
+  scale: 1 0.22;
+}
+/* happy: the round eyes give way to ^ ^ arcs in the same colour. */
+.hb-mate__smile {
+  fill: none;
+  stroke: var(--hb-mate-eye);
+  stroke-linecap: round;
+}
+.hb-mate[data-mood="happy"] .hb-mate__eye {
+  opacity: 0;
+}
+.hb-mate[data-mood="paused"] .hb-mate__body {
+  rotate: 7deg;
+  filter: saturate(0.55) brightness(0.72);
+}
+.hb-mate--alive .hb-mate__body,
+.hb-mate--alive .hb-mate__bob,
+.hb-mate--alive .hb-mate__eyes,
+.hb-mate--alive .hb-mate__eye {
+  animation-delay: var(--hb-mate-phase, 0s);
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+}
+.hb-mate--alive[data-mood="idle"] .hb-mate__eyes {
+  animation-name: hb-mate-glance;
+  animation-duration: 6s;
+}
+.hb-mate--alive[data-mood="idle"] .hb-mate__eye {
+  animation-name: hb-mate-blink;
+  animation-duration: 4.2s;
+  animation-timing-function: linear;
+}
+.hb-mate--alive[data-mood="working"] .hb-mate__body {
+  animation-name: hb-mate-sway;
+  animation-duration: 1.6s;
+}
+.hb-mate--alive[data-mood="working"] .hb-mate__bob {
+  animation-name: hb-mate-bounce;
+  animation-duration: 0.45s;
+  animation-delay: 0s;
+}
+.hb-mate--alive[data-mood="working"] .hb-mate__eyes {
+  animation-name: hb-mate-look;
+  animation-duration: 1.6s;
+}
+.hb-mate--alive[data-mood="waiting"] .hb-mate__body {
+  animation-name: hb-mate-lean;
+  animation-duration: 1.8s;
+  animation-delay: 0s;
+}
+.hb-mate--alive[data-mood="waiting"] .hb-mate__eye {
+  animation-name: hb-mate-widen;
+  animation-duration: 1.8s;
+  animation-delay: 0s;
+}
+.hb-mate--alive[data-mood="done"] .hb-mate__bob,
+.hb-mate--alive[data-mood="happy"] .hb-mate__bob {
+  animation-name: hb-mate-bounce;
+  animation-duration: 2.4s;
+}
+.hb-mate--alive[data-mood="paused"] .hb-mate__bob {
+  animation-name: hb-mate-snooze;
+  animation-duration: 4.6s;
+}
+@keyframes hb-mate-blink {
+  0%,
+  94%,
+  100% {
+    transform: scaleY(1);
+  }
+  96.5% {
+    transform: scaleY(0.1);
+  }
+}
+@keyframes hb-mate-glance {
+  0%,
+  40%,
+  78%,
+  100% {
+    translate: 0 0;
+  }
+  48%,
+  70% {
+    translate: 2.6px -0.6px;
+  }
+}
+@keyframes hb-mate-sway {
+  0%,
+  100% {
+    transform: rotate(-5deg) translateX(-2%) scaleX(0.97);
+  }
+  50% {
+    transform: rotate(5deg) translateX(2%) scaleX(0.97);
+  }
+}
+@keyframes hb-mate-bounce {
+  0%,
+  100% {
+    transform: translateY(0) scale(1.03, 0.97);
+  }
+  50% {
+    transform: translateY(-5%) scale(0.98, 1.02);
+  }
+}
+@keyframes hb-mate-look {
+  0%,
+  100% {
+    translate: -3px 0;
+  }
+  50% {
+    translate: 3px 0;
+  }
+}
+@keyframes hb-mate-lean {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    transform: translateY(-4%) scale(1.06);
+  }
+}
+@keyframes hb-mate-widen {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.18);
+  }
+}
+@keyframes hb-mate-snooze {
+  0%,
+  100% {
+    transform: scale(1.02, 0.96);
+  }
+  50% {
+    transform: scale(1, 0.99);
+  }
+}
+/* As specific as the mood rules above (and after them), so it wins over every mood. */
+@media (prefers-reduced-motion: reduce) {
+  .hb-mate--alive[data-mood] .hb-mate__body,
+  .hb-mate--alive[data-mood] .hb-mate__bob,
+  .hb-mate--alive[data-mood] .hb-mate__eyes,
+  .hb-mate--alive[data-mood] .hb-mate__eye {
+    animation: none;
+  }
+}
+
+/* Chips, the count badge and status dots, in their `data-tone`. */
+.hb-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--hb-gap-sm);
+  max-width: 100%;
+  height: 24px;
+  box-sizing: border-box;
+  padding: 0 var(--hb-chip-pad);
+  border-radius: var(--hb-pill);
+  background: var(--hb-tone-fill);
+  color: var(--hb-tone-text);
+  font-size: var(--app-font-size-ui-xs);
+  font-weight: var(--hb-weight-medium);
+  /* A line box as tall as the text's cap-to-baseline, so the label sits in the middle. */
+  line-height: normal;
+  white-space: nowrap;
+}
+.hb-chip__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hb-chip__dot {
+  flex-shrink: 0;
+  width: var(--hb-gap-sm);
+  height: var(--hb-gap-sm);
+  border-radius: var(--hb-pill);
+  background: currentColor;
+}
+.hb-dot {
+  display: inline-block;
+  flex-shrink: 0;
+  width: var(--hb-dot);
+  height: var(--hb-dot);
+  border-radius: var(--hb-pill);
+  background: var(--hb-tone-dot, var(--hb-tone-text));
+}
+.hb-dot--sm {
+  width: var(--hb-dot-sm);
+  height: var(--hb-dot-sm);
+}
+
+/* A titled part of a form. */
+.hb-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--hb-gap-sm);
+  min-width: 0;
+}
+.hb-field > div:first-child {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+/* Panes: a column filling its height, a hairline on the side it borders. */
+.hb-pane {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  box-sizing: border-box;
+}
+.hb-pane--fill {
+  flex: 1;
+}
+.hb-pane--sessions {
+  flex: 0 0 var(--hb-sessions);
+  width: var(--hb-sessions);
+}
+.hb-pane--edge-left {
+  border-left: var(--hb-hairline) solid var(--hb-border);
+}
+
+/* A pane's top strip: three slots, the middle one centered on the strip. */
+.hb-strip {
+  position: relative;
+  z-index: var(--hb-z-strip);
+  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--hb-gap-sm);
+  height: var(--hb-bar);
+  padding: 0 var(--hb-gutter);
+  box-sizing: border-box;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.hb-strip__leading,
+.hb-strip__trailing {
+  display: flex;
+  align-items: center;
+  gap: var(--hb-gap-sm);
+  min-width: 0;
+  height: 100%;
+}
+.hb-strip__trailing {
+  justify-content: flex-end;
+}
+.hb-strip__center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  height: 100%;
+}
+
+/* Menu (ui/menu's bare popup): a rounded panel over everything, compact rows. It never runs
+   past the window: ui/menu flips it and `--available-height` caps it. */
+.hb-menu__panel {
+  min-width: 220px;
+  max-width: 320px;
+  max-height: min(360px, var(--available-height));
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  box-sizing: border-box;
+  border-radius: var(--hb-radius-md);
+  border: var(--hb-hairline) solid var(--hb-border-strong);
+  background: var(--popover);
+  box-shadow: var(--hb-shadow-menu);
+  color: var(--foreground);
+  outline: none;
+}
+.hb-menu__section {
+  padding: var(--hb-gap-sm) 10px var(--hb-gap-xs);
+  font-size: var(--app-font-size-ui-xs);
+  font-weight: var(--hb-weight-medium);
+  color: var(--muted-foreground);
+}
+.hb-menu__item {
+  display: flex;
+  align-items: center;
+  gap: var(--hb-gap);
+  min-height: var(--hb-control-sm);
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--foreground);
+  font: inherit;
+  font-size: var(--app-font-size-ui);
+  text-align: left;
+  cursor: pointer;
+}
+/* ui/menu marks the item under the pointer or the arrow keys. */
+.hb-menu__item[data-highlighted] {
+  outline: none;
+  background: var(--hb-card-hover);
+}
+.hb-menu__item[data-disabled] {
+  cursor: default;
+  opacity: var(--hb-disabled-opacity);
+}
+.hb-menu__item[data-variant="destructive"] {
+  color: var(--hb-tone-bad-text);
+}
+.hb-menu__label {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 5px 0;
+}
+.hb-menu__detail {
+  font-size: var(--app-font-size-ui-xs);
+  color: var(--muted-foreground);
+}
+.hb-menu__icon {
+  display: flex;
+  color: var(--hb-soft-text);
+}
+.hb-menu__rule {
+  height: var(--hb-hairline);
+  margin: 4px 6px;
+  background: var(--hb-border-strong);
+}
+
+/* Focus: one ring, Synara's (`--ring`), for every SynMate control that draws its own; the
+   primitives (ui/button, ui/input, ui/menu) bring theirs. Rows take it inside their edge, tight
+   pills just off it, bare text a small corner. */
+.hb .mate-info__more:focus-visible,
+.hb .mate-info__row:focus-visible,
+.hb .mate-row:focus-visible,
+.hb .mate-sheet__color:focus-visible,
+.hb .mate-sheet__swatch:focus-visible,
+.hb .bubble__more:focus-visible,
+.hb .choice__link:focus-visible,
+.hb .from-line:focus-visible,
+.hb .message-image:focus-visible,
+.hb .new-mate__computer:focus-visible,
+.hb .proof-card__meta a:focus-visible,
+.hb .task-bar__pr:focus-visible,
+.hb .task-card__head:focus-visible,
+.hb .thread-pill:focus-visible,
+.hb button.choice__row:focus-visible,
+.hb button.report-reply__who:focus-visible,
+.hb button.reaction--yours:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.hb .mate-info__row:focus-visible,
+.hb button.choice__row:focus-visible {
+  outline-offset: -2px;
+}
+.hb button.report-reply__who:focus-visible,
+.hb button.reaction--yours:focus-visible {
+  outline-offset: 1px;
+}
+.hb .mate-row:focus-visible,
+.hb .bubble__more:focus-visible,
+.hb .choice__link:focus-visible,
+.hb .proof-card__meta a:focus-visible,
+.hb .task-bar__pr:focus-visible,
+.hb .task-card__head:focus-visible,
+.hb button.report-reply__who:focus-visible {
+  border-radius: var(--radius-md);
+}
+
+/* The hover and press layer: every control and row answers. Colors ease in and out; a button
+   steps up 1px under a fine pointer and sinks on press (scale .985); rows only change tone.
+   Under reduced motion nothing moves: a press shows as a deeper tone. */
+.hb-btn,
+.hb-icon-btn,
+.hb .tile,
+.hb .thread-pill,
+.hb button.choice__row,
+.hb .task-bar__pr,
+.hb .bubble__more,
+.hb .new-mate__computer,
+.hb .new-mate__add {
+  transition-property: background-color, color, opacity, box-shadow, transform;
+  transition-duration: var(--hb-out);
+  transition-timing-function: var(--hb-ease);
+}
+.hb-btn:hover,
+.hb-icon-btn:hover,
+.hb .tile:hover,
+.hb .thread-pill:hover,
+.hb button.choice__row:hover,
+.hb .task-bar__pr:hover,
+.hb .bubble__more:hover,
+.hb .new-mate__computer:hover,
+.hb .new-mate__add:hover {
+  transition-duration: var(--hb-in);
+}
+.hb-btn:focus-visible,
+.hb-icon-btn:focus-visible {
+  transition: none;
+}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .hb-btn:hover:not(:disabled),
+  .hb-icon-btn:hover:not(:disabled) {
+    transform: translateY(-1px);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hb-btn:active:not(:disabled),
+  .hb-icon-btn:active:not(:disabled),
+  .hb .thread-pill:active,
+  .hb button.choice__row:active:not(:disabled) {
+    transform: translateY(1px) scale(0.985);
+    transition-duration: var(--hb-press);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hb-btn:active:not(:disabled),
+  .hb-icon-btn:active:not(:disabled) {
+    opacity: 0.78;
+  }
+}

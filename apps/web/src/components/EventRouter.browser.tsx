@@ -73,7 +73,6 @@ import {
   type EffectRpcWebSocketClient,
 } from "../test/effectRpcWebSocketMock";
 import {
-  acknowledgeStartupAnnouncementsForTest,
   createBrowserTestServerConfig,
   createBrowserTestServerSettings,
   createFullscreenTestHost,
@@ -321,7 +320,7 @@ function resolveWsRpc(tag: string, body?: unknown): unknown {
   if (tag === WS_METHODS.automationList) {
     return { definitions: [], runs: [] };
   }
-  // The sidebar reads to-dos on Beta hosts; the `{}` fallback would fail to decode.
+  // The sidebar reads to-dos; the `{}` fallback would fail to decode.
   if (tag === WS_METHODS.todoList) {
     return { todos: [] };
   }
@@ -404,6 +403,8 @@ const worker = setupWorker(
         method === WS_METHODS.subscribeProjectDevServerEvents ||
         method === WS_METHODS.subscribeAutomationEvents ||
         method === WS_METHODS.subscribeTodoEvents ||
+        method === WS_METHODS.subscribeMatesEvents ||
+        method === WS_METHODS.subscribeInboxRecapsEvents ||
         // Left open like the rest: these are infinite subscriptions, and the
         // default below answers with an Exit, which a stream RPC reads as the
         // socket dying and answers with a full reconnect. That loops forever
@@ -664,7 +665,6 @@ describe("EventRouter scoped orchestration sync", () => {
     threadStreamClientByThreadId.clear();
     delayNextThreadSnapshot = false;
     localStorage.clear();
-    acknowledgeStartupAnnouncementsForTest(fixture.serverConfig);
     toastManager.close();
     useComposerDraftStore.setState({
       draftsByThreadId: {},

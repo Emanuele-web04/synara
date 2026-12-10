@@ -206,6 +206,11 @@ interface ChatMarkdownProps {
    */
   shareParse?: boolean | undefined;
   onOpenThread?: ((threadId: ThreadId) => void) | undefined;
+  /**
+   * Draws a thread link in place of the default underlined button (SynMate draws a mate's
+   * thread as its face and name). Returning null keeps the default.
+   */
+  renderThreadLink?: ((threadId: ThreadId, label: ReactNode) => ReactNode) | undefined;
   /** Terminal selections rendered as inline chips inside user-message markdown. */
   terminalContexts?: ReadonlyArray<ParsedTerminalContextEntry> | undefined;
   /**
@@ -1602,6 +1607,7 @@ interface MarkdownRenderContextValue {
   mentionReferences: ChatMarkdownProps["mentionReferences"];
   onImageExpand: ChatMarkdownProps["onImageExpand"];
   onOpenThread: ChatMarkdownProps["onOpenThread"];
+  renderThreadLink: ChatMarkdownProps["renderThreadLink"];
   onTaskToggle: ChatMarkdownProps["onTaskToggle"];
   resolvedTheme: ReturnType<typeof useTheme>["resolvedTheme"];
   terminalContexts: ChatMarkdownProps["terminalContexts"];
@@ -1665,6 +1671,7 @@ const MARKDOWN_COMPONENTS: Components = {
       knownAbsoluteFilePaths,
       resolvedTheme,
       onOpenThread,
+      renderThreadLink,
     } = context;
     const linkedContext = useMemo(
       () => ({ ...context, onImageExpand: undefined, isInsideLink: true }),
@@ -1683,6 +1690,10 @@ const MARKDOWN_COMPONENTS: Components = {
       : restoredHref?.startsWith("synara://thread/")
         ? decodeSynaraThreadLinkTarget(restoredHref.slice("synara://thread/".length))
         : null;
+    const customThreadLink = threadHref
+      ? (renderThreadLink?.(ThreadId.makeUnsafe(threadHref), linkedChildren) ?? null)
+      : null;
+    if (customThreadLink !== null) return customThreadLink;
     if (threadHref && onOpenThread) {
       return (
         <button
@@ -1851,14 +1862,20 @@ const MARKDOWN_COMPONENTS: Components = {
     );
   },
   code: function MarkdownInlineCode({ node, className, children, ...props }) {
-    const { knownAbsoluteFilePaths, cwd, resolvedTheme, usesAutomaticBlockDirection } =
-      useContext(MarkdownRenderContext)!;
+    const {
+      knownAbsoluteFilePaths,
+      cwd,
+      resolvedTheme,
+      usesAutomaticBlockDirection,
+      isInsideLink,
+    } = useContext(MarkdownRenderContext)!;
     const sourceText = useContext(MarkdownSourceTextContext);
     // Fenced blocks carry a `language-*` class and are rendered by `pre`;
     // only inline code (no class) that names a file becomes an openable
     // mention chip. Absolute local paths chip immediately. Relative names
     // chip only when that file actually exists in the chat workspace.
-    if (!className) {
+    // An authored link already handles activation for its inline code label.
+    if (!className && !isInsideLink) {
       const filePath = inlineCodeFilePath(nodeToPlainText(children));
       if (filePath) {
         const nodeStart = node?.position?.start?.offset ?? 0;
@@ -2057,6 +2074,7 @@ function ChatMarkdown({
   mentionReferences,
   terminalContexts,
   onOpenThread,
+  renderThreadLink,
   parseHtml: parseHtmlProp,
   shareParse: shareParseProp,
 }: ChatMarkdownProps) {
@@ -2258,6 +2276,7 @@ function ChatMarkdown({
       mentionReferences,
       onImageExpand,
       onOpenThread,
+      renderThreadLink,
       onTaskToggle,
       resolvedTheme,
       terminalContexts,
@@ -2274,6 +2293,7 @@ function ChatMarkdown({
       mentionReferences,
       onImageExpand,
       onOpenThread,
+      renderThreadLink,
       onTaskToggle,
       resolvedTheme,
       terminalContexts,
