@@ -890,7 +890,7 @@ const installFrozenStageDependencies = Effect.fn("installFrozenStageDependencies
 /**
  * The helper that ships must be the artifact this build pins. A staged directory
  * with a different (or missing) binary fails the release rather than producing a
- * bundle whose dictation silently falls back to cloud.
+ * bundle without the on-device dictation helper it was meant to ship.
  */
 function assertStagedHexEngine(
   directory: string,
@@ -981,8 +981,8 @@ const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   // On-device dictation ships a pinned Hex helper beside the app. The release
   // workflow fetches it (packages/hex-stt/scripts/fetch-engine.ts) into
   // SYNARA_HEX_ENGINE_DIR; a build without that variable still succeeds and
-  // dictation falls back to cloud transcription, but a build that set it and
-  // finds nothing must stop rather than ship a silently cloud-only bundle.
+  // dictation resolves an explicit or PATH helper instead, but a build that set
+  // it and finds nothing must stop rather than ship without the bundled helper.
   const hexEngineDir = process.env.SYNARA_HEX_ENGINE_DIR?.trim();
   if (hexEngineDir && !existsSync(hexEngineDir)) {
     throw new Error(
