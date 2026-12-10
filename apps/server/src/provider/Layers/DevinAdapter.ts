@@ -581,10 +581,9 @@ interface DevinSessionContext extends SynaraHarnessPolicyDeliveryState {
   // supervisor skips forking duplicates and retries after it settles (a bail —
   // e.g. a pending approval landed — is retried on a later tick).
   devinWedgeRecoveryInFlight: boolean;
-  // Original start inputs, replayed verbatim when a wedge recovery restarts the
-  // session so the replacement child keeps the thread's model selection
-  // (including variant/effort options) and per-thread provider options.
+  // Keep live model selection separate from the launch-only provider settings.
   devinModelSelection: ProviderSessionStartInput["modelSelection"];
+  readonly devinStartAgentType: DevinAcpRuntimeSettings["agentType"];
   readonly devinStartProviderOptions: ProviderSessionStartInput["providerOptions"];
   readonly additionalDirectories: ProviderSessionStartInput["additionalDirectories"];
   // Compared against acp.sessionUpdatesEnqueuedCount to detect when queued
@@ -3209,6 +3208,9 @@ export function makeDevinAdapter(
                         : {}),
                     }),
                 });
+          const agentType = recoverySession
+            ? recoverySession.devinStartAgentType
+            : (devinModelSelection?.options?.agentType ?? providerDevinOptions?.agentType);
           const effectiveDevinSettings: DevinAcpRuntimeSettings = {
             ...(devinSettings.binaryPath !== undefined
               ? { binaryPath: devinSettings.binaryPath }
@@ -3226,11 +3228,7 @@ export function makeDevinAdapter(
             ...(providerDevinOptions?.processModel !== undefined
               ? { processModel: providerDevinOptions.processModel }
               : {}),
-            ...(devinModelSelection?.options?.agentType !== undefined
-              ? { agentType: devinModelSelection.options.agentType }
-              : providerDevinOptions?.agentType !== undefined
-                ? { agentType: providerDevinOptions.agentType }
-                : {}),
+            ...(agentType !== undefined ? { agentType } : {}),
             ...(providerDevinOptions?.sandbox !== undefined
               ? { sandbox: providerDevinOptions.sandbox }
               : devinSettings.sandbox !== undefined
@@ -3790,6 +3788,7 @@ export function makeDevinAdapter(
             devinWedgeRecoveryAttemptedFor: undefined,
             devinWedgeRecoveryInFlight: false,
             devinModelSelection,
+            devinStartAgentType: agentType,
             devinStartProviderOptions: input.providerOptions,
             additionalDirectories,
             sessionUpdatesProcessed: 0,

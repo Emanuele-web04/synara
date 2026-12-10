@@ -213,11 +213,13 @@ interface WedgeRuntimePlan {
 function makeWedgeRuntimeFactory(plan: WedgeRuntimePlan) {
   const promptInputs: Array<string> = [];
   const stderrTaps: Array<(line: string) => void> = [];
+  const launchedAgentTypes: Array<string | undefined> = [];
   let callIndex = 0;
   let promptCallIndex = 0;
   let current: ReturnType<typeof makeEventAcpRuntime> | undefined;
   const makeAcpRuntime = (input: DevinAcpRuntimeInput) => {
     const index = callIndex++;
+    launchedAgentTypes.push(input.devinSettings?.agentType);
     if (plan.failStartAtIndex === index) {
       return Effect.fail(
         new AcpErrors.AcpSpawnError({ command: "devin", cause: new Error("start failed") }),
@@ -243,6 +245,7 @@ function makeWedgeRuntimeFactory(plan: WedgeRuntimePlan) {
     makeAcpRuntime,
     promptInputs,
     stderrTaps,
+    launchedAgentTypes,
     emitToolCall: (...args: Parameters<ReturnType<typeof makeEventAcpRuntime>["emitToolCall"]>) =>
       current!.emitToolCall(...args),
     completeProcessedEvent: () => current!.completeProcessedEvent(),
@@ -433,7 +436,12 @@ describe("Devin wedge auto-recovery", () => {
             providerInstanceId,
             runtimeMode: "full-access",
             cwd: process.cwd(),
-            providerOptions: { devin: { binaryPath: join(process.cwd(), "missing-devin-binary") } },
+            providerOptions: {
+              devin: {
+                agentType: "review",
+                binaryPath: join(process.cwd(), "missing-devin-binary"),
+              },
+            },
           });
           const wedgedTurn = yield* adapter.sendTurn({
             threadId,
@@ -442,7 +450,7 @@ describe("Devin wedge auto-recovery", () => {
             modelSelection: {
               provider: "devin",
               model: "swe-2.1",
-              options: { modelVariant: "swe-2-1-medium" },
+              options: { modelVariant: "swe-2-1-medium", agentType: "codemap" },
             },
           });
           yield* flushTimers();
@@ -451,6 +459,7 @@ describe("Devin wedge auto-recovery", () => {
           yield* advanceThroughRecovery();
           expect(factory.promptInputs.map(stripHarnessPrefix)).toEqual(["do the task", "continue"]);
           expect(factory.stderrTaps.length).toBe(2);
+          expect(factory.launchedAgentTypes).toEqual(["review", "review"]);
           const session = (yield* adapter.listSessions()).find((s) => s.threadId === threadId);
           expect(session).toMatchObject({ status: "ready", providerInstanceId, model: "swe-2.1" });
           const warning = runtimeEvents.find((event) => event.type === "runtime.warning");
