@@ -187,7 +187,12 @@ export function acceptCapturedNotes(input: {
     if (!note || quoteKey.length < QUOTE_MIN || quote.length > QUOTE_MAX) continue;
     // The user's own words, or nothing: a paraphrase is the model talking.
     if (!messages.some((message) => message.includes(quoteKey))) continue;
-    if (SECRET_PATTERN.test(note) || SECRET_PATTERN.test(quote)) continue;
+    const title =
+      typeof candidate.title === "string" ? clip(oneLine(candidate.title), TITLE_MAX) : "";
+    // The title becomes the note's heading and its MEMORY.md line, so it is checked too.
+    if (SECRET_PATTERN.test(note) || SECRET_PATTERN.test(quote) || SECRET_PATTERN.test(title)) {
+      continue;
+    }
     const noteKey = normalizeMemoryNote(note);
     if (!noteKey || seenQuotes.has(quoteKey)) continue;
     const already = [...known, ...accepted.map((entry) => normalizeMemoryNote(entry.note))];
@@ -200,8 +205,6 @@ export function acceptCapturedNotes(input: {
       continue;
     }
     seenQuotes.add(quoteKey);
-    const title =
-      typeof candidate.title === "string" ? clip(oneLine(candidate.title), TITLE_MAX) : "";
     accepted.push({ title: title || clip(note, TITLE_MAX), note, quote });
   }
   return accepted;

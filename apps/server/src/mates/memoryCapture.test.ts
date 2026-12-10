@@ -183,6 +183,22 @@ describe("acceptCapturedNotes", () => {
     ).toEqual([]);
   });
 
+  it("drops a candidate whose title carries a credential, even with a harmless note and quote", () => {
+    expect(
+      acceptCapturedNotes({
+        candidates: [
+          {
+            title: "Key sk-live_abcdefgh12345678",
+            note: "Releases go out on Tuesdays.",
+            quote: "we always release on Tuesdays",
+          },
+        ],
+        messages,
+        memoryIndex: "",
+      }),
+    ).toEqual([]);
+  });
+
   it("flattens and caps what it keeps, and saves at most 5 notes", () => {
     const many = Array.from({ length: 8 }, (_, index) => ({
       title: `Rule ${index}\nwith a break`,
