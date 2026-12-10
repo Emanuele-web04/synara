@@ -54,6 +54,7 @@ import {
   isDevinThoughtLevel,
   resolveCanonicalDevinPairingVariant,
 } from "@synara/shared/devinFusionPairing";
+import { makeKeyedSingleFlightCache } from "@synara/shared/KeyedSingleFlightCache";
 import {
   Cause,
   DateTime,
@@ -2330,12 +2331,15 @@ export function makeDevinAdapter(
     // wedged session, and a fiber running inside that session's scope would be
     // interrupted mid-recovery when the scope closes.
     const wedgeRecoveryScope = yield* Scope.make("sequential");
-    const commandDiscoveryCache = new Map<
-      string,
-      { readonly expiresAt: number; readonly result: ProviderListCommandsResult }
-    >();
+    const commandDiscoveryCache = yield* makeKeyedSingleFlightCache<
+      ProviderListCommandsResult,
+      ProviderAdapterError | ProviderListCommandsResult
+    >({
+      maxEntries: DEVIN_DISCOVERY_CACHE_MAX_ENTRIES,
+      ttlMs: DEVIN_COMMAND_DISCOVERY_CACHE_MS,
+    });
     const modelDiscoveryLock = yield* Semaphore.make(1);
-    const commandDiscoveryLock = yield* Semaphore.make(1);
+    const commandProbeSlots = yield* Semaphore.make(3);
     const discoverDevinSkills = yield* makeCachedDevinSkillDiscovery();
     const withThreadLock = yield* makeAcpThreadLock();
     const runtimeEventPubSub = yield* PubSub.bounded<ProviderRuntimeEvent>(
@@ -5848,105 +5852,65 @@ export function makeDevinAdapter(
         supportsThreadImport: false,
       } satisfies ProviderComposerCapabilities);
 
-    const listCommandsFromProbe: NonNullable<DevinAdapterShape["listCommands"]> = (
-      input: ProviderListCommandsInput,
-    ) => {
-      const cwd = resolveAcpSessionCwd({
-        inputCwd: input.cwd,
-        serverCwd: serverConfig.cwd,
-        homeDir: serverConfig.homeDir,
-      });
-      const cacheKey =
-        cwd === undefined
-          ? undefined
-          : devinDiscoveryCacheKey({
-              binaryPath: input.binaryPath?.trim() || devinSettings.binaryPath?.trim() || "devin",
-              cwd,
-              ...(input.instanceId ? { instanceId: input.instanceId } : {}),
-              ...(input.environment ? { environment: input.environment } : {}),
-            });
-      const cached = cacheKey === undefined ? undefined : commandDiscoveryCache.get(cacheKey);
-      // Fast path: serve a fresh cached result without serializing behind the
-      // discovery lock.
-      if (
-        cacheKey !== undefined &&
-        input.forceReload !== true &&
-        cached &&
-        cached.expiresAt > Date.now()
-      ) {
-        return Effect.succeed({ ...cached.result, cached: true });
-      }
-      return commandDiscoveryLock.withPermits(1)(
-        Effect.gen(function* () {
-          const cwd = resolveAcpSessionCwd({
-            inputCwd: input.cwd,
-            serverCwd: serverConfig.cwd,
-            homeDir: serverConfig.homeDir,
+    const listCommandsFromProbe: NonNullable<DevinAdapterShape["listCommands"]> = (input) =>
+      Effect.gen(function* () {
+        const cwd = resolveAcpSessionCwd({
+          inputCwd: input.cwd,
+          serverCwd: serverConfig.cwd,
+          homeDir: serverConfig.homeDir,
+        });
+        if (!cwd) {
+          return yield* new ProviderAdapterValidationError({
+            provider: PROVIDER,
+            operation: "listCommands",
+            issue: "cwd is required and no server cwd fallback is available.",
           });
-          if (!cwd) {
-            return yield* new ProviderAdapterValidationError({
-              provider: PROVIDER,
-              operation: "listCommands",
-              issue: "cwd is required and no server cwd fallback is available.",
-            });
-          }
-          const binaryPath =
-            input.binaryPath?.trim() || devinSettings.binaryPath?.trim() || "devin";
-          const cacheKey = devinDiscoveryCacheKey({
-            binaryPath,
-            cwd,
-            ...(input.instanceId ? { instanceId: input.instanceId } : {}),
-            ...(input.environment ? { environment: input.environment } : {}),
-          });
-          // Recheck under the lock: a concurrent discovery may have populated
-          // the cache while this fiber waited for the permit.
-          const cached = commandDiscoveryCache.get(cacheKey);
-          if (input.forceReload !== true && cached && cached.expiresAt > Date.now()) {
-            return { ...cached.result, cached: true };
-          }
+        }
+        const binaryPath = input.binaryPath?.trim() || devinSettings.binaryPath?.trim() || "devin";
+        const cacheKey = devinDiscoveryCacheKey({
+          binaryPath,
+          cwd,
+          ...(input.instanceId ? { instanceId: input.instanceId } : {}),
+          ...(input.environment ? { environment: input.environment } : {}),
+        });
+        if (input.forceReload === true) yield* commandDiscoveryCache.invalidate(cacheKey);
 
-          const runtime = yield* makeDevinDiscoveryRuntime({
-            ...(input.binaryPath ? { binaryPath: input.binaryPath } : {}),
-            ...(input.environment ? { environment: input.environment } : {}),
-            cwd,
-          });
-          yield* runtime.start();
-          const announced = yield* runtime.getAvailableCommands;
-          const commands =
-            announced.length > 0
-              ? announced
-              : yield* runtime.awaitAvailableCommands.pipe(
-                  Effect.timeoutOption(500),
-                  Effect.map(Option.getOrElse(() => [])),
-                );
-          const result = {
-            commands: mapDevinAcpCommands(commands),
-            source: "devin-acp",
-            cached: false,
-          } satisfies ProviderListCommandsResult;
-          if (result.commands.length > 0) {
-            setDevinDiscoveryCacheEntry(commandDiscoveryCache, cacheKey, {
-              expiresAt: Date.now() + DEVIN_COMMAND_DISCOVERY_CACHE_MS,
-              result,
+        let startedProbe = false;
+        const probe = commandProbeSlots.withPermits(1)(
+          Effect.gen(function* () {
+            startedProbe = true;
+            const runtime = yield* makeDevinDiscoveryRuntime({
+              ...(input.binaryPath ? { binaryPath: input.binaryPath } : {}),
+              ...(input.environment ? { environment: input.environment } : {}),
+              cwd,
             });
-          }
-          return result;
-        }).pipe(
-          Effect.scoped,
-          Effect.mapError((cause) =>
-            cause instanceof ProviderAdapterValidationError
-              ? cause
-              : mapAcpToAdapterError(
-                  PROVIDER,
-                  ThreadId.makeUnsafe("devin-command-discovery"),
-                  "command/list",
-                  cause,
-                ),
-          ),
-          Effect.timeoutOption(DEVIN_COMMAND_DISCOVERY_TIMEOUT_MS),
-          Effect.flatMap(
-            Option.match({
-              onNone: () =>
+            yield* runtime.start();
+            const announced = yield* runtime.getAvailableCommands;
+            const commands =
+              announced.length > 0
+                ? announced
+                : yield* runtime.awaitAvailableCommands.pipe(
+                    Effect.timeoutOption(500),
+                    Effect.map(Option.getOrElse(() => [])),
+                  );
+            return {
+              commands: mapDevinAcpCommands(commands),
+              source: "devin-acp",
+              cached: false,
+            } satisfies ProviderListCommandsResult;
+          }).pipe(
+            Effect.scoped,
+            Effect.mapError((cause) =>
+              mapAcpToAdapterError(
+                PROVIDER,
+                ThreadId.makeUnsafe("devin-command-discovery"),
+                "command/list",
+                cause,
+              ),
+            ),
+            Effect.timeoutOrElse({
+              duration: DEVIN_COMMAND_DISCOVERY_TIMEOUT_MS,
+              onTimeout: () =>
                 Effect.fail(
                   new ProviderAdapterRequestError({
                     provider: PROVIDER,
@@ -5954,12 +5918,25 @@ export function makeDevinAdapter(
                     detail: "Timed out while discovering Devin commands over ACP.",
                   }),
                 ),
-              onSome: (result) => Effect.succeed(result),
             }),
           ),
-        ),
-      );
-    };
+        );
+        return yield* commandDiscoveryCache
+          .get(
+            cacheKey,
+            probe.pipe(
+              Effect.flatMap((result) =>
+                result.commands.length > 0 ? Effect.succeed(result) : Effect.fail(result),
+              ),
+            ),
+          )
+          .pipe(
+            Effect.map((result) => (startedProbe ? result : { ...result, cached: true })),
+            Effect.catch((error) =>
+              "commands" in error ? Effect.succeed(error) : Effect.fail(error),
+            ),
+          );
+      });
 
     const listCommands: NonNullable<DevinAdapterShape["listCommands"]> = (input) =>
       Effect.gen(function* () {

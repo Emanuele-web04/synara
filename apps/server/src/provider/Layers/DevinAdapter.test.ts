@@ -3375,6 +3375,67 @@ describe("Devin sandbox and discovery settings forwarding", () => {
     );
   });
 
+  it("shares concurrent command probes for one workspace without blocking another", async () => {
+    const pending = Effect.runSync(Deferred.make<void>());
+    const release = Effect.runSync(Deferred.make<void>());
+    const firstCwd = process.cwd();
+    const secondCwd = tmpdir();
+    const spawns: string[] = [];
+    const layer = makeDevinAdapterLive(
+      {},
+      {
+        makeAcpRuntime: ({ cwd }) =>
+          Effect.sync(() => {
+            spawns.push(cwd);
+            const runtime = makeLifecycleAcpRuntime();
+            return {
+              ...runtime,
+              start: () =>
+                cwd === firstCwd
+                  ? Deferred.succeed(pending, undefined).pipe(
+                      Effect.andThen(Deferred.await(release)),
+                      Effect.andThen(runtime.start()),
+                    )
+                  : runtime.start(),
+              getAvailableCommands: Effect.succeed([
+                { name: cwd === firstCwd ? "recap" : "share", description: "Native command" },
+              ]),
+            };
+          }),
+      },
+    ).pipe(
+      Layer.provideMerge(
+        ServerConfig.layerTest(firstCwd, { prefix: "devin-concurrent-commands-" }),
+      ),
+      Layer.provideMerge(NodeServices.layer),
+    );
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* DevinAdapter;
+        const input = { provider: "devin", cwd: firstCwd } as const;
+        const first = yield* adapter.listCommands!(input).pipe(Effect.forkScoped);
+        yield* Deferred.await(pending);
+        const duplicate = yield* adapter.listCommands!(input).pipe(Effect.forkScoped);
+        const other = yield* adapter.listCommands!({ ...input, cwd: secondCwd }).pipe(
+          Effect.timeout("2 seconds"),
+        );
+        expect(other.commands.map(({ name }) => name)).toEqual(["share"]);
+        expect(spawns).toEqual([firstCwd, secondCwd]);
+
+        yield* Deferred.succeed(release, undefined);
+        const result = yield* Fiber.join(first);
+        expect(result.commands.map(({ name }) => name)).toEqual(["recap"]);
+        expect(result.cached).toBe(false);
+        expect(yield* Fiber.join(duplicate)).toEqual({ ...result, cached: true });
+        expect(yield* adapter.listCommands!(input)).toEqual({ ...result, cached: true });
+        expect(spawns).toEqual([firstCwd, secondCwd]);
+
+        expect(yield* adapter.listCommands!({ ...input, forceReload: true })).toEqual(result);
+        expect(spawns).toEqual([firstCwd, secondCwd, firstCwd]);
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+    );
+  });
+
   it("waits for the ACP command announcement after an empty initial snapshot", async () => {
     const waiting = Effect.runSync(Deferred.make<void>());
     const announced = Effect.runSync(Deferred.make<ReadonlyArray<Acp.AvailableCommand>>());
