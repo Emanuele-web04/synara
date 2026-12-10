@@ -6,6 +6,9 @@ import {
   MATE_RULE_ALLOWED_ACTIVITY_KIND,
   MATE_DELEGATION_MESSAGE_PREFIX,
   MateCard,
+  MateMascotColor,
+  MateScope,
+  MATE_MASCOT_SHAPES,
   MATE_REPORT_MESSAGE_PREFIX,
   DEFAULT_PROJECT_AGENT_LIMITS,
   DEFAULT_SERVER_SETTINGS,
@@ -1799,6 +1802,50 @@ it.effect("the user's reactions toggle on mate chat messages, capped per message
     const full = yield* Effect.flip(mates.react({ ...key, emoji: "🙏", on: true }));
     assert.strictEqual(full.code, "limit");
     assert.lengthOf((yield* mates.snapshot()).reactions?.[0]?.emoji ?? [], 8);
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("keeps a heart mascot readable by hosts with the previous mascot schema", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    const mates = yield* MateService;
+    const sql = yield* SqlClient.SqlClient;
+    const repository = yield* MateRepository;
+    const id = FRONTEND.projectId;
+    const profile = yield* repository.getProfile(id);
+    assert.ok(profile);
+    const scope = { projects: [QA.projectId], paths: ["src/**"] };
+    const heart = { shape: "heart", color: "#1a80fa" } as const;
+    yield* repository.upsertProfile({ ...profile, mascot: heart, scope });
+
+    const [persisted] = yield* sql<{ shape: string; color: string; scope: string }>`
+      SELECT mascot_shape AS shape, mascot_color AS color, scope_json AS scope
+      FROM mate_profiles WHERE project_id = ${id}
+    `;
+    assert.ok(persisted);
+    const readLegacyMascot = Schema.decodeUnknownSync(
+      Schema.Struct({
+        shape: Schema.Literals(MATE_MASCOT_SHAPES.filter((shape) => shape !== "heart")),
+        color: MateMascotColor,
+      }),
+    );
+    assert.deepStrictEqual(readLegacyMascot(persisted), { shape: "circle", color: heart.color });
+    assert.deepStrictEqual(
+      Schema.decodeUnknownSync(Schema.fromJsonString(MateScope))(persisted.scope),
+      scope,
+    );
+
+    const snapshot = yield* mates.snapshot();
+    const listed = snapshot.mates.find((mate) => mate.id === id);
+    assert.deepStrictEqual(listed?.mascot, heart);
+    assert.deepStrictEqual(listed?.scope, scope);
+
+    const square = { shape: "square", color: heart.color } as const;
+    yield* repository.upsertProfile({ ...profile, mascot: square, scope });
+    const changed = (yield* mates.snapshot()).mates.find((mate) => mate.id === id);
+    assert.deepStrictEqual(changed?.mascot, square);
+    assert.deepStrictEqual(changed?.scope, scope);
   }).pipe(Effect.provide(makeLayer(world)));
 });
 

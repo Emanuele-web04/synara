@@ -42,7 +42,12 @@ describe("release validation scope", () => {
     );
   });
   it("requires the complete five-platform artifact gate for publication", () => {
-    expect(packageTargets(resolveReleaseBuildScope("all", "artifact", true))).toHaveLength(5);
+    const release = resolveReleaseBuildScope("all", "artifact", true);
+    expect(packageTargets(release)).toHaveLength(5);
+    expect(release.mac_matrix.include.find((entry) => entry.id === "mac-x64")).toMatchObject({
+      runner: "macos-15-intel",
+      arch: "x64",
+    });
     for (const stage of ["native", "icon", "js"])
       expect(() => resolveReleaseBuildScope("all", stage, true)).toThrow("Publication requires");
     for (const platform of ["mac-arm64", "mac-x64", "linux-x64", "linux-arm64", "win-x64"])

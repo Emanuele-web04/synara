@@ -22,6 +22,7 @@ import { ProductAnalytics } from "./productAnalytics";
 import { attachBackendReliability } from "./backendReliability";
 import { attachProductAnalyticsIpc } from "./productAnalyticsIpc";
 import { parseAttentionBadgeCount, resolveAppBadgeCount } from "./appBadge";
+import { readNotificationIconDataUrl } from "./notificationIcon";
 import { createDesktopNotificationRetainer } from "./notificationRetention";
 import { registerComputerDesktopLifecycle } from "./computerDesktopLifecycle";
 import { COMPUTER_PERMISSION_KINDS } from "@synara/shared/computerGrants";
@@ -2575,6 +2576,8 @@ function showDesktopNotification(input: {
   silent?: boolean;
   suppressWhenForeground?: boolean;
   threadId?: string;
+  /** The sender's picture (a mate's mascot) as a PNG data URL, in place of the app icon. */
+  iconDataUrl?: string;
 }): boolean {
   const title = typeof input.title === "string" ? input.title.trim() : "";
   const body = typeof input.body === "string" ? input.body.trim() : "";
@@ -2586,12 +2589,15 @@ function showDesktopNotification(input: {
     return false;
   }
 
-  const iconPath = resolveNotificationIconPath();
+  // macOS always draws the app icon itself; a sender's picture becomes the notification's
+  // image attachment there, and replaces the app icon on Windows and Linux.
+  const senderIcon = input.iconDataUrl ? nativeImage.createFromDataURL(input.iconDataUrl) : null;
+  const icon = senderIcon && !senderIcon.isEmpty() ? senderIcon : resolveNotificationIconPath();
   const notification = new Notification({
     title,
     body,
     silent: input.silent === true,
-    ...(iconPath ? { icon: iconPath } : {}),
+    ...(icon ? { icon } : {}),
   });
   if (!isMainWindowForeground(mainWindow)) {
     incrementUnreadNotificationBadge();
@@ -6184,17 +6190,21 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
             silent?: unknown;
             suppressWhenForeground?: unknown;
             threadId?: unknown;
+            icon?: unknown;
           }
         | null
         | undefined,
-    ) =>
-      showDesktopNotification({
+    ) => {
+      const iconDataUrl = readNotificationIconDataUrl(input?.icon);
+      return showDesktopNotification({
         title: typeof input?.title === "string" ? input.title : "",
         body: typeof input?.body === "string" ? input.body : "",
         silent: input?.silent === true,
         suppressWhenForeground: input?.suppressWhenForeground === true,
         ...(typeof input?.threadId === "string" ? { threadId: input.threadId } : {}),
-      }),
+        ...(iconDataUrl ? { iconDataUrl } : {}),
+      });
+    },
   );
   if (appSnapManager) {
     registerAppSnapIpcHandlers(ipcMain, appSnapManager, {

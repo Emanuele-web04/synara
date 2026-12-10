@@ -2079,6 +2079,12 @@ export const WsAccountStatusRpc = Rpc.make(WS_METHODS.accountStatus, {
   error: WsRpcError,
 });
 
+export const WsAccountRecordOpeningRpc = Rpc.make(WS_METHODS.accountRecordOpening, {
+  payload: Schema.Struct({}),
+  success: Schema.Void,
+  error: WsRpcError,
+});
+
 export const WsAccountBillingStatusRpc = Rpc.make(WS_METHODS.accountBillingStatus, {
   payload: Schema.Struct({}),
   success: AccountBillingStatus,
@@ -2940,6 +2946,7 @@ export type WsFeatureRpc =
   | typeof WsProviderListModelsRpc
   | typeof WsProviderListAgentsRpc
   | typeof WsAccountStatusRpc
+  | typeof WsAccountRecordOpeningRpc
   | typeof WsAccountBillingStatusRpc
   | typeof WsAccountBillingCheckoutRpc
   | typeof WsAccountBillingPortalRpc
@@ -3198,6 +3205,7 @@ const wsApplicationRpcGroup = RpcGroup.make(
   WsProviderListModelsRpc,
   WsProviderListAgentsRpc,
   WsAccountStatusRpc,
+  WsAccountRecordOpeningRpc,
   WsAccountBillingStatusRpc,
   WsAccountBillingCheckoutRpc,
   WsAccountBillingPortalRpc,

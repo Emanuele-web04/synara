@@ -36,6 +36,9 @@ import {
  */
 import { deleteHostIdentity } from "./hostIdentity";
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { HOST_USAGE_POLICY_FILE } from "@synara/shared/hostUsage";
 import OS from "node:os";
 
 import type {
@@ -222,6 +225,7 @@ export interface AccountSessionOptions {
 
 export interface AccountSession {
   status(): Promise<AccountStatus>;
+  recordOpening(): Promise<void>;
   billingStatus(): Promise<AccountBillingStatus>;
   /** Remote access entitlement for desktop-managed SSH hosts (ADR 0017). */
   remoteEntitlement(): Promise<{ readonly leaseSeconds: number }>;
@@ -433,6 +437,63 @@ export function createAccountSession(
 
   function clientFor(accountUrl: string): AccountClient {
     return options.client ?? createServerAccountClient(accountUrl);
+  }
+
+  let openingInFlight = false;
+  let lastOpening: { scope: string; nextAt: number } | undefined;
+
+  async function productConsentGeneration(): Promise<string | undefined> {
+    const directory = join(baseDir, "product-analytics");
+    const policy = await readFile(join(directory, HOST_USAGE_POLICY_FILE), "utf8")
+      .then(
+        (text) => JSON.parse(text),
+        () => null,
+      )
+      .catch(() => null);
+    if (policy?.enabled !== true || typeof policy.policyId !== "string") return undefined;
+    // The enabled policy is written only by desktop. A separately saved
+    // opt-out also wins when the desktop could not remove the policy file.
+    try {
+      const current = JSON.parse(await readFile(join(directory, "consent.json"), "utf8"));
+      if (current?.enabled !== true) return undefined;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") return undefined;
+    }
+    return policy.policyId;
+  }
+
+  async function recordOpening(): Promise<void> {
+    if (openingInFlight) return;
+    openingInFlight = true;
+    try {
+      const consent = await productConsentGeneration();
+      if (!consent) return;
+      const credentials = await readAccountCredentials(credentialDir);
+      if (!credentials?.userId) return;
+      const scope = JSON.stringify([credentials.accountUrl, credentials.userId, consent]);
+      if (lastOpening?.scope === scope && Date.now() < lastOpening.nextAt) return;
+      lastOpening = { scope, nextAt: Date.now() + 60_000 };
+      const client = clientFor(credentials.accountUrl);
+      await withFreshAccessToken({ baseDir: credentialDir, client, credentials }, async (token) => {
+        const current = await readAccountCredentials(credentialDir);
+        if (
+          current?.accessToken !== token ||
+          current.accountUrl !== credentials.accountUrl ||
+          current.userId !== credentials.userId ||
+          (await productConsentGeneration()) !== consent
+        )
+          return;
+        await client.recordOpening(token);
+        lastOpening = {
+          scope,
+          nextAt: (Math.floor(Date.now() / 3_600_000) + 1) * 3_600_000,
+        };
+      });
+    } catch {
+      // The next foreground can retry. Analytics must never affect account or app use.
+    } finally {
+      openingInFlight = false;
+    }
   }
 
   /**
@@ -1210,6 +1271,7 @@ export function createAccountSession(
       return withSession((token, client) => client.getUsageSummary(token, input.utcOffsetMinutes));
     },
 
+    recordOpening,
     async billingStatus() {
       const status = await withBillingSession((token, client) => client.billingStatus(token));
       // A host refused for lack of access may retry its own authorization now.

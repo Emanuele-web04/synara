@@ -1112,9 +1112,9 @@ key.
 
 ### macOS icon catalog
 
-The release compiled `assets/{prod,beta}/Synara.icon` on a `macos-26` runner for
+The release previously compiled `assets/{prod,beta}/Synara.icon` on a `macos-26` runner for
 every tag. The default-branch producer now compiles the production source (Stable
-and Remote share it; the retired Beta source was removed) on `macos-26` with Xcode 26.3, saves the exact key to
+and Remote share it; the retired Beta source was removed) on `xcode-27` with Xcode 27.2, saves the exact key to
 the Actions cache and retains the catalog for 30 days as an artifact.
 `scripts/mac-icon-catalog.ts` owns the key, the compile and the verification for
 both the producer and the release, so a cached and a freshly compiled catalog
@@ -1122,10 +1122,10 @@ come from the same source selection (`brand-assets.ts`) and `actool` arguments.
 
 The key hashes every file of the Icon Composer source, the `actool` arguments,
 the runner label, the pinned Xcode version and developer directory, and the key
-and compile code. It cannot include the `macos-26` image's patch level: the
+and compile code. It cannot include the `xcode-27` image's patch level: the
 release computes it on Linux before any install. The producer therefore
 recompiles on every run (and daily), and it fails when the runner's
-`xcodebuild -version` is not Xcode 26.3. Two local compiles of the same source
+`xcodebuild -version` is not Xcode 27.2. Two local compiles of the same source
 produced different `Assets.car` bytes, so verification checks the recorded
 digest, not reproducibility.
 
@@ -1134,7 +1134,7 @@ exact key from the cache or from the trusted producer's artifact
 (`find-cua-artifact.mjs`, which now accepts `mac-icon-v1-` keys with unchanged
 trust checks). It verifies the key, source, pinned Xcode, catalog magic and
 digest, then publishes this run's `mac-icon-catalog`. A corrupt hit fails the
-job. `build_mac_icon` compiles on `macos-26` only on a miss; the icon-only
+job. `build_mac_icon` compiles on `xcode-27` only on a miss; the icon-only
 validation stage (`stage=icon`) never restores, so it still exercises the
 compile. `build` accepts exactly one source: a successful restore with a hit and
 a skipped compile, or a successful restore with a miss and a successful compile.
@@ -1238,45 +1238,18 @@ reliably faster on the hosted Intel runner. The install step took 36, 43 and
 68.40 s), and the whole job took 110, 154 and 204 s against 151 s. The
 package-count reduction from 1404 to 1129 is the only established effect.
 
-### Intel qualification starts with packaging
+### Intel qualification after packaging
 
-On a Stable tag the Intel job ran after the macOS x64 packaging leg. Over the
-eight clean Stable or Beta runs among the last 30 tags, that leg finished 1,027 s
-after the tag at the median and `qualify_intel` 1,194 s after it, later than the
-arm64 leg (1,063 s), so it set when publication could start (1,197 s). Its 144 s
-were checkout 13 s, dependency install 68 s, artifact download 48 s and the
-startup smoke 44 s (medians of each step).
+The Intel startup smoke runs after the macOS x64 packaging job succeeds, using
+GitHub's `needs: build` dependency. The previous in-job API wait failed when
+GitHub listed two queued jobs with the same name in the v2.0.0 release run.
+The direct dependency removes that ambiguity while preserving the packaging and
+Intel startup gates. It costs the overlapping checkout and installation time.
 
-`qualify_intel` no longer has `needs: build`. It starts when the packaging job
-starts, checks out and installs, and then runs
-`scripts/wait-for-release-job.ts`, which polls this run attempt's job list
-until `Build <label> / Package and qualify` has completed successfully. Only
-then does it download that job's artifact and run the same smoke. Checkout and
-install (about 90 s with job startup) now overlap packaging; the download and
-the smoke are unchanged and still follow it.
-
-The wait cannot pass on anything but that job's success. Any other conclusion
-(failure, cancelled, skipped, timed out) fails the Intel job, as does an
-ambiguous name or the 85-minute deadline, which exceeds the packaging job's own
-75-minute timeout. A job that is not listed yet and a failed or malformed
-listing are retried, never read as success. The listing is per run attempt and
-carries over jobs that a partial rerun did not repeat, so a rerun of only the
-Intel job proceeds at once and a rerun of both waits for the new packaging job.
-After its smoke passes, Intel records the exact artifact ID it downloaded.
-The publisher uses that ID for the Intel archive. A packaging-only rerun that
-replaces the archive makes the old receipt unusable. Rerun Intel qualification
-to publish the replacement.
-`release-smoke.ts` rejects a restored `needs`, a missing or optional wait, a
-download before the wait, a renamed packaging job and a wait shorter than the
-packaging timeout. `scripts/lib/release-job-wait.test.ts` covers the states.
-
-The helper was run against real runs: it returned at once for the v1.5.4
-packaging job, failed for the Windows packaging job of v1.6.0 attempt 1, and
-accepted the macOS x64 job that v1.6.0 attempt 2 carried over. The workflow
-wiring itself has not run on hosted runners: it needs one build-only release
-run (`publish_release=false`) before the next Stable tag. The Intel runner now
-idles for the length of the packaging leg; that is not billed on a public
-repository, and three macOS jobs run at once instead of two.
+Intel records the exact artifact ID it downloaded after its startup smoke. The
+publisher uses that ID for the Intel archive; if a packaging-only rerun replaces
+the archive, rerun Intel qualification to publish the replacement.
+`release-smoke.ts` checks that the direct dependency and receipt remain in place.
 
 ### Release checkout depth
 

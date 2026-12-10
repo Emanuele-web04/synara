@@ -882,6 +882,12 @@ export interface DesktopNotificationInput {
   silent?: boolean;
   suppressWhenForeground?: boolean;
   threadId?: ThreadId;
+  /**
+   * The sender's picture as a `data:image/png;base64,` URL (a mate's mascot). It replaces the
+   * app's notification icon on Windows and Linux; macOS shows it as the notification's image
+   * attachment, next to the app icon.
+   */
+  icon?: string;
 }
 
 export interface DesktopWindowState {
@@ -1692,6 +1698,7 @@ export interface NativeApi {
      * than failing — an expired session is a state, not an error.
      */
     status: () => Promise<AccountStatus>;
+    recordOpening: () => Promise<void>;
     billingStatus: () => Promise<AccountBillingStatus>;
     billingCheckout: (input: AccountBillingCheckoutRequest) => Promise<AccountBillingRedirect>;
     billingPortal: () => Promise<AccountBillingRedirect>;

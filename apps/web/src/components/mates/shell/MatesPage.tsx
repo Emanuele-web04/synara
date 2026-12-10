@@ -41,6 +41,7 @@ import { useOpenTask } from "../matesNav";
 import { TaskPane } from "../thread/TaskPane";
 import { ThreadPane } from "../thread/ThreadPane";
 import { MatesAltoGate } from "./MatesAltoGate";
+import { MatesIntro } from "./MatesIntro";
 import "../kit/holobot.css";
 import "./shell.css";
 
@@ -206,6 +207,7 @@ export default function MatesPage() {
     >
       {content}
       <MateSheetHost />
+      <MatesIntro />
     </div>
   );
 }

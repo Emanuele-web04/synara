@@ -36,7 +36,7 @@ jobs:
         # Same runner and target pairs as the release Cua matrix.
         include:
           - { runner: macos-15, arch: arm64 }
-          - { runner: macos-15, arch: x64 }
+          - { runner: macos-15-intel, arch: x64 }
           - { runner: ubuntu-24.04, arch: x64 }
           - { runner: ubuntu-24.04-arm, arch: arm64 }
     runs-on: ${{ matrix.runner }}
@@ -71,7 +71,7 @@ jobs:
       matrix:
         # Every release icon source: Stable and Remote share production.
         flavor: [production]
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
@@ -92,7 +92,7 @@ jobs:
           lookup-only: true
       - name: Compile the icon catalog with the pinned Xcode
         env:
-          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+          DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
         run: |
           set -euo pipefail
           rm -rf mac-icon-catalog

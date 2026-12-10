@@ -402,7 +402,7 @@ jobs:
     name: Compile macOS icon
     if: needs.preflight.outputs.build_icon == 'true' && needs.restore_mac_icon.outputs.hit != 'true'
     needs: [preflight, restore_mac_icon]
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 10
     permissions:
       contents: read
@@ -421,7 +421,7 @@ jobs:
       # actool arguments and Xcode pin shared with the cached producer.
       - name: Compile Icon Composer catalog
         env:
-          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+          DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
           DESKTOP_FLAVOR: ${{ needs.preflight.outputs.desktop_flavor }}
         run: node scripts/mac-icon-catalog.ts compile --flavor "$DESKTOP_FLAVOR" --output "$RUNNER_TEMP/mac-icon"
 

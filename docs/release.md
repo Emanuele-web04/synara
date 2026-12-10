@@ -22,15 +22,13 @@ version, release notes and lockfile are final.
   output checksums on each consumer, and stages native dependencies per platform.
 - Builds five artifacts in parallel:
   - macOS `arm64` DMG
-  - macOS `x64` DMG, cross-built on the same Apple Silicon runner type as
-    `arm64` (the Intel runner took 15-20 minutes for the same work). Every
+  - macOS `x64` DMG, built on a native Intel runner. Every
     Mach-O in the app must carry the `x86_64` slice. A `qualify_intel` job
     downloads it and runs the startup smoke on `macos-15-intel`: under
     Rosetta 2 the app took 135 seconds to over 180 seconds to start. That job
     installs only `@synara/scripts` and `@synara/cli`, the workspaces the smoke
-    imports. It starts with the packaging job, installs, and then waits for
-    that job of the same run attempt to succeed before downloading its
-    artifact (see [CI setup](../.github/CI.md#intel-qualification-starts-with-packaging)).
+    imports. After packaging succeeds, it downloads the artifact (see
+    [CI setup](../.github/CI.md#intel-qualification-after-packaging)).
     Publication downloads only the artifact ID recorded after Intel startup
     passes. Rerun Intel qualification after replacing a packaged x64 artifact.
   - Linux `x64` AppImage
@@ -114,6 +112,11 @@ Released main builds such as v1.1.0 recorded migrations 1–135 and 141 while
 reserving slots 136–140. This exact history upgrades automatically after a
 recovery backup is saved. Unknown divergent histories require explicit consent.
 Backup validation and interrupted-migration recovery apply to both paths.
+
+On imported installations, migration 152 detects pairing and session
+tables that use `scopes` in place of Synara’s `role`. It keeps those records in
+archive tables and creates the tables Synara uses for new pairing codes and
+sessions. The Mac can then issue a new invitation through **Settings → Devices**.
 
 ## Updater release gate
 
@@ -397,8 +400,8 @@ Remote .35 pins cloudflared 2026.10.3 with hashes of the downloaded assets (macO
 
 Both native macOS release runners use macOS 15. Native helpers and the pinned
 Cua apple-metal bridge build with Xcode 16.4's macOS 15 SDK. The
-architecture-independent Icon Composer catalog compiles on macOS 26 with Xcode
-26.3, which avoids Apple's AssetRuntime framework crash on macOS 15 without
+architecture-independent Icon Composer catalog compiles on macOS 27 with Xcode
+27.2, which avoids Apple's AssetRuntime framework crash on macOS 15 without
 changing the native SDK. `scripts/mac-icon-catalog.ts` owns the source selection,
 `actool` arguments and Xcode pin for every compile.
 
@@ -406,7 +409,7 @@ The default-branch producer in `cua-release-cache.yml` compiles the catalog for
 the production source (Stable and Remote) on every run. It
 keeps it under an exact key over the source files, `actool` arguments, runner
 label, Xcode version and the key/compile code, in the Actions cache and as a
-30-day artifact. The key cannot see the macOS 26 image patch level, because the
+30-day artifact. The key cannot see the macOS 27 image patch level, because the
 release computes it on Linux; the producer recompiles each day instead of
 trusting an old hit. In a release, `restore_mac_icon` restores that exact key on
 Ubuntu from the cache or the trusted producer's artifact, checks the key, source,
@@ -414,7 +417,7 @@ recorded Xcode, catalog format and digest, and publishes it as this run's
 `mac-icon-catalog`. A corrupt hit fails the release instead of being replaced:
 delete that cache entry and the retained artifact with the same key, rerun the
 producer, then rerun the failed jobs. Only on a miss does `build_mac_icon`
-compile from the release checkout on `macos-26`. Packaging accepts exactly one
+compile from the release checkout on `xcode-27`. Packaging accepts exactly one
 of the two. To warm a changed icon before a tag, dispatch the producer on
 `main`.
 

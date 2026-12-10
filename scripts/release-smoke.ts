@@ -261,42 +261,23 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
   ) {
     throw new Error("Successful packaging and qualification must share one runner.");
   }
-  // Intel qualification starts beside packaging and waits in-job. The name it
-  // waits for is assembled from the caller's job name and the packaging job's
-  // name, and the wait must precede the artifact download it protects.
+  // Intel qualification depends on the actual packaging job, not an ambiguous
+  // name returned by the Actions job listing.
   const qualifyIntel = (
     parseYaml(platformWorkflow) as {
       jobs: Record<string, { name?: string; needs?: unknown; "timeout-minutes"?: number }>;
     }
   ).jobs;
-  const packagingTimeout = qualifyIntel.build?.["timeout-minutes"];
-  const qualifyTimeout = qualifyIntel.qualify_intel?.["timeout-minutes"];
   const qualifySteps = platformDefinition.jobs.qualify_intel?.steps ?? [];
-  const waitIndex = qualifySteps.findIndex((step) =>
-    step.run?.includes("node scripts/wait-for-release-job.ts"),
-  );
   const downloadIndex = qualifySteps.findIndex((step) =>
     step.uses?.startsWith("actions/download-artifact@"),
   );
-  const waitStep = qualifySteps[waitIndex];
-  const waitMinutes = Number(waitStep?.run?.match(/--timeout-minutes (\d+)/)?.[1]);
   if (
-    qualifyIntel.qualify_intel?.needs !== undefined ||
+    qualifyIntel.qualify_intel?.needs !== "build" ||
     qualifyIntel.build?.name !== "Package and qualify" ||
     !macBuildJob.includes("    name: Build ${{ matrix.label }}\n") ||
     !macBuildJob.includes("      label: ${{ matrix.label }}\n") ||
-    waitStep?.env?.PACKAGING_JOB !== "Build ${{ inputs.label }} / Package and qualify" ||
-    waitStep?.env?.GH_TOKEN !== "${{ github.token }}" ||
-    waitStep?.run !==
-      `node scripts/wait-for-release-job.ts --job "$PACKAGING_JOB" --timeout-minutes ${waitMinutes}` ||
-    waitStep.if !== undefined ||
-    waitStep["continue-on-error"] !== undefined ||
-    waitIndex < 0 ||
-    downloadIndex < waitIndex ||
-    typeof packagingTimeout !== "number" ||
-    typeof qualifyTimeout !== "number" ||
-    !(waitMinutes > packagingTimeout) ||
-    !(qualifyTimeout > waitMinutes)
+    downloadIndex < 0
   ) {
     throw new Error(
       "Intel qualification must wait for this attempt's packaging job before downloading its app.",
@@ -328,7 +309,7 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
   );
   if (
     !(
-      waitIndex < lookupIndex &&
+      lookupIndex >= 0 &&
       lookupIndex < downloadIndex &&
       downloadIndex < intelStartupIndex &&
       intelStartupIndex < recordIndex &&
@@ -739,8 +720,8 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
   );
   for (const toolchain of [
     "native_developer_dir=/Applications/Xcode_16.4.app/Contents/Developer",
-    "DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer",
-    "runs-on: macos-26",
+    "DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer",
+    "runs-on: xcode-27",
     "name: mac-icon-catalog",
     'echo "SYNARA_MAC_ICON_CATALOG=$RUNNER_TEMP/mac-icon/Assets.car" >> "$GITHUB_ENV"',
   ]) {

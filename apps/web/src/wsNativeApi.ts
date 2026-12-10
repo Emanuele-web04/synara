@@ -1045,6 +1045,7 @@ export function createWsNativeApi(): NativeApi {
     },
     account: {
       status: () => controller.request(WS_METHODS.accountStatus),
+      recordOpening: () => controller.request(WS_METHODS.accountRecordOpening),
       billingStatus: () => controller.request(WS_METHODS.accountBillingStatus),
       billingCheckout: (input) => controller.request(WS_METHODS.accountBillingCheckout, input),
       billingPortal: () => controller.request(WS_METHODS.accountBillingPortal),

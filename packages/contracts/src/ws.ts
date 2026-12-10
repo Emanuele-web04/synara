@@ -540,6 +540,7 @@ export const WS_METHODS = {
 
   // Account (Synara account session brokered by the server)
   accountStatus: "account.status",
+  accountRecordOpening: "account.recordOpening",
   accountBillingStatus: "account.billingStatus",
   accountBillingCheckout: "account.billingCheckout",
   accountBillingPortal: "account.billingPortal",
@@ -963,6 +964,7 @@ const WebSocketRequestBody = Schema.Union([
 
   // Account
   tagRequestBody(WS_METHODS.accountStatus, Schema.Struct({})),
+  tagRequestBody(WS_METHODS.accountRecordOpening, Schema.Struct({})),
   tagRequestBody(WS_METHODS.accountBillingStatus, Schema.Struct({})),
   tagRequestBody(WS_METHODS.accountBillingCheckout, AccountBillingCheckoutRequest),
   tagRequestBody(WS_METHODS.accountBillingPortal, Schema.Struct({})),

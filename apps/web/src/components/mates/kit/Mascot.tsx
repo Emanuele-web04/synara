@@ -9,18 +9,13 @@ import type { MateMascotShape } from "@synara/contracts";
 import type { CSSProperties } from "react";
 
 import { FIGURE_DROP, FIGURE_SCALE, MASCOT_FACES } from "./mascotFaces.generated";
+import { mascotImageUrl } from "./mascotImages";
 import { mascotToneKey } from "./mascotTones";
 import type { MascotMood } from "./mood";
 import "./holobot.css";
 
 export type MascotSize = "tile" | "row" | "pill" | "card" | number;
 export type { MascotMood } from "./mood";
-
-const images = import.meta.glob<string>("./mascots/*.webp", {
-  eager: true,
-  query: "?no-inline",
-  import: "default",
-});
 
 /** Css pixels per named slot (holobot.css sizes the slot; this only picks the image). */
 const SLOT_PX: Record<Exclude<MascotSize, number>, number> = {
@@ -32,11 +27,6 @@ const SLOT_PX: Record<Exclude<MascotSize, number>, number> = {
 
 /** Below this a mate holds still: motion would not read and lists can hold many of them. */
 const MIN_MOVING_PX = 32;
-
-function image(shape: MateMascotShape, tone: string, px: number): string | undefined {
-  const master = px <= 48 ? 96 : 256;
-  return images[`./mascots/${shape}-${tone}-${master}.webp`];
-}
 
 function frame(size: MascotSize): { className: string; style?: CSSProperties; px: number } {
   return typeof size === "number"
@@ -53,8 +43,9 @@ function matePhase(seed: string): number {
   return ((hash >>> 0) % 8000) / 1000;
 }
 
-/** The two eyes, placed where they sit on the baked body. */
-function Face({ shape }: { readonly shape: MateMascotShape }) {
+/** The two eyes, placed where they sit on the baked body. A happy mate also carries the ^ ^
+ * arcs; holobot.css shows them in place of the round eyes. */
+function Face({ shape, happy }: { readonly shape: MateMascotShape; readonly happy: boolean }) {
   const face = MASCOT_FACES[shape] ?? MASCOT_FACES.circle;
   return (
     <svg className="hb-mate__face" viewBox="0 0 100 100" aria-hidden>
@@ -68,12 +59,33 @@ function Face({ shape }: { readonly shape: MateMascotShape }) {
               transform={`translate(${eye.x} ${eye.y}) rotate(${eye.turn})`}
             >
               <ellipse className="hb-mate__eye" cx={eye.cx} cy={eye.cy} rx={eye.rx} ry={eye.ry} />
+              {happy ? (
+                <path
+                  className="hb-mate__smile"
+                  d={smileArc(eye)}
+                  strokeWidth={Math.max(eye.rx * 0.75, 2.6)}
+                />
+              ) : null}
             </g>
           ))}
         </g>
       </g>
     </svg>
   );
+}
+
+/** An upturned arc as wide as the eye, sitting where the eye's lower half was. */
+function smileArc(eye: {
+  readonly cx: number;
+  readonly cy: number;
+  readonly rx: number;
+  readonly ry: number;
+}): string {
+  const halfWidth = eye.rx * 1.25;
+  const rise = eye.ry * 0.55;
+  const x = eye.cx;
+  const y = eye.cy;
+  return `M ${x - halfWidth} ${y + rise * 0.5} Q ${x} ${y - rise * 1.3} ${x + halfWidth} ${y + rise * 0.5}`;
 }
 
 export function MateMascot({
@@ -109,13 +121,13 @@ export function MateMascot({
             <>
               <img
                 className="hb-mate__img hb-mate__img--ink"
-                src={image(known, "ink", box.px)}
+                src={mascotImageUrl(known, "ink", box.px)}
                 alt=""
                 draggable={false}
               />
               <img
                 className="hb-mate__img hb-mate__img--paper"
-                src={image(known, "paper", box.px)}
+                src={mascotImageUrl(known, "paper", box.px)}
                 alt=""
                 draggable={false}
               />
@@ -123,12 +135,12 @@ export function MateMascot({
           ) : (
             <img
               className="hb-mate__img"
-              src={image(known, mascotToneKey(color), box.px)}
+              src={mascotImageUrl(known, mascotToneKey(color), box.px)}
               alt=""
               draggable={false}
             />
           )}
-          <Face shape={known} />
+          <Face shape={known} happy={mood === "happy"} />
         </span>
       </span>
     </span>
