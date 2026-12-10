@@ -73,8 +73,21 @@ The probe passed the second prompt's `stepId` with `sessionId` to both
 `_cognition.ai/revert/preview` and `_cognition.ai/revert/execute`. Preview reported empty
 `fileActions`, `irreversibleWarnings`, and `conflicts`. Execute returned a `forkedSessionId`
 and empty `outcomes`. Listing the original session's steps again returned only the first
-prompt, with its original step ID. The probe did not exercise file restoration, conflicts,
-the contents of the returned fork, or Synara's transcript reconciliation.
+prompt, with its original step ID.
+
+A second authenticated probe used a temporary Git repository and a tracked text file. The
+second prompt edited the file. Preview returned one entry in `fileActions` with `path`,
+`kind`, `diffStats`, and `currentContent`. It reported zero conflicts or irreversible warnings.
+Execute returned one outcome and a fork ID, restored the original file content, and left
+only the first step in the original session. The native operation can therefore change both
+the worktree and conversation history. Synara's transcript-only rollback and its
+checkpoint-based file restoration need to keep their distinct semantics.
+
+In a separate run, a manual edit to the same file after the second prompt made preview
+return zero file actions and one conflict with `path`, `expectedHash`, `actualHash`,
+`description`, and `diffStats`. Preview preserved the manual content. The probe stopped
+before execute on conflict. The contents of the returned fork and Synara's transcript
+reconciliation still need verification.
 
 ## Configuration and modes
 
