@@ -64,12 +64,12 @@ index 7d1b6a69efd3f65861a4fa692021c1a84be3b735..e9e037bc1cad4ce5acd184d2db5c3565
 -          message: "Failed to execute statement"
 -        }));
 +        });
-+        if (!driverRollback && transactionError === undefined && !db.inTransaction &&
++        if (!driverRollback && transactionError === undefined && executing && !db.inTransaction &&
 +          ServiceMap.getOption(fiber.services, Client.TransactionConnection)._tag === "Some") {
 +          transactionError = error;
-+        } else if (!executing) {
-+          throw cause;
 +        }
++        // Preparation failures are typed SQL errors too; they just are not
++        // evidence that SQLite rolled the transaction back.
 +        return Effect.fail(error);
        }
      });
@@ -205,13 +205,13 @@ index c614dbec2da8e413a4e65bb457de8ded1775cc6a..b8a6eef52afedf6c359fc27051485dcb
 +            if (
 +              !driverRollback &&
 +              transactionError === undefined &&
++              executing &&
 +              !db.inTransaction &&
 +              ServiceMap.getOption(fiber.services, Client.TransactionConnection)._tag === "Some"
 +            ) {
 +              transactionError = error
-+            } else if (!executing) {
-+              throw cause
 +            }
++            // Preparation failures are typed SQL errors too, just not rollback evidence.
 +            return Effect.fail(error)
            }
          })

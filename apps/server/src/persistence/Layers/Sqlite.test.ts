@@ -160,6 +160,8 @@ describe("SQLite persistence", () => {
 
         const explicitRollback = yield* sql\x60ROLLBACK\x60.unprepared.pipe(Effect.flip);
         assert.match(explicitRollback.cause.message, /no transaction is active/);
+        const syntax = yield* sql\x60SELEC nonsense\x60.pipe(Effect.flip);
+        assert.match(syntax.message, /^Failed to (prepare|execute) statement$/);
         yield* sql.withTransaction(Effect.gen(function* () {
           yield* sql\x60INSERT INTO recovery_probe VALUES (4, x'04')\x60;
           const missingSavepoint = yield* sql\x60ROLLBACK TO SAVEPOINT missing\x60.unprepared.pipe(Effect.flip);
