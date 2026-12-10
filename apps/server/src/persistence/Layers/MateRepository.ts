@@ -38,7 +38,10 @@ const decodeJson = <S extends Schema.Top>(schema: S) =>
   Schema.decodeUnknownEffect(Schema.fromJsonString(schema));
 
 const decodeMascot = decodeJson(MateMascot);
-const decodeScope = decodeJson(MateScope);
+// The legacy scope JSON reader ignores extra fields, so no migration is needed for the variant.
+const decodeProfileScope = decodeJson(
+  Schema.Struct({ ...MateScope.fields, mascotVariant: Schema.optional(Schema.String) }),
+);
 const decodeSkills = decodeJson(Schema.Array(MatePinnedSkill));
 const decodeSources = decodeJson(Schema.Array(HubWorkSourceMessage));
 const decodeChain = decodeJson(Schema.Array(ProjectId));
@@ -92,14 +95,15 @@ interface DelegationRow {
 
 const decodeProfile = (row: ProfileRow) =>
   Effect.gen(function* () {
+    const { mascotVariant, ...scope } = yield* decodeProfileScope(row.scopeJson);
+    const shape =
+      row.mascotShape === "circle" && mascotVariant === "heart" ? "heart" : row.mascotShape;
     return {
       projectId: ProjectId.makeUnsafe(row.projectId),
       kind: yield* decodeKind(row.kind),
       role: row.role,
-      mascot: yield* decodeMascot(
-        JSON.stringify({ shape: row.mascotShape, color: row.mascotColor }),
-      ),
-      scope: yield* decodeScope(row.scopeJson),
+      mascot: yield* decodeMascot(JSON.stringify({ shape, color: row.mascotColor })),
+      scope,
       autonomy: yield* decodeAutonomy(row.autonomy),
       pinnedSkills: yield* decodeSkills(row.pinnedSkillsJson),
       pinned: row.pinned === 1,
@@ -210,14 +214,18 @@ export const makeMateRepository = Effect.gen(function* () {
         SELECT ${profileColumns} FROM mate_profiles
         ORDER BY CASE kind WHEN 'main' THEN 0 ELSE 1 END, created_at, project_id
       `.pipe(Effect.flatMap(profiles), Effect.mapError(storageError)),
-    upsertProfile: (profile) =>
-      sql`
+    upsertProfile: (profile) => {
+      // Older builds must be able to decode every mascot to load the Mate list.
+      const heart = profile.mascot.shape === "heart";
+      const shape = heart ? "circle" : profile.mascot.shape;
+      const scope = heart ? { ...profile.scope, mascotVariant: "heart" } : profile.scope;
+      return sql`
         INSERT INTO mate_profiles (
           project_id, kind, role, mascot_shape, mascot_color, scope_json, autonomy,
           pinned_skills_json, pinned, revision, created_at, updated_at
         ) VALUES (
-          ${profile.projectId}, ${profile.kind}, ${profile.role}, ${profile.mascot.shape},
-          ${profile.mascot.color}, ${JSON.stringify(profile.scope)}, ${profile.autonomy},
+          ${profile.projectId}, ${profile.kind}, ${profile.role}, ${shape},
+          ${profile.mascot.color}, ${JSON.stringify(scope)}, ${profile.autonomy},
           ${JSON.stringify(profile.pinnedSkills)}, ${profile.pinned ? 1 : 0}, ${profile.revision},
           ${profile.createdAt}, ${profile.updatedAt}
         )
@@ -227,7 +235,8 @@ export const makeMateRepository = Effect.gen(function* () {
           autonomy = excluded.autonomy, pinned_skills_json = excluded.pinned_skills_json,
           pinned = excluded.pinned, revision = excluded.revision,
           updated_at = excluded.updated_at
-      `.pipe(Effect.asVoid, Effect.mapError(storageError)),
+      `.pipe(Effect.asVoid, Effect.mapError(storageError));
+    },
     deleteProfile: (projectId) =>
       sql`DELETE FROM mate_profiles WHERE project_id = ${projectId}`.pipe(
         Effect.asVoid,

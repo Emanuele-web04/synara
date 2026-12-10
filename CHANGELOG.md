@@ -6,6 +6,33 @@
 
 - **⌘S toggles the sidebar.** On Windows and Linux the chord is Ctrl+S. While the in-app code editor has focus it still saves the file, a focused terminal on Windows and Linux keeps Ctrl+S for the shell, and ⌘B toggles the sidebar everywhere.
 
+## 2.0.0 — 2026-12-10
+
+**Meet Mates: a team of AI collaborators led by SynMate.**
+
+### Added
+
+- **Mates (Beta)** brings SynMate and specialist mates into Synara. Give each mate a role, instructions, project scope, memory, skills, provider, and a customizable 3D mascot; start from templates or create your own. SynMate can route requests to mates, which can delegate to one another and report back. Tasks run in separate worktrees, with task cards, approvals, notifications, and a recap. Stable requires Synara Alto. [#2265](https://github.com/Emanuele-web04/synara/pull/2265), [#2532](https://github.com/Emanuele-web04/synara/pull/2532), [#2535](https://github.com/Emanuele-web04/synara/pull/2535)
+- Control when mates start, stop individual tasks or all active work, and optionally enable merge proof to review a pull request before merging it yourself. By default, three tasks can run in parallel; Settings allows 1–8. Delegation chains are limited to three mates deep and four hand-offs per turn. [#2265](https://github.com/Emanuele-web04/synara/pull/2265)
+- **Inbox chat recaps (Beta)** present finished chat updates in a conversation with links and replies. They require Synara Alto on Stable. [#2265](https://github.com/Emanuele-web04/synara/pull/2265)
+- Set the active-turn inactivity timeout for supported providers to 5–120 minutes, retain the provider default, or turn the watchdog off. The setting applies to new turns; manual cancellation remains available. [#2518](https://github.com/Emanuele-web04/synara/pull/2518)
+
+### Changed
+
+- The separate Synara Beta app and release channel are retired. Existing Beta installations stop receiving updates and keep their own local data; data is not automatically moved to Stable. Mates and Inbox chat recaps remain labeled Beta in Stable. [#2353](https://github.com/Emanuele-web04/synara/pull/2353)
+- First launch is less interruptive, Stable macOS defaults to the dark app icon, and the account menu offers an Alto upgrade. [#2523](https://github.com/Emanuele-web04/synara/pull/2523), [#2530](https://github.com/Emanuele-web04/synara/pull/2530), [#2521](https://github.com/Emanuele-web04/synara/pull/2521)
+- Long voice recordings are split into clips of at most 120 seconds for transcription and combined in order. [#2524](https://github.com/Emanuele-web04/synara/pull/2524)
+
+### Fixed
+
+- Pi SDK sessions load the CLI's MCP built-ins, making configured MCP tools available. Claude model aliases follow discovered models and no longer silently switch new gateway-created chats to an older model after the first turn. [#2526](https://github.com/Emanuele-web04/synara/pull/2526), [#2515](https://github.com/Emanuele-web04/synara/pull/2515), [#2522](https://github.com/Emanuele-web04/synara/pull/2522)
+- Repair pairing on imported databases with legacy scope-based authentication tables. Existing legacy rows are archived without granting them new roles; new pairings use the current schema. [#2536](https://github.com/Emanuele-web04/synara/pull/2536)
+- Preserve inline file names when copying chat text. [#2528](https://github.com/Emanuele-web04/synara/pull/2528)
+
+### Verification
+
+Publication requires workspace and server checks, native packaging, artifact provenance, and packaged startup. macOS requires signing and notarization; Windows x64 uses a version-scoped unsigned exception and requires Microsoft Defender scanning. Manual installation, installed-app upgrades, and live provider sessions require separate verification.
+
 ## 1.8.1 — 2026-12-07
 
 **Restores desktop update checks and adds chat handoff between paired computers.**
