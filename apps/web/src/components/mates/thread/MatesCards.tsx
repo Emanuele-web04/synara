@@ -5,9 +5,8 @@
 //          created", Created, Open); a hand-off as a quiet line in both mates' threads,
 //          "→ Asked <mate>" and "Message from <mate>" (the brief under it as a bubble), that opens
 //          the message sent as a card (HandoffLine; a hand-off's Start / Not now sits under it);
-//          the report that stands in for the requester's wake-up message, as each asked mate's
-//          reply bubble under its face and name; and the quiet "From
-//          <mate>" line in a chat a mate wrote to. The same cards render in Synara's transcript
+//          and the quiet "From <mate>" line in a chat a mate wrote to. A hand-off's report draws
+//          nothing: the asking mate's recap answers, and the asked mate's reply stays in its chat. The same cards render in Synara's transcript
 //          when a mate thread opens there (MatesNoticeRow). A choice card's letters answer it
 //          while it has focus.
 // Layer: SynMate thread UI
@@ -18,7 +17,6 @@ import {
   type MateCardOutcome,
   MateControlNotice,
   MateDelegationNotice,
-  MateReportNotice,
   type MateDraft,
   ProjectId,
   type ThreadId,
@@ -36,14 +34,12 @@ import { Icon } from "../kit/Icon";
 import { useOpenMate } from "../matesNav";
 import { LETTERS, letterKeysFor } from "./cardKeys";
 import { ChoiceHead, ChoiceRows, InlineText, Pair, type ChoiceRow } from "./ChoiceParts";
-import { MateBubble } from "./MateBubble";
 import { useTimeAgo } from "./CardParts";
 import { HandoffLine, type HandoffStart } from "./HandoffLine";
 import { useCardAnswer } from "./useCardAnswer";
 
 const decodeCard = Schema.decodeUnknownOption(MateCard);
 const decodeDelegationNotice = Schema.decodeUnknownOption(MateDelegationNotice);
-const decodeReportNotice = Schema.decodeUnknownOption(MateReportNotice);
 const decodeControlNotice = Schema.decodeUnknownOption(MateControlNotice);
 
 // ── Choice cards ─────────────────────────────────────────────────────
@@ -287,74 +283,6 @@ export function delegationStartCard(notice: WorkLogMatesNotice): MateCard | null
   return card.kind === "delegation-start" && card.delegationId ? card : null;
 }
 
-// ── Reports ──────────────────────────────────────────────────────────
-
-/** One hand-off's answer in a report: who did it and what it said back. */
-interface ReportReply {
-  readonly id: string;
-  readonly toMateId: ProjectId;
-  readonly resultSummary: string | null;
-}
-
-/**
- * The report that woke the requester, as HoloBot shows an answer: each mate that was asked
- * replies as a bubble under its face and name (its name opens its chat). Live delegations first;
- * the notice's own copy covers ones that left the snapshot. No state words: the asking line
- * ("→ Asked") and its card say where a hand-off stands.
- */
-function ReportReplies({
-  notice,
-  threadId,
-}: {
-  readonly notice: MateReportNotice;
-  readonly threadId: ThreadId | null;
-}) {
-  const { t } = useTranslation();
-  const openMate = useOpenMate();
-  const data = useMatesStore((store) => store.data);
-  const replies = notice.delegationIds.flatMap((id): ReportReply[] => {
-    const live = delegationById(data, id);
-    if (live) return [{ id, toMateId: live.toMateId, resultSummary: live.resultSummary }];
-    const kept = notice.entries?.find((entry) => entry.delegationId === id);
-    return kept ? [{ id, toMateId: kept.toMateId, resultSummary: kept.resultSummary }] : [];
-  });
-  return (
-    <>
-      {replies.map((reply) => {
-        const mate = mateById(data, reply.toMateId);
-        return (
-          <div key={reply.id} className="row row--group row--mate report-reply">
-            <div className="mate">
-              {mate ? (
-                <button
-                  type="button"
-                  className="report-reply__who"
-                  title={t("mates:openMate", { name: mate.name })}
-                  onClick={() => openMate(mate)}
-                >
-                  <MateFace mate={mate} size="card" still />
-                  <span className="report-reply__name">{mate.name}</span>
-                </button>
-              ) : (
-                <span className="report-reply__who">
-                  <MateFace mate={null} size="card" still />
-                  <span className="report-reply__name">{t("mates:removedMate")}</span>
-                </span>
-              )}
-              <div className="mate mate--reply">
-                <MateBubble
-                  text={reply.resultSummary?.trim() || t("mates:reportNoReply")}
-                  threadId={threadId}
-                />
-              </div>
-            </div>
-          </div>
-        );
-      })}
-    </>
-  );
-}
-
 // ── Control lines ────────────────────────────────────────────────────
 
 /** "From <mate>" or "Stopped by <mate>" in a chat a mate wrote to or stopped. */
@@ -418,12 +346,6 @@ export function MatesCard({
       }
       return <MateChoiceCard card={card} threadId={threadId} resolution={notice.resolution} />;
     }
-    case "mates.report": {
-      const decoded = decodeReportNotice(notice.payload);
-      return Option.isSome(decoded) ? (
-        <ReportReplies notice={decoded.value} threadId={threadId} />
-      ) : null;
-    }
     case "mates.control": {
       const decoded = decodeControlNotice(notice.payload);
       return Option.isSome(decoded) ? <ControlLine notice={decoded.value} /> : null;
@@ -434,12 +356,11 @@ export function MatesCard({
 }
 
 /** Card kinds that are not a card in the mate's column but lay out their own rows: control
- * lines, hand-offs (a delegation, or its Start card on its own) and a report's reply bubbles. */
+ * lines and hand-offs (a delegation, or its Start card on its own). */
 export function isLineCard(notice: WorkLogMatesNotice): boolean {
   return (
     notice.kind === "mates.control" ||
     notice.kind === "mates.delegation" ||
-    notice.kind === "mates.report" ||
     delegationStartCard(notice) !== null
   );
 }

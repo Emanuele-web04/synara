@@ -49,7 +49,6 @@
   "task": "Task",
   "answered": "Answered: {{label}}",
   "answerFailed": "Could not answer",
-  "reportNoReply": "No reply",
   "mateCreated": "{{name}} created",
   "mateCreatedChip": "Created",
   "mateAdded": "Added to your mates",

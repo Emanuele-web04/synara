@@ -44,6 +44,7 @@ import { pluralize, stripTerminalControlSequences } from "@synara/shared/text";
 import { i18n, t } from "~/i18n";
 import { suppressCoordinatorCheckinMessages } from "@synara/shared/coordinatorCheckin";
 import {
+  MATE_REPORT_ACTIVITY_KIND,
   MATE_REPORT_MESSAGE_PREFIX,
   MATE_RULE_ALLOWED_ACTIVITY_KIND,
   MateCardOutcome,
@@ -1673,9 +1674,13 @@ function shouldKeepActivityForWorkLog(
     return true;
   }
 
-  // SynMate cards (delegations, choices, reports, control labels) are posted
-  // server-side with no turn id, like the coordinator monitor rows below. A
-  // rule's approval line stays with them: it is the only trace of that answer.
+  // A Mates report only wakes the asking mate: its own recap answers the user,
+  // and the asked mate's reply stays in that mate's chat, never in the asker's.
+  if (activity.kind === MATE_REPORT_ACTIVITY_KIND) return false;
+
+  // SynMate cards (delegations, choices, control labels) are posted server-side
+  // with no turn id, like the coordinator monitor rows below. A rule's approval
+  // line stays with them: it is the only trace of that answer.
   if (activity.kind.startsWith("mates.") || activity.kind === MATE_RULE_ALLOWED_ACTIVITY_KIND) {
     return true;
   }
@@ -4744,7 +4749,7 @@ export function deriveTimelineEntries(
   const checkinSuppression = suppressCoordinatorCheckins
     ? suppressCoordinatorCheckinMessages(messages)
     : null;
-  // A Mates report is the requester mate's wake-up message; its `mates.report` card stands in.
+  // A Mates report is the requester mate's wake-up message: only the mate's recap of it shows.
   const visibleMessages = (checkinSuppression ? checkinSuppression.messages : messages).filter(
     (message) => !isMatesReportMessageId(message.id),
   );

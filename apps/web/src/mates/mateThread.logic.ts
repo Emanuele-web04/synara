@@ -67,7 +67,7 @@ export type MateThreadRow =
       readonly brief: string | null;
       readonly at: string;
     }
-  /** A SynMate card (`mates.*` activity): delegation, choice, report or control line. */
+  /** A SynMate card (`mates.*` activity): delegation, choice or control line. */
   | {
       readonly kind: "card";
       readonly key: string;

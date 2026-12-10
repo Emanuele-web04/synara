@@ -373,16 +373,11 @@
   gap: var(--hb-gap-sm);
 }
 
-/* A hand-off's replies stay with it: the asked mate's reply under "→ Asked", and a bubble under
-   an "earlier messages" capsule, a brief or a reply (MessageList's `close`), sit as close as
-   bubbles of one run. Every row is wrapped (arrive), so this is a class, not a sibling rule. */
-.hb .report-reply.row--group,
+/* A bubble under an "earlier messages" capsule or a hand-off's brief (MessageList's `close`) sits
+   as close as bubbles of one run. Every row is wrapped (arrive), so this is a class, not a
+   sibling rule. */
 .hb .row--group.row--close {
   padding-top: 4px;
-}
-/* The asked mate's face and name sit right on top of its bubble. */
-.hb .report-reply > .mate {
-  gap: var(--hb-gap-xs);
 }
 
 /* SynMate rows in Synara's own transcript (MatesNoticeRow): the transcript sets the column, so
@@ -428,35 +423,6 @@
   display: flex;
   justify-content: flex-end;
   gap: var(--hb-gap-sm);
-}
-
-/* A report's reply (MatesCards' ReportReplies): the asked mate's face and name over its bubble. */
-.hb .report-reply__who {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--hb-gap-sm);
-  align-self: flex-start;
-  min-width: 0;
-  max-width: 100%;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--muted-foreground);
-  font: inherit;
-  font-size: var(--app-font-size-ui-sm);
-  line-height: 1.3;
-}
-.hb button.report-reply__who {
-  cursor: pointer;
-}
-.hb button.report-reply__who:hover .report-reply__name {
-  color: var(--foreground);
-}
-.hb .report-reply__name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .hb .row {

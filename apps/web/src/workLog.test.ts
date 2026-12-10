@@ -7415,3 +7415,29 @@ function acpCommandToolPayload(status: string) {
     data: { toolCallId: "acp-call", command: "rm -rf build" },
   };
 }
+
+describe("Mates reports in the work log", () => {
+  it("draws nothing for a hand-off's report, while its hand-off line stays", () => {
+    const entries = deriveWorkLogEntries(
+      [
+        makeActivity({
+          id: "mates:delegation:d1:from",
+          kind: "mates.delegation",
+          summary: "Calc is on it",
+          tone: "info",
+          payload: { delegationId: "d1" },
+        }),
+        makeActivity({
+          id: "mates:report:r1",
+          kind: "mates.report",
+          summary: "Calc replied",
+          tone: "info",
+          payload: { delegationIds: ["d1"] },
+          turnId: "turn-1",
+        }),
+      ],
+      undefined,
+    );
+    expect(entries.map((entry) => entry.matesNotice?.kind)).toEqual(["mates.delegation"]);
+  });
+});

@@ -567,7 +567,6 @@
 .hb .task-card__head:focus-visible,
 .hb .thread-pill:focus-visible,
 .hb button.choice__row:focus-visible,
-.hb button.report-reply__who:focus-visible,
 .hb button.reaction--yours:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
@@ -577,7 +576,6 @@
   outline-offset: -2px;
 }
 .hb button.mention:focus-visible,
-.hb button.report-reply__who:focus-visible,
 .hb button.reaction--yours:focus-visible {
   outline-offset: 1px;
 }
@@ -587,8 +585,7 @@
 .hb .proof-card__meta a:focus-visible,
 .hb .task-bar__pr:focus-visible,
 .hb .task-card__head:focus-visible,
-.hb button.mention:focus-visible,
-.hb button.report-reply__who:focus-visible {
+.hb button.mention:focus-visible {
   border-radius: var(--radius-md);
 }
 

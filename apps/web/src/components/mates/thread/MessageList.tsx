@@ -616,12 +616,11 @@ const Row = memo(function Row({
   }
 });
 
-/** A mate's bubble right under an "earlier messages" capsule, a hand-off's "Message from" line
- * (and its brief) or a report's replies: it belongs to that row, so it sits close under it. */
+/** A mate's bubble right under an "earlier messages" capsule or a hand-off's "Message from" line
+ * (and its brief): it belongs to that row, so it sits close under it. */
 function sitsClose(above: MateThreadRow | null, row: MateThreadRow): boolean {
   if (row.kind !== "message" || row.message.role === "user" || above === null) return false;
-  if (above.kind === "earlier" || above.kind === "from") return true;
-  return above.kind === "card" && above.notice.kind === "mates.report";
+  return above.kind === "earlier" || above.kind === "from";
 }
 
 /** The replies a settled turn said before its last one: one quiet capsule on the mate's side,
