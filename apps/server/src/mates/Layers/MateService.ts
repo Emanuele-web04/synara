@@ -69,6 +69,7 @@ import { MEMORY_AUTO_DOCUMENT_PATH } from "@synara/shared/projectAgent";
 import {
   Cause,
   Deferred,
+  Duration,
   Effect,
   Equal,
   FileSystem,
@@ -114,10 +115,13 @@ import {
   renderMateGreeting,
   renderDelegationMessage,
   renderDelegationReport,
+  renderOwnTaskFallback,
   renderOwnTaskReport,
   summarizeDelegationResult,
   type DelegationReportEntry,
   type FinishedWorkGroup,
+  type ObservedTask,
+  type OwnTaskFallbackTask,
 } from "../matePrompts.ts";
 import {
   evaluateOwnTaskRecap,
@@ -129,7 +133,7 @@ import { ruleCommandOf } from "../mateApprovalRules.ts";
 import { rankMateProviders } from "../mateEngines.ts";
 import { isReactionEmoji, toggleReaction } from "../mateReactions.ts";
 import { ACTIVE_ITEM_STATES, evaluateDelegationSettlement } from "../delegationSettle.ts";
-import { evaluateMergeProof } from "../mergeProof.ts";
+import { evaluateMergeProof, summarizeChecks } from "../mergeProof.ts";
 import {
   MateService,
   MateServiceError,
@@ -152,6 +156,8 @@ const RECENT_DELEGATIONS = 60;
 const TASKS_PER_MATE = 40;
 const RECENT_TASK_MS = 7 * 24 * 60 * 60 * 1000;
 const PENDING_TURN_START_POLL_MS = 100;
+/** How long a recap waits for a PR's checks before it goes without them. */
+const OBSERVED_CHECKS_TIMEOUT_MS = 5_000;
 const PENDING_TURN_START_MAX_POLLS = 100;
 /** How often a host that requires Alto, with SynMate streams open, confirms the access they opened with. */
 const STREAM_ALTO_RECHECK_MS = 5 * 60_000;
@@ -1676,15 +1682,33 @@ const make = Effect.gen(function* () {
     });
 
   /** What Synara itself saw on a task's thread: PR, branch, last turn, last error. */
-  const observedFor = (shell: OrchestrationThreadShell | null) =>
+  /** An open PR's checks from GitHub (the PR service caches them); null when unknown. */
+  const checksFor = (shell: OrchestrationThreadShell | null) =>
+    Effect.gen(function* () {
+      const pr = shell?.lastKnownPr;
+      if (!shell || !pr || pr.state !== "open" || Option.isNone(pullRequests)) return null;
+      const repository = repositoryFromPrUrl(pr.url);
+      if (!repository) return null;
+      const detail = yield* pullRequests.value
+        .detail({ projectId: shell.projectId, repository, number: pr.number })
+        .pipe(Effect.timeoutOption(Duration.millis(OBSERVED_CHECKS_TIMEOUT_MS)));
+      return Option.isSome(detail) ? summarizeChecks(detail.value.checks) : null;
+    }).pipe(Effect.orElseSucceed(() => null));
+
+  const observedOf = (shell: OrchestrationThreadShell | null, checks: ObservedTask["checks"]) =>
     shell
       ? describeObservedTask({
           pr: shell.lastKnownPr ?? null,
+          checks: checks ?? null,
           branch: shell.branch ?? null,
           lastTurnState: shell.latestTurn?.state ?? null,
           lastError: shell.session?.lastError ?? null,
         })
       : null;
+
+  /** What Synara saw of a task: its PR (with checks), branch, last turn and error. */
+  const observedFor = (shell: OrchestrationThreadShell | null) =>
+    checksFor(shell).pipe(Effect.map((checks) => observedOf(shell, checks)));
 
   // ── Own tasks: the word owed when they end, and the steps a mate starts on its own ──
 
@@ -1795,7 +1819,14 @@ const make = Effect.gen(function* () {
    * The mate's own tasks per user request, as `evaluateOwnTaskRecap` sees them, with the note each
    * group gets in the mate's context while the mate has not spoken about it.
    */
-  const ownTaskRecaps = (mate: Mate, nowMs: number) =>
+  const ownTaskRecaps = (
+    mate: Mate,
+    nowMs: number,
+    options?: {
+      /** Build notes only for groups the server acts on now (the sweep). */
+      readonly actionableOnly?: boolean;
+    },
+  ) =>
     Effect.gen(function* () {
       const items = (yield* listItems(mate.id)).filter(
         (item) => item.sourceThreadId === mate.threadId && ownSourceOf(mate, item) !== null,
@@ -1843,20 +1874,37 @@ const make = Effect.gen(function* () {
         nowMs,
       });
       const itemsById = new Map(items.map((item) => [item.id, item]));
-      const result: { readonly group: OwnRecapGroup; readonly note: FinishedWorkGroup }[] = [];
+      const result: {
+        readonly group: OwnRecapGroup;
+        readonly note: FinishedWorkGroup;
+        readonly fallback: readonly OwnTaskFallbackTask[];
+      }[] = [];
       for (const group of groups) {
         if (group.spoken) continue;
+        if (options?.actionableOnly && !group.due && !group.fallbackDue) continue;
         const ended = [];
+        const fallback: OwnTaskFallbackTask[] = [];
         for (const entry of group.ended) {
           const item = itemsById.get(entry.id);
           if (!item) continue;
+          const shell = yield* workerShell(item);
+          const checks = yield* checksFor(shell);
           ended.push({
             title: item.title,
             // An idle worker finished its turn; the Hub has not marked it accepted yet.
             state: item.state === "idle" ? "finished" : item.state,
             resultSummary: yield* taskOutcome(item),
             threadId: item.workerThreadId,
-            observed: observedFor(yield* workerShell(item)),
+            observed: observedOf(shell, checks),
+          });
+          const pr = shell?.lastKnownPr ?? null;
+          fallback.push({
+            title: item.title,
+            failed: item.state === "failed",
+            pr: pr ? { number: pr.number, url: pr.url, state: pr.state } : null,
+            checks,
+            branch: shell?.branch ?? null,
+            error: shell?.session?.lastError ?? null,
           });
         }
         const source = group.sourceMessageId
@@ -1881,10 +1929,61 @@ const make = Effect.gen(function* () {
             mustSpeak: group.mustSpeak,
             stepsLeft: Math.max(0, MATE_SELF_STEPS_PER_REQUEST - taken),
           },
+          fallback,
         });
       }
       return result;
     });
+
+  /**
+   * Both recap turns ran and the mate still said nothing the user can see: Synara writes the
+   * message in the mate's chat itself, from what it observed (HoloBot's engine message). Its id
+   * is fixed per set of ended tasks, so it is written once; once written, the set counts as spoken.
+   */
+  const writeOwnTaskFallback = (
+    mate: Mate,
+    entry: {
+      readonly group: OwnRecapGroup;
+      readonly note: FinishedWorkGroup;
+      readonly fallback: readonly OwnTaskFallbackTask[];
+    },
+  ) =>
+    Effect.gen(function* () {
+      const text = renderOwnTaskFallback({
+        ended: entry.fallback,
+        stillRunning: entry.note.stillRunning,
+      });
+      if (!text) return;
+      const at = isoNow();
+      yield* orchestrationEngine
+        .dispatch({
+          type: "thread.messages.import",
+          commandId: CommandId.makeUnsafe(`${entry.group.fallbackMessageId}:import`),
+          threadId: mate.threadId,
+          messages: [
+            {
+              messageId: MessageId.makeUnsafe(entry.group.fallbackMessageId),
+              role: "assistant",
+              text,
+              createdAt: at,
+              updatedAt: at,
+            },
+          ],
+          createdAt: at,
+        })
+        .pipe(
+          Effect.asVoid,
+          Effect.catchTag("OrchestrationCommandIdentityCollisionError", () => Effect.void),
+        );
+      yield* Effect.logInfo("mates.own_task_recap.fallback_written", { mateId: mate.id });
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("mates.own_task_recap.fallback_failed", {
+          mateId: mate.id,
+          error: String(error),
+        }),
+      ),
+    );
 
   /**
    * HoloBot's "task finished" message: when a mate's own tasks ended and the Hub's wake let it
@@ -1902,7 +2001,13 @@ const make = Effect.gen(function* () {
       for (const profile of profiles) {
         const mate = yield* assembleMate(profile).pipe(Effect.orElseSucceed(() => null));
         if (!mate || mate.status === "paused") continue;
-        const due = (yield* ownTaskRecaps(mate, nowMs)).find((entry) => entry.group.due);
+        const entries = yield* ownTaskRecaps(mate, nowMs, { actionableOnly: true });
+        const due = entries.find((entry) => entry.group.due);
+        const silent = entries.find((entry) => entry.group.fallbackDue);
+        if (!due && silent) {
+          yield* writeOwnTaskFallback(mate, silent);
+          continue;
+        }
         if (!due) continue;
         const pending = yield* projectionTurns
           .getPendingTurnStartByThreadId({ threadId: mate.threadId })
@@ -1953,7 +2058,7 @@ const make = Effect.gen(function* () {
             prUrl: shell?.lastKnownPr?.url ?? null,
             branch: shell?.branch ?? null,
             threadId: item.workerThreadId,
-            observed: observedFor(shell),
+            observed: yield* observedFor(shell),
           });
         }
         entries.push({

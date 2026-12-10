@@ -7,7 +7,7 @@
 //          that wakes a mate whose own tasks ended while it stayed silent.
 // Layer: Pure domain logic (no I/O)
 // Exports: MATE_CHAT_STYLE_LINES, renderMateContextSection, renderDelegationMessage,
-//          renderDelegationReport, renderOwnTaskReport, describeObservedTask,
+//          renderDelegationReport, renderOwnTaskReport, renderOwnTaskFallback, describeObservedTask,
 //          summarizeDelegationResult, renderMateGreeting
 
 import {
@@ -94,12 +94,26 @@ export interface ObservedTask {
     readonly deletions?: number | null | undefined;
     readonly changedFiles?: number | null | undefined;
   } | null;
+  /** The PR's checks, read from GitHub when the PR is open; null when unknown. */
+  readonly checks?: {
+    readonly state: "none" | "pending" | "passing" | "failing";
+    readonly failing: readonly string[];
+  } | null;
   readonly branch: string | null;
   readonly lastTurnState: string | null;
   readonly lastError: string | null;
 }
 
-/** "PR #12 open, mergeable, 3 files +40 −5 (url); branch fix-x; last turn completed", or null. */
+/** "PR #12 open, mergeable, checks passing, 3 files +40 −5 (url); branch fix-x; last turn completed". */
+function checksText(checks: ObservedTask["checks"]): string | null {
+  if (!checks) return null;
+  if (checks.state === "none") return "no checks";
+  if (checks.state !== "failing") return `checks ${checks.state}`;
+  const names = checks.failing.slice(0, 3).join(", ");
+  const more = checks.failing.length > 3 ? ` +${checks.failing.length - 3}` : "";
+  return names ? `checks failing (${names}${more})` : "checks failing";
+}
+
 export function describeObservedTask(observed: ObservedTask): string | null {
   const parts: string[] = [];
   const { pr } = observed;
@@ -107,6 +121,7 @@ export function describeObservedTask(observed: ObservedTask): string | null {
     const status = [
       pr.isDraft ? `draft ${pr.state}` : pr.state,
       pr.mergeability && pr.mergeability !== "unknown" ? pr.mergeability : null,
+      checksText(observed.checks ?? null),
       pr.changedFiles != null
         ? `${pr.changedFiles} file${pr.changedFiles === 1 ? "" : "s"}${pr.additions != null ? ` +${pr.additions}` : ""}${pr.deletions != null ? ` −${pr.deletions}` : ""}`
         : null,
@@ -210,6 +225,46 @@ export function renderOwnTaskReport(groups: readonly FinishedWorkGroup[]): strin
   lines.push(
     "Give the user one short recap now (at most 3 lines, with PR links): what is done, what you did not verify, then anything that needs their decision. Do not repeat this report verbatim.",
   );
+  return lines.join("\n");
+}
+
+/** A task the fallback message names, from what Synara observed (never the task's own words). */
+export interface OwnTaskFallbackTask {
+  readonly title: string;
+  readonly failed: boolean;
+  readonly pr: { readonly number: number; readonly url: string; readonly state: string } | null;
+  readonly checks: ObservedTask["checks"];
+  readonly branch: string | null;
+  readonly error: string | null;
+}
+
+const FALLBACK_MAX_TASKS = 3;
+
+/**
+ * The message Synara writes in the mate's chat itself when the mate stayed silent through every
+ * recap turn: the tasks that ended and what Synara observed, so the user is never left without
+ * a word. Built from facts only; it makes no claim the observation does not support.
+ */
+export function renderOwnTaskFallback(input: {
+  readonly ended: readonly OwnTaskFallbackTask[];
+  readonly stillRunning: readonly string[];
+}): string {
+  const lines = input.ended.slice(0, FALLBACK_MAX_TASKS).map((task) => {
+    if (task.failed) {
+      return `${task.title} failed${task.error ? `: ${clip(task.error, 160)}` : "."}`;
+    }
+    const checks = checksText(task.checks ?? null);
+    if (task.pr) {
+      const state = task.pr.state === "open" ? "" : ` (${task.pr.state})`;
+      return `${task.title} ended: [PR #${task.pr.number}](${task.pr.url})${state}${checks ? `, ${checks}` : ""}.`;
+    }
+    return `${task.title} ended${task.branch ? ` on branch \`${task.branch}\`` : ""}, no PR yet.`;
+  });
+  const more = input.ended.length - FALLBACK_MAX_TASKS;
+  if (more > 0) lines.push(`${more} more task${more === 1 ? "" : "s"} ended too.`);
+  if (input.stillRunning.length > 0) {
+    lines.push(`Still running: ${input.stillRunning.slice(0, FALLBACK_MAX_TASKS).join(", ")}.`);
+  }
   return lines.join("\n");
 }
 

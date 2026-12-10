@@ -236,6 +236,20 @@ function makeLayer(world: World) {
         ? Effect.fail({ _tag: "EngineUnavailable", message: "The engine is busy." })
         : Effect.sync(() => {
             world.dispatched.push(command);
+            // As the projector does: an imported message lands in the thread.
+            if (command.type === "thread.messages.import") {
+              for (const message of command.messages) {
+                world.messages.get(command.threadId)?.push({
+                  id: message.messageId,
+                  role: message.role,
+                  text: message.text,
+                  turnId: null,
+                  streaming: false,
+                  createdAt: message.createdAt,
+                  updatedAt: message.updatedAt,
+                });
+              }
+            }
             if (command.type === "thread.turn.start" && world.projectPendingStarts.current) {
               world.pendingStarts.set(command.threadId, command.message.messageId);
             }
@@ -2392,13 +2406,30 @@ it.effect("starts a recap turn when a mate's own task ended and its wake stayed 
       ["msg-fe"],
     );
 
-    // A recap turn that stays silent gets one more try, then the server gives up.
+    // A recap turn that stays silent gets one more try; then Synara writes the message itself.
     putTurn(world, FRONTEND.threadId, "turn-recap-1", first!.message.messageId, "SILENT");
     yield* mates.evaluateOwnTasks();
     const second = turnStarts(world, FRONTEND.threadId)[1];
     assert.match(second!.message.messageId, /:1$/u);
     putTurn(world, FRONTEND.threadId, "turn-recap-2", second!.message.messageId, "");
     yield* mates.evaluateOwnTasks();
+    assert.lengthOf(turnStarts(world, FRONTEND.threadId), 2);
+    const imports = () =>
+      world.dispatched.filter(
+        (command): command is Extract<OrchestrationCommand, { type: "thread.messages.import" }> =>
+          command.type === "thread.messages.import" && command.threadId === FRONTEND.threadId,
+      );
+    assert.lengthOf(imports(), 1);
+    const [fallback] = imports()[0]!.messages;
+    assert.strictEqual(fallback!.role, "assistant");
+    assert.match(fallback!.messageId, /^mates:recap:msg-fe:[0-9a-f]+$/u);
+    assert.strictEqual(
+      fallback!.text,
+      "Task work-a ended: [PR #12](https://github.com/o/r/pull/12).",
+    );
+    // Written once: the message counts as the mate's word about these tasks.
+    yield* mates.evaluateOwnTasks();
+    assert.lengthOf(imports(), 1);
     assert.lengthOf(turnStarts(world, FRONTEND.threadId), 2);
   }).pipe(Effect.provide(makeLayer(world)));
 });

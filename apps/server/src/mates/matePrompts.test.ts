@@ -8,6 +8,7 @@ import {
   renderFinishedWorkLines,
   renderMateContextSection,
   renderMateGreeting,
+  renderOwnTaskFallback,
   renderOwnTaskReport,
 } from "./matePrompts.ts";
 
@@ -184,6 +185,79 @@ describe("describeObservedTask", () => {
         lastError: "Provider crashed",
       }),
     ).toBe("no PR; last turn error; error: Provider crashed");
+  });
+
+  it("adds the PR's checks when Synara read them", () => {
+    const pr = { number: 7, url: "https://github.com/o/r/pull/7", state: "open" as const };
+    const observed = (
+      checks: NonNullable<Parameters<typeof describeObservedTask>[0]["checks"]> | null,
+    ) => describeObservedTask({ pr, checks, branch: null, lastTurnState: null, lastError: null });
+    expect(observed({ state: "passing", failing: [] })).toBe(
+      "PR #7 open, checks passing (https://github.com/o/r/pull/7)",
+    );
+    expect(observed({ state: "failing", failing: ["lint", "test", "build", "e2e"] })).toBe(
+      "PR #7 open, checks failing (lint, test, build +1) (https://github.com/o/r/pull/7)",
+    );
+    expect(observed({ state: "none", failing: [] })).toBe(
+      "PR #7 open, no checks (https://github.com/o/r/pull/7)",
+    );
+    expect(observed(null)).toBe("PR #7 open (https://github.com/o/r/pull/7)");
+  });
+});
+
+describe("renderOwnTaskFallback", () => {
+  const task = {
+    title: "Fix multiply()",
+    failed: false,
+    pr: null,
+    checks: null,
+    branch: null,
+    error: null,
+  };
+
+  it("names each ended task with what Synara observed, in a few lines", () => {
+    expect(
+      renderOwnTaskFallback({
+        ended: [
+          {
+            ...task,
+            pr: { number: 12, url: "https://github.com/o/r/pull/12", state: "open" },
+            checks: { state: "passing", failing: [] },
+          },
+          { ...task, title: "Add subtract()", branch: "synara/add-subtract" },
+          { ...task, title: "Update docs", failed: true, error: "Usage limit reached" },
+        ],
+        stillRunning: ["Bump version"],
+      }),
+    ).toBe(
+      [
+        "Fix multiply() ended: [PR #12](https://github.com/o/r/pull/12), checks passing.",
+        "Add subtract() ended on branch `synara/add-subtract`, no PR yet.",
+        "Update docs failed: Usage limit reached",
+        "Still running: Bump version.",
+      ].join("\n"),
+    );
+  });
+
+  it("caps the list and never claims more than it saw", () => {
+    const text = renderOwnTaskFallback({
+      ended: ["Task 1", "Task 2", "Task 3", "Task 4", "Task 5"].map((title) =>
+        Object.assign({}, task, { title }),
+      ),
+      stillRunning: [],
+    });
+    expect(text.split("\n")).toEqual([
+      "Task 1 ended, no PR yet.",
+      "Task 2 ended, no PR yet.",
+      "Task 3 ended, no PR yet.",
+      "2 more tasks ended too.",
+    ]);
+    expect(
+      renderOwnTaskFallback({
+        ended: [{ ...task, pr: { number: 3, url: "u", state: "merged" } }],
+        stillRunning: [],
+      }),
+    ).toBe("Fix multiply() ended: [PR #3](u) (merged).");
   });
 });
 

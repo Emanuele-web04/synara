@@ -90,9 +90,11 @@ A window closed on the Mates page reopens there, on the same mate.
    Runtime failures are reported at once; removing a mate fails the work handed to it.
 5. Tasks a mate starts from its own chat end with a message too. Every turn of the mate lists the
    tasks that ended since it last wrote to you, with what Synara saw on them (PR, mergeability,
-   branch, last turn, error) next to the task's own result. If the Hub's wake-up stays silent, the
-   mate gets a recap turn a minute later (at most two per set of finished tasks; tasks that ended
-   over an hour ago are left alone). While other tasks for the same request still run, it may stay
+   checks, branch, last turn, error) next to the task's own result. If the Hub's wake-up stays
+   silent, the mate gets a recap turn a minute later (at most two per set of finished tasks; tasks
+   that ended over an hour ago are left alone). If both recap turns stay silent too, Synara writes
+   the message in the mate's chat itself, from what it saw: each task, its PR and checks or its
+   branch, or why it failed. While other tasks for the same request still run, the mate may stay
    quiet until they end, unless one failed.
 6. Mates act on what you ask instead of asking first, and may take the next step of your request
    when a task's result unblocks it (starting from that task's branch). Without a new message from

@@ -3,11 +3,13 @@
 //          (HoloBot's "task finished" message). Tasks are grouped by the user message that asked
 //          for them: a group whose tasks ended and that the mate has not mentioned since must be
 //          spoken about, and once the Hub's own wake had its chance and stayed silent, the server
-//          starts a recap turn (at most twice per set of ended tasks). Pure, so the reactor can
+//          starts a recap turn (at most twice per set of ended tasks). When both stayed silent,
+//          Synara writes the message itself from what it observed. Pure, so the reactor can
 //          re-run it on every sweep and after restarts without bookkeeping.
 // Layer: Pure domain logic (no I/O)
 // Exports: evaluateOwnTaskRecap, ownRecapMessageId, ownRecapSourceMessageId,
-//          OWN_RECAP_MESSAGE_PREFIX, OWN_TASK_RECAP_MAX_ATTEMPTS, OWN_TASK_RECAP_MAX_AGE_MS
+//          ownRecapFallbackMessageId, OWN_RECAP_MESSAGE_PREFIX, OWN_RECAP_FALLBACK_MESSAGE_PREFIX,
+//          OWN_TASK_RECAP_MAX_ATTEMPTS, OWN_TASK_RECAP_MAX_AGE_MS
 
 import { MATE_REPORT_MESSAGE_PREFIX, type HubWorkState } from "@synara/contracts";
 import { COORDINATOR_CHECKIN_SILENT_SENTINEL } from "@synara/shared/coordinatorCheckin";
@@ -17,7 +19,10 @@ import { DELEGATION_SETTLE_GRACE_MS } from "./delegationSettle.ts";
 
 /** A recap turn's message id. Under the report prefix, so the web hides the prompt itself. */
 export const OWN_RECAP_MESSAGE_PREFIX = `${MATE_REPORT_MESSAGE_PREFIX}own:`;
-/** Recap turns the server starts for one set of ended tasks before it gives up. */
+/** The message Synara writes itself when every recap turn stayed silent. Not under the report
+ * prefix: the web hides those, and this one is for the user to read. */
+export const OWN_RECAP_FALLBACK_MESSAGE_PREFIX = "mates:recap:";
+/** Recap turns the server starts for one set of ended tasks before it writes the message. */
 export const OWN_TASK_RECAP_MAX_ATTEMPTS = 2;
 /** A task that ended longer ago than this and was never mentioned is history, not news. */
 export const OWN_TASK_RECAP_MAX_AGE_MS = 60 * 60_000;
@@ -73,8 +78,12 @@ export interface OwnRecapGroup {
   readonly attempt: number;
   /** The server should start a recap turn now. */
   readonly due: boolean;
+  /** Every recap turn ran and stayed silent: the server should write the message itself now. */
+  readonly fallbackDue: boolean;
   /** The message id the next recap turn uses. */
   readonly nextMessageId: string;
+  /** The id of the message the server writes when the recap turns stayed silent. */
+  readonly fallbackMessageId: string;
 }
 
 const time = (iso: string | null | undefined) => (iso ? Date.parse(iso) || 0 : 0);
@@ -97,6 +106,14 @@ export function ownRecapMessageId(input: {
   readonly attempt: number;
 }): string {
   return `${OWN_RECAP_MESSAGE_PREFIX}${input.sourceMessageId ?? "-"}:${setDigest(input.sourceMessageId, input.endedIds)}:${input.attempt}`;
+}
+
+/** `mates:recap:<source message id or "-">:<digest of the ended tasks>`: one per set. */
+export function ownRecapFallbackMessageId(input: {
+  readonly sourceMessageId: string | null;
+  readonly endedIds: readonly string[];
+}): string {
+  return `${OWN_RECAP_FALLBACK_MESSAGE_PREFIX}${input.sourceMessageId ?? "-"}:${setDigest(input.sourceMessageId, input.endedIds)}`;
 }
 
 /** The user message a recap turn's message id names; null for other ids or when none. */
@@ -171,11 +188,10 @@ export function evaluateOwnTaskRecap(input: {
     const spoken = lastVisibleReplyMs >= lastEndedMs;
     const failed = ended.some((item) => item.state === "failed");
     const mustSpeak = !spoken && (open.length === 0 || failed);
-    const due =
-      mustSpeak &&
-      !busy &&
-      attempt < OWN_TASK_RECAP_MAX_ATTEMPTS &&
-      input.nowMs - lastEndedMs >= graceMs;
+    const settled = mustSpeak && !busy && input.nowMs - lastEndedMs >= graceMs;
+    const due = settled && attempt < OWN_TASK_RECAP_MAX_ATTEMPTS;
+    // The last recap turn ended (nothing runs) and the mate still said nothing visible.
+    const fallbackDue = settled && attempt >= OWN_TASK_RECAP_MAX_ATTEMPTS;
     result.push({
       sourceMessageId,
       ended,
@@ -184,7 +200,9 @@ export function evaluateOwnTaskRecap(input: {
       mustSpeak,
       attempt,
       due,
+      fallbackDue,
       nextMessageId: ownRecapMessageId({ sourceMessageId, endedIds, attempt }),
+      fallbackMessageId: ownRecapFallbackMessageId({ sourceMessageId, endedIds }),
     });
   }
   return result;

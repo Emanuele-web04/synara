@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 
+import { MATE_REPORT_MESSAGE_PREFIX } from "@synara/contracts";
+
 import {
   evaluateOwnTaskRecap,
+  OWN_RECAP_FALLBACK_MESSAGE_PREFIX,
+  ownRecapFallbackMessageId,
   type OwnRecapItem,
   type OwnRecapMessage,
   type OwnRecapTurn,
@@ -173,6 +177,48 @@ describe("evaluateOwnTaskRecap", () => {
     ).toMatchObject({ attempt: 2, due: false });
   });
 
+  it("asks the server to write the message itself once both recap turns stayed silent", () => {
+    const recap = (attempt: number, state: OwnRecapTurn["state"] = "completed") =>
+      turn({
+        turnId: `turn-r${attempt}`,
+        pendingMessageId: ownRecapMessageId({
+          sourceMessageId: "message-user",
+          endedIds: ["task-a"],
+          attempt,
+        }),
+        requestedAt: at(170 + attempt),
+        state,
+      });
+    const silent = (turnId: string) => reply({ text: "SILENT", turnId, createdAt: at(180) });
+    // One silent recap turn: another turn, not the fallback.
+    expect(
+      evaluate({ turns: [turn(), recap(0)], messages: [reply(), silent("turn-r0")] })[0],
+    ).toMatchObject({ due: true, fallbackDue: false });
+    // The second recap turn still running: wait for it.
+    expect(
+      evaluate({ turns: [turn(), recap(0), recap(1, "running")], nowSeconds: 400 })[0],
+    ).toMatchObject({ due: false, fallbackDue: false });
+    const both = evaluate({
+      turns: [turn(), recap(0), recap(1, "error")],
+      messages: [reply(), silent("turn-r0")],
+      nowSeconds: 400,
+    })[0]!;
+    expect(both).toMatchObject({ attempt: 2, due: false, fallbackDue: true });
+    expect(both.fallbackMessageId).toBe(
+      ownRecapFallbackMessageId({ sourceMessageId: "message-user", endedIds: ["task-a"] }),
+    );
+    // Once written, the message is a visible reply after the task ended: nothing is owed.
+    const written = evaluate({
+      turns: [turn(), recap(0), recap(1)],
+      messages: [
+        reply(),
+        reply({ text: "Fix the picker ended: PR #3.", turnId: null, createdAt: at(420) }),
+      ],
+      nowSeconds: 500,
+    })[0]!;
+    expect(written).toMatchObject({ spoken: true, due: false, fallbackDue: false });
+  });
+
   it("starts afresh when another task of the request ends later", () => {
     const first = ownRecapMessageId({
       sourceMessageId: "message-user",
@@ -220,5 +266,13 @@ describe("ownRecapMessageId", () => {
       ),
     ).toBeNull();
     expect(ownRecapSourceMessageId("mates:report:abc")).toBeNull();
+  });
+
+  it("gives the fallback message an id the web shows, fixed per set of tasks", () => {
+    const id = ownRecapFallbackMessageId({ sourceMessageId: "m", endedIds: ["b", "a"] });
+    expect(id).toBe(ownRecapFallbackMessageId({ sourceMessageId: "m", endedIds: ["a", "b"] }));
+    expect(id.startsWith(OWN_RECAP_FALLBACK_MESSAGE_PREFIX)).toBe(true);
+    // The web hides report-prefixed messages; this one is for the user.
+    expect(id.startsWith(MATE_REPORT_MESSAGE_PREFIX)).toBe(false);
   });
 });
