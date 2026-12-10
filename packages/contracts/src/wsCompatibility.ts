@@ -66,6 +66,12 @@ export const WS_SERVER_RUNTIME_STATUS_CAPABILITY = "server.runtime-status";
 export const WS_CANVAS_LIBRARY_CAPABILITY = "canvas.library";
 export const WS_PROJECT_IMPORT_LOOKUP_CAPABILITY = "orchestration.project-import-lookup";
 export const WS_GIT_ACTION_RECOVERY_CAPABILITY = "git.action-recovery";
+// The host knows the `mates.*` methods. A host built before SynMate answers an unknown method with a
+// connection-wide RPC defect, so clients only send `mates.*` to hosts that advertise this.
+export const WS_MATES_CAPABILITY = "mates.synmate";
+// The host knows the `inbox.recaps.*` methods (Inbox chat recaps). Clients only send them to
+// hosts that advertise this, for the same reason as SynMate's.
+export const WS_INBOX_CHAT_RECAPS_CAPABILITY = "inbox.chat-recaps";
 /** Paired devices may read and resolve connector proposals and relay OAuth redirects. */
 export const WS_MCP_CONNECTOR_PAIRED_APPROVAL_CAPABILITY = "mcp-connectors.paired-approval";
 
@@ -99,6 +105,8 @@ export const WS_SERVER_CAPABILITIES = [
   WS_GIT_ACTION_RECOVERY_CAPABILITY,
   WS_PROJECT_IMPORT_LOOKUP_CAPABILITY,
   WS_SERVER_RUNTIME_STATUS_CAPABILITY,
+  WS_MATES_CAPABILITY,
+  WS_INBOX_CHAT_RECAPS_CAPABILITY,
   WS_CANVAS_LIBRARY_CAPABILITY,
   WS_MCP_CONNECTOR_PAIRED_APPROVAL_CAPABILITY,
   // Single-handshake connect: negotiation is available over plain HTTP at

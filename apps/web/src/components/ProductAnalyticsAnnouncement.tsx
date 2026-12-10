@@ -6,18 +6,20 @@
 //
 // Shown only while this installation is actually sharing. An installation first seen with
 // sharing off is acknowledged silently: that user already chose in Settings, and turning
-// sharing back on there must not pop this sheet over the page. Remote and Beta are skipped: Remote also sends technical diagnostics under the
-// same switch, and Beta welcomes users with its own diagnostics disclosure. The sheet
-// waits for the first-run tour like every startup announcement, and for the team sharing
-// consent, which opens outside the announcement slot; then it takes the shared slot ahead
-// of the "last" launch sheets.
+// sharing back on there must not pop this sheet over the page. Remote also sends technical
+// diagnostics under the same switch and uses its own disclosure. The sheet waits for
+// first-run onboarding and for the team sharing consent, which opens outside
+// the announcement slot; then it takes the shared slot.
 
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Schema } from "effect";
 import { useEffect, type ReactNode } from "react";
 
-import { IS_BETA_DESKTOP, IS_REMOTE_DESKTOP } from "~/branding";
+import { IS_REMOTE_DESKTOP } from "~/branding";
+import { useAccount } from "~/hooks/useAccount";
+import { shouldPromptForDiscoverability } from "~/lib/hosts/enrollment";
+import { remoteHostEnrollmentQueryOptions } from "~/lib/hosts/queries";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useTranslation } from "~/i18n";
 import { CentralIcon } from "~/lib/central-icons";
@@ -27,11 +29,24 @@ import {
 } from "~/lib/productAnalytics";
 import { cn } from "~/lib/utils";
 import { AnnouncementSheet } from "./AnnouncementSheet";
-import { useClearOfOutsideDialogs } from "./hosts/RemoteConnectionsAnnouncement";
-import {
-  AnnouncementBackdrop,
-  DEVICE_SHADOW_CLASS_NAME,
-} from "./hosts/RemoteConnectionsAnnouncementHero";
+import { AnnouncementBackdrop, DEVICE_SHADOW_CLASS_NAME } from "./AnnouncementBackdrop";
+
+/**
+ * True once nothing outside the announcement slot can still claim the screen: the
+ * account has loaded and, when signed in, no team sharing consent is owed.
+ */
+function useClearOfOutsideDialogs(wanted: boolean): boolean {
+  const account = useAccount();
+  const signedIn = account.status?.state === "signed-in";
+  const enrollment = useQuery({
+    ...remoteHostEnrollmentQueryOptions({ enabled: wanted && signedIn }),
+    select: (data) => shouldPromptForDiscoverability(data).prompt,
+  });
+  if (!wanted || account.statusQuery.isPending) return false;
+  if (!signedIn) return true;
+  // The consent dialog uses cached enrollment even when a refetch fails.
+  return enrollment.data === undefined ? enrollment.isError : !enrollment.data;
+}
 
 export const PRODUCT_ANALYTICS_ANNOUNCEMENT_STORAGE_KEY =
   "synara:product-analytics-announcement:v1";
@@ -58,7 +73,7 @@ export function ProductAnalyticsAnnouncement() {
     StorageSchema,
   );
   const bridge = productAnalyticsBridge();
-  const unseen = !!bridge && !IS_REMOTE_DESKTOP && !IS_BETA_DESKTOP && !storage.acknowledged;
+  const unseen = !!bridge && !IS_REMOTE_DESKTOP && !storage.acknowledged;
   const consent = useQuery({
     ...productAnalyticsConsentQueryOptions(bridge),
     enabled: unseen,

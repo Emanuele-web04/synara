@@ -1,0 +1,241 @@
+/* FILE: shell.css
+   Purpose: The Mates page inside Synara's frame (ported from HoloBot's shell/shell.css and
+            sidebar.css): the thread and the task pane side by side; the task pane over the
+            thread behind a scrim when the window is too narrow for both, over the whole page
+            when narrower than a phone; the Alto gate. In Synara's sidebar panel, HoloBot's
+            sidebar: the pinned tiles, "My mates" rows and the foot. Rows and tiles take Synara's
+            own sidebar row styles (sidebarRowStyles.ts, RowHoverActions) in MatesSidebar.tsx;
+            the rest are kit tokens (kit/holobot.css). */
+
+.hb.mates-shell {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+  background: var(--background);
+  color: var(--foreground);
+}
+/* In the rail layout the route card paints the page's surface under the shell band (its
+   ::before), so the page and its thread go clear: the strip sits on the band like every
+   route's top bar, and nothing paints over the band's divider. */
+[data-sidebar-layout="rail"] .hb.mates-shell,
+[data-sidebar-layout="rail"] .hb.mates-shell .thread-pane {
+  background: transparent;
+}
+/* There the rows end at the block's top edge, under the band, as in every chat: no blur
+   under the strip (it would blur the rows into the band). */
+[data-sidebar-layout="rail"] .hb.mates-shell .thread {
+  clip-path: inset(var(--app-top-strip-height) 0 0 0);
+}
+[data-sidebar-layout="rail"]
+  .hb.mates-shell
+  .thread-pane[data-under-top]
+  > .thread-pane__top::before,
+[data-sidebar-layout="rail"]
+  .hb.mates-shell
+  .thread-pane[data-under-top]
+  > .thread-pane__top::after {
+  display: none;
+}
+/* Too narrow for the thread and the task pane: the task pane lies over the thread, behind it a
+   scrim that closes the task; narrower than a phone, the pane takes the whole page. */
+.hb.mates-shell[data-narrow] > .task-pane {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: var(--hb-z-strip);
+  width: min(var(--hb-sessions), 100%);
+  background: var(--background);
+  box-shadow: var(--hb-shadow-dialog);
+}
+.hb.mates-shell[data-narrow="full"] > .task-pane {
+  width: 100%;
+  box-shadow: none;
+}
+.hb .mates-shell__scrim {
+  position: absolute;
+  inset: 0;
+  z-index: var(--hb-z-strip);
+  padding: 0;
+  border: 0;
+  background: var(--hb-scrim);
+  cursor: default;
+}
+.hb .mates-shell__state {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  padding: var(--hb-gutter);
+  text-align: center;
+}
+.hb.mates-shell__alto {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--hb-gap);
+  max-width: 380px;
+  margin: 0 auto;
+  text-align: center;
+}
+.hb .mates-shell__alto-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--hb-gap-sm);
+}
+.hb .mates-shell__alto-body {
+  margin: 0;
+  font-size: var(--app-font-size-ui-sm);
+  line-height: 1.5;
+  color: var(--muted-foreground);
+}
+.hb .mates-shell__alto-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--hb-gap-sm);
+  margin-top: var(--hb-gap-xs);
+}
+
+/* The sidebar panel: HoloBot's sidebar on Synara's panel surface. Rows and tiles hover, select,
+   take focus and reveal their "…" with the main sidebar's own row styles (sidebarRowStyles.ts,
+   RowHoverActions); only the tiles' shape and the panel's layout live here. */
+.hb.mates-sidebar {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  color: var(--foreground);
+}
+
+/* Pinned mates: three to a row, a row of one or two centered. */
+.hb .tiles {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--hb-gap-xs);
+  padding: var(--hb-gap-xs) var(--hb-gap-sm) var(--hb-gap);
+  flex-shrink: 0;
+}
+.hb .tile {
+  flex: 0 0 calc((100% - 2 * var(--hb-gap-xs)) / 3);
+  min-width: 0;
+  container-type: inline-size;
+}
+/* Three to a row at any sidebar width: a narrow sidebar shrinks the mascot to its tile. */
+.hb .tile .hb-mascot--tile {
+  width: min(var(--hb-avatar-tile), 100cqi);
+  height: min(var(--hb-avatar-tile), 100cqi);
+}
+.hb .tile__main {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--hb-gap-sm);
+  padding: var(--hb-gap) 0 var(--hb-gap-sm);
+}
+.hb .tile__mascot {
+  position: relative;
+  display: flex;
+}
+.hb .tile__star {
+  position: absolute;
+  right: calc(-1 * var(--hb-gap-xs));
+  bottom: calc(-1 * var(--hb-gap-xs));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--hb-badge);
+  height: var(--hb-badge);
+  box-sizing: border-box;
+  border: 2px solid var(--sidebar, var(--background));
+  border-radius: var(--hb-pill);
+  background: var(--warning);
+  color: var(--color-neutral-900);
+}
+.hb .tile__name {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--hb-gap-xs);
+  max-width: 100%;
+  padding: 0 var(--hb-gap-sm);
+  box-sizing: border-box;
+  font-size: var(--app-font-size-ui-sm);
+}
+.hb .tile__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The computer a mate is on, when it is another one: its chip under the name. */
+.hb .tile__host {
+  display: flex;
+  margin-top: -4px;
+}
+
+/* "My mates": one scroll. */
+.hb .sidebar__scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-bottom: var(--hb-gap);
+}
+.hb .conversations {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 0 var(--hb-gap-sm);
+}
+.hb .conversations__none {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--hb-gap-sm);
+  margin: 0;
+  padding: var(--hb-gap-sm) var(--hb-gap);
+  font-size: var(--app-font-size-ui-sm);
+  line-height: 1.45;
+  color: var(--muted-foreground);
+}
+
+/* The foot: New mate, and Stop all while something runs. */
+.hb .sidebar__foot {
+  display: flex;
+  align-items: center;
+  gap: var(--hb-gap-sm);
+  padding: var(--hb-gap) var(--hb-gap) var(--hb-gap);
+  border-top: var(--hb-hairline) solid var(--hb-border);
+  flex-shrink: 0;
+}
+
+/* "More unreads": floats over the sidebar's foot while an unread row is out of view below; it
+   enters with the app's popover motion (POPOVER_ENTER_MOTION_CLASS). */
+.hb .sidebar__more-unreads {
+  position: sticky;
+  bottom: var(--hb-gap);
+  z-index: 1;
+  display: inline-flex;
+  align-self: center;
+  align-items: center;
+  gap: var(--hb-gap-xs);
+  margin-top: calc(-1 * (var(--hb-gap) + 28px));
+  height: 28px;
+  padding: 0 var(--hb-gap) 0 var(--hb-gap-sm);
+  border: 0;
+  border-radius: var(--hb-pill);
+  background: var(--color-text-accent);
+  color: white;
+  font: inherit;
+  font-size: var(--app-font-size-ui-sm);
+  font-weight: var(--hb-weight-medium);
+  box-shadow: var(--hb-shadow-dialog);
+  cursor: pointer;
+}

@@ -156,6 +156,9 @@ describe("Synara gateway tool permission name", () => {
     // Bare `synara_*` catalog names carry the namespace inside the tool name.
     "synara_project_link_repository",
     "synara_e2e_review",
+    // Hub work tools: a coordinator's background check-in must not stop on them.
+    "mcp__synara__synara_hub_list_work",
+    "mcp__synara__synara_hub_update_progress",
   ])("recognizes a Synara gateway tool: %s", (providerName) => {
     expect(isSynaraGatewayToolName(providerName)).toBe(true);
   });
@@ -194,6 +197,24 @@ describe("Synara gateway tool permission name", () => {
     expect(
       isSynaraGatewayToolCall({ rawInput: { _toolName: "mcp__synara__synara_list_threads" } }),
     ).toBe(true);
+  });
+
+  it("accepts Devin's sparse permission rule only for exact catalog tools", () => {
+    expect(
+      isSynaraGatewayToolCall({
+        metadata: { "cognition.ai/permissionRule": "mcp__synara__synara_create_thread" },
+      }),
+    ).toBe(true);
+    expect(
+      isSynaraGatewayToolCall({
+        metadata: { "cognition.ai/permissionRule": "mcp__synara__not_a_gateway_tool" },
+      }),
+    ).toBe(false);
+    expect(
+      isSynaraGatewayToolCall({
+        metadata: { "cognition.ai/permissionRule": "Exec(python3)" },
+      }),
+    ).toBe(false);
   });
 
   it("never trusts a tool name that only appears in the display title", () => {

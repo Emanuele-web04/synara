@@ -102,6 +102,29 @@ describe("ServerSettingsService", () => {
     },
   );
 
+  it("persists the turn inactivity policy across restart", async () => {
+    const value = await runWithSettings(
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsService;
+        const config = yield* ServerConfig;
+        yield* service.start;
+        yield* service.updateSettings({ turnIdleTimeout: "off" });
+        return yield* Effect.gen(function* () {
+          const fresh = yield* ServerSettingsService;
+          yield* fresh.start;
+          return (yield* fresh.getSettingsView).turnIdleTimeout;
+        }).pipe(
+          Effect.provide(
+            ServerSettingsLive.pipe(
+              Layer.provide(Layer.merge(NodeServices.layer, Layer.succeed(ServerConfig, config))),
+            ),
+          ),
+        );
+      }),
+    );
+    expect(value).toBe("off");
+  });
+
   it("defaults provider priority on and persists an opt-out across restart", async () => {
     expect(Schema.decodeSync(ServerSettingsSchema)({}).lowerProviderProcessPriority).toBe(true);
     const settings = await runWithSettings(
