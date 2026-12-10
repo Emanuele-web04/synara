@@ -215,7 +215,9 @@ with `swe-2-high` by default. Adding `--model swe-2-1-medium` selected that live
 Both sessions reopened with their original model. The explicit-model session also
 reopened in a process without `--agent-type`, but ACP did not report the resumed
 agent type. Synara carries an explicitly selected local agent type through the resume
-cursor, including live model switches. These probes opened sessions without inference.
+cursor, including live model switches. Changing the default agent type of the same local
+provider instance leaves that cursor usable when its other launch options and credentials
+still match. These probes opened sessions without inference.
 
 ## Unverified rows — do not build on these without a probe
 

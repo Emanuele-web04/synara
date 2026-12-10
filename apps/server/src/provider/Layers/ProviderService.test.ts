@@ -2772,7 +2772,9 @@ routing.layer("ProviderServiceLive routing", (it) => {
       });
       assert.equal(routing.codex.stopSession.mock.calls.length, stops + 1);
       assert.isFalse(yield* routing.codex.hasSession(threadId));
-      assert.isEmpty(yield* routing.codex.listSessions());
+      assert.isFalse(
+        (yield* routing.codex.listSessions()).some((session) => session.threadId === threadId),
+      );
       assert.equal(Option.getOrThrow(yield* directory.getBinding(threadId)).status, "stopped");
       yield* provider.stopSession({ threadId });
     }),
@@ -6368,16 +6370,16 @@ routing.layer("ProviderServiceLive routing", (it) => {
 
   it.effect.each([false, true])(
     "renews or replaces A before admitting B, after background tasks finish (reuse=%s)",
-    (reuse) =>
-      Effect.gen(function* () {
+    (reuse) => {
+      const codex = makeFakeCodexAdapter();
+      const { layer } = makeSingleAdapterServiceLayers([codex.adapter]);
+      return Effect.gen(function* () {
         const provider = yield* ProviderService;
         const directory = yield* ProviderSessionDirectory;
         const threadId = asThreadId("thread-terminal-gateway-credential-rotation");
         const turnA = asTurnId(`turn-${threadId}`);
-        routing.codex.renewAgentGatewayCredential.mockImplementationOnce(() =>
-          Effect.succeed(reuse),
-        );
-        const renewalsBefore = routing.codex.renewAgentGatewayCredential.mock.calls.length;
+        codex.renewAgentGatewayCredential.mockImplementationOnce(() => Effect.succeed(reuse));
+        const renewalsBefore = codex.renewAgentGatewayCredential.mock.calls.length;
 
         yield* provider.startSession(threadId, {
           provider: "codex",
@@ -6388,9 +6390,9 @@ routing.layer("ProviderServiceLive routing", (it) => {
         const initialBinding = Option.getOrUndefined(yield* directory.getBinding(threadId));
         const lifecycleGeneration = initialBinding?.lifecycleGeneration;
         assert.equal(typeof lifecycleGeneration, "string");
-        yield* routing.codex.waitForRuntimeSubscribers();
+        yield* codex.waitForRuntimeSubscribers();
         yield* provider.sendTurn({ threadId, input: "turn A", attachments: [] });
-        routing.codex.emit({
+        codex.emit({
           type: "task.started",
           eventId: asEventId("terminal-rotation-background-started"),
           provider: "codex",
@@ -6407,7 +6409,7 @@ routing.layer("ProviderServiceLive routing", (it) => {
             "background task ownership before terminal rotation",
           );
         }
-        routing.codex.emit({
+        codex.emit({
           type: "turn.completed",
           eventId: asEventId("terminal-rotation-turn-a-completed"),
           provider: "codex",
@@ -6439,19 +6441,19 @@ routing.layer("ProviderServiceLive routing", (it) => {
           "terminal credential retirement persistence",
         );
 
-        const startsBeforeB = routing.codex.startSession.mock.calls.length;
-        const stopsBeforeB = routing.codex.stopSession.mock.calls.length;
-        const sendsBeforeB = routing.codex.sendTurn.mock.calls.length;
+        const startsBeforeB = codex.startSession.mock.calls.length;
+        const stopsBeforeB = codex.stopSession.mock.calls.length;
+        const sendsBeforeB = codex.sendTurn.mock.calls.length;
         const turnB = yield* provider
           .sendTurn({ threadId, input: "turn B", attachments: [] })
           .pipe(Effect.forkChild);
         yield* sleep(25);
-        assert.equal(routing.codex.stopSession.mock.calls.length, stopsBeforeB);
-        assert.equal(routing.codex.startSession.mock.calls.length, startsBeforeB);
-        assert.equal(routing.codex.sendTurn.mock.calls.length, sendsBeforeB);
-        assert.equal(routing.codex.renewAgentGatewayCredential.mock.calls.length, renewalsBefore);
+        assert.equal(codex.stopSession.mock.calls.length, stopsBeforeB);
+        assert.equal(codex.startSession.mock.calls.length, startsBeforeB);
+        assert.equal(codex.sendTurn.mock.calls.length, sendsBeforeB);
+        assert.equal(codex.renewAgentGatewayCredential.mock.calls.length, renewalsBefore);
 
-        routing.codex.emit({
+        codex.emit({
           type: "task.updated",
           eventId: asEventId("terminal-rotation-background-completed"),
           provider: "codex",
@@ -6462,9 +6464,9 @@ routing.layer("ProviderServiceLive routing", (it) => {
         });
         yield* Fiber.join(turnB);
 
-        assert.equal(routing.codex.stopSession.mock.calls.length, stopsBeforeB + (reuse ? 0 : 1));
-        assert.equal(routing.codex.startSession.mock.calls.length, startsBeforeB + (reuse ? 0 : 1));
-        assert.equal(routing.codex.sendTurn.mock.calls.length, sendsBeforeB + 1);
+        assert.equal(codex.stopSession.mock.calls.length, stopsBeforeB + (reuse ? 0 : 1));
+        assert.equal(codex.startSession.mock.calls.length, startsBeforeB + (reuse ? 0 : 1));
+        assert.equal(codex.sendTurn.mock.calls.length, sendsBeforeB + 1);
         const recoveredBinding = Option.getOrUndefined(yield* directory.getBinding(threadId));
         if (reuse) assert.equal(recoveredBinding?.lifecycleGeneration, lifecycleGeneration);
         assert.equal(
@@ -6474,7 +6476,8 @@ routing.layer("ProviderServiceLive routing", (it) => {
         );
 
         yield* provider.stopSession({ threadId });
-      }).pipe(Effect.timeout("2 seconds")),
+      }).pipe(Effect.timeout("2 seconds"), Effect.provide(layer));
+    },
   );
 
   it.effect.each([false, true])(
@@ -6538,7 +6541,7 @@ routing.layer("ProviderServiceLive routing", (it) => {
       Effect.gen(function* () {
         const provider = yield* ProviderService;
         const directory = yield* ProviderSessionDirectory;
-        const threadId = asThreadId("thread-proactive-terminal-gateway-rotation");
+        const threadId = asThreadId(`thread-proactive-terminal-gateway-rotation-${terminalState}`);
         const turnA = asTurnId(`turn-${threadId}`);
 
         yield* provider.startSession(threadId, {
@@ -6557,7 +6560,7 @@ routing.layer("ProviderServiceLive routing", (it) => {
         const stopsBeforeRotation = routing.codex.stopSession.mock.calls.length;
         routing.codex.emit({
           type: `turn.${terminalState}`,
-          eventId: asEventId("proactive-terminal-rotation-turn-a-completed"),
+          eventId: asEventId(`proactive-terminal-rotation-turn-a-${terminalState}`),
           provider: "codex",
           createdAt: "2026-07-23T13:00:01.000Z",
           threadId,
@@ -7216,6 +7219,94 @@ routing.layer("ProviderServiceLive routing", (it) => {
       const rollbackCall = routing.codex.rollbackThread.mock.calls[0];
       assert.equal(rollbackCall?.[1], 1);
       fs.rmSync(fixture.root, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect.each([
+    { name: "reopens", agentType: "review", reopen: true, resumes: true },
+    { name: "recovers", agentType: "review", resumes: true },
+    { name: "rejects a legacy cursor for", resumes: false },
+    { name: "rejects an invalid agent type for", agentType: "unknown", resumes: false },
+    {
+      name: "rejects an executable change for",
+      agentType: "review",
+      binaryPath: "devin-next",
+      resumes: false,
+    },
+    {
+      name: "rejects a credential change for",
+      agentType: "review",
+      apiKey: "fixture-key-2",
+      resumes: false,
+    },
+    { name: "rejects switching to Cloud for", agentType: "review", cloud: true, resumes: false },
+  ])("$name a stopped local Devin session after the instance agent type changes", (scenario) =>
+    Effect.gen(function* () {
+      const providerInstanceId = asProviderInstanceId("devin_review_defaults");
+      const threadId = asThreadId("thread-devin-review-defaults");
+      const settingsLayer = ServerSettingsService.layerTest();
+      const devin = makeFakeCodexAdapter("devin");
+      const { layer } = makeSingleAdapterServiceLayers([devin.adapter], { settingsLayer });
+      const resumeCursor = {
+        schemaVersion: 1,
+        sessionId: "native-review-session",
+        ...(scenario.agentType === undefined ? {} : { agentType: scenario.agentType }),
+      };
+      const launchSettings = (
+        agentType: "review" | "codemap" | "default",
+        apiKey: string,
+        binaryPath?: string,
+        execution: "local" | "cloud" = "local",
+      ) => ({
+        providerInstances: {
+          [providerInstanceId]: {
+            driver: "devin" as const,
+            enabled: true,
+            environment: [{ name: "DEVIN_API_KEY", value: apiKey, sensitive: true }],
+            config: {
+              execution,
+              agentType,
+              ...(binaryPath ? { binaryPath } : {}),
+            },
+          },
+        },
+      });
+      yield* Effect.gen(function* () {
+        const provider = yield* ProviderService;
+        const settings = yield* ServerSettingsService;
+        const input = {
+          threadId,
+          provider: "devin" as const,
+          providerInstanceId,
+          runtimeMode: "full-access" as const,
+        };
+        yield* settings.updateSettings(launchSettings("review", "fixture-key-1"));
+        yield* provider.startSession(threadId, { ...input, resumeCursor });
+        yield* provider.stopRuntimeSession!({ threadId });
+        devin.startSession.mockClear();
+
+        yield* settings.updateSettings(
+          launchSettings(
+            scenario.cloud ? "default" : "codemap",
+            scenario.apiKey ?? "fixture-key-1",
+            scenario.binaryPath,
+            scenario.cloud ? "cloud" : "local",
+          ),
+        );
+        const result = scenario.reopen
+          ? yield* Effect.result(provider.startSession(threadId, input))
+          : yield* Effect.result(
+              provider.sendTurn({ threadId, input: "recover", attachments: [] }),
+            );
+        if (scenario.resumes) {
+          assert.equal(result._tag, "Success");
+          assert.equal(devin.startSession.mock.calls.length, 1);
+          assert.deepEqual(devin.startSession.mock.calls[0]?.[0].resumeCursor, resumeCursor);
+        } else {
+          assert.equal(result._tag, "Failure");
+          assert.equal(devin.startSession.mock.calls.length, 0);
+        }
+      }).pipe(Effect.provide(Layer.merge(layer, settingsLayer)));
     }),
   );
 
@@ -8343,6 +8434,9 @@ routing.layer("ProviderServiceLive routing", (it) => {
         threadId: asThreadId("thread-runtime-state-error"),
         runtimeMode: "full-access",
       });
+      yield* Effect.addFinalizer(() =>
+        provider.stopSession({ threadId: session.threadId }).pipe(Effect.orDie),
+      );
 
       routing.codex.emit({
         type: "thread.state.changed",

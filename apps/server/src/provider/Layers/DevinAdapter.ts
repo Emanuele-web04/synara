@@ -13,7 +13,7 @@ import { isVerbatimDevinNativeCommandPrompt } from "../nativeSlashCommand.ts";
 import {
   ApprovalRequestId,
   type ChatAttachment,
-  DevinAgentType,
+  type DevinAgentType,
   type DevinModelOptions,
   EventId,
   MODEL_OPTIONS_BY_PROVIDER,
@@ -68,7 +68,6 @@ import {
   Option,
   PubSub,
   Random,
-  Schema,
   Semaphore,
   Scope,
   Stream,
@@ -179,6 +178,11 @@ import {
   makeCachedDevinSkillDiscovery,
   type DevinAcpRuntimeSettings,
 } from "../acp/DevinAcpSupport.ts";
+import {
+  DEVIN_RESUME_VERSION,
+  isDevinAgentType,
+  parseDevinResumeCursor,
+} from "../devinResumeCursor.ts";
 import { readDevinPlanFile, readDevinPlanFilePathFromSessionMeta } from "../acp/DevinPlanFiles.ts";
 import { extractProposedPlanMarkdown } from "../planMode.ts";
 import { isAcpStartupTimeoutError, type AcpSessionRuntimeShape } from "../acp/AcpSessionRuntime.ts";
@@ -213,7 +217,6 @@ export const takeDevinSynaraHarnessPolicyTextPart = (
   };
 };
 
-const DEVIN_RESUME_VERSION = 1 as const;
 const DEVIN_IDLE_CONTEXT_PROBE_DELAY_MS = 150;
 const DEVIN_IDLE_CONTEXT_PROBE_TIMEOUT_MS = 2_000;
 
@@ -851,8 +854,6 @@ function asDevinSubagentToolCallState(
   };
 }
 
-const isDevinAgentType = Schema.is(DevinAgentType);
-
 function readDevinProviderStartOptions(providerOptions: unknown):
   | {
       readonly binaryPath?: string;
@@ -909,32 +910,6 @@ function readDevinProviderStartOptions(providerOptions: unknown):
     verbosity === "verbose"
       ? { verbosity }
       : {}),
-  };
-}
-
-function parseDevinResume(
-  resumeCursor: unknown,
-):
-  | { readonly sessionId: string; readonly model?: string; readonly agentType?: DevinAgentType }
-  | undefined {
-  if (!isRecord(resumeCursor)) {
-    return undefined;
-  }
-  const schemaVersion = resumeCursor.schemaVersion;
-  const sessionId = resumeCursor.sessionId;
-  if (
-    schemaVersion !== DEVIN_RESUME_VERSION ||
-    typeof sessionId !== "string" ||
-    !sessionId.trim()
-  ) {
-    return undefined;
-  }
-  const model = typeof resumeCursor.model === "string" ? resumeCursor.model.trim() : "";
-  const agentType = resumeCursor.agentType;
-  return {
-    sessionId: sessionId.trim(),
-    ...(model ? { model } : {}),
-    ...(isDevinAgentType(agentType) ? { agentType } : {}),
   };
 }
 
@@ -3136,6 +3111,7 @@ export function makeDevinAdapter(
             Object.keys(configuredEnvironment).length > 0 ? configuredEnvironment : undefined,
           );
 
+          const resume = parseDevinResumeCursor(input.resumeCursor);
           const existing = sessions.get(input.threadId);
           // Recheck under the lock: a user turn may start while recovery waits.
           if (
@@ -3148,8 +3124,7 @@ export function makeDevinAdapter(
             return yield* Effect.interrupt;
           }
           const preserveTasksForResume =
-            existing !== undefined &&
-            parseDevinResume(input.resumeCursor)?.sessionId === existing.acpSessionId;
+            existing !== undefined && resume?.sessionId === existing.acpSessionId;
           if (existing && !existing.stopped) {
             yield* stopSessionInternal(existing, preserveTasksForResume);
           }
@@ -3176,7 +3151,6 @@ export function makeDevinAdapter(
           );
 
           let ctx!: DevinSessionContext;
-          const resume = parseDevinResume(input.resumeCursor);
           const resumeSessionId = resume?.sessionId;
           const acpNativeLoggers = makeAcpNativeLoggers({
             nativeEventLogger,
