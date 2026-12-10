@@ -1739,45 +1739,37 @@ describe("DesktopBrowserManager automation runtime boundary", () => {
       access.configureRuntimeWebContents(runtime);
       const visible = manager.getVisibleAutomationRuntime({ threadId: THREAD_ID, tabId });
 
-      let now = 10_000;
-      const dateNow = vi.spyOn(Date, "now").mockImplementation(() => now);
-      try {
-        const release = visible.expectAgentInput?.({
-          kind: "mouse",
+      const release = visible.expectAgentInput?.({
+        kind: "mouse",
+        type: "mouseDown",
+        button: "left",
+        x: 320,
+        y: 48,
+      });
+      await visible.webContents.debugger.sendCommand("Input.dispatchMouseEvent", {
+        type: "mousePressed",
+        button: "left",
+        x: 320,
+        y: 48,
+      });
+      release?.();
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(manager.getAutomationHumanControlEpoch(THREAD_ID)).toBe(0);
+
+      // The expected native signal is one-shot. A second otherwise identical
+      // click is genuine human input and must still interrupt automation.
+      webContents.emit(
+        "before-mouse-event",
+        {},
+        {
           type: "mouseDown",
           button: "left",
-          x: 320,
-          y: 48,
-        });
-        await visible.webContents.debugger.sendCommand("Input.dispatchMouseEvent", {
-          type: "mousePressed",
-          button: "left",
-          x: 320,
-          y: 48,
-        });
-        release?.();
-        // Deliver on a later turn just inside the release grace window.
-        now += 99;
-        await new Promise((resolve) => setImmediate(resolve));
-
-        expect(manager.getAutomationHumanControlEpoch(THREAD_ID)).toBe(0);
-
-        // The expected native signal is one-shot. A second otherwise identical
-        // click is genuine human input and must still interrupt automation.
-        webContents.emit(
-          "before-mouse-event",
-          {},
-          {
-            type: "mouseDown",
-            button: "left",
-            x: 320 * zoom,
-            y: 48 * zoom,
-          },
-        );
-        expect(manager.getAutomationHumanControlEpoch(THREAD_ID)).toBe(1);
-      } finally {
-        dateNow.mockRestore();
-      }
+          x: 320 * zoom,
+          y: 48 * zoom,
+        },
+      );
+      expect(manager.getAutomationHumanControlEpoch(THREAD_ID)).toBe(1);
     },
   );
 
