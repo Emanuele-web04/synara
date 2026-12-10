@@ -106,6 +106,10 @@ to a disposable directory. Both advertised `session/load`. The Cloud probe made
 only those two requests. Creation, prompt delivery, resume, and teardown of a
 running Cloud session remain unverified.
 
+Slash-command discovery reuses an active session's catalog only when the thread,
+profile, directory, launcher, environment, and local or Cloud target match. A
+cache miss without a matching catalog uses the local in-process discovery probe.
+
 ## Configuration and modes
 
 | Capability                    | Version    | Support observed                                                                                  | Evidence | Consequence for Synara                                                    |

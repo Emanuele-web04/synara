@@ -5974,6 +5974,7 @@ export function makeDevinAdapter(
           !ctx.stopped &&
           ctx.sessionConfigReady === undefined &&
           ctx.resumeReplayReady === undefined &&
+          ctx.execution === (input.execution ?? "local") &&
           (ctx.session.providerInstanceId ?? PROVIDER) === (input.instanceId ?? PROVIDER) &&
           ctx.session.cwd === input.cwd
         ) {

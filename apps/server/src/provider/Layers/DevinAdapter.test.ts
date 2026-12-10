@@ -3567,53 +3567,78 @@ describe("Devin sandbox and discovery settings forwarding", () => {
     );
   });
 
-  it("uses live Devin commands only for the matching thread and account", async () => {
-    let starts = 0;
-    const layer = makeDevinAdapterLive(
-      {},
-      {
-        makeAcpRuntime: () =>
-          Effect.sync(() => {
-            starts++;
-            return {
-              ...makeLifecycleAcpRuntime(),
-              getAvailableCommands: Effect.succeed([
-                { name: starts === 1 ? "recap" : "share", description: "Native command" },
-              ]),
-            };
-          }),
-      },
-    ).pipe(
-      Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "devin-live-commands-" })),
-      Layer.provideMerge(NodeServices.layer),
-    );
-    await Effect.runPromise(
-      Effect.gen(function* () {
-        const adapter = yield* DevinAdapter;
-        const threadId = ThreadId.makeUnsafe("devin-live-commands");
-        const instanceId = ProviderInstanceId.makeUnsafe("devin-work");
-        const cwd = process.cwd();
-        yield* adapter.startSession({
-          provider: "devin",
-          threadId,
-          cwd,
-          providerInstanceId: instanceId,
-          runtimeMode: "full-access",
-        });
-        const commands = yield* adapter.listCommands!({
-          provider: "devin",
-          cwd,
-          threadId,
-          instanceId,
-        });
-        expect(commands.commands.map((command) => command.name)).toEqual(["recap"]);
-        expect(starts).toBe(1);
-        const differentAccount = yield* adapter.listCommands!({ provider: "devin", cwd, threadId });
-        expect(differentAccount.commands.map((command) => command.name)).toEqual(["share"]);
-        expect(starts).toBe(2);
-      }).pipe(Effect.scoped, Effect.provide(layer)),
-    );
-  });
+  it.each([
+    { execution: undefined, otherExecution: "cloud" as const },
+    { execution: "cloud" as const, otherExecution: undefined },
+  ])(
+    "uses live Devin commands only for the matching account and execution ($execution)",
+    async ({ execution, otherExecution }) => {
+      let starts = 0;
+      const executions: Array<DevinAcpRuntimeInput["devinSettings"]> = [];
+      const layer = makeDevinAdapterLive(
+        {},
+        {
+          makeAcpRuntime: ({ devinSettings }) =>
+            Effect.sync(() => {
+              executions.push(devinSettings);
+              starts++;
+              return {
+                ...makeLifecycleAcpRuntime(),
+                getAvailableCommands: Effect.succeed([
+                  { name: starts === 1 ? "recap" : "share", description: "Native command" },
+                ]),
+              };
+            }),
+        },
+      ).pipe(
+        Layer.provideMerge(
+          ServerConfig.layerTest(process.cwd(), { prefix: "devin-live-commands-" }),
+        ),
+        Layer.provideMerge(NodeServices.layer),
+      );
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const adapter = yield* DevinAdapter;
+          const threadId = ThreadId.makeUnsafe("devin-live-commands");
+          const instanceId = ProviderInstanceId.makeUnsafe("devin-work");
+          const cwd = process.cwd();
+          yield* adapter.startSession({
+            provider: "devin",
+            threadId,
+            cwd,
+            providerInstanceId: instanceId,
+            runtimeMode: "full-access",
+            ...(execution === undefined ? {} : { providerOptions: { devin: { execution } } }),
+          });
+          const request = { provider: "devin" as const, cwd, threadId, instanceId };
+          const commands = yield* adapter.listCommands!({
+            ...request,
+            ...(execution === undefined ? {} : { execution }),
+          });
+          expect(commands.commands.map((command) => command.name)).toEqual(["recap"]);
+          expect(starts).toBe(1);
+          const otherTarget = {
+            ...request,
+            ...(otherExecution === undefined ? {} : { execution: otherExecution }),
+          };
+          const differentExecution = yield* adapter.listCommands!(otherTarget);
+          expect(differentExecution.commands.map((command) => command.name)).toEqual(["share"]);
+          expect(starts).toBe(2);
+          expect(executions[1]?.execution).toBeUndefined();
+          const repeated = yield* adapter.listCommands!(otherTarget);
+          expect(repeated).toMatchObject({ commands: [{ name: "share" }], cached: true });
+          expect(starts).toBe(2);
+          const differentAccount = yield* adapter.listCommands!({
+            provider: "devin",
+            cwd,
+            threadId,
+          });
+          expect(differentAccount.commands.map((command) => command.name)).toEqual(["share"]);
+          expect(starts).toBe(3);
+        }).pipe(Effect.scoped, Effect.provide(layer)),
+      );
+    },
+  );
 
   it("keeps command catalogs separate for environment values with the same legacy hash", async () => {
     const firstScope = "fixture-1pklqcv";
