@@ -13,6 +13,7 @@ import type {
   AgentSessionEvent,
   CreateAgentSessionRuntimeFactory,
   ExtensionUIContext,
+  InlineExtension,
   ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import type { AgentToolResult, ThinkingLevel } from "@earendil-works/pi-agent-core";
@@ -213,6 +214,39 @@ type PiAgentRuntime = Awaited<ReturnType<PiCodingAgentModule["createAgentSession
 type PiShellConfig = Omit<ReturnType<PiCodingAgentModule["getShellConfig"]>, "commandTransport"> & {
   readonly commandTransport?: "argv" | "stdin" | "env";
 };
+
+/**
+ * The Pi CLI supplies these as built-in extensions. SDK hosts must supply them
+ * explicitly; wrapping them as built-ins preserves `noExtensions` and
+ * `-builtin:<name>` disabling instead of making them unconditional inline extensions.
+ */
+export function makePiBuiltInExtensionFactories(
+  sdk: Pick<
+    PiCodingAgentModule,
+    "createCodemodeExtension" | "createToolSearchExtension" | "createMcpExtension"
+  >,
+): InlineExtension[] {
+  return [
+    {
+      name: "codemode",
+      factory: sdk.createCodemodeExtension(),
+      replaceable: true,
+      builtin: true,
+    },
+    {
+      name: "tool-search",
+      factory: sdk.createToolSearchExtension(),
+      replaceable: true,
+      builtin: true,
+    },
+    {
+      name: "mcp",
+      factory: sdk.createMcpExtension(),
+      replaceable: true,
+      builtin: true,
+    },
+  ];
+}
 
 interface PiActiveProcess {
   readonly child: ChildProcess;
@@ -3277,7 +3311,10 @@ const makePiAdapter = (options?: PiAdapterLiveOptions) =>
           cwd,
           agentDir,
           modelRuntime,
-          ...(input.noExtensions ? { resourceLoaderOptions: { noExtensions: true } } : {}),
+          resourceLoaderOptions: {
+            extensionFactories: makePiBuiltInExtensionFactories(input.sdk),
+            ...(input.noExtensions ? { noExtensions: true } : {}),
+          },
         });
         const registry = modelRegistryFacade(services.modelRuntime, input.sdk);
         const requested = parseModelReference(input.modelId);

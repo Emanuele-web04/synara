@@ -7,10 +7,6 @@ import { fileURLToPath } from "node:url";
 
 import { UI_LOCALES } from "@synara/contracts/uiLocale";
 import {
-  SYNARA_BETA_WINDOWS_INSTALLER_GUID,
-  SYNARA_STABLE_WINDOWS_INSTALLER_GUID,
-} from "@synara/shared/betaChannel";
-import {
   synaraDesktopIdentity,
   type SynaraPackagedDesktopFlavor,
 } from "@synara/shared/desktopIdentity";
@@ -43,15 +39,18 @@ export const MAC_WINDOW_MATERIAL_ADDON_BUNDLE_PATH =
   "Contents/Frameworks/synara-window-material.node";
 export const MAC_DEVICE_HELPER_STAGE_PATH = "apps/server/dist/device-helper";
 export const MAC_DEVICE_HELPER_RESOURCE_PATH = "Resources/device-helper";
-export const WINDOWS_INSTALLER_GUID = SYNARA_STABLE_WINDOWS_INSTALLER_GUID;
-// Remote must install alongside Stable and Beta without owning their uninstaller.
+// electron-builder NSIS `guid` for Stable. The uninstall registry key is the raw
+// GUID (no braces — see app-builder-lib NsisTarget / multiUser.nsh).
+export const WINDOWS_INSTALLER_GUID = "368107a8-afe6-5db5-ab3b-d4f331684868";
+// Remote must install alongside Stable without owning its uninstaller. The
+// retired Synara Beta registered a8e63b48-d4f3-4db5-9e12-368107afe65d, which
+// stays reserved so no flavor takes over an installed Beta's uninstaller.
 const REMOTE_WINDOWS_INSTALLER_GUID = "7639a24e-c753-4f4c-b4e3-37b259bdc793";
 // Asset catalog name and deployment target of the compiled Icon Composer icon,
 // shared with the dependency-free release catalog fingerprint.
 export { MAC_ICON_ASSET_NAME, MAC_ICON_COMPOSER_DEPLOYMENT_TARGET };
 export const MAC_ICON_ASSETS_CAR_STAGE_PATH = "apps/desktop/resources/Assets.car";
 export const MAC_ICON_ASSETS_CAR_BUNDLE_PATH = "Resources/Assets.car";
-export { SYNARA_BETA_WINDOWS_INSTALLER_GUID };
 const MAC_DMG_ICON_PATH = "icon.icns";
 // electron-builder signs every file it classifies as binary, one `codesign`
 // call at a time, each with its own request to Apple's timestamp server. The
@@ -282,12 +281,7 @@ export function createDesktopPlatformBuildConfig(
     // Keep the Windows product registration stable while the public app ID changes.
     // This lets NSIS updates replace the existing installation and own its uninstaller.
     nsis: {
-      guid:
-        input.flavor === "remote"
-          ? REMOTE_WINDOWS_INSTALLER_GUID
-          : input.flavor === "beta"
-            ? SYNARA_BETA_WINDOWS_INSTALLER_GUID
-            : WINDOWS_INSTALLER_GUID,
+      guid: input.flavor === "remote" ? REMOTE_WINDOWS_INSTALLER_GUID : WINDOWS_INSTALLER_GUID,
     },
     win: {
       target: [input.target],

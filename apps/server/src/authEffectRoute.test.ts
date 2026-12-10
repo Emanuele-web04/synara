@@ -437,8 +437,8 @@ describe("authEffectRouteLayer", () => {
 
 describe("binaryUploadEffectRouteLayer", () => {
   it.each([
-    { origin: "synara-beta://app", authorized: true, status: 500 },
-    { origin: "synara-beta://app", authorized: false, status: 401 },
+    { origin: "synara-remote://app", authorized: true, status: 500 },
+    { origin: "synara-remote://app", authorized: false, status: 401 },
     { origin: "https://untrusted.example.test", authorized: true, status: 403 },
   ])(
     "preserves trusted CORS on failed uploads: $origin / $status",

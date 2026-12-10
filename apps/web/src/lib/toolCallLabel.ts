@@ -463,6 +463,36 @@ const SYNARA_MCP_TOOL_PRESENTATIONS = {
     completed: "Synara stopped an automation",
     failed: "Synara couldn't stop an automation",
   },
+  synara_mates_list: {
+    running: "Synara is checking your mates",
+    completed: "Synara checked your mates",
+    failed: "Synara couldn't check your mates",
+  },
+  synara_mate_delegate: {
+    running: "Synara is handing this off to a mate",
+    completed: "Synara handed this off to a mate",
+    failed: "Synara couldn't hand this off to a mate",
+  },
+  synara_mate_delegations: {
+    running: "Synara is checking hand-offs",
+    completed: "Synara checked hand-offs",
+    failed: "Synara couldn't check hand-offs",
+  },
+  synara_mate_propose: {
+    running: "Synara is proposing a mate",
+    completed: "Synara proposed a mate",
+    failed: "Synara couldn't propose a mate",
+  },
+  synara_mate_suggest: {
+    running: "Synara is suggesting mates",
+    completed: "Synara suggested mates",
+    failed: "Synara couldn't suggest mates",
+  },
+  synara_mate_add_project: {
+    running: "Synara is adding a project",
+    completed: "Synara added a project",
+    failed: "Synara couldn't add a project",
+  },
   ...SYNARA_BROWSER_TOOL_PRESENTATIONS,
   ...SYNARA_COMPUTER_TOOL_PRESENTATIONS,
 } as const satisfies Record<string, SynaraMcpToolSourcePresentation>;
@@ -942,6 +972,42 @@ const SYNARA_MCP_TOOL_PRESENTATION_KEYS = {
     completed: "chat:synaraStoppedAnAutomation",
     failed: "chat:synaraCouldnTStopAnAutomation",
     cancelled: "common:synaraStoppedStoppingAnAutomation",
+  },
+  synara_mates_list: {
+    running: "chat:synaraIsCheckingYourMates",
+    completed: "chat:synaraCheckedYourMates",
+    failed: "chat:synaraCouldnTCheckYourMates",
+    cancelled: "common:synaraStoppedCheckingYourMates",
+  },
+  synara_mate_delegate: {
+    running: "chat:synaraIsHandingThisOffToABot",
+    completed: "chat:synaraHandedThisOffToABot",
+    failed: "chat:synaraCouldnTHandThisOffToABot",
+    cancelled: "common:synaraStoppedHandingThisOffToABot",
+  },
+  synara_mate_delegations: {
+    running: "chat:synaraIsCheckingHandOffs",
+    completed: "chat:synaraCheckedHandOffs",
+    failed: "chat:synaraCouldnTCheckHandOffs",
+    cancelled: "common:synaraStoppedCheckingHandOffs",
+  },
+  synara_mate_propose: {
+    running: "chat:synaraIsProposingABot",
+    completed: "chat:synaraProposedABot",
+    failed: "chat:synaraCouldnTProposeABot",
+    cancelled: "common:synaraStoppedProposingABot",
+  },
+  synara_mate_suggest: {
+    running: "chat:synaraIsSuggestingMates",
+    completed: "chat:synaraSuggestedMates",
+    failed: "chat:synaraCouldnTSuggestMates",
+    cancelled: "common:synaraStoppedSuggestingMates",
+  },
+  synara_mate_add_project: {
+    running: "chat:synaraIsAddingAProject",
+    completed: "chat:synaraAddedAProject",
+    failed: "chat:synaraCouldnTAddAProject",
+    cancelled: "common:synaraStoppedAddingAProject",
   },
   synara_browser_status: {
     running: "common:checkBrowserStatus",

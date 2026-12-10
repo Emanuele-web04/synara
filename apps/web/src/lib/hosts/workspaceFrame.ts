@@ -1,5 +1,7 @@
 import type { WorkspaceAutomationDraft } from "./automationWorkspace";
 import type {
+  Mate,
+  ChatRecap,
   DesktopCustomTitleBarState,
   DesktopWindowTranslucency,
   ExecutionEnvironmentDescriptor,
@@ -45,15 +47,47 @@ export interface WorkspaceSummary {
     readonly detail: string;
     readonly unread: boolean;
   }[];
+  /** SynMate's mates on this computer (Beta); absent where SynMate is off or not loaded yet. */
+  readonly mates?: readonly WorkspaceMateSummary[];
+  /** Inbox chat recaps on this computer (Beta); absent where they are off or not loaded yet. */
+  readonly chatRecaps?: WorkspaceChatRecapsSummary;
   readonly path: string;
   readonly activeProjectId?: string;
   readonly state: WsTransportState;
   readonly remoteThreadHandoff?: boolean;
 }
 
+/** A mate as another computer's Mates sidebar lists it: who it is and where it stands. */
+export interface WorkspaceMateSummary extends Pick<
+  Mate,
+  "id" | "kind" | "name" | "role" | "mascot" | "pinned" | "threadId" | "status"
+> {
+  readonly unread: boolean;
+  /** Its last words, one line; null when this computer has not loaded its chat. */
+  readonly preview: string | null;
+}
+
+/** This computer's newest chat recaps, as another computer's Inbox chat shows them. */
+export interface WorkspaceChatRecapsSummary {
+  readonly recaps: readonly ChatRecap[];
+  readonly unreadCount: number;
+}
+
+export interface WorkspaceChatRecapActions {
+  /** Each rejects when the computer is gone. */
+  markRead(threadIds: readonly ThreadId[]): Promise<void>;
+  markAllRead(): Promise<void>;
+  /** Sends the user's reply into a chat on this computer (replyToChat). */
+  reply(threadId: ThreadId, text: string): Promise<void>;
+}
+
 export interface WorkspaceNavigation {
   readonly sidebar?: WorkspaceSidebarActions;
   readonly handoffDestination?: HandoffDestinationDiscovery;
+  /** Inbox chat-recap actions on this computer (Beta); absent where they are off. */
+  readonly chatRecaps?: WorkspaceChatRecapActions;
+  /** SynMate's mate actions on this computer (Beta); absent where SynMate is off. */
+  readonly mates?: WorkspaceMateActions;
   prepareAutomation?(draft?: WorkspaceAutomationDraft): string;
   navigate(path: string): void;
   newChat(projectId?: string): Promise<string>;
@@ -105,6 +139,25 @@ export interface WorkspaceSidebarActions {
   renameProject(projectId: ProjectId, name: string): Promise<void> | void;
   setProjectPinned(projectId: ProjectId, isPinned: boolean): Promise<void>;
   removeEmptyProject?(projectId: ProjectId): Promise<void>;
+}
+
+/** A toast a mate action on another computer asks the controlling window to show. */
+export interface WorkspaceMateNotice {
+  readonly type: "success" | "error";
+  readonly title: string;
+  readonly description?: string;
+}
+
+/** A mate's menu actions, run by the computer the mate is on. Edit and Remove show their sheet
+ * and confirmation on that computer's Mates page: open it there first. */
+export interface WorkspaceMateActions {
+  /** Each resolves with what to tell the user (shown by the asking window, not this hidden
+   * frame); a computer that is gone or a mate that is no longer there rejects. */
+  setPinned(mateId: string, pinned: boolean): Promise<readonly WorkspaceMateNotice[]>;
+  setUnread(mateId: string, unread: boolean): Promise<readonly WorkspaceMateNotice[]>;
+  stop(mateId: string): Promise<readonly WorkspaceMateNotice[]>;
+  edit(mateId: string): void;
+  remove(mateId: string): void;
 }
 
 /** The controlling sidebar resolves the chord with the focused frame's terminal scope. */

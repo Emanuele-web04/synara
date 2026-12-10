@@ -17,7 +17,7 @@ export function RemoteAnnouncementDialog() {
   const { t } = useTranslation();
   const [seen, setSeen] = useLocalStorage(STORAGE_KEY, EMPTY, SeenSchema);
   const flavor = desktopFlavorFromProtocol(window.location.protocol, import.meta.env.DEV);
-  const enabled = flavor === "production" || flavor === "beta" || flavor === "remote";
+  const enabled = flavor === "production" || flavor === "remote";
   const feed = useQuery({
     queryKey: ["remote-announcement-feed"],
     queryFn: ({ signal }) => fetchRemoteAnnouncementFeed(signal),
@@ -38,7 +38,6 @@ export function RemoteAnnouncementDialog() {
   return (
     <AnnouncementSheet
       open
-      order="last"
       hero={<TriangleAlertIcon className="size-12 text-foreground" aria-hidden="true" />}
       title={notice.title}
       description={notice.message}
