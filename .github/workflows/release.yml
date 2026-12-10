@@ -536,6 +536,7 @@ jobs:
       source_tag: ${{ needs.preflight.outputs.source_tag }}
       lockfile_sha256: ${{ needs.preflight.outputs.lockfile_sha256 }}
       allow_unsigned_windows_publication: ${{ vars.SYNARA_ALLOW_UNSIGNED_WINDOWS_RELEASE == needs.preflight.outputs.version }}
+      build_ssh_runtime: ${{ needs.preflight.outputs.build_server == 'true' && matrix.platform == 'mac' }}
     secrets: inherit
 
   build:
@@ -657,6 +658,9 @@ jobs:
           path: release-server/*.tar.gz
           if-no-files-found: error
 
+  # The macOS runtimes are built inside the matching macOS packaging legs
+  # (release-platform.yml), which saves two macOS runner allocations per
+  # release; publication checks that all four runtimes arrived.
   build_ssh_runtime:
     name: Build SSH runtime (${{ matrix.platform }}-${{ matrix.arch }})
     if: needs.preflight.outputs.build_server == 'true'
@@ -667,8 +671,6 @@ jobs:
         include:
           - { platform: linux, arch: x64, runner: ubuntu-24.04 }
           - { platform: linux, arch: arm64, runner: ubuntu-24.04-arm }
-          - { platform: darwin, arch: x64, runner: macos-15-intel }
-          - { platform: darwin, arch: arm64, runner: macos-15 }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     permissions:
@@ -780,6 +782,23 @@ jobs:
           pattern: ssh-runtime-*
           merge-multiple: true
           path: release-assets
+
+      # Linux runtimes come from build_ssh_runtime, macOS runtimes from the
+      # macOS packaging legs; a missing or altered one fails publication.
+      - name: Verify SSH runtimes
+        if: needs.preflight.outputs.build_server == 'true'
+        working-directory: release-assets
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          set -euo pipefail
+          for platform in linux darwin; do
+            for arch in x64 arm64; do
+              runtime="synara-ssh-runtime-${VERSION}-${platform}-${arch}.tar.gz"
+              test -s "$runtime"
+              sha256sum --check --strict "$runtime.sha256"
+            done
+          done
 
       - name: Merge macOS updater manifests
         if: needs.preflight.outputs.desktop_flavor != 'remote'

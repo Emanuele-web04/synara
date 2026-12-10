@@ -407,10 +407,24 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
           throw new Error(`${step.name} must join background steps without its own condition.`);
         continue;
       }
-      const withOutcome = (outcome: string) =>
-        evaluates(step, { inputs: { platform }, steps: { restore_checkpoint: { outcome } } });
+      const withOutcome = (outcome: string, sshRuntime = false) =>
+        evaluates(step, {
+          inputs: { platform, build_ssh_runtime: sshRuntime },
+          steps: { restore_checkpoint: { outcome } },
+        });
       if (withOutcome("success"))
         throw new Error(`Restored ${platform} checkpoint repeats ${step.name}.`);
+      // A restored checkpoint skips packaging but still builds the macOS SSH
+      // runtime, so only that runtime and the portable import it reads run.
+      const sshInput =
+        step.id === "portable_build" ||
+        step.uses === "./.github/actions/restore-portable-build" ||
+        step.id === "ssh_runtime";
+      if (
+        withOutcome("success", true) !==
+        (sshInput && (platform === "mac" || step.id !== "ssh_runtime"))
+      )
+        throw new Error(`Restored ${platform} checkpoint with an SSH runtime runs ${step.name}.`);
       if (step.id === "build_artifact" && !withOutcome("skipped"))
         throw new Error("Checkpoint miss must build.");
     }
@@ -691,10 +705,11 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
       );
     return nativeSteps.indexOf(wait);
   };
+  const portableGuard = `${checkpointGuard} || inputs.build_ssh_runtime`;
   const waitIndex = verifyArtifactWait({
     artifact: "portable-build",
     id: "portable_build",
-    guard: checkpointGuard,
+    guard: portableGuard,
     producers: ["build_portable"],
     description: "build_portable",
   });
@@ -705,7 +720,7 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
   const portableRestoreIndex = portableRestore ? nativeSteps.indexOf(portableRestore) : -1;
   if (
     portableRestores.length !== 1 ||
-    portableRestore?.if !== checkpointGuard ||
+    portableRestore?.if !== portableGuard ||
     portableRestore["continue-on-error"] !== undefined ||
     portableRestore.with?.["artifact-id"] !== "${{ steps.portable_build.outputs.artifact_id }}" ||
     waitIndex + 1 !== portableRestoreIndex ||
@@ -800,11 +815,18 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
   // them, then packaging continues from its stage. Windows keeps one build step.
   const prepare = stepById("prepare_stage");
   const prepareIndex = nativeSteps.indexOf(prepare);
-  const joins = nativeSteps.filter((step) => step.wait !== undefined);
-  const prepareWaitIndex = joins[0] ? nativeSteps.indexOf(joins[0]) : -1;
+  const joinsOf = (id: string) => nativeSteps.filter((step) => [step.wait].flat().includes(id));
+  const prepareJoins = joinsOf("prepare_stage");
+  const prepareWaitIndex = prepareJoins[0] ? nativeSteps.indexOf(prepareJoins[0]) : -1;
   const prepareRun = prepare.run ?? "";
+  const backgroundSteps = nativeSteps
+    .filter((step) => step.background === true)
+    .map((step) => step.id)
+    .toSorted();
   if (
-    nativeSteps.filter((step) => step.background === true).length !== 1 ||
+    JSON.stringify(backgroundSteps) !==
+      JSON.stringify(["prepare_stage", "ssh_runtime", "ssh_runtime_upload"]) ||
+    nativeSteps.some((step) => step.wait !== undefined && typeof step.wait !== "string") ||
     prepare.background !== true ||
     prepare.if !== `inputs.platform != 'win' && ${checkpointGuard}` ||
     prepare["continue-on-error"] !== undefined ||
@@ -816,12 +838,11 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
     Object.entries(prepare.env ?? {}).some(
       ([key, value]) => /^(?:CSC_|APPLE_|AZURE_)/.test(key) || String(value).includes("secrets."),
     ) ||
-    joins.length !== 1 ||
-    joins[0]!.wait !== "prepare_stage" ||
+    prepareJoins.length !== 1 ||
     !(nativeSteps.indexOf(cua) < prepareIndex) ||
     !(prepareIndex < iconWaitIndex && prepareIndex < waitIndex) ||
     !(portableRestoreIndex < prepareWaitIndex && iconCatalogIndex < prepareWaitIndex) ||
-    prepareWaitIndex !== buildIndex - 1 ||
+    prepareWaitIndex !== buildIndex - 2 ||
     !stepById("build_artifact").run?.includes(
       'if [[ "${{ inputs.platform }}" != "win" ]]; then\n  args+=(--stage-dir "$RUNNER_TEMP/desktop-stage")\nfi',
     )
@@ -838,6 +859,146 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
         }) !== (platform !== "win" && restored !== "success")
       )
         throw new Error(`Incorrect prepare-phase admission for ${platform} / ${restored}.`);
+  // The macOS SSH runtimes are built in the matching packaging legs, only for
+  // releases that ship the server tarball. The build starts beside packaging
+  // but holds until Apple has the signed app (or packaging ended), so it
+  // overlaps the notarization wait; it is joined after provenance so a failed
+  // runtime still leaves a verified checkpoint, and its upload overlaps the
+  // smoke. Publication checks that all four runtimes arrived.
+  const sshAdmission = "inputs.platform == 'mac' && inputs.build_ssh_runtime";
+  const sshRuntime = stepById("ssh_runtime");
+  const sshIndex = nativeSteps.indexOf(sshRuntime);
+  const sshJoins = joinsOf("ssh_runtime");
+  const sshJoinIndex = sshJoins[0] ? nativeSteps.indexOf(sshJoins[0]) : -1;
+  const sshUpload = stepById("ssh_runtime_upload");
+  const sshUploadJoins = joinsOf("ssh_runtime_upload");
+  const sshUploadJoinIndex = sshUploadJoins[0] ? nativeSteps.indexOf(sshUploadJoins[0]) : -1;
+  const sshRun = (sshRuntime.run ?? "").replace(/\\\n\s*/g, "");
+  const sshInputs = (
+    parseYaml(platformWorkflow) as {
+      on: { workflow_call: { inputs: Record<string, { required?: boolean; type?: string }> } };
+    }
+  ).on.workflow_call.inputs.build_ssh_runtime;
+  const notarySubmission =
+    'compgen -G "$RUNNER_TEMP/desktop-stage/app/dist/mac*/.app-notary-*-state/app.zip.json"';
+  const packagingEnded = '"$RUNNER_TEMP/desktop-packaging-ended"';
+  // Every part of the hold must come before the runtime build starts.
+  const packIndex = sshRun.indexOf("node apps/server/scripts/cli.ts pack");
+  const holdIndex = sshRun.indexOf('if [[ "$PACKAGING" == "true" ]]; then');
+  const holds = (fragment: string) => {
+    const at = sshRun.indexOf(fragment, holdIndex);
+    return holdIndex >= 0 && at > holdIndex && at < packIndex;
+  };
+  if (
+    sshInputs?.required !== true ||
+    sshInputs.type !== "boolean" ||
+    sshRuntime.background !== true ||
+    sshRuntime.if !== sshAdmission ||
+    sshRuntime["continue-on-error"] !== undefined ||
+    Object.values(sshRuntime.env ?? {}).some((value) => String(value).includes("secrets.")) ||
+    /secrets\.|CSC_|APPLE_|AZURE_/.test(sshRun) ||
+    sshRuntime.env?.VERSION !== "${{ inputs.version }}" ||
+    sshRuntime.env?.PACKAGING !== "${{ steps.restore_checkpoint.outcome != 'success' }}" ||
+    !holds(notarySubmission) ||
+    !holds(`[[ -e ${packagingEnded} ]]`) ||
+    !holds("((SECONDS >= deadline))") ||
+    !holds("sleep 5") ||
+    !sshRun.includes(
+      'node apps/server/scripts/cli.ts pack --out "$RUNNER_TEMP/release-server" --app-version "$VERSION"',
+    ) ||
+    !sshRun.includes(
+      'node scripts/build-ssh-runtime.ts --server-tarball "$RUNNER_TEMP/release-server/synara-server-${VERSION}.tar.gz" --version "$VERSION" --arch "${{ inputs.arch }}" --platform darwin --out "$RUNNER_TEMP/release-ssh-runtime"',
+    ) ||
+    !stepById("build_artifact").run?.includes(`; touch ${packagingEnded}' EXIT`) ||
+    sshIndex !== buildIndex - 1 ||
+    !(portableRestoreIndex < sshIndex) ||
+    sshJoins.length !== 1 ||
+    sshJoinIndex !== provenanceIndex + 1 ||
+    nativeSteps.indexOf(sshUpload) !== sshJoinIndex + 1 ||
+    sshUpload.background !== true ||
+    sshUpload.if !== sshAdmission ||
+    !sshUpload.uses?.startsWith("actions/upload-artifact@") ||
+    sshUpload.with?.name !== "ssh-runtime-darwin-${{ inputs.arch }}" ||
+    sshUpload.with?.path !== "${{ runner.temp }}/release-ssh-runtime/*" ||
+    sshUpload.with?.["if-no-files-found"] !== "error" ||
+    sshUpload["continue-on-error"] !== undefined ||
+    sshUploadJoins.length !== 1 ||
+    !(
+      artifactUploadIndex < sshUploadJoinIndex &&
+      sshUploadJoinIndex < nativeSteps.indexOf(backupVerify)
+    )
+  )
+    throw new Error(
+      "macOS legs must build their SSH runtime during notarization and upload it before finishing, without signing inputs.",
+    );
+  // A restored checkpoint rebuilds and uploads the runtime; nothing else
+  // changes for legs without one.
+  for (const platform of ["mac", "linux", "win"])
+    for (const sshRuntimeInput of [true, false])
+      for (const step of [sshRuntime, sshUpload])
+        for (const restored of ["success", "skipped"])
+          if (
+            evaluates(step, {
+              inputs: { platform, build_ssh_runtime: sshRuntimeInput },
+              steps: { restore_checkpoint: { outcome: restored } },
+            }) !== (platform === "mac" && sshRuntimeInput)
+          )
+            throw new Error(`Incorrect SSH runtime admission for ${step.name} on ${platform}.`);
+  const releaseJobs = (
+    parseYaml(workflow) as {
+      jobs: Record<
+        string,
+        {
+          if?: string;
+          with?: Record<string, string>;
+          strategy?: { matrix?: { include?: Array<Record<string, string>> } };
+          steps?: Step[];
+        }
+      >;
+    }
+  ).jobs;
+  const sshLegAdmission = String(releaseJobs.build_mac?.with?.build_ssh_runtime).replace(
+    /^\$\{\{\s*|\s*\}\}$/g,
+    "",
+  );
+  for (const buildServer of ["true", "false", ""])
+    for (const platform of ["mac", "linux", "win"])
+      if (
+        Boolean(
+          new Function("needs", "matrix", `return ${sshLegAdmission};`)(
+            { preflight: { outputs: { build_server: buildServer } } },
+            { platform },
+          ),
+        ) !== (buildServer === "true" && platform === "mac")
+      )
+        throw new Error(
+          `Incorrect SSH runtime admission for ${platform} (build_server=${buildServer}).`,
+        );
+  const sshMatrix = releaseJobs.build_ssh_runtime?.strategy?.matrix?.include ?? [];
+  if (
+    JSON.stringify(sshMatrix.map((entry) => `${entry.platform}-${entry.arch}-${entry.runner}`)) !==
+    JSON.stringify(["linux-x64-ubuntu-24.04", "linux-arm64-ubuntu-24.04-arm"])
+  )
+    throw new Error("Only the Linux SSH runtimes may need their own jobs.");
+  const publishSteps = releaseJobs.release?.steps ?? [];
+  const sshDownloadIndex = publishSteps.findIndex((step) => step.name === "Download SSH runtimes");
+  const sshVerifyIndex = publishSteps.findIndex((step) => step.name === "Verify SSH runtimes");
+  const sshVerify = publishSteps[sshVerifyIndex];
+  if (
+    publishSteps[sshDownloadIndex]?.with?.pattern !== "ssh-runtime-*" ||
+    sshVerifyIndex !== sshDownloadIndex + 1 ||
+    sshVerify?.if !== "needs.preflight.outputs.build_server == 'true'" ||
+    sshVerify["continue-on-error"] !== undefined ||
+    !sshVerify.run?.includes("for platform in linux darwin; do") ||
+    !sshVerify.run.includes("for arch in x64 arm64; do") ||
+    !sshVerify.run.includes('sha256sum --check --strict "$runtime.sha256"') ||
+    !(
+      sshVerifyIndex < publishSteps.findIndex((step) => step.name === "Publish release") &&
+      sshVerifyIndex <
+        publishSteps.findIndex((step) => step.name === "Publish Synara Remote prerelease")
+    )
+  )
+    throw new Error("Publication must verify all four SSH runtimes before it publishes.");
   for (const platform of ["mac", "linux", "win"]) {
     for (const restored of ["success", "skipped"]) {
       const needsCua = platform !== "win" && restored !== "success";

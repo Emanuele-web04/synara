@@ -1429,6 +1429,60 @@ between prepare and the portable download and import, Intel and Linux prepare,
 signed packaging from a prepared stage, and `background`/`wait` behaviour in a
 reusable workflow.
 
+### macOS SSH runtimes in the packaging legs (December 11)
+
+`build_ssh_runtime` built all four SSH runtimes, two of them on `macos-15-intel`
+and `macos-15` runners. In run
+[48666930233](https://github.com/Emanuele-web04/synara/actions/runs/48666930233)
+the 41 s `Build SSH runtime (darwin-arm64)` step took a `macos-15` runner at
++282 while the arm64 packaging leg was still queued for one at +500, and in the
+December 10 audit an SSH runtime job was among the macOS jobs cancelled after
+about 900 s without a runner. A Stable release now needs two macOS runners
+instead of four.
+
+The darwin entries left the matrix. A macOS leg of a release with
+`build_server` true (Stable, all platforms; never Remote) runs `Build SSH
+runtime` with the same artifact name, `ssh-runtime-darwin-<arch>`, so the
+publisher's `ssh-runtime-*` download is unchanged. It packs the server tarball
+from the leg's verified portable outputs (`node apps/server/scripts/cli.ts
+pack`, 6 s locally) instead of waiting for `build_server_tarball`, then runs
+`scripts/build-ssh-runtime.ts` on the native Mac as before.
+
+Placement follows the Intel timings of that run. The darwin-x64 runtime step
+took 91 s and its upload 22 s, while everything after `Build desktop artifact`
+took 35 s (collect 1, provenance 13, smoke 12, upload 9), so overlapping only
+that tail would have added about 80 s to the longest leg. Inside packaging the
+CPU-bound part comes first (pre-sign packaging 41 s, signing 25 s, notary
+archive 7 s, upload 16 s), then `app-notary-wait` (1,466 s in that run, about
+84 s in v2.0.0). The runtime step therefore starts as a background step beside
+packaging but holds until the app's notarization submission is recorded in the
+stage (`.app-notary-*-state/app.zip.json`, written as `notarytool submit`
+returns), or until packaging has ended (an `EXIT` trap in `Build desktop
+artifact` touches a marker, which covers unsigned and failed builds); it does
+not hold on a restored checkpoint. The hold is bounded at 30 minutes. It is
+joined right after provenance, so a failed runtime still leaves a verified
+checkpoint, and its upload is a second background step beside the startup smoke
+and the desktop upload, joined before the leg ends. A restored checkpoint also
+imports the portable outputs again (the wait and restore run when
+`build_ssh_runtime` is set) and rebuilds the runtime, so a rerun never lacks
+it.
+
+`release` now checks, before publishing, that all four
+`synara-ssh-runtime-<version>-<platform>-<arch>.tar.gz` files exist and match
+their `.sha256`. `release-smoke.ts` checks the Linux-only matrix, the leg input
+for every `build_server` and platform, the hold, the joins, the uploads, the
+absence of signing inputs and the publication check.
+
+Locally on an M5 Pro the leg's commands built a 208 MB
+`synara-ssh-runtime-9.9.9-darwin-arm64.tar.gz` (pack 6 s, runtime 31 s) whose
+checksum verified, and the hold opened on the notarization record, on the
+ended marker and immediately for a restored checkpoint under bash 3.2. Expected
+effect on the x64 leg: about 0–15 s. The 96 s runtime fits a notarization wait
+of at least that length; at v2.0.0's 84 s it runs about 12 s into stapling and
+the DMG build, and the 22 s upload overlaps the 21 s smoke and desktop upload.
+Not measured on hosted runners: the hold on a real submission, contention during
+the DMG build, and the two concurrent uploads.
+
 ### Release checkout depth
 
 The packaging legs and `prepare_cua` fetched full history. Packaging reads only
