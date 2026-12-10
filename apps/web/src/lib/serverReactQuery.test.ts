@@ -715,37 +715,45 @@ describe("invalidateProviderUsageQueries", () => {
 
 describe("serverRecapQueryOptions", () => {
   it.each([
-    ["unsupported host", { code: "FEATURE_UNAVAILABLE" }],
-    ["permanent host verdict", { code: "INVALID_INPUT", retryable: false }],
+    ["unsupported host", { code: "FEATURE_UNAVAILABLE" }, 5 * 60_000],
+    ["permanent host verdict", { code: "INVALID_INPUT", retryable: false }, 5 * 60_000],
     [
       "exhausted transport capacity",
-      { code: "RPC_EXPENSIVE_READ_CAPACITY_EXCEEDED", retryable: true },
+      { code: "RPC_EXPENSIVE_READ_CAPACITY_EXCEEDED", retryable: true, retryAfterMs: 1_800 },
+      1_800,
     ],
-  ])("does not repeat a recap read after %s", async (_label, failure) => {
-    vi.useFakeTimers();
-    const queryClient = new QueryClient();
-    nativeApiMocks.getRecap.mockReset();
-    nativeApiMocks.getRecap.mockRejectedValue(failure);
-    const observer = new QueryObserver(
-      queryClient,
-      serverRecapQueryOptions({
+  ])(
+    "selects the next poll without retrying the recap request after %s",
+    async (_label, failure, interval) => {
+      vi.useFakeTimers();
+      const queryClient = new QueryClient();
+      nativeApiMocks.getRecap.mockReset();
+      nativeApiMocks.getRecap.mockRejectedValue(failure);
+      const options = serverRecapQueryOptions({
         from: "2026-10-18T02:00:00.000Z",
         to: "2026-10-19T02:00:00.000Z",
         slotBoundaries: [],
-      }),
-    );
-    const unsubscribe = observer.subscribe(() => undefined);
-    try {
-      await vi.advanceTimersByTimeAsync(8_000);
-      expect(nativeApiMocks.getRecap).toHaveBeenCalledTimes(1);
-      expect(observer.getCurrentResult().error).toBe(failure);
-    } finally {
-      unsubscribe();
-      observer.destroy();
-      queryClient.clear();
-      vi.useRealTimers();
-    }
-  });
+      });
+      const observer = new QueryObserver(queryClient, options);
+      const unsubscribe = observer.subscribe(() => undefined);
+      try {
+        await vi.advanceTimersByTimeAsync(8_000);
+        expect(nativeApiMocks.getRecap).toHaveBeenCalledTimes(1);
+        expect(observer.getCurrentResult().error).toBe(failure);
+        const refetchInterval = options.refetchInterval;
+        expect(
+          typeof refetchInterval === "function"
+            ? refetchInterval(observer.getCurrentQuery())
+            : refetchInterval,
+        ).toBe(interval);
+      } finally {
+        unsubscribe();
+        observer.destroy();
+        queryClient.clear();
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it("recovers an observed recap after one temporary read failure without a manual retry", async () => {
     vi.useFakeTimers();

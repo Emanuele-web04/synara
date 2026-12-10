@@ -68,6 +68,9 @@ import { TodoServiceLive } from "./todo/Layers/TodoService";
 import { ProjectAgentRepositoryLive } from "./persistence/Layers/ProjectAgentRepository";
 import { ProjectAgentReactorLive } from "./projectAgent/Layers/ProjectAgentReactor";
 import { ProjectAgentServiceLive } from "./projectAgent/Layers/ProjectAgentService";
+import { MateReactorLive } from "./mates/Layers/MateReactor";
+import { MateServiceLive } from "./mates/Layers/MateService";
+import { MateRepositoryLive } from "./persistence/Layers/MateRepository";
 import { ProjectPullRequestPinsLive } from "./persistence/Layers/ProjectPullRequestPins";
 import { ProjectionTurnRepositoryLive } from "./persistence/Layers/ProjectionTurns";
 import { OrchestrationEventDeliveryRepositoryLive } from "./persistence/Layers/OrchestrationEventDeliveries";
@@ -78,6 +81,7 @@ import { PullRequestServiceLive } from "./pullRequests/Layers/PullRequestService
 import { PullRequestAutoFixRepositoryLive } from "./persistence/Layers/PullRequestAutoFixRepository";
 import { PullRequestAutoFixServiceLive } from "./pullRequestAutoFix/Layers/PullRequestAutoFixService";
 import { ComposerPredictionServiceLive } from "./composerPrediction/Layers/ComposerPredictionService";
+import { ChatRecapServiceLive } from "./chatRecaps/Layers/ChatRecapService";
 import { GitHubInboxServiceLive } from "./githubInbox/Layers/GitHubInboxService";
 import { GitLabCliLive } from "./git/Layers/GitLabCli";
 import { ProviderHealthLive } from "./provider/Layers/ProviderHealth";
@@ -155,6 +159,7 @@ export function makeServerRuntimeServicesLayer(
     QueuedTurnPromotionRepositoryLive,
     HubWorkRepositoryLive,
     ProjectAgentRepositoryLive,
+    MateRepositoryLive,
     ManagedAttachmentRepositoryLive,
     AgentGatewayOperationRepositoryLive,
     OrchestrationEventDeliveryRepositoryLive,
@@ -184,6 +189,8 @@ export function makeServerRuntimeServicesLayer(
     GitHubInboxServiceLive,
     PullRequestAutoFixServiceLive,
     ComposerPredictionServiceLive,
+    // Inbox chat recaps (Beta): listens for finished turns; inert on Stable.
+    ChatRecapServiceLive,
     AutomationServiceLive,
   ).pipe(Layer.provideMerge(tier1));
 
@@ -201,14 +208,18 @@ export function makeServerRuntimeServicesLayer(
     AutomationRunReactorLive,
   ).pipe(Layer.provideMerge(tier2));
 
+  // SynMate shares the initialized Hub and pull request services with the runtime.
+  const tier3WithMates = MateServiceLive.pipe(Layer.provideMerge(tier3));
+
   // Tier 4: Services depending on Tier 3 (AuthControlPlane, ProfileStatsArchive, ProjectAgentService).
   const tier4 = Layer.mergeAll(
     ServerAuthLive,
     ThreadDeletionReactorLive,
     ProviderCommandReactorLive,
     ProjectAgentReactorLive,
+    MateReactorLive,
     AgentGatewayLive,
-  ).pipe(Layer.provideMerge(tier3));
+  ).pipe(Layer.provideMerge(tier3WithMates));
 
   // Tier 5: Top-level orchestration reactors depending on ProviderCommandReactor & ProviderRuntimeIngestion.
   return Layer.mergeAll(OrchestrationReactorLive, UsageLimitRecoveryReactorLive).pipe(

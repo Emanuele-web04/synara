@@ -98,7 +98,7 @@ export const COMPOSER_INLINE_CHIP_INLINE_ICON_CLASS_NAME = cn(
   COMPOSER_INLINE_CHIP_TOKEN_ICON_CLASS_NAME,
   COMPOSER_INLINE_CHIP_ICON_LABEL_GAP_CLASS_NAME,
 );
-export const COMPOSER_INLINE_CHIP_LABEL_CLASS_NAME = "inline select-none";
+export const COMPOSER_INLINE_CHIP_LABEL_CLASS_NAME = "inline";
 
 // ── Agent token (per-model color is set inline at render time) ─────────
 export const COMPOSER_INLINE_AGENT_CHIP_CLASS_NAME = cn(
@@ -146,7 +146,7 @@ export const COMPOSER_INLINE_MENTION_CHIP_ICON_CLASS_NAME =
 export const COMPOSER_INLINE_MENTION_CHIP_INTERACTIVE_CLASS_NAME = composerInlineChipClassName({
   fill: "plain",
   tone: "accent",
-  className: "cursor-pointer text-left hover:underline",
+  className: "cursor-pointer select-text text-left hover:underline",
 });
 
 // ── Composer attachment chips (image / selection / terminal context) ──

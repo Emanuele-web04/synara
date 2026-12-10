@@ -36,14 +36,8 @@ beforeEach(() => {
   useOnboardingDialogStore.setState({
     isOpen: false,
     startupGateSettled: true,
-    betaWelcomePending: false,
   });
-  useAnnouncementSheetSlotStore.setState({
-    owner: null,
-    handedOff: false,
-    startupSettled: true,
-    pending: [],
-  });
+  useAnnouncementSheetSlotStore.setState(useAnnouncementSheetSlotStore.getInitialState(), true);
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 });
 

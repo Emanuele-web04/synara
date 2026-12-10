@@ -60,7 +60,7 @@ decoration pauses while its chat is hidden.
   that chat’s owning computer; disconnected rows cannot make changes.
 - **Code review** — pull requests and issues from the GitHub repositories of your projects, with a
   detail pane and three actions on every item (see [Code review](#code-review))
-- **Tasks** (Stable and Beta) — a to-do list for anything you need to do, with or without
+- **Tasks** — a to-do list for anything you need to do, with or without
   a project. Select a to-do to open its floating card, then hand it to an agent with **Start**: pick the
   provider, model, and effort, the project or folder it works in, and a new or existing chat. The
   agent receives the to-do's current title and note. The to-do then follows the chat's status — Running, Needs you, Review when the agent finishes, or
@@ -81,10 +81,10 @@ decoration pauses while its chat is hidden.
   ordinary project; local composer drafts remain client-only. Gateway draft creation uses
   the local checkout; isolated worktree callers can create a task instead. These tools do
   not change the Tasks to-do records; the `synara_*_todo` tools do.
-- **Inbox** (Stable and Beta) — chats needing attention, running and finished work, review
+- **Inbox** — chats needing attention, running and finished work, review
   requests, and the day’s agent recap, starting at 4am. Inbox also shows today’s due and overdue
   to-dos: add one due today, or select it to edit and delegate through the same card as Tasks.
-  **All tasks** opens the complete backlog in both Stable and Beta.
+  **All tasks** opens the complete backlog.
 - **Conversation** — user messages, agent responses, plans, tools, approvals, and subagent activity.
   The composer strip shows the live turn's subagents. The Environment panel's **Subagents** row
   summarizes all of them (running, queued, and done); clicking it opens the full list in the right dock,
@@ -247,9 +247,52 @@ again. An assistant item that ends without any text does not add an empty respon
 Chat code blocks above 250,000 characters display their complete source as plain text,
 using the same highlighting limit as file previews. Find, Copy code, and soft wrap remain available.
 
+### Composer predictions
+
+Composer predictions show one predicted next message after a turn
+settles in the main chat view. The suggestion contains at most 320 characters of
+dimmed ghost text in the empty composer, followed by a `Tab` key chip. The ghost text wraps
+up to three rows and the composer grows to fit them, switching the single-row composer to
+its block layout like a draft that no longer fits one line; a longer suggestion ends with an
+ellipsis on the third row. Tab or an unmodified Right Arrow in the focused, empty composer
+inserts the full suggestion as an ordinary editable draft with the cursor at the end; Enter
+never accepts it, and nothing is ever sent automatically. Typing only hides the suggestion: it
+shows again when the composer is empty again for the same turn, and a request still running
+when the user starts typing keeps running. Accepting it, or a new turn, ends it.
+**Settings → Chat behavior → Show suggestions** (on by default) turns it off. The
+`server.generateComposerPrediction` RPC takes only the thread and turn ids and derives
+everything else from the read model: it reads the latest few exchanges of visible user and
+assistant text and generates through the isolated text-generation path on the chat's own
+provider instance. A Git-writing model on that instance takes precedence. Otherwise, Claude
+uses Sonnet 5.5 and Codex uses the default Git text-generation model. Other providers with
+text generation use the chat's model. The prediction uses the chosen model's lowest catalog
+effort. A chat without a stored provider instance id uses its provider's default instance, on
+the server and in the client.
+The result's `outcome` is `suggested`, `none` (the model had no suggestion), `unavailable`
+(a busy or moved-on thread or no usable route before generation), or `generation-unavailable`
+(generation may already have run without returning a usable result). The server logs one
+content-free reason code per miss. While the composer can show the suggestion, the client
+retries pre-generation misses after 2, 5, and 15 seconds. If generation may have run, a
+response was lost, or an older server omitted `outcome`, only the first request can be
+retried after 2 seconds. Unanswered turns can try again when the chat is reopened.
+Suggestions live in memory only. The window's session storage remembers when a suggestion
+was accepted or the model had none. Older session data also treated failed attempts as
+settled, so the new storage starts fresh. This can also make previously accepted turns eligible again.
+The `server.getEnvironment` descriptor advertises RPC support as
+`capabilities.composerPredictions`. Older servers may omit the capability.
+
+### Message trail sound
+
+Message trail sound is opt-in under **Settings → Chat → Message trail sound**
+on macOS desktop. It follows system audio (macOS 14.2+),
+the microphone, or both. The desktop IPC handler refuses other platforms,
+and the web hides the selector on hosts without a supported desktop bridge.
+Only loudness levels are sent to the trail, and the reader stops when the
+visible trail no longer subscribes. First use can request macOS audio access.
+
 ### Inline visuals
 
-In Synara and Synara Beta, an agent can answer with a visual inside its reply: headline numbers, a bar or
+In Synara, an agent can answer with a visual inside its reply: headline numbers, a bar or
 line chart, a table, a side-by-side comparison, a checklist or step list, a note, a small
 calculator, follow-up choices, or tabs that combine them. Ask for one ("show this as a chart") and
 the agent calls the `synara_show_visual` tool, then places the visual in its answer like a
@@ -365,7 +408,7 @@ When due, the thread returns to recent activity and Synara shows a reminder usin
 your notification settings. If Synara and its server are closed, the overdue
 reminder is recovered when they start again.
 
-In Stable and Beta, **Auto-fix CI** in the Environment panel's pull request menu watches open PRs
+**Auto-fix CI** in the Environment panel's pull request menu watches open PRs
 for this chat, including other PRs in its stack. One chat can own the active watch for a
 PR. A paused watch releases ownership; resuming it requires that no other chat owns it.
 The server checks every minute and starts at most one fix turn for each failing commit,

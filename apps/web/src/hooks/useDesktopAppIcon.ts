@@ -5,24 +5,30 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 
 import type { DesktopAppIcon } from "@synara/contracts";
-import { useAppSettings } from "~/appSettings";
+import {
+  type RendererDesktopAppIcon,
+  toRendererDesktopAppIcon,
+  useAppSettings,
+} from "~/appSettings";
 
 interface DesktopAppIconSynchronizerInput {
   readonly getAppIcon: () => Promise<DesktopAppIcon>;
-  readonly setAppIcon: (icon: DesktopAppIcon) => Promise<void>;
-  readonly updateRendererIcon: (icon: DesktopAppIcon) => void;
+  readonly setAppIcon: (icon: RendererDesktopAppIcon) => Promise<void>;
+  readonly updateRendererIcon: (icon: RendererDesktopAppIcon) => void;
 }
 
 export function createDesktopAppIconSynchronizer(input: DesktopAppIconSynchronizerInput) {
-  let nativeIcon: DesktopAppIcon | null = null;
+  let nativeIcon: RendererDesktopAppIcon | null = null;
 
-  const hydrate = async (rendererIcon: DesktopAppIcon): Promise<void> => {
-    const durableIcon = await input.getAppIcon().catch(() => rendererIcon);
+  const hydrate = async (rendererIcon: RendererDesktopAppIcon): Promise<void> => {
+    const durableIcon = toRendererDesktopAppIcon(
+      await input.getAppIcon().catch(() => rendererIcon),
+    );
     nativeIcon = durableIcon;
     if (durableIcon !== rendererIcon) input.updateRendererIcon(durableIcon);
   };
 
-  const apply = async (rendererIcon: DesktopAppIcon): Promise<void> => {
+  const apply = async (rendererIcon: RendererDesktopAppIcon): Promise<void> => {
     if (nativeIcon === null || nativeIcon === rendererIcon) return;
     const previousIcon = nativeIcon;
     nativeIcon = rendererIcon;

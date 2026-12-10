@@ -74,6 +74,11 @@ export interface ChatTurnSubmissionInput {
   threadId: ThreadId;
   hasLiveTurn: boolean;
   /**
+   * A mate's chat (SynMate): a message sent while a turn runs always steers it, never queues,
+   * whatever the follow-up setting or the modifier key says.
+   */
+  steerFollowUps?: boolean | undefined;
+  /**
    * Refuses a send up front (before the message is shown) when the
    * composer picked another provider but the thread cannot hand off yet.
    */
@@ -92,9 +97,12 @@ export interface ChatTurnSubmissionInput {
   isConnecting: boolean;
   sendPreflightInFlightRef: RefObject<boolean>;
   sendInFlightRef: RefObject<boolean>;
+  /** A reply's quote (a mate chat's Reply): put before the composer's words as a markdown
+   * quote when they are sent (replyQuote.ts). */
+  composerReplyQuoteRef?: RefObject<string | null>;
   showPlanFollowUpPrompt: boolean;
   activeProposedPlan: LatestProposedPlanState | null;
-  hasQueueableLiveTurn: boolean;
+  canQueueFollowUp: boolean;
   clearComposerInput: (threadId: ThreadId) => void;
   scheduleComposerFocus: () => void;
   activeProject: Project | undefined;

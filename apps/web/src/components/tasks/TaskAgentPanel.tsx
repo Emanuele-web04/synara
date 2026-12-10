@@ -7,7 +7,7 @@
 // Exports: TaskAgentPanel
 
 import { PROVIDER_DISPLAY_NAMES, type ThreadId, type TodoUpdateInput } from "@synara/contracts";
-import { formatModelDisplayName } from "@synara/shared/model";
+import { formatModelDisplayName, storedModelDisplaySlug } from "@synara/shared/model";
 
 import ChatMarkdown from "~/components/ChatMarkdown";
 import { ComposerPendingApprovalPanel } from "~/components/chat/ComposerPendingApprovalPanel";
@@ -65,7 +65,8 @@ export function TaskAgentPanel({
   const location = describeAgentLocation(summary, projectNameById);
   const fullPath = summary.workingDirectory ?? projectCwdById.get(summary.projectId) ?? null;
   const model =
-    formatModelDisplayName(summary.modelSelection.model) ?? summary.modelSelection.model;
+    formatModelDisplayName(storedModelDisplaySlug(summary.modelSelection.model, provider)) ??
+    summary.modelSelection.model;
   // Only the delegated turn's own requests: while a reused chat is still on its earlier
   // turn (Starting), those belong to other work.
   const approval = status.kind === "needs" ? pendingApprovals[0] : undefined;

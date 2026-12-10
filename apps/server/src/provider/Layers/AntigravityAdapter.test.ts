@@ -24,7 +24,8 @@ import { ChildProcessSpawner } from "effect/unstable/process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import * as acpSupport from "../acp/AcpAdapterSessionSupport";
 
 import { ServerConfig } from "../../config";
 import {
@@ -348,6 +349,32 @@ const modeConfig = (currentValue: string): Acp.SessionConfigOption => ({
 const { createHarness, readHarnessThread } = useProviderCommandReactorHarness();
 
 describe("Antigravity ACP adapter", () => {
+  it("reads the timeout on each turn and allows manual cancellation with the timer off", async () => {
+    const fake = makeControllableRuntime();
+    let choice: "off" | "30" = "off";
+    const watchdog = vi.spyOn(acpSupport, "forkAcpAdapterTurnIdleWatchdog");
+    try {
+      await runWithAdapter(
+        { makeRuntime: fake.makeRuntime, readTurnIdleTimeout: () => choice },
+        (adapter) =>
+          Effect.gen(function* () {
+            const threadId = ThreadId.makeUnsafe("thread-agy-idle-setting");
+            yield* adapter.startSession(startInput(threadId));
+            const first = yield* adapter.sendTurn({ threadId, input: "One", attachments: [] });
+            expect(watchdog).not.toHaveBeenCalled();
+            yield* adapter.interruptTurn(threadId, first.turnId);
+            choice = "30";
+            const next = yield* adapter.sendTurn({ threadId, input: "Two", attachments: [] });
+            expect(watchdog).toHaveBeenCalledWith(
+              expect.objectContaining({ idleTimeoutMs: 1_800_000 }),
+            );
+            yield* adapter.interruptTurn(threadId, next.turnId);
+          }),
+      );
+    } finally {
+      watchdog.mockRestore();
+    }
+  });
   it.each([true, false])(
     "discovers and reapplies grouped ACP model IDs on resume without CLI substitution (configOnly=%s)",
     async (omitLegacyModels) => {
