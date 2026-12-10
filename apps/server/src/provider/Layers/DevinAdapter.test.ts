@@ -6377,6 +6377,129 @@ describe("Devin live model switch", () => {
     },
   );
 
+  it.each([
+    { name: "absent catalog", options: [], resume: false, succeeds: false },
+    {
+      name: "empty model enum",
+      options: [
+        {
+          id: "model",
+          name: "Model",
+          type: "select",
+          currentValue: "swe-2-flash-medium",
+          options: [],
+        },
+      ],
+      resume: false,
+      succeeds: false,
+    },
+    { name: "matching resumed model", options: [], resume: true, succeeds: true },
+    {
+      name: "different live model after resume",
+      options: [
+        {
+          id: "model",
+          name: "Model",
+          type: "select",
+          currentValue: "swe-2-flash-medium",
+          options: [],
+        },
+      ],
+      resume: true,
+      succeeds: false,
+    },
+  ] satisfies ReadonlyArray<{
+    name: string;
+    options: ReadonlyArray<Acp.SessionConfigOption>;
+    resume: boolean;
+    succeeds: boolean;
+  }>)(
+    "avoids local model discovery for Cloud with $name",
+    async ({ options, resume, succeeds }) => {
+      const prompted = Deferred.makeUnsafe<void>();
+      const handles = makeDevinFeatureRuntime({
+        prompt: () =>
+          Deferred.succeed(prompted, undefined).pipe(Effect.as({ stopReason: "end_turn" })),
+      });
+      let liveConfig = options;
+      const spawn = vi.fn(() => Effect.die("Unexpected local model discovery"));
+      const spawner = ChildProcessSpawner.make(spawn);
+      const layer = makeDevinAdapterLive(
+        {},
+        {
+          makeAcpRuntime: () =>
+            Effect.succeed({ ...handles.runtime, getConfigOptions: Effect.sync(() => liveConfig) }),
+        },
+      ).pipe(
+        Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner)),
+        Layer.provideMerge(
+          ServerConfig.layerTest(process.cwd(), { prefix: "devin-cloud-catalog-" }),
+        ),
+        Layer.provideMerge(NodeServices.layer),
+      );
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const adapter = yield* DevinAdapter;
+          const threadId = ThreadId.makeUnsafe("thread-devin-cloud-catalog");
+          yield* adapter.startSession({
+            provider: "devin",
+            threadId,
+            runtimeMode: "full-access",
+            cwd: process.cwd(),
+            providerOptions: { devin: { execution: "cloud" } },
+            ...(resume
+              ? {
+                  resumeCursor: {
+                    schemaVersion: 1,
+                    sessionId: "devin-test-session",
+                    model: "swe-2-1-medium",
+                  },
+                }
+              : {}),
+          });
+          const sendTurn = () =>
+            adapter
+              .sendTurn({
+                threadId,
+                input: "check the catalog",
+                attachments: [],
+                modelSelection: {
+                  provider: "devin",
+                  model: "swe-2.1",
+                  ...(resume ? { options: { modelVariant: "swe-2-1-medium" } } : {}),
+                },
+              })
+              .pipe(Effect.result);
+          const result = yield* sendTurn();
+          expect(spawn).not.toHaveBeenCalled();
+          if (succeeds) {
+            expect(result).toMatchObject({
+              _tag: "Success",
+              success: { resumeCursor: { model: "swe-2-1-medium" } },
+            });
+            yield* Deferred.await(prompted);
+            expect(handles.calls.some((call) => call.method === "setModel")).toBe(false);
+          } else {
+            expect(result).toMatchObject({
+              _tag: "Failure",
+              failure: { issue: expect.stringContaining("live model list") },
+            });
+            if (resume) {
+              liveConfig = [];
+              expect(yield* sendTurn()).toMatchObject({
+                _tag: "Failure",
+                failure: { issue: expect.stringContaining("live model list") },
+              });
+              const [session] = yield* adapter.listSessions();
+              expect(session?.resumeCursor).toMatchObject({ model: "swe-2-flash-medium" });
+            }
+            expect(handles.calls).toEqual([]);
+          }
+        }).pipe(Effect.scoped, Effect.provide(layer)),
+      );
+    },
+  );
+
   it("fails the turn with a validation error and never prompts when setModel fails", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(1_000);

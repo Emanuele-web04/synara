@@ -529,6 +529,7 @@ interface DevinSessionContext extends SynaraHarnessPolicyDeliveryState {
   // the spawn-time resolution and advanced when a live in-session model switch
   // is confirmed, so per-turn selections that change nothing cost no RPC.
   activeNativeModel: string | undefined;
+  readonly execution: "local" | "cloud";
   // Discovery inputs captured at session start so per-turn trait resolution
   // reuses the same binary/environment instead of re-deriving them.
   readonly discoveryBinaryPath: string;
@@ -2264,6 +2265,20 @@ function clearDevinActiveToolCallIdleState(ctx: DevinSessionContext): void {
   ctx.devinToolCallLifecycleById.clear();
 }
 
+function rememberDevinNativeModel(ctx: DevinSessionContext, model: string | undefined): void {
+  if (model === ctx.activeNativeModel) return;
+  ctx.activeNativeModel = model;
+  ctx.session = {
+    ...ctx.session,
+    resumeCursor: {
+      schemaVersion: DEVIN_RESUME_VERSION,
+      sessionId: ctx.acpSessionId,
+      ...(model !== undefined ? { model } : {}),
+      ...(ctx.devinStartAgentType !== undefined ? { agentType: ctx.devinStartAgentType } : {}),
+    },
+  };
+}
+
 export function makeDevinAdapter(
   devinSettings: DevinAcpRuntimeSettings = {},
   options?: DevinAdapterLiveOptions,
@@ -3766,6 +3781,7 @@ export function makeDevinAdapter(
             planFilePath: readDevinPlanFilePathFromSessionMeta(started.sessionSetupResult._meta),
             activePlanResponseText: "",
             activeNativeModel: nativeModel,
+            execution: effectiveDevinSettings.execution ?? "local",
             discoveryBinaryPath,
             discoveryEnvironment: configuredEnvironment,
             activeSteerRequests: 0,
@@ -4964,15 +4980,25 @@ export function makeDevinAdapter(
         if (turnModelSelection !== undefined) {
           // The live session enum is the only authority on what a switch may
           // resolve to; discovery-derived uids use spawn-time naming the enum
-          // rejects. Fall back to discovery resolution only when the session
-          // does not advertise a model enum at all (older devin binaries).
-          const readLiveConfig = ctx.acp.getConfigOptions.pipe(
-            Effect.catch(() => Effect.succeed([] as ReadonlyArray<Acp.SessionConfigOption>)),
-          );
+          // rejects. Older local sessions can still use local discovery.
+          // Cloud can only confirm its models from native session state.
+          const isCloud = ctx.execution === "cloud";
+          const readLiveConfig = isCloud
+            ? ctx.acp.getConfigOptions.pipe(Effect.mapError(acpToAdapterError(input.threadId)))
+            : ctx.acp.getConfigOptions.pipe(
+                Effect.catch(() => Effect.succeed([] as ReadonlyArray<Acp.SessionConfigOption>)),
+              );
           const liveConfigOptions = yield* readLiveConfig;
           const liveModelOption = findSessionConfigSelectOption(liveConfigOptions, "model");
           const liveEnumValues =
             liveModelOption !== undefined ? collectSessionConfigOptionValues(liveModelOption) : [];
+          if (isCloud && liveModelOption !== undefined) {
+            rememberDevinNativeModel(ctx, trimOrNull(liveModelOption.currentValue) ?? undefined);
+          }
+          const currentModel =
+            !isCloud && liveEnumValues.length > 0
+              ? liveModelOption?.currentValue
+              : ctx.activeNativeModel;
           const effectiveTurnModelSelection =
             liveEnumValues.length > 0
               ? normalizeDevinLiveSessionSelection({
@@ -4980,14 +5006,18 @@ export function makeDevinAdapter(
                   selection: turnModelSelection,
                 })
               : turnModelSelection;
+          const requestedUid =
+            trimOrNull(turnModelSelection.options?.modelVariant) ?? turnModelSelection.model.trim();
           const liveResolved =
             liveEnumValues.length > 0
               ? resolveDevinLiveSessionModelUid({
                   enumValues: liveEnumValues,
                   selection: effectiveTurnModelSelection,
                 })
-              : undefined;
-          if (liveEnumValues.length > 0 && liveResolved === undefined) {
+              : isCloud && requestedUid === currentModel
+                ? currentModel
+                : undefined;
+          if ((isCloud || liveEnumValues.length > 0) && liveResolved === undefined) {
             return yield* new ProviderAdapterValidationError({
               provider: PROVIDER,
               operation: "sendTurn",
@@ -5009,10 +5039,6 @@ export function makeDevinAdapter(
                     : {}),
                 }),
             }));
-          const currentModel =
-            liveModelOption?.type === "select" && liveEnumValues.length > 0
-              ? liveModelOption.currentValue
-              : ctx.activeNativeModel;
           if (resolvedTurnModel !== undefined && resolvedTurnModel !== currentModel) {
             yield* ctx.acp.setModel(resolvedTurnModel).pipe(
               Effect.mapError(
@@ -5041,20 +5067,7 @@ export function makeDevinAdapter(
               }
             }
           }
-          if (resolvedTurnModel !== undefined && resolvedTurnModel !== ctx.activeNativeModel) {
-            ctx.activeNativeModel = resolvedTurnModel;
-            ctx.session = {
-              ...ctx.session,
-              resumeCursor: {
-                schemaVersion: DEVIN_RESUME_VERSION,
-                sessionId: ctx.acpSessionId,
-                model: resolvedTurnModel,
-                ...(ctx.devinStartAgentType !== undefined
-                  ? { agentType: ctx.devinStartAgentType }
-                  : {}),
-              },
-            };
-          }
+          if (resolvedTurnModel !== undefined) rememberDevinNativeModel(ctx, resolvedTurnModel);
           yield* applyDevinModelConfigOptions({
             runtime: ctx.acp,
             options: effectiveTurnModelSelection.options,
