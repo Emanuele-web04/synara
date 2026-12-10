@@ -25,6 +25,9 @@ export const MATES_MAIN_MATE_NAME = "SynMate";
 /** Orchestration caps (HoloBot defaults). Tunable later; enforced on the server. */
 export const MATE_DELEGATION_MAX_DEPTH = 3;
 export const MATE_DELEGATIONS_PER_TURN = 4;
+/** Steps a mate may start on its own (from a wake or report turn, not a user message) for one
+ * user request: HoloBot's roll-up cap. A user message resets nothing; it is its own request. */
+export const MATE_SELF_STEPS_PER_REQUEST = 2;
 export const MATE_PARALLEL_TASKS_MIN = 1;
 export const MATE_PARALLEL_TASKS_MAX = 8;
 export const MATE_PARALLEL_TASKS_DEFAULT = 3;

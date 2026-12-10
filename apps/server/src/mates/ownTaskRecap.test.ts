@@ -1,0 +1,224 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  evaluateOwnTaskRecap,
+  type OwnRecapItem,
+  type OwnRecapMessage,
+  type OwnRecapTurn,
+  ownRecapMessageId,
+  ownRecapSourceMessageId,
+  OWN_RECAP_MESSAGE_PREFIX,
+} from "./ownTaskRecap.ts";
+
+const T0 = Date.parse("2026-12-10T10:00:00.000Z");
+const at = (seconds: number) => new Date(T0 + seconds * 1_000).toISOString();
+
+const item = (overrides: Partial<OwnRecapItem> = {}): OwnRecapItem => ({
+  id: "task-a",
+  title: "Fix the picker",
+  state: "idle",
+  delegationTurnId: "turn-user",
+  updatedAt: at(100),
+  sourceMessageId: "message-user",
+  ...overrides,
+});
+
+const turn = (overrides: Partial<OwnRecapTurn> = {}): OwnRecapTurn => ({
+  turnId: "turn-user",
+  pendingMessageId: "message-user",
+  state: "completed",
+  requestedAt: at(0),
+  ...overrides,
+});
+
+const reply = (overrides: Partial<OwnRecapMessage> = {}): OwnRecapMessage => ({
+  role: "assistant",
+  text: "Started a task for the fix; I'll report here when it ends.",
+  turnId: "turn-user",
+  createdAt: at(5),
+  ...overrides,
+});
+
+const evaluate = (input: {
+  items?: readonly OwnRecapItem[];
+  turns?: readonly OwnRecapTurn[];
+  messages?: readonly OwnRecapMessage[];
+  delegatedTurnIds?: ReadonlySet<string>;
+  recapMode?: "request" | "task";
+  sessionActiveTurnId?: string | null;
+  nowSeconds?: number;
+}) =>
+  evaluateOwnTaskRecap({
+    items: input.items ?? [item()],
+    turns: input.turns ?? [turn()],
+    messages: input.messages ?? [reply()],
+    delegatedTurnIds: input.delegatedTurnIds ?? new Set(),
+    recapMode: input.recapMode ?? "request",
+    sessionActiveTurnId: input.sessionActiveTurnId ?? null,
+    nowMs: T0 + (input.nowSeconds ?? 200) * 1_000,
+  });
+
+describe("evaluateOwnTaskRecap", () => {
+  it("owes the user a word once a task ended after the mate last spoke, after the grace", () => {
+    const [group] = evaluate({});
+    expect(group).toMatchObject({
+      sourceMessageId: "message-user",
+      spoken: false,
+      mustSpeak: true,
+      attempt: 0,
+      due: true,
+    });
+    expect(group!.ended.map((entry) => entry.id)).toEqual(["task-a"]);
+    expect(group!.nextMessageId).toBe(
+      ownRecapMessageId({ sourceMessageId: "message-user", endedIds: ["task-a"], attempt: 0 }),
+    );
+  });
+
+  it("waits out the grace so the Hub's own wake goes first", () => {
+    expect(evaluate({ nowSeconds: 130 })[0]).toMatchObject({ mustSpeak: true, due: false });
+  });
+
+  it("counts a visible reply in a turn that started after the task ended as spoken", () => {
+    const wake = turn({
+      turnId: "turn-wake",
+      pendingMessageId: "message-wake",
+      requestedAt: at(110),
+    });
+    const groups = evaluate({
+      turns: [turn(), wake],
+      messages: [
+        reply(),
+        reply({ turnId: "turn-wake", text: "Fix is in: PR #12.", createdAt: at(120) }),
+      ],
+    });
+    expect(groups[0]).toMatchObject({ spoken: true, mustSpeak: false, due: false });
+  });
+
+  it("does not count a SILENT wake, or a reply from a turn that started before the task ended", () => {
+    const wake = turn({
+      turnId: "turn-wake",
+      pendingMessageId: "message-wake",
+      requestedAt: at(110),
+    });
+    const chat = turn({
+      turnId: "turn-chat",
+      pendingMessageId: "message-chat",
+      requestedAt: at(90),
+    });
+    const [group] = evaluate({
+      turns: [turn(), chat, wake],
+      messages: [
+        reply(),
+        reply({ turnId: "turn-chat", text: "Sure, it's on main.", createdAt: at(105) }),
+        reply({ turnId: "turn-wake", text: "SILENT", createdAt: at(120) }),
+      ],
+    });
+    expect(group).toMatchObject({ spoken: false, mustSpeak: true, due: true });
+  });
+
+  it("lets the mate stay silent while another task of the request still runs, unless one failed", () => {
+    const running = item({
+      id: "task-b",
+      title: "Write tests",
+      state: "working",
+      updatedAt: at(50),
+    });
+    expect(evaluate({ items: [item(), running] })[0]).toMatchObject({
+      mustSpeak: false,
+      due: false,
+    });
+    expect(evaluate({ items: [item({ state: "failed" }), running] })[0]).toMatchObject({
+      mustSpeak: true,
+      due: true,
+    });
+  });
+
+  it("groups tasks by the user message, and per task in per-task recap mode", () => {
+    const other = item({ id: "task-b", sourceMessageId: "message-other", updatedAt: at(150) });
+    expect(evaluate({ items: [item(), other] }).map((group) => group.sourceMessageId)).toEqual([
+      "message-user",
+      "message-other",
+    ]);
+    const sibling = item({ id: "task-b", updatedAt: at(100) });
+    expect(evaluate({ items: [item(), sibling] })).toHaveLength(1);
+    expect(evaluate({ items: [item(), sibling], recapMode: "task" })).toHaveLength(2);
+  });
+
+  it("never starts over a running turn", () => {
+    expect(evaluate({ sessionActiveTurnId: "turn-x" })[0]).toMatchObject({ due: false });
+    expect(
+      evaluate({
+        turns: [turn(), turn({ turnId: null, pendingMessageId: "queued", state: "pending" })],
+      })[0],
+    ).toMatchObject({ due: false });
+  });
+
+  it("starts at most two recap turns for one set of ended tasks", () => {
+    const first = ownRecapMessageId({
+      sourceMessageId: "message-user",
+      endedIds: ["task-a"],
+      attempt: 0,
+    });
+    const second = ownRecapMessageId({
+      sourceMessageId: "message-user",
+      endedIds: ["task-a"],
+      attempt: 1,
+    });
+    const recap = (id: string, turnId: string) =>
+      turn({ turnId, pendingMessageId: id, requestedAt: at(170) });
+    const once = evaluate({ turns: [turn(), recap(first, "turn-r1")] })[0]!;
+    expect(once).toMatchObject({ attempt: 1, due: true, nextMessageId: second });
+    expect(
+      evaluate({ turns: [turn(), recap(first, "turn-r1"), recap(second, "turn-r2")] })[0],
+    ).toMatchObject({ attempt: 2, due: false });
+  });
+
+  it("starts afresh when another task of the request ends later", () => {
+    const first = ownRecapMessageId({
+      sourceMessageId: "message-user",
+      endedIds: ["task-a"],
+      attempt: 0,
+    });
+    const recapTurn = turn({ turnId: "turn-r1", pendingMessageId: first, requestedAt: at(170) });
+    const next = item({ id: "task-b", updatedAt: at(300) });
+    const [group] = evaluate({
+      items: [item(), next],
+      turns: [turn(), recapTurn],
+      messages: [reply(), reply({ turnId: "turn-r1", text: "PR #12 is up.", createdAt: at(180) })],
+      nowSeconds: 400,
+    });
+    expect(group).toMatchObject({ attempt: 0, due: true });
+    expect(group!.ended.map((entry) => entry.id)).toEqual(["task-a", "task-b"]);
+  });
+
+  it("leaves delegated work, cancelled tasks and old history alone", () => {
+    expect(evaluate({ delegatedTurnIds: new Set(["turn-user"]) })).toEqual([]);
+    expect(evaluate({ items: [item({ state: "cancelled" })] })).toEqual([]);
+    expect(evaluate({ nowSeconds: 100 + 61 * 60 })).toEqual([]);
+  });
+});
+
+describe("ownRecapMessageId", () => {
+  it("is stable for a set of tasks in any order and names the user message", () => {
+    const left = ownRecapMessageId({
+      sourceMessageId: "message:with:colons",
+      endedIds: ["b", "a"],
+      attempt: 1,
+    });
+    expect(left).toBe(
+      ownRecapMessageId({
+        sourceMessageId: "message:with:colons",
+        endedIds: ["a", "b"],
+        attempt: 1,
+      }),
+    );
+    expect(left.startsWith(OWN_RECAP_MESSAGE_PREFIX)).toBe(true);
+    expect(ownRecapSourceMessageId(left)).toBe("message:with:colons");
+    expect(
+      ownRecapSourceMessageId(
+        ownRecapMessageId({ sourceMessageId: null, endedIds: ["a"], attempt: 0 }),
+      ),
+    ).toBeNull();
+    expect(ownRecapSourceMessageId("mates:report:abc")).toBeNull();
+  });
+});

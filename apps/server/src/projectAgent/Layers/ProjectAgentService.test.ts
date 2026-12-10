@@ -219,6 +219,9 @@ function makeTestLayer(options?: {
     readonly enabled: boolean;
     readonly archivedAt: string | null;
     readonly prompt: string;
+    readonly mode?: string;
+    readonly targetThreadId?: string | null;
+    readonly modelSelection?: unknown;
   }> = [];
   const automationUpdates: Array<{
     readonly id: string;
@@ -1305,6 +1308,71 @@ it.effect("applies a saved coordinator model to the live thread and heartbeat", 
     ]);
   }).pipe(Effect.provide(harness.layer));
 });
+
+/** A heartbeat watch on `targetThreadId`, as the automation store lists it. */
+const watch = (id: string, targetThreadId: string, model: unknown) => ({
+  id,
+  enabled: true,
+  archivedAt: null,
+  prompt: "Check the PR",
+  mode: "heartbeat",
+  targetThreadId,
+  modelSelection: model,
+});
+
+it.effect(
+  "leaves a model change for the next turn when asked, and moves the watches that followed it",
+  () => {
+    const harness = makeTestLayer();
+    return Effect.gen(function* () {
+      const service = yield* ProjectAgentService;
+      const first = yield* configureTestGroup(service, "req-next-turn-1");
+      const coordinatorThreadId = first.config?.coordinatorThreadId;
+      assert.isNotNull(coordinatorThreadId);
+      // A watched worker would make a plain configure run a check-in now.
+      harness.threadShells[groupMemberThreadId] = {
+        ...harness.threadShells[groupMemberThreadId]!,
+        creationSource: "synara_mcp",
+        sourceThreadId: coordinatorThreadId!,
+      };
+      yield* service.recordManagedWorkerThreads({
+        callerThreadId: coordinatorThreadId!,
+        requestId: "req-next-turn-worker",
+        threadIds: [groupMemberThreadId],
+        titles: ["Worker"],
+      });
+      // Watches on the chat: one on the old model, one set to another model, one on another chat.
+      const otherModel = { provider: "codex" as const, instanceId: "codex", model: "gpt-6-luna" };
+      harness.automationDefinitions.push(
+        watch("watch-follows", coordinatorThreadId!, modelSelection),
+        watch("watch-pinned", coordinatorThreadId!, otherModel),
+        watch("watch-elsewhere", groupMemberThreadId, modelSelection),
+      );
+      harness.dispatched.length = 0;
+      harness.runNowCalls.length = 0;
+      harness.automationUpdates.length = 0;
+
+      const nextModel = { provider: "claudeAgent" as const, model: "claude-sonnet-4-6" };
+      yield* service.configure(
+        { requestId: "req-next-turn-2", projectId: groupId, coordinatorModelSelection: nextModel },
+        { kind: "user" },
+        { rebindOnNextTurn: true },
+      );
+
+      // The chat, the heartbeat and the watch that followed it move onto the new model; no
+      // check-in is spent on it.
+      const metaUpdate = harness.dispatched.find(
+        (command) => command.type === "thread.meta.update" && command.modelSelection !== undefined,
+      );
+      assert.isOk(metaUpdate);
+      assert.deepEqual(harness.automationUpdates, [
+        { id: "automation-1", modelSelection: nextModel },
+        { id: "watch-follows", modelSelection: nextModel },
+      ]);
+      assert.deepEqual(harness.runNowCalls, []);
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
 
 it.effect("does not stop the session when the coordinator model keeps the same provider", () => {
   const harness = makeTestLayer();

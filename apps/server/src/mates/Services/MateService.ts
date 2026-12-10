@@ -193,11 +193,23 @@ export interface MateServiceShape {
   ) => Effect.Effect<readonly HubWorkSourceMessage[] | null, MateServiceError>;
   /** Whether `projectId` is a mate's Hub (used to apply mate task defaults). */
   readonly isMateProject: (projectId: ProjectId) => Effect.Effect<boolean, never>;
+  /**
+   * Why a turn of a mate's chat may not start another step for the user's request, or null when
+   * it may: a wake or report turn starts at most `MATE_SELF_STEPS_PER_REQUEST` steps per request
+   * on the mate's own; a user's or a delegation's turn is never capped.
+   */
+  readonly selfStartRefusal: (input: {
+    readonly callerThreadId: ThreadId;
+    readonly callerTurnId: string | null;
+    readonly sourceMessageIds: readonly string[];
+  }) => Effect.Effect<string | null, never>;
 
   // ── Reactor API ──────────────────────────────────────────────────
   readonly evaluateDelegations: (reason: {
     readonly threadId?: ThreadId;
   }) => Effect.Effect<void, never>;
+  /** Starts the recap turn a mate owes for its own tasks that ended while it stayed silent. */
+  readonly evaluateOwnTasks: () => Effect.Effect<void, never>;
   readonly onProjectCreated: (projectId: ProjectId) => Effect.Effect<void, never>;
   /** Republishes the mate whose chat is `threadId` when its derived status changed. */
   readonly refreshThread: (threadId: ThreadId) => Effect.Effect<void, never>;

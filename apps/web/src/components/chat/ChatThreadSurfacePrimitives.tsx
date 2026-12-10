@@ -160,6 +160,7 @@ export function DeferredChatView(props: {
   composerPlaceholder?: string;
   composerStatusTarget?: HTMLElement | null;
   composerReply?: ComponentProps<typeof ChatView>["composerReply"];
+  mateEngine?: ComponentProps<typeof ChatView>["mateEngine"];
   onMounted?: () => void;
 }) {
   const onMounted = props.onMounted ?? noopChatSurfaceAction;
@@ -219,6 +220,7 @@ export function DeferredChatView(props: {
         ? { composerStatusTarget: props.composerStatusTarget }
         : {})}
       {...(props.composerReply ? { composerReply: props.composerReply } : {})}
+      {...(props.mateEngine ? { mateEngine: props.mateEngine } : {})}
     />
   );
 }

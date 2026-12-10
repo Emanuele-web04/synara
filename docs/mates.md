@@ -42,7 +42,10 @@ The Mates page takes HoloBot's layout inside Synara's window:
   all** sit at the bottom. On a narrow screen, open the sidebar from the button beside the mate name.
 - **Thread.** The selected mate's chat as a messaging thread: your words on the right (in the
   mate's color in a mate's chat), the mate's replies on the left, a date over each new stretch, and
-  three dots with what the mate is doing while it answers. Work handed to another mate shows as a
+  three dots with what the mate is doing while it answers. While it works, the mate texts you what
+  it is on ("On it, checking the Mates code.", "Starting a task for the fix."), one message per
+  step; once the turn ends those fold into **N earlier messages** and its answer stays. Turns an
+  automation starts send one reply only. Work handed to another mate shows as a
   card with its state, result, **Open** and **Stop**; the target mate's chat opens with
   **Message from \<mate\>** and the brief. Tasks show as one card each where they started (state,
   steps, result, **Open**, **Stop** while it runs); a finished one is a single line that opens the
@@ -51,10 +54,13 @@ The Mates page takes HoloBot's layout inside Synara's window:
   lettered cards at the end; with a card focused, its letter keys answer it. When a task pane is
   open, its approvals appear there, and the coordinator still shows requests from other tasks.
 - **Composer.** The mate chat uses Synara's own composer (attachments, queue, model, stop); it
-  reads "Message \<mate\>".
+  reads "Message \<mate\>". Its picker lists every enabled provider and saves the pick as the
+  mate's engine, so the next turn, a restart and the Hub's check-ins all run on it. A new provider
+  takes over from the next turn (the chat so far comes along); while a turn runs the picker stays
+  on the current provider.
 - **Name pill.** The mate's face, name and model at the top; it opens the mate's sheet. **More** →
-  **Default model** sets the engine for the mate's new chats and tasks (the composer's picker sets
-  this chat's), edits the mate or opens Settings → Mates.
+  **Default model** sets the engine for the mate's new chats and tasks, edits the mate or opens
+  Settings → Mates.
 
 A window closed on the Mates page reopens there, on the same mate.
 
@@ -82,6 +88,16 @@ A window closed on the Mates page reopens there, on the same mate.
    of the chain. Settings → Mates → Recap chooses one recap per request (default) or one line
    per task. **Finished** means the hand-off ended. Read its reply for the result or any blocker.
    Runtime failures are reported at once; removing a mate fails the work handed to it.
+5. Tasks a mate starts from its own chat end with a message too. Every turn of the mate lists the
+   tasks that ended since it last wrote to you, with what Synara saw on them (PR, mergeability,
+   branch, last turn, error) next to the task's own result. If the Hub's wake-up stays silent, the
+   mate gets a recap turn a minute later (at most two per set of finished tasks; tasks that ended
+   over an hour ago are left alone). While other tasks for the same request still run, it may stay
+   quiet until they end, unless one failed.
+6. Mates act on what you ask instead of asking first, and may take the next step of your request
+   when a task's result unblocks it (starting from that task's branch). Without a new message from
+   you, a mate starts at most 2 such steps per request; after that it tells you what is left and
+   asks. When it says it will look again later, it schedules a one-time check-back on its chat.
 
 Mates remember facts and preferences in their memory. SynMate's memory is global, and SynMate reads
 every mate's memory index to route work.

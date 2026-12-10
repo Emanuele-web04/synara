@@ -74,6 +74,12 @@ export function makeHubWorkGateway(dependencies: {
   readonly delegatedSources?: HubWorkDelegatedSources;
   /** Whether a Hub is a mate, whose worktree tasks start with full access. */
   readonly isMateProject?: (projectId: ProjectId) => Effect.Effect<boolean>;
+  /** SynMate: why a mate's wake or report turn may not start another step (see MateService). */
+  readonly selfStartRefusal?: (input: {
+    readonly callerThreadId: ThreadId;
+    readonly callerTurnId: string | null;
+    readonly sourceMessageIds: readonly string[];
+  }) => Effect.Effect<string | null>;
 }) {
   const { repository, projectAgentRepository, projectAgentService, snapshotQuery } = dependencies;
   const isMateProject = (projectId: ProjectId) =>
@@ -311,6 +317,14 @@ export function makeHubWorkGateway(dependencies: {
       const sourceMessages = [
         ...new Map(sourcesByTask.flat().map((message) => [message.messageId, message])).values(),
       ];
+      if (mateHub && dependencies.selfStartRefusal) {
+        const refusal = yield* dependencies.selfStartRefusal({
+          callerThreadId: ThreadId.makeUnsafe(context.callerThreadId),
+          callerTurnId: context.callerTurnId,
+          sourceMessageIds: sourceMessages.map((message) => message.messageId),
+        });
+        if (refusal) return yield* Effect.fail(new ToolInputError(refusal));
+      }
       const caller = yield* snapshotQuery.getThreadShellById(
         ThreadId.makeUnsafe(context.callerThreadId),
       );

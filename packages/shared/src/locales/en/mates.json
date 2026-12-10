@@ -140,6 +140,7 @@
   "orAnswerInChat": "You can also just type your answer below.",
   "pin": "Pin",
   "pinFailed": "Could not change the pin",
+  "engineSaveFailed": "Could not save the model",
   "pinned": "Pinned mates",
   "proofChecks": "What the proof checked",
   "proof_notReady": "Not ready",

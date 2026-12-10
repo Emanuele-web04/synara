@@ -1,0 +1,191 @@
+// FILE: ownTaskRecap.ts
+// Purpose: Decides whether a mate still owes the user a word about tasks it started itself
+//          (HoloBot's "task finished" message). Tasks are grouped by the user message that asked
+//          for them: a group whose tasks ended and that the mate has not mentioned since must be
+//          spoken about, and once the Hub's own wake had its chance and stayed silent, the server
+//          starts a recap turn (at most twice per set of ended tasks). Pure, so the reactor can
+//          re-run it on every sweep and after restarts without bookkeeping.
+// Layer: Pure domain logic (no I/O)
+// Exports: evaluateOwnTaskRecap, ownRecapMessageId, ownRecapSourceMessageId,
+//          OWN_RECAP_MESSAGE_PREFIX, OWN_TASK_RECAP_MAX_ATTEMPTS, OWN_TASK_RECAP_MAX_AGE_MS
+
+import { MATE_REPORT_MESSAGE_PREFIX, type HubWorkState } from "@synara/contracts";
+import { COORDINATOR_CHECKIN_SILENT_SENTINEL } from "@synara/shared/coordinatorCheckin";
+
+import { stableGatewayDigest } from "../agentGateway/creationUtils.ts";
+import { DELEGATION_SETTLE_GRACE_MS } from "./delegationSettle.ts";
+
+/** A recap turn's message id. Under the report prefix, so the web hides the prompt itself. */
+export const OWN_RECAP_MESSAGE_PREFIX = `${MATE_REPORT_MESSAGE_PREFIX}own:`;
+/** Recap turns the server starts for one set of ended tasks before it gives up. */
+export const OWN_TASK_RECAP_MAX_ATTEMPTS = 2;
+/** A task that ended longer ago than this and was never mentioned is history, not news. */
+export const OWN_TASK_RECAP_MAX_AGE_MS = 60 * 60_000;
+
+/** Ended tasks worth a word: finished (idle until the Hub accepts it), completed or failed. */
+const REPORTABLE_STATES: ReadonlySet<HubWorkState> = new Set(["idle", "completed", "failed"]);
+/** Tasks of the same request that are not over yet. */
+const OPEN_STATES: ReadonlySet<HubWorkState> = new Set([
+  "queued",
+  "starting",
+  "working",
+  "waiting",
+]);
+
+export interface OwnRecapItem {
+  readonly id: string;
+  readonly title: string;
+  readonly state: HubWorkState;
+  /** The mate's turn that started the task. */
+  readonly delegationTurnId: string | null;
+  readonly updatedAt: string;
+  /** The user's message in the mate's chat that asked for it; null when none is known. */
+  readonly sourceMessageId: string | null;
+}
+
+export interface OwnRecapTurn {
+  readonly turnId: string | null;
+  readonly pendingMessageId: string | null;
+  readonly state: "pending" | "running" | "interrupted" | "completed" | "error";
+  readonly requestedAt: string;
+}
+
+export interface OwnRecapMessage {
+  readonly role: "user" | "assistant" | "system";
+  readonly text: string;
+  readonly turnId: string | null;
+  readonly createdAt: string;
+  readonly streaming?: boolean;
+}
+
+export interface OwnRecapGroup {
+  /** The user message the tasks answer (the item's id in per-task recap mode, if none). */
+  readonly sourceMessageId: string | null;
+  readonly ended: readonly OwnRecapItem[];
+  readonly open: readonly OwnRecapItem[];
+  /** The mate wrote a visible message in a turn that started after the last of these ended
+   * (so that turn's context already told it they had ended). */
+  readonly spoken: boolean;
+  /** The mate must say something this turn: nothing else for the request is still running, or
+   * a task failed. Otherwise it may stay silent until the rest ends. */
+  readonly mustSpeak: boolean;
+  /** Recap turns already started for this set of ended tasks. */
+  readonly attempt: number;
+  /** The server should start a recap turn now. */
+  readonly due: boolean;
+  /** The message id the next recap turn uses. */
+  readonly nextMessageId: string;
+}
+
+const time = (iso: string | null | undefined) => (iso ? Date.parse(iso) || 0 : 0);
+
+/** Whether a mate's reply is something the user sees (not empty, not a silent check-in). */
+function isVisibleReply(message: OwnRecapMessage): boolean {
+  if (message.role !== "assistant" || message.streaming === true) return false;
+  const text = message.text.trim();
+  return text.length > 0 && text.toUpperCase() !== COORDINATOR_CHECKIN_SILENT_SENTINEL;
+}
+
+function setDigest(sourceMessageId: string | null, endedIds: readonly string[]): string {
+  return stableGatewayDigest({ sourceMessageId, endedIds: endedIds.toSorted() }, 16);
+}
+
+/** `mates:report:own:<source message id or "-">:<digest of the ended tasks>:<attempt>`. */
+export function ownRecapMessageId(input: {
+  readonly sourceMessageId: string | null;
+  readonly endedIds: readonly string[];
+  readonly attempt: number;
+}): string {
+  return `${OWN_RECAP_MESSAGE_PREFIX}${input.sourceMessageId ?? "-"}:${setDigest(input.sourceMessageId, input.endedIds)}:${input.attempt}`;
+}
+
+/** The user message a recap turn's message id names; null for other ids or when none. */
+export function ownRecapSourceMessageId(messageId: string): string | null {
+  if (!messageId.startsWith(OWN_RECAP_MESSAGE_PREFIX)) return null;
+  const rest = messageId.slice(OWN_RECAP_MESSAGE_PREFIX.length);
+  // The digest and attempt never contain ":"; a message id may.
+  const parts = rest.split(":");
+  if (parts.length < 3) return null;
+  const source = parts.slice(0, -2).join(":");
+  return source === "-" || source.length === 0 ? null : source;
+}
+
+export function evaluateOwnTaskRecap(input: {
+  /** Tasks the mate started from its own chat. */
+  readonly items: readonly OwnRecapItem[];
+  readonly turns: readonly OwnRecapTurn[];
+  /** The mate chat's messages. */
+  readonly messages: readonly OwnRecapMessage[];
+  /** Turns that belong to a delegation from another mate: their tasks are reported to it. */
+  readonly delegatedTurnIds: ReadonlySet<string>;
+  readonly recapMode: "request" | "task";
+  readonly sessionActiveTurnId: string | null;
+  readonly nowMs: number;
+  readonly graceMs?: number;
+  readonly maxAgeMs?: number;
+}): readonly OwnRecapGroup[] {
+  const graceMs = input.graceMs ?? DELEGATION_SETTLE_GRACE_MS;
+  const maxAgeMs = input.maxAgeMs ?? OWN_TASK_RECAP_MAX_AGE_MS;
+  const groups = new Map<string, OwnRecapItem[]>();
+  for (const item of input.items) {
+    if (item.delegationTurnId !== null && input.delegatedTurnIds.has(item.delegationTurnId)) {
+      continue;
+    }
+    const key =
+      input.recapMode === "task" ? `task:${item.id}` : `source:${item.sourceMessageId ?? item.id}`;
+    groups.set(key, [...(groups.get(key) ?? []), item]);
+  }
+  const turnStartMs = new Map(
+    input.turns.flatMap((turn) =>
+      turn.turnId === null ? [] : [[turn.turnId, time(turn.requestedAt)] as const],
+    ),
+  );
+  // When the turn of each visible reply started (the reply's own time when its turn is unknown).
+  const lastVisibleReplyMs = Math.max(
+    0,
+    ...input.messages
+      .filter(isVisibleReply)
+      .map((message) =>
+        Math.min(
+          time(message.createdAt),
+          (message.turnId !== null ? turnStartMs.get(message.turnId) : undefined) ??
+            time(message.createdAt),
+        ),
+      ),
+  );
+  const busy =
+    input.sessionActiveTurnId !== null ||
+    input.turns.some((turn) => turn.state === "pending" || turn.state === "running");
+  const result: OwnRecapGroup[] = [];
+  for (const items of groups.values()) {
+    const ended = items.filter((item) => REPORTABLE_STATES.has(item.state));
+    if (ended.length === 0) continue;
+    const lastEndedMs = Math.max(...ended.map((item) => time(item.updatedAt)));
+    if (input.nowMs - lastEndedMs > maxAgeMs) continue;
+    const open = items.filter((item) => OPEN_STATES.has(item.state));
+    const sourceMessageId = ended[0]!.sourceMessageId;
+    const endedIds = ended.map((item) => item.id);
+    const attemptPrefix = ownRecapMessageId({ sourceMessageId, endedIds, attempt: 0 }).slice(0, -1);
+    const attempts = input.turns.filter((turn) => turn.pendingMessageId?.startsWith(attemptPrefix));
+    const attempt = attempts.length;
+    const spoken = lastVisibleReplyMs >= lastEndedMs;
+    const failed = ended.some((item) => item.state === "failed");
+    const mustSpeak = !spoken && (open.length === 0 || failed);
+    const due =
+      mustSpeak &&
+      !busy &&
+      attempt < OWN_TASK_RECAP_MAX_ATTEMPTS &&
+      input.nowMs - lastEndedMs >= graceMs;
+    result.push({
+      sourceMessageId,
+      ended,
+      open,
+      spoken,
+      mustSpeak,
+      attempt,
+      due,
+      nextMessageId: ownRecapMessageId({ sourceMessageId, endedIds, attempt }),
+    });
+  }
+  return result;
+}

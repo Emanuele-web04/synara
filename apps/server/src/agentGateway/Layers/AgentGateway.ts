@@ -497,6 +497,7 @@ export const makeAgentGateway = Effect.gen(function* () {
             ? {
                 delegatedSources: mateService.delegatedSources,
                 isMateProject: mateService.isMateProject,
+                selfStartRefusal: mateService.selfStartRefusal,
               }
             : {}),
         })

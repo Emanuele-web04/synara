@@ -3311,7 +3311,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
         ),
       ),
 
-    configure: (input, principal) =>
+    configure: (input, principal, options) =>
       // Serialized per project: two concurrent first configures would otherwise
       // each create an orphan coordinator thread, and a retry after a partial
       // failure must reuse what the first attempt already made.
@@ -3668,6 +3668,32 @@ export const makeProjectAgentService = Effect.gen(function* () {
                 })
                 .pipe(Effect.catch(() => Effect.void));
             }
+            // Watches on the coordinator's chat that ran on the old model follow it too: a
+            // heartbeat turn starts on its own saved model and would move the chat back. One set
+            // to another model on purpose keeps it.
+            const previousModel = existing.value.coordinatorModelSelection;
+            const followers = yield* automationService
+              .list({ projectId: input.projectId, includeArchived: false })
+              .pipe(
+                Effect.map((result) =>
+                  result.definitions.filter(
+                    (definition) =>
+                      definition.id !== latestConfig.automationId &&
+                      definition.mode === "heartbeat" &&
+                      definition.targetThreadId === coordinatorThreadId &&
+                      Equal.equals(definition.modelSelection, previousModel),
+                  ),
+                ),
+                Effect.catch(() => Effect.succeed([])),
+              );
+            yield* Effect.forEach(
+              followers,
+              (definition) =>
+                automationService
+                  .update({ id: definition.id, modelSelection: input.coordinatorModelSelection })
+                  .pipe(Effect.catch(() => Effect.void)),
+              { discard: true },
+            );
             // A check-in now restarts the session on the new model at once. With no
             // worker threads there is nothing to watch: the rebind waits for the next
             // turn instead of spending one on an empty check-in (whose reply, when the
@@ -3677,6 +3703,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
                 Effect.catch(() => Effect.succeed(new Set<ThreadId>())),
               )).size > 0;
             if (
+              options?.rebindOnNextTurn !== true &&
               watchesWorkers &&
               latestConfig.enabled &&
               latestConfig.pausedAt === null &&

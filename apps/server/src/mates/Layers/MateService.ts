@@ -20,6 +20,7 @@ import {
   MATE_DELEGATION_MESSAGE_PREFIX,
   MATE_DELEGATION_TERMINAL_STATES,
   MATE_DELEGATIONS_PER_TURN,
+  MATE_SELF_STEPS_PER_REQUEST,
   MATE_MESSAGE_REACTIONS_MAX,
   MATE_REPORT_ACTIVITY_KIND,
   MATE_REPORT_MESSAGE_PREFIX,
@@ -69,6 +70,7 @@ import {
   Cause,
   Deferred,
   Effect,
+  Equal,
   FileSystem,
   Layer,
   Option,
@@ -107,13 +109,22 @@ import { ServerSettingsService } from "../../serverSettings.ts";
 import {
   clip,
   describeMateScope,
+  describeObservedTask,
   renderMateContextSection,
   renderMateGreeting,
   renderDelegationMessage,
   renderDelegationReport,
+  renderOwnTaskReport,
   summarizeDelegationResult,
   type DelegationReportEntry,
+  type FinishedWorkGroup,
 } from "../matePrompts.ts";
+import {
+  evaluateOwnTaskRecap,
+  OWN_RECAP_MESSAGE_PREFIX,
+  ownRecapSourceMessageId,
+  type OwnRecapGroup,
+} from "../ownTaskRecap.ts";
 import { ruleCommandOf } from "../mateApprovalRules.ts";
 import { rankMateProviders } from "../mateEngines.ts";
 import { isReactionEmoji, toggleReaction } from "../mateReactions.ts";
@@ -921,6 +932,33 @@ const make = Effect.gen(function* () {
       });
     });
 
+  /**
+   * The mate's chat runs on its saved engine. Configure moves the chat only when the saved engine
+   * changes, and a failed move is not retried, so a chat left on another engine is moved here.
+   */
+  const alignChatEngine = (mateId: ProjectId) =>
+    Effect.gen(function* () {
+      const config = yield* configOption(mateId);
+      if (Option.isNone(config)) return;
+      const { coordinatorThreadId, coordinatorModelSelection } = config.value;
+      const shell = yield* threadShellOption(coordinatorThreadId);
+      if (Option.isNone(shell)) return;
+      if (Equal.equals(shell.value.modelSelection, coordinatorModelSelection)) return;
+      yield* orchestrationEngine.dispatch({
+        type: "thread.meta.update",
+        // A fresh id: a second repair onto the same engine must not replay the first as a no-op.
+        commandId: CommandId.makeUnsafe(
+          `mates-engine:${coordinatorThreadId}:${crypto.randomUUID()}`,
+        ),
+        threadId: coordinatorThreadId,
+        modelSelection: coordinatorModelSelection,
+      });
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("mates.engine.align_failed", { mateId, error: String(error) }),
+      ),
+    );
+
   const update: MateServiceShape["update"] = (input) =>
     Effect.gen(function* () {
       yield* requireEnabled;
@@ -967,7 +1005,17 @@ const make = Effect.gen(function* () {
         yield* projectAgent
           .configure(
             {
-              requestId: `mates-update:${input.id}:${config.value.revision}`,
+              // What changed is part of the key: two edits made on one revision are two
+              // requests (the second fails on the revision), not one replayed receipt.
+              requestId: `mates-update:${input.id}:${config.value.revision}:${stableGatewayDigest(
+                {
+                  name: input.name,
+                  modelSelection: input.modelSelection,
+                  taskModelSelection: input.taskModelSelection,
+                  mascot: input.mascot,
+                },
+                16,
+              )}`,
               projectId: input.id,
               expectedRevision: config.value.revision,
               coordinatorName: input.name ?? config.value.coordinatorName,
@@ -983,9 +1031,12 @@ const make = Effect.gen(function* () {
               coordinatorColor: mascot.color,
             },
             USER,
+            // A pick in the mate's chat applies at its next turn; it does not spend one now.
+            { rebindOnNextTurn: true },
           )
           .pipe(Effect.mapError(toServiceError("Could not update the mate.", "invalid")));
       }
+      if (input.modelSelection !== undefined) yield* alignChatEngine(input.id);
       if (input.instructions !== undefined) {
         const head = yield* projectAgentRepository
           .getDocumentHead(input.id, "instructions.md")
@@ -1175,6 +1226,29 @@ const make = Effect.gen(function* () {
         }
         return base;
       }
+      const ownRecapSource = ownRecapSourceMessageId(pendingMessageId);
+      if (pendingMessageId.startsWith(OWN_RECAP_MESSAGE_PREFIX)) {
+        // A recap of the mate's own tasks stands for the user message that asked for them.
+        const source = ownRecapSource
+          ? (yield* threadMessages(mate.threadId)).find((entry) => entry.id === ownRecapSource)
+          : undefined;
+        return source && isHumanMessage(source)
+          ? {
+              ...base,
+              sourceMessages: [
+                {
+                  threadId: mate.threadId,
+                  messageId: source.id,
+                  turnId: source.turnId,
+                  text: source.text,
+                  attachments: [...(source.attachments ?? [])],
+                  createdAt: source.createdAt,
+                  updatedAt: source.updatedAt,
+                },
+              ],
+            }
+          : base;
+      }
       if (pendingMessageId.startsWith(MATE_REPORT_MESSAGE_PREFIX)) {
         const reported = yield* repository
           .listDelegationsByReportMessage(pendingMessageId)
@@ -1332,6 +1406,12 @@ const make = Effect.gen(function* () {
           humanRooted: caller.humanRooted,
         },
         controlWithoutAsking: settings.controlWithoutAsking,
+        // A recap turn's own message already lists them.
+        finishedWork: input.messageId?.startsWith(OWN_RECAP_MESSAGE_PREFIX)
+          ? []
+          : (yield* ownTaskRecaps(mate, Date.now()).pipe(
+              Effect.orElseSucceed(() => [] as const),
+            )).map((entry) => entry.note),
       });
     }).pipe(Effect.orElseSucceed(() => ""));
 
@@ -1518,6 +1598,14 @@ const make = Effect.gen(function* () {
           fail(`At most ${MATE_DELEGATIONS_PER_TURN} delegations per turn.`, "limit"),
         );
       }
+      // A hand-off from a wake or report turn is a step the mate takes on its own: capped per
+      // request like the tasks it starts.
+      const selfStartRefused = yield* selfStartRefusal({
+        callerThreadId: caller.mate.threadId,
+        callerTurnId: caller.turnId,
+        sourceMessageIds: caller.sourceMessages.map((source) => source.messageId),
+      });
+      if (selfStartRefused) return yield* Effect.fail(fail(selfStartRefused, "limit"));
       const now = isoNow();
       const parentRoot = caller.delegationId
         ? (yield* repository
@@ -1587,6 +1675,266 @@ const make = Effect.gen(function* () {
       return reply ? reply.text.trim().slice(0, 1_200) : null;
     });
 
+  /** What Synara itself saw on a task's thread: PR, branch, last turn, last error. */
+  const observedFor = (shell: OrchestrationThreadShell | null) =>
+    shell
+      ? describeObservedTask({
+          pr: shell.lastKnownPr ?? null,
+          branch: shell.branch ?? null,
+          lastTurnState: shell.latestTurn?.state ?? null,
+          lastError: shell.session?.lastError ?? null,
+        })
+      : null;
+
+  // ── Own tasks: the word owed when they end, and the steps a mate starts on its own ──
+
+  /** The user message in the mate's own chat that a task answers; null for delegated work. */
+  const ownSourceOf = (mate: Mate, item: HubWorkRecord) =>
+    item.sourceMessages.find((source) => source.threadId === mate.threadId) ?? null;
+
+  /**
+   * Whether a turn of a mate's chat was started by the mate's own machinery (a Hub wake, a watch,
+   * a report) rather than by the user or a delegation, which carry the user's authorization.
+   */
+  const isSelfStartedTurn = (
+    pendingMessageId: string | null,
+    messagesById: ReadonlyMap<string, OrchestrationMessage>,
+  ) => {
+    if (pendingMessageId === null) return false;
+    if (pendingMessageId.startsWith(MATE_DELEGATION_MESSAGE_PREFIX)) return false;
+    if (pendingMessageId.startsWith(MATE_REPORT_MESSAGE_PREFIX)) return true;
+    const message = messagesById.get(pendingMessageId);
+    return message !== undefined && !isHumanMessage(message);
+  };
+
+  /**
+   * Distinct self-started turns of the mate that started a task or handed work off for any of
+   * `sourceMessageIds` (the caller's own turn left out, so a replay or a batch counts once).
+   */
+  const selfStepsTaken = (input: {
+    readonly mate: Mate;
+    readonly sourceMessageIds: ReadonlySet<string>;
+    readonly excludeTurnId: string | null;
+    readonly turns: readonly {
+      readonly turnId: string | null;
+      readonly pendingMessageId: string | null;
+    }[];
+    readonly messagesById: ReadonlyMap<string, OrchestrationMessage>;
+  }) =>
+    Effect.gen(function* () {
+      if (input.sourceMessageIds.size === 0) return 0;
+      const pendingByTurn = new Map(
+        input.turns.flatMap((turn) =>
+          turn.turnId === null ? [] : [[turn.turnId, turn.pendingMessageId] as const],
+        ),
+      );
+      const overlaps = (sources: readonly HubWorkSourceMessage[]) =>
+        sources.some((source) => input.sourceMessageIds.has(source.messageId));
+      const turnIds = new Set<string>();
+      for (const item of yield* listItems(input.mate.id)) {
+        const turnId = item.delegationTurnId ?? null;
+        if (turnId === null || item.sourceThreadId !== input.mate.threadId) continue;
+        if (overlaps(item.sourceMessages)) turnIds.add(turnId);
+      }
+      const oldest = Math.min(
+        ...[...input.sourceMessageIds].map(
+          (id) => Date.parse(input.messagesById.get(id)?.createdAt ?? "") || 0,
+        ),
+      );
+      const handedOn = yield* repository
+        .listDelegationsFromThread({
+          fromThreadId: input.mate.threadId,
+          since: new Date(Math.max(0, oldest - 1_000)).toISOString(),
+        })
+        .pipe(Effect.orElseSucceed(() => [] as readonly MateDelegationRecord[]));
+      for (const record of handedOn) {
+        if (record.fromTurnId !== null && overlaps(record.sourceMessages)) {
+          turnIds.add(record.fromTurnId);
+        }
+      }
+      let taken = 0;
+      for (const turnId of turnIds) {
+        if (turnId === input.excludeTurnId) continue;
+        if (isSelfStartedTurn(pendingByTurn.get(turnId) ?? null, input.messagesById)) taken += 1;
+      }
+      return taken;
+    });
+
+  /**
+   * Refusal text when a self-started turn of a mate's chat would start one step too many for the
+   * user's request (HoloBot's roll-up cap); null when the step may start. A user's or a
+   * delegation's own turn is never capped.
+   */
+  const selfStartRefusal: MateServiceShape["selfStartRefusal"] = (input) =>
+    Effect.gen(function* () {
+      if (input.callerTurnId === null || input.sourceMessageIds.length === 0) return null;
+      const mate = yield* mateForThread(input.callerThreadId).pipe(
+        Effect.orElseSucceed(() => null),
+      );
+      if (!mate) return null;
+      const turns = yield* projectionTurns
+        .listByThreadId({ threadId: mate.threadId })
+        .pipe(Effect.orElseSucceed(() => []));
+      const messagesById = new Map(
+        (yield* threadMessages(mate.threadId)).map((message) => [message.id as string, message]),
+      );
+      const caller = turns.find((turn) => turn.turnId === input.callerTurnId);
+      if (!caller || !isSelfStartedTurn(caller.pendingMessageId, messagesById)) return null;
+      const taken = yield* selfStepsTaken({
+        mate,
+        sourceMessageIds: new Set(input.sourceMessageIds),
+        excludeTurnId: input.callerTurnId,
+        turns,
+        messagesById,
+      });
+      if (taken < MATE_SELF_STEPS_PER_REQUEST) return null;
+      return `You already started ${MATE_SELF_STEPS_PER_REQUEST} steps on your own for this request. Tell the user what is done and what is left, and ask before starting more.`;
+    }).pipe(Effect.orElseSucceed(() => null));
+
+  /**
+   * The mate's own tasks per user request, as `evaluateOwnTaskRecap` sees them, with the note each
+   * group gets in the mate's context while the mate has not spoken about it.
+   */
+  const ownTaskRecaps = (mate: Mate, nowMs: number) =>
+    Effect.gen(function* () {
+      const items = (yield* listItems(mate.id)).filter(
+        (item) => item.sourceThreadId === mate.threadId && ownSourceOf(mate, item) !== null,
+      );
+      if (items.length === 0) return [] as const;
+      const turns = yield* projectionTurns
+        .listByThreadId({ threadId: mate.threadId })
+        .pipe(Effect.orElseSucceed(() => []));
+      const messages = yield* threadMessages(mate.threadId);
+      const messagesById = new Map(messages.map((message) => [message.id as string, message]));
+      const settings = yield* getSettings().pipe(Effect.orElseSucceed(() => null));
+      const groups = evaluateOwnTaskRecap({
+        items: items.map((item) => ({
+          id: item.id,
+          title: item.title,
+          state: item.state,
+          delegationTurnId: item.delegationTurnId ?? null,
+          updatedAt: item.updatedAt,
+          sourceMessageId: ownSourceOf(mate, item)?.messageId ?? null,
+        })),
+        turns: turns.map((turn) => ({
+          turnId: turn.turnId,
+          pendingMessageId: turn.pendingMessageId,
+          state: turn.state,
+          requestedAt: turn.requestedAt,
+        })),
+        messages: messages.map((message) => ({
+          role: message.role,
+          text: message.text,
+          turnId: message.turnId,
+          createdAt: message.createdAt,
+          streaming: message.streaming,
+        })),
+        delegatedTurnIds: new Set(
+          turns.flatMap((turn) =>
+            turn.turnId !== null &&
+            turn.pendingMessageId?.startsWith(MATE_DELEGATION_MESSAGE_PREFIX) === true
+              ? [turn.turnId]
+              : [],
+          ),
+        ),
+        recapMode: settings?.recapMode ?? "request",
+        sessionActiveTurnId:
+          (yield* threadShellOrNull(mate.threadId))?.session?.activeTurnId ?? null,
+        nowMs,
+      });
+      const itemsById = new Map(items.map((item) => [item.id, item]));
+      const result: { readonly group: OwnRecapGroup; readonly note: FinishedWorkGroup }[] = [];
+      for (const group of groups) {
+        if (group.spoken) continue;
+        const ended = [];
+        for (const entry of group.ended) {
+          const item = itemsById.get(entry.id);
+          if (!item) continue;
+          ended.push({
+            title: item.title,
+            // An idle worker finished its turn; the Hub has not marked it accepted yet.
+            state: item.state === "idle" ? "finished" : item.state,
+            resultSummary: yield* taskOutcome(item),
+            threadId: item.workerThreadId,
+            observed: observedFor(yield* workerShell(item)),
+          });
+        }
+        const source = group.sourceMessageId
+          ? (messagesById.get(group.sourceMessageId) ?? null)
+          : null;
+        const taken = group.sourceMessageId
+          ? yield* selfStepsTaken({
+              mate,
+              sourceMessageIds: new Set([group.sourceMessageId]),
+              excludeTurnId: null,
+              turns,
+              messagesById,
+            })
+          : 0;
+        result.push({
+          group,
+          note: {
+            sourceMessageId: group.sourceMessageId,
+            requestText: source?.text ?? null,
+            ended,
+            stillRunning: group.open.map((item) => item.title),
+            mustSpeak: group.mustSpeak,
+            stepsLeft: Math.max(0, MATE_SELF_STEPS_PER_REQUEST - taken),
+          },
+        });
+      }
+      return result;
+    });
+
+  /**
+   * HoloBot's "task finished" message: when a mate's own tasks ended and the Hub's wake let it
+   * stay silent (or no wake ran), start one recap turn, at most twice per set of ended tasks.
+   * Run by the reactor's sweep; one turn per mate per sweep, never over a running turn.
+   */
+  const evaluateOwnTasks: MateServiceShape["evaluateOwnTasks"] = () =>
+    Effect.gen(function* () {
+      if (!isServerMatesEnabled()) return;
+      const profiles = yield* repository
+        .listProfiles()
+        .pipe(Effect.orElseSucceed(() => [] as readonly MateProfileRecord[]));
+      if (profiles.length === 0 || !(yield* hasMatesAccess)) return;
+      const nowMs = Date.now();
+      for (const profile of profiles) {
+        const mate = yield* assembleMate(profile).pipe(Effect.orElseSucceed(() => null));
+        if (!mate || mate.status === "paused") continue;
+        const due = (yield* ownTaskRecaps(mate, nowMs)).find((entry) => entry.group.due);
+        if (!due) continue;
+        const pending = yield* projectionTurns
+          .getPendingTurnStartByThreadId({ threadId: mate.threadId })
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+        if (Option.isSome(pending)) continue;
+        const messageId = due.group.nextMessageId;
+        yield* dispatchTurn({
+          threadId: mate.threadId,
+          commandId: `${messageId}:start`,
+          messageId,
+          text: renderOwnTaskReport([due.note]),
+        }).pipe(
+          Effect.tap(() =>
+            Effect.logInfo("mates.own_task_recap.started", {
+              mateId: mate.id,
+              attempt: due.group.attempt,
+            }),
+          ),
+          Effect.catch((error) =>
+            Effect.logWarning("mates.own_task_recap.failed", {
+              mateId: mate.id,
+              error: error.message,
+            }),
+          ),
+        );
+      }
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Mates own-task recap failed", { cause: Cause.pretty(cause) }),
+      ),
+    );
+
   const reportFor = (records: readonly MateDelegationRecord[]) =>
     Effect.gen(function* () {
       const entries: DelegationReportEntry[] = [];
@@ -1605,6 +1953,7 @@ const make = Effect.gen(function* () {
             prUrl: shell?.lastKnownPr?.url ?? null,
             branch: shell?.branch ?? null,
             threadId: item.workerThreadId,
+            observed: observedFor(shell),
           });
         }
         entries.push({
@@ -2485,6 +2834,21 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError(toServiceError("Could not load the delegation.")));
         return record ? record.sourceMessages : null;
       }
+      if (messageId.startsWith(OWN_RECAP_MESSAGE_PREFIX)) {
+        // A recap of a mate's own tasks stands for the user message those tasks answer.
+        const sourceId = ownRecapSourceMessageId(messageId);
+        if (!sourceId) return null;
+        const profiles = yield* repository
+          .listProfiles()
+          .pipe(Effect.mapError(toServiceError("Could not list mates.")));
+        for (const profile of profiles) {
+          for (const item of yield* listItems(profile.projectId)) {
+            const source = item.sourceMessages.find((entry) => entry.messageId === sourceId);
+            if (source) return [source];
+          }
+        }
+        return null;
+      }
       if (messageId.startsWith(MATE_REPORT_MESSAGE_PREFIX)) {
         const records = yield* repository
           .listDelegationsByReportMessage(messageId)
@@ -3207,6 +3571,8 @@ const make = Effect.gen(function* () {
     delegatedSources,
     isMateProject,
     evaluateDelegations,
+    evaluateOwnTasks,
+    selfStartRefusal,
     onProjectCreated,
     refreshThread: (threadId: ThreadId) =>
       projectAgentRepository.getConfigByCoordinatorThread(threadId).pipe(

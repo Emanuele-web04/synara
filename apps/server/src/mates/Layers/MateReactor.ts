@@ -95,9 +95,12 @@ const make = Effect.gen(function* () {
   if (isServerMatesEnabled()) {
     // Forked, first run included: on a host that requires Alto the sweep may wait on the Account
     // API, which must never hold up the server's startup.
-    yield* mates
-      .evaluateDelegations({})
-      .pipe(Effect.repeat(Schedule.spaced(Duration.millis(SWEEP_INTERVAL_MS))), Effect.forkScoped);
+    yield* mates.evaluateDelegations({}).pipe(
+      // Then the word a mate owes for its own tasks, once delegations had their turn.
+      Effect.andThen(mates.evaluateOwnTasks()),
+      Effect.repeat(Schedule.spaced(Duration.millis(SWEEP_INTERVAL_MS))),
+      Effect.forkScoped,
+    );
   }
 
   const worker = yield* makeDrainableWorker((event: OrchestrationEvent) =>
