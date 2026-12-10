@@ -119,20 +119,21 @@ type AcpToolCallUpdate = Extract<
 export function extractModelConfigId(sessionResponse: {
   readonly configOptions?: ReadonlyArray<Acp.SessionConfigOption> | null | undefined;
 }): string | undefined {
-  return findModelConfigOption(sessionResponse.configOptions)?.id.trim();
+  return findSessionConfigSelectOption(sessionResponse.configOptions, "model")?.id.trim();
 }
 
-export function findModelConfigOption(
+export function findSessionConfigSelectOption(
   configOptions: ReadonlyArray<Acp.SessionConfigOption> | null | undefined,
+  category: string,
 ): Extract<Acp.SessionConfigOption, { readonly type: "select" }> | undefined {
-  let legacyModel: Extract<Acp.SessionConfigOption, { readonly type: "select" }> | undefined;
+  let legacyOption: Extract<Acp.SessionConfigOption, { readonly type: "select" }> | undefined;
   for (const option of configOptions ?? []) {
     const id = option.id.trim();
     if (option.type !== "select" || !id) continue;
-    if (option.category === "model") return option;
-    if (option.category == null && id === "model") legacyModel ??= option;
+    if (option.category === category) return option;
+    if (option.category == null && id === category) legacyOption ??= option;
   }
-  return legacyModel;
+  return legacyOption;
 }
 
 export function findSessionConfigOption(

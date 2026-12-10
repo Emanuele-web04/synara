@@ -143,8 +143,8 @@ import {
   type AcpSessionModeState,
   type AcpToolCallState,
   collectSessionConfigOptionValues,
-  findModelConfigOption,
   findSessionConfigOption,
+  findSessionConfigSelectOption,
   isProviderGenericToolTitle,
   mergeToolCallState,
   parsePermissionRequest,
@@ -2027,25 +2027,27 @@ export function applyDevinModelConfigOptions(input: {
           }),
       ),
     );
-    for (const [configId, value] of desired) {
-      const option = configOptions.find((candidate) => candidate.id === configId);
+    const writes: Array<[string, string]> = [];
+    for (const [category, value] of desired) {
+      const option = findSessionConfigSelectOption(configOptions, category);
       if (!option) {
         return yield* new ProviderAdapterValidationError({
           provider: PROVIDER,
           operation: input.operation,
-          issue: `Devin does not advertise the '${configId}' config option in this session.`,
+          issue: `Devin does not advertise the '${category}' config option in this session.`,
         });
       }
       const allowedValues = collectSessionConfigOptionValues(option);
-      if (allowedValues.length > 0 && !allowedValues.includes(value)) {
+      if (!allowedValues.includes(value)) {
         return yield* new ProviderAdapterValidationError({
           provider: PROVIDER,
           operation: input.operation,
-          issue: `Devin does not advertise '${value}' for the '${configId}' config option.`,
+          issue: `Devin does not advertise '${value}' for the '${option.id}' config option.`,
         });
       }
+      writes.push([option.id.trim(), value]);
     }
-    for (const [index, [configId, value]] of desired.entries()) {
+    for (const [index, [configId, value]] of writes.entries()) {
       const response = yield* input.runtime.setConfigOption(configId, value).pipe(
         Effect.mapError(
           (error) =>
@@ -2057,8 +2059,8 @@ export function applyDevinModelConfigOptions(input: {
         ),
       );
       // A later write can also change settings that were already applied.
-      for (const [appliedId, requested] of desired.slice(0, index + 1)) {
-        const reported = response.configOptions?.find((option) => option.id === appliedId);
+      for (const [appliedId, requested] of writes.slice(0, index + 1)) {
+        const reported = findSessionConfigOption(response.configOptions, appliedId);
         if (
           reported &&
           (reported.type !== "select" || reported.currentValue.trim() !== requested)
@@ -3673,7 +3675,7 @@ export function makeDevinAdapter(
             const configOptions = yield* acp.getConfigOptions.pipe(
               Effect.mapError(acpToAdapterError(input.threadId)),
             );
-            const liveModel = findModelConfigOption(configOptions);
+            const liveModel = findSessionConfigSelectOption(configOptions, "model");
             if (
               localModelMismatch.persistedUid === undefined ||
               confirmedModelForSelection(liveModel) !== localModelMismatch.persistedUid
@@ -3682,7 +3684,10 @@ export function makeDevinAdapter(
             }
           }
 
-          const setupModel = findModelConfigOption(started.sessionSetupResult.configOptions);
+          const setupModel = findSessionConfigSelectOption(
+            started.sessionSetupResult.configOptions,
+            "model",
+          );
           const confirmedAlias =
             resumeSessionId === undefined &&
             effectiveDevinSettings.execution !== "cloud" &&
@@ -4968,7 +4973,7 @@ export function makeDevinAdapter(
             Effect.catch(() => Effect.succeed([] as ReadonlyArray<Acp.SessionConfigOption>)),
           );
           const liveConfigOptions = yield* readLiveConfig;
-          const liveModelOption = findModelConfigOption(liveConfigOptions);
+          const liveModelOption = findSessionConfigSelectOption(liveConfigOptions, "model");
           const liveEnumValues =
             liveModelOption !== undefined ? collectSessionConfigOptionValues(liveModelOption) : [];
           const effectiveTurnModelSelection =

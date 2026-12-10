@@ -6806,6 +6806,48 @@ const makeDevinConfigFixture = (
 ];
 
 describe("Devin independent model config axes", () => {
+  it.each([true, false])(
+    "uses the advertised option IDs and verifies earlier writes (confirmed=%s)",
+    async (confirmed) => {
+      const configOptions = (effort = "medium", speed = "standard"): Acp.SessionConfigOption[] =>
+        makeDevinConfigFixture(effort, speed).map((option, index) =>
+          Object.assign(option, {
+            id: index === 0 ? "provider-effort" : "provider-speed",
+            category: index === 0 ? "thought_level" : "speed",
+          }),
+        );
+      const setConfigOption = vi.fn((id: string) =>
+        Effect.succeed({
+          configOptions:
+            id === "provider-effort"
+              ? configOptions("high")
+              : configOptions(confirmed ? "high" : "medium", "ultrafast"),
+        }),
+      );
+
+      const result = await Effect.runPromise(
+        applyDevinModelConfigOptions({
+          runtime: { getConfigOptions: Effect.succeed(configOptions()), setConfigOption },
+          options: { thought_level: "high", speed: "ultrafast" },
+          operation: "sendTurn",
+        }).pipe(Effect.result),
+      );
+
+      expect(setConfigOption.mock.calls).toEqual([
+        ["provider-effort", "high"],
+        ["provider-speed", "ultrafast"],
+      ]);
+      if (confirmed) {
+        expect(result._tag).toBe("Success");
+      } else {
+        expect(result).toMatchObject({
+          _tag: "Failure",
+          failure: { issue: expect.stringContaining("provider-effort") },
+        });
+      }
+    },
+  );
+
   it("applies advertised thought_level and speed values through config options", async () => {
     const writes: Array<[string, string]> = [];
     const runtime = {
@@ -6966,9 +7008,9 @@ describe("Devin independent model config axes", () => {
     },
   );
 
-  it.each([false, true])(
-    "validates all settings before writing when speed is advertised=%s",
-    async (speedAdvertised) => {
+  it.each(["missing", "empty", "standard-only"] as const)(
+    "validates all settings before writing when speed is %s",
+    async (speed) => {
       const configOptions: Acp.SessionConfigOption[] = [
         {
           id: "thought_level",
@@ -6981,13 +7023,13 @@ describe("Devin independent model config axes", () => {
           ],
         },
       ];
-      if (speedAdvertised) {
+      if (speed !== "missing") {
         configOptions.push({
           id: "speed",
           name: "Speed",
           type: "select",
           currentValue: "standard",
-          options: [{ value: "standard", name: "Standard" }],
+          options: speed === "empty" ? [] : [{ value: "standard", name: "Standard" }],
         });
       }
       const setConfigOption = vi.fn(() => Effect.succeed({ configOptions: [] }));
@@ -6999,7 +7041,7 @@ describe("Devin independent model config axes", () => {
         }).pipe(Effect.flip),
       );
       expect(error.issue).toContain(
-        speedAdvertised ? "'ultrafast' for the 'speed'" : "'speed' config option",
+        speed === "missing" ? "'speed' config option" : "'ultrafast' for the 'speed'",
       );
       expect(setConfigOption).not.toHaveBeenCalled();
     },

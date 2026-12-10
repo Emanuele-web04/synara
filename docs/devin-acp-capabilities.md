@@ -135,8 +135,15 @@ An in-memory ACP test covers agents that omit the model from the setup response
 and advertise it in a later `config_option_update`. Synara gets the option ID
 from the current catalog before sending `session/set_config_option`. The adapter
 also uses the option's `model` category when confirming startup aliases, resume,
-and in-session switches. Older catalogs that omit the category can use the
-literal `model` ID.
+and in-session switches. The `thought_level` and `speed` selectors likewise write
+to the ID advertised for their category. Older catalogs can identify these
+selectors by their literal IDs without setting a category.
+
+In two local Devin 3000.17.16 sessions with `gpt-6-astra-medium` and
+`swe-2-flash-medium`, the CLI confirmed effort changes in 412 ms and 366 ms.
+Those sessions did not advertise a speed selector. Tests with an ACP fixture
+cover speed and effort under alternate option IDs, along with validation before
+any write when a requested selector is absent or empty.
 
 ## Model uid namespaces (verified 2026-12-02)
 
