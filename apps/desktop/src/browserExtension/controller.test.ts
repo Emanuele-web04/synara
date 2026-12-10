@@ -242,6 +242,30 @@ describe("handoff", () => {
     TEST_TIMEOUT_MS,
   );
 
+  it(
+    "paints a close during a handoff as cancelled",
+    async () => {
+      const { controller, browser } = await start();
+      const opened = await controller.open(
+        { url: "https://example.test/" },
+        { threadId: "thread-1" },
+      );
+      const pending = controller.handoff(
+        { tabId: opened.tabId, timeoutMs: 30_000 },
+        { threadId: "thread-1" },
+      );
+      await waitFor(() => browser.overlayShown.has(opened.tabId));
+
+      await controller.close({ tabId: opened.tabId }, { threadId: "thread-1" });
+      await expect(pending).resolves.toMatchObject({ closed: true, stopped: "closed" });
+      const states = browser.commands
+        .filter((command) => command.method === "pageStatus.set")
+        .map((command) => command.params.state);
+      expect(states).toEqual(["waiting", "cancelled"]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
   it("reports a timeout instead of holding a turn open", async () => {
     const { controller } = await start();
     const opened = await controller.open(
