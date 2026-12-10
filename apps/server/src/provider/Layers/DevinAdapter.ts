@@ -369,6 +369,7 @@ const DEVIN_RESUME_REPLAY_HARD_TIMEOUT_MS = 30_000;
 // activity for this long, force-fail it instead of showing "Working" forever.
 const DEVIN_TURN_SETTLE_DRAIN_MAX_WAIT_MS = 1_000;
 const DEVIN_TURN_SETTLE_DRAIN_POLL_MS = 25;
+const DEVIN_PLAN_READ_TIMEOUT_MS = 1_000;
 // Reuses the turn idle timeout value as a generous ceiling (compactions stream
 // activity well under it); override it with SYNARA_DEVIN_TURN_IDLE_TIMEOUT_MS.
 const DEVIN_COMPACT_TIMEOUT_MS = DEVIN_TURN_IDLE_TIMEOUT_MS;
@@ -500,11 +501,8 @@ interface DevinSessionContext extends SynaraHarnessPolicyDeliveryState {
   >;
   activeTurnFailedToolDetail: string | undefined;
   activePromptFiber: Fiber.Fiber<void, never> | undefined;
-  // True once ctx.acp.prompt has returned for the current turn (success or
-  // failure). The prompt outcome is then settled; an interrupt that lands
-  // while the post-prompt drain is still running must not reclassify the turn
-  // as cancelled, so interruptTurn stops interrupting the fiber here and the
-  // onInterrupt branch refuses to emit a cancelled completion.
+  // After ACP returns, the prompt fiber still owns local turn settlement.
+  // Native steering, interruption, and idle recovery no longer target it.
   activePromptResolved: boolean;
   // Id of the most recently settled (cleared) turn, captured at the settle
   // boundary. Preserved until the next turn dispatches so
@@ -2506,37 +2504,36 @@ export function makeDevinAdapter(
         );
       });
 
-    // Emit the proposed plan for a settled plan-mode turn, at most once per
-    // turn. The harness-maintained plan file (`cognition.ai/planFilePath`) is
-    // the primary source; <proposed_plan> tags in the accumulated assistant
-    // text are the fallback for versions that never write the file. Never
-    // fails the turn: detection problems only log.
-    const emitDevinProposedPlan = (
+    // Read the plan while the turn still owns the session. Tags are the fallback
+    // when the harness file is unchanged, unavailable, or too slow to read.
+    const readDevinProposedPlan = (
       ctx: DevinSessionContext,
       turnId: TurnId,
       interactionMode: ProviderInteractionMode | undefined,
     ) =>
       Effect.gen(function* () {
-        if (interactionMode !== "plan" || ctx.lastPlanFingerprint !== undefined) {
-          return;
-        }
+        if (interactionMode !== "plan" || ctx.lastPlanFingerprint !== undefined) return;
+        const { activePlanResponseText, planFilePath, turnStartPlanMarkdown } = ctx;
         let planMarkdown: string | undefined;
         let source: "file" | "tags" | undefined;
         let fileReadStatus: string | undefined;
-        if (ctx.planFilePath !== undefined) {
-          const fileResult = yield* readDevinPlanFile(ctx.planFilePath);
-          fileReadStatus = fileResult.status;
+        if (planFilePath !== undefined) {
+          const fileResult = yield* readDevinPlanFile(planFilePath).pipe(
+            Effect.timeoutOption(DEVIN_PLAN_READ_TIMEOUT_MS),
+            Effect.map(Option.getOrUndefined),
+          );
+          fileReadStatus = fileResult?.status ?? "timed-out";
           if (
-            fileResult.status === "ok" &&
+            fileResult?.status === "ok" &&
             fileResult.planMarkdown.trim().length > 0 &&
-            fileResult.planMarkdown !== ctx.turnStartPlanMarkdown
+            fileResult.planMarkdown !== turnStartPlanMarkdown
           ) {
             planMarkdown = fileResult.planMarkdown;
             source = "file";
           }
         }
         if (planMarkdown === undefined) {
-          const tagged = extractProposedPlanMarkdown(ctx.activePlanResponseText);
+          const tagged = extractProposedPlanMarkdown(activePlanResponseText);
           if (tagged !== undefined) {
             planMarkdown = tagged;
             source = "tags";
@@ -2546,26 +2543,13 @@ export function makeDevinAdapter(
           yield* Effect.logDebug("devin.acp.plan_detection_none", {
             threadId: ctx.threadId,
             turnId,
-            hasPlanFilePath: ctx.planFilePath !== undefined,
+            hasPlanFilePath: planFilePath !== undefined,
             fileReadStatus: fileReadStatus ?? null,
-            responseTextLength: ctx.activePlanResponseText.length,
+            responseTextLength: activePlanResponseText.length,
           });
           return;
         }
-        ctx.lastPlanFingerprint = planMarkdown;
-        yield* offerRuntimeEvent(ctx.lifecycleGeneration, {
-          type: "turn.proposed.completed",
-          ...(yield* makeEventStamp()),
-          provider: PROVIDER,
-          threadId: ctx.threadId,
-          turnId,
-          payload: { planMarkdown },
-          raw: {
-            source: "acp.jsonrpc",
-            method: `synara.devin.plan-${source}`,
-            payload: { source },
-          },
-        });
+        return { planMarkdown, source };
       });
 
     const devinProviderRefsForAgent = (ctx: DevinSessionContext, agentId: string | undefined) =>
@@ -4520,11 +4504,11 @@ export function makeDevinAdapter(
     const failDevinTurnAsTimedOut = (ctx: DevinSessionContext, turnId: TurnId, idleMs: number) =>
       Effect.gen(function* () {
         const promptFiber = ctx.activePromptFiber;
-        if (ctx.activeTurnId !== turnId) {
+        if (ctx.activeTurnId !== turnId || ctx.activePromptResolved) {
           return;
         }
         yield* cancelAgentGatewayTurn(ctx.gatewaySessionLease, turnId);
-        if (!settleDevinActiveTurn(ctx, turnId)) {
+        if (ctx.activePromptResolved || !settleDevinActiveTurn(ctx, turnId)) {
           return;
         }
         const completedCost = finalizeAcpActiveTurnCost(ctx);
@@ -4583,8 +4567,11 @@ export function makeDevinAdapter(
         // session; a settled or replaced turn means the child recovered (or the
         // user acted) and this recovery is obsolete.
         const stillOwnsTurn = () =>
-          !ctx.stopped && sessions.get(ctx.threadId) === ctx && ctx.activeTurnId === turnId;
-        if (turnId === undefined || ctx.stopped) return;
+          !ctx.stopped &&
+          !ctx.activePromptResolved &&
+          sessions.get(ctx.threadId) === ctx &&
+          ctx.activeTurnId === turnId;
+        if (turnId === undefined || !stillOwnsTurn()) return;
         if (ctx.pendingApprovals.size > 0 || ctx.pendingUserInputs.size > 0) return;
         if (ctx.devinWedgeRecoveryAttemptedFor === turnId) return;
         const threadRecoveries = wedgeRecoveryAtByThread.get(ctx.threadId) ?? [];
@@ -4739,7 +4726,7 @@ export function makeDevinAdapter(
           while (true) {
             yield* Effect.sleep(wedge.checkIntervalMs);
             if (ctx.stopped) return;
-            if (ctx.devinWedgeRecoveryInFlight) continue;
+            if (ctx.activePromptResolved || ctx.devinWedgeRecoveryInFlight) continue;
             const signal = evaluateDevinWedgeSignal({
               activeTurnId: ctx.activeTurnId,
               awaitingHuman: ctx.pendingApprovals.size > 0 || ctx.pendingUserInputs.size > 0,
@@ -5306,8 +5293,29 @@ export function makeDevinAdapter(
                 const failedToolDetail = ctx.activeTurnFailedToolDetail;
                 const turnSettleInteractionMode = ctx.activeInteractionMode;
                 yield* cancelAgentGatewayTurn(ctx.gatewaySessionLease, turnId);
+                const proposedPlan = yield* readDevinProposedPlan(
+                  ctx,
+                  turnId,
+                  turnSettleInteractionMode,
+                );
                 if (!settleDevinActiveTurn(ctx, turnId)) return;
-                yield* emitDevinProposedPlan(ctx, turnId, turnSettleInteractionMode);
+                if (proposedPlan !== undefined && ctx.lastPlanFingerprint === undefined) {
+                  const { planMarkdown, source } = proposedPlan;
+                  ctx.lastPlanFingerprint = planMarkdown;
+                  yield* offerRuntimeEvent(ctx.lifecycleGeneration, {
+                    type: "turn.proposed.completed",
+                    ...(yield* makeEventStamp()),
+                    provider: PROVIDER,
+                    threadId: ctx.threadId,
+                    turnId,
+                    payload: { planMarkdown },
+                    raw: {
+                      source: "acp.jsonrpc",
+                      method: `synara.devin.plan-${source}`,
+                      payload: { source },
+                    },
+                  });
+                }
                 const completedCost = finalizeAcpActiveTurnCost(ctx);
                 ctx.turns.push({ id: turnId, items: [{ prompt: promptParts, result }] });
                 const { lastError: _lastError, ...sessionWithoutLastError } = ctx.session;
@@ -5510,6 +5518,7 @@ export function makeDevinAdapter(
           ctx.session.supportsNativeTurnSteering !== true ||
           turnId === undefined ||
           (options?.expectedTurnId !== undefined && options.expectedTurnId !== turnId) ||
+          ctx.activePromptResolved ||
           ctx.pendingTurnInterrupted ||
           ctx.turnStarting ||
           ctx.stopped
@@ -5557,7 +5566,10 @@ export function makeDevinAdapter(
         // own prompt lifecycle stays owned by the original turn fiber.
         yield* Effect.uninterruptibleMask((restore) =>
           Effect.suspend(() =>
-            ctx.pendingTurnInterrupted || ctx.stopped || ctx.activeTurnId !== turnId
+            ctx.activePromptResolved ||
+            ctx.pendingTurnInterrupted ||
+            ctx.stopped ||
+            ctx.activeTurnId !== turnId
               ? reportDeliveryFailure("The active turn ended before the steering message was sent.")
               : restore(
                   ctx.acp.prompt(
@@ -5772,6 +5784,7 @@ export function makeDevinAdapter(
             yield* settleAcpPendingApprovalsAsCancelled(ctx.pendingApprovals);
             yield* settleAcpPendingUserInputsAsEmptyAnswers(ctx.pendingUserInputs);
             const activePromptFiber = ctx.activePromptFiber;
+            if (activeTurnId !== undefined && ctx.activePromptResolved) return;
             yield* Effect.ignore(
               ctx.acp.cancel.pipe(
                 Effect.mapError((error) =>

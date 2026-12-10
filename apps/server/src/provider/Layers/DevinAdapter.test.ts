@@ -5805,6 +5805,116 @@ describe("Devin proposed plans", () => {
     }
   });
 
+  it.each(["file", "tags"] as const)(
+    "keeps the settled prompt's turn active until the plan is ready (%s)",
+    async (source) => {
+      vi.useFakeTimers();
+      const planPath = join(tmpdir(), "plans", "plan-pending-completion.md");
+      const filePlan = "# File plan";
+      const taggedPlan = "# Tagged plan";
+      const prompt = Effect.runSync(Deferred.make<Acp.PromptResponse>());
+      const readStarted = Effect.runSync(Deferred.make<void>());
+      const finishRead = Effect.runSync(Deferred.make<void>());
+      const readPlan = vi
+        .spyOn(DevinPlanFiles, "readDevinPlanFile")
+        .mockReturnValueOnce(Effect.succeed({ status: "missing", filePath: planPath }))
+        .mockReturnValueOnce(
+          Deferred.succeed(readStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(finishRead)),
+            Effect.as({
+              status: "ok" as const,
+              planMarkdown: filePlan,
+              filePath: planPath,
+              sizeBytes: Buffer.byteLength(filePlan),
+              mtimeMs: 0,
+            }),
+          ),
+        );
+      let prompts = 0;
+      const handles = makeDevinFeatureRuntime({
+        sessionSetupMeta: { "cognition.ai/planFilePath": planPath },
+        initializeResult: devinInitializeWithMidTurnPrompts(),
+        prompt: () => (++prompts === 1 ? Deferred.await(prompt) : Effect.never),
+      });
+      const cancel = vi.fn();
+      try {
+        await Effect.runPromise(
+          Effect.gen(function* () {
+            const adapter = yield* DevinAdapter;
+            const threadId = ThreadId.makeUnsafe("thread-devin-plan-pending-completion");
+            const collected = yield* collectDevinEventsUntil(adapter, "turn.completed");
+            yield* adapter.startSession({
+              provider: "devin",
+              threadId,
+              runtimeMode: "full-access",
+              cwd: process.cwd(),
+            });
+            const before = yield* adapter.sendTurn({
+              threadId,
+              input: "plan the feature",
+              interactionMode: "plan",
+              attachments: [],
+            });
+            yield* handles.emitProgress(`<proposed_plan>${taggedPlan}</proposed_plan>`);
+            yield* Deferred.succeed(prompt, { stopReason: "end_turn" } as Acp.PromptResponse);
+            yield* Deferred.await(readStarted);
+            yield* advanceTimers(100);
+            const [finishingSession] = yield* adapter.listSessions();
+            const followUp = { threadId, input: "follow up", attachments: [] };
+            const premature = yield* adapter.sendTurn(followUp).pipe(Effect.result);
+            const lateSteer = yield* adapter.steerTurn!(followUp, {
+              expectedTurnId: before.turnId,
+            }).pipe(Effect.result);
+            yield* adapter.interruptTurn(threadId, before.turnId);
+            if (source === "file") {
+              yield* Deferred.succeed(finishRead, undefined);
+            } else {
+              yield* advanceTimers(1_000);
+            }
+            const events = yield* Fiber.join(collected);
+            expect(premature._tag).toBe("Failure");
+            expect(lateSteer).toMatchObject({
+              _tag: "Failure",
+              failure: { operation: "turn/steer.stale" },
+            });
+            expect(handles.calls.map((call) => call.method)).toEqual(["prompt"]);
+            expect(cancel).not.toHaveBeenCalled();
+            expect(finishingSession?.activeTurnId).toBe(before.turnId);
+            expect(events.filter((event) => event.type === "turn.started")).toMatchObject([
+              { turnId: before.turnId },
+            ]);
+            expect(events.at(-2)).toMatchObject({
+              type: "turn.proposed.completed",
+              turnId: before.turnId,
+              payload: { planMarkdown: source === "file" ? filePlan : taggedPlan },
+              raw: { method: `synara.devin.plan-${source}` },
+            });
+            expect(events.at(-1)).toMatchObject({
+              type: "turn.completed",
+              turnId: before.turnId,
+              payload: { state: "completed" },
+            });
+            const next = yield* adapter.sendTurn(followUp);
+            expect((yield* adapter.listSessions())[0]?.activeTurnId).toBe(next.turnId);
+            yield* adapter.stopSession(threadId);
+          }).pipe(
+            Effect.scoped,
+            Effect.provide(
+              makeDevinAdapterTestLayer(
+                { ...handles.runtime, cancel: Effect.sync(cancel) },
+                handles.completeProcessedEvent,
+                { turnIdleMs: 75, toolIdleMs: 75 },
+              ),
+            ),
+          ),
+        );
+      } finally {
+        readPlan.mockRestore();
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("falls back to <proposed_plan> tags in accumulated assistant text when no plan file path is reported", async () => {
     const prompt = Effect.runSync(Deferred.make<Acp.PromptResponse>());
     const promptStarted = Effect.runSync(Deferred.make<void>());
