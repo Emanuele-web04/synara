@@ -28,8 +28,8 @@ export interface HexEngineArtifact {
 /**
  * Figures come from Hex 3.6.1's stable release manifest
  * (`https://anoma.ly/release/hex/desktop/stable.json`), which is also where the
- * download URLs point. An unsupported target means dictation falls back to
- * cloud transcription instead of shipping an unverified binary.
+ * download URLs point. An unsupported target ships without a bundled helper
+ * rather than shipping an unverified binary.
  */
 export const HEX_ENGINE_ARTIFACTS: readonly HexEngineArtifact[] = [
   {
@@ -65,7 +65,7 @@ export const HEX_ENGINE_ARTIFACTS: readonly HexEngineArtifact[] = [
     target: "win32-arm64",
     url: `${HEX_ENGINE_RELEASE_BASE_URL}/0c97ef1da6e95a5a2157c6b8ae20099a099d52786019c6a23c2af6dda613cda5/hex.exe`,
     size: 88_802_232,
-    sha256: "0c97ef1da6e95a5a2157c6b8ae20099d52786019c6a23c2af6dda613cda5",
+    sha256: "0c97ef1da6e95a5a2157c6b8ae20099a099d52786019c6a23c2af6dda613cda5",
     fileName: "hex.exe",
   },
 ] as const;
