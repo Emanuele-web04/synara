@@ -1139,6 +1139,7 @@ export function makeCachedDevinModelDiscovery<E, R>(
     return (
       binaryPath: string | undefined,
       options?: {
+        readonly forceReload?: boolean;
         readonly instanceId?: string;
         readonly environment?: Readonly<Record<string, string>>;
       },
@@ -1153,14 +1154,24 @@ export function makeCachedDevinModelDiscovery<E, R>(
           ...(options?.environment ? { environment: options.environment } : {}),
         });
 
-        const cached = cache.get(key);
-        if (cached && cached.expiresAt > Date.now()) return { ...cached.result, cached: true };
+        const initialEntry = cache.get(key);
+        const forceReload = options?.forceReload === true;
+        if (!forceReload && initialEntry && initialEntry.expiresAt > Date.now()) {
+          return { ...initialEntry.result, cached: true };
+        }
 
         return yield* discoveryLock.withLock(
           key,
           Effect.gen(function* () {
             const cached = cache.get(key);
-            if (cached && cached.expiresAt > Date.now()) return { ...cached.result, cached: true };
+            // A queued refresh can reuse a catalog that changed while it waited.
+            if (
+              cached &&
+              cached.expiresAt > Date.now() &&
+              (!forceReload || cached !== initialEntry)
+            ) {
+              return { ...cached.result, cached: true };
+            }
 
             const result = yield* probeSlots.withPermits(1)(
               Effect.suspend(() => discover(resolvedBinaryPath, options?.environment)),
@@ -6143,6 +6154,7 @@ export function makeDevinAdapter(
         input.environment,
       );
       return discoverDevinModels(input.binaryPath?.trim() || devinSettings.binaryPath, {
+        forceReload: input.refresh === "now",
         ...(input.instanceId ? { instanceId: input.instanceId } : {}),
         ...(Object.keys(environment).length > 0 ? { environment } : {}),
       });

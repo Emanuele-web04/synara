@@ -27,6 +27,7 @@ import {
   Schema,
   Scope,
   ServiceMap,
+  Sink,
   Stream,
 } from "effect";
 import { ChildProcessSpawner } from "effect/unstable/process";
@@ -2304,6 +2305,37 @@ describe("resolveDevinStartModel", () => {
     expect(results.map((result) => result.cached)).toEqual([false, true]);
   });
 
+  it("shares a completed model refresh with a queued refresh for the same profile", async () => {
+    let calls = 0;
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const discoverModels = yield* makeCachedDevinModelDiscovery(() =>
+          Effect.gen(function* () {
+            const id = ++calls;
+            if (id === 2) {
+              yield* Deferred.succeed(started, undefined);
+              yield* Deferred.await(release);
+            }
+            return { models: [{ slug: `fixture-${id}`, name: "Fixture" }], source: "devin-cli" };
+          }),
+        );
+        yield* discoverModels("/fixture/devin");
+        const refresh = discoverModels("/fixture/devin", { forceReload: true });
+        const first = yield* refresh.pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* Deferred.await(started);
+        const second = yield* refresh.pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* Deferred.succeed(release, undefined);
+
+        const result = yield* Fiber.join(first);
+        expect(result.models[0]?.slug).toBe("fixture-2");
+        expect(yield* Fiber.join(second)).toEqual({ ...result, cached: true });
+      }).pipe(Effect.scoped),
+    );
+    expect(calls).toBe(2);
+  });
+
   it("lists models for a second profile while the first profile is stalled", async () => {
     const result = await Effect.runPromise(
       Effect.gen(function* () {
@@ -2660,6 +2692,58 @@ describe("buildDevinStaticModelDescriptors", () => {
 });
 
 describe("Devin CLI model discovery", () => {
+  it("honors a manual refresh without replacing the last catalog on error", async () => {
+    let spawns = 0;
+    const spawner = ChildProcessSpawner.make(() => {
+      const call = ++spawns;
+      const failed = call === 3;
+      return Effect.succeed(
+        ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(1),
+          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(failed ? 1 : 0)),
+          isRunning: Effect.succeed(false),
+          kill: () => Effect.void,
+          stdin: Sink.drain,
+          stdout: Stream.make(
+            new TextEncoder().encode(
+              JSON.stringify({ families: [{ slug: `fixture-${call}`, name: "Fixture" }] }),
+            ),
+          ),
+          stderr: Stream.empty,
+          all: Stream.empty,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+        }),
+      );
+    });
+    const layer = makeDevinAdapterLive().pipe(
+      Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner)),
+      Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "devin-model-refresh-" })),
+      Layer.provideMerge(NodeServices.layer),
+    );
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* DevinAdapter;
+        const input = { provider: "devin", binaryPath: "/fixture/devin" } as const;
+        const first = yield* adapter.listModels!(input);
+        expect(first.models[0]?.slug).toBe("fixture-1");
+        expect(yield* adapter.listModels!({ ...input, refresh: "if-stale" })).toEqual({
+          ...first,
+          cached: true,
+        });
+
+        const refreshed = yield* adapter.listModels!({ ...input, refresh: "now" });
+        expect(refreshed.models[0]?.slug).toBe("fixture-2");
+        expect(refreshed.cached).toBe(false);
+
+        const failed = yield* adapter.listModels!({ ...input, refresh: "now" });
+        expect(failed).toMatchObject({ source: "devin.static", error: expect.any(String) });
+        expect(yield* adapter.listModels!(input)).toEqual({ ...refreshed, cached: true });
+        expect(spawns).toBe(3);
+      }).pipe(Effect.provide(layer)),
+    );
+  });
+
   it("publishes reasoning, fast, context, and concrete variant metadata", () => {
     const models = parseDevinCliModelList(
       JSON.stringify({
