@@ -43,7 +43,11 @@ import {
 import { pluralize, stripTerminalControlSequences } from "@synara/shared/text";
 import { i18n, t } from "~/i18n";
 import { suppressCoordinatorCheckinMessages } from "@synara/shared/coordinatorCheckin";
-import { MATE_REPORT_MESSAGE_PREFIX, MATE_RULE_ALLOWED_ACTIVITY_KIND } from "@synara/contracts";
+import {
+  MATE_REPORT_MESSAGE_PREFIX,
+  MATE_RULE_ALLOWED_ACTIVITY_KIND,
+  MateCardOutcome,
+} from "@synara/contracts";
 import { PROVIDER_DESCRIPTORS } from "@synara/shared/providerMetadata";
 import {
   deriveReadableToolTitle,
@@ -381,8 +385,17 @@ export interface WorkLogMatesNotice {
   readonly kind: string;
   readonly payload: unknown;
   /** For `mates.card`: the answer its `mates.card.resolved` activity recorded. */
-  readonly resolution?: { readonly optionId: string; readonly label: string };
+  readonly resolution?: MatesCardAnswer;
 }
+
+/** A card's answer, and what it did when it did more than record itself (a merge). */
+export interface MatesCardAnswer {
+  readonly optionId: string;
+  readonly label: string;
+  readonly outcome?: MateCardOutcome;
+}
+
+const decodeCardOutcome = Schema.decodeUnknownOption(MateCardOutcome);
 
 /**
  * Folds each `mates.card.resolved` activity into the card it answers, so a card renders
@@ -391,7 +404,7 @@ export interface WorkLogMatesNotice {
 function foldMatesCardResolutions<T extends { matesNotice?: WorkLogMatesNotice }>(
   entries: T[],
 ): T[] {
-  const resolutions = new Map<string, { optionId: string; label: string }>();
+  const resolutions = new Map<string, MatesCardAnswer>();
   for (const entry of entries) {
     const notice = entry.matesNotice;
     if (notice?.kind !== "mates.card.resolved") continue;
@@ -399,7 +412,12 @@ function foldMatesCardResolutions<T extends { matesNotice?: WorkLogMatesNotice }
     const cardId = asTrimmedString(payload?.cardId);
     const optionId = asTrimmedString(payload?.optionId);
     if (cardId && optionId) {
-      resolutions.set(cardId, { optionId, label: asTrimmedString(payload?.label) ?? optionId });
+      const outcome = Option.getOrUndefined(decodeCardOutcome(payload?.outcome));
+      resolutions.set(cardId, {
+        optionId,
+        label: asTrimmedString(payload?.label) ?? optionId,
+        ...(outcome ? { outcome } : {}),
+      });
     }
   }
   if (resolutions.size === 0) {

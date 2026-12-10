@@ -281,6 +281,8 @@ export const MateCardKind = Schema.Literals([
   "mate-proposal",
   "delegation-start",
   "git-init",
+  /** "Merge PR #N into <base>?" once a finished task's pull request is open. */
+  "merge-pr",
 ]);
 export type MateCardKind = typeof MateCardKind.Type;
 
@@ -294,6 +296,26 @@ export type MateCardOption = typeof MateCardOption.Type;
 export const MATE_CARD_TITLE_MAX_LENGTH = 400;
 export const MATE_CARD_BODY_MAX_LENGTH = 4_000;
 
+/** The pull request a `merge-pr` card asks about, as it stood when the card was posted. */
+export const MateCardPullRequest = Schema.Struct({
+  /** The task's thread, which the pull request is linked to. */
+  threadId: ThreadId,
+  number: PositiveInt,
+  url: TrimmedNonEmptyString,
+  baseBranch: TrimmedNonEmptyString,
+  headBranch: TrimmedNonEmptyString,
+  /** The head the question is about: Yes refuses once the pull request moved past it. */
+  headSha: Schema.optional(TrimmedNonEmptyString),
+});
+export type MateCardPullRequest = typeof MateCardPullRequest.Type;
+
+/** What an answer did beyond being recorded: a `merge-pr` card's merge, or why it did not. */
+export const MateCardOutcome = Schema.Struct({
+  kind: Schema.Literals(["merged", "enqueued", "refused"]),
+  message: Schema.optional(Schema.String.check(Schema.isMaxLength(400))),
+});
+export type MateCardOutcome = typeof MateCardOutcome.Type;
+
 /** Payload of a `mates.card` activity. */
 export const MateCard = Schema.Struct({
   id: TrimmedNonEmptyString,
@@ -306,6 +328,7 @@ export const MateCard = Schema.Struct({
   drafts: Schema.optional(Schema.Array(MateDraft)),
   delegationId: Schema.optional(TrimmedNonEmptyString),
   projectPath: Schema.optional(TrimmedNonEmptyString),
+  pullRequest: Schema.optional(MateCardPullRequest),
   createdAt: IsoDateTime,
 });
 export type MateCard = typeof MateCard.Type;
@@ -315,6 +338,7 @@ export const MateCardResolution = Schema.Struct({
   cardId: TrimmedNonEmptyString,
   optionId: TrimmedNonEmptyString,
   label: TrimmedNonEmptyString,
+  outcome: Schema.optional(MateCardOutcome),
   resolvedAt: IsoDateTime,
 });
 export type MateCardResolution = typeof MateCardResolution.Type;
@@ -511,6 +535,8 @@ export const MatesCardActionResult = Schema.Struct({
   optionId: TrimmedNonEmptyString,
   /** Mates created by this answer, when the card created any. */
   createdMateIds: Schema.Array(ProjectId),
+  /** What the answer did, when it did more than record itself (a merge). */
+  outcome: Schema.optional(MateCardOutcome),
 });
 export type MatesCardActionResult = typeof MatesCardActionResult.Type;
 

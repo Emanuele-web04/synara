@@ -96,7 +96,16 @@ A window closed on the Mates page reopens there, on the same mate.
    the message in the mate's chat itself, from what it saw: each task, its PR and checks or its
    branch, or why it failed. While other tasks for the same request still run, the mate may stay
    quiet until they end, unless one failed.
-6. Mates act on what you ask instead of asking first, and may take the next step of your request
+6. When a task finishes (its worker is done, not failed, in the last hour) and its worktree branch
+   has commits, Synara pushes the branch and opens its pull request itself, once per task, linked
+   to the task's chat. It never pushes the default branch, a branch that tracks another branch, or
+   a worktree with uncommitted changes, and skips projects without a remote or a signed-in GitHub
+   CLI; when it could not, the mate sees why next to the task. Then the mate's chat asks **Merge
+   PR #N into \<base\>?** with **Yes, merge** and **Not now**. Yes merges only the head the
+   question was about and only a pull request GitHub can merge (no conflicts, not behind, not
+   blocked); with the merge proof on, its rule applies instead (see below). The answered card says
+   whether it merged, joined the merge queue, or why it did not. Not now only dismisses it.
+7. Mates act on what you ask instead of asking first, and may take the next step of your request
    when a task's result unblocks it (starting from that task's branch). Without a new message from
    you, a mate starts at most 2 such steps per request; after that it tells you what is left and
    asks. When it says it will look again later, it schedules a one-time check-back on its chat.
@@ -121,7 +130,8 @@ Off by default (Settings → Mates → **Merge proof**). When on, a task with a 
 **Merge it?** in its side panel. Merge is enabled only when the required checks are green on the
 current head, the branch is up to date with its base and the whole diff could be read; **Update branch** brings it up to date
 first. Red flags from the diff (tests removed or skipped, assertions removed, failures ignored,
-CI test steps removed) are always shown. A mate never merges: only your press does.
+CI test steps removed) are always shown. A mate never merges: only your press does, here or on
+**Yes, merge** in the mate's chat, which follows the same rule while the merge proof is on.
 
 ## On the iPhone
 

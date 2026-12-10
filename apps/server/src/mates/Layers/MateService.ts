@@ -2,7 +2,8 @@
 // Purpose: SynMate on top of Hubs. A mate is a Hub (project kind "group") plus a mate profile; this
 //          layer creates and edits them through ProjectAgentService, routes delegations between
 //          mate chats with server-resolved provenance, settles them from the target's turns and
-//          Hub work, reports back once, posts cards, computes the merge proof and runs Stop all.
+//          Hub work, reports back once, posts cards, pushes finished tasks and opens their pull
+//          requests (then asks to merge them), computes the merge proof and runs Stop all.
 // Layer: Server domain service
 // See: docs/plans/mates.md, ../Services/MateService.ts
 
@@ -41,6 +42,8 @@ import {
   TurnId,
   hubWorkItem,
   type Mate,
+  type MateCardOutcome,
+  type MateCardPullRequest,
   type MateCardResolution,
   type MateDelegation,
   type MateDelegationNotice,
@@ -58,6 +61,7 @@ import {
   type HubWorkSourceMessage,
   type OrchestrationCommand,
   type OrchestrationMessage,
+  type OrchestrationThreadPullRequest,
   type OrchestrationThreadShell,
   type ProjectAgentConfig,
   type ProviderKind,
@@ -89,6 +93,9 @@ import { stableGatewayDigest } from "../../agentGateway/creationUtils.ts";
 import { isHumanMessage } from "../../agentGateway/hubWorkSource.ts";
 import { ServerConfig } from "../../config.ts";
 import { GitCore } from "../../git/Services/GitCore.ts";
+import { GitHubCli } from "../../git/Services/GitHubCli.ts";
+import { GitManager } from "../../git/Services/GitManager.ts";
+import { pullRequestFromGitActionResult } from "../../git/gitActionPullRequest.ts";
 import { prepareGroupWorkspaceRoot } from "../../groupWorkspaceScaffold.ts";
 import { OrchestrationEngineService } from "../../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../../orchestration/Services/ProjectionSnapshotQuery.ts";
@@ -134,6 +141,17 @@ import { rankMateProviders } from "../mateEngines.ts";
 import { isReactionEmoji, toggleReaction } from "../mateReactions.ts";
 import { ACTIVE_ITEM_STATES, evaluateDelegationSettlement } from "../delegationSettle.ts";
 import { evaluateMergeProof, summarizeChecks } from "../mergeProof.ts";
+import {
+  decideDirectMerge,
+  MERGE_CARD_OPTION_ID,
+  mergeCardDue,
+  mergeCardFor,
+  mergeCardId,
+  pullRequestTextFor,
+  shipCandidate,
+  shipReadiness,
+  withinShipWindow,
+} from "../taskPullRequest.ts";
 import {
   MateService,
   MateServiceError,
@@ -277,6 +295,8 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const pathService = yield* Path.Path;
   const pullRequests = yield* Effect.serviceOption(PullRequestService);
+  const gitManager = yield* Effect.serviceOption(GitManager);
+  const githubCli = yield* Effect.serviceOption(GitHubCli);
   const events = yield* PubSub.unbounded<MateStreamEvent>();
   const createLock = yield* Semaphore.make(1);
   const settleLock = yield* Semaphore.make(1);
@@ -1681,6 +1701,9 @@ const make = Effect.gen(function* () {
       return reply ? reply.text.trim().slice(0, 1_200) : null;
     });
 
+  /** Why Synara did not push a finished task or open its pull request, per task thread. */
+  const shipNotes = new Map<string, string>();
+
   /** What Synara itself saw on a task's thread: PR, branch, last turn, last error. */
   /** An open PR's checks from GitHub (the PR service caches them); null when unknown. */
   const checksFor = (shell: OrchestrationThreadShell | null) =>
@@ -1703,6 +1726,7 @@ const make = Effect.gen(function* () {
           branch: shell.branch ?? null,
           lastTurnState: shell.latestTurn?.state ?? null,
           lastError: shell.session?.lastError ?? null,
+          prNote: shipNotes.get(shell.id) ?? null,
         })
       : null;
 
@@ -1984,6 +2008,227 @@ const make = Effect.gen(function* () {
         }),
       ),
     );
+
+  // ── Finished tasks: Synara pushes, opens the PR, and asks to merge it (HoloBot's end) ──
+
+  /** Task threads Synara already tried to push and open a pull request for (once per task). */
+  const shipTried = new Set<string>();
+  /** Merge cards already posted (or found posted), so a sweep reads each card's thread once. */
+  const mergeCardsPosted = new Set<string>();
+
+  /**
+   * Pushes a finished task's branch and opens its pull request with the existing Git action,
+   * linked to the task's thread. Returns the pull request it opened; null when it did not. Why it
+   * did not, when the mate should know, lands in the task's observed facts.
+   */
+  const shipTask = (mate: Mate, item: HubWorkRecord, shell: OrchestrationThreadShell) =>
+    Effect.gen(function* () {
+      if (Option.isNone(gitManager) || !shell.worktreePath || !shell.branch) return null;
+      const cwd = shell.worktreePath;
+      const details = yield* git.statusDetails(cwd);
+      const githubReady =
+        Option.isSome(githubCli) &&
+        (yield* githubCli.value.getViewerLogin({ cwd }).pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        ));
+      const readiness = shipReadiness({
+        isRepo: details.isRepo,
+        branch: details.branch,
+        threadBranch: shell.branch,
+        isDefaultBranch: details.isDefaultBranch,
+        upstreamRef: details.upstreamRef,
+        hasRemote: details.hasOriginRemote,
+        hasWorkingTreeChanges: details.hasWorkingTreeChanges,
+        aheadCount: details.aheadCount,
+        githubReady,
+      });
+      if (!readiness.ready) {
+        if (readiness.notable) shipNotes.set(shell.id, readiness.reason);
+        yield* Effect.logInfo("mates.ship.skipped", {
+          mateId: mate.id,
+          threadId: shell.id,
+          reason: readiness.reason,
+        });
+        return null;
+      }
+      const text = pullRequestTextFor({
+        taskTitle: item.title,
+        result: yield* taskOutcome(item),
+        mateName: mate.name,
+      });
+      const result = yield* gitManager.value.runStackedAction({
+        actionId: `mates-ship:${shell.id}`,
+        cwd,
+        action: "create_pr",
+        threadId: shell.id,
+        prTitle: text.title,
+        prBody: text.body,
+      });
+      const pr = pullRequestFromGitActionResult(result);
+      if (!pr) {
+        shipNotes.set(shell.id, "GitHub opened no pull request");
+        return null;
+      }
+      yield* orchestrationEngine.dispatch({
+        type: "thread.pull-request.link",
+        commandId: CommandId.makeUnsafe(`mates:ship:${shell.id}:${pr.number}:link`),
+        threadId: shell.id,
+        pullRequest: pr,
+        source: "created",
+      });
+      shipNotes.delete(shell.id);
+      yield* Effect.logInfo("mates.ship.opened", {
+        mateId: mate.id,
+        threadId: shell.id,
+        number: pr.number,
+      });
+      return pr;
+    }).pipe(
+      Effect.catch((error: unknown) => {
+        const message =
+          error && typeof error === "object" && "message" in error ? String(error.message) : "";
+        shipNotes.set(
+          shell.id,
+          `pushing or opening the pull request failed${message ? `: ${message}` : ""}`,
+        );
+        return Effect.logWarning("mates.ship.failed", {
+          mateId: mate.id,
+          threadId: shell.id,
+          error: String(error),
+        }).pipe(Effect.as(null));
+      }),
+    );
+
+  /** Posts "Merge PR #N into <base>?" in the owning mate's chat, once per task pull request. */
+  const postMergeCard = (
+    mate: Mate,
+    taskThreadId: ThreadId,
+    projectId: ProjectId,
+    pr: OrchestrationThreadPullRequest,
+  ) =>
+    Effect.gen(function* () {
+      const cardId = mergeCardId(taskThreadId, pr.number);
+      if (mergeCardsPosted.has(cardId) || Option.isNone(pullRequests)) return;
+      const posted = yield* findCard(mate.threadId, cardId).pipe(
+        Effect.as(true),
+        Effect.catch((error) =>
+          error.code === "not-found" ? Effect.succeed(false) : Effect.fail(error),
+        ),
+      );
+      if (posted) {
+        mergeCardsPosted.add(cardId);
+        return;
+      }
+      const repository = repositoryFromPrUrl(pr.url);
+      if (!repository) return;
+      // The head the question is about: Yes refuses once the pull request moved past it.
+      const detail = yield* pullRequests.value.detail({
+        projectId,
+        repository,
+        number: pr.number,
+        forceRefresh: true,
+      });
+      const card = mergeCardFor({
+        taskThreadId,
+        mateId: mate.id,
+        pr,
+        headSha: detail.commits.at(-1)?.oid ?? null,
+        createdAt: isoNow(),
+      });
+      yield* postCard({ threadId: mate.threadId, card, summary: card.title });
+      mergeCardsPosted.add(cardId);
+    }).pipe(
+      Effect.catch((error: unknown) =>
+        Effect.logWarning("mates.merge_card.failed", {
+          mateId: mate.id,
+          threadId: taskThreadId,
+          error: String(error),
+        }),
+      ),
+    );
+
+  const shipFinishedTasks: MateServiceShape["shipFinishedTasks"] = () =>
+    Effect.gen(function* () {
+      if (!isServerMatesEnabled()) return;
+      const profiles = yield* repository
+        .listProfiles()
+        .pipe(Effect.orElseSucceed(() => [] as readonly MateProfileRecord[]));
+      if (profiles.length === 0 || !(yield* hasMatesAccess)) return;
+      const nowMs = Date.now();
+      for (const profile of profiles) {
+        const mate = yield* assembleMate(profile).pipe(Effect.orElseSucceed(() => null));
+        if (!mate || mate.status === "paused") continue;
+        const items = yield* listItems(mate.id).pipe(Effect.orElseSucceed(() => []));
+        for (const item of items) {
+          if (!withinShipWindow({ state: item.state, updatedAt: item.updatedAt, nowMs })) continue;
+          const shell = yield* workerShell(item);
+          if (!shell) continue;
+          let pr = shell.lastKnownPr ?? null;
+          const candidate = shipCandidate({
+            state: item.state,
+            updatedAt: item.updatedAt,
+            nowMs,
+            worktreePath: shell.worktreePath,
+            branch: shell.branch,
+            hasPullRequest: pr !== null,
+            turnRunning:
+              (shell.session?.activeTurnId ?? null) !== null ||
+              shell.latestTurn?.state === "running",
+          });
+          if (candidate.ship && !shipTried.has(shell.id)) {
+            shipTried.add(shell.id);
+            pr = (yield* shipTask(mate, item, shell)) ?? pr;
+          }
+          if (
+            mergeCardDue({ state: item.state, updatedAt: item.updatedAt, nowMs, pr }) &&
+            pr !== null
+          ) {
+            yield* postMergeCard(mate, shell.id, shell.projectId, pr);
+          }
+        }
+      }
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Mates shipping finished tasks failed", { cause: Cause.pretty(cause) }),
+      ),
+    );
+
+  /** Yes on a merge card: the merge proof's rule when it is on, else the card's own guard. */
+  const mergeFromCard = (pr: MateCardPullRequest) =>
+    Effect.gen(function* () {
+      const refused = (message: string): MateCardOutcome => ({
+        kind: "refused",
+        message: clip(message, 400),
+      });
+      const settings = yield* getSettings();
+      if (settings.mergeProofEnabled) {
+        if (!pr.headSha)
+          return refused("Synara did not see the pull request's head. Look at the proof first.");
+        const result = yield* merge({ threadId: pr.threadId, headSha: pr.headSha });
+        return result.outcome === "refused"
+          ? refused(result.message ?? "The proof is not green.")
+          : ({ kind: result.outcome } satisfies MateCardOutcome);
+      }
+      if (Option.isNone(pullRequests)) {
+        return yield* Effect.fail(fail("Pull requests are unavailable.", "unavailable"));
+      }
+      const repositorySlug = repositoryFromPrUrl(pr.url);
+      if (!repositorySlug) return refused("This is not a GitHub pull request.");
+      const shell = yield* requireTaskShell(pr.threadId);
+      const prInput = { projectId: shell.projectId, repository: repositorySlug, number: pr.number };
+      const detail = yield* pullRequests.value
+        .detail({ ...prInput, forceRefresh: true })
+        .pipe(Effect.mapError(toServiceError("Could not read the pull request.", "unavailable")));
+      const decision = decideDirectMerge({ cardHeadSha: pr.headSha ?? null, detail });
+      if (!decision.merge) return refused(decision.reason);
+      const result = yield* pullRequests.value
+        .action({ ...prInput, action: "merge", mergeMethod: decision.method })
+        .pipe(Effect.mapError(toServiceError("GitHub refused the merge.", "conflict")));
+      return {
+        kind: result.mergeOutcome === "enqueued" ? "enqueued" : "merged",
+      } satisfies MateCardOutcome;
+    });
 
   /**
    * HoloBot's "task finished" message: when a mate's own tasks ended and the Hub's wake let it
@@ -2514,8 +2759,15 @@ const make = Effect.gen(function* () {
     cardId: string,
     optionId: string,
     label: string,
+    outcome?: MateCardOutcome,
   ) => {
-    const resolution: MateCardResolution = { cardId, optionId, label, resolvedAt: isoNow() };
+    const resolution: MateCardResolution = {
+      cardId,
+      optionId,
+      label,
+      ...(outcome ? { outcome } : {}),
+      resolvedAt: isoNow(),
+    };
     return appendActivity({
       threadId,
       id: `${cardId}:resolved`,
@@ -2572,6 +2824,9 @@ const make = Effect.gen(function* () {
       });
     });
 
+  /** Merge cards whose Yes is running now. */
+  const mergingCards = new Set<string>();
+
   const cardAction: MateServiceShape["cardAction"] = (input) =>
     Effect.gen(function* () {
       // "Not now" starts nothing, so it needs no entitlement; every other answer starts or
@@ -2584,6 +2839,7 @@ const make = Effect.gen(function* () {
       if (!option) return yield* Effect.fail(fail("Unknown answer.", "invalid"));
       if (dismissing && option.tone !== "dismiss") yield* requireEnabled;
       const createdMateIds: ProjectId[] = [];
+      let outcome: MateCardOutcome | undefined;
       switch (card.kind) {
         case "mate-suggestions":
         case "mate-proposal": {
@@ -2638,9 +2894,28 @@ const make = Effect.gen(function* () {
           }
           break;
         }
+        case "merge-pr": {
+          if (option.id !== MERGE_CARD_OPTION_ID || !card.pullRequest) break;
+          // One merge per card: a second Yes while the first runs is refused, not repeated.
+          if (mergingCards.has(card.id)) {
+            return yield* Effect.fail(fail("This card is being answered.", "conflict"));
+          }
+          mergingCards.add(card.id);
+          // Held until the answer is recorded below; a failed merge frees the card at once.
+          outcome = yield* mergeFromCard(card.pullRequest).pipe(
+            Effect.onError(() => Effect.sync(() => mergingCards.delete(card.id))),
+          );
+          break;
+        }
       }
-      yield* resolveCardSilently(input.threadId, card.id, option.id, option.label);
-      return { cardId: card.id, optionId: option.id, createdMateIds };
+      yield* resolveCardSilently(input.threadId, card.id, option.id, option.label, outcome);
+      mergingCards.delete(card.id);
+      return {
+        cardId: card.id,
+        optionId: option.id,
+        createdMateIds,
+        ...(outcome ? { outcome } : {}),
+      };
     });
 
   // ── Suggestions, proposals and projects ────────────────────────────
@@ -3651,6 +3926,7 @@ const make = Effect.gen(function* () {
     remove,
     updateSettings,
     cardAction,
+    shipFinishedTasks,
     suggest,
     cancelDelegation,
     mergeProof,

@@ -95,7 +95,9 @@ const make = Effect.gen(function* () {
   if (isServerMatesEnabled()) {
     // Forked, first run included: on a host that requires Alto the sweep may wait on the Account
     // API, which must never hold up the server's startup.
-    yield* mates.evaluateDelegations({}).pipe(
+    // Finished tasks get their pull request first, so reports and recaps can name it.
+    yield* mates.shipFinishedTasks().pipe(
+      Effect.andThen(mates.evaluateDelegations({})),
       // Then the word a mate owes for its own tasks, once delegations had their turn.
       Effect.andThen(mates.evaluateOwnTasks()),
       Effect.repeat(Schedule.spaced(Duration.millis(SWEEP_INTERVAL_MS))),

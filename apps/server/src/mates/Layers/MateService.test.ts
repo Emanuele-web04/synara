@@ -28,6 +28,8 @@ import { beforeEach, vi } from "vitest";
 
 import { ServerConfig } from "../../config.ts";
 import { GitCore } from "../../git/Services/GitCore.ts";
+import { GitHubCli } from "../../git/Services/GitHubCli.ts";
+import { GitManager } from "../../git/Services/GitManager.ts";
 import { OrchestrationEngineService } from "../../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../../orchestration/Services/ProjectionSnapshotQuery.ts";
 import { MateRepositoryLive } from "../../persistence/Layers/MateRepository.ts";
@@ -42,6 +44,7 @@ import { ProjectionTurnRepository } from "../../persistence/Services/ProjectionT
 import { QueuedTurnPromotionRepository } from "../../persistence/Services/QueuedTurnPromotions.ts";
 import { ProjectAgentService } from "../../projectAgent/Services/ProjectAgentService.ts";
 import { ProviderHealth } from "../../provider/Services/ProviderHealth.ts";
+import { PullRequestService } from "../../pullRequests/Services/PullRequestService.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { MateService, type MateServiceShape } from "../Services/MateService.ts";
 import { MateServiceLive } from "./MateService.ts";
@@ -162,8 +165,30 @@ function makeWorld() {
     readonly coordinatorModelSelection: ModelSelection;
     readonly options: unknown;
   }> = [];
+  /**
+   * A finished task's Git and GitHub side, all mocked (nothing reaches a real remote): its
+   * worktree as git reads it, the Git actions Synara ran, the pull request as GitHub reports it
+   * (null: GitHub cannot be read) and the pull request actions asked of it.
+   */
+  const github = {
+    status: {
+      isRepo: true,
+      branch: "fix-picker",
+      isDefaultBranch: false,
+      upstreamRef: null as string | null,
+      hasOriginRemote: true,
+      hasWorkingTreeChanges: false,
+      aheadCount: 2,
+    },
+    signedIn: true,
+    stackedActions: [] as Array<Record<string, unknown>>,
+    detail: null as Record<string, unknown> | null,
+    diffs: 0,
+    prActions: [] as Array<Record<string, unknown>>,
+  };
   return {
     configureCalls,
+    github,
     dispatched,
     turns,
     messages,
@@ -306,7 +331,55 @@ function makeLayer(world: World) {
         refresh: Effect.succeed([]),
       } as unknown as ProviderHealth["Service"]),
     ),
-    Layer.provide(Layer.succeed(GitCore, {} as unknown as GitCore["Service"])),
+    Layer.provide(
+      Layer.succeed(GitCore, {
+        statusDetails: () => Effect.sync(() => world.github.status),
+      } as unknown as GitCore["Service"]),
+    ),
+    Layer.provide(
+      Layer.succeed(GitManager, {
+        runStackedAction: (input: { readonly threadId?: string }) =>
+          Effect.sync(() => {
+            world.github.stackedActions.push(input as Record<string, unknown>);
+            return {
+              action: "create_pr",
+              branch: { status: "skipped_not_requested" },
+              commit: { status: "skipped_not_requested" },
+              push: { status: "pushed", branch: "fix-picker" },
+              pr: {
+                status: "created",
+                number: 12,
+                title: "Task work-a",
+                url: "https://github.com/o/r/pull/12",
+                baseBranch: "main",
+                headBranch: "fix-picker",
+              },
+            };
+          }),
+      } as unknown as GitManager["Service"]),
+    ),
+    Layer.provide(
+      Layer.succeed(GitHubCli, {
+        getViewerLogin: () =>
+          world.github.signedIn ? Effect.succeed("octocat") : Effect.fail(new Error("gh")),
+      } as unknown as GitHubCli["Service"]),
+    ),
+    Layer.provide(
+      Layer.succeed(PullRequestService, {
+        detail: () =>
+          world.github.detail ? Effect.succeed(world.github.detail) : Effect.fail("offline"),
+        diff: () =>
+          Effect.sync(() => {
+            world.github.diffs += 1;
+            return { patch: "", truncated: false };
+          }),
+        action: (input: Record<string, unknown>) =>
+          Effect.sync(() => {
+            world.github.prActions.push(input);
+            return { mergeOutcome: "merged" };
+          }),
+      } as unknown as PullRequestService["Service"]),
+    ),
     Layer.provideMerge(MateRepositoryLive),
     Layer.provideMerge(ProjectAgentRepositoryLive),
     Layer.provideMerge(HubWorkRepositoryLive),
@@ -2519,6 +2592,283 @@ it.effect(
     }).pipe(Effect.provide(makeLayer(world)));
   },
 );
+
+// ── Finished tasks: Synara pushes, opens the PR, and asks to merge it ──
+
+const TASK_THREAD = ThreadId.makeUnsafe("worker-work-a");
+const MERGE_CARD_ID = `mates:card:merge:${TASK_THREAD}:12`;
+const TASK_PR = {
+  number: 12,
+  title: "Task work-a",
+  url: "https://github.com/o/r/pull/12",
+  baseBranch: "main",
+  headBranch: "fix-picker",
+  state: "open" as const,
+};
+
+/** PR #12 as GitHub reports it: open, mergeable, its checks green, its head `head`. */
+const prDetail = (head: string, overrides: Record<string, unknown> = {}) => ({
+  projectId: FRONTEND.projectId,
+  repository: "o/r",
+  number: 12,
+  title: "Task work-a",
+  url: TASK_PR.url,
+  state: "open",
+  isDraft: false,
+  mergeability: "mergeable",
+  mergeStateStatus: "CLEAN",
+  additions: 3,
+  deletions: 1,
+  changedFiles: 1,
+  headBranch: "fix-picker",
+  baseBranch: "main",
+  checks: [{ name: "test", status: "success" }],
+  commits: [{ oid: head }],
+  mergeCapabilities: { merge: true, squash: true, rebase: false },
+  ...overrides,
+});
+
+/** Frontend's own task `work-a` ended 5 minutes ago in a worktree on `fix-picker`, no PR yet. */
+const finishedTask = (world: World) =>
+  Effect.gen(function* () {
+    yield* seed;
+    frontendRequest(world);
+    yield* (yield* HubWorkRepository).submit({
+      projectId: FRONTEND.projectId,
+      requestId: "frontend-work",
+      scopeKey: "frontend-source",
+      fingerprint: "frontend-plan",
+      records: [ownTask("work-a", 0, "turn-fe", "idle", 5)],
+    });
+    world.shells.set(TASK_THREAD, {
+      id: TASK_THREAD,
+      projectId: FRONTEND.projectId,
+      branch: "fix-picker",
+      worktreePath: "/tmp/mates-test/worktrees/fix-picker",
+      session: null,
+      latestTurn: { state: "completed" },
+      lastKnownPr: null,
+    });
+  });
+
+/** The merge question Synara posted in Frontend's chat, and its answer, as activities. */
+const mergeCards = (world: World) =>
+  world.dispatched.flatMap((command) =>
+    command.type === "thread.activity.append" &&
+    command.threadId === FRONTEND.threadId &&
+    (command.activity.payload as { id?: string; cardId?: string }).id === MERGE_CARD_ID
+      ? [Schema.decodeUnknownSync(MateCard)(command.activity.payload)]
+      : [],
+  );
+const cardAnswers = (world: World) =>
+  world.dispatched.flatMap((command) =>
+    command.type === "thread.activity.append" &&
+    command.activity.kind === MATE_CARD_RESOLVED_ACTIVITY_KIND
+      ? [command.activity.payload as Record<string, unknown>]
+      : [],
+  );
+
+/** Ships the finished task and lets the projection link its PR, as the engine would. */
+const shipAndAsk = (world: World, head = "abc123") =>
+  Effect.gen(function* () {
+    yield* finishedTask(world);
+    world.github.detail = prDetail(head);
+    yield* (yield* MateService).shipFinishedTasks();
+    world.shells.set(TASK_THREAD, { ...world.shells.get(TASK_THREAD)!, lastKnownPr: TASK_PR });
+  });
+
+it.effect("pushes a finished task and opens its PR once, then asks to merge it once", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* shipAndAsk(world);
+    const mates = yield* MateService;
+    assert.lengthOf(world.github.stackedActions, 1);
+    const [action] = world.github.stackedActions;
+    assert.strictEqual(action!.action, "create_pr");
+    assert.strictEqual(action!.cwd, "/tmp/mates-test/worktrees/fix-picker");
+    assert.strictEqual(action!.threadId, TASK_THREAD);
+    assert.strictEqual(action!.prTitle, "Task work-a");
+    assert.match(
+      String(action!.prBody),
+      /^Did work-a\.\n\nOpened by Synara when Frontend's task finished\.$/u,
+    );
+    const links = world.dispatched.filter((command) => command.type === "thread.pull-request.link");
+    assert.lengthOf(links, 1);
+    assert.strictEqual(links[0]!.threadId, TASK_THREAD);
+
+    const [card] = mergeCards(world);
+    assert.strictEqual(card!.kind, "merge-pr");
+    assert.strictEqual(card!.title, "Merge PR #12 into main?");
+    assert.deepStrictEqual(
+      card!.options.map((option) => option.label),
+      ["Yes, merge", "Not now"],
+    );
+    assert.strictEqual(card!.pullRequest?.headSha, "abc123");
+    assert.strictEqual(card!.pullRequest?.threadId, TASK_THREAD);
+
+    // The recap and the mate's context name the PR now.
+    assert.include(
+      yield* mates.formatContextForTurn({ threadId: FRONTEND.threadId, messageId: "msg-next" }),
+      "PR #12 open",
+    );
+
+    // Later sweeps neither push again nor ask again.
+    yield* mates.shipFinishedTasks();
+    yield* mates.shipFinishedTasks();
+    assert.lengthOf(world.github.stackedActions, 1);
+    assert.lengthOf(mergeCards(world), 1);
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("never pushes the default branch or a dirty worktree, and tells the mate why", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* finishedTask(world);
+    const mates = yield* MateService;
+    world.github.status = { ...world.github.status, hasWorkingTreeChanges: true };
+    yield* mates.shipFinishedTasks();
+    assert.lengthOf(world.github.stackedActions, 0);
+    assert.lengthOf(mergeCards(world), 0);
+    assert.include(
+      yield* mates.formatContextForTurn({ threadId: FRONTEND.threadId, messageId: "msg-next" }),
+      "no PR (the worktree has uncommitted changes, so Synara did not push it); branch fix-picker",
+    );
+    // Tried once per task: a later sweep does not try again.
+    world.github.status = { ...world.github.status, hasWorkingTreeChanges: false };
+    yield* mates.shipFinishedTasks();
+    assert.lengthOf(world.github.stackedActions, 0);
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("never pushes a task's default branch", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* finishedTask(world);
+    world.github.status = { ...world.github.status, isDefaultBranch: true };
+    yield* (yield* MateService).shipFinishedTasks();
+    assert.lengthOf(world.github.stackedActions, 0);
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("Yes with the merge proof off merges the head the card asked about", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* shipAndAsk(world);
+    const mates = yield* MateService;
+    const result = yield* mates.cardAction({
+      threadId: FRONTEND.threadId,
+      cardId: MERGE_CARD_ID,
+      optionId: "merge",
+    });
+    assert.deepStrictEqual(result.outcome, { kind: "merged" });
+    assert.lengthOf(world.github.prActions, 1);
+    assert.deepInclude(world.github.prActions[0], {
+      repository: "o/r",
+      number: 12,
+      action: "merge",
+      mergeMethod: "squash",
+    });
+    assert.deepInclude(cardAnswers(world)[0], {
+      cardId: MERGE_CARD_ID,
+      optionId: "merge",
+      outcome: { kind: "merged" },
+    });
+    // Answered once: a second Yes is refused.
+    const again = yield* Effect.flip(
+      mates.cardAction({ threadId: FRONTEND.threadId, cardId: MERGE_CARD_ID, optionId: "merge" }),
+    );
+    assert.strictEqual(again.code, "conflict");
+    assert.lengthOf(world.github.prActions, 1);
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("Yes refuses a pull request that moved since the question, or cannot merge", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* shipAndAsk(world);
+    world.github.detail = prDetail("def456");
+    const result = yield* (yield* MateService).cardAction({
+      threadId: FRONTEND.threadId,
+      cardId: MERGE_CARD_ID,
+      optionId: "merge",
+    });
+    assert.strictEqual(result.outcome?.kind, "refused");
+    assert.match(result.outcome?.message ?? "", /changed since this question/u);
+    assert.lengthOf(world.github.prActions, 0);
+    assert.strictEqual(
+      (cardAnswers(world)[0]?.outcome as { kind?: string } | undefined)?.kind,
+      "refused",
+    );
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("Yes refuses a conflicting pull request", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* shipAndAsk(world);
+    world.github.detail = prDetail("abc123", { mergeability: "conflicting" });
+    const result = yield* (yield* MateService).cardAction({
+      threadId: FRONTEND.threadId,
+      cardId: MERGE_CARD_ID,
+      optionId: "merge",
+    });
+    assert.deepStrictEqual(result.outcome, { kind: "refused", message: "It conflicts with main." });
+    assert.lengthOf(world.github.prActions, 0);
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("Yes with the merge proof on keeps its rule: no merge until the proof is green", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* shipAndAsk(world);
+    const mates = yield* MateService;
+    yield* mates.updateSettings({ mergeProofEnabled: true });
+    world.github.detail = prDetail("abc123", { checks: [{ name: "test", status: "pending" }] });
+    const pending = yield* mates.cardAction({
+      threadId: FRONTEND.threadId,
+      cardId: MERGE_CARD_ID,
+      optionId: "merge",
+    });
+    assert.deepStrictEqual(pending.outcome, {
+      kind: "refused",
+      message: "The proof is not green; Merge stays off.",
+    });
+    assert.isAbove(world.github.diffs, 0);
+    assert.lengthOf(world.github.prActions, 0);
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("Yes with the merge proof on merges a green proof of the same head", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* shipAndAsk(world);
+    const mates = yield* MateService;
+    yield* mates.updateSettings({ mergeProofEnabled: true });
+    const result = yield* mates.cardAction({
+      threadId: FRONTEND.threadId,
+      cardId: MERGE_CARD_ID,
+      optionId: "merge",
+    });
+    assert.deepStrictEqual(result.outcome, { kind: "merged" });
+    assert.lengthOf(world.github.prActions, 1);
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("Not now on a merge question only dismisses it", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* shipAndAsk(world);
+    const result = yield* (yield* MateService).cardAction({
+      threadId: FRONTEND.threadId,
+      cardId: MERGE_CARD_ID,
+      optionId: "not-now",
+    });
+    assert.isUndefined(result.outcome);
+    assert.lengthOf(world.github.prActions, 0);
+    assert.deepInclude(cardAnswers(world)[0], { cardId: MERGE_CARD_ID, optionId: "not-now" });
+    assert.notProperty(cardAnswers(world)[0], "outcome");
+  }).pipe(Effect.provide(makeLayer(world)));
+});
 
 it.effect("an own-task recap id authorizes only the user message its tasks answer", () => {
   const world = makeWorld();

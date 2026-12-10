@@ -1,0 +1,270 @@
+// FILE: taskPullRequest.ts
+// Purpose: HoloBot's end of a task, as pure decisions: whether Synara pushes a finished task's
+//          branch and opens its pull request (once, never the default branch, never onto another
+//          branch's upstream), the "Merge PR #N into <base>?" card it then posts in the owning
+//          mate's chat, and what Yes may do with the pull request as GitHub reports it when the
+//          merge proof is off (the head the card asked about, and a mergeable pull request).
+// Layer: Pure domain logic (no I/O)
+// Exports: SHIP_WINDOW_MS, MERGE_CARD_OPTION_ID, MERGE_CARD_DISMISS_ID, withinShipWindow,
+//          shipCandidate,
+//          shipReadiness, pullRequestTextFor, mergeCardId, mergeCardFor, mergeCardDue,
+//          decideDirectMerge
+
+import type {
+  HubWorkState,
+  MateCard,
+  OrchestrationThreadPullRequest,
+  ProjectId,
+  PullRequestDetail,
+  PullRequestMergeMethod,
+  ThreadId,
+} from "@synara/contracts";
+
+/** A task that settled longer ago than this is history: Synara no longer ships it or asks. */
+export const SHIP_WINDOW_MS = 60 * 60_000;
+/** The answers of a merge card. "not-now" is one of the service's dismiss ids. */
+export const MERGE_CARD_OPTION_ID = "merge";
+export const MERGE_CARD_DISMISS_ID = "not-now";
+
+/** Settled without failing: the worker finished its turn (idle) or the Hub accepted it. */
+const SHIPPABLE_STATES: ReadonlySet<HubWorkState> = new Set(["idle", "completed"]);
+const PR_BODY_RESULT_MAX = 4_000;
+
+/** Settled without failing, recently enough for Synara to ship it or ask about its merge. */
+export function withinShipWindow(input: {
+  readonly state: HubWorkState;
+  readonly updatedAt: string;
+  readonly nowMs: number;
+}): boolean {
+  if (!SHIPPABLE_STATES.has(input.state)) return false;
+  const settledAt = Date.parse(input.updatedAt);
+  return Number.isFinite(settledAt) && input.nowMs - settledAt <= SHIP_WINDOW_MS;
+}
+
+/** Why a task is not shipped. `retry` ones may change on a later sweep; the rest are final. */
+export type ShipCandidate =
+  | { readonly ship: true }
+  | { readonly ship: false; readonly reason: string; readonly retry: boolean };
+
+/**
+ * Whether a task is worth reading the git state of: settled without failing, recent, with a
+ * worktree branch and no pull request yet, and no turn running in its chat.
+ */
+export function shipCandidate(input: {
+  readonly state: HubWorkState;
+  readonly updatedAt: string;
+  readonly nowMs: number;
+  readonly worktreePath: string | null;
+  readonly branch: string | null;
+  readonly hasPullRequest: boolean;
+  readonly turnRunning: boolean;
+}): ShipCandidate {
+  if (!SHIPPABLE_STATES.has(input.state)) {
+    return { ship: false, reason: "not settled", retry: true };
+  }
+  const settledAt = Date.parse(input.updatedAt);
+  if (!Number.isFinite(settledAt) || input.nowMs - settledAt > SHIP_WINDOW_MS) {
+    return { ship: false, reason: "settled too long ago", retry: false };
+  }
+  if (input.hasPullRequest) return { ship: false, reason: "has a pull request", retry: false };
+  if (!input.worktreePath || !input.branch) {
+    return { ship: false, reason: "no worktree branch", retry: false };
+  }
+  if (input.turnRunning) return { ship: false, reason: "a turn is running", retry: true };
+  return { ship: true };
+}
+
+/** The worktree as git reports it, read just before shipping. */
+export interface ShipGitState {
+  readonly isRepo: boolean;
+  readonly branch: string | null;
+  /** The branch the task's thread records; a worktree on another branch is left alone. */
+  readonly threadBranch: string;
+  readonly isDefaultBranch: boolean;
+  /** `origin/<branch>`-style upstream, or null when the branch was never pushed. */
+  readonly upstreamRef: string | null;
+  readonly hasRemote: boolean;
+  readonly hasWorkingTreeChanges: boolean;
+  /** Commits ahead of the upstream, or of the base when there is no upstream. */
+  readonly aheadCount: number;
+  /** The GitHub CLI answered (installed and signed in). */
+  readonly githubReady: boolean;
+}
+
+export type ShipReadiness =
+  | { readonly ready: true }
+  | {
+      readonly ready: false;
+      readonly reason: string;
+      /** Worth telling the mate (it explains why no pull request exists); else only logged. */
+      readonly notable: boolean;
+    };
+
+/**
+ * Whether pushing the branch and opening its pull request is safe and useful now. Never the
+ * default branch, never a branch whose upstream is another branch (a push would land there),
+ * never with uncommitted work left out, and only with commits to show.
+ */
+export function shipReadiness(state: ShipGitState): ShipReadiness {
+  if (!state.isRepo) return { ready: false, reason: "not a Git repository", notable: false };
+  if (!state.branch) return { ready: false, reason: "detached HEAD", notable: false };
+  if (state.branch !== state.threadBranch) {
+    return { ready: false, reason: "the worktree is on another branch", notable: false };
+  }
+  if (state.isDefaultBranch) {
+    return { ready: false, reason: "it is the default branch", notable: false };
+  }
+  if (state.upstreamRef !== null && !upstreamIsOwnBranch(state.upstreamRef, state.branch)) {
+    return {
+      ready: false,
+      reason: `the branch tracks ${state.upstreamRef}, not its own remote branch`,
+      notable: true,
+    };
+  }
+  if (!state.hasRemote) return { ready: false, reason: "no Git remote", notable: false };
+  if (state.upstreamRef === null && state.aheadCount === 0) {
+    return { ready: false, reason: "no commits ahead of the base", notable: false };
+  }
+  if (state.hasWorkingTreeChanges) {
+    return {
+      ready: false,
+      reason: "the worktree has uncommitted changes, so Synara did not push it",
+      notable: true,
+    };
+  }
+  if (!state.githubReady) {
+    return {
+      ready: false,
+      reason: "the GitHub CLI is not installed or not signed in",
+      notable: true,
+    };
+  }
+  return { ready: true };
+}
+
+/** `origin/fix-picker` for branch `fix-picker`; any remote name. */
+function upstreamIsOwnBranch(upstreamRef: string, branch: string): boolean {
+  const slash = upstreamRef.indexOf("/");
+  return slash > 0 && upstreamRef.slice(slash + 1) === branch;
+}
+
+/** The pull request's title and body: the task's own title and result, no model call. */
+export function pullRequestTextFor(input: {
+  readonly taskTitle: string;
+  readonly result: string | null;
+  readonly mateName: string;
+}): { readonly title: string; readonly body: string } {
+  const result = input.result?.trim();
+  const clipped =
+    result && result.length > PR_BODY_RESULT_MAX
+      ? `${result.slice(0, PR_BODY_RESULT_MAX - 1)}…`
+      : result;
+  return {
+    title: input.taskTitle.trim().slice(0, 300),
+    body: `${clipped || "The task filed no result."}\n\nOpened by Synara when ${input.mateName}'s task finished.`,
+  };
+}
+
+/** One merge card per task pull request. */
+export function mergeCardId(taskThreadId: string, prNumber: number): string {
+  return `mates:card:merge:${taskThreadId}:${prNumber}`;
+}
+
+/** Whether a task's pull request gets its merge question: open, not a draft, recent. */
+export function mergeCardDue(input: {
+  readonly state: HubWorkState;
+  readonly updatedAt: string;
+  readonly nowMs: number;
+  readonly pr: Pick<OrchestrationThreadPullRequest, "state" | "isDraft"> | null;
+}): boolean {
+  if (!input.pr || !withinShipWindow(input)) return false;
+  return input.pr.state === "open" && input.pr.isDraft !== true;
+}
+
+/** "Merge PR #12 into main?" with Yes, merge and Not now. */
+export function mergeCardFor(input: {
+  readonly taskThreadId: ThreadId;
+  readonly mateId: ProjectId;
+  readonly pr: Pick<
+    OrchestrationThreadPullRequest,
+    "number" | "title" | "url" | "baseBranch" | "headBranch"
+  >;
+  readonly headSha: string | null;
+  readonly createdAt: string;
+}): MateCard {
+  return {
+    id: mergeCardId(input.taskThreadId, input.pr.number),
+    kind: "merge-pr",
+    mateId: input.mateId,
+    title: `Merge PR #${input.pr.number} into ${input.pr.baseBranch}?`,
+    body: input.pr.title,
+    options: [
+      { id: MERGE_CARD_OPTION_ID, label: "Yes, merge", tone: "primary" },
+      { id: MERGE_CARD_DISMISS_ID, label: "Not now", tone: "dismiss" },
+    ],
+    pullRequest: {
+      threadId: input.taskThreadId,
+      number: input.pr.number,
+      url: input.pr.url,
+      baseBranch: input.pr.baseBranch,
+      headBranch: input.pr.headBranch,
+      ...(input.headSha ? { headSha: input.headSha } : {}),
+    },
+    createdAt: input.createdAt,
+  };
+}
+
+export type DirectMergeDecision =
+  | { readonly merge: true; readonly method: PullRequestMergeMethod }
+  | { readonly merge: false; readonly reason: string };
+
+/**
+ * Yes on a merge card with the merge proof off: merge only the head the card asked about, and
+ * only a pull request GitHub can merge (open, not a draft, no conflicts, not blocked or behind).
+ * An unknown mergeability is left to GitHub, which refuses the merge itself.
+ */
+export function decideDirectMerge(input: {
+  readonly cardHeadSha: string | null;
+  readonly detail: Pick<
+    PullRequestDetail,
+    | "state"
+    | "isDraft"
+    | "mergeability"
+    | "mergeStateStatus"
+    | "commits"
+    | "mergeCapabilities"
+    | "baseBranch"
+  >;
+}): DirectMergeDecision {
+  const { detail } = input;
+  if (detail.state === "merged") return { merge: false, reason: "It is already merged." };
+  if (detail.state === "closed") return { merge: false, reason: "The pull request is closed." };
+  if (detail.isDraft) return { merge: false, reason: "The pull request is a draft." };
+  const head = detail.commits.at(-1)?.oid ?? null;
+  if (!input.cardHeadSha || head !== input.cardHeadSha) {
+    return {
+      merge: false,
+      reason: "The pull request changed since this question. Look at the new commits first.",
+    };
+  }
+  const mergeState = (detail.mergeStateStatus ?? "").toUpperCase();
+  if (detail.mergeability === "conflicting" || mergeState === "DIRTY") {
+    return { merge: false, reason: `It conflicts with ${detail.baseBranch}.` };
+  }
+  if (mergeState === "BEHIND") {
+    return { merge: false, reason: `The branch is behind ${detail.baseBranch}; update it first.` };
+  }
+  if (mergeState === "BLOCKED") {
+    return { merge: false, reason: "GitHub blocks the merge (required checks or reviews)." };
+  }
+  const capabilities = detail.mergeCapabilities;
+  const method: PullRequestMergeMethod | null = capabilities.squash
+    ? "squash"
+    : capabilities.merge
+      ? "merge"
+      : capabilities.rebase
+        ? "rebase"
+        : null;
+  if (!method) return { merge: false, reason: "The repository allows no merge method." };
+  return { merge: true, method };
+}

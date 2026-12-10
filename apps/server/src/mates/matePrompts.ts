@@ -102,6 +102,8 @@ export interface ObservedTask {
   readonly branch: string | null;
   readonly lastTurnState: string | null;
   readonly lastError: string | null;
+  /** Why Synara did not push the branch or open its pull request, when it tried and could not. */
+  readonly prNote?: string | null | undefined;
 }
 
 /** "PR #12 open, mergeable, checks passing, 3 files +40 −5 (url); branch fix-x; last turn completed". */
@@ -128,7 +130,7 @@ export function describeObservedTask(observed: ObservedTask): string | null {
     ].filter((part): part is string => part !== null);
     parts.push(`PR #${pr.number} ${status.join(", ")} (${pr.url})`);
   } else {
-    parts.push("no PR");
+    parts.push(observed.prNote ? `no PR (${clip(observed.prNote, 240)})` : "no PR");
   }
   if (observed.branch) parts.push(`branch ${observed.branch}`);
   if (observed.lastTurnState) parts.push(`last turn ${observed.lastTurnState}`);

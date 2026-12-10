@@ -1,7 +1,8 @@
 // FILE: MatesCards.tsx
-// Purpose: SynMate's cards in a mate's thread: choice cards (suggestions, proposals, git init)
-//          answered through mates.cardAction (a confirmed mate proposal settles into the mate it
-//          created: its face, "<name> created", Created, Open); a hand-off as a quiet line in both mates' threads,
+// Purpose: SynMate's cards in a mate's thread: choice cards (suggestions, proposals, git init,
+//          "Merge PR #N into <base>?" with what its Yes did) answered through mates.cardAction
+//          (a confirmed mate proposal settles into the mate it created: its face, "<name>
+//          created", Created, Open); a hand-off as a quiet line in both mates' threads,
 //          "→ Asked <mate>" and "Message from <mate>" (the brief under it as a bubble), that opens
 //          the message sent as a card (HandoffLine; a hand-off's Start / Not now sits under it);
 //          the report that stands in for the requester's wake-up message, as each asked mate's
@@ -14,6 +15,7 @@
 
 import {
   MateCard,
+  type MateCardOutcome,
   MateControlNotice,
   MateDelegationNotice,
   MateReportNotice,
@@ -55,8 +57,10 @@ function MateChoiceCard({
   readonly threadId: ThreadId | null;
   readonly resolution: WorkLogMatesNotice["resolution"];
 }) {
+  const { t } = useTranslation();
   const { pending, answered, answer } = useCardAnswer(card, threadId);
   const chosen = resolution ?? answered;
+  const text = choiceCardText(card, t);
   const created = chosen ? createdDrafts(card, chosen.optionId) : [];
   if (created.length > 0) {
     // Confirmed, the proposal becomes what it made: one settled card per new mate.
@@ -78,7 +82,7 @@ function MateChoiceCard({
       const place = choices.indexOf(option);
       return {
         id: option.id,
-        label: option.label,
+        label: text.labels.get(option.id) ?? option.label,
         danger: option.tone === "danger",
         primary: option.tone === "primary",
         picked: option.id === chosen?.optionId,
@@ -96,16 +100,16 @@ function MateChoiceCard({
     >
       <div className="choice__head">
         <p className="choice__title">
-          <InlineText text={card.title} />
+          <InlineText text={text.title} />
         </p>
         {close && open ? (
           <IconButton
             icon="close"
             kind="ghost"
             className="choice__close"
-            label={close.label}
+            label={text.labels.get(close.id) ?? close.label}
             disabled={pending !== null}
-            onClick={() => answer(close.id, close.label)}
+            onClick={() => answer(close.id, text.labels.get(close.id) ?? close.label)}
           />
         ) : null}
       </div>
@@ -120,8 +124,41 @@ function MateChoiceCard({
         // Answered, only the pick stays, its letter filled dark on the dimmed card.
         <ChoiceRows rows={rows} open={open} disabled={pending !== null} onPick={pick} />
       ) : null}
+      {chosen?.outcome ? (
+        <p className="choice__note">{outcomeText(card, chosen.outcome, t)}</p>
+      ) : null}
     </div>
   );
+}
+
+type Translate = ReturnType<typeof useTranslation>["t"];
+
+/** A card's question and answers in the user's language where Synara knows them (a merge
+ * question); else the text the server wrote. */
+function choiceCardText(card: MateCard, t: Translate) {
+  const pr = card.kind === "merge-pr" ? card.pullRequest : undefined;
+  if (!pr) return { title: card.title, labels: new Map<string, string>() };
+  return {
+    title: t("mates:mergeCard_title", { number: pr.number, base: pr.baseBranch }),
+    labels: new Map([
+      ["merge", t("mates:mergeCard_merge")],
+      ["not-now", t("mates:mergeCard_notNow")],
+    ]),
+  };
+}
+
+/** What a merge question's Yes did: merged, queued, or why it did not merge. */
+function outcomeText(card: MateCard, outcome: MateCardOutcome, t: Translate) {
+  switch (outcome.kind) {
+    case "merged":
+      return t("mates:mergeCard_merged", { base: card.pullRequest?.baseBranch ?? "" });
+    case "enqueued":
+      return t("mates:mergeCard_enqueued");
+    case "refused":
+      return outcome.message
+        ? t("mates:mergeCard_refused", { reason: outcome.message })
+        : t("mates:mergeCard_refusedNoReason");
+  }
 }
 
 /**

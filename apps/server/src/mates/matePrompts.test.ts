@@ -187,6 +187,18 @@ describe("describeObservedTask", () => {
     ).toBe("no PR; last turn error; error: Provider crashed");
   });
 
+  it("says why Synara opened no pull request when it could not", () => {
+    expect(
+      describeObservedTask({
+        pr: null,
+        branch: "fix-picker",
+        lastTurnState: "completed",
+        lastError: null,
+        prNote: "push failed: rejected",
+      }),
+    ).toBe("no PR (push failed: rejected); branch fix-picker; last turn completed");
+  });
+
   it("adds the PR's checks when Synara read them", () => {
     const pr = { number: 7, url: "https://github.com/o/r/pull/7", state: "open" as const };
     const observed = (
