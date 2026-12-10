@@ -81,40 +81,7 @@ account file, not to a chat journal.
 
 ## Adding a spec
 
-Create `src/product/<name>.e2e.test.ts`:
-
-```ts
-import { afterAll, beforeAll, expect, it } from "vitest";
-import { launchBrowser, openPage, openWorkspace } from "./browser";
-import { startProductStack, type ProductStack } from "./stack";
-
-let stack: ProductStack;
-let browser: Awaited<ReturnType<typeof launchBrowser>>;
-
-beforeAll(async () => {
-  stack = await startProductStack();
-  browser = await launchBrowser();
-});
-afterAll(async () => {
-  try {
-    await browser?.close();
-  } finally {
-    await stack?.close();
-  }
-});
-
-it("does the thing", async () => {
-  const testPage = await openPage(browser, "my-spec");
-  try {
-    await openWorkspace(testPage.page, stack.webOrigin);
-    // ... drive the real UI ...
-  } catch (error) {
-    await testPage.finish(true).catch(() => undefined);
-    throw error;
-  }
-  await testPage.finish(false);
-});
-```
+Create `src/product/<name>.e2e.test.ts` from the nearest existing spec.
 
 Rules that keep the suite deterministic:
 
